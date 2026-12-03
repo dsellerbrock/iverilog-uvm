@@ -1699,6 +1699,10 @@ static PLI_INT32 sys_display_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
       return sys_common_compiletf(name, 0, 0);
 }
 
+/* Forward declarations for helpers defined below. */
+static int byte_array_words(vpiHandle arg, PLI_INT32 *left, PLI_INT32 *step);
+static char* byte_array_format_string(vpiHandle arg);
+
 /* This implements the $sformatf, $display/$fdisplay
  * and the $write/$fwrite based tasks. */
 static PLI_INT32 sys_display_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
@@ -1746,9 +1750,14 @@ static PLI_INT32 sys_display_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
       if (fd_mcd == 0) {
 	    unsigned int idx = 0;
 	    char *fmt;
-	    val.format = vpiStringVal;
-	    vpi_get_value(info.items[0], &val);
-	    fmt = strdup(val.value.str);
+	    char*byte_fmt = byte_array_format_string(info.items[0]);
+	    if (byte_fmt) {
+	      fmt = byte_fmt;
+	    } else {
+	      val.format = vpiStringVal;
+	      vpi_get_value(info.items[0], &val);
+	      fmt = strdup(val.value.str);
+	    }
 	    size = get_format(&result, fmt, &info, &idx);
 	    free(fmt);
 	    if (strcmp(name, "$ivl_psprintf_trailing_empty") == 0
@@ -2161,6 +2170,28 @@ static int byte_array_words(vpiHandle arg, PLI_INT32 *left, PLI_INT32 *step)
   return count;
 }
 
+/* Read the bytes of an unpacked byte array into a malloc'd NUL-terminated
+ * string. Returns NULL if ARG is not such an array. */
+static char* byte_array_format_string(vpiHandle arg)
+{
+  PLI_INT32 left, step, idx, count = byte_array_words(arg, &left, &step);
+  s_vpi_value val;
+  char*str;
+
+  if (count == 0) return 0;
+  str = malloc((size_t)count + 1);
+  if (!str) return 0;
+  val.format = vpiIntVal;
+  for (idx = 0; idx < count; idx += 1) {
+    vpiHandle word = vpi_handle_by_index(arg, left + idx * step);
+    if (word == 0) { free(str); return 0; }
+    vpi_get_value(word, &val);
+    str[idx] = (char)(signed char)val.value.integer;
+  }
+  str[count] = 0;
+  return str;
+}
+
 /* Is ARG a legal $swrite/$sformat output variable? */
 static int is_string_output_var(vpiHandle arg)
 {
@@ -2318,9 +2349,14 @@ static PLI_INT32 sys_sformat_compiletf(ICARUS_VPI_CONST PLI_BYTE8 *name)
     return 0;
   }
   type = vpi_get(vpiType, arg);
+  /* 21.3.3: the format may be any integral or string expression, whose
+   * content is the format string. An unpacked byte array is one such
+   * integral expression. A real constant or variable is not. */
+  PLI_INT32 left, step;
   if (((type != vpiConstant && type != vpiParameter) ||
       vpi_get(vpiConstType, arg) != vpiStringConst) &&
-      type != vpiReg && type != vpiStringVar) {
+      type != vpiReg && type != vpiStringVar &&
+      byte_array_words(arg, &left, &step) == 0) {
     vpi_printf("ERROR:%s:%d: ", vpi_get_str(vpiFile, callh),
                (int)vpi_get(vpiLineNo, callh));
     vpi_printf("%s's second argument must be a string or a register.\n", name);
@@ -2348,9 +2384,17 @@ static PLI_INT32 sys_sformat_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   callh = vpi_handle(vpiSysTfCall, 0);
   argv = vpi_iterate(vpiArgument, callh);
   reg = vpi_get(vpiType, callh) == vpiSysFuncCall ? 0 : vpi_scan(argv);
-  val.format = vpiStringVal;
-  vpi_get_value(vpi_scan(argv), &val);
-  fmt = strdup(val.value.str);
+  {
+    vpiHandle fmt_arg = vpi_scan(argv);
+    char*byte_fmt = byte_array_format_string(fmt_arg);
+    if (byte_fmt) {
+      fmt = byte_fmt;
+    } else {
+      val.format = vpiStringVal;
+      vpi_get_value(fmt_arg, &val);
+      fmt = strdup(val.value.str);
+    }
+  }
 
   scope = vpi_handle(vpiScope, callh);
   assert(scope);
@@ -2409,11 +2453,14 @@ static PLI_INT32 sys_sformatf_compiletf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   }
   type = vpi_get(vpiType, arg);
   /* 21.3.3: the format may be any integral or string expression, whose
-   * content is the format string. A real constant or variable is not. */
+   * content is the format string. An unpacked byte array is one such
+   * integral expression. A real constant or variable is not. */
+  PLI_INT32 left, step;
   if (!is_string_obj(arg) &&
       !((type == vpiConstant || type == vpiParameter) &&
         vpi_get(vpiConstType, arg) != vpiRealConst) &&
-      !(type == vpiOperation && vpi_get(vpiOpType, arg) == vpiConcatOp)) {
+      !(type == vpiOperation && vpi_get(vpiOpType, arg) == vpiConcatOp) &&
+      byte_array_words(arg, &left, &step) == 0) {
     vpi_printf("ERROR:%s:%d: ", vpi_get_str(vpiFile, callh),
                (int)vpi_get(vpiLineNo, callh));
     vpi_printf("%s's first argument must be a string or a register.\n", name);
