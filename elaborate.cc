@@ -52441,7 +52441,10 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 	    constraint_ir_state_calls_ctx_ = save_state_calls;
 	    for (size_t idx = edges_before; idx < order_edges.size(); idx += 1)
 		  order_edges[idx].constraint = cit.first;
-	    if (!ir.empty()) {
+	    /* A bodiless implicit prototype (IEEE 1800-2023 18.5.1) is an empty
+	       constraint block: keep it in the IR list so constraint_mode() can
+	       address it, even though there is no solver IR to emit. */
+	    if (!ir.empty() || cit.second.empty()) {
 		  const auto decl = pclass->type->constraint_declarations.find(cit.first);
 		  const bool is_static = decl != pclass->type->constraint_declarations.end()
 			&& decl->second.is_static;
