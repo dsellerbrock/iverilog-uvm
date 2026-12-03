@@ -5065,3 +5065,24 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   branch with `-g2012`.
 - **Triage status:** Parked as a separate §16.10 parser-support issue; not
   caused by or fixed in #714.
+
+### DD-158 — same literal-word-5 max-size pattern in minmax/find_with lowerings
+
+- **Discovered while working:** Issue #4010 (unique_index with shift in with clause).
+- **Observation:** The keyed unique lowering in `tgt-vvp/eval_object.c` used
+  literal word 5 as the max-size operand for `%store/qb/*`. A shift in the
+  with-clause key expression (`draw_binary_vec4_lrs`, eval_vec4.c ~line 880)
+  calls `allocate_word()`, which returns word 5 (unmarked in `word_alloc_mask`)
+  and overwrites it with the shift amount, making `%store/qb/v` read max_size=1
+  and skipping pushes after the first element. Issue #4010 fixes the keyed
+  unique lowering by allocating a dedicated max-size word. The same literal
+  word-5 pattern remains in the minmax lowering (`%ix/load 5, 0, 0` ~line 3933,
+  `%store/qb/v` ~line 4019) and the find_with lowering (`%ix/load 5, 0, 0`
+  ~lines 4179/4243, `%store/qb/*` ~lines 4258-4276), so a shift in a minmax/find_with
+  with clause would hit the same clobber.
+- **File/function:** `tgt-vvp/eval_object.c`, keyed minmax/find_with lowerings.
+- **Possible clause:** IEEE 1800-2023 7.12.1 (unique/unique_index) and the
+  analogous minmax/find_with clauses.
+- **Evidence:** Source read during the #4010 root-cause trace; not reproduced.
+- **Reproducer status:** none
+- **Triage status:** untriaged

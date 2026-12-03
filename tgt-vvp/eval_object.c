@@ -3540,6 +3540,10 @@ static int eval_object_sfunc(ivl_expr_t expr)
 		  return 1;
 	    }
 
+	    /* The max-size operand word for %store/qb/* is allocated so a shift in
+	     * the key expression (which also allocates a word) cannot clobber it.
+	     * %ix/load sets it to 0 (unbounded); %store/qb/* reads it per push. */
+	    int max_size_word = allocate_word();
 	    unsigned elem_wid = ivl_type_packed_width(iter_type);
 	    if (elem_wid == 0) elem_wid = 32;
 	    const char*load_elem = 0;
@@ -3560,7 +3564,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   "load/vec4 v%p_0", iter_sig);
 		  load_result = load_result_buf;
 		  snprintf(store_result_buf, sizeof store_result_buf,
-			   "store/qb/v v%p_0, 5, %u", result_sig, elem_wid);
+			   "store/qb/v v%p_0, %d, %u", result_sig, max_size_word, elem_wid);
 		  store_result = store_result_buf;
 		  break;
 		case IVL_VT_REAL:
@@ -3572,7 +3576,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   "load/real v%p_0", iter_sig);
 		  load_result = load_result_buf;
 		  snprintf(store_result_buf, sizeof store_result_buf,
-			   "store/qb/r v%p_0, 5", result_sig);
+			   "store/qb/r v%p_0, %d", result_sig, max_size_word);
 		  store_result = store_result_buf;
 		  break;
 		case IVL_VT_STRING:
@@ -3584,7 +3588,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   "load/str v%p_0", iter_sig);
 		  load_result = load_result_buf;
 		  snprintf(store_result_buf, sizeof store_result_buf,
-			   "store/qb/str v%p_0, 5", result_sig);
+			   "store/qb/str v%p_0, %d", result_sig, max_size_word);
 		  store_result = store_result_buf;
 		  break;
 		case IVL_VT_CLASS:
@@ -3596,7 +3600,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   "load/obj v%p_0", iter_sig);
 		  load_result = load_result_buf;
 		  snprintf(store_result_buf, sizeof store_result_buf,
-			   "store/qb/obj v%p_0, 5", result_sig);
+			   "store/qb/obj v%p_0, %d", result_sig, max_size_word);
 		  store_result = store_result_buf;
 		  break;
 		default:
@@ -3607,6 +3611,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			  "lowering is unavailable\n",
 			  ivl_expr_file(expr), ivl_expr_lineno(expr));
 		  fprintf(vvp_out, "    %%null; ; keyed unique lowering failure\n");
+		  clr_word(max_size_word);
 		  return 1;
 	    }
 
@@ -3624,7 +3629,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 
 	      /* Every evaluation creates new result/key containers. This keeps
 	       * separate calls independent and makes an empty result non-null. */
-	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+	    fprintf(vvp_out, "    %%ix/load %d, 0, 0;\n", max_size_word);
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", result_enc);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", result_sig);
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", key_enc);
@@ -3658,17 +3663,17 @@ static int eval_object_sfunc(ivl_expr_t expr)
 	      /* Evaluate and append the key exactly once per source element. */
 	    if (key_vt == IVL_VT_STRING) {
 		  draw_eval_string(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/str v%p_0, 5;\n", keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/str v%p_0, %d;\n", keys_sig, max_size_word);
 	    } else if (key_vt == IVL_VT_REAL) {
 		  draw_eval_real(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/r v%p_0, %d;\n", keys_sig, max_size_word);
 	    } else if (key_vt == IVL_VT_CLASS) {
 		  draw_eval_object(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/obj v%p_0, 5;\n", keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/obj v%p_0, %d;\n", keys_sig, max_size_word);
 	    } else {
 		  draw_eval_vec4(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
-			  keys_sig, key_wid);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, %d, %u;\n",
+			  keys_sig, max_size_word, key_wid);
 	    }
 
 	      /* unique returns original element values; unique_index returns the
@@ -3678,7 +3683,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 	    if (is_index) {
 		  fprintf(vvp_out, "    %%load/vec4 v%p_0;\n",
 			  is_fixed ? declared_idx_sig : idx_sig);
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n", result_sig);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, %d, 32;\n", result_sig, max_size_word);
 	    } else {
 		  fprintf(vvp_out, "    %%%s;\n", load_result);
 		  fprintf(vvp_out, "    %%%s;\n", store_result);
@@ -3694,6 +3699,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 	    fprintf(vvp_out, "    %%qunique/keys v%p_0, v%p_0;\n",
 		    result_sig, keys_sig);
 	    fprintf(vvp_out, "    %%load/obj v%p_0;\n", result_sig);
+	    clr_word(max_size_word);
 	    return 0;
       }
 
