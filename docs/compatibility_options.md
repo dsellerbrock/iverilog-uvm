@@ -21,6 +21,9 @@ explicit finish number when arguments are present. It also lets typed mailbox
 `put`/`try_put` take an assignment-compatible argument (a derived-class handle
 or `null` for a class message type, or any integral/real value for an
 integral/real message type, converted to that type); strict mode requires the
-type equivalence of IEEE 1800 15.4.9.
+type equivalence of IEEE 1800 15.4.9. It also accepts a bare named parameter
+assignment without parentheses (`.N` instead of `.N()` or `.N(<expr>)`), a
+nonstandard form that otherwise is a syntax error; strict mode rejects it with
+an error pointing at IEEE 1800 23.10.2.2.
 
 `-gno-commercial-unsafe` (the default) keeps every one of these strict.

@@ -19637,7 +19637,14 @@ parameter_value_byname_item
       { $$ = $1;
       }
   | '.' IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (pform_requires_sv(@2, "Implicit named parameter assignments")) {
+	      if (!gn_commercial_unsafe_flag) {
+		    yyerror(@2, "error: Implicit named parameter assignment '.%s' is not IEEE 1800 (section 23.10.2.2); use '.%s()' or '.%s(<expr>)'.", $2, $2, $2);
+	      } else {
+		    cerr << @2 << ": warning: Implicit named parameter assignment '." << $2 << "' is a nonstandard extension accepted under -gcommercial-unsafe; use '." << $2 << "()' or '." << $2 << "(<expr>)' instead." << endl;
+		    warn_count += 1;
+	      }
+	    }
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2);
@@ -19648,7 +19655,14 @@ parameter_value_byname_item
       }
   /* Allow TYPE_IDENTIFIER as an implicit named parameter key. */
   | '.' TYPE_IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (pform_requires_sv(@2, "Implicit named parameter assignments")) {
+	      if (!gn_commercial_unsafe_flag) {
+		    yyerror(@2, "error: Implicit named parameter assignment '.%s' is not IEEE 1800 (section 23.10.2.2); use '.%s()' or '.%s(<expr>)'.", $2.text, $2.text, $2.text);
+	      } else {
+		    cerr << @2 << ": warning: Implicit named parameter assignment '." << $2.text << "' is a nonstandard extension accepted under -gcommercial-unsafe; use '." << $2.text << "()' or '." << $2.text << "(<expr>)' instead." << endl;
+		    warn_count += 1;
+	      }
+	    }
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2.text);

@@ -2315,7 +2315,7 @@ sv_tolerance_range_2017 CE,-g2017 ivltests gold=sv_tolerance_range_2017.gold
 sv_inside_string_real_ranges_2017 normal,-g2017 ivltests gold=sv_inside_string_real_ranges_2017.gold
 sv_inside_string_real_ranges_2023 normal,-g2023 ivltests gold=sv_inside_string_real_ranges_2023.gold
 sv_specparam_constant_expr_fail CE,-g2012 ivltests gold=sv_specparam_constant_expr_fail.gold
-sv_param_type_identity1 normal,-g2012 ivltests gold=sv_param_type_identity1.gold
+sv_param_type_identity1 normal,-g2012,-gcommercial-unsafe ivltests gold=sv_param_type_identity1.gold
 sv_assert_paren_property normal,-g2012 ivltests
 sv_assert_paren_boolean normal,-g2012 ivltests
 sv_case_inside_concat_selector normal,-g2012 ivltests

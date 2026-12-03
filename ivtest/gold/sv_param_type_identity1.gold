@@ -1,1 +1,3 @@
+./ivltests/sv_param_type_identity1.v:52: warning: Implicit named parameter assignment '.T' is a nonstandard extension accepted under -gcommercial-unsafe; use '.T()' or '.T(<expr>)' instead.
+./ivltests/sv_param_type_identity1.v:57: warning: Implicit named parameter assignment '.T' is a nonstandard extension accepted under -gcommercial-unsafe; use '.T()' or '.T(<expr>)' instead.
 PASSED
