@@ -16855,11 +16855,8 @@ static bool sva_build_property_subst_(const struct vlltype&loc,
 			      error_count += 1;
 			      return false;
 			}
-			auto*lhs = sva_wrap_bool_(left);
-			auto*rhs = sva_wrap_bool_(right);
-			auto*payload = pform_sva_prop_iff(loc, lhs->seq, rhs->seq);
-			delete lhs;
-			delete rhs;
+			auto*payload = pform_sva_prop_compose(loc, sva_property_t::PROP_IFF,
+			      sva_wrap_bool_(left), sva_wrap_bool_(right));
 			auto*temporal = new PESvaActual(PESvaActual::PROPERTY,
 			      payload, pform_peek_scope());
 			temporal->set_line(*actual);
@@ -24288,46 +24285,7 @@ pform_sva_abort(const struct vlltype&loc, int op_type, PExpr*cond,
       return p;
 }
 
-/*
- * M9-3: property combinators (IEEE 1800-2017 16.12.8). For a boolean
- * operand each combinator reduces to a single boolean property, so the
- * result is a plain op_type-0 property that the standard assertion path
- * samples and checks — no new lowering. A sequence or nested-property
- * operand cannot be collapsed this way and is a loud sorry.
- */
-
-/* Extract the single boolean expression from a boolean sequence operand
- * (one plain step, no cycle delay or repetition). On success returns the
- * expression (ownership moved) and empties the step; on failure emits a
- * sorry and returns nullptr. The step vector is always freed. */
-static PExpr* sva_take_bool_seq_(const struct vlltype&loc, const char*w,
-				 std::vector<sva_seq_step_t>*seq)
-{
-      if (!seq) return nullptr;
-      if (sva_chain_has_match_calls_(seq)) {
-	    sva_match_item_sorry_(loc,
-		  "inside a Boolean property combinator are not supported yet");
-	    pform_sva_destroy_sequence(seq);
-	    return nullptr;
-      }
-      PExpr*e = nullptr;
-      if (seq->size() == 1 && sva_step_is_single_boolean_((*seq)[0])) {
-	    e = (*seq)[0].expr;
-	    if (e && !seq->front().explicit_sequence && seq->front().items.empty())
-		  e->mark_sva_property_operand();
-	    (*seq)[0].expr = nullptr;
-      } else {
-	    cerr << loc << ": sorry: `" << w << "' is supported only with "
-		 << "boolean operands (no sequence operand); the assertion "
-		 << "is dropped." << endl;
-	    error_count += 1;
-      }
-      delete seq;
-      return e;
-}
-
-/* As above but for a property operand (used by `if'/`case', whose branches
- * are property_expr). The operand must be a plain boolean property. */
+/* Extract a single Boolean expression from a plain property operand. */
 static PExpr* sva_take_bool_prop_(const struct vlltype&loc, const char*w,
 				  sva_property_t*sub)
 {
@@ -24371,42 +24329,6 @@ static sva_property_t* sva_wrap_bool_(PExpr*e)
       p->seq->push_back(step);
       p->op_type = 0;
       return p;
-}
-
-sva_property_t*
-pform_sva_prop_implies(const struct vlltype&loc,
-		       std::vector<sva_seq_step_t>*a,
-		       std::vector<sva_seq_step_t>*b)
-{
-      PExpr*ae = sva_take_bool_seq_(loc, "implies", a);
-      PExpr*be = sva_take_bool_seq_(loc, "implies", b);
-      if (!ae || !be) { delete ae; delete be; return nullptr; }
-	/* Property operands interpret X and Z as false (16.6). */
-      ae = new PEBComp('E', sva_booleanize_(loc, ae), sva_bit_(loc, 1));
-      be = new PEBComp('E', sva_booleanize_(loc, be), sva_bit_(loc, 1));
-	FILE_NAME(ae, loc); FILE_NAME(be, loc);
-	/* A false antecedent is a vacuous success (16.14.8): keep it visible
-	   as a property if rather than folding !a | b into a nonvacuous
-	   boolean sequence. */
-      return pform_sva_prop_if(loc, ae, sva_wrap_bool_(be), nullptr);
-}
-
-sva_property_t*
-pform_sva_prop_iff(const struct vlltype&loc,
-		   std::vector<sva_seq_step_t>*a,
-		   std::vector<sva_seq_step_t>*b)
-{
-      PExpr*ae = sva_take_bool_seq_(loc, "iff", a);
-      PExpr*be = sva_take_bool_seq_(loc, "iff", b);
-      if (!ae || !be) { delete ae; delete be; return nullptr; }
-	/* Convert each expression to its two-state property outcome. */
-      ae = new PEBComp('E', sva_booleanize_(loc, ae), sva_bit_(loc, 1));
-      be = new PEBComp('E', sva_booleanize_(loc, be), sva_bit_(loc, 1));
-	FILE_NAME(ae, loc); FILE_NAME(be, loc);
-	/* a iff b  ==  (a & b) | (!a & !b) */
-      PExpr*both = sva_logic_(loc, 'a', sva_clone_expr_(ae), sva_clone_expr_(be));
-      PExpr*neither = sva_logic_(loc, 'a', sva_not_(loc, ae), sva_not_(loc, be));
-      return sva_wrap_bool_(sva_logic_(loc, 'o', both, neither));
 }
 
 sva_property_t*
@@ -39459,6 +39381,12 @@ static bool sva_prop_is_composite_(const sva_property_t*p)
       return p && p->pa;
 }
 
+static bool sva_comp_binary_boolean_(int op)
+{
+      return op == 20 || op == 21 || op == sva_property_t::PROP_IMPLIES
+	  || op == sva_property_t::PROP_IFF;
+}
+
 /* A property that a sequence operator (intersect, ##, implication
    antecedent, ...) cannot take: anything but a plain or clocked sequence. */
 static bool sva_prop_is_property_shaped_(const sva_property_t*p)
@@ -39877,7 +39805,7 @@ sva_property_t* pform_sva_clocked_paren_impl(const struct vlltype&loc,
       return p;
 }
 
-/* Build a property-level and/or. An operand that is a bare reference to a
+/* Build a binary property operator. An operand that is a bare reference to a
    declared property stays a reference; the composite lowering expands it. */
 sva_property_t* pform_sva_prop_compose(const struct vlltype&loc, int op_type,
 				       sva_property_t*a, sva_property_t*b)
@@ -41519,6 +41447,31 @@ static bool sva_comp_emit_(const sva_comp_ctx_t&ctx, sva_property_t*p, long K,
 			sva_if_(loc, sva_logic_(loc, 'a', passed(A), passed(B)),
 				sva_if_(loc, nonvacuous(), set(1), set(2)),
 				set(0)));
+	    } else if (op == sva_property_t::PROP_IMPLIES) {
+		  /* Both operands start on this attempt's tick (16.12.8).
+		     Only a true, nonvacuous left operand and a nonvacuous
+		     right operand make this attempt nonvacuous (16.14.8). */
+		  auto nonvacuous_implies = [&]() {
+			return sva_logic_(loc, 'a', sva_comp_eq_(loc, A, 1),
+			      sva_logic_(loc, 'o', sva_comp_eq_(loc, B, 1),
+					 sva_comp_eq_(loc, B, 3)));
+		  };
+		  combine = sva_if_(loc, sva_logic_(loc, 'o', failed(A), passed(B)),
+			sva_if_(loc, nonvacuous_implies(), set(1), set(2)),
+			sva_if_(loc, sva_logic_(loc, 'a', passed(A), failed(B)),
+				sva_if_(loc, nonvacuous_implies(), set(3), set(4)), set(0)));
+	    } else if (op == sva_property_t::PROP_IFF) {
+		  /* An equivalence needs both truth values. Either operand
+		     may make the attempt nonvacuous (16.12.8 and 16.14.8). */
+		  PExpr*resolved = sva_logic_(loc, 'a',
+			sva_not_(loc, sva_comp_eq_(loc, A, 0)),
+			sva_not_(loc, sva_comp_eq_(loc, B, 0)));
+		  PExpr*equal = new PEBComp('e', passed(A), passed(B));
+		  FILE_NAME(equal, loc);
+		  combine = sva_if_(loc, resolved,
+			sva_if_(loc, equal,
+			      sva_if_(loc, nonvacuous(), set(1), set(2)),
+			      sva_if_(loc, nonvacuous(), set(3), set(4))), set(0));
 	    } else {
 		  /* 16.12.4: true as soon as either operand is true; false when
 		     both are false. Nonvacuity counts the operands that have
@@ -41592,14 +41545,14 @@ static bool sva_comp_has_other_clock_(const sva_property_t*p,
 {
       if (!p) return false;
       const PEventStatement*clk = p->clk_evt ? p->clk_evt : inherited;
-      if (p->op_type == 20 || p->op_type == 21)
+      if (sva_comp_binary_boolean_(p->op_type))
 	    return sva_comp_has_other_clock_(p->pa, source, clk)
 		|| sva_comp_has_other_clock_(p->pb, source, clk);
       return !sva_prop_is_composite_(p) && clk != source
 	  && !sva_event_controls_identical_(clk, source);
 }
 
-/* Put every operand reached through and/or behind a strictly-subsequent
+/* Put every Boolean property operand behind a strictly-subsequent
    clock switch on its own leading clock (or the incoming clock). */
 static sva_property_t* sva_comp_switch_operands_(const struct vlltype&loc,
 						 sva_property_t*p,
@@ -41608,7 +41561,7 @@ static sva_property_t* sva_comp_switch_operands_(const struct vlltype&loc,
 {
       if (!p || !ok) return p;
       if (p->clk_evt) clk = p->clk_evt;
-      if (p->op_type == 20 || p->op_type == 21) {
+      if (sva_comp_binary_boolean_(p->op_type)) {
 	    p->pa = sva_comp_switch_operands_(loc, p->pa, clk, ok);
 	    p->pb = sva_comp_switch_operands_(loc, p->pb, clk, ok);
 	    return p;
@@ -41721,19 +41674,19 @@ static bool sva_comp_expand_refs_(const struct vlltype&loc, sva_property_t*p)
       return true;
 }
 
-/* 16.16.1: and/or take the union of their operands' semantic leading
-   clocks. An implication contributes only the leading clock of its
-   antecedent. A surrounding event supplies the inherited clocks. */
+/* 16.16.1 and F.3.4.3.2: Boolean combinations take the union of their
+   operands' semantic leading clocks. A sequence implication contributes
+   just its antecedent's leading clock. */
 static bool sva_comp_leading_clock_(const sva_property_t*p,
 				    const PEventStatement*incoming,
 				    const PEventStatement*&leading, bool&missing)
 {
       if (p->clk_evt) incoming = p->clk_evt;
       if (sva_prop_is_composite_(p)) {
+	    if (sva_comp_binary_boolean_(p->op_type))
+		  return sva_comp_leading_clock_(p->pa, incoming, leading, missing)
+		      && sva_comp_leading_clock_(p->pb, incoming, leading, missing);
 	    switch (p->op_type) {
-	      case 20: case 21:
-		return sva_comp_leading_clock_(p->pa, incoming, leading, missing)
-		    && sva_comp_leading_clock_(p->pb, incoming, leading, missing);
 	      case 14: case 15: case 23: case 24: case 25:
 		return sva_comp_leading_clock_(p->pa, incoming, leading, missing);
 	      default:
@@ -41797,7 +41750,7 @@ static void sva_comp_proc_dispatch_(const struct vlltype&loc, unsigned inst,
 				   const std::vector<perm_string>&count,
 				   const std::vector<sva_proc_capture_t>*caps,
 				   const std::vector<std::vector<perm_string>>&saved,
-				   Statement*pass, Statement*fail)
+				   Statement*pass, Statement*fail, bool cover)
 {
       const long K = verdict.size();
       perm_string best = sva_make_reg_(loc, inst, "dbq", 0, true);
@@ -41873,26 +41826,32 @@ static void sva_comp_proc_dispatch_(const struct vlltype&loc, unsigned inst,
 	    for (const auto&value : action_values) delete value.second;
       }
 
-      std::vector<Statement*> on_pass, on_fail;
-      on_pass.push_back(sva_if_(loc, sva_comp_eq_(loc, snapshot, 2),
+      if (cover) {
+	    if (pass)
+		  spawn->set_statement({sva_action_guard_(loc, SVA_SPACE_CONCURRENT,
+			inst, SVA_STATE_PASS_ACTION, pass)});
+      } else {
+	    std::vector<Statement*> on_pass, on_fail;
+	    on_pass.push_back(sva_if_(loc, sva_comp_eq_(loc, snapshot, 2),
 		  sva_report_stmt_(loc, inst, vpipAssertReportDispatchVacuousSuccess),
 		  sva_report_stmt_(loc, inst, vpipAssertReportDispatchSuccess)));
-      if (pass && sva_self_guarded_actions_.count(pass)) {
-	    on_pass.push_back(pass);
-      } else if (pass) {
-	    PExpr*enabled = new PETernary(sva_comp_eq_(loc, snapshot, 2),
-		  sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst, SVA_STATE_VACUOUS_ACTION),
-		  sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst, SVA_STATE_PASS_ACTION));
-	    FILE_NAME(enabled, loc);
-	    on_pass.push_back(sva_if_(loc, enabled, pass, nullptr));
-      }
-      on_fail.push_back(sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
+	    if (pass && sva_self_guarded_actions_.count(pass)) {
+		  on_pass.push_back(pass);
+	    } else if (pass) {
+		  PExpr*enabled = new PETernary(sva_comp_eq_(loc, snapshot, 2),
+			sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst, SVA_STATE_VACUOUS_ACTION),
+			sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst, SVA_STATE_PASS_ACTION));
+		  FILE_NAME(enabled, loc);
+		  on_pass.push_back(sva_if_(loc, enabled, pass, nullptr));
+	    }
+	    on_fail.push_back(sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
 					 SVA_STATE_FAIL_ACTION, fail));
-      on_fail.push_back(sva_report_stmt_(loc, inst, SVA_CB_FAILURE));
-      spawn->set_statement({sva_if_(loc,
-	    sva_logic_(loc, 'o', sva_comp_eq_(loc, snapshot, 3),
-				 sva_comp_eq_(loc, snapshot, 4)),
-	    sva_block_(loc, on_fail), sva_block_(loc, on_pass))});
+	    on_fail.push_back(sva_report_stmt_(loc, inst, SVA_CB_FAILURE));
+	    spawn->set_statement({sva_if_(loc,
+		  sva_logic_(loc, 'o', sva_comp_eq_(loc, snapshot, 3),
+				       sva_comp_eq_(loc, snapshot, 4)),
+		  sva_block_(loc, on_fail), sva_block_(loc, on_pass))});
+      }
       each.push_back(sva_if_(loc, sva_not_(loc, sva_comp_eq_(loc, slot, K)),
 			     sva_block_(loc, {load, count.empty() ? (Statement*)spawn
 				   : sva_repeat_(loc, sva_id_(loc, runs), spawn)}), nullptr));
@@ -41919,6 +41878,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 					    Statement*pass_stmt, int kind)
 {
       const bool endpoint = !prop->endpoint_event.nil();
+      const bool cover = kind == 2;
       if (sva_sub_request_) {
 	    /* A nested composite reaches here only through a named operand
 	       that expanded to one; sva_comp_expand_refs_ inlines those. */
@@ -41928,7 +41888,8 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    pform_sva_destroy_property(prop);
 	    return;
       }
-      if (kind == 2) {
+      if (cover && prop->op_type != sva_property_t::PROP_IFF
+		&& prop->op_type != sva_property_t::PROP_IMPLIES) {
 	    sva_comp_sorry_(loc, "`cover property' of a property operator over full properties "
 			    "is not supported yet");
 	    delete fail_stmt; delete pass_stmt;
@@ -42268,9 +42229,9 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	/* 16.12.17: advance the recursion pool and settle its verdicts. */
       sva_comp_append_(body, rcode.tick);
 
-	/* Fail actions: one copy per clock domain that can decide. */
-      Statement*action = fail_stmt;
-      if (!action && !endpoint) {
+	/* Fail or cover actions: one copy per clock domain that can decide. */
+      Statement*action = cover ? pass_stmt : fail_stmt;
+      if (!action && !endpoint && !cover) {
 	    std::list<named_pexpr_t> no_args;
 	    PCallTask*err = new PCallTask(lex_strings.make("$error"), no_args);
 	    FILE_NAME(err, loc);
@@ -42279,7 +42240,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       std::vector<Statement*> actions (1, action);
       for (size_t d = 0 ; !proc_each && !endpoint && d < m.domains.size() ; d += 1) {
 	    Statement*copy = sva_clone_stmt_(action);
-	    if (!copy) {
+	    if (action && !copy) {
 		  sva_comp_sorry_(loc, "the action block of this property "
 				  "cannot be duplicated for each of its "
 				  "clock domains");
@@ -42289,8 +42250,9 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
       if (proc_each)
 	    sva_comp_proc_dispatch_(loc, inst, ready, verdict, sequence,
-				    cnt, caps, saved, pass_stmt, action);
-      else if (!endpoint)
+				    cnt, caps, saved, pass_stmt,
+				    cover ? nullptr : action, cover);
+      else if (!endpoint && !cover)
 	    sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
 
 	/* Decide: each live attempt reports once, then every operand's slot
@@ -42311,7 +42273,20 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
       for (long k = 0 ; k < K ; k += 1) {
 	    std::vector<Statement*> done;
-	    if (proc_each) {
+	    if (cover) {
+		  std::vector<Statement*> hit = {sva_report_stmt_(loc, inst, SVA_CB_SUCCESS)};
+		  if (proc_each) {
+			hit.push_back(sva_assign_(loc, verdict[k], sva_num32_(loc, 1)));
+			hit.push_back(sva_assign_(loc, ready, new PEBinary('+',
+			      sva_id_(loc, ready), sva_num32_(loc, 1))));
+		  } else if (fail_action) {
+			hit.push_back(sva_assign_(loc, r_p,
+			      new PEBinary('+', sva_id_(loc, r_p), one(k))));
+		  }
+		  done.push_back(sva_if_(loc, sva_comp_eq_(loc, m.vd[k], 1),
+			sva_block_(loc, hit),
+			sva_coverage_success_(loc, inst, sva_comp_eq_(loc, m.vd[k], 2))));
+	    } else if (proc_each) {
 		  PExpr*passed = sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
 						   sva_comp_eq_(loc, m.vd[k], 2));
 		  done.push_back(sva_coverage_success_(loc, inst, passed));
@@ -42348,6 +42323,14 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
       sweep(body);
       if (proc_each || endpoint) return;
+	    if (cover) {
+		  if (fail_action) {
+			body.push_back(sva_repeat_(loc, sva_id_(loc, r_p),
+			      sva_cover_spawn_(loc, inst, fail_action)));
+			body.push_back(sva_assign_(loc, r_p, sva_num32_(loc, 0)));
+		  }
+		  return;
+	    }
 
 	/* Pass (nonvacuous and vacuous, via the shared Reactive dispatcher)
 	   then fail, once per decided attempt, in the order of the slot
@@ -43532,6 +43515,44 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
       return result;
 }
 
+/* A single Boolean step has a definite, nonvacuous verdict at the start
+   tick. For two such operands the legacy engine can check iff directly. */
+static void sva_lower_legacy_boolean_iff_(const struct vlltype&loc,
+					 sva_property_t*prop)
+{
+      auto immediate = [&](const sva_property_t*operand) {
+	    const PExpr*expr = sva_whole_sequence_expr_(operand);
+	    if (!expr || !sva_prop_is_plain_seq_(operand)
+		|| operand->explicit_sequence_strength || !operand->local_names.empty()
+		|| dynamic_cast<const PESvaActual*>(expr) || sva_prop_is_named_ref_(operand)
+		|| sva_is_declared_sequence_(expr))
+		  return false;
+	    const auto*path = sva_sequence_ref_path_(expr);
+	    if (!path || path->name.empty()) return true;
+	    if (path->package || path->name.size() != 1) return false;
+	    perm_string name = path->name.front().name;
+	    return !sva_in_scope_(sva_param_sequences, name)
+		&& pform_name_visible_in_enclosing_scope(loc, name);
+      };
+      if (!immediate(prop->pa) || !immediate(prop->pb)) return;
+
+      auto truth = [&](sva_property_t*operand) {
+	    PExpr*expr = sva_take_bool_prop_(loc, "iff", operand);
+	    PEBComp*test = new PEBComp('E', sva_booleanize_(loc, expr), sva_bit_(loc, 1));
+	    FILE_NAME(test, loc);
+	    return test;
+      };
+      PExpr*left = truth(prop->pa);
+      PExpr*right = truth(prop->pb);
+      prop->pa = prop->pb = nullptr;
+      PEBComp*equal = new PEBComp('e', left, right);
+      FILE_NAME(equal, loc);
+      sva_seq_step_t step;
+      step.expr = equal;
+      prop->seq = new std::vector<sva_seq_step_t>(1, step);
+      prop->op_type = 0;
+}
+
 void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 			  Statement*fail_stmt, Statement*pass_stmt, int kind,
 			  perm_string label, unsigned proc_id)
@@ -43726,7 +43747,11 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 		  return;
 	    }
       }
-	/* IEEE 1800-2023 16.12.4/16.12.5: property-level and/or. */
+      if (prop && prop->op_type == sva_property_t::PROP_IFF
+	  && !sva_sub_request_ && !pform_sva_nfa_enabled())
+	    sva_lower_legacy_boolean_iff_(loc, prop);
+
+	/* Property operators whose operands have per-attempt verdicts. */
       if (sva_prop_is_composite_(prop)) {
 	    pform_make_composite_assertion_(loc, prop, fail_stmt, pass_stmt,
 					    kind);

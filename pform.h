@@ -705,20 +705,6 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 extern sva_property_t*
 pform_sva_abort(const struct vlltype&loc, int op_type, PExpr*cond,
 		sva_property_t*sub);
-/* M9-3: property combinators (IEEE 1800-2017 16.12.8). For boolean operands
-   `a implies b', `a iff b', `if (c) p [else q]' and `case (e) ... endcase'
-   reduce to a single boolean property (`!a|b', `(a&b)|(!a&!b)',
-   `(c&p)|(!c&q)', and a nested match chain respectively). Operands must be
-   boolean properties; a sequence/nested operand is a loud sorry. All
-   operands (and, for case, the item list) are consumed. */
-extern sva_property_t*
-pform_sva_prop_implies(const struct vlltype&loc,
-		       std::vector<sva_seq_step_t>*a,
-		       std::vector<sva_seq_step_t>*b);
-extern sva_property_t*
-pform_sva_prop_iff(const struct vlltype&loc,
-		   std::vector<sva_seq_step_t>*a,
-		   std::vector<sva_seq_step_t>*b);
 extern sva_property_t*
 pform_sva_prop_not(const struct vlltype&loc, sva_property_t*sub);
 extern sva_property_t*
