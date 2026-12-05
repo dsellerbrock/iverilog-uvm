@@ -33676,6 +33676,14 @@ static vvp_object_t qcond_default_object_(
       const vvp_object_t*source = !left.test_nil() ? &left
 	    : (!right.test_nil() ? &right : 0);
 
+      /* Pattern-built fixed arrays can have no layout on the value itself.
+       * The enclosing queue's declared element layout still identifies their
+       * fixed shape and default leaf values. */
+      if (nested_spec == 17 && element_layout
+	  && element_layout->kind == VVP_CONTAINER_FIXED)
+	    return qcond_default_fixed_array_(source ? *source : vvp_object_t(),
+					      element_layout, element_class);
+
       if (source) {
 	    if (vvp_cobject*cobj = source->peek<vvp_cobject>()) {
 		  const class_type*defn = cobj->get_defn();
