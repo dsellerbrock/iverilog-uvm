@@ -225,6 +225,12 @@ struct vvp_nexus_data {
        * needs this before the island resolves both hierarchy sides. */
       const char*island_local_input;
       ivl_island_t island;
+	/* Label of the shared union resolver output when this nexus is an
+	 * endpoint of an always-on tran island joining nets that share one
+	 * user-defined nettype resolver (IEEE 1800-2023 28.8/4.9.5). The
+	 * resolver sees the drivers of every net in the island, and each
+	 * island port takes the resolver output as its single driver. */
+      const char*union_resolver;
 	/* */
       unsigned drivers_count;
       int flags;

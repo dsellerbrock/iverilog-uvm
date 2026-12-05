@@ -7166,7 +7166,22 @@ void PGBuiltin::elaborate(Design*des, NetScope*scope) const
 
 	   NOTE: This assumes that all the outputs have the same
 	   width. For gates with 1 output, this is trivially true. */
-      if (lval_sigs[0]->vector_width() == array_count) {
+      const bool resistive_switch = type() == RTRAN || type() == RTRANIF0
+	    || type() == RTRANIF1;
+	/* IEEE 1800-2023 28.8: tran, tranif1 and tranif0 may connect nets of
+	   any width (only the r forms are limited to scalar nets or
+	   bit-selects). A single-instance switch between multi-bit nets
+	   collapses into one wide instance, as for the array case. */
+      if (pass_switch && !resistive_switch && array_count == 1
+	    && lval_sigs[0]->vector_width() > 1) {
+	    instance_width = lval_sigs[0]->vector_width();
+	    array_count = 1;
+
+	    if (debug_elaborate && instance_width != 1)
+		  cerr << get_fileline() << ": debug: PGBuiltin: "
+			"Collapsed gate array into single wide "
+			"(" << instance_width << ") instance." << endl;
+      } else if (lval_sigs[0]->vector_width() == array_count) {
 	    instance_width = array_count;
 	    array_count = 1;
 

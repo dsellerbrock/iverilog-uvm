@@ -887,6 +887,197 @@ static char* draw_trireg(ivl_nexus_t nex, ivl_net_logic_t cap,
       return strdup(result);
 }
 
+/*
+ * Collect the port nexuses of an island that can be resolved as if all
+ * of its nets were a single net (IEEE 1800-2023 28.8 with 4.9.5):
+ * every branch must be an unconditional (always conductive) whole-net
+ * tran switch, and every port nexus must carry the same user-defined
+ * nettype resolver, the same packed width, plain logic data, no charge
+ * storage and no modpath override. On success returns 1 and sets *out
+ * (malloced array of nexuses, *nout entries); returns 0 otherwise
+ * (and *out is unset), leaving the caller to fall back to per-net
+ * resolution.
+ */
+static int union_tran_island_ok(ivl_nexus_t start, ivl_island_t island,
+				ivl_scope_t resolver, unsigned width,
+				ivl_nexus_t**out, unsigned*nout)
+{
+      ivl_nexus_t*members = malloc(8*sizeof(ivl_nexus_t));
+      unsigned count = 1, cap = 8, head = 0;
+      int ok = 1;
+
+      if (!members)
+	    return 0;
+      members[0] = start;
+
+      while (head < count && ok) {
+	    ivl_nexus_t nex = members[head];
+	    unsigned idx, j;
+
+	    head += 1;
+	    for (idx = 0 ; idx < ivl_nexus_ptrs(nex) && ok ; idx += 1) {
+		  ivl_nexus_ptr_t nptr = ivl_nexus_ptr(nex, idx);
+
+		  if (ivl_nexus_ptr_log(nptr)
+		      && ivl_logic_type(ivl_nexus_ptr_log(nptr)) == IVL_LO_TRIREG) {
+			ok = 0;
+			break;
+		  }
+
+		  ivl_switch_t sw = ivl_nexus_ptr_switch(nptr);
+		  if (!sw)
+			continue;
+
+		      /* Only unconditional whole-net tran switches join the
+			 * union; tranif, resistive and part-select branches
+			 * make the resolved value depend on the switch state
+			 * and cannot be folded into one resolver. */
+		  if (ivl_switch_island(sw) != island
+		      || ivl_switch_type(sw) != IVL_SW_TRAN
+		      || ivl_switch_part(sw) != 0) {
+			ok = 0;
+			break;
+		  }
+
+		  ivl_nexus_t other = nex == ivl_switch_a(sw)
+			? ivl_switch_b(sw) : ivl_switch_a(sw);
+		  if (!other) {
+			ok = 0;
+			break;
+		  }
+		  for (j = 0 ; j < count ; j += 1)
+			if (members[j] == other)
+			      break;
+		  if (j < count)
+			continue;
+
+		      /* The far side must resolve identically as one net. */
+		  if (resolution_function_of_nexus(other) != resolver
+		      || width_of_nexus(other) != width
+		      || signal_data_type_of_nexus(other) != IVL_VT_LOGIC
+		      || find_modpath(other)) {
+			ok = 0;
+			break;
+		  }
+		  for (j = 0 ; j < ivl_nexus_ptrs(other) ; j += 1) {
+			ivl_nexus_ptr_t p2 = ivl_nexus_ptr(other, j);
+			if (ivl_nexus_ptr_log(p2)
+			    && ivl_logic_type(ivl_nexus_ptr_log(p2))
+			    == IVL_LO_TRIREG) {
+			      ok = 0;
+			      break;
+			}
+		  }
+		  if (!ok)
+			break;
+
+		  if (count >= cap) {
+			cap *= 2;
+			ivl_nexus_t*tmp = realloc(members, cap*sizeof(ivl_nexus_t));
+			if (!tmp) {
+			      free(members);
+			      return 0;
+			}
+			members = tmp;
+		  }
+		  members[count++] = other;
+	    }
+      }
+
+      if (!ok) {
+	    free(members);
+	    return 0;
+      }
+      *out = members;
+      *nout = count;
+      return 1;
+}
+
+/*
+ * Emit the union resolver for an island whose ports were validated by
+ * union_tran_island_ok: every external driver of every port nexus feeds
+ * one resolution-function call, whose output becomes the single driver
+ * of each island port. Returns the malloced resolver label, or 0 when
+ * the nexus data for a member could not be recorded.
+ */
+static char*draw_union_tran_resolver(ivl_nexus_t nex, ivl_scope_t resolver,
+				     const char*resolver_type,
+				     ivl_signal_t formal_sig,
+				     ivl_signal_t return_sig,
+				     ivl_nexus_t*members, unsigned nmembers)
+{
+      char result[64];
+      unsigned total = 0, k, m, idx;
+
+      for (m = 0 ; m < nmembers ; m += 1) {
+	    for (idx = 0 ; idx < ivl_nexus_ptrs(members[m]) ; idx += 1) {
+		  ivl_nexus_ptr_t nptr = ivl_nexus_ptr(members[m], idx);
+		  if (ivl_nexus_ptr_switch(nptr))
+			continue;
+		  if ((ivl_nexus_ptr_drive0(nptr) == IVL_DR_HiZ)
+		      && (ivl_nexus_ptr_drive1(nptr) == IVL_DR_HiZ))
+			continue;
+		  if (ivl_nexus_ptr_log(nptr)
+		      && ivl_logic_type(ivl_nexus_ptr_log(nptr)) == IVL_LO_TRIREG)
+			continue;
+		  total += 1;
+	    }
+      }
+
+      char**driver_labels = total ? malloc(total*sizeof(char*)) : 0;
+      if (total && !driver_labels)
+	    return 0;
+
+      k = 0;
+      for (m = 0 ; m < nmembers ; m += 1) {
+	    for (idx = 0 ; idx < ivl_nexus_ptrs(members[m]) ; idx += 1) {
+		  ivl_nexus_ptr_t nptr = ivl_nexus_ptr(members[m], idx);
+		  if (ivl_nexus_ptr_switch(nptr))
+			continue;
+		  if ((ivl_nexus_ptr_drive0(nptr) == IVL_DR_HiZ)
+		      && (ivl_nexus_ptr_drive1(nptr) == IVL_DR_HiZ))
+			continue;
+		  if (ivl_nexus_ptr_log(nptr)
+		      && ivl_logic_type(ivl_nexus_ptr_log(nptr)) == IVL_LO_TRIREG)
+			continue;
+		  driver_labels[k++] = draw_net_input_drive(members[m], nptr);
+	    }
+      }
+      assert(k == total);
+
+      const char*mangled = vvp_mangle_id(ivl_scope_name(resolver));
+      note_td_reference(mangled);
+
+      snprintf(result, sizeof result, "RS_%p", nex);
+      fprintf(vvp_out, "%s .ufunc/resolv%s TD_%s, %u",
+	      result, resolver_type, mangled,
+	      ivl_signal_width(return_sig));
+      for (idx = 0 ; idx < total ; idx += 1) {
+	    fprintf(vvp_out, ", %s", driver_labels[idx]);
+	    free(driver_labels[idx]);
+      }
+      /* As above: an empty driver list uses the activation sentinel. */
+      if (total == 0)
+	    fprintf(vvp_out, ", E_0x0");
+      fprintf(vvp_out, " (v%p_0) S_%p;\n", formal_sig, resolver);
+      free(driver_labels);
+
+      /* Record the shared label on every member port. */
+      for (m = 0 ; m < nmembers ; m += 1) {
+	    struct vvp_nexus_data*md = (struct vvp_nexus_data*)
+		  ivl_nexus_get_private(members[m]);
+	    if (!md) {
+		  md = new_nexus_data();
+		  ivl_nexus_set_private(members[m], md);
+	    }
+	    assert(!md->union_resolver);
+	    md->union_resolver = strdup(result);
+	    if (!md->union_resolver)
+		  return 0;
+      }
+      return strdup(result);
+}
+
 static void draw_net_input_x(ivl_nexus_t nex,
 			     struct vvp_nexus_data*nex_data)
 {
@@ -1139,6 +1330,52 @@ static void draw_net_input_x(ivl_nexus_t nex,
 	    }
 
 	    if (user_resolver) {
+		  /*
+		   * Union resolution across an always-on tran island
+		   * (IEEE 1800-2023 28.8/4.9.5): when this port belongs to
+		   * an island of unconditional tran switches whose nets all
+		   * share this resolution function, the resolver must see
+		   * the drivers of every net in the island as if they were
+		   * one net. Emit a single shared resolver over the union
+		   * of the drivers and let every island port take its
+		   * output as its one driver. A sibling port drawn earlier
+		   * has already recorded the shared label for us.
+		   */
+		  const char*union_rs = nex_data->union_resolver;
+
+		  if (!union_rs
+		      && island && !island_input_flag && !trireg
+		      && signal_data_type_of_nexus(nex) == IVL_VT_LOGIC
+		      && !find_modpath(nex)) {
+			ivl_nexus_t*members = 0;
+			unsigned nmembers = 0;
+			if (union_tran_island_ok(nex, island, user_resolver,
+						 width_of_nexus(nex),
+						 &members, &nmembers)) {
+			      union_rs = draw_union_tran_resolver(nex,
+								  user_resolver,
+								  resolver_type,
+								  formal_sig,
+								  return_sig,
+								  members,
+								  nmembers);
+			      free(members);
+			}
+		  }
+		  if (union_rs) {
+			/* Downstream sees the resolver output as the one
+			 * effective driver, without drive strength. */
+			nex_data->drivers_count = 1;
+			nex_data->flags &= ~VVP_NEXUS_DATA_STR;
+			nex_private = draw_island_port(island,
+						       island_input_flag,
+						       nex, nex_data,
+						       union_rs, 0);
+			assert(nex_data->net_input == 0);
+			nex_data->net_input = nex_private;
+			return;
+		  }
+
 		  const char*mangled =
 			vvp_mangle_id(ivl_scope_name(user_resolver));
 		  note_td_reference(mangled);
