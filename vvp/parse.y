@@ -429,11 +429,21 @@ statement
      dynamic-array formal. Unlike ordinary .ufunc, the two lists therefore
      intentionally have different cardinalities. */
   | T_LABEL K_UFUNC_RESOLV_REAL T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11); }
+      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, 0, 0); }
   | T_LABEL K_UFUNC_RESOLV_VEC2 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true); }
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true, 0, 0); }
   | T_LABEL K_UFUNC_RESOLV_VEC4 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false); }
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false, 0, 0); }
+
+  /* A union resolver (IEEE 1800 4.9.5 across the enabled switches of a
+     tran island) carries the island label and the island endpoint port
+     labels after the resolver symbol. */
+  | T_LABEL K_UFUNC_RESOLV_REAL T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, $13.cnt, $13.vect); }
+  | T_LABEL K_UFUNC_RESOLV_VEC2 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true, $13.cnt, $13.vect); }
+  | T_LABEL K_UFUNC_RESOLV_VEC4 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false, $13.cnt, $13.vect); }
 
   /* Resolver statements are very much like functors. They are
      compiled to functors of a different mode. */
@@ -2306,5 +2316,7 @@ int compile_design(const char*path)
 
       int rc = yyparse();
       fclose(yyin);
+      if (rc == 0)
+	    compile_link_island_resolvers();
       return rc;
 }

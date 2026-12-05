@@ -23,6 +23,7 @@
 # include  "symbols.h"
 # include  "codes.h"
 # include  "ufunc.h"
+# include  "vvp_island.h"
 # include  "vvp_darray.h"
 # include  "vvp_net_sig.h"
 # include  "vthread.h"
@@ -39,6 +40,18 @@
 #ifdef __MINGW32__
 #include <windows.h>
 #endif
+
+namespace {
+/* Union resolvers (IEEE 1800 4.9.5) that deliver their result to the
+   endpoints of a tran island. The island and its ports are only known
+   after every record has been defined, so binding is deferred. */
+struct deferred_island_resolver_s {
+      ufunc_core*core;
+      std::string island;
+      std::vector<std::string> ports;
+};
+std::vector<deferred_island_resolver_s> deferred_island_resolvers;
+}
 
 class ufunc_real : public ufunc_core {
    public:
@@ -290,6 +303,70 @@ void ufunc_core::activate_resolver_without_drivers()
       invoke_thread_();
 }
 
+/*
+ * A union resolver implements IEEE 1800 4.9.5 across the enabled
+ * switches of a tran island: the user-defined nets joined by the
+ * enabled switches resolve as if they were a single net. The target
+ * emits one union resolver record per electrically connected component
+ * of the island; each takes the union of that component's nets'
+ * original drivers as inputs and delivers its result to the component's
+ * island endpoints. The island then merges that value with the
+ * endpoints' own inputs (vvp_island_port::set_injection), so nets
+ * behind disabled switches still resolve from their own drivers.
+ */
+void ufunc_core::set_island_result(vvp_island*island,
+				   const char*const*ports, unsigned count)
+{
+      island_ = island;
+      for (unsigned idx = 0 ; idx < count ; idx += 1) {
+	    vvp_net_t*net = island->find_port(ports[idx]);
+	    if (net == 0) {
+		  fprintf(stderr, "vvp error: cannot find island port `%s'\n",
+			  ports[idx]);
+		  compile_errors += 1;
+		  continue;
+	    }
+	    auto*fun = dynamic_cast<vvp_island_port*>(net->fun);
+	    assert(fun);
+	    fun->set_union_resolver();
+	    island_ports_.push_back(net);
+      }
+}
+
+void ufunc_core::inject_island_vec4_(const vvp_vector4_t&val)
+{
+      if (island_ports_.empty()) {
+	    propagate_vec4(val);
+	    return;
+      }
+      for (vvp_net_t*net : island_ports_) {
+	    auto*fun = dynamic_cast<vvp_island_port*>(net->fun);
+	    assert(fun);
+	    /* The resolver result has no drive strength; deliver it at
+	       the default strength used for logic on island ports. */
+	    const vvp_vector8_t vec8 (val, 5, 5);
+	    fun->set_injection(island_channel::visible, this, vec8);
+      }
+}
+
+void ufunc_core::inject_island_real_(double val)
+{
+      if (island_ports_.empty()) {
+	    propagate_real(val);
+	    return;
+      }
+      for (vvp_net_t*net : island_ports_) {
+	    auto*fun = dynamic_cast<vvp_island_port*>(net->fun);
+	    assert(fun);
+	    /* The vector8 domain has no real encoding; a real union
+	       resolver result is delivered as X at the endpoints. */
+	    vvp_vector8_t vec8 (fun->invalue.size());
+	    for (unsigned idx = 0 ; idx < vec8.size() ; idx += 1)
+		  vec8.set_bit(idx, vvp_scalar_t(BIT4_X, 7, 7));
+	    fun->set_injection(island_channel::visible, this, vec8);
+      }
+}
+
 ufunc_vec4::ufunc_vec4(unsigned ow, vvp_net_t*ptr,
 		       unsigned ninputs, unsigned nports, vvp_net_t**ports,
 		       vvp_code_t start_address,
@@ -304,8 +381,34 @@ ufunc_vec4::~ufunc_vec4()
 {
 }
 
+bool ufunc_core::finish_island_vec4_(void)
+{
+      if (! island_bound())
+	    return false;
+      assert(thread_);
+      vvp_vector4_t val = vthread_get_vec4_stack(thread_, 0);
+      vthread_pop_vec4(thread_, 1);
+      inject_island_vec4_(val);
+      thread_ = 0;
+      return true;
+}
+
+bool ufunc_core::finish_island_real_(void)
+{
+      if (! island_bound())
+	    return false;
+      assert(thread_);
+      double val = vthread_get_real_stack(thread_, 0);
+      vthread_pop_real(thread_, 1);
+      inject_island_real_(val);
+      thread_ = 0;
+      return true;
+}
+
 void ufunc_vec4::finish_thread()
 {
+      if (finish_island_vec4_())
+	    return;
       finish_thread_vec4_();
 }
 
@@ -325,6 +428,8 @@ ufunc_real::~ufunc_real()
 
 void ufunc_real::finish_thread()
 {
+      if (finish_island_real_())
+	    return;
       finish_thread_real_();
 }
 
@@ -480,10 +585,13 @@ void compile_ufunc_vec4(char*label, char*code, unsigned wid,
       free(portv);
 }
 
+/* The island list (if present) holds the island label first, followed
+   by the labels of the island endpoint ports of the union resolver. */
 static void compile_ufunc_resolver_(char*label, char*code, unsigned wid,
 		   unsigned argc, struct symb_s*argv,
 		   unsigned portc, struct symb_s*portv,
 		   char*scope_label,
+		   unsigned islandc, struct symb_s*islandv,
 		   ufunc_core::resolver_kind_t resolver_kind)
 {
 	  const bool empty_driver_list = argc == 1
@@ -563,6 +671,25 @@ static void compile_ufunc_resolver_(char*label, char*code, unsigned wid,
 
       exec_code->ufunc_core_ptr = fcore;
       reap_code->ufunc_core_ptr = fcore;
+
+      if (islandc > 0) {
+	    /* Union resolver for the user-defined nets joined by the
+	       switches of a tran island (IEEE 1800 4.9.5). Defer finding
+	       the island (and binding the endpoint ports) until the link
+	       phase, when every .island record has been defined. */
+	    std::string island_name (islandv[0].text);
+	    free(islandv[0].text);
+	    std::vector<std::string> port_names;
+	    port_names.reserve(islandc - 1);
+	    for (unsigned idx = 1 ; idx < islandc ; idx += 1) {
+		  port_names.push_back(islandv[idx].text);
+		  free(islandv[idx].text);
+	    }
+	    free(islandv);
+	    deferred_island_resolvers.push_back(
+		  deferred_island_resolver_s{ fcore, island_name, port_names });
+      }
+
       if (empty_driver_list)
 	    fcore->activate_resolver_without_drivers();
       else
@@ -572,13 +699,41 @@ static void compile_ufunc_resolver_(char*label, char*code, unsigned wid,
       free(portv);
 }
 
+/*
+ * Bind the island endpoints of every union resolver deferred above.
+ * The link phase calls this once all records (and so all islands and
+ * island ports) have been defined.
+ */
+void compile_link_island_resolvers(void)
+{
+      for (auto&deferred : deferred_island_resolvers) {
+	    vvp_island*use_island = compile_find_island(deferred.island.c_str());
+	    if (use_island == 0) {
+		  fprintf(stderr, "vvp error: cannot find island `%s'\n",
+			  deferred.island.c_str());
+		  compile_errors += 1;
+	    } else {
+		  std::vector<const char*> port_names;
+		  port_names.reserve(deferred.ports.size());
+		  for (const auto&port : deferred.ports)
+			port_names.push_back(port.c_str());
+		  deferred.core->set_island_result(use_island,
+						    port_names.data(),
+						    port_names.size());
+	    }
+      }
+      deferred_island_resolvers.clear();
+}
+
 void compile_ufunc_resolver_vec4(char*label, char*code, unsigned wid,
 		   unsigned argc, struct symb_s*argv,
 		   unsigned portc, struct symb_s*portv,
-		   char*scope_label, bool two_state)
+		   char*scope_label, bool two_state,
+		   unsigned islandc, struct symb_s*islandv)
 {
       compile_ufunc_resolver_(label, code, wid, argc, argv, portc, portv,
-			      scope_label, two_state
+			      scope_label, islandc, islandv,
+			      two_state
 				? ufunc_core::RESOLVER_VEC2
 				: ufunc_core::RESOLVER_VEC4);
 }
@@ -586,10 +741,12 @@ void compile_ufunc_resolver_vec4(char*label, char*code, unsigned wid,
 void compile_ufunc_resolver_real(char*label, char*code, unsigned wid,
 		   unsigned argc, struct symb_s*argv,
 		   unsigned portc, struct symb_s*portv,
-		   char*scope_label)
+		   char*scope_label,
+		   unsigned islandc, struct symb_s*islandv)
 {
       compile_ufunc_resolver_(label, code, wid, argc, argv, portc, portv,
-			      scope_label, ufunc_core::RESOLVER_REAL);
+			      scope_label, islandc, islandv,
+			      ufunc_core::RESOLVER_REAL);
 }
 #ifdef CHECK_WITH_VALGRIND
 static std::map<ufunc_core*, bool> ufunc_map;

@@ -105,6 +105,7 @@ void draw_switch_in_scope(ivl_switch_t sw)
 
       nex_b = ivl_switch_b(sw);
       assert(nex_b);
+      note_island_switch_edge(island, nex_a, nex_b);
       str_b = draw_island_net_input(island, nex_b);
 
       enable = ivl_switch_enable(sw);

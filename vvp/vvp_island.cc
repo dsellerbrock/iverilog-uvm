@@ -62,6 +62,22 @@ vvp_vector8_t island_get_input(vvp_net_t*net, island_channel channel,
       for (const auto&inj : fun->injections(channel)) {
 	    if (inj.first == exclude || inj.second.size() == 0)
 		  continue;
+	    if (fun->union_resolver()) {
+		    /* The union resolver of an IEEE 1800 4.9.5 user nettype has
+		       already resolved the combined drivers of the component of
+		       joined nets this port belongs to. Deliver its result in
+		       place of the port input while any branch of the port
+		       conducts; otherwise the port's own per-net resolver
+		       result passes through. */
+		    bool conducting = false;
+		    for (vvp_island_branch*cur = fun->island()->branches()
+			 ; cur && !conducting ; cur = cur->next_branch)
+			  conducting = (cur->a == net || cur->b == net)
+			      && cur->enabled();
+		    if (conducting)
+			  val = inj.second;
+		    continue;
+	    }
 	    if (val.size() == 0)
 		  val = inj.second;
 	    else if (val.size() == inj.second.size())

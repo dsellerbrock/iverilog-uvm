@@ -92,6 +92,14 @@ extern int draw_func_definition(ivl_scope_t scope);
 extern void note_td_reference(const char*label);
 extern void note_td_definition(const char*label);
 extern void emit_td_stub_definitions(void);
+/* Emit the union resolver records (IEEE 1800 4.9.5) for user-defined
+   nettypes joined by tran islands. Called once, after all scopes and
+   islands have been drawn. */
+extern void draw_island_union_resolvers(void);
+/* Record the switch terminals of an island so the union resolver
+   records can be grouped into the island's connected components. */
+extern void note_island_switch_edge(ivl_island_t island, ivl_nexus_t nex_a,
+				    ivl_nexus_t nex_b);
 
 /* DPI export (IEEE 1800-2017 35.5): collect exported SV subroutines while
    drawing scopes, then emit the runtime :export_dpi directives and a
