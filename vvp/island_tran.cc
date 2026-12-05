@@ -63,6 +63,7 @@ struct vvp_island_branch_tran : public vvp_island_branch {
       bool rerun_test_enabled(bool use_scratch = false);
       void run_resolution(island_channel channel);
       void run_output(vvp_net_t*released);
+      bool enabled() const override { return state == tran_enabled; }
 
       vvp_net_t*en;
       unsigned width, part, offset;

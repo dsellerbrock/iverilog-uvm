@@ -244,6 +244,237 @@ static struct vvp_nexus_data*new_nexus_data(void)
       return data;
 }
 
+/*
+ * Union resolver records (IEEE 1800 4.9.5). When user-defined nettype
+ * nets join through tran switches, the nets joined by the enabled
+ * switches resolve as if they were a single net, so the user resolver
+ * must see the union of the original drivers of the endpoint nets of
+ * each electrically connected component. The endpoints register here
+ * while their net inputs are drawn; draw_island_union_resolvers()
+ * groups them into components over the island's switch terminals and
+ * emits one union record per component after all drawing is done, so
+ * that every driver and port label it references is defined.
+ */
+struct union_port_data {
+      ivl_nexus_t nex;
+      char*port;
+      char**labels;
+      unsigned count, alloc;
+};
+
+struct union_island_data {
+      ivl_island_t island;
+      ivl_scope_t resolver;
+      ivl_signal_t formal_sig;
+      ivl_signal_t return_sig;
+      struct union_port_data*ports;
+      unsigned port_count, port_alloc;
+};
+
+/* The switch terminals of each island, so the union endpoints can be
+   grouped into the electrically connected components of the island. */
+struct island_switch_edge {
+      ivl_island_t island;
+      ivl_nexus_t a, b;
+};
+
+static struct union_island_data*union_islands;
+static unsigned union_island_count, union_island_alloc;
+static struct island_switch_edge*island_edges;
+static unsigned island_edge_count, island_edge_alloc;
+
+void note_island_switch_edge(ivl_island_t island, ivl_nexus_t nex_a,
+			     ivl_nexus_t nex_b)
+{
+      if (island_edge_count >= island_edge_alloc) {
+	    island_edge_alloc = island_edge_alloc ? 2*island_edge_alloc : 16;
+	    island_edges = realloc(island_edges,
+				   island_edge_alloc*sizeof(*island_edges));
+	    assert(island_edges);
+      }
+      island_edges[island_edge_count].island = island;
+      island_edges[island_edge_count].a = nex_a;
+      island_edges[island_edge_count].b = nex_b;
+      island_edge_count += 1;
+}
+
+static void union_port_add_driver(struct union_port_data*pdat,
+				  const char*label)
+{
+      unsigned idx;
+      for (idx = 0 ; idx < pdat->count ; idx += 1)
+	    if (strcmp(pdat->labels[idx], label) == 0)
+		  return;
+      if (pdat->count >= pdat->alloc) {
+	    pdat->alloc = pdat->alloc ? 2*pdat->alloc : 8;
+	    pdat->labels = realloc(pdat->labels, pdat->alloc*sizeof(*pdat->labels));
+	    assert(pdat->labels);
+      }
+      pdat->labels[pdat->count] = strdup(label);
+      pdat->count += 1;
+}
+
+static void note_union_endpoint(ivl_island_t island, ivl_scope_t resolver,
+				ivl_signal_t formal_sig, ivl_signal_t return_sig,
+				ivl_nexus_t nex, const char*port,
+				char**driver_labels, unsigned ndrivers)
+{
+      struct union_island_data*data = 0;
+      struct union_port_data*pdat;
+      unsigned idx;
+
+      for (idx = 0 ; idx < union_island_count ; idx += 1)
+	    if (union_islands[idx].island == island) {
+		  data = &union_islands[idx];
+		  break;
+	    }
+      if (data == 0) {
+	    if (union_island_count >= union_island_alloc) {
+		  union_island_alloc = union_island_alloc ? 2*union_island_alloc : 8;
+		  union_islands = realloc(union_islands,
+					   union_island_alloc*sizeof(*union_islands));
+		  assert(union_islands);
+	    }
+	    data = &union_islands[union_island_count];
+	    data->island = island;
+	    data->resolver = resolver;
+	    data->formal_sig = formal_sig;
+	    data->return_sig = return_sig;
+	    data->ports = 0;
+	    data->port_count = data->port_alloc = 0;
+	    union_island_count += 1;
+      }
+      if (data->port_count >= data->port_alloc) {
+	    data->port_alloc = data->port_alloc ? 2*data->port_alloc : 4;
+	    data->ports = realloc(data->ports, data->port_alloc*sizeof(*data->ports));
+	    assert(data->ports);
+      }
+      pdat = &data->ports[data->port_count];
+      pdat->nex = nex;
+      pdat->port = strdup(port);
+      pdat->labels = 0;
+      pdat->count = pdat->alloc = 0;
+      data->port_count += 1;
+      for (idx = 0 ; idx < ndrivers ; idx += 1)
+	    union_port_add_driver(pdat, driver_labels[idx]);
+}
+
+static unsigned union_find_root(unsigned*root, unsigned idx)
+{
+      while (root[idx] != idx) {
+	    root[idx] = root[root[idx]];
+	    idx = root[idx];
+      }
+      return idx;
+}
+
+static void union_add_label(char***labels, unsigned*count, unsigned*alloc,
+			    const char*label)
+{
+      unsigned idx;
+      for (idx = 0 ; idx < *count ; idx += 1)
+	    if (strcmp((*labels)[idx], label) == 0)
+		  return;
+      if (*count >= *alloc) {
+	    *alloc = *alloc ? 2**alloc : 8;
+	    *labels = realloc(*labels, *alloc*sizeof(**labels));
+	    assert(*labels);
+      }
+      (*labels)[*count] = strdup(label);
+      *count += 1;
+}
+
+void draw_island_union_resolvers(void)
+{
+      unsigned idx;
+      for (idx = 0 ; idx < union_island_count ; idx += 1) {
+	    struct union_island_data*data = &union_islands[idx];
+	    const char*resolver_type;
+	    unsigned jdx, kdx;
+
+	      /* Real resolvers have no vector8 union encoding; the per-net
+	       * resolver records keep their ordinary behavior. */
+	    switch (ivl_signal_data_type(data->return_sig)) {
+		case IVL_VT_LOGIC:
+		  resolver_type = "/vec4";
+		  break;
+		case IVL_VT_BOOL:
+		  resolver_type = "/vec2";
+		  break;
+		default:
+		  continue;
+	    }
+
+	    /* IEEE 1800 4.9.5 treats the user nets joined by an enabled
+	     * switch as one net, but switches of one island that are not
+	     * connected to each other stay electrically separate. Group the
+	     * island's union endpoints into connected components over the
+	     * island's switch terminals, and emit one union resolver record
+	     * per component with the union of that component's original
+	     * drivers and endpoints. */
+	    unsigned*root = malloc(data->port_count*sizeof(*root));
+	    assert(root);
+	    for (jdx = 0 ; jdx < data->port_count ; jdx += 1)
+		  root[jdx] = jdx;
+	    for (kdx = 0 ; kdx < island_edge_count ; kdx += 1) {
+		  int ia = -1, ib = -1;
+		  unsigned ra, rb;
+		  if (island_edges[kdx].island != data->island)
+			continue;
+		  for (jdx = 0 ; jdx < data->port_count ; jdx += 1) {
+			if (data->ports[jdx].nex == island_edges[kdx].a)
+			      ia = jdx;
+			if (data->ports[jdx].nex == island_edges[kdx].b)
+			      ib = jdx;
+		  }
+		  if (ia < 0 || ib < 0 || ia == ib)
+			continue;
+		  ra = union_find_root(root, ia);
+		  rb = union_find_root(root, ib);
+		  if (ra != rb)
+			root[ra] = rb;
+	    }
+
+	    for (jdx = 0 ; jdx < data->port_count ; jdx += 1) {
+		  char**labels = 0;
+		  unsigned count = 0, alloc = 0;
+		  if (union_find_root(root, jdx) != jdx)
+			continue;
+		  for (kdx = 0 ; kdx < data->port_count ; kdx += 1) {
+			unsigned mdx;
+			if (union_find_root(root, kdx) != jdx)
+			      continue;
+			for (mdx = 0 ; mdx < data->ports[kdx].count ; mdx += 1)
+			      union_add_label(&labels, &count, &alloc,
+					      data->ports[kdx].labels[mdx]);
+		  }
+		  fprintf(vvp_out, "RSU_%p_%u .ufunc/resolv%s TD_%s, %u",
+			  data->island, jdx, resolver_type,
+			  vvp_mangle_id(ivl_scope_name(data->resolver)),
+			  ivl_signal_width(data->return_sig));
+		  for (kdx = 0 ; kdx < count ; kdx += 1)
+			fprintf(vvp_out, ", %s", labels[kdx]);
+		      /* The empty driver list uses the same activation
+		       * sentinel as the per-net resolver records. */
+		  if (count == 0)
+			fprintf(vvp_out, ", E_0x0");
+		      /* The trailing island label and island port labels bind
+		       * this resolver to the component's endpoints at link
+		       * time. */
+		  fprintf(vvp_out, " (v%p_0) S_%p, I%p",
+			  data->formal_sig, data->resolver, data->island);
+		  for (kdx = 0 ; kdx < data->port_count ; kdx += 1)
+			if (union_find_root(root, kdx) == jdx)
+			      fprintf(vvp_out, ", %s", data->ports[kdx].port);
+		  fprintf(vvp_out, ";\n");
+		  for (kdx = 0 ; kdx < count ; kdx += 1)
+			free(labels[kdx]);
+		  free(labels);
+	    }
+	    free(root);
+      }
+}
+
 static int nexus_drive_is_strength_aware(ivl_nexus_ptr_t nptr)
 {
       ivl_net_logic_t logic;
@@ -1404,10 +1635,17 @@ static void draw_net_input_x(ivl_nexus_t nex,
 		  fprintf(vvp_out, "RS_%p .ufunc/resolv%s TD_%s, %u",
 			  nex, resolver_type, mangled,
 			  ivl_signal_width(return_sig));
-		  for (idx = 0; idx < ndrivers; idx += 1) {
-			fprintf(vvp_out, ", %s", driver_labels[idx]);
-			free(driver_labels[idx]);
-		  }
+		      /* Register this net as an island union-resolver endpoint while
+	       * the original driver labels below are still live. */
+	    if (island && !island_input_flag) {
+		  char port_label[64];
+		  snprintf(port_label, sizeof port_label, "p%p", nex);
+		  note_union_endpoint(island, user_resolver, formal_sig,
+				      return_sig, nex, port_label,
+				      driver_labels, ndrivers);
+	    }
+	  for (idx = 0; idx < ndrivers; idx += 1)
+		fprintf(vvp_out, ", %s", driver_labels[idx]);
 		  /* The VVP grammar requires a symbol list. Use its existing
 		   * time-zero activation sentinel to represent an empty driver list;
 		   * the runtime treats it as an activation, not a driver value. */
@@ -1415,6 +1653,8 @@ static void draw_net_input_x(ivl_nexus_t nex,
 			fprintf(vvp_out, ", E_0x0");
 		  fprintf(vvp_out, " (v%p_0) S_%p;\n", formal_sig,
 			  user_resolver);
+		  for (idx = 0; idx < ndrivers; idx += 1)
+			free(driver_labels[idx]);
 		  free(driver_labels);
 
 		    /* Downstream net declarations see the resolver output as their
