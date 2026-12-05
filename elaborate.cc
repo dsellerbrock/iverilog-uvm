@@ -29321,6 +29321,110 @@ static bool event_expr_needs_size_observer_(const NetExpr*expr)
 	  && event_expr_has_darray_size_(expr);
 }
 
+/* IEEE 1800-2017/2023 14.15: in an event control such as
+ * @(posedge d[index]) the dynamic index is evaluated once when the event
+ * control executes; a later change of the index must not redirect the wait.
+ * The observer recipe re-evaluates the whole expression on every input
+ * occurrence, which would re-read the index, so give such expressions a
+ * per-waiter frozen observer. Eligibility is limited to expressions built
+ * from signal reads, constants, concatenations, binary operators, and
+ * bit/part selects, and requires at least one select with a non-constant
+ * index. Anything else (functions, properties, objects, ...) keeps the
+ * established handling. */
+static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
+{
+      if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr)) {
+	    if (!event_expr_select_freeze_scan_(sel->sub_expr(), dynamic))
+		  return false;
+	    const NetExpr*index = sel->select();
+	    if (!index)
+		  return true;
+	    if (dynamic_cast<const NetEConst*>(index))
+		  return true;
+	    if (!event_expr_select_freeze_scan_(index, dynamic))
+		  return false;
+	    dynamic = true;
+	    return true;
+      }
+      if (const NetEBinary*bin = dynamic_cast<const NetEBinary*>(expr))
+	    return event_expr_select_freeze_scan_(bin->left(), dynamic)
+		&& event_expr_select_freeze_scan_(bin->right(), dynamic);
+      if (const NetEConcat*cat = dynamic_cast<const NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  if (!event_expr_select_freeze_scan_(cat->parm(cur), dynamic))
+			return false;
+	    return true;
+      }
+      return dynamic_cast<const NetEConst*>(expr)
+	  || dynamic_cast<const NetESignal*>(expr);
+}
+
+static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
+{
+      bool dynamic_index = false;
+      return event_expr_select_freeze_scan_(expr, dynamic_index)
+	  && dynamic_index;
+}
+
+/* IEEE 1800-2017/2023 14.15 freeze eligibility: a single-bit integral
+ * expression whose top level is a select with a dynamic index. Expressions
+ * with class-property or VIF-member dependencies keep their established
+ * observer paths, and unqualified (ANYEDGE) controls keep the ordinary
+ * value-change semantics of 9.4.2. */
+static bool event_expr_freeze_edge_observer_(const NetExpr*expr)
+{
+      if (!dynamic_cast<const NetESelect*>(expr))
+	    return false;
+      if (expr->expr_width() != 1)
+	    return false;
+      ivl_variable_type_t et = expr->expr_type();
+      if (et != IVL_VT_BOOL && et != IVL_VT_LOGIC)
+	    return false;
+      if (has_class_property_mutation_dep_(expr))
+	    return false;
+      std::vector<vif_member_path_t>vif_paths;
+      collect_vif_member_paths_(expr, vif_paths);
+      if (!vif_paths.empty())
+	    return false;
+      return event_expr_needs_select_freeze_observer_(expr);
+}
+
+/* Wrap each non-constant select index in a freeze marker so the recipe
+ * evaluates the index once for the waiter and replays the frozen value. */
+static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
+{
+      if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
+	    if (sel->sub_expr())
+		  event_expr_freeze_dynamic_selects_(
+			const_cast<NetExpr*>(sel->sub_expr()), slot);
+	    const NetExpr*index = sel->select();
+	    if (index && !dynamic_cast<const NetEConst*>(index)) {
+		  NetESFunc*freeze = new NetESFunc(
+			"$ivl_event_select_freeze", index->expr_type(),
+			index->expr_width(), 2);
+		  freeze->parm(0, new NetEConst(verinum(static_cast<uint64_t>(slot), 32)));
+		  /* set_select() deletes the old index, so the freeze
+		   * function keeps a copy it owns (IEEE 1800 14.15). */
+		  freeze->parm(1, index->dup_expr());
+		  sel->set_select(freeze);
+		  slot += 1;
+	    }
+	    return;
+      }
+      if (NetEBinary*bin = dynamic_cast<NetEBinary*>(expr)) {
+	    event_expr_freeze_dynamic_selects_(
+		  const_cast<NetExpr*>(bin->left()), slot);
+	    event_expr_freeze_dynamic_selects_(
+		  const_cast<NetExpr*>(bin->right()), slot);
+	    return;
+      }
+      if (NetEConcat*cat = dynamic_cast<NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  event_expr_freeze_dynamic_selects_(
+			const_cast<NetExpr*>(cat->parm(cur)), slot);
+      }
+}
+
 /* Retain each elaborated leaf for the shared or independent wait path. */
 static void prepare_event_leaf_(Design*des, NetScope*scope,
 			const LineInfo&loc, const PEEvent*event,
@@ -30733,11 +30837,26 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
     }
 
 	    /* IEEE 1800-2017/2023 9.4.2: each input can request reevaluation.
-	     * The observer applies the qualifier to the resulting value. */
-	    if (gn_system_verilog() && event_expr_needs_size_observer_(tmp)) {
+	     * The observer applies the qualifier to the resulting value.
+	     * IEEE 1800-2017/2023 14.15: a dynamic select index in the event
+	     * expression is evaluated once when the event control executes,
+	     * so route those expressions through the observer with frozen
+	     * index values instead of re-reading the index on each occurrence. */
+	    PEEvent::edge_t freeze_edge = expr_[idx]->type();
+	    bool select_freeze = gn_system_verilog()
+		&& (freeze_edge == PEEvent::POSEDGE
+		    || freeze_edge == PEEvent::NEGEDGE
+		    || freeze_edge == PEEvent::EDGE)
+		&& event_expr_freeze_edge_observer_(tmp);
+	    if (gn_system_verilog() && (event_expr_needs_size_observer_(tmp)
+					|| select_freeze)) {
 		  unique_ptr<NexusSet>sources(tmp->nex_input(
 			true, expr_has_user_function_call_(tmp)));
 		  if (sources) {
+			if (select_freeze) {
+			      unsigned slot = 0;
+			      event_expr_freeze_dynamic_selects_(tmp, slot);
+			}
 			PEEvent::edge_t edge = expr_[idx]->type();
 			NetEvProbe::edge_t observer_edge =
 			      edge == PEEvent::POSEDGE ? NetEvProbe::POSEDGE

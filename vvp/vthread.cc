@@ -397,6 +397,10 @@ struct event_expr_observer_s {
       vvp_fun_edge::edge_t edge;
       std::vector<event_expr_vif_source_s>vif_sources;
       std::vector<vvp_net_t*>vif_relays;
+      /* IEEE 1800-2017/2023 14.15: frozen dynamic select indices. The index
+       * of an indexed event expression is evaluated once when the event
+       * control executes; recipe replays reuse the frozen value. */
+      std::map<unsigned,vvp_vector4_t>frozen_vecs;
       phase_t phase;
       bool have_last;
       bool recipe_failed;
@@ -41298,6 +41302,29 @@ bool of_EVENT_EXPR_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
       else if (value.size() < width)
             value.resize(width, BIT4_X);
       thr->push_vec4(value);
+      return true;
+}
+
+bool of_EVENT_EXPR_FREEZE_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->event_expr_recipe_observer)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/v executed outside an event recipe");
+      if (thr->vec4_stack_size() == 0)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/v has no value to freeze");
+      /* IEEE 1800-2017/2023 14.15: the first evaluation stores the dynamic
+       * select index for the lifetime of the wait; every later recipe
+       * replay pushes the frozen value instead of the current one, so the
+       * selected bit cannot be redirected by an index change. The operand
+       * is consumed like any other select index, keeping the recipe stack
+       * balanced for %event/expr/return. */
+      vvp_vector4_t current = thr->pop_vec4();
+      event_expr_observer_s*observer = thr->event_expr_recipe_observer;
+      auto found = observer->frozen_vecs.find(cp->number);
+      if (found == observer->frozen_vecs.end())
+            found = observer->frozen_vecs.emplace(cp->number, current).first;
+      thr->push_vec4(found->second);
       return true;
 }
 

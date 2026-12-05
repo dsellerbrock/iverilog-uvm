@@ -1871,6 +1871,21 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
             return;
       }
 
+      /* IEEE 1800-2017/2023 14.15: a dynamic select index in an event
+       * control is evaluated once when the event control executes. The
+       * event-expression observer recipe replays the frozen index value
+       * on later re-evaluations instead of re-reading the index. */
+      if (strcmp(ivl_expr_name(expr), "$ivl_event_select_freeze") == 0
+          && parm_count == 2) {
+            ivl_expr_t slot = ivl_expr_parm(expr, 0);
+            ivl_expr_t index = ivl_expr_parm(expr, 1);
+            assert(slot && index && ivl_expr_type(slot) == IVL_EX_NUMBER);
+            draw_eval_vec4(index);
+            fprintf(vvp_out, "    %%event/expr/freeze/v %" PRIu64 ";\n",
+                    (uint64_t)ivl_expr_uvalue(slot));
+            return;
+      }
+
       /* Atomic canonicalization for a multidimensional fixed class-property
        * index. Raw index expressions occupy parms 0,4,8,... and are evaluated
        * exactly once, left-to-right. The remaining parms are constant
