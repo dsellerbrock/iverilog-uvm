@@ -35,6 +35,21 @@ static const char* nexus_net_name(ivl_nexus_t nex)
       return "(unnamed net)";
 }
 
+/* IEEE 1800 4.9.5: a conditional switch that connects a user-defined
+ * nettype is off (not X/Z-unknown) when its control is X or Z. Detect
+ * that by the resolution function (or the unresolved-user-nettype mark)
+ * attached to the nets on either side of the switch. */
+static int switch_nexus_user_net(ivl_nexus_t nex)
+{
+      for (unsigned idx = 0 ; idx < ivl_nexus_ptrs(nex) ; idx += 1) {
+	    ivl_signal_t sig = ivl_nexus_ptr_sig(ivl_nexus_ptr(nex, idx));
+	    if (sig && (ivl_signal_resolution_function(sig)
+			|| ivl_signal_attr(sig, "_ivl_udnt_unresolved")))
+		  return 1;
+      }
+      return 0;
+}
+
 /* Print the optional ", \"description\"" operand of a .tran/.tranif record. */
 static void draw_switch_desc(ivl_switch_t sw, const char*kind,
 			     ivl_nexus_t nex_a, ivl_nexus_t nex_b,
@@ -159,6 +174,8 @@ void draw_switch_in_scope(ivl_switch_t sw)
       fprintf(vvp_out, " I%p, %s %s", island, str_a, str_b);
       if (enable) {
 	    fprintf(vvp_out, ", %s", str_e);
+	    if (switch_nexus_user_net(nex_a) || switch_nexus_user_net(nex_b))
+		  fprintf(vvp_out, " .user");
       }
       if (ivl_switch_type(sw) != IVL_SW_TRAN_VP)
 	    draw_switch_desc(sw, switch_kind, nex_a, nex_b, enable);
