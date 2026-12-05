@@ -57,7 +57,8 @@ struct vvp_island_branch_tran : public vvp_island_branch {
 
       vvp_island_branch_tran(vvp_net_t*en__, bool active_high__,
                              unsigned width__, unsigned part__,
-                             unsigned offset__, bool resistive__);
+                             unsigned offset__, bool resistive__,
+                             bool user_net__ = false);
       void run_test_enabled();
       bool rerun_test_enabled(bool use_scratch = false);
       void run_resolution(island_channel channel);
@@ -66,6 +67,9 @@ struct vvp_island_branch_tran : public vvp_island_branch {
       vvp_net_t*en;
       unsigned width, part, offset;
       bool active_high, resistive;
+	// IEEE 1800 4.9.5: a switch that connects user-defined nettypes
+	// is off (not X/Z-unknown) when its control is X or Z.
+      bool user_net;
       tran_state_t state;
       bool evcd_physical = false;
 
@@ -88,9 +92,10 @@ vvp_island_branch_tran::vvp_island_branch_tran(vvp_net_t*en__,
                                                unsigned width__,
                                                unsigned part__,
                                                unsigned offset__,
-                                               bool resistive__)
+                                               bool resistive__,
+                                               bool user_net__)
 : en(en__), width(width__), part(part__), offset(offset__),
-  active_high(active_high__), resistive(resistive__)
+  active_high(active_high__), resistive(resistive__), user_net(user_net__)
 {
       state = en__ ? tran_disabled : tran_enabled;
 }
@@ -560,7 +565,10 @@ void vvp_island_branch_tran::run_test_enabled()
 	    state = active_high ? tran_enabled : tran_disabled;
 	    break;
 	  default:
-	    state = tran_unknown;
+		// IEEE 1800 4.9.5: X/Z control over user-defined nettypes
+		// turns the switch off; for built-in nets the MOS rule
+		// (tran_unknown) applies.
+	    state = user_net ? tran_disabled : tran_unknown;
 	    break;
       }
 }
@@ -592,7 +600,7 @@ bool vvp_island_branch_tran::rerun_test_enabled(bool use_scratch)
 	    state = active_high ? tran_enabled : tran_disabled;
 	    break;
 	  default:
-	    state = tran_unknown;
+	    state = user_net ? tran_disabled : tran_unknown;
 	    break;
       }
 
@@ -740,7 +748,8 @@ void compile_island_tran(char*label)
 }
 
 void compile_island_tranif(int sense, char*island, char*pa, char*pb, char*pe,
-                           bool resistive, char*desc, bool physical)
+                           bool resistive, char*desc, bool physical,
+                           bool user_net)
 {
       vvp_island*use_island = compile_find_island(island);
       free(island);
@@ -766,7 +775,8 @@ void compile_island_tranif(int sense, char*island, char*pa, char*pb, char*pe,
       vvp_island_branch_tran*br = new vvp_island_branch_tran(en,
                                                              sense ? true :
                                                                      false,
-                                                             0, 0, 0, resistive);
+                                                             0, 0, 0, resistive,
+                                                             user_net);
 
       br->desc = desc;
       br->evcd_physical = physical || en || resistive;

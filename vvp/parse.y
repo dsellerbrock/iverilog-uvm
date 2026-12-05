@@ -151,6 +151,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_IODECL
 %token K_SUBSTITUTE K_SUBSTITUTE_V
 %token K_THREAD K_TIMESCALE K_TRAN K_TRAN_PHYSICAL K_TRANIF0 K_TRANIF1 K_TRANVP
+%token K_SWITCH_USER
 %token K_UFUNC_REAL K_UFUNC_VEC4 K_UFUNC_E
 %token K_UFUNC_RESOLV_REAL K_UFUNC_RESOLV_VEC2 K_UFUNC_RESOLV_VEC4
 %token K_UDP K_UDP_C K_UDP_S K_UDP_DELAY
@@ -195,6 +196,7 @@ static bool is_force_release_opcode(const char* name)
 %type <delay_operand> delay_operand
 %type <text> label_opt
 %type <text> tran_desc_opt
+%type <flag> switch_user_opt
 %type <text> modpath_condition_text_opt
 %type <opa>  operand operands operands_opt
 %type <table> udp_table
@@ -1520,11 +1522,11 @@ statement
   | K_RTRAN T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 1, $6); }
 
-  | K_RTRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(0, $2, $4, $5, $7, 1, $8); }
+  | K_RTRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(0, $2, $4, $5, $7, 1, $9, false, $8); }
 
-  | K_RTRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(1, $2, $4, $5, $7, 1, $8); }
+  | K_RTRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(1, $2, $4, $5, $7, 1, $9, false, $8); }
 
   | K_TRAN T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 0, $6); }
@@ -1532,11 +1534,11 @@ statement
   | K_TRAN_PHYSICAL T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 0, $6, true); }
 
-  | K_TRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(0, $2, $4, $5, $7, 0, $8); }
+  | K_TRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(0, $2, $4, $5, $7, 0, $9, false, $8); }
 
-  | K_TRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(1, $2, $4, $5, $7, 0, $8); }
+  | K_TRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(1, $2, $4, $5, $7, 0, $9, false, $8); }
 
   | K_TRANVP T_NUMBER T_NUMBER T_NUMBER ',' T_SYMBOL ',' T_SYMBOL T_SYMBOL ';'
       {
@@ -1849,6 +1851,15 @@ label_opt
 tran_desc_opt
 	: ',' T_STRING { $$ = $2; }
 	|              { $$ = 0; }
+	;
+
+  /* The optional ".user" flag of a conditional switch: the switch
+     connects a user-defined nettype, so an X/Z control turns it off
+     (IEEE 1800 4.9.5) instead of injecting X into both nets. */
+
+switch_user_opt
+	: K_SWITCH_USER { $$ = 1; }
+	|               { $$ = 0; }
 	;
 
 operands_opt
