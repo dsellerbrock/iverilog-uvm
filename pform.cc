@@ -18150,6 +18150,10 @@ static PExpr* sva_logic_reduce_(const struct vlltype&loc, char op,
 
 static PExpr* sva_expand_sampled_let_(PECallFunction*call, bool&found);
 
+/* The global-clock binder retains the unwrapped operand for startup. */
+static const PECallFunction* sva_global_seed_call_ = nullptr;
+static PExpr* sva_global_seed_operand_ = nullptr;
+
 static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				   unsigned inst, unsigned&hist_idx,
 				   std::vector<Statement*>&pre,
@@ -21292,12 +21296,18 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      hist[k] = sva_make_reg_(loc, inst, "hist", hist_idx++,
 						      wide, as_real, arg,
 						      sample_signed);
-				/* Deterministic first-cycle behavior:
-				   histories start at 0, so $stable
-				   compares against 0 rather than the
-				   strict-LRM x default (recorded). */
-			      init.push_back(sva_assign_(loc, hist[k],
-							 sva_bit_(loc, 0)));
+			      /* Global aliases use the operand's value after declaration
+			         initialization, before procedural time-zero writes. */
+			      PExpr*seed = sva_bit_(loc, 0);
+			      if (cf == sva_global_seed_call_) {
+				    delete seed;
+				    seed = sva_clone_expr_(sva_global_seed_operand_);
+				    if (is_rose || is_fell) {
+					  seed = new PEBinary('&', seed, sva_bit_(loc, 1));
+					  FILE_NAME(seed, loc);
+				    }
+			      }
+			      init.push_back(sva_assign_(loc, hist[k], seed));
 			}
 			std::vector<Statement*> shift;
 			for (long k = depth-1 ; k >= 1 ; k -= 1)
@@ -21340,16 +21350,35 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      return old_value;
 			}
 			if (is_rose) {
-			      PEUnary*np = new PEUnary('!', sva_id_(loc, old_reg));
-			      FILE_NAME(np, loc);
-			      PEBLogic*r = new PEBLogic('a', mk_cur(), np);
+			      /* 16.9.3/16.9.4: $rose is the LSB moving to
+				 1 from any non-1 prior sample. Build it
+				 from case comparisons so the result is
+				 two-state even when a sample is 'x or
+				 'z; the logical AND/NOT form propagated
+				 X into the predicate. */
+			      PEBComp*now1 = new PEBComp('E', mk_cur(),
+							 sva_bit_(loc, 1));
+			      FILE_NAME(now1, loc);
+			      PEBComp*was1 = new PEBComp('N',
+							 sva_id_(loc, old_reg),
+							 sva_bit_(loc, 1));
+			      FILE_NAME(was1, loc);
+			      PEBLogic*r = new PEBLogic('a', now1, was1);
 			      FILE_NAME(r, loc);
 			      return r;
 			}
 			if (is_fell) {
-			      PEUnary*nc = new PEUnary('!', mk_cur());
-			      FILE_NAME(nc, loc);
-			      PEBLogic*r = new PEBLogic('a', nc, sva_id_(loc, old_reg));
+			      /* $fell is the LSB moving to 0 from any
+				 non-0 prior sample; case comparisons
+				 keep the result two-state. */
+			      PEBComp*now0 = new PEBComp('E', mk_cur(),
+							 sva_bit_(loc, 0));
+			      FILE_NAME(now0, loc);
+			      PEBComp*was0 = new PEBComp('N',
+							 sva_id_(loc, old_reg),
+							 sva_bit_(loc, 0));
+			      FILE_NAME(was0, loc);
+			      PEBLogic*r = new PEBLogic('a', now0, was0);
 			      FILE_NAME(r, loc);
 			      return r;
 			}
@@ -21880,7 +21909,7 @@ static void pform_capture_procedural_sampled_(
 	    std::vector<Statement*>&init,
 	    sva_sampled_names_t&sampled,
 	    unsigned&live_operands, PEventStatement*sampling_event,
-	    long reactive_past_offset = 0)
+	    long reactive_past_offset = 0, bool global_seed = false)
 {
       PECallFunction*cf = pending.call;
       if (cf->sampled_subst()) return;
@@ -21956,9 +21985,18 @@ static void pform_capture_procedural_sampled_(
 	    live_operands += 1;
 	    source = cf;
       }
+      if (global_seed && !cf->get_parms().empty()
+	  && cf->get_parms()[0].parm) {
+	    sva_global_seed_call_ = dynamic_cast<PECallFunction*>(source);
+	    sva_global_seed_operand_ = cf->get_parms()[0].parm;
+      }
       PExpr*sub = sva_rewrite_sampled_(pending.loc, source, inst, hist_idx,
 					       pre, post, init, true,
 					       reactive_past_offset);
+      if (global_seed) {
+	    sva_global_seed_call_ = nullptr;
+	    sva_global_seed_operand_ = nullptr;
+      }
       if (source != cf && sub != source)
 	    delete source;
       if (sub && sub != cf)
@@ -22201,7 +22239,7 @@ static void pform_make_sampled_history_process_(
 	    const struct vlltype&loc,
 	    const std::vector<PEEvent*>&events,
 	    std::vector<Statement*>&post,
-	    std::vector<Statement*>&init);
+	    std::vector<Statement*>&init, bool global_seed = false);
 
 /* IEEE 1800-2017/2023 17.5: expressions in a checker always_ff body
    (other than its event control) are evaluated from Preponed values. The
@@ -22515,7 +22553,7 @@ static void pform_make_sampled_history_process_(
 	    const struct vlltype&loc,
 	    const std::vector<PEEvent*>&events,
 	    std::vector<Statement*>&post,
-	    std::vector<Statement*>&init)
+	    std::vector<Statement*>&init, bool global_seed)
 {
       std::vector<PEEvent*> evs;
       for (size_t i = 0 ; i < events.size() ; i += 1) {
@@ -22540,11 +22578,17 @@ static void pform_make_sampled_history_process_(
       pform_mark_generated_verification_process_(pp);
       pform_put_behavior_in_scope(pp);
 
-	/* Histories start at 0 so the first tick is deterministic. */
+	/* Global history is seeded before user time-zero processes.
+	   Other samplers keep their existing initialization ordering. */
       if (!init.empty()) {
 	    PProcess*ip = new PProcess(IVL_PR_INITIAL, sva_block_(loc, init));
 	    FILE_NAME(ip, loc);
-	    pform_mark_generated_verification_process_(ip);
+	    if (global_seed) {
+		  pform_generated_verification_scope_t guard;
+		  pform_mark_generated_verification_process_(ip);
+	    } else {
+		  pform_mark_generated_verification_process_(ip);
+	    }
 	    pform_put_behavior_in_scope(ip);
       }
 }
@@ -22559,6 +22603,13 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 {
       if (!cf || !ev || ev->event_expressions().empty())
 	    return;
+      /* The parser constructs this marker for the global-past aliases. */
+      const PECallFunction*clock_call = dynamic_cast<const PECallFunction*>(
+	    ev->event_expressions()[0]->expr());
+      bool global_seed = clock_call && !clock_call->path().package
+	    && clock_call->path().name.size() == 1
+	    && !strcmp(peek_tail_name(clock_call->path().name).str(),
+		       "$global_clock");
       cf->set_sampled_explicit_clock();
       if (cf->sampled_subst())
 	    return;
@@ -22584,7 +22635,7 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 	unsigned live_operands = 0;
 	pform_capture_procedural_sampled_(pending, inst, hist_idx,
 					  pre, post, init, sampled,
-					  live_operands, ev);
+					  live_operands, ev, 0, global_seed);
 	if (live_operands != 0) {
 	      cerr << loc << ": sorry: procedural sampled-value expression has "
 		   << live_operands
@@ -22598,7 +22649,7 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 	pform_enable_procedural_sampled_history_(loc, sampled, init);
 
       pform_make_sampled_history_process_(loc, ev->event_expressions(),
-					  post, init);
+					  post, init, global_seed);
 }
 
 /* Anything still pending when a module closes was written where no
