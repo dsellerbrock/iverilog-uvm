@@ -461,6 +461,13 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
       assert(yylval.text);
       return T_SYMBOL; }
 
+  /* CM<signal,member>: the named declared member of an object variable,
+     resolved by the VPI label resolver to a class-member handle. */
+"CM<"[^,>]*","[.$_a-zA-Z][.$_a-zA-Z0-9_$]*">" {
+      yylval.text = strdup(yytext);
+      assert(yylval.text);
+      return T_SYMBOL; }
+
  "/INPUT"  { return K_PORT_INPUT; }
  "/OUTPUT" { return K_PORT_OUTPUT; }
  "/INOUT"  { return K_PORT_INOUT; }

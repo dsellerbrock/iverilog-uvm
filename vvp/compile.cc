@@ -1545,6 +1545,25 @@ bool vpi_handle_resolv_list_s::resolve(bool mes)
 
 		  val.ptr = vpip_make_vthr_obj_stack(base, strdup(ss));
 		  sym_set_value(sym_vpi, label(), val);
+
+	    } else if (strncmp(label(), "CM<", 3) == 0) {
+		  /* CM<signal_label,member_name>: the named declared member
+		     of an object variable (IEEE 1800-2023 37.79), resolved
+		     through the declared property identity so the member
+		     keeps its own type and value. */
+		  const char*comma = strchr(label() + 3, ',');
+		  const char*close = strrchr(label(), '>');
+		  if (comma && close > comma) {
+			std::string base_label(label() + 3, comma);
+			symbol_value_t base_val
+			      = sym_get_value(sym_vpi, base_label.c_str());
+			if (base_val.ptr) {
+			      std::string member_name(comma + 1, close);
+			      val.ptr = vpip_class_member_by_name(
+				    static_cast<vpiHandle>(base_val.ptr),
+				    member_name.c_str());
+			}
+		  }
 	    }
 
       }
