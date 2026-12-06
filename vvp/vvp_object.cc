@@ -168,11 +168,14 @@ static bool parse_strict_container_layout_(
 {
       vector<vvp_container_layout_kind_t> kinds;
       vector<uint64_t> queue_bounds;
+	// Per-layer associative metadata. An associative layer nested in a
+	// queue/darray chain carries the index and value kind of that layer
+	// only; the layers around it keep the default (no index width).
+      vector<vvp_assoc_layout_t> layer_assoc;
       int fixed_left = 0, fixed_right = 0;
       vvp_fixed_leaf_kind_t fixed_leaf = VVP_FIXED_OBJECT;
       unsigned fixed_width = 0;
       unsigned packed_width = 0;
-      vvp_assoc_layout_t assoc;
       if (!cur || *cur != '!')
             return false;
       ++cur;
@@ -185,15 +188,18 @@ static bool parse_strict_container_layout_(
                         return false;
                   kinds.push_back(VVP_CONTAINER_QUEUE);
                   queue_bounds.push_back(bound);
+                  layer_assoc.push_back(vvp_assoc_layout_t());
             } else if (*cur == 'D') {
                   ++cur;
                   kinds.push_back(VVP_CONTAINER_DARRAY);
                   queue_bounds.push_back(0);
+                  layer_assoc.push_back(vvp_assoc_layout_t());
             } else if (*cur == 'A') {
                   ++cur;
+                  vvp_assoc_layout_t assoc;
                   if (*cur >= '0' && *cur <= '9') {
                         uint64_t width = 0;
-                        if (!kinds.empty() || !parse_layout_uint64_(cur, width)
+                        if (!parse_layout_uint64_(cur, width)
                             || width == 0 || width > UINT_MAX
                             || (*cur != 's' && *cur != 'u'))
                               return false;
@@ -210,6 +216,7 @@ static bool parse_strict_container_layout_(
                   }
                   kinds.push_back(VVP_CONTAINER_ASSOC);
                   queue_bounds.push_back(0);
+                  layer_assoc.push_back(assoc);
             } else if (*cur == 'P') {
                   ++cur;
                   uint64_t width = 0;
@@ -252,6 +259,7 @@ static bool parse_strict_container_layout_(
                   fixed_width = static_cast<unsigned>(width);
                   kinds.push_back(VVP_CONTAINER_FIXED);
                   queue_bounds.push_back(0);
+                  layer_assoc.push_back(vvp_assoc_layout_t());
             } else {
                   return false;
             }
@@ -266,9 +274,16 @@ static bool parse_strict_container_layout_(
 
       if (kinds.empty() || kinds.front() != expected_outer)
             return false;
-      if (assoc.index_width && (kinds.size() != 1
-          || (packed_width && assoc.value_kind != 'b' && assoc.value_kind != 'v')))
-            return false;
+	// An associative layer's index metadata describes that layer alone, so
+	// it may appear at any depth of a queue/darray chain. A packed leaf
+	// width still belongs to a packed integral or vector value only.
+      for (size_t idx = 0; idx < layer_assoc.size(); idx += 1) {
+            if (layer_assoc[idx].index_width
+                && packed_width
+                && layer_assoc[idx].value_kind != 'b'
+                && layer_assoc[idx].value_kind != 'v')
+                  return false;
+      }
       vvp_container_layout_t result;
       for (size_t idx = kinds.size(); idx > 0; --idx) {
             const vvp_container_layout_kind_t kind = kinds[idx-1];
@@ -278,7 +293,7 @@ static bool parse_strict_container_layout_(
             } else {
                   result = std::make_shared<vvp_container_layout_s>(
                         kind, kind == VVP_CONTAINER_QUEUE, queue_bounds[idx-1],
-                        result, packed_width, idx == 1 ? assoc : vvp_assoc_layout_t{});
+                        result, packed_width, layer_assoc[idx-1]);
                   packed_width = 0;
             }
       }

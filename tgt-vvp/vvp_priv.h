@@ -1101,8 +1101,10 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
  * array of one-dimensional fixed arrays ends in F<left>:<right>:<leaf>.
  * The leaf is b<width>, v<width>, or o for two-state, four-state, or object
  * elements. P<width> records the packed typespec's storage width.
- * A class property can append its integral index width and signedness,
- * and the element kind and signedness, to the outer A layer. */
+ * An A layer can append its integral index width and signedness, and
+ * the element kind and signedness: a class property does so on the outer
+ * layer, and a nested A layer (an associative element of a queue or
+ * dynamic array) does so on its own layer. */
 static inline void emit_container_layout_suffix_(ivl_type_t type,
                                                  int class_property)
 {
@@ -1130,7 +1132,14 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                   fputc('D', vvp_out);
             } else if (ivl_type_queue_assoc_compat(cur)) {
                   fputc('A', vvp_out);
-                  const char kind = class_property && cur == type
+                  /* An associative layer nested inside a queue/darray chain
+                   * carries its own index width and value kind: the runtime
+                   * reaches that layer only through this layout (there is no
+                   * separate index record for a nested element), and %p needs
+                   * it to traverse the map (IEEE 1800-2023 21.2.1.6). An
+                   * outer associative declaration keeps its index record from
+                   * the operand text instead. */
+                  const char kind = (class_property && cur == type) || emitted
                         ? assoc_property_value_kind_(cur) : 0;
                   if (kind) {
                         ivl_type_t key = integral_assoc_index_type_(cur);
