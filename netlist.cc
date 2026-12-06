@@ -2988,6 +2988,13 @@ void NetBaseDef::set_proc(NetProc*st)
       proc_ = st;
 }
 
+void NetBaseDef::replace_proc(NetProc*st)
+{
+      assert(proc_ != 0);
+      assert(st != 0);
+      proc_ = st;
+}
+
 void NetBaseDef::release_proc()
 {
       delete proc_;

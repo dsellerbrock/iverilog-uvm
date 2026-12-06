@@ -34656,6 +34656,41 @@ static bool covergroup_end_event_names_task_(
 	return false;
 }
 
+/* IEEE 1800-2017/2023 19.3: a block event may be qualified with the
+   class name (`@@(begin C::m)', `@@(end C::m)'). Resolve the qualified
+   method in the declaring lexical scope with the scoped subroutine
+   lookup; the target must be static and accessible from the scope that
+   declares the covergroup instance. Report a focused diagnostic for
+   every invalid target form. */
+static NetScope* resolve_block_event_method_target_(Design*des,
+						    const LineInfo&loc,
+						    NetScope*use_scope,
+						    const PEIdent*id)
+{
+	const pform_name_t&path = id->path().name;
+	if (path.size() != 2)
+		return nullptr;
+	pform_name_t type_path(1, path.front());
+	NetScope*search_scope = use_scope;
+	if (id->path().package) {
+		search_scope = des->find_package(id->path().package
+						 ->pscope_name());
+		if (!search_scope)
+			return nullptr;
+	}
+	bool illegal_nonstatic = false;
+	NetScope*method = resolve_scoped_class_method_task_(des, use_scope,
+	   search_scope, type_path, path.back().name, 0, 0, 0, 0,
+	   &illegal_nonstatic);
+	/* Unresolvable and non-qualified-target forms are already reported
+	   by the covergroup block-event gate; stay quiet here. */
+	if (!method || illegal_nonstatic)
+		return nullptr;
+	if (!protected_method_accessible_(des, loc, use_scope, method))
+		return nullptr;
+	return method;
+}
+
 /* A same-scope task's normal fall-through is the end block event's
    completion point. Put the sample call in that path so a `disable` or
    `return` that unwinds the task skips it, as required by 19.3. */
@@ -34702,6 +34737,111 @@ static std::vector<NetProc*> elaborate_task_end_samples_(
 		}
 	}
 	return result;
+}
+
+/* IEEE 1800-2017/2023 19.3: a qualified block event (`@@(begin C::m)',
+   `@@(end C::m)') binds after every class body has been elaborated. The
+   coverpoint metadata of a standalone covergroup is completed by
+   netclass_t::elaborate() of the synthesized covergroup class, which runs
+   AFTER the user classes that lexically precede it; lowering the sample
+   call while the target method elaborates would emit a zero-input sample
+   operation. Collect the qualified targets here and wrap the already-built
+   method bodies: the begin samples run before the first statement of the
+   body, and the end samples follow its normal completion path, so an
+   explicit `return` skips them as 19.3 requires. */
+static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
+{
+	if (!scope) return;
+
+	struct pending_samples_t {
+		std::vector<NetProc*> begins;
+		std::vector<NetProc*> ends;
+		const LineInfo*line = nullptr;
+	};
+	std::map<NetScope*, pending_samples_t> pending;
+
+	for (const auto&sig_item : scope->signals_map()) {
+		NetNet*sig = sig_item.second;
+		if (!sig) continue;
+		const netclass_t*cgct = dynamic_cast<const netclass_t*>(
+			sig->net_type());
+		if (!cgct || !cgct->is_covergroup()) continue;
+		const NetScope*cg_scope = cgct->class_scope();
+		const PClass*pcl = cg_scope ? cg_scope->class_pform() : nullptr;
+		if (!pcl || !pcl->type || !pcl->type->is_covergroup_standalone
+		    || pcl->type->covergroups.empty()) continue;
+		const class_type_t::pform_covergroup_t*cgdef =
+			pcl->type->covergroups.front();
+		if (cgdef->sample_events.empty()) continue;
+
+		for (const PEEvent*event : cgdef->sample_events) {
+			if (!event) continue;
+			PEEvent::edge_t edge = event->type();
+			if (edge != PEEvent::BLOCK_BEGIN
+			    && edge != PEEvent::BLOCK_END)
+				continue;
+			const PEIdent*id =
+				dynamic_cast<const PEIdent*>(event->expr());
+			if (!id) continue;
+			NetScope*method = resolve_block_event_method_target_(
+				des, *event, scope, id);
+			if (!method) continue;
+
+			pform_name_t call_path;
+			call_path.push_back(name_component_t(sig->name()));
+			call_path.push_back(name_component_t(
+			  perm_string::literal("sample")));
+			std::list<named_pexpr_t> no_parms;
+			PCallTask call(call_path, no_parms);
+			call.set_line(*event);
+			PExprProceduralContextGuard procedural_context(true);
+			NetProc*sample = call.elaborate(des, scope);
+			if (!sample) {
+				std::cerr << event->get_fileline()
+					  << ": error: Unable to elaborate "
+					  << "block-event sampling call for "
+					  << "covergroup instance `"
+					  << sig->name() << "`." << std::endl;
+				++des->errors;
+				continue;
+			}
+			pending_samples_t&slot = pending[method];
+			if (edge == PEEvent::BLOCK_BEGIN)
+				slot.begins.push_back(sample);
+			else
+				slot.ends.push_back(sample);
+			if (!slot.line)
+				slot.line = event;
+		}
+	}
+
+	for (const auto&entry : pending) {
+		NetScope*method = entry.first;
+		NetBaseDef*def = 0;
+		if (method->type() == NetScope::TASK)
+		      def = method->task_def();
+		else if (method->type() == NetScope::FUNC)
+		      def = method->func_def();
+		NetProc*body = def ? const_cast<NetProc*>(def->proc()) : nullptr;
+		if (!body) continue;
+		/* Bind begin samples, the body, and end samples inside one
+		   block scoped to the method. A flow-control exit (`return`,
+		   `break`, a labeled disable on the method) unwinds the
+		   single thread running that block, so end samples after an
+		   early exit are skipped, matching the same-scope block-event
+		   path. Two nested wrappers would each fork a child thread and
+		   a return inside the inner one would let the outer wrapper
+		   fall through to its appended end samples. */
+		NetBlock*blk = new NetBlock(NetBlock::SEQU, method);
+		if (entry.second.line)
+		      blk->set_line(*entry.second.line);
+		for (NetProc*sample : entry.second.begins)
+		      blk->append(sample);
+		blk->append(body);
+		for (NetProc*sample : entry.second.ends)
+		      blk->append(sample);
+		def->replace_proc(blk);
+	}
 }
 
 void PTask::elaborate(Design*des, NetScope*task) const
@@ -36489,18 +36629,77 @@ static bool covergroup_has_block_event_(
 }
 
 /* This implementation handles end events naming a task in the same
-   module/package scope. Reject other valid block-event forms until their
-   corresponding entry/exit hooks are implemented instead of installing a
-   sampler that never fires. */
-static bool covergroup_local_task_end_events_supported_(NetScope*scope,
-					 const class_type_t::pform_covergroup_t*cgdef)
+   module/package scope, and begin/end events qualified with a class
+   name that resolve to a static, accessible class method (the method
+   body hook in PTask/PFunction::elaborate binds the sample call).
+   Reject other valid block-event forms until their corresponding
+   entry/exit hooks are implemented instead of installing a sampler
+   that never fires. */
+static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
+				 const class_type_t::pform_covergroup_t*cgdef,
+				 bool*target_error_reported)
 {
+	if (target_error_reported)
+		*target_error_reported = false;
 	if (!scope || !cgdef || cgdef->sample_events.empty()) return false;
 	for (const PEEvent*event : cgdef->sample_events) {
-		if (!event || event->type() != PEEvent::BLOCK_END) return false;
+		if (!event) return false;
+		PEEvent::edge_t edge = event->type();
+		if (edge != PEEvent::BLOCK_END && edge != PEEvent::BLOCK_BEGIN)
+			return false;
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
-		if (!id || id->path().name.size() != 1) return false;
-		NetScope*task = scope->child(hname_t(id->path().name.front().name));
+		if (!id) return false;
+		if (id->path().name.size() == 2) {
+			/* A qualified target must resolve to a static,
+			   accessible class method; elaborate_qualified_
+			   block_event_samples_ binds the actual sample
+			   call into that method's body. */
+			pform_name_t type_path(1, id->path().name.front());
+			bool illegal_nonstatic = false;
+			NetScope*search_scope = scope;
+			if (id->path().package) {
+				search_scope = des->find_package(
+					id->path().package->pscope_name());
+				if (!search_scope) {
+				      std::cerr << event->get_fileline()
+						<< ": error: Block event package qualifier `"
+						<< id->path().package->pscope_name()
+						<< "` cannot be resolved." << std::endl;
+				      if (target_error_reported)
+					    *target_error_reported = true;
+				      return false;
+				}
+			}
+			NetScope*method =
+				resolve_scoped_class_method_task_(des, scope,
+				     search_scope, type_path,
+				     id->path().name.back().name, 0, 0, 0, 0,
+				     &illegal_nonstatic);
+			if (illegal_nonstatic || !method) {
+			      std::cerr << event->get_fileline()
+					<< ": error: Block event target `"
+					<< id->path().name.front().name
+					<< "::"
+					<< id->path().name.back().name
+					<< "` "
+					<< (illegal_nonstatic
+					    ? "is not a static method; a "
+					      "qualified block event can "
+					      "only name a static class "
+					      "method."
+					    : "cannot be resolved as a "
+					      "class method.")
+					<< std::endl;
+			      if (target_error_reported)
+				    *target_error_reported = true;
+			      return false;
+			}
+			continue;
+		}
+		if (edge != PEEvent::BLOCK_END) return false;
+		if (id->path().name.size() != 1) return false;
+		NetScope*task = scope->child(
+		      hname_t(id->path().name.front().name));
 		if (!task || !task->task_pform()) return false;
 	}
 	return true;
@@ -36672,8 +36871,11 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    class_type_t::pform_covergroup_t*cgdef = pcl->type->covergroups.front();
 	    if (!cgdef || cgdef->sample_events.empty()) continue;
 	    if (covergroup_has_block_event_(cgdef)) {
-		if (!covergroup_local_task_end_events_supported_(scope, cgdef)) {
-		      report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
+		bool target_error_reported = false;
+		if (!covergroup_block_events_supported_(des, scope, cgdef,
+							&target_error_reported)) {
+		      if (!target_error_reported)
+				    report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
 		      ++des->errors;
 		}
 		continue;
@@ -36793,6 +36995,12 @@ bool PPackage::elaborate(Design*des, NetScope*scope) const
 	// M11-3: auto-sampling processes for covergroups with a
 	// declaration sampling event declared at package scope.
       elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
+
+	// IEEE 1800-2017/2023 19.3: bind begin/end block events qualified
+	// with a class name to the static methods they name. This runs
+	// after every class body, so the coverpoint metadata that sample()
+	// lowers against is complete.
+	elaborate_qualified_block_event_samples_(des, scope);
 
 	// Elaborate the variable initialization statements, making a
 	// single initial process out of them.
@@ -37660,6 +37868,11 @@ bool Module::elaborate(Design*des, NetScope*scope) const
 	      // covergroup instances and class-embedded covergroups
 	      // with a sampling event.
 	    elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
+
+		// IEEE 1800-2017/2023 19.3: bind begin/end block events
+		// qualified with a class name to the static methods they
+		// name, after every class body has been elaborated.
+		elaborate_qualified_block_event_samples_(des, scope);
 
 	      // Get all the gates of the module and elaborate them by
 	      // connecting them to the signals. The gate may be simple or
@@ -59566,6 +59779,7 @@ bool PGenerate::elaborate_(Design*des, NetScope*scope) const
 	    elaborate_functions(des, scope, funcs);
 	    elaborate_tasks(des, scope, tasks);
 	    elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
+	    elaborate_qualified_block_event_samples_(des, scope);
 
 	    for (const auto gt : gates) gt->elaborate(des, scope);
 
