@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "../../tests/sva_past_seed_edge_test.sv",
+  "iverilog-args": ["-g2017", "-gassertions", "-s", "sva_past_seed_edge"],
+  "output-contains": ["PASS: past seed and two-state edge predicates"]
+}
