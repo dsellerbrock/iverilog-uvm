@@ -401,12 +401,13 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
                              PLI_INT32 line, vpiHandle scope,
                              PLI_INT32 depth_arg, PLI_INT32 flags,
                              PLI_INT32 assertion_kind, PLI_INT32 inst_kind,
-                             const char*inst_name, PLI_INT32 control_type)
+const char*inst_name, PLI_INT32 control_type, const char*property_graph)
 {
       assert(vpip_routines);
       vpip_routines->register_assertion(idx, name, file, line, scope,
                                         depth_arg, flags, assertion_kind,
-                                        inst_kind, inst_name, control_type);
+                                        inst_kind, inst_name, control_type,
+                                        property_graph);
 }
 
 void vpip_assertion_report_all(PLI_INT32 reason)
