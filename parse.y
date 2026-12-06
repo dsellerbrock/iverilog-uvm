@@ -323,6 +323,69 @@ static void sva_check_first_match_lvalues_(
 	      }
 }
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): capture a plain cycle
+   delay operator and its source operands BEFORE the bounds are folded
+   into the execution chain, then apply the delay exactly as these
+   productions always did and nest the captured text on the chain it
+   covers. Repetition and combinator forms never reach these helpers, so
+   they stay distinct from plain delays. */
+static void sva_apply_bin_delay_(const struct vlltype&loc,
+				 std::vector<sva_seq_step_t>*left,
+				 std::vector<sva_seq_step_t>*right,
+				 PExpr*lo, PExpr*hi, bool unbounded_hi)
+{
+	std::string graph;
+	pform_sva_capture_delay(*left, graph, false, lo, hi, unbounded_hi,
+				*right);
+	if (unbounded_hi) {
+	      sva_seq_step_t&f0 = (*right)[0];
+	      long lov = 0;
+	      if (lo && pform_sva_const_long(lo, lov)
+		  && f0.delay_lo == 0 && f0.delay_hi == 0) {
+		    f0.delay_lo = lov;
+		    f0.delay_hi = -1;
+	      } else if (f0.delay_lo != -3) {
+		    f0.delay_lo = -2; f0.delay_hi = -2;
+	      }
+	      /* The unbounded action only reads the bound; the range and
+		 exact helpers below consume it. */
+	      if (lo) delete lo;
+	} else if (hi)
+	      pform_sva_range_delay(loc, (*right)[0], lo, hi);
+	else
+	      pform_sva_single_delay(loc, (*right)[0], lo);
+	left->insert(left->end(), right->begin(), right->end());
+	delete right;
+	pform_sva_attach_delay(*left, graph);
+}
+
+/* The leading-delay forms: `##d s' with no operand in front of it. */
+static void sva_apply_unary_delay_(const struct vlltype&loc,
+				   std::vector<sva_seq_step_t>*tail,
+				   PExpr*lo, PExpr*hi, bool unbounded_hi)
+{
+	std::vector<sva_seq_step_t> none;
+	std::string graph;
+	pform_sva_capture_delay(none, graph, true, lo, hi, unbounded_hi,
+				*tail);
+	if (unbounded_hi) {
+	      sva_seq_step_t&f0 = (*tail)[0];
+	      long lov = 0;
+	      if (lo && pform_sva_const_long(lo, lov)
+		  && f0.delay_lo == 0 && f0.delay_hi == 0) {
+		    f0.delay_lo = lov;
+		    f0.delay_hi = -1;
+	      } else if (f0.delay_lo != -3) {
+		    f0.delay_lo = -2; f0.delay_hi = -2;
+	      }
+	      if (lo) delete lo;
+	} else if (hi)
+	      pform_sva_range_delay(loc, (*tail)[0], lo, hi);
+	else
+	      pform_sva_single_delay(loc, (*tail)[0], lo);
+	pform_sva_attach_delay(*tail, graph);
+}
+
 /* IEEE 1800-2017/2023 19.5: an unlabeled coverpoint over one variable is
  * named after that variable. Keep the existing internal fallback for
  * expressions that do not name a single variable. */
@@ -11153,48 +11216,21 @@ sva_seq_delayed
   : sva_seq_lead_delay
   | sva_seq_grouped_delay
   | sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
-      { pform_sva_single_delay(@3, (*$4)[0], $3);
-        $1->insert($1->end(), $4->begin(), $4->end());
-        delete $4;
+      { sva_apply_bin_delay_(@3, $1, $4, $3, 0, false);
         $$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY '[' expression ':' expression ']' sva_seq_postfix
-	{ pform_sva_range_delay(@3, (*$8)[0], $4, $6);
-	$1->insert($1->end(), $8->begin(), $8->end());
-	delete $8;
+	{ sva_apply_bin_delay_(@3, $1, $8, $4, $6, false);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY '[' expression ':' '$' ']' sva_seq_postfix
-      { long lo = 0;
-	sva_seq_step_t&f0 = (*$8)[0];
-	if (pform_sva_const_long($4, lo)
-	    && f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = lo;
-	      f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	delete $4;
-	$1->insert($1->end(), $8->begin(), $8->end());
-	delete $8;
+      { sva_apply_bin_delay_(@3, $1, $8, $4, 0, true);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY K_LBSTAR ']' sva_seq_postfix
-      { sva_seq_step_t&f0 = (*$5)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 0; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	$1->insert($1->end(), $5->begin(), $5->end());
-	delete $5;
+      { sva_apply_bin_delay_(@3, $1, $5,
+			     new PENumber(new verinum(0)), 0, true);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY K_LBPLUS '+' ']' sva_seq_postfix
-      { sva_seq_step_t&f0 = (*$6)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 1; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	$1->insert($1->end(), $6->begin(), $6->end());
-	delete $6;
+      { sva_apply_bin_delay_(@3, $1, $6,
+			     new PENumber(new verinum(1)), 0, true);
 	$$ = $1; }
   /* DD-039 (infix half): the same chained-leading-delay gap as
      `sva_seq_lead_delay' above, but here the chain follows an
@@ -11206,48 +11242,21 @@ sva_seq_delayed
      immediately followed by ANOTHER unparenthesized delay (no atom
      between them) still has somewhere to reduce. */
   | sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value sva_seq_lead_delay
-      { pform_sva_single_delay(@3, (*$4)[0], $3);
-        $1->insert($1->end(), $4->begin(), $4->end());
-        delete $4;
+      { sva_apply_bin_delay_(@3, $1, $4, $3, 0, false);
         $$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY '[' expression ':' expression ']' sva_seq_lead_delay
-	  { pform_sva_range_delay(@3, (*$8)[0], $4, $6);
-	$1->insert($1->end(), $8->begin(), $8->end());
-	delete $8;
+	  { sva_apply_bin_delay_(@3, $1, $8, $4, $6, false);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY '[' expression ':' '$' ']' sva_seq_lead_delay
-      { long lo = 0;
-	sva_seq_step_t&f0 = (*$8)[0];
-	if (pform_sva_const_long($4, lo)
-	    && f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = lo;
-	      f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	delete $4;
-	$1->insert($1->end(), $8->begin(), $8->end());
-	delete $8;
+      { sva_apply_bin_delay_(@3, $1, $8, $4, 0, true);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY K_LBSTAR ']' sva_seq_lead_delay
-      { sva_seq_step_t&f0 = (*$5)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 0; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	$1->insert($1->end(), $5->begin(), $5->end());
-	delete $5;
+      { sva_apply_bin_delay_(@3, $1, $5,
+			     new PENumber(new verinum(0)), 0, true);
 	$$ = $1; }
   | sva_seq_expr K_CYCLE_DELAY K_LBPLUS '+' ']' sva_seq_lead_delay
-      { sva_seq_step_t&f0 = (*$6)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 1; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	$1->insert($1->end(), $6->begin(), $6->end());
-	delete $6;
+      { sva_apply_bin_delay_(@3, $1, $6,
+			     new PENumber(new verinum(1)), 0, true);
 	$$ = $1; }
   ;
 
@@ -11268,72 +11277,38 @@ sva_seq_grouped_delay
    correctly regardless of chain length. */
 sva_seq_lead_delay
   : K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
-      { pform_sva_single_delay(@2, (*$3)[0], $2);
+      { sva_apply_unary_delay_(@2, $3, $2, 0, false);
         $$ = $3; }
   | K_CYCLE_DELAY sva_cycle_delay_value sva_seq_lead_delay
-      { pform_sva_single_delay(@2, (*$3)[0], $2);
+      { sva_apply_unary_delay_(@2, $3, $2, 0, false);
         $$ = $3; }
   | K_CYCLE_DELAY '[' expression ':' expression ']' sva_seq_postfix
-	  { pform_sva_range_delay(@2, (*$7)[0], $3, $5);
+	  { sva_apply_unary_delay_(@2, $7, $3, $5, false);
 	$$ = $7; }
   | K_CYCLE_DELAY '[' expression ':' expression ']' sva_seq_lead_delay
-	  { pform_sva_range_delay(@2, (*$7)[0], $3, $5);
+	  { sva_apply_unary_delay_(@2, $7, $3, $5, false);
 	$$ = $7; }
   | K_CYCLE_DELAY '[' expression ':' '$' ']' sva_seq_postfix
-      { long lo = 0;
-	sva_seq_step_t&f0 = (*$7)[0];
-	if (pform_sva_const_long($3, lo)
-	    && f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = lo;
-	      f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	delete $3;
+      { sva_apply_unary_delay_(@2, $7, $3, 0, true);
 	$$ = $7; }
   | K_CYCLE_DELAY '[' expression ':' '$' ']' sva_seq_lead_delay
-      { long lo = 0;
-	sva_seq_step_t&f0 = (*$7)[0];
-	if (pform_sva_const_long($3, lo)
-	    && f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = lo;
-	      f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
-	delete $3;
+      { sva_apply_unary_delay_(@2, $7, $3, 0, true);
 	$$ = $7; }
   | K_CYCLE_DELAY K_LBSTAR ']' sva_seq_postfix
-      { sva_seq_step_t&f0 = (*$4)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 0; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
+      { sva_apply_unary_delay_(@2, $4,
+			       new PENumber(new verinum(0)), 0, true);
 	$$ = $4; }
   | K_CYCLE_DELAY K_LBSTAR ']' sva_seq_lead_delay
-      { sva_seq_step_t&f0 = (*$4)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 0; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
+      { sva_apply_unary_delay_(@2, $4,
+			       new PENumber(new verinum(0)), 0, true);
 	$$ = $4; }
   | K_CYCLE_DELAY K_LBPLUS '+' ']' sva_seq_postfix
-      { sva_seq_step_t&f0 = (*$5)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 1; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
+      { sva_apply_unary_delay_(@2, $5,
+			       new PENumber(new verinum(1)), 0, true);
 	$$ = $5; }
   | K_CYCLE_DELAY K_LBPLUS '+' ']' sva_seq_lead_delay
-      { sva_seq_step_t&f0 = (*$5)[0];
-	if (f0.delay_lo == 0 && f0.delay_hi == 0) {
-	      f0.delay_lo = 1; f0.delay_hi = -1;
-	} else if (f0.delay_lo != -3) {
-	      f0.delay_lo = -2; f0.delay_hi = -2;
-	}
+      { sva_apply_unary_delay_(@2, $5,
+			       new PENumber(new verinum(1)), 0, true);
 	$$ = $5; }
   ;
 

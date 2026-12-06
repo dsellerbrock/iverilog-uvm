@@ -255,6 +255,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv  = vpi_iterate(vpiArgument, callh);
       char nbuf[1024], fbuf[1024], ibuf[1024];
+      char*gbuf = 0;
       const char*nm = "";
       const char*fl = "";
       PLI_INT32 idx = 0, ln = 0, depth = 0, flags = 0, assertion_kind = 1;
@@ -330,7 +331,16 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 					  v.format = vpiIntVal;
 					  vpi_get_value(a, &v);
 					  control_type = v.value.integer;
-				    }
+					/* 37.52/37.54 (#3903): the optional preserved
+					   source cycle-delay graph text; absent
+					   in older .vvp output. */
+					if ((a = vpi_scan(argv))) {
+					      v.format = vpiStringVal;
+					      vpi_get_value(a, &v);
+					      if (v.value.str)
+					    gbuf = strdup(v.value.str);
+					}
+    }
 			      }
 			}
 		  }
@@ -339,7 +349,8 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       } else return 0;
       vpip_register_assertion(idx, nm, fl, ln, vpi_handle(vpiScope, callh),
 			      depth, flags, assertion_kind, inst_kind, ibuf,
-			      control_type);
+			      control_type, gbuf ? gbuf : "");
+      free(gbuf);
       return 0;
 }
 
@@ -835,6 +846,198 @@ static PLI_INT32 sva_cb_active_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       return 0;
 }
 
+/*
+ * 37.52/37.54 (#3903): $ivl_assert_source_graph(label) returns the
+ * preserved source cycle-delay expression graph of the concurrent
+ * assertion named `label' in the caller's scope as a compact
+ * s-expression string, or "" when the assertion preserved no plain
+ * cycle delay. The nodes are read through the public VPI graph API
+ * (vpiSourceGraph, vpiOpType, vpiOperand, vpiConstType, vpiDecompile),
+ * so this reports exactly what a VPI consumer sees:
+ *
+ *   (L "text")              a source boolean operand, as written
+ *   (U lo [hi] item)        a leading cycle delay `##lo[:hi] item'
+ *   (B lo [hi] left right)  `left ##lo[:hi] right'; `hi' is omitted
+ *                           when it equals `lo'
+ *   `$' prints an open `##[$]' upper bound; `nc' a bound that is not
+ *   constant-foldable at parse time.
+ */
+struct sva_src_graph_buf_t {
+      char*buf;
+      size_t len, cap;
+};
+
+static void sva_src_graph_putn_(struct sva_src_graph_buf_t*b,
+				const char*text, size_t n)
+{
+      if (b->len + n + 1 > b->cap) {
+	    size_t cap = b->cap ? b->cap : 128;
+	    while (cap < b->len + n + 1)
+		  cap *= 2;
+	    b->buf = (char*)realloc(b->buf, cap);
+	    b->cap = cap;
+      }
+      memcpy(b->buf + b->len, text, n);
+      b->len += n;
+      b->buf[b->len] = 0;
+}
+
+static void sva_src_graph_puts_(struct sva_src_graph_buf_t*b,
+				const char*text)
+{
+      sva_src_graph_putn_(b, text, strlen(text));
+}
+
+static void sva_src_graph_bound_(struct sva_src_graph_buf_t*b, vpiHandle h)
+{
+      char tmp[32];
+      if (vpi_get(vpiConstType, h) == vpiUnboundedConst)
+	    sva_src_graph_puts_(b, "$");
+      else {
+	    s_vpi_value value;
+	    value.format = vpiIntVal;
+	    vpi_get_value(h, &value);
+	    snprintf(tmp, sizeof tmp, "%d", value.value.integer);
+	    sva_src_graph_puts_(b, tmp);
+      }
+}
+
+static void sva_src_graph_serial_(vpiHandle node,
+				  struct sva_src_graph_buf_t*b)
+{
+      int op = (int)vpi_get(vpiOpType, node);
+      vpiHandle operands[4];
+      unsigned noperands = 0;
+      vpiHandle it = vpi_iterate(vpiOperand, node);
+      vpiHandle obj;
+      while (it && (obj = vpi_scan(it)) != 0 && noperands < 4)
+	    operands[noperands++] = obj;
+      sva_src_graph_puts_(b, "(");
+      if (op == vpiUnaryCycleDelayOp) {
+	    sva_src_graph_puts_(b, "U ");
+	    sva_src_graph_bound_(b, operands[1]);
+	    if (noperands > 2) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_bound_(b, operands[2]);
+	    }
+	    sva_src_graph_puts_(b, " ");
+	    sva_src_graph_serial_(operands[0], b);
+      } else if (op == vpiCycleDelayOp) {
+	    sva_src_graph_puts_(b, "B ");
+	    sva_src_graph_bound_(b, operands[2]);
+	    /* The right bound is omitted when it equals the left bound. */
+	    if (noperands > 3) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_bound_(b, operands[3]);
+	    }
+	    sva_src_graph_puts_(b, " ");
+	    sva_src_graph_serial_(operands[0], b);
+	    sva_src_graph_puts_(b, " ");
+	    sva_src_graph_serial_(operands[1], b);
+      } else if (op == vpiSourceGraphOp)
+	    sva_src_graph_puts_(b, "G");
+      else {
+	    const char*text = vpi_get_str(vpiDecompile, node);
+	    sva_src_graph_puts_(b, "L \"");
+	    if (text) {
+		  const char*p;
+		  for (p = text; *p; p += 1) {
+			if (*p == '"' || *p == '\\') {
+			      char esc[2] = { '\\', 0 };
+			      sva_src_graph_putn_(b, esc, 1);
+			}
+			sva_src_graph_putn_(b, p, 1);
+		  }
+	    }
+	    sva_src_graph_puts_(b, "\"");
+      }
+	  if (op == vpiSourceGraphOp) {
+	    unsigned i;
+	    for (i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+	  }
+      sva_src_graph_puts_(b, ")");
+}
+
+/* Serialize the preserved graph of the assertion named LABEL in SCOPE,
+   if any. Returns 1 when the assertion was found. An empty LABEL selects
+   the first assertion of the scope that carries a graph (`expect' has no
+   user label). */
+static int sva_src_scope_graph_(vpiHandle scope, const char*label,
+				struct sva_src_graph_buf_t*out)
+{
+      vpiHandle it = scope ? vpi_iterate(vpiAssertion, scope) : 0;
+      vpiHandle obj;
+      /* No vpi_free_object(it): a scan that runs to exhaustion frees the
+	 iterator itself; a scan that breaks leaves it live. */
+      while (it && (obj = vpi_scan(it)) != 0) {
+	    if (*label) {
+		  const char*nm = vpi_get_str(vpiName, obj);
+		  if (!nm || strcmp(nm, label) != 0)
+			continue;
+	    }
+	    vpiHandle g = vpi_handle(vpiSourceGraph, obj);
+	    if (!g)
+		  continue;
+	    sva_src_graph_serial_(g, out);
+	    return 1;
+      }
+      return 0;
+}
+
+static PLI_INT32 sva_src_graph_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      s_vpi_value rv;
+      struct sva_src_graph_buf_t out;
+      char nbuf[256];
+      (void)name;
+      nbuf[0] = 0;
+      out.buf = 0; out.len = 0; out.cap = 0;
+      if (argv) {
+	    vpiHandle arg = vpi_scan(argv);
+	    if (arg) {
+		  s_vpi_value v;
+		  v.format = vpiStringVal;
+		  vpi_get_value(arg, &v);
+		  if (v.value.str) {
+			strncpy(nbuf, v.value.str, sizeof nbuf - 1);
+			nbuf[sizeof nbuf - 1] = 0;
+		  }
+	    }
+      }
+      {
+	    /* The call may run in a task or function scope that holds no
+	       assertions. Walk the fully-qualified scope name from the
+	       innermost scope up to the root (vpiParent is not exposed on
+	       task scopes). */
+	    vpiHandle scope = vpi_handle(vpiScope, callh);
+	    const char*full = scope ? vpi_get_str(vpiFullName, scope) : 0;
+	    if (full) {
+		  char path[512];
+		  strncpy(path, full, sizeof path - 1);
+		  path[sizeof path - 1] = 0;
+		  for (;;) {
+			vpiHandle sc = vpi_handle_by_name(path, 0);
+			if (sc && sva_src_scope_graph_(sc, nbuf, &out))
+			      break;
+			char*dot = strrchr(path, 46 /* . */);
+			if (!dot || dot == path)
+			      break;
+			*dot = 0;
+		  }
+	    }
+      }
+      rv.format = vpiStringVal;
+      rv.value.str = out.buf ? out.buf : (char*)"";
+      vpi_put_value(callh, &rv, 0, vpiNoDelay);
+      free(out.buf);
+      return 0;
+}
+
 static void register_one_(const char*tfname,
                           PLI_INT32 (*calltf)(ICARUS_VPI_CONST PLI_BYTE8*))
 {
@@ -862,6 +1065,21 @@ static void register_task_with_compiletf_(const char*tfname,
       tf_data.calltf    = calltf;
       tf_data.compiletf = compiletf;
       tf_data.user_data = (PLI_BYTE8*)tfname;
+      vpiHandle h = vpi_register_systf(&tf_data);
+      vpip_make_systf_system_defined(h);
+}
+
+static void register_string_func_(const char*tfname,
+				  PLI_INT32 (*calltf)(ICARUS_VPI_CONST PLI_BYTE8*))
+{
+      s_vpi_systf_data tf_data;
+      memset(&tf_data, 0, sizeof tf_data);
+      tf_data.type        = vpiSysFunc;
+      tf_data.sysfunctype = vpiStringFunc;
+      tf_data.tfname      = (PLI_BYTE8*)tfname;
+      tf_data.calltf      = calltf;
+      tf_data.compiletf   = sva_compiletf;
+      tf_data.user_data   = (PLI_BYTE8*)tfname;
       vpiHandle h = vpi_register_systf(&tf_data);
       vpip_make_systf_system_defined(h);
 }
@@ -918,4 +1136,9 @@ void sys_sva_register(void)
       register_one_("$ivl_assert_serial", sva_serial_calltf);
       register_task_("$ivl_checker_free", sva_checker_free_calltf);
       register_one_("$ivl_assert_cb_active", sva_cb_active_calltf);
+
+	/* Sequence source graph query (1800 37.52/37.54, #3903):
+	   returns the serialized ##-delay graph captured at parse time. */
+      register_string_func_("$ivl_assert_source_graph",
+			    sva_src_graph_calltf);
 }

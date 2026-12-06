@@ -164,6 +164,15 @@ struct sva_seq_step_t {
       // rep_hi_expr == nullptr with rep_hi == -1 denotes `[*lo:$]'.
       PExpr* rep_lo_expr = nullptr;
       PExpr* rep_hi_expr = nullptr;
+      // IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): the source
+      // cycle-delay operator captured at the grammar reduction, before
+      // pform_sva_single_delay/pform_sva_range_delay (or the inline
+      // unbounded actions in parse.y) fold its bounds into this step and
+      // its neighbours.  The first step of the covered span owns the text;
+      // `sva_delay_span' counts the steps the operator subsumes.  Empty
+      // when the step was not written with a plain cycle delay.
+      std::string sva_delay_op;
+      unsigned sva_delay_span = 0;
 };
 
 extern unsigned pform_sva_new_first_match_group_id();

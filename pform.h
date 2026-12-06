@@ -588,6 +588,28 @@ pform_sva_goto_repeat(const struct vlltype&loc,
 		      std::vector<sva_seq_step_t>*steps,
 		      int kind, PExpr*lo, PExpr*hi, bool unbounded);
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): capture a plain cycle
+   delay as written, before pform_sva_single_delay/pform_sva_range_delay
+   (or parse.y's inline unbounded actions) fold its bounds into the
+   execution chain. `unary' selects the leading-delay form `##d s';
+   otherwise the binary form `s1 ##d[:e] s2' with `left' and `right' the
+   operand chains. A null `hi' is the single-count `##d' form;
+   `unbounded_hi' marks a `$' upper. The bound expressions are read, not
+   consumed. The result is an s-expression over the `(L ...)' / `(U ...)'
+   / `(B ...)' vocabulary documented in pform.cc. */
+extern void pform_sva_capture_delay(const std::vector<sva_seq_step_t>&left,
+				    std::string&out, bool unary,
+				    PExpr*lo, PExpr*hi, bool unbounded_hi,
+				    const std::vector<sva_seq_step_t>&right);
+/* Attach a captured delay operator to the first step of the chain it
+   covers. */
+extern void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
+				   const std::string&graph);
+/* The preserved source property expression graph text of a property's
+   sequence, for the assertion registration channel; empty when the
+   property carries no captured cycle delay. */
+extern std::string pform_sva_source_graph(const sva_property_t*prop);
+
 /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
    ordinary unit-delay sequence with `guard` AND-ed into every cycle.
    Returns the transformed step list, or nullptr (diagnosed) for the

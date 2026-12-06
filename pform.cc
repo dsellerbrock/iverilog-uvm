@@ -18606,6 +18606,10 @@ static perm_string sva_active_instance_name_;
    failure for an attempt that dies at its FIRST step, whose start is
    the failing tick itself, so its start time must not be recovered
    from the latency ring. */
+/* #3903: preserved source graph text of the property being lowered
+   (defined next to sva_source_graph_scope_t below). */
+static const char* sva_active_source_graph_;
+
 static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 				     long edges = -1,
 				     bool fail_full_latency = false,
@@ -18664,6 +18668,13 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       named_pexpr_t a9;
       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
       args.push_back(a9);
+	/* 37.52/37.54 (#3903): the preserved source property expression
+	   graph text, empty when the property carries no cycle-delay
+	   operator. */
+      named_pexpr_t a10;
+      a10.parm = new PEString(strdup(sva_active_source_graph_
+				     ? sva_active_source_graph_ : ""));
+      args.push_back(a10);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -19029,6 +19040,141 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e)
       r.text = buf.str();
       return r;
 }
+
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): the preserved source
+   property expression graph for cycle-delay operators.  parse.y captures
+   a delay at its grammar reduction -- BEFORE `pform_sva_single_delay' or
+   `pform_sva_range_delay' fold the bounds into the execution chain -- and
+   serializes it to a small s-expression vocabulary that the assertion
+   registration channel carries to the VPI runtime:
+
+     (L "text")             one source boolean operand, as written
+     (U lo [hi] item)       a leading cycle delay `##lo[:hi] item'
+     (B lo [hi] left right) a binary cycle delay `left ##lo[:hi] right';
+                            `hi' is omitted when it equals `lo'
+     -1 as a bound is the `$' upper (unbounded), -2 a bound that is not
+   constant-foldable at parse time.
+
+   Only plain cycle delays are captured here: repetition (`[*n]', `[->n]',
+   `[=n]') and the sequence combinators are different operators and never
+   reach these productions, so they cannot be reported as delays. */
+static void sva_graph_escape_(std::string&out, const std::string&text)
+{
+      out += '"';
+      for (std::string::size_type i = 0 ; i < text.size() ; i += 1) {
+	    if (text[i] == '"' || text[i] == '\\')
+		  out += '\\';
+	    out += text[i];
+      }
+      out += '"';
+}
+
+static std::string sva_step_leaf_(const sva_seq_step_t&step)
+{
+      std::string out = "(L ";
+      if (step.expr) {
+	    std::ostringstream buf;
+	    sva_src_text_(buf, step.expr);
+	    sva_graph_escape_(out, buf.str());
+      } else
+	    sva_graph_escape_(out, "");
+      out += ")";
+      return out;
+}
+
+/* The graph text of a step chain: a captured delay operator replaces the
+   steps its span covers, every other step contributes its operand leaf. */
+static std::string sva_chain_graph_(const std::vector<sva_seq_step_t>&steps)
+{
+      std::string out;
+      size_t i = 0;
+      while (i < steps.size()) {
+	    const sva_seq_step_t&step = steps[i];
+	    if (!out.empty())
+		  out += ' ';
+	    if (!step.sva_delay_op.empty()) {
+		  out += step.sva_delay_op;
+		  i += step.sva_delay_span >= 1 ? step.sva_delay_span : 1;
+	    } else {
+		  out += sva_step_leaf_(step);
+		  i += 1;
+	    }
+      }
+      return out;
+}
+
+static long sva_delay_graph_bound_(PExpr*expr, bool unbounded)
+{
+      if (unbounded)
+	    return -1;
+      long value = 0;
+      if (expr && pform_sva_const_long(expr, value))
+	    return value;
+      return -2;
+}
+
+void pform_sva_capture_delay(const std::vector<sva_seq_step_t>&left,
+			     std::string&out, bool unary,
+			     PExpr*lo, PExpr*hi, bool unbounded_hi,
+			     const std::vector<sva_seq_step_t>&right)
+{
+      out.clear();
+      std::ostringstream buf;
+      long lov = sva_delay_graph_bound_(lo, false);
+      if (unary) {
+	    buf << "(U " << lov;
+	    long hiv = unbounded_hi ? -1 : hi ? sva_delay_graph_bound_(hi, false) : lov;
+	    if (hiv != lov)
+		  buf << ' ' << hiv;
+	    buf << ' ' << sva_chain_graph_(right) << ")";
+	    out = buf.str();
+	    return;
+      }
+      buf << "(B " << lov;
+      long hiv = lov;
+      if (unbounded_hi)
+	    hiv = -1;
+      else if (hi)
+	    hiv = sva_delay_graph_bound_(hi, false);
+      if (hiv != lov)
+	    buf << ' ' << hiv;
+      buf << ' ' << sva_chain_graph_(left)
+	  << ' ' << sva_chain_graph_(right) << ")";
+      out = buf.str();
+}
+
+/* Attach a captured delay operator to the first step of the chain it
+   covers, so the chain's graph text nests it in source order. */
+void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
+			    const std::string&graph)
+{
+      if (graph.empty() || steps.empty())
+	    return;
+      steps[0].sva_delay_op = graph;
+      steps[0].sva_delay_span = (unsigned)steps.size();
+}
+
+/* #3903: the scope guard below installs the preserved source property
+   graph text (forward-declared above sva_register_stmt_) and
+   sva_register_stmt_ carries it to the VPI runtime. */
+
+std::string pform_sva_source_graph(const sva_property_t*prop)
+{
+      if (!prop || !prop->seq || prop->seq->empty())
+	    return "";
+      return sva_chain_graph_(*prop->seq);
+}
+
+struct sva_source_graph_scope_t {
+      const char*prev;
+      std::string graph_;
+      explicit sva_source_graph_scope_t(const std::string&graph)
+	: prev(sva_active_source_graph_), graph_(graph)
+      {
+	    sva_active_source_graph_ = graph_.empty() ? nullptr : graph_.c_str();
+      }
+      ~sva_source_graph_scope_t() { sva_active_source_graph_ = prev; }
+};
 
 /* IEEE 1800-2023 39.4.2: a checker's distinct steps (reason, state ids,
    expressions), registered once at time 0 so a report names only its
@@ -36291,6 +36437,12 @@ static PEventStatement* sva_clone_wait_(const struct vlltype&loc,
 Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 			     Statement*pass_stmt, Statement*else_stmt)
 {
+	/* 37.52/37.54 (#3903): capture the property's preserved source
+	   cycle-delay graph before either lowering path (the fixed chain or
+	   the automaton) folds the bounds away; sva_register_stmt_ carries
+	   the text to the VPI runtime. */
+      sva_source_graph_scope_t source_graph_scope(pform_sva_source_graph(prop));
+
       const char*why = nullptr;
       bool have_tree = prop && prop->tree;
       if (!prop || (!have_tree && (!prop->seq || prop->seq->empty())))
@@ -36397,12 +36549,18 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
       PEventStatement*clk = prop->clk_evt;
       unsigned inst = sva_gensym_counter++;
 	/* Register expect independently of the statement's execution so
-	   assertion-control rules can select it before the process reaches it. */
-      PProcess*reg = pform_make_behavior(IVL_PR_INITIAL,
-						 sva_register_stmt_(loc, inst, -1,
-								    false, nullptr,
-								    -1, 16),
-						 nullptr);
+	   assertion-control rules can select it before the process reaches it.
+	   The process must live in the nearest real (non-block, non-subroutine)
+	   scope: PBlock never elaborates its `behaviors' list, so a marker
+	   parked in a procedural block scope -- as pform_make_behavior does
+	   inside begin/end -- would silently never run (IEEE 1800-2017/2023
+	   16.17 expects must register before procedural execution). */
+      Statement*reg_stmt = sva_register_stmt_(loc, inst, -1, false,
+					      nullptr, -1, 16);
+      PProcess*reg = new PProcess(IVL_PR_INITIAL, reg_stmt);
+      pform_mark_generated_verification_process_(reg);
+      immediate_assertion_registration_scope_(lexical_scope)
+	->behaviors.push_back(reg);
       struct vlltype initloc = loc;
       initloc.first_line = 0;
       FILE_NAME(reg, initloc);
@@ -43542,6 +43700,10 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       pform_generated_verification_scope_t verification_scope;
       sva_assertion_label_scope_t assertion_label_scope(label, kind, proc_id);
       sva_const_reads_scope_t const_reads_scope;
+	/* 37.52/37.54 (#3903): keep the preserved source ##-delay graph
+	   text active for the whole lowering so every registration
+	   statement it emits carries the graph to the VPI runtime. */
+      sva_source_graph_scope_t source_graph_scope(pform_sva_source_graph(prop));
       if (!endpoint && sva_assertion_label_depth_ == 1)
 	    sva_note_top_instance_(prop);
       sva_clocking_scope_guard_t clocking_scope(prop);

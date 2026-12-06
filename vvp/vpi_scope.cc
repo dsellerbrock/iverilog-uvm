@@ -2633,6 +2633,258 @@ class __vpiAssertionInst : public __vpiHandle {
       std::string full_;
 };
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): one node of an
+   assertion's preserved source property expression graph. The front end
+   captures each plain cycle delay (`##d', `##[lo:hi]') at its grammar
+   reduction -- before the bounds fold into the execution chain -- and
+   serializes the source operands with it; registration carries that text
+   here. A delay operator is a vpiOperation whose vpiOpType names it,
+   whose vpiOperand iterator follows 1800-2017 37.52 item 3: unary
+   sequence, left bound, optional right bound; binary left sequence,
+   right sequence, left bound, optional right bound. Bounds are
+   vpiConstant objects whose vpiConstType is vpiUnboundedConst for `$'.
+   A boolean operand leaf is a vpiConstant that decompiles to its source
+   text. */
+class __vpiSourceNode : public __vpiHandle {
+    public:
+      enum kind_t { LEAF = 0, BOUND, UNARY_DELAY, BINARY_DELAY, CHAIN };
+      __vpiSourceNode(kind_t kind, std::string text, long lo, long hi,
+                      bool unbounded,
+                      std::vector<__vpiSourceNode*>operands)
+      : kind_(kind), text_(std::move(text)), lo_(lo), hi_(hi),
+        unbounded_(unbounded), operands_(std::move(operands)) { }
+      int get_type_code(void) const override
+      {
+	    return kind_ == LEAF || kind_ == BOUND ? vpiConstant : vpiOperation;
+      }
+      int vpi_get(int code) override
+      {
+	    if (kind_ == BOUND && code == vpiConstType)
+		  return unbounded_ ? vpiUnboundedConst : vpiDecConst;
+	    switch (code) {
+	    case vpiOpType:
+		  return kind_ == UNARY_DELAY ? vpiUnaryCycleDelayOp
+		       : kind_ == BINARY_DELAY ? vpiCycleDelayOp
+		       : kind_ == CHAIN ? vpiSourceGraphOp
+		       : vpiUndefined;
+	    default:
+		  return vpiUndefined;
+	    }
+      }
+      void vpi_get_value(p_vpi_value value) override
+      {
+	    if (kind_ != BOUND || unbounded_) return;
+	    value->format = vpiIntVal;
+	    value->value.integer = (PLI_INT32)lo_;
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if (code != vpiDecompile || (kind_ != LEAF && kind_ != BOUND))
+		  return 0;
+	    std::string shown = kind_ == BOUND
+		  ? (unbounded_ ? "$" : std::to_string(lo_)) : text_;
+	    char*rbuf = (char*)need_result_buf(shown.size()+1, RBUF_STR);
+	    strcpy(rbuf, shown.c_str());
+	    return rbuf;
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiOperand || operands_.empty())
+		  return 0;
+	    vpiHandle*args = (vpiHandle*)malloc(sizeof(vpiHandle)
+						* operands_.size());
+	    for (size_t i = 0; i < operands_.size() ; i += 1)
+		  args[i] = operands_[i];
+	    return vpip_make_iterator((unsigned)operands_.size(), args, true);
+      }
+    private:
+      kind_t kind_;
+      std::string text_;
+      long lo_, hi_;
+      bool unbounded_;
+      std::vector<__vpiSourceNode*> operands_;
+};
+
+/* Recursive-descent parse of the #3903 preserved-graph vocabulary
+   (pform.cc): `(L "text")', `(U lo [hi] item)',
+   `(B lo [hi] left right)'
+   over a top-level sequence of items. Returns the parsed items, or an
+   empty vector when the text is malformed (the compiler only ever
+   emits well-formed text; this keeps a corrupt registration from
+   crashing the runtime). */
+class sva_graph_parser_t {
+    public:
+      explicit sva_graph_parser_t(const char*text) : p_(text), ok_(true) { }
+
+      std::vector<__vpiSourceNode*> parse_all(void)
+      {
+	    std::vector<__vpiSourceNode*> items;
+	    while (ok_) {
+		  skip_ws();
+		  if (!*p_) break;
+		  __vpiSourceNode*item = parse_item();
+		  if (!item) {
+			ok_ = false;
+			break;
+		  }
+		  items.push_back(item);
+	    }
+	    if (!ok_) {
+		  for (size_t i = 0; i < items.size() ; i += 1)
+			delete items[i];
+		  items.clear();
+	    }
+	    return items;
+      }
+
+    private:
+      void fail(void) { ok_ = false; }
+      void skip_ws(void)
+      {
+	    while (*p_ == ' ' || *p_ == '\t')
+		  p_ += 1;
+      }
+      const char* parse_tag(void)
+      {
+	    static const char*tags[] = { "L", "U", "B" };
+	    for (size_t i = 0; i < 3 ; i += 1) {
+		  size_t n = strlen(tags[i]);
+		  if (strncmp(p_, tags[i], n) == 0
+		      && !isalnum((unsigned char)p_[n])) {
+			p_ += n;
+			return tags[i];
+		  }
+	    }
+	    fail();
+	    return 0;
+      }
+      long parse_long(void)
+      {
+	    char*end = 0;
+	    long v = strtol(p_, &end, 10);
+	    if (!end || end == p_) {
+		  fail();
+		  return 0;
+	    }
+	    p_ = end;
+	    return v;
+      }
+      bool at_number(void)
+      {
+	    return *p_ == '-' || (*p_ >= '0' && *p_ <= '9');
+      }
+      std::string parse_quoted(void)
+      {
+	    std::string out;
+	    if (*p_ != '"') {
+		  fail();
+		  return out;
+	    }
+	    p_ += 1;
+	    while (ok_ && *p_ && *p_ != '"') {
+		  if (*p_ == '\\' && p_[1]) {
+			out += p_[1];
+			p_ += 2;
+		  } else
+			out += *p_++;
+	    }
+	    if (*p_ != '"') {
+		  fail();
+		  return out;
+	    }
+	    p_ += 1;
+	    return out;
+      }
+      void expect_close(void)
+      {
+	    skip_ws();
+	    if (*p_ != ')') {
+		  fail();
+		  return;
+	    }
+	    p_ += 1;
+      }
+      __vpiSourceNode*parse_item(void)
+      {
+	    skip_ws();
+	    if (*p_ != '(') {
+		  fail();
+		  return 0;
+	    }
+	    p_ += 1;
+	    const char*tag = parse_tag();
+	    __vpiSourceNode*node = 0;
+	    if (!tag)
+		  return 0;
+	    skip_ws();
+	    if (strcmp(tag, "L") == 0) {
+		  std::string text = parse_quoted();
+		  if (ok_)
+		  node = new __vpiSourceNode(__vpiSourceNode::LEAF,
+						   text, 0, 0, false,
+						   std::vector<__vpiSourceNode*>());
+	    } else if (strcmp(tag, "U") == 0) {
+		  long lo = parse_long();
+		  long hi = lo;
+		  bool has_hi = false;
+		  skip_ws();
+		  if (ok_ && at_number()) {
+			hi = parse_long();
+			has_hi = true;
+		  }
+		  __vpiSourceNode*op = ok_ ? parse_item() : 0;
+		  if (!ok_)
+			delete op;
+		  else {
+			std::vector<__vpiSourceNode*>ops(1, op);
+			ops.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+							 "", lo, 0, lo == -1,
+							 std::vector<__vpiSourceNode*>()));
+			if (has_hi)
+			      ops.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+								"", hi, 0, hi == -1,
+								std::vector<__vpiSourceNode*>()));
+			node = new __vpiSourceNode(__vpiSourceNode::UNARY_DELAY,
+							   "", lo, hi, false, ops);
+		  }
+	    } else {
+		  long lo = parse_long();
+		  long hi = lo;
+		  skip_ws();
+		  if (ok_ && at_number())
+			hi = parse_long();
+		  std::vector<__vpiSourceNode*>ops;
+		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
+		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
+		  if (!ok_) {
+			delete l;
+			delete r;
+		  } else {
+			ops.push_back(l);
+			ops.push_back(r);
+			ops.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+							 "", lo, 0, lo == -1,
+							 std::vector<__vpiSourceNode*>()));
+			if (hi != lo)
+			      ops.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+								"", hi, 0, hi == -1,
+								std::vector<__vpiSourceNode*>()));
+			node = new __vpiSourceNode(__vpiSourceNode::BINARY_DELAY,
+							   "", lo, hi, false, ops);
+		  }
+	    }
+	    expect_close();
+	    if (!ok_) {
+		  delete node;
+		  return 0;
+	    }
+	    return node;
+      }
+
+      const char*p_;
+      bool ok_;
+};
+
 /* Reserved serials on $ivl_assert_step; see sva_step_wait_op in pform.cc. */
 enum sva_step_wait_op { SVA_STEP_WAIT_ENTER = -1, SVA_STEP_WAIT_TICK = -2,
 			SVA_STEP_WAIT_CLEAR = -3 };
@@ -2666,6 +2918,25 @@ class __vpiAssertion : public __vpiHandle {
       }
 
       void set_control_type(int type) { ctl_type_ = type; }
+
+	/* #3903: install the preserved source property expression graph
+	   carried with the registration. A single top-level item is the
+	   graph root; a chain of several is wrapped in a vpiSourceGraphOp
+	   container so nothing is dropped. */
+      void set_source_graph(const char*text)
+      {
+	    if (!text || !*text) return;
+	    sva_graph_parser_t parser(text);
+	    std::vector<__vpiSourceNode*>items = parser.parse_all();
+	    if (items.empty())
+		  return;
+	    if (items.size() == 1) {
+		  graph_ = items;
+	    } else {
+		  graph_.assign(1, new __vpiSourceNode(__vpiSourceNode::CHAIN,
+							       "", 0, 0, false, items));
+	    }
+      }
 
       __vpiAssertion(unsigned long source_id, __vpiScope*scope,
 		     int deferred_type, const char*file, int line,
@@ -2736,6 +3007,9 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    if (code == vpiScope || code == vpiInstance)
 		  return scope_;
+	    /* #3903 / 37.52, 37.54: the preserved source property graph. */
+	    if (code == vpiSourceGraph && !graph_.empty())
+		  return graph_[0];
 	    return 0;
       }
 
@@ -3487,6 +3761,9 @@ class __vpiAssertion : public __vpiHandle {
       bool ended_ = false;
       bool vpi_action_noted_ = false;
       __vpiAssertionInst*inst_ = 0;
+	/* #3903: the preserved source property expression graph; empty when
+	   the property has no plain cycle delay to preserve. */
+      std::vector<__vpiSourceNode*> graph_;
       bool enabled_ = true;
       unsigned kill_generation_ = 0;
       bool fail_action_ = true;
@@ -3858,7 +4135,7 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
 			     PLI_INT32 line, vpiHandle scope, PLI_INT32 depth_arg,
 			     PLI_INT32 flags, PLI_INT32 assertion_kind,
 			     PLI_INT32 inst_kind, const char*inst_name,
-			     PLI_INT32 control_type)
+			     PLI_INT32 control_type, const char*source_graph)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       auto key = std::make_pair(sc, (int)idx);
@@ -3870,6 +4147,8 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
       if (inst_name && inst_name[0])
 	    obj->set_instance((int)inst_kind, inst_name);
       obj->set_control_type(control_type);
+      /* #3903 / 37.52, 37.54: preserved source cycle-delay graph. */
+      obj->set_source_graph(source_graph);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       if (sc) {

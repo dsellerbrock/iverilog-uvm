@@ -416,6 +416,20 @@ typedef struct t_vpi_delay  {
 #define vpiTaggedPattern  668
 #define vpiStructPattern  669
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): source cycle-delay
+   operations preserved in expect/assert properties. vpiUnaryCycleDelayOp
+   and vpiCycleDelayOp are standard vpiOpType values of vpiOperation
+   nodes. Their vpiOperand iterators return the sequence operands first,
+   followed by the left and optional right bound constants. */
+#define vpiUnaryCycleDelayOp 53 /* unary cycle delay (##) operator */
+#define vpiCycleDelayOp      54 /* binary cycle delay (##) operator */
+#define vpiUnboundedConst    10 /* $ value used in assertion ranges */
+#define vpiSourceGraphOp     745 /* container of a property's preserved
+                    source expressions when a chain holds several
+                    top-level operands; a vpiOpType value */
+#define vpiSourceGraph       746 /* vpi_handle() relation: the preserved
+                    source expression graph of an assertion (37.52/37.54) */
+
 /********************** object types added with 1364-2001 *********************/
 
 #define vpiAttribute  105 /* attribute of an object */
@@ -1189,7 +1203,8 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
                                     PLI_INT32 assertion_kind,
                                     PLI_INT32 inst_kind,
                                     const char*inst_name,
-                                    PLI_INT32 control_type);
+                                    PLI_INT32 control_type,
+                                    const char*source_graph);
 /* M12B-cb: report a success/failure event for the assertion identified
    by (scope, idx); fires any matching registered callbacks. */
 enum {
@@ -1395,7 +1410,7 @@ typedef struct {
     void        (*make_systf_system_defined)(vpiHandle);
     void        (*mcd_rawwrite)(PLI_UINT32, const char*, size_t);
     void        (*set_return_value)(int);
-    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32);
+    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32, const char*);
     void        (*assertion_report)(PLI_INT32, PLI_INT32, vpiHandle);
     void        (*assertion_clock)(PLI_INT32, vpiHandle);
     void        (*assertion_report_age)(PLI_INT32, PLI_INT32, vpiHandle,
