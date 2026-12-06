@@ -24290,6 +24290,25 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 	    st.expr = not_true;
 	    sub->op_type = 0;
       }
+	/* Compound property operands are represented by recursive property
+	   children or by the implication's antecedent/consequent pair. Preserve
+	   the sequence-only rejection here: sequence repetition remains on its
+	   established path. */
+      if (sub->pa || sub->pb || sub->antecedent || sub->ante_tree) {
+	    /* IEEE 1800-2017/2023 16.12.10-16.12.13: a temporal operator
+	       (nexttime, s_nexttime, s_eventually, always, eventually and
+	       their windowed/strong forms) takes any property_expr operand,
+	       #3013. A compound one is evaluated per attempt by the composite
+	       lowering (the operand runs as a sub-monitor in the parent's
+	       slot); a single boolean keeps the compact fold below. */
+	    sva_property_t*p = new sva_property_t;
+	    p->op_type = op_type;
+	    p->win_lo = win_lo;
+	    p->win_hi = win_hi;
+	    p->strength = strength;
+	    p->pa = sub;
+	    return p;
+      }
       if (sub->op_type != 0 || sub->antecedent || !sub->seq
 	  || sub->seq->size() != 1
 	  || !sva_step_is_single_boolean_((*sub->seq)[0])
@@ -40035,6 +40054,9 @@ struct sva_comp_ctx_t {
 	// whether this operand is part of a pool level (a one-slot monitor).
       sva_rec_pool_t*pool = nullptr;
       bool pool_body = false;
+	// The assertion's fail action (borrowed). Strong temporal operators
+	// clone it for their end-of-simulation obligation check (#3013).
+      Statement*fail_stmt = nullptr;
 };
 
 static void sva_comp_sorry_(const struct vlltype&loc, const char*what)
@@ -40133,6 +40155,26 @@ static bool sva_comp_plan_(const sva_comp_ctx_t&ctx, const sva_property_t*p,
 				p->seq_clk_evt))
 		  return false;
 	    if (KQ + 4 > K) K = KQ + 4;
+	    return true;
+      }
+	/* A temporal or abort operator (IEEE 1800 16.12.9-13): one operand,
+	   but the parent attempt stays live while the operand's evaluation
+	   runs and, for the windowed forms, across the whole window. Size
+	   the pool for the operand's own slots plus the cycles the attempt
+	   spends waiting (#3013). */
+      if (p && ((p->op_type >= 9 && p->op_type <= 13)
+		|| (p->op_type >= 14 && p->op_type <= 17))) {
+	    long KO = 1;
+	    if (!sva_comp_plan_(ctx, p->pa, KO))
+		  return false;
+	    long slack = KO + 2;
+	    if (p->op_type == 13)
+		  slack += p->win_hi > p->win_lo ? p->win_hi : p->win_lo;
+	    else if (p->op_type == 12)
+		  slack += p->win_hi > 0 ? p->win_hi : 0;
+	    else if (p->op_type == 9 && p->win_lo > KO)
+		  slack = p->win_lo;
+	    if (slack > K) K = slack;
 	    return true;
       }
       if (p && (p->op_type == 23 || p->op_type == 24 || p->op_type == 25)) {
@@ -41140,6 +41182,293 @@ static void sva_rec_pool_setup_(const struct vlltype&loc, sva_rec_pool_t&pool,
       init.push_back(sva_assign_(loc, pool.ovf, sva_bit_(loc, 0)));
 }
 
+/* IEEE 1800-2023 16.12.5-16.12.8: nexttime, s_nexttime, s_eventually,
+   always / s_always[m:n] and eventually / s_eventually[m:n] over a
+   compound property operand (#3013). Every parent attempt gets its
+   operand evaluated as a sub-monitor of the slot, started offset cycles
+   after the attempt (nexttime: one cycle; the windowed forms: their
+   lower bound). The operand's verdicts decide: nexttime and s_nexttime
+   forward the first one (the strong form fails an attempt still
+   outstanding at the end of simulation), s_eventually discharges with
+   it, and eventually keeps starting evaluations while its window is
+   open and fails only when the window closed with none having passed.
+   always requires the operand to pass at every cycle of its window, one
+   evaluation per cycle; an operand evaluation that is still running
+   when the next cycle's evaluation is due cannot be represented in the
+   one slot per attempt and is reported as an error. */
+static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
+				     long K, unsigned inst, unsigned&serial,
+				     sva_nfa_sub_t&m)
+{
+      const struct vlltype&loc = *ctx.loc;
+      const int op = p->op_type;
+      const long wlo = p->win_lo;
+      const long whi = p->win_hi;
+      const bool strong = (op == 10 || op == 11
+			   || ((op == 12 || op == 13) && p->strength));
+      sva_property_t*sub = p->pa;
+      p->pa = nullptr;
+      pform_sva_destroy_property(p);
+      sva_nfa_sub_t ma;
+      if (!sva_comp_emit_(ctx, sub, K, inst, serial, ma))
+	    return false;
+      unsigned node = serial++;
+      char what[32];
+
+	/* The first operand evaluation starts offset cycles after the parent
+	   attempt; last is the last cycle at which an evaluation may start
+	   (-1: unbounded). restart starts a further evaluation after one
+	   finishes: always one per cycle while the window is open, eventually
+	   after a failed evaluation while the window is still open. */
+      long offset = 0, last = 0;
+      bool restart = op == 12 || op == 13;
+      if (op == 9 || op == 10)
+	    offset = wlo >= 0 ? wlo : 1;
+      else if (op == 13) {
+	    offset = wlo >= 0 ? wlo : 0;
+	    last = whi > offset ? whi : offset;
+		/* An open-ended window is unbounded in cycles, not in ticks:
+		   every attempt keeps its own obligation alive until the
+		   operand passes (no window-close verdict). */
+	    if (whi < 0) last = -1;
+      } else if (op == 12) {
+	    offset = wlo >= 0 ? wlo : 0;
+	    last = whi >= 0 ? (whi > offset ? whi : offset) : -1;
+      }
+
+      m.vd.resize(K);
+      m.inject.resize(K);
+      m.kill.resize(K);
+      sva_comp_append_(m.pre, ma.pre);
+      sva_comp_append_(m.post, ma.post);
+      sva_comp_append_(m.init, ma.init);
+      sva_comp_inherit_(m, ma);
+      std::vector<perm_string> arms(K), alives(K), ages(K), oks(K), ovls(K),
+				    starts(K);
+	/* The operand's injection, kept aside: sva_comp_append_ below moves
+	   ma.inject[k] for offset 0, but the arm and the restarts still need
+	   their own copies. */
+      std::vector<std::vector<Statement*> > protos(K);
+      for (long k = 0 ; k < K ; k += 1) {
+	    for (Statement*s : ma.inject[k]) {
+		  Statement*c = sva_clone_stmt_(s);
+		  assert(c);
+		  protos[k].push_back(c);
+	    }
+	    snprintf(what, sizeof what, "c%uvd", node);
+	    m.vd[k] = sva_make_reg_(loc, inst, what, (unsigned)k, true);
+	    snprintf(what, sizeof what, "c%uarm", node);
+	    arms[k] = sva_make_reg_(loc, inst, what, (unsigned)k);
+	    snprintf(what, sizeof what, "c%ualv", node);
+	    alives[k] = sva_make_reg_(loc, inst, what, (unsigned)k);
+	    snprintf(what, sizeof what, "c%uage", node);
+	    ages[k] = sva_make_reg_(loc, inst, what, (unsigned)k, true);
+	    snprintf(what, sizeof what, "c%uok", node);
+	    oks[k] = sva_make_reg_(loc, inst, what, (unsigned)k);
+	    snprintf(what, sizeof what, "c%uovl", node);
+	    ovls[k] = sva_make_reg_(loc, inst, what, (unsigned)k);
+	    snprintf(what, sizeof what, "c%uBeg", node);
+	    starts[k] = sva_make_reg_(loc, inst, what, (unsigned)k, true);
+	    m.init.push_back(sva_assign_(loc, m.vd[k], sva_num32_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, alives[k], sva_bit_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, ages[k], sva_num32_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, ovls[k], sva_bit_(loc, 0)));
+	    m.init.push_back(sva_assign_(loc, starts[k], sva_num32_(loc, 0)));
+	    if (offset == 0)
+		  sva_comp_append_(m.inject[k], ma.inject[k]);
+	    m.inject[k].push_back(sva_assign_(loc, m.vd[k], sva_num32_(loc, 0)));
+	    m.inject[k].push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 0)));
+	    m.inject[k].push_back(sva_assign_(loc, alives[k], sva_bit_(loc, 1)));
+	    m.inject[k].push_back(sva_assign_(loc, ages[k], sva_num32_(loc, 0)));
+	    m.inject[k].push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 0)));
+	    m.inject[k].push_back(sva_assign_(loc, ovls[k], sva_bit_(loc, 0)));
+	    m.inject[k].push_back(sva_assign_(loc, starts[k], sva_num32_(loc, 0)));
+	    sva_comp_append_(m.kill[k], ma.kill[k]);
+	    m.kill[k].push_back(sva_assign_(loc, m.vd[k], sva_num32_(loc, 0)));
+	    m.kill[k].push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 0)));
+	    m.kill[k].push_back(sva_assign_(loc, alives[k], sva_bit_(loc, 0)));
+	    m.kill[k].push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 0)));
+	    m.kill[k].push_back(sva_assign_(loc, ovls[k], sva_bit_(loc, 0)));
+	    m.kill[k].push_back(sva_assign_(loc, starts[k], sva_num32_(loc, 0)));
+
+		/* Start the operand evaluation at its offset cycle; the age
+		   keeps counting so the windowed forms can schedule the
+		   evaluations that follow. With offset 0 the operand was
+		   already injected with the attempt, so only the marks are
+		   set here. A restart (below) runs after the operand
+		   advanced, so a restarted evaluation samples the next tick. */
+	    std::vector<Statement*>marks;
+	    if (offset != 0) {
+		  for (Statement*s : protos[k]) {
+			Statement*c = sva_clone_stmt_(s);
+			assert(c);
+			marks.push_back(c);
+		  }
+	    }
+	    marks.push_back(sva_assign_(loc, starts[k],
+		  sva_num32_(loc, (unsigned)offset)));
+	    marks.push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 1)));
+	    Statement*arm_blk = sva_block_(loc, marks);
+	    PEBinary*bump = new PEBinary('+', sva_id_(loc, ages[k]),
+					  sva_num32_(loc, 1));
+	    FILE_NAME(bump, loc);
+	    m.body.push_back(sva_if_(loc, sva_id_(loc, alives[k]),
+		  sva_if_(loc, sva_not_(loc, sva_id_(loc, arms[k])),
+			sva_if_(loc, sva_comp_eq_(loc, ages[k], (int)offset),
+			   arm_blk, sva_assign_(loc, ages[k], bump)),
+			sva_assign_(loc, ages[k], bump)),
+		  nullptr));
+      }
+      sva_comp_append_(m.body, ma.body);
+      for (long k = 0 ; k < K ; k += 1) {
+	    if (op == 9 || op == 10 || op == 11) {
+		  /* Forward the operand's verdict as the attempt's; the root
+		     retires the slot with it. */
+		  sva_comp_body_and_recompute_(m, sva_if_(loc, sva_id_(loc, arms[k]),
+			sva_assign_(loc, m.vd[k], sva_id_(loc, ma.vd[k])),
+			nullptr));
+		  continue;
+	    }
+	    /* A running evaluation finished this tick, on or past its start
+	       cycle. */
+	    /* Any evaluation of the attempt can discharge the operator; the
+	       operand's verdict decides (its vacuous verdict discharges too,
+	       16.14.8), a slot that is still running keeps the attempt
+	       undecided, and a later evaluation overwrites the verdict. */
+	    PExpr*done = sva_logic_(loc, 'a', sva_id_(loc, alives[k]),
+		  sva_logic_(loc, 'a', sva_id_(loc, arms[k]),
+			sva_not_(loc, sva_comp_eq_(loc, ma.vd[k], 0))));
+	    PExpr*pass = sva_logic_(loc, 'o', sva_comp_eq_(loc, ma.vd[k], 1),
+				sva_comp_eq_(loc, ma.vd[k], 2));
+	    PExpr*fai = sva_logic_(loc, 'o', sva_comp_eq_(loc, ma.vd[k], 3),
+		  sva_comp_eq_(loc, ma.vd[k], 4));
+	    if (op == 12) {
+		  /* Safety: one failed evaluation fails the attempt; a passed
+		     one arms the next cycle's evaluation until the window
+		     closes. */
+		  PExpr*open = sva_logic_(loc, 'o', sva_comp_eq_(loc, ovls[k], 0),
+			last < 0 ? (PExpr*)sva_bit_(loc, 1)
+				 : (PExpr*)new PEBComp('L', sva_id_(loc, ages[k]),
+					       sva_num32_(loc, (unsigned)last)));
+		  sva_comp_body_and_recompute_(m, sva_if_(loc,
+			sva_logic_(loc, 'a', done, fai),
+			sva_assign_(loc, m.vd[k], sva_id_(loc, ma.vd[k])),
+			nullptr));
+		  std::vector<Statement*>restart_blk;
+		  for (Statement*s : protos[k]) {
+			Statement*c = sva_clone_stmt_(s);
+			assert(c);
+			restart_blk.push_back(c);
+		  }
+		  restart_blk.push_back(sva_assign_(loc, starts[k],
+			new PEBinary('+', sva_id_(loc, ages[k]),
+				     sva_num32_(loc, 1))));
+		  restart_blk.push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 1)));
+		  m.body.push_back(sva_if_(loc, sva_logic_(loc, 'a', done,
+			sva_logic_(loc, 'a', sva_not_(loc, fai),
+			   sva_not_(loc, sva_id_(loc, ovls[k])))),
+			sva_if_(loc, open, sva_block_(loc, restart_blk), nullptr),
+			nullptr));
+		  continue;
+	    }
+	    /* op 13: the first passing evaluation discharges; a failing one
+	       is followed by the next cycle's evaluation while the window is
+	       open, and fails the attempt once the window closed. */
+	    PExpr*open = sva_logic_(loc, 'o', sva_comp_eq_(loc, ovls[k], 0),
+		  last < 0 ? (PExpr*)sva_bit_(loc, 1)
+			   : (PExpr*)new PEBComp('L', sva_id_(loc, ages[k]),
+				sva_num32_(loc, (unsigned)last)));
+	    sva_comp_body_and_recompute_(m, sva_if_(loc,
+		  sva_logic_(loc, 'a', done, pass),
+		  sva_assign_(loc, m.vd[k], sva_id_(loc, ma.vd[k])),
+		  nullptr));
+	    std::vector<Statement*>restart_blk;
+	    for (Statement*s : protos[k]) {
+		  Statement*c = sva_clone_stmt_(s);
+		  assert(c);
+		  restart_blk.push_back(c);
+	    }
+	    restart_blk.push_back(sva_assign_(loc, starts[k],
+		  new PEBinary('+', sva_id_(loc, ages[k]), sva_num32_(loc, 1))));
+	    m.body.push_back(sva_if_(loc, sva_logic_(loc, 'a', done,
+		  sva_logic_(loc, 'a', fai, sva_not_(loc, pass))),
+		  sva_if_(loc, open, sva_block_(loc, restart_blk),
+			sva_assign_(loc, m.vd[k], sva_id_(loc, ma.vd[k]))),
+		  nullptr));
+      }
+
+	/* End-of-simulation check of the strong forms (16.12.15): an attempt
+	   whose obligation was never discharged fails. The weak nexttime's
+	   survivors pass vacuously and the weak windowed forms were checked
+	   at their window close, so neither needs one here. */
+      if (strong && (op == 10 || op == 11 || op == 12)) {
+		/* Its own kill-generation register: the root driver's would
+		   carry the same generated name for this instance. */
+	    char ktag[32];
+	    snprintf(ktag, sizeof ktag, "c%uklg", node);
+	    perm_string r_kill = sva_make_reg_(loc, inst, ktag, 0, true);
+	    m.init.push_back(sva_assign_(loc, r_kill,
+		  new PENumber(new verinum((uint64_t)0, 64))));
+		/* Acknowledge a new $assertkill generation on the tick that
+		   clears the slots (root runs its clear before m.body), so
+		   attempts started after the kill still get their end-of-
+		   simulation check. */
+	    PEBComp*klchanged = new PEBComp('N',
+		  sva_kill_generation_expr_(loc, inst), sva_id_(loc, r_kill));
+	    FILE_NAME(klchanged, loc);
+	    m.body.push_back(sva_if_(loc, klchanged,
+		  sva_assign_(loc, r_kill, sva_kill_generation_expr_(loc, inst)),
+		  nullptr));
+	    PExpr*outstanding = nullptr;
+	    for (long k = 0 ; k < K ; k += 1) {
+		  PExpr*pk = sva_logic_(loc, 'a', sva_id_(loc, alives[k]),
+			sva_comp_eq_(loc, m.vd[k], 0));
+		  if (op == 12) {
+			/* Discharged only when every evaluation of the window
+			   ran and the latest one finished with a pass. */
+			PExpr*disch = sva_logic_(loc, 'a', sva_id_(loc, oks[k]),
+			  sva_not_(loc, sva_comp_eq_(loc, ma.vd[k], 0)));
+			if (last >= 0)
+			  disch = sva_logic_(loc, 'a', disch, new PEBComp('G',
+				sva_id_(loc, ages[k]),
+				sva_num32_(loc, (unsigned)last)));
+			pk = sva_logic_(loc, 'a', pk, sva_not_(loc, disch));
+		  }
+		  outstanding = outstanding
+			? sva_logic_(loc, 'o', outstanding, pk) : pk;
+	    }
+	    outstanding = sva_logic_(loc, 'a', outstanding,
+		  sva_kill_generation_current_(loc, inst, r_kill));
+	    Statement*act;
+	    if (ctx.fail_stmt) {
+		  act = sva_clone_stmt_(ctx.fail_stmt);
+		  if (!act) {
+			sva_comp_sorry_(loc, "the fail action of this assertion "
+				"cannot be duplicated for its "
+				"end-of-simulation check");
+			return false;
+		  }
+	    } else {
+		  std::list<named_pexpr_t> no_args;
+		  PCallTask*err = new PCallTask(lex_strings.make("$error"),
+						no_args);
+		  FILE_NAME(err, loc);
+		  act = err;
+	    }
+	    Statement*fc = sva_if_(loc, outstanding,
+				   sva_fail_action_(loc, inst, act), nullptr);
+	    PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
+	    FILE_NAME(fp, loc);
+	    fp->attributes[perm_string::literal("_ivl_sva_finish")]
+		  = new PENumber(new verinum((uint64_t)1, 1));
+      }
+      m.built = true;
+      m.K = K;
+      return true;
+}
+
 /* A CALL operand: per slot, a request for a level and the link to it. */
 static bool sva_comp_emit_call_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 				long K, unsigned inst, unsigned&serial,
@@ -41565,6 +41894,8 @@ static bool sva_comp_emit_(const sva_comp_ctx_t&ctx, sva_property_t*p, long K,
 	    return sva_comp_emit_impl_(ctx, p, K, inst, serial, m);
       if (p->op_type == 27)
 	    return sva_comp_emit_switch_(ctx, p, K, inst, serial, m);
+      if (p->op_type >= 9 && p->op_type <= 13)
+	    return sva_comp_emit_temporal_(ctx, p, K, inst, serial, m);
       sva_nfa_sub_t ma, mb;
       sva_property_t*pa = p->pa;
       sva_property_t*pb = p->pb;
@@ -42202,6 +42533,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       ctx.loc = &loc;
       ctx.clk = semantic_clk;
       ctx.hist_idx = &hist_idx;
+      ctx.fail_stmt = fail_stmt;
       if (!imports.empty()) {
 	    ctx.imports = &imports;
 	    ctx.import_from = &import_sources;
