@@ -20888,11 +20888,33 @@ void pform_timing_check_sorry(const struct vlltype&loc,
    assertions written inside a begin/end; see M9-10.) */
 struct sva_hoist_out_of_block_t {
       LexicalScope*saved;
-      sva_hoist_out_of_block_t() {
+	/* `hoist_automatic' also steps out of automatic task/function
+	   scopes: their wires get fresh storage on every invocation, so a
+	   sampler register there reads x and a process there never runs
+	   as a one-shot clock. The synthesized state must land in the
+	   enclosing static scope (the module), while the consumer keeps
+	   reading it through the scope chain. */
+      sva_hoist_out_of_block_t(bool hoist_automatic = false) {
 	    saved = lexical_scope;
 	    LexicalScope*scope = lexical_scope;
-	    while (dynamic_cast<PBlock*>(scope) && scope->parent_scope())
-		  scope = scope->parent_scope();
+	    for (;;) {
+		  if (dynamic_cast<PBlock*>(scope) && scope->parent_scope()) {
+			scope = scope->parent_scope();
+			continue;
+		  }
+		  if (hoist_automatic && scope->parent_scope()) {
+			LexicalScope*eff = scope;
+			while (eff
+			       && eff->default_lifetime == LexicalScope::INHERITED)
+			  eff = eff->parent_scope();
+			if (eff
+			    && eff->default_lifetime == LexicalScope::AUTOMATIC) {
+			  scope = scope->parent_scope();
+			  continue;
+			}
+		  }
+		  break;
+	    }
 	    lexical_scope = scope;
       }
       ~sva_hoist_out_of_block_t() { lexical_scope = saved; }
@@ -21674,6 +21696,14 @@ struct sampled_pending_t {
       bool automatic_operand;
       bool automatic_bit_select;
       bool blocking_delay = false;
+	/* IEEE 1800-2017/2023 16.5.1: roots of the operand subtrees whose
+	   sampled value is the CURRENT value (a const'() cast or an
+	   automatic variable read), collected while the parse-time lexical
+	   scope is still alive. Empty means the legacy all-or-nothing
+	   lowering; a root equal to the whole operand means every read is
+	   current, otherwise the operand is mixed and the history builder
+	   must keep these reads in the consumer scope. */
+      std::vector<const PExpr*> current_roots;
 };
 static std::vector<sampled_pending_t> sampled_pending_;
 
@@ -21723,6 +21753,109 @@ static bool pform_past_automatic_bit_select_(LexicalScope*scope,
       const PEIdent*index = dynamic_cast<const PEIdent*>(
 	    name.index.front().msb);
       return pform_ident_is_automatic_(scope, index);
+}
+
+/* IEEE 1800-2017/2023 16.5.1: a const'() cast and the read of an
+   automatic variable take their CURRENT value in a sampled-value
+   expression. Classify one operand subtree by its ROOT shape only;
+   pform_collect_current_roots_ recurses through the composite shapes
+   the history builder can also rebuild. */
+enum class pform_operand_state_t { hist, current, bad };
+
+static pform_operand_state_t pform_operand_state_(LexicalScope*scope,
+						  const PExpr*e)
+{
+      if (!e) return pform_operand_state_t::bad;
+      if (const PECallFunction*cf = dynamic_cast<const PECallFunction*>(e)) {
+	    if (!cf->receiver_expr() && !cf->path().package
+		&& cf->path().name.size() == 1
+		&& cf->get_parms().size() == 1 && cf->get_parms()[0].parm
+		&& !strcmp(peek_tail_name(cf->path().name).str(),
+			   "$ivl_const_cast"))
+		  return pform_operand_state_t::current;
+	    return pform_operand_state_t::bad;
+      }
+	/* A constant never changes; keeping it out of the history is
+	   value-identical and avoids a pointless history register. */
+      if (dynamic_cast<const PENumber*>(e))
+	    return pform_operand_state_t::current;
+      if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
+	    if (id->path().package || id->path().name.size() != 1)
+		  return pform_operand_state_t::hist;
+	    for (const name_component_t&comp : id->path().name)
+		  for (const index_component_t&idx : comp.index)
+			if (idx.msb || idx.lsb)
+			      return pform_operand_state_t::bad;
+	    return pform_ident_is_automatic_(scope, id)
+		  ? pform_operand_state_t::current
+		  : pform_operand_state_t::hist;
+      }
+	/* Composite shapes: decide by their children. */
+      if (dynamic_cast<const PEConcat*>(e)
+	  || dynamic_cast<const PEBinary*>(e)
+	  || dynamic_cast<const PEUnary*>(e)
+	  || dynamic_cast<const PETernary*>(e)
+	  || dynamic_cast<const PEPostSelect*>(e)
+	  || dynamic_cast<const PECastType*>(e)
+	  || dynamic_cast<const PECastSize*>(e)
+	  || dynamic_cast<const PECastSign*>(e))
+	    return pform_operand_state_t::hist;
+      return pform_operand_state_t::bad;
+}
+
+/* Collect the roots of the current-value subtrees of a sampled-call
+   operand. `bad' is set when the operand holds a shape this cannot
+   classify or rebuild; the caller then keeps the legacy lowering. */
+static void pform_collect_current_roots_(LexicalScope*scope, const PExpr*e,
+					 std::vector<const PExpr*>&roots,
+					 bool&bad)
+{
+      if (bad || !e) { bad = true; return; }
+      pform_operand_state_t st = pform_operand_state_(scope, e);
+      if (st == pform_operand_state_t::bad) { bad = true; return; }
+      if (st == pform_operand_state_t::current) {
+	    roots.push_back(e);
+	    return;
+      }
+      if (const PEConcat*cat = dynamic_cast<const PEConcat*>(e)) {
+	    if (cat->has_repeat()) { bad = true; return; }
+	    for (PExpr*part : cat->stream_parms())
+		  pform_collect_current_roots_(scope, part, roots, bad);
+	    return;
+      }
+      if (const PEBinary*bin = dynamic_cast<const PEBinary*>(e)) {
+	    pform_collect_current_roots_(scope, bin->get_left(), roots, bad);
+	    pform_collect_current_roots_(scope, bin->get_right(), roots, bad);
+	    return;
+      }
+      if (const PEUnary*u = dynamic_cast<const PEUnary*>(e)) {
+	    pform_collect_current_roots_(scope, u->get_expr(), roots, bad);
+	    return;
+      }
+      if (const PETernary*t = dynamic_cast<const PETernary*>(e)) {
+	    pform_collect_current_roots_(scope, t->get_cond(), roots, bad);
+	    pform_collect_current_roots_(scope, t->get_true(), roots, bad);
+	    pform_collect_current_roots_(scope, t->get_false(), roots, bad);
+	    return;
+      }
+      if (const PEPostSelect*s = dynamic_cast<const PEPostSelect*>(e)) {
+	    if (s->index().msb || s->index().lsb) { bad = true; return; }
+	    pform_collect_current_roots_(scope, s->base(), roots, bad);
+	    return;
+      }
+      if (const PECastSize*c = dynamic_cast<const PECastSize*>(e)) {
+	    pform_collect_current_roots_(scope, c->cast_base(), roots, bad);
+	    return;
+      }
+      if (const PECastType*c = dynamic_cast<const PECastType*>(e)) {
+	    pform_collect_current_roots_(scope, c->cast_base(), roots, bad);
+	    return;
+      }
+      if (const PECastSign*c = dynamic_cast<const PECastSign*>(e)) {
+	    pform_collect_current_roots_(scope, c->cast_base(), roots, bad);
+	    return;
+      }
+	/* A plain history leaf (static identifier, hierarchical name). */
 }
 
 /* IEEE 1800-2017/2023 16.9.4: the base sampled value function of a global
@@ -21903,6 +22036,186 @@ static bool pform_auto_sampled_value_(const sampled_pending_t&pending,
       return true;
 }
 
+/* Rebuild a MIXED $past operand (IEEE 1800-2017/2023 16.5.1): the
+   current-value subtrees stay live reads in the consumer scope, and
+   every other leaf is replaced by the prior sample of that leaf, taken
+   from a synthesized $past(leaf) that runs through the same Preponed
+   capture and history-chain lowering as an ordinary $past on the call's
+   own clocking event. The caller holds the procedural-sampling context
+   guard so the wraps see the same clocking checks as the legacy path. */
+static PExpr* pform_past_rebuild_operand_(
+	    const sampled_pending_t&pending, unsigned inst, unsigned&hist_idx,
+	    std::vector<Statement*>&pre, std::vector<Statement*>&post,
+	    std::vector<Statement*>&init, sva_sampled_names_t&sampled,
+	    unsigned&live_operands, long reactive_past_offset,
+	    const PExpr*e)
+{
+      if (!e) return nullptr;
+      for (const PExpr*root : pending.current_roots)
+	    if (root == e)
+		  return sva_clone_expr_(const_cast<PExpr*>(e));
+
+	/* Composite shapes: rebuild children, fail closed on the rest. */
+      if (const PEConcat*cat = dynamic_cast<const PEConcat*>(e)) {
+	    if (cat->has_repeat()) return nullptr;
+	    std::list<PExpr*> parts;
+	    for (PExpr*part : cat->stream_parms()) {
+		  PExpr*r = pform_past_rebuild_operand_(pending, inst,
+			hist_idx, pre, post, init, sampled, live_operands,
+			reactive_past_offset, part);
+		  if (!r) {
+			for (PExpr*q : parts) delete q;
+			return nullptr;
+		  }
+		  parts.push_back(r);
+	    }
+	    PEConcat*nc = new PEConcat(parts);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PEBComp*cmp = dynamic_cast<const PEBComp*>(e)) {
+	    PExpr*l = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, cmp->get_left());
+	    PExpr*r = l
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, cmp->get_right())
+		  : nullptr;
+	    if (!r) { delete l; return nullptr; }
+	    PEBComp*nc = new PEBComp(cmp->get_op(), l, r);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PEBLogic*log = dynamic_cast<const PEBLogic*>(e)) {
+	    PExpr*l = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, log->get_left());
+	    PExpr*r = l
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, log->get_right())
+		  : nullptr;
+	    if (!r) { delete l; return nullptr; }
+	    PEBLogic*nc = new PEBLogic(log->get_op(), l, r);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PEBinary*bin = dynamic_cast<const PEBinary*>(e)) {
+	    PExpr*l = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, bin->get_left());
+	    PExpr*r = l
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, bin->get_right())
+		  : nullptr;
+	    if (!r) { delete l; return nullptr; }
+	    PEBinary*nc = new PEBinary(bin->get_op(), l, r);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PEUnary*u = dynamic_cast<const PEUnary*>(e)) {
+	    PExpr*x = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, u->get_expr());
+	    if (!x) return nullptr;
+	    PEUnary*nc = new PEUnary(u->get_op(), x);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PETernary*t = dynamic_cast<const PETernary*>(e)) {
+	    PExpr*c = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, t->get_cond());
+	    PExpr*tr = c
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, t->get_true())
+		  : nullptr;
+	    PExpr*fa = c && tr
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, t->get_false())
+		  : nullptr;
+	    if (!fa) { delete c; delete tr; return nullptr; }
+	    PETernary*nc = new PETernary(c, tr, fa);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PEPostSelect*s = dynamic_cast<const PEPostSelect*>(e)) {
+	    if (s->index().msb || s->index().lsb) return nullptr;
+	    PExpr*base = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, s->base());
+	    if (!base) return nullptr;
+	    PEPostSelect*nc = new PEPostSelect(base, s->index());
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PECastSize*c = dynamic_cast<const PECastSize*>(e)) {
+	    PExpr*size = sva_clone_expr_(c->cast_size());
+	    PExpr*base = size
+		  ? pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, c->cast_base())
+		  : nullptr;
+	    if (!base) { delete size; return nullptr; }
+	    PECastSize*nc = new PECastSize(size, base);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PECastType*c = dynamic_cast<const PECastType*>(e)) {
+	    PExpr*base = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, c->cast_base());
+	    if (!base) return nullptr;
+	    PECastType*nc = new PECastType(c->cast_target(), base,
+					   c->truncate_real_to_integral());
+	    nc->copy_property_formal_actual(*c);
+	    nc->set_line(*e);
+	    return nc;
+      }
+      if (const PECastSign*c = dynamic_cast<const PECastSign*>(e)) {
+	    PExpr*base = pform_past_rebuild_operand_(pending, inst, hist_idx,
+			pre, post, init, sampled, live_operands,
+			reactive_past_offset, c->cast_base());
+	    if (!base) return nullptr;
+	    PECastSign*nc = new PECastSign(c->has_sign(), base);
+	    nc->set_line(*e);
+	    return nc;
+      }
+
+	/* History leaf: synthesize $past(leaf) and lower it exactly like
+	   the ordinary call, so the prior value is the sample of the
+	   call's clocking event with the same width and type. */
+      std::list<named_pexpr_t>past_args;
+      named_pexpr_t arg0;
+      arg0.parm = sva_clone_expr_(const_cast<PExpr*>(e));
+      if (!arg0.parm) return nullptr;
+      past_args.push_back(arg0);
+      PECallFunction*past = new PECallFunction(
+	    lex_strings.make("$past"), past_args);
+      FILE_NAME(past, pending.loc);
+      PExpr*source = sva_wrap_preponed_(past, sampled, live_operands);
+      if (!source) {
+	    delete past;
+	    live_operands += 1;
+	    return nullptr;
+      }
+      PExpr*history = sva_rewrite_sampled_(pending.loc, source, inst,
+					   hist_idx, pre, post, init, true,
+					   reactive_past_offset);
+      if (source != past && history != source)
+	    delete source;
+      if (!history || history == source) {
+	    delete history;
+	    live_operands += 1;
+	    return nullptr;
+      }
+      return history;
+}
+
 static void pform_capture_procedural_sampled_(
 	    const sampled_pending_t&pending, unsigned inst, unsigned&hist_idx,
 	    std::vector<Statement*>&pre, std::vector<Statement*>&post,
@@ -21962,6 +22275,55 @@ static void pform_capture_procedural_sampled_(
 	    else
 		  live_operands += 1;
 	    return;
+      }
+
+	/* IEEE 1800-2017/2023 16.5.1: const'() casts and automatic reads
+	   inside the operand keep their CURRENT value; only the remaining
+	   leaves advance in the clocked history. An entirely current $past
+	   operand needs no value history, but the effective clock is still
+	   elaborated and checked below. */
+      if (!pending.current_roots.empty()) {
+	    PExpr*arg = cf->get_parms()[0].parm;
+	    bool all_current = false;
+	    for (const PExpr*root : pending.current_roots)
+		  if (root == arg) { all_current = true; break; }
+	    const char*name = peek_tail_name(cf->path().name).str();
+	    if (all_current) {
+		  PExpr*replacement = sva_clone_expr_(arg);
+		  if (!replacement) {
+			live_operands += 1;
+			return;
+		  }
+		  cf->set_sampled_subst(replacement);
+		  /* Keep elaborating the supplied effective clock even when the
+		     current-value exception removes every history read. This
+		     empty sampler makes the existing event resolver perform the
+		     same global/effective-clock validation as the history path. */
+		  post.push_back(new PNoop);
+		  return;
+	    }
+	    if (!strcmp(name, "$past")) {
+		  pform_procedural_sampling_context_t context;
+		  context.event = sampling_event;
+		  PExpr*prior = pform_past_rebuild_operand_(
+			pending, inst, hist_idx, pre, post, init, sampled,
+			live_operands, reactive_past_offset, arg);
+		  if (!context.error.empty()) {
+			if (prior) delete prior;
+			cerr << pending.loc.get_fileline() << ": sorry: "
+			     << context.error << "." << endl;
+			error_count += 1;
+			return;
+		  }
+		  if (!prior) {
+			live_operands += 1;
+			return;
+		  }
+		  sampled_pending_drop_(cf);
+		  cf->set_sampled_subst(prior);
+		  return;
+	    }
+		      /* Other sampled-value functions keep their existing lowering. */
       }
 
       /* The sampler runs in Active. Capture static signal leaves through
@@ -22623,10 +22985,30 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 									 cf);
       pending.automatic_bit_select =
 	    pform_past_automatic_bit_select_(lexical_scope, cf);
+	      /* IEEE 1800-2017/2023 16.5.1: classify const-cast and
+		 automatic subexpressions of a one-argument sampled call
+		 while the parse-time scope is still alive, so the history
+		 builder can keep those reads current in the consumer
+		 scope (e.g. $past_gclk(const'(s)), $past_gclk({s,x})).
+		 A shape that cannot be classified keeps the legacy
+		 all-or-nothing lowering. */
+	      if (cf && !pending.automatic_bit_select
+	  && !strcmp(peek_tail_name(cf->path().name).str(), "$past")
+	  && cf->get_parms().size() == 1 && cf->get_parms()[0].parm) {
+	    bool bad = false;
+	    pform_collect_current_roots_(lexical_scope,
+					 cf->get_parms()[0].parm,
+					 pending.current_roots, bad);
+	    if (bad)
+		  pending.current_roots.clear();
+      }
 
 	/* Parsed mid-statement, so this can be inside a begin/end.
-	   Hoist the sampler and its registers out of the PBlock. */
-      sva_hoist_out_of_block_t sva_scope_guard;
+	   Hoist the sampler and its registers out of the PBlock; for a
+	   classified operand (the 16.5.1 current/hist split) also out of
+	   an automatic function scope, where the sampler state would not
+	   survive between invocations. */
+      sva_hoist_out_of_block_t sva_scope_guard(!pending.current_roots.empty());
 
       unsigned inst = sva_gensym_counter++;
       unsigned hist_idx = 0;
