@@ -1,0 +1,520 @@
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..8403fb39 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -51163,32 +51163,57 @@ string pexpr_to_constraint_ir(const PExpr*expr,
+ 					  expanded = true;
+ 				    }
+ 			      }
+-			      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
+-			      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
+-			      if (dyn && !(dq && dq->assoc_compat())) {
+-				    ivl_type_t etype = dyn->element_type();
+-				    unsigned ewid = etype && etype->packed()
+-					  ? etype->packed_width() : 0;
+-				    ivl_variable_type_t ebase = etype
+-					  ? etype->base_type() : IVL_VT_NO_TYPE;
+-				    if (uq->items().size() != 1
+-					|| !cls->get_prop_qual((size_t)pidx).test_rand()
+-					|| ewid == 0 || ewid > 64
+-					|| (ebase != IVL_VT_BOOL && ebase != IVL_VT_LOGIC)) {
+-					  cerr << uq->get_fileline() << ": sorry: unique over "
+-					       << "dynamic array or queue '" << pname
+-					       << "' needs it to be the only operand, a rand "
+-					       << "property of integral elements." << endl;
+-					  if (constraint_ir_design_ctx_)
+-						constraint_ir_design_ctx_->errors += 1;
+-					  return "";
+-				    }
+-				    string hdr = to_string(pidx) + ":" + to_string(ewid)
+-					  + (etype->get_signed() ? ":s" : "");
+-				    return "(dynforeach " + hdr + " (dynforeach " + hdr
+-					  + "@M (impl (lt L M) (ne (delem " + hdr
+-					  + " L) (delem " + hdr + " M)))))";
+-			      }
++		      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
++		      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
++		      if (dyn && !(dq && dq->assoc_compat())) {
++			    ivl_type_t etype = dyn->element_type();
++			    unsigned ewid = etype && etype->packed()
++				  ? etype->packed_width() : 0;
++			    ivl_variable_type_t ebase = etype
++				  ? etype->base_type() : IVL_VT_NO_TYPE;
++			    bool integral_leaf = ewid != 0 && ewid <= 64
++				&& (ebase == IVL_VT_BOOL || ebase == IVL_VT_LOGIC);
++			    bool sole_rand = uq->items().size() == 1
++				&& cls->get_prop_qual((size_t)pidx).test_rand();
++			    if (integral_leaf && sole_rand) {
++			      /* `unique {q}' over a rand container: the element
++			       * count is solved first, so emit the pairwise
++			       * template the runtime expands once the size is
++			       * known. It was silently dropped, leaving
++			       * duplicates. */
++			      string hdr = to_string(pidx) + ":" + to_string(ewid)
++				+ (etype->get_signed() ? ":s" : "");
++			      return "(dynforeach " + hdr + " (dynforeach " + hdr
++				+ "@M (impl (lt L M) (ne (delem " + hdr
++				+ " L) (delem " + hdr + " M)))))";
++			    }
++			    if (!integral_leaf || sole_rand
++				|| !id->path().back().index.empty()) {
++			      /* Active dynamic leaves (rand elements beside other
++			       * operands, an explicitly selected container, or
++			       * non-integral elements) need element solving that
++			       * is deferred to a later part; name it. */
++			      cerr << uq->get_fileline() << ": error: unique group "
++			      	    "member '" << pname
++			      	    << "' requires dynamic-leaf element support "
++			      	    "that is not yet implemented for this "
++			      	    "combination (IEEE 1800-2017 18.5.5 / "
++			      	    "1800-2023 18.5.4)." << endl;
++			      if (constraint_ir_design_ctx_)
++				constraint_ir_design_ctx_->errors += 1;
++			      return "";
++			    }
++			    /* Mixed group with a directly named non-rand integral
++			     * container (IEEE 1800-2017 18.5.5): emit one typed
++			     * operand the runtime expands into the container's
++			     * live elements, so every pair of leaves -- within a
++			     * container and across operands -- participates in
++			     * the same uniqueness group. */
++			    atoms.push_back("dq:" + to_string(pidx) + ":"
++					    + to_string(ewid)
++					    + (etype->get_signed() ? ":s" : ""));
++			    expanded = true;
++		      }
+ 			}
+ 			if (pidx >= 0
+ 			    && (cls->get_prop_qual((size_t)pidx).test_rand()
+@@ -51239,9 +51264,22 @@ string pexpr_to_constraint_ir(const PExpr*expr,
+ 	    if (constraint_ir_references_randc_(referenced, cls))
+ 		  constraint_randc_reference_error_(uq, "unique");
+ 	      // Fewer than two operands is trivially satisfied; emit an
+-	      // always-true term so the enclosing conjunction is unharmed.
+-	    if (atoms.size() < 2)
++	      // always-true term so the enclosing conjunction is unharmed. A
++	      // typed dynamic-container operand defers that decision to the
++	      // runtime: its live element count decides whether at least two
++	      // leaves participate, so empty containers stay vacuous.
++	    bool dynamic_operand = false;
++	    for (const string&atom : atoms)
++		  if (atom.compare(0, 3, "dq:") == 0)
++			dynamic_operand = true;
++	    if (!dynamic_operand && atoms.size() < 2)
+ 		  return "(ne c:0 c:1)";
++	    if (dynamic_operand) {
++		  string group = "(dunq";
++		  for (const string&atom : atoms)
++			group += " " + atom;
++		  return group + ")";
++	    }
+ 	    string acc;
+ 	    // Retain the source of real inequalities so the runtime can group
+ 	    // array uniqueness without changing scalar-only sampling.
+diff --git a/ivtest/gold/issue4030_unique_mixed_container-vvp-stderr.gold b/ivtest/gold/issue4030_unique_mixed_container-vvp-stderr.gold
+new file mode 100644
+index 00000000..2f3bba42
+--- /dev/null
++++ b/ivtest/gold/issue4030_unique_mixed_container-vvp-stderr.gold
+@@ -0,0 +1,2 @@
++ERROR: constraint state read: unknown or invalid dynamic-array state element in unique constraint.
++ERROR: constraint state read: unknown or invalid dynamic-array state element in unique constraint.
+diff --git a/ivtest/gold/issue4030_unique_mixed_container-vvp-stdout.gold b/ivtest/gold/issue4030_unique_mixed_container-vvp-stdout.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4030_unique_mixed_container-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/gold/issue4030_unique_mixed_container.gold b/ivtest/gold/issue4030_unique_mixed_container.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4030_unique_mixed_container.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/ivltests/issue4030_unique_mixed_container.sv b/ivtest/ivltests/issue4030_unique_mixed_container.sv
+new file mode 100644
+index 00000000..922c7808
+--- /dev/null
++++ b/ivtest/ivltests/issue4030_unique_mixed_container.sv
+@@ -0,0 +1,108 @@
++// ISSUE #4030 regression: mixed unique groups over directly named state
++// containers (queues and dynamic arrays). IEEE 1800-2017 18.5.5.
++module issue4030_unique_mixed_container;
++  class MixedC;
++    rand logic [3:0] a, b;
++    logic [3:0] q[$];
++    logic [3:0] d[];
++    constraint u { unique {a, b, q, d}; }
++  endclass
++
++  class GuardC;
++    rand logic [3:0] a;
++    logic [3:0] q[$];
++    bit en = 0;
++    constraint u { if (en) unique {a, q}; }
++  endclass
++
++  class XzC;
++    rand logic [3:0] a;
++    logic [3:0] q[$];
++    constraint u { unique {a, q}; }
++  endclass
++
++  MixedC m = new;
++  GuardC g = new;
++  XzC x = new;
++  int errors = 0;
++
++  task check_distinct();
++    for (int i = 0; i < m.q.size(); i++)
++      if (m.a == m.q[i] || m.b == m.q[i] ||
++          (i < m.d.size() && (m.a == m.d[i] || m.b == m.d[i]))) begin
++        $display("FAIL: randomized value collides with state element %0d", i);
++        errors++;
++      end
++  endtask
++
++  initial begin
++    // Empty containers are vacuously unique.
++    if (!m.randomize()) begin
++      $display("FAIL: empty containers rejected");
++      errors++;
++    end
++
++    // Distinct state leaves across queue and dynamic array pass.
++    m.q = {4'h1, 4'h2};
++    m.d = new[2];
++    m.d[0] = 4'h3;
++    m.d[1] = 4'h4;
++    if (!m.randomize()) begin
++      $display("FAIL: distinct mixed group rejected");
++      errors++;
++    end else check_distinct();
++
++    // randomize(null) keeps class constraints with mutated state.
++    m.q[0] = 4'h7;
++    if (!m.randomize(null)) begin
++      $display("FAIL: randomize(null) after mutation rejected");
++      errors++;
++    end
++
++    // Duplicate within the queue fails.
++    m.q = {4'h5, 4'h5};
++    if (m.randomize()) begin
++      $display("FAIL: within-container duplicate accepted");
++      errors++;
++    end
++
++    // Duplicate across the two containers fails.
++    m.q = {4'h3};
++    if (m.randomize()) begin
++      $display("FAIL: cross-container duplicate accepted");
++      errors++;
++    end
++
++    // Clearing the dynamic array restores vacuous uniqueness for it.
++    m.d = new[0];
++    m.q = {4'h8, 4'h9};
++    if (!m.randomize()) begin
++      $display("FAIL: cleared dynamic array rejected");
++      errors++;
++    end else check_distinct();
++
++    // Guarded group: false guard ignores X in a state leaf.
++    g.q = {4'h1, 4'h2};
++    g.q.push_back(4'bxxxx);
++    if (!g.randomize()) begin
++      $display("FAIL: false-guarded group with X rejected");
++      errors++;
++    end
++    // True guard evaluates the X leaf and fails the group.
++    g.en = 1;
++    if (g.randomize()) begin
++      $display("FAIL: true-guarded group with X accepted");
++      errors++;
++    end
++
++    // Unguarded X/Z leaf fails per ruling #2726.
++    x.q = {4'h1, 4'bxx01};
++    if (x.randomize()) begin
++      $display("FAIL: X/Z leaf accepted");
++      errors++;
++    end
++
++    if (errors == 0) $display("PASS");
++    else $fatal(1, "%0d failures", errors);
++  end
++endmodule
+diff --git a/ivtest/regress-issue4030-legacy.list b/ivtest/regress-issue4030-legacy.list
+new file mode 100644
+index 00000000..74c68cc0
+--- /dev/null
++++ b/ivtest/regress-issue4030-legacy.list
+@@ -0,0 +1,2 @@
++issue4030_unique_mixed_container_2017 normal,-g2017,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
++issue4030_unique_mixed_container_2023 normal,-g2023,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
+diff --git a/ivtest/regress-issue4030-vvp.list b/ivtest/regress-issue4030-vvp.list
+new file mode 100644
+index 00000000..1350d77d
+--- /dev/null
++++ b/ivtest/regress-issue4030-vvp.list
+@@ -0,0 +1,2 @@
++issue4030_unique_mixed_container_2017 vvp_tests/issue4030_unique_mixed_container_2017.json
++issue4030_unique_mixed_container_2023 vvp_tests/issue4030_unique_mixed_container_2023.json
+diff --git a/ivtest/vvp_tests/issue4030_unique_mixed_container_2017.json b/ivtest/vvp_tests/issue4030_unique_mixed_container_2017.json
+new file mode 100644
+index 00000000..00d195ac
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4030_unique_mixed_container_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4030_unique_mixed_container.sv",
++  "iverilog-args": ["-g2017", "-s", "issue4030_unique_mixed_container"],
++  "gold": "issue4030_unique_mixed_container"
++}
+diff --git a/ivtest/vvp_tests/issue4030_unique_mixed_container_2023.json b/ivtest/vvp_tests/issue4030_unique_mixed_container_2023.json
+new file mode 100644
+index 00000000..e92e733b
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4030_unique_mixed_container_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4030_unique_mixed_container.sv",
++  "iverilog-args": ["-g2023", "-s", "issue4030_unique_mixed_container"],
++  "gold": "issue4030_unique_mixed_container"
++}
+diff --git a/tests/issue4030_unique_mixed_container_test.sv b/tests/issue4030_unique_mixed_container_test.sv
+new file mode 100644
+index 00000000..d0613dfb
+--- /dev/null
++++ b/tests/issue4030_unique_mixed_container_test.sv
+@@ -0,0 +1,109 @@
++// ISSUE #4030 regression: mixed unique groups over directly named state
++// containers (queues and dynamic arrays). IEEE 1800-2017 18.5.5.
++module issue4030_unique_mixed_container_test;
++  class MixedC;
++    rand logic [3:0] a, b;
++    logic [3:0] q[$];
++    logic [3:0] d[];
++    constraint u { unique {a, b, q, d}; }
++  endclass
++
++  class GuardC;
++    rand logic [3:0] a;
++    logic [3:0] q[$];
++    bit en = 0;
++    constraint u { if (en) unique {a, q}; }
++  endclass
++
++  class XzC;
++    rand logic [3:0] a;
++    logic [3:0] q[$];
++    constraint u { unique {a, q}; }
++  endclass
++
++  MixedC m = new;
++  GuardC g = new;
++  XzC x = new;
++  int errors = 0;
++
++  task check_distinct();
++    for (int i = 0; i < m.q.size(); i++)
++      if (m.a == m.q[i] || m.b == m.q[i] ||
++          (i < m.d.size() && (m.a == m.d[i] || m.b == m.d[i]))) begin
++        $display("FAIL: randomized value collides with state element %0d", i);
++        errors++;
++      end
++  endtask
++
++  initial begin
++    // Empty containers are vacuously unique.
++    if (!m.randomize()) begin
++      $display("FAIL: empty containers rejected");
++      errors++;
++    end
++
++    // Distinct state leaves across queue and dynamic array pass.
++    m.q = {4'h1, 4'h2};
++    m.d = new[2];
++    m.d[0] = 4'h3;
++    m.d[1] = 4'h4;
++    if (!m.randomize()) begin
++      $display("FAIL: distinct mixed group rejected");
++      errors++;
++    end else check_distinct();
++
++    // randomize(null) keeps class constraints with mutated state.
++    m.q[0] = 4'h7;
++    if (!m.randomize(null)) begin
++      $display("FAIL: randomize(null) after mutation rejected");
++      errors++;
++    end
++
++    // Duplicate within the queue fails.
++    m.q = {4'h5, 4'h5};
++    if (m.randomize()) begin
++      $display("FAIL: within-container duplicate accepted");
++      errors++;
++    end
++
++    // Duplicate across the two containers fails.
++    m.q = {4'h3};
++    if (m.randomize()) begin
++      $display("FAIL: cross-container duplicate accepted");
++      errors++;
++    end
++
++    // Clearing the dynamic array restores vacuous uniqueness for it.
++    m.d = new[0];
++    m.q = {4'h8, 4'h9};
++    if (!m.randomize()) begin
++      $display("FAIL: cleared dynamic array rejected");
++      errors++;
++    end else check_distinct();
++
++    // Guarded group: false guard ignores X in a state leaf.
++    g.q = {4'h1, 4'h2};
++    g.q.push_back(4'bxxxx);
++    if (!g.randomize()) begin
++      $display("FAIL: false-guarded group with X rejected");
++      errors++;
++    end
++    // True guard evaluates the X leaf and fails the group.
++    g.en = 1;
++    if (g.randomize()) begin
++      $display("FAIL: true-guarded group with X accepted");
++      errors++;
++    end
++
++    // Unguarded X/Z leaf fails per ruling #2726.
++    x.q = {4'h1, 4'bxx01};
++    if (x.randomize()) begin
++      $display("FAIL: X/Z leaf accepted");
++      errors++;
++    end
++
++    if (errors == 0) $display("PASS");
++    else $fatal(1, "%0d failures", errors);
++    $finish;
++  end
++endmodule
+diff --git a/vvp/vvp_z3.cc b/vvp/vvp_z3.cc
+index 09b64218..6171b203 100644
+--- a/vvp/vvp_z3.cc
++++ b/vvp/vvp_z3.cc
+@@ -3793,6 +3793,111 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
+       } real_bounds_scope(b,
+ 	    real_bounds_parent && op == "and");
+ 
++      /* (dunq operand...): a mixed uniqueness group (IEEE 1800-2017 18.5.5 /
++       * 1800-2023 18.5.4) carrying typed dynamic-container operands. Each
++       * "dq:P:W[:s]" operand expands to the container's live elements; the
++       * resolved receiver's current count fixes cardinality before any value
++       * is read, so empty containers stay vacuous. Every pair of leaves is
++       * then checked distinct at a common bitvector width and repeated
++       * occurrences are retained. */
++      if (op == "dunq") {
++            vector<Z3_ast> leaves;
++            for (;;) {
++                  par.skip_ws();
++                  if (par.at_end() || par.peek() == ')') break;
++                  string operand = par.read_token();
++                  if (operand.empty()) break;
++                  if (operand.compare(0, 3, "dq:") == 0) {
++                        unsigned pidx = 0, width = 0;
++                        bool sflag = false;
++                        parse_pws_header(operand.substr(3), pidx, width, sflag);
++                        if (width == 0 || width > 64) {
++                              b.state_errors.push_back(
++                                    "malformed unique dynamic-container operand");
++                              return b.mk_true();
++                        }
++                        vvp_cobject*owner = b.object(pidx);
++                        unsigned local = b.local_index(pidx);
++                        if (!owner) {
++                              b.state_errors.push_back(
++                                    "unique dynamic-container receiver is not "
++                                    "an object");
++                              return b.mk_true();
++                        }
++                        uint64_t count = cobj_darray_size(owner, local, 0);
++                        for (uint64_t elem = 0; elem < count; ++elem) {
++                              /* Solving live element values is deferred; a
++                               * rand container selected for this call reaches
++                               * the deferred active-dynamic-leaf path, so
++                               * name it instead of mis-solving. */
++                              if (rand_elem_active_(b, b.prop_active, pidx,
++                                                    (unsigned)elem)) {
++                                    b.state_errors.push_back(
++                                          "active dynamic-leaf elements in a "
++                                          "mixed unique group are not yet "
++                                          "supported");
++                                    return b.mk_true();
++                              }
++                              if (b.collect_refs)
++                                    b.collect_refs->insert(
++                                          Z3Builder::VarRef(
++                                            Z3Builder::VarRef::ELEM, pidx,
++                                            (unsigned)elem));
++                              if (b.collect_refs_only) {
++                                    leaves.push_back(Z3_mk_unsigned_int64(
++                                          b.ctx, 0,
++                                          Z3_mk_bv_sort(b.ctx, width)));
++                                    continue;
++                              }
++                              vvp_vector4_t value;
++                              if (!cobj_elem_vec4_(owner, local,
++                                                   (unsigned)elem, value)
++                                  || value.size() != width
++                                  || !vec4_is_two_state_(value))
++                                    b.state_checks.push_back({Z3_mk_true(b.ctx),
++                                          "unknown or invalid dynamic-array "
++                                          "state element in unique constraint"});
++                              Z3_ast var = b.get_elem_var(pidx, width,
++                                                          (unsigned)elem);
++                              if (sflag) b.signed_vars.insert(var);
++                              leaves.push_back(var);
++                        }
++                  } else {
++                        unsigned outer_context = b.integral_context_width;
++                        int outer_sign = b.integral_context_sign;
++                        b.integral_context_width = 0;
++                        b.integral_context_sign = -1;
++                        IRParser sub(operand);
++                        leaves.push_back(build_z3_atom(sub, b));
++                        b.integral_context_width = outer_context;
++                        b.integral_context_sign = outer_sign;
++                  }
++            }
++            par.expect(')');
++            // Fewer than two expanded leaves is vacuously unique.
++            if (leaves.size() < 2)
++                  return b.mk_true();
++            unsigned common = 0;
++            for (size_t i = 0; i < leaves.size(); ++i)
++                  if (b.sv_of(leaves[i]) > common) common = b.sv_of(leaves[i]);
++            Z3_ast distinct = b.mk_true();
++            for (size_t i = 0; i < leaves.size(); ++i) {
++                  for (size_t j = i + 1; j < leaves.size(); ++j) {
++                        Z3_ast x = leaves[i];
++                        Z3_ast y = leaves[j];
++                        if (b.sv_of(x) < common)
++                              x = Z3_mk_zero_ext(b.ctx,
++                                    common - b.sv_of(x), x);
++                        if (b.sv_of(y) < common)
++                              y = Z3_mk_zero_ext(b.ctx,
++                                    common - b.sv_of(y), y);
++                        Z3_ast term = Z3_mk_not(b.ctx, Z3_mk_eq(b.ctx, x, y));
++                        Z3_ast both[2] = {distinct, term};
++                        distinct = Z3_mk_and(b.ctx, 2, both);
++                  }
++            }
++            return distinct;
++      }
+       if (op == "heq" || op == "hne") {
+             auto index_value = [](IRParser&index, uint64_t&value, string&error) {
+                   if (eval_const_ir(index, value)) return true;
