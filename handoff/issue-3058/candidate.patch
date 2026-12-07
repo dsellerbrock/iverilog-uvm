@@ -1,0 +1,376 @@
+diff --git a/Statement.h b/Statement.h
+index 7077bd27..0a64642d 100644
+--- a/Statement.h
++++ b/Statement.h
+@@ -126,6 +126,16 @@ class Statement : virtual public LineInfo {
+       virtual bool detached_fork_refs_name(perm_string name) const;
+ 
+       std::map<perm_string,PExpr*> attributes;
++
++	// IEEE 1800-2017 16.17 / 2023 16.17: this statement is the lowered
++	// form of a procedural `expect' statement. VPI exposes the lowered
++	// block as vpiExpectStmt (IEEE 1800-2017 37.71) instead of a plain
++	// vpiBegin; the flag rides through elaboration to the VPI metadata.
++      void set_expect_stmt() { expect_stmt_ = true; }
++      bool is_expect_stmt() const { return expect_stmt_; }
++
++    private:
++      bool expect_stmt_ = false;
+ };
+ 
+ /*
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..e9da7691 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -18119,6 +18119,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
+ 
+       NetBlock*cur = new NetBlock(type, nscope);
+       cur->randsequence_block(randsequence_block_);
++      if (is_expect_stmt())
++	    cur->set_expect_stmt();
+       NetBlock*prefix = 0;
+ 
+       if (nscope) {
+@@ -18243,7 +18245,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
+ 	// referenced elsewhere.
+       if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
+           (pscope_name() == 0)
+-	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)) {
++	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
++	  && !is_expect_stmt()) {
+ 	    ivl_assert(*this, list_[0]);
+ 	    NetProc*tmp = list_[0]->elaborate(des, nscope);
+ 	    return tmp;
+diff --git a/ivl_target.h b/ivl_target.h
+index 4b27b07b..6435cba1 100644
+--- a/ivl_target.h
++++ b/ivl_target.h
+@@ -2817,6 +2817,10 @@ extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
+ extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
+   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
+ extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net);
++  /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
++   * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
++   * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.71). */
++extern int ivl_stmt_is_expect(ivl_statement_t net);
+   /* IVL_ST_BREAK */
+ extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
+   /* IVL_ST_UTASK IVL_ST_DISABLE */
+diff --git a/netlist.h b/netlist.h
+index 182c4b69..18364d44 100644
+--- a/netlist.h
++++ b/netlist.h
+@@ -4164,6 +4164,11 @@ class NetBlock  : public NetProc {
+       ivl_randsequence_block_t randsequence_block() const
+       { return randsequence_block_; }
+ 
++	// IEEE 1800-2017 16.17: this block is the lowered form of a
++	// procedural `expect' statement; VPI reports vpiExpectStmt.
++      void set_expect_stmt() { expect_stmt_ = true; }
++      bool is_expect_stmt() const { return expect_stmt_; }
++
+       void append(NetProc*);
+       void prepend(NetProc*);
+ 
+@@ -4207,6 +4212,7 @@ class NetBlock  : public NetProc {
+       NetScope*subscope_;
+       const NetScope*automatic_task_call_ = nullptr;
+       ivl_randsequence_block_t randsequence_block_;
++      bool expect_stmt_ = false;
+ 
+       NetProc*last_;
+ };
+diff --git a/pform.cc b/pform.cc
+index 7ddafc73..74b14895 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -36453,7 +36453,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
+ 	    delete prop->seq;      // step exprs stolen (nulled) above
+ 	    delete prop;
+ 
+-	    return sva_block_(loc, body);
++	    Statement*blk = sva_block_(loc, body);
++	    blk->set_expect_stmt();
++	    return blk;
+       }
+ 
+ 	/* ---- M9-11: inline single-attempt automaton driver ----
+@@ -36563,7 +36565,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
+ 	    delete prop->seq;
+       delete prop;
+ 
+-      return sva_block_(loc, body);
++      Statement*blk = sva_block_(loc, body);
++      blk->set_expect_stmt();
++      return blk;
+ }
+ 
+ /*
+diff --git a/t-dll-api.cc b/t-dll-api.cc
+index 5b840079..fa953c9a 100644
+--- a/t-dll-api.cc
++++ b/t-dll-api.cc
+@@ -4242,6 +4242,14 @@ ivl_stmt_block_randsequence(ivl_statement_t net)
+       }
+ }
+ 
++extern "C" int ivl_stmt_is_expect(ivl_statement_t net)
++{
++      assert(net);
++      if (net->type_ != IVL_ST_BLOCK)
++	    return 0;
++      return net->u_.block_.expect;
++}
++
+ extern "C" ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net)
+ {
+       assert(net);
+diff --git a/t-dll-proc.cc b/t-dll-proc.cc
+index 848c60c8..6023a0e0 100644
+--- a/t-dll-proc.cc
++++ b/t-dll-proc.cc
+@@ -481,6 +481,7 @@ bool dll_target::proc_block(const NetBlock*net)
+ 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
+       if ((count == 1) && (net->subscope() == 0) &&
+ 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
++	  !net->is_expect_stmt() &&
+ 	  (net->type() == NetBlock::SEQU)) {
+ 	    return net->proc_first()->emit_proc(this);
+       }
+@@ -513,6 +514,7 @@ bool dll_target::proc_block(const NetBlock*net)
+       else
+ 	    stmt_cur_->u_.block_.scope = 0;
+       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
++      stmt_cur_->u_.block_.expect = net->is_expect_stmt();
+ 
+       struct ivl_statement_s*save_cur_ = stmt_cur_;
+       unsigned idx = 0;
+diff --git a/t-dll.h b/t-dll.h
+index fc3b438b..b770151c 100644
+--- a/t-dll.h
++++ b/t-dll.h
+@@ -1129,6 +1129,7 @@ struct ivl_statement_s {
+ 		  unsigned nstmt_;
+ 		  ivl_scope_t scope;
+ 		  ivl_randsequence_block_t randsequence;
++		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
+ 	    } block_;
+ 
+ 	    struct { /* IVL_ST_BREAK */
+diff --git a/tests/issue3058_expect_vpi_test.c b/tests/issue3058_expect_vpi_test.c
+new file mode 100644
+index 00000000..8336aad5
+--- /dev/null
++++ b/tests/issue3058_expect_vpi_test.c
+@@ -0,0 +1,36 @@
++#include <string.h>
++#include <vpi_user.h>
++
++static PLI_INT32 inspect(PLI_BYTE8 *unused)
++{
++      vpiHandle task = vpi_handle_by_name("top.inspect_me", 0);
++      vpiHandle root = task ? vpi_handle(vpiStmt, task) : 0;
++      vpiHandle iter = root ? vpi_iterate(vpiStmt, root) : 0;
++      vpiHandle stmt = iter ? vpi_scan(iter) : 0;
++      vpiHandle next = stmt ? vpi_scan(iter) : 0;
++      vpiHandle generated = stmt ? vpi_iterate(vpiStmt, stmt) : 0;
++      int ok = task && root && vpi_get(vpiType, root) == vpiBegin
++            && stmt && vpi_get(vpiType, stmt) == vpiExpectStmt
++            && next && vpi_get(vpiType, next) == vpiSysTaskCall
++            && !generated;
++      (void)unused;
++      vpi_printf("TASK=%d BLOCK=%d\n", task != 0, root != 0);
++      vpi_printf("TYPE=%d\n", stmt ? vpi_get(vpiType, stmt) : 0);
++      vpi_printf("%s issue3058 VPI object\n", ok ? "PASS" : "FAIL");
++      if (generated) vpi_free_object(generated);
++      /* A scan past the end has already freed the iterator. */
++      if (next) vpi_free_object(iter);
++      return 0;
++}
++
++static void register_check(void)
++{
++      s_vpi_systf_data tf;
++      memset(&tf, 0, sizeof tf);
++      tf.type = vpiSysTask;
++      tf.tfname = "$inspect";
++      tf.calltf = inspect;
++      vpi_register_systf(&tf);
++}
++
++void (*vlog_startup_routines[])(void) = {register_check, 0};
+diff --git a/tests/issue3058_expect_vpi_test.sv b/tests/issue3058_expect_vpi_test.sv
+new file mode 100644
+index 00000000..3a458ef5
+--- /dev/null
++++ b/tests/issue3058_expect_vpi_test.sv
+@@ -0,0 +1,50 @@
++// Standalone Linux regression: inspect the VVP metadata of this simulation.
++// The companion VPI probe and runner additionally check the public VPI API.
++module top;
++  logic clk = 0, a = 1;
++  task automatic inspect_me;
++    expect (@(posedge clk) a) $display("yes"); else $display("no");
++    $display("not called");
++  endtask
++
++  integer cmd, file, c, n, id, parent, kind, found, args, lines, bytes;
++  string arg;
++  reg [8191:0] line;
++  initial begin
++    found = 0;
++    args = 0;
++    bytes = 0;
++    arg = "";
++    cmd = $fopen("/proc/self/cmdline", "rb");
++    if (cmd != 0) begin
++      c = $fgetc(cmd);
++      while (c != -1 && bytes < 65536) begin
++        if (c == 0) begin
++          // Skip argv[0], the vvp executable. The image is another argument.
++          if (args != 0 && arg.len() != 0) begin
++            file = $fopen(arg, "r");
++            if (file != 0) begin
++              lines = 0;
++              while (!$feof(file) && lines < 1000000) begin
++                n = $fgets(line, file);
++                if (n == 0) break;
++                if ($sscanf(line, " .stmt_node %d %d %d", id, parent, kind) == 3
++                    && kind == 674) found = 1;
++                lines = lines + 1;
++              end
++              $fclose(file);
++            end
++          end
++          args = args + 1;
++          arg = "";
++        end else arg = {arg, c[7:0]};
++        bytes = bytes + 1;
++        c = $fgetc(cmd);
++      end
++      $fclose(cmd);
++    end
++    if (found) $display("PASS issue3058: expect VPI metadata type");
++    else $display("FAIL issue3058: expect VPI metadata type missing");
++    $finish;
++  end
++endmodule
+diff --git a/tests/vvp_runtime/run_issue3058_expect_vpi.sh b/tests/vvp_runtime/run_issue3058_expect_vpi.sh
+new file mode 100644
+index 00000000..057e14c3
+--- /dev/null
++++ b/tests/vvp_runtime/run_issue3058_expect_vpi.sh
+@@ -0,0 +1,64 @@
++#!/bin/sh
++# Run the standalone metadata regression and the public VPI probe.
++set -eu
++
++script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
++repo_dir=$(CDPATH= cd "$script_dir/../.." && pwd)
++iverilog=${IVERILOG:-$repo_dir/local-install/bin/iverilog}
++vvp=${VVP:-$repo_dir/local-install/bin/vvp}
++ivpi=${IVPI:-$(dirname "$iverilog")/iverilog-vpi}
++module=issue3058_expect_vpi_test
++source_file=$repo_dir/tests/$module.sv
++reproducer=$repo_dir/repro_bug.sv
++c_file=$repo_dir/tests/$module.c
++work_dir=$(mktemp -d)
++trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
++
++cc_bin=${CC:-$(command -v cc)}
++cflags=$($ivpi --cflags)
++ldflags=$($ivpi --ldflags)
++ldlibs=$($ivpi --ldlibs)
++# shellcheck disable=SC2086
++$cc_bin -std=c11 -Wall -Wextra -Werror $cflags -c "$c_file" -o "$work_dir/probe.o"
++# shellcheck disable=SC2086
++$cc_bin $ldflags -o "$work_dir/$module.vpi" "$work_dir/probe.o" $ldlibs
++
++for standard in 2017 2023; do
++  image=$work_dir/design-$standard.vvp
++  output=$work_dir/design-$standard.log
++  "$iverilog" -g"$standard" -o "$image" "$source_file"
++  if ! "$vvp" -n "$image" >"$output" 2>&1; then
++    cat "$output"
++    echo "FAIL issue3058 expect VPI object (-g$standard)" >&2
++    exit 1
++  fi
++  if ! grep -Fq "PASS issue3058" "$output" || grep -Fq "FAIL issue3058" "$output"; then
++    cat "$output"
++    echo "FAIL missing expect statement marker (-g$standard)" >&2
++    exit 1
++  fi
++  cat "$output"
++  echo "PASS issue3058 expect VPI object (-g$standard)"
++done
++
++# The issue's original reproducer uses $inspect. Run it with the same VPI
++# module loaded and check the exact statement type reported by the C probe.
++for standard in 2017 2023; do
++  image=$work_dir/reproducer-$standard.vvp
++  output=$work_dir/reproducer-$standard.log
++  "$iverilog" -g"$standard" -o "$image" "$reproducer"
++  if ! "$vvp" -n -M "$work_dir" -m "$module" "$image" >"$output" 2>&1; then
++    cat "$output"
++    echo "FAIL issue3058 reproducer runtime (-g$standard)" >&2
++    exit 1
++  fi
++  if ! grep -Fq "TASK=1 BLOCK=1" "$output" \
++      || ! grep -Fq "TYPE=674" "$output" \
++      || ! grep -Fq "PASS issue3058 VPI object" "$output"; then
++    cat "$output"
++    echo "FAIL issue3058 reproducer VPI type (-g$standard)" >&2
++    exit 1
++  fi
++  cat "$output"
++  echo "PASS issue3058 reproducer VPI type (-g$standard)"
++done
+diff --git a/tgt-vvp/vvp_process.c b/tgt-vvp/vvp_process.c
+index ee5ca9d1..205386f0 100644
+--- a/tgt-vvp/vvp_process.c
++++ b/tgt-vvp/vvp_process.c
+@@ -9519,6 +9519,9 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
+       switch (ivl_statement_type(stmt)) {
+           case IVL_ST_NOOP: return vpiNullStmt;
+           case IVL_ST_BLOCK:
++	      /* IEEE 1800-2017 37.71: the lowered form of a procedural
++		 `expect' statement is exposed as its own statement type. */
++	    if (ivl_stmt_is_expect(stmt)) return vpiExpectStmt;
+ 	    if (vpi_value_return_block_(stmt)) return vpiReturnStmt;
+ 	    return ivl_stmt_block_scope(stmt) ? vpiNamedBegin : vpiBegin;
+           case IVL_ST_FORK:
+@@ -9663,7 +9666,8 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+       if (!vpi_statement_visible_(stmt)) return;
+       id = emit_vpi_stmt_node_(stmt, parent);
+ 	/* A return statement has no statements below it. */
+-      if (vpi_value_return_block_(stmt)) return;
++      if (ivl_statement_type(stmt) == IVL_ST_BLOCK
++	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt)) return;
+       switch (ivl_statement_type(stmt)) {
+           case IVL_ST_BLOCK:
+           case IVL_ST_FORK:
+@@ -9673,7 +9677,13 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+                   scope = ivl_stmt_block_scope(stmt);
+             count = ivl_stmt_block_count(stmt);
+             for (idx = 0; idx < count; idx += 1)
+-                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx), id, owner, scope);
++		  /* The implementation statements are not source children of
++		     expect. Keep their execution handles for callbacks without
++		     exposing the lowering as an expect statement's body. */
++                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx),
++			ivl_statement_type(stmt) == IVL_ST_BLOCK
++			&& ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
++			owner, scope);
+             break;
+           case IVL_ST_CONDIT:
+             if (vpi_stmt_conditions_flag)
+@@ -9726,7 +9736,7 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
+       ivl_statement_t only_stmt = 0;
+       reset_vpi_stmt_ids_();
+       if (!def || !vpi_statement_visible_(def)) return;
+-      if (ivl_statement_type(def) == IVL_ST_BLOCK) {
++      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)) {
+ 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
+ 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
+ 		  if (!vpi_statement_visible_(stmt)) continue;
