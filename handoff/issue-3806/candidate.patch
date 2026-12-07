@@ -1,0 +1,335 @@
+diff --git a/docs/conformance/BLOCKERS.md b/docs/conformance/BLOCKERS.md
+index fcc74c18..3b79af26 100644
+--- a/docs/conformance/BLOCKERS.md
++++ b/docs/conformance/BLOCKERS.md
+@@ -2,6 +2,13 @@
+ 
+ The live IEEE issue inventory and selection/CI rules are in the [conformance index](INDEX.md). This registry preserves operational blocker details.
+ 
++### IEEE-1800-STRING-FORMAT-LEADING-NUL — issue #3806
++
++- **State:** Runtime and constant-folding patches with focused regressions, awaiting harness validation.
++- **Requirement:** IEEE 1800-2017 §21.2.1.8 and IEEE 1800-2023 §21.2.1.7 omit leading zero bytes in `%s`. For an empty literal, §11.10.3 supplies the ASCII NUL value in both editions.
++- **Cause and scope:** `get_format_char` used the original width of a string literal or parameter after VPI had stripped its leading NUL bytes. SystemVerilog now uses the converted text for implicit width. Constant `$sformatf` also skips the leading NUL prefix before applying field width. The explicit field-width rules and Verilog-2005 compatibility remain applicable.
++- **Focused validation:** Run `PATH="$PWD/../local-install/bin:$PATH" perl ./vvp_reg.pl regress-issue3806-legacy.list` and then `PATH="$PWD/../local-install/bin:$PATH" python3 ./vvp_reg.py regress-issue3806-vvp.list` from `ivtest`. Both lists select 2017 and 2023 for the [self-checking reducer](../../tests/issue3806_s_format_leading_nul_test.sv) and 2005 for the [Verilog compatibility control](../../ivtest/ivltests/issue3806_s_format_leading_nul_2005.v). Record the before/after results and tool paths for both SystemVerilog editions before closing.
++
+ ### IEEE-1800-SPECIFY-INTERFACE-TERMINALS — issue #825
+ 
+ - **State:** A supported subset is implemented on `agent/a3-m9-issue825-20261028`; [PR #1840](https://github.com/dsellerbrock/iverilog-uvm/pull/1840) is open and batch T2 qualification is pending.
+diff --git a/docs/conformance/DISCOVERED_DEBT.md b/docs/conformance/DISCOVERED_DEBT.md
+index aefb0c80..7bae9c7a 100644
+--- a/docs/conformance/DISCOVERED_DEBT.md
++++ b/docs/conformance/DISCOVERED_DEBT.md
+@@ -5065,3 +5065,12 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
+   branch with `-g2012`.
+ - **Triage status:** Parked as a separate §16.10 parser-support issue; not
+   caused by or fixed in #714.
++
++### DD-158 — `%s` on a fixed byte array can truncate at a leading NUL
++
++- **Discovered while working:** Issue #3806 review.
++- **Observation:** The fixed byte-array path copies a leading zero into the C string buffer, so the formatter cannot see the following nonzero characters.
++- **File and evidence:** `vpi/sys_display.c`, `get_format_char`. The array loop appends each byte directly before the length and output operations use C string semantics. A byte array containing `8'h00, 8'h61, 8'h62` in declared order is a candidate reducer.
++- **Possible clause:** IEEE 1800-2017 §21.2.1.8 and IEEE 1800-2023 §21.2.1.7.
++- **Reproducer status:** Source inspection. Standalone simulation is pending.
++- **Triage status:** Record-only array conversion issue. The #3806 patch targets string literals and parameters.
+diff --git a/docs/conformance/matrices/ieee1800_2017_clause_matrix.md b/docs/conformance/matrices/ieee1800_2017_clause_matrix.md
+index 846a786f..2cb37d65 100644
+--- a/docs/conformance/matrices/ieee1800_2017_clause_matrix.md
++++ b/docs/conformance/matrices/ieee1800_2017_clause_matrix.md
+@@ -612,7 +612,7 @@ but that historical result is not a current zero-silent-gap certificate — see
+ | 18 | Constrained random value generation | PARTIAL | The evidenced core includes rand/randc, class and bounded scope `randomize()` with/without inline `with`, constraint blocks, `inside`, `dist`, implication, if-else constraints, `solve...before`, soft priority, `disable soft`, `unique {}`, object/property variable control, hooks, foreach/container constraints, `randcase`, `randsequence`, and per-object/per-process RNG state. Inherited constraints are solved as one set and conflicting soft constraints follow declaration priority. **M3B-2 (expanded 2026-08-14):** `randsequence` covers acyclic production reuse, weighted alternatives, constant/default/named input actuals, production `if`/`case`/`repeat`, ordered code blocks, bounded `rand join` interleavings, whole-sequence `break`, and production-local `return`; each unsupported broader form fails loudly. **M3B-17 (expanded 2026-08-12):** fixed unpacked-array `rand_mode` accepts declared-direction and multidimensional element/subarray setters and singular indexed queries. Dynamic arrays and queues use live numeric element modes; associative arrays preserve integral, string, and object key identity. Whole-array setters control current and future members, queue membership and ordering changes carry mode state with existing members, associative delete/reinsert creates a fresh active member, failed solves restore modes, and static aliases converge on canonical storage. The IEEE singular-function rule rejects a whole dynamic/queue/associative query; the whole fixed-array query remains a documented Slang-compatible all-enabled extension. Fixed, dynamic, queue, and associative unpacked `randc` elements carry independent transactional histories. The dynamic/queue/associative subset includes unconstrained and constrained feasible-domain cycles, mode pause/resume, queue permutation and membership changes, associative delete/reinsert, failed-solve rollback, canonical static aliases, and class shallow-copy state. **M3B-18 (2026-08-10):** recursive direct/fixed/D/Q/M class-handle graphs use one alias/cycle-safe transaction; descendant failure restores graph values and instance/static cyclic history, and canonical-static tentative values remain invisible to scheduler/VPI observers until final commit. **Fixed 2026-08-14 (evidenced unpacked-struct-member subset), expanded 2026-08-24:** `rand`/`randc` qualifiers on unpacked-struct members survive parse, elaboration, target lowering, and VVP execution. An outer `rand` struct property activates only qualified members, leaves unqualified state unchanged, preserves per-member transactional `randc` cycles, and constrains sparse enum members to their declared domain (including randc cycling over that feasible set). A class constraint may name a one-level scalar integral or enum member up to 64 bits as an independent solver variable; paired 2017/2023 tests also cover finite nested unpacked-struct paths to scalar integral/enum leaves; the `(outer property, member)` identity survives `solve...before`, unqualified or disabled members are pinned state, direct member `rand_mode` setter/query controls activation, enum domains remain declared-literal domains, and model values plus constrained-randc history commit or roll back atomically. Member qualifiers on packed structs/unions and rand real/string members are eager declaration errors even for unused typedefs. A randc integral leaf wider than the 20-bit history cap emits a named warning, including through a nested struct. **Fix #419 slice (2026-10-09):** an active class-handle member reached through a `rand` unpacked struct joins the containing joint solve; object identity, aliased paths, child constraints/callbacks, and failed-solve value/`randc` rollback are locally verified under strict 2017/2023 with paired tests. Dynamic-array members remain fail-closed; other container/member shapes remain unqualified. Issue #419 remains open. **L64 (2026-09-14, paired 2017/2023):** the evidenced function-constraint subset evaluates pure calls with typed per-object results, stages active input/const-ref scalar/member/element/size dependencies, preserves static overlays and atomic rollback, and keeps no-argument body reads as pre-solve state without invented priority. Qualified/virtual calls, selected fixed-array operands, and conditional-member branch validity have permanent positive/negative coverage. Focused250 outcomes and206 permanent cases per harness pass; the seven-gate batch is recorded in `session_logs/2026-09-14_constraint_function_presolve_qualification.json`. Dynamic-foreach per-iteration calls, broader inline wide transport, active returned-member aliases, indexed conditional handles and multi-prefix reductions remain outside this qualified subset. **L65 (2026-09-14, paired editions, focused qualification):** fixed-array constraint reductions now accept multiple constant prefix indices leaving one integral dimension. Every prefix contributes its declared-bound-normalized row stride; sum/product/and/or/xor retain existing with-expression sizing, iterator index, active/state identities and rollback. Permanent8/8 and neighbors6/6 pass in each harness; broad batch qualification remains pending. Runtime-selected prefixes remain outside this change. **Still open:** recursive `randsequence` grammars, nonconstant production-actual capture, value-returning productions, non-input formals, nested-control joined lanes, packed-select randomization semantics beyond the compatibility boundary, general joint parent/child constraint solving beyond the bounded direct rand-handle domain qualified in #418, recursive child-hook dispatch beyond the verified rand-struct handle path, remaining class-handle/container struct-member shapes, indexed outer/aggregate unpacked-struct constraint paths, dynamic/associative member-lifecycle corners beyond the evidenced integral subset, and exact cycle completeness beyond the documented width bound. These prevent a FULL claim. Every thread and class object is seeded hierarchically at creation; `srandom`/`get_randstate()`/`set_randstate()` preserve the deterministic state contract. |
+ | 19 | Functional coverage | PARTIAL | The evidenced implementation includes value/range/default/ignore/illegal bins, `iff`, compact transitions, fixed and per-instance dynamic-family crosses, constructor and `with function sample` formals, recorded instance/type options and queries, and durable reports. The typed constructor subset preserves source/coverpoint width and sign, four-state rejection, 19.5.7 conversion, descending-range emptiness, and OpenTitan's exact `[0 : 2 << (valid_source_width - 1) - 1]` range. Integral open bins coalesce to distinct resolved values; fixed arrays preserve ordered occurrences, put the remainder in the last nonempty bin, and carve after distribution. Object-specific cross plans cover automatic products and the evidenced `binsof`/named-`binsof` `intersect` conjunctions, overlapping named bins, `iff`, `illegal` > `ignore` > normal precedence, and illegal-cross locality. For 2023, `option.cross_retain_auto_bins` defaults to 1; a covergroup value defaults its crosses, a cross-local value overrides it, and coverpoint/`type_option` placements are errors. Constant values and the 2017 edition rejection are implemented; the retention reducer covers inherited fixed/dynamic defaults, local disable/enable overrides, no-explicit-bin retention, and empty ignore/illegal declaration presence. Verified remaining gaps link to [#448](https://github.com/dsellerbrock/iverilog-uvm/issues/448) (constructor/per-instance coverage expressions), [#457](https://github.com/dsellerbrock/iverilog-uvm/issues/457) (covergroup inheritance), [#481](https://github.com/dsellerbrock/iverilog-uvm/issues/481) (four-state value matching), [#482](https://github.com/dsellerbrock/iverilog-uvm/issues/482) (virtual-interface sampling), [#507](https://github.com/dsellerbrock/iverilog-uvm/issues/507) (reject output/inout formals), [#508](https://github.com/dsellerbrock/iverilog-uvm/issues/508) (cross-bin matches thresholds), [#509](https://github.com/dsellerbrock/iverilog-uvm/issues/509) (wildcard-bin cross-with values), and [#510](https://github.com/dsellerbrock/iverilog-uvm/issues/510) (2023 real-valued coverpoint bins). Recursive cross-with predicates and signed static ranges crossing zero pass the paired clean-main local recheck; this is not CI evidence. Remaining cross residuals are mapped to [#511](https://github.com/dsellerbrock/iverilog-uvm/issues/511) (confirmed CrossQueueType set-expression rejection), [#512](https://github.com/dsellerbrock/iverilog-uvm/issues/512) (reproduced 65,536-bin cutoff; validation-only on whether the LRM permits the resource ceiling), and [#513](https://github.com/dsellerbrock/iverilog-uvm/issues/513) (validation-only merged transition-family cardinality; no wrong result reproduced). Named transition identity, denominator carving, and trailing empty-bin exclusion were checked against paired reducers and a clean-main probe; no current gap was found. IEEE 1800 does not define this implementation's VPI coverage introspection or textual report layout, so those are excluded as tool extensions; standardized bin identity behavior is covered separately. Tolerance range operators are tracked under clause 11 by [#462](https://github.com/dsellerbrock/iverilog-uvm/issues/462). Caliptra hierarchical member cross items remain application compatibility syntax, not standard §19.6 syntax. Complete clause-19 closure is not claimed. |
+ | 20 | Utility system tasks & functions | PARTIAL | `$clog2/$bits/$size/$dimensions/$left/$right/$low/$high/$increment`, `$isunknown/$onehot/$onehot0/$countones/$countbits`, `$info/$warning/$error/$fatal`, `$time/$realtime/$stime`, math funcs, `$random/$urandom/$urandom_range/$dist_*`. **Fixed 2026-08-14:** `$isunbounded` observes the symbolic 6.20.2.1 parameter value and folds ordinary expressions to false. **Fixed $system result subset (2026-09-25):** paired 2017/2023 reducers return the C system() int status, exercise system(NULL), and allow the legal task form without a false warning. Extra-argument rejection remains DD-062, so no complete 20.18.1 qualification is claimed. The 40.3 code-coverage macros and access routines have exact values, signatures, target/domain validation, and standards-defined `SV_COV_NOCOV`/`SV_COV_ERROR` results. Real code-coverage instrumentation and database load/save remain unavailable and are diagnosed, so the clause is PARTIAL. (`$typename` limitation recorded under clause 6.) |
+-| 21 | Input/output system tasks & functions | PROVISIONAL (probed subset) | full `$display/$write/$monitor/$strobe` format set (`%b/%h/%d/%o/%s/%c/%e/%f/%g/%t/%p/%m/%v`), file I/O (`$fopen…$fscanf/$sscanf/$fgets/$fread`), `$readmem[hb]`/`$writememh`, `$sformat[f]/$swrite`, `$value$plusargs/$test$plusargs`, `$dumpfile/$dumpvars`. (`%p` on integral aggregates recorded under clause 7.) **Verified in L32 (2026-09-11):** `%u`/`%z` of a string literal or string parameter now emit the same bytes as the equivalent packed vector (21.2.1.2, 5.9); the `swrite` endian probe was corrected accordingly. |
++| 21 | Input/output system tasks & functions | PROVISIONAL (probed subset) | full `$display/$write/$monitor/$strobe` format set (`%b/%h/%d/%o/%s/%c/%e/%f/%g/%t/%p/%m/%v`), file I/O (`$fopen…$fscanf/$sscanf/$fgets/$fread`), `$readmem[hb]`/`$writememh`, `$sformat[f]/$swrite`, `$value$plusargs/$test$plusargs`, `$dumpfile/$dumpvars`. (`%p` on integral aggregates recorded under clause 7.) **Verified in L32 (2026-09-11):** `%u`/`%z` of a string literal or string parameter now emit the same bytes as the equivalent packed vector (21.2.1.2, 5.9); the `swrite` endian probe was corrected accordingly. The [§21.2.1.8 literal `%s` fix](../BLOCKERS.md#ieee-1800-string-format-leading-nul--issue-3806) is awaiting harness validation. |
+ | 22 | Compiler directives | PROVISIONAL (probed subset) | `` `define `` (args), `` `ifdef/`ifndef/`elsif/`else/`endif ``, `` `include/`undef ``, stringize `` `" ``, paste `` `` ``, line-continuation, `` `line/`__FILE__/`__LINE__ ``, `` `timescale/`default_nettype/`begin_keywords/`end_keywords/`pragma/`resetall/`celldefine/`unconnected_drive ``. **Fixed/verified 2026-08-15:** macro replacement collection now respects ordinary-string, macro-quote, escaped-quote, token-paste, escaped-identifier and comment token contexts. A replacement cannot borrow a closing quote from its later expansion context; the malformed definition is rejected and not installed. Formal names inside ordinary strings are not substituted, while macro-quoted formals still are. Expansion depth is capped at 256 and aggregate expansions at 1,000,000, turning direct and mutual recursion into bounded errors. Evidence: sv_macro_definition_context, sv_macro_unterminated_string_fail, and sv_macro_recursion_limit_fail, plus the 22-case legacy and four-case JSON macro focus lists.  **L15 validated aa356ab4d:** function-like macro names finish double-backtick pasting before lookup even when an intermediate prefix names another function-like macro; existing object-like expansion precedence preserved. Both-edition positive/neighbor checks and required integrated gates passed. This is bounded22.5.1 support. |
+ | 23 | Modules and hierarchy | PROVISIONAL (probed subset) | instantiation (position/name/`.*`/`.name`), param overrides (order/name), `defparam`, ANSI/non-ANSI ports, hierarchical refs, `bind` (**M13**), empty/unconnected ports. **Fixed/verified 2026-08-16:** a bit- or part-selected actual on an output port remains a directional selected connection instead of being collapsed as its underlying whole net and reflected into the child as a false structural driver; nested output wrappers and genuine continuous/procedural overlap have permanent synthesis coverage. **Verified 2026-08-15 (23.3.3.7):** collapsed net ports apply every wire/tri, wand/triand, wor/trior, tri0, tri1, uwire, supply0 and supply1 dominance cell from Table 23-1, including its warning cells. The dominant delay domain and net type propagate through every collapsed alias; tri0/tri1 and supply pulls have one canonical carrier, so chained and order-reversed multi-instance connections cannot erase or duplicate the pull. Noncollapsed expression/variable connections retain their internal declaration delay. **Fixed/verified 2026-08-27 (23.11/Syntax 23-9 bounded subset):** bind paths retain structured absolute, explicit `$root`, and module/generate-relative identity; select one-dimensional generate/module-array elements; resolve conditional type/shape per active owner; and apply deferred directives to a source-order-independent fixed point. Final arrays require selection. Target lists, target-namespace collisions, module/interface/checker/program/primitive legality boundaries, and late `-y` target/path/compilation-unit-directive discovery are paired regressions. Invalid selections and paths fail loudly. Automatic roots are not rebuilt when a live contained bind discovers a compilation-unit bind after root selection; explicit `-s` selects the intended root in that case. See the dated section below for evidence and explicit residuals. `trireg` remains the frontend's pre-existing explicit unsupported net declaration rather than an unhandled matrix cell. Corner: `extern module`. **Verified 2026-09-29 (§23.3.3):** the variable-input BUFZ boundary retains source signedness before port width conversion; paired strict 2017/2023 controls and 23/23 equal named VCD event streams pass at compiler commit 0db31d850. Clause status remains PROVISIONAL. |
+ | 24 | Programs | PROVISIONAL (probed subset) | program block, ports, initial/final, multiple programs. Corners: anonymous program, `$exit` (diagnosed). |
+diff --git a/docs/conformance/matrices/ieee1800_status.md b/docs/conformance/matrices/ieee1800_status.md
+index 8f8b03ac..39c65adc 100644
+--- a/docs/conformance/matrices/ieee1800_status.md
++++ b/docs/conformance/matrices/ieee1800_status.md
+@@ -387,7 +387,7 @@ by the audit lead; it makes no conformance claim.
+ | §21.2.1.5 / §21.2.1.4 | Tested `%v` strength forms for supply, strong, pull, high-impedance, and `tri1` nets pass | IMPLEMENTED (tested subset) | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | — |
+ | §21.2.1.6 / §21.2.1.5 | `%m` reports the tested named block and task hierarchical names | IMPLEMENTED (tested subset) | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | — |
+ | §21.2.1.7 / §21.2.1.6 | `%p` prints `?` for struct values in associative arrays and prints enum values numerically instead of by name | PARTIAL | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv), [`r21_p_enum.sv`](../../../tests/1800_audit/c21/r21_p_enum.sv), [`r21_p_assoc_struct.sv`](../../../tests/1800_audit/c21/r21_p_assoc_struct.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md), [focused reducers](../../../evidence/ieee1800-audit-c21b-20261019/attempt-03-p/README.md) | [#801](https://github.com/dsellerbrock/iverilog-uvm/issues/801), [#802](https://github.com/dsellerbrock/iverilog-uvm/issues/802) |
+-| §21.2.1.8 / §21.2.1.7 | `%s` emits leading spaces for leading zero bytes of an integral value and leaves `%s` literal for a fixed unpacked byte array | PARTIAL | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | [#799](https://github.com/dsellerbrock/iverilog-uvm/issues/799), [#800](https://github.com/dsellerbrock/iverilog-uvm/issues/800), [#801](https://github.com/dsellerbrock/iverilog-uvm/issues/801), [#802](https://github.com/dsellerbrock/iverilog-uvm/issues/802) |
++| §21.2.1.8 / §21.2.1.7 | The original `%s` audit found implicit padding for leading zero bytes and missing byte-array formatting. The #3806 patch covers implicit padding of SystemVerilog string literals and parameters. Focused execution is pending. | PARTIAL | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv), [`issue3806_s_format_leading_nul_test.sv`](../../../tests/issue3806_s_format_leading_nul_test.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | [#799](https://github.com/dsellerbrock/iverilog-uvm/issues/799), [#800](https://github.com/dsellerbrock/iverilog-uvm/issues/800), [#3806](../BLOCKERS.md#ieee-1800-string-format-leading-nul--issue-3806) |
+ | §21.2.2 / §21.2.2 | `$strobe` prints the tested value at the end of the time step after `$display` | IMPLEMENTED (tested subset) | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | — |
+ | §21.2.3 / §21.2.3 | `$monitor`, `$monitoroff`, and `$monitoron` follow the tested change and reactivation behavior | IMPLEMENTED (tested subset) | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md) | — |
+ | §21.3 / §21.3 | Selected open/close, read, positioning, EOF, flush, and error-reporting behaviors pass; array file-I/O gaps remain in §21.4–§21.5 | PARTIAL | [`p21_02b_misc.sv`](../../../tests/1800_audit/c21/p21_02b_misc.sv), [`p21_03c_fileread.sv`](../../../tests/1800_audit/c21/p21_03c_fileread.sv), [`p21_disp_io.sv`](../../../tests/1800_audit/c21/p21_disp_io.sv) | [§21.2.1.5–§21.3.3 probe](../../../evidence/ieee1800-audit-c21b-20261019/README.md), [§21.3.4–§21.4 probe](../../../evidence/ieee1800-audit-c21c-20261019/README.md), [flush/ferror probe](../../../evidence/ieee1800-audit-c21a-20261020/attempt-01-disp/README.md) | [#803](https://github.com/dsellerbrock/iverilog-uvm/issues/803), [#804](https://github.com/dsellerbrock/iverilog-uvm/issues/804) |
+diff --git a/elab_expr.cc b/elab_expr.cc
+index 9905445b..40249cd9 100644
+--- a/elab_expr.cc
++++ b/elab_expr.cc
+@@ -13999,7 +13999,18 @@ static bool fold_constant_sformatf_(const std::string&fmt,
+ 			  || !(dynamic_cast<const NetECString*>(arg)
+ 			       || c->value().is_string()))
+ 			    return false;
+-		      out += pad(c->value().as_string(), width, ljust);
++		      // as_string encodes each leading NUL as an octal escape.
++		      // Skip that prefix before padding the formatted text.
++		      const std::string text = c->value().as_string();
++		      size_t first = 0;
++		      while (text.compare(first, 4, "\\000") == 0)
++			    first += 4;
++		      // Count decoded bytes, including any escapes after the prefix.
++		      const int text_width = c->value().len() / 8 - first / 4;
++		      const int spaces = width > text_width ? width - text_width : 0;
++		      if (!ljust) out.append(spaces, ' ');
++		      out.append(text, first, std::string::npos);
++		      if (ljust) out.append(spaces, ' ');
+ 		      break;
+ 		}
+ 		case 'd': case 'D': {
+diff --git a/ivtest/gold/issue3806_s_format_leading_nul-vvp-stdout.gold b/ivtest/gold/issue3806_s_format_leading_nul-vvp-stdout.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue3806_s_format_leading_nul-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/gold/issue3806_s_format_leading_nul.gold b/ivtest/gold/issue3806_s_format_leading_nul.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue3806_s_format_leading_nul.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/ivltests/issue3806_s_format_leading_nul_2005.v b/ivtest/ivltests/issue3806_s_format_leading_nul_2005.v
+new file mode 100644
+index 00000000..cb963895
+--- /dev/null
++++ b/ivtest/ivltests/issue3806_s_format_leading_nul_2005.v
+@@ -0,0 +1,13 @@
++// Compatibility control for the historical Verilog literal field width.
++module issue3806_s_format_leading_nul_2005;
++  localparam P = "";
++  reg [127:0] result;
++
++  initial begin
++    $sformat(result, "[%s][%s][%0s][%s]", "", "\000ab", "", P);
++    if (result === "[ ][ ab][][ ]")
++      $display("PASS");
++    else
++      $display("FAIL: unexpected Verilog-2005 result '%0s'", result);
++  end
++endmodule
+diff --git a/ivtest/ivltests/issue3806_s_format_leading_nul_2017.v b/ivtest/ivltests/issue3806_s_format_leading_nul_2017.v
+new file mode 100644
+index 00000000..eed31fa9
+--- /dev/null
++++ b/ivtest/ivltests/issue3806_s_format_leading_nul_2017.v
+@@ -0,0 +1 @@
++`include "../tests/issue3806_s_format_leading_nul_test.sv"
+diff --git a/ivtest/ivltests/issue3806_s_format_leading_nul_2023.v b/ivtest/ivltests/issue3806_s_format_leading_nul_2023.v
+new file mode 100644
+index 00000000..eed31fa9
+--- /dev/null
++++ b/ivtest/ivltests/issue3806_s_format_leading_nul_2023.v
+@@ -0,0 +1 @@
++`include "../tests/issue3806_s_format_leading_nul_test.sv"
+diff --git a/ivtest/regress-issue3806-legacy.list b/ivtest/regress-issue3806-legacy.list
+new file mode 100644
+index 00000000..53be785b
+--- /dev/null
++++ b/ivtest/regress-issue3806-legacy.list
+@@ -0,0 +1,9 @@
++issue3806_s_format_leading_nul_2017 normal,-g2017 ivltests gold=issue3806_s_format_leading_nul.gold
++issue3806_s_format_leading_nul_2023 normal,-g2023 ivltests gold=issue3806_s_format_leading_nul.gold
++issue3806_s_format_leading_nul_2005 normal,-g2005 ivltests gold=issue3806_s_format_leading_nul.gold
++
++# Neighboring explicit-width and byte-array controls.
++sv_display_explicit_width_2017 normal,-g2017,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
++sv_display_explicit_width_2023 normal,-g2023,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
++sv_format_string_byte_array_2017 normal,-g2017,-s,sv_format_string_byte_array ivltests gold=sv_format_string_byte_array.gold
++sv_format_string_byte_array_2023 normal,-g2023,-s,sv_format_string_byte_array ivltests gold=sv_format_string_byte_array.gold
+diff --git a/ivtest/regress-issue3806-vvp.list b/ivtest/regress-issue3806-vvp.list
+new file mode 100644
+index 00000000..4061b7c3
+--- /dev/null
++++ b/ivtest/regress-issue3806-vvp.list
+@@ -0,0 +1,13 @@
++issue3806_s_format_leading_nul_2017 vvp_tests/issue3806_s_format_leading_nul_2017.json
++issue3806_s_format_leading_nul_2023 vvp_tests/issue3806_s_format_leading_nul_2023.json
++issue3806_s_format_leading_nul_2005 vvp_tests/issue3806_s_format_leading_nul_2005.json
++
++# Neighboring integral, constant-folded, explicit-width, and byte-array controls.
++issue799_sformat_leading_zero_2017 vvp_tests/issue799_sformat_leading_zero_2017.json
++issue799_sformat_leading_zero_2023 vvp_tests/issue799_sformat_leading_zero_2023.json
++issue1228_constant_sformatf_2017 vvp_tests/issue1228_constant_sformatf_2017.json
++issue1228_constant_sformatf_2023 vvp_tests/issue1228_constant_sformatf_2023.json
++sv_display_explicit_width_2017 vvp_tests/sv_display_explicit_width_2017.json
++sv_display_explicit_width_2023 vvp_tests/sv_display_explicit_width_2023.json
++sv_format_string_byte_array_2017 vvp_tests/sv_format_string_byte_array_2017.json
++sv_format_string_byte_array_2023 vvp_tests/sv_format_string_byte_array_2023.json
+diff --git a/ivtest/vvp_tests/issue3806_s_format_leading_nul_2005.json b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2005.json
+new file mode 100644
+index 00000000..e85a05fd
+--- /dev/null
++++ b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2005.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue3806_s_format_leading_nul_2005.v",
++  "iverilog-args": ["-g2005"],
++  "gold": "issue3806_s_format_leading_nul"
++}
+diff --git a/ivtest/vvp_tests/issue3806_s_format_leading_nul_2017.json b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2017.json
+new file mode 100644
+index 00000000..076663bb
+--- /dev/null
++++ b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue3806_s_format_leading_nul_2017.v",
++  "iverilog-args": ["-g2017"],
++  "gold": "issue3806_s_format_leading_nul"
++}
+diff --git a/ivtest/vvp_tests/issue3806_s_format_leading_nul_2023.json b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2023.json
+new file mode 100644
+index 00000000..d15c5f54
+--- /dev/null
++++ b/ivtest/vvp_tests/issue3806_s_format_leading_nul_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue3806_s_format_leading_nul_2023.v",
++  "iverilog-args": ["-g2023"],
++  "gold": "issue3806_s_format_leading_nul"
++}
+diff --git a/tests/issue3806_s_format_leading_nul_test.sv b/tests/issue3806_s_format_leading_nul_test.sv
+new file mode 100644
+index 00000000..7a46a97c
+--- /dev/null
++++ b/tests/issue3806_s_format_leading_nul_test.sv
+@@ -0,0 +1,59 @@
++// IEEE 1800-2017 §21.2.1.8 and 1800-2023 §21.2.1.7 omit leading NULs in %s.
++// In both editions §11.10.3 equates an empty string literal with ASCII NUL.
++
++module issue3806_s_format_leading_nul_test;
++
++  localparam P = "";
++  localparam string FOLDED = $sformatf("[%s][%4s][%s]", "", "\0ab", "\0\0xy");
++  localparam string FOLDED_ESCAPED = $sformatf("[%4s][%-4s]", "\0\\a", "\0\\a");
++
++  integer fails = 0;
++
++  task check(input string got, input string exp, input string what);
++    if (got != exp) begin
++      $display("FAIL(%0s): expected '%0s', got '%0s'", what, exp, got);
++      fails = fails + 1;
++    end
++  endtask
++
++  string s;
++  reg [31:0] f = 0;
++  byte bytes[2:0];
++
++  initial begin
++    check($sformatf("[%s]", ""), "[]", "empty literal");
++    check($sformatf("[%s]", P), "[]", "empty localparam");
++    check($sformatf("[%s%s]", "", "x"), "[x]", "empty then x");
++    check($sformatf("[%s]", {"", "ab"}), "[ab]", "concat empty+ab");
++    check($sformatf("[%s]", "\0ab"), "[ab]", "leading NUL literal");
++    check($sformatf("[%s]", "\0\0xy"), "[xy]", "two leading NUL literals");
++    check($sformatf("[%s]", "\0\0"), "[]", "all-NUL literal");
++    check($sformatf("[%s]", "\0 ab"), "[ ab]", "preserve a leading space");
++    check($sformatf("[%S]", "\0ab"), "[ab]", "uppercase conversion");
++    check(FOLDED, "[][  ab][xy]", "constant $sformatf");
++    check(FOLDED_ESCAPED, "[  \\a][\\a  ]", "constant width counts rendered bytes");
++    s = $sformatf("[%s]", "");
++    check(s, "[]", "sformatf result");
++    check($sformatf("len=%0d", s.len()), "len=2", "sformatf length");
++    check($sformatf("[%s]", f), "[]", "zero vector variable");
++    check($sformatf("[%0s]", ""), "[]", "empty with %0s");
++    check($sformatf("[%s]", "abc"), "[abc]", "nonempty literal");
++    s = "ab";
++    check($sformatf("[%s]", s), "[ab]", "string variable");
++    s = "\0ab";
++    check($sformatf("[%s]", s), "[ab]", "string variable leading NUL");
++    check($sformatf("[%5s]", ""), "[     ]", "explicit width pads");
++    check($sformatf("[%-5s]", "\0ab"), "[ab   ]", "explicit width left justifies");
++    check($sformatf("[%5s]", "abc"), "[  abc]", "nonempty explicit width");
++    bytes[2] = " ";
++    bytes[1] = "a";
++    bytes[0] = "b";
++    check($sformatf("[%s]", bytes), "[ ab]", "byte array in declared order");
++    check($sformatf("[%-5s]", bytes), "[ ab  ]", "byte array explicit width");
++    if (fails == 0)
++      $display("PASS");
++    else
++      $display("FAIL: %0d checks failed", fails);
++  end
++
++endmodule
+diff --git a/vpi/sys_display.c b/vpi/sys_display.c
+index 6d4cfc72..be8355aa 100644
+--- a/vpi/sys_display.c
++++ b/vpi/sys_display.c
+@@ -907,23 +907,25 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
+         vpiHandle arg = info->items[*idx];
+         PLI_INT32 type = vpi_get(vpiType, arg);
+         char *owned_string = 0;
+-        int is_integral = 0;
++        int use_min_width = 0;
+         switch (type) {
+           case vpiConstant:
+           case vpiParameter: {
+             PLI_INT32 const_type = vpi_get(vpiConstType, arg);
+-            is_integral = const_type == vpiBinaryConst
+-                          || const_type == vpiOctConst
+-                          || const_type == vpiDecConst
+-                          || const_type == vpiHexConst;
++            use_min_width = const_type == vpiBinaryConst
++                         || const_type == vpiOctConst
++                         || const_type == vpiDecConst
++                         || const_type == vpiHexConst
++                         || (const_type == vpiStringConst
++                             && vpip_is_system_verilog_mode());
+             break;
+           }
+           case vpiSysFuncCall: {
+             PLI_INT32 func_type = vpi_get(vpiFuncType, arg);
+-            is_integral = func_type == vpiIntFunc
+-                          || func_type == vpiTimeFunc
+-                          || func_type == vpiSizedFunc
+-                          || func_type == vpiSizedSignedFunc;
++            use_min_width = func_type == vpiIntFunc
++                         || func_type == vpiTimeFunc
++                         || func_type == vpiSizedFunc
++                         || func_type == vpiSizedSignedFunc;
+             break;
+           }
+           case vpiNet:
+@@ -940,7 +942,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
+           case vpiMemoryWord:
+           case vpiPartSelect:
+           case vpiIndexedPartSelect:
+-            is_integral = 1;
++            use_min_width = 1;
+             break;
+           default:
+             break;
+@@ -1007,14 +1009,11 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
+                      info->filename, info->lineno, info->name, fmtb);
+         } else {
+           if (width == -1) {
+-            /* If all we have is a leading zero then we want a zero width. */
+-            if (ld_zero == 1) width = 0;
+-            /* Integral %s values have already had leading zero bytes removed
+-               by the VPI string conversion. Do not reintroduce them as field
+-               padding when the format does not specify a width. */
+-            else if (is_integral) width = strlen(value.value.str);
+-            /* Otherwise if a width was not given, use the value width. */
+-            else width = (vpi_get(vpiSize, info->items[*idx])+7) / 8;
++            /* VPI string conversion strips leading NUL bytes from integral
++               values and string constants. Use the converted text without
++               implicit padding for integral values and SV string constants. */
++            if (ld_zero == 1 || use_min_width) width = 0;
++            else width = (vpi_get(vpiSize, arg)+7) / 8;
+           }
+           /* If the default buffer is too small make it big enough. */
+           size = strlen(value.value.str) + 1;
