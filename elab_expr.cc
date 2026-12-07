@@ -25693,6 +25693,115 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 				delete previous;
 			  return nullptr;
 			}
+			/* A fixed-array slice contributes its elements in order
+			 * (IEEE 1800-2017/2023 10.10). Splice the constant-bounded
+			 * slice inline, mirroring the fixed-array target path, instead
+			 * of elaborating it as a scalar element. */
+			if (const PEIdent*slice_ident =
+			      dynamic_cast<const PEIdent*>(parms_[idx])) {
+			  if (slice_ident->path().name.back().index.size() == 1
+			      && slice_ident->path().name.back().index.back().sel
+			         == index_component_t::SEL_PART) {
+			    pform_name_t base_path = slice_ident->path().name;
+			    index_component_t select =
+			      base_path.back().index.back();
+			    base_path.back().index.clear();
+			    PEIdent*base = slice_ident->path().package
+			      ? new PEIdent(slice_ident->path().package, base_path,
+				        slice_ident->lexical_pos())
+			      : new PEIdent(base_path, slice_ident->lexical_pos());
+			    base->set_line(*slice_ident);
+			    const netuarray_t*fixed =
+			      dynamic_cast<const netuarray_t*>(
+				      base->test_type_of_ident(des, scope));
+			    if (fixed && !fixed->static_dimensions().empty()) {
+			      ivl_type_t slice_element = fixed->element_type();
+			      netuarray_t source_suffix(
+				      netranges_t(fixed->static_dimensions().begin() + 1,
+					      fixed->static_dimensions().end()),
+				      fixed->element_type());
+			      if (fixed->static_dimensions().size() > 1)
+				      slice_element = &source_suffix;
+			      if (unpacked_concat_value_type_matches_(
+				        elem_type, slice_element)) {
+				      NetExpr*first_expr = elab_and_eval(
+					      des, scope, select.msb, -1, true);
+				      NetExpr*last_expr = elab_and_eval(
+					      des, scope, select.lsb, -1, true);
+				      const NetEConst*first_const =
+					      dynamic_cast<const NetEConst*>(first_expr);
+				      const NetEConst*last_const =
+					      dynamic_cast<const NetEConst*>(last_expr);
+				      bool defined = first_const && last_const
+					      && first_const->value().is_defined()
+					      && last_const->value().is_defined();
+				      if (!defined) {
+					      cerr << slice_ident->get_fileline()
+					           << ": error: fixed unpacked array slice bounds "
+					           << "must be constant integral values." << endl;
+					      des->errors += 1;
+					      delete first_expr;
+					      delete last_expr;
+					      delete base;
+					      for (NetExpr*previous : elem_exprs)
+					        delete previous;
+					      return nullptr;
+				      }
+				      long first = first_const->value().as_long();
+				      long last = last_const->value().as_long();
+				      delete first_expr;
+				      delete last_expr;
+				      /* Both endpoints must lie inside the declared index range
+				       * before anything is expanded. A slice is statically
+				       * bounded, and expanding an arbitrarily distant constant
+				       * endpoint would otherwise cost one elaboration per index.
+				       * Direction follows the written range, as on the
+				       * fixed-target path. */
+				      const netrange_t&declared =
+				            fixed->static_dimensions().front();
+				      long declared_low =
+				            std::min(declared.get_msb(), declared.get_lsb());
+				      long declared_high =
+				            std::max(declared.get_msb(), declared.get_lsb());
+				      if (first < declared_low || first > declared_high
+				          || last < declared_low || last > declared_high) {
+					    cerr << slice_ident->get_fileline()
+					         << ": error: unpacked-array slice [" << first
+					         << ":" << last << "] is outside declared range ["
+					         << declared.get_msb() << ":"
+					         << declared.get_lsb() << "]." << endl;
+					    des->errors += 1;
+					    delete base;
+					    for (NetExpr*previous : elem_exprs)
+					          delete previous;
+					    return nullptr;
+				      }
+				      long source_index = first;
+				      long source_end = last;
+				      long source_step = source_index <= source_end ? 1 : -1;
+				      for (;;) {
+					      index_component_t bit_select;
+					      bit_select.sel = index_component_t::SEL_BIT;
+					      bit_select.msb = new PENumber(
+						      new verinum((int64_t)source_index, 64U));
+					      bit_select.msb->set_line(*slice_ident);
+					      PEIdent*element = aggregate_operand_with_(
+						      base, nullptr, &bit_select, *slice_ident);
+					      NetExpr*item = elaborate_rval_expr(
+						      des, scope, elem_type, element, false);
+					      delete element;
+					      elem_exprs.push_back(item);
+					      if (source_index == source_end)
+						      break;
+					      source_index += source_step;
+				      }
+				      delete base;
+				      continue;
+			      }
+			    }
+			    delete base;
+			  }
+			}
 			ivl_type_t want_type = elem_type;
 			unsigned item_flags = flags;
 			/* A multidimensional fixed-array operand contributes one

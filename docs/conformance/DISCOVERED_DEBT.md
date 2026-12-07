@@ -5065,3 +5065,24 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   branch with `-g2012`.
 - **Triage status:** Parked as a separate §16.10 parser-support issue; not
   caused by or fixed in #714.
+
+### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
+
+- **Discovered while working:** #4423 dynamic-array concatenation slice fix.
+- **Observation:** In the pre-existing fixed-size-target path of
+  `PEConcat::elaborate_expr` (`elab_expr.cc`), a constant fixed-array slice
+  operand is expanded from its written endpoints without checking them
+  against the source array's declared range. `int src[0:3]; int fa[0:1];
+  fa = {src[5:6]};` compiles and simulates after two
+  "returning 'b0 for out of bounds array access" warnings instead of
+  rejecting the slice. The same loop also narrows synthetic element indices
+  to 32 bits and uses the endpoint-only direction rule. The #4423 change
+  bounds only the newly added dynamic-array path.
+- **File:** `elab_expr.cc`, fixed-size-target slice splicing in
+  `PEConcat::elaborate_expr`.
+- **Evidence:** Baseline probe on `origin/main` `ab8fcba08` with the
+  repository-local build: `fa = {src[5:6]};` warned twice and printed
+  `'{0, 0}`.
+- **Reproducer status:** Confirmed on the exact main baseline.
+- **Triage status:** Parked. It is a pre-existing defect in a different
+  branch of the same expression; #4423 does not change it.
