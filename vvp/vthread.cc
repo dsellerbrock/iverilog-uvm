@@ -40622,6 +40622,28 @@ bool of_VPI_CALL(vthread_t thr, vvp_code_t cp)
       }
       vpip_execute_vpi_call(thr, cp->handle);
 
+      /* A $finish/$fatal reached from inside an event-expression recipe
+         parks the trampoline child here without ending it, so the
+         trampoline call stack is still non-empty when run_event_expr_recipe_
+         returns and the assert there aborts the run. Abort the recipe the
+         way event_expr_runtime_error_ does: disabling the recipe root reaps
+         the whole call tree and lets the trampoline unwind to an empty
+         stack. The $finish/$fatal task already reported the diagnostic and
+         scheduled the finish, so neither is repeated here. */
+	            if (schedule_finished() && thr) {
+		    vthread_t frame = event_expr_recipe_frame_(thr);
+		    if (frame) {
+			  frame->event_expr_recipe_failed = true;
+			  frame->event_expr_recipe_observer->recipe_failed = true;
+			  do_disable(frame, frame);
+			  /* do_disable() reaps the recipe's whole call tree, and that
+			   * includes the calling thread here, so nothing may touch
+			   * thr afterwards. End the call the same way
+			   * event_expr_runtime_error_ does. */
+			  return false;
+		    }
+	      }
+
       /* A matured unique/priority case warning borrows the source VPI-call
          instruction, but its fresh action thread must stop after that call
          rather than continuing through the original process body. */

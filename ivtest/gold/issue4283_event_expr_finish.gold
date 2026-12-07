@@ -1,0 +1,2 @@
+./ivltests/issue4283_event_expr_finish.sv:11: $finish called at 1 (1s)
+final ran (n=2)
