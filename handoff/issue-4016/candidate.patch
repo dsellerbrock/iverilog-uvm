@@ -1,0 +1,565 @@
+diff --git a/elab_sig.cc b/elab_sig.cc
+index d20b77ea..36b1678a 100644
+--- a/elab_sig.cc
++++ b/elab_sig.cc
+@@ -4897,6 +4897,22 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
+ 	/* The typedef aliases of the declared type (37.25 detail 1). */
+       sig->set_typedef_aliases(typedef_alias_names(data_type(),
+             type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));
++	/* #4016 (part 1 of #3566): an ordinary net declared through a
++	   single-level typedef of a plain vector type (e.g. "typedef
++	   logic [3:0] nibble_t; wire nibble_t nib;") carries no alias
++	   chain, and vector types have no type-level typedef name, so
++	   record the declaration's own typedef name explicitly. Enum
++	   and struct typedefs already name themselves via
++	   record_typename, and alias chains and time are covered by
++	   the call above. */
++      if (wtype != NetNet::REG && sig->typedef_aliases().empty()
++	  && dynamic_cast<const netvector_t*>(type)) {
++	    if (const typeref_t*dtr = dynamic_cast<const typeref_t*>(data_type())) {
++		  typedef_t*td = dtr->typedef_ref();
++		  if (td && !dynamic_cast<const typeref_t*>(td->get_data_type()))
++			sig->set_typedef_aliases({td->name});
++	    }
++      }
+ 
+       if (user_type) {
+             sig->set_user_nettype(user_type);
+diff --git a/ivtest/gold/issue4016_net_typespec-vvp-stdout.gold b/ivtest/gold/issue4016_net_typespec-vvp-stdout.gold
+new file mode 100644
+index 00000000..53cdf1e9
+--- /dev/null
++++ b/ivtest/gold/issue4016_net_typespec-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASSED
+diff --git a/ivtest/gold/issue4016_net_typespec_companion-vvp-stdout.gold b/ivtest/gold/issue4016_net_typespec_companion-vvp-stdout.gold
+new file mode 100644
+index 00000000..713cf819
+--- /dev/null
++++ b/ivtest/gold/issue4016_net_typespec_companion-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS issue4016 net typespecs
+diff --git a/ivtest/ivltests/issue4016_net_typespec.sv b/ivtest/ivltests/issue4016_net_typespec.sv
+new file mode 100644
+index 00000000..98b6fec2
+--- /dev/null
++++ b/ivtest/ivltests/issue4016_net_typespec.sv
+@@ -0,0 +1,23 @@
++typedef logic [3:0] nibble_t;
++
++module sub(input collapsed);
++endmodule
++
++module top(output wire sink);
++  wire implied;
++  wire signed [3:2] signed_vec;
++  wire [0:0] one_bit;
++  wire nibble_t nib;
++  wire link;
++
++  assign implied = 1'b1;
++  assign signed_vec = 2'd2;
++  assign one_bit = 1'b1;
++  assign nib = 4'h5;
++  sub u(link);
++  assign sink = link;
++
++  initial begin
++    #1 $probe_net_typespec;
++  end
++endmodule
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..0300f2e8 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -69,6 +69,10 @@ issue3403_vpi_charge_strength_2017 vvp_tests/issue3403_vpi_charge_strength_2017.
+ issue3403_vpi_charge_strength_2023 vvp_tests/issue3403_vpi_charge_strength_2023.json
+ issue3959_scalar_interconnect_2017 vvp_tests/issue3959_scalar_interconnect_2017.json
+ issue3959_scalar_interconnect_2023 vvp_tests/issue3959_scalar_interconnect_2023.json
++issue4016_net_typespec_2017 vvp_tests/issue4016_net_typespec_2017.json
++issue4016_net_typespec_2023 vvp_tests/issue4016_net_typespec_2023.json
++issue4016_net_typespec_companion_2017 vvp_tests/issue4016_net_typespec_companion_2017.json
++issue4016_net_typespec_companion_2023 vvp_tests/issue4016_net_typespec_companion_2023.json
+ issue3960_interconnect_arrays_2017 vvp_tests/issue3960_interconnect_arrays_2017.json
+ issue3960_interconnect_arrays_2023 vvp_tests/issue3960_interconnect_arrays_2023.json
+ issue2372_nested_queue_foreach_2017 vvp_tests/issue2372_nested_queue_foreach_2017.json
+diff --git a/ivtest/vpi/issue4016_net_typespec.c b/ivtest/vpi/issue4016_net_typespec.c
+new file mode 100644
+index 00000000..32ff28af
+--- /dev/null
++++ b/ivtest/vpi/issue4016_net_typespec.c
+@@ -0,0 +1,77 @@
++#include <string.h>
++#include "vpi_user.h"
++
++/* #4016: declared typespecs on ordinary scalar and vector nets
++   (part 1 of #3566). The numeric code keeps this probe buildable
++   against older headers. */
++enum { logic_typespec = 641, typespec_relation = 605 };
++static int failed;
++
++static void check(int ok, const char *what)
++{
++    if (!ok) {
++        vpi_printf("Failed: %s\n", what);
++        failed = 1;
++    }
++}
++
++static void check_spec(const char *name, const char *type_name, int left,
++                       int right, int size, int signed_flag,
++                       const char *typedef_name)
++{
++    vpiHandle net = vpi_handle_by_name(name, NULL);
++    check(net != NULL, name);
++    if (!net) return;
++    /* An ordinary net is a plain wire, not a #3959 interconnect object. */
++    if (vpi_get(vpiType, net) != vpiNet ||
++        vpi_get(vpiNetType, net) != vpiWire) {
++        vpi_printf("%s: not a plain wire\n", name);
++        failed = 1;
++    }
++    vpiHandle spec = vpi_handle(typespec_relation, net);
++    check(spec != NULL, name);
++    if (!spec) return;
++    int code = vpi_get(vpiType, spec);
++    const char *actual = vpi_get_str(vpiType, spec);
++    if (code != logic_typespec || !actual ||
++        strcmp(actual, type_name) != 0 ||
++        vpi_get(vpiLeftRange, spec) != left ||
++        vpi_get(vpiRightRange, spec) != right ||
++        vpi_get(vpiSize, spec) != size ||
++        vpi_get(vpiSigned, spec) != signed_flag) {
++        vpi_printf("%s: code=%d (%s) left=%d right=%d size=%d signed=%d\n",
++                   name, code, actual ? actual : "(null)",
++                   vpi_get(vpiLeftRange, spec), vpi_get(vpiRightRange, spec),
++                   vpi_get(vpiSize, spec), vpi_get(vpiSigned, spec));
++        failed = 1;
++    }
++    const char *tn = vpi_get_str(vpiName, spec);
++    if (typedef_name ? !tn || strcmp(tn, typedef_name) != 0 : tn != NULL) {
++        vpi_printf("%s: typespec name=%s\n", name, tn ? tn : "(null)");
++        failed = 1;
++    }
++}
++
++static PLI_INT32 probe(PLI_BYTE8 *user_data)
++{
++    (void)user_data;
++    check_spec("top.implied", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    check_spec("top.signed_vec", "vpiLogicTypespec", 3, 2, 2, 1, NULL);
++    check_spec("top.one_bit", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    check_spec("top.nib", "vpiLogicTypespec", 3, 0, 4, 0, "nibble_t");
++    /* Collapsed-port control: the port net keeps its own declaration
++       metadata and is not an interconnect object. */
++    check_spec("top.u.collapsed", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    if (failed) vpip_set_return_value(1);
++    else vpi_printf("PASSED\n");
++    return 0;
++}
++
++static void setup(void)
++{
++    s_vpi_systf_data tf = {.type = vpiSysTask, .tfname = "$probe_net_typespec",
++                          .calltf = probe};
++    vpi_register_systf(&tf);
++}
++
++void (*vlog_startup_routines[])(void) = {setup, NULL};
+diff --git a/ivtest/vpi_gold/issue4016_net_typespec_2017.gold b/ivtest/vpi_gold/issue4016_net_typespec_2017.gold
+new file mode 100644
+index 00000000..200c7395
+--- /dev/null
++++ b/ivtest/vpi_gold/issue4016_net_typespec_2017.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/issue4016_net_typespec.c...
++Making issue4016_net_typespec_2017.vpi from  issue4016_net_typespec.o...
++PASSED
+diff --git a/ivtest/vpi_gold/issue4016_net_typespec_2023.gold b/ivtest/vpi_gold/issue4016_net_typespec_2023.gold
+new file mode 100644
+index 00000000..f99b9c4a
+--- /dev/null
++++ b/ivtest/vpi_gold/issue4016_net_typespec_2023.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/issue4016_net_typespec.c...
++Making issue4016_net_typespec_2023.vpi from  issue4016_net_typespec.o...
++PASSED
+diff --git a/ivtest/vpi_regress.list b/ivtest/vpi_regress.list
+index 88bb46da..1315f26d 100644
+--- a/ivtest/vpi_regress.list
++++ b/ivtest/vpi_regress.list
+@@ -28,6 +28,8 @@ issue3178_vpi_port_bit_conn_2017 normal,-g2017,-s,top issue3178_vpi_port_bit_con
+ issue3178_vpi_port_bit_conn_2023 normal,-g2023,-s,top issue3178_vpi_port_bit_conn.c issue3178_vpi_port_bit_conn_2023.gold
+ issue3959_scalar_interconnect_2017 normal,-g2017,-s,top issue3959_scalar_interconnect.c issue3959_scalar_interconnect_2017.gold
+ issue3959_scalar_interconnect_2023 normal,-g2023,-s,top issue3959_scalar_interconnect.c issue3959_scalar_interconnect_2023.gold
++issue4016_net_typespec_2017 normal,-g2017,-s,top issue4016_net_typespec.c issue4016_net_typespec_2017.gold
++issue4016_net_typespec_2023 normal,-g2023,-s,top issue4016_net_typespec.c issue4016_net_typespec_2023.gold
+ issue3960_interconnect_arrays_2017 normal,-g2017,-s,top issue3960_interconnect_arrays.c issue3960_interconnect_arrays_2017.gold
+ issue3960_interconnect_arrays_2023 normal,-g2023,-s,top issue3960_interconnect_arrays.c issue3960_interconnect_arrays_2023.gold
+ # The compiler option field is optional and when present will contain
+diff --git a/ivtest/vvp_tests/issue4016_net_typespec_2017.json b/ivtest/vvp_tests/issue4016_net_typespec_2017.json
+new file mode 100644
+index 00000000..95380797
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4016_net_typespec_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4016_net_typespec.sv",
++  "iverilog-args": ["-g2017", "-s", "top"],
++  "vpi-modules": ["issue4016_net_typespec_2017"],
++  "vpi-sources": ["vpi/issue4016_net_typespec.c"],
++  "gold": "issue4016_net_typespec"
++}
+diff --git a/ivtest/vvp_tests/issue4016_net_typespec_2023.json b/ivtest/vvp_tests/issue4016_net_typespec_2023.json
+new file mode 100644
+index 00000000..49a8e928
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4016_net_typespec_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4016_net_typespec.sv",
++  "iverilog-args": ["-g2023", "-s", "top"],
++  "vpi-modules": ["issue4016_net_typespec_2023"],
++  "vpi-sources": ["vpi/issue4016_net_typespec.c"],
++  "gold": "issue4016_net_typespec"
++}
+diff --git a/ivtest/vvp_tests/issue4016_net_typespec_companion_2017.json b/ivtest/vvp_tests/issue4016_net_typespec_companion_2017.json
+new file mode 100644
+index 00000000..00d61a4f
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4016_net_typespec_companion_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "../../tests/issue4016_net_typespec_test.sv",
++  "iverilog-args": ["-g2017", "-s", "top"],
++  "vpi-modules": ["issue4016_net_typespec_companion_2017"],
++  "vpi-sources": ["../tests/issue4016_net_typespec_test.c"],
++  "gold": "issue4016_net_typespec_companion"
++}
+diff --git a/ivtest/vvp_tests/issue4016_net_typespec_companion_2023.json b/ivtest/vvp_tests/issue4016_net_typespec_companion_2023.json
+new file mode 100644
+index 00000000..013a752e
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4016_net_typespec_companion_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "../../tests/issue4016_net_typespec_test.sv",
++  "iverilog-args": ["-g2023", "-s", "top"],
++  "vpi-modules": ["issue4016_net_typespec_companion_2023"],
++  "vpi-sources": ["../tests/issue4016_net_typespec_test.c"],
++  "gold": "issue4016_net_typespec_companion"
++}
+diff --git a/tests/issue4016_net_typespec_test.c b/tests/issue4016_net_typespec_test.c
+new file mode 100644
+index 00000000..37ebfc3c
+--- /dev/null
++++ b/tests/issue4016_net_typespec_test.c
+@@ -0,0 +1,79 @@
++#include <string.h>
++#include "vpi_user.h"
++
++/* #4016: declared typespecs on ordinary scalar and vector nets
++   (part 1 of #3566). sv_probe_net_typespec() returns 1 when every
++   typespec matches, 0 otherwise; the SV test prints PASS/FAIL from that
++   result. The probe registers no VPI system tasks, so its startup table
++   is empty; the table exists so a loader that requires one (vvp -m)
++   still makes the module's DPI symbol visible to the design. The numeric
++   codes keep this probe buildable against older vpi_user.h headers. */
++enum { logic_typespec = 641, typespec_relation = 605 };
++static int failed;
++
++static void check_spec(const char *name, const char *type_name, int left,
++                       int right, int size, int signed_flag,
++                       const char *typedef_name)
++{
++    vpiHandle net = vpi_handle_by_name(name, NULL);
++    if (!net) {
++        vpi_printf("Failed: %s not found\n", name);
++        failed = 1;
++        return;
++    }
++    /* An ordinary net is a plain wire, not a #3959 interconnect object. */
++    if (vpi_get(vpiType, net) != vpiNet ||
++        vpi_get(vpiNetType, net) != vpiWire) {
++        vpi_printf("%s: not a plain wire\n", name);
++        failed = 1;
++        return;
++    }
++    vpiHandle spec = vpi_handle(typespec_relation, net);
++    if (!spec) {
++        vpi_printf("%s: no typespec\n", name);
++        failed = 1;
++        return;
++    }
++    int code = vpi_get(vpiType, spec);
++    const char *actual = vpi_get_str(vpiType, spec);
++    if (code != logic_typespec || !actual ||
++        strcmp(actual, type_name) != 0 ||
++        vpi_get(vpiLeftRange, spec) != left ||
++        vpi_get(vpiRightRange, spec) != right ||
++        vpi_get(vpiSize, spec) != size ||
++        vpi_get(vpiSigned, spec) != signed_flag) {
++        vpi_printf("%s: code=%d (%s) left=%d right=%d size=%d signed=%d\n",
++                   name, code, actual ? actual : "(null)",
++                   vpi_get(vpiLeftRange, spec), vpi_get(vpiRightRange, spec),
++                   vpi_get(vpiSize, spec), vpi_get(vpiSigned, spec));
++        failed = 1;
++        return;
++    }
++    const char *tn = vpi_get_str(vpiName, spec);
++    if (typedef_name ? !tn || strcmp(tn, typedef_name) != 0 : tn != NULL) {
++        vpi_printf("%s: typespec name=%s\n", name, tn ? tn : "(null)");
++        failed = 1;
++    }
++}
++
++/* DPI entry point called by issue4016_net_typespec_test.sv. Returns 1 when
++   every declared typespec matches, 0 otherwise; the SV test prints the
++   PASS/FAIL marker from this result. An unpatched compiler leaves the
++   ordinary nets without a typespec relation, so the checks below fail. */
++int sv_probe_net_typespec(void)
++{
++    failed = 0;
++    check_spec("top.implied", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    check_spec("top.signed_vec", "vpiLogicTypespec", 3, 2, 2, 1, NULL);
++    check_spec("top.one_bit", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    check_spec("top.nib", "vpiLogicTypespec", 3, 0, 4, 0, "nibble_t");
++    /* Collapsed-port control: the port net keeps its own declaration
++       metadata and is not an interconnect object. */
++    check_spec("top.u.collapsed", "vpiLogicTypespec", 0, 0, 1, 0, NULL);
++    if (failed)
++        vpi_printf("probe failure detail above\n");
++    return !failed;
++}
++
++/* No VPI system tasks are registered; see the header comment. */
++void (*vlog_startup_routines[])(void) = {NULL};
+diff --git a/tests/issue4016_net_typespec_test.sv b/tests/issue4016_net_typespec_test.sv
+new file mode 100644
+index 00000000..6e6934de
+--- /dev/null
++++ b/tests/issue4016_net_typespec_test.sv
+@@ -0,0 +1,37 @@
++// #4016 (part 1 of #3566): ordinary scalar and vector nets must expose
++// their declared typespec (IEEE 1800 37.16 + 37.23/37.25) with the exact
++// declared range, signedness and typedef name, distinct from #3959
++// interconnect nets. The check runs in the C companion
++// tests/issue4016_net_typespec_test.c, which queries the nets through VPI
++// and returns 1 when every typespec matches. With the companion absent the
++// DPI import resolves to nothing and returns 0, so this test FAILs (never
++// spuriously PASSes) without the loaded probe.
++typedef logic [3:0] nibble_t;
++
++module sub(input collapsed);
++endmodule
++
++module top(output wire sink);
++  wire implied;                 // implicit 1-bit logic net
++  wire signed [3:2] signed_vec; // signed ascending vector
++  wire [0:0] one_bit;           // explicit one-bit vector
++  wire nibble_t nib;            // typedef'd net
++  wire link;                    // collapsed-port control below
++
++  import "DPI-C" function int sv_probe_net_typespec();
++
++  assign implied = 1'b1;
++  assign signed_vec = 2'd2;
++  assign one_bit = 1'b1;
++  assign nib = 4'h5;
++  sub u(link);
++  assign sink = link;
++
++  initial begin
++    #1;
++    if (sv_probe_net_typespec() != 0)
++      $display("PASS issue4016 net typespecs");
++    else
++      $display("FAIL issue4016 net typespecs");
++  end
++endmodule
+diff --git a/tests/run_issue4016_net_typespec.sh b/tests/run_issue4016_net_typespec.sh
+new file mode 100644
+index 00000000..8c44b0c7
+--- /dev/null
++++ b/tests/run_issue4016_net_typespec.sh
+@@ -0,0 +1,38 @@
++#!/bin/sh
++set -eu
++
++script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
++repo_dir=$(CDPATH= cd "$script_dir/.." && pwd)
++iverilog=${IVERILOG:-$repo_dir/local-install/bin/iverilog}
++vvp=${VVP:-$repo_dir/local-install/bin/vvp}
++ivpi=${IVPI:-$(dirname "$iverilog")/iverilog-vpi}
++work_dir=$(mktemp -d "${TMPDIR:-/tmp}/vpi-4016-net-typespec.XXXXXX")
++trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
++
++cc_bin=${CC:-$(command -v cc)}
++cflags=$($ivpi --cflags)
++ldflags=$($ivpi --ldflags)
++ldlibs=$($ivpi --ldlibs)
++# shellcheck disable=SC2086
++$cc_bin -std=c11 -Wall -Wextra -Werror $cflags -c \
++  "$script_dir/issue4016_net_typespec_test.c" -o "$work_dir/t4016.o"
++# shellcheck disable=SC2086
++$cc_bin $ldflags -o "$work_dir/issue4016_net_typespec.vpi" "$work_dir/t4016.o" $ldlibs
++
++for standard in 2017 2023; do
++  image=$work_dir/t4016-$standard.vvp
++  output=$work_dir/t4016-$standard.log
++  "$iverilog" -g"$standard" -o "$image" \
++    "$script_dir/issue4016_net_typespec_test.sv"
++  if ! "$vvp" -n -d "$work_dir/issue4016_net_typespec.vpi" "$image" >"$output" 2>&1; then
++    cat "$output"
++    echo "FAIL issue4016 net typespecs (-g$standard)" >&2
++    exit 1
++  fi
++  grep -Fq "PASS issue4016 net typespecs" "$output" || {
++    cat "$output"
++    echo "FAIL missing net typespec success marker (-g$standard)" >&2
++    exit 1
++  }
++  echo "PASS issue4016 net typespecs (-g$standard)"
++done
+diff --git a/tgt-vvp/vvp_priv.h b/tgt-vvp/vvp_priv.h
+index c0e7faf3..5db4235e 100644
+--- a/tgt-vvp/vvp_priv.h
++++ b/tgt-vvp/vvp_priv.h
+@@ -115,6 +115,9 @@ extern void emit_deferred_array_decls(void);
+ /* Record the enum or packed struct/union type of a scalar signal word and
+  * emit them all, as .vartype records, once every enumeration is drawn. */
+ extern void note_signal_vartype(ivl_signal_t sig, const char*suffix);
++/* As note_signal_vartype, but for ordinary (non-interconnect) nets: also
++ * records plain scalar/vector net types (#4016, part 1 of #3566). */
++extern void note_net_signal_vartype(ivl_signal_t sig, const char*suffix);
+ extern void note_property_vartype(ivl_type_t classtype, unsigned idx);
+ extern ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width);
+ extern void emit_vartypes(void);
+diff --git a/tgt-vvp/vvp_scope.c b/tgt-vvp/vvp_scope.c
+index 40521882..c88f203c 100644
+--- a/tgt-vvp/vvp_scope.c
++++ b/tgt-vvp/vvp_scope.c
+@@ -754,6 +754,18 @@ static int type_has_vartype_(ivl_type_t type)
+               ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
+ }
+ 
++static void note_signal_vartype_rec_(ivl_signal_t sig, ivl_type_t type,
++                                     const char*suffix)
++{
++      vartype_notes = realloc(vartype_notes,
++                              (nvartype_notes+1) * sizeof(*vartype_notes));
++      vartype_notes[nvartype_notes].sig = sig;
++      vartype_notes[nvartype_notes].type = type;
++      snprintf(vartype_notes[nvartype_notes].suffix,
++               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
++      nvartype_notes += 1;
++}
++
+ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
+ {
+       ivl_type_t type = ivl_signal_net_type(sig);
+@@ -770,13 +782,39 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
+           ivl_type_typedef_vpi_type(type) == vpiArrayTypespec)
+ 	    type = ivl_type_element(type);
+       if (!type_has_vartype_(type)) return;
+-      vartype_notes = realloc(vartype_notes,
+-                              (nvartype_notes+1) * sizeof(*vartype_notes));
+-      vartype_notes[nvartype_notes].sig = sig;
+-      vartype_notes[nvartype_notes].type = type;
+-      snprintf(vartype_notes[nvartype_notes].suffix,
+-               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
+-      nvartype_notes += 1;
++      note_signal_vartype_rec_(sig, type, suffix);
++}
++
++/* #4016 (part 1 of #3566): an ordinary scalar/vector net exposes its
++   declared typespec (IEEE 1800-2017 37.16, 37.23; 2023 37.25) through the
++   same deferred .vartype path used for enums and packed aggregates, with
++   typedef aliases and the exact declared range. Interconnect nets (#3959)
++   have their own declared-shape emission, so they are excluded and the
++   ordinary-net typespec path stays distinct. */
++void note_net_signal_vartype(ivl_signal_t sig, const char*suffix)
++{
++      if (ivl_signal_is_interconnect(sig)) return;
++      ivl_type_t type = ivl_signal_net_type(sig);
++      if (type_has_vartype_(type)) {
++            note_signal_vartype_rec_(sig, type, suffix);
++            return;
++      }
++      if (!type || ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
++          ivl_type_base(type) == IVL_VT_CLASS)
++            return;
++      switch (ivl_type_typedef_vpi_type(type)) {
++          case vpiLogicTypespec:
++          case vpiBitTypespec:
++          case vpiIntegerTypespec:
++          case vpiByteTypespec:
++          case vpiShortIntTypespec:
++          case vpiIntTypespec:
++          case vpiLongIntTypespec:
++                note_signal_vartype_rec_(sig, type, suffix);
++                return;
++          default:
++                return;
++      }
+ }
+ 
+ struct vartype_buf_s {
+@@ -1672,7 +1710,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
+           if (dimensions > 0 && packed_rank == 0) {
+                 char suffix[32];
+                 snprintf(suffix, sizeof suffix, "_%u", iword);
+-                note_signal_vartype(sig, suffix);
++                note_net_signal_vartype(sig, suffix);
+           }
+           if (interconnect) {
+                 fprintf(vvp_out, "v%p_%u .vpi_interconnect", sig, iword);
+@@ -1699,7 +1737,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
+ 	      || ivl_signal_data_type(sig) == IVL_VT_LOGIC)) {
+ 	    emit_signal_source_location_(sig, "_0");
+ 	    if (packed_rank == 0)
+-	          note_signal_vartype(sig, "_0");
++	          note_net_signal_vartype(sig, "_0");
+       }
+ }
+ 
+diff --git a/vvp/vpi_priv.cc b/vvp/vpi_priv.cc
+index 6252a14b..7215a0b2 100644
+--- a/vvp/vpi_priv.cc
++++ b/vvp/vpi_priv.cc
+@@ -568,6 +568,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
+ 	    return "vpiDelayTerm";
+ 	  case vpiEnumTypespec:
+ 	    return "vpiEnumTypespec";
++	  case vpiBitTypespec:
++	    return "vpiBitTypespec";
++	  case vpiLogicTypespec:
++	    return "vpiLogicTypespec";
+ 	  case vpiFunction:
+ 	    return "vpiFunction";
+ 	  case vpiForeachStmt:
+diff --git a/vvp/vpi_signal.cc b/vvp/vpi_signal.cc
+index 080df759..92de719f 100644
+--- a/vvp/vpi_signal.cc
++++ b/vvp/vpi_signal.cc
+@@ -788,6 +788,16 @@ static vpiHandle signal_get_handle(int code, vpiHandle ref)
+ 			      rfp->signed_flag != 0);
+ 		  } else if (type_code == vpiIntVar) {
+ 			rfp->typespec = vpip_make_builtin_typespec(vpiIntTypespec);
++		  } else if (type_code == vpiNet || type_code == vpiNetBit) {
++			/* #4016: an ordinary net carries its declared logic or bit
++			   typespec; .vartype metadata normally attaches it, and
++			   this synthesizes the scalar/vector form when the
++			   compiled design carries no explicit range. */
++			rfp->typespec = vpip_make_vector_typespec(
++			      type_code == vpiNet ? vpiLogicTypespec
++			                           : vpiBitTypespec,
++			      rfp->msb.get_value(), rfp->lsb.get_value(),
++			      rfp->signed_flag != 0);
+ 		  }
+ 	    }
+ 	    return rfp->typespec;
