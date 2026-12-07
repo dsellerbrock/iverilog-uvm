@@ -783,6 +783,22 @@ suspended_m4: |
 
 active:
   features:
+    ieee_3058_expect_vpi_stmt:
+      id: "IEEE-3058"
+      owner: "agent"
+      github_issue: "#3058"
+      branch: "fix/ieee-3058"
+      baseline: "origin/main ab8fcba08"
+      status: "verified locally; draft PR pending CI"
+      goal: "Expose a procedural `expect' statement through VPI as vpiExpectStmt (674) instead of the vpiBegin of its lowered block, without exposing the lowering as its statements."
+      standards: "IEEE 1800-2017 §16.17/§37.73 (vpiExpectStmt); the 1800-2023 edition exposes the same object."
+      failing_reproducer: "ivtest/ivltests/issue3058_expect_stmt.v with ivtest/vpi/issue3058_expect_stmt.c; on main the task's first statement reports type 4 (vpiBegin) and its lowered children are visible."
+      root_cause_hypothesis: "Confirmed: pform_make_expect lowers to an unmarked PBlock, so the VPI statement-type mapping has no way to distinguish expect from begin, and single-statement blocks are folded."
+      fix: "Mark the lowered block in the front end, carry the flag through NetBlock and the target statement record, and map it to vpiExpectStmt in the vvp target; keep the implementation children out of vpiStmt iteration while keeping the block un-folded for VPI."
+      current_validation: "Focused VPI 2/2 and JSON 2/2 (red on main, green after). Full VPI suite 227/231 with the only four failures being missing zlib.h/libz link paths for the FST tests, which pass 4/4 once CPATH/LIBRARY_PATH point at the local sysroot. JSON expect/assertion neighbors 604/604. Manual runtime check: expect still executes (EXPECT-PASS). No grammar change; Bison signature unchanged."
+      next_action: "Push and open the draft PR; report exact-head Fast Linux CI."
+      stop_after_completion: true
+
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"

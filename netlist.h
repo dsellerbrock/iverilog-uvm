@@ -4164,6 +4164,11 @@ class NetBlock  : public NetProc {
       ivl_randsequence_block_t randsequence_block() const
       { return randsequence_block_; }
 
+	// IEEE 1800-2017 16.17: this block is the lowered form of a
+	// procedural `expect' statement; VPI reports vpiExpectStmt.
+      void set_expect_stmt() { expect_stmt_ = true; }
+      bool is_expect_stmt() const { return expect_stmt_; }
+
       void append(NetProc*);
       void prepend(NetProc*);
 
@@ -4207,6 +4212,7 @@ class NetBlock  : public NetProc {
       NetScope*subscope_;
       const NetScope*automatic_task_call_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
+      bool expect_stmt_ = false;
 
       NetProc*last_;
 };

@@ -4242,6 +4242,14 @@ ivl_stmt_block_randsequence(ivl_statement_t net)
       }
 }
 
+extern "C" int ivl_stmt_is_expect(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK)
+	    return 0;
+      return net->u_.block_.expect;
+}
+
 extern "C" ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net)
 {
       assert(net);
