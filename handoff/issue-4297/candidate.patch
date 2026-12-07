@@ -1,0 +1,1027 @@
+diff --git a/ivtest/gold/issue4297_force_array_word_rhs-vvp-stdout.gold b/ivtest/gold/issue4297_force_array_word_rhs-vvp-stdout.gold
+new file mode 100644
+index 00000000..6efacf62
+--- /dev/null
++++ b/ivtest/gold/issue4297_force_array_word_rhs-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS issue4297 force array word RHS
+diff --git a/ivtest/ivltests/issue4297_force_array_word_rhs.v b/ivtest/ivltests/issue4297_force_array_word_rhs.v
+new file mode 100644
+index 00000000..0ff74127
+--- /dev/null
++++ b/ivtest/ivltests/issue4297_force_array_word_rhs.v
+@@ -0,0 +1,54 @@
++module top;
++  logic [11:4] mem [1:2];
++  logic [4:11] asc [-3:-2];
++  logic [1:0] out;
++  wire [3:0] bank [2:3];
++  bit ok = 1;
++
++  assign bank[2] = 4'b0011;
++  assign bank[3] = 4'b1100;
++
++  task automatic install_force;
++    // A packed slice of an array LHS has no force connectivity record.
++    force bank[2][3:2] = asc[-2][4:5];
++  endtask
++
++  task check_step(input int step, input logic [1:0] expected_out,
++                  input logic [3:0] expected_bank);
++    if (!$issue4297_check(step)) ok = 0;
++    if (out !== expected_out || bank[2] !== expected_bank || bank[3] !== 4'b1100) begin
++      $display("FAIL live force at step %0d: out=%b bank=%b,%b",
++               step, out, bank[2], bank[3]);
++      ok = 0;
++    end
++  endtask
++
++  initial begin : lexical
++    $issue4297_setup;
++    mem[1] = 8'ha3;
++    mem[2] = 8'h00;
++    asc[-3] = 8'hff;
++    asc[-2] = 8'h54;
++    force out = mem[1][5:4];
++    install_force();
++    #1;
++    check_step(0, 2'b11, 4'b0111);
++    mem[1] = 8'h4e;
++    asc[-2] = 8'h80;
++    #1;
++    check_step(1, 2'b10, 4'b1011);
++    mem[1] = 8'b001101xz;
++    asc[-2] = 8'bzx101010;
++    #1;
++    check_step(2, 2'bxz, 4'bzx11);
++    release out;
++    release bank[2][3:2];
++    #1;
++    if (bank[2] !== 4'b0011) begin
++      $display("FAIL net driver after release");
++      ok = 0;
++    end
++    if (ok) $display("PASS issue4297 force array word RHS");
++    else $display("FAIL issue4297 force array word RHS");
++  end
++endmodule
+diff --git a/ivtest/regress-issue4297-vpi-legacy.list b/ivtest/regress-issue4297-vpi-legacy.list
+new file mode 100644
+index 00000000..00ed57b9
+--- /dev/null
++++ b/ivtest/regress-issue4297-vpi-legacy.list
+@@ -0,0 +1,8 @@
++issue4297_force_array_word_rhs_2017 normal,-g2017,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2017.gold
++issue4297_force_array_word_rhs_2023 normal,-g2023,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2023.gold
++m12_force_cb_stmt_obj normal,-g2017 m12_force_cb_stmt_obj.c m12_force_cb_stmt_obj.log
++m12_force_cb_stmt_obj_2023 normal,-g2023 m12_force_cb_stmt_obj.c m12_force_cb_stmt_obj_2023.log
++packed_force_overlap normal,-g2017 packed_force_overlap.c packed_force_overlap.gold
++packed_force_overlap_2023 normal,-g2023 packed_force_overlap.c packed_force_overlap_2023.gold
++issue3919_modpath_connectivity_2017 normal,-g2017,-gspecify,-s,top issue3919_modpath_connectivity.c issue3919_modpath_connectivity_2017.gold
++issue3919_modpath_connectivity_2023 normal,-g2023,-gspecify,-s,top issue3919_modpath_connectivity.c issue3919_modpath_connectivity_2023.gold
+diff --git a/ivtest/regress-issue4297-vvp.list b/ivtest/regress-issue4297-vvp.list
+new file mode 100644
+index 00000000..8b4b8d19
+--- /dev/null
++++ b/ivtest/regress-issue4297-vvp.list
+@@ -0,0 +1,8 @@
++issue4297_force_array_word_rhs_2017 vvp_tests/issue4297_force_array_word_rhs_2017.json
++issue4297_force_array_word_rhs_2023 vvp_tests/issue4297_force_array_word_rhs_2023.json
++issue1277_vpi_force_drivers_2017 vvp_tests/issue1277_vpi_force_drivers_2017.json
++issue1277_vpi_force_drivers_2023 vvp_tests/issue1277_vpi_force_drivers_2023.json
++issue3175_vpi_drivers_loads_2017 vvp_tests/issue3175_vpi_drivers_loads_2017.json
++issue3175_vpi_drivers_loads_2023 vvp_tests/issue3175_vpi_drivers_loads_2023.json
++issue3919_modpath_connectivity_2017 vvp_tests/issue3919_modpath_connectivity_2017.json
++issue3919_modpath_connectivity_2023 vvp_tests/issue3919_modpath_connectivity_2023.json
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..7d06ff7d 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -8385,3 +8385,5 @@ issue4047_select_error_2017 vvp_tests/issue4047_select_error_2017.json
+ issue4047_select_error_2023 vvp_tests/issue4047_select_error_2023.json
+ issue4047_port_error_2017 vvp_tests/issue4047_port_error_2017.json
+ issue4047_port_error_2023 vvp_tests/issue4047_port_error_2023.json
++issue4297_force_array_word_rhs_2017 vvp_tests/issue4297_force_array_word_rhs_2017.json
++issue4297_force_array_word_rhs_2023 vvp_tests/issue4297_force_array_word_rhs_2023.json
+diff --git a/ivtest/vpi/issue4297_force_array_word_rhs.c b/ivtest/vpi/issue4297_force_array_word_rhs.c
+new file mode 100644
+index 00000000..13777d8e
+--- /dev/null
++++ b/ivtest/vpi/issue4297_force_array_word_rhs.c
+@@ -0,0 +1,135 @@
++#include <string.h>
++#include "vpi_user.h"
++
++struct probe {
++      const char *array, *scope;
++      int index, left, right;
++      const char *values[3];
++      int callbacks;
++      vpiHandle rhs;
++};
++
++static struct probe probes[] = {
++      {"top.mem", "top.lexical", 1, 5, 4, {"11", "10", "xz"}, 0, 0},
++      {"top.asc", "top.install_force", -2, 4, 5, {"01", "10", "zx"}, 0, 0}
++};
++
++static int failures;
++
++static void expect(int ok, const char *message)
++{
++      if (!ok) {
++            vpi_printf("FAIL %s\n", message);
++            failures++;
++      }
++}
++
++static int int_value(vpiHandle obj)
++{
++      s_vpi_value val;
++      if (!obj) return -999;
++      val.format = vpiIntVal;
++      vpi_get_value(obj, &val);
++      return val.value.integer;
++}
++
++static void check_value(struct probe *probe, int step)
++{
++      s_vpi_value val;
++      expect(probe->rhs != 0, "force RHS available for fresh read");
++      if (!probe->rhs) return;
++      val.format = vpiBinStrVal;
++      vpi_get_value(probe->rhs, &val);
++      expect(val.format == vpiBinStrVal && val.value.str &&
++             strcmp(val.value.str, probe->values[step]) == 0,
++             "fresh four-state RHS value");
++}
++
++static PLI_INT32 force_cb(p_cb_data cb)
++{
++      struct probe *probe = (struct probe *)cb->user_data;
++      vpiHandle rhs, parent, left, right, memory, word, scope;
++      const char *name;
++      probe->callbacks++;
++      expect(cb->obj && vpi_get(vpiType, cb->obj) == vpiForce,
++             "callback names the force statement");
++      rhs = probe->rhs = cb->obj ? vpi_handle(vpiRhs, cb->obj) : 0;
++      expect(rhs != 0, "callback force RHS missing");
++      if (!rhs) return 0;
++      expect(vpi_get(vpiType, rhs) == vpiPartSelect, "RHS type");
++      expect(vpi_get(vpiSize, rhs) == 2, "RHS width");
++      scope = vpi_handle(vpiScope, rhs);
++      name = scope ? vpi_get_str(vpiFullName, scope) : 0;
++      expect(name && strcmp(name, probe->scope) == 0, "RHS lexical scope");
++      parent = vpi_handle(vpiParent, rhs);
++      memory = vpi_handle_by_name(probe->array, 0);
++      word = memory ? vpi_handle_by_index(memory, probe->index) : 0;
++      expect(parent && word && vpi_compare_objects(parent, word),
++             "RHS parent is the selected array word");
++      left = vpi_handle(vpiLeftRange, rhs);
++      right = vpi_handle(vpiRightRange, rhs);
++      expect(left && right && int_value(left) == probe->left &&
++             int_value(right) == probe->right, "RHS bounds");
++      check_value(probe, 0);
++      return 0;
++}
++
++static void register_force(vpiHandle target, struct probe *probe)
++{
++      s_cb_data cb;
++      memset(&cb, 0, sizeof cb);
++      cb.reason = cbForce;
++      cb.cb_rtn = force_cb;
++      cb.obj = target;
++      cb.user_data = (PLI_BYTE8 *)probe;
++      expect(cb.obj != 0 && vpi_register_cb(&cb) != 0, "register callback");
++}
++
++static PLI_INT32 setup(PLI_BYTE8 *unused)
++{
++      vpiHandle bank = vpi_handle_by_name("top.bank", 0);
++      (void)unused;
++      register_force(vpi_handle_by_name("top.out", 0), &probes[0]);
++      register_force(bank ? vpi_handle_by_index(bank, 2) : 0, &probes[1]);
++      return 0;
++}
++
++static PLI_INT32 check(PLI_BYTE8 *unused)
++{
++      vpiHandle call = vpi_handle(vpiSysTfCall, 0);
++      vpiHandle it = vpi_iterate(vpiArgument, call);
++      vpiHandle arg = it ? vpi_scan(it) : 0;
++      s_vpi_value val;
++      int step = int_value(arg);
++      (void)unused;
++      if (it) vpi_free_object(it);
++      expect(step >= 0 && step < 3, "valid test step");
++      if (step >= 0 && step < 3) {
++            unsigned i;
++            for (i = 0; i < sizeof probes / sizeof probes[0]; i++) {
++                  expect(probes[i].callbacks == 1, "force callback count");
++                  check_value(&probes[i], step);
++            }
++      }
++      val.format = vpiIntVal;
++      val.value.integer = failures == 0;
++      vpi_put_value(call, &val, 0, vpiNoDelay);
++      return 0;
++}
++
++static void register_tasks(void)
++{
++      s_vpi_systf_data tf;
++      memset(&tf, 0, sizeof tf);
++      tf.type = vpiSysTask;
++      tf.tfname = "$issue4297_setup";
++      tf.calltf = setup;
++      vpi_register_systf(&tf);
++      tf.type = vpiSysFunc;
++      tf.sysfunctype = vpiIntFunc;
++      tf.tfname = "$issue4297_check";
++      tf.calltf = check;
++      vpi_register_systf(&tf);
++}
++
++void (*vlog_startup_routines[])(void) = { register_tasks, 0 };
+diff --git a/ivtest/vpi/issue4297_force_array_word_rhs_2017.v b/ivtest/vpi/issue4297_force_array_word_rhs_2017.v
+new file mode 100644
+index 00000000..b36e4a14
+--- /dev/null
++++ b/ivtest/vpi/issue4297_force_array_word_rhs_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4297_force_array_word_rhs.v"
+diff --git a/ivtest/vpi/issue4297_force_array_word_rhs_2023.v b/ivtest/vpi/issue4297_force_array_word_rhs_2023.v
+new file mode 100644
+index 00000000..b36e4a14
+--- /dev/null
++++ b/ivtest/vpi/issue4297_force_array_word_rhs_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4297_force_array_word_rhs.v"
+diff --git a/ivtest/vpi_gold/issue4297_force_array_word_rhs_2017.gold b/ivtest/vpi_gold/issue4297_force_array_word_rhs_2017.gold
+new file mode 100644
+index 00000000..12eace7e
+--- /dev/null
++++ b/ivtest/vpi_gold/issue4297_force_array_word_rhs_2017.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/issue4297_force_array_word_rhs.c...
++Making issue4297_force_array_word_rhs_2017.vpi from  issue4297_force_array_word_rhs.o...
++PASS issue4297 force array word RHS
+diff --git a/ivtest/vpi_gold/issue4297_force_array_word_rhs_2023.gold b/ivtest/vpi_gold/issue4297_force_array_word_rhs_2023.gold
+new file mode 100644
+index 00000000..706f4ae8
+--- /dev/null
++++ b/ivtest/vpi_gold/issue4297_force_array_word_rhs_2023.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/issue4297_force_array_word_rhs.c...
++Making issue4297_force_array_word_rhs_2023.vpi from  issue4297_force_array_word_rhs.o...
++PASS issue4297 force array word RHS
+diff --git a/ivtest/vpi_regress.list b/ivtest/vpi_regress.list
+index 88bb46da..534f257d 100644
+--- a/ivtest/vpi_regress.list
++++ b/ivtest/vpi_regress.list
+@@ -316,3 +316,5 @@ issue3920_interconnect_terms_2017 normal,-g2017,-gspecify,-ginterconnect,-s,top
+ issue3920_interconnect_terms_2023 normal,-g2023,-gspecify,-ginterconnect,-s,top issue3920_interconnect_terms.c issue3920_interconnect_terms_2023.gold
+ issue3985_tagged_union_cb_2017 normal,-g2017,-s,top issue3985_tagged_union_cb.c issue3985_tagged_union_cb_2017.gold
+ issue3985_tagged_union_cb_2023 normal,-g2023,-s,top issue3985_tagged_union_cb.c issue3985_tagged_union_cb_2023.gold
++issue4297_force_array_word_rhs_2017 normal,-g2017,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2017.gold
++issue4297_force_array_word_rhs_2023 normal,-g2023,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2023.gold
+diff --git a/ivtest/vvp_tests/issue4297_force_array_word_rhs_2017.json b/ivtest/vvp_tests/issue4297_force_array_word_rhs_2017.json
+new file mode 100644
+index 00000000..37ed3ec7
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4297_force_array_word_rhs_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4297_force_array_word_rhs.v",
++  "iverilog-args": ["-g2017", "-s", "top", "-L", "work", "-m", "issue4297_force_array_word_rhs_2017"],
++  "vpi-modules": ["issue4297_force_array_word_rhs_2017"],
++  "vpi-sources": ["vpi/issue4297_force_array_word_rhs.c"],
++  "gold": "issue4297_force_array_word_rhs"
++}
+diff --git a/ivtest/vvp_tests/issue4297_force_array_word_rhs_2023.json b/ivtest/vvp_tests/issue4297_force_array_word_rhs_2023.json
+new file mode 100644
+index 00000000..8efc46ec
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4297_force_array_word_rhs_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4297_force_array_word_rhs.v",
++  "iverilog-args": ["-g2023", "-s", "top", "-L", "work", "-m", "issue4297_force_array_word_rhs_2023"],
++  "vpi-modules": ["issue4297_force_array_word_rhs_2023"],
++  "vpi-sources": ["vpi/issue4297_force_array_word_rhs.c"],
++  "gold": "issue4297_force_array_word_rhs"
++}
+diff --git a/tests/issue4297_force_array_word_rhs_test.sv b/tests/issue4297_force_array_word_rhs_test.sv
+new file mode 100644
+index 00000000..ed3113cd
+--- /dev/null
++++ b/tests/issue4297_force_array_word_rhs_test.sv
+@@ -0,0 +1,177 @@
++`ifdef ISSUE4297_VPI_PROBE
++module top;
++  logic [11:4] mem [1:2];
++  logic [1:0] out;
++  bit initial_force_ok;
++
++  initial begin : lexical
++    mem[1] = 8'ha3;
++    mem[2] = 8'hff;
++    $issue4297_track;
++    force out = mem[1][5:4];
++    #1;
++    initial_force_ok = out === 2'b11;
++    mem[1] = 8'b001101xz;
++    #1;
++    if (initial_force_ok && out === 2'bxz && $issue4297_check()) begin
++      $display("PASS issue4297 force array word RHS");
++    end else begin
++      $display("FAIL live force or callback RHS: %b", out);
++      $finish_and_return(1);
++    end
++    release out;
++  end
++endmodule
++`else
++// A direct run builds the embedded VPI probe and recompiles with -m so the
++// compiler emits force operand metadata.
++module top;
++  function automatic string shell_quote(input string path);
++    string quoted;
++    quoted = "'";
++    for (int i = 0; i < path.len(); i++) begin
++      if (path[i] == 8'h27) quoted = {quoted, "'\"'\"'"};
++      else quoted = {quoted, path.substr(i, i)};
++    end
++    return {quoted, "'"};
++  endfunction
++
++  initial begin
++    string command;
++    command = {"src=", shell_quote(`__FILE__),
++               "; script=$(tr -d '\\r' <\"$src\" | ",
++               "sed -n '/^ISSUE4297_SH_BEGIN$/,/^ISSUE4297_SH_END$/{",
++               "/^ISSUE4297_SH_/d;p;}') && test -n \"$script\" && ",
++               "sh -c \"$script\" sh \"$src\" \"$PPID\""};
++    if ($system(command) == 0) begin
++      $display("PASS issue4297 standalone VPI regression");
++    end else begin
++      $display("FAIL issue4297 standalone VPI regression");
++      $finish_and_return(1);
++    end
++  end
++endmodule
++`endif
++
++/*
++ISSUE4297_SH_BEGIN
++set -eu
++src=$1
++runtime=$(readlink "/proc/$2/exe")
++bin=$(dirname "$runtime")
++if [ ! -x "$bin/iverilog" ] && [ "$(basename "$bin")" = vvp ]; then
++    bin=$bin/../local-install/bin
++fi
++
++work=$(mktemp -d "${TMPDIR:-/tmp}/issue4297.XXXXXX")
++trap 'rm -f "$work/probe.c" "$work/probe.o" "$work/probe.vpi" "$work/probe.vvp" "$work/run.log"; rmdir "$work"' EXIT
++tr -d '\r' <"$src" |
++    sed -n '/^ISSUE4297_C_BEGIN$/,/^ISSUE4297_C_END$/{ /^ISSUE4297_C_/d; p; }' >"$work/probe.c"
++(
++    cd "$work"
++    "$bin/iverilog-vpi" --name=probe probe.c
++)
++for edition in 2017 2023; do
++    "$bin/iverilog" -g"$edition" -DISSUE4297_VPI_PROBE -s top -L "$work" -m probe \
++        -o "$work/probe.vvp" "$src"
++    status=0
++    "$runtime" "$work/probe.vvp" >"$work/run.log" 2>&1 || status=$?
++    if [ "$status" -ne 0 ] || grep -q '^FAIL' "$work/run.log" ||
++       ! grep -Fxq 'PASS issue4297 force array word RHS' "$work/run.log"; then
++        cat "$work/run.log"
++        echo "FAIL issue4297 in IEEE 1800-$edition"
++        exit 1
++    fi
++done
++ISSUE4297_SH_END
++
++ISSUE4297_C_BEGIN
++#include <string.h>
++#include <vpi_user.h>
++
++static vpiHandle rhs;
++static int callback_ok;
++
++static int range_value(vpiHandle part, int relation, int expected)
++{
++    vpiHandle bound = vpi_handle(relation, part);
++    s_vpi_value value;
++    if (!bound) return 0;
++    value.format = vpiIntVal;
++    vpi_get_value(bound, &value);
++    return value.format == vpiIntVal && value.value.integer == expected;
++}
++
++static int rhs_value_is(const char *expected)
++{
++    s_vpi_value value;
++    if (!rhs) return 0;
++    value.format = vpiBinStrVal;
++    vpi_get_value(rhs, &value);
++    return value.format == vpiBinStrVal && value.value.str &&
++           strcmp(value.value.str, expected) == 0;
++}
++
++static PLI_INT32 forced(p_cb_data cb)
++{
++    vpiHandle mem, word, parent, scope;
++    const char *scope_name;
++    rhs = cb->obj ? vpi_handle(vpiRhs, cb->obj) : 0;
++    if (!rhs) {
++        vpi_printf("FAIL callback force RHS missing\n");
++        return 0;
++    }
++    mem = vpi_handle_by_name("top.mem", 0);
++    word = mem ? vpi_handle_by_index(mem, 1) : 0;
++    parent = vpi_handle(vpiParent, rhs);
++    scope = vpi_handle(vpiScope, rhs);
++    scope_name = scope ? vpi_get_str(vpiFullName, scope) : 0;
++    callback_ok = vpi_get(vpiType, cb->obj) == vpiForce &&
++                  vpi_get(vpiType, rhs) == vpiPartSelect &&
++                  parent && word && vpi_compare_objects(parent, word) &&
++                  scope_name && strcmp(scope_name, "top.lexical") == 0;
++    callback_ok = callback_ok && range_value(rhs, vpiLeftRange, 5) &&
++                  range_value(rhs, vpiRightRange, 4) && rhs_value_is("11");
++    if (!callback_ok) vpi_printf("FAIL force RHS callback metadata or value\n");
++    return 0;
++}
++
++static PLI_INT32 track(PLI_BYTE8 *unused)
++{
++    s_cb_data cb = {0};
++    (void)unused;
++    cb.reason = cbForce;
++    cb.cb_rtn = forced;
++    cb.obj = vpi_handle_by_name("top.out", 0);
++    if (!cb.obj || !vpi_register_cb(&cb))
++        vpi_printf("FAIL force callback registration\n");
++    return 0;
++}
++
++static PLI_INT32 check(PLI_BYTE8 *unused)
++{
++    s_vpi_value value;
++    (void)unused;
++    value.format = vpiIntVal;
++    value.value.integer = callback_ok && rhs_value_is("xz");
++    vpi_put_value(vpi_handle(vpiSysTfCall, 0), &value, 0, vpiNoDelay);
++    return 0;
++}
++
++static void register_probe(void)
++{
++    s_vpi_systf_data tf = {0};
++    tf.type = vpiSysTask;
++    tf.tfname = "$issue4297_track";
++    tf.calltf = track;
++    vpi_register_systf(&tf);
++    tf.type = vpiSysFunc;
++    tf.sysfunctype = vpiIntFunc;
++    tf.tfname = "$issue4297_check";
++    tf.calltf = check;
++    vpi_register_systf(&tf);
++}
++
++void (*vlog_startup_routines[])(void) = { register_probe, 0 };
++ISSUE4297_C_END
++*/
+diff --git a/tgt-vvp/draw_vpi.c b/tgt-vvp/draw_vpi.c
+index 3ddf7952..8f436176 100644
+--- a/tgt-vvp/draw_vpi.c
++++ b/tgt-vvp/draw_vpi.c
+@@ -193,6 +193,9 @@ static char lazy_value_kind_(ivl_expr_t expr)
+ /* Growable text for decompilation. */
+ struct lazy_text_ { char*buf; size_t len, cap; };
+ 
++enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
++			     LAZY_FORCE_RHS };
++
+ static void lazy_puts_(struct lazy_text_*t, const char*s)
+ {
+       size_t n = strlen(s);
+@@ -214,7 +217,49 @@ static int lazy_array_word_(ivl_expr_t expr, long*word)
+ 	    return 0;
+       *word = get_number_immediate(idx);
+       return *word >= 0
+-	    && *word < (long)ivl_signal_array_count(ivl_expr_signal(expr));
++	    && (unsigned long)*word < ivl_signal_array_count(ivl_expr_signal(expr));
++}
++
++struct lazy_select_ {
++      ivl_expr_t base;
++      long word, left, right;
++};
++
++/* Convert a canonical packed offset to the parent's declared range. */
++static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
++			struct lazy_select_*sel)
++{
++      ivl_expr_t base = ivl_expr_oper1(expr);
++      ivl_expr_t off = ivl_expr_oper2(expr);
++      unsigned wid = ivl_expr_width(expr);
++      ivl_signal_t sig;
++      long msb, lsb, first;
++
++	/* The packed offset and array-word index are separate coordinates. */
++      if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL || !off || !wid
++	  || !number_is_immediate(off, 32, 0) || number_is_unknown(off))
++	    return 0;
++      sig = ivl_expr_signal(base);
++      if (ivl_signal_packed_dimensions(sig) != 1) return 0;
++      sel->word = -1;
++      if (ivl_expr_oper1(base)) {
++	    if (mode != LAZY_FORCE_RHS || ivl_expr_sel_type(expr) != IVL_SEL_OTHER
++		|| !lazy_array_word_(base, &sel->word))
++		  return 0;
++      } else if (ivl_signal_dimensions(sig)) {
++	    return 0;
++      }
++      first = get_number_immediate(off);
++      if (first < 0 || (unsigned long)first >= ivl_signal_width(sig)
++	  || wid > ivl_signal_width(sig) - (unsigned long)first)
++	    return 0;
++      msb = ivl_signal_packed_msb(sig, 0);
++      lsb = ivl_signal_packed_lsb(sig, 0);
++      sel->base = base;
++      sel->right = msb >= lsb ? lsb + first : lsb - first;
++      sel->left = msb >= lsb ? sel->right + (long)(wid - 1)
++	    : sel->right - (long)(wid - 1);
++      return 1;
+ }
+ 
+ /* A signed constant operand handle, as narrow as its value allows. */
+@@ -234,9 +279,11 @@ static char* lazy_int_const_(long value)
+ /* 37.59 detail 2: decompile with parentheses only where precedence needs
+    them and a single space around each binary operator. Returns the
+    precedence of EXPR's top operator, or 0 for a shape it cannot write. */
+-static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
++static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
++			  enum lazy_expr_mode_ mode)
+ {
+       char buf[128];
++      int statement = mode == LAZY_STATEMENT;
+       if (statement && !lazy_value_kind_(expr)) return 0;
+       expr = lazy_strip_pad_(expr);
+       switch (ivl_expr_type(expr)) {
+@@ -288,41 +335,13 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 	    return 100;
+ 	  }
+ 	  case IVL_EX_SELECT: {
+-	      /* A constant bit- or part-select of a vector signal, written in
+-		 the signal's declared range (the offset here is canonical:
+-		 0 is the LSB). Anything else is left undescribed. */
+-	    ivl_expr_t base = ivl_expr_oper1(expr);
+-	    ivl_expr_t off = ivl_expr_oper2(expr);
+-	    ivl_signal_t sig;
+-	    long msb, lsb, lo, hi, first;
+-	    unsigned wid = ivl_expr_width(expr);
+-	    if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL
+-		|| ivl_expr_oper1(base) || !off || !wid
+-		|| !number_is_immediate(off, 32, 0))
+-		  return 0;
+-	    sig = ivl_expr_signal(base);
+-	    if (ivl_signal_packed_dimensions(sig) != 1) return 0;
+-	    if (statement && (ivl_signal_dimensions(sig) || number_is_unknown(off)))
+-		  return 0;
+-	    msb = ivl_signal_packed_msb(sig, 0);
+-	    lsb = ivl_signal_packed_lsb(sig, 0);
+-	    first = get_number_immediate(off);
+-	    if (statement && first < 0) return 0;
+-	    if (first + (long)wid > (long)ivl_signal_width(sig)) return 0;
+-	    if (msb >= lsb) {
+-		  lo = lsb + first;
+-		  hi = lo + (long)wid - 1;
+-	    } else {
+-		  hi = lsb - first;
+-		  lo = hi - (long)wid + 1;
+-	    }
+-	    lazy_puts_(t, ivl_signal_basename(sig));
+-	    if (wid == 1)
+-		  snprintf(buf, sizeof buf, "[%ld]", lo);
+-	    else if (msb >= lsb)
+-		  snprintf(buf, sizeof buf, "[%ld:%ld]", hi, lo);
++	    struct lazy_select_ sel;
++	    if (!lazy_select_(expr, mode, &sel)) return 0;
++	    if (!lazy_decompile_(sel.base, t, mode)) return 0;
++	    if (ivl_expr_width(expr) == 1)
++		  snprintf(buf, sizeof buf, "[%ld]", sel.right);
+ 	    else
+-		  snprintf(buf, sizeof buf, "[%ld:%ld]", lo, hi);
++		  snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
+ 	    lazy_puts_(t, buf);
+ 	    return 100;
+ 	  }
+@@ -342,8 +361,8 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 	    struct lazy_text_ l = {0, 0, 0}, r = {0, 0, 0};
+ 	    int lp, rp, ok;
+ 	    if (!op) return 0;
+-	    lp = lazy_decompile_(ivl_expr_oper1(expr), &l, statement);
+-	    rp = lazy_decompile_(ivl_expr_oper2(expr), &r, statement);
++	    lp = lazy_decompile_(ivl_expr_oper1(expr), &l, mode);
++	    rp = lazy_decompile_(ivl_expr_oper2(expr), &r, mode);
+ 	    ok = lp && rp;
+ 	    if (ok) {
+ 		    /* Left associative: a right operand of equal
+@@ -368,7 +387,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 	    struct lazy_text_ a = {0, 0, 0};
+ 	    int ap, post;
+ 	    if (!op) return 0;
+-	    ap = lazy_decompile_(ivl_expr_oper1(expr), &a, statement);
++	    ap = lazy_decompile_(ivl_expr_oper1(expr), &a, mode);
+ 	    post = op->code == 'i' || op->code == 'd';
+ 	    if (ap) {
+ 		  if (!post) lazy_puts_(t, op->text);
+@@ -382,9 +401,9 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 	  }
+ 	  case IVL_EX_TERNARY: {
+ 	    struct lazy_text_ c = {0, 0, 0}, a = {0, 0, 0}, b = {0, 0, 0};
+-	    int cp = lazy_decompile_(ivl_expr_oper1(expr), &c, statement);
+-	    int ap = lazy_decompile_(ivl_expr_oper2(expr), &a, statement);
+-	    int bp = lazy_decompile_(ivl_expr_oper3(expr), &b, statement);
++	    int cp = lazy_decompile_(ivl_expr_oper1(expr), &c, mode);
++	    int ap = lazy_decompile_(ivl_expr_oper2(expr), &a, mode);
++	    int bp = lazy_decompile_(ivl_expr_oper3(expr), &b, mode);
+ 	    int ok = cp && ap && bp;
+ 	    if (ok) {
+ 		  if (cp <= 10) lazy_puts_(t, "(");
+@@ -410,7 +429,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 	    lazy_puts_(t, "{");
+ 	    for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
+ 		  if (idx) lazy_puts_(t, ", ");
+-		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, statement) != 0;
++		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
+ 	    }
+ 	    lazy_puts_(t, rep != 1 ? "}}" : "}");
+ 	    return ok ? 100 : 0;
+@@ -429,7 +448,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 		  lazy_puts_(t, "(");
+ 		  for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
+ 			if (idx) lazy_puts_(t, ", ");
+-			ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, statement) != 0;
++			ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
+ 		  }
+ 		  lazy_puts_(t, ")");
+ 	    }
+@@ -442,8 +461,6 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+ 
+ static unsigned lazy_expr_count_ = 0;
+ 
+-enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT };
+-
+ /* Emit one .vpi_expr record (and the evaluation code it names) for each
+    operation node of EXPR, and return the argument text: the root record's
+    label, or a leaf's ordinary VPI argument. Returns nil when EXPR has a
+@@ -454,7 +471,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+       struct lazy_text_ text = {0, 0, 0};
+       ivl_expr_type_t node_type = ivl_expr_type(node);
+       int declaration = mode == LAZY_DECLARATION;
+-      int statement = mode == LAZY_STATEMENT;
++      int argument = mode == LAZY_ARGUMENT || mode == LAZY_FORCE_RHS;
+       if (declaration && node_type == IVL_EX_NULL)
+ 	    return strdup("null");
+ 	/* A pure variable reference is already an expression handle, even
+@@ -483,7 +500,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+       int type = LAZY_vpiOperation, op_type = 0;
+       char buffer[64];
+ 
+-      int described = kind && lazy_decompile_(expr, &text, statement);
++      int described = kind && lazy_decompile_(expr, &text, mode);
+       if (!kind || (!described && !declaration)) {
+ 	    free(text.buf);
+ 	    free(ops);
+@@ -503,7 +520,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+       if (node_type == IVL_EX_NUMBER && ivl_expr_parameter(node))
+ 	    snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
+       if (node_type == IVL_EX_NUMBER && !ivl_expr_parameter(node)
+-	  && (mode != LAZY_ARGUMENT || ivl_expr_width(node) < sizeof buffer - 8)) {
++	  && (!argument || ivl_expr_width(node) < sizeof buffer - 8)) {
+ 	    unsigned bit, wid = ivl_expr_width(node);
+ 	    const char*bits = ivl_expr_bits(node);
+ 	    size_t len = (size_t)wid + 16;
+@@ -523,7 +540,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+       }
+       switch (node_type) {
+ 	  case IVL_EX_REALNUM:
+-	    if (mode != LAZY_ARGUMENT) {
++	    if (!argument) {
+ 		  ivl_parameter_t par = ivl_expr_parameter(node);
+ 		  free(text.buf);
+ 		  free(ops);
+@@ -536,7 +553,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+ 	    type = 7; /* vpiConstant */
+ 	    break;
+ 	  case IVL_EX_STRING: {
+-	    if (mode != LAZY_ARGUMENT && ivl_expr_parameter(node)) {
++	    if (!argument && ivl_expr_parameter(node)) {
+ 		  snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
+ 		  free(text.buf);
+ 		  free(ops);
+@@ -591,32 +608,24 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
+ 	    type = LAZY_vpiSysFuncCall;
+ 	    break;
+ 	  case IVL_EX_SELECT: {
+-	    if (!described) {
+-		  type = ivl_expr_width(node) == 1 ? LAZY_vpiBitSelect
++	    struct lazy_select_ sel;
++	    unsigned wid = ivl_expr_width(node);
++	    if (!described || !lazy_select_(node, mode, &sel)) {
++		  type = wid == 1 ? LAZY_vpiBitSelect
+ 			: LAZY_vpiIndexedPartSelect;
+ 		  break;
+ 	    }
+-	      /* The decompiler only describes a constant select of a whole
+-		 vector signal: its operands are the signal (vpiParent) and
+-		 the declared index (vpiIndex) or bounds (vpiLeftRange,
+-		 vpiRightRange), as written. */
+-	    ivl_signal_t sig = ivl_expr_signal(ivl_expr_oper1(node));
+-	    long msb = ivl_signal_packed_msb(sig, 0);
+-	    long lsb = ivl_signal_packed_lsb(sig, 0);
+-	    long first = get_number_immediate(ivl_expr_oper2(node));
+-	    long wid = ivl_expr_width(node);
+-	    long lo = msb >= lsb ? lsb + first : lsb - first;
+-	    long far = msb >= lsb ? lo + wid - 1 : lo - wid + 1;
++	    ivl_signal_t sig = ivl_expr_signal(sel.base);
+ 	    type = wid == 1 ? LAZY_vpiBitSelect : LAZY_vpiPartSelect;
+-	    snprintf(buffer, sizeof buffer, "v%p_0", sig);
+-	    ops[nops++] = strdup(buffer);
+-	    buffer[0] = 0;
+-	    if (wid == 1) {
+-		  ops[nops++] = lazy_int_const_(lo);
++	    if (sel.word >= 0) {
++		  note_array_signal_use(sig);
++		  snprintf(buffer, sizeof buffer, "&A<v%p, %ld>", sig, sel.word);
+ 	    } else {
+-		  ops[nops++] = lazy_int_const_(far);
+-		  ops[nops++] = lazy_int_const_(lo);
++		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
+ 	    }
++	    ops[nops++] = strdup(buffer);
++	    if (wid != 1) ops[nops++] = lazy_int_const_(sel.left);
++	    ops[nops++] = lazy_int_const_(sel.right);
+ 	    break;
+ 	  }
+ 	  default:
+@@ -682,6 +691,11 @@ char* draw_vpi_lazy_expr(ivl_expr_t expr)
+       return draw_lazy_expr_(expr);
+ }
+ 
++char* draw_vpi_force_rhs(ivl_expr_t expr)
++{
++      return draw_lazy_expr_mode_(expr, LAZY_FORCE_RHS);
++}
++
+ /* The functor label whose output is the driver named NAME in SCOPE (a
+    logic device or LPM), or nil. An elided BUFZ is represented by its
+    input. The runtime resolves this label leniently: a driver that is not
+diff --git a/tgt-vvp/vvp_priv.h b/tgt-vvp/vvp_priv.h
+index c0e7faf3..97b12ab7 100644
+--- a/tgt-vvp/vvp_priv.h
++++ b/tgt-vvp/vvp_priv.h
+@@ -194,6 +194,7 @@ extern void draw_vpi_func_call(ivl_expr_t expr);
+ /* A VPI argument handle for EXPR (a label, a constant or a lazily
+    evaluated .vpi_expr record), or nil when it cannot be described. */
+ extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
++extern char* draw_vpi_force_rhs(ivl_expr_t expr);
+ extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
+ extern int vpi_stmt_conditions_flag;
+ extern void draw_vpi_rfunc_call(ivl_expr_t expr);
+diff --git a/tgt-vvp/vvp_process.c b/tgt-vvp/vvp_process.c
+index ee5ca9d1..fd85c82c 100644
+--- a/tgt-vvp/vvp_process.c
++++ b/tgt-vvp/vvp_process.c
+@@ -1406,26 +1406,31 @@ static char* force_lval_handle_(ivl_lval_t lval)
+ 
+ /* What a force, release, assign or deassign statement drives and reads,
+    for vpiDriver and vpiLoad (IEEE 1800-2023 37.16, 37.21): its statement
+-   tree node, then its l-value handles and its r-value. A statement with an
+-   l-value that cannot be described gets no record. */
++   tree node, then its l-value handles and its r-value. A zero l-value
++   count attaches just the force RHS for vpiRhs (IEEE 1800-2017 37.77,
++   IEEE 1800-2023 37.79). */
+ static void emit_force_conn_(ivl_statement_t stmt)
+ {
+       unsigned idx, nlval = ivl_stmt_lvals(stmt);
+-      int has_rval = ivl_statement_type(stmt) == IVL_ST_FORCE
+-	    || ivl_statement_type(stmt) == IVL_ST_CASSIGN;
++      ivl_statement_type_t type = ivl_statement_type(stmt);
++      int expose_force_rhs = type == IVL_ST_FORCE && vpi_stmt_conditions_flag;
++      int has_rval = type == IVL_ST_FORCE || type == IVL_ST_CASSIGN;
+       char**lvals = calloc(nlval, sizeof(char*));
+       char*rval = 0;
+-      int ok = nlval > 0;
+-
+-      for (idx = 0; ok && idx < nlval; idx += 1)
+-	    ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
+-      if (ok && has_rval)
+-	    ok = (rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt))) != 0;
+-      if (ok) {
++      int lval_ok = nlval > 0;
++
++      for (idx = 0; lval_ok && idx < nlval; idx += 1)
++	    lval_ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
++      if (expose_force_rhs)
++	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
++      else if (lval_ok && has_rval)
++	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
++      if ((lval_ok && (!has_rval || rval)) || (expose_force_rhs && rval)) {
+ 	    fprintf(vvp_out, "    .vpi_force_conn FR_%p, %" PRIu64 ", %u",
+-		    stmt, vpi_stmt_id_(stmt), nlval);
+-	    for (idx = 0; idx < nlval; idx += 1)
+-		  fprintf(vvp_out, ", %s", lvals[idx]);
++		    stmt, vpi_stmt_id_(stmt), lval_ok ? nlval : 0);
++	    if (lval_ok)
++		  for (idx = 0; idx < nlval; idx += 1)
++			fprintf(vvp_out, ", %s", lvals[idx]);
+ 	    if (rval) fprintf(vvp_out, ", %s", rval);
+ 	    fprintf(vvp_out, ";\n");
+       }
+diff --git a/vvp/array.cc b/vvp/array.cc
+index 131acd7a..56fb1027 100644
+--- a/vvp/array.cc
++++ b/vvp/array.cc
+@@ -668,9 +668,13 @@ vpiHandle __vpiArray::vpi_iterate(int code)
+ 
+ vpiHandle __vpiArray::get_iter_index(struct __vpiArrayIterator*, int idx)
+ {
+-      if (nets) return nets[idx];
++      assert(nets || vals4 || vals);
++      return word_handle(idx);
++}
+ 
+-      assert(vals4 || vals);
++vpiHandle __vpiArray::word_handle(unsigned idx)
++{
++      if (nets) return nets[idx];
+ 
+       if (vals_words == 0) make_vals_words();
+ 
+@@ -890,14 +894,7 @@ vpiHandle __vpiArray::vpi_index(int index)
+       if (index < 0)
+ 	    return 0;
+ 
+-      if (nets != 0) {
+-	    return nets[index];
+-      }
+-
+-      if (vals_words == 0)
+-	    make_vals_words();
+-
+-      return &(vals_words[index].as_word);
++      return word_handle(index);
+ }
+ 
+ int __vpiArrayWord::as_word_t::vpi_get(int code)
+@@ -3342,6 +3339,16 @@ bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word)
+       return false;
+ }
+ 
++/* Return the array's own word object for a constant &A operand. */
++vpiHandle vpip_array_word_handle(vpiHandle ref)
++{
++      __vpiArrayVthrA*obj = dynamic_cast<__vpiArrayVthrA*>(ref);
++      if (!obj || obj->address_handle || !obj->array
++	  || obj->address >= obj->array->get_size())
++	    return nullptr;
++      return obj->array->word_handle(obj->address);
++}
++
+ /*
+  * &A<label,addr>
+  * This represents a VPI handle for an addressed array. This comes
+diff --git a/vvp/vpi_contassign.cc b/vvp/vpi_contassign.cc
+index 0608a0ef..16b5c37e 100644
+--- a/vvp/vpi_contassign.cc
++++ b/vvp/vpi_contassign.cc
+@@ -727,6 +727,7 @@ static void conn_build_(void)
+ 	    if (__vpiScope*scope = dynamic_cast<__vpiScope*>(table[idx]))
+ 		  conn_scan_scope_(scope);
+       for (force_conn_*rec : force_conns_) {
++	    if (!rec->nlval) continue;
+ 	    if (!rec->type && rec->identity)
+ 		  rec->type = rec->identity->get_type_code();
+ 	    if (rec->type != vpiForce && rec->type != vpiAssignStmt) continue;
+@@ -1052,7 +1053,8 @@ vpiHandle vpip_conn_iterate(int code, vpiHandle ref)
+ void compile_vpi_force_conn(char*label, uint64_t stmt_id, unsigned long nlval,
+ 			    unsigned argc, vpiHandle*argv)
+ {
+-      if (nlval == 0 || nlval > argc) {
++	/* A metadata-only record carries the RHS and zero l-values. */
++      if (argc == 0 || nlval > argc || argc - nlval > 1) {
+ 	    free(label);
+ 	    free(argv);
+ 	    return;
+@@ -1066,10 +1068,15 @@ void compile_vpi_force_conn(char*label, uint64_t stmt_id, unsigned long nlval,
+       rec->argc = argc;
+       rec->argv = argv;
+       rec->active = false;
+-      std::map<uint64_t, vpiHandle>::iterator node =
+-	    rec->scope->statement_node_by_id.find(stmt_id);
+-      if (stmt_id && node != rec->scope->statement_node_by_id.end())
+-	    rec->node = node->second;
++	/* The RHS is emitted at the execution site in its lexical scope.
++	   The process or task that owns the statement tree can enclose it. */
++      for (__vpiScope*scope = rec->scope; stmt_id && scope; scope = scope->scope) {
++	    auto node = scope->statement_node_by_id.find(stmt_id);
++	    if (node != scope->statement_node_by_id.end()) {
++		  rec->node = node->second;
++		  break;
++	    }
++      }
+       compile_vpi_lookup(&rec->identity, label);
+       force_conns_.push_back(rec);
+ }
+@@ -1101,7 +1108,7 @@ void vpip_force_statement_ran(vpiHandle statement)
+ {
+       if (!statement || force_conns_.empty()) return;
+       force_conn_*rec = force_conn_of_(statement);
+-      if (!rec) return;
++      if (!rec || !rec->nlval) return;
+       if (!rec->type) rec->type = rec->identity->get_type_code();
+ 	/* A force or assign replaces, and a release or deassign ends, the
+ 	   active statement of its own layer on the bits it names. */
+diff --git a/vvp/vpi_priv.h b/vvp/vpi_priv.h
+index 49593bf2..8f164eb3 100644
+--- a/vvp/vpi_priv.h
++++ b/vvp/vpi_priv.h
+@@ -570,6 +570,8 @@ extern vpiPortInfo* vpip_find_scope_port(__vpiScope*scope, uint64_t index);
+ extern vpiHandle vpip_conn_iterate(int code, vpiHandle ref);
+ /* The array and canonical word a constant array word handle names. */
+ extern bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word);
++/* The canonical VPI word object, for a constant addressed-word operand. */
++extern vpiHandle vpip_array_word_handle(vpiHandle ref);
+ /* The operands of a lazily evaluated operation (.vpi_expr). */
+ extern bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops,
+ 				    vpiHandle*&ops);
+@@ -1303,6 +1305,7 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
+       void get_word_value(struct __vpiArrayWord*word, p_vpi_value vp) override;
+       void put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags) override;
+ 
++      vpiHandle word_handle(unsigned idx);
+       vpiHandle get_iter_index(struct __vpiArrayIterator*iter, int idx) override;
+       int get_word_declared_index(unsigned idx) const override
+ 	{ return (int)idx + first_addr.get_value(); }
+diff --git a/vvp/vpi_tasks.cc b/vvp/vpi_tasks.cc
+index 6981d052..4521eeb1 100644
+--- a/vvp/vpi_tasks.cc
++++ b/vvp/vpi_tasks.cc
+@@ -1065,6 +1065,7 @@ class __vpiLazyExpr : public __vpiHandle {
+       void vpi_get_value(p_vpi_value vp) override;
+       vpiHandle vpi_handle(int code) override;
+       vpiHandle vpi_iterate(int code) override;
++      vpiHandle select_array_word() const;
+ 
+       int type_, op_type_;
+       unsigned width_;
+@@ -1098,9 +1099,17 @@ char* __vpiLazyExpr::vpi_get_str(int code)
+       return 0;
+ }
+ 
++vpiHandle __vpiLazyExpr::select_array_word() const
++{
++      if ((type_ == vpiBitSelect && nops_ == 2)
++	  || (type_ == vpiPartSelect && nops_ == 3))
++	    return vpip_array_word_handle(ops_[0]);
++      return nullptr;
++}
++
+ vpiHandle __vpiLazyExpr::vpi_handle(int code)
+ {
+-	/* A constant select carries its parent signal, then its declared
++	/* A constant select carries its parent, then its declared
+ 	   index (37.58) or left and right bounds (37.59). */
+       bool bit = type_ == vpiBitSelect && nops_ == 2;
+       bool part = type_ == vpiPartSelect && nops_ == 3;
+@@ -1108,6 +1117,7 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
+ 	  case vpiScope:
+ 	    return scope_;
+ 	  case vpiParent:
++	    if (vpiHandle word = select_array_word()) return word;
+ 	    return bit || part ? ops_[0] : 0;
+ 	  case vpiIndex:
+ 	    return bit ? ops_[1] : 0;
+@@ -1169,7 +1179,12 @@ void __vpiLazyExpr::vpi_get_value(p_vpi_value vp)
+ 	   callback outside the call reaches static storage only. */
+       vthread_t caller = vpi_mode_flag == VPI_MODE_CALLTF
+ 	    ? vpip_current_vthread : 0;
+-      if (!caller && scope_ && scope_->is_automatic()) {
++	/* A constant select of a static word can run in its lexical scope
++	   even after an enclosing automatic task has returned. */
++      vpiHandle word = select_array_word();
++      bool static_word = word && !word->vpi_get(vpiAutomatic);
++      if (static_word) caller = nullptr;
++      if (!caller && scope_ && scope_->is_automatic() && !static_word) {
+ 	    vpi_printf("Warning: an argument expression in automatic scope %s "
+ 		       "can only be evaluated during its call.\n",
+ 		       ::vpi_get_str(vpiFullName, scope_));
