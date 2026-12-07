@@ -18305,13 +18305,29 @@ module_item
 	delete $1;
       }
 
-  /* Preserve the historical Icarus extension that placed drive strength
-     after a nonempty data type/range. Restricting the carrier to the
-     nonempty form avoids competing with the standards-order production
-     when the data type is omitted. */
+  /* IEEE 1800-2017/2023 Annex A.2 (net_declaration) places the optional
+     drive strength BEFORE data_type_or_implicit; there is no production
+     putting strength after a nonempty data type. The historical Icarus
+     extension is rejected in the IEEE 1800-2017/2023 editions and kept,
+     with a warning, under -gcommercial-unsafe; earlier language modes
+     retain the silent historical behavior. Restricting the carrier to
+     the nonempty form avoids competing with the standards-order
+     production when the data type is omitted. */
   | attribute_list_opt net_type data_type_or_implicit_no_opt drive_strength delay3_opt net_decl_assigns_mixed ';'
       { data_type_t*data_type = $3;
         pform_check_net_data_type(@2, $2, $3);
+	if (gn_commercial_unsafe_flag) {
+	      cerr << @4 << ": warning: Drive strength after the net data "
+		      "type is a historical Icarus extension, not IEEE 1800 "
+		      "net_declaration syntax (allowed only under "
+		      "-gcommercial-unsafe)." << endl;
+	} else if (generation_flag >= GN_VER2017) {
+	      yyerror(@4, "error: Drive strength after the net data type "
+		      "is not allowed by the IEEE 1800-2017/2023 "
+		      "net_declaration grammar; place the drive strength "
+		      "before the data type (accepted only under "
+		      "-gcommercial-unsafe).");
+	}
 	pform_makewire(@2, $5, $4, $6, $2, data_type, $1);
 	delete $1;
       }
