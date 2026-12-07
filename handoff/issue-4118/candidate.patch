@@ -1,0 +1,277 @@
+diff --git a/elab_sig.cc b/elab_sig.cc
+index d20b77ea..f50609cd 100644
+--- a/elab_sig.cc
++++ b/elab_sig.cc
+@@ -1312,21 +1312,11 @@ static void elaborate_sig_clocking_samples_(Design*des, NetScope*scope, const Mo
+ 		    }
+ 		  }
+ 
+-		    /* Input edge-qualified skews are still unsupported. Output
+-		       edge qualifiers are handled by the output apply process. */
+ 		  if (is_in) {
+ 			const pform_clocking_skew_t*esk = nullptr;
+ 			auto eit = cb->in_skews.find(*sig_it);
+ 			if (eit != cb->in_skews.end()) esk = &eit->second;
+ 			else if (cb->default_in_set) esk = &cb->default_in;
+-			if (esk && esk->edge) {
+-			      cerr << cb->get_fileline() << ": sorry: the "
+-				   << "edge qualifier on the skew of clocking "
+-				   << "signal `" << *sig_it << "' (block `"
+-				   << cb->name << "') is not applied; the "
+-				   << "delay part is honored (IEEE 1800-2017 "
+-				   << "14.4)." << endl;
+-			}
+ 
+ 			PExpr*skew_delay = nullptr;
+ 			bool numeric_skew = cb->input_skew(*sig_it, skew_delay)
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..e19ba75a 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -36938,6 +36938,118 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
+ 		  NetNet*raw = resolve_clocking_raw_signal(des, scope, cb, *sig_it);
+ 		  if (!raw)
+ 			continue;
++		    /* IEEE 1800-2017/2023 14.4: an edge qualifier on an
++		       input skew selects the edge of the clock signal at
++		       which this input is sampled. The block clocking event
++		       arms the sample, which then lands at the qualified
++		       edge -- mirroring the output-apply path below. A
++		       qualifier equal to the clocking edge is the plain
++		       block-event sample and falls through. */
++		  {
++		    const pform_clocking_skew_t*esk = nullptr;
++		    auto esk_it = cb->in_skews.find(*sig_it);
++		    if (esk_it != cb->in_skews.end())
++			  esk = &esk_it->second;
++		    else if (cb->default_in_set)
++			  esk = &cb->default_in;
++		    if (esk && esk->edge) {
++		      const vector<PEEvent*>&clock_events =
++			    cb->event->event_expressions();
++		      const PEEvent*clock_event = clock_events.size() == 1
++			    ? clock_events.front() : nullptr;
++		      PEEvent::edge_t input_edge = esk->edge == 'p'
++			? PEEvent::POSEDGE : esk->edge == 'n'
++			? PEEvent::NEGEDGE : PEEvent::EDGE;
++		      if (!clock_event || input_edge != clock_event->type()) {
++			const PEIdent*clock_signal = clock_event
++			  ? dynamic_cast<const PEIdent*>(clock_event->expr())
++			  : nullptr;
++			if (raw->unpacked_dimensions() == 1 || !clock_signal
++			    || clock_event->condition()
++			    || (clock_event->type() != PEEvent::POSEDGE
++				&& clock_event->type() != PEEvent::NEGEDGE)) {
++			  cerr << cb->get_fileline() << ": sorry: the input "
++			       << "edge qualifier on the skew of clocking "
++			       << "signal `" << *sig_it << "' (block `"
++			       << cb->name << "') requires an unguarded "
++			       << "single-signal posedge/negedge clocking "
++			       << "event with a different qualifier edge "
++			       << "(IEEE 1800-2017/2023 14.4)." << endl;
++			  des->errors += 1;
++			  continue;
++			}
++			NetESignal*hist_arg = new NetESignal(raw);
++			hist_arg->set_line(*cb);
++			vector<NetExpr*> hist_parms(1, hist_arg);
++			NetSTask*hist_on = new NetSTask("$ivl_clocking_hist_on",
++				      IVL_SFUNC_AS_TASK_IGNORE, hist_parms);
++			hist_on->set_line(*cb);
++			prologue->append(hist_on);
++			NetESFunc*samp = raw->net_type()
++			  ? new NetESFunc("$ivl_clocking_sample",
++					  raw->net_type(), 1)
++			  : new NetESFunc("$ivl_clocking_sample",
++					  raw->data_type(),
++					  raw->vector_width(), 1);
++			NetESignal*samp_arg = new NetESignal(raw);
++			samp_arg->set_line(*cb);
++			samp->parm(0, samp_arg);
++			samp->set_line(*cb);
++			NetExpr*sampled = select_clocking_input_(des, scope,
++								cb, *sig_it,
++								raw, samp);
++			if (!sampled)
++			  continue;
++			NetAssign_*lv = new NetAssign_(smp);
++			NetAssignNB*asn = new NetAssignNB(lv, sampled, 0, 0);
++			asn->set_line(*cb);
++			if (esk->delay && !esk->one_step) {
++			  NetExpr*dly = elaborate_clocking_skew_expr(esk->delay,
++								     des, scope);
++			  if (dly)
++			    asn->set_delay(dly);
++			}
++			NetBlock*cycle = new NetBlock(NetBlock::SEQU, 0);
++			cycle->set_line(*cb);
++			NetBlock*empty = new NetBlock(NetBlock::SEQU, 0);
++			empty->set_line(*cb);
++			NetProc*clock_wait = cb->event->elaborate_st(des, scope,
++								     empty);
++			if (!clock_wait) {
++			  delete cycle;
++			  delete empty;
++			  continue;
++			}
++			cycle->append(clock_wait);
++			unique_ptr<PEIdent> edge_signal(
++			      clock_signal->clone_for_reference());
++			PEEvent edge_event(input_edge, edge_signal.get());
++			edge_event.set_line(*cb);
++			PEventStatement edge_stmt(&edge_event);
++			edge_stmt.set_line(*cb);
++			NetProc*edge_wait = edge_stmt.elaborate_st(des, scope,
++								   asn);
++			if (!edge_wait) {
++			  delete cycle;
++			  delete asn;
++			  continue;
++			}
++			cycle->append(edge_wait);
++			NetForever*edge_loop = new NetForever(cycle);
++			edge_loop->set_line(*cb);
++			NetProcTop*edge_top = new NetProcTop(scope,
++							     IVL_PR_INITIAL,
++							     edge_loop);
++			edge_top->set_line(*cb);
++			if (gn_system_verilog())
++			  edge_top->attribute(
++			      perm_string::literal("_ivl_clocking_bg"),
++			      verinum(1));
++			des->add_process(edge_top);
++			continue;
++		      }
++		    }
++		  }
+ 		  if (raw->unpacked_dimensions() == 1) {
+ 		    /* A fixed clocking input array samples every word from the
+ 		       Preponed value of that word. The whole-array history
+diff --git a/tests/issue4118_clocking_input_edge_qual_test.sv b/tests/issue4118_clocking_input_edge_qual_test.sv
+new file mode 100644
+index 00000000..2875c365
+--- /dev/null
++++ b/tests/issue4118_clocking_input_edge_qual_test.sv
+@@ -0,0 +1,57 @@
++`timescale 1ns/1ps
++// Issue #4118 (part 1/2 of #3583): IEEE 1800-2017/2023 14.4 input-skew
++// edge qualifiers. A clocking input with an edge qualifier is sampled at
++// the qualified edge of the clock signal; the block clocking event arms
++// the sample. Covers item overrides (negedge/posedge/edge), edge+delay
++// (#2 from the qualified edge), and a qualifier equal to the clocking
++// edge, which stays the plain block-event sample.
++// Posedge clk at t=5,15,25,...; negedge at t=10,20,30,...
++module issue4118_clocking_input_edge_qual_test;
++  logic clk = 0;
++  logic a = 0, g = 0, h = 0, e1 = 0, e2 = 0, q = 0;
++  always #5 clk = ~clk;
++
++  clocking cb1 @(posedge clk);
++    input a;
++    input negedge g;
++  endclocking
++
++  clocking cb2 @(negedge clk);
++    input posedge h;
++  endclocking
++
++  clocking cb3 @(posedge clk);
++    input edge e1;
++    input negedge #2 e2;
++  endclocking
++
++  clocking cb4 @(posedge clk);
++    input posedge q;
++  endclocking
++
++  initial begin
++    #6;                       // t=6
++    g = 1; e1 = 1; e2 = 1; // land before negedge@10
++    #6;                       // t=12: negedge@10 sampled g/e1/e2
++    h = 1;                    // land before posedge@15
++    #1;                       // t=13
++    if (cb1.g !== 1'b1 || cb3.e1 !== 1'b1 || cb3.e2 !== 1'b1 ||
++	cb1.a !== 1'b0 || cb4.q !== 1'b0) begin
++      $display("FAIL t=13 g=%b e1=%b e2=%b a=%b q=%b",
++	       cb1.g, cb3.e1, cb3.e2, cb1.a, cb4.q);
++      $finish;
++    end
++    #1;                       // t=14
++    g = 0; e1 = 0; e2 = 0; q = 1;  // land before posedge@15
++    #8;                       // t=22: posedge@15 sampled h/q; negedge@20 sampled g/e1/e2
++    #1;                       // t=23
++    if (cb1.g !== 1'b0 || cb3.e1 !== 1'b0 || cb3.e2 !== 1'b0 ||
++	cb2.h !== 1'b1 || cb4.q !== 1'b1 || cb1.a !== 1'b0) begin
++      $display("FAIL t=23 g=%b e1=%b e2=%b h=%b q=%b a=%b",
++	       cb1.g, cb3.e1, cb3.e2, cb2.h, cb4.q, cb1.a);
++      $finish;
++    end
++    $display("PASS");
++    $finish;
++  end
++endmodule
+diff --git a/tests/issue4118_clocking_skew_forms_test.sv b/tests/issue4118_clocking_skew_forms_test.sv
+new file mode 100644
+index 00000000..1841bfaa
+--- /dev/null
++++ b/tests/issue4118_clocking_skew_forms_test.sv
+@@ -0,0 +1,59 @@
++// Issue #4118 (part 1/2 of #3583): pin the design-side clocking skew forms
++// that the future VPI skew surface (#4079 descriptor + default skew export)
++// must expose.  Every form below must parse and elaborate:
++//   - default input #N output #N (the reported #1/#2 case, parameterized
++//     across two specializations with distinct ticks)
++//   - absent item skew inheriting the default
++//   - item overrides, explicit zero time literal (#0ps)
++//   - edge-only and edge+delay defaults/overrides (posedge/negedge/edge)
++//   - #1step
++//   - min:typ:max skew row
++// The VPI queries themselves cannot be tested yet: no clocking-block VPI
++// handle or skew selector exists in this tree (#4079 prerequisite absent).
++module skew_child #(parameter int t = 1) (input logic clk, input logic a);
++  default clocking cb @(posedge clk);
++    default input #t output #2;
++  endclocking
++  logic q;
++  always @(posedge clk) q <= a;
++endmodule
++
++module issue4118_clocking_skew_forms_test;
++  logic clk = 0, a;
++  always #5 clk = ~clk;
++
++  skew_child #(.t(1)) c1 (.clk(clk), .a(a));
++  skew_child #(.t(2)) c2 (.clk(clk), .a(a));
++
++  logic b, c, d, e, f, g, h, i;
++  clocking cb1 @(posedge clk);
++    default input #1 output #2;
++    input a;            // absent skew: inherits the default
++    input #0ps b;       // item override, explicit zero time literal
++    output #3 c;        // item override
++  endclocking
++
++  clocking cb2 @(posedge clk);
++    default input #1step;
++    input d;
++  endclocking
++
++  clocking cb3 @(posedge clk);
++    default input #1ns output #1ps;   // edge-less delay default
++    input e;
++    input posedge #2 f;               // edge + delay override
++    input negedge g;                  // edge-only override
++    input edge h;                     // explicit edge, no delay
++    input #(1:2:3) i;                 // min:typ:max skew
++  endclocking
++
++  initial begin
++    a = 0;
++    #23;
++    if (c1.q === 1'b0 && c2.q === 1'b0)
++      $display("PASS");
++    else
++      $display("FAIL q1=%b q2=%b", c1.q, c2.q);
++    $finish;
++  end
++endmodule
