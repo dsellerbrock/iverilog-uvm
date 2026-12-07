@@ -1,0 +1,698 @@
+diff --git a/ivtest/gold/issue4074_auto_event_array-vvp-stdout.gold b/ivtest/gold/issue4074_auto_event_array-vvp-stdout.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4074_auto_event_array-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/gold/issue4074_auto_event_array.gold b/ivtest/gold/issue4074_auto_event_array.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4074_auto_event_array.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/ivltests/issue4074_auto_event_array.sv b/ivtest/ivltests/issue4074_auto_event_array.sv
+new file mode 100644
+index 00000000..fd350a56
+--- /dev/null
++++ b/ivtest/ivltests/issue4074_auto_event_array.sv
+@@ -0,0 +1,103 @@
++// Issue #4074: automatic named-event array elements must have per-activation
++// state (part 3/4 of #3579). Two overlapping calls of one automatic task each
++// wait on and trigger the same declared array index in its own invocation at
++// different times; a shared per-element store wakes call 2's waiter early.
++// Also covers indexed .triggered, a nonblocking trigger, an alias that
++// receives a delayed trigger AFTER its activation exited, and a static-array
++// control. PASS requires both calls to complete both wakes (done == 2).
++module issue4074_auto_event_array;
++
++  event go1, go2, go3;
++  event alias_ev, alias_ready;
++  event sarr[2];
++  int failed = 0;
++  int done = 0;
++  int static_ok = 0;
++  int alias_ok = 0;
++
++  task automatic check(input event go, int id, int trig_at);
++    event ev[2];
++    @(go);
++    fork
++      begin
++        @(ev[0]);
++        if ($time !== trig_at) begin
++          failed++;
++          $display("FAIL: call%0d woke at %0t, expected %0t", id, $time, trig_at);
++        end
++        if (!ev[0].triggered) begin
++          failed++;
++          $display("FAIL: ev[0].triggered false in call%0d", id);
++        end
++      end
++      begin
++        @(ev[1]);
++        if ($time !== trig_at) begin
++          failed++;
++          $display("FAIL: call%0d nb woke at %0t, expected %0t", id, $time, trig_at);
++        end
++      end
++      begin
++        #(trig_at - $time);
++        -> ev[0];
++        ->> ev[1];
++      end
++    join
++    done++;
++  endtask
++
++  // Publish one element to a module-level event variable, schedule a
++  // delayed nonblocking trigger, and return BEFORE the delivery: the
++  // captured element must survive the activation exit.
++  task automatic delayed_check(input event go);
++    event ev[1];
++    @(go);
++    alias_ev = ev[0];
++    -> alias_ready;
++    ->> #5 ev[0];
++  endtask
++
++  initial begin
++    #5 -> go1;
++    #15 -> go2;
++    #20 -> go3;
++  end
++
++  initial check(go1, 1, 30);
++
++  initial begin
++    check(go2, 2, 35);
++    @(sarr[1]);
++    if (sarr[1].triggered) static_ok = 1;
++    else begin
++      failed++;
++      $display("FAIL: static sarr[1].triggered false");
++    end
++  end
++
++  initial delayed_check(go3);
++
++  initial begin
++    @(alias_ready);
++    @(alias_ev);
++	// go3 fires at t=40 (cumulative #5+#15+#20); the delayed trigger
++	// (+#5) must be delivered at 45, after the task returned.
++    if ($time === 45) alias_ok = 1;
++    else begin
++      failed++;
++      $display("FAIL: alias delivery at %0t, expected 45", $time);
++    end
++  end
++
++  initial #40 -> sarr[1];
++
++  initial begin
++    #50;
++    if (failed == 0 && done == 2 && static_ok == 1 && alias_ok == 1)
++      $display("PASS");
++    else
++      $display("FAIL: failed=%0d done=%0d static_ok=%0d alias_ok=%0d",
++               failed, done, static_ok, alias_ok);
++  end
++
++endmodule
+diff --git a/ivtest/ivltests/issue4074_auto_event_array_2017.v b/ivtest/ivltests/issue4074_auto_event_array_2017.v
+new file mode 100644
+index 00000000..af2a34f4
+--- /dev/null
++++ b/ivtest/ivltests/issue4074_auto_event_array_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4074_auto_event_array.sv"
+diff --git a/ivtest/ivltests/issue4074_auto_event_array_2023.v b/ivtest/ivltests/issue4074_auto_event_array_2023.v
+new file mode 100644
+index 00000000..af2a34f4
+--- /dev/null
++++ b/ivtest/ivltests/issue4074_auto_event_array_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4074_auto_event_array.sv"
+diff --git a/ivtest/regress-issue4074-legacy.list b/ivtest/regress-issue4074-legacy.list
+new file mode 100644
+index 00000000..6c160bad
+--- /dev/null
++++ b/ivtest/regress-issue4074-legacy.list
+@@ -0,0 +1,2 @@
++issue4074_auto_event_array_2017 normal,-g2017,-s,issue4074_auto_event_array ivltests gold=issue4074_auto_event_array.gold
++issue4074_auto_event_array_2023 normal,-g2023,-s,issue4074_auto_event_array ivltests gold=issue4074_auto_event_array.gold
+diff --git a/ivtest/regress-issue4074-vvp.list b/ivtest/regress-issue4074-vvp.list
+new file mode 100644
+index 00000000..1d6011a1
+--- /dev/null
++++ b/ivtest/regress-issue4074-vvp.list
+@@ -0,0 +1,2 @@
++issue4074_auto_event_array_2017 vvp_tests/issue4074_auto_event_array_2017.json
++issue4074_auto_event_array_2023 vvp_tests/issue4074_auto_event_array_2023.json
+diff --git a/ivtest/vvp_tests/issue4074_auto_event_array_2017.json b/ivtest/vvp_tests/issue4074_auto_event_array_2017.json
+new file mode 100644
+index 00000000..580c5fa8
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4074_auto_event_array_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4074_auto_event_array.sv",
++  "iverilog-args": ["-g2017", "-s", "issue4074_auto_event_array"],
++  "gold": "issue4074_auto_event_array"
++}
+diff --git a/ivtest/vvp_tests/issue4074_auto_event_array_2023.json b/ivtest/vvp_tests/issue4074_auto_event_array_2023.json
+new file mode 100644
+index 00000000..b9d96a44
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4074_auto_event_array_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4074_auto_event_array.sv",
++  "iverilog-args": ["-g2023", "-s", "issue4074_auto_event_array"],
++  "gold": "issue4074_auto_event_array"
++}
+diff --git a/tests/issue4074_auto_event_array_test.sv b/tests/issue4074_auto_event_array_test.sv
+new file mode 100644
+index 00000000..1d65fda3
+--- /dev/null
++++ b/tests/issue4074_auto_event_array_test.sv
+@@ -0,0 +1,104 @@
++// Issue #4074: automatic named-event array elements carry per-activation
++// state. Overlapping calls of one automatic task wait on and trigger the
++// same declared index in their own invocation; a shared per-element store
++// would wake the wrong invocation. Also covers indexed .triggered, a
++// nonblocking trigger, an alias that receives a delayed trigger AFTER its
++// activation exited, and a static-array control. PASS requires both calls
++// to complete both wakes (done == 2), the alias delivery, and the control.
++module top;
++
++  event go1, go2, go3;
++  event alias_ev, alias_ready;
++  event sarr[2];
++  int failed = 0;
++  int done = 0;
++  int static_ok = 0;
++  int alias_ok = 0;
++
++  task automatic check(input event go, int id, int trig_at);
++    event ev[2];
++    @(go);
++    fork
++      begin
++        @(ev[0]);
++        if ($time !== trig_at) begin
++          failed++;
++          $display("FAIL: call%0d woke at %0t, expected %0t", id, $time, trig_at);
++        end
++        if (!ev[0].triggered) begin
++          failed++;
++          $display("FAIL: ev[0].triggered false in call%0d", id);
++        end
++      end
++      begin
++        @(ev[1]);
++        if ($time !== trig_at) begin
++          failed++;
++          $display("FAIL: call%0d nb woke at %0t, expected %0t", id, $time, trig_at);
++        end
++      end
++      begin
++        #(trig_at - $time);
++        -> ev[0];
++        ->> ev[1];
++      end
++    join
++    done++;
++  endtask
++
++  // Publish one element to a module-level event variable, schedule a
++  // delayed nonblocking trigger, and return BEFORE the delivery: the
++  // captured element must survive the activation exit.
++  task automatic delayed_check(input event go);
++    event ev[1];
++    @(go);
++    alias_ev = ev[0];
++    -> alias_ready;
++    ->> #5 ev[0];
++  endtask
++
++  initial begin
++    #5 -> go1;
++    #15 -> go2;
++    #20 -> go3;
++  end
++
++  initial check(go1, 1, 30);
++
++  initial begin
++    check(go2, 2, 35);
++    @(sarr[1]);
++    if (sarr[1].triggered) static_ok = 1;
++    else begin
++      failed++;
++      $display("FAIL: static sarr[1].triggered false");
++    end
++  end
++
++  initial delayed_check(go3);
++
++  initial begin
++    @(alias_ready);
++    @(alias_ev);
++	// go3 fires at t=40 (cumulative #5+#15+#20); the delayed trigger
++	// (+#5) must be delivered at 45, after the task returned.
++    if ($time === 45) alias_ok = 1;
++    else begin
++      failed++;
++      $display("FAIL: alias delivery at %0t, expected 45", $time);
++    end
++  end
++
++  initial #40 -> sarr[1];
++
++  initial begin
++    #50;
++    if (failed == 0 && done == 2 && static_ok == 1 && alias_ok == 1)
++      $display("PASS");
++    else
++      $display("FAIL: failed=%0d done=%0d static_ok=%0d alias_ok=%0d",
++               failed, done, static_ok, alias_ok);
++    $finish;
++  end
++
++endmodule
+diff --git a/vvp/event.cc b/vvp/event.cc
+index 5baff106..7a75fec7 100644
+--- a/vvp/event.cc
++++ b/vvp/event.cc
+@@ -2314,8 +2314,20 @@ void vvp_named_event_sa::assign(vvp_net_t*dst, vvp_net_t*src)
+ 	    queue = src;
+       if (dfun->queue(dst) == queue)
+ 	    return;
++	/* An automatic-array element named by the new queue is kept
++	   reachable for as long as this variable's alias names it. A
++	   replaced alias releases its reference; a detach to null keeps
++	   the old element reachable (a delivery already scheduled against
++	   this variable may still forward to it). */
++      vvp_net_t*new_alias = queue == dst ? nullptr : queue;
++      vvp_net_t*old_alias = dfun->alias_;
++      if (new_alias != old_alias) {
++	    event_array_element_ref(new_alias);
++	    if (old_alias && new_alias)
++		  event_array_element_unref(old_alias);
++      }
+       dfun->detached_ = queue == nullptr;
+-      dfun->alias_ = queue == dst ? nullptr : queue;
++      dfun->alias_ = new_alias;
+       if (dfun->triggered_binding_source_)
+ 	    dfun->triggered_binding_source_->send_vec4(vvp_vector4_t(), nullptr);
+ }
+@@ -2654,6 +2666,226 @@ vvp_net_t* event_array_null_net()
+       return net;
+ }
+ 
++/*
++ * Per-activation element storage for an AUTOMATIC named-event array
++ * (IEEE 1800-2017 6.20/6.21, 1800-2023 6.20; vpiAutomatic 37.41/37.43).
++ * The declared slot run stays the declaration key, but each activation of
++ * the owning scope gets its own element state through the standard
++ * automatic context hooks: alloc_instance builds fresh state for a new
++ * context, reset_instance detaches the previous activation's elements when
++ * a recycled context is reused.
++ *
++ * Element retention keeps repeated calls bounded while a captured target
++ * stays reachable (the issue's "capture at enqueue" requirement):
++ *   - the context state holds one implicit reference per live element;
++ *   - event_array_element_ref()/unref() manage references held by event
++ *     variable aliases and VPI member handles;
++ *   - a scheduled nonblocking trigger captures the element with
++ *     event_array_element_capture(), released by the delivery itself;
++ *   - reset_instance() retires each detached element and cancels its
++ *     waiters; a retired element is freed once it has no reference and no
++ *     pending delivery, so a reused activation never inherits the old
++ *     element's queue.
++ */
++struct named_event_array_aa_state_s {
++      std::vector<vvp_net_t*> nets;
++};
++
++/* The functor of one automatic-array element net. Adds the small
++   retain protocol described above on top of the ordinary per-queue event
++   functor used by static array elements and class events. */
++class event_array_element_fun : public vvp_named_event_dyn {
++
++    public:
++      void bind_net_(vvp_net_t*net) { net_ = net; }
++
++      void retain() { refs_ += 1; }
++      void release() { assert(refs_ > 0); refs_ -= 1; maybe_free_(); }
++      void capture() { pending_ += 1; }
++
++	/* The owning activation is ending: mark this element retired. It is
++	   freed only when no reference or pending delivery keeps it
++	   reachable; a retained element (e.g. named by an event variable
++	   alias) stays in service, including its waiters, until released. */
++      void retire()
++      {
++	    retired_ = true;
++	    maybe_free_();
++      }
++
++      void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
++		     vvp_context_t context) override
++      {
++	    vvp_named_event_dyn::recv_vec4(port, bit, context);
++	    if (retired_ && pending_ > 0)
++		  pending_ -= 1;
++	    maybe_free_();
++      }
++
++    private:
++      void maybe_free_()
++      {
++	    if (retired_ && refs_ == 0 && pending_ == 0 && net_) {
++		  std::vector<vthread_t>threads;
++		  collect_waiting_threads(threads);
++		  for (vthread_t thread : threads)
++			vthread_cancel_event_wait(thread);
++		  vvp_net_t*net = net_;
++		  net_ = 0;
++		  delete net->fun;
++		  delete net;
++	    }
++      }
++
++      vvp_net_t*net_ = 0;
++      bool retired_ = false;
++      unsigned refs_ = 0;
++      unsigned pending_ = 0;
++};
++
++static event_array_element_fun*element_fun_of_(vvp_net_t*net)
++{
++      return net && net->fun
++	    ? dynamic_cast<event_array_element_fun*>(net->fun) : 0;
++}
++
++void event_array_element_ref(vvp_net_t*net)
++{
++      if (event_array_element_fun*fun = element_fun_of_(net))
++	    fun->retain();
++}
++
++void event_array_element_unref(vvp_net_t*net)
++{
++      if (event_array_element_fun*fun = element_fun_of_(net))
++	    fun->release();
++}
++
++void event_array_element_capture(vvp_net_t*net)
++{
++      if (event_array_element_fun*fun = element_fun_of_(net))
++	    fun->capture();
++}
++
++class named_event_array_aa : public automatic_hooks_s {
++
++      public:
++      named_event_array_aa(uint32_t base, unsigned count);
++      ~named_event_array_aa() override;
++
++      void alloc_instance(vvp_context_t context) override;
++      void reset_instance(vvp_context_t context) override;
++#ifdef CHECK_WITH_VALGRIND
++      void free_instance(vvp_context_t context) override;
++#endif
++
++	// The element net of one activation, created on first use.
++      vvp_net_t*element_net(vvp_context_t context, unsigned offset);
++
++      __vpiScope*context_scope() const { return context_scope_; }
++
++      private:
++      uint32_t base_;
++      unsigned count_;
++      __vpiScope*context_scope_;
++      unsigned context_idx_;
++};
++
++/* Declaration-keyed registry of the automatic arrays (base slot -> item).
++   Static arrays are absent and resolve through the flat slot table. */
++static std::map<uint32_t, named_event_array_aa*> event_array_aa_items_;
++
++named_event_array_aa::named_event_array_aa(uint32_t base, unsigned count)
++: base_(base), count_(count)
++{
++      context_scope_ = vpip_peek_current_scope();
++      context_idx_ = vpip_add_item_to_context(this, context_scope_);
++}
++
++named_event_array_aa::~named_event_array_aa()
++{
++}
++
++void named_event_array_aa::alloc_instance(vvp_context_t context)
++{
++      named_event_array_aa_state_s*state = new named_event_array_aa_state_s;
++      state->nets.assign(count_, 0);
++      vvp_set_context_item(context, context_idx_, state);
++}
++
++void named_event_array_aa::reset_instance(vvp_context_t context)
++{
++      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
++	    (vvp_get_context_item(context, context_idx_));
++      if (!state)
++	    return;
++	/* Detach and retire the ending activation's elements: each one is
++	   freed unless a captured alias, VPI handle, or pending delivery
++	   still keeps it reachable. The next activation gets fresh nets. */
++      for (vvp_net_t*net : state->nets) {
++	    if (event_array_element_fun*fun = element_fun_of_(net))
++		  fun->retire();
++      }
++      state->nets.assign(count_, 0);
++}
++
++#ifdef CHECK_WITH_VALGRIND
++void named_event_array_aa::free_instance(vvp_context_t context)
++{
++      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
++	    (vvp_get_context_item(context, context_idx_));
++      if (state) {
++	    for (vvp_net_t*net : state->nets) {
++		  if (event_array_element_fun*fun = element_fun_of_(net))
++			fun->retire();
++	    }
++      }
++      delete state;
++      vvp_set_context_item(context, context_idx_, 0);
++}
++#endif
++
++vvp_net_t* named_event_array_aa::element_net(vvp_context_t context,
++					     unsigned offset)
++{
++      assert(offset < count_);
++      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
++	    (vvp_get_context_item(context, context_idx_));
++      if (!state) {
++	    state = new named_event_array_aa_state_s;
++	    state->nets.assign(count_, 0);
++	    vvp_set_context_item(context, context_idx_, state);
++      }
++      vvp_net_t*net = state->nets[offset];
++      if (!net) {
++	    event_array_element_fun*fun = new event_array_element_fun;
++	    net = new vvp_net_t;
++	    net->fun = fun;
++	    fun->bind_net_(net);
++	    state->nets[offset] = net;
++      }
++      return net;
++}
++
++vvp_net_t* event_array_element_net(vvp_context_t candidate,
++				   uint32_t base, unsigned index)
++{
++      std::map<uint32_t, named_event_array_aa*>::const_iterator it
++	    = event_array_aa_items_.find(base);
++      if (it == event_array_aa_items_.end())
++	    return event_array_slot_net(base + index);
++
++	/* Automatic array: resolve the element in the exact owner context
++	   of the declaring scope (6.21 lifetime; the running thread's chains
++	   are considered by the recovery routine). */
++      named_event_array_aa*aa = it->second;
++      vvp_context_t context = vthread_recover_context_for_scope(candidate,
++								aa->context_scope());
++      if (!context)
++	    return 0;
++      return aa->element_net(context, index);
++}
++
+ void vvp_named_event_aa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
+                                    vvp_context_t context)
+ {
+@@ -3510,6 +3742,12 @@ void compile_named_event_array(char*label, char*name, int lifetime_flag,
+       bool use_auto = lifetime_flag > 0
+ 		   || (lifetime_flag == 0
+ 		       && vpip_peek_current_scope()->is_automatic());
++      if (use_auto) {
++	    /* Per-activation element state, registered through the
++	       automatic context hooks (IEEE 1800-2017 6.21/15.5). The slot
++	       run stays the declaration key. */
++	    event_array_aa_items_[base] = new named_event_array_aa(base, count);
++      }
+       vpiHandle obj = vpip_make_named_event_array(name, base,
+ 						   static_cast<int>(msb),
+ 						   static_cast<int>(lsb),
+diff --git a/vvp/event.h b/vvp/event.h
+index 4b426de7..81b91727 100644
+--- a/vvp/event.h
++++ b/vvp/event.h
+@@ -714,6 +714,23 @@ class vvp_named_event_dyn : public vvp_named_event {
+  */
+ extern class vvp_net_t* event_array_slot_net(uint32_t slot);
+ 
++/* Resolve one element of a named-event array (base = the declaration's
++   slot run). Automatic arrays resolve through the owner activation's
++   per-context element state (IEEE 1800-2017 6.20/6.21); `candidate` is
++   the caller's current vvp context (may be 0). Returns 0 when an
++   automatic array has no live owner context. */
++extern class vvp_net_t*event_array_element_net(vvp_context_t candidate,
++					       uint32_t base, unsigned index);
++
++/* Retain protocol for automatic-array element nets (see event.cc). The
++   ref/unref pair manages references held by external nameable objects
++   (event variable aliases, VPI member handles); capture marks one
++   delivery scheduled against the element, released by that delivery.
++   All three are no-ops for nets that are not automatic-array elements. */
++extern void event_array_element_ref(class vvp_net_t*net);
++extern void event_array_element_unref(class vvp_net_t*net);
++extern void event_array_element_capture(class vvp_net_t*net);
++
+ /* The null event used when an event-array read has an invalid index. */
+ extern class vvp_net_t* event_array_null_net();
+ 
+diff --git a/vvp/vpi_event.cc b/vvp/vpi_event.cc
+index 4176cddf..8144f7d9 100644
+--- a/vvp/vpi_event.cc
++++ b/vvp/vpi_event.cc
+@@ -162,22 +162,43 @@ vpiHandle __vpiNamedEvent::vpi_index(int index)
+       if (offset >= array_count_)
+             return 0;
+ 
+-      if (!array_members_[offset]) {
+-            std::string member_name(name_);
+-            member_name += "[" + std::to_string(index) + "]";
+-            __vpiNamedEvent*member = new __vpiNamedEvent(
+-                  scope_, member_name.c_str(), automatic_storage_);
+-            member->is_array_member_ = true;
+-            member->index_value_.set_value(index);
+-            vvp_net_t*net = event_array_slot_net(array_base_ + offset);
+-            member->funct = net;
+-            vvp_named_event_dyn*event =
+-                  dynamic_cast<vvp_named_event_dyn*>(net->fun);
+-            assert(event);
+-            event->set_vpi_handle(member);
+-            array_members_[offset] = member;
++	/* Static arrays have one element for the whole run; cache the
++	   member handle per index. */
++      if (!automatic_storage_ && array_members_[offset])
++	    return array_members_[offset];
++
++      std::string member_name(name_);
++      member_name += "[" + std::to_string(index) + "]";
++      __vpiNamedEvent*member = new __vpiNamedEvent(
++	    scope_, member_name.c_str(), automatic_storage_);
++      member->is_array_member_ = true;
++      member->index_value_.set_value(index);
++
++	/* Automatic arrays (37.41/37.43 vpiAutomatic) resolve the element
++	   in the owning activation's per-context state on EVERY call: the
++	   handle must never be bound to another activation's element. The
++	   element net is retained for the lifetime of the handle so a
++	   retired activation's element cannot be freed underneath it. With
++	   no live owner context (a VPI query outside any activation) the
++	   declaration's shared slot storage remains the best element. */
++      if (automatic_storage_) {
++	    vvp_net_t*net = event_array_element_net(
++		  vthread_get_wt_context(), array_base_, offset);
++	    bool owned = net != 0;
++	    if (!net)
++		  net = event_array_slot_net(array_base_ + offset);
++	    if (owned)
++		  event_array_element_ref(net);
++	    member->funct = net;
++      } else {
++	    member->funct = event_array_slot_net(array_base_ + offset);
++	    array_members_[offset] = member;
+       }
+-      return array_members_[offset];
++	vvp_named_event_dyn*event =
++	      dynamic_cast<vvp_named_event_dyn*>(member->funct->fun);
++	assert(event);
++	event->set_vpi_handle(member);
++	return member;
+ }
+ 
+ 
+diff --git a/vvp/vthread.cc b/vvp/vthread.cc
+index f5a26096..f5a73b06 100644
+--- a/vvp/vthread.cc
++++ b/vvp/vthread.cc
+@@ -22671,9 +22671,14 @@ bool of_EVENT_ASSIGN_ARR(vthread_t thr, vvp_code_t cp)
+       uint32_t count = static_cast<uint32_t>(packed);
+       bool valid = thr->flags[4] != BIT4_1 && index >= 0
+ 	    && static_cast<uint64_t>(index) < count;
+-      vvp_named_event_sa::assign(cp->net, valid
+-	    ? event_array_slot_net(base + static_cast<uint32_t>(index))
+-	    : nullptr);
++	/* Route through the per-activation resolution: an automatic array
++	   element aliases the calling activation's own queue. */
++      vvp_net_t*net = valid
++	    ? event_array_element_net(ensure_write_context_(thr,
++					      "event-assign-arr"),
++				      base, (uint32_t)index)
++	    : 0;
++      vvp_named_event_sa::assign(cp->net, net);
+       return true;
+ }
+ 
+@@ -22866,7 +22871,18 @@ static vvp_net_t* evarr_resolve_(vthread_t thr, vvp_code_t cp, const char*opname
+ 	    return 0;
+       }
+ 
+-      return event_array_slot_net(base + (uint32_t)index);
++	/* Automatic arrays resolve through the owning activation's
++	   per-context element state (the candidate context anchors the
++	   lookup); static arrays keep the flat slot table. */
++      vvp_net_t*net = event_array_element_net(
++	    ensure_write_context_(thr, "evarr-resolve"),
++	    base, (uint32_t)index);
++      if (!net) {
++	    fprintf(stderr, "%s: named-event array element has no live "
++		    "owner context.\n", opname);
++	    return 0;
++      }
++      return net;
+ }
+ 
+ /*
+@@ -22897,6 +22913,11 @@ bool of_EVT_ARR_NB(vthread_t thr, vvp_code_t cp)
+ 
+       vvp_time64_t delay = thr->words[cp->bit_idx[1]].w_uint;
+       vvp_vector4_t tmp (1, BIT4_X);
++	/* The scheduler holds the raw element net pointer until the
++	   delivery runs, which may be after this activation (and thus
++	   its element state) retires. Capture the element so it stays
++	   alive until its delivery arrives. */
++      event_array_element_capture(net);
+       schedule_assign_vector(vvp_net_ptr_t(net, 0), 0, 0, tmp, delay,
+ 			     thr->is_reactive_process);
+       return true;
