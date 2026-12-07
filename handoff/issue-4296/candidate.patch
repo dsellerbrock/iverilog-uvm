@@ -1,0 +1,266 @@
+diff --git a/ivtest/ivltests/issue4296_force_concat_lhs.v b/ivtest/ivltests/issue4296_force_concat_lhs.v
+new file mode 100644
+index 00000000..5cf0546f
+--- /dev/null
++++ b/ivtest/ivltests/issue4296_force_concat_lhs.v
+@@ -0,0 +1,27 @@
++// IEEE 1800-2023 37.79: the LHS of a force with a concatenation target
++// is a vpiOperation/vpiConcatOp with the source operand order, exposed
++// through both the statement node and the force statement record.
++module top;
++    wire [7:0] a;
++    wire [7:0] b;
++    wire [7:0] c;
++    wire [7:0] d;
++    wire [7:0] e;
++    wire [7:0] x;
++
++    initial begin
++	force {a[2], b[5:4]} = 3'b10x;
++	$probe(1);
++	release {a[2], b[5:4]};
++	force {a, {c, d}} = 24'b10011000_01100011_10010101;
++	$probe(2);
++	release {a, {c, d}};
++	force {e} = 1'b1;
++	$probe(3);
++	release {e};
++	force x = 1'b1;
++	$probe(4);
++	release x;
++	$finish;
++    end
++endmodule
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..2f50f310 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -2143,6 +2143,8 @@ issue3175_vpi_drivers_loads_2017 vvp_tests/issue3175_vpi_drivers_loads_2017.json
+ issue3175_vpi_drivers_loads_2023 vvp_tests/issue3175_vpi_drivers_loads_2023.json
+ issue1277_vpi_force_drivers_2017 vvp_tests/issue1277_vpi_force_drivers_2017.json
+ issue1277_vpi_force_drivers_2023 vvp_tests/issue1277_vpi_force_drivers_2023.json
++issue4296_force_concat_lhs_2017 vvp_tests/issue4296_force_concat_lhs_2017.json
++issue4296_force_concat_lhs_2023 vvp_tests/issue4296_force_concat_lhs_2023.json
+ sv_covergroup_ref_type_mismatch_fail_2023	vvp_tests/sv_covergroup_ref_type_mismatch_fail_2023.json
+ sv_covergroup_ref_packed_struct_member_limit	vvp_tests/sv_covergroup_ref_packed_struct_member_limit.json
+ sv_covergroup_ref_packed_struct_member_limit_2023	vvp_tests/sv_covergroup_ref_packed_struct_member_limit_2023.json
+diff --git a/ivtest/vpi/issue4296_force_concat_lhs.c b/ivtest/vpi/issue4296_force_concat_lhs.c
+new file mode 100644
+index 00000000..2d2eba12
+--- /dev/null
++++ b/ivtest/vpi/issue4296_force_concat_lhs.c
+@@ -0,0 +1,186 @@
++/*
++ * Issue #4296 (IEEE 1800-2017 37.77, 1800-2023 37.79): the vpiLhs
++ * relation of a force or release with a concatenation target is a
++ * vpiOperation with vpiOpType vpiConcatOp, its operands in source
++ * (MSB first) order, each operand parented to the concat handle.
++ */
++#include <stdio.h>
++#include <string.h>
++#include "vpi_user.h"
++
++static unsigned failures;
++
++/* The force statement that drives <name>, or nil. */
++static vpiHandle force_stmt_of(const char*name)
++{
++      vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)name, 0);
++      vpiHandle it = h ? vpi_iterate(vpiDriver, h) : 0;
++      vpiHandle x;
++      while (it && (x = vpi_scan(it))) {
++        if (vpi_get(vpiType, x) == vpiForce) return x;
++      }
++      return 0;
++}
++
++static void expect_op(const char*step, vpiHandle op, const char*name,
++                      int left, int right, vpiHandle parent)
++{
++      if (!op || strcmp(vpi_get_str(vpiFullName, op), name)
++        || vpi_get(vpiLeftRange, op) != left
++        || vpi_get(vpiRightRange, op) != right
++        || (parent && (vpiHandle)vpi_get(vpiParent, op) != parent)) {
++        vpi_printf("FAILED %s: operand %s\n", step, name);
++        failures += 1;
++      }
++}
++
++static vpiHandle concat_lhs(const char*step, const char*name, int nops)
++{
++      vpiHandle st = force_stmt_of(name);
++      vpiHandle lhs, ops, op;
++      int n = 0;
++      if (!st) {
++        vpi_printf("FAILED %s: no force statement\n", step);
++        failures += 1;
++        return 0;
++      }
++      lhs = vpi_handle(vpiLhs, st);
++      if (!lhs || vpi_get(vpiType, lhs) != vpiOperation
++        || vpi_get(vpiOpType, lhs) != vpiConcatOp) {
++        vpi_printf("FAILED %s: vpiLhs is not a concat operation\n", step);
++        failures += 1;
++        return 0;
++      }
++      ops = vpi_iterate(vpiOperand, lhs);
++      while (ops && (op = vpi_scan(ops))) {
++        n += 1;
++        if (n > nops || vpi_get(vpiType, op) == vpiMemory) {
++          vpi_printf("FAILED %s: unexpected operand %d\n", step, n);
++          failures += 1;
++        }
++      }
++      if (n != nops) {
++        vpi_printf("FAILED %s: %d operands, want %d\n", step, n, nops);
++        failures += 1;
++      }
++      return lhs;
++}
++
++static void expect_concat(const char*step, vpiHandle lhs, int pos,
++                          const char*name, int left, int right)
++{
++      vpiHandle ops = vpi_iterate(vpiOperand, lhs), op;
++      int n = 0;
++      while (ops && (op = vpi_scan(ops))) {
++        if (n == pos)
++          expect_op(step, op, name, left, right, lhs);
++        n += 1;
++      }
++}
++
++static void expect_value(const char*step, const char*name, const char*want)
++{
++      vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)name, 0);
++      s_vpi_value val;
++      val.format = vpiBinStrVal;
++      if (!h) {
++        vpi_printf("FAILED %s: no object %s\n", step, name);
++        failures += 1;
++        return;
++      }
++      vpi_get_value(h, &val);
++      if (strcmp(val.value.str, want)) {
++        vpi_printf("FAILED %s: %s is %s, want %s\n",
++                   step, name, val.value.str, want);
++        failures += 1;
++      }
++}
++
++static PLI_INT32 probe_calltf(PLI_BYTE8*ud)
++{
++      vpiHandle call = vpi_handle(vpiSysTfCall, 0);
++      vpiHandle it = vpi_iterate(vpiArgument, call);
++      vpiHandle arg = it ? vpi_scan(it) : 0;
++      s_vpi_value val;
++      int step = 0;
++      (void)ud;
++      val.format = vpiIntVal;
++      if (!arg) {
++        vpi_printf("FAILED: no argument\n");
++        failures += 1;
++      } else {
++        vpi_get_value(arg, &val);
++        step = val.value.integer;
++      }
++      if (it)
++        vpi_free_object(it);
++      switch (step) {
++      case 1: {
++        vpiHandle lhs = concat_lhs("1", "top.b", 2);
++        if (lhs) {
++          expect_concat("1", lhs, 0, "top.a[2]", 2, 2);
++          expect_concat("1", lhs, 1, "top.b[5:4]", 5, 4);
++        }
++        expect_value("1", "top.b", "zz0xzzzz");
++        break;
++      }
++      case 2: {
++        vpiHandle lhs = concat_lhs("2", "top.a", 2);
++        if (lhs) {
++          vpiHandle it2 = vpi_iterate(vpiOperand, lhs);
++          vpiHandle op0 = it2 ? vpi_scan(it2) : 0;
++          vpiHandle op1 = it2 ? vpi_scan(it2) : 0;
++          expect_op("2", op0, "top.a", 7, 0, lhs);
++          if (!op1 || vpi_get(vpiType, op1) != vpiOperation
++            || vpi_get(vpiOpType, op1) != vpiConcatOp
++            || (vpiHandle)vpi_get(vpiParent, op1) != lhs) {
++            vpi_printf("FAILED 2: inner concat missing\n");
++            failures += 1;
++          } else {
++            vpiHandle it3 = vpi_iterate(vpiOperand, op1);
++            expect_op("2", it3 ? vpi_scan(it3) : 0, "top.c", 7, 0, op1);
++            expect_op("2", it3 ? vpi_scan(it3) : 0, "top.d", 7, 0, op1);
++          }
++        }
++        expect_value("2", "top.a", "10011000");
++        expect_value("2", "top.d", "10010101");
++        break;
++      }
++      case 3: {
++        vpiHandle lhs = concat_lhs("3", "top.e", 1);
++        if (lhs)
++          expect_concat("3", lhs, 0, "top.e", 7, 0);
++        expect_value("3", "top.e", "zzzzzzz1");
++        break;
++      }
++      case 4: {
++        vpiHandle st = force_stmt_of("top.x");
++        vpiHandle lhs = st ? vpi_handle(vpiLhs, st) : 0;
++        if (!lhs || vpi_get(vpiType, lhs) != vpiNet) {
++          vpi_printf("FAILED 4: control LHS is not a single net\n");
++          failures += 1;
++        }
++        break;
++      }
++      default:
++        vpi_printf("FAILED: unknown step %d\n", step);
++        failures += 1;
++        break;
++      }
++      if (!failures)
++        vpi_printf("VPI FORCE CONCAT LHS PASS\nPASSED\n");
++      return 0;
++}
++
++static void register_probe(void)
++{
++      s_vpi_systf_data tf;
++      memset(&tf, 0, sizeof tf);
++      tf.type = vpiSysTask;
++      tf.tfname = "$probe";
++      tf.calltf = probe_calltf;
++      vpi_register_systf(&tf);
++}
++
++void (*vlog_startup_routines[])(void) = { register_probe, 0 };
++
+diff --git a/ivtest/vvp_tests/issue4296_force_concat_lhs_2017.json b/ivtest/vvp_tests/issue4296_force_concat_lhs_2017.json
+new file mode 100644
+index 00000000..26e5f043
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4296_force_concat_lhs_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4296_force_concat_lhs.v",
++  "iverilog-args": ["-g2017", "-s", "top"],
++  "vpi-modules": ["issue4296_force_concat_lhs_2017"],
++  "vpi-sources": ["vpi/issue4296_force_concat_lhs.c"],
++  "output-contains": ["VPI FORCE CONCAT LHS PASS"]
++}
+diff --git a/ivtest/vvp_tests/issue4296_force_concat_lhs_2023.json b/ivtest/vvp_tests/issue4296_force_concat_lhs_2023.json
+new file mode 100644
+index 00000000..8f2b683d
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4296_force_concat_lhs_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4296_force_concat_lhs.v",
++  "iverilog-args": ["-g2023", "-s", "top"],
++  "vpi-modules": ["issue4296_force_concat_lhs_2023"],
++  "vpi-sources": ["vpi/issue4296_force_concat_lhs.c"],
++  "output-contains": ["VPI FORCE CONCAT LHS PASS"]
++}
