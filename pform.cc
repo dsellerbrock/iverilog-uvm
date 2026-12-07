@@ -8290,12 +8290,26 @@ static PExpr* sva_deferred_enabled_expr_(const struct vlltype&loc,
  * report; the two action arms therefore deliberately carry the same id. */
 static unsigned deferred_assertion_source_id_ = 0;
 
+/* Keep the assertion keyword location for diagnostics and vpiLineNo. */
+static void append_assertion_range_(std::list<named_pexpr_t>&args,
+				    const vlltype&loc)
+{
+      const int coordinates[] = {loc.source_first_line, loc.source_first_column,
+				 loc.source_last_line, loc.source_last_column};
+      for (int coordinate : coordinates) {
+	    named_pexpr_t arg;
+	    arg.parm = new PENumber(new verinum((uint64_t)coordinate, 32));
+	    args.push_back(arg);
+      }
+}
+
 /* Build the internal report marker consumed by the VVP target. The source
  * process chooses an arm now, so the runtime only has to queue the already
  * selected call and result. The first arguments are mode (0 = #0, 1 = final),
  * source id, assertion kind (assert=1, cover=2, assume=4), result (0 = cover
  * miss, 1 = pass, 2 = assert/assume failure), and action kind (0 = null,
- * 1 = `$error', 2 = `$display'). Action markers then carry any original
+ * 1 = `$error', 2 = `$display') and the four source coordinates.
+ * Action markers then carry any original
  * positional action arguments; the VVP target evaluates those expressions
  * before queueing the report and snapshots their typed stack values. */
 static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
@@ -8335,6 +8349,7 @@ static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
       kind_arg.parm = new PENumber(new verinum((uint64_t)kind, 32));
       FILE_NAME(kind_arg.parm, loc);
       args.push_back(kind_arg);
+      append_assertion_range_(args, loc);
 
       if (action_args) {
 	    for (const named_pexpr_t&arg : *action_args)
@@ -8356,11 +8371,12 @@ static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
  * loudly instead of silently executing or dropping the source call. */
 static Statement* deferred_final_task_action_(const struct vlltype&loc,
                                                unsigned source_id,
+                                               unsigned assertion_kind,
                                                PCallTask*call,
                                                bool is_final,
                                                bool is_failure)
 {
-      auto make_marker = [&loc, source_id, is_failure](const char*name) -> Statement* {
+      auto make_marker = [&](const char*name, bool begin) -> Statement* {
             std::list<named_pexpr_t> args;
             named_pexpr_t source_arg;
             source_arg.parm = new PENumber(
@@ -8372,6 +8388,12 @@ static Statement* deferred_final_task_action_(const struct vlltype&loc,
                   new verinum((uint64_t)(is_failure ? 2 : 1), 32));
             FILE_NAME(result_arg.parm, loc);
             args.push_back(result_arg);
+            if (begin) {
+                  named_pexpr_t kind_arg;
+                  kind_arg.parm = new PENumber(new verinum((uint64_t)assertion_kind, 32));
+                  args.push_back(kind_arg);
+                  append_assertion_range_(args, loc);
+            }
             PCallTask*marker = new PCallTask(lex_strings.make(name), args);
             FILE_NAME(marker, loc);
             return marker;
@@ -8380,11 +8402,11 @@ static Statement* deferred_final_task_action_(const struct vlltype&loc,
       std::vector<Statement*> statements;
       statements.push_back(make_marker(is_final
             ? "$ivl_deferred_final_task_begin"
-            : "$ivl_deferred_observed_task_begin"));
+            : "$ivl_deferred_observed_task_begin", true));
       statements.push_back(call);
       statements.push_back(make_marker(is_final
             ? "$ivl_deferred_final_task_end"
-            : "$ivl_deferred_observed_task_end"));
+            : "$ivl_deferred_observed_task_end", false));
 
       PBlock*block = new PBlock(PBlock::BL_SEQ);
       block->set_statement(statements);
@@ -8486,7 +8508,7 @@ static bool deferred_action_marker_(const struct vlltype&loc,
       if (user_subroutine
           && call->leading_type_args() == 0
           && call->with_constraints().empty()) {
-            marker = deferred_final_task_action_(loc, source_id, call,
+            marker = deferred_final_task_action_(loc, source_id, assertion_kind, call,
                                                  is_final, default_error);
             return true;
       }
@@ -18664,6 +18686,7 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       named_pexpr_t a9;
       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
       args.push_back(a9);
+      append_assertion_range_(args, loc);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -18822,6 +18845,7 @@ static void pform_register_immediate_assertion_(const struct vlltype&loc,
       named_pexpr_t reg_scope;
       reg_scope.parm = new PEString(strdup(target_scope_path.c_str()));
       reg_args.push_back(reg_scope);
+      append_assertion_range_(reg_args, loc);
       PCallTask*reg = new PCallTask(
 	    lex_strings.make("$ivl_register_immediate_assertion"), reg_args);
       FILE_NAME(reg, loc);
@@ -43081,11 +43105,13 @@ Statement* pform_sva_static_always_assertion(Statement*body)
    assertion becomes the same checker, gated to start an attempt only for a
    matured pending instance, plus the statement that queues one where the
    procedure reaches it. */
-Statement* pform_sva_release_assertion(bool procedural)
+Statement* pform_sva_release_assertion(bool procedural,
+				      const struct vlltype*prefix)
 {
       if (!sva_held_assertion_.held) return nullptr;
       sva_held_assertion_.held = false;
-      const struct vlltype loc = sva_held_assertion_.loc;
+      const vlltype loc = prefix ? assertion_location(sva_held_assertion_.loc, *prefix)
+				 : sva_held_assertion_.loc;
       if (!procedural) {
 	    sva_checker_items_t*items = sva_checker_keep_template_(loc);
 	    if (sva_checker_defer_sequence_assertion_(loc)) return nullptr;

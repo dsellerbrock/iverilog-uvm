@@ -1322,11 +1322,17 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
    rule, which has N tokens.
 */
 # define YYLLOC_DEFAULT(Current, Rhs, N)  do {				\
+      (Current).statement_label_line = 0;				\
+      (Current).statement_label_column = 0;				\
       if (N) {							        \
 	    (Current).first_line   = YYRHSLOC (Rhs, 1).first_line;	\
 	    (Current).first_column = YYRHSLOC (Rhs, 1).first_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, N).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, N).last_column;	\
+	    (Current).source_first_line = YYRHSLOC (Rhs, 1).source_first_line;\
+	    (Current).source_first_column = YYRHSLOC (Rhs, 1).source_first_column;\
+	    (Current).source_last_line = YYRHSLOC (Rhs, N).source_last_line;\
+	    (Current).source_last_column = YYRHSLOC (Rhs, N).source_last_column;\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 1).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 1).text;		\
       } else {								\
@@ -1334,6 +1340,10 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).first_column = YYRHSLOC (Rhs, 0).last_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, 0).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, 0).last_column;	\
+	    (Current).source_first_line = YYRHSLOC (Rhs, 0).source_last_line;\
+	    (Current).source_first_column = YYRHSLOC (Rhs, 0).source_last_column;\
+	    (Current).source_last_line = YYRHSLOC (Rhs, 0).source_last_line;\
+	    (Current).source_last_column = YYRHSLOC (Rhs, 0).source_last_column;\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 0).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 0).text;		\
       }									\
@@ -3274,7 +3284,7 @@ static Module::port_t *module_declare_explicit_port(
 %type <exprs> port_conn_expression_list_with_nuls
 
 %type <named_pexpr> attribute
-%type <named_pexprs> attribute_list attribute_instance_list attribute_list_opt
+%type <named_pexprs> attribute_list attribute_instance_list attribute_list_opt labeled_statement_attributes
 
 %type <named_pexpr> argument
 %type <named_pexprs> argument_list
@@ -3708,9 +3718,15 @@ assignment_pattern_named_list
      implements it in a LALR way. */
 block_identifier_opt /* */
   : IDENTIFIER ':'
-      { pform_sva_set_assertion_label($1); $$ = $1; }
+      { pform_sva_set_assertion_label($1); $$ = $1;
+	@$.statement_label_line = @1.source_first_line;
+	@$.statement_label_column = @1.source_first_column;
+      }
   |
-      { pform_sva_set_assertion_label(0); $$ = 0; }
+      { pform_sva_set_assertion_label(0); $$ = 0;
+	@$.statement_label_line = @0.statement_label_line;
+	@$.statement_label_column = @0.statement_label_column;
+      }
   ;
 
 class_declaration /* IEEE1800-2017: A.1.2, A.1.2.1 */
@@ -5134,7 +5150,7 @@ class_new /* IEEE1800-2005 A.2.4 */
 
 concurrent_assertion_item /* IEEE1800-2012 A.2.10 */
   : block_identifier_opt concurrent_assertion_statement
-      { pform_sva_release_assertion(false);
+      { pform_sva_release_assertion(false, &@1);
 	pform_sva_clear_assertion_label();
 	delete[] $1;
 	delete $2;
@@ -5150,7 +5166,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass action only. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@$, $4, 0, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5172,7 +5188,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @7);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, 0, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@$, $4, fail, 0, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5193,7 +5209,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @8);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@$, $4, fail, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5207,7 +5223,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, true);
 	  /* M9: cover property counts matches. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@$, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5224,7 +5240,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
 	      $4->sequence_cover = true;
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@$, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -6887,11 +6903,14 @@ deferred_immediate_assertion_item /* IEEE1800-2012: A.6.10 */
       }
   ;
 
+/* @0 is the preceding block_identifier_opt, including for a null action. */
 deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   : assert_or_assume deferred_mode '(' expression ')' statement_or_null %prec less_than_K_else
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_deferred_assertion(@1, $4, $6, 0, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(
+		    assertion_location(@$, @0),
+		    $4, $6, 0, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -6914,7 +6933,9 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @6);
 	      }
-	      $$ = pform_make_deferred_assertion(@1, $4, 0, fail, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(
+		    assertion_location(@$, @0),
+		    $4, 0, fail, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -6936,7 +6957,9 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @7);
 	      }
-	      $$ = pform_make_deferred_assertion(@1, $4, $6, fail, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(
+		    assertion_location(@$, @0),
+		    $4, $6, fail, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -6952,7 +6975,9 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | K_cover deferred_mode '(' expression ')' statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_deferred_cover(@1, $4, $6, $2 != 0);
+	      $$ = pform_make_deferred_cover(
+		    assertion_location(@$, @0),
+		    $4, $6, $2 != 0);
 	} else {
 	      delete $4;
 	      delete $6;
@@ -7556,6 +7581,8 @@ labeled_statement_scope_start
   : IDENTIFIER ':'
       { pform_requires_sv(@1, "Statement label");
 	$$ = pform_start_procedural_block(@1, $1, PBlock::BL_SEQ);
+	@$.statement_label_line = @1.source_first_line;
+	@$.statement_label_column = @1.source_first_column;
       }
   ;
 
@@ -9716,7 +9743,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
   : block_identifier_opt concurrent_assertion_statement
       { /* IEEE 1800-2023 16.14.6: the statement queues a pending
 	   instance where the procedure reaches it. */
-	Statement*item = pform_sva_release_assertion(true);
+	Statement*item = pform_sva_release_assertion(true, &@1);
 	pform_sva_clear_assertion_label();
 	delete $2;
 	bool queues = item != 0;
@@ -9779,12 +9806,12 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      single property attempt, then runs the pass or the else action. */
   | K_expect '(' property_spec ')' statement_or_null %prec less_than_K_else
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, nullptr);
+	      $$ = pform_make_expect(assertion_location(@$, @0), $3, $5, nullptr);
 	else { pform_sva_destroy_property($3); delete $5; $$ = 0; }
       }
   | K_expect '(' property_spec ')' statement_or_null K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, $7);
+	      $$ = pform_make_expect(assertion_location(@$, @0), $3, $5, $7);
 	else { pform_sva_destroy_property($3); delete $5; delete $7; $$ = 0; }
       }
   /* IEEE 1800-2017 A.6.10 action_block also permits an omitted pass
@@ -9794,7 +9821,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      spelling desynchronized the procedural-statement parser. */
   | K_expect '(' property_spec ')' K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, nullptr, $6);
+	      $$ = pform_make_expect(assertion_location(@$, @0), $3, nullptr, $6);
 	else { pform_sva_destroy_property($3); delete $6; $$ = 0; }
       }
   ;
@@ -11404,6 +11431,7 @@ signing /* IEEE1800-2005: A.2.2.1 */
   | K_unsigned { $$ = false; }
   ;
 
+/* @0 is the preceding block_identifier_opt. */
 simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   : assert_or_assume '(' expression ')' statement_or_null %prec less_than_K_else
       {
@@ -11411,7 +11439,9 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 	      std::list<named_pexpr_t> arg_list;
 	      PCallTask*tmp1 = new PCallTask(lex_strings.make("$error"), arg_list);
 	      FILE_NAME(tmp1, @1);
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, tmp1);
+	      $$ = pform_make_immediate_assertion(
+		    assertion_location(@$, @0),
+		    $1, $3, $5, tmp1);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11421,7 +11451,9 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, 0, $6);
+	      $$ = pform_make_immediate_assertion(
+		    assertion_location(@$, @0),
+		    $1, $3, 0, $6);
 	} else {
 	      delete $3;
 	      delete $6;
@@ -11431,7 +11463,9 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' statement_or_null K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, $7);
+	      $$ = pform_make_immediate_assertion(
+		    assertion_location(@$, @0),
+		    $1, $3, $5, $7);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11442,7 +11476,8 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | K_cover '(' expression ')' statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_cover(@1, $3, $5);
+	      $$ = pform_make_immediate_cover(
+		    assertion_location(@$, @0), $3, $5);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -12095,6 +12130,16 @@ variable_lifetime_opt
   /* Verilog-2001 supports attribute lists, which can be attached to a
      variety of different objects. The syntax inside the (* *) is a
      comma separated list of names or names with assigned values. */
+/* Only attributes immediately following a statement label carry its start
+   to the statement. @0 in this production is labeled_statement_scope_start. */
+labeled_statement_attributes
+  : attribute_list_opt
+      { $$ = $1;
+	@$.statement_label_line = @0.statement_label_line;
+	@$.statement_label_column = @0.statement_label_column;
+      }
+  ;
+
 attribute_list_opt
   : attribute_instance_list %prec attr_list_before_call_parens
       { $$ = $1; }
@@ -21156,14 +21201,14 @@ statement_item /* This is roughly statement_item in the LRM */
      off. This is stronger than any other assign, but weaker than the
      force assignments. */
 
-  : labeled_statement_scope_start attribute_list_opt statement_item
+  : labeled_statement_scope_start labeled_statement_attributes statement_item
       { if ($3) pform_bind_attributes($3->attributes, $2);
 	else yyerror(@1, "error: A statement label cannot precede a declaration.");
 	$$ = pform_finish_labeled_statement($1, $3);
 	$1 = nullptr;
 	}
 
-  | labeled_statement_scope_start attribute_list_opt ';'
+  | labeled_statement_scope_start labeled_statement_attributes ';'
       { PNoop*tmp = new PNoop;
 	FILE_NAME(tmp, @3);
 	pform_bind_attributes(tmp->attributes, $2);

@@ -5065,3 +5065,20 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   branch with `-g2012`.
 - **Triage status:** Parked as a separate §16.10 parser-support issue; not
   caused by or fixed in #714.
+
+### DD-158 — Deferred assertions with two user-call actions may lack a VPI handle
+
+- **Discovered while working** on issue #3092.
+- **Observation** Both arms of `assert #0 (x) pass_task(); else fail_task();`
+  can use the deferred task thunk. Neither arm emits the load-time
+  registration that gives the assertion a VPI handle.
+- **Code** `deferred_final_task_action_` in `pform.cc` and
+  `show_deferred_final_task_marker_` in `tgt-vvp/vvp_process.c`.
+- **Applicable clauses** IEEE 1800-2017 §16.4, §37.47 and §39.3.2,
+  and IEEE 1800-2023 §16.4, §37.49 and §39.3.2.
+- **Evidence** Source inspection on `ab8fcba08ac9ce61a58017507b28df0e449a423a`
+  found enqueue and task-key emission on the thunk path. Only
+  `show_deferred_assert_enqueue_` emits `%defer/register`.
+- **Reproducer and triage** The issue #3092 repair now emits registration
+  from each user-task marker and adds a two-arm VPI enumeration regression.
+  Build and runtime validation remain pending.

@@ -71,11 +71,45 @@ extern nettype_t* pform_test_nettype_identifier(PPackage*pkg,
                                                 const char*txt);
 extern bool pform_in_compilation_unit_scope();
 extern bool pform_in_task_function_scope();
+extern YYLTYPE yylloc;
 
 /* Each token's ordinal, kept in the otherwise unused column fields, orders
    tokens within a statement (the parser binds a queue index `$' to the
    innermost brackets around it). */
 static int lexor_token_ordinal = 0;
+static int lexor_source_column = 1;
+static int lexor_match_column = 1;
+
+/* ivlpp supplies the logical line map. The assertion range uses columns in
+   the expanded parser input, including a single position for each tab.
+   Skip the prefix from yymore(), already counted by preceding actions. */
+static void lexor_source_match(const char*text, int length, int prefix)
+{
+      lexor_match_column = lexor_source_column;
+      if (prefix == 0) {
+	    yylloc.source_first_line = yylloc.first_line;
+	    yylloc.source_first_column = lexor_source_column;
+      }
+      yylloc.source_last_line = yylloc.first_line;
+      yylloc.source_last_column = lexor_source_column;
+      for (int i = prefix; i < length; ++i) {
+	    /* Source columns count UTF-8 characters, not encoded bytes. */
+	    if (text[i] != '\n'
+	        && (static_cast<unsigned char>(text[i]) & 0xc0) == 0x80)
+		  continue;
+	    yylloc.source_last_column = lexor_source_column++;
+	    if (text[i] == '\n') {
+		  lexor_source_column = 1;
+		  if (i + 1 < length) ++yylloc.source_last_line;
+	    }
+      }
+}
+
+/* Keep REJECT literal in the actions so Flex saves trailing-context state. */
+static void lexor_rewind_source_column()
+{
+      lexor_source_column = lexor_match_column;
+}
 
 # define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; } while (0);
 # define YY_USER_ACTION do { \
@@ -86,6 +120,7 @@ static int lexor_token_ordinal = 0;
             return token__; \
       } \
       apply_pending_source_location(); \
+      lexor_source_match(yytext, yyleng, YY_MORE_ADJ); \
       yylloc.first_column = yylloc.last_column = ++lexor_token_ordinal; \
 } while (0);
 # define yylval VLlval
@@ -99,8 +134,6 @@ static int lexor_token_ordinal = 0;
  * the name as it exists in the list (and delete the passed string.)
  * If the name is new, it will be added to the list.
  */
-extern YYLTYPE yylloc;
-
 char* yytext_string_filter(const char*str, size_t str_len,
 			  bool preserve_newlines = false)
 {
@@ -345,6 +378,8 @@ TU [munpf]
 			 * the input stream.
 			 */
 			yyless(1);
+			lexor_source_column = yylloc.source_first_column + 1;
+			yylloc.source_last_column = yylloc.source_first_column;
 			return yytext[0];
 		}
 "*>" { return K_SG; }
@@ -543,6 +578,7 @@ TU [munpf]
   /* `item::' / `item #(' inside a with-clause still name the type. */
 "item"/([ \t\b\f\r\n]|[/][*]([^*]|[*]+[^*/])*[*]+[/]|[/][/][^\n]*\n)*("::"|"#") {
       item_names_type_here = true;
+      lexor_rewind_source_column();
       REJECT;
 }
 
@@ -559,6 +595,7 @@ TU [munpf]
 	    ? pform_test_active_package_identifier(yytext) : 0;
       if (active_package_prefix && pform_test_type_identifier(yylloc, yytext))
 	    active_package_prefix = 0;
+      lexor_rewind_source_column();
       REJECT;
 }
 
@@ -567,6 +604,7 @@ TU [munpf]
 [a-zA-Z_][a-zA-Z0-9$_]*/([ \t\b\f\r\n]|[/][*]([^*]|[*]+[^*/])*[*]+[/]|[/][/][^\n]*\n)*("("|";") {
       if (in_function_header)
 	    ordinary_function_header_name = true;
+      lexor_rewind_source_column();
       REJECT;
 }
 
@@ -789,6 +827,7 @@ TU [munpf]
 	    ? pform_test_active_package_identifier(yytext+1) : 0;
       if (active_package_prefix && pform_test_type_identifier(yylloc, yytext+1))
 	    active_package_prefix = 0;
+      lexor_rewind_source_column();
       REJECT;
 }
 
@@ -912,6 +951,7 @@ TU [munpf]
      are in the UDPTABLE state. */
 [0-9][0-9_]* {
       if (YY_START==UDPTABLE) {
+	    lexor_rewind_source_column();
 	    REJECT;
       } else {
 	    yylval.number = make_unsized_dec(yytext);
@@ -927,7 +967,10 @@ TU [munpf]
 "##" {
       if (gn_system_verilog()) {
 	    return K_CYCLE_DELAY;
-      } else REJECT; }
+      }
+      lexor_rewind_source_column();
+      REJECT;
+}
 
   /* IEEE 1800-2017 5.8: `1step` is a special delay value (clocking
      skews, cycle delays). It cannot collide with identifiers (which
@@ -936,7 +979,10 @@ TU [munpf]
 1step {
       if (gn_system_verilog()) {
 	    return K_1step;
-      } else REJECT; }
+      }
+      lexor_rewind_source_column();
+      REJECT;
+}
 
   /* This rule handles scaled time values for SystemVerilog.
      Strip underscore separators (IEEE 1800-2012 §5.7.1) so atof() works. */
@@ -948,19 +994,28 @@ TU [munpf]
 	    *w = '\0';
 	    yylval.text = tmp;
 	    return TIME_LITERAL;
-      } else REJECT; }
+      }
+      lexor_rewind_source_column();
+      REJECT;
+}
 
   /* These rules handle the scaled real literals from Verilog-AMS. The
      value is a number with a single letter scale factor. If
      verilog-ams is not enabled, then reject this rule. If it is
      enabled, then collect the scale and use it to scale the value. */
 [0-9][0-9_]*\.[0-9][0-9_]*/{S} {
-      if (!gn_verilog_ams_flag) REJECT;
+      if (!gn_verilog_ams_flag) {
+	    lexor_rewind_source_column();
+	    REJECT;
+      }
       BEGIN(REAL_SCALE);
       yymore();  }
 
 [0-9][0-9_]*/{S} {
-      if (!gn_verilog_ams_flag) REJECT;
+      if (!gn_verilog_ams_flag) {
+	    lexor_rewind_source_column();
+	    REJECT;
+      }
       BEGIN(REAL_SCALE);
       yymore();  }
 
@@ -2107,6 +2162,7 @@ void lexor_scan_builtin(const char*text)
 
 void reset_lexor()
 {
+      lexor_source_column = 1;
       if (builtin_source)
 	    yy_scan_string(builtin_source);
       else

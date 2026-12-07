@@ -447,7 +447,8 @@ extern void pform_sva_hold_assertion(const struct vlltype&loc,
 				     sva_property_t*prop,
 				     Statement*fail_stmt, Statement*pass_stmt,
 				     int kind);
-extern Statement* pform_sva_release_assertion(bool procedural);
+extern Statement* pform_sva_release_assertion(bool procedural,
+					      const struct vlltype*prefix = nullptr);
 extern bool pform_sva_checker_sequence_actual(const LineInfo&, Design*,
 					     NetScope*, perm_string);
 extern void pform_sva_elaborate_checker(Design*, Module*, NetScope*caller,

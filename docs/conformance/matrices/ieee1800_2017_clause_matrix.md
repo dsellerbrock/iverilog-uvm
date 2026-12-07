@@ -5,6 +5,15 @@ matrix: an older row is not a newer qualification claim. Operational blocker
 status lives in [BLOCKERS](../BLOCKERS.md); latest compiler qualification is
 linked from [CURRENT_WORK](../CURRENT_WORK.md). Preserve exact subset boundaries.
 
+### 2026-12-07 — §§37.47 and 39.3.2 assertion VPI source ranges (#3092)
+
+The Clause 37 assertion object model remains PARTIAL. The #3092 candidate
+carries `vpiStartLine`, `vpiColumn`, `vpiEndLine` and `vpiEndColumn` on
+assertion handles in 2017 and 2023 (§37.49). It uses one-based inclusive
+parser coordinates for macro-expanded input and the existing logical file
+and line mapping. Paired focused and integrated validation of the updated
+candidate is pending. [Blocker record](../BLOCKERS.md#ieee-1800-assertion-vpi-range--issue-3092)
+
 ### 2026-10-28 — §25.6 interface signals as specify path terminals (#825)
 
 | Clause | Title | Disposition | Evidence / notes |

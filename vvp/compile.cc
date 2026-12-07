@@ -2075,6 +2075,26 @@ void compile_compiletf(struct __vpiSysTaskCall*obj)
  * the final stuff. Clean up deferred linking here.
  */
 
+/* Registration strings from older images start directly with the source id. */
+static bool read_assertion_range_(const char*&text, vpip_assertion_range&range)
+{
+      if (!text) return false;
+      if (*text != '@') return true;
+      ++text;
+      PLI_INT32*fields[] = {&range.start_line, &range.start_column,
+                             &range.end_line, &range.end_column};
+      for (unsigned idx = 0; idx < 4; ++idx) {
+	    if (*text < '0' || *text > '9') return false;
+	    char*end;
+	    unsigned long value = std::strtoul(text, &end, 10);
+	    if (!value || value > INT32_MAX || *end != (idx == 3 ? ';' : ','))
+		  return false;
+	    *fields[idx] = static_cast<PLI_INT32>(value);
+	    text = end + 1;
+      }
+      return true;
+}
+
 void compile_cleanup(void)
 {
       int lnerrs = -1;
@@ -2135,19 +2155,22 @@ void compile_cleanup(void)
                   unsigned line = 0;
                   unsigned is_final = 0;
                   int consumed = 0;
+                  const char*text = code->text;
+                  vpip_assertion_range range{};
+                  const bool valid_range = read_assertion_range_(text, range);
                   /* The optional fifth field (0 = observed, 1 = final)
                      selects the 20.11 assertion_type bit. */
-                  if (code->text
-                      && sscanf(code->text, "%u,%u,%u,%u,%u%n", &source_id,
+                  if (valid_range
+                      && sscanf(text, "%u,%u,%u,%u,%u%n", &source_id,
                                 &assertion_kind, &file_idx, &line, &is_final,
                                 &consumed) != 5)
                         consumed = 0;
-                  if (!code->text
+                  if (!valid_range
 		      || (!consumed
-			  && sscanf(code->text, "%u,%u,%u,%u%n", &source_id,
+			  && sscanf(text, "%u,%u,%u,%u%n", &source_id,
 				    &assertion_kind, &file_idx, &line,
 				    &consumed) != 4)
-		      || code->text[consumed] != 0 || is_final > 1
+		      || text[consumed] != 0 || is_final > 1
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
@@ -2159,7 +2182,7 @@ void compile_cleanup(void)
                   }
                   vpip_register_deferred_assertion(
                         static_cast<unsigned long>(source_id),
-			assertion_kind, file_idx, line, scope, is_final != 0);
+			assertion_kind, file_idx, line, scope, is_final != 0, range);
             }
       }
       deferred_assertion_registrations.clear();
@@ -2175,21 +2198,23 @@ void compile_cleanup(void)
 		  unsigned file_idx = 0;
 		  unsigned line = 0;
 		  int consumed = 0;
-		  if (!code->text
-		      || sscanf(code->text, "%u,%u,%u,%u,%n", &source_id,
+		  const char*text = code->text;
+		  vpip_assertion_range range{};
+		  if (!read_assertion_range_(text, range)
+		      || sscanf(text, "%u,%u,%u,%u,%n", &source_id,
 				&assertion_kind, &file_idx, &line,
-				&consumed) != 4
+				&consumed) != 4 || !consumed
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
-		      || !code->text[consumed] || !scope) {
+		      || !text[consumed] || !scope) {
 			fprintf(stderr,
 				"vvp: invalid immediate assertion registration.\n");
 			compile_errors += 1;
 			continue;
 		  }
 		  std::string assertion_name =
-			decode_vvp_string_(code->text + consumed);
+			decode_vvp_string_(text + consumed);
 		  if (assertion_name.empty()) {
 			fprintf(stderr,
 				"vvp: immediate assertion registration has an empty name.\n");
@@ -2199,7 +2224,7 @@ void compile_cleanup(void)
 		  vpip_register_immediate_assertion(
 			static_cast<PLI_INT32>(source_id), assertion_name.c_str(),
 			file_names[file_idx], static_cast<PLI_INT32>(line),
-			static_cast<PLI_INT32>(assertion_kind), scope);
+			static_cast<PLI_INT32>(assertion_kind), scope, range);
 	    }
       }
       immediate_assertion_registrations.clear();

@@ -6523,12 +6523,9 @@ int draw_vif_function_call(ivl_expr_t expr)
       return errors;
 }
 
-static long deferred_final_task_marker_id_(ivl_statement_t net)
+static long assertion_marker_number_(ivl_statement_t stmt, unsigned index)
 {
-      ivl_expr_t expr;
-      if (ivl_stmt_parm_count(net) != 2)
-            return -1;
-      expr = ivl_stmt_parm(net, 0);
+      ivl_expr_t expr = ivl_stmt_parm(stmt, index);
       if (!expr || ivl_expr_type(expr) != IVL_EX_NUMBER
           || !number_is_immediate(expr, 32, 0)
           || number_is_unknown(expr))
@@ -6536,17 +6533,28 @@ static long deferred_final_task_marker_id_(ivl_statement_t net)
       return get_number_immediate(expr);
 }
 
-static long deferred_final_task_marker_result_(ivl_statement_t net)
+static int assertion_source_range_(ivl_statement_t stmt, unsigned first,
+                                  long range[4])
 {
-      ivl_expr_t expr;
-      if (ivl_stmt_parm_count(net) != 2)
-            return -1;
-      expr = ivl_stmt_parm(net, 1);
-      if (!expr || ivl_expr_type(expr) != IVL_EX_NUMBER
-          || !number_is_immediate(expr, 32, 0)
-          || number_is_unknown(expr))
-            return -1;
-      return get_number_immediate(expr);
+      if (ivl_stmt_parm_count(stmt) < first + 4) return 0;
+      for (unsigned idx = 0; idx < 4; ++idx) {
+            range[idx] = assertion_marker_number_(stmt, first + idx);
+            if (range[idx] <= 0 || range[idx] > INT32_MAX) return 0;
+      }
+      return 1;
+}
+
+static void emit_deferred_assertion_registration_(ivl_statement_t stmt,
+                                                 ivl_scope_t scope,
+                                                 long source_id, long kind,
+                                                 long is_final,
+                                                 const long range[4])
+{
+      fprintf(vvp_out,
+              "    %%defer/register \"@%ld,%ld,%ld,%ld;%ld,%ld,%u,%u,%ld\", S_%p;\n",
+              range[0], range[1], range[2], range[3], source_id, kind,
+              ivl_file_table_index(ivl_stmt_file(stmt)), ivl_stmt_lineno(stmt),
+              is_final, scope);
 }
 
 static int show_deferred_final_task_marker_(ivl_statement_t net,
@@ -6555,14 +6563,20 @@ static int show_deferred_final_task_marker_(ivl_statement_t net,
       const char*name = ivl_stmt_name(net);
       const int is_final = strstr(name, "final") != NULL;
       const int is_begin = strstr(name, "_begin") != NULL;
-      long source_id = deferred_final_task_marker_id_(net);
-      long result = deferred_final_task_marker_result_(net);
+      int valid_count = ivl_stmt_parm_count(net) == (is_begin ? 7U : 2U);
+      long source_id = valid_count ? assertion_marker_number_(net, 0) : -1;
+      long result = valid_count ? assertion_marker_number_(net, 1) : -1;
+      long kind = valid_count && is_begin ? assertion_marker_number_(net, 2) : -1;
+      long range[4];
 
-      if (source_id <= 0 || (result != 1 && result != 2) || !sscope) {
+      if (source_id <= 0 || (result != 1 && result != 2) || !sscope
+          || (is_begin && ((kind != 1 && kind != 2 && kind != 4)
+                           || !assertion_source_range_(net, 3, range)))) {
             fprintf(stderr,
                     "%s:%u: error: malformed internal %s marker; expected "
-                    "one positive source id, a result code, and a lexical scope.\n",
-                    ivl_stmt_file(net), ivl_stmt_lineno(net), name);
+                    "one positive source id, a result code, and a lexical scope%s.\n",
+                    ivl_stmt_file(net), ivl_stmt_lineno(net), name,
+                    is_begin ? ", with an assertion kind and source range" : "");
             vvp_errors += 1;
             return 1;
       }
@@ -6577,6 +6591,9 @@ static int show_deferred_final_task_marker_(ivl_statement_t net,
                   deferred_final_task_frame_.phase = 2;
                   return 1;
             }
+
+            emit_deferred_assertion_registration_(net, sscope, source_id,
+                                                  kind, is_final, range);
 
             memset(&deferred_final_task_frame_, 0,
                    sizeof deferred_final_task_frame_);
@@ -6744,37 +6761,25 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
 	  && assertion_kind != 4)
 	    kind = -1;
 
-      if (kind == 0) {
-	    if (parm_count != 5)
-                  kind = -1;
-      } else if (kind == 1) {
-	    if (parm_count < 5)
-                  kind = -1;
-      } else if (kind == 2) {
-	    if (parm_count < 5)
-                  kind = -1;
-      } else {
-            kind = -1;
-      }
-
+      const unsigned action_start = 9;
+      long range[4];
       if ((mode != 0 && mode != 1) || source_id <= 0
-	  || kind < 0 || (result != 0 && result != 1 && result != 2)
+	  || kind < 0 || kind > 2 || (kind == 0 && parm_count != action_start)
+	  || !assertion_source_range_(net, 5, range)
+	  || (result != 0 && result != 1 && result != 2)
 	  || !sscope) {
             fprintf(stderr,
                     "%s:%u: error: malformed internal "
                     "%s marker; expected a marker-consistent "
                     "mode, positive source id, and action kind 0 "
-                    "(null), 1 ($error), or 2 ($display).\n",
+                    "(null), 1 ($error), or 2 ($display), and a source range.\n",
                     ivl_stmt_file(net), ivl_stmt_lineno(net), marker_name);
             vvp_errors += 1;
             return 1;
       }
 
-      fprintf(vvp_out,
-	      "    %%defer/register \"%ld,%ld,%u,%u,%ld\", S_%p;\n",
-	      source_id, assertion_kind,
-	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
-	      mode, sscope);
+      emit_deferred_assertion_registration_(net, sscope, source_id,
+                                            assertion_kind, mode, range);
 
       /* Action arguments must be evaluated by the source process and captured
        * before either pending report is queued. The shared VPI lowering emits
@@ -6784,7 +6789,7 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
             show_stmt_file_line(net,
                   final_marker ? "Final deferred immediate assertion pin."
                                : "Deferred immediate assertion enqueue.");
-            return draw_vpi_deferred_call(net, 5,
+            return draw_vpi_deferred_call(net, action_start,
                                           kind == 1 ? "$error" : "$display",
                                           source_id, sscope, final_marker,
                                           (unsigned)result);
@@ -6894,7 +6899,9 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
       ivl_scope_t target_scope;
       const char *name;
       const char *path;
-      if (ivl_stmt_parm_count(net) != 4) goto malformed;
+      long range[4];
+      if (ivl_stmt_parm_count(net) != 8 || !assertion_source_range_(net, 4, range))
+	    goto malformed;
       source_expr = ivl_stmt_parm(net, 0);
       name_expr = ivl_stmt_parm(net, 1);
       kind_expr = ivl_stmt_parm(net, 2);
@@ -6925,7 +6932,9 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	    vvp_errors += 1;
 	    return 1;
       }
-      fprintf(vvp_out, "    %%assert/register \"%ld,%ld,%u,%u,%s\", S_%p;\n",
+      fprintf(vvp_out,
+	      "    %%assert/register \"@%ld,%ld,%ld,%ld;%ld,%ld,%u,%u,%s\", S_%p;\n",
+	      range[0], range[1], range[2], range[3],
 	      source_id, assertion_kind,
 	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
 	      name, target_scope);

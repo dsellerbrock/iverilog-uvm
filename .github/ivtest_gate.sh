@@ -63,6 +63,10 @@ if ! bash "$ROOT/tests/vvp_runtime/run_vpi_source_location.sh"; then
     status=1
 fi
 
+if ! bash "$ROOT/tests/vvp_runtime/run_issue3092_assertion_vpi_source_range.sh"; then
+    status=1
+fi
+
 echo "=== ivtest sweep (vendored suite) ==="
 cd "$ROOT/ivtest"
 if ! perl vvp_reg.pl > "$WORK/ivtest.log" 2>&1; then

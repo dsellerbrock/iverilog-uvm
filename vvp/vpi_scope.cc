@@ -2641,9 +2641,9 @@ class __vpiAssertion : public __vpiHandle {
     public:
       __vpiAssertion(int idx, const char*nam, const char*file, int line,
 		     __vpiScope*scope, int depth_arg, int flags,
-			     int assertion_kind)
+		     int assertion_kind, const vpip_assertion_range&range)
       : idx_(idx), name_(nam?nam:""), file_(file?file:""), line_(line),
-	scope_(scope),
+	range_(range), scope_(scope),
 	  // M12-2: depth_arg is the fixed start->accept edge count (>=1)
 	  // or 0 (variable/unknown). The attempt's real tick latency is
 	  // depth_arg-1; latency_ < 0 disables start-time recovery.
@@ -2669,16 +2669,17 @@ class __vpiAssertion : public __vpiHandle {
 
       __vpiAssertion(unsigned long source_id, __vpiScope*scope,
 		     int deferred_type, const char*file, int line,
-		     bool is_final)
+		     bool is_final, const vpip_assertion_range&range)
 	: idx_(-1), name_(""), file_(file ? file : ""), line_(line),
-	  scope_(scope), latency_(-1), fail_full_latency_(false),
+	  range_(range), scope_(scope), latency_(-1), fail_full_latency_(false),
 	  deferred_source_id_(source_id), deferred_type_(deferred_type),
 	  ctl_type_(is_final ? 8 : 4), ctl_dir_(immediate_dir_(deferred_type)) { }
 
       __vpiAssertion(const char*name, const char*file, int line,
-		     __vpiScope*scope, int immediate_type, int source_id = 0)
+		     __vpiScope*scope, int immediate_type, int source_id = 0,
+		     const vpip_assertion_range&range = vpip_assertion_range())
 	: idx_(-1), name_(name ? name : ""), file_(file ? file : ""),
-	  line_(line), scope_(scope), latency_(-1),
+	  line_(line), range_(range), scope_(scope), latency_(-1),
 	  fail_full_latency_(false), immediate_source_id_(source_id),
 	  immediate_type_(immediate_type),
 	  ctl_type_(2), ctl_dir_(immediate_dir_(immediate_type)) { }
@@ -2702,6 +2703,10 @@ class __vpiAssertion : public __vpiHandle {
 	    if (code == vpiType)
 		  return assertion_type_;
 	    if (code == vpiLineNo) return line_;
+	    if (code == vpiStartLine && range_.start_line) return range_.start_line;
+	    if (code == vpiColumn && range_.start_column) return range_.start_column;
+	    if (code == vpiEndLine && range_.end_line) return range_.end_line;
+	    if (code == vpiEndColumn && range_.end_column) return range_.end_column;
 	    return vpiUndefined;
       }
 
@@ -3460,6 +3465,7 @@ class __vpiAssertion : public __vpiHandle {
       std::string name_;
       std::string file_;
       int line_;
+      vpip_assertion_range range_;
       __vpiScope*scope_;
       std::vector<assert_cb_t> cbs_;
       int attempts_ = 0;
@@ -3854,19 +3860,59 @@ bool vpip_deferred_assert_scope_matches(__vpiScope*scope,
 
 static void replay_assertion_control_(__vpiAssertion*obj);
 
+/* The range follows the original ten $ivl_register_assertion arguments.
+   Read it from the VVP call so the system module and its callback ABI can
+   still be used by images that name an older system.vpi. */
+static bool concurrent_assertion_range_(vpip_assertion_range&range)
+{
+      constexpr unsigned first = 10;
+      const auto*call = vpip_cur_task;
+      if (!call || std::strcmp(call->defn->info.tfname, "$ivl_register_assertion") != 0
+	  || call->nargs <= first)
+	    return true;
+      if (call->nargs != first + 4) return false;
+
+      PLI_INT32*fields[] = {&range.start_line, &range.start_column,
+			    &range.end_line, &range.end_column};
+      for (unsigned i = 0; i < 4; ++i) {
+	    vpiHandle arg = call->args[first + i];
+	    if (!arg || vpi_get(vpiType, arg) != vpiConstant
+		|| vpi_get(vpiConstType, arg) != vpiBinaryConst
+		|| vpi_get(vpiSize, arg) != 32)
+		  return false;
+	    s_vpi_value val{};
+	    val.format = vpiVectorVal;
+	    vpi_get_value(arg, &val);
+	    if (!val.value.vector || val.value.vector[0].bval
+		|| val.value.vector[0].aval <= 0)
+		  return false;
+	    *fields[i] = val.value.vector[0].aval;
+      }
+      return true;
+}
+
 void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
 			     PLI_INT32 line, vpiHandle scope, PLI_INT32 depth_arg,
 			     PLI_INT32 flags, PLI_INT32 assertion_kind,
 			     PLI_INT32 inst_kind, const char*inst_name,
 			     PLI_INT32 control_type)
 {
+      vpip_assertion_range range{};
+      if (!concurrent_assertion_range_(range)) {
+	    fprintf(stderr, "vvp: invalid concurrent assertion source range.\n");
+	    if (vpi_mode_flag == VPI_MODE_COMPILETF)
+		  ++compile_errors;
+	    else
+		  vpip_set_return_value(1);
+	    return;
+      }
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       auto key = std::make_pair(sc, (int)idx);
       if (sc && assertion_by_key.find(key) != assertion_by_key.end())
 	    return;
       __vpiAssertion*obj = new __vpiAssertion((int)idx, name, file, (int)line,
 					      sc, (int)depth_arg, (int)flags,
-					      (int)assertion_kind);
+					      (int)assertion_kind, range);
       if (inst_name && inst_name[0])
 	    obj->set_instance((int)inst_kind, inst_name);
       obj->set_control_type(control_type);
@@ -3883,7 +3929,8 @@ void vpip_register_deferred_assertion(unsigned long source_id,
 				     unsigned file_idx,
 				     unsigned line,
 				     vpiHandle scope,
-				     bool is_final)
+				     bool is_final,
+				     const vpip_assertion_range&range)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       int deferred_type;
@@ -3902,16 +3949,16 @@ void vpip_register_deferred_assertion(unsigned long source_id,
 	    return;
       __vpiAssertion*obj = new __vpiAssertion(source_id, sc, deferred_type,
 						      file_names[file_idx],
-						      line, is_final);
+						      line, is_final, range);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       deferred_assertion_by_key[key] = obj;
       vpip_attach_to_scope(sc, obj);
 }
 
-void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
+static void register_immediate_cover_(PLI_INT32 source_id, const char*name,
 				   const char*file, PLI_INT32 line,
-				   vpiHandle scope)
+				   vpiHandle scope, const vpip_assertion_range&range)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       if (!source_id || !sc || !line) return;
@@ -3919,11 +3966,18 @@ void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
       if (immediate_cover_by_key.find(key) != immediate_cover_by_key.end())
 	    return;
       __vpiAssertion*obj = new __vpiAssertion(name, file, line, sc,
-					      vpiImmediateCover, source_id);
+					      vpiImmediateCover, source_id, range);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       immediate_cover_by_key[key] = obj;
       vpip_attach_to_scope(sc, obj);
+}
+
+void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
+				   const char*file, PLI_INT32 line,
+				   vpiHandle scope)
+{
+      register_immediate_cover_(source_id, name, file, line, scope, {});
 }
 
 void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
@@ -3945,10 +3999,11 @@ void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
 void vpip_register_immediate_assertion(PLI_INT32 source_id, const char*name,
 				      const char*file, PLI_INT32 line,
 				      PLI_INT32 assertion_kind,
-				      vpiHandle scope)
+				      vpiHandle scope,
+				      const vpip_assertion_range&range)
 {
       if (assertion_kind == 2) {
-	    vpip_register_immediate_cover(source_id, name, file, line, scope);
+	    register_immediate_cover_(source_id, name, file, line, scope, range);
 	    return;
       }
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
@@ -3964,7 +4019,7 @@ void vpip_register_immediate_assertion(PLI_INT32 source_id, const char*name,
 	  != immediate_assertion_by_key.end())
 	    return;
       __vpiAssertion*obj = new __vpiAssertion(name, file, line, sc,
-					      immediate_type, source_id);
+					      immediate_type, source_id, range);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       immediate_assertion_by_key[key] = obj;

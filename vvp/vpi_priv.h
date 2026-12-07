@@ -591,19 +591,29 @@ extern vpiHandle vpip_make_assertion_iterator(void);
 extern vpiHandle vpip_make_assertion_inst_iterator(int type);
 /* Simple immediate-assertion identities registered while the VVP image is
    linked, before VPI start-of-simulation callbacks run. */
+/* One-based inclusive coordinates. Zero-initialized for old VVP images. */
+struct vpip_assertion_range {
+      PLI_INT32 start_line;
+      PLI_INT32 start_column;
+      PLI_INT32 end_line;
+      PLI_INT32 end_column;
+};
+
 extern void vpip_register_immediate_assertion(PLI_INT32 source_id,
 					      const char*name,
 					      const char*file,
 					      PLI_INT32 line,
 					      PLI_INT32 assertion_kind,
-					      vpiHandle scope);
+					      vpiHandle scope,
+					      const vpip_assertion_range&range);
 /* Deferred-immediate assertions register while the VVP image is linked. */
 extern void vpip_register_deferred_assertion(unsigned long source_id,
 					     unsigned assertion_kind,
 					     unsigned file_idx,
 					     unsigned line,
 					     vpiHandle scope,
-					     bool is_final);
+					     bool is_final,
+					     const vpip_assertion_range&range);
 extern void vpip_cancel_deferred_assertion(unsigned long source_id,
 					   vpiHandle scope);
 extern void vpip_deferred_assertion_report(unsigned long source_id,

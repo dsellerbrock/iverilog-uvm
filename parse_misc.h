@@ -371,9 +371,26 @@ struct vlltype {
       int last_column;
       unsigned lexical_pos;
       const char*text;
+      // Source coordinates are independent of the token ordinals above.
+      int source_first_line;
+      int source_first_column;
+      int source_last_line;
+      int source_last_column;
+      // A generic statement label, carried only by its prefix and attributes.
+      int statement_label_line;
+      int statement_label_column;
       std::string get_fileline() const;
 };
 # define YYLTYPE struct vlltype
+
+inline vlltype assertion_location(vlltype location, const vlltype&prefix)
+{
+      if (prefix.statement_label_line) {
+	    location.source_first_line = prefix.statement_label_line;
+	    location.source_first_column = prefix.statement_label_column;
+      }
+      return location;
+}
 
 class LineInfo;
 inline void FILE_NAME(LineInfo*tmp, const struct vlltype&where)

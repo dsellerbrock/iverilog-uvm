@@ -2,6 +2,13 @@
 
 The live IEEE issue inventory and selection/CI rules are in the [conformance index](INDEX.md). This registry preserves operational blocker details.
 
+### IEEE-1800-ASSERTION-VPI-RANGE — issue #3092
+
+- **State** Candidate awaiting validation in the assigned worktree.
+- **Requirement** IEEE 1800-2017 §§37.47 and 39.3.2 and IEEE 1800-2023 §§37.49 and 39.3.2 expose assertion source ranges through VPI. The owner ruling uses inclusive, one-based parser positions and the existing logical file and line mapping for macro expansions. [Owner ruling](IEEE_RULINGS.md#ieee-1800-rulings)
+- **Cause and scope** Assertion registration retained the keyword file and line while discarding the span. The lexer, parser and VVP registration now carry all four coordinates for concurrent, simple immediate and deferred immediate assertions. The paired fixture checks shrinking, growing and whole-assertion macro expansions, plus a label on a separate line.
+- **Validation** The prior candidate passed the original reproducer and focused fixture. The updated fixture, integrated gate and exact-head CI are pending. [Session record](session_logs/2026-12-06_issue3092_assertion_vpi_source_ranges.md)
+
 ### IEEE-1800-SPECIFY-INTERFACE-TERMINALS — issue #825
 
 - **State:** A supported subset is implemented on `agent/a3-m9-issue825-20261028`; [PR #1840](https://github.com/dsellerbrock/iverilog-uvm/pull/1840) is open and batch T2 qualification is pending.
