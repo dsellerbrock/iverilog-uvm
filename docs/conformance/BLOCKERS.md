@@ -2,6 +2,13 @@
 
 The live IEEE issue inventory and selection/CI rules are in the [conformance index](INDEX.md). This registry preserves operational blocker details.
 
+### IEEE-1800-STRING-FORMAT-LEADING-NUL — issue #3806
+
+- **State:** Runtime and constant-folding patches with focused regressions, awaiting harness validation.
+- **Requirement:** IEEE 1800-2017 §21.2.1.8 and IEEE 1800-2023 §21.2.1.7 omit leading zero bytes in `%s`. For an empty literal, §11.10.3 supplies the ASCII NUL value in both editions.
+- **Cause and scope:** `get_format_char` used the original width of a string literal or parameter after VPI had stripped its leading NUL bytes. SystemVerilog now uses the converted text for implicit width. Constant `$sformatf` also skips the leading NUL prefix before applying field width. The explicit field-width rules and Verilog-2005 compatibility remain applicable.
+- **Focused validation:** Run `PATH="$PWD/../local-install/bin:$PATH" perl ./vvp_reg.pl regress-issue3806-legacy.list` and then `PATH="$PWD/../local-install/bin:$PATH" python3 ./vvp_reg.py regress-issue3806-vvp.list` from `ivtest`. Both lists select 2017 and 2023 for the [self-checking reducer](../../tests/issue3806_s_format_leading_nul_test.sv) and 2005 for the [Verilog compatibility control](../../ivtest/ivltests/issue3806_s_format_leading_nul_2005.v). Record the before/after results and tool paths for both SystemVerilog editions before closing.
+
 ### IEEE-1800-SPECIFY-INTERFACE-TERMINALS — issue #825
 
 - **State:** A supported subset is implemented on `agent/a3-m9-issue825-20261028`; [PR #1840](https://github.com/dsellerbrock/iverilog-uvm/pull/1840) is open and batch T2 qualification is pending.

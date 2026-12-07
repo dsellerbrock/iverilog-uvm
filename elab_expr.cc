@@ -13999,7 +13999,18 @@ static bool fold_constant_sformatf_(const std::string&fmt,
 			  || !(dynamic_cast<const NetECString*>(arg)
 			       || c->value().is_string()))
 			    return false;
-		      out += pad(c->value().as_string(), width, ljust);
+		      // as_string encodes each leading NUL as an octal escape.
+		      // Skip that prefix before padding the formatted text.
+		      const std::string text = c->value().as_string();
+		      size_t first = 0;
+		      while (text.compare(first, 4, "\\000") == 0)
+			    first += 4;
+		      // Count decoded bytes, including any escapes after the prefix.
+		      const int text_width = c->value().len() / 8 - first / 4;
+		      const int spaces = width > text_width ? width - text_width : 0;
+		      if (!ljust) out.append(spaces, ' ');
+		      out.append(text, first, std::string::npos);
+		      if (ljust) out.append(spaces, ' ');
 		      break;
 		}
 		case 'd': case 'D': {

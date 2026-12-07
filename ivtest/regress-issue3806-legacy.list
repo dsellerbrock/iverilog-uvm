@@ -1,0 +1,9 @@
+issue3806_s_format_leading_nul_2017 normal,-g2017 ivltests gold=issue3806_s_format_leading_nul.gold
+issue3806_s_format_leading_nul_2023 normal,-g2023 ivltests gold=issue3806_s_format_leading_nul.gold
+issue3806_s_format_leading_nul_2005 normal,-g2005 ivltests gold=issue3806_s_format_leading_nul.gold
+
+# Neighboring explicit-width and byte-array controls.
+sv_display_explicit_width_2017 normal,-g2017,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
+sv_display_explicit_width_2023 normal,-g2023,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
+sv_format_string_byte_array_2017 normal,-g2017,-s,sv_format_string_byte_array ivltests gold=sv_format_string_byte_array.gold
+sv_format_string_byte_array_2023 normal,-g2023,-s,sv_format_string_byte_array ivltests gold=sv_format_string_byte_array.gold

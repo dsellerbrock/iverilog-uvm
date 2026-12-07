@@ -5065,3 +5065,12 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   branch with `-g2012`.
 - **Triage status:** Parked as a separate §16.10 parser-support issue; not
   caused by or fixed in #714.
+
+### DD-158 — `%s` on a fixed byte array can truncate at a leading NUL
+
+- **Discovered while working:** Issue #3806 review.
+- **Observation:** The fixed byte-array path copies a leading zero into the C string buffer, so the formatter cannot see the following nonzero characters.
+- **File and evidence:** `vpi/sys_display.c`, `get_format_char`. The array loop appends each byte directly before the length and output operations use C string semantics. A byte array containing `8'h00, 8'h61, 8'h62` in declared order is a candidate reducer.
+- **Possible clause:** IEEE 1800-2017 §21.2.1.8 and IEEE 1800-2023 §21.2.1.7.
+- **Reproducer status:** Source inspection. Standalone simulation is pending.
+- **Triage status:** Record-only array conversion issue. The #3806 patch targets string literals and parameters.
