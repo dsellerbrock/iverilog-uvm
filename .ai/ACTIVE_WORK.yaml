@@ -783,6 +783,26 @@ suspended_m4: |
 
 active:
   features:
+    ieee_4324_string_const_xindex:
+      id: "IEEE-4324"
+      owner: "A3 (IEEE 1800 features)"
+      github_issue: "#4324"
+      branch: "agent/ieee-4324-string-const-xindex"
+      baseline: "origin/main ab8fcba08ac9ce61a58017507b28df0e449a423a"
+      status: "in_progress"
+      phase: "PATCHED; FOCUSED_TESTED"
+      goal: "Convert a constant X/Z index of a string character read through the getc int formal instead of folding the read to 1'bx."
+      standards: "IEEE 1800-2017/2023 §6.16 and §6.16.3: Str[index] is semantically Str.getc(index), whose formal is a signed 32-bit 2-state int."
+      failing_reproducer: "ivtest/ivltests/issue4324_string_const_xindex.sv; before the patch s[1'bx] printed x while s[i] and s.getc(1'bx) printed 97."
+      expected_semantics: "A constant index converts its width and X/Z bits exactly like a run-time index, so s[1'bx] reads the character at index zero."
+      root_cause_hypothesis: "PEIdent::elaborate_expr_net_bit_ folded an undefined constant index to 1'bx before the string character-select arm, so the getc index conversion never applied."
+      suspected_symbols: "PEIdent::elaborate_expr_net_bit_ in elab_expr.cc."
+      allowed_scope: "String constant-index conversion in elab_expr.cc; paired 2017/2023 vvp regression plus gold, split-stream gold and focused-list registration."
+      forbidden_scope: "No change to packed bit-select or array-index X handling, no diagnostic weakening, no unrelated string method work."
+      completion_requirements: "New paired tests pass in the JSON runner; neighboring string-index tests keep passing; exact-head CI still required before DONE."
+      evidence: "JSON runner: issue4324_string_const_xindex_2017/2023 pass; issue2495_string_index_x_2017/2023 pass; 297 string-named vvp tests pass, 0 failed."
+      next_action: "Publish the branch, open the pull request, and run the required CI gates."
+      stop_after_completion: true
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"

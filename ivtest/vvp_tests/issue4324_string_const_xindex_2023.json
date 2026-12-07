@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4324_string_const_xindex.sv",
+  "iverilog-args": ["-g2023", "-sissue4324_string_const_xindex"],
+  "gold": "issue4324_string_const_xindex"
+}
