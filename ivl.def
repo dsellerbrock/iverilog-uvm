@@ -484,6 +484,7 @@ ivl_stmt_sub_stmt
 ivl_stmt_wait_order_fail_stmt
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion
+ivl_stmt_is_expect
 ivl_stmt_vif_method
 ivl_stmt_vif_methods
 
