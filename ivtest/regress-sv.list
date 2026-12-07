@@ -7492,3 +7492,7 @@ issue4047_select_error_2017 CE,-g2017,-s,issue4047_select_error ivltests gold=is
 issue4047_select_error_2023 CE,-g2023,-s,issue4047_select_error ivltests gold=issue4047_select_error.gold
 issue4047_port_error_2017 CE,-g2017,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
 issue4047_port_error_2023 CE,-g2023,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
+issue3065_clocking_dynamic_index_2017 normal,-g2017,-s,issue3065_clocking_dynamic_index ivltests gold=issue3065_clocking_dynamic_index.gold
+issue3065_clocking_dynamic_index_2023 normal,-g2023,-s,issue3065_clocking_dynamic_index ivltests gold=issue3065_clocking_dynamic_index.gold
+issue3065_event_control_dynamic_index_2017 normal,-g2017,-s,issue3065_event_control_dynamic_index ivltests gold=issue3065_event_control_dynamic_index.gold
+issue3065_event_control_dynamic_index_2023 normal,-g2023,-s,issue3065_event_control_dynamic_index ivltests gold=issue3065_event_control_dynamic_index.gold

@@ -1,0 +1,2 @@
+PASS: dynamic clocking index freeze
+./ivltests/issue3065_clocking_dynamic_index.sv:81: $finish called at 76000 (1ps)

@@ -819,6 +819,7 @@ extern bool of_WAIT_OBJ_EXPR_EDGE(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_RETURN(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_SAVE_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_LOAD_VEC4(vthread_t thr, vvp_code_t code);
+extern bool of_EVENT_EXPR_FREEZE_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_SAVE_OBJECT(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_LOAD_OBJECT(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_EXPR_WATCH_TRIGGERED(vthread_t thr, vvp_code_t code);
