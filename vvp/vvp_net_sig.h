@@ -41,6 +41,19 @@ class vvp_assoc_base;
 
 class __vpiScope;
 
+/* IEEE 1800-2017 §6.12/§6.12.2 (and 1800-2023 §6.12/§6.12.1): a
+   shortreal holds binary32 precision. Every conversion to shortreal
+   — assignment, receive, force — rounds the value to the nearest
+   32-bit float and delivers it back as a double. The plain float
+   cast performs IEEE round-to-nearest-even, so signed zeros,
+   subnormals, infinities and NaN classification are preserved,
+   finite values above the binary32 overflow boundary become
+   infinity, and values just below it stay finite. */
+inline double vvp_round_real_binary32(double value)
+{
+      return static_cast<double>(static_cast<float>(value));
+}
+
 /* vvp_fun_signal
  * This node is the place holder in a vvp network for signals,
  * including nets of various sort. The output from a signal follows
@@ -230,6 +243,11 @@ class vvp_fun_signal_real : public vvp_fun_signal_base {
 
 	// Get information about the vector value.
       virtual double real_unfiltered_value() const = 0;
+
+	/* True when this signal stores binary32 (shortreal) precision,
+	   IEEE 1800 §6.12. Paths that bypass recv_real (force, static
+	   call overlays) use this to apply the same conversion. */
+      virtual bool real_binary32() const { return false; }
 };
 
 /*
@@ -238,7 +256,7 @@ class vvp_fun_signal_real : public vvp_fun_signal_base {
 class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
 
     public:
-      explicit vvp_fun_signal_real_sa();
+      explicit vvp_fun_signal_real_sa(bool binary32 = false);
 
       void recv_real(vvp_net_ptr_t port, double bit,
                      vvp_context_t) override;
@@ -246,8 +264,11 @@ class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
 	// Get information about the vector value.
       double real_unfiltered_value() const override;
 
+      bool real_binary32() const override { return f32_; }
+
     private:
       double bits_;
+      bool f32_;
 };
 
 /*
@@ -257,7 +278,7 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
 
     public:
       vvp_net_fun_t*automatic_fun() override { return this; }
-      explicit vvp_fun_signal_real_aa();
+      explicit vvp_fun_signal_real_aa(bool binary32 = false);
       ~vvp_fun_signal_real_aa() override;
 
       void alloc_instance(vvp_context_t context) override;
@@ -280,6 +301,8 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
       double real_value() const override;
       void get_signal_value(struct t_vpi_value*vp) override;
 
+      bool real_binary32() const override { return f32_; }
+
     public: // These objects are only permallocated.
       static void* operator new(std::size_t size);
       static void operator delete(void*obj);
@@ -287,6 +310,7 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
     private:
       __vpiScope*context_scope_;
       unsigned context_idx_;
+      bool f32_;
 };
 
 

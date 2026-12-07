@@ -26088,6 +26088,15 @@ bool vthread_s::static_call_overlay_load_real(__vpiHandle*handle,
 
 bool vthread_s::static_call_overlay_store_real(vvp_net_t*net, double value)
 {
+	/* This path bypasses the receive functor, so a binary32
+	   (shortreal, IEEE 1800 §6.12) static formal needs the same
+	   destination conversion here before the value is staged. */
+      if (net && net->fun) {
+	    if (vvp_fun_signal_real*srf = net->fun->as_signal_real()) {
+		  if (srf->real_binary32())
+			value = vvp_round_real_binary32(value);
+	    }
+      }
       static_formal_snapshot_s*save = static_call_overlay_(
             STATIC_FORMAL_REAL, net, true);
       if (!save)
