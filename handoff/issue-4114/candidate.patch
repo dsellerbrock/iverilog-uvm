@@ -1,0 +1,400 @@
+diff --git a/ivtest/gold/issue4114_dup-iverilog-stderr.gold b/ivtest/gold/issue4114_dup-iverilog-stderr.gold
+new file mode 100644
+index 00000000..9c295bdc
+--- /dev/null
++++ b/ivtest/gold/issue4114_dup-iverilog-stderr.gold
+@@ -0,0 +1,4 @@
++./ivltests/issue4114/dup_src.v:8: error: 'bus' has already been declared in this scope.
++./ivltests/issue4114/dup_src.v:4:      : It was declared here as an interface.
++./ivltests/issue4114/dup_src.v:10: error: Module bus was already declared here: ./ivltests/issue4114/dup_src.v:4
++
+diff --git a/ivtest/ivltests/issue4114/a_bus.v b/ivtest/ivltests/issue4114/a_bus.v
+new file mode 100644
+index 00000000..b87d89d7
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/a_bus.v
+@@ -0,0 +1,4 @@
++// IEEE 1800-2017/2023 33.2.1: an interface declaration in library a.
++interface bus;
++  logic [7:0] w;
++endinterface
+diff --git a/ivtest/ivltests/issue4114/b_bus.v b/ivtest/ivltests/issue4114/b_bus.v
+new file mode 100644
+index 00000000..f5a732df
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/b_bus.v
+@@ -0,0 +1,5 @@
++// IEEE 1800-2017/2023 33.2.1: the same interface name in library b,
++// with a different member width.
++interface bus;
++  logic [15:0] w;
++endinterface
+diff --git a/ivtest/ivltests/issue4114/dup_src.v b/ivtest/ivltests/issue4114/dup_src.v
+new file mode 100644
+index 00000000..c33ae5d3
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/dup_src.v
+@@ -0,0 +1,10 @@
++// Issue #4114 (part 1/4 of #3421): the same interface declared twice in
++// one library must keep the settled duplicate-definition error (IEEE
++// 1800 25.3/33.3.1); the second spelling lexes as TYPE_IDENTIFIER.
++interface bus;
++  logic [7:0] w;
++endinterface
++
++interface bus;
++  logic [15:0] w;
++endinterface
+diff --git a/ivtest/ivltests/issue4114/issue4114_2017.v b/ivtest/ivltests/issue4114/issue4114_2017.v
+new file mode 100644
+index 00000000..e334141c
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_2017.v
+@@ -0,0 +1,22 @@
++// Issue #4114 (part 1/4 of #3421), IEEE 1800-2017/2023 25.3, 33.2.1,
++// 33.3.1 and 33.4.1: two libraries each declare an interface named
++// bus; the lexer classifies the second declaration and the config's
++// a.bus/b.bus cell spellings as TYPE_IDENTIFIER. Explicit instance
++// rules bind each instance to its library; assert both widths.
++module top;
++   bus i8();
++   bus i16();
++   initial begin
++      #1;
++      if ($bits(i8.w) !== 8 || $bits(i16.w) !== 16)
++	$display("FAILED: widths %0d %0d", $bits(i8.w), $bits(i16.w));
++      else
++	$display("PASSED");
++   end
++endmodule
++
++config cfg;
++   design top;
++   instance top.i8 use a.bus;
++   instance top.i16 use b.bus;
++endconfig
+diff --git a/ivtest/ivltests/issue4114/issue4114_2023.v b/ivtest/ivltests/issue4114/issue4114_2023.v
+new file mode 100644
+index 00000000..e334141c
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_2023.v
+@@ -0,0 +1,22 @@
++// Issue #4114 (part 1/4 of #3421), IEEE 1800-2017/2023 25.3, 33.2.1,
++// 33.3.1 and 33.4.1: two libraries each declare an interface named
++// bus; the lexer classifies the second declaration and the config's
++// a.bus/b.bus cell spellings as TYPE_IDENTIFIER. Explicit instance
++// rules bind each instance to its library; assert both widths.
++module top;
++   bus i8();
++   bus i16();
++   initial begin
++      #1;
++      if ($bits(i8.w) !== 8 || $bits(i16.w) !== 16)
++	$display("FAILED: widths %0d %0d", $bits(i8.w), $bits(i16.w));
++      else
++	$display("PASSED");
++   end
++endmodule
++
++config cfg;
++   design top;
++   instance top.i8 use a.bus;
++   instance top.i16 use b.bus;
++endconfig
+diff --git a/ivtest/ivltests/issue4114/issue4114_dup_2017.v b/ivtest/ivltests/issue4114/issue4114_dup_2017.v
+new file mode 100644
+index 00000000..b0c06637
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_dup_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4114/dup_src.v"
+diff --git a/ivtest/ivltests/issue4114/issue4114_dup_2023.v b/ivtest/ivltests/issue4114/issue4114_dup_2023.v
+new file mode 100644
+index 00000000..b0c06637
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_dup_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4114/dup_src.v"
+diff --git a/ivtest/ivltests/issue4114/issue4114_rev_2017.v b/ivtest/ivltests/issue4114/issue4114_rev_2017.v
+new file mode 100644
+index 00000000..e334141c
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_rev_2017.v
+@@ -0,0 +1,22 @@
++// Issue #4114 (part 1/4 of #3421), IEEE 1800-2017/2023 25.3, 33.2.1,
++// 33.3.1 and 33.4.1: two libraries each declare an interface named
++// bus; the lexer classifies the second declaration and the config's
++// a.bus/b.bus cell spellings as TYPE_IDENTIFIER. Explicit instance
++// rules bind each instance to its library; assert both widths.
++module top;
++   bus i8();
++   bus i16();
++   initial begin
++      #1;
++      if ($bits(i8.w) !== 8 || $bits(i16.w) !== 16)
++	$display("FAILED: widths %0d %0d", $bits(i8.w), $bits(i16.w));
++      else
++	$display("PASSED");
++   end
++endmodule
++
++config cfg;
++   design top;
++   instance top.i8 use a.bus;
++   instance top.i16 use b.bus;
++endconfig
+diff --git a/ivtest/ivltests/issue4114/issue4114_rev_2023.v b/ivtest/ivltests/issue4114/issue4114_rev_2023.v
+new file mode 100644
+index 00000000..e334141c
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/issue4114_rev_2023.v
+@@ -0,0 +1,22 @@
++// Issue #4114 (part 1/4 of #3421), IEEE 1800-2017/2023 25.3, 33.2.1,
++// 33.3.1 and 33.4.1: two libraries each declare an interface named
++// bus; the lexer classifies the second declaration and the config's
++// a.bus/b.bus cell spellings as TYPE_IDENTIFIER. Explicit instance
++// rules bind each instance to its library; assert both widths.
++module top;
++   bus i8();
++   bus i16();
++   initial begin
++      #1;
++      if ($bits(i8.w) !== 8 || $bits(i16.w) !== 16)
++	$display("FAILED: widths %0d %0d", $bits(i8.w), $bits(i16.w));
++      else
++	$display("PASSED");
++   end
++endmodule
++
++config cfg;
++   design top;
++   instance top.i8 use a.bus;
++   instance top.i16 use b.bus;
++endconfig
+diff --git a/ivtest/ivltests/issue4114/lib.map b/ivtest/ivltests/issue4114/lib.map
+new file mode 100644
+index 00000000..71f2a0c9
+--- /dev/null
++++ b/ivtest/ivltests/issue4114/lib.map
+@@ -0,0 +1,4 @@
++// IEEE 1800-2023 33.3.1: libraries a and b each hold an interface
++// named bus (issue #4114, part 1/4 of #3421).
++library a a_bus.v;
++library b b_bus.v;
+diff --git a/ivtest/regress-sv.list b/ivtest/regress-sv.list
+index ad44330a..614318d9 100644
+--- a/ivtest/regress-sv.list
++++ b/ivtest/regress-sv.list
+@@ -7492,3 +7492,11 @@ issue4047_select_error_2017 CE,-g2017,-s,issue4047_select_error ivltests gold=is
+ issue4047_select_error_2023 CE,-g2023,-s,issue4047_select_error ivltests gold=issue4047_select_error.gold
+ issue4047_port_error_2017 CE,-g2017,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
+ issue4047_port_error_2023 CE,-g2023,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
++# IEEE 1800-2017/2023 25.3/33.2.1/33.3.1/33.4.1: same-named interface cells
++# in different libraries; config cell spellings after the declarations.
++issue4114_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114
++issue4114_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114
++issue4114_rev_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/b_bus.v,-livltests/issue4114/a_bus.v ivltests/issue4114
++issue4114_rev_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/b_bus.v,-livltests/issue4114/a_bus.v ivltests/issue4114
++issue4114_dup_2017 CE,-g2017 ivltests/issue4114 gold=issue4114_dup.gold
++issue4114_dup_2023 CE,-g2023 ivltests/issue4114 gold=issue4114_dup.gold
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..0b83b773 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -8385,3 +8385,9 @@ issue4047_select_error_2017 vvp_tests/issue4047_select_error_2017.json
+ issue4047_select_error_2023 vvp_tests/issue4047_select_error_2023.json
+ issue4047_port_error_2017 vvp_tests/issue4047_port_error_2017.json
+ issue4047_port_error_2023 vvp_tests/issue4047_port_error_2023.json
++issue4114_2017 vvp_tests/issue4114_2017.json
++issue4114_2023 vvp_tests/issue4114_2023.json
++issue4114_rev_2017 vvp_tests/issue4114_rev_2017.json
++issue4114_rev_2023 vvp_tests/issue4114_rev_2023.json
++issue4114_dup_2017 vvp_tests/issue4114_dup_2017.json
++issue4114_dup_2023 vvp_tests/issue4114_dup_2023.json
+diff --git a/ivtest/vvp_tests/issue4114_2017.json b/ivtest/vvp_tests/issue4114_2017.json
+new file mode 100644
+index 00000000..9214c025
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_2017.json
+@@ -0,0 +1,11 @@
++{
++    "type": "normal",
++    "source": "issue4114/issue4114_2017.v",
++    "iverilog-args": [
++        "-g2017",
++        "-s", "cfg",
++        "--libmap=ivltests/issue4114/lib.map",
++        "-livltests/issue4114/a_bus.v",
++        "-livltests/issue4114/b_bus.v"
++    ]
++}
+diff --git a/ivtest/vvp_tests/issue4114_2023.json b/ivtest/vvp_tests/issue4114_2023.json
+new file mode 100644
+index 00000000..5a59e73a
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_2023.json
+@@ -0,0 +1,11 @@
++{
++    "type": "normal",
++    "source": "issue4114/issue4114_2023.v",
++    "iverilog-args": [
++        "-g2023",
++        "-s", "cfg",
++        "--libmap=ivltests/issue4114/lib.map",
++        "-livltests/issue4114/a_bus.v",
++        "-livltests/issue4114/b_bus.v"
++    ]
++}
+diff --git a/ivtest/vvp_tests/issue4114_dup_2017.json b/ivtest/vvp_tests/issue4114_dup_2017.json
+new file mode 100644
+index 00000000..05937fa4
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_dup_2017.json
+@@ -0,0 +1,8 @@
++{
++    "type": "CE",
++    "source": "issue4114/issue4114_dup_2017.v",
++    "iverilog-args": [
++        "-g2017"
++    ],
++    "gold": "issue4114_dup"
++}
+diff --git a/ivtest/vvp_tests/issue4114_dup_2023.json b/ivtest/vvp_tests/issue4114_dup_2023.json
+new file mode 100644
+index 00000000..663c994e
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_dup_2023.json
+@@ -0,0 +1,8 @@
++{
++    "type": "CE",
++    "source": "issue4114/issue4114_dup_2023.v",
++    "iverilog-args": [
++        "-g2023"
++    ],
++    "gold": "issue4114_dup"
++}
+diff --git a/ivtest/vvp_tests/issue4114_rev_2017.json b/ivtest/vvp_tests/issue4114_rev_2017.json
+new file mode 100644
+index 00000000..35d58477
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_rev_2017.json
+@@ -0,0 +1,11 @@
++{
++    "type": "normal",
++    "source": "issue4114/issue4114_rev_2017.v",
++    "iverilog-args": [
++        "-g2017",
++        "-s", "cfg",
++        "--libmap=ivltests/issue4114/lib.map",
++        "-livltests/issue4114/b_bus.v",
++        "-livltests/issue4114/a_bus.v"
++    ]
++}
+diff --git a/ivtest/vvp_tests/issue4114_rev_2023.json b/ivtest/vvp_tests/issue4114_rev_2023.json
+new file mode 100644
+index 00000000..c0a8ead8
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4114_rev_2023.json
+@@ -0,0 +1,11 @@
++{
++    "type": "normal",
++    "source": "issue4114/issue4114_rev_2023.v",
++    "iverilog-args": [
++        "-g2023",
++        "-s", "cfg",
++        "--libmap=ivltests/issue4114/lib.map",
++        "-livltests/issue4114/b_bus.v",
++        "-livltests/issue4114/a_bus.v"
++    ]
++}
+diff --git a/parse.y b/parse.y
+index 879e38e6..9dadab3a 100644
+--- a/parse.y
++++ b/parse.y
+@@ -13543,6 +13543,21 @@ lib_cell_id
+ 	delete[] $1;
+ 	delete[] $3;
+       }
++  /* IEEE 1800-2017/2023 33.4.1: a config cell name may spell a cell
++     whose name a previously declared interface also uses; the lexer
++     then reports TYPE_IDENTIFIER. */
++  | TYPE_IDENTIFIER
++      { $$ = new std::list<perm_string>;
++	$$->push_back(lex_strings.make($1.text));
++	delete[] $1.text;
++      }
++  | IDENTIFIER '.' TYPE_IDENTIFIER
++      { $$ = new std::list<perm_string>;
++	$$->push_back(lex_strings.make($1));
++	$$->push_back(lex_strings.make($3.text));
++	delete[] $1;
++	delete[] $3.text;
++      }
+   ;
+ 
+ list_of_libraries
+@@ -18088,6 +18103,11 @@ module_start
+ module_identifier
+   : IDENTIFIER { $$ = $1; }
+   | PACKAGE_IDENTIFIER { $$ = dup_cstr($1->pscope_name().str()); }
++  /* IEEE 1800-2017/2023 25.3, 33.3.1: an interface declaration also
++     declares a type, so the lexer classifies a second same-named
++     interface spelling as TYPE_IDENTIFIER. It remains a valid
++     design-unit name in a declaration. */
++  | TYPE_IDENTIFIER { $$ = $1.text; }
+   ;
+ 
+ module_end
+diff --git a/tests/issue4114_config_cell_test.sv b/tests/issue4114_config_cell_test.sv
+new file mode 100644
+index 00000000..429a8dfa
+--- /dev/null
++++ b/tests/issue4114_config_cell_test.sv
+@@ -0,0 +1,30 @@
++// Issue #4114 (part 1/4 of #3421): after an interface declaration, the
++// lexer classifies the interface name as TYPE_IDENTIFIER. A config
++// written after the declaration must still accept that spelling as a
++// cell name (IEEE 1800-2017/2023 33.4.1 lib_cell_id).
++//
++// Pre-fix: parse.y lib_cell_id accepted only IDENTIFIER, so
++// `cell bus use bus;` was a syntax error.
++`timescale 1ns/1ps
++
++interface bus;
++  logic [7:0] w;
++endinterface
++
++module top;
++  bus i();
++  initial begin
++    #1;
++    if ($bits(i.w) !== 8) begin
++      $display("FAIL: width %0d", $bits(i.w));
++      $finish;
++    end
++    $display("PASS: width %0d", $bits(i.w));
++  end
++endmodule
++
++config cfg;
++  design work.top;
++  cell bus use bus;
++  instance top.i use work.bus;
++endconfig
+diff --git a/tests/negative/issue4114_interface_duplicate.sv b/tests/negative/issue4114_interface_duplicate.sv
+new file mode 100644
+index 00000000..4667419d
+--- /dev/null
++++ b/tests/negative/issue4114_interface_duplicate.sv
+@@ -0,0 +1,11 @@
++// NEG-DIAG: Module bus was already declared
++// Issue #4114 (part 1/4 of #3421): the second `interface bus` is lexed
++// as TYPE_IDENTIFIER and must reach the duplicate-definition check
++// instead of failing as a syntax error (IEEE 1800 25.3/33.3.1).
++interface bus;
++  logic [7:0] w;
++endinterface
++
++interface bus;
++  logic [15:0] w;
++endinterface
