@@ -1,0 +1,1244 @@
+diff --git a/elab_expr.cc b/elab_expr.cc
+index 9905445b..ff38c357 100644
+--- a/elab_expr.cc
++++ b/elab_expr.cc
+@@ -10624,13 +10624,20 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
+ 	   signedness -- it is x, read one region earlier. The argument has
+ 	   to be width-tested here or elaborate_sfunc_ would size the call
+ 	   from an expr_width() of 0 and produce a zero-width read. */
+-      if (name=="$ivl_clocking_sample") {
++      if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
++	  || name=="$ivl_global_past_current" || name=="$ivl_global_past_default"
++	  || name=="$ivl_global_past_read" || name=="$ivl_global_past_value") {
+ 	    if (parms_.empty() || parms_[0].parm == 0)
+ 		  return 0;
+ 	    PExpr *expr = parms_[0].parm;
+-	    expr_width_  = expr->test_width(des, scope, mode);
++	    const bool outer_sample = elaborating_sampled_operand;
++	    if (name != "$ivl_clocking_sample") elaborating_sampled_operand = true;
++	    width_mode_t arg_mode = SIZED;
++	    const bool past_value = name == "$ivl_global_past_value";
++	    expr_width_  = expr->test_width(des, scope, past_value ? arg_mode : mode);
++	    elaborating_sampled_operand = outer_sample;
+ 	    expr_type_   = expr->expr_type();
+-	    min_width_   = expr->min_width();
++	    min_width_   = past_value ? expr_width_ : expr->min_width();
+ 	    signed_flag_ = expr->has_sign();
+ 	    return expr_width_;
+       }
+@@ -14145,12 +14152,70 @@ static NetESFunc* sampled_context_(const char*name, NetExpr*operand,
+       return marker;
+ }
+ 
++static bool global_past_triggered_(const NetExpr*expr)
++{
++      const auto*call = dynamic_cast<const NetESFunc*>(expr);
++      if (!call) return false;
++      const char*name = call->name();
++      return strcmp(name, "$ivl_event_method$triggered") == 0
++	  || strcmp(name, "$ivl_event_method$triggered_arr") == 0
++	  || strcmp(name, "$ivl_class_event_method$triggered") == 0;
++}
++
++static bool global_past_active_free_(const NetExpr*expr)
++{
++      while (const auto*sel = dynamic_cast<const NetESelect*>(expr))
++	    expr = sel->sub_expr();
++      const auto*sig = dynamic_cast<const NetESignal*>(expr);
++      return sig && sig->sig()->attribute(
++	    perm_string::literal("_ivl_active_free_checker_var")).len() != 0;
++}
++
+ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+                                           unsigned expr_wid,
+                                           unsigned flags) const
+ {
+       perm_string name = peek_tail_name(path_);
+ 
++      if (name == "$ivl_global_past_read" || name == "$ivl_global_past_default"
++	  || name == "$ivl_global_past_value") {
++	    const size_t count = name == "$ivl_global_past_read" ? 2 : 1;
++	    if (parms_.size() != count || !parms_[0].parm
++		|| (count == 2 && !parms_[1].parm)) {
++		  cerr << get_fileline() << ": error: invalid global past operand." << endl;
++		  des->errors += 1;
++		  return nullptr;
++	    }
++	    PExpr*arg = parms_[0].parm;
++	    unique_ptr<NetExpr>value(arg->elaborate_expr(des, scope, arg->expr_width(),
++						     flags & ~SYS_TASK_ARG));
++	    if (!value) return nullptr;
++	    if (name == "$ivl_global_past_value") {
++		  if (type_is_vectorable(value->expr_type()) && expr_wid != value->expr_width())
++			return cast_to_width_(value.release(), expr_wid);
++		  return value.release();
++	    }
++	    if (name == "$ivl_global_past_default") {
++		  if (global_past_triggered_(value.get())) {
++			NetEConst*zero = new NetEConst(verinum(verinum::V0));
++			zero->set_line(*this);
++			return zero;
++		  }
++		  return value.release();
++	    }
++	    NetExpr*key = elab_and_eval(des, scope, parms_[1].parm, -1);
++	    if (!key) return nullptr;
++	    NetESFunc*read = value->net_type()
++		  ? new NetESFunc(name, value->net_type(), 1, value->expr_type())
++		  : new NetESFunc(name, value->expr_type(), value->expr_width(), 1);
++	    read->set_line(*this);
++	    read->cast_signed(value->has_sign());
++	    read->parm(0, key);
++	    if (type_is_vectorable(read->expr_type()) && expr_wid != read->expr_width())
++		  return cast_to_width_(read, expr_wid);
++	    return read;
++      }
++
+       if (name == "$sampled") {
+ 	    if (parms_.size() != 1 || !parms_[0].parm || !parms_[0].name.nil()) {
+ 		  width_mode_t mode = SIZED;
+@@ -14439,7 +14504,8 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+ 	   a 32-bit-wide expression with nothing to pad it: the store then
+ 	   tripped `val_size >= wid' in of_STORE_VEC4. Type it from the
+ 	   argument and let cast_to_width_ adapt it to the context. */
+-      if (name=="$ivl_clocking_sample") {
++      if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
++	  || name=="$ivl_global_past_current") {
+ 	    if ((parms_.size() != 1) || !parms_[0].parm) {
+ 		  cerr << get_fileline() << ": error: The " << name
+ 		       << " function takes exactly one(1) argument." << endl;
+@@ -14447,9 +14513,19 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+ 		  return 0;
+ 	    }
+ 	    PExpr*arg = parms_[0].parm;
++	    const bool global = name != "$ivl_clocking_sample";
+ 	    NetExpr*sub = arg->elaborate_expr(des, scope, arg->expr_width(),
+-					      flags);
++					      global ? flags & ~SYS_TASK_ARG : flags);
+ 	    if (sub == 0) return 0;
++	    const perm_string sample_name = perm_string::literal("$ivl_clocking_sample");
++	    if (global && (global_past_triggered_(sub) || global_past_active_free_(sub))) {
++		  if (name == "$ivl_global_past_source")
++			sub = sampled_context_("$ivl_global_past_postponed", sub, *this);
++		  if (type_is_vectorable(sub->expr_type()) && expr_wid != sub->expr_width()
++		      && name == "$ivl_global_past_current")
++			return cast_to_width_(sub, expr_wid);
++		  return sub;
++	    }
+ 
+ 	      /* §16.6 prohibits these operand kinds outright. They cannot be
+ 		made conforming by the live-read fallback below. */
+@@ -14522,8 +14598,8 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+ 		  if (sample_source && fixed_indices) {
+ 			NetExpr*inner = sample_source->dup_expr();
+ 			NetESFunc*bfun = inner->net_type()
+-			      ? new NetESFunc(name, inner->net_type(), 1)
+-			      : new NetESFunc(name, inner->expr_type(),
++			      ? new NetESFunc(sample_name, inner->net_type(), 1)
++			      : new NetESFunc(sample_name, inner->expr_type(),
+ 						 inner->expr_width(), 1);
+ 			bfun->set_line(*this);
+ 			bfun->cast_signed(inner->has_sign());
+@@ -14582,6 +14658,14 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+ 	    if (!samplable) {
+ 		  if (dynamic_cast<NetEConst*>(sub) == 0
+ 		      && dynamic_cast<NetECReal*>(sub) == 0) {
++			if (global) {
++			      cerr << get_fileline() << ": sorry: this global past operand "
++				   << "cannot be sampled in the Preponed region "
++				   << "(IEEE 1800-2017/2023 16.5.1)." << endl;
++			      des->errors += 1;
++			      delete sub;
++			      return nullptr;
++			}
+ 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(arg)) {
+ 			      if (id->path().lookup_scope) {
+ 				    cerr << get_fileline() << ": sorry: this checker actual "
+@@ -14602,14 +14686,15 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
+ 		       to: cast_to_width_ would wrap it in a NetESelect, and
+ 		       draw_select_real asserts on a select whose signal is
+ 		       not a darray. Hand the argument back untouched. */
+-		  if (sub->expr_type() == IVL_VT_REAL)
++		  if (sub->expr_type() == IVL_VT_REAL
++		      || (global && !type_is_vectorable(sub->expr_type())))
+ 			return sub;
+ 		  return cast_to_width_(sub, expr_wid);
+ 	    }
+ 
+ 	    NetESFunc*fun = sub->net_type()
+-		  ? new NetESFunc(name, sub->net_type(), 1)
+-		  : new NetESFunc(name, sub->expr_type(), sub->expr_width(), 1);
++		  ? new NetESFunc(sample_name, sub->net_type(), 1)
++		  : new NetESFunc(sample_name, sub->expr_type(), sub->expr_width(), 1);
+ 	    fun->set_line(*this);
+ 	    fun->cast_signed(sub->has_sign());
+ 	    fun->parm(0, sub);
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..734a0e54 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -5203,6 +5203,13 @@ static bool expr_has_user_function_call_(const NetExpr*expr)
+       return any_expr_child_(expr, expr_has_user_function_call_);
+ }
+ 
++static bool expr_has_global_past_read_(const NetExpr*expr)
++{
++      const auto*call = dynamic_cast<const NetESFunc*>(expr);
++      return (call && strcmp(call->name(), "$ivl_global_past_read") == 0)
++	  || any_expr_child_(expr, expr_has_global_past_read_);
++}
++
+ static bool expr_has_function_call_(const NetExpr*expr)
+ {
+       return dynamic_cast<const NetEUFunc*>(expr)
+@@ -6206,7 +6213,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
+       }
+ 
+       bool call_rhs = use_contassign_rhs_evaluator_(des, lval)
+-	    && expr_has_user_function_call_(rval_expr);
++	    && (expr_has_user_function_call_(rval_expr)
++		|| expr_has_global_past_read_(rval_expr));
+       unsigned errors_before_rhs = des->errors;
+       NetNet*rval = call_rhs
+ 	    ? elaborate_contassign_call_rhs_(des, scope, lval, rval_expr)
+diff --git a/ivtest/gold/gclk_postponed_history-vvp-stdout.gold b/ivtest/gold/gclk_postponed_history-vvp-stdout.gold
+new file mode 100644
+index 00000000..fbb22097
+--- /dev/null
++++ b/ivtest/gold/gclk_postponed_history-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS: global past retains Postponed triggered operands
+diff --git a/ivtest/gold/gclk_postponed_history.gold b/ivtest/gold/gclk_postponed_history.gold
+new file mode 100644
+index 00000000..fbb22097
+--- /dev/null
++++ b/ivtest/gold/gclk_postponed_history.gold
+@@ -0,0 +1 @@
++PASS: global past retains Postponed triggered operands
+diff --git a/ivtest/gold/gclk_postponed_matched_fail-iverilog-stderr.gold b/ivtest/gold/gclk_postponed_matched_fail-iverilog-stderr.gold
+new file mode 100644
+index 00000000..c38572ad
+--- /dev/null
++++ b/ivtest/gold/gclk_postponed_matched_fail-iverilog-stderr.gold
+@@ -0,0 +1 @@
++ivltests/gclk_postponed_matched_fail.sv:7: error: sequence matched is not allowed in a past sampled value function (IEEE 1800-2017/2023 16.9.3).
+diff --git a/ivtest/gold/gclk_postponed_matched_fail.gold b/ivtest/gold/gclk_postponed_matched_fail.gold
+new file mode 100644
+index 00000000..1c4f0540
+--- /dev/null
++++ b/ivtest/gold/gclk_postponed_matched_fail.gold
+@@ -0,0 +1 @@
++./ivltests/gclk_postponed_matched_fail.sv:7: error: sequence matched is not allowed in a past sampled value function (IEEE 1800-2017/2023 16.9.3).
+diff --git a/ivtest/ivltests/gclk_postponed_history_2017.v b/ivtest/ivltests/gclk_postponed_history_2017.v
+new file mode 100644
+index 00000000..cb81f272
+--- /dev/null
++++ b/ivtest/ivltests/gclk_postponed_history_2017.v
+@@ -0,0 +1 @@
++`include "../tests/gclk_postponed_history_test.sv"
+diff --git a/ivtest/ivltests/gclk_postponed_history_2023.v b/ivtest/ivltests/gclk_postponed_history_2023.v
+new file mode 100644
+index 00000000..cb81f272
+--- /dev/null
++++ b/ivtest/ivltests/gclk_postponed_history_2023.v
+@@ -0,0 +1 @@
++`include "../tests/gclk_postponed_history_test.sv"
+diff --git a/ivtest/ivltests/gclk_postponed_matched_fail.sv b/ivtest/ivltests/gclk_postponed_matched_fail.sv
+new file mode 100644
+index 00000000..7e4eb1f7
+--- /dev/null
++++ b/ivtest/ivltests/gclk_postponed_matched_fail.sv
+@@ -0,0 +1,8 @@
++module gclk_postponed_matched_fail;
++  bit clk;
++  global clocking gclk @(posedge clk); endclocking
++  sequence s;
++    @(posedge clk) 1'b1;
++  endsequence
++  initial $display("%b", $past_gclk(1'b0 || s.matched));
++endmodule
+diff --git a/ivtest/ivltests/gclk_postponed_matched_fail_2017.v b/ivtest/ivltests/gclk_postponed_matched_fail_2017.v
+new file mode 100644
+index 00000000..90ce4c11
+--- /dev/null
++++ b/ivtest/ivltests/gclk_postponed_matched_fail_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/gclk_postponed_matched_fail.sv"
+diff --git a/ivtest/ivltests/gclk_postponed_matched_fail_2023.v b/ivtest/ivltests/gclk_postponed_matched_fail_2023.v
+new file mode 100644
+index 00000000..90ce4c11
+--- /dev/null
++++ b/ivtest/ivltests/gclk_postponed_matched_fail_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/gclk_postponed_matched_fail.sv"
+diff --git a/ivtest/regress-gclk-postponed-legacy.list b/ivtest/regress-gclk-postponed-legacy.list
+new file mode 100644
+index 00000000..79726dbe
+--- /dev/null
++++ b/ivtest/regress-gclk-postponed-legacy.list
+@@ -0,0 +1,4 @@
++gclk_postponed_history_2017 normal,-g2017,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
++gclk_postponed_history_2023 normal,-g2023,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
++gclk_postponed_matched_fail_2017 CE,-g2017 ivltests gold=gclk_postponed_matched_fail.gold
++gclk_postponed_matched_fail_2023 CE,-g2023 ivltests gold=gclk_postponed_matched_fail.gold
+diff --git a/ivtest/regress-gclk-postponed-vvp.list b/ivtest/regress-gclk-postponed-vvp.list
+new file mode 100644
+index 00000000..ad362e4b
+--- /dev/null
++++ b/ivtest/regress-gclk-postponed-vvp.list
+@@ -0,0 +1,4 @@
++gclk_postponed_history_2017 vvp_tests/gclk_postponed_history_2017.json
++gclk_postponed_history_2023 vvp_tests/gclk_postponed_history_2023.json
++gclk_postponed_matched_fail_2017 vvp_tests/gclk_postponed_matched_fail_2017.json
++gclk_postponed_matched_fail_2023 vvp_tests/gclk_postponed_matched_fail_2023.json
+diff --git a/ivtest/regress-sv.list b/ivtest/regress-sv.list
+index ad44330a..0b4067ad 100644
+--- a/ivtest/regress-sv.list
++++ b/ivtest/regress-sv.list
+@@ -7492,3 +7492,9 @@ issue4047_select_error_2017 CE,-g2017,-s,issue4047_select_error ivltests gold=is
+ issue4047_select_error_2023 CE,-g2023,-s,issue4047_select_error ivltests gold=issue4047_select_error.gold
+ issue4047_port_error_2017 CE,-g2017,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
+ issue4047_port_error_2023 CE,-g2023,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
++
++# Global past history for Postponed operands (IEEE 1800 16.5.1, 16.9.4).
++gclk_postponed_history_2017 normal,-g2017,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
++gclk_postponed_history_2023 normal,-g2023,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
++gclk_postponed_matched_fail_2017 CE,-g2017 ivltests gold=gclk_postponed_matched_fail.gold
++gclk_postponed_matched_fail_2023 CE,-g2023 ivltests gold=gclk_postponed_matched_fail.gold
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..ecdc2453 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -7283,6 +7283,10 @@ issue712_past_gclk_2017 vvp_tests/issue712_past_gclk_2017.json
+ issue712_past_gclk_no_global_fail_2017 vvp_tests/issue712_past_gclk_no_global_fail_2017.json
+ issue712_past_gclk_2023 vvp_tests/issue712_past_gclk_2023.json
+ issue712_past_gclk_no_global_fail_2023 vvp_tests/issue712_past_gclk_no_global_fail_2023.json
++gclk_postponed_history_2017 vvp_tests/gclk_postponed_history_2017.json
++gclk_postponed_history_2023 vvp_tests/gclk_postponed_history_2023.json
++gclk_postponed_matched_fail_2017 vvp_tests/gclk_postponed_matched_fail_2017.json
++gclk_postponed_matched_fail_2023 vvp_tests/gclk_postponed_matched_fail_2023.json
+ issue1190_endpoint_variable_length_2017 vvp_tests/issue1190_endpoint_variable_length_2017.json
+ issue1190_endpoint_empty_inferred_2017 vvp_tests/issue1190_endpoint_empty_inferred_2017.json
+ issue1190_endpoint_variable_length_2023 vvp_tests/issue1190_endpoint_variable_length_2023.json
+diff --git a/ivtest/vvp_tests/gclk_postponed_history_2017.json b/ivtest/vvp_tests/gclk_postponed_history_2017.json
+new file mode 100644
+index 00000000..dc604828
+--- /dev/null
++++ b/ivtest/vvp_tests/gclk_postponed_history_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "gclk_postponed_history_2017.v",
++  "iverilog-args": ["-g2017", "-s", "gclk_postponed_history_test"],
++  "gold": "gclk_postponed_history"
++}
+diff --git a/ivtest/vvp_tests/gclk_postponed_history_2023.json b/ivtest/vvp_tests/gclk_postponed_history_2023.json
+new file mode 100644
+index 00000000..8a98f9cc
+--- /dev/null
++++ b/ivtest/vvp_tests/gclk_postponed_history_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "gclk_postponed_history_2023.v",
++  "iverilog-args": ["-g2023", "-s", "gclk_postponed_history_test"],
++  "gold": "gclk_postponed_history"
++}
+diff --git a/ivtest/vvp_tests/gclk_postponed_matched_fail_2017.json b/ivtest/vvp_tests/gclk_postponed_matched_fail_2017.json
+new file mode 100644
+index 00000000..bb6c9b05
+--- /dev/null
++++ b/ivtest/vvp_tests/gclk_postponed_matched_fail_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "CE",
++  "source": "gclk_postponed_matched_fail.sv",
++  "iverilog-args": ["-g2017"],
++  "gold": "gclk_postponed_matched_fail"
++}
+diff --git a/ivtest/vvp_tests/gclk_postponed_matched_fail_2023.json b/ivtest/vvp_tests/gclk_postponed_matched_fail_2023.json
+new file mode 100644
+index 00000000..01309c55
+--- /dev/null
++++ b/ivtest/vvp_tests/gclk_postponed_matched_fail_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "CE",
++  "source": "gclk_postponed_matched_fail.sv",
++  "iverilog-args": ["-g2023"],
++  "gold": "gclk_postponed_matched_fail"
++}
+diff --git a/pform.cc b/pform.cc
+index 7ddafc73..c6bc1d0f 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -21,6 +21,7 @@
+ # include "config.h"
+ 
+ # include  <algorithm>
++# include  <initializer_list>
+ # include  <cstdarg>
+ # include  "compiler.h"
+ # include  "pform.h"
+@@ -15649,6 +15650,89 @@ struct pform_procedural_sampling_context_t {
+ 
+ static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ = nullptr;
+ 
++/* Global past is evaluated in the reader using independently sampled leaves
++   (16.5.1). A source expression may itself contain sampled select indices. */
++enum class global_past_mode { history, source, current };
++struct global_past_context_t {
++      const struct vlltype&loc;
++      LexicalScope*reader_scope;
++      unsigned inst;
++      unsigned&index;
++      std::vector<Statement*>&init;
++      std::vector<Statement*>&capture;
++      global_past_mode mode;
++};
++static global_past_context_t* global_past_context_ = nullptr;
++
++static bool pform_ident_is_automatic_(LexicalScope*, const PEIdent*);
++static PExpr* sva_expand_sampled_let_(PECallFunction*, bool&);
++
++static PECallFunction* global_past_call_(const char*name, const LineInfo&loc,
++					std::initializer_list<PExpr*>operands)
++{
++      std::list<named_pexpr_t> args;
++      for (PExpr*operand : operands) {
++	    named_pexpr_t arg;
++	    arg.parm = operand;
++	    args.push_back(arg);
++      }
++      auto*call = new PECallFunction(lex_strings.make(name), args);
++      call->set_line(loc);
++      return call;
++}
++
++static PExpr* global_past_leaf_(PExpr*leaf, PExpr*source)
++{
++      if (!source) return nullptr;
++      global_past_context_t&ctx = *global_past_context_;
++      PExpr*type = sva_clone_expr_(leaf);
++      PExpr*initial = sva_clone_expr_(leaf);
++      if (!type || !initial) {
++	    delete type;
++	    delete initial;
++	    delete source;
++	    return nullptr;
++      }
++      perm_string key = sva_make_reg_(ctx.loc, ctx.inst, "gclk_leaf",
++				     ctx.index++, false, false, nullptr, false);
++      auto make_task = [&](const char*name, PExpr*value) {
++	    std::list<named_pexpr_t> args(2);
++	    args.front().parm = sva_id_(ctx.loc, key);
++	    args.back().parm = value;
++	    auto*task = new PCallTask(lex_strings.make(name), args);
++	    task->set_line(*leaf);
++	    return task;
++      };
++      ctx.init.push_back(make_task("$ivl_global_past_seed",
++	    global_past_call_("$ivl_global_past_default", *leaf, {initial})));
++      ctx.capture.push_back(make_task("$ivl_global_past_capture", source));
++      return global_past_call_("$ivl_global_past_read", *leaf,
++			       {type, sva_id_(ctx.loc, key)});
++}
++
++static bool global_past_sequence_matched_(const pform_scoped_name_t&path)
++{
++      if (path.package || path.name.size() != 2
++	  || path.name.back().name != perm_string::literal("matched"))
++	    return false;
++      perm_string name = path.name.front().name;
++      for (LexicalScope*scope = global_past_context_->reader_scope;
++	   dynamic_cast<PBlock*>(scope) || dynamic_cast<PTaskFunc*>(scope);
++	   scope = scope->parent_scope())
++	    if (sva_scope_declares_name_(scope, name)) return false;
++      return sva_in_scope_(sva_module_sequences, name)
++	  || sva_in_scope_(sva_param_sequences, name)
++	  || sva_in_scope_(sva_property_shaped_sequences, name);
++}
++
++static void global_past_matched_error_(const LineInfo&loc)
++{
++      cerr << loc.get_fileline() << ": error: sequence matched is not allowed "
++	   << "in a past sampled value function (IEEE 1800-2017/2023 16.9.3)."
++	   << endl;
++      error_count += 1;
++}
++
+ /* The variables used in the event control of the checker always_ff
+    procedure being lowered (17.5): they are read live, not sampled. */
+ static const std::set<perm_string>* checker_ff_event_names_ = nullptr;
+@@ -15895,6 +15979,25 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 	}
+ 
+       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
++	    if (global_past_context_) {
++		  global_past_context_t&ctx = *global_past_context_;
++		  if (global_past_sequence_matched_(id->path())) {
++			global_past_matched_error_(*id);
++			return nullptr;
++		  }
++		  if (pform_ident_is_automatic_(ctx.reader_scope, id)) {
++			if (ctx.mode == global_past_mode::source) return nullptr;
++			return sva_clone_expr_(id);
++		  }
++		  if (ctx.mode == global_past_mode::history
++		      && !pform_sva_ident_base_is_constant_(id)) {
++			ctx.mode = global_past_mode::source;
++			PExpr*source = sva_wrap_preponed_(id, sampled, live_operands,
++							unsampled_locals);
++			ctx.mode = global_past_mode::history;
++			return global_past_leaf_(id, source);
++		  }
++	    }
+ 	    NetScope*lookup = id->path().lookup_scope;
+ 	    const Module*source_module = lookup
+ 		  ? sva_scope_module_(sva_net_lexical_scope_(lookup))
+@@ -16104,7 +16207,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 		 is subtler: retain the constant base and sample only expressions
+ 		 inside its selects. Sampling the aggregate parameter is both
+ 		 meaningless and illegal for an unpacked array. */
+-	    if (pform_sva_ident_base_is_constant_(id) || checker_free_name_(id)) {
++	    if (pform_sva_ident_base_is_constant_(id)
++		|| (!global_past_context_ && checker_free_name_(id))) {
+ 		  pform_name_t path = id->path().name;
+ 		  if (!sva_wrap_name_indices_(id->path().name, path, sampled,
+ 					      live_operands, unsampled_locals))
+@@ -16139,7 +16243,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 		 carries a select; elaboration lowers a select as the select
+ 		 of the sampled whole signal. A package- or hierarchy-
+ 		 qualified name stays a live read. */
+-	    if ((!lookup && id->path().package) || id->path().name.empty()) {
++	    if ((!lookup && id->path().package && !global_past_context_)
++		|| id->path().name.empty()) {
+ 		  live_operands += 1;
+ 		  return cp;
+ 	    }
+@@ -16172,7 +16277,9 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 	    a0.parm = cp;
+ 	    parms.push_back(a0);
+ 	    PECallFunction*smp = new PECallFunction(
+-		  lex_strings.make("$ivl_clocking_sample"), parms);
++		  lex_strings.make(!global_past_context_ ? "$ivl_clocking_sample"
++		    : global_past_context_->mode == global_past_mode::current
++		    ? "$ivl_global_past_current" : "$ivl_global_past_source"), parms);
+ 	    smp->set_line(*e);
+ 	    sva_note_sampled_name_(sampled, std::move(key), id, std::move(base));
+ 	    return smp;
+@@ -16439,6 +16546,53 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 	   history captures preponed values too, which is what 16.9.3
+ 	   requires. */
+       if (PECallFunction*cf = dynamic_cast<PECallFunction*>(e)) {
++	    if (global_past_context_) {
++		  bool is_let = false;
++		  std::unique_ptr<PExpr>expanded(sva_expand_sampled_let_(cf, is_let));
++		  if (is_let) {
++			static unsigned depth = 0;
++			if (!expanded || depth == 64) return nullptr;
++			++depth;
++			PExpr*result = sva_wrap_preponed_(expanded.get(), sampled,
++							live_operands, unsampled_locals);
++			--depth;
++			return result;
++		  }
++		  if (global_past_sequence_matched_(cf->path())) {
++			global_past_matched_error_(*cf);
++			return nullptr;
++		  }
++		  /* The call spelling of the event's triggered method. Resolve
++		     its event type in elaboration, as for the property spelling.
++		     Keep ordinary event-array indices in the Preponed sample. */
++		  if (!cf->receiver_expr() && cf->path().size() > 1
++		      && cf->get_parms().empty()
++		      && cf->path().back().name == perm_string::literal("triggered")) {
++			global_past_context_t&ctx = *global_past_context_;
++			const auto mode = ctx.mode;
++			if (mode == global_past_mode::history)
++			      ctx.mode = global_past_mode::source;
++			pform_name_t path = cf->path().name;
++			const bool ok = sva_wrap_name_indices_(cf->path().name, path,
++			      sampled, live_operands, unsampled_locals);
++			ctx.mode = mode;
++			if (!ok) return nullptr;
++			const std::list<named_pexpr_t> args;
++			auto*copy = cf->path().package
++			      ? new PECallFunction(cf->path().package, path, args)
++			      : new PECallFunction(path, args);
++			copy->set_line(*cf);
++			copy->set_lexical_pos(cf->lexical_pos());
++			copy->set_lookup_scope(cf->path().lookup_scope);
++			copy->set_sva_lookup_scope(cf->path().sva_lookup_scope);
++			if (mode == global_past_mode::current)
++			      return copy;
++			PExpr*source = global_past_call_("$ivl_global_past_source",
++						       *cf, {copy});
++			return mode == global_past_mode::source
++			      ? source : global_past_leaf_(cf, source);
++		  }
++	    }
+ 	      /* A whole fixed unpacked array is not a scalar function
+ 		 argument, but $stable/$changed are well-defined over its value.
+ 		 Lower to per-element sampled functions: all words must be
+@@ -18090,8 +18244,6 @@ static PExpr* sva_logic_reduce_(const struct vlltype&loc, char op,
+       return terms.front();
+ }
+ 
+-static PExpr* sva_expand_sampled_let_(PECallFunction*call, bool&found);
+-
+ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
+ 				   unsigned inst, unsigned&hist_idx,
+ 				   std::vector<Statement*>&pre,
+@@ -22476,6 +22628,87 @@ static void pform_make_sampled_history_process_(
+       }
+ }
+ 
++/* A global tick marks which time slot to capture. Each reader reconstructs
++   the operand from samples strictly older than that reader's time slot. */
++static void pform_bind_global_past_(const struct vlltype&loc, PECallFunction*cf,
++				   PEventStatement*clock, LexicalScope*reader_scope)
++{
++      unsigned index = 0;
++      std::vector<Statement*> capture, init;
++      sva_sampled_names_t sampled;
++      unsigned live_operands = 0;
++      global_past_context_t ctx {loc, reader_scope, sva_gensym_counter++, index,
++				 init, capture, global_past_mode::history};
++      pform_procedural_sampling_context_t procedural;
++      procedural.event = clock;
++      pform_procedural_sampling_context_guard_t scope_guard(&procedural);
++      global_past_context_t*outer = global_past_context_;
++      global_past_context_ = &ctx;
++      PExpr*operand = cf->get_parms()[0].parm;
++      const unsigned errors = error_count;
++      PExpr*past = nullptr;
++      if (pform_past_automatic_bit_select_(reader_scope, cf)) {
++	    const auto*id = static_cast<const PEIdent*>(operand);
++	    pform_name_t path = id->path().name;
++	    index_component_t select = path.front().index.front();
++	    path.front().index.clear();
++	    PEIdent base(path, id->lexical_pos());
++	    base.set_line(*id);
++	    PExpr*value = sva_wrap_preponed_(&base, sampled, live_operands);
++	    select.msb = sva_clone_expr_(select.msb);
++	    if (select.lsb) select.lsb = select.msb;
++	    if (value && select.msb) {
++		  past = new PEPostSelect(value, select);
++		  FILE_NAME(past, loc);
++	    }
++      } else {
++	    past = sva_wrap_preponed_(operand, sampled, live_operands);
++      }
++      perm_string name = peek_tail_name(cf->path().name);
++      PExpr*now = nullptr;
++      if (past && name != "$past") {
++	    ctx.mode = global_past_mode::current;
++	    now = sva_wrap_preponed_(operand, sampled, live_operands);
++      }
++      global_past_context_ = outer;
++      if (!past || (name != "$past" && !now) || live_operands
++	  || !procedural.error.empty()) {
++	    if (errors == error_count) {
++		  cerr << loc << ": sorry: cannot lower global past operand with "
++		       << "the required sampling rules (IEEE 1800-2017/2023 16.5.1)";
++		  if (!procedural.error.empty()) cerr << ": " << procedural.error;
++		  cerr << "." << endl;
++		  error_count += 1;
++	    }
++	    return;
++      }
++
++      PExpr*result = past;
++      if (name == "$past") {
++	    result = global_past_call_("$ivl_global_past_value", *cf, {past});
++      } else if (name == "$rose" || name == "$fell") {
++	    const int target = name == "$rose" ? 1 : 0;
++	    auto compare_lsb = [&](PExpr*value, char op) {
++		  auto*lsb = new PEBinary('&', value, sva_bit_(loc, 1));
++		  FILE_NAME(lsb, loc);
++		  auto*compare = new PEBComp(op, lsb, sva_bit_(loc, target));
++		  FILE_NAME(compare, loc);
++		  return compare;
++	    };
++	    result = new PEBLogic('a', compare_lsb(now, 'E'), compare_lsb(past, 'N'));
++      } else if (now) {
++	    result = new PEBComp(name == "$stable" ? 'E' : 'N', now, past);
++      }
++      FILE_NAME(result, loc);
++      cf->set_sampled_subst(result);
++      pform_enable_procedural_sampled_history_(loc, sampled, init);
++	/* Even a constant/current-only operand requires a visible global
++	   clocking declaration. The empty sampler still elaborates its clock. */
++      pform_generated_verification_scope_t generated;
++      pform_make_sampled_history_process_(loc, clock->event_expressions(),
++					  capture, init);
++}
++
+ /* M9-SV/R14: an EXPLICIT clocking event, written as the last argument
+    of the call. It outranks both the enclosing event control and the
+    default clocking (IEEE 1800-2017 16.9.3, and 16.14.6's order), so it
+@@ -22504,6 +22737,25 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
+ 	   Hoist the sampler and its registers out of the PBlock. */
+       sva_hoist_out_of_block_t sva_scope_guard;
+ 
++      const auto&events = ev->event_expressions();
++      const auto*clock = events.front()
++	    ? dynamic_cast<const PECallFunction*>(events.front()->expr()) : nullptr;
++      const auto&args = cf->get_parms();
++      if (events.size() == 1 && clock && !clock->path().package
++	  && clock->path().name.size() == 1
++	  && peek_tail_name(clock->path().name) == "$global_clock"
++	  && !args.empty() && args.front().parm) {
++	    long depth = 1;
++	    if ((args.size() < 2 || !args[1].parm
++		 || (dynamic_cast<const PENumber*>(args[1].parm)
++		     && pform_sva_const_long(args[1].parm, depth) && depth == 1))
++		&& std::all_of(args.begin() + std::min<size_t>(args.size(), 2), args.end(),
++			       [](const named_pexpr_t&arg) { return !arg.parm; })) {
++		  pform_bind_global_past_(loc, cf, ev, sva_scope_guard.saved);
++		  return;
++	    }
++      }
++
+       unsigned inst = sva_gensym_counter++;
+       unsigned hist_idx = 0;
+       std::vector<Statement*> pre, post, init;
+diff --git a/tests/gclk_postponed_history_test.sv b/tests/gclk_postponed_history_test.sv
+new file mode 100644
+index 00000000..7e3819ae
+--- /dev/null
++++ b/tests/gclk_postponed_history_test.sv
+@@ -0,0 +1,66 @@
++// IEEE 1800-2017/2023 §§4.4.2.9, 16.5.1, 16.9.3-16.9.4.
++// The only trigger of late_evt is in Reactive on global tick 5.
++checker gclk_postponed_free_checker;
++  rand bit [31:0] value = 32'h1ace_4512;
++endchecker
++
++module gclk_postponed_history_test;
++  logic clk = 0;
++  logic mixed = 0;
++  integer tick = 0;
++  event late_evt;
++  bit [31:0] checker_sample = 32'h1ace_4512;
++  gclk_postponed_free_checker free_var();
++
++  always #5 clk = ~clk;
++  always @(posedge clk) begin
++    tick <= tick + 1;
++    if (tick == 4) mixed <= 1'b1;
++  end
++
++  global clocking gclk @(posedge clk); endclocking
++
++  sequence tick_five;
++    @(posedge clk) tick == 4;
++  endsequence
++
++  task automatic check(input bit ok, input string operand, input int step);
++    if (!ok) begin
++      $display("FAIL: %s at global tick %0d", operand, step);
++      $fatal(1);
++    end
++  endtask
++
++  late_trigger: cover property (@(posedge clk) tick == 4) begin
++    -> late_evt;
++    check($past_gclk(late_evt.triggered) === 1'b0,
++          "same-slot Reactive read included tick 5", tick);
++  end
++
++  // An active free variable stays constant from Observed through Postponed.
++  // Record that value before the checker chooses a new value next time step.
++  checker_reference: cover property (@(posedge clk) 1'b1)
++    checker_sample = free_var.value;
++
++  initial begin
++    check($past_gclk({late_evt.triggered, tick_five.triggered, mixed}) === 3'b000,
++          "default history", 0);
++    check($past_gclk(free_var.value) === 32'h1ace_4512,
++          "default checker history", 0);
++    for (int step = 1; step <= 6; step++) begin
++      @(posedge clk);
++      #1;
++      check($past_gclk(late_evt.triggered) === (step == 5),
++            "named-event history", step);
++      check($past_gclk(tick_five.triggered) === (step == 5),
++            "sequence history", step);
++      check(mixed === (step >= 5), "live NBA value", step);
++      check($past_gclk({late_evt.triggered, mixed}) === {step == 5, step > 5},
++            "mixed Postponed and Preponed history", step);
++      check($past_gclk(free_var.value) === checker_sample,
++            "active free checker history", step);
++    end
++    $display("PASS: global past retains Postponed triggered operands");
++    $finish(0);
++  end
++endmodule
+diff --git a/tgt-vvp/eval_real.c b/tgt-vvp/eval_real.c
+index ad238742..44a09dcc 100644
+--- a/tgt-vvp/eval_real.c
++++ b/tgt-vvp/eval_real.c
+@@ -478,6 +478,16 @@ static const char* draw_covgrp_count_refs(ivl_expr_t expr)
+ 
+ static void draw_sfunc_real(ivl_expr_t expr)
+ {
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_read") == 0) {
++	    fprintf(vvp_out, "    %%global/past/load/real v%p_0;\n",
++		    ivl_expr_signal(ivl_expr_parm(expr, 0)));
++	    return;
++      }
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_postponed") == 0) {
++	    draw_eval_real(ivl_expr_parm(expr, 0));
++	    return;
++      }
++
+       if (strncmp(ivl_expr_name(expr), "$ivl_vif_func$", 14) == 0) {
+             vvp_errors += draw_vif_function_call(expr);
+             return;
+diff --git a/tgt-vvp/eval_string.c b/tgt-vvp/eval_string.c
+index 8f368f72..08715f6d 100644
+--- a/tgt-vvp/eval_string.c
++++ b/tgt-vvp/eval_string.c
+@@ -443,6 +443,16 @@ static void string_ex_pop(ivl_expr_t expr)
+ 
+ static void draw_sfunc_string(ivl_expr_t expr)
+ {
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_read") == 0) {
++	    fprintf(vvp_out, "    %%global/past/load/str v%p_0;\n",
++		    ivl_expr_signal(ivl_expr_parm(expr, 0)));
++	    return;
++      }
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_postponed") == 0) {
++	    draw_eval_string(ivl_expr_parm(expr, 0));
++	    return;
++      }
++
+ 	if (strncmp(ivl_expr_name(expr), "$ivl_vif_func$", 14) == 0) {
+ 	      if (ivl_expr_value(expr) == IVL_VT_STRING) {
+ 		    vvp_errors += draw_vif_function_call(expr);
+diff --git a/tgt-vvp/eval_vec4.c b/tgt-vvp/eval_vec4.c
+index 8c8cc16c..2512403d 100644
+--- a/tgt-vvp/eval_vec4.c
++++ b/tgt-vvp/eval_vec4.c
+@@ -1861,6 +1861,16 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
+ {
+       unsigned parm_count = ivl_expr_parms(expr);
+ 
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_read") == 0) {
++	    fprintf(vvp_out, "    %%global/past/load/vec4 v%p_0;\n",
++		    ivl_expr_signal(ivl_expr_parm(expr, 0)));
++	    return;
++      }
++      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_postponed") == 0) {
++	    draw_eval_vec4(ivl_expr_parm(expr, 0));
++	    return;
++      }
++
+       if (strncmp(ivl_expr_name(expr), "$ivl_vif_func$", 14) == 0) {
+             vvp_errors += draw_vif_function_call(expr);
+             return;
+diff --git a/tgt-vvp/vvp_process.c b/tgt-vvp/vvp_process.c
+index ee5ca9d1..cd71d394 100644
+--- a/tgt-vvp/vvp_process.c
++++ b/tgt-vvp/vvp_process.c
+@@ -6964,10 +6964,117 @@ static void draw_mailbox_untyped_store_(ivl_statement_t net, int is_peek)
+ 	      is_peek, sgn, two_state);
+ }
+ 
++enum global_past_source_flags {
++      GLOBAL_PAST_POSTPONED = 1,
++      GLOBAL_PAST_EFFECTFUL = 2
++};
++
++/* Read-only capture recipes may read storage and evaluate selects. They
++ * cannot call user code or a VPI function while the scheduler is read-only. */
++static unsigned global_past_source_flags_(ivl_expr_t expr)
++{
++      unsigned flags = 0;
++      unsigned idx;
++      if (!expr) return 0;
++      switch (ivl_expr_type(expr)) {
++      case IVL_EX_SFUNC: {
++	    const char*name = ivl_expr_name(expr);
++	    if (strcmp(name, "$ivl_global_past_postponed") == 0)
++		  flags = GLOBAL_PAST_POSTPONED;
++	    else if (strcmp(name, "$ivl_clocking_sample") != 0
++		     && strcmp(name, "$ivl_event_method$triggered") != 0
++		     && strcmp(name, "$ivl_event_method$triggered_arr") != 0
++		     && strcmp(name, "$ivl_class_event_method$triggered") != 0)
++		  flags = GLOBAL_PAST_EFFECTFUL;
++	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
++		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
++	    return flags;
++      }
++      case IVL_EX_SIGNAL:
++      case IVL_EX_UNARY:
++	    return global_past_source_flags_(ivl_expr_oper1(expr));
++      case IVL_EX_BINARY:
++      case IVL_EX_SELECT:
++      case IVL_EX_PROPERTY:
++	    return global_past_source_flags_(ivl_expr_oper1(expr))
++		 | global_past_source_flags_(ivl_expr_oper2(expr));
++      case IVL_EX_TERNARY:
++	    return global_past_source_flags_(ivl_expr_oper1(expr))
++		 | global_past_source_flags_(ivl_expr_oper2(expr))
++		 | global_past_source_flags_(ivl_expr_oper3(expr));
++      case IVL_EX_CONCAT:
++	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
++		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
++	    return flags;
++      case IVL_EX_EVENT:
++      case IVL_EX_NULL:
++      case IVL_EX_NUMBER:
++      case IVL_EX_REALNUM:
++      case IVL_EX_STRING:
++      case IVL_EX_ULONG:
++	    return 0;
++      default:
++	    return GLOBAL_PAST_EFFECTFUL;
++      }
++}
++
++static int show_global_past_capture_(ivl_statement_t stmt, int seed)
++{
++      ivl_expr_t key = ivl_stmt_parm(stmt, 0);
++      ivl_expr_t source = ivl_stmt_parm(stmt, 1);
++      if (!key || ivl_expr_type(key) != IVL_EX_SIGNAL || !source)
++	    return 1;  /* Elaboration already reported the invalid operand. */
++
++      unsigned flags = seed ? 0 : global_past_source_flags_(source);
++      unsigned label = 0;
++      int deferred = (flags & GLOBAL_PAST_POSTPONED) != 0;
++      if (deferred) {
++	    if (flags & GLOBAL_PAST_EFFECTFUL) {
++		  fprintf(stderr, "%s:%u: sorry: global past capture would call "
++			  "effectful code in Postponed.\n", ivl_stmt_file(stmt),
++			  ivl_stmt_lineno(stmt));
++		  return 1;
++	    }
++	    label = transient_id++;
++	    fprintf(vvp_out, "    %%global/past/defer GP_%u;\n", label);
++	    fprintf(vvp_out, "    %%jmp GP_end_%u;\nGP_%u ;\n", label, label);
++      }
++
++      const char*kind;
++      switch (ivl_expr_value(source)) {
++      case IVL_VT_BOOL:
++      case IVL_VT_LOGIC:
++	    draw_eval_vec4(source);
++	    kind = "vec4";
++	    break;
++      case IVL_VT_REAL:
++	    draw_eval_real(source);
++	    kind = "real";
++	    break;
++      case IVL_VT_STRING:
++	    draw_eval_string(source);
++	    kind = "str";
++	    break;
++      default:
++	    fprintf(stderr, "%s:%u: sorry: unsupported type for global past "
++		    "history.\n", ivl_stmt_file(stmt), ivl_stmt_lineno(stmt));
++	    return 1;
++      }
++      fprintf(vvp_out, "    %%global/past/store/%s v%p_0, %d;\n",
++	      kind, ivl_expr_signal(key), seed);
++      if (deferred) fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
++      return 0;
++}
++
+ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
+ {
+       const char*stmt_name = ivl_stmt_name(net);
+ 
++      if (strcmp(stmt_name, "$ivl_global_past_capture") == 0)
++	    return show_global_past_capture_(net, 0);
++      if (strcmp(stmt_name, "$ivl_global_past_seed") == 0)
++	    return show_global_past_capture_(net, 1);
++
+       if (strcmp(stmt_name, "$ivl_register_immediate_assertion") == 0)
+ 	    return show_immediate_assertion_register_(net, sscope);
+ 
+diff --git a/vvp/codes.h b/vvp/codes.h
+index 8f16ebe2..6891dfb1 100644
+--- a/vvp/codes.h
++++ b/vvp/codes.h
+@@ -354,6 +354,13 @@ extern bool of_FORK_V(vthread_t thr, vvp_code_t code);
+ extern bool of_FREE(vthread_t thr, vvp_code_t code);
+ extern bool of_FREE_RS_LANE(vthread_t thr, vvp_code_t code);
+ extern bool of_HIST_ON(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_DEFER(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_LOAD_REAL(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_LOAD_STR(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_LOAD_VEC4(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_STORE_STR(vthread_t thr, vvp_code_t code);
++extern bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t code);
+ extern bool of_INSIDE_ARR(vthread_t thr, vvp_code_t code);
+ extern bool of_INSIDE_ARR_O(vthread_t thr, vvp_code_t code);
+ extern bool of_INSIDE_ARR_STR(vthread_t thr, vvp_code_t code);
+diff --git a/vvp/compile.cc b/vvp/compile.cc
+index c6abf2a0..86031e73 100644
+--- a/vvp/compile.cc
++++ b/vvp/compile.cc
+@@ -509,6 +509,13 @@ static const struct opcode_table_s opcode_table[] = {
+       { "%free/rs_lane", of_FREE_RS_LANE, 2, {OA_VPI_PTR, OA_BIT1, OA_NONE} },
+       { "%function/deferred/check", of_FUNCTION_DEFERRED_CHECK, 0, {OA_NONE, OA_NONE, OA_NONE} },
+       { "%get_randstate", of_GET_RANDSTATE, 0,{OA_NONE, OA_NONE, OA_NONE} },
++      { "%global/past/defer", of_GLOBAL_PAST_DEFER, 1,{OA_CODE_PTR, OA_NONE, OA_NONE} },
++      { "%global/past/load/real", of_GLOBAL_PAST_LOAD_REAL, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
++      { "%global/past/load/str", of_GLOBAL_PAST_LOAD_STR, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
++      { "%global/past/load/vec4", of_GLOBAL_PAST_LOAD_VEC4, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
++      { "%global/past/store/real", of_GLOBAL_PAST_STORE_REAL, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
++      { "%global/past/store/str", of_GLOBAL_PAST_STORE_STR, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
++      { "%global/past/store/vec4", of_GLOBAL_PAST_STORE_VEC4, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
+       { "%hist/on", of_HIST_ON, 1, {OA_FUNC_PTR, OA_NONE,    OA_NONE} },
+       { "%hist/on/av", of_HIST_ON_AV, 1, {OA_ARR_PTR, OA_NONE,  OA_NONE} },
+       { "%inside/arr", of_INSIDE_ARR, 1, {OA_FUNC_PTR, OA_NONE, OA_NONE} },
+@@ -3635,6 +3642,14 @@ void compile_code(char*label, char*mnem, comp_operands_t opa)
+ 			compile_errors += 1;
+ 			break;
+ 		  }
++		  if ((op->opcode == of_GLOBAL_PAST_STORE_REAL
++		       || op->opcode == of_GLOBAL_PAST_STORE_STR
++		       || op->opcode == of_GLOBAL_PAST_STORE_VEC4)
++		      && opa->argv[idx].numb > 1) {
++			yyerror("global past store requires a zero or one seed flag");
++			compile_errors += 1;
++			break;
++		  }
+ 		  code->bit_idx[0] = opa->argv[idx].numb;
+ 		  break;
+ 
+diff --git a/vvp/schedule.cc b/vvp/schedule.cc
+index dba5610a..448ea077 100644
+--- a/vvp/schedule.cc
++++ b/vvp/schedule.cc
+@@ -1588,6 +1588,14 @@ void schedule_generic(vvp_gen_event_t obj, vvp_time64_t delay,
+ 	    vthread_delay_delete();
+ }
+ 
++void schedule_postponed_capture(vvp_gen_event_t obj)
++{
++      auto*cur = new generic_event_s;
++      cur->obj = obj;
++      cur->delete_obj_when_done = true;
++      schedule_event_(cur, 0, SEQ_ROSYNC);
++}
++
+ void schedule_post_final(vvp_gen_event_t obj)
+ {
+       struct generic_event_s*cur = new generic_event_s;
+@@ -2099,6 +2107,7 @@ void schedule_simulate(void)
+ 		  }
+ 		  ctim->delay = 0;
+ 		  vvp_named_event_triggered_time_advance();
++		  global_past_time_advance();
+ 
+ 		  vpiNextSimTime();
+ 	    // Process the cbAtStartOfSimTime callbacks.
+diff --git a/vvp/schedule.h b/vvp/schedule.h
+index 5e6abfee..3b232511 100644
+--- a/vvp/schedule.h
++++ b/vvp/schedule.h
+@@ -184,6 +184,11 @@ extern void schedule_generic(vvp_gen_event_t obj, vvp_time64_t delay,
+ 			     bool sync_flag, bool ro_flag =true,
+ 			     bool delete_obj_when_done =false);
+ 
++/* Queue an owned simulator-only capture in the current read-only region. */
++extern void schedule_postponed_capture(vvp_gen_event_t obj);
++/* Wake expression observers when a stored global tick becomes eligible. */
++extern void global_past_time_advance();
++
+ /* Queue passive work after every final procedure has completed. This is the
+  * end-of-simulation Postponed drain used by final-deferred assertions that are
+  * evaluated from inside a final procedure. */
+diff --git a/vvp/vthread.cc b/vvp/vthread.cc
+index f5a26096..1d0bdb69 100644
+--- a/vvp/vthread.cc
++++ b/vvp/vthread.cc
+@@ -29467,6 +29467,182 @@ bool of_HIST_ON(vthread_t, vvp_code_t cp)
+       return true;
+ }
+ 
++/* The signal operand is an identity allocated per elaborated leaf. There
++   is no signal write: history owns the sampled values, including vectors
++   wider than a word. The most recent value and its predecessor suffice
++   for both between-tick readers and readers on the tick itself. */
++template <typename T> struct global_past_history_t {
++      T latest;
++      T previous;
++      vvp_time64_t tick = 0;
++      bool sampled = false;
++};
++
++template <typename T>
++static std::map<vvp_net_t*, global_past_history_t<T>>& global_past_history_()
++{
++      static std::map<vvp_net_t*, global_past_history_t<T>> history;
++      return history;
++}
++
++template <typename T>
++static std::vector<std::pair<vvp_net_t*, const global_past_history_t<T>*>>&
++global_past_observed_()
++{
++      static std::vector<std::pair<vvp_net_t*, const global_past_history_t<T>*>> pending;
++      return pending;
++}
++
++template <typename T>
++static bool global_past_equal_(const T&left, const T&right)
++{
++      return left == right;
++}
++
++static bool global_past_equal_(const vvp_vector4_t&left, const vvp_vector4_t&right)
++{
++      return left.eeq(right);
++}
++
++template <typename T> static void global_past_notify_()
++{
++      auto&pending = global_past_observed_<T>();
++      for (const auto&entry : pending) {
++	    const auto&samples = *entry.second;
++	    if (global_past_equal_(samples.latest, samples.previous)) continue;
++	    // The identity signal only carries sensitivity. Its transition
++	    // happens as time advances, when the history value becomes visible.
++	    vvp_vector4_t old;
++	    vvp_fil_signal_value(entry.first->fil)->vec4_value(old);
++	    vvp_vector4_t pulse(1, old.value(0) == BIT4_1 ? BIT4_0 : BIT4_1);
++	    vvp_send_vec4(vvp_net_ptr_t(entry.first, 0), pulse, nullptr);
++      }
++      pending.clear();
++}
++
++void global_past_time_advance()
++{
++      global_past_notify_<vvp_vector4_t>();
++      global_past_notify_<double>();
++      global_past_notify_<std::string>();
++}
++
++static bool global_past_bytecode_error_(vthread_t thr)
++{
++      cerr << thr->get_fileline() << "vvp: invalid global past capture or read." << endl;
++      vpip_set_return_value(1);
++      schedule_finish(0);
++      return false;
++}
++
++template <typename T>
++static bool global_past_store_(vthread_t thr, vvp_code_t cp, T value)
++{
++	/* The compiler allocates one scalar variable per leaf as its identity. */
++      if (!cp->net || !dynamic_cast<vvp_wire_vec4*>(cp->net->fil))
++	    return global_past_bytecode_error_(thr);
++      auto&history = global_past_history_<T>();
++      if (cp->bit_idx[0] == 1) {
++	    auto seed = history.emplace(cp->net, global_past_history_t<T>());
++	    if (!seed.second) return global_past_bytecode_error_(thr);
++	    seed.first->second.latest = std::move(value);
++	    return true;
++      }
++      auto entry = history.find(cp->net);
++      if (entry == history.end()) return global_past_bytecode_error_(thr);
++      auto&samples = entry->second;
++      const vvp_time64_t now = schedule_simtime();
++      if (!samples.sampled || samples.tick != now) {
++	    samples.previous = std::move(samples.latest);
++	    samples.tick = now;
++	    samples.sampled = true;
++	    if (cp->net->out_.ptr())
++		  global_past_observed_<T>().emplace_back(cp->net, &samples);
++      }
++      samples.latest = std::move(value);
++      return true;
++}
++
++template <typename T>
++static const T* global_past_load_(vvp_code_t cp)
++{
++      const auto&history = global_past_history_<T>();
++      auto entry = history.find(cp->net);
++      if (entry == history.end()) return nullptr;
++      const auto&samples = entry->second;
++      if (samples.sampled && samples.tick >= schedule_simtime())
++	    return &samples.previous;
++      return &samples.latest;
++}
++
++bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t cp)
++{
++      if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
++      return global_past_store_(thr, cp, thr->pop_vec4());
++}
++
++bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t cp)
++{
++      if (!thr->real_stack_size()) return global_past_bytecode_error_(thr);
++      return global_past_store_(thr, cp, thr->pop_real());
++}
++
++bool of_GLOBAL_PAST_STORE_STR(vthread_t thr, vvp_code_t cp)
++{
++      if (!thr->str_stack_size()) return global_past_bytecode_error_(thr);
++      return global_past_store_(thr, cp, thr->pop_str());
++}
++
++bool of_GLOBAL_PAST_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
++{
++      const auto*value = global_past_load_<vvp_vector4_t>(cp);
++      if (!value) return global_past_bytecode_error_(thr);
++      thr->push_vec4(*value);
++      return true;
++}
++
++bool of_GLOBAL_PAST_LOAD_REAL(vthread_t thr, vvp_code_t cp)
++{
++      const auto*value = global_past_load_<double>(cp);
++      if (!value) return global_past_bytecode_error_(thr);
++      thr->push_real(*value);
++      return true;
++}
++
++bool of_GLOBAL_PAST_LOAD_STR(vthread_t thr, vvp_code_t cp)
++{
++      const auto*value = global_past_load_<std::string>(cp);
++      if (!value) return global_past_bytecode_error_(thr);
++      thr->push_str(*value);
++      return true;
++}
++
++class global_past_capture_event final : public vvp_gen_event_s {
++    public:
++      global_past_capture_event(vvp_code_t code, __vpiScope*scope)
++	: code_(code), scope_(scope) { }
++
++      void run_run() override
++      {
++	    assert(schedule_at_rosync());
++	    vthread_t capture = vthread_new_(code_, scope_, false);
++	    capture->is_scheduled = 1;
++	    vthread_run(capture);
++      }
++
++    private:
++      vvp_code_t code_;
++      __vpiScope*scope_;
++};
++
++bool of_GLOBAL_PAST_DEFER(vthread_t thr, vvp_code_t cp)
++{
++      if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
++      schedule_postponed_capture(new global_past_capture_event(cp->cptr,
++							       thr->parent_scope));
++      return true;
++}
++
+ /* %load/preponed/obj <var-label> */
+ bool of_LOAD_PREPONED_OBJ(vthread_t thr, vvp_code_t cp)
+ {
