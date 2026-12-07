@@ -1,0 +1,804 @@
+diff --git a/ivtest/ivltests/issue4105_shortreal_scalar.sv b/ivtest/ivltests/issue4105_shortreal_scalar.sv
+new file mode 100644
+index 00000000..779706ce
+--- /dev/null
++++ b/ivtest/ivltests/issue4105_shortreal_scalar.sv
+@@ -0,0 +1,163 @@
++// IEEE 1800-2017 §6.12/§6.12.2 (1800-2023 §6.12/§6.12.1): a scalar
++// shortreal variable holds binary32 precision. Every store into it
++// (initializer, blocking assignment, NBA, value and ref formals,
++// force) rounds to the nearest 32-bit float before it compares,
++// stores or notifies.
++//
++// Pre-fix: shortreal vars stored binary64, so 0.1 kept the double
++// pattern 3fb999999999999a, 16777217 stayed exact and 1e39 was a
++// finite double.
++module shortreal_scalar_test;
++
++  integer errors = 0;
++  integer changes = 0;
++
++  shortreal r;
++  shortreal rinit = 16777217;
++  shortreal rref = 1.0;
++  shortreal rf;
++  real q;
++  real tie;
++  real zseed = 0.0;
++  reg [63:0] snan_bits;
++
++  // Downstream consumer of a forced value.
++  wire [63:0] rf_bits = $realtobits(real'(rf));
++
++  always @(r) if (r == 16777216.0) changes++;
++
++  // Value formals: the formal itself must receive binary32, so
++  // these stay shortreal. Inspection of stored variables uses a
++  // real formal (chk_bits) so a bad store cannot be rounded away
++  // before it is examined.
++  task automatic t_auto(shortreal x);
++    if ($realtobits(real'(x)) !== 64'h3fb99999a0000000) begin
++      $display("FAIL: automatic formal x = %h", $realtobits(real'(x)));
++      errors++;
++    end
++  endtask
++
++  task t_static(shortreal x);
++    if ($realtobits(real'(x)) !== 64'h3fb99999a0000000) begin
++      $display("FAIL: static formal x = %h", $realtobits(real'(x)));
++      errors++;
++    end
++  endtask
++
++  task automatic t_ref(ref shortreal y);
++    y = 0.1;
++  endtask
++
++  function automatic integer is_nan(real v);
++    reg [63:0] b = $realtobits(v);
++    is_nan = (b[62:52] == 13'h7FF) && (b[51:0] != 64'h0);
++  endfunction
++
++  task chk_bits(input real v, input [63:0] want, input [8*16:1] what);
++    if ($realtobits(v) !== want) begin
++      $display("FAIL: %0s = %h, want %h", what, $realtobits(v), want);
++      errors++;
++    end
++  endtask
++
++  initial begin
++    // Mixed equality: shortreal 0.1 must not compare equal to real 0.1.
++    q = 0.1;
++    r = 0.1;
++    if (r == q) begin
++      $display("FAIL: shortreal 0.1 compares equal to real 0.1");
++      errors++;
++    end
++    chk_bits(r, 64'h3fb99999a0000000, "0.1 promoted");
++
++    // Declaration initializer rounds too.
++    chk_bits(rinit, 64'h4170000000000000, "init 16777217");
++
++    // Rounding to the nearest float: 2^24+1 -> 2^24.
++    r = 16777217;
++    chk_bits(r, 64'h4170000000000000, "16777217 rounds");
++
++    // NBA after the update, carrying a second, distinct procedural
++    // value (16777216.9) that also rounds to 16777216: the read
++    // shows 16777216 and there is no second value change.
++    r <= 16777216.9;
++    #1;
++    chk_bits(r, 64'h4170000000000000, "NBA 16777216.9");
++    if (changes != 1) begin
++      $display("FAIL: %0d value changes, want 1", changes);
++      errors++;
++    end
++
++    // Finite overflow: the largest finite binary32 stays finite,
++    // the exact tie halfway to 2^128 goes to infinity (round-to-
++    // nearest-even: the even candidate is 2^128), and one double
++    // ulp below the tie stays at FLT_MAX. Exact doubles are built
++    // with $bitstoreal so no decimal rounding is in the way.
++    r = $bitstoreal(64'h47EFFFFFE0000000);  // FLT_MAX
++    chk_bits(r, 64'h47efffffe0000000, "FLT_MAX finite");
++    tie = $bitstoreal(64'h47EFFFFFE0000000) + $bitstoreal(64'h4660000000000000);
++    r = tie;
++    chk_bits(r, 64'h7ff0000000000000, "tie rounds to inf");
++    r = tie - $bitstoreal(64'h44A0000000000000);  // one double ulp below
++    chk_bits(r, 64'h47efffffe0000000, "below tie stays finite");
++    r = 1e39;
++    chk_bits(r, 64'h7ff0000000000000, "overflow 1e39");
++
++    // Signed zero, subnormals with exact rounded values, and NaN
++    // classification.
++    r = -0.0;
++    chk_bits(r, 64'h8000000000000000, "signed zero");
++    r = 1.4012984643248171e-45;  // 2^-149, the smallest subnormal
++    chk_bits(r, 64'h36a0000000000000, "min subnormal");
++    r = 7e-45;                   // 4.995... ulps -> rounds to 5 ulps
++    chk_bits(r, 64'h36c4000000000000, "subnormal 5 ulps");
++    // Both sides of the subnormal rounding midpoint: just above
++    // half of the smallest subnormal (2^-150) rounds up to it,
++    // just below rounds to zero. This catches double rounding
++    // through an intermediate 24-bit significand.
++    r = $bitstoreal(64'h3690000000400000);  // 2^-150 * (1 + 2^-30)
++    chk_bits(r, 64'h36a0000000000000, "above subnormal midpoint");
++    r = $bitstoreal(64'h368FFFFFFFFFFFFF);  // just below 2^-150
++    chk_bits(r, 64'h0000000000000000, "below subnormal midpoint");
++    zseed = 0.0;
++    r = zseed / zseed;           // runtime NaN
++    if (!is_nan(real'(r))) begin
++      $display("FAIL: 0.0/0.0 not NaN (%h)", $realtobits(real'(r)));
++      errors++;
++    end
++    // A signaling NaN is stored as a quiet NaN, sign kept.
++    r = $bitstoreal(64'h7FF8000000000001);
++    snan_bits = $realtobits(real'(r));
++    if (!is_nan(real'(r)) || snan_bits[51] !== 1'b1) begin
++      $display("FAIL: sNaN stored as %h", $realtobits(real'(r)));
++      errors++;
++    end
++
++    // Value formals, automatic and static.
++    t_auto(0.1);
++    t_static(0.1);
++
++    // Ref forwarding writes through to the actual, converted.
++    t_ref(rref);
++    chk_bits(rref, 64'h3fb99999a0000000, "ref actual");
++
++    // Force normalizes before storage and fanout.
++    force rf = 16777217;
++    #1;
++    if ($realtobits(real'(rf)) !== 64'h4170000000000000
++        || rf_bits !== 64'h4170000000000000) begin
++      $display("FAIL: forced shortreal read %h consumer %h",
++               $realtobits(real'(rf)), rf_bits);
++      errors++;
++    end
++    release rf;
++
++    if (errors == 0) begin
++      $display("PASS: shortreal scalars hold binary32 precision");
++      $display("PASSED");
++    end else
++      $display("FAIL: %0d errors", errors);
++    $finish;
++  end
++
++endmodule
+diff --git a/ivtest/ivltests/issue4105_shortreal_scalar_2017.v b/ivtest/ivltests/issue4105_shortreal_scalar_2017.v
+new file mode 100644
+index 00000000..d6cafc89
+--- /dev/null
++++ b/ivtest/ivltests/issue4105_shortreal_scalar_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4105_shortreal_scalar.sv"
+diff --git a/ivtest/ivltests/issue4105_shortreal_scalar_2023.v b/ivtest/ivltests/issue4105_shortreal_scalar_2023.v
+new file mode 100644
+index 00000000..d6cafc89
+--- /dev/null
++++ b/ivtest/ivltests/issue4105_shortreal_scalar_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/issue4105_shortreal_scalar.sv"
+diff --git a/ivtest/regress-issue4105-shortreal-scalar-legacy.list b/ivtest/regress-issue4105-shortreal-scalar-legacy.list
+new file mode 100644
+index 00000000..8ea4df63
+--- /dev/null
++++ b/ivtest/regress-issue4105-shortreal-scalar-legacy.list
+@@ -0,0 +1,2 @@
++issue4105_shortreal_scalar_2017 normal,-g2017 ivltests
++issue4105_shortreal_scalar_2023 normal,-g2023 ivltests
+diff --git a/ivtest/regress-issue4105-shortreal-scalar-vvp.list b/ivtest/regress-issue4105-shortreal-scalar-vvp.list
+new file mode 100644
+index 00000000..0655a957
+--- /dev/null
++++ b/ivtest/regress-issue4105-shortreal-scalar-vvp.list
+@@ -0,0 +1,2 @@
++issue4105_shortreal_scalar_2017 vvp_tests/issue4105_shortreal_scalar_2017.json
++issue4105_shortreal_scalar_2023 vvp_tests/issue4105_shortreal_scalar_2023.json
+diff --git a/ivtest/vvp_tests/issue4105_shortreal_scalar_2017.json b/ivtest/vvp_tests/issue4105_shortreal_scalar_2017.json
+new file mode 100644
+index 00000000..d5f51532
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4105_shortreal_scalar_2017.json
+@@ -0,0 +1,5 @@
++{
++    "type"          : "normal",
++    "source"        : "issue4105_shortreal_scalar.sv",
++    "iverilog-args" : [ "-g2017" ]
++}
+diff --git a/ivtest/vvp_tests/issue4105_shortreal_scalar_2023.json b/ivtest/vvp_tests/issue4105_shortreal_scalar_2023.json
+new file mode 100644
+index 00000000..26b5718c
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4105_shortreal_scalar_2023.json
+@@ -0,0 +1,5 @@
++{
++    "type"          : "normal",
++    "source"        : "issue4105_shortreal_scalar.sv",
++    "iverilog-args" : [ "-g2023" ]
++}
+diff --git a/tests/shortreal_scalar_test.sv b/tests/shortreal_scalar_test.sv
+new file mode 100644
+index 00000000..ab40ab48
+--- /dev/null
++++ b/tests/shortreal_scalar_test.sv
+@@ -0,0 +1,165 @@
++// IEEE 1800-2017 §6.12/§6.12.2 (1800-2023 §6.12/§6.12.1): a scalar
++// shortreal variable holds binary32 precision. Every store into it
++// (initializer, blocking assignment, NBA, value and ref formals,
++// force) rounds to the nearest 32-bit float before it compares,
++// stores or notifies.
++//
++// Pre-fix: shortreal vars stored binary64, so 0.1 kept the double
++// pattern 3fb999999999999a, 16777217 stayed exact and 1e39 was a
++// finite double.
++module shortreal_scalar_test;
++
++  integer errors = 0;
++  integer changes = 0;
++
++  shortreal r;
++  shortreal rinit = 16777217;
++  shortreal rref = 1.0;
++  shortreal rf;
++  real q;
++  real tie;
++  real zseed = 0.0;
++  reg [63:0] snan_bits;
++
++  // Downstream consumer of a forced value.
++  wire [63:0] rf_bits = $realtobits(real'(rf));
++
++  always @(r) if (r == 16777216.0) changes++;
++
++  // Value formals: the formal itself must receive binary32, so
++  // these stay shortreal. Inspection of stored variables uses a
++  // real formal (chk_bits) so a bad store cannot be rounded away
++  // before it is examined.
++  task automatic t_auto(shortreal x);
++    if ($realtobits(real'(x)) !== 64'h3fb99999a0000000) begin
++      $display("FAIL: automatic formal x = %h", $realtobits(real'(x)));
++      errors++;
++    end
++  endtask
++
++  task t_static(shortreal x);
++    if ($realtobits(real'(x)) !== 64'h3fb99999a0000000) begin
++      $display("FAIL: static formal x = %h", $realtobits(real'(x)));
++      errors++;
++    end
++  endtask
++
++  task automatic t_ref(ref shortreal y);
++    y = 0.1;
++  endtask
++
++  function automatic integer is_nan(real v);
++    reg [63:0] b = $realtobits(v);
++    is_nan = (b[62:52] == 13'h7FF) && (b[51:0] != 64'h0);
++  endfunction
++
++  task chk_bits(input real v, input [63:0] want, input [8*16:1] what);
++    if ($realtobits(v) !== want) begin
++      $display("FAIL: %0s = %h, want %h", what, $realtobits(v), want);
++      errors++;
++    end
++  endtask
++
++  initial begin
++    // Mixed equality: shortreal 0.1 must not compare equal to real 0.1.
++    q = 0.1;
++    r = 0.1;
++    if (r == q) begin
++      $display("FAIL: shortreal 0.1 compares equal to real 0.1");
++      errors++;
++    end
++    chk_bits(r, 64'h3fb99999a0000000, "0.1 promoted");
++
++    // Declaration initializer rounds too.
++    chk_bits(rinit, 64'h4170000000000000, "init 16777217");
++
++    // Rounding to the nearest float: 2^24+1 -> 2^24.
++    r = 16777217;
++    chk_bits(r, 64'h4170000000000000, "16777217 rounds");
++
++    // NBA after the update, carrying a second, distinct procedural
++    // value (16777216.9) that also rounds to 16777216: the read
++    // shows 16777216 and there is no second value change.
++    r <= 16777216.9;
++    #1;
++    chk_bits(r, 64'h4170000000000000, "NBA 16777216.9");
++    if (changes != 1) begin
++      $display("FAIL: %0d value changes, want 1", changes);
++      errors++;
++    end
++
++    // Finite overflow: the largest finite binary32 stays finite,
++    // finite values above the overflow boundary become infinity.
++    // (Exact doubles are built with $bitstoreal so no decimal
++    // rounding is in the way.)
++    r = $bitstoreal(64'h47EFFFFFE0000000);  // FLT_MAX
++    chk_bits(r, 64'h47efffffe0000000, "FLT_MAX finite");
++    // Exact double tie halfway to 2^128; FLT_MAX has an odd
++    // significand, so round-to-nearest-even goes to infinity.
++    tie = $bitstoreal(64'h47EFFFFFE0000000) + $bitstoreal(64'h4660000000000000);
++    r = tie;
++    chk_bits(r, 64'h7ff0000000000000, "tie rounds to inf");
++    r = tie - $bitstoreal(64'h44A0000000000000);  // one double ulp below
++    chk_bits(r, 64'h47efffffe0000000, "below tie stays finite");
++    r = 1e39;
++    chk_bits(r, 64'h7ff0000000000000, "overflow 1e39");
++
++    // Signed zero, subnormals with exact rounded values, and NaN
++    // classification.
++    r = -0.0;
++    chk_bits(r, 64'h8000000000000000, "signed zero");
++    r = 1.4012984643248171e-45;  // 2^-149, the smallest subnormal
++    chk_bits(r, 64'h36a0000000000000, "min subnormal");
++    r = 7e-45;                   // 4.995... ulps -> rounds to 5 ulps
++    chk_bits(r, 64'h36c4000000000000, "subnormal 5 ulps");
++    // Both sides of the subnormal rounding midpoint: just above
++    // half of the smallest subnormal (2^-150) rounds up to it,
++    // just below rounds to zero. This catches double rounding
++    // through an intermediate 24-bit significand.
++    r = $bitstoreal(64'h3690000000400000);  // 2^-150 * (1 + 2^-30)
++    chk_bits(r, 64'h36a0000000000000, "above subnormal midpoint");
++    r = $bitstoreal(64'h368FFFFFFFFFFFFF);  // just below 2^-150
++    chk_bits(r, 64'h0000000000000000, "below subnormal midpoint");
++    zseed = 0.0;
++    r = zseed / zseed;           // runtime NaN
++    if (!is_nan(real'(r))) begin
++      $display("FAIL: 0.0/0.0 not NaN (%h)", $realtobits(real'(r)));
++      errors++;
++    end
++    // A signaling NaN is stored as a quiet NaN, payload kept.
++    r = $bitstoreal(64'h7FF8000000000001);
++    snan_bits = $realtobits(real'(r));
++    if (!is_nan(real'(r)) || snan_bits[51] != 1'b1
++        || snan_bits == 64'h7ff8000000000001) begin
++      $display("FAIL: sNaN stored as %h", snan_bits);
++      errors++;
++    end
++
++    // Value formals, automatic and static.
++    t_auto(0.1);
++    t_static(0.1);
++
++    // Ref forwarding writes through to the actual, converted.
++    t_ref(rref);
++    chk_bits(rref, 64'h3fb99999a0000000, "ref actual");
++
++    // Force normalizes before storage and fanout.
++    force rf = 16777217;
++    #1;
++    if ($realtobits(real'(rf)) !== 64'h4170000000000000
++        || rf_bits !== 64'h4170000000000000) begin
++      $display("FAIL: forced shortreal read %h consumer %h",
++               $realtobits(real'(rf)), rf_bits);
++      errors++;
++    end
++    release rf;
++
++    if (errors == 0) begin
++      $display("PASS: shortreal scalars hold binary32 precision");
++      $display("PASSED");
++    end else
++      $display("FAIL: %0d errors", errors);
++    $finish;
++  end
++
++endmodule
+diff --git a/tgt-vvp/vvp_scope.c b/tgt-vvp/vvp_scope.c
+index 40521882..05e3c626 100644
+--- a/tgt-vvp/vvp_scope.c
++++ b/tgt-vvp/vvp_scope.c
+@@ -1431,6 +1431,18 @@ static void draw_reg_in_scope(ivl_signal_t sig)
+ 		  fprintf(vvp_out, "%s\";\n", modport ? vvp_mangle_name(modport) : "");
+ 	    }
+ 
++      } else if (ivl_signal_data_type(sig) == IVL_VT_REAL
++	         && ivl_type_is_shortreal(ivl_signal_net_type(sig))) {
++	    /* IEEE 1800-2017 §6.12/§6.12.2 (1800-2023 §6.12/§6.12.1):
++	       a scalar shortreal variable holds binary32 precision.
++	       The dedicated .var/real32 record makes the runtime select
++	       the binary32 scalar reducer in vvp_fun_signal_real_sa/aa,
++	       which rounds every received value before it compares,
++	       stores or notifies. */
++	    fprintf(vvp_out, "v%p_0 .var/real32 %s%s\"%s\", %d %d;%s\n",
++		    sig, local_flag, storage_flag,
++		    vvp_mangle_name(ivl_signal_basename(sig)), msb, lsb,
++		    ivl_signal_local(sig)? " Local signal" : "" );
+       } else {
+ 
+ 	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d;%s\n",
+diff --git a/vvp/compile.h b/vvp/compile.h
+index 0dc34b95..7def58a2 100644
+--- a/vvp/compile.h
++++ b/vvp/compile.h
+@@ -746,7 +746,7 @@ extern void compile_ref_variable_2state(char*label, char*name,
+ extern void compile_ref_variable_real(char*label, char*name, bool local_flag);
+ extern void compile_ref_variable_string(char*label, char*name, bool local_flag);
+ 
+-extern void compile_var_real(char*label, char*name, int lifetime_flag);
++extern void compile_var_real(char*label, char*name, int lifetime_flag, int binary32);
+ extern void compile_var_string(char*label, char*name, int lifetime_flag);
+ extern void compile_var_darray(char*label, char*name, unsigned size,
+ 			       int lifetime_flag, bool element_signed = false,
+diff --git a/vvp/lexor.lex b/vvp/lexor.lex
+index fedd5dbb..83082534 100644
+--- a/vvp/lexor.lex
++++ b/vvp/lexor.lex
+@@ -353,6 +353,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
+ ".var/darray"   { return K_VAR_DARRAY; }
+ ".var/queue"    { return K_VAR_QUEUE; }
+ ".var/real"     { return K_VAR_R; }
++".var/real32"   { return K_VAR_R32; }
+ ".var/s"        { return K_VAR_S; }
+ ".var/str"      { return K_VAR_STR; }
+ ".var/i"        { return K_VAR_I; /* integer */ }
+diff --git a/vvp/parse.y b/vvp/parse.y
+index 7077417c..c880868b 100644
+--- a/vvp/parse.y
++++ b/vvp/parse.y
+@@ -156,7 +156,7 @@ static bool is_force_release_opcode(const char* name)
+ %token K_UDP K_UDP_C K_UDP_S K_UDP_DELAY
+ %token K_VAR K_VAR_COBJECT K_VAR_VIF K_VAR_VIF_MODPORT K_VAR_DARRAY
+ %token K_VAR_QUEUE
+-%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
++%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_R32 K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
+ %token K_vpi_call K_vpi_call_w K_vpi_call_i K_vpi_call_observed
+ %token K_vpi_func K_vpi_func_r K_vpi_func_s
+ %token K_ivl_version K_ivl_systemverilog K_ivl_delay_selection
+@@ -1272,7 +1272,7 @@ statement
+       { (void)$6; (void)$7; compile_ref_variable_string($1, $4, $3); }
+ 
+   | T_LABEL K_VAR_R storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+-      { compile_var_real($1, $4, $3); }
++      { compile_var_real($1, $4, $3, 0); }
+ 
+   /* Phase 63b/B1 (real impl): tgt-vvp emits the local_flag prefix
+      (`*`) on synthetic iter NetNets for non-vector types (real/str/
+@@ -1280,7 +1280,15 @@ statement
+      parses.  The flag is consumed but not used for anything beyond
+      scope-dump suppression. */
+   | T_LABEL K_VAR_R local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+-      { (void)$3; compile_var_real($1, $5, $4); }
++      { (void)$3; compile_var_real($1, $5, $4, 0); }
++
++  /* IEEE 1800 §6.12/§6.12.2: scalar shortreal variables are stored
++     at binary32 precision; the .var/real32 record marks them. */
++  | T_LABEL K_VAR_R32 storage_flag T_STRING ',' signed_t_number signed_t_number ';'
++      { compile_var_real($1, $4, $3, 1); }
++
++  | T_LABEL K_VAR_R32 local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
++      { (void)$3; compile_var_real($1, $5, $4, 1); }
+ 
+   | T_LABEL K_VAR_STR storage_flag T_STRING ';'
+       { compile_var_string($1, $4, $3); }
+diff --git a/vvp/vthread.cc b/vvp/vthread.cc
+index f5a26096..d8fd6563 100644
+--- a/vvp/vthread.cc
++++ b/vvp/vthread.cc
+@@ -26088,6 +26088,15 @@ bool vthread_s::static_call_overlay_load_real(__vpiHandle*handle,
+ 
+ bool vthread_s::static_call_overlay_store_real(vvp_net_t*net, double value)
+ {
++	/* This path bypasses the receive functor, so a binary32
++	   (shortreal, IEEE 1800 §6.12) static formal needs the same
++	   destination conversion here before the value is staged. */
++      if (net && net->fun) {
++	    if (vvp_fun_signal_real*srf = net->fun->as_signal_real()) {
++		  if (srf->real_binary32())
++			value = vvp_round_real_binary32(value);
++	    }
++      }
+       static_formal_snapshot_s*save = static_call_overlay_(
+             STATIC_FORMAL_REAL, net, true);
+       if (!save)
+diff --git a/vvp/vvp_net_sig.cc b/vvp/vvp_net_sig.cc
+index cb7f1d04..933eb573 100644
+--- a/vvp/vvp_net_sig.cc
++++ b/vvp/vvp_net_sig.cc
+@@ -378,6 +378,16 @@ void vvp_net_t::force_vec8(const vvp_vector8_t&val, const vvp_vector2_t&mask)
+ void vvp_net_t::force_real(double val, const vvp_vector2_t&mask)
+ {
+       assert(fil);
++	/* IEEE 1800 §6.12: force publishes its argument directly,
++	   bypassing the receive functor, so apply the destination's
++	   precision conversion here for binary32 (shortreal) signals
++	   before both force storage and fanout. */
++      if (fun) {
++	    if (vvp_fun_signal_real*srf = fun->as_signal_real()) {
++		  if (srf->real_binary32())
++			val = vvp_round_real_binary32(val);
++	    }
++      }
+       fil->force_fil_real(val, mask);
+       fun->force_flag(false);
+ 	// M12B-fr: report the force to any cbForce callbacks.
+@@ -2505,9 +2515,10 @@ bool bits_equal(double a, double b)
+       return memcmp(&a, &b, sizeof a) == 0;
+ }
+ 
+-vvp_fun_signal_real_sa::vvp_fun_signal_real_sa()
++vvp_fun_signal_real_sa::vvp_fun_signal_real_sa(bool binary32)
+ {
+       bits_ = 0.0;
++      f32_ = binary32;
+ }
+ 
+ double vvp_fun_signal_real_sa::real_unfiltered_value() const
+@@ -2518,6 +2529,12 @@ double vvp_fun_signal_real_sa::real_unfiltered_value() const
+ void vvp_fun_signal_real_sa::recv_real(vvp_net_ptr_t ptr, double bit,
+                                        vvp_context_t)
+ {
++	/* IEEE 1800 §6.12: a shortreal variable receives binary32
++	   values. Round before the compare/store/notify so two writes
++	   that round to the same float are one value change. */
++      if (f32_)
++	    bit = vvp_round_real_binary32(bit);
++
+       switch (ptr.port()) {
+ 	  case 0:
+ 	    if (!continuous_assign_active_) {
+@@ -2542,10 +2559,11 @@ void vvp_fun_signal_real_sa::recv_real(vvp_net_ptr_t ptr, double bit,
+       }
+ }
+ 
+-vvp_fun_signal_real_aa::vvp_fun_signal_real_aa()
++vvp_fun_signal_real_aa::vvp_fun_signal_real_aa(bool binary32)
+ {
+       context_scope_ = vpip_peek_context_scope();
+       context_idx_ = vpip_add_item_to_context(this, context_scope_);
++      f32_ = binary32;
+ }
+ 
+ vvp_fun_signal_real_aa::~vvp_fun_signal_real_aa()
+@@ -2604,6 +2622,11 @@ void vvp_fun_signal_real_aa::recv_real(vvp_net_ptr_t ptr, double bit,
+       if (!context)
+             return;
+ 
++	/* IEEE 1800 §6.12: an automatic shortreal formal receives
++	   binary32 values; round before the compare/store/notify. */
++      if (f32_)
++	    bit = vvp_round_real_binary32(bit);
++
+       double*bits = static_cast<double*>
+             (vvp_get_context_item(context, context_idx_));
+       if (!bits) {
+diff --git a/vvp/vvp_net_sig.h b/vvp/vvp_net_sig.h
+index 3ef44789..bb40f9dd 100644
+--- a/vvp/vvp_net_sig.h
++++ b/vvp/vvp_net_sig.h
+@@ -27,6 +27,7 @@
+ # include  <cstddef>
+ # include  <cstdlib>
+ # include  <cstring>
++# include  <cstdint>
+ # include  <new>
+ # include  <cassert>
+ 
+@@ -41,6 +42,124 @@ class vvp_assoc_base;
+ 
+ class __vpiScope;
+ 
++/* IEEE 1800-2017 §6.12/§6.12.2 (and 1800-2023 §6.12/§6.12.1): a
++   shortreal holds binary32 precision. Every conversion to shortreal
++   — assignment, receive, force — rounds the value to the nearest
++   32-bit float and delivers it back as a double.
++
++   The conversion below is defined by direct manipulation of the
++   IEEE 754 bit patterns, so it does not depend on the host's
++   floating-point environment or on the implementation-defined
++   result of an out-of-range C++ float conversion. It performs
++   round-to-nearest-even on the 53-bit significand, preserves
++   signed zeros, subnormals, infinities and NaN classification
++   (a signaling NaN is delivered quiet, as IEEE 754 requires),
++   maps finite values above the binary32 overflow boundary to
++   infinity, and keeps values just below that boundary finite. */
++inline uint32_t vvp_f64_bits_to_f32_bits(uint64_t b)
++{
++      uint32_t sign = (uint32_t)(b >> 63);
++      uint32_t exp  = (uint32_t)((b >> 52) & 0x7FF);
++      uint64_t frac = b & 0xFFFFFFFFFFFFFULL;
++
++      if (exp == 0x7FF) {
++	    /* Infinity or NaN: keep the sign; NaN stays a NaN, with
++	       the quiet bit set and the high payload bits kept. */
++	    if (frac == 0)
++		  return (sign << 31) | 0x7F800000u;		/* ±Inf */
++	    return (sign << 31) | 0x7FC00000u
++		  | (uint32_t)((frac >> 29) & 0x007FFFFFu);
++      }
++
++      /* Represent the value as mant * 2^e with the most
++	 significant set bit of mant at position 52. */
++      uint64_t mant;
++      int64_t e;
++      if (exp == 0) {
++	    if (frac == 0)
++		  return sign << 31;			/* ±0 */
++	    mant = frac;
++	    e = -1074;
++	    while (!(mant & (1ULL << 52))) { mant <<= 1; --e; }
++      } else {
++	    mant = frac | (1ULL << 52);
++	    e = (int64_t)exp - 1075;
++      }
++
++      /* The binary32 biased exponent the value lands in, computed
++	 from the unrounded significand: q = e + 52 + 127. */
++      int32_t q = (int32_t)(e + 179);
++      if (q < -24)
++	    return sign << 31;			/* underflow to ±0 */
++
++      if (q <= 0) {
++	    /* Subnormal result: value = mant32 * 2^-149. Round the
++	       original 53-bit significand exactly once (rounding an
++	       intermediate 24-bit value first would double-round and
++	       can flip ties just above a subnormal midpoint). */
++	    uint32_t shift = (uint32_t)(-e - 149);
++	    uint64_t lsb = (mant >> shift) & 1;
++	    uint64_t rem = mant & (((uint64_t)1 << shift) - 1);
++	    uint64_t m32 = mant >> shift;
++	    if (rem > (((uint64_t)1 << (shift - 1)))
++		|| (rem == (((uint64_t)1 << (shift - 1))) && lsb))
++		  ++m32;
++	    /* m32 may carry into 2^23: that is exactly the smallest
++	       binary32 normal, whose encoding is the same bits. */
++	    return (sign << 31) | (uint32_t)m32;
++      }
++
++      /* Normal result: round the significand to 24 bits,
++	 round-to-nearest-even. */
++      uint64_t lsb = (mant >> 29) & 1;
++      uint64_t rem = mant & ((1ULL << 29) - 1);
++      mant >>= 29;
++      if (rem > (1ULL << 28) || (rem == (1ULL << 28) && lsb))
++	    ++mant;
++      if (mant == (1ULL << 24)) { mant >>= 1; ++e; }
++
++      /* mant is now 24 bits; a carry can only bump q into range. */
++      q = (int32_t)(e + 179);
++      if (q >= 0xFF)
++	    return (sign << 31) | 0x7F800000u;	/* overflow to ±Inf */
++      return (sign << 31) | ((uint32_t)q << 23)
++	    | (uint32_t)(mant & 0x7FFFFFu);
++}
++
++inline double vvp_round_real_binary32(double value)
++{
++      uint64_t bits;
++      memcpy(&bits, &value, sizeof bits);
++      uint32_t fb = vvp_f64_bits_to_f32_bits(bits);
++      /* Re-expand the binary32 pattern back into a binary64 value. */
++      uint64_t sgn = (uint64_t)(fb & 0x80000000u) << 32;
++      uint64_t fe  = (uint64_t)((fb >> 23) & 0xFFu);
++      uint64_t fm  = (uint64_t)(fb & 0x007FFFFFu);
++      uint64_t db;
++      if (fe == 0 && fm == 0) {
++	    db = sgn;				/* ±0 keeps its sign */
++      } else if (fe == 0xFF) {
++	    /* ±Inf, or NaN with the quiet bit and the payload kept. */
++	    db = sgn | (0x7FFULL << 52) | (fm << 29);
++      } else if (fe != 0) {
++	    /* Rebase the binary32 biased exponent to binary64:
++	       the bias difference is 1023 - 127 = 896. */
++	    db = sgn | ((fe + 896) << 52) | (fm << 29);
++      } else {
++	    /* A binary32 subnormal: value = fm * 2^-149, which is a
++	       normal binary64. Normalize fm up to the implicit-bit
++	       position, tracking the exponent as we go. */
++	    uint64_t m = fm << 29;
++	    int64_t e = -178;
++	    while (!(m & (1ULL << 52))) { m <<= 1; --e; }
++	    db = sgn | ((uint64_t)(e + 1075) << 52)
++		| ((m & ((1ULL << 52) - 1)) << 0);
++      }
++      double out;
++      memcpy(&out, &db, sizeof out);
++      return out;
++}
++
+ /* vvp_fun_signal
+  * This node is the place holder in a vvp network for signals,
+  * including nets of various sort. The output from a signal follows
+@@ -230,6 +349,11 @@ class vvp_fun_signal_real : public vvp_fun_signal_base {
+ 
+ 	// Get information about the vector value.
+       virtual double real_unfiltered_value() const = 0;
++
++	/* True when this signal stores binary32 (shortreal) precision,
++	   IEEE 1800 §6.12. Paths that bypass recv_real (force, static
++	   call overlays) use this to apply the same conversion. */
++      virtual bool real_binary32() const { return false; }
+ };
+ 
+ /*
+@@ -238,7 +362,7 @@ class vvp_fun_signal_real : public vvp_fun_signal_base {
+ class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
+ 
+     public:
+-      explicit vvp_fun_signal_real_sa();
++      explicit vvp_fun_signal_real_sa(bool binary32 = false);
+ 
+       void recv_real(vvp_net_ptr_t port, double bit,
+                      vvp_context_t) override;
+@@ -246,8 +370,11 @@ class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
+ 	// Get information about the vector value.
+       double real_unfiltered_value() const override;
+ 
++      bool real_binary32() const override { return f32_; }
++
+     private:
+       double bits_;
++      bool f32_;
+ };
+ 
+ /*
+@@ -257,7 +384,7 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
+ 
+     public:
+       vvp_net_fun_t*automatic_fun() override { return this; }
+-      explicit vvp_fun_signal_real_aa();
++      explicit vvp_fun_signal_real_aa(bool binary32 = false);
+       ~vvp_fun_signal_real_aa() override;
+ 
+       void alloc_instance(vvp_context_t context) override;
+@@ -280,6 +407,8 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
+       double real_value() const override;
+       void get_signal_value(struct t_vpi_value*vp) override;
+ 
++      bool real_binary32() const override { return f32_; }
++
+     public: // These objects are only permallocated.
+       static void* operator new(std::size_t size);
+       static void operator delete(void*obj);
+@@ -287,6 +416,7 @@ class vvp_fun_signal_real_aa : public vvp_fun_signal_real, public automatic_sign
+     private:
+       __vpiScope*context_scope_;
+       unsigned context_idx_;
++      bool f32_;
+ };
+ 
+ 
+diff --git a/vvp/words.cc b/vvp/words.cc
+index 1c24b474..bdb2a094 100644
+--- a/vvp/words.cc
++++ b/vvp/words.cc
+@@ -324,18 +324,18 @@ bool vvp_parse_assoc_index_suffix(const char*type, unsigned&width,
+ 
+ static void __compile_var_real(char*label, char*name,
+ 			       vvp_array_t array, unsigned long array_addr,
+-			       int lifetime_flag)
++			       int lifetime_flag, int binary32)
+ {
+       vvp_net_t*net = new vvp_net_t;
+       bool use_auto = use_automatic_storage_(lifetime_flag);
+ 
+       if (use_auto) {
+-	    vvp_fun_signal_real_aa*tmp = new vvp_fun_signal_real_aa;
++	    vvp_fun_signal_real_aa*tmp = new vvp_fun_signal_real_aa(binary32);
+ 	    net->fil = tmp;
+ 	    net->fun = tmp;
+       } else {
+ 	    net->fil = new vvp_wire_real;
+-	    net->fun = new vvp_fun_signal_real_sa;
++	    net->fun = new vvp_fun_signal_real_sa(binary32);
+       }
+ 
+       define_functor_symbol(label, net);
+@@ -357,9 +357,9 @@ static void __compile_var_real(char*label, char*name,
+       delete[] name;
+ }
+ 
+-void compile_var_real(char*label, char*name, int lifetime_flag)
++void compile_var_real(char*label, char*name, int lifetime_flag, int binary32)
+ {
+-      __compile_var_real(label, name, 0, 0, lifetime_flag);
++      __compile_var_real(label, name, 0, 0, lifetime_flag, binary32);
+ }
+ 
+ void compile_var_string(char*label, char*name, int lifetime_flag)
