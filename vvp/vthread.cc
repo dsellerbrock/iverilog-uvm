@@ -22671,9 +22671,14 @@ bool of_EVENT_ASSIGN_ARR(vthread_t thr, vvp_code_t cp)
       uint32_t count = static_cast<uint32_t>(packed);
       bool valid = thr->flags[4] != BIT4_1 && index >= 0
 	    && static_cast<uint64_t>(index) < count;
-      vvp_named_event_sa::assign(cp->net, valid
-	    ? event_array_slot_net(base + static_cast<uint32_t>(index))
-	    : nullptr);
+	/* Route through the per-activation resolution: an automatic array
+	   element aliases the calling activation's own queue. */
+      vvp_net_t*net = valid
+	    ? event_array_element_net(ensure_write_context_(thr,
+					      "event-assign-arr"),
+				      base, (uint32_t)index)
+	    : 0;
+      vvp_named_event_sa::assign(cp->net, net);
       return true;
 }
 
@@ -22866,7 +22871,18 @@ static vvp_net_t* evarr_resolve_(vthread_t thr, vvp_code_t cp, const char*opname
 	    return 0;
       }
 
-      return event_array_slot_net(base + (uint32_t)index);
+	/* Automatic arrays resolve through the owning activation's
+	   per-context element state (the candidate context anchors the
+	   lookup); static arrays keep the flat slot table. */
+      vvp_net_t*net = event_array_element_net(
+	    ensure_write_context_(thr, "evarr-resolve"),
+	    base, (uint32_t)index);
+      if (!net) {
+	    fprintf(stderr, "%s: named-event array element has no live "
+		    "owner context.\n", opname);
+	    return 0;
+      }
+      return net;
 }
 
 /*

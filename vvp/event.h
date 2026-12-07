@@ -714,6 +714,14 @@ class vvp_named_event_dyn : public vvp_named_event {
  */
 extern class vvp_net_t* event_array_slot_net(uint32_t slot);
 
+/* Resolve one element of a named-event array (base = the declaration's
+   slot run). Automatic arrays resolve through the owner activation's
+   per-context element state (IEEE 1800-2017 6.20/6.21); `candidate` is
+   the caller's current vvp context (may be 0). Returns 0 when an
+   automatic array has no live owner context. */
+extern class vvp_net_t*event_array_element_net(vvp_context_t candidate,
+					       uint32_t base, unsigned index);
+
 /* The null event used when an event-array read has an invalid index. */
 extern class vvp_net_t* event_array_null_net();
 

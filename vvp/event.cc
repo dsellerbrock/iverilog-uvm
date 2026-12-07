@@ -2654,6 +2654,130 @@ vvp_net_t* event_array_null_net()
       return net;
 }
 
+/*
+ * Per-activation element storage for an AUTOMATIC named-event array
+ * (IEEE 1800-2017 6.20/6.21, 1800-2023 6.20; vpiAutomatic 37.41/37.43).
+ * The declared slot run stays the declaration key, but each activation of
+ * the owning scope gets its own element state through the standard
+ * automatic context hooks: alloc_instance builds fresh state for a new
+ * context, reset_instance detaches the previous activation's elements when
+ * a recycled context is reused. Element nets are vvp_named_event_dyn nets
+ * that, like every other vvp_net_t, are never individually freed: a
+ * pending nonblocking trigger captured an element net at enqueue time must
+ * keep delivering to that exact (now isolated) queue even after the
+ * activation exits and its context storage is reused.
+ */
+struct named_event_array_aa_state_s {
+      std::vector<vvp_net_t*> nets;
+};
+
+class named_event_array_aa : public automatic_hooks_s {
+
+      public:
+      named_event_array_aa(uint32_t base, unsigned count);
+      ~named_event_array_aa() override;
+
+      void alloc_instance(vvp_context_t context) override;
+      void reset_instance(vvp_context_t context) override;
+#ifdef CHECK_WITH_VALGRIND
+      void free_instance(vvp_context_t context) override;
+#endif
+
+	// The element net of one activation, created on first use.
+      vvp_net_t*element_net(vvp_context_t context, unsigned offset);
+
+      __vpiScope*context_scope() const { return context_scope_; }
+
+      private:
+      uint32_t base_;
+      unsigned count_;
+      __vpiScope*context_scope_;
+      unsigned context_idx_;
+};
+
+/* Declaration-keyed registry of the automatic arrays (base slot -> item).
+   Static arrays are absent and resolve through the flat slot table. */
+static std::map<uint32_t, named_event_array_aa*> event_array_aa_items_;
+
+named_event_array_aa::named_event_array_aa(uint32_t base, unsigned count)
+: base_(base), count_(count)
+{
+      context_scope_ = vpip_peek_current_scope();
+      context_idx_ = vpip_add_item_to_context(this, context_scope_);
+}
+
+named_event_array_aa::~named_event_array_aa()
+{
+}
+
+void named_event_array_aa::alloc_instance(vvp_context_t context)
+{
+      named_event_array_aa_state_s*state = new named_event_array_aa_state_s;
+      state->nets.assign(count_, 0);
+      vvp_set_context_item(context, context_idx_, state);
+}
+
+void named_event_array_aa::reset_instance(vvp_context_t context)
+{
+      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
+	    (vvp_get_context_item(context, context_idx_));
+      if (!state)
+	    return;
+	/* Detach the ending activation's elements. The element nets
+	   themselves persist (they may still be the captured target of a
+	   pending delayed trigger); the next activation gets fresh nets. */
+      state->nets.assign(count_, 0);
+}
+
+#ifdef CHECK_WITH_VALGRIND
+void named_event_array_aa::free_instance(vvp_context_t context)
+{
+      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
+	    (vvp_get_context_item(context, context_idx_));
+      delete state;
+      vvp_set_context_item(context, context_idx_, 0);
+}
+#endif
+
+vvp_net_t* named_event_array_aa::element_net(vvp_context_t context,
+					     unsigned offset)
+{
+      assert(offset < count_);
+      named_event_array_aa_state_s*state = static_cast<named_event_array_aa_state_s*>
+	    (vvp_get_context_item(context, context_idx_));
+      if (!state) {
+	    state = new named_event_array_aa_state_s;
+	    state->nets.assign(count_, 0);
+	    vvp_set_context_item(context, context_idx_, state);
+      }
+      vvp_net_t*net = state->nets[offset];
+      if (!net) {
+	    net = new vvp_net_t;
+	    net->fun = new vvp_named_event_dyn;
+	    state->nets[offset] = net;
+      }
+      return net;
+}
+
+vvp_net_t* event_array_element_net(vvp_context_t candidate,
+				   uint32_t base, unsigned index)
+{
+      std::map<uint32_t, named_event_array_aa*>::const_iterator it
+	    = event_array_aa_items_.find(base);
+      if (it == event_array_aa_items_.end())
+	    return event_array_slot_net(base + index);
+
+	/* Automatic array: resolve the element in the exact owner context
+	   of the declaring scope (6.21 lifetime; the running thread's chains
+	   are considered by the recovery routine). */
+      named_event_array_aa*aa = it->second;
+      vvp_context_t context = vthread_recover_context_for_scope(candidate,
+								aa->context_scope());
+      if (!context)
+	    return 0;
+      return aa->element_net(context, index);
+}
+
 void vvp_named_event_aa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
                                    vvp_context_t context)
 {
@@ -3510,6 +3634,12 @@ void compile_named_event_array(char*label, char*name, int lifetime_flag,
       bool use_auto = lifetime_flag > 0
 		   || (lifetime_flag == 0
 		       && vpip_peek_current_scope()->is_automatic());
+      if (use_auto) {
+	    /* Per-activation element state, registered through the
+	       automatic context hooks (IEEE 1800-2017 6.21/15.5). The slot
+	       run stays the declaration key. */
+	    event_array_aa_items_[base] = new named_event_array_aa(base, count);
+      }
       vpiHandle obj = vpip_make_named_event_array(name, base,
 						   static_cast<int>(msb),
 						   static_cast<int>(lsb),

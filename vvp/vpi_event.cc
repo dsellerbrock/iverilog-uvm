@@ -169,7 +169,14 @@ vpiHandle __vpiNamedEvent::vpi_index(int index)
                   scope_, member_name.c_str(), automatic_storage_);
             member->is_array_member_ = true;
             member->index_value_.set_value(index);
-            vvp_net_t*net = event_array_slot_net(array_base_ + offset);
+	/* Automatic arrays resolve the element in the owning activation's
+	   per-context state (37.41/37.43 vpiAutomatic). With no live owner
+	   context (a VPI query outside any activation) the declaration's
+	   shared slot storage remains the best available element. */
+            vvp_net_t*net = event_array_element_net(
+		  vthread_get_wt_context(), array_base_, offset);
+            if (!net)
+                  net = event_array_slot_net(array_base_ + offset);
             member->funct = net;
             vvp_named_event_dyn*event =
                   dynamic_cast<vvp_named_event_dyn*>(net->fun);
