@@ -1,0 +1,1073 @@
+diff --git a/ivtest/gold/sva_vpi_kill_handoff-vvp-stdout.gold b/ivtest/gold/sva_vpi_kill_handoff-vvp-stdout.gold
+new file mode 100644
+index 00000000..fa95d679
+--- /dev/null
++++ b/ivtest/gold/sva_vpi_kill_handoff-vvp-stdout.gold
+@@ -0,0 +1 @@
++VPI kill handoff OK
+diff --git a/ivtest/ivltests/sva_vpi_kill_handoff.sv b/ivtest/ivltests/sva_vpi_kill_handoff.sv
+new file mode 100644
+index 00000000..b15275c3
+--- /dev/null
++++ b/ivtest/ivltests/sva_vpi_kill_handoff.sv
+@@ -0,0 +1,61 @@
++// IEEE 1800-2017/2023 39.5.1 / 39.5.3: a system reset of a scope must
++// cancel the in-progress attempts of the composite assertions it contains
++// in every clock domain.  sel_u and uns_u hold the multiclock shape
++// "a ##[1:$] b ##1 @(posedge c2) d"; the leading-clock match at 15 queues
++// a c2 handoff whose stale tick would be 21.  $vh_reset at 19 resets the
++// sel_u scope only: no verdict may come from sel_u at 21, a fresh
++// post-reset attempt must still succeed, and uns_u must survive.
++// sr_u checks a reset issued from cbAssertionStart: the attempt that
++// started at 5 (would pass at 15) must not complete; the attempt from 15
++// passes at 25. Two rh_u verdicts complete at 21. Its first success
++// callback resets the scope while the second verdict awaits dispatch.
++// pb_u is a procedural batch: two instances mature each root tick. Reset
++// from the first start must prevent the second start in the same batch.
++// The step checkers reset on the first step of linear and ranged sequences.
++module kill_handoff_chk #(parameter int ID = 0)
++                       (input bit clk, input bit c2,
++			input bit a, input bit b, input bit d);
++  chk: assert property (@(posedge clk) a ##[1:$] b ##1 @(posedge c2) d)
++       $vh_act_mc(ID);
++endmodule
++
++module start_reset_chk(input bit clk, input bit a, input bit b);
++  chk: assert property (@(posedge clk) a ##1 b) $vh_act_sr;
++endmodule
++
++module step_reset_linear(input bit clk, input bit a, input bit d);
++  chk: assert property (@(posedge clk) a ##1 d) else $error("linear step checker failed");
++endmodule
++
++module step_reset_nfa(input bit clk, input bit a, input bit d);
++  chk: assert property (@(posedge clk) a ##1 d[*1:2] ##1 d) else $error("NFA step checker failed");
++endmodule
++
++module proc_batch_chk(input bit root, input bit a, input bit d);
++  always @(posedge root)
++    repeat (2)
++      chk: assert property (@(posedge root) if (a) (1'b1 ##1 d) else (1'b0));
++endmodule
++
++module sva_vpi_kill_handoff;
++  bit clk = 0, c2 = 0, extra = 0;
++  bit a = 1, b = 0, d = 1;
++  always #5 clk = ~clk;
++  always #7 c2 = ~c2;
++  kill_handoff_chk sel_u(.clk(clk), .c2(c2), .a(a), .b(b), .d(d));
++  kill_handoff_chk #(1) uns_u(.clk(clk), .c2(c2), .a(a), .b(b), .d(d));
++  kill_handoff_chk #(2) rh_u(.clk(clk | extra), .c2(c2), .a(a), .b(b), .d(d));
++  start_reset_chk sr_u(.clk(clk), .a(a), .b(1'b1));
++  step_reset_linear sl_u(.clk(clk), .a(a), .d(d));
++  step_reset_nfa sn_u(.clk(clk), .a(a), .d(d));
++  proc_batch_chk pb_u(.root(clk), .a(a), .d(d));
++  initial begin
++    #1 $vh_setup;           // sr_u's start callback resets at t=5
++    #1 extra = 1;           // rh_u starts an additional attempt at t=2
++    #1 extra = 0;
++    @(negedge clk); b = 1;   // t=10: source match at 15
++    #9 $vh_reset;            // t=19: vpiAssertionSysReset(sel_u)
++    #41 $vh_check;           // t=60
++    $finish(0);
++  end
++endmodule
+diff --git a/ivtest/regress-issue4023-vpi-legacy.list b/ivtest/regress-issue4023-vpi-legacy.list
+new file mode 100644
+index 00000000..e2a3c337
+--- /dev/null
++++ b/ivtest/regress-issue4023-vpi-legacy.list
+@@ -0,0 +1,2 @@
++sva_vpi_kill_handoff_2017 normal,-g2017,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2017.gold
++sva_vpi_kill_handoff_2023 normal,-g2023,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2023.gold
+diff --git a/ivtest/regress-issue4023-vvp.list b/ivtest/regress-issue4023-vvp.list
+new file mode 100644
+index 00000000..8d6bdef0
+--- /dev/null
++++ b/ivtest/regress-issue4023-vvp.list
+@@ -0,0 +1,2 @@
++sva_vpi_kill_handoff_2017 vvp_tests/sva_vpi_kill_handoff_2017.json
++sva_vpi_kill_handoff_2023 vvp_tests/sva_vpi_kill_handoff_2023.json
+diff --git a/ivtest/vpi/sva_vpi_kill_handoff.c b/ivtest/vpi/sva_vpi_kill_handoff.c
+new file mode 100644
+index 00000000..6ee1c8c3
+--- /dev/null
++++ b/ivtest/vpi/sva_vpi_kill_handoff.c
+@@ -0,0 +1,295 @@
++/* IEEE 1800-2017/2023 39.5.1 / 39.5.3: vpiAssertionSysReset of a scope
++   cancels the attempts of its assertions in every clock domain, a reset
++   issued from cbAssertionStart cancels the attempt that just started, a
++   reset never clears a completed verdict record awaiting Reactive
++   dispatch, and a reset from the first start callback of a procedural
++   batch stops the remaining iterations of that batch. */
++# include  <string.h>
++# include  <vpi_user.h>
++# include  <sv_vpi_user.h>
++
++static int sel_pass, sel_fail, sel_stale;
++static int uns_pass, uns_fail, uns_at21;
++static int rh_pass, rh_fail, rh_at21;
++static int sr_early, sr_late, sr_late_fail;
++static int pb_early, pb_at25, pb_late, pb_fail;
++static int pb_start5, pb_start15;
++static int mc_act[3], sel_stale_act, sr_act;
++static int sr_reset_done, rh_reset_done, pb_reset_done;
++static int ctrl_ok = 1;
++
++struct step_probe {
++      const char*scope;
++      const char*assertion;
++      unsigned first_success;
++      int resets, successes, early, failures;
++};
++
++static struct step_probe step_probes[] = {
++      {"sva_vpi_kill_handoff.sl_u", "sva_vpi_kill_handoff.sl_u.chk", 25, 0, 0, 0, 0},
++      {"sva_vpi_kill_handoff.sn_u", "sva_vpi_kill_handoff.sn_u.chk", 35, 0, 0, 0, 0}
++};
++
++static void sys_reset(const char*path)
++{
++      vpiHandle scope = vpi_handle_by_name((PLI_BYTE8*)path, 0);
++      if (!scope || vpi_control(vpiAssertionSysReset, scope) != 1) {
++	    vpi_printf("ERROR: SysReset(%s) failed\n", path);
++	    ctrl_ok = 0;
++      }
++}
++
++static unsigned sim_time(void)
++{
++      s_vpi_time now;
++      now.type = vpiSimTime;
++      vpi_get_time(0, &now);
++      return now.low;
++}
++
++static PLI_INT32 verdict_cb(PLI_INT32 reason, p_vpi_time t, vpiHandle a,
++			    p_vpi_attempt_info info, PLI_BYTE8*ud)
++{
++      unsigned now = sim_time();
++      const char*name = vpi_get_str(vpiFullName, a);
++      int pass = reason == cbAssertionSuccess;
++      (void)t; (void)info; (void)ud;
++      if (strstr(name, "pb_u")) {
++	    if (!pass) pb_fail += 1;
++	    else if (now <= 15) pb_early += 1;
++	    else if (now == 25) pb_at25 += 1;
++	    else pb_late += 1;
++      } else if (strstr(name, "sel_u")) {
++	    if (now < 49) sel_stale += 1;
++	    else if (pass) sel_pass += 1;
++	    else sel_fail += 1;
++      } else if (strstr(name, "uns_u")) {
++	    if (pass) { uns_pass += 1; if (now == 21) uns_at21 += 1; }
++	    else uns_fail += 1;
++      } else if (strstr(name, "rh_u")) {
++	    if (pass) {
++		  rh_pass += 1;
++		  if (now == 21) {
++			rh_at21 += 1;
++			if (!rh_reset_done) {
++			      rh_reset_done = 1;
++			      sys_reset("sva_vpi_kill_handoff.rh_u");
++			}
++		  }
++	    } else rh_fail += 1;
++      } else {
++	    if (now <= 15) sr_early += 1;
++	    else if (pass) sr_late += 1;
++	    else sr_late_fail += 1;
++      }
++      return 0;
++}
++
++static PLI_INT32 start_cb(PLI_INT32 reason, p_vpi_time t, vpiHandle a,
++			  p_vpi_attempt_info info, PLI_BYTE8*ud)
++{
++      unsigned now = sim_time();
++      const char*name = vpi_get_str(vpiFullName, a);
++      (void)reason; (void)t; (void)info; (void)ud;
++      if (strstr(name, "pb_u")) {
++	    if (now == 5) pb_start5 += 1;
++	    if (now == 15) pb_start15 += 1;
++	    if (!pb_reset_done) {
++		  pb_reset_done = 1;
++		  sys_reset("sva_vpi_kill_handoff.pb_u");
++	    }
++	    return 0;
++      }
++      if (!sr_reset_done) {
++	    sr_reset_done = 1;
++	    sys_reset("sva_vpi_kill_handoff.sr_u");
++      }
++      return 0;
++}
++
++static PLI_INT32 step_reset_cb(PLI_INT32 reason, p_vpi_time t, vpiHandle a,
++			       p_vpi_attempt_info info, PLI_BYTE8*ud)
++{
++      struct step_probe*probe = (struct step_probe*)ud;
++      (void)reason; (void)t; (void)a;
++      if (!info || info->attemptStartTime.high || info->attemptStartTime.low != 5
++	  || sim_time() != 5)
++	    ctrl_ok = 0;
++      probe->resets += 1;
++      sys_reset(probe->scope);
++      return 0;
++}
++
++static PLI_INT32 step_verdict_cb(PLI_INT32 reason, p_vpi_time t, vpiHandle a,
++				 p_vpi_attempt_info info, PLI_BYTE8*ud)
++{
++      struct step_probe*probe = (struct step_probe*)ud;
++      unsigned now = sim_time();
++      (void)t; (void)a; (void)info;
++      if (reason != cbAssertionSuccess) probe->failures += 1;
++      else if (now < probe->first_success) probe->early += 1;
++      else if (now == probe->first_success) probe->successes += 1;
++      return 0;
++}
++
++static void watch_step_reset(struct step_probe*probe)
++{
++      vpiHandle a = vpi_handle_by_name((PLI_BYTE8*)probe->assertion, 0);
++      s_vpi_time start = {vpiSimTime, 0, 5, 0};
++      PLI_BYTE8*ud = (PLI_BYTE8*)probe;
++      if (!a || !vpi_register_assertion_cb(a, cbAssertionStepSuccess, step_reset_cb, ud)
++	  || !vpi_register_assertion_cb(a, cbAssertionSuccess, step_verdict_cb, ud)
++	  || !vpi_register_assertion_cb(a, cbAssertionFailure, step_verdict_cb, ud)
++	  || !vpi_control(vpiAssertionEnableStep, a, &start, vpiAssertionClockSteps)) {
++	    vpi_printf("ERROR: step setup failed for %s\n", probe->assertion);
++	    ctrl_ok = 0;
++      }
++}
++
++static void register_verdicts(const char*name)
++{
++      vpiHandle a = vpi_handle_by_name((PLI_BYTE8*)name, 0);
++      if (!a) {
++	    vpi_printf("ERROR: no handle %s\n", name);
++	    ctrl_ok = 0;
++	    return;
++      }
++      vpi_register_assertion_cb(a, cbAssertionSuccess, verdict_cb, 0);
++      vpi_register_assertion_cb(a, cbAssertionFailure, verdict_cb, 0);
++}
++
++static PLI_INT32 setup(PLI_BYTE8*ud)
++{
++      vpiHandle pb;
++      (void)ud;
++      register_verdicts("sva_vpi_kill_handoff.sel_u.chk");
++      register_verdicts("sva_vpi_kill_handoff.uns_u.chk");
++      register_verdicts("sva_vpi_kill_handoff.rh_u.chk");
++      register_verdicts("sva_vpi_kill_handoff.sr_u.chk");
++      vpi_register_assertion_cb(vpi_handle_by_name(
++	  (PLI_BYTE8*)"sva_vpi_kill_handoff.sr_u.chk", 0),
++	  cbAssertionStart, start_cb, 0);
++      watch_step_reset(&step_probes[0]);
++      watch_step_reset(&step_probes[1]);
++      pb = vpi_handle_by_name((PLI_BYTE8*)"sva_vpi_kill_handoff.pb_u.chk", 0);
++      if (!pb) {
++	    vpi_printf("ERROR: no handle pb_u.chk\n");
++	    ctrl_ok = 0;
++      } else {
++	    vpi_register_assertion_cb(pb, cbAssertionSuccess, verdict_cb, 0);
++	    vpi_register_assertion_cb(pb, cbAssertionFailure, verdict_cb, 0);
++	    vpi_register_assertion_cb(pb, cbAssertionStart, start_cb, 0);
++      }
++      return 0;
++}
++
++static PLI_INT32 reset(PLI_BYTE8*ud)
++{
++      (void)ud;
++      sys_reset("sva_vpi_kill_handoff.sel_u");
++      return 0;
++}
++
++/* Keep each instance's action counts independent of its VPI verdicts. */
++static PLI_INT32 act_mc(PLI_BYTE8*ud)
++{
++      vpiHandle args = vpi_iterate(vpiArgument, vpi_handle(vpiSysTfCall, 0));
++      vpiHandle arg = vpi_scan(args);
++      s_vpi_value val;
++      int id;
++      (void)ud;
++      val.format = vpiIntVal;
++      vpi_get_value(arg, &val);
++      vpi_free_object(args);
++      id = val.value.integer;
++      if (id < 0 || id >= 3) {
++	    ctrl_ok = 0;
++	    return 0;
++      }
++      mc_act[id] += 1;
++      if (id == 0 && sim_time() < 49) sel_stale_act += 1;
++      return 0;
++}
++
++static PLI_INT32 act_sr(PLI_BYTE8*ud)
++{
++      (void)ud;
++      sr_act += 1;
++      return 0;
++}
++
++static PLI_INT32 check(PLI_BYTE8*ud)
++{
++      unsigned i;
++      int step_ok = 1;
++      (void)ud;
++      for (i = 0; i < sizeof step_probes / sizeof step_probes[0]; ++i) {
++	    const struct step_probe*probe = &step_probes[i];
++	    if (probe->resets != 1 || probe->early || probe->failures
++		|| probe->successes != 1) {
++		  vpi_printf("ERROR: %s reset=%d early=%d fail=%d fresh=%d\n",
++			     probe->scope, probe->resets, probe->early, probe->failures,
++			     probe->successes);
++		  step_ok = 0;
++	    }
++      }
++      if (!ctrl_ok)
++	    vpi_printf("ERROR: control call failure\n");
++      else if (sel_stale != 0 || sel_stale_act != 0)
++	    vpi_printf("ERROR: canceled handoff produced %d verdict(s) and %d action(s)\n",
++		       sel_stale, sel_stale_act);
++      else if (sel_fail != 0)
++	    vpi_printf("ERROR: sel_fail=%d\n", sel_fail);
++      else if (sel_pass == 0)
++	    vpi_printf("ERROR: fresh post-reset attempt never succeeded\n");
++      else if (uns_fail != 0 || uns_at21 == 0)
++	    vpi_printf("ERROR: unselected instance uns_pass=%d uns_at21=%d\n",
++		       uns_pass, uns_at21);
++      else if (!sr_reset_done || sr_early != 0 || sr_late_fail != 0)
++	    vpi_printf("ERROR: start-reset verdicts early=%d late_failure=%d\n",
++		       sr_early, sr_late_fail);
++      else if (sr_late == 0)
++	    vpi_printf("ERROR: post-reset attempt never completed\n");
++      else if (!rh_reset_done || rh_fail != 0 || rh_at21 != 2 || rh_pass <= 2)
++	    vpi_printf("ERROR: callback reset verdict lost: rh_pass=%d "
++		       "rh_at21=%d\n", rh_pass, rh_at21);
++      else if (pb_start5 != 1)
++	    vpi_printf("ERROR: batch launched %d starts after in-batch reset\n",
++		       pb_start5);
++      else if (pb_early != 0 || pb_fail != 0)
++	    vpi_printf("ERROR: canceled batch attempt reported: early=%d fail=%d\n",
++		       pb_early, pb_fail);
++      else if (pb_at25 != 2 || pb_start15 != 2 || pb_late == 0)
++	    vpi_printf("ERROR: fresh batch attempt lost: at25=%d start15=%d late=%d\n",
++		       pb_at25, pb_start15, pb_late);
++      else if (mc_act[0] != sel_pass || mc_act[1] != uns_pass || mc_act[2] != rh_pass)
++	    vpi_printf("ERROR: multiclock actions=%d/%d/%d (expected %d/%d/%d)\n",
++		       mc_act[0], mc_act[1], mc_act[2], sel_pass, uns_pass, rh_pass);
++      else if (sr_act != sr_late)
++	    vpi_printf("ERROR: start-reset actions=%d (expected %d)\n",
++		       sr_act, sr_late);
++      else if (step_ok)
++	    vpi_printf("VPI kill handoff OK\n");
++      return 0;
++}
++
++static void reg(const char*name, PLI_INT32 (*f)(PLI_BYTE8*))
++{
++      s_vpi_systf_data tf;
++      memset(&tf, 0, sizeof tf);
++      tf.type = vpiSysTask;
++      tf.tfname = (PLI_BYTE8*)name;
++      tf.calltf = f;
++      vpi_register_systf(&tf);
++}
++
++static void sys_register(void)
++{
++      reg("$vh_setup", setup);
++      reg("$vh_reset", reset);
++      reg("$vh_check", check);
++      reg("$vh_act_mc", act_mc);
++      reg("$vh_act_sr", act_sr);
++}
++
++void (*vlog_startup_routines[])(void) = { sys_register, 0 };
+diff --git a/ivtest/vpi/sva_vpi_kill_handoff_2017.v b/ivtest/vpi/sva_vpi_kill_handoff_2017.v
+new file mode 100644
+index 00000000..2448c599
+--- /dev/null
++++ b/ivtest/vpi/sva_vpi_kill_handoff_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/sva_vpi_kill_handoff.sv"
+diff --git a/ivtest/vpi/sva_vpi_kill_handoff_2023.v b/ivtest/vpi/sva_vpi_kill_handoff_2023.v
+new file mode 100644
+index 00000000..2448c599
+--- /dev/null
++++ b/ivtest/vpi/sva_vpi_kill_handoff_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/sva_vpi_kill_handoff.sv"
+diff --git a/ivtest/vpi_gold/sva_vpi_kill_handoff_2017.gold b/ivtest/vpi_gold/sva_vpi_kill_handoff_2017.gold
+new file mode 100644
+index 00000000..67928e8d
+--- /dev/null
++++ b/ivtest/vpi_gold/sva_vpi_kill_handoff_2017.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/sva_vpi_kill_handoff.c...
++Making sva_vpi_kill_handoff_2017.vpi from  sva_vpi_kill_handoff.o...
++VPI kill handoff OK
+diff --git a/ivtest/vpi_gold/sva_vpi_kill_handoff_2023.gold b/ivtest/vpi_gold/sva_vpi_kill_handoff_2023.gold
+new file mode 100644
+index 00000000..902dc37a
+--- /dev/null
++++ b/ivtest/vpi_gold/sva_vpi_kill_handoff_2023.gold
+@@ -0,0 +1,3 @@
++Compiling vpi/sva_vpi_kill_handoff.c...
++Making sva_vpi_kill_handoff_2023.vpi from  sva_vpi_kill_handoff.o...
++VPI kill handoff OK
+diff --git a/ivtest/vvp_tests/sva_vpi_kill_handoff_2017.json b/ivtest/vvp_tests/sva_vpi_kill_handoff_2017.json
+new file mode 100644
+index 00000000..f45e3cd7
+--- /dev/null
++++ b/ivtest/vvp_tests/sva_vpi_kill_handoff_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "sva_vpi_kill_handoff.sv",
++  "iverilog-args": ["-g2017", "-s", "sva_vpi_kill_handoff"],
++  "vpi-modules": ["sva_vpi_kill_handoff_2017"],
++  "vpi-sources": ["vpi/sva_vpi_kill_handoff.c"],
++  "gold": "sva_vpi_kill_handoff"
++}
+diff --git a/ivtest/vvp_tests/sva_vpi_kill_handoff_2023.json b/ivtest/vvp_tests/sva_vpi_kill_handoff_2023.json
+new file mode 100644
+index 00000000..e4a2b5b7
+--- /dev/null
++++ b/ivtest/vvp_tests/sva_vpi_kill_handoff_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "sva_vpi_kill_handoff.sv",
++  "iverilog-args": ["-g2023", "-s", "sva_vpi_kill_handoff"],
++  "vpi-modules": ["sva_vpi_kill_handoff_2023"],
++  "vpi-sources": ["vpi/sva_vpi_kill_handoff.c"],
++  "gold": "sva_vpi_kill_handoff"
++}
+diff --git a/pform.cc b/pform.cc
+index 7ddafc73..3ee2d57e 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -18558,10 +18558,9 @@ static Statement* sva_kill_reset_stmt_(const struct vlltype&loc,
+       return sva_if_(loc, changed, sva_block_(loc, reset), nullptr);
+ }
+ 
+-/* Final blocks can run without another assertion clock after $assertkill.
+-   In that case the clocked checker has not yet acknowledged the new
+-   generation, so any remaining state belongs exclusively to killed attempts
+-   and must not produce an end-of-simulation verdict. */
++/* A synchronous callback can cancel the generation being evaluated. Final
++   blocks also use this check because no checker clock may have run since
++   the last kill. */
+ static PExpr* sva_kill_generation_current_(const struct vlltype&loc,
+ 					    unsigned inst, perm_string seen)
+ {
+@@ -18571,6 +18570,14 @@ static PExpr* sva_kill_generation_current_(const struct vlltype&loc,
+       return same;
+ }
+ 
++static Statement* sva_kill_guard_(const struct vlltype&loc, unsigned inst,
++				  perm_string seen, Statement*body)
++{
++      return seen.nil() ? body
++	    : sva_if_(loc, sva_kill_generation_current_(loc, inst, seen),
++		      body, nullptr);
++}
++
+ /* Active source label for the checker currently being synthesized. The
+    parser-stage and recursion-depth state live with the procedural-clock
+    parking code below; this declaration must precede registration helpers. */
+@@ -25276,9 +25283,9 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
+ 				       sva_enabled_expr_(loc, inst)));
+       }
+ 
+-      body.insert(body.begin(), sva_if_(loc,
++      Statement*start_stmt = sva_if_(loc,
+ 	    sva_enabled_expr_(loc, inst),
+-	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
++	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+ 
+       auto clear_temporal_state = [&]() -> Statement* {
+ 	    std::vector<Statement*> clear;
+@@ -25294,11 +25301,14 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
+       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
+       full.push_back(sva_kill_reset_stmt_(
+ 	    loc, inst, r_kill, clear_temporal_state()));
+-      Statement*core = sva_block_(loc, body);
++      Statement*core = sva_block_(loc, {start_stmt,
++	    sva_kill_guard_(loc, inst, r_kill, sva_block_(loc, body))});
+       if (disable) {
+ 	    sva_disable_abort_(loc, inst, disable, clear_temporal_state(),
+ 			       !is_nexttime);
+-	    core = sva_if_(loc, disable, clear_temporal_state(), core);
++	    PCondit*dc = new PCondit(disable, clear_temporal_state(), core);
++	    FILE_NAME(dc, loc);
++	    core = dc;
+       }
+       full.push_back(core);
+       for (size_t k = 0 ; k < post.size() ; k += 1)
+@@ -25351,10 +25361,12 @@ static PExpr* sva_proc_batch_count_(const struct vlltype&loc)
+ }
+ 
+ /* Load each instance's captures before injecting it. A static
+-   `always assert` reaches this through the enabled gate with no instances. */
++   `always assert` reaches this through the enabled gate with no instances.
++   A composite injection can call cbAssertionStart in each iteration. */
+ static Statement* sva_proc_inject_(const struct vlltype&loc, unsigned inst,
+ 				   const std::vector<sva_proc_capture_t>*caps,
+-				   Statement*inject, perm_string sequence = perm_string())
++				   Statement*inject, perm_string sequence = perm_string(),
++				   perm_string kill_seen = perm_string())
+ {
+       perm_string index = sva_make_reg_(loc, inst, "pn", 0, true);
+       std::vector<Statement*> one;
+@@ -25383,7 +25395,8 @@ static Statement* sva_proc_inject_(const struct vlltype&loc, unsigned inst,
+ 	    sva_id_(loc, index), sva_num32_(loc, 1))));
+       std::vector<Statement*> start;
+       start.push_back(sva_assign_(loc, index, sva_num32_(loc, 0)));
+-      start.push_back(sva_repeat_(loc, sva_proc_batch_count_(loc), sva_block_(loc, one)));
++      Statement*batch = sva_kill_guard_(loc, inst, kill_seen, sva_block_(loc, one));
++      start.push_back(sva_repeat_(loc, sva_proc_batch_count_(loc), batch));
+       return sva_block_(loc, start);
+ }
+ 
+@@ -30062,12 +30075,6 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
+       };
+ 
+       std::vector<Statement*> body;
+-	/* cbAssertionStart: an attempt launches every evaluated tick
+-	   while this directive is enabled (inside the disable guard, like the
+-	   legacy engine). Existing slots continue advancing after $assertoff. */
+-      if (!sub && !endpoint)
+-	    body.push_back(sva_kill_reset_stmt_(
+-		  loc, inst, r_kill, clear_attempt_state()));
+       if (cover && match_action)
+ 	    body.push_back(sva_assign_(loc, r_match, sva_num32_(loc, 0)));
+ 
+@@ -30382,6 +30389,7 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
+ 
+ 	/* Per-slot advance. */
+       for (long k = 0 ; k < K ; k += 1) {
++	    const size_t slot_begin = body.size();
+ 	      /* Obligation: set the sticky bit the tick the antecedent
+ 		 completes — the attempt sits in the pre-boundary state
+ 		 and the antecedent's final tick booleans fire (a
+@@ -30504,6 +30512,7 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
+ 			sva_logic_(loc, 'a', sva_id_(loc, r_watch), busy_expr(k)),
+ 			t, nullptr));
+ 	    }
++	    const size_t after_step = body.size();
+ 	      /* LV-2: capture — a slot takes a local variable's rhs sample
+ 		 exactly when the ASSIGNING EDGE fires (the gate matched
+ 		 from the pre-advance state), NOT merely when it sits in the
+@@ -30633,6 +30642,20 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
+ 		  body.push_back(sva_if_(loc, sva_not_(loc, busy_expr(k)),
+ 				   sva_assign_(loc, vd[k], done), nullptr));
+ 	    }
++	    if (steps_ok && !r_kill.nil()) {
++		  /* A step callback may cancel this slot and all later slots.
++		     Keep verdicts already produced by earlier slots. */
++		  std::vector<Statement*> commit(body.begin() + after_step,
++						 body.end());
++		  body.resize(after_step);
++		  body.push_back(sva_kill_guard_(loc, inst, r_kill,
++						 sva_block_(loc, commit)));
++		  std::vector<Statement*> slot(body.begin() + slot_begin,
++					       body.end());
++		  body.resize(slot_begin);
++		  body.push_back(sva_kill_guard_(loc, inst, r_kill,
++						 sva_block_(loc, slot)));
++	    }
+       }
+ 
+ 	/* |-> consumes the consequence's first tick on the endpoint tick. All
+@@ -31122,17 +31145,21 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
+ 	   with no reports; history updates outside the guard. */
+       std::vector<Statement*> full = sva_captures_then_observed_(
+ 	    loc, pre, disable, sva_clock_role_t::leading, endpoint);
++	/* Acknowledge prior kills before reporting a new start. A reset
++	   from cbAssertionStart cancels this tick's continuation. */
++      if (!r_kill.nil())
++	    full.push_back(sva_kill_reset_stmt_(
++		  loc, inst, r_kill, clear_attempt_state()));
+       if (!endpoint)
+ 	  full.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+ 				 sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+       Statement*core = sva_block_(loc, body);
+-	  if (disable) {
++      if (disable) {
+ 	    PCondit*dc = new PCondit(disable, clear_attempt_state(), core);
+ 	    FILE_NAME(dc, loc);
+-	    full.push_back(dc);
+-      } else {
+-	    full.push_back(core);
++	    core = dc;
+       }
++      full.push_back(sva_kill_guard_(loc, inst, r_kill, core));
+       for (size_t i = 0 ; i < post.size() ; i += 1)
+ 	    full.push_back(post[i]);
+ 
+@@ -38065,9 +38092,6 @@ static bool sva_parameter_repeat_try_assertion_(
+                         index = binary('-', index, number32(1));
+                   return sva_index_(loc, r_start_history, index);
+             };
+-            body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+-                  sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+-
+             /* Vacuity is observable before a delayed child could exist.
+                Retain only real-time ages that have never matched. */
+             {
+@@ -38218,9 +38242,6 @@ static bool sva_parameter_repeat_try_assertion_(
+                         nullptr));
+             }
+       }
+-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+-			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+-
+ 	/* r_cpipe holds one bit for every exact-repetition endpoint whose
+ 	   consequence window is live. Bits below `lo' are not eligible yet;
+ 	   bits at/above it all succeed together when the Boolean consequent is
+@@ -38473,7 +38494,10 @@ static bool sva_parameter_repeat_try_assertion_(
+       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
+       full.push_back(sva_kill_reset_stmt_(
+ 	    loc, inst, r_kill, clear_state()));
+-      Statement*core = sva_block_(loc, body);
++      Statement*start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
++	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
++      Statement*core = sva_block_(loc, {start_stmt,
++	    sva_kill_guard_(loc, inst, r_kill, sva_block_(loc, body))});
+       if (disable) {
+ 	    PCondit*dc = new PCondit(disable, clear_state(), core);
+ 	    FILE_NAME(dc, loc);
+@@ -38969,8 +38993,8 @@ static bool sva_parameter_consequent_repeat_try_assertion_(
+       };
+ 
+       std::vector<Statement*> body;
+-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+-            sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
++      Statement*start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
++            sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+       body.push_back(sva_if_(loc, due(),
+             sva_if_(loc, true_sample(r_finish),
+                   add(pass_req, sva_num32_(loc, 1)),
+@@ -39003,12 +39027,14 @@ static bool sva_parameter_consequent_repeat_try_assertion_(
+ 
+       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
+       full.push_back(sva_kill_reset_stmt_(loc, inst, kill, clear()));
+-      Statement*core = sva_block_(loc, body);
++      Statement*core = sva_block_(loc, {start_stmt,
++	    sva_kill_guard_(loc, inst, kill, sva_block_(loc, body))});
+       if (disable) {
+             PCondit*guard = new PCondit(disable, clear(), core);
+             FILE_NAME(guard, loc);
+-            full.push_back(guard);
+-      } else full.push_back(core);
++            core = guard;
++      }
++      full.push_back(core);
+       full.insert(full.end(), post.begin(), post.end());
+       clk->set_statement(sva_block_(loc, full));
+       PProcess*checker = pform_make_behavior(IVL_PR_ALWAYS, clk, nullptr);
+@@ -39206,10 +39232,8 @@ static bool sva_genvar_delay_try_assertion_(const struct vlltype&loc,
+       perm_string r_kill = sva_kill_seen_reg_(loc, inst, 0, init_zero);
+ 
+       std::vector<Statement*> body;
+-      body.push_back(sva_kill_reset_stmt_(loc, inst, r_kill,
+-	    sva_assign_(loc, pipe, sva_bit_(loc, 0))));
+-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+-			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
++      Statement*start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
++			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+ 
+       std::vector<std::vector<perm_string> > ante_checks(1);
+       ante_checks[0].push_back(r_ante);
+@@ -39234,15 +39258,17 @@ static bool sva_genvar_delay_try_assertion_(const struct vlltype&loc,
+       body.push_back(sva_if_(loc, due, verdict, nullptr));
+ 
+       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
+-      Statement*core = sva_block_(loc, body);
++      full.push_back(sva_kill_reset_stmt_(loc, inst, r_kill,
++	    sva_assign_(loc, pipe, sva_bit_(loc, 0))));
++      Statement*core = sva_block_(loc, {start_stmt,
++	    sva_kill_guard_(loc, inst, r_kill, sva_block_(loc, body))});
+       if (disable) {
+ 	    Statement*clear = sva_assign_(loc, pipe, sva_bit_(loc, 0));
+ 	    PCondit*dc = new PCondit(disable, clear, core);
+ 	    FILE_NAME(dc, loc);
+-	    full.push_back(dc);
+-      } else {
+-	    full.push_back(core);
++	    core = dc;
+       }
++      full.push_back(core);
+       for (size_t k = 0 ; k < post.size() ; k += 1)
+ 	    full.push_back(post[k]);
+ 
+@@ -42201,20 +42227,15 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 		  clr.push_back(c);
+ 	    }
+ 	    sweep(clr);
+-	    if (!proc_each && !endpoint) {
+-		  clr.push_back(sva_assign_(loc, r_p0, sva_num32_(loc, 0)));
+-		  clr.push_back(sva_assign_(loc, r_vac0, sva_num32_(loc, 0)));
+-		  clr.push_back(sva_assign_(loc, r_f0, sva_num32_(loc, 0)));
+-	    }
++	      /* Verdict counts and procedural records belong to dispatch,
++		 which may be waiting for Reactive on another clock. */
+ 	    return sva_block_(loc, clr);
+       };
+ 
+-      std::vector<Statement*> body;
+       perm_string r_kill;
+-      if (!endpoint) {
+-	    r_kill = sva_kill_seen_reg_(loc, inst, 0, init);
+-	    body.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
+-      }
++      if (!endpoint) r_kill = sva_kill_seen_reg_(loc, inst, 0, init);
++      std::vector<Statement*> body;
++      Statement*inject;
+ 
+ 	/* A new attempt every enabled tick, into the first free slot of every
+ 	   operand at once. The pool is exact for acyclic operands; the
+@@ -42260,9 +42281,10 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 		  }
+ 		  inj = sva_if_(loc, free, sva_block_(loc, take), inj);
+ 	    }
+-	    if (proc_each) inj = sva_proc_inject_(loc, inst, caps, inj, next_seq);
+-	    body.push_back(endpoint ? inj
+-			   : sva_if_(loc, sva_enabled_expr_(loc, inst), inj, nullptr));
++	    if (proc_each)
++		  inj = sva_proc_inject_(loc, inst, caps, inj, next_seq, r_kill);
++	    inject = endpoint ? inj
++			   : sva_if_(loc, sva_enabled_expr_(loc, inst), inj, nullptr);
+       }
+       sva_comp_append_(body, m.body);
+ 	/* 16.12.17: advance the recursion pool and settle its verdicts. */
+@@ -42297,7 +42319,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 	   is retired so nothing can revive the attempt. Every clock domain
+ 	   runs this after it advanced its operands. */
+       auto decide = [&](std::vector<Statement*>&body, Statement*fail_action,
+-			unsigned dom) {
++			unsigned dom) -> Statement* {
+ 	/* Verdict counters per clock domain: a domain's fail dispatch waits
+ 	   for the Reactive region, and another domain running meanwhile must
+ 	   not see (and report again) counts that are not its own. */
+@@ -42347,7 +42369,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 	    body.push_back(sva_if_(loc, decided, sva_block_(loc, done), nullptr));
+       }
+       sweep(body);
+-      if (proc_each || endpoint) return;
++      if (proc_each || endpoint) return nullptr;
+ 
+ 	/* Pass (nonvacuous and vacuous, via the shared Reactive dispatcher)
+ 	   then fail, once per decided attempt, in the order of the slot
+@@ -42373,10 +42395,10 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 	    hit.push_back(sva_assign_(loc, r_f, sva_num32_(loc, 0)));
+ 	    PEBComp*any = new PEBComp('N', sva_id_(loc, r_f), sva_num32_(loc, 0));
+ 	    FILE_NAME(any, loc);
+-	    body.push_back(sva_if_(loc, any, sva_block_(loc, hit), nullptr));
++	    return sva_if_(loc, any, sva_block_(loc, hit), nullptr);
+       }
+       };
+-      decide(body, proc_each ? nullptr : actions[0], 0);
++      Statement*dispatch = decide(body, proc_each ? nullptr : actions[0], 0);
+       sva_comp_append_(body, rcode.end);
+ 
+ 	/* Merge pass (only the main clock advances an antecedent state). */
+@@ -42422,6 +42444,9 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 	    else
+ 		  sva_comp_append_(body, merges);
+       }
++	/* Finish updating the shared attempt state before a failure action
++	   can yield to Reactive or reset this checker. */
++      if (dispatch) body.push_back(dispatch);
+ 
+ 	/* The other clock domains: advance their operands, re-evaluate every
+ 	   node, decide. */
+@@ -42429,16 +42454,16 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+       for (size_t d = 0 ; d < m.domains.size() ; d += 1) {
+ 	    sva_nfa_domain_t&dom = m.domains[d];
+ 	    std::vector<Statement*> dbody;
+-	    if (proc_each)
+-		  dbody.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
+ 	    sva_comp_append_(dbody, dom.body);
+ 	    for (Statement*st : m.recompute) {
+ 		  Statement*c = sva_clone_stmt_(st);
+ 		  assert(c);
+ 		  dbody.push_back(c);
+ 	    }
+-	    decide(dbody, proc_each || endpoint ? nullptr : actions[d + 1],
+-		   (unsigned)(d + 1));
++	    Statement*ddispatch = decide(dbody,
++		  proc_each || endpoint ? nullptr : actions[d + 1],
++		  (unsigned)(d + 1));
++	    if (ddispatch) dbody.push_back(ddispatch);
+ 	    std::vector<Statement*> dfull = sva_captures_then_observed_(
+ 		  loc, dom.pre, disable, sva_clock_role_t::secondary, endpoint);
+ 	    Statement*dcore = sva_block_(loc, dbody);
+@@ -42446,10 +42471,18 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 	    if (ddisable) {
+ 		  PCondit*dc = new PCondit(ddisable, clear_all(), dcore);
+ 		  FILE_NAME(dc, loc);
+-		  dfull.push_back(dc);
+-	    } else {
++		  dcore = dc;
++	    }
++	      /* The first clock to observe a kill clears and acknowledges
++		 the shared generation, including every handoff (39.5.1,
++		 39.5.3). A secondary clock has no fresh attempt to launch. */
++	    if (!r_kill.nil())
++		  dfull.push_back(sva_if_(loc,
++			  sva_kill_generation_current_(loc, inst, r_kill),
++			  dcore,
++			  sva_kill_reset_stmt_(loc, inst, r_kill, clear_all())));
++	    else
+ 		  dfull.push_back(dcore);
+-	    }
+ 	    sva_comp_append_(dfull, dom.post);
+ 	    dom.clk->set_statement(sva_block_(loc, dfull));
+ 	    PProcess*dp = pform_make_behavior(IVL_PR_ALWAYS, dom.clk, nullptr);
+@@ -42459,28 +42492,38 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
+ 
+       std::vector<Statement*> full = sva_captures_then_observed_(
+ 	    loc, m.pre, disable, sva_clock_role_t::leading, endpoint);
++      if (!r_kill.nil())
++	    full.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
+       if (!proc_each && !endpoint)
+ 	    full.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+ 				   sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+-      Statement*core = sva_block_(loc, body);
++      std::vector<Statement*> evaluate {inject};
++      if (proc_each)
++	    evaluate.push_back(sva_kill_guard_(loc, inst, r_kill,
++					      sva_block_(loc, body)));
++      else
++	    sva_comp_append_(evaluate, body);
++      Statement*core = sva_block_(loc, evaluate);
+       if (disable) {
+ 	    Statement*disabled = clear_all();
+ 	    if (proc_each) {
+ 		  std::vector<Statement*> report;
+ 		  report.push_back(sva_report_stmt_(loc, inst, SVA_CB_START));
+-		  report.push_back(sva_if_(loc, sva_not_(loc, sva_proc_is_static_(loc)),
+-			sva_report_stmt_(loc, inst, SVA_CB_DISABLED_EVAL), nullptr));
+-		  Statement*batch = sva_repeat_(loc, sva_proc_batch_count_(loc),
++		  Statement*disabled_report = sva_if_(loc,
++			sva_not_(loc, sva_proc_is_static_(loc)),
++			sva_report_stmt_(loc, inst, SVA_CB_DISABLED_EVAL), nullptr);
++		  report.push_back(sva_kill_guard_(loc, inst, r_kill, disabled_report));
++		  Statement*one = sva_kill_guard_(loc, inst, r_kill,
+ 						 sva_block_(loc, report));
++		  Statement*batch = sva_repeat_(loc, sva_proc_batch_count_(loc), one);
+ 		  disabled = sva_block_(loc, {disabled,
+ 			sva_if_(loc, sva_enabled_expr_(loc, inst), batch, nullptr)});
+ 	    }
+ 	    PCondit*dc = new PCondit(disable, disabled, core);
+ 	    FILE_NAME(dc, loc);
+-	    full.push_back(dc);
+-      } else {
+-	    full.push_back(core);
++	    core = dc;
+       }
++      full.push_back(sva_kill_guard_(loc, inst, r_kill, core));
+       sva_comp_append_(full, m.post);
+       if (disable) sva_disable_abort_(loc, inst, disable, clear_all());
+       for (long k = 0 ; k < K ; k += 1)
+@@ -45478,7 +45521,7 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 	   the accepting state. Under property negation the steps describe
+ 	   the inner sequence. In a final unbounded wait, the first eligible
+ 	   miss leaves the attempt in a stable waiting state. */
+-      std::vector<Statement*> wait_steps;
++      std::vector<Statement*> step_reports;
+       perm_string r_step;   // the step-table row being reported
+       if (steps_ok) {
+ 	    r_step = sva_make_reg_(loc, inst, "step", 0, true);
+@@ -45545,13 +45588,15 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 			      step_tab.pick(r_step, SVA_CB_STEP_SUCCESS, from, 1, with_bw), miss);
+ 			if (wait_enter) {
+ 			      /* Advance old waiters before this clock's new one. */
+-			      wait_steps.push_back(sva_if_(loc, sva_clone_expr_(hit),
++			      Statement*pick = sva_if_(loc, sva_clone_expr_(hit),
+ 				    step_tab.pick(r_step, SVA_CB_STEP_SUCCESS,
+ 						  waiting, 1, {seq_text.back()}),
+ 				    step_tab.pick(r_step, SVA_CB_STEP_SUCCESS,
+-						  waiting, waiting, {})));
+-			      wait_steps.push_back(step_tab.fire(r_step, nullptr,
+-				    sva_num32_(loc, SVA_STEP_WAIT_TICK)));
++						  waiting, waiting, {}));
++			      Statement*tick = step_tab.fire(r_step, nullptr,
++				    sva_num32_(loc, SVA_STEP_WAIT_TICK));
++			      step_reports.push_back(sva_kill_guard_(loc, inst, r_kill,
++				    sva_block_(loc, {pick, tick})));
+ 			}
+ 		  } else {
+ 			tail = step_tab.pick(r_step, SVA_CB_STEP_SUCCESS, from, to, check_txt);
+@@ -45571,8 +45616,9 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 		  one.push_back(tail);
+ 		  one.push_back(step_tab.fire(r_step, sva_num32_(loc, a),
+ 			wait_enter ? sva_num32_(loc, SVA_STEP_WAIT_ENTER) : nullptr));
+-		  (wait_enter ? wait_steps : steps).push_back(
+-			sva_if_(loc, live, sva_block_(loc, one), nullptr));
++		  (wait_enter ? step_reports : steps).push_back(
++			sva_kill_guard_(loc, inst, r_kill,
++			      sva_if_(loc, live, sva_block_(loc, one), nullptr)));
+ 	    }
+ 	    if (!steps.empty()) {
+ 		  std::list<named_pexpr_t> no_parms;
+@@ -45580,8 +45626,7 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 			perm_string::literal("$ivl_assert_cb_active"), no_parms);
+ 		  FILE_NAME(active, loc);
+ 		  Statement*report = sva_if_(loc, active, sva_block_(loc, steps), nullptr);
+-		  if (step_wait) wait_steps.insert(wait_steps.begin(), report);
+-		  else body.insert(body.begin(), report);
++		  step_reports.insert(step_reports.begin(), report);
+ 	    }
+       }
+ 
+@@ -45975,26 +46020,19 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+       if (track_failure_age || steps_ok)
+ 	    full.push_back(sva_clock_stmt_(loc, inst));
+       if (!endpoint) {
+-	    Statement*sync_kill = sva_kill_reset_stmt_(
+-		  loc, inst, r_kill, clear_attempt_state());
+-	    if (step_wait) {
+-		  full.push_back(sync_kill);
+-		    /* Off during a callback affects only subsequent attempts. */
++	    full.push_back(sva_kill_reset_stmt_(
++		  loc, inst, r_kill, clear_attempt_state()));
++	      /* Off during a callback affects only subsequent attempts. */
++	    if (step_wait)
+ 		  full.push_back(sva_assign_(loc, r_launch, sva_enabled_expr_(loc, inst)));
+-	    } else {
+-		  body.insert(body.begin(), sync_kill);
+-	    }
+ 	    full.push_back(sva_if_(loc, launch(),
+ 				   sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+       }
+       Statement*core = sva_block_(loc, body);
+-      if (step_wait) {
+-	      /* START or a step callback can kill/reset the checker. In
+-		 that case no canceled attempt may reach verdict dispatch. */
+-	    wait_steps.push_back(sva_if_(loc,
+-		  sva_kill_generation_current_(loc, inst, r_kill), core, nullptr));
+-	    core = sva_if_(loc, sva_kill_generation_current_(loc, inst, r_kill),
+-			   sva_block_(loc, wait_steps), nullptr);
++      if (!step_reports.empty()) {
++	      /* Step callbacks precede the token advance and can cancel it. */
++	    step_reports.push_back(sva_kill_guard_(loc, inst, r_kill, core));
++	    core = sva_block_(loc, step_reports);
+       }
+       if (disable) {
+ 	    std::vector<Statement*> disabled;
+@@ -46002,10 +46040,9 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 	    disabled.push_back(clear_attempt_state());
+ 	    PCondit*dc = new PCondit(disable, sva_block_(loc, disabled), core);
+ 	    FILE_NAME(dc, loc);
+-	    full.push_back(dc);
+-      } else {
+-	    full.push_back(core);
++	    core = dc;
+       }
++      full.push_back(sva_kill_guard_(loc, inst, r_kill, core));
+       for (size_t k = 0 ; k < post.size() ; k += 1)
+ 	    full.push_back(post[k]);
+ 
+diff --git a/tests/issue4023_kill_handoff_test.sv b/tests/issue4023_kill_handoff_test.sv
+new file mode 100644
+index 00000000..55522f85
+--- /dev/null
++++ b/tests/issue4023_kill_handoff_test.sv
+@@ -0,0 +1,88 @@
++// Issue #4023 (part 1/5 of #3591): cancelling a concurrent attempt must
++// reach every checker clock (IEEE 1800-2017/2023 39.5.1, 39.5.3).
++//
++// u5 shape: a multiclocked sequence `a ##[1:$] b ##1 @(posedge c2) d`.
++// After the source match queues the cross-clock handoff, Kill its scope;
++// ticking only c2 afterwards must not advance the stale handoff into a
++// verdict. Red on main: the stale secondary-clock handoff reports
++// success. Also checks that a fresh post-reset attempt succeeds exactly
++// once and that an unselected instance is untouched by the scoped kill.
++module issue4023_kill_handoff_test;
++  bit clk = 0, c2 = 0;
++  bit a = 0, b = 0, d = 1;
++  int phase = 0;      // 0 warmup, 1 killed window, 2 fresh attempt
++  int win_p = 0;      // u_sel verdicts during the killed window (0)
++  int fresh_p = 0;    // u_sel passes in phase 2 (1)
++  int fresh_f = 0;    // u_sel fails in phase 2 (0)
++  int uns_p = 0;      // unselected instance pass actions (exact count)
++  int warm_f = 0;     // expected u_sel fail on the warmup edge (a=0)
++  int errors = 0;     // anything else from u_sel
++
++  task pos_clk; begin clk = 0; #1; clk = 1; #4; end endtask
++  task pos_c2;  begin c2  = 0; #1; c2  = 1; #4; end endtask
++
++  // Selected: killed between its source match and the c2 handoff. As a
++  // bare sequence it fails on any clk edge where the prefix cannot
++  // start (a=0), so only the killed window and phase 2 are checked.
++  u_sel: assert property (@(posedge clk) a ##[1:$] b ##1 @(posedge c2) d)
++    begin
++      if (phase == 1) win_p += 1;
++      else if (phase == 2) fresh_p += 1;
++      else errors += 1;
++    end
++    else begin
++      if (phase == 1) win_p += 1;
++      else if (phase == 2) fresh_f += 1;
++      else warm_f += 1;
++    end
++
++  // Unselected instance: must keep reporting while u_sel is killed.
++  u_uns: assert property (@(posedge clk) b |-> d)
++    uns_p += 1;
++
++  initial begin
++    // warmup: one clk edge with a=0; u_sel legitimately fails its
++    // unmatchable attempt, u_uns reports a pass
++    b = 1; pos_clk;
++    if (warm_f != 1 || uns_p != 1 || errors != 0) begin
++      $display("FAIL: warmup warm_f=%0d uns_p=%0d errors=%0d",
++               warm_f, uns_p, errors);
++      $finish;
++    end
++
++    // source match on the next edge queues the c2 handoff
++    a = 1; pos_clk;          // E1: a sampled, attempt live
++    pos_clk;                 // E2: b held -> prefix matches, handoff queued
++    #2;
++    phase = 1;
++    $assertkill(0, u_sel);
++    $asserton(0, u_sel);     // Kill disables; re-arm for the fresh attempt
++    pos_c2; pos_c2;          // tick only c2
++    if (win_p != 0) begin
++      $display("FAIL: killed handoff reported %0d verdict(s)", win_p);
++      $finish;
++    end
++
++    // fresh attempt after the reset must succeed exactly once
++    phase = 2;
++    a = 1; pos_clk;          // E1': fresh attempt launches
++    pos_clk;                 // E2': prefix matches -> handoff queued
++    pos_c2;                  // fresh handoff completes
++    if (fresh_p != 1 || fresh_f != 0) begin
++      $display("FAIL: fresh attempt p=%0d f=%0d", fresh_p, fresh_f);
++      $finish;
++    end
++
++    // u_uns kept reporting on every clk edge: W, E1, E2, E1', E2'
++    if (uns_p != 5) begin
++      $display("FAIL: unselected instance uns_p=%0d", uns_p);
++      $finish;
++    end
++    if (errors != 0) begin
++      $display("FAIL: %0d unexpected u_sel pass verdict(s)", errors);
++      $finish;
++    end
++    $display("PASS: issue4023 kill handoff canceled on every clock");
++    $finish;
++  end
++endmodule
