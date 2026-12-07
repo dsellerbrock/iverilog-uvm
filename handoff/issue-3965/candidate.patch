@@ -1,0 +1,227 @@
+diff --git a/ivtest/gold/issue712_gclk_strict-vvp-stdout.gold b/ivtest/gold/issue712_gclk_strict-vvp-stdout.gold
+new file mode 100644
+index 00000000..017e2b2e
+--- /dev/null
++++ b/ivtest/gold/issue712_gclk_strict-vvp-stdout.gold
+@@ -0,0 +1,6 @@
++react@5 past=0 changed=1
++react@15 past=3 changed=1 rose=0 fell=0 stable=0
++indep@15 past=3 changed=1
++proc@16 past=9 rose=0 fell=0 stable=1 changed=0
++PASS
++ivltests/issue712_gclk_strict.sv:72: $finish called at 16 (1s)
+diff --git a/ivtest/ivltests/issue712_gclk_strict.sv b/ivtest/ivltests/issue712_gclk_strict.sv
+new file mode 100644
+index 00000000..52d8a845
+--- /dev/null
++++ b/ivtest/ivltests/issue712_gclk_strict.sv
+@@ -0,0 +1,74 @@
++// IEEE 1800-2017/2023 16.9.3/16.9.4: the strictly prior time-step rule for
++// the global clocking sampled value functions. v is 3 from t=1 and 9 from
++// t=11; gclk posedges (global ticks) are at 5, 15, 25. A Reactive action at
++// a tick must see the sample of the strictly prior tick, not the sample the
++// same tick just took; a reader after the tick sees that tick's sample.
++// Covers an assertion clock coincident with the global clock and an
++// independent one whose edges happen to coincide.
++module issue712_gclk_strict;
++  bit gclk = 0;
++  bit clk2 = 0;
++  logic [7:0] v = 0;
++  int fails = 0;
++  always #5 gclk = ~gclk;
++  always #5 clk2 = ~clk2;
++  global clocking g @(posedge gclk); endclocking
++
++  initial begin
++    #1  v = 3;
++    #10 v = 9;
++  end
++
++  // Reactive action on an assertion clock coincident with the global ticks.
++  c_react: assert property (@(posedge gclk) 1'b1)
++    case ($time)
++      5: begin
++        $display("react@%0t past=%0d changed=%b", $time,
++                 $past_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd0 || $changed_gclk(v) !== 1'b1) fails++;
++      end
++      15: begin
++        $display("react@%0t past=%0d changed=%b rose=%b fell=%b stable=%b",
++                 $time, $past_gclk(v), $changed_gclk(v), $rose_gclk(v),
++                 $fell_gclk(v), $stable_gclk(v));
++        if ($past_gclk(v) !== 8'd3 || $changed_gclk(v) !== 1'b1
++            || $rose_gclk(v) !== 1'b0 || $fell_gclk(v) !== 1'b0
++            || $stable_gclk(v) !== 1'b0) fails++;
++      end
++      25: begin
++        $display("react@%0t past=%0d stable=%b changed=%b", $time,
++                 $past_gclk(v), $stable_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd9 || $stable_gclk(v) !== 1'b1
++            || $changed_gclk(v) !== 1'b0) fails++;
++      end
++      default: ;
++    endcase
++
++  // Assertion clock independent of the global clock (edges coincide here).
++  c_indep: assert property (@(posedge clk2) 1'b1)
++    case ($time)
++      15: begin
++        $display("indep@%0t past=%0d changed=%b", $time,
++                 $past_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd3 || $changed_gclk(v) !== 1'b1) fails++;
++      end
++      default: ;
++    endcase
++
++  // Procedural check one time unit after the tick at 15: all five functions
++  // must see the tick's sample (v became 9 at t=11, before the tick).
++  initial begin
++    #16;
++    $display("proc@%0t past=%0d rose=%b fell=%b stable=%b changed=%b", $time,
++             $past_gclk(v), $rose_gclk(v), $fell_gclk(v), $stable_gclk(v),
++             $changed_gclk(v));
++    if ($past_gclk(v) !== 8'd9 || $rose_gclk(v) !== 1'b0
++        || $fell_gclk(v) !== 1'b0 || $stable_gclk(v) !== 1'b1
++        || $changed_gclk(v) !== 1'b0) fails++;
++    if (fails == 0)
++      $display("PASS");
++    else
++      $display("FAIL total=%0d", fails);
++    $finish;
++  end
++endmodule
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..77c0f6cd 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -7283,6 +7283,8 @@ issue712_past_gclk_2017 vvp_tests/issue712_past_gclk_2017.json
+ issue712_past_gclk_no_global_fail_2017 vvp_tests/issue712_past_gclk_no_global_fail_2017.json
+ issue712_past_gclk_2023 vvp_tests/issue712_past_gclk_2023.json
+ issue712_past_gclk_no_global_fail_2023 vvp_tests/issue712_past_gclk_no_global_fail_2023.json
++issue712_gclk_strict_2017 vvp_tests/issue712_gclk_strict_2017.json
++issue712_gclk_strict_2023 vvp_tests/issue712_gclk_strict_2023.json
+ issue1190_endpoint_variable_length_2017 vvp_tests/issue1190_endpoint_variable_length_2017.json
+ issue1190_endpoint_empty_inferred_2017 vvp_tests/issue1190_endpoint_empty_inferred_2017.json
+ issue1190_endpoint_variable_length_2023 vvp_tests/issue1190_endpoint_variable_length_2023.json
+diff --git a/ivtest/vvp_tests/issue712_gclk_strict_2017.json b/ivtest/vvp_tests/issue712_gclk_strict_2017.json
+new file mode 100644
+index 00000000..32a3492b
+--- /dev/null
++++ b/ivtest/vvp_tests/issue712_gclk_strict_2017.json
+@@ -0,0 +1,6 @@
++{
++    "type" : "normal",
++    "source" : "issue712_gclk_strict.sv",
++    "iverilog-args" : [ "-g2017" ],
++    "gold" : "issue712_gclk_strict"
++}
+diff --git a/ivtest/vvp_tests/issue712_gclk_strict_2023.json b/ivtest/vvp_tests/issue712_gclk_strict_2023.json
+new file mode 100644
+index 00000000..10461a4c
+--- /dev/null
++++ b/ivtest/vvp_tests/issue712_gclk_strict_2023.json
+@@ -0,0 +1,6 @@
++{
++    "type" : "normal",
++    "source" : "issue712_gclk_strict.sv",
++    "iverilog-args" : [ "-g2023" ],
++    "gold" : "issue712_gclk_strict"
++}
+diff --git a/pform.cc b/pform.cc
+index 7ddafc73..053fcf99 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -20808,7 +20808,12 @@ void pform_timing_check_sorry(const struct vlltype&loc,
+    outright when it holds no declarations -- so anything synthesized
+    while parsing inside one has to be hoisted to the nearest enclosing
+    non-block scope. (This is the trap that silently dropped concurrent
+-   assertions written inside a begin/end; see M9-10.) */
++   assertions written inside a begin/end; see M9-10.) A task or function
++   body is the same trap: PTask::elaborate and PFunction::elaborate never
++   walk `behaviors', so a sampled-value history process synthesized in
++   one was dropped and its history registers read x forever (IEEE
++   1800-2017 16.9.3 procedural sampled value functions); hoist those to
++   the enclosing module/generate scope as well. */
+ struct sva_hoist_out_of_block_t {
+       LexicalScope*saved;
+       sva_hoist_out_of_block_t() {
+diff --git a/tests/issue712_gclk_strict_test.sv b/tests/issue712_gclk_strict_test.sv
+new file mode 100644
+index 00000000..8991d261
+--- /dev/null
++++ b/tests/issue712_gclk_strict_test.sv
+@@ -0,0 +1,74 @@
++// IEEE 1800-2017/2023 16.9.3/16.9.4: the strictly prior time-step rule for
++// the global clocking sampled value functions. v is 3 from t=1 and 9 from
++// t=11; gclk posedges (global ticks) are at 5, 15, 25. A Reactive action at
++// a tick must see the sample of the strictly prior tick, not the sample the
++// same tick just took; a reader after the tick sees that tick's sample.
++// Covers an assertion clock coincident with the global clock and an
++// independent one whose edges happen to coincide.
++module issue712_gclk_strict_test;
++  bit gclk = 0;
++  bit clk2 = 0;
++  logic [7:0] v = 0;
++  int fails = 0;
++  always #5 gclk = ~gclk;
++  always #5 clk2 = ~clk2;
++  global clocking g @(posedge gclk); endclocking
++
++  initial begin
++    #1  v = 3;
++    #10 v = 9;
++  end
++
++  // Reactive action on an assertion clock coincident with the global ticks.
++  c_react: assert property (@(posedge gclk) 1'b1)
++    case ($time)
++      5: begin
++        $display("react@%0t past=%0d changed=%b", $time,
++                 $past_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd0 || $changed_gclk(v) !== 1'b1) fails++;
++      end
++      15: begin
++        $display("react@%0t past=%0d changed=%b rose=%b fell=%b stable=%b",
++                 $time, $past_gclk(v), $changed_gclk(v), $rose_gclk(v),
++                 $fell_gclk(v), $stable_gclk(v));
++        if ($past_gclk(v) !== 8'd3 || $changed_gclk(v) !== 1'b1
++            || $rose_gclk(v) !== 1'b0 || $fell_gclk(v) !== 1'b0
++            || $stable_gclk(v) !== 1'b0) fails++;
++      end
++      25: begin
++        $display("react@%0t past=%0d stable=%b changed=%b", $time,
++                 $past_gclk(v), $stable_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd9 || $stable_gclk(v) !== 1'b1
++            || $changed_gclk(v) !== 1'b0) fails++;
++      end
++      default: ;
++    endcase
++
++  // Assertion clock independent of the global clock (edges coincide here).
++  c_indep: assert property (@(posedge clk2) 1'b1)
++    case ($time)
++      15: begin
++        $display("indep@%0t past=%0d changed=%b", $time,
++                 $past_gclk(v), $changed_gclk(v));
++        if ($past_gclk(v) !== 8'd3 || $changed_gclk(v) !== 1'b1) fails++;
++      end
++      default: ;
++    endcase
++
++  // Procedural check one time unit after the tick at 15: all five functions
++  // must see the tick's sample (v became 9 at t=11, before the tick).
++  initial begin
++    #16;
++    $display("proc@%0t past=%0d rose=%b fell=%b stable=%b changed=%b", $time,
++             $past_gclk(v), $rose_gclk(v), $fell_gclk(v), $stable_gclk(v),
++             $changed_gclk(v));
++    if ($past_gclk(v) !== 8'd9 || $rose_gclk(v) !== 1'b0
++        || $fell_gclk(v) !== 1'b0 || $stable_gclk(v) !== 1'b1
++        || $changed_gclk(v) !== 1'b0) fails++;
++    if (fails == 0)
++      $display("PASS");
++    else
++      $display("FAIL total=%0d", fails);
++    $finish;
++  end
++endmodule
