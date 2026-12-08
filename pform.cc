@@ -15926,14 +15926,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 				     : std::map<perm_string,Module::PClocking*>::const_iterator();
 		  const Module::PClocking*cb = iface
 			&& cb_it != iface->clocking_blocks.end() ? cb_it->second : nullptr;
-		  PExpr*skew_delay = nullptr;
 		  if (cb && std::find(cb->signals.begin(), cb->signals.end(),
 				      signal->name) != cb->signals.end()
 		      && (cb->signal_direction(signal->name) == NetNet::PINPUT
-			  || cb->signal_direction(signal->name) == NetNet::PINOUT)
-		      && !cb->decl_assigns.count(signal->name)) {
-			if (cb->input_skew(signal->name, skew_delay)
-			    == Module::PClocking::SKEW_DELAY) {
+			  || cb->signal_direction(signal->name) == NetNet::PINOUT)) {
+			/* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: validate the
+			   effective input skew as soon as input/inout membership
+			   is known, before the mapping condition below that only
+			   decides how the sample can be lowered. */
+			if (!cb->input_skew_qualifies(signal->name)) {
 			      cerr << id->get_fileline() << ": error: clocking-block input `"
 				   << path.front().name << "." << cb->name << "."
 				   << signal->name << "' used in a concurrent assertion "
@@ -15942,15 +15943,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			      error_count += 1;
 			      return nullptr;
 			}
-			pform_name_t raw_path;
-			raw_path.push_back(path.front());
-			raw_path.insert(raw_path.end(), signal, path.end());
-			PEIdent raw_id(raw_path, id->lexical_pos());
-			raw_id.set_lookup_scope(lookup);
-			raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
-			raw_id.set_line(*id);
-			return sva_wrap_preponed_(&raw_id, sampled,
-						  live_operands, unsampled_locals);
+			if (!cb->decl_assigns.count(signal->name)) {
+			      pform_name_t raw_path;
+			      raw_path.push_back(path.front());
+			      raw_path.insert(raw_path.end(), signal, path.end());
+			      PEIdent raw_id(raw_path, id->lexical_pos());
+			      raw_id.set_lookup_scope(lookup);
+			      raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
+			      raw_id.set_line(*id);
+			      return sva_wrap_preponed_(&raw_id, sampled,
+							live_operands, unsampled_locals);
+			}
 		  }
 	    }
 	    if (!id->path().package && id->path().name.size() >= 2
@@ -15967,10 +15970,12 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 					signal->name) != cb->signals.end()
 			      && (cb->signal_direction(signal->name) == NetNet::PINPUT
 				  || cb->signal_direction(signal->name) == NetNet::PINOUT);
-			PExpr*skew_delay = nullptr;
+	      /* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: the effective input
+		 skew (item, then block default, then implicit #1step) must be
+		 implicit or an unqualified #1step; edge-only and numeric
+		 skews (including #0) do not qualify. */
 		    if (clocking_input && pform_procedural_sampling_context_
-			&& cb->input_skew(signal->name, skew_delay)
-			     == Module::PClocking::SKEW_DELAY) {
+			&& !cb->input_skew_qualifies(signal->name)) {
 			  pform_procedural_sampling_context_->error =
 				string("clocking-block input `") + cb->name.str() + "."
 				+ signal->name.str()
@@ -15987,8 +15992,7 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			  return nullptr;
 		    }
 			if (clocking_input
-			    && cb->input_skew(signal->name, skew_delay)
-				 == Module::PClocking::SKEW_DELAY) {
+			    && !cb->input_skew_qualifies(signal->name)) {
 			  cerr << id->get_fileline() << ": error: clocking-block input `"
 			       << cb->name << "." << signal->name
 			   << "' used in a concurrent assertion must be sampled with "
