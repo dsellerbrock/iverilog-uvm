@@ -1,0 +1,5 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4105_shortreal_scalar.sv",
+    "iverilog-args" : [ "-g2023" ]
+}

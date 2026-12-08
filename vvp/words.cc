@@ -324,18 +324,18 @@ bool vvp_parse_assoc_index_suffix(const char*type, unsigned&width,
 
 static void __compile_var_real(char*label, char*name,
 			       vvp_array_t array, unsigned long array_addr,
-			       int lifetime_flag)
+			       int lifetime_flag, int binary32)
 {
       vvp_net_t*net = new vvp_net_t;
       bool use_auto = use_automatic_storage_(lifetime_flag);
 
       if (use_auto) {
-	    vvp_fun_signal_real_aa*tmp = new vvp_fun_signal_real_aa;
+	    vvp_fun_signal_real_aa*tmp = new vvp_fun_signal_real_aa(binary32);
 	    net->fil = tmp;
 	    net->fun = tmp;
       } else {
 	    net->fil = new vvp_wire_real;
-	    net->fun = new vvp_fun_signal_real_sa;
+	    net->fun = new vvp_fun_signal_real_sa(binary32);
       }
 
       define_functor_symbol(label, net);
@@ -357,9 +357,9 @@ static void __compile_var_real(char*label, char*name,
       delete[] name;
 }
 
-void compile_var_real(char*label, char*name, int lifetime_flag)
+void compile_var_real(char*label, char*name, int lifetime_flag, int binary32)
 {
-      __compile_var_real(label, name, 0, 0, lifetime_flag);
+      __compile_var_real(label, name, 0, 0, lifetime_flag, binary32);
 }
 
 void compile_var_string(char*label, char*name, int lifetime_flag)
