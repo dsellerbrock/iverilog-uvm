@@ -1420,6 +1420,13 @@ class NetScope : public Definitions, public Attrib {
       bool auto_name(const char* prefix, char pad, const char* suffix);
 
       void add_imports(const std::map<perm_string,PPackage*>*imports);
+	/* Concurrent property declarations belong to the scope for VPI
+	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
+      void add_property_decls(const std::vector<perm_string>*names);
+      unsigned property_decl_count() const
+	{ return property_decls_.size(); }
+      const char*property_decl_name(unsigned idx) const
+	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -2074,6 +2081,7 @@ class NetScope : public Definitions, public Attrib {
 
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
+      std::vector<perm_string> property_decls_;
 
       std::map<perm_string,typedef_t*>typedefs_;
       std::map<perm_string,ivl_type_t>typedef_types_;

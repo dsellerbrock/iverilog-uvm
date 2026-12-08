@@ -2162,6 +2162,17 @@ extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
  *    returned by ivl_scope_name above.
  */
 
+/*
+ * ivl_scope_property_decl_count
+ * ivl_scope_property_decl_name
+ *    Concurrent property declarations owned by this scope (IEEE 1800-2017
+ *    37.49, 1800-2023 37.51), in declaration order. Exposed to VPI as
+ *    vpiPropertyDecl objects.
+ */
+extern unsigned        ivl_scope_property_decl_count(ivl_scope_t net);
+extern const char*     ivl_scope_property_decl_name(ivl_scope_t net,
+						     unsigned idx);
+
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
 

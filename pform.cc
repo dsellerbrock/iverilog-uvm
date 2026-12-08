@@ -13347,6 +13347,10 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
       sva_decl_property_forget_sampled_(prop);
       sva_module_properties[key] = prop;
       sva_rec_note_decl_(loc, use_name, negs);
+	/* The declaration is scope-owned for VPI (37.49/37.51); the
+	   template does not survive to elaboration. */
+      if (lexical_scope)
+	    lexical_scope->property_decl_names.push_back(use_name);
 }
 
 static void sva_declare_property_sequence_(const struct vlltype&loc,
@@ -13615,6 +13619,8 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       rec.body = prop;
       sva_param_properties[sva_decl_key_(use_name)] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
+      if (lexical_scope)
+	    lexical_scope->property_decl_names.push_back(use_name);
       delete formals;
 }
 

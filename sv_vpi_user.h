@@ -99,6 +99,11 @@ EXTERN_C_START
 #define vpiSequenceInst     664
 #define vpiCoverCount       665
 #define vpiCoverTypeCount   666
+/* IEEE 1800-2017 37.49 / 1800-2023 37.51: a concurrent property
+ * declaration in a module, interface, package or generate scope. The
+ * Annex M code is also the existing signal query selector below, which
+ * keeps its meaning for vpi_get() on signals. */
+#define vpiPropertyDecl     655
 #define vpiPackedArrayMember 655
 #define vpiStructUnionMember 615
 /* Icarus extension: true when a vpiClassVar or member has a declared

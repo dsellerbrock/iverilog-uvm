@@ -2977,6 +2977,19 @@ extern "C" const char* ivl_scope_import_package(ivl_scope_t net, unsigned idx)
       return net->net_->import_package(idx);
 }
 
+extern "C" unsigned ivl_scope_property_decl_count(ivl_scope_t net)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_count();
+}
+
+extern "C" const char* ivl_scope_property_decl_name(ivl_scope_t net,
+						 unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_name(idx);
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

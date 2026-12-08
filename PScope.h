@@ -75,6 +75,12 @@ class LexicalScope {
 	// Symbols that are defined or declared in this scope.
       std::map<perm_string,PNamedItem*>local_symbols;
 
+	// Names of the concurrent property declarations in this scope, in
+	// declaration order (VPI vpiPropertyDecl; IEEE 1800-2017 37.49,
+	// 1800-2023 37.51). The assertion templates themselves are destroyed
+	// at end of parse, so the names are retained on the scope for VPI.
+      std::vector<perm_string> property_decl_names;
+
 	// Symbols that are explicitly imported. This contains the package where
 	// the symbol has been decelared. When using exports, this might not be
 	// the same as the package where it has been imported from.

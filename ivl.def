@@ -313,6 +313,8 @@ ivl_scope_typedef_name
 ivl_scope_typedef_type
 ivl_scope_nettype
 ivl_scope_nettypes
+ivl_scope_property_decl_count
+ivl_scope_property_decl_name
 ivl_nettype_name
 ivl_nettype_alias
 ivl_nettype_with

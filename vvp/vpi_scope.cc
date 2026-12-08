@@ -1324,6 +1324,48 @@ class __vpiNettypeDecl : public __vpiHandle {
       const char*with_;
 };
 
+/*
+ * A concurrent property declaration owned by a scope (IEEE 1800-2017
+ * 37.49, 1800-2023 37.51). It has no simulation storage; VPI observes its
+ * identity, name, full name and owning scope.
+ */
+class __vpiPropertyDecl : public __vpiHandle {
+    public:
+      __vpiPropertyDecl(__vpiScope*scope, const char*name)
+      : scope_(scope), name_(vpip_name_string(name)) { }
+      int get_type_code(void) const override { return vpiPropertyDecl; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
+		  /* Package scopes end in "::", everything else needs a dot. */
+		  if (!path.empty() && path.compare(path.size() >= 2
+						  ? path.size()-2 : 0, 2, "::") != 0)
+			path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      __vpiScope*scope_;
+      const char*name_;
+};
+
+void compile_property_decl(char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      vpip_attach_to_current_scope(new __vpiPropertyDecl(scope, name));
+      delete[] name;
+}
+
 void compile_nettype_decl(char*name, char*alias, char*with)
 {
       __vpiScope*scope = vpip_peek_current_scope();
