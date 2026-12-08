@@ -860,6 +860,17 @@ bool schedule_in_start_of_simtime(void)
       return sched_in_start_of_simtime;
 }
 
+/* True while the cbStartOfSimulation callbacks of time zero run. The
+   scheduler has already set the simulation-started flag, but the
+   Active region has not run, so time-zero staged deliveries are still
+   pending (IEEE 1800-2017/2023 4.9.1 preload staging). */
+static bool sched_in_start_of_sim_callbacks = false;
+
+bool schedule_in_start_of_sim_callbacks(void)
+{
+      return sched_in_start_of_sim_callbacks;
+}
+
 static void region_check_schedule_(event_queue_t target, vvp_time64_t delay)
 {
 	// Only same-slot (delay==0) transitions are region-ordered; a
@@ -1599,10 +1610,21 @@ void schedule_post_final(vvp_gen_event_t obj)
 
 static bool sim_started;
 static bool init_events_running;
+/* True while the design is being loaded and the pre-simulation
+   initialization events run. A time-zero continuous-assignment driver
+   that stages its preload delivery must stay staged through this window
+   and the cbStartOfSimulation callbacks, and only deliver in the
+   time-zero Active region (IEEE 1800-2017/2023 4.9.1). */
+static bool time_zero_preload_window = false;
 
 bool schedule_simulation_started(void)
 {
       return sim_started;
+}
+
+bool schedule_time_zero_preload_window(void)
+{
+      return time_zero_preload_window;
 }
 
 bool schedule_in_nba_update_region(void)
@@ -1622,6 +1644,18 @@ void schedule_functor(vvp_gen_event_t obj)
       } else {
             schedule_event_(cur, 0, SEQ_ACTIVE);
       }
+}
+
+void schedule_active_event(vvp_gen_event_t obj)
+{
+      struct generic_event_s*cur = new generic_event_s;
+
+      cur->obj = obj;
+      cur->delete_obj_when_done = false;
+      /* Always the time-zero ACTIVE queue, never the pre-simulation
+	 initialization list: the delivery must run after the
+	 cbStartOfSimulation callbacks (IEEE 1800-2017/2023 4.9.1). */
+      schedule_event_(cur, 0, SEQ_ACTIVE);
 }
 
 void schedule_at_active_sync(vvp_gen_event_t obj)
@@ -1967,6 +2001,7 @@ void schedule_simulate(void)
       struct event_s*initial_events = schedule_init_list;
       schedule_init_list = 0;
       init_events_running = true;
+      time_zero_preload_window = true;
       while (initial_events) {
 	    struct event_s*cur = initial_events->next;
 	    if (cur->next == cur) {
@@ -1978,6 +2013,7 @@ void schedule_simulate(void)
 	    delete cur;
       }
       init_events_running = false;
+      time_zero_preload_window = false;
 
       // Initialization requests made while executing the original list are
       // also time-zero events, not another pre-simulation propagation pass.
@@ -2000,7 +2036,9 @@ void schedule_simulate(void)
       }
 
       // Execute start of simulation callbacks
+      sched_in_start_of_sim_callbacks = true;
       vpiStartOfSim();
+      sched_in_start_of_sim_callbacks = false;
 
       signals_capture();
 

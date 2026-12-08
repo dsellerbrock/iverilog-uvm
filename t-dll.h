@@ -755,6 +755,9 @@ struct ivl_net_logic_s {
       unsigned signed_xz_mask;
       unsigned delay_is_per_bit = 0;
       unsigned delay_is_whole_vector = 0;
+	/* Set for the BUFZ of an undelayed explicit assignment from a
+	   whole packed two-state variable (IEEE 1800-2017/2023 4.9.1). */
+      unsigned active_preload = 0;
       ivl_udp_t udp;
 
       perm_string name_;

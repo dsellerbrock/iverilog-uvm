@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4317_vpi_bufz_t0.v",
+  "iverilog-args": ["-g2023", "-s", "top"],
+  "vpi-modules": ["issue4317_vpi_bufz_t0_2023"],
+  "vpi-sources": ["vpi/issue4317_vpi_bufz_t0.c"],
+  "output-contains": ["VPI BUFZT0 PASS"]
+}
