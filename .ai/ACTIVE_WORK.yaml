@@ -783,6 +783,23 @@ suspended_m4: |
 
 active:
   features:
+    ieee_4030_unique_state_containers:
+      id: "IEEE-4030"
+      owner: "agent"
+      github_issue: "#4030 (part 1/5 of #3297)"
+      branch: "fix/ieee-4030"
+      baseline: "origin/main ab8fcba08"
+      status: "implemented and locally qualified; draft PR pending CI"
+      goal: "Collect directly named one-dimensional integral state class containers (queues and dynamic arrays) as typed operands of a unique group so every pair of live leaves participates."
+      standards: "IEEE 1800-2017 §18.5.5 and IEEE 1800-2023 §18.5.4 (uniqueness constraints, array operands)."
+      failing_reproducer: "ivtest/ivltests/issue4030_unique_mixed_container.v; on main elaboration reports four 'sorry: unique over dynamic array or queue ... needs it to be the only operand' errors."
+      root_cause_hypothesis: "Confirmed: the class unique lowering only accepted a lone rand container (dynforeach template) and rejected every state container, so a mixed group had no representation to carry live element reads."
+      fix: "Emit a typed 'dq:' operand for a directly named non-rand integral container and a (dunq ...) group at runtime, expanding the receiver's live count, pinning each element as a state read, and requiring all expanded leaves pairwise distinct; a rand container beside other operands gets a named deferred-support diagnostic instead of a silent drop."
+      current_validation: "Red on main (4 sorry diagnostics, both editions). After the fix: focused legacy 4/4 and JSON 4/4 (runtime PASS + X/Z stderr gold, and the CE diagnostic pinned in both editions), 40-draw distinctness, within/cross-container duplicates rejected, randomize(null) with mutated state, cleared container, lone state queue, disabled/enabled guarded group, X/Z leaf failing per ruling #2726; neighboring unique/constraint legacy 670/670 and JSON 732/732 clean; no grammar change."
+      next_action: "Push fix/ieee-4030 and open the draft PR; report exact-head CI."
+      discovery_policy: "park"
+      stop_after_completion: true
+
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"
