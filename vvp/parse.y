@@ -146,7 +146,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
 %token K_CLASS_DEFN K_CLASS_TYPESPEC K_CLASS_RUNTIME
-%token K_CLASS_CONSTRAINT
+%token K_CLASS_CONSTRAINT K_CLASS_METHOD
 %token K_CLASS_EXTENDS K_CLASS_BASE K_CLASS_CTOR K_CLASS_PARAM
 %token K_IODECL
 %token K_SUBSTITUTE K_SUBSTITUTE_V
@@ -1126,6 +1126,9 @@ statement
 
 	| K_CLASS_CONSTRAINT T_STRING T_NUMBER T_NUMBER T_NUMBER ';'
 		{ compile_vpi_class_constraint($2, $3, $4, $5); }
+
+	| K_CLASS_METHOD T_STRING T_NUMBER T_NUMBER ';'
+		{ compile_vpi_class_method($2, $3, $4); }
 
 	| K_CLASS_TYPESPEC T_SYMBOL T_NUMBER ';'
 		{ compile_vpi_class_typespec($2, $3); }

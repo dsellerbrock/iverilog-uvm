@@ -1746,6 +1746,19 @@ class NetScope : public Definitions, public Attrib {
       void is_virtual_method(bool v) { is_virtual_method_ = v; };
       bool is_virtual_method() const { return is_virtual_method_; };
 
+	/* Declared class methods (IEEE 1800-2017 8.2, 37.29). The list keeps
+	   the source declaration, including prototypes that never get an
+	   executable scope, and each name appears once. */
+      struct class_method_t {
+	    perm_string name;
+	    bool is_task;
+	    bool is_static;
+      };
+      void add_class_method(perm_string name, bool is_task, bool is_static);
+      unsigned class_method_count() const { return class_methods_.size(); }
+      const class_method_t&class_method(unsigned idx) const
+      { return class_methods_[idx]; }
+
         /* Is this scope elaborating a final procedure? */
       void in_final(bool in_final__) { in_final_ = in_final__; };
       bool in_final() const { return in_final_; };
@@ -2129,6 +2142,7 @@ class NetScope : public Definitions, public Attrib {
       bool need_const_func_, is_const_func_, is_auto_, auto_frame_, is_cell_, calls_stask_;
       bool is_disable_target_;
       bool is_virtual_method_ = false;
+      std::vector<class_method_t> class_methods_;
 
       /* Final procedures sets this to notify statements that
 	 they are part of a final procedure. */

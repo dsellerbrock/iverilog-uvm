@@ -5131,6 +5131,10 @@ static void elaborate_scope_class(Design*des, NetScope*scope, PClass*pclass)
       for (map<perm_string,PTask*>::iterator cur = pclass->tasks.begin()
 		 ; cur != pclass->tasks.end() ; ++cur) {
 
+	  /* A compiler-made constructor (`new@`) is not a declared method. */
+	    if (!strchr(cur->first.str(), '@'))
+		  class_scope->add_class_method(cur->first, true,
+						cur->second->method_qualifiers().test_static());
 	    hname_t use_name (cur->first);
 	    NetScope*method_scope = new NetScope(class_scope, use_name, NetScope::TASK);
 
@@ -5159,6 +5163,9 @@ static void elaborate_scope_class(Design*des, NetScope*scope, PClass*pclass)
       for (map<perm_string,PFunction*>::iterator cur = pclass->funcs.begin()
 		 ; cur != pclass->funcs.end() ; ++cur) {
 
+	    if (!strchr(cur->first.str(), '@'))
+		  class_scope->add_class_method(cur->first, false,
+						cur->second->method_qualifiers().test_static());
 	    hname_t use_name (cur->first);
 	    NetScope*method_scope = new NetScope(class_scope, use_name, NetScope::FUNC);
 

@@ -271,6 +271,16 @@ void NetScope::add_imports(const map<perm_string,PPackage*>*imports)
       clear_lookup_caches_(true, true);
 }
 
+void NetScope::add_class_method(perm_string name, bool is_task, bool is_static)
+{
+	// An out-of-body definition completes an extern declaration, so the
+	// same method name is recorded only once.
+      for (const class_method_t&cur : class_methods_)
+	    if (cur.name == name)
+		  return;
+      class_methods_.push_back(class_method_t{name, is_task, is_static});
+}
+
 NetScope*NetScope::find_import(const Design*des, perm_string name)
 {
       if (imports_ == 0)

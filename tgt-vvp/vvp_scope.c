@@ -4219,6 +4219,13 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			fprintf(vvp_out, " .class/constraint \"%s\" %d %d %d;\n",
 				vvp_mangle_name(name), is_static, is_pure, is_external);
 		  }
+		  for (unsigned i = 0; i < ivl_scope_class_methods(net); i += 1) {
+			fprintf(vvp_out, " .class/method \"%s\" %d %d;\n",
+				vvp_mangle_name(
+				      ivl_scope_class_method_name(net, i)),
+				ivl_scope_class_method_is_task(net, i),
+				ivl_scope_class_method_is_static(net, i));
+		  }
 		  const char*name = ivl_scope_class_base_name(net);
 		  if (name) {
 			ivl_scope_t base = ivl_scope_class_base_declaration(net);
