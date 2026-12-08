@@ -1,0 +1,1615 @@
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..9327f16c 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -6239,8 +6239,32 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
+ 	// Detect the case that the rvalue-expression is a simple
+ 	// expression. In this case, we will need to create a driver
+ 	// (later) to carry strengths.
++	/* A width conversion of a whole-variable reference (IEEE 1800-2017/
++	   2023 4.9.1 Active preload eligibility, below) wraps it in a pad
++	   select with no base expression; the synthesized r-value net is
++	   already linked, so it must be counted here to get a driver. */
++      bool pad_select_whole_var = false;
++      if (!rise_time && !fall_time && !decay_time && !member_delay
++	  && lval->vector_width() == rval->vector_width()) {
++	  if (const NetESelect*sel
++		= dynamic_cast<const NetESelect*>(rval_expr)) {
++		if (!sel->select() && sel->select_type() == IVL_SEL_OTHER) {
++		      if (const NetESignal*esig
++			    = dynamic_cast<const NetESignal*>(sel->sub_expr())) {
++			    const NetNet*sig = esig->sig();
++			    if (sig && !esig->word_index()
++				&& sig->type() == NetNet::REG
++				&& sig->data_type() == IVL_VT_BOOL
++				&& sig->vector_width() <= rval->vector_width())
++				  pad_select_whole_var = true;
++		      }
++		}
++	  }
++      }
++
+       bool need_driver_flag = call_rhs
+-	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked();
++	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked()
++	    || pad_select_whole_var;
+ 
+       /* A delayed continuous assignment to a complete vector selects one
+ 	 * rise/fall/turn-off delay from the complete RHS value (1800-2023
+@@ -6306,6 +6330,43 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
+ 					 rval->vector_width(), false);
+ 	    driver->set_line(*this);
+ 	    driver->whole_vector_delay(whole_vector_delay);
++
++		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
++		 * undelayed explicit continuous assignment from a whole
++		 * packed two-state variable must deliver its value in the
++		 * time-zero Active region, even when the value is the
++		 * default 0 of an uninitialized variable. Mark the driver
++		 * so the target keeps it and stages the preload delivery;
++		 * width, part offsets and drive strengths are unchanged. */
++	    if (!rise_time && !fall_time && !decay_time && !member_delay
++		&& !whole_vector_delay
++		&& lval->vector_width() == rval->vector_width()) {
++			/* A width conversion of a whole-variable reference
++			 * wraps it in a pad select with no base expression
++			 * (pad_to_width/cast_to_width: NetESelect(expr, 0,
++			 * wid)). Unwrap it so assignments with width
++			 * conversion stay within this rule; the driver
++			 * input net already carries the converted value,
++			 * so width, padding and signedness pass through
++			 * unchanged. */
++		  const NetExpr*src_expr = rval_expr;
++		  if (const NetESelect*sel
++			= dynamic_cast<const NetESelect*>(src_expr)) {
++			if (!sel->select()
++			    && sel->select_type() == IVL_SEL_OTHER)
++			      src_expr = sel->sub_expr();
++		  }
++		  if (const NetESignal*esig
++			= dynamic_cast<const NetESignal*>(src_expr)) {
++			const NetNet*sig = esig->sig();
++			if (sig && !esig->word_index()
++			    && sig->type() == NetNet::REG
++			    && sig->data_type() == IVL_VT_BOOL
++			    && sig->vector_width() <= rval->vector_width())
++			      driver->active_preload(true);
++		  }
++	    }
++
+ 	    des->add_node(driver);
+ 
+ 	    connect(rval->pin(0), driver->pin(1));
+diff --git a/ivl_target.h b/ivl_target.h
+index 4b27b07b..d5657db9 100644
+--- a/ivl_target.h
++++ b/ivl_target.h
+@@ -1327,6 +1327,9 @@ extern ivl_udp_t   ivl_logic_udp(ivl_net_logic_t net);
+ extern ivl_expr_t  ivl_logic_delay(ivl_net_logic_t net, unsigned transition);
+ extern unsigned    ivl_logic_delay_is_per_bit(ivl_net_logic_t net);
+ extern unsigned    ivl_logic_delay_is_whole_vector(ivl_net_logic_t net);
++/* Nonzero for the BUFZ of an undelayed explicit assignment from a whole
++   packed two-state variable (IEEE 1800-2017/2023 4.9.1, 9.4.2). */
++extern unsigned    ivl_logic_active_preload(ivl_net_logic_t net);
+ extern ivl_drive_t ivl_logic_drive0(ivl_net_logic_t net);
+ extern ivl_drive_t ivl_logic_drive1(ivl_net_logic_t net);
+ extern unsigned    ivl_logic_width(ivl_net_logic_t net);
+diff --git a/ivtest/gold/issue4317_bufz_active_preload-vvp-stdout.gold b/ivtest/gold/issue4317_bufz_active_preload-vvp-stdout.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4317_bufz_active_preload-vvp-stdout.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/gold/issue4317_bufz_active_preload.gold b/ivtest/gold/issue4317_bufz_active_preload.gold
+new file mode 100644
+index 00000000..7ef22e9a
+--- /dev/null
++++ b/ivtest/gold/issue4317_bufz_active_preload.gold
+@@ -0,0 +1 @@
++PASS
+diff --git a/ivtest/ivltests/issue4317_bufz_active_preload.v b/ivtest/ivltests/issue4317_bufz_active_preload.v
+new file mode 100644
+index 00000000..017e13f6
+--- /dev/null
++++ b/ivtest/ivltests/issue4317_bufz_active_preload.v
+@@ -0,0 +1,148 @@
++// Issue #4317 (part 1 of #3502): an undelayed explicit continuous
++// assignment from a whole packed two-state variable must deliver its
++// value with one Active event at time zero (IEEE 1800-2017/2023
++// 4.9.1, 6.6, 6.8 Table 6-7, 9.4.2), so time-zero waiters see the
++// edge to the destination net.
++module top;
++
++  integer failures = 0;
++
++  task check(int ok, string what);
++    begin
++      if (!ok) begin
++        failures += 1;
++        $display("FAILED: %s", what);
++      end
++    end
++  endtask
++
++  // C1: bare bit source (default 0) drives a tri. Exactly one
++  // time-zero negedge; flag set through NBA by time 1.
++  bit b1;
++  tri t1;
++  int n1 = 0;
++  bit flag1;
++  assign t1 = b1;
++  always @(negedge t1) begin
++    n1 += 1;
++    flag1 <= 1'b1;
++  end
++
++  // C2: explicit bit b=0 initialization, same expectations.
++  bit b2 = 1'b0;
++  tri t2;
++  int n2 = 0;
++  bit flag2;
++  assign t2 = b2;
++  always @(negedge t2) flag2 <= 1'b1;
++  always @(negedge t2) n2 += 1;
++
++  // C3: bare bit with an equal initial-block write: no change event,
++  // still exactly one time-zero negedge from the staged preload, and
++  // the flag set through NBA by time 1.
++  bit b3;
++  tri t3;
++  int n3 = 0;
++  bit flag3;
++  assign t3 = b3;
++  initial b3 = 1'b0;
++  always @(negedge t3) n3 += 1;
++  always @(negedge t3) flag3 <= 1'b1;
++
++  // C4: later changes and a time-zero live write: the live value
++  // wins, the staged default is not replayed over it.
++  bit b4;
++  tri t4;
++  int n4 = 0, p4 = 0;
++  assign t4 = b4;
++  always @(negedge t4) n4 += 1;
++  always @(posedge t4) p4 += 1;
++  initial begin
++    b4 = 1'b1;      // live time-zero write, before the scheduler runs
++    #0;
++    check(t4 === 1'b1, "C4 live time-zero write reaches the net");
++    #1;
++    b4 = 1'b0;
++    #1;
++    check(n4 == 1 && p4 == 1 && t4 === 1'b0,
++          "C4 one negedge, one posedge, no stale replay");
++  end
++
++  // C5: resolved case: the driver changes but the resolved net value
++  // does not, so no spurious edge fires.
++  bit b5 = 1'b1;
++  wor w5;
++  int n5 = 0;
++  assign w5 = b5;
++  assign w5 = 1'b1;
++  always @(negedge w5) n5 += 1;
++  initial begin
++    #1 b5 = 1'b0;   // driver changes; w5 stays 1 through the other driver
++    #1;
++    check(w5 === 1'b1 && n5 == 0, "C5 resolved value unchanged, no edge");
++  end
++
++  // C6: full width vector and a part-select destination keep correct
++  // values through the eligible and the ordinary paths.
++  bit [3:0] v6;
++  tri [3:0] t6;
++  tri [7:0] t6p;
++  assign t6 = v6;
++  assign t6p[3:0] = v6;
++  initial begin
++    #1;
++    check(t6 === 4'b0000 && t6p[3:0] === 4'b0000, "C6 zero preload values");
++    v6 = 4'b0101;
++    #1;
++    check(t6 === 4'b0101 && t6p[3:0] === 4'b0101 && t6p[7:4] === 4'bzzzz,
++          "C6 later value and untouched slice");
++  end
++
++  // C7: drive strengths pass through the time-zero driver: two weak1
++  // drivers resolve to 1; when one drops to 0 at equal strength the
++  // net resolves to X (the weak driver is really driving).
++  bit b7 = 1'b1;
++  bit c7 = 1'b1;
++  tri t7;
++  int n7 = 0;
++  assign (weak0, weak1) t7 = b7;
++  assign (weak0, weak1) t7 = c7;
++  always @(negedge t7) n7 += 1;
++  initial begin
++    #1;
++    check(t7 === 1'b1, "C7 weak drivers resolve to 1");
++    c7 = 1'b0;
++    #1;
++    check(t7 === 1'bx, "C7 equal-strength conflict resolves to X");
++  end
++
++  // C8: negative control outside the eligible shape: a delayed
++  // assignment delivers at its delay, not at time zero.
++  bit b8 = 1'b1;
++  tri t8;
++  int n8 = 0;
++  assign #1 t8 = b8;
++  always @(negedge t8) n8 += 1;
++  initial begin
++    #0;
++    check(t8 !== 1'b1 && n8 == 0, "C8 no time-zero delivery");
++    #2;
++    check(t8 === 1'b1 && n8 == 0, "C8 delayed delivery, no spurious edge");
++  end
++
++  initial begin
++    #1;
++    check(n1 == 1 && flag1 === 1'b1 && t1 === 1'b0,
++          "C1 one time-zero negedge, NBA flag set");
++    check(n2 == 1 && flag2 === 1'b1 && t2 === 1'b0,
++          "C2 explicit zero bit, one time-zero negedge");
++    check(n3 == 1 && flag3 === 1'b1 && t3 === 1'b0,
++	  "C3 equal initial write, one negedge, NBA flag set");
++    #3;
++    if (failures == 0)
++      $display("PASS");
++    else
++      $display("FAIL: %0d checks failed", failures);
++  end
++
++endmodule
+diff --git a/ivtest/ivltests/issue4317_bufz_active_preload_2017.v b/ivtest/ivltests/issue4317_bufz_active_preload_2017.v
+new file mode 100644
+index 00000000..017e13f6
+--- /dev/null
++++ b/ivtest/ivltests/issue4317_bufz_active_preload_2017.v
+@@ -0,0 +1,148 @@
++// Issue #4317 (part 1 of #3502): an undelayed explicit continuous
++// assignment from a whole packed two-state variable must deliver its
++// value with one Active event at time zero (IEEE 1800-2017/2023
++// 4.9.1, 6.6, 6.8 Table 6-7, 9.4.2), so time-zero waiters see the
++// edge to the destination net.
++module top;
++
++  integer failures = 0;
++
++  task check(int ok, string what);
++    begin
++      if (!ok) begin
++        failures += 1;
++        $display("FAILED: %s", what);
++      end
++    end
++  endtask
++
++  // C1: bare bit source (default 0) drives a tri. Exactly one
++  // time-zero negedge; flag set through NBA by time 1.
++  bit b1;
++  tri t1;
++  int n1 = 0;
++  bit flag1;
++  assign t1 = b1;
++  always @(negedge t1) begin
++    n1 += 1;
++    flag1 <= 1'b1;
++  end
++
++  // C2: explicit bit b=0 initialization, same expectations.
++  bit b2 = 1'b0;
++  tri t2;
++  int n2 = 0;
++  bit flag2;
++  assign t2 = b2;
++  always @(negedge t2) flag2 <= 1'b1;
++  always @(negedge t2) n2 += 1;
++
++  // C3: bare bit with an equal initial-block write: no change event,
++  // still exactly one time-zero negedge from the staged preload, and
++  // the flag set through NBA by time 1.
++  bit b3;
++  tri t3;
++  int n3 = 0;
++  bit flag3;
++  assign t3 = b3;
++  initial b3 = 1'b0;
++  always @(negedge t3) n3 += 1;
++  always @(negedge t3) flag3 <= 1'b1;
++
++  // C4: later changes and a time-zero live write: the live value
++  // wins, the staged default is not replayed over it.
++  bit b4;
++  tri t4;
++  int n4 = 0, p4 = 0;
++  assign t4 = b4;
++  always @(negedge t4) n4 += 1;
++  always @(posedge t4) p4 += 1;
++  initial begin
++    b4 = 1'b1;      // live time-zero write, before the scheduler runs
++    #0;
++    check(t4 === 1'b1, "C4 live time-zero write reaches the net");
++    #1;
++    b4 = 1'b0;
++    #1;
++    check(n4 == 1 && p4 == 1 && t4 === 1'b0,
++          "C4 one negedge, one posedge, no stale replay");
++  end
++
++  // C5: resolved case: the driver changes but the resolved net value
++  // does not, so no spurious edge fires.
++  bit b5 = 1'b1;
++  wor w5;
++  int n5 = 0;
++  assign w5 = b5;
++  assign w5 = 1'b1;
++  always @(negedge w5) n5 += 1;
++  initial begin
++    #1 b5 = 1'b0;   // driver changes; w5 stays 1 through the other driver
++    #1;
++    check(w5 === 1'b1 && n5 == 0, "C5 resolved value unchanged, no edge");
++  end
++
++  // C6: full width vector and a part-select destination keep correct
++  // values through the eligible and the ordinary paths.
++  bit [3:0] v6;
++  tri [3:0] t6;
++  tri [7:0] t6p;
++  assign t6 = v6;
++  assign t6p[3:0] = v6;
++  initial begin
++    #1;
++    check(t6 === 4'b0000 && t6p[3:0] === 4'b0000, "C6 zero preload values");
++    v6 = 4'b0101;
++    #1;
++    check(t6 === 4'b0101 && t6p[3:0] === 4'b0101 && t6p[7:4] === 4'bzzzz,
++          "C6 later value and untouched slice");
++  end
++
++  // C7: drive strengths pass through the time-zero driver: two weak1
++  // drivers resolve to 1; when one drops to 0 at equal strength the
++  // net resolves to X (the weak driver is really driving).
++  bit b7 = 1'b1;
++  bit c7 = 1'b1;
++  tri t7;
++  int n7 = 0;
++  assign (weak0, weak1) t7 = b7;
++  assign (weak0, weak1) t7 = c7;
++  always @(negedge t7) n7 += 1;
++  initial begin
++    #1;
++    check(t7 === 1'b1, "C7 weak drivers resolve to 1");
++    c7 = 1'b0;
++    #1;
++    check(t7 === 1'bx, "C7 equal-strength conflict resolves to X");
++  end
++
++  // C8: negative control outside the eligible shape: a delayed
++  // assignment delivers at its delay, not at time zero.
++  bit b8 = 1'b1;
++  tri t8;
++  int n8 = 0;
++  assign #1 t8 = b8;
++  always @(negedge t8) n8 += 1;
++  initial begin
++    #0;
++    check(t8 !== 1'b1 && n8 == 0, "C8 no time-zero delivery");
++    #2;
++    check(t8 === 1'b1 && n8 == 0, "C8 delayed delivery, no spurious edge");
++  end
++
++  initial begin
++    #1;
++    check(n1 == 1 && flag1 === 1'b1 && t1 === 1'b0,
++          "C1 one time-zero negedge, NBA flag set");
++    check(n2 == 1 && flag2 === 1'b1 && t2 === 1'b0,
++          "C2 explicit zero bit, one time-zero negedge");
++    check(n3 == 1 && flag3 === 1'b1 && t3 === 1'b0,
++	  "C3 equal initial write, one negedge, NBA flag set");
++    #3;
++    if (failures == 0)
++      $display("PASS");
++    else
++      $display("FAIL: %0d checks failed", failures);
++  end
++
++endmodule
+diff --git a/ivtest/ivltests/issue4317_bufz_active_preload_2023.v b/ivtest/ivltests/issue4317_bufz_active_preload_2023.v
+new file mode 100644
+index 00000000..017e13f6
+--- /dev/null
++++ b/ivtest/ivltests/issue4317_bufz_active_preload_2023.v
+@@ -0,0 +1,148 @@
++// Issue #4317 (part 1 of #3502): an undelayed explicit continuous
++// assignment from a whole packed two-state variable must deliver its
++// value with one Active event at time zero (IEEE 1800-2017/2023
++// 4.9.1, 6.6, 6.8 Table 6-7, 9.4.2), so time-zero waiters see the
++// edge to the destination net.
++module top;
++
++  integer failures = 0;
++
++  task check(int ok, string what);
++    begin
++      if (!ok) begin
++        failures += 1;
++        $display("FAILED: %s", what);
++      end
++    end
++  endtask
++
++  // C1: bare bit source (default 0) drives a tri. Exactly one
++  // time-zero negedge; flag set through NBA by time 1.
++  bit b1;
++  tri t1;
++  int n1 = 0;
++  bit flag1;
++  assign t1 = b1;
++  always @(negedge t1) begin
++    n1 += 1;
++    flag1 <= 1'b1;
++  end
++
++  // C2: explicit bit b=0 initialization, same expectations.
++  bit b2 = 1'b0;
++  tri t2;
++  int n2 = 0;
++  bit flag2;
++  assign t2 = b2;
++  always @(negedge t2) flag2 <= 1'b1;
++  always @(negedge t2) n2 += 1;
++
++  // C3: bare bit with an equal initial-block write: no change event,
++  // still exactly one time-zero negedge from the staged preload, and
++  // the flag set through NBA by time 1.
++  bit b3;
++  tri t3;
++  int n3 = 0;
++  bit flag3;
++  assign t3 = b3;
++  initial b3 = 1'b0;
++  always @(negedge t3) n3 += 1;
++  always @(negedge t3) flag3 <= 1'b1;
++
++  // C4: later changes and a time-zero live write: the live value
++  // wins, the staged default is not replayed over it.
++  bit b4;
++  tri t4;
++  int n4 = 0, p4 = 0;
++  assign t4 = b4;
++  always @(negedge t4) n4 += 1;
++  always @(posedge t4) p4 += 1;
++  initial begin
++    b4 = 1'b1;      // live time-zero write, before the scheduler runs
++    #0;
++    check(t4 === 1'b1, "C4 live time-zero write reaches the net");
++    #1;
++    b4 = 1'b0;
++    #1;
++    check(n4 == 1 && p4 == 1 && t4 === 1'b0,
++          "C4 one negedge, one posedge, no stale replay");
++  end
++
++  // C5: resolved case: the driver changes but the resolved net value
++  // does not, so no spurious edge fires.
++  bit b5 = 1'b1;
++  wor w5;
++  int n5 = 0;
++  assign w5 = b5;
++  assign w5 = 1'b1;
++  always @(negedge w5) n5 += 1;
++  initial begin
++    #1 b5 = 1'b0;   // driver changes; w5 stays 1 through the other driver
++    #1;
++    check(w5 === 1'b1 && n5 == 0, "C5 resolved value unchanged, no edge");
++  end
++
++  // C6: full width vector and a part-select destination keep correct
++  // values through the eligible and the ordinary paths.
++  bit [3:0] v6;
++  tri [3:0] t6;
++  tri [7:0] t6p;
++  assign t6 = v6;
++  assign t6p[3:0] = v6;
++  initial begin
++    #1;
++    check(t6 === 4'b0000 && t6p[3:0] === 4'b0000, "C6 zero preload values");
++    v6 = 4'b0101;
++    #1;
++    check(t6 === 4'b0101 && t6p[3:0] === 4'b0101 && t6p[7:4] === 4'bzzzz,
++          "C6 later value and untouched slice");
++  end
++
++  // C7: drive strengths pass through the time-zero driver: two weak1
++  // drivers resolve to 1; when one drops to 0 at equal strength the
++  // net resolves to X (the weak driver is really driving).
++  bit b7 = 1'b1;
++  bit c7 = 1'b1;
++  tri t7;
++  int n7 = 0;
++  assign (weak0, weak1) t7 = b7;
++  assign (weak0, weak1) t7 = c7;
++  always @(negedge t7) n7 += 1;
++  initial begin
++    #1;
++    check(t7 === 1'b1, "C7 weak drivers resolve to 1");
++    c7 = 1'b0;
++    #1;
++    check(t7 === 1'bx, "C7 equal-strength conflict resolves to X");
++  end
++
++  // C8: negative control outside the eligible shape: a delayed
++  // assignment delivers at its delay, not at time zero.
++  bit b8 = 1'b1;
++  tri t8;
++  int n8 = 0;
++  assign #1 t8 = b8;
++  always @(negedge t8) n8 += 1;
++  initial begin
++    #0;
++    check(t8 !== 1'b1 && n8 == 0, "C8 no time-zero delivery");
++    #2;
++    check(t8 === 1'b1 && n8 == 0, "C8 delayed delivery, no spurious edge");
++  end
++
++  initial begin
++    #1;
++    check(n1 == 1 && flag1 === 1'b1 && t1 === 1'b0,
++          "C1 one time-zero negedge, NBA flag set");
++    check(n2 == 1 && flag2 === 1'b1 && t2 === 1'b0,
++          "C2 explicit zero bit, one time-zero negedge");
++    check(n3 == 1 && flag3 === 1'b1 && t3 === 1'b0,
++	  "C3 equal initial write, one negedge, NBA flag set");
++    #3;
++    if (failures == 0)
++      $display("PASS");
++    else
++      $display("FAIL: %0d checks failed", failures);
++  end
++
++endmodule
+diff --git a/ivtest/ivltests/issue4317_vpi_bufz_t0.v b/ivtest/ivltests/issue4317_vpi_bufz_t0.v
+new file mode 100644
+index 00000000..667dd0b9
+--- /dev/null
++++ b/ivtest/ivltests/issue4317_vpi_bufz_t0.v
+@@ -0,0 +1,34 @@
++// Issue #4317 (part 1 of #3502): VPI view of the time-zero driver of
++// an undelayed explicit continuous assignment from a packed two-state
++// variable. The C module issue4317_vpi_bufz_t0.c checks the
++// cbStartOfSimulation view (staged, delivered state reads Z), a source
++// write made from a start-of-simulation callback, a weak-strength
++// assignment driver, and a resolved net whose driver changes while
++// the net itself does not.
++module top;
++  // T0: default strengths. A cbStartOfSimulation callback writes b=1
++  // while the staged preload delivery is still pending; the write is
++  // staged, not delivered inside the callback window.
++  bit b;
++  tri t;
++  assign t = b;
++
++  // T1: weak strengths. The assignment driver must still read Z until
++  // its one time-zero delivery (38.36.1, 38.36.3).
++  bit w;
++  tri tw;
++  assign (weak0, weak1) tw = w;
++
++  // T2: resolved case. d drives 1->0 at t=1 through a weak driver
++  // while a strong constant holds r at 1, so only the driver's own
++  // callback sees the change.
++  bit d = 1'b1;
++  tri r;
++  assign (weak0, weak1) r = d;
++  assign r = 1'b1;
++
++  initial begin
++    #1 d = 1'b0;
++    #1 $vpibt0done;
++  end
++endmodule
+diff --git a/ivtest/regress-issue-4317-list-legacy.list b/ivtest/regress-issue-4317-list-legacy.list
+new file mode 100644
+index 00000000..ee2df69d
+--- /dev/null
++++ b/ivtest/regress-issue-4317-list-legacy.list
+@@ -0,0 +1,2 @@
++issue4317_bufz_active_preload_2017 normal,-g2017 ivltests gold=issue4317_bufz_active_preload.gold
++issue4317_bufz_active_preload_2023 normal,-g2023 ivltests gold=issue4317_bufz_active_preload.gold
+diff --git a/ivtest/regress-issue-4317-list-vvp.list b/ivtest/regress-issue-4317-list-vvp.list
+new file mode 100644
+index 00000000..52d86b45
+--- /dev/null
++++ b/ivtest/regress-issue-4317-list-vvp.list
+@@ -0,0 +1,4 @@
++issue4317_bufz_active_preload_2017 vvp_tests/issue4317_bufz_active_preload_2017.json
++issue4317_bufz_active_preload_2023 vvp_tests/issue4317_bufz_active_preload_2023.json
++issue4317_vpi_bufz_t0_2017 vvp_tests/issue4317_vpi_bufz_t0_2017.json
++issue4317_vpi_bufz_t0_2023 vvp_tests/issue4317_vpi_bufz_t0_2023.json
+diff --git a/ivtest/vpi/issue4317_vpi_bufz_t0.c b/ivtest/vpi/issue4317_vpi_bufz_t0.c
+new file mode 100644
+index 00000000..432d178a
+--- /dev/null
++++ b/ivtest/vpi/issue4317_vpi_bufz_t0.c
+@@ -0,0 +1,209 @@
++/*
++ * Issue #4317 (part 1 of #3502): VPI view of the time-zero driver of
++ * an undelayed explicit continuous assignment from a packed two-state
++ * variable. The driver's delivered state reads Z until its one Active
++ * delivery, a source write from a cbStartOfSimulation callback stays
++ * staged through the callback window, the view holds for a
++ * strength-bearing driver too, and a resolved net whose driver changes
++ * without changing the net still reports the driver change
++ * (IEEE 1800-2017/2023 38.36.1, 38.36.3, 4.9.1).
++ */
++#include <stdio.h>
++#include <string.h>
++#include "vpi_user.h"
++
++/* One watched value-change callback per target. */
++struct watch_s {
++      const char*tag;
++      vpiHandle obj;
++      unsigned calls;
++      unsigned times[4];
++      char values[4][8];
++};
++
++static struct watch_s watches[8];
++static unsigned n_watches;
++static unsigned failures;
++
++static void expect(int ok, const char*what)
++{
++      if (!ok) {
++	    vpi_printf("FAILED: %s\n", what);
++	    failures += 1;
++      }
++}
++
++static struct watch_s*watch_for(const char*tag)
++{
++      for (unsigned i = 0; i < n_watches; i += 1)
++	    if (!strcmp(watches[i].tag, tag))
++		  return &watches[i];
++      return 0;
++}
++
++static const char*value_str(vpiHandle h, char*buf, size_t size)
++{
++      static s_vpi_value value;
++      value.format = vpiBinStrVal;
++      vpi_get_value(h, &value);
++      snprintf(buf, size, "%s", value.value.str ? value.value.str : "<none>");
++      return buf;
++}
++
++static PLI_INT32 changed(p_cb_data cb)
++{
++      struct watch_s*w = (struct watch_s*)cb->user_data;
++      if (w->calls < 4) {
++	    w->times[w->calls] = (unsigned)cb->time->low;
++	    snprintf(w->values[w->calls], sizeof w->values[0],
++		     "%s", cb->value->value.str ? cb->value->value.str : "<none>");
++      }
++      w->calls += 1;
++      return 0;
++}
++
++static void watch(const char*tag, vpiHandle h)
++{
++      static s_vpi_time time = { vpiSimTime, 0, 0, 0 };
++      static s_vpi_value value = { vpiBinStrVal, { 0 } };
++      s_cb_data cb;
++      expect(h != 0, tag);
++      if (h == 0 || n_watches >= (unsigned)(sizeof watches / sizeof watches[0]))
++	    return;
++      memset(&cb, 0, sizeof cb);
++      cb.reason = cbValueChange;
++      cb.cb_rtn = changed;
++      cb.obj = h;
++      cb.time = &time;
++      cb.value = &value;
++      watches[n_watches].tag = tag;
++      watches[n_watches].obj = h;
++      watches[n_watches].calls = 0;
++      cb.user_data = (PLI_BYTE8*)&watches[n_watches];
++      n_watches += 1;
++      expect(vpi_register_cb(&cb) != 0, "value-change callback placed");
++}
++
++/* Find the continuous assignment whose left-hand side is named lhs. */
++static vpiHandle contassign_named(const char*lhs)
++{
++      vpiHandle top = vpi_handle_by_name((PLI_BYTE8*)"top", NULL);
++      vpiHandle it, ca;
++      if (top == 0)
++	    return 0;
++      it = vpi_iterate(vpiContAssign, top);
++      while ((ca = it ? vpi_scan(it) : 0) != 0) {
++	    vpiHandle l = vpi_handle(vpiLhs, ca);
++	    char name[64];
++	    if (l && vpi_get_str(vpiName, l))
++		  snprintf(name, sizeof name, "%s", vpi_get_str(vpiName, l));
++	    else
++		  name[0] = 0;
++	    if (!strcmp(name, lhs))
++		  return ca;
++      }
++      return 0;
++}
++
++static void expect_read(const char*what, vpiHandle h, const char*want)
++{
++      char buf[32];
++      expect(h != 0 && !strcmp(value_str(h, buf, sizeof buf), want), what);
++}
++
++static PLI_INT32 start_of_sim(p_cb_data cb)
++{
++      vpiHandle b;
++      (void)cb;
++
++      /* Before the scheduler runs, no time-zero driver has delivered
++	 anything yet, so each assignment reads Z and its net resolves
++	 without it (38.36.1, 38.36.3). This holds with default and with
++	 weak strengths alike. */
++      expect_read("SOS: t assignment reads z", contassign_named("t"), "z");
++      expect_read("SOS: tw assignment reads z", contassign_named("tw"), "z");
++      expect_read("SOS: r assignment reads z", contassign_named("r"), "z");
++      expect_read("SOS: net t reads z",
++		  vpi_handle_by_name((PLI_BYTE8*)"top.t", NULL), "z");
++      expect_read("SOS: net tw reads z",
++		  vpi_handle_by_name((PLI_BYTE8*)"top.tw", NULL), "z");
++
++      /* A write from a start-of-simulation callback stays staged: the
++	 pending delivery has not run, so the driver still reads Z. */
++      b = vpi_handle_by_name((PLI_BYTE8*)"top.b", NULL);
++      expect(b != 0, "top.b handle");
++      if (b) {
++	    s_vpi_value value;
++	    memset(&value, 0, sizeof value);
++	    value.format = vpiBinStrVal;
++	    value.value.str = (PLI_BYTE8*)"1";
++	    expect(vpi_put_value(b, &value, 0, vpiNoDelay) == 0,
++		   "start-of-simulation write placed");
++      }
++      expect_read("SOS: staged write not delivered yet",
++		  contassign_named("t"), "z");
++
++      watch("ca_t", contassign_named("t"));
++      watch("net_t", vpi_handle_by_name((PLI_BYTE8*)"top.t", NULL));
++      watch("ca_w", contassign_named("tw"));
++      watch("net_w", vpi_handle_by_name((PLI_BYTE8*)"top.tw", NULL));
++      watch("ca_r", contassign_named("r"));
++      watch("net_r", vpi_handle_by_name((PLI_BYTE8*)"top.r", NULL));
++      return 0;
++}
++
++static void expect_one(const char*tag, unsigned time, const char*value)
++{
++      struct watch_s*w = watch_for(tag);
++      expect(w && w->calls == 1 && w->times[0] == time
++	     && !strcmp(w->values[0], value), tag);
++}
++
++static PLI_INT32 done_calltf(PLI_BYTE8*ud)
++{
++      struct watch_s*w;
++      (void)ud;
++
++      /* The staged preload plus the staged callback write deliver
++	 once, in Active at time zero: t sees 1, not the default 0, and
++	 the weak driver sees its own 0. */
++      expect_one("ca_t", 0, "1");
++      expect_one("net_t", 0, "1");
++      expect_one("ca_w", 0, "0");
++      expect_one("net_w", 0, "0");
++
++      /* The resolved driver delivers 1 at time zero and 0 at t=1. The
++	 net settles once, from Z to the strong constant's 1, at time
++	 zero; the weak driver's later change does not move the resolved
++	 value, so no further callback reaches the net (Table 6-7). */
++      w = watch_for("ca_r");
++      expect(w && w->calls == 2 && w->times[0] == 0
++	     && !strcmp(w->values[0], "1")
++	     && w->times[1] == 1 && !strcmp(w->values[1], "0"), "ca_r");
++      expect_one("net_r", 0, "1");
++      expect_read("done: net r holds 1",
++		  vpi_handle_by_name((PLI_BYTE8*)"top.r", NULL), "1");
++
++      if (failures == 0)
++	    vpi_printf("VPI BUFZT0 PASS\nPASSED\n");
++      return 0;
++}
++
++static void reg(void)
++{
++      static s_vpi_time time = { vpiSimTime, 0, 0, 0 };
++      s_cb_data cb;
++      s_vpi_systf_data d;
++      memset(&cb, 0, sizeof cb);
++      cb.reason = cbStartOfSimulation;
++      cb.cb_rtn = start_of_sim;
++      cb.time = &time;
++      expect(vpi_register_cb(&cb) != 0, "start-of-simulation callback placed");
++      memset(&d, 0, sizeof d);
++      d.type = vpiSysTask;
++      d.tfname = (PLI_BYTE8*)"$vpibt0done";
++      d.calltf = done_calltf;
++      vpi_register_systf(&d);
++}
++
++void (*vlog_startup_routines[])(void) = { reg, 0 };
+diff --git a/ivtest/vvp_tests/issue4317_bufz_active_preload_2017.json b/ivtest/vvp_tests/issue4317_bufz_active_preload_2017.json
+new file mode 100644
+index 00000000..b082f10f
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4317_bufz_active_preload_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4317_bufz_active_preload.v",
++  "iverilog-args": ["-g2017"],
++  "gold": "issue4317_bufz_active_preload"
++}
+diff --git a/ivtest/vvp_tests/issue4317_bufz_active_preload_2023.json b/ivtest/vvp_tests/issue4317_bufz_active_preload_2023.json
+new file mode 100644
+index 00000000..375eca54
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4317_bufz_active_preload_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4317_bufz_active_preload.v",
++  "iverilog-args": ["-g2023"],
++  "gold": "issue4317_bufz_active_preload"
++}
+diff --git a/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2017.json b/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2017.json
+new file mode 100644
+index 00000000..e834e463
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2017.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4317_vpi_bufz_t0.v",
++  "iverilog-args": ["-g2017", "-s", "top"],
++  "vpi-modules": ["issue4317_vpi_bufz_t0_2017"],
++  "vpi-sources": ["vpi/issue4317_vpi_bufz_t0.c"],
++  "output-contains": ["VPI BUFZT0 PASS"]
++}
+diff --git a/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2023.json b/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2023.json
+new file mode 100644
+index 00000000..afdae8f0
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4317_vpi_bufz_t0_2023.json
+@@ -0,0 +1,8 @@
++{
++  "type": "normal",
++  "source": "issue4317_vpi_bufz_t0.v",
++  "iverilog-args": ["-g2023", "-s", "top"],
++  "vpi-modules": ["issue4317_vpi_bufz_t0_2023"],
++  "vpi-sources": ["vpi/issue4317_vpi_bufz_t0.c"],
++  "output-contains": ["VPI BUFZT0 PASS"]
++}
+diff --git a/netlist.h b/netlist.h
+index 182c4b69..1f9d7859 100644
+--- a/netlist.h
++++ b/netlist.h
+@@ -3337,6 +3337,11 @@ class NetBUFZ  : public NetNode {
+       bool per_bit_delay() const { return per_bit_delay_; }
+       void whole_vector_delay(bool flag) { whole_vector_delay_ = flag; }
+       bool whole_vector_delay() const { return whole_vector_delay_; }
++	/* IEEE 1800-2017/2023 4.9.1/9.4.2: an undelayed explicit
++	   assignment from a whole packed two-state variable stages its
++	   preload value and delivers it in the time-zero Active region. */
++      void active_preload(bool flag) { active_preload_ = flag; }
++      bool active_preload() const { return active_preload_; }
+ 
+       virtual void dump_node(std::ostream&, unsigned ind) const override;
+       virtual bool emit_node(struct target_t*) const override;
+@@ -3347,6 +3352,7 @@ class NetBUFZ  : public NetNode {
+       bool reactive_output_ = false;
+       bool per_bit_delay_ = false;
+       bool whole_vector_delay_ = false;
++      bool active_preload_ = false;
+       int port_info_index_;
+ };
+ 
+diff --git a/t-dll-api.cc b/t-dll-api.cc
+index 5b840079..11d3bfe9 100644
+--- a/t-dll-api.cc
++++ b/t-dll-api.cc
+@@ -1400,6 +1400,12 @@ extern "C" unsigned ivl_logic_delay_is_whole_vector(ivl_net_logic_t net)
+       return net->delay_is_whole_vector;
+ }
+ 
++extern "C" unsigned ivl_logic_active_preload(ivl_net_logic_t net)
++{
++      assert(net);
++      return net->active_preload;
++}
++
+ extern "C" unsigned ivl_logic_width(ivl_net_logic_t net)
+ {
+       assert(net);
+diff --git a/t-dll.cc b/t-dll.cc
+index a493ba82..8cfd84d1 100644
+--- a/t-dll.cc
++++ b/t-dll.cc
+@@ -1644,6 +1644,7 @@ bool dll_target::bufz(const NetBUFZ*net)
+       obj->is_reactive_output = net->reactive_output();
+       obj->delay_is_per_bit = net->per_bit_delay();
+       obj->delay_is_whole_vector = net->whole_vector_delay();
++      obj->active_preload = net->active_preload();
+       ivl_assert(*net, !(obj->delay_is_per_bit
+ 			 && obj->delay_is_whole_vector));
+       obj->npins_= 2;
+diff --git a/t-dll.h b/t-dll.h
+index fc3b438b..911d477a 100644
+--- a/t-dll.h
++++ b/t-dll.h
+@@ -755,6 +755,9 @@ struct ivl_net_logic_s {
+       unsigned signed_xz_mask;
+       unsigned delay_is_per_bit = 0;
+       unsigned delay_is_whole_vector = 0;
++	/* Set for the BUFZ of an undelayed explicit assignment from a
++	   whole packed two-state variable (IEEE 1800-2017/2023 4.9.1). */
++      unsigned active_preload = 0;
+       ivl_udp_t udp;
+ 
+       perm_string name_;
+diff --git a/tests/issue4317_bufz_active_preload_test.sv b/tests/issue4317_bufz_active_preload_test.sv
+new file mode 100644
+index 00000000..551faa37
+--- /dev/null
++++ b/tests/issue4317_bufz_active_preload_test.sv
+@@ -0,0 +1,103 @@
++// Issue #4317 (part 1 of #3502): an undelayed explicit continuous
++// assignment from a whole packed two-state variable must deliver its
++// value with one Active-region event at time zero (IEEE 1800-2017/2023
++// 4.9.1, 6.6, 6.8 Table 6-7, 9.4.2).  Without the fix the default 0 of
++// an uninitialized `bit` propagates synchronously during initialization,
++// the destination net never sees a time-zero transition, and the
++// negedge below never fires.
++`timescale 1ns/1ps
++
++module issue4317_bufz_active_preload_test;
++
++  int failures = 0;
++
++  // C1: bare bit source (default 0) drives a tri; exactly one
++  // time-zero negedge, flag set through NBA by time 1.
++  bit b1;
++  tri t1;
++  int n1 = 0;
++  bit flag1;
++  assign t1 = b1;
++  always @(negedge t1) begin
++    n1 += 1;
++    flag1 <= 1'b1;
++  end
++
++  // C2: explicit bit b=0 initialization, same expectations.
++  bit b2 = 1'b0;
++  tri t2;
++  int n2 = 0;
++  bit flag2;
++  assign t2 = b2;
++  always @(negedge t2) begin
++    n2 += 1;
++    flag2 <= 1'b1;
++  end
++
++  // C3: bare bit with an equal initial-block write: no change event,
++  // still exactly one time-zero negedge from the staged preload, with
++  // the flag set through NBA by time 1.
++  bit b3w;
++  tri t3w;
++  int n3w = 0;
++  bit flag3w;
++  assign t3w = b3w;
++  initial b3w = 1'b0;
++  always @(negedge t3w) begin
++    n3w += 1;
++    flag3w <= 1'b1;
++  end
++
++  // C5: full-width vector preload reaches the net with the right value.
++  bit [3:0] v3;
++  tri [3:0] t3;
++  assign t3 = v3;
++
++  // C4: negative control outside the eligible shape: a delayed
++  // assignment delivers at its delay, not at time zero.
++  bit b4 = 1'b1;
++  tri t4;
++  int n4 = 0;
++  assign #1 t4 = b4;
++
++  initial begin
++    #0;
++    if (t1 !== 1'b0 && t1 !== 1'bz) begin
++      $display("FAIL: t1=%b at time zero", t1);
++      failures += 1;
++    end
++    #1;
++    if (n1 != 1 || flag1 !== 1'b1 || t1 !== 1'b0) begin
++      $display("FAIL: C1 n1=%0d flag=%b t1=%b (want 1/1/0)",
++               n1, flag1, t1);
++      failures += 1;
++    end
++    if (n2 != 1 || flag2 !== 1'b1 || t2 !== 1'b0) begin
++      $display("FAIL: C2 n2=%0d flag=%b t2=%b (want 1/1/0)",
++               n2, flag2, t2);
++      failures += 1;
++    end
++    if (t3 !== 4'b0000) begin
++      $display("FAIL: C5 t3=%b (want 0000)", t3);
++      failures += 1;
++    end
++    if (n3w != 1 || flag3w !== 1'b1 || t3w !== 1'b0) begin
++      $display("FAIL: C3 n3w=%0d flag=%b t3w=%b (want 1/1/0)",
++               n3w, flag3w, t3w);
++      failures += 1;
++    end
++    #1;
++    if (t4 !== 1'b1 || n4 != 0) begin
++      $display("FAIL: C4 t4=%b n4=%0d (want 1/0)", t4, n4);
++      failures += 1;
++    end
++    if (failures == 0)
++      $display("PASS: issue4317_bufz_active_preload");
++    else begin
++      $display("FAIL: %0d checks failed", failures);
++      $fatal(1, "issue4317_bufz_active_preload regression");
++    end
++    $finish;
++  end
++
++endmodule
+diff --git a/tgt-vvp/vvp_scope.c b/tgt-vvp/vvp_scope.c
+index 40521882..28af3ea8 100644
+--- a/tgt-vvp/vvp_scope.c
++++ b/tgt-vvp/vvp_scope.c
+@@ -392,6 +392,12 @@ int can_elide_bufz(ivl_net_logic_t net, ivl_nexus_ptr_t nptr)
+       if (ivl_logic_delay(net, 0) != 0)
+ 	    return 0;
+ 
++	/* The driver of an undelayed assignment from a whole packed
++	   two-state variable stages a time-zero Active delivery
++	   (IEEE 1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
++      if (ivl_logic_active_preload(net))
++	    return 0;
++
+ 	/* If the input is connected to the output, then do not elide
+ 	   the gate. This is some sort of cycle. */
+       if (ivl_logic_pin(net, 0) == ivl_logic_pin(net, 1))
+@@ -1987,6 +1993,12 @@ static void draw_logic_in_scope(ivl_net_logic_t lptr)
+ 		if (can_elide_bufz(lptr, nptr))
+ 		      return;
+ 
++		  /* The undelayed two-state assignment driver stages its
++		     preload and delivers it in Active (IEEE 1800-2017/2023
++		     4.9.1, 9.4.2); it is a distinct functor type. */
++		if (ivl_logic_active_preload(lptr))
++		      ltype = "BUFZT0";
++
+ 		  /* A variable port connection is a continuous assignment
+ 		     that delivers the settled value (see bufz_input_is_var). */
+ 		if (ivl_logic_port_buffer(lptr) && ivl_logic_delay(lptr, 0) == 0
+diff --git a/vvp/arith.cc b/vvp/arith.cc
+index 921a4fce..770a5b8d 100644
+--- a/vvp/arith.cc
++++ b/vvp/arith.cc
+@@ -981,8 +981,10 @@ void vvp_shift_::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&value)
+ 	    return;
+       }
+ 
+-      // Match .concat: wait for both inputs, then deliver the first full
+-      // value immediately if simulation has started. Coalesce later updates.
++      // Match .concat: wait for both inputs, then coalesce onto the
++      // scheduler (the init list before startup, Active after). A
++      // synchronous send here would overtake a time-zero driver that
++      // still has its preload staged (IEEE 1800-2017/2023 4.9.1).
+       const unsigned both_ports = 3;
+       bool first = seen_ports_ != both_ports;
+       seen_ports_ |= 1U << port.port();
+@@ -990,9 +992,7 @@ void vvp_shift_::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&value)
+ 	    return;
+ 
+       value_ = value;
+-      if (first && schedule_simulation_started()) {
+-	    net->send_vec4(value_, 0);
+-      } else if (!pending_) {
++      if (!pending_) {
+ 	    pending_ = net;
+ 	    schedule_functor(this);
+       }
+diff --git a/vvp/concat.cc b/vvp/concat.cc
+index 0f508afa..bf8ce92a 100644
+--- a/vvp/concat.cc
++++ b/vvp/concat.cc
+@@ -75,14 +75,6 @@ void vvp_fun_concat::recv_vec4_pv(vvp_net_ptr_t port, const vvp_vector4_t&bit,
+       if (!changed && !first_complete)
+ 	    return;
+ 
+-      // A first delivery that completes after simulation startup must be
+-      // visible to later processes in the same Active queue iteration.
+-      // Pre-simulation completion retains the normal coalesced init event.
+-      if (first_complete && schedule_simulation_started()) {
+-	    port.ptr()->send_vec4(val_, 0);
+-	    return;
+-      }
+-
+       if (net_)
+ 	    return;
+ 
+diff --git a/vvp/logic.cc b/vvp/logic.cc
+index b2af8838..ff81f96c 100644
+--- a/vvp/logic.cc
++++ b/vvp/logic.cc
+@@ -206,7 +206,7 @@ void vvp_fun_boolean_::receive(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
+             vvp_event_enqueue_comb(this, source, [this, out, source]() {
+                   out->send_vec4(evaluate(input_), source);
+             });
+-      } else if (!net_) {
++      } else {
+             net_ = ptr.ptr();
+             schedule_functor(this);
+       }
+@@ -471,6 +471,168 @@ void vvp_fun_buft::recv_vec8(vvp_net_ptr_t ptr, const vvp_vector8_t&bit)
+       ptr.ptr()->send_vec8(bit);
+ }
+ 
++/*
++ * The undelayed two-state assignment driver (IEEE 1800-2017/2023
++ * 4.9.1, 6.8 Table 6-7, 9.4.2). See the class comment in logic.h.
++ */
++vvp_fun_bufz_t0::vvp_fun_bufz_t0(unsigned str0, unsigned str1)
++: drive0_(str0), drive1_(str1)
++{
++      net_ = 0;
++      count_functors_logic += 1;
++}
++
++vvp_fun_bufz_t0::~vvp_fun_bufz_t0()
++{
++}
++
++void vvp_fun_bufz_t0::queue_preload_delivery_()
++{
++      if (have_pending_)
++	    return;
++      have_pending_ = true;
++	/* Queue on the time-zero ACTIVE queue even when the value arrives
++	   before the simulation starts (design load or a cbEndOfCompile
++	   callback), so the delivery can never run on the pre-simulation
++	   initialization list ahead of the cbStartOfSimulation callbacks
++	   (IEEE 1800-2017/2023 4.9.1 preload staging). */
++      schedule_active_event(this);
++}
++
++/* Deliver a full-width value. With a non-default drive strength the
++   value goes out as a vector8 carrying that strength, so resolved nets
++   resolve contention correctly (Table 6-7). */
++void vvp_fun_bufz_t0::emit_(vvp_net_t*net, const vvp_vector4_t&val)
++{
++      if (drive0_ == 6 && drive1_ == 6)
++	    net->send_vec4(val, 0);
++      else
++	    net->send_vec8(vvp_vector8_t(val, drive0_, drive1_));
++}
++
++
++void vvp_fun_bufz_t0::recv_vec4(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
++                                vvp_context_t)
++{
++      if (ptr.port() != 0)
++	    return;
++
++      if (net_ == 0)
++	    net_ = ptr.ptr();
++
++      if (schedule_time_zero_preload_window()
++	  || schedule_in_start_of_sim_callbacks()) {
++	    /* Preload staging: retain the value (the default 0 of an
++	       uninitialized variable included) and queue exactly one
++	       Active delivery at time zero. The staging window covers the
++	       design-load initialization events and the cbStartOfSimulation
++	       callbacks, both before the first Active delivery (IEEE
++	       1800-2017/2023 4.9.1). */
++	    if (!staged_)
++		  staged_.reset(new vvp_vector4_t(bit));
++	    else
++		  *staged_ = bit;
++	    queue_preload_delivery_();
++	    return;
++      }
++
++      /* A real change in the Active region: deliver the current
++	 value through the ordinary path and retire the pending
++	 staged delivery so it cannot overwrite the live value. */
++      have_pending_ = false;
++      delivered_.reset(new vvp_vector4_t(bit));
++      emit_(ptr.ptr(), bit);
++}
++
++void vvp_fun_bufz_t0::recv_vec4_pv(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
++                                   unsigned base, unsigned vwid,
++                                   vvp_context_t)
++{
++      if (ptr.port() != 0)
++	    return;
++
++      assert(base + bit.size() <= vwid);
++      if (net_ == 0)
++	    net_ = ptr.ptr();
++
++      if (schedule_time_zero_preload_window()
++	  || schedule_in_start_of_sim_callbacks()) {
++	    /* Partial preload: stage into the full-width slice, then
++	       queue exactly one Active delivery of the whole vector;
++	       the staging window covers cbStartOfSimulation too. */
++	    if (!staged_)
++		  staged_.reset(new vvp_vector4_t(vwid, BIT4_Z));
++	    else if (staged_->size() < vwid)
++		  staged_->resize(vwid);
++	    staged_->set_vec(base, bit);
++	    queue_preload_delivery_();
++	    return;
++      }
++
++      /* A real partial change in Active: retire the pending staged
++	 delivery so it cannot overwrite the live value, merge the slice
++	 into the most complete known full-width state, and deliver the
++	 current whole value through the ordinary path. Delivering only
++	 the slice would strand the other staged bits undelivered. */
++      have_pending_ = false;
++      vvp_vector4_t full;
++      if (staged_ && staged_->size() == vwid)
++	    full = *staged_;
++      else if (delivered_ && delivered_->size() == vwid)
++	    full = *delivered_;
++      else
++	    full = vvp_vector4_t(vwid, BIT4_Z);
++      full.set_vec(base, bit);
++      delivered_.reset(new vvp_vector4_t(full));
++      emit_(ptr.ptr(), full);
++}
++
++void vvp_fun_bufz_t0::recv_real(vvp_net_ptr_t ptr, double bit,
++                                vvp_context_t)
++{
++      if (ptr.port() != 0)
++	    return;
++
++      if (net_ == 0)
++	    net_ = ptr.ptr();
++
++      /* A real value cannot come from a two-state variable; keep the
++	 ordinary pass-through behavior, retiring any staged delivery. */
++      have_pending_ = false;
++      ptr.ptr()->send_real(bit, 0);
++}
++
++void vvp_fun_bufz_t0::recv_vec8(vvp_net_ptr_t ptr, const vvp_vector8_t&bit)
++{
++      /* The input may be delivered as a strength-carrying vector8 when
++	 it comes through a resolution/pad funnel; extract its four-state
++	 value and continue through the vector4 path so preload staging and
++	 delivery are identical. */
++      vvp_vector4_t val (bit.size());
++      for (unsigned idx = 0 ;  idx < val.size() ;  idx += 1)
++	    val.set_bit(idx, bit.value(idx).value());
++      recv_vec4(ptr, val, 0);
++}
++
++bool vvp_fun_bufz_t0::delivered_value(vvp_vector4_t&val) const
++{
++      if (delivered_) {
++	    val = *delivered_;
++	    return true;
++      }
++      return false;
++}
++
++void vvp_fun_bufz_t0::run_run()
++{
++      if (!have_pending_ || !net_ || !staged_)
++	    return;
++      have_pending_ = false;
++
++      delivered_.reset(new vvp_vector4_t(*staged_));
++      emit_(net_, *staged_);
++}
++
+ vvp_fun_muxr::vvp_fun_muxr()
+ : a_(0.0), b_(0.0)
+ {
+@@ -940,6 +1102,14 @@ void compile_functor(char*label, char*type, unsigned width,
+       } else if (strcmp(type, "BUFZ") == 0) {
+ 	    obj = new vvp_fun_bufz();
+ 
++      } else if (strcmp(type, "BUFZT0") == 0) {
++	    /* The two-state assignment driver carries its own drive
++	       strength and emits vector8 deliveries itself, so no
++	       separate strength wrapper is needed (or wanted): the label
++	       stays on the delivering functor for VPI. */
++	    obj = new vvp_fun_bufz_t0(ostr0, ostr1);
++	    strength_aware = true;
++
+       } else if (strcmp(type, "MUXR") == 0) {
+ 	    obj = new vvp_fun_muxr;
+ 
+diff --git a/vvp/logic.h b/vvp/logic.h
+index bb9867bc..bf6a7a62 100644
+--- a/vvp/logic.h
++++ b/vvp/logic.h
+@@ -184,6 +184,54 @@ class vvp_fun_buft: public vvp_fun_bufz {
+     private:
+ };
+ 
++/*
++ * The driver of an undelayed explicit continuous assignment from a
++ * whole packed two-state variable (IEEE 1800-2017/2023 4.9.1, 6.8
++ * Table 6-7, 9.4.2). A value received before the simulation starts
++ * (the variable's preload, including the default 0 of an
++ * uninitialized variable) is staged and delivered with exactly one
++ * Active event at time zero, so time-zero waiters observe the edge.
++ * A real input change that arrives in Active before the queued
++ * delivery forwards immediately through the ordinary path and
++ * retires the pending delivery, so stale data cannot overwrite the
++ * live value. Widths, partial offsets and drive strengths pass
++ * through unchanged.
++ */
++class vvp_fun_bufz_t0 : public vvp_net_fun_t, protected vvp_gen_event_s {
++
++    public:
++      explicit vvp_fun_bufz_t0(unsigned str0 = 6, unsigned str1 = 6);
++      virtual ~vvp_fun_bufz_t0() override;
++
++      void recv_vec4(vvp_net_ptr_t p, const vvp_vector4_t&bit,
++                     vvp_context_t) override;
++      void recv_vec4_pv(vvp_net_ptr_t p, const vvp_vector4_t&bit,
++			unsigned base, unsigned vwid,
++			vvp_context_t) override;
++      void recv_real(vvp_net_ptr_t p, double bit,
++                     vvp_context_t ctx) override;
++      void recv_vec8(vvp_net_ptr_t p, const vvp_vector8_t&bit) override;
++
++	/* The value the driver last delivered to its output, or 0 when
++	   it has delivered nothing yet (its output reads as Z). */
++      bool delivered_value(vvp_vector4_t&val) const;
++
++    private:
++      void run_run() override;
++      void queue_preload_delivery_();
++      void emit_(vvp_net_t*net, const vvp_vector4_t&val);
++
++      vvp_net_t*net_;
++      std::unique_ptr<vvp_vector4_t> staged_;
++      std::unique_ptr<vvp_vector4_t> delivered_;
++      bool have_pending_ = false;
++	/* The output drive strength. When not the default strong drive,
++	   deliveries are emitted as vvp_vector8_t so that resolved nets
++	   see the weak drive (the strength wrapper this functor replaces). */
++      unsigned char drive0_ = 6;
++      unsigned char drive1_ = 6;
++};
++
+ enum sel_type {SEL_PORT0, SEL_PORT1, SEL_BOTH};
+ 
+ /*
+diff --git a/vvp/schedule.cc b/vvp/schedule.cc
+index dba5610a..7c5a11d8 100644
+--- a/vvp/schedule.cc
++++ b/vvp/schedule.cc
+@@ -860,6 +860,17 @@ bool schedule_in_start_of_simtime(void)
+       return sched_in_start_of_simtime;
+ }
+ 
++/* True while the cbStartOfSimulation callbacks of time zero run. The
++   scheduler has already set the simulation-started flag, but the
++   Active region has not run, so time-zero staged deliveries are still
++   pending (IEEE 1800-2017/2023 4.9.1 preload staging). */
++static bool sched_in_start_of_sim_callbacks = false;
++
++bool schedule_in_start_of_sim_callbacks(void)
++{
++      return sched_in_start_of_sim_callbacks;
++}
++
+ static void region_check_schedule_(event_queue_t target, vvp_time64_t delay)
+ {
+ 	// Only same-slot (delay==0) transitions are region-ordered; a
+@@ -1599,12 +1610,23 @@ void schedule_post_final(vvp_gen_event_t obj)
+ 
+ static bool sim_started;
+ static bool init_events_running;
++/* True while the design is being loaded and the pre-simulation
++   initialization events run. A time-zero continuous-assignment driver
++   that stages its preload delivery must stay staged through this window
++   and the cbStartOfSimulation callbacks, and only deliver in the
++   time-zero Active region (IEEE 1800-2017/2023 4.9.1). */
++static bool time_zero_preload_window = false;
+ 
+ bool schedule_simulation_started(void)
+ {
+       return sim_started;
+ }
+ 
++bool schedule_time_zero_preload_window(void)
++{
++      return time_zero_preload_window;
++}
++
+ bool schedule_in_nba_update_region(void)
+ {
+       return sched_current_region == SEQ_NBASSIGN
+@@ -1624,6 +1646,18 @@ void schedule_functor(vvp_gen_event_t obj)
+       }
+ }
+ 
++void schedule_active_event(vvp_gen_event_t obj)
++{
++      struct generic_event_s*cur = new generic_event_s;
++
++      cur->obj = obj;
++      cur->delete_obj_when_done = false;
++      /* Always the time-zero ACTIVE queue, never the pre-simulation
++	 initialization list: the delivery must run after the
++	 cbStartOfSimulation callbacks (IEEE 1800-2017/2023 4.9.1). */
++      schedule_event_(cur, 0, SEQ_ACTIVE);
++}
++
+ void schedule_at_active_sync(vvp_gen_event_t obj)
+ {
+       struct generic_event_s*cur = new generic_event_s;
+@@ -1967,6 +2001,7 @@ void schedule_simulate(void)
+       struct event_s*initial_events = schedule_init_list;
+       schedule_init_list = 0;
+       init_events_running = true;
++      time_zero_preload_window = true;
+       while (initial_events) {
+ 	    struct event_s*cur = initial_events->next;
+ 	    if (cur->next == cur) {
+@@ -1978,6 +2013,7 @@ void schedule_simulate(void)
+ 	    delete cur;
+       }
+       init_events_running = false;
++      time_zero_preload_window = false;
+ 
+       // Initialization requests made while executing the original list are
+       // also time-zero events, not another pre-simulation propagation pass.
+@@ -2000,7 +2036,9 @@ void schedule_simulate(void)
+       }
+ 
+       // Execute start of simulation callbacks
++      sched_in_start_of_sim_callbacks = true;
+       vpiStartOfSim();
++      sched_in_start_of_sim_callbacks = false;
+ 
+       signals_capture();
+ 
+diff --git a/vvp/schedule.h b/vvp/schedule.h
+index 5e6abfee..c49c550f 100644
+--- a/vvp/schedule.h
++++ b/vvp/schedule.h
+@@ -199,6 +199,14 @@ extern bool schedule_in_final_phase(void);
+ */
+ extern void schedule_functor(vvp_gen_event_t obj);
+ 
++/* Queue one time-zero ACTIVE delivery of a functor run method. Unlike
++ * schedule_functor(), an event queued before the simulation starts (while
++ * loading the design or in a cbEndOfCompile callback) is placed on the
++ * time-zero ACTIVE queue and runs there — after the cbStartOfSimulation
++ * callbacks — instead of on the pre-simulation initialization list.
++ * (IEEE 1800-2017/2023 4.9.1 time-zero Active preload staging.) */
++extern void schedule_active_event(vvp_gen_event_t obj);
++
+ /*
+  * Coalesce derived-net delivery at the end of the current Active iteration,
+  * before Inactive (#0) and NBA work. This is an internal simulator phase,
+@@ -258,6 +266,15 @@ extern void schedule_simulate(void);
+  */
+ extern vvp_time64_t schedule_simtime(void);
+ extern bool schedule_in_start_of_simtime(void);
++/* True while the cbStartOfSimulation callbacks of time zero run
++   (before the first Active-region delivery). */
++extern bool schedule_in_start_of_sim_callbacks(void);
++/* True while the design loads and the pre-simulation initialization
++   events run. A time-zero continuous-assignment driver that stages its
++   preload delivery must stay staged through this window and the
++   cbStartOfSimulation callbacks, delivering only in the time-zero
++   Active region (IEEE 1800-2017/2023 4.9.1). */
++extern bool schedule_time_zero_preload_window(void);
+ 
+ /* Return pending time slots in increasing absolute simulation time. */
+ extern void schedule_get_time_queue(std::vector<vvp_time64_t>& times);
+diff --git a/vvp/vpi_contassign.cc b/vvp/vpi_contassign.cc
+index 0608a0ef..65ff019f 100644
+--- a/vvp/vpi_contassign.cc
++++ b/vvp/vpi_contassign.cc
+@@ -27,6 +27,7 @@
+ 
+ # include  "compile.h"
+ # include  "delay.h"
++# include  "logic.h"
+ # include  "vpi_priv.h"
+ # include  "vvp_net.h"
+ # include  <cstdlib>
+@@ -344,10 +345,30 @@ void __vpiContAssign::vpi_get_value(p_vpi_value vp)
+ {
+ 	/* The driver's last output; before the first change after the
+ 	   tap went in, the r-value read now. */
+-      if (tap_ && tap_->have_value())
++      if (tap_ && tap_->have_value()) {
+ 	    tap_->get_value(vp);
+-      else
+-	    ::vpi_get_value(rhs(), vp);
++	    return;
++      }
++	/* A staged time-zero driver delivers nothing until its first
++	   Active event, so it reports Z until then (38.36.1, 38.36.3),
++	   never its r-value. */
++      vvp_fun_bufz_t0*t0 = driver_
++	? dynamic_cast<vvp_fun_bufz_t0*>(driver_->fun) : 0;
++      if (t0) {
++	    vvp_vector4_t del;
++	    if (t0->delivered_value(del)) {
++		  vpip_vec4_get_value(del, del.size(), false, vp);
++		  return;
++	    }
++	    int wid = ::vpi_get(vpiSize, lhs());
++	    if (wid <= 0)
++		  wid = ::vpi_get(vpiSize, rhs());
++	    if (wid > 0)
++		  vpip_vec4_get_value(vvp_vector4_t((unsigned)wid, BIT4_Z),
++				   (unsigned)wid, false, vp);
++	    return;
++      }
++      ::vpi_get_value(rhs(), vp);
+ }
+ 
+ vpiHandle __vpiContAssign::vpi_handle(int code)
+@@ -403,12 +424,30 @@ bool __vpiContAssign::add_value_callback(value_callback*cb)
+       }
+       if (!driver_->fil) {
+ 	    tap_ = new contassign_tap_fil;
+-	    s_vpi_value val;
+-	    val.format = vpiObjTypeVal;
+-	    ::vpi_get_value(rhs(), &val);
+-	    int wid = ::vpi_get(vpiSize, rhs());
+-	    if (val.format == vpiVectorVal && wid > 0)
+-		  tap_->seed(vec4_from_vpi_value(&val, wid));
++	    vvp_fun_bufz_t0*t0 = dynamic_cast<vvp_fun_bufz_t0*>(driver_->fun);
++	    if (t0) {
++		/* The staged-delivery driver reads as Z until its
++		   time-zero Active event delivers, so seed the tap from
++		   the delivered state, not the r-value (38.36.1,
++		   38.36.3). */
++		  vvp_vector4_t del;
++		  if (t0->delivered_value(del)) {
++			tap_->seed(del);
++		  } else {
++			int wid = ::vpi_get(vpiSize, lhs());
++			if (wid <= 0)
++			  wid = ::vpi_get(vpiSize, rhs());
++			if (wid > 0)
++			  tap_->seed(vvp_vector4_t((unsigned)wid, BIT4_Z));
++		  }
++	    } else {
++		  s_vpi_value val;
++		  val.format = vpiObjTypeVal;
++		  ::vpi_get_value(rhs(), &val);
++		  int wid = ::vpi_get(vpiSize, rhs());
++		  if (val.format == vpiVectorVal && wid > 0)
++			tap_->seed(vec4_from_vpi_value(&val, wid));
++	    }
+ 	    driver_->fil = tap_;
+       }
+       tap_->add_vpi_callback(cb);
