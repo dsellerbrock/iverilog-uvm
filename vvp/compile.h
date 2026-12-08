@@ -709,6 +709,9 @@ extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
                               char*name);
 extern void compile_stmt_at(uint64_t id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
+extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
+				     vpiHandle expr);
+extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*
  * The parser uses this function to declare a thread. The start_sym is

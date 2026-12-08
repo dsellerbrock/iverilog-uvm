@@ -9655,6 +9655,40 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
 }
 
+/* IEEE 1800-2017 37.62: the relation records of an assignment statement.
+   The LHS is the whole target signal; the RHS is drawn as a lazy thunk in
+   the statement's own lexical scope, with the owner scope restored after.
+   A relation that cannot be described gets no record. */
+static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
+                                    ivl_scope_t owner, ivl_scope_t scope)
+{
+      char*lhs = 0, *rhs = 0;
+      ivl_expr_t rval = ivl_stmt_rval(stmt);
+
+	/* An l-value with no VPI object of its own (a call-stack function
+	   result, an elided automatic net) cannot be named in a relation. */
+      if (ivl_stmt_lvals(stmt) == 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(stmt, 0);
+	    if (signal_has_vpi_handle(ivl_lval_sig(lval)))
+		  lhs = force_lval_handle_(lval);
+      }
+      if (lhs)
+	    fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
+		    id, vpiLhs, lhs);
+      if (rval) {
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	    rhs = draw_vpi_stmt_condition(rval);
+	    if (rhs)
+		  fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
+			  id, vpiRhs, rhs);
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
+      }
+      free(lhs);
+      free(rhs);
+}
+
 static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 			       ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9714,6 +9748,11 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             emit_vpi_stmt_tree_(ivl_stmt_init_stmt(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_step_stmt(stmt), id, owner, scope);
+            break;
+          case IVL_ST_ASSIGN:
+          case IVL_ST_ASSIGN_NB:
+            if (vpi_stmt_conditions_flag)
+                  emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
           default:
             break;

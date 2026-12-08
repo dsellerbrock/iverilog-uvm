@@ -293,6 +293,7 @@ extern int draw_eval_condition(ivl_expr_t expr);
  * Return true if the signal is the return value of a function.
  */
 extern int signal_is_return_value(ivl_signal_t sig);
+extern int signal_has_vpi_handle(ivl_signal_t sig);
 extern int signal_is_function_result(ivl_signal_t sig);
 extern int signal_is_materialized_return(ivl_signal_t sig);
 
