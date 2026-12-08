@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "display_string_conditional.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "display_string_conditional"
+    ],
+    "gold": "display_string_conditional"
+}
