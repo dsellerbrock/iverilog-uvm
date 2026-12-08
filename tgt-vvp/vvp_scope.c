@@ -754,6 +754,18 @@ static int type_has_vartype_(ivl_type_t type)
               ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
 }
 
+static void note_signal_vartype_rec_(ivl_signal_t sig, ivl_type_t type,
+                                     const char*suffix)
+{
+      vartype_notes = realloc(vartype_notes,
+                              (nvartype_notes+1) * sizeof(*vartype_notes));
+      vartype_notes[nvartype_notes].sig = sig;
+      vartype_notes[nvartype_notes].type = type;
+      snprintf(vartype_notes[nvartype_notes].suffix,
+               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
+      nvartype_notes += 1;
+}
+
 void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
       ivl_type_t type = ivl_signal_net_type(sig);
@@ -770,13 +782,39 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
           ivl_type_typedef_vpi_type(type) == vpiArrayTypespec)
 	    type = ivl_type_element(type);
       if (!type_has_vartype_(type)) return;
-      vartype_notes = realloc(vartype_notes,
-                              (nvartype_notes+1) * sizeof(*vartype_notes));
-      vartype_notes[nvartype_notes].sig = sig;
-      vartype_notes[nvartype_notes].type = type;
-      snprintf(vartype_notes[nvartype_notes].suffix,
-               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
-      nvartype_notes += 1;
+      note_signal_vartype_rec_(sig, type, suffix);
+}
+
+/* #4016 (part 1 of #3566): an ordinary scalar/vector net exposes its
+   declared typespec (IEEE 1800-2017 37.16, 37.23; 2023 37.25) through the
+   same deferred .vartype path used for enums and packed aggregates, with
+   typedef aliases and the exact declared range. Interconnect nets (#3959)
+   have their own declared-shape emission, so they are excluded and the
+   ordinary-net typespec path stays distinct. */
+void note_net_signal_vartype(ivl_signal_t sig, const char*suffix)
+{
+      if (ivl_signal_is_interconnect(sig)) return;
+      ivl_type_t type = ivl_signal_net_type(sig);
+      if (type_has_vartype_(type)) {
+            note_signal_vartype_rec_(sig, type, suffix);
+            return;
+      }
+      if (!type || ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
+          ivl_type_base(type) == IVL_VT_CLASS)
+            return;
+      switch (ivl_type_typedef_vpi_type(type)) {
+          case vpiLogicTypespec:
+          case vpiBitTypespec:
+          case vpiIntegerTypespec:
+          case vpiByteTypespec:
+          case vpiShortIntTypespec:
+          case vpiIntTypespec:
+          case vpiLongIntTypespec:
+                note_signal_vartype_rec_(sig, type, suffix);
+                return;
+          default:
+                return;
+      }
 }
 
 struct vartype_buf_s {
@@ -1672,7 +1710,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
           if (dimensions > 0 && packed_rank == 0) {
                 char suffix[32];
                 snprintf(suffix, sizeof suffix, "_%u", iword);
-                note_signal_vartype(sig, suffix);
+                note_net_signal_vartype(sig, suffix);
           }
           if (interconnect) {
                 fprintf(vvp_out, "v%p_%u .vpi_interconnect", sig, iword);
@@ -1699,7 +1737,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
 	      || ivl_signal_data_type(sig) == IVL_VT_LOGIC)) {
 	    emit_signal_source_location_(sig, "_0");
 	    if (packed_rank == 0)
-	          note_signal_vartype(sig, "_0");
+	          note_net_signal_vartype(sig, "_0");
       }
 }
 

@@ -568,6 +568,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiDelayTerm";
 	  case vpiEnumTypespec:
 	    return "vpiEnumTypespec";
+	  case vpiBitTypespec:
+	    return "vpiBitTypespec";
+	  case vpiLogicTypespec:
+	    return "vpiLogicTypespec";
 	  case vpiFunction:
 	    return "vpiFunction";
 	  case vpiForeachStmt:
