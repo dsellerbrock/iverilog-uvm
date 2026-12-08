@@ -833,15 +833,17 @@ static void vartype_put_name_(struct vartype_buf_s*buf, const char*name)
 /* Append the type string for TYPE and return its width. Return 0 for a
  * type it cannot describe: a tagged union (its tag has no member), a member
  * name that needs escaping, or an enumeration that was not drawn. */
-static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
+static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
+				 bool allow_atom)
 {
       char tmp[64];
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
 
 	/* A declared built-in atom: its exact kind, width and signedness
-	   (37.23 detail 1). The runtime rebuilds the named typespec. */
-      switch (ivl_type_typedef_vpi_type(type)) {
+	   (37.23 detail 1). Only the declared type of a variable uses this;
+	   a struct member keeps its compact vector representation. */
+      switch (allow_atom ? ivl_type_typedef_vpi_type(type) : 0) {
 	  case vpiIntegerTypespec:
 	  case vpiLongIntTypespec:
 	  case vpiByteTypespec:
@@ -907,7 +909,8 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
 			      continue;
 			vartype_put_name_(buf, alias);
 		  }
-		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx));
+		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx),
+					       false);
 		  if (!member_width) return 0;
 		  if (!ivl_type_is_union(type)) width += member_width;
 		  else if (member_width > width) width = member_width;
@@ -948,7 +951,7 @@ ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
 	    if (expr_vartype_notes[idx].type == type) return type;
 
       struct vartype_buf_s buf = {0, 0, 0};
-      if (vartype_spec_(&buf, type) != width) {
+      if (vartype_spec_(&buf, type, true) != width) {
 	    free(buf.text);
 	    return 0;
       }
@@ -978,7 +981,8 @@ void emit_vartypes(void)
 			continue; // the type already appends its defining name
 		  vartype_put_name_(&buf, alias);
     }
-	    unsigned type_width = vartype_spec_(&buf, type);
+	    unsigned type_width = vartype_spec_(&buf, type,
+		  ivl_signal_typedef_aliases(sig) > 0);
 	    int packed_aggregate = ivl_type_enum(type) ||
 	                           ivl_type_properties(type) > 0;
 	    if ((ivl_signal_dimensions(sig) == 0 &&
@@ -999,7 +1003,7 @@ void emit_vartypes(void)
 	         ; adx += 1)
 		  vartype_put_name_(&buf,
 		        ivl_type_prop_typedef_alias(note->classtype, note->idx, adx));
-	    unsigned width = vartype_spec_(&buf, note->type);
+	    unsigned width = vartype_spec_(&buf, note->type, false);
 	    if (width && width == ivl_type_packed_width(note->type))
 		  fprintf(vvp_out, " .vartype C%p, %u, \"%s\";\n",
 		          note->classtype, note->idx, buf.text);
@@ -4524,7 +4528,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	      vartype_put_(&param_type_buf, "");
 	        // A class, string or unpacked type parameter has no vartype
 	        // string (vartype_spec_ describes packed types only).
-	      if (type && vartype_spec_(&param_type_buf, type))
+	      if (type && vartype_spec_(&param_type_buf, type, false))
 		fprintf(vvp_out, "P_%p .param/type \"%s\" %d %u %u, \"%s\";\n",
 			par, vvp_mangle_name(ivl_parameter_basename(par)),
 			ivl_parameter_local(par),
