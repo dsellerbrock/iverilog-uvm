@@ -1,0 +1,8 @@
+{
+    "type": "CE",
+    "source": "issue4114/issue4114_dup_2023.v",
+    "iverilog-args": [
+        "-g2023"
+    ],
+    "gold": "issue4114_dup"
+}

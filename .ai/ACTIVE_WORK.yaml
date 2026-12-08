@@ -783,6 +783,23 @@ suspended_m4: |
 
 active:
   features:
+    ieee_4114_interface_cell_libraries:
+      id: "IEEE-4114"
+      owner: "agent"
+      github_issue: "#4114 (part 1/4 of #3421)"
+      branch: "fix/ieee-4114"
+      baseline: "origin/main ab8fcba08"
+      status: "implemented and locally qualified; draft PR pending CI"
+      goal: "Accept the same interface cell name declared in two different libraries, in the declaration position and in config cell spellings, while keeping the settled same-scope duplicate error."
+      standards: "IEEE 1800-2017/2023 §25.3, §33.2.1, §33.3.1, §33.4.1 (config cell names and library-scoped cells)."
+      failing_reproducer: "ivtest/ivltests/issue4114/issue4114_2017.v with ivtest/ivltests/issue4114/lib.map; on main the second 'interface bus;' is a syntax error and a config cell spelling 'a.bus' is a syntax error."
+      root_cause_hypothesis: "Confirmed: an interface declaration also introduces a type name, so a second same-named interface spelling lexes as TYPE_IDENTIFIER, which module_identifier and lib_cell_id did not accept."
+      fix: "Accept TYPE_IDENTIFIER in module_identifier, and TYPE_IDENTIFIER / IDENTIFIER '.' TYPE_IDENTIFIER in lib_cell_id, reusing existing ownership conventions; no lexer or pform change was needed because the cross-library key and registration already handle libraries."
+      current_validation: "Red on main (syntax error on the second interface in both source orders and on the config cell spelling). After the fix: focused legacy 8/8 and JSON 8/8 for both editions, covering two-library instantiation with width assertions, reversed library source order, a config written after the declarations, a same-scope duplicate negative, and a library-qualified duplicate negative; Chapter 33 config/library-map neighbours legacy 18/18 and JSON 39/39 clean; Bison conflicts unchanged at 678 shift/reduce and 1185 reduce/reduce."
+      next_action: "Push fix/ieee-4114 and open the draft PR; report exact-head CI."
+      discovery_policy: "park"
+      stop_after_completion: true
+
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"
