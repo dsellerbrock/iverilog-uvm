@@ -7492,3 +7492,7 @@ issue4047_select_error_2017 CE,-g2017,-s,issue4047_select_error ivltests gold=is
 issue4047_select_error_2023 CE,-g2023,-s,issue4047_select_error ivltests gold=issue4047_select_error.gold
 issue4047_port_error_2017 CE,-g2017,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
 issue4047_port_error_2023 CE,-g2023,-s,issue4047_port_error ivltests gold=issue4047_port_error.gold
+issue4170_uninstantiated_generate_ref_fail CE,-g2017 ivltests gold=issue4170_uninstantiated_generate_ref_fail.gold
+issue4170_uninstantiated_generate_ref_fail_2023 CE,-g2023 ivltests gold=issue4170_uninstantiated_generate_ref_fail_2023.gold
+issue4170_active_generate_ref normal,-g2017 ivltests gold=issue4170_active_generate_ref.gold
+issue4170_active_generate_ref_2023 normal,-g2023 ivltests gold=issue4170_active_generate_ref_2023.gold

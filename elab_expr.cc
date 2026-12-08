@@ -48,6 +48,7 @@ bool pform_type_operator_context = false;
 # include  "pform.h"
 # include  "parse_api.h"
 # include  "Module.h"
+# include  "PGenerate.h"
 # include  "PModport.h"
 # include  "PTask.h"
 # include  "netlist.h"
@@ -28727,6 +28728,32 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
       return pad_to_width(result, expr_wid, signed_flag_, *this);
 }
 
+/* True if NAME labels a generate block declared anywhere in SCHEMES. The
+ * label is declared even when an inactive if/case/loop branch creates no
+ * scope for it (IEEE 1800-2017/2023 27.5), so it identifies a user-written
+ * hierarchical path into generate hierarchy. */
+static bool declared_generate_name_(const std::list<PGenerate*>&schemes,
+				    perm_string name)
+{
+      for (const PGenerate*scheme : schemes) {
+	    if (!scheme->directly_nested && scheme->scope_name == name)
+		  return true;
+	    if (declared_generate_name_(scheme->generate_schemes, name))
+		  return true;
+      }
+      return false;
+}
+
+static bool declared_generate_name_(NetScope*scope, perm_string name)
+{
+      for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
+	    const Module*mod = cur->module_definition();
+	    if (mod != nullptr)
+		  return declared_generate_name_(mod->generate_schemes, name);
+      }
+      return false;
+}
+
 /* Keep compile-progress warnings for unresolved frontend-stub names
  * (clocking members, macro-collapsed names), but not for package-qualified
  * names or hierarchical paths rooted in a real design scope. */
@@ -28737,6 +28764,11 @@ static bool unresolved_prefix_is_real_scope(Design*des, NetScope*scope,
 	    return true;
       if (path.name.size() < 2)
 	    return false;
+      // A path rooted at a declared generate label is user-written
+      // hierarchy even when that branch is not instantiated and therefore
+      // left no scope to find.
+      if (declared_generate_name_(scope, path.name.front().name))
+	    return true;
       std::list<hname_t> prefix;
       for (pform_name_t::const_iterator cur = path.name.begin()
 		 ; std::next(cur) != path.name.end() ; ++cur) {
