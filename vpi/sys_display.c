@@ -908,6 +908,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
         PLI_INT32 type = vpi_get(vpiType, arg);
         char *owned_string = 0;
         int is_integral = 0;
+        int is_string_const = 0;
         switch (type) {
           case vpiConstant:
           case vpiParameter: {
@@ -916,6 +917,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
                           || const_type == vpiOctConst
                           || const_type == vpiDecConst
                           || const_type == vpiHexConst;
+            is_string_const = const_type == vpiStringConst;
             break;
           }
           case vpiSysFuncCall: {
@@ -1009,10 +1011,12 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           if (width == -1) {
             /* If all we have is a leading zero then we want a zero width. */
             if (ld_zero == 1) width = 0;
-            /* Integral %s values have already had leading zero bytes removed
-               by the VPI string conversion. Do not reintroduce them as field
+            /* Integral and string %s values have already had leading zero
+               bytes removed by the VPI string conversion (21.2.1.7: leading
+               zeros are never printed). Do not reintroduce them as field
                padding when the format does not specify a width. */
-            else if (is_integral) width = strlen(value.value.str);
+            else if (is_integral || is_string_const)
+              width = strlen(value.value.str);
             /* Otherwise if a width was not given, use the value width. */
             else width = (vpi_get(vpiSize, info->items[*idx])+7) / 8;
           }
