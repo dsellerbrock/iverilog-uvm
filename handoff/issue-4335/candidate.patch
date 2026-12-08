@@ -1,0 +1,430 @@
+diff --git a/Module.cc b/Module.cc
+index a0294b3b..9032f9d2 100644
+--- a/Module.cc
++++ b/Module.cc
+@@ -107,6 +107,28 @@ Module::PClocking::input_skew(perm_string sig_name, PExpr*&delay) const
+       return SKEW_DELAY;
+ }
+ 
++/* IEEE 1800-2017/2023 14.3-14.4 and 16.5.1: the effective input skew of
++   a clocking variable is its input item skew, then the block `default
++   input` skew, then the implicit #1step. A clockvar used in a sampled
++   expression qualifies only when that effective skew is implicit or an
++   explicit unqualified #1step: a numeric delay (including #0) and any
++   edge-only or edge-qualified skew do not qualify. This is a
++   declaration-level check; it does not change input_skew()'s runtime
++   classification. */
++bool Module::PClocking::input_skew_qualifies(perm_string sig_name) const
++{
++      std::map<perm_string,pform_clocking_skew_t>::const_iterator cur =
++	    in_skews.find(sig_name);
++      const pform_clocking_skew_t*sk;
++      if (cur != in_skews.end())
++	    sk = &cur->second;
++      else if (default_in_set)
++	    sk = &default_in;
++      else
++	    return true;  /* implicit #1step */
++      return sk->one_step && !sk->edge;
++}
++
+ /* An item's output skew overrides the block default. */
+ const pform_clocking_skew_t* Module::PClocking::output_skew(
+       perm_string sig_name) const
+diff --git a/Module.h b/Module.h
+index 47974f81..629bc8d0 100644
+--- a/Module.h
++++ b/Module.h
+@@ -87,6 +87,13 @@ class Module : public PScopeExtra, public PNamedItem {
+ 		 block `default input/output` skews. */
+ 	    enum skew_kind_t { SKEW_1STEP, SKEW_DELAY };
+ 	    skew_kind_t input_skew(perm_string sig_name, PExpr*&delay) const;
++	      /* 16.5.1 declaration-level qualification: the effective input
++		 skew (item, then block default, then implicit #1step)
++		 qualifies for use in a sampled expression only if it is
++		 implicit or an explicit unqualified #1step. Edge-only and
++		 edge-qualified skews, and numeric delays (including #0),
++		 do not qualify. */
++	    bool input_skew_qualifies(perm_string sig_name) const;
+ 	    const pform_clocking_skew_t* output_skew(perm_string sig_name) const;
+ 	    PExpr* output_skew_delay(perm_string sig_name) const;
+ 	    void set_default_skews(const pform_clocking_skew_t*in_skew,
+diff --git a/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail-iverilog-stderr.gold b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail-iverilog-stderr.gold
+new file mode 100644
+index 00000000..c8afa8b6
+--- /dev/null
++++ b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail-iverilog-stderr.gold
+@@ -0,0 +1,8 @@
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: error: clocking-block input `cb_edge.a' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: error: clocking-block input `cb_default.b' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: error: clocking-block input `cb_default.w' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: error: clocking-block input `map_if.cb.m' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
+diff --git a/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail-iverilog-stdout.gold b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail-iverilog-stdout.gold
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail.gold b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail.gold
+new file mode 100644
+index 00000000..c8afa8b6
+--- /dev/null
++++ b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail.gold
+@@ -0,0 +1,8 @@
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: error: clocking-block input `cb_edge.a' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: error: clocking-block input `cb_default.b' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: error: clocking-block input `cb_default.w' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: error: clocking-block input `map_if.cb.m' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++./ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
+diff --git a/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail_json-iverilog-stderr.gold b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail_json-iverilog-stderr.gold
+new file mode 100644
+index 00000000..fda0cc5e
+--- /dev/null
++++ b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail_json-iverilog-stderr.gold
+@@ -0,0 +1,8 @@
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: error: clocking-block input `cb_edge.a' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:27: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: error: clocking-block input `cb_default.b' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:28: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: error: clocking-block input `cb_default.w' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:29: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: error: clocking-block input `map_if.cb.m' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
++ivltests/sv_sampled_clocking_input_skew_edge_fail.v:30: warning: this assertion has 1 operand(s) that are read live instead of sampled in the Preponed region (IEEE 1800-2017 16.5.1); a blocking write to one of them in the clock time slot can be visible to the assertion.
+diff --git a/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail_json-iverilog-stdout.gold b/ivtest/gold/sv_sampled_clocking_input_skew_edge_fail_json-iverilog-stdout.gold
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail.v b/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail.v
+new file mode 100644
+index 00000000..d2c2d7a6
+--- /dev/null
++++ b/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail.v
+@@ -0,0 +1,31 @@
++// IEEE 1800-2017/2023 14.3-14.4 and 16.5.1: a clocking variable used in a
++// concurrent assertion must have an effective input skew that is an
++// implicit or explicit unqualified #1step. Error cases: an edge-only item
++// skew, an input and an inout inheriting an edge-only block default, and a
++// mapped #2 input reached through a static interface instance.
++interface skew_map_if(input logic clk);
++  logic m_raw = 1;
++  clocking cb @(posedge clk);
++    input #2 m = m_raw;
++  endclocking
++endinterface
++
++module main;
++  logic clk = 0;
++  logic a, b;
++  wire w;
++  always #5 clk = ~clk;
++  clocking cb_edge @(posedge clk);
++    input edge a;
++  endclocking
++  clocking cb_default @(posedge clk);
++    default input edge;
++    input b;
++    inout w;
++  endclocking
++  skew_map_if map_if(clk);
++  assert property (@(posedge clk) cb_edge.a);
++  assert property (@(posedge clk) cb_default.b);
++  assert property (@(posedge clk) cb_default.w);
++  assert property (@(posedge clk) map_if.cb.m);
++endmodule
+diff --git a/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail_2023.v b/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail_2023.v
+new file mode 100644
+index 00000000..93f7fb00
+--- /dev/null
++++ b/ivtest/ivltests/sv_sampled_clocking_input_skew_edge_fail_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/sv_sampled_clocking_input_skew_edge_fail.v"
+diff --git a/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify.v b/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify.v
+new file mode 100644
+index 00000000..e8f0cc6c
+--- /dev/null
++++ b/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify.v
+@@ -0,0 +1,30 @@
++// IEEE 1800-2017/2023 14.3-14.4 and 16.5.1 positive controls: an input
++// with the implicit #1step skew, and an input with an explicit unqualified
++// #1step overriding a #2 block default, are qualified operands of a
++// concurrent assertion. Both assertions must pass on every clock edge.
++module main;
++  logic clk = 0;
++  logic a = 1;
++  logic b = 1;
++  int passes = 0;
++  int fails = 0;
++  always #5 clk = ~clk;
++  clocking cb_implicit @(posedge clk);
++    input a;          // implicit #1step
++  endclocking
++  clocking cb_override @(posedge clk);
++    default input #2;
++    input #1step b;   // explicit #1step overrides the #2 default
++  endclocking
++  assert property (@(posedge clk) cb_implicit.a) passes++; else fails++;
++  assert property (@(posedge clk) cb_override.b) passes++; else fails++;
++  initial begin
++    #200;
++    $display("passes=%0d fails=%0d", passes, fails);
++    if (passes == 40 && fails == 0)
++      $display("PASSED");
++    else
++      $display("FAILED passes=%0d fails=%0d", passes, fails);
++    $finish;
++  end
++endmodule
+diff --git a/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify_2023.v b/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify_2023.v
+new file mode 100644
+index 00000000..bbb510b3
+--- /dev/null
++++ b/ivtest/ivltests/sv_sampled_clocking_input_skew_qualify_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/sv_sampled_clocking_input_skew_qualify.v"
+diff --git a/ivtest/regress-sv.list b/ivtest/regress-sv.list
+index ad44330a..e13d0421 100644
+--- a/ivtest/regress-sv.list
++++ b/ivtest/regress-sv.list
+@@ -2217,6 +2217,10 @@ sv_sampled_clocking_input_skew_two_fail CE,-g2017 ivltests gold=sv_sampled_clock
+ sv_sampled_clocking_input_skew_two_fail_2023 CE,-g2023 ivltests gold=sv_sampled_clocking_input_skew_two_fail.gold
+ sv_sampled_clocking_input_mapped_select_fail CE,-g2017 ivltests gold=sv_sampled_clocking_input_mapped_select_fail.gold
+ sv_sampled_clocking_input_mapped_select_fail_2023 CE,-g2023 ivltests gold=sv_sampled_clocking_input_mapped_select_fail.gold
++sv_sampled_clocking_input_skew_edge_fail CE,-g2017 ivltests gold=sv_sampled_clocking_input_skew_edge_fail.gold
++sv_sampled_clocking_input_skew_edge_fail_2023 CE,-g2023 ivltests gold=sv_sampled_clocking_input_skew_edge_fail.gold
++sv_sampled_clocking_input_skew_qualify normal,-g2017 ivltests
++sv_sampled_clocking_input_skew_qualify_2023 normal,-g2023 ivltests
+ sv_assert_clocking_input_skew_delay_2017 CE,-g2017,-gassertions ivltests
+ sv_assert_clocking_input_skew_delay_2023 CE,-g2023,-gassertions ivltests
+ sv_assert_clocking_input_skew_zero_2017 CE,-g2017,-gassertions ivltests
+diff --git a/ivtest/regress-vvp.list b/ivtest/regress-vvp.list
+index b524f2b3..c03a7e15 100644
+--- a/ivtest/regress-vvp.list
++++ b/ivtest/regress-vvp.list
+@@ -6379,6 +6379,10 @@ sv_sampled_clocking_input_skew_two_fail_2017 vvp_tests/sv_sampled_clocking_input
+ sv_sampled_clocking_input_skew_two_fail_2023 vvp_tests/sv_sampled_clocking_input_skew_two_fail_2023.json
+ sv_sampled_clocking_input_mapped_select_fail_2017 vvp_tests/sv_sampled_clocking_input_mapped_select_fail_2017.json
+ sv_sampled_clocking_input_mapped_select_fail_2023 vvp_tests/sv_sampled_clocking_input_mapped_select_fail_2023.json
++sv_sampled_clocking_input_skew_edge_fail_2017 vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2017.json
++sv_sampled_clocking_input_skew_edge_fail_2023 vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2023.json
++sv_sampled_clocking_input_skew_qualify_2017 vvp_tests/sv_sampled_clocking_input_skew_qualify_2017.json
++sv_sampled_clocking_input_skew_qualify_2023 vvp_tests/sv_sampled_clocking_input_skew_qualify_2023.json
+ sv_assert_clocking_input_skew_delay_2017 vvp_tests/sv_assert_clocking_input_skew_delay_2017.json
+ sv_assert_clocking_input_skew_delay_2023 vvp_tests/sv_assert_clocking_input_skew_delay_2023.json
+ sv_assert_clocking_input_skew_zero_2017 vvp_tests/sv_assert_clocking_input_skew_zero_2017.json
+diff --git a/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2017.json b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2017.json
+new file mode 100644
+index 00000000..f411eff5
+--- /dev/null
++++ b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "CE",
++  "source": "sv_sampled_clocking_input_skew_edge_fail.v",
++  "iverilog-args": ["-g2017"],
++  "gold": "sv_sampled_clocking_input_skew_edge_fail_json"
++}
+diff --git a/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2023.json b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2023.json
+new file mode 100644
+index 00000000..eec53151
+--- /dev/null
++++ b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_edge_fail_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "CE",
++  "source": "sv_sampled_clocking_input_skew_edge_fail.v",
++  "iverilog-args": ["-g2023"],
++  "gold": "sv_sampled_clocking_input_skew_edge_fail_json"
++}
+diff --git a/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2017.json b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2017.json
+new file mode 100644
+index 00000000..f34ffb0a
+--- /dev/null
++++ b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2017.json
+@@ -0,0 +1,5 @@
++{
++  "type": "normal",
++  "source": "sv_sampled_clocking_input_skew_qualify.v",
++  "iverilog-args": ["-g2017"]
++}
+diff --git a/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2023.json b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2023.json
+new file mode 100644
+index 00000000..7e59e9b6
+--- /dev/null
++++ b/ivtest/vvp_tests/sv_sampled_clocking_input_skew_qualify_2023.json
+@@ -0,0 +1,5 @@
++{
++  "type": "normal",
++  "source": "sv_sampled_clocking_input_skew_qualify.v",
++  "iverilog-args": ["-g2023"]
++}
+diff --git a/pform.cc b/pform.cc
+index 7ddafc73..d83edeab 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -15926,14 +15926,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 				     : std::map<perm_string,Module::PClocking*>::const_iterator();
+ 		  const Module::PClocking*cb = iface
+ 			&& cb_it != iface->clocking_blocks.end() ? cb_it->second : nullptr;
+-		  PExpr*skew_delay = nullptr;
+ 		  if (cb && std::find(cb->signals.begin(), cb->signals.end(),
+ 				      signal->name) != cb->signals.end()
+ 		      && (cb->signal_direction(signal->name) == NetNet::PINPUT
+-			  || cb->signal_direction(signal->name) == NetNet::PINOUT)
+-		      && !cb->decl_assigns.count(signal->name)) {
+-			if (cb->input_skew(signal->name, skew_delay)
+-			    == Module::PClocking::SKEW_DELAY) {
++			  || cb->signal_direction(signal->name) == NetNet::PINOUT)) {
++			/* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: validate the
++			   effective input skew as soon as input/inout membership
++			   is known, before the mapping condition below that only
++			   decides how the sample can be lowered. */
++			if (!cb->input_skew_qualifies(signal->name)) {
+ 			      cerr << id->get_fileline() << ": error: clocking-block input `"
+ 				   << path.front().name << "." << cb->name << "."
+ 				   << signal->name << "' used in a concurrent assertion "
+@@ -15942,15 +15943,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 			      error_count += 1;
+ 			      return nullptr;
+ 			}
+-			pform_name_t raw_path;
+-			raw_path.push_back(path.front());
+-			raw_path.insert(raw_path.end(), signal, path.end());
+-			PEIdent raw_id(raw_path, id->lexical_pos());
+-			raw_id.set_lookup_scope(lookup);
+-			raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
+-			raw_id.set_line(*id);
+-			return sva_wrap_preponed_(&raw_id, sampled,
+-						  live_operands, unsampled_locals);
++			if (!cb->decl_assigns.count(signal->name)) {
++			      pform_name_t raw_path;
++			      raw_path.push_back(path.front());
++			      raw_path.insert(raw_path.end(), signal, path.end());
++			      PEIdent raw_id(raw_path, id->lexical_pos());
++			      raw_id.set_lookup_scope(lookup);
++			      raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
++			      raw_id.set_line(*id);
++			      return sva_wrap_preponed_(&raw_id, sampled,
++							live_operands, unsampled_locals);
++			}
+ 		  }
+ 	    }
+ 	    if (!id->path().package && id->path().name.size() >= 2
+@@ -15967,10 +15970,12 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 					signal->name) != cb->signals.end()
+ 			      && (cb->signal_direction(signal->name) == NetNet::PINPUT
+ 				  || cb->signal_direction(signal->name) == NetNet::PINOUT);
+-			PExpr*skew_delay = nullptr;
++	      /* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: the effective input
++		 skew (item, then block default, then implicit #1step) must be
++		 implicit or an unqualified #1step; edge-only and numeric
++		 skews (including #0) do not qualify. */
+ 		    if (clocking_input && pform_procedural_sampling_context_
+-			&& cb->input_skew(signal->name, skew_delay)
+-			     == Module::PClocking::SKEW_DELAY) {
++			&& !cb->input_skew_qualifies(signal->name)) {
+ 			  pform_procedural_sampling_context_->error =
+ 				string("clocking-block input `") + cb->name.str() + "."
+ 				+ signal->name.str()
+@@ -15987,8 +15992,7 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
+ 			  return nullptr;
+ 		    }
+ 			if (clocking_input
+-			    && cb->input_skew(signal->name, skew_delay)
+-				 == Module::PClocking::SKEW_DELAY) {
++			    && !cb->input_skew_qualifies(signal->name)) {
+ 			  cerr << id->get_fileline() << ": error: clocking-block input `"
+ 			       << cb->name << "." << signal->name
+ 			   << "' used in a concurrent assertion must be sampled with "
+diff --git a/tests/negative/sva_clockvar_skew_edge_qualify.sv b/tests/negative/sva_clockvar_skew_edge_qualify.sv
+new file mode 100644
+index 00000000..5988c3e8
+--- /dev/null
++++ b/tests/negative/sva_clockvar_skew_edge_qualify.sv
+@@ -0,0 +1,36 @@
++// IEEE 1800-2017/2023 14.3-14.4 and 16.5.1: a qualified clockvar whose
++// effective input skew is not an implicit or explicit unqualified #1step
++// cannot be used in a sampled expression. Cases: an edge-only item skew,
++// an input and an inout inheriting an edge-only block default, and a
++// mapped #2 input reached through a static interface instance.
++// EXPECT-FAIL-COMPILE
++// NEG-DIAG: must be sampled with #1step
++// NEG-DIAG-COUNT: 4
++// Positive controls (implicit #1step, explicit #1step overriding a #2
++// default, with pass counts): tests/sampled_clockvar_skew_qualify_test.sv
++interface skew_map_if(input logic clk);
++  logic m_raw = 1;
++  clocking cb @(posedge clk);
++    input #2 m = m_raw;
++  endclocking
++endinterface
++
++module sva_clockvar_skew_edge_qualify;
++  logic clk = 0;
++  logic a, b;
++  wire w;
++  always #5 clk = ~clk;
++  clocking cb_edge @(posedge clk);
++    input edge a;
++  endclocking
++  clocking cb_default @(posedge clk);
++    default input edge;
++    input b;
++    inout w;
++  endclocking
++  skew_map_if map_if(clk);
++  assert property (@(posedge clk) cb_edge.a);
++  assert property (@(posedge clk) cb_default.b);
++  assert property (@(posedge clk) cb_default.w);
++  assert property (@(posedge clk) map_if.cb.m);
++endmodule
+diff --git a/tests/sampled_clockvar_skew_qualify_test.sv b/tests/sampled_clockvar_skew_qualify_test.sv
+new file mode 100644
+index 00000000..e7bf51d6
+--- /dev/null
++++ b/tests/sampled_clockvar_skew_qualify_test.sv
+@@ -0,0 +1,42 @@
++// sampled_clockvar_skew_qualify_test.sv — IEEE 1800-2017/2023 14.3-14.4
++// and 16.5.1 positive controls for the declaration-level input skew
++// qualification: an input with the implicit #1step skew, and an input with
++// an explicit unqualified #1step overriding a #2 block default, are both
++// qualified operands of concurrent assertions and must sample correctly on
++// every clock edge (20 edges, 2 assertions => 40 passes).
++//
++// Paired rejection fixture (edge-only item skew, input/inout inheriting an
++// edge-only default, mapped #2 via a static interface instance):
++//   tests/negative/sva_clockvar_skew_edge_qualify.sv
++// That fixture is the calibrated baseline failure for this fix: on unpatched
++// main it compiles cleanly (tests/negative/run_negative.sh then reports
++// FAIL - silent acceptance), and with the fix it is rejected with exactly
++// four "must be sampled with #1step" diagnostics. This positive control
++// alone compiles on both builds, which is why the pair is required.
++
++module sampled_clockvar_skew_qualify_test;
++  logic clk = 0;
++  logic a = 1;
++  logic b = 1;
++  int passes = 0;
++  int fails = 0;
++  always #5 clk = ~clk;
++  clocking cb_implicit @(posedge clk);
++    input a;          // implicit #1step
++  endclocking
++  clocking cb_override @(posedge clk);
++    default input #2;
++    input #1step b;   // explicit #1step overrides the #2 default
++  endclocking
++  assert property (@(posedge clk) cb_implicit.a) passes++; else fails++;
++  assert property (@(posedge clk) cb_override.b) passes++; else fails++;
++  initial begin
++    #200;
++    $display("passes=%0d fails=%0d", passes, fails);
++    if (passes == 40 && fails == 0)
++      $display("PASS sampled clockvar skew qualification");
++    else
++      $display("FAIL passes=%0d fails=%0d", passes, fails);
++    $finish;
++  end
++endmodule
