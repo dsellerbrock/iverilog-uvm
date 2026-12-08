@@ -1190,6 +1190,13 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
                                     PLI_INT32 inst_kind,
                                     const char*inst_name,
                                     PLI_INT32 control_type);
+/* IEEE 1800-2023 39.3.2: attach the assertion's source column and end
+   position to the identity registered by vpip_register_assertion. */
+extern void vpip_register_assertion_range(PLI_INT32 idx,
+					  PLI_INT32 start_column,
+					  PLI_INT32 end_line,
+					  PLI_INT32 end_column,
+					  vpiHandle scope);
 /* M12B-cb: report a success/failure event for the assertion identified
    by (scope, idx); fires any matching registered callbacks. */
 enum {
@@ -1345,7 +1352,7 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
  */
 
 // Increment the version number any time vpip_routines_s is changed.
-static const PLI_UINT32 vpip_routines_version = 23;
+static const PLI_UINT32 vpip_routines_version = 24;
 
 typedef struct {
     vpiHandle   (*register_cb)(p_cb_data);
@@ -1443,6 +1450,8 @@ typedef struct {
                                      s_vpi_strengthval*, unsigned*, unsigned*);
     PLI_INT32   (*assertion_coverage)(PLI_INT32, PLI_INT32, vpiHandle, const char*);
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
+    void        (*register_assertion_range)(PLI_INT32, PLI_INT32, PLI_INT32,
+                                            PLI_INT32, vpiHandle);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);

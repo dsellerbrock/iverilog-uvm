@@ -18664,6 +18664,21 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       named_pexpr_t a9;
       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
       args.push_back(a9);
+	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
+	   keyword and the end of the assertion item. 0 is unknown, and the
+	   VPI properties then keep reporting vpiUndefined. */
+      named_pexpr_t a10;
+      a10.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
+      args.push_back(a10);
+      named_pexpr_t a11;
+      a11.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
+      args.push_back(a11);
+      named_pexpr_t a12;
+      a12.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+      args.push_back(a12);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -42560,7 +42575,9 @@ static struct {
 } sva_held_assertion_;
 static unsigned sva_proc_assertion_id_ = 0;
 
-void pform_sva_hold_assertion(const struct vlltype&loc, sva_property_t*prop,
+void pform_sva_hold_assertion(const struct vlltype&loc,
+			      const struct vlltype&end_loc,
+			      sva_property_t*prop,
 			      Statement*fail_stmt, Statement*pass_stmt,
 			      int kind)
 {
@@ -42568,6 +42585,12 @@ void pform_sva_hold_assertion(const struct vlltype&loc, sva_property_t*prop,
       assert(!sva_held_assertion_.held);
       sva_held_assertion_.held = true;
       sva_held_assertion_.loc = loc;
+	/* IEEE 1800-2023 39.3.2 source range: first_* come from the assertion
+	   keyword, last_* from the end of the assertion item. */
+      if (end_loc.last_line > 0)
+	    sva_held_assertion_.loc.last_line = end_loc.last_line;
+      if (end_loc.last_col > 0)
+	    sva_held_assertion_.loc.last_col = end_loc.last_col;
       sva_held_assertion_.prop = prop;
       sva_held_assertion_.fail_stmt = fail_stmt;
       sva_held_assertion_.pass_stmt = pass_stmt;
@@ -43509,7 +43532,7 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 			delete pass;
 			continue;
 		  }
-		  pform_sva_hold_assertion(t.loc, prop, fail, pass, t.kind);
+		  pform_sva_hold_assertion(t.loc, t.loc, prop, fail, pass, t.kind);
 		  pform_sva_set_assertion_label(t.label.nil() ? nullptr
 						: t.label.str());
 		  Statement*queue = pform_sva_release_assertion(true);
