@@ -1,0 +1,2 @@
+ivltests/issue4310_checker_seq_formal_rep_ce.v:6: error: sequence-typed formal `s' cannot be the operand of goto [->] repetition, which takes a Boolean expression (IEEE 1800-2017/2023 16.8.1, 16.9.2).
+ivltests/issue4310_checker_seq_formal_rep_ce.v:9: error: sequence-typed formal `s' cannot be the operand of nonconsecutive [=] repetition, which takes a Boolean expression (IEEE 1800-2017/2023 16.8.1, 16.9.2).
