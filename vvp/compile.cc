@@ -3912,8 +3912,27 @@ void compile_vpi_call(char*label, char*name,
                       unsigned argc, vpiHandle*argv,
 		      unsigned vec4_stack, unsigned real_stack,
 		      unsigned string_stack, unsigned object_stack,
-		      unsigned defer_observed)
+		      unsigned defer_observed, const char*display_roles)
 {
+	/* IEEE 1800-2017/2023 21.2.1: validate the optional display roles
+	 * before the call reaches compiletf. */
+      if (display_roles && display_roles[0]) {
+	    size_t len = strlen(display_roles);
+	    if (len != argc) {
+		  yyerror("display role count does not match the argument count");
+		  compile_errors += 1;
+		  display_roles = 0;
+	    } else {
+		  for (size_t idx = 0; idx < len; idx += 1) {
+			if (!strchr("fsv", display_roles[idx])) {
+			      yyerror("invalid display argument role");
+			      compile_errors += 1;
+			      display_roles = 0;
+			      break;
+			}
+		  }
+	    }
+      }
       if (label)
 	    compile_codelabel(label);
 
@@ -3927,7 +3946,7 @@ void compile_vpi_call(char*label, char*name,
 					 0, func_as_task_err, func_as_task_warn,
                                          argc, argv, vec4_stack, real_stack,
                                          string_stack, object_stack,
-					 file_idx, lineno);
+					 file_idx, lineno, display_roles);
       code->bit_idx[0] = defer_observed;
       if (code->handle == 0)
 	    compile_errors += 1;

@@ -1325,6 +1325,9 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
 #define BR916_STOPGAP_FIX
 #ifdef BR916_STOPGAP_FIX
 #define _vpiFromThr 0x1000001
+/* Per-argument roles of a $display/$write/$strobe/$monitor call
+ * (IEEE 1800-2017/2023 21.2.1). */
+#define _vpiDisplayRoles 0x1000009
 #   define _vpiNoThr   0
 #   define _vpiString  1
 #   define _vpiVThr    2

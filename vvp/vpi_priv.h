@@ -113,6 +113,7 @@ extern const char* direction_as_string(int dir);
  */
 #if defined(CHECK_WITH_VALGRIND) || defined(BR916_STOPGAP_FIX)
 #define _vpiFromThr 0x1000001
+#define _vpiDisplayRoles 0x1000009
 #   define _vpiNoThr   0
 #   define _vpiString  1
 #   define _vpiVThr    2
@@ -1770,6 +1771,9 @@ struct __vpiSysTaskCall : public __vpiHandle {
       unsigned real_stack;
       unsigned string_stack;
       unsigned object_stack;
+	/* Display argument roles ('f', 's' or 'v'), or null when the call is
+	 * not classified (IEEE 1800-2017/2023 21.2.1). */
+      char*display_roles;
 	/* Support for vpi_get_userdata. */
       void*userdata;
 	// This is set if this is a structural call to a function
@@ -1784,6 +1788,7 @@ struct __vpiSysTaskCall : public __vpiHandle {
 	    real_stack = 0;
 	    string_stack = 0;
 	    object_stack = 0;
+	    display_roles = 0;
       }
 };
 
@@ -1931,7 +1936,8 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 				     unsigned string_stack,
 				     unsigned object_stack,
 				     long file_idx,
-				     long lineno);
+				     long lineno,
+				     const char*display_roles = 0);
 
 extern vthread_t vpip_current_vthread;
 
