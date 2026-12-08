@@ -5597,6 +5597,10 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 	/* Create the interface-owned call scopes before elaborating task scopes. */
 	add_modport_provider_task_stubs_(this);
 
+	/* Clocking block declarations are scope-owned VPI objects
+	   (14.3, 37.46/37.48). */
+      scope->add_clocking_decls(&clocking_decls);
+
 	// M12: record modport names on interface scopes for VPI —
 	// M12-6 adds each modport's port list with VPI direction
 	// codes (ref ports map to vpiNoDirection).
@@ -6248,6 +6252,7 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
 {
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
+      scope->add_clocking_decls(&clocking_decls);
 
 	for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 	     ; lt != lets.end() ; ++ lt)

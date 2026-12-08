@@ -2977,6 +2977,25 @@ extern "C" const char* ivl_scope_import_package(ivl_scope_t net, unsigned idx)
       return net->net_->import_package(idx);
 }
 
+extern "C" unsigned ivl_scope_clocking_decl_count(ivl_scope_t net)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_count();
+}
+
+extern "C" const char* ivl_scope_clocking_decl_name(ivl_scope_t net,
+						     unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_name(idx);
+}
+
+extern "C" int ivl_scope_clocking_decl_named(ivl_scope_t net, unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_named(idx) ? 1 : 0;
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

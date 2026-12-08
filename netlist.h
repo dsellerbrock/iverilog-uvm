@@ -1420,6 +1420,18 @@ class NetScope : public Definitions, public Attrib {
       bool auto_name(const char* prefix, char pad, const char* suffix);
 
       void add_imports(const std::map<perm_string,PPackage*>*imports);
+	/* Clocking block declarations belong to the scope for VPI
+	   (vpiClockingBlock; IEEE 1800-2017 37.46, 2023 37.48). An unnamed
+	   declaration has no public name but is still counted and iterable. */
+      void add_clocking_decls(
+	    const std::vector<clocking_decl_t>*decls);
+      unsigned clocking_decl_count() const
+	{ return clocking_decls_.size(); }
+      const char*clocking_decl_name(unsigned idx) const
+	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named
+		? clocking_decls_[idx].name.str() : 0; }
+      bool clocking_decl_named(unsigned idx) const
+	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -2074,6 +2086,7 @@ class NetScope : public Definitions, public Attrib {
 
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
+      std::vector<clocking_decl_t> clocking_decls_;
 
       std::map<perm_string,typedef_t*>typedefs_;
       std::map<perm_string,ivl_type_t>typedef_types_;

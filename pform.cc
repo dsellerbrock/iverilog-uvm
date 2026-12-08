@@ -8842,6 +8842,15 @@ void pform_start_clocking_block(const struct vlltype&loc,
       if (is_global)
 	    scope->global_clocking = use_name;
 
+	/* Record the declaration on its lexical owner for VPI (14.3, 37.46).
+	   `name' is the name as written, so an unnamed declaration is kept
+	   iterable without publishing its internal storage key. */
+      if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+      } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+      }
+
       delete[] name;
 }
 
