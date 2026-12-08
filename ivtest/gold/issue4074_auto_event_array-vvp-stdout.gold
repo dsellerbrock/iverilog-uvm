@@ -1,0 +1,2 @@
+PASS
+ivltests/issue4074_auto_event_array.sv:103: $finish called at 100 (1s)
