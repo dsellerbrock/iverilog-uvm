@@ -754,6 +754,25 @@ static int type_has_vartype_(ivl_type_t type)
               ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
 }
 
+/* A scalar or single-range declaration whose type is a plain built-in
+ * atom only needs a typespec when the declaration names its type. */
+static int vartype_atom_kind_(ivl_type_t type)
+{
+      switch (ivl_type_typedef_vpi_type(type)) {
+	  case vpiIntegerTypespec:
+	  case vpiLongIntTypespec:
+	  case vpiByteTypespec:
+	  case vpiShortIntTypespec:
+	  case vpiIntTypespec:
+	    return ivl_type_packed_width(type) > 0;
+	  case vpiLogicTypespec:
+	  case vpiBitTypespec:
+	    return ivl_type_packed_width(type) > 0;
+	  default:
+	    return 0;
+      }
+}
+
 void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
       ivl_type_t type = ivl_signal_net_type(sig);
@@ -769,7 +788,9 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
           ivl_signal_packed_dimensions(sig) > 1 &&
           ivl_type_typedef_vpi_type(type) == vpiArrayTypespec)
 	    type = ivl_type_element(type);
-      if (!type_has_vartype_(type)) return;
+      if (!type_has_vartype_(type)
+	  && !(ivl_signal_typedef_aliases(sig) > 0 && vartype_atom_kind_(type)))
+	    return;
       vartype_notes = realloc(vartype_notes,
                               (nvartype_notes+1) * sizeof(*vartype_notes));
       vartype_notes[nvartype_notes].sig = sig;
@@ -818,6 +839,26 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
 
+	/* A declared built-in atom: its exact kind, width and signedness
+	   (37.23 detail 1). The runtime rebuilds the named typespec. */
+      switch (ivl_type_typedef_vpi_type(type)) {
+	  case vpiIntegerTypespec:
+	  case vpiLongIntTypespec:
+	  case vpiByteTypespec:
+	  case vpiShortIntTypespec:
+	  case vpiIntTypespec: {
+		unsigned width = ivl_type_packed_width(type);
+		if (width == 0) return 0;
+		snprintf(tmp, sizeof tmp, "A%d:%u:%d",
+			 ivl_type_typedef_vpi_type(type), width,
+			 ivl_type_signed(type) ? 1 : 0);
+		vartype_put_(buf, tmp);
+		return width;
+	  }
+	  default:
+	    break;
+      }
+
 	/* Only a packed type has a type string. A class also has properties,
 	   and one can hold a handle of its own type: treating it as a struct
 	   would recurse without end. */
@@ -856,11 +897,16 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
 		  if (idx) vartype_put_(buf, ",");
 		  vartype_put_(buf, name);
 		  vartype_put_(buf, "=");
+		  const char*member_own = ivl_type_typedef_name(
+			ivl_type_prop_type(type, idx));
 		  for (unsigned adx = 0
 			     ; adx < ivl_type_prop_typedef_aliases(type, idx)
-			     ; adx += 1)
-			vartype_put_name_(buf,
-			      ivl_type_prop_typedef_alias(type, idx, adx));
+			     ; adx += 1) {
+			const char*alias = ivl_type_prop_typedef_alias(type, idx, adx);
+			if (member_own && alias && strcmp(member_own, alias) == 0)
+			      continue;
+			vartype_put_name_(buf, alias);
+		  }
 		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx));
 		  if (!member_width) return 0;
 		  if (!ivl_type_is_union(type)) width += member_width;
@@ -925,8 +971,13 @@ void emit_vartypes(void)
 	    vartype_put_(&buf, "");
 	      /* The typedef aliases the signal was declared with, outermost
 		 first: each N prefix on an already named type is an alias. */
-	    for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1)
-		  vartype_put_name_(&buf, ivl_signal_typedef_alias(sig, adx));
+	    const char*own_name = ivl_type_typedef_name(type);
+    for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+		  const char*alias = ivl_signal_typedef_alias(sig, adx);
+		  if (own_name && alias && strcmp(own_name, alias) == 0)
+			continue; // the type already appends its defining name
+		  vartype_put_name_(&buf, alias);
+    }
 	    unsigned type_width = vartype_spec_(&buf, type);
 	    int packed_aggregate = ivl_type_enum(type) ||
 	                           ivl_type_properties(type) > 0;
