@@ -1,0 +1,2 @@
+./ivltests/issue4362_let_cycle_delay.v:39: $finish called at 70 (1s)
+PASS
