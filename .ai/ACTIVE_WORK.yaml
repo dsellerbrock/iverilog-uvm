@@ -919,6 +919,26 @@ active:
       current_validation: "Clocking case red on a main build (both editions, 'index change redirected the wait'). Branch: legacy focus 4/4, JSON focus 4/4; neighbors legacy 183/183, JSON 235/235. With the clocking-input gate removed, the ordinary-control reducer fails ('kept watching the old bit') while the clocking case still passes, which confirms the Dec 4 scope finding and the control's polarity."
       discovery_policy: "Index shapes outside simple signal/select/binary/concat expressions keep their previous handling; record any further case separately."
       next_action: "Publish the branch and open a draft PR referencing #3065; do not merge."
+    ieee_4423_darray_concat_slice:
+      id: "IEEE-4423"
+      owner: "A3 (IEEE 1800 features)"
+      github_issue: "#4423"
+      branch: "fix/ieee-4423"
+      baseline: "origin/main ab8fcba08"
+      status: "in_progress"
+      phase: "PATCHED; FOCUSED_TESTED; PR_PENDING"
+      goal: "Admit a fixed-size unpacked array slice as an item of an unpacked array concatenation assigned to a dynamic array, contributing its elements in written order."
+      standards: "IEEE 1800-2017 and IEEE 1800-2023 §10.10 (unpacked array concatenation)."
+      failing_reproducer: "ivtest/ivltests/issue4423_darray_concat_fixed_slice_2017.v and _2023.v; on ab8fcba08 both editions report 'Array cannot be indexed by a range.' at dest = {src[1:2], 99}."
+      current_behavior: "A fixed-array slice operand of an unpacked-array concatenation is lowered only for a fixed-size target; a dynamic-array target reaches the scalar-element path and is rejected."
+      expected_semantics: "Each selected element of the slice contributes one concatenation item in written order; the slice is bounded by the source array's declared range."
+      root_cause_hypothesis: "The dynamic-array branch of PEConcat::elaborate_expr did not splice a constant-bounded fixed-array slice before elaborating it as a scalar element."
+      allowed_scope: "elab_expr.cc PEConcat slice splicing; paired 2017/2023 positive and out-of-range reducers and their legacy/JSON registrations."
+      forbidden_scope: "No change to the fixed-size-target path, no new direction restriction beyond what the fixed-target path already accepts, no diagnostic or gold weakening, no unrelated slice work."
+      acceptance: "Paired positives pass in both editions, the out-of-range slice is an elaboration error, concatenation neighbors stay green in both runners."
+      current_validation: "legacy focus 4/4, JSON focus 4/4; concatenation neighbor lists legacy 96/96, JSON 112/112."
+      discovery_policy: "Record the pre-existing fixed-target slice bounds behavior in DISCOVERED_DEBT.md; do not fix it here."
+      next_action: "Publish the branch and open a draft PR referencing #4423; do not merge."
       stop_after_completion: true
 
   perf:
