@@ -7549,3 +7549,5 @@ issue4082_task_block_events_2017 normal,-g2017,-s,issue4082_task_block_events iv
 issue4082_task_block_events_2023 normal,-g2023,-s,issue4082_task_block_events ivltests
 issue4317_bufz_active_preload_2017 normal,-g2017 ivltests gold=issue4317_bufz_active_preload.gold
 issue4317_bufz_active_preload_2023 normal,-g2023 ivltests gold=issue4317_bufz_active_preload.gold
+issue4392_net_kind_2017 normal,-g2017 ivltests gold=issue4392_net_kind_2017-vvp-stdout.gold
+issue4392_net_kind_2023 normal,-g2023 ivltests gold=issue4392_net_kind_2023-vvp-stdout.gold

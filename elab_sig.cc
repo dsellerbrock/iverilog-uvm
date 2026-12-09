@@ -4954,6 +4954,29 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
       }
       sig->lifetime_override(lifetime_override());
 
+	/* Keep the declared built-in net kind for VPI (37.16) and VCD
+	   (21.7.2). Supply and tri kinds keep their name even though the
+	   simulation lowers them to a wire or tri plus a pull or a charge
+	   storage device. Variables, interconnect and synthetic signals stay
+	   NONE. */
+      switch (declared_wtype) {
+	  case NetNet::WIRE:
+	  case NetNet::TRI:
+	  case NetNet::TRI0:
+	  case NetNet::TRI1:
+	  case NetNet::WAND:
+	  case NetNet::WOR:
+	  case NetNet::TRIAND:
+	  case NetNet::TRIOR:
+	  case NetNet::TRIREG:
+	  case NetNet::SUPPLY0:
+	  case NetNet::SUPPLY1:
+	    sig->declared_net_kind(declared_wtype);
+	    break;
+	  default:
+	    break;
+      }
+
       if (net_delay() || declared_wtype == NetNet::SUPPLY0
 	  || declared_wtype == NetNet::SUPPLY1) {
 	    sig->net_delay_declared_type(declared_wtype);

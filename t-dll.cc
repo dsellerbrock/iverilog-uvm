@@ -3951,6 +3951,22 @@ void dll_target::signal(const NetNet*net)
       obj->net_ = net;
       net->target_signal(obj);
 
+	/* IEEE 1800-2017/2023 37.16: keep the declared kind, not the storage
+	   category the net was lowered to. */
+      switch (net->declared_net_kind()) {
+	  case NetNet::WAND:    obj->declared_kind_ = 2; break;
+	  case NetNet::WOR:     obj->declared_kind_ = 3; break;
+	  case NetNet::TRI:     obj->declared_kind_ = 4; break;
+	  case NetNet::TRI0:    obj->declared_kind_ = 5; break;
+	  case NetNet::TRI1:    obj->declared_kind_ = 6; break;
+	  case NetNet::TRIREG:  obj->declared_kind_ = 7; break;
+	  case NetNet::TRIAND:  obj->declared_kind_ = 8; break;
+	  case NetNet::TRIOR:   obj->declared_kind_ = 9; break;
+	  case NetNet::SUPPLY1: obj->declared_kind_ = 10; break;
+	  case NetNet::SUPPLY0: obj->declared_kind_ = 11; break;
+	  default:              obj->declared_kind_ = 1; break;  /* vpiWire */
+      }
+
 	/* Attach the signal to the exact-sized vector reserved when its scope
 	   target record was created. */
       scope->sigs_.push_back(obj);

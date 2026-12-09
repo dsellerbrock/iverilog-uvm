@@ -171,6 +171,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_SEQ_DECL
 %token K_vpi_source_location
 %token K_vpi_charge_strength
+%token K_vpi_net_type
 %token K_vpi_interconnect
 %token K_vpi_primitive K_vpi_primterm
 %token K_export_dpi
@@ -990,6 +991,8 @@ statement
 	| T_LABEL K_vpi_source_location T_NUMBER T_NUMBER ';'
 		{ compile_vpi_source_location($1, $3, $4); }
 
+	| T_LABEL K_vpi_net_type T_NUMBER ';'
+		{ compile_vpi_net_type((yyvsp[-3].text), (yyvsp[-1].numb)); }
 	| T_LABEL K_vpi_charge_strength T_NUMBER ';'
 		{ compile_vpi_charge_strength($1, $3); }
 

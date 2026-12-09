@@ -1083,6 +1083,8 @@ struct ivl_signal_s {
       unsigned type_ : 4;
       unsigned port_ : 3;
       unsigned forced_net_ : 1;
+	/* Declared built-in net kind, as a VPI vpiNetType code. */
+      unsigned declared_kind_ : 5;
 
       void* operator new (size_t s);
       void  operator delete(void*obj, size_t s); // Not implemented

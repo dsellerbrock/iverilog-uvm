@@ -4106,6 +4106,11 @@ extern "C" int ivl_signal_comb_driven(ivl_signal_t net)
       return net->net_ && net->net_->comb_written()? 1 : 0;
 }
 
+extern "C" int ivl_signal_declared_net_type(ivl_signal_t net)
+{
+      return net ? (int)net->declared_kind_ : 1;
+}
+
 extern "C" ivl_drive_t ivl_signal_charge_strength(ivl_signal_t net)
 {
       assert(net);
