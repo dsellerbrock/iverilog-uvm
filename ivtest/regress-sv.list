@@ -7533,3 +7533,5 @@ issue4170_uninstantiated_generate_ref_fail CE,-g2017 ivltests gold=issue4170_uni
 issue4170_uninstantiated_generate_ref_fail_2023 CE,-g2023 ivltests gold=issue4170_uninstantiated_generate_ref_fail_2023.gold
 issue4170_active_generate_ref normal,-g2017 ivltests gold=issue4170_active_generate_ref.gold
 issue4170_active_generate_ref_2023 normal,-g2023 ivltests gold=issue4170_active_generate_ref_2023.gold
+issue3806_sformat_string_const_2017 normal,-g2017,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
+issue3806_sformat_string_const_2023 normal,-g2023,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
