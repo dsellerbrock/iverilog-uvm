@@ -346,6 +346,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".tranif0"      { return K_TRANIF0; }
 ".tranif1"      { return K_TRANIF1; }
 ".tranvp"       { return K_TRANVP; }
+".user"         { return K_SWITCH_USER; }
 ".ufunc/real"   { return K_UFUNC_REAL; }
 ".ufunc/vec4"   { return K_UFUNC_VEC4; }
 ".ufunc/e"      { return K_UFUNC_E; }
@@ -457,6 +458,13 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
       return T_SYMBOL; }
 
 "W<"[0-9]*","[r]">" {
+      yylval.text = strdup(yytext);
+      assert(yylval.text);
+      return T_SYMBOL; }
+
+  /* CM<signal,member>: the named declared member of an object variable,
+     resolved by the VPI label resolver to a class-member handle. */
+"CM<"[^,>]*","[.$_a-zA-Z][.$_a-zA-Z0-9_$]*">" {
       yylval.text = strdup(yytext);
       assert(yylval.text);
       return T_SYMBOL; }

@@ -1371,6 +1371,42 @@ void show_stmt_file_line(ivl_statement_t net, const char* desc)
 /* The l-value of a force, release or procedural (de)assign as an ordinary
    argument handle: a whole signal, a constant part (&PV) or a constant
    word of a one-dimensional array (&A); nil for anything else. */
+static int signal_is_struct_object_(ivl_signal_t sig);
+static int signal_is_class_handle_(ivl_signal_t sig);
+static int force_array_is_automatic_(ivl_signal_t sig);
+
+/* The operand for an l-value that selects a declared member of an object
+   variable (IEEE 1800-2023 37.79): a CM<signal,member> label that the VPI
+   resolver turns into the declared property handle, so the member keeps
+   its own type and value. Only a singular member of a static scalar object
+   can be described; anything else gets no record. */
+static char* force_member_lval_handle_(ivl_lval_t lval)
+{
+      int pidx = ivl_lval_property_idx(lval);
+      ivl_signal_t sig = ivl_lval_sig(lval);
+      ivl_type_t type;
+      const char*name;
+      char buf[160];
+      unsigned idx;
+
+      if (pidx < 0 || !sig) return 0;
+      if (ivl_lval_idx(lval) || ivl_lval_part_off(lval)) return 0;
+      if (ivl_signal_dimensions(sig) != 0) return 0;
+      type = ivl_signal_net_type(sig);
+      if (!type) return 0;
+      name = ivl_type_prop_name(type, pidx);
+      if (!name || !*name) return 0;
+      for (idx = 0; name[idx]; idx += 1) {
+	    char c = name[idx];
+	    if (!(c == '$' || c == '.' || c == '_'
+		  || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		  || (c >= '0' && c <= '9')))
+		  return 0;
+      }
+      snprintf(buf, sizeof buf, "CM<v%p_0,%s>", sig, name);
+      return strdup(buf);
+}
+
 static char* force_lval_handle_(ivl_lval_t lval)
 {
       char buf[96];
@@ -1381,6 +1417,8 @@ static char* force_lval_handle_(ivl_lval_t lval)
       unsigned long base = 0;
 
       if (!sig || ivl_lval_nest(lval)) return 0;
+      if (ivl_lval_property_idx(lval) >= 0)
+	    return force_member_lval_handle_(lval);
       if (word) {
 	    if (ivl_signal_dimensions(sig) != 1 || off
 		|| wid != ivl_signal_width(sig)
@@ -1404,6 +1442,28 @@ static char* force_lval_handle_(ivl_lval_t lval)
       return strdup(buf);
 }
 
+/* The operand for an r-value that is an object or null (IEEE 1800-2023
+   37.79): the ordinary lazy expression emitter does not describe class
+   signals or the null constant, so reuse the object variable and the null
+   constant handles directly. */
+static char* force_obj_rval_handle_(ivl_expr_t rval)
+{
+      char buf[96];
+
+      if (ivl_expr_type(rval) == IVL_EX_NULL)
+	    return strdup("null");
+      if (ivl_expr_type(rval) == IVL_EX_SIGNAL) {
+	    ivl_signal_t sig = ivl_expr_signal(rval);
+	    if ((signal_is_class_handle_(sig) || signal_is_struct_object_(sig))
+		&& ivl_signal_dimensions(sig) == 0
+		&& !force_array_is_automatic_(sig)) {
+		  snprintf(buf, sizeof buf, "v%p_0", sig);
+		  return strdup(buf);
+	    }
+      }
+      return 0;
+}
+
 /* What a force, release, assign or deassign statement drives and reads,
    for vpiDriver and vpiLoad (IEEE 1800-2023 37.16, 37.21): its statement
    tree node, then its l-value handles and its r-value. A statement with an
@@ -1419,8 +1479,11 @@ static void emit_force_conn_(ivl_statement_t stmt)
 
       for (idx = 0; ok && idx < nlval; idx += 1)
 	    ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
-      if (ok && has_rval)
-	    ok = (rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt))) != 0;
+      if (ok && has_rval) {
+	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
+	    ok = rval != 0;
+      }
       if (ok) {
 	    fprintf(vvp_out, "    .vpi_force_conn FR_%p, %" PRIu64 ", %u",
 		    stmt, vpi_stmt_id_(stmt), nlval);
@@ -3297,14 +3360,18 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 
       if (ivl_expr_value(rval) == IVL_VT_REAL) {
 	    draw_eval_real(rval);
+	    emit_force_release_identity(net, "force");
 	    fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
+	    emit_force_release_identity_end();
       } else {
 	    unsigned wid = ivl_lval_width(lval);
 	    draw_eval_vec4(rval);
 	    resize_force_vec4_wid_(rval, wid);
 	    cast_force_lval_vec4_(lval);
+	    emit_force_release_identity(net, "force");
 	    fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
 		    sig, pidx, wid);
+	    emit_force_release_identity_end();
       }
 
       if (!link || ivl_expr_type(link) == IVL_EX_NUMBER
@@ -3389,7 +3456,9 @@ static int show_stmt_force(ivl_statement_t net)
 	    ivl_signal_t lsig = ivl_lval_sig(ivl_stmt_lval(net, 0));
 	    ivl_expr_t link = ivl_stmt_force_link_rval(net);
 	    draw_eval_object(rval);
+	    emit_force_release_identity(net, "force");
 	    fprintf(vvp_out, "    %%force/obj v%p_0;\n", lsig);
+	    emit_force_release_identity_end();
 	    if (link && ivl_expr_type(link) == IVL_EX_SIGNAL
 		&& ivl_signal_array_count(ivl_expr_signal(link)) == 1)
 		  fprintf(vvp_out, "    %%force/link/obj v%p_0, v%p_0;\n",

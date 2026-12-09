@@ -92,6 +92,14 @@ extern int draw_func_definition(ivl_scope_t scope);
 extern void note_td_reference(const char*label);
 extern void note_td_definition(const char*label);
 extern void emit_td_stub_definitions(void);
+/* Emit the union resolver records (IEEE 1800 4.9.5) for user-defined
+   nettypes joined by tran islands. Called once, after all scopes and
+   islands have been drawn. */
+extern void draw_island_union_resolvers(void);
+/* Record the switch terminals of an island so the union resolver
+   records can be grouped into the island's connected components. */
+extern void note_island_switch_edge(ivl_island_t island, ivl_nexus_t nex_a,
+				    ivl_nexus_t nex_b);
 
 /* DPI export (IEEE 1800-2017 35.5): collect exported SV subroutines while
    drawing scopes, then emit the runtime :export_dpi directives and a
@@ -228,6 +236,12 @@ struct vvp_nexus_data {
        * needs this before the island resolves both hierarchy sides. */
       const char*island_local_input;
       ivl_island_t island;
+	/* Label of the shared union resolver output when this nexus is an
+	 * endpoint of an always-on tran island joining nets that share one
+	 * user-defined nettype resolver (IEEE 1800-2023 28.8/4.9.5). The
+	 * resolver sees the drivers of every net in the island, and each
+	 * island port takes the resolver output as its single driver. */
+      const char*union_resolver;
 	/* */
       unsigned drivers_count;
       int flags;
@@ -1087,8 +1101,10 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
  * array of one-dimensional fixed arrays ends in F<left>:<right>:<leaf>.
  * The leaf is b<width>, v<width>, or o for two-state, four-state, or object
  * elements. P<width> records the packed typespec's storage width.
- * A class property can append its integral index width and signedness,
- * and the element kind and signedness, to the outer A layer. */
+ * An A layer can append its integral index width and signedness, and
+ * the element kind and signedness: a class property does so on the outer
+ * layer, and a nested A layer (an associative element of a queue or
+ * dynamic array) does so on its own layer. */
 static inline void emit_container_layout_suffix_(ivl_type_t type,
                                                  int class_property)
 {
@@ -1116,7 +1132,14 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                   fputc('D', vvp_out);
             } else if (ivl_type_queue_assoc_compat(cur)) {
                   fputc('A', vvp_out);
-                  const char kind = class_property && cur == type
+                  /* An associative layer nested inside a queue/darray chain
+                   * carries its own index width and value kind: the runtime
+                   * reaches that layer only through this layout (there is no
+                   * separate index record for a nested element), and %p needs
+                   * it to traverse the map (IEEE 1800-2023 21.2.1.6). An
+                   * outer associative declaration keeps its index record from
+                   * the operand text instead. */
+                  const char kind = (class_property && cur == type) || emitted
                         ? assoc_property_value_kind_(cur) : 0;
                   if (kind) {
                         ivl_type_t key = integral_assoc_index_type_(cur);

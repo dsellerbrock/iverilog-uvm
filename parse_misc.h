@@ -322,6 +322,7 @@ struct sva_property_t {
       // pform_sva_paren_conseq: ordinary/nested implications become a
       // composite automaton, while safety properties become a forbidden-
       // sequence automaton. 18/19 retain the compact s_eventually lowering.
+      enum { PROP_IMPLIES = 29, PROP_IFF = 30 };
       int op_type = 0;
       // The implication consequence is a forbidden sequence: accepting it
       // is a property failure, while its death after the antecedent matched

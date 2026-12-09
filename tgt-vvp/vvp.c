@@ -1097,6 +1097,11 @@ static int finish_design_output(ivl_design_t des, int rc)
            materialized as function/task definitions. */
       emit_td_stub_definitions();
 
+        /* Union resolvers for user-defined nettypes joined by tran
+           switches (IEEE 1800 4.9.5); every island and endpoint port
+           label is known only after the whole design was drawn. */
+      draw_island_union_resolvers();
+
         /* Run after declaration initializer threads and before user code.
            The first write in slot zero then snapshots the declared default. */
       emit_sampled_history(des);

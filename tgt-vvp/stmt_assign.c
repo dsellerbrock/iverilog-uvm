@@ -3660,6 +3660,11 @@ static int show_stmt_assign_queue_pattern(ivl_signal_t var, ivl_expr_t rval,
        * the fresh builder. The final whole-queue copy applies the destination
        * bound once. */
       errors += draw_eval_object_value_copy(rval, ivl_signal_net_type(var));
+      if (type_is_fixed_uarray_property_(element_type)) {
+	    fprintf(vvp_out, "    %%store/qobj/obj v%p_0, %d;\n",
+		    var, max_idx);
+	    return errors;
+      }
       switch (ivl_type_base(element_type)) {
           case IVL_VT_BOOL:
           case IVL_VT_LOGIC:
