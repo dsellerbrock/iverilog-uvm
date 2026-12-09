@@ -1828,8 +1828,15 @@ static int eval_object_ternary(ivl_expr_t expr)
 	    unsigned lab_true = local_count++;
 	    unsigned lab_out = local_count++;
 
-	    stream_elem_type_text(element_type, element_text,
+	    /* Fixed unpacked arrays are object elements in queue storage, as in
+	       container_element_enc_. The scalar encoding describes only the
+	       array wrapper and cannot represent the element value. */
+	    if (type_is_fixed_uarray_property_(element_type)) {
+		  snprintf(element_text, sizeof element_text, "o");
+	    } else {
+		  stream_elem_type_text(element_type, element_text,
 				  sizeof element_text);
+	    }
 
 	    int use_flag = draw_eval_condition(cond);
 	    if (use_flag < 8) {

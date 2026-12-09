@@ -3226,7 +3226,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <clocking_skew> clocking_skew clocking_skew_opt clocking_skew_delay_opt
 %type <sva_prop> property_expr property_spec sva_multiclock_seq
   sva_property_operator sva_property_sequence sva_grouped_property_operator
-  sva_comb_actual
+  sva_comb_actual sva_iff_actual sva_property_term sva_property_term_operator
+  sva_property_sequence_operator
 %type <sva_prop> sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
   sva_grouped_seq_concat
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
@@ -3246,7 +3247,8 @@ static Module::port_t *module_declare_explicit_port(
 %destructor { pform_sva_destroy_property($$); }
   property_expr property_spec sva_multiclock_seq
   sva_property_operator sva_property_sequence sva_grouped_property_operator
-  sva_comb_actual
+  sva_comb_actual sva_iff_actual sva_property_term sva_property_term_operator
+  sva_property_sequence_operator
   sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
   sva_grouped_seq_concat
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
@@ -3597,9 +3599,13 @@ static Module::port_t *module_declare_explicit_port(
    complete sequence expression. At a comma after a directly written
    expression, shift into the existing sequence match-item productions. */
 %precedence sva_group_operand
+/* IEEE 1800 Table 16-3, in increasing precedence. */
+%precedence sva_property_low
+%right K_implies
 /* Preserve the existing conditional-event parse for a bare `a iff b'
    actual. Named-property binding also recognizes its property reading. */
-%precedence K_iff
+%right K_iff
+%precedence sva_property_unary
 %precedence ')' ','
 
 %%
@@ -3657,7 +3663,7 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
-    /* Replication form: '{N{val0, val1, ...}} — IEEE 1800-2012 A.6.7.1 */
+    /* Replication form: '{N{val0, val1, ...}} â€” IEEE 1800-2012 A.6.7.1 */
   | K_LP expression '{' expression_list_proper '}' '}'
       { PEAssignPattern*tmp = new PEAssignPattern($2, *$4);
 	FILE_NAME(tmp, @1);
@@ -4961,7 +4967,7 @@ class_item /* IEEE1800-2005: A.1.8 */
 	      @4, $4, LexicalScope::INHERITED, false); }
     tf_port_list_parens_opt ';'
     covergroup_item_list_opt K_endgroup label_opt
-      { /* M11-4: `with function sample(<formals>)` (19.8.1) — the
+      { /* M11-4: `with function sample(<formals>)` (19.8.1) â€” the
 	   formal names bind positionally to the sample() call
 	   arguments at each call site. */
 	if (strcmp($4, "sample") != 0)
@@ -5306,7 +5312,7 @@ constraint_block_item /* IEEE1800-2005 A.1.9 */
 constraint_set_item
   : constraint_expression
       { $$ = $1; }
-  /* solve X, Y before Z; — variable ordering (IEEE 1800-2017 18.5.10) */
+  /* solve X, Y before Z; â€” variable ordering (IEEE 1800-2017 18.5.10) */
   | K_solve expression_list_proper K_before expression_list_proper ';'
       { PEConstraintOrder*tmp = new PEConstraintOrder($2, $4);
 	FILE_NAME(tmp, @1);
@@ -5557,7 +5563,7 @@ constraint_expression /* IEEE1800-2005 A.1.9 */
 	delete[] $3;
 	$$ = tmp;
       }
-  /* I4 (Phase 62c): soft constraint — wrap in PESoft so the IR emitter
+  /* I4 (Phase 62c): soft constraint â€” wrap in PESoft so the IR emitter
      marks it for Z3_optimize_assert_soft (default weight 1).  Other
      contexts (non-constraint elaboration) delegate through to the inner
      expression so the soft flag is invisible there. */
@@ -5923,7 +5929,7 @@ semicolon_opt
   | ';'
   ;
 
-/* M11: optional iff (guard) on a coverpoint — gates sampling. */
+/* M11: optional iff (guard) on a coverpoint â€” gates sampling. */
 coverpoint_iff_opt
   :                            { $$ = nullptr; }
   | K_iff '(' expression ')'   { $$ = $3; }
@@ -6167,7 +6173,7 @@ bins_item
   /* Coverpoint option: option.field = expr; */
   | IDENTIFIER '.' IDENTIFIER '=' expression ';'
       { cov_option_set_(pending_cp_options_, @1, $1, $3, $5); $$ = nullptr; }
-  /* Error recovery for unrecognized bins forms — LOUD (M11) */
+  /* Error recovery for unrecognized bins forms â€” LOUD (M11) */
   | error ';'
       { cerr << @1 << ": sorry: unsupported bins declaration was "
 	     << "ignored (functional coverage for it is not collected)."
@@ -7503,7 +7509,7 @@ inside_value_range
 	r->lo = $2;  r->hi = $4;  r->is_range = true;
 	$$ = r;
       }
-  /* [lo:$] — $ means maximum value in bins/inside context */
+  /* [lo:$] â€” $ means maximum value in bins/inside context */
   | '[' expression ':' '$' ']'
       { inside_range_t*r = new inside_range_t;
 	r->lo = $2;  r->hi = nullptr;  r->is_range = true;
@@ -7942,7 +7948,7 @@ loop_statement /* IEEE1800-2005: A.6.8 */
         pform_make_foreach_declarations(@1, $3, $10);
       }
     statement_or_null
-      { /* paths[0].slices[i] — hierarchical target with a selected prefix */
+      { /* paths[0].slices[i] â€” hierarchical target with a selected prefix */
 	pform_name_t*tmp_name = $3;
 	delete $8;
 
@@ -8241,7 +8247,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 	delete[]$1;
 	$$ = tmp;
       }
-  /* Allow a TYPE_IDENTIFIER as a variable name — it shadows the type in local scope */
+  /* Allow a TYPE_IDENTIFIER as a variable name â€” it shadows the type in local scope */
   | TYPE_IDENTIFIER dimensions_opt var_decl_initializer_opt
       { if ($3 && pform_peek_scope()->var_init_needs_explicit_lifetime()
 	    && (var_lifetime == LexicalScope::INHERITED)) {
@@ -8519,7 +8525,7 @@ clocking_declaration /* IEEE 1800-2017 14.3: legal in module, interface,
       { pform_sva_set_default_disable(@2, $4); }
   | property_declaration
   | sequence_declaration
-  /* SV `sequence ... endsequence` and `property ... endproperty` —
+  /* SV `sequence ... endsequence` and `property ... endproperty` â€”
      parameterized/complex forms are parsed and dropped via bison
      error recovery so SVA-rich modules still compile. */
   | K_sequence error K_endsequence
@@ -8760,7 +8766,7 @@ clocking_item
 	    delete $2;
 	    delete $3;
       }
-  /* clocking_direction: `input [skew] output [skew] ids;` — the same
+  /* clocking_direction: `input [skew] output [skew] ids;` â€” the same
      signals are sampled on read and driven on write. */
   | K_input clocking_skew_opt K_output clocking_skew_opt list_of_identifiers ';'
       {
@@ -9227,7 +9233,7 @@ package_item /* IEEE1800-2005 A.1.10 */
   /* M5-4: a bare package-/`$unit`-scope virtual-interface variable
      (`virtual bus_if v;`). As at module scope (see module_item), the
      generic route (data_declaration -> data_type -> K_virtual
-     TYPE_IDENTIFIER) is unreachable here — after K_virtual the parser
+     TYPE_IDENTIFIER) is unreachable here â€” after K_virtual the parser
      state only expects K_class (class_declaration). These dedicated
      alternatives give that state the TYPE_IDENTIFIER/IDENTIFIER shifts. */
   | K_virtual virtual_interface_type list_of_variable_decl_assignments ';'
@@ -9236,7 +9242,7 @@ package_item /* IEEE1800-2005 A.1.10 */
       }
   ;
 
-/* Package-scope covergroup (IEEE 1800-2017 §19.3).
+/* Package-scope covergroup (IEEE 1800-2017 Â§19.3).
    Use a factored non-terminal for the (port_list) prefix to avoid duplicate MRAs
    which cause LALR reduce/reduce conflicts. */
 package_cg_port_prefix
@@ -9244,7 +9250,7 @@ package_cg_port_prefix
       { /* The real covergroup class is registered by
            pform_standalone_covergroup when the declaration completes
            (before any use of the type). A stub class registered here
-           would DUPLICATE that registration — the stub's empty
+           would DUPLICATE that registration â€” the stub's empty
            netclass shadowed the real one and every instance silently
            collected no coverage. */
         /* Unbound scope for the constructor port list */
@@ -10323,11 +10329,21 @@ sva_mc_tail
 	$$ = l; }
   ;
 
-property_expr /* IEEE1800-2012 A.2.10, M9 sequence chains */
+/* An ungrouped implication or followed-by has lower precedence than
+   iff and implies. Its left operand must still be a sequence. */
+property_expr
+  : sva_property_term %prec sva_property_low
+  | sva_property_sequence_operator
+  ;
+
+sva_property_term
   : sva_property_sequence
-      { $$ = $1; }
-  | sva_property_operator
-      { $$ = $1; }
+  | sva_property_term_operator
+  ;
+
+sva_property_operator
+  : sva_property_term_operator
+  | sva_property_sequence_operator
   ;
 
 sva_property_sequence
@@ -10351,16 +10367,16 @@ sva_property_sequence
      overlap every ordinary linear sequence concatenation. */
   | sva_grouped_seq_concat
       { $$ = $1; }
-  /* IEEE 1800-2017 16.9.6: `intersect' — both operands match over the
+  /* IEEE 1800-2017 16.9.6: `intersect' â€” both operands match over the
      same interval. For equal-length fixed operands this lowers to a
      per-cycle AND chain the linear engine handles directly. */
-  /* IEEE 1800-2017 16.9.6: `within' — s1 occurs inside s2's interval.
+  /* IEEE 1800-2017 16.9.6: `within' â€” s1 occurs inside s2's interval.
      Lowered to a $past-sampled combinational match indicator. */
   | sva_seq_expr K_within sva_seq_expr
       { $$ = pform_sva_seq_within(@2, $1, $3); }
   | sva_seq_comb %prec sva_seq_comb_done
       { $$ = $1; }
-  /* IEEE 1800-2017 16.9.9: `guard throughout seq` — guard must hold at
+  /* IEEE 1800-2017 16.9.9: `guard throughout seq` â€” guard must hold at
      every cycle of the sequence. Fixed-length seq keeps the legacy
      source-level lowering; a variable-length seq (##[m:n]/##[m:$]/
      [*m:n]) builds a SEQ_THROUGHOUT tree for the automaton engine. */
@@ -10374,7 +10390,7 @@ sva_property_sequence
 
 /* Property-only syntax can also appear as an actual or a formal default.
    Keep its kind here since a constructor can lower it to a plain chain. */
-sva_property_operator
+sva_property_sequence_operator
   /* IEEE 1800-2017/2023 16.13.3: a clocked subsequence keeps its internal
      clock flow within its parentheses. An enclosing implication resumes
      with the property clock after the group closes. */
@@ -10392,8 +10408,6 @@ sva_property_operator
 	'(' sva_multiclock_seq ')' K_PIPE_IMPL_NOV sva_seq_expr
       { $$ = pform_sva_multiclock_grouped_sequence_implication(
 		@7, 2, $1, $3, $5, $8); }
-  | sva_grouped_property_operator
-      { $$ = $1; }
   /* IEEE 1800-2017 A.2.10: the consequent is recursively a complete
      property_expr. Keeping this as the grammar's single ordinary
      implication rule is essential: `not', `always', `until', throughout,
@@ -10436,7 +10450,7 @@ sva_property_operator
   | sva_seq_comb_concat K_FOLLOWED_BY_NOV property_expr
       { $$ = pform_sva_followed_by(@2, 2, $1, $3); }
   /* IEEE 1800-2017 16.13.3: multiclocked implication `@(c1) a |=> @(c2) b'
-     — the consequent carries its own clocking event. The leading `@(c1)'
+     â€” the consequent carries its own clocking event. The leading `@(c1)'
      is the property's clocking_event_opt; this event_control clocks the
      consequent. Lowered by a race-free request/ack counter handoff
      (automaton engine); other multiclock shapes are a loud sorry. */
@@ -10471,123 +10485,6 @@ sva_property_operator
   | sva_grouped_seq_comb K_PIPE_IMPL_OV event_control sva_seq_expr sva_mc_tail
       { $$ = pform_sva_multiclock_comb_antecedent(
 		@2, 1, $1, $3, $4, $5); }
-  /* IEEE 1800-2017/2023 16.12.3: negation — the property holds iff the
-     sequence has NO match starting at any attempt point. */
-  | K_not property_expr
-      { $$ = pform_sva_prop_not(@1, $2); }
-  /* IEEE 1800-2017 16.12.2: sequence property strength. `strong(seq)'
-     requires every attempt to complete — an attempt still pending at end
-     of simulation is a failure. `weak(seq)' is the explicit form of the
-     default (a pending attempt neither fails nor succeeds). Both are
-     lowered by the automaton engine; the legacy engine rejects `strong'
-     loudly (it cannot carry the end-of-sim obligation). */
-  | K_strong '(' sva_seq_expr ')'
-      { sva_property_t*p = new sva_property_t;
-	p->seq = $3; p->op_type = 0; p->strength = 1;
-	p->explicit_sequence_strength = true;
-	$$ = p; }
-  | K_weak '(' sva_seq_expr ')'
-      { sva_property_t*p = new sva_property_t;
-	p->seq = $3; p->op_type = 0; p->strength = 0;
-	p->explicit_sequence_strength = true;
-	$$ = p; }
-  /* Diagnosed sorries: liveness/product operators the token-pipeline
-     engine does not implement. The assertion is dropped with a clear
-     message instead of a raw syntax error. */
-  /* IEEE 1800-2017 16.12.10: the `until' family (weak and strong).
-     Boolean operands are lowered to a per-cycle monitor; strong forms
-     add an end-of-simulation liveness obligation. */
-  | sva_seq_expr K_until sva_seq_expr
-      { $$ = pform_sva_binprop(@2, 4, $1, $3); }
-  | sva_seq_expr K_until_with sva_seq_expr
-      { $$ = pform_sva_binprop(@2, 5, $1, $3); }
-  | sva_seq_expr K_s_until sva_seq_expr
-      { $$ = pform_sva_binprop(@2, 6, $1, $3); }
-  | sva_seq_expr K_s_until_with sva_seq_expr
-      { $$ = pform_sva_binprop(@2, 7, $1, $3); }
-  /* IEEE 1800-2017 16.12.2 / 16.12.5: unary liveness operators over a
-     boolean operand. `nexttime`/`s_nexttime` require p at the next
-     cycle; `s_eventually` requires p to hold at some later cycle. */
-  | K_nexttime property_expr
-      { $$ = pform_sva_unprop(@1, 9, $2); }
-  | K_s_nexttime property_expr
-      { $$ = pform_sva_unprop(@1, 10, $2); }
-  | K_s_eventually property_expr
-      { $$ = pform_sva_unprop(@1, 11, $2); }
-  /* Bounded `nexttime[n]' / `s_nexttime[n]' (16.12.10): p must hold n
-     cycles from the attempt; n is a non-negative constant expression. */
-  | K_nexttime '[' expression ']' property_expr
-      { long nn = pform_sva_nexttime_index(@3, $3, "nexttime");
-	$$ = pform_sva_unprop(@1, 9, $5, nn, nn); }
-  | K_s_nexttime '[' expression ']' property_expr
-      { long nn = pform_sva_nexttime_index(@3, $3, "s_nexttime");
-	$$ = pform_sva_unprop(@1, 10, $5, nn, nn); }
-  /* IEEE 1800-2017 16.12.7: `always' — p holds at every current and future
-     cycle (safety). Unbounded and bounded `always [m:n]' / `s_always [m:n]'. */
-  | K_always property_expr
-      { $$ = pform_sva_unprop(@1, 12, $2); }
-  | K_always '[' expression ':' expression ']' property_expr
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 12, $7, mm, nn, 0); }
-  | K_s_always '[' expression ':' expression ']' property_expr
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 12, $7, mm, nn, 1); }
-  /* IEEE 1800-2017 16.12.6: bounded `eventually [m:n]' — p holds at some
-     cycle in the window; strong `s_eventually [m:n]' adds the end-of-sim
-     obligation. Unbounded `eventually' is illegal (must carry a range). */
-  | K_eventually '[' expression ':' expression ']' property_expr
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 0); }
-  | K_s_eventually '[' expression ':' expression ']' property_expr
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 1); }
-  | K_eventually property_expr
-      { yyerror(@1, "error: unbounded `eventually' is not legal; use "
-		    "`s_eventually' (or a bounded `eventually [m:n]').");
-	pform_sva_destroy_property($2); $$ = 0; }
-  /* IEEE 1800-2017 16.12.9: abort operators. `accept_on(c) p' aborts the
-     evaluation to a PASS the moment c holds; `reject_on(c) p' aborts to a
-     FAIL. The sync_ variants sample c at the clock (op 14 accept_on,
-     15 reject_on, 16 sync_accept_on, 17 sync_reject_on). */
-  | K_accept_on '(' expression_or_dist ')' property_expr
-      { $$ = pform_sva_abort(@1, 14, $3, $5); }
-  | K_reject_on '(' expression_or_dist ')' property_expr
-      { $$ = pform_sva_abort(@1, 15, $3, $5); }
-  | K_sync_accept_on '(' expression_or_dist ')' property_expr
-      { $$ = pform_sva_abort(@1, 16, $3, $5); }
-  | K_sync_reject_on '(' expression_or_dist ')' property_expr
-      { $$ = pform_sva_abort(@1, 17, $3, $5); }
-  /* IEEE 1800-2017 16.12.8: property combinators over boolean operands.
-     `a implies b' == `!a | b'; `a iff b' == `(a & b) | (!a & !b)';
-     `if (c) p [else q]' selects a branch; `case (e) ... endcase' selects
-     the first matching branch (a default, or vacuous truth, when none
-     match). Each collapses to a single boolean property. */
-  | sva_seq_expr K_implies sva_seq_expr
-      { $$ = pform_sva_prop_implies(@2, $1, $3); }
-  | sva_seq_expr K_iff sva_seq_expr
-      { $$ = pform_sva_prop_iff(@2, $1, $3); }
-  | K_if '(' expression_or_dist ')' property_expr %prec less_than_K_else
-      { $$ = pform_sva_prop_if(@1, pform_sva_prop_condition(@1, $3), $5, nullptr); }
-  | K_if '(' expression_or_dist ')' property_expr K_else property_expr
-      { $$ = pform_sva_prop_if(@1, pform_sva_prop_condition(@1, $3), $5, $7); }
-  | K_case '(' expression ')' property_case_items K_endcase
-      { $$ = pform_sva_case(@1, $3, $5); }
   /* IEEE 1800-2017 16.9.5-.7: sequence `and'/`or'/`intersect'. Regular-
      language combinators the linear engine cannot express: they build
      a stage-B combinator tree (`sva_seq_comb', below) for the
@@ -10641,6 +10538,119 @@ sva_property_operator
       { $$ = pform_sva_tree_implication(@2, 1, $1, $3); }
   | sva_grouped_seq_comb K_PIPE_IMPL_NOV sva_grouped_seq_comb
       { $$ = pform_sva_tree_implication(@2, 2, $1, $3); }
+  /* IEEE 1800-2017 16.12.10: the existing Boolean-only until lowering. */
+  | sva_seq_expr K_until sva_seq_expr
+      { $$ = pform_sva_binprop(@2, 4, $1, $3); }
+  | sva_seq_expr K_until_with sva_seq_expr
+      { $$ = pform_sva_binprop(@2, 5, $1, $3); }
+  | sva_seq_expr K_s_until sva_seq_expr
+      { $$ = pform_sva_binprop(@2, 6, $1, $3); }
+  | sva_seq_expr K_s_until_with sva_seq_expr
+      { $$ = pform_sva_binprop(@2, 7, $1, $3); }
+  ;
+
+sva_property_term_operator
+  : sva_grouped_property_operator
+      { $$ = $1; }
+  /* IEEE 1800-2017/2023 16.12.3: negation â€” the property holds iff the
+     sequence has NO match starting at any attempt point. */
+  | K_not sva_property_term %prec sva_property_unary
+      { $$ = pform_sva_prop_not(@1, $2); }
+  /* IEEE 1800-2017 16.12.2: sequence property strength. `strong(seq)'
+     requires every attempt to complete â€” an attempt still pending at end
+     of simulation is a failure. `weak(seq)' is the explicit form of the
+     default (a pending attempt neither fails nor succeeds). Both are
+     lowered by the automaton engine; the legacy engine rejects `strong'
+     loudly (it cannot carry the end-of-sim obligation). */
+  | K_strong '(' sva_seq_expr ')'
+      { sva_property_t*p = new sva_property_t;
+	p->seq = $3; p->op_type = 0; p->strength = 1;
+	p->explicit_sequence_strength = true;
+	$$ = p; }
+  | K_weak '(' sva_seq_expr ')'
+      { sva_property_t*p = new sva_property_t;
+	p->seq = $3; p->op_type = 0; p->strength = 0;
+	p->explicit_sequence_strength = true;
+	$$ = p; }
+  /* IEEE 1800-2017 16.12.2 / 16.12.5: unary liveness operators over a
+     boolean operand. `nexttime`/`s_nexttime` require p at the next
+     cycle; `s_eventually` requires p to hold at some later cycle. */
+  | K_nexttime sva_property_term %prec sva_property_unary
+      { $$ = pform_sva_unprop(@1, 9, $2); }
+  | K_s_nexttime sva_property_term %prec sva_property_unary
+      { $$ = pform_sva_unprop(@1, 10, $2); }
+  | K_s_eventually property_expr %prec sva_property_low
+      { $$ = pform_sva_unprop(@1, 11, $2); }
+  /* Bounded `nexttime[n]' / `s_nexttime[n]' (16.12.10): p must hold n
+     cycles from the attempt; n is a non-negative constant expression. */
+  | K_nexttime '[' expression ']' sva_property_term %prec sva_property_unary
+      { long nn = pform_sva_nexttime_index(@3, $3, "nexttime");
+	$$ = pform_sva_unprop(@1, 9, $5, nn, nn); }
+  | K_s_nexttime '[' expression ']' sva_property_term %prec sva_property_unary
+      { long nn = pform_sva_nexttime_index(@3, $3, "s_nexttime");
+	$$ = pform_sva_unprop(@1, 10, $5, nn, nn); }
+  /* IEEE 1800-2017 16.12.7: `always' â€” p holds at every current and future
+     cycle (safety). Unbounded and bounded `always [m:n]' / `s_always [m:n]'. */
+  | K_always property_expr %prec sva_property_low
+      { $$ = pform_sva_unprop(@1, 12, $2); }
+  | K_always '[' expression ':' expression ']' property_expr %prec sva_property_low
+      { PENumber*m = dynamic_cast<PENumber*>($3);
+	PENumber*n = dynamic_cast<PENumber*>($5);
+	long mm = m ? m->value().as_long() : 0;
+	long nn = n ? n->value().as_long() : mm;
+	delete $3; delete $5;
+	$$ = pform_sva_unprop(@1, 12, $7, mm, nn, 0); }
+  | K_s_always '[' expression ':' expression ']' property_expr %prec sva_property_low
+      { PENumber*m = dynamic_cast<PENumber*>($3);
+	PENumber*n = dynamic_cast<PENumber*>($5);
+	long mm = m ? m->value().as_long() : 0;
+	long nn = n ? n->value().as_long() : mm;
+	delete $3; delete $5;
+	$$ = pform_sva_unprop(@1, 12, $7, mm, nn, 1); }
+  /* IEEE 1800-2017 16.12.6: bounded `eventually [m:n]' â€” p holds at some
+     cycle in the window; strong `s_eventually [m:n]' adds the end-of-sim
+     obligation. Unbounded `eventually' is illegal (must carry a range). */
+  | K_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
+      { PENumber*m = dynamic_cast<PENumber*>($3);
+	PENumber*n = dynamic_cast<PENumber*>($5);
+	long mm = m ? m->value().as_long() : 0;
+	long nn = n ? n->value().as_long() : mm;
+	delete $3; delete $5;
+	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 0); }
+  | K_s_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
+      { PENumber*m = dynamic_cast<PENumber*>($3);
+	PENumber*n = dynamic_cast<PENumber*>($5);
+	long mm = m ? m->value().as_long() : 0;
+	long nn = n ? n->value().as_long() : mm;
+	delete $3; delete $5;
+	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 1); }
+  | K_eventually property_expr %prec sva_property_low
+      { yyerror(@1, "error: unbounded `eventually' is not legal; use "
+		    "`s_eventually' (or a bounded `eventually [m:n]').");
+	pform_sva_destroy_property($2); $$ = 0; }
+  /* IEEE 1800-2017 16.12.9: abort operators. `accept_on(c) p' aborts the
+     evaluation to a PASS the moment c holds; `reject_on(c) p' aborts to a
+     FAIL. The sync_ variants sample c at the clock (op 14 accept_on,
+     15 reject_on, 16 sync_accept_on, 17 sync_reject_on). */
+  | K_accept_on '(' expression_or_dist ')' property_expr %prec sva_property_low
+      { $$ = pform_sva_abort(@1, 14, $3, $5); }
+  | K_reject_on '(' expression_or_dist ')' property_expr %prec sva_property_low
+      { $$ = pform_sva_abort(@1, 15, $3, $5); }
+  | K_sync_accept_on '(' expression_or_dist ')' property_expr %prec sva_property_low
+      { $$ = pform_sva_abort(@1, 16, $3, $5); }
+  | K_sync_reject_on '(' expression_or_dist ')' property_expr %prec sva_property_low
+      { $$ = pform_sva_abort(@1, 17, $3, $5); }
+  /* IEEE 1800-2017/2023 16.12.8: both operands are properties. */
+  | sva_property_term K_implies sva_property_term
+      { $$ = pform_sva_prop_compose(@2, sva_property_t::PROP_IMPLIES, $1, $3); }
+  | sva_property_term K_iff sva_property_term
+      { $$ = pform_sva_prop_compose(@2, sva_property_t::PROP_IFF, $1, $3); }
+  | K_if '(' expression_or_dist ')' property_expr %prec less_than_K_else
+      { $$ = pform_sva_prop_if(@1, pform_sva_prop_condition(@1, $3), $5, nullptr); }
+  | K_if '(' expression_or_dist ')' property_expr K_else property_expr
+      { $$ = pform_sva_prop_if(@1, pform_sva_prop_condition(@1, $3), $5, $7); }
+  | K_case '(' expression ')' property_case_items K_endcase
+      { $$ = pform_sva_case(@1, $3, $5); }
   ;
 
 /* Plain parenthesized expressions and sequences take their own grammar. */
@@ -10689,7 +10699,7 @@ property_case_items
   /* M9-NFA stage B.3: the sequence-combinator precedence layer. Each
      nonterminal REQUIRES at least one combinator operator (the
      "has-op" invariant), so a bare chain reduces only to
-     `property_expr : sva_seq_expr' (op 0) and never through here — no
+     `property_expr : sva_seq_expr' (op 0) and never through here â€” no
      reduce/reduce with the op-0 rule. `sva_comb_atom' is a chain leaf
      or a parenthesized sub-combinator; `sva_and_has_op' folds `and'/
      `intersect' (tighter, left-assoc); `sva_or_has_op' folds `or'
@@ -11072,7 +11082,7 @@ sva_seq_temporal_atom
 	$$ = steps; }
 
   /* 16.9.8: in match-existence positions first_match(s) has a match
-     iff s does — transparent for standalone/single-length forms. The
+     iff s does â€” transparent for standalone/single-length forms. The
      wrapped steps are flagged so a COMPOSED multi-length first_match
      (where the cut would change which match continues) is caught and
      diagnosed at lowering rather than silently over-matching. */
@@ -11643,7 +11653,7 @@ streaming_concatenation /* IEEE1800-2005: A.8.1 */
 	}
       }
   | '{' stream_operator simple_type_or_string '{' stream_expression_list '}' '}'
-      { /* Typed-slice form: {<< byte {...}} — the slice is the packed
+      { /* Typed-slice form: {<< byte {...}} â€” the slice is the packed
 	   width of the type, resolved at elaboration. */
 	pform_requires_sv(@2, "Streaming concatenation");
 	PEStreaming::direction_t dir =
@@ -11659,7 +11669,7 @@ streaming_concatenation /* IEEE1800-2005: A.8.1 */
 	}
       }
   | '{' stream_operator expression '{' stream_expression_list '}' '}'
-      { /* Numeric-slice form: {<< 8 {...}} — the slice expression is
+      { /* Numeric-slice form: {<< 8 {...}} â€” the slice expression is
 	   evaluated at elaboration and must be a positive constant
 	   (so parameters work). */
 	pform_requires_sv(@2, "Streaming concatenation");
@@ -11869,7 +11879,7 @@ tf_port_item /* IEEE1800-2005: A.2.7 */
 				   false, false, false, true);
       }
 
-  /* Allow TYPE_IDENTIFIER as port name — type name shadows in local port scope */
+  /* Allow TYPE_IDENTIFIER as port name â€” type name shadows in local port scope */
   | tf_port_direction_opt K_var_opt data_type_or_implicit TYPE_IDENTIFIER dimensions_opt initializer_opt
       { std::vector<pform_tf_port_t>*tmp;
 	NetNet::PortType use_port_type = $1.direction;
@@ -12076,7 +12086,7 @@ variable_dimension /* IEEE1800-2005: A.2.5 */
 	// 7.8.1): `type name[*];`. The lexer folds `[*` into one token
 	// (K_LBSTAR, shared with the SVA consecutive-repetition opener), so
 	// the wildcard dimension is `K_LBSTAR ']'`. The index type is
-	// unspecified — any integral value may be a key. Associative arrays
+	// unspecified â€” any integral value may be a key. Associative arrays
 	// share one queue-compat runtime representation regardless of
 	// declared index type (the actual key type comes from each index
 	// expression), so the wildcard uses a placeholder integral index.
@@ -12828,7 +12838,7 @@ struct_data_type /* IEEE 1800-2012 A.2.2.1 */
 	tmp->members .reset($5);
 	$$ = tmp;
       }
-  /* Tagged union — IEEE 1800-2017 §7.3.2.  Currently parses and lowers to
+  /* Tagged union â€” IEEE 1800-2017 Â§7.3.2.  Currently parses and lowers to
      a regular union; tag values and pattern-matching are not enforced.
      Without this rule, real testbenches that use `union tagged { ... }`
      fail with a syntax error. */
@@ -14526,12 +14536,32 @@ sva_property_actual
                 : nullptr;
         if ($$) FILE_NAME($$, @1);
       }
+  | sva_iff_actual
+      { pform_requires_sv(@1, "Property actual");
+        $$ = $1 ? new PESvaActual(PESvaActual::PROPERTY, $1, pform_peek_scope())
+                : nullptr;
+        if ($$) FILE_NAME($$, @1);
+      }
   | sva_comb_actual
       { pform_requires_sv(@1, "Assertion actual");
         $$ = $1 ? new PESvaActual($1->pa ? PESvaActual::PROPERTY : PESvaActual::SEQUENCE,
                                   $1, pform_peek_scope()) : nullptr;
         if ($$) FILE_NAME($$, @1);
       }
+  ;
+
+/* A plain left expression followed by iff also starts a conditional
+   event actual. Share the prefix so a property can continue from it.
+   The lower-precedence implies can then take that property as its left
+   operand. */
+sva_iff_actual
+  : expression K_iff sva_property_term
+      { auto*lhs = new sva_property_t;
+        lhs->seq = sva_boolean_sequence_($1);
+        $$ = pform_sva_prop_compose(@2, sva_property_t::PROP_IFF, lhs, $3);
+      }
+  | sva_iff_actual K_implies sva_property_term
+      { $$ = pform_sva_prop_compose(@2, sva_property_t::PROP_IMPLIES, $1, $3); }
   ;
 
 sva_comb_actual
@@ -15413,7 +15443,7 @@ expr_primary
 		delete $3;
 		$$ = tmp;
 	      }
-  /* Phase 63b/B1: no-parens form `q.find with (pred)` — argument
+  /* Phase 63b/B1: no-parens form `q.find with (pred)` â€” argument
      list is empty.  Captures the with-clause same as the parens
      form above. */
 	| hierarchy_identifier K_with '[' expression ']'
@@ -15487,7 +15517,7 @@ expr_primary
 	delete $2;
 	$$ = tmp;
       }
-  /* this.randomize(vars) with { constraints } — class handle form */
+  /* this.randomize(vars) with { constraints } â€” class handle form */
   | class_hierarchy_identifier argument_list_parens K_with inline_constraint_block
       { if (peek_tail_name(*$1) == "randomize") {
 	      pform_requires_sv(@3, "Randomize with constraint");
@@ -15781,7 +15811,7 @@ expr_primary
 	delete $4;
 	$$ = tmp;
       }
-  /* pkg::randomize(vars) with { constraints } — e.g. std::randomize(x) with { x > 0; } */
+  /* pkg::randomize(vars) with { constraints } â€” e.g. std::randomize(x) with { x > 0; } */
   | IDENTIFIER K_SCOPE_RES IDENTIFIER argument_list_parens K_with inline_constraint_block
       { pform_name_t hident;
 	hident.push_back(name_component_t(lex_strings.make($1)));
@@ -16823,10 +16853,10 @@ expr_primary
       { $$ = $1; }
 
   /* Phase 63b/B7 (real impl): tagged-union constructor expression
-     IEEE 1800-2017 §6.13:  tagged TAG VALUE  or  tagged TAG  (void tag).
+     IEEE 1800-2017 Â§6.13:  tagged TAG VALUE  or  tagged TAG  (void tag).
      Lower to a named assignment-pattern with one entry, so existing
      struct/union elaboration handles it.  Tag-set tracking is still
-     advisory (no runtime mismatch enforcement) — see B7 plan. */
+     advisory (no runtime mismatch enforcement) â€” see B7 plan. */
   | K_tagged IDENTIFIER expr_primary
       { pform_requires_sv(@1, "tagged-union constructor");
 	std::list<std::pair<perm_string,PExpr*> > pat;
@@ -16850,7 +16880,7 @@ expr_primary
       }
 
   /* Type-prefixed assignment pattern: T'{expr, expr, ...} or T'{key: val, ...}.
-     IEEE 1800-2012 §10.9. Preserve the prefix as a type cast so elaboration
+     IEEE 1800-2012 Â§10.9. Preserve the prefix as a type cast so elaboration
      can use it as the assignment pattern's required target-type context.
      The lexer token K_LP already includes the apostrophe and opening brace,
      so assignment_pattern immediately follows its expression type. */
@@ -17241,7 +17271,7 @@ hierarchy_identifier
 	delete[]$1.text;
 	delete[]$3;
       }
-  /* local::var — retain the qualifier for inline-constraint binding. */
+  /* local::var â€” retain the qualifier for inline-constraint binding. */
   | K_local K_SCOPE_RES IDENTIFIER
       { check_local_scope_qualifier(@1);
 	$$ = new pform_name_t;
@@ -17734,7 +17764,7 @@ port_declaration
 			         NetNet::IMPLICIT, it, $4, $5, $1);
       }
   /* Phase 63a/A1: interface_port_header form per IEEE 1800 A.2.2.3.
-     `counter_if.master dut_if` — interface_identifier '.' modport_identifier port_identifier.
+     `counter_if.master dut_if` â€” interface_identifier '.' modport_identifier port_identifier.
      The modport name is recorded for elaboration; a forward-declared
      interface (IDENTIFIER not yet visible as TYPE_IDENTIFIER) goes
      through the same path. */
@@ -18798,7 +18828,7 @@ module_item
 	FILE_NAME(tmp, @2);
       }
   /* Vendor-specific attributes between always_comb and the body
-     (e.g., always_comb (* xprop_off *) begin) — consume and ignore. */
+     (e.g., always_comb (* xprop_off *) begin) â€” consume and ignore. */
   | attribute_list_opt K_always_comb attribute_instance_list statement_item
       { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_COMB, $4, $1);
 	FILE_NAME(tmp, @2);
@@ -20885,7 +20915,7 @@ subroutine_call
 	$$ = tmp;
       }
   | package_scope hierarchy_identifier { lex_in_package_scope(0); } argument_list_parens_opt
-      { /* Statement form of `pkg::func(args)` — preserves the package
+      { /* Statement form of `pkg::func(args)` â€” preserves the package
 	   context so symbol_search resolves into the package, not into
 	   `this.func` (which would mis-dispatch as a virtual method). */
 	PCallTask*tmp = new PCallTask($1, *$2, *$4);
@@ -20908,7 +20938,7 @@ subroutine_call
 	$$ = tmp;
 	}
   | hierarchy_identifier '.' K_unique argument_list_parens_opt
-      { /* Statement form of q.unique() — `unique` is a keyword so it isn't
+      { /* Statement form of q.unique() â€” `unique` is a keyword so it isn't
 	   captured by the IDENTIFIER rule above. */
 	pform_name_t *nm = $1;
 	nm->push_back(name_component_t(lex_strings.make("unique")));
@@ -21380,7 +21410,7 @@ statement_item /* This is roughly statement_item in the LRM */
      declarations in a task/function/block body reduce out of the
      declaration section (the empty-K_const_opt vs empty-list conflict
      resolves toward the statement path) and are handled by the inline
-     data_type declaration rule above — but `event e;` AFTER such a
+     data_type declaration rule above â€” but `event e;` AFTER such a
      declaration then arrives in statement context, which had no event
      rule, so it exploded as "Malformed statement" (automatic_task,
      always_comb/ff/latch_warn). SystemVerilog allows declarations,
@@ -21692,7 +21722,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	$$ = nullptr;
       }
 
-  /* pkg::var = expr; — package-scoped variable assignment.
+  /* pkg::var = expr; â€” package-scoped variable assignment.
      IEEE 1800-2012: package members are l-values in procedural contexts.
      Disambiguated from type declarations by '=' lookahead (type decls start
      with another IDENTIFIER as the variable name, not '='). */
@@ -21891,7 +21921,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
-  /* SV: `case (x) inside ...` (IEEE 1800-2017 12.5.4) — lower to
+  /* SV: `case (x) inside ...` (IEEE 1800-2017 12.5.4) â€” lower to
      membership tests so range items match their whole interval, not
      just the lower bound (see pform_make_case_inside). */
   | unique_priority K_case '(' expression ')' K_inside case_inside_items K_endcase
@@ -22181,7 +22211,7 @@ statement_item /* This is roughly statement_item in the LRM */
       }
   /* Concatenation on the left of a non-blocking assignment: {a,b} <= expr;
      This explicit rule lets SHIFT win over the reduce-reduce conflict between
-     lpvalue→{...} and expression→{...} (comparison) when followed by <=. */
+     lpvalueâ†’{...} and expressionâ†’{...} (comparison) when followed by <=. */
   | '{' expression_list_proper '}' K_LE expression ';'
       { PEConcat*lhs = new PEConcat(*$2);
 	FILE_NAME(lhs, @1);
@@ -22893,7 +22923,7 @@ statement_item /* This is roughly statement_item in the LRM */
       }
 
 	| hierarchy_identifier K_with inline_constraint_block ';'
-	      { /* randomize with { <constraints> } — the empty-
+	      { /* randomize with { <constraints> } â€” the empty-
 		   parentheses form is handled through subroutine_call
 		   above; this is the legal no-parentheses sibling. */
 		if (peek_tail_name(*$1) == "randomize") {

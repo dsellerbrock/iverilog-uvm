@@ -82,6 +82,7 @@ extern vvp_net_t* create_constant_node(const char*value);
 extern void compile_vpi_source_location(char*label, uint64_t file_idx,
                                         uint64_t lineno);
 extern void compile_vpi_charge_strength(char*label, uint64_t strength);
+extern void compile_vpi_net_type(char*label, uint64_t net_type);
 extern void compile_vpi_interconnect(char*label, uint64_t packed_rank);
 extern bool compile_lookup_code_scope(const char*label, vvp_code_t*code,
                                       __vpiScope**scope, bool exact = false);
@@ -608,11 +609,19 @@ extern void compile_ufunc_vec4(char*label, char*code, unsigned wid,
 extern void compile_ufunc_resolver_vec4(char*label, char*code, unsigned wid,
 			  unsigned argc, struct symb_s*argv,
 			  unsigned portc, struct symb_s*portv,
-			  char*scope_label, bool two_state);
+			  char*scope_label, bool two_state,
+			  unsigned islandc, struct symb_s*islandv);
 extern void compile_ufunc_resolver_real(char*label, char*code, unsigned wid,
 			  unsigned argc, struct symb_s*argv,
 			  unsigned portc, struct symb_s*portv,
-			  char*scope_label);
+			  char*scope_label,
+			  unsigned islandc, struct symb_s*islandv);
+/*
+ * Bind the island endpoints of every union resolver record (IEEE 1800
+ * 4.9.5 across the enabled switches of a tran island). The link phase
+ * calls this once all records, and so all islands, have been defined.
+ */
+extern void compile_link_island_resolvers(void);
 
 /*
  * The compile_event function takes the parts of the event statement
@@ -835,7 +844,8 @@ extern void compile_island_cleanup(void);
 extern void compile_island_tran(char*label);
 extern void compile_island_tranif(int sense, char*island,
 				  char*ba, char*bb, char*src, bool resistive,
-				  char*desc, bool physical = false);
+				  char*desc, bool physical = false,
+				  bool user_net = false);
 extern void compile_island_tranvp(char*island, char*ba, char*bb,
 				  unsigned width, unsigned part, unsigned off);
 
