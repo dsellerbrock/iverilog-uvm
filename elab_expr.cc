@@ -36091,6 +36091,9 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 				  unsigned expr_wid, unsigned flags) const
 {
+	/* A conditional used directly as a system task argument keeps the
+	 argument context, so a literal alternative can stay a string. */
+      bool task_arg = (flags & SYS_TASK_ARG) != 0;
       flags &= ~SYS_TASK_ARG; // don't propagate the SYS_TASK_ARG flag
 
       ivl_assert(*this, expr_);
@@ -36197,6 +36200,34 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    delete con;
 	    delete tru;
 	    return 0;
+      }
+
+	/* IEEE 1800-2017/2023 6.16 and 11.4.11: a string literal is of string
+	 type, and a conditional with a string operand is a string. Two literal
+	 alternatives elaborate as boolean vectors, so the compatibility test
+	 below accepts them and the conditional stays integral; a display task
+	 then formats the chosen text as its packed bytes (a decimal number).
+	 Elaborate both literals as strings when the conditional is used as a
+	 system task argument. */
+      if (gn_system_verilog() && task_arg
+	  && dynamic_cast<const PEString*>(tru_) != 0
+	  && dynamic_cast<const PEString*>(fal_) != 0
+	  && tru->expr_type() != IVL_VT_STRING) {
+	    NetExpr*tru_str = tru_->elaborate_expr(des, true_scope,
+					   &netstring_t::type_string, flags);
+	    NetExpr*fal_str = fal_->elaborate_expr(des, scope,
+					   &netstring_t::type_string, flags);
+	    if (tru_str && fal_str && tru_str->expr_type() == IVL_VT_STRING
+		&& fal_str->expr_type() == IVL_VT_STRING) {
+		  delete tru;
+		  delete fal;
+		  NetETernary*res = new NetETernary(con, tru_str, fal_str,
+						    expr_wid, false);
+		  res->set_line(*this);
+		  return res;
+	    }
+	    delete tru_str;
+	    delete fal_str;
       }
 
       if (! NetETernary::test_operand_compat(tru->expr_type(), fal->expr_type())) {
