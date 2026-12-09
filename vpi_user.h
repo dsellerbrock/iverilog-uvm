@@ -1197,6 +1197,12 @@ extern void vpip_register_assertion_range(PLI_INT32 idx,
 					  PLI_INT32 end_line,
 					  PLI_INT32 end_column,
 					  vpiHandle scope);
+/* Assertion attempt-row and NFA-guard metadata used by system.vpi. */
+extern void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
+					PLI_INT32 row, PLI_INT32 index,
+					vpiHandle expr);
+extern void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
+				     PLI_INT32 guard, vpiHandle expr);
 /* M12B-cb: report a success/failure event for the assertion identified
    by (scope, idx); fires any matching registered callbacks. */
 enum {
