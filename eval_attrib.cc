@@ -22,6 +22,9 @@
 # include  "PExpr.h"
 # include  "netlist.h"
 # include  "netmisc.h"
+# include  "netvector.h"
+# include  "netenum.h"
+# include  "netclass.h"
 # include  <iostream>
 # include  <cassert>
 
@@ -79,4 +82,95 @@ attrib_list_t* evaluate_attributes(const map<perm_string,PExpr*>&att,
 
       assert(idx == natt);
       return table;
+}
+
+NetNet::decl_attribute_t evaluate_typed_decl_attribute(
+      const named_pexpr_t&spec, Design*des, NetScope*scope,
+      std::unique_ptr<NetExpr>&value)
+{
+      NetNet::decl_attribute_t attr;
+      attr.name = spec.name;
+      attr.set_line(spec);
+      if (!spec.parm) {
+	    value.reset(new NetEConst(&netvector_t::scalar_bool,
+				      verinum(verinum::V1, 1)));
+	    attr.integral_kind = IVL_DECL_ATTR_SCALAR;
+      } else if (const auto*constant = dynamic_cast<const NetEConst*>(value.get())) {
+	    ivl_type_t type = constant->net_type();
+	    const auto*number = dynamic_cast<const PENumber*>(spec.parm);
+	    if (const auto*cast = dynamic_cast<const PECastType*>(spec.parm)) {
+		  type = cast->resolve_target_type(des, scope);
+	    } else if (const auto*par = dynamic_cast<const NetEConstParam*>(constant)) {
+		  const auto&params = par->scope()->parameters;
+		  auto it = params.find(par->name());
+		  if (it != params.end() && it->second.ivl_type)
+			type = it->second.ivl_type;
+	    }
+
+	      // Unsized constant folding can trim the materialized value.
+	      // Restore the self-determined width for VPI.
+	    unsigned width = max(constant->expr_width(), spec.parm->expr_width());
+	    const verinum&bits = constant->value();
+	    const bool packed_text = bits.is_string() && type && type->packed();
+	    if (packed_text || (!bits.is_string() && width > bits.len())) {
+		  verinum full = cast_to_width(bits, width);
+		  if (packed_text) {
+			verinum packed(verinum::V0, width);
+			for (unsigned i = 0; i < width; ++i)
+			      packed.set(i, full.get(i));
+			full = packed;
+		  }
+		  full.has_sign(constant->has_sign());
+		  value.reset(new NetEConst(full));
+	    }
+
+	    const auto*vec = dynamic_cast<const netvector_t*>(type);
+	    if (vec == &netvector_t::time_signed || vec == &netvector_t::time_unsigned)
+		  attr.integral_kind = IVL_DECL_ATTR_TIME;
+	    else if (type ? type->get_scalar()
+		      : width == 1 && (!number || number->value().is_single()))
+		  attr.integral_kind = IVL_DECL_ATTR_SCALAR;
+	    else if (width <= 32 &&
+		     (vec == &netvector_t::atom2s32 || vec == &netvector_t::atom2u32
+		      || vec == &netvector_t::atom2s16 || vec == &netvector_t::atom2u16
+		      || vec == &netvector_t::atom2s8 || vec == &netvector_t::atom2u8
+		      || (vec && vec->get_isint())))
+		  attr.integral_kind = IVL_DECL_ATTR_INTEGER;
+      }
+      if (value)
+	    value->set_line(spec);
+      attr.value = std::move(value);
+      return attr;
+}
+
+/* Evaluate the definition attributes of every annotated module scope once
+   defparams and parameters are final (IEEE 1800-2017 37.81, 2023 37.83). */
+void Design::elaborate_scope_attributes()
+{
+      for (NetScope*scope : scope_attr_work_list) {
+	    const std::map<perm_string,named_pexpr_t>*src =
+		  scope->def_attribute_source();
+	    if (!src)
+		  continue;
+	    std::vector<NetNet::decl_attribute_t> attrs;
+	    attrs.reserve(src->size());
+	    for (const auto&entry : *src) {
+		  const named_pexpr_t&spec = entry.second;
+		  if (spec.get_file().nil())
+			continue;
+		  verinum legacy;
+		  std::unique_ptr<NetExpr> value;
+		  if (spec.parm) {
+			value.reset(evaluate_attribute(spec.parm, legacy, this, scope));
+			if (!value)
+			      continue;
+		  } else {
+			legacy = verinum(1);
+		  }
+		  scope->attribute(spec.name, legacy);
+		  attrs.push_back(evaluate_typed_decl_attribute(spec, this, scope, value));
+	    }
+	    scope->set_def_attributes(std::move(attrs));
+      }
+      scope_attr_work_list.clear();
 }

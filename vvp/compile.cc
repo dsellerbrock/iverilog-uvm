@@ -4188,6 +4188,35 @@ static bool valid_attribute_real(const char*text)
 	    && strtoul(exponent, nullptr, 16) <= 0x7fff;
 }
 
+static bool decode_decl_attribute(char*kind, bool is_signed, char*&value,
+				  vpiHandle&constant, int&natural_format)
+{
+      constant = nullptr;
+      natural_format = vpiObjTypeVal;
+      if (!kind && valid_attribute_string(value)) {
+	    constant = vpip_make_string_const(value);
+	    value = nullptr; // The string constant owns the lexer allocation.
+      } else if (kind && strcmp(kind, "real") == 0) {
+	    if (!is_signed && valid_attribute_real(value))
+		  constant = vpip_make_real_const(crstring_to_double(value));
+      } else if (kind && c4string_test(value)) {
+	    size_t width = strlen(value) - 4;
+	    if (strcmp(kind, "vector") == 0 && width > 0 && width <= INT_MAX)
+		  natural_format = vpiVectorVal;
+	    else if (strcmp(kind, "scalar") == 0 && width == 1)
+		  natural_format = vpiScalarVal;
+	    else if (strcmp(kind, "integer") == 0 && width > 0 && width <= 32)
+		  natural_format = vpiIntVal;
+	    else if (strcmp(kind, "time") == 0 && width == 64)
+		  natural_format = vpiTimeVal;
+
+	    if (natural_format != vpiObjTypeVal)
+		  constant = vpip_make_binary_const(c4string_to_vector4(value),
+						    is_signed);
+      }
+      return constant != nullptr;
+}
+
 void compile_decl_attribute(char*label, char*name, uint64_t file_idx,
 			    uint64_t line, char*kind, bool is_signed,
 			    char*value)
@@ -4198,37 +4227,49 @@ void compile_decl_attribute(char*label, char*name, uint64_t file_idx,
 			       || (array && !array->nets));
       int natural_format = vpiObjTypeVal;
       vpiHandle constant = nullptr;
-      if (variable && *name && file_idx <= UINT_MAX && line <= INT_MAX) {
-	    if (!kind && valid_attribute_string(value)) {
-		  constant = vpip_make_string_const(value);
-		  value = nullptr; // The string constant owns the lexer allocation.
-	    } else if (kind && strcmp(kind, "real") == 0) {
-		  if (!is_signed && valid_attribute_real(value))
-			constant = vpip_make_real_const(crstring_to_double(value));
-	    } else if (kind && c4string_test(value)) {
-		  size_t width = strlen(value) - 4;
-		  if (strcmp(kind, "vector") == 0 && width > 0 && width <= INT_MAX)
-			natural_format = vpiVectorVal;
-		  else if (strcmp(kind, "scalar") == 0 && width == 1)
-			natural_format = vpiScalarVal;
-		  else if (strcmp(kind, "integer") == 0 && width > 0 && width <= 32)
-			natural_format = vpiIntVal;
-		  else if (strcmp(kind, "time") == 0 && width == 64)
-			natural_format = vpiTimeVal;
-
-		  if (natural_format != vpiObjTypeVal)
-			constant = vpip_make_binary_const(c4string_to_vector4(value),
-							  is_signed);
-	    }
-      }
+      if (variable && *name && file_idx <= UINT_MAX && line <= INT_MAX)
+	    decode_decl_attribute(kind, is_signed, value, constant, natural_format);
 
       if (constant) {
 	    if (file_idx + 1 > decl_attribute_file_count)
 		  decl_attribute_file_count = file_idx + 1;
 	    vpip_register_decl_attribute(owner, name, file_idx, line, constant,
-					 natural_format);
+					 natural_format, true);
       } else {
 	    yyerror("invalid .attribute metadata");
+	    compile_errors += 1;
+      }
+
+      free(label);
+      delete[] name;
+      if (kind)
+	    free(value);
+      else
+	    delete[] value;
+      free(kind);
+}
+
+/* Definition-site attribute of a module (IEEE 1800-2017 37.81, 2023 37.83).
+   The origin flag is 1 for a definition and 0 for an instance; part 2 of
+   #3069 populates instance records. */
+void compile_vpi_attribute(char*label, char*name, uint64_t file_idx,
+			   uint64_t line, uint64_t origin, char*kind,
+			   bool is_signed, char*value)
+{
+      vpiHandle owner = vvp_lookup_handle(label);
+      int natural_format = vpiObjTypeVal;
+      vpiHandle constant = nullptr;
+      bool module = owner && owner->get_type_code() == vpiModule;
+      if (module && origin <= 1 && *name && file_idx <= UINT_MAX && line <= INT_MAX)
+	    decode_decl_attribute(kind, is_signed, value, constant, natural_format);
+
+      if (constant) {
+	    if (file_idx + 1 > decl_attribute_file_count)
+		  decl_attribute_file_count = file_idx + 1;
+	    vpip_register_decl_attribute(owner, name, file_idx, line, constant,
+					 natural_format, origin != 0);
+      } else {
+	    yyerror("invalid .vpi_attribute metadata");
 	    compile_errors += 1;
       }
 
