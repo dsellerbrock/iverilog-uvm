@@ -1,0 +1,8 @@
+{
+  "type": "CE",
+  "source": "issue4415_empty_replication_2023.v",
+  "iverilog-args": [
+    "-g2023"
+  ],
+  "gold": "issue4415_empty_replication_2023"
+}

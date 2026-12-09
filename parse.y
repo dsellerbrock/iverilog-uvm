@@ -3665,7 +3665,8 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	$$ = tmp;
       }
   | K_LP expression '{' '}' '}'
-      { std::list<PExpr*> empty;
+      { pform_check_empty_assignment_pattern_(@1);
+	std::list<PExpr*> empty;
 	PEAssignPattern*tmp = new PEAssignPattern($2, empty);
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
