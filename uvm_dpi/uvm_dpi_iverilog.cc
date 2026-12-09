@@ -13,7 +13,7 @@
 // only used under +define+UVM_PLI_POLLING_ENABLE.
 //
 // Build (see .github/uvm_test.sh):
-//   g++ -shared -fPIC -I<ivl-include> -I uvm-core/src/dpi \
+//   g++ -shared -fPIC -I<ivl-include> -I uvm-core/src/dpi
 //       -o uvm_dpi.so uvm_dpi/uvm_dpi_iverilog.cc
 //
 // The DPI entry points (uvm_re_*, uvm_dpi_get_*, uvm_hdl_*) and the sv*
@@ -33,6 +33,13 @@ extern "C" {
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <vpi_user.h>
+#include <sv_vpi_user.h>
+
+// The HDL-only build compiles just the uvm_hdl_* backdoor so a VPI test
+// module can exercise the production code without the UVM umbrella
+// (uvm-core) headers or the Accellera DPI glue.
+#ifndef UVM_DPI_HDL_ONLY
 #include "uvm_dpi.h"
 
 // -- Vendored, unmodified UVM DPI sources (tool-independent). --
@@ -203,6 +210,8 @@ const char*uvm_glob_to_re(const char*glob)
 }
 
 
+#endif /* !UVM_DPI_HDL_ONLY */
+
 //----------------------------------------------------------------------
 // Icarus HDL-backdoor backend.
 //
@@ -217,6 +226,19 @@ const char*uvm_glob_to_re(const char*glob)
 #endif
 
 static int uvm_ivl_hdl_max_width(void) { return UVM_HDL_MAX_WIDTH; }
+
+// Unpacked array object types reported by this runtime. A backdoor path may
+// name an element word ("mem[2]") but never the array itself, and a failed
+// element lookup must not fall back to the bare array: its packed span is
+// not a valid single-object value (IEEE 1800-2017 7.4.5/7.4.6).
+static bool uvm_ivl_hdl_is_array(vpiHandle r)
+{
+      const PLI_INT32 type = vpi_get(vpiType, r);
+      if (type == vpiMemory || type == vpiRegArray || type == vpiNetArray)
+	    return true;
+      // vpiInterconnectArray is 534 here; baseline headers may omit it.
+      return type == 534;
+}
 
 // Resolve a UVM HDL path to a VPI object handle, tolerating a leading
 // "$root." the same way the vendor backends do.
@@ -241,7 +263,13 @@ struct uvm_ivl_hdl_sel {
 static vpiHandle uvm_ivl_hdl_lookup_sel(const char* path, uvm_ivl_hdl_sel* sel)
 {
       vpiHandle r = uvm_ivl_hdl_lookup(path);
-      if (r != 0 || path == 0)
+      if (r != 0) {
+	    if (!uvm_ivl_hdl_is_array(r))
+		  return r;
+	    vpi_release_handle(r);
+	    return 0;
+      }
+      if (path == 0)
 	    return r;
 
       size_t len = strlen(path);
@@ -262,6 +290,10 @@ static vpiHandle uvm_ivl_hdl_lookup_sel(const char* path, uvm_ivl_hdl_sel* sel)
       r = uvm_ivl_hdl_lookup(base.c_str());
       if (r == 0)
 	    return 0;
+      if (uvm_ivl_hdl_is_array(r)) {
+	    vpi_release_handle(r);
+	    return 0;
+      }
       sel->present = true;
       sel->msb = a;
       sel->lsb = b;
@@ -293,7 +325,7 @@ static bool uvm_ivl_hdl_sel_span(vpiHandle r, int size,
 }
 
 // Return 1 if the path resolves to an accessible object, else 0.
-int uvm_hdl_check_path(char* path)
+DLLEXPORT int uvm_hdl_check_path(char* path)
 {
       uvm_ivl_hdl_sel sel;
       vpiHandle r = uvm_ivl_hdl_lookup_sel(path, &sel);
@@ -307,7 +339,7 @@ int uvm_hdl_check_path(char* path)
 }
 
 // Number of bits of the signal at path, or 0 if not found.
-int uvm_hdl_signal_size(char* path)
+DLLEXPORT int uvm_hdl_signal_size(char* path)
 {
       uvm_ivl_hdl_sel sel;
       vpiHandle r = uvm_ivl_hdl_lookup_sel(path, &sel);
@@ -323,7 +355,7 @@ int uvm_hdl_signal_size(char* path)
 }
 
 // Read the current value of path into the caller's vecval buffer.
-int uvm_hdl_read(char* path, p_vpi_vecval value)
+DLLEXPORT int uvm_hdl_read(char* path, p_vpi_vecval value)
 {
       uvm_ivl_hdl_sel sel;
       vpiHandle r = uvm_ivl_hdl_lookup_sel(path, &sel);
@@ -379,6 +411,12 @@ static int uvm_ivl_hdl_put(char* path, p_vpi_vecval value, PLI_INT32 flag)
 				       : uvm_ivl_hdl_lookup(path);
       if (r == 0)
 	    return 0;
+      // Force and release resolve without a select; an array handle is not
+      // a selectable scalar or packed object.
+      if (flag != vpiNoDelay && uvm_ivl_hdl_is_array(r)) {
+	    vpi_release_handle(r);
+	    return 0;
+      }
 
       if (sel.present) {
 	      // Deposit into a part: read-modify-write the whole signal.
@@ -431,17 +469,17 @@ static int uvm_ivl_hdl_put(char* path, p_vpi_vecval value, PLI_INT32 flag)
       return 1;
 }
 
-int uvm_hdl_deposit(char* path, p_vpi_vecval value)
+DLLEXPORT int uvm_hdl_deposit(char* path, p_vpi_vecval value)
 {
       return uvm_ivl_hdl_put(path, value, vpiNoDelay);
 }
 
-int uvm_hdl_force(char* path, p_vpi_vecval value)
+DLLEXPORT int uvm_hdl_force(char* path, p_vpi_vecval value)
 {
       return uvm_ivl_hdl_put(path, value, vpiForceFlag);
 }
 
-int uvm_hdl_release_and_read(char* path, p_vpi_vecval value)
+DLLEXPORT int uvm_hdl_release_and_read(char* path, p_vpi_vecval value)
 {
       int result = uvm_ivl_hdl_put(path, value, vpiReleaseFlag);
       if (result > 0)
@@ -449,7 +487,7 @@ int uvm_hdl_release_and_read(char* path, p_vpi_vecval value)
       return result;
 }
 
-int uvm_hdl_release(char* path)
+DLLEXPORT int uvm_hdl_release(char* path)
 {
       s_vpi_vecval value;
       value.aval = 0;
@@ -499,11 +537,19 @@ void m__uvm_report_dpi(int severity, const char* id, const char* message,
 // the lifecycle entry points (ivl_uvm_record_open/stream/begin/...), which
 // are plain DPI imports, $ivl_uvm_record_attribute is called directly as a
 // system task, so it needs vpi_register_systf like any other systf.
+#ifndef UVM_DPI_HDL_ONLY
 void ivl_uvm_record_register_systf(void);
 void (*vlog_startup_routines[])(void) = { ivl_uvm_record_register_systf, 0 };
+#else
+#ifndef _WIN32
+/* Test modules supply their own table and register only their probe. */
+#endif
+#endif
 
 #ifdef __cplusplus
 }
 #endif
 
+#ifndef UVM_DPI_HDL_ONLY
 #include "uvm_recording.cc"
+#endif
