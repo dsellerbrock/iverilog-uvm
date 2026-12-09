@@ -1932,8 +1932,48 @@ class vpiConstraintDecl : public __vpiHandle {
       const bool is_static_, is_pure_, is_external_;
 };
 
+/* A declared method that has no executable scope in this image (for
+ * example a pure virtual prototype). It keeps the declaration visible
+ * from vpiMethods without inventing a scope object. */
+class vpiClassMethodDecl : public __vpiHandle {
+    public:
+      vpiClassMethodDecl(__vpiScope*decl, const char*name, bool is_task,
+			bool is_static)
+      : decl_(decl), name_(vpip_name_string(name)), is_task_(is_task),
+	is_static_(is_static) { }
+      int get_type_code() const override { return is_task_ ? vpiTask : vpiFunction; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName || code == vpiFullName)
+		  return const_cast<char*>(name_);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiAutomatic)
+		  return is_static_ ? 0 : 1;
+	    return __vpiHandle::vpi_get(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope)
+		  return decl_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+
+    private:
+      __vpiScope*const decl_;
+      const char*const name_;
+      const bool is_task_, is_static_;
+};
+
 class vpiClassDefinition : public __vpiHandle {
     public:
+      struct method_decl_t {
+	    const char*name;
+	    bool is_task;
+	    bool is_static;
+      };
       vpiClassDefinition(__vpiScope*decl, bool is_virtual)
       : decl_(decl), is_virtual_(is_virtual) { }
       ~vpiClassDefinition() override
@@ -1967,6 +2007,10 @@ class vpiClassDefinition : public __vpiHandle {
       }
       vpiHandle vpi_iterate(int code) override
       {
+	    if (code == vpiMethods)
+		  return method_iter(false);
+	    if (code == vpiInternalScope)
+		  return method_iter(true);
 	    if (code == vpiClassTypespec)
 		  return specializations_.empty() ? nullptr
 			: vpip_make_iterator(specializations_.size(),
@@ -1979,6 +2023,13 @@ class vpiClassDefinition : public __vpiHandle {
 		  return constraints_.empty() ? nullptr
 			: vpip_make_iterator(constraints_.size(), constraints_.data(), false);
 	    return __vpiHandle::vpi_iterate(code);
+      }
+      void add_method(const char*name, bool is_task, bool is_static)
+      {
+	    for (const method_decl_t&cur : methods_)
+		  if (strcmp(cur.name, name) == 0)
+			return;
+	    methods_.push_back(method_decl_t{vpip_name_string(name), is_task, is_static});
       }
       void add_specialization(vpiHandle spec)
       { specializations_.push_back(spec); }
@@ -1999,6 +2050,42 @@ class vpiClassDefinition : public __vpiHandle {
       }
 
     private:
+	/* The emitted task/function scope for one declared method, found by
+	   name among the immediate children of the class scope. */
+      vpiHandle method_scope_(const method_decl_t&method) const
+      {
+	    const int want = method.is_task ? vpiTask : vpiFunction;
+	    for (vpiHandle item : decl_->intern) {
+		  if (item->get_type_code() != want)
+			continue;
+		  const char*name = item->vpi_get_str(vpiName);
+		  if (name && strcmp(name, method.name) == 0)
+			return item;
+	    }
+	    return nullptr;
+      }
+	/* vpiMethods lists every declaration; vpiInternalScope lists only the
+	   method scopes this image actually emitted. */
+      vpiHandle method_iter(bool scopes_only)
+      {
+	    vector<vpiHandle> handles;
+	    for (const method_decl_t&method : methods_) {
+		  vpiHandle scope = method_scope_(method);
+		  if (scope)
+			handles.push_back(scope);
+		  else if (!scopes_only)
+			handles.push_back(new vpiClassMethodDecl(
+			      decl_, method.name, method.is_task, method.is_static));
+	    }
+	    if (handles.empty())
+		  return nullptr;
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(handles.size(), sizeof(vpiHandle)));
+	    for (unsigned idx = 0; idx < handles.size(); idx += 1)
+		  args[idx] = handles[idx];
+	    return vpip_make_iterator(handles.size(), args, true);
+      }
+
       vpiHandle derived_iterator()
       {
 	    set<vpiClassDefinition*> seen{this};
@@ -2015,6 +2102,7 @@ class vpiClassDefinition : public __vpiHandle {
 
       __vpiScope*const decl_;
       const bool is_virtual_;
+      vector<method_decl_t> methods_;
       vector<vpiHandle> specializations_;
       vector<vpiHandle> constraints_;
       unique_ptr<vpiClassExtends> extends_;
@@ -2156,6 +2244,19 @@ void compile_vpi_class_defn(char*label, uint64_t is_virtual)
 	    class_definitions.push_back(defn);
       }
       free(label);
+}
+
+void compile_vpi_class_method(char*name, uint64_t is_task, uint64_t is_static)
+{
+      auto*scope = dynamic_cast<vpiScopeClass*>(vpip_peek_current_scope());
+      auto*defn = scope ? scope->lexical_definition() : nullptr;
+      if (!defn || !name || !*name || is_task > 1 || is_static > 1) {
+	    yyerror("invalid .class/method record");
+	    compile_errors += 1;
+      } else {
+	    defn->add_method(name, is_task != 0, is_static != 0);
+      }
+      delete[] name;
 }
 
 void compile_vpi_class_constraint(char*name, uint64_t is_static,

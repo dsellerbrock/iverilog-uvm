@@ -131,6 +131,7 @@ EXTERN_C_START
 #define vpiTagged           632
 
 #define vpiClassDefn        652
+#define vpiMethods          730
 #define vpiConstraint       653
 #define vpiClassObj         621
 #define vpiVirtual          635

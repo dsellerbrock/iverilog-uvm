@@ -2200,6 +2200,12 @@ extern unsigned ivl_scope_class_constraints(ivl_scope_t net);
 extern const char*ivl_scope_class_constraint(ivl_scope_t net, unsigned idx,
 					     int*is_static, int*is_pure,
 					     int*is_external);
+/* Declared class methods in source order, including prototypes that have
+   no executable scope in the emitted design (IEEE 1800-2017 37.29). */
+extern unsigned ivl_scope_class_methods(ivl_scope_t net);
+extern const char*ivl_scope_class_method_name(ivl_scope_t net, unsigned idx);
+extern int ivl_scope_class_method_is_task(ivl_scope_t net, unsigned idx);
+extern int ivl_scope_class_method_is_static(ivl_scope_t net, unsigned idx);
 /* The ordinary superclass, excluding interface-class relations. */
 extern ivl_type_t ivl_scope_class_base(ivl_scope_t net);
 extern int ivl_type_class_builtin(ivl_type_t net);

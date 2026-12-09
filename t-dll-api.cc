@@ -2827,6 +2827,26 @@ extern "C" const char*ivl_scope_class_constraint(ivl_scope_t net, unsigned idx,
       return name;
 }
 
+extern "C" unsigned ivl_scope_class_methods(ivl_scope_t net)
+{
+      return net->net_->class_method_count();
+}
+
+extern "C" const char*ivl_scope_class_method_name(ivl_scope_t net, unsigned idx)
+{
+      return net->net_->class_method(idx).name;
+}
+
+extern "C" int ivl_scope_class_method_is_task(ivl_scope_t net, unsigned idx)
+{
+      return net->net_->class_method(idx).is_task;
+}
+
+extern "C" int ivl_scope_class_method_is_static(ivl_scope_t net, unsigned idx)
+{
+      return net->net_->class_method(idx).is_static;
+}
+
 extern "C" ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net)
 {
       const netclass_t*type = dynamic_cast<const netclass_t*>(net);
