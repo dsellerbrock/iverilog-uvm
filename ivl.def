@@ -336,6 +336,8 @@ ivl_scope_modport_name
 ivl_scope_modport_ports
 ivl_scope_modport_port_name
 ivl_scope_modport_port_dir
+ivl_scope_sequence_decls
+ivl_scope_sequence_decl_name
 ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn
