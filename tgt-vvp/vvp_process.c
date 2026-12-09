@@ -69,7 +69,7 @@ static uint64_t vpi_stmt_id_(ivl_statement_t stmt)
 }
 
 static int vpi_statement_visible_(ivl_statement_t stmt);
-static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 			       ivl_scope_t owner, ivl_scope_t scope);
 
 static ivl_statement_t folded_if_arm_(ivl_statement_t stmt)
@@ -9655,12 +9655,12 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
 }
 
-static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
-			       ivl_scope_t owner, ivl_scope_t scope)
+static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+				    ivl_scope_t owner, ivl_scope_t scope)
 {
       uint64_t id;
       unsigned idx, count = 0;
-      if (!vpi_statement_visible_(stmt)) return;
+      if (!vpi_statement_visible_(stmt)) return 0;
       id = emit_vpi_stmt_node_(stmt, parent);
 	/* A return statement has no statements below it. */
       if (vpi_value_return_block_(stmt)) return;
@@ -9694,17 +9694,29 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_cond_expr(stmt), id,
                                            owner, scope);
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body) fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			      id, body);
+	  }
             break;
           case IVL_ST_DELAY:
           case IVL_ST_DELAYX:
-          case IVL_ST_FOREVER:
-          case IVL_ST_REPEAT:
           case IVL_ST_WAIT:
           case IVL_ST_WAIT_OBJ:
           case IVL_ST_WAIT_ARR:
-          case IVL_ST_DO_WHILE:
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+            break;
+          case IVL_ST_FOREVER:
+          case IVL_ST_REPEAT:
+          case IVL_ST_DO_WHILE:
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body) fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			      id, body);
+	  }
             break;
           case IVL_ST_WAIT_ORDER:
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
@@ -9718,6 +9730,7 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           default:
             break;
       }
+      return id;
 }
 
 static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)

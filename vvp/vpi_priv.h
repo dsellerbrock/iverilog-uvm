@@ -447,6 +447,10 @@ class __vpiStmtNode : public __vpiHandle {
       vpiHandle vpi_iterate(int code) override;
       void add_child(__vpiStmtNode*child);
       bool attach_condition(char*symbol, vpiHandle expr);
+	/* IEEE 1800-2017 37.64/37.68/37.73 and 2023 37.66/37.70/37.75: the
+	   source body of a repeat, forever, while or do-while statement. */
+      bool attach_body(__vpiStmtNode*child);
+      int stmt_type() const { return type_; }
 
       __vpiScope*scope_;
       std::vector<struct vvp_code_s*> code_addresses_;
@@ -457,6 +461,7 @@ class __vpiStmtNode : public __vpiHandle {
       std::vector<__vpiStmtNode*> children_;
       vpiHandle condition_ = nullptr;
       bool has_condition_ = false;
+      __vpiStmtNode*body_ = nullptr;
 };
 
 /* Deferred-report selectors use module/cell hierarchy depth, not the number
