@@ -1290,6 +1290,14 @@ class NetNet  : public NetObj, public PortType {
       target_emit_aux_t*ensure_target_emit_aux_();
 };
 
+/* Build the typed VPI payload of one declaration attribute. The value is
+   already evaluated in the concrete scope. Used by signal declarations
+   and by module definition attributes. */
+extern NetNet::decl_attribute_t evaluate_typed_decl_attribute(
+      const named<PExpr*>&spec, class Design*des, class NetScope*scope,
+      std::unique_ptr<NetExpr>&value);
+
+
 /*
  * This object type is used for holding local variable values when
  * evaluating constant user functions.
@@ -1460,6 +1468,17 @@ class NetScope : public Definitions, public Attrib {
       const std::map<perm_string,NetNetType*>& local_nettypes() const
         { return nettypes_by_name_; }
 
+	/* Definition attributes of a module scope, evaluated once in the
+	   concrete scope after defparams (37.81/37.83). */
+      void set_def_attribute_source(const std::map<perm_string,named_pexpr_t>*src)
+	    { def_attribute_source_ = src; }
+      const std::map<perm_string,named_pexpr_t>* def_attribute_source() const
+	    { return def_attribute_source_; }
+      void set_def_attributes(std::vector<NetNet::decl_attribute_t>&&attrs)
+	    { def_attributes_ = std::move(attrs); }
+      const std::vector<NetNet::decl_attribute_t>& def_attributes() const
+	    { return def_attributes_; }
+
         /* Search the scope hierarchy for the scope where 'type' was defined. */
       NetScope*find_typedef_scope(const Design*des, const typedef_t*type,
 				 bool allow_name_fallback = true);
@@ -1572,6 +1591,10 @@ class NetScope : public Definitions, public Attrib {
       size_t release_signal_connectivity();
 
     private:
+	/* Definition attributes, evaluated after defparams (37.81/37.83). */
+      const std::map<perm_string,named_pexpr_t>* def_attribute_source_ = nullptr;
+      std::vector<NetNet::decl_attribute_t> def_attributes_;
+
       std::vector<std::pair<const NetNet*, const NetNet*>> alias_pairs_;
 
     public:
@@ -6888,6 +6911,10 @@ class Design {
 	   until the list is empty. */
       std::list<elaborator_work_item_t*>elaboration_work_list;
       void run_elaboration_work(void);
+
+	/* Scopes whose definition attributes wait for final defparams. */
+      std::vector<NetScope*> scope_attr_work_list;
+      void elaborate_scope_attributes();
 
       std::set<NetScope*> defparams_later;
 
