@@ -899,6 +899,27 @@ active:
       discovery_policy: "Keep uncertain class-method, package, and $unit caller cases separate; do not broaden this fix without clause-backed evidence."
       next_action: "Commit the red reproducer and paired controls, then implement the narrow resolved caller/callee program-scope check."
       stop_after_completion: true
+    ieee_3065_clocking_dynamic_index:
+      id: "IEEE-3065"
+      owner: "A3 (IEEE 1800 features)"
+      github_issue: "#3065"
+      branch: "fix/ieee-3065"
+      baseline: "origin/main ab8fcba08"
+      status: "in_progress"
+      phase: "PATCHED; FOCUSED_TESTED; NEIGHBOR_GATED; PR_PENDING"
+      goal: "Evaluate a dynamic select index in a clocking-input event control once, while ordinary event controls keep following a changed index."
+      standards: "IEEE 1800-2017/2023 §14.15 (clocking event, dynamic index evaluated once) and §9.4.2 (ordinary event control value-change semantics)."
+      failing_reproducer: "ivtest/ivltests/issue3065_clocking_dynamic_index_2017.v and _2023.v; on ab8fcba08 both editions fail with 'index change redirected the wait' after index changes."
+      current_behavior: "The event-expression observer recipe re-evaluates the whole expression on every source occurrence, so it re-reads the dynamic index and the wait follows the new bit."
+      expected_semantics: "@(posedge cb.d[index]) freezes the index at arm time; @(posedge d[index]) re-evaluates it, so the ordinary control wakes on the newly selected bit."
+      root_cause_hypothesis: "Select indices in event expressions are re-read on every recipe replay; no per-waiter frozen index exists."
+      allowed_scope: "elaborate.cc event-expression freeze eligibility; tgt-vvp/eval_vec4.c; vvp event/expr freeze opcode, compile table and runtime; paired reducers and registrations."
+      forbidden_scope: "No freeze for ordinary event controls, no change to recipe evaluation, no test weakening, no switch-island or parser work."
+      acceptance: "Clocking reducer passes both editions; ordinary-control reducer passes both editions and fails if the freeze is applied broadly; neighbor clocking/sampling gate green in both runners."
+      current_validation: "Clocking case red on a main build (both editions, 'index change redirected the wait'). Branch: legacy focus 4/4, JSON focus 4/4; neighbors legacy 183/183, JSON 235/235. With the clocking-input gate removed, the ordinary-control reducer fails ('kept watching the old bit') while the clocking case still passes, which confirms the Dec 4 scope finding and the control's polarity."
+      discovery_policy: "Index shapes outside simple signal/select/binary/concat expressions keep their previous handling; record any further case separately."
+      next_action: "Publish the branch and open a draft PR referencing #3065; do not merge."
+      stop_after_completion: true
 
   perf:
     id: "PERF-WP7-T1"
