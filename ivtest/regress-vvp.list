@@ -6852,6 +6852,8 @@ issue1265_vpi_join_type_2023 vvp_tests/issue1265_vpi_join_type_2023.json
 # IEEE 1800-2017/2023 §37.12 vpiImport returns referenced imports only
 issue1268_vpi_import_2017 vvp_tests/issue1268_vpi_import_2017.json
 issue1268_vpi_import_2023 vvp_tests/issue1268_vpi_import_2023.json
+issue4093_property_decl_2017 vvp_tests/issue4093_property_decl_2017.json
+issue4093_property_decl_2023 vvp_tests/issue4093_property_decl_2023.json
 # IEEE 1800-2017 §37.81 / 2023 §37.83 variable declaration attributes
 issue3052_vpi_variable_attribute_2017 vvp_tests/issue3052_vpi_variable_attribute_2017.json
 issue3052_vpi_variable_attribute_2023 vvp_tests/issue3052_vpi_variable_attribute_2023.json

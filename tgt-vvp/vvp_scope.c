@@ -4329,6 +4329,15 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    }
       }
 
+	/* Concurrent property declarations are scope-owned VPI objects
+	   (IEEE 1800-2017 37.49, 1800-2023 37.51). */
+      for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
+	    const char*pname = ivl_scope_property_decl_name(net, idx);
+	    if (pname && *pname)
+		  fprintf(vvp_out, " .vpi_property_decl \"%s\";\n",
+			  vvp_mangle_name(pname));
+      }
+
 	/* Nettype declarations are scope-owned VPI objects (IEEE 1800-2023
 	   37.23). Keep aliases and resolution-function names for runtime queries. */
       for (idx = 0; idx < ivl_scope_nettypes(net); idx += 1) {

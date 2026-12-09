@@ -209,6 +209,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".covgrp_src_expr" { return K_COVGRP_SRC_EXPR; }
 ".modport"      { return K_MODPORT; }
 ".nettype_decl" { return K_NETTYPE_DECL; }
+".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }
 ".cmp/eeq"      { return K_CMP_EEQ; }

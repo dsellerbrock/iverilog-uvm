@@ -164,6 +164,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_ivl_coverage_design
 %token K_vpi_module K_vpi_time_precision K_file_names K_file_line
 %token K_NETTYPE_DECL
+%token K_VPI_PROPERTY_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
 %token K_vpi_source_location
@@ -1226,6 +1227,9 @@ statement
 
 	|         K_NETTYPE_DECL T_STRING T_STRING T_STRING ';'
 		{ compile_nettype_decl($2, $3, $4); }
+
+	|         K_VPI_PROPERTY_DECL T_STRING ';'
+		{ compile_property_decl($2); }
 
 	|         K_TYPEDEF T_STRING T_NUMBER T_STRING T_STRING ';'
 		{ compile_typedef($2, $3, $4, $5); }

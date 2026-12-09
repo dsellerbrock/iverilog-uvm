@@ -271,6 +271,12 @@ void NetScope::add_imports(const map<perm_string,PPackage*>*imports)
       clear_lookup_caches_(true, true);
 }
 
+void NetScope::add_property_decls(const std::vector<perm_string>*names)
+{
+      if (!names->empty())
+	    property_decls_ = *names;
+}
+
 NetScope*NetScope::find_import(const Design*des, perm_string name)
 {
       if (imports_ == 0)
