@@ -939,6 +939,26 @@ active:
       current_validation: "legacy focus 4/4, JSON focus 4/4; concatenation neighbor lists legacy 96/96, JSON 112/112."
       discovery_policy: "Record the pre-existing fixed-target slice bounds behavior in DISCOVERED_DEBT.md; do not fix it here."
       next_action: "Publish the branch and open a draft PR referencing #4423; do not merge."
+    ieee_4283_event_expr_finish:
+      id: "IEEE-4283"
+      owner: "A3 (IEEE 1800 features)"
+      github_issue: "#4283"
+      branch: "fix/ieee-4283"
+      baseline: "origin/main ab8fcba08"
+      status: "in_progress"
+      phase: "PATCHED; FOCUSED_TESTED; PR_PENDING"
+      goal: "Let $finish or $fatal reached from a function called in an event expression end the run without aborting vvp, and run the final procedures."
+      standards: "IEEE 1800-2017 and 1800-2023 §9.2.3 ($finish), §20.10 ($fatal) and §16.4/§9.4.2 event-expression evaluation."
+      failing_reproducer: "ivtest/ivltests/issue4283_event_expr_finish_2017.v and _2023.v; on ab8fcba08 vvp aborts at the run_event_expr_recipe_ trampoline_call_stack assertion with SIGABRT (rc 134) and no final procedure runs."
+      current_behavior: "A $finish/$fatal from a nested function inside an event expression leaves the trampoline call stack non-empty, so the recipe's post-condition aborts the process."
+      expected_semantics: "$finish ends the run normally after final procedures; $fatal reports the fatal, runs final procedures, and exits nonzero. Neither aborts on an internal assertion."
+      root_cause_hypothesis: "The VPI-call path returned to the recipe with the parked trampoline child still live, and then continued to use the calling thread."
+      allowed_scope: "vvp/vthread.cc of_VPI_CALL termination path; paired 2017/2023 reducer and its legacy/JSON registrations."
+      forbidden_scope: "No change to event-expression recipe evaluation, no suppression of the assertion, no gold weakening."
+      acceptance: "Both editions print the final-procedure result with rc 0 for $finish; the $fatal variant runs final and exits 1; event-expression and finish neighbors stay green in both runners."
+      current_validation: "legacy focus 2/2, JSON focus 2/2; event-expression/finish neighbors legacy 10/10, JSON 15/15. $fatal variant verified manually: FATAL reported, final ran, rc 1."
+      discovery_policy: "The ivtest runners have no expected-exit-status field, so only the $finish form can be registered; the $fatal form stays a manual check and is noted in the PR."
+      next_action: "Publish the branch and open a draft PR referencing #4283; do not merge."
       stop_after_completion: true
 
   perf:

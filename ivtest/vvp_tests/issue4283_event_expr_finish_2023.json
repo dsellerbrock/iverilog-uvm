@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4283_event_expr_finish_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4283_event_expr_finish"
+}
