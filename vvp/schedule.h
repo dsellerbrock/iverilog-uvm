@@ -200,6 +200,14 @@ extern bool schedule_in_final_phase(void);
 */
 extern void schedule_functor(vvp_gen_event_t obj);
 
+/* Queue one time-zero ACTIVE delivery of a functor run method. Unlike
+ * schedule_functor(), an event queued before the simulation starts (while
+ * loading the design or in a cbEndOfCompile callback) is placed on the
+ * time-zero ACTIVE queue and runs there — after the cbStartOfSimulation
+ * callbacks — instead of on the pre-simulation initialization list.
+ * (IEEE 1800-2017/2023 4.9.1 time-zero Active preload staging.) */
+extern void schedule_active_event(vvp_gen_event_t obj);
+
 /*
  * Coalesce derived-net delivery at the end of the current Active iteration,
  * before Inactive (#0) and NBA work. This is an internal simulator phase,
@@ -259,6 +267,15 @@ extern void schedule_simulate(void);
  */
 extern vvp_time64_t schedule_simtime(void);
 extern bool schedule_in_start_of_simtime(void);
+/* True while the cbStartOfSimulation callbacks of time zero run
+   (before the first Active-region delivery). */
+extern bool schedule_in_start_of_sim_callbacks(void);
+/* True while the design loads and the pre-simulation initialization
+   events run. A time-zero continuous-assignment driver that stages its
+   preload delivery must stay staged through this window and the
+   cbStartOfSimulation callbacks, delivering only in the time-zero
+   Active region (IEEE 1800-2017/2023 4.9.1). */
+extern bool schedule_time_zero_preload_window(void);
 
 /* Return pending time slots in increasing absolute simulation time. */
 extern void schedule_get_time_queue(std::vector<vvp_time64_t>& times);

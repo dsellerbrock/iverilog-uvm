@@ -6239,8 +6239,32 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	// Detect the case that the rvalue-expression is a simple
 	// expression. In this case, we will need to create a driver
 	// (later) to carry strengths.
+	/* A width conversion of a whole-variable reference (IEEE 1800-2017/
+	   2023 4.9.1 Active preload eligibility, below) wraps it in a pad
+	   select with no base expression; the synthesized r-value net is
+	   already linked, so it must be counted here to get a driver. */
+      bool pad_select_whole_var = false;
+      if (!rise_time && !fall_time && !decay_time && !member_delay
+	  && lval->vector_width() == rval->vector_width()) {
+	  if (const NetESelect*sel
+		= dynamic_cast<const NetESelect*>(rval_expr)) {
+		if (!sel->select() && sel->select_type() == IVL_SEL_OTHER) {
+		      if (const NetESignal*esig
+			    = dynamic_cast<const NetESignal*>(sel->sub_expr())) {
+			    const NetNet*sig = esig->sig();
+			    if (sig && !esig->word_index()
+				&& sig->type() == NetNet::REG
+				&& sig->data_type() == IVL_VT_BOOL
+				&& sig->vector_width() <= rval->vector_width())
+				  pad_select_whole_var = true;
+		      }
+		}
+	  }
+      }
+
       bool need_driver_flag = call_rhs
-	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked();
+	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked()
+	    || pad_select_whole_var;
 
       /* A delayed continuous assignment to a complete vector selects one
 	 * rise/fall/turn-off delay from the complete RHS value (1800-2023
@@ -6306,6 +6330,43 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 					 rval->vector_width(), false);
 	    driver->set_line(*this);
 	    driver->whole_vector_delay(whole_vector_delay);
+
+		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
+		 * undelayed explicit continuous assignment from a whole
+		 * packed two-state variable must deliver its value in the
+		 * time-zero Active region, even when the value is the
+		 * default 0 of an uninitialized variable. Mark the driver
+		 * so the target keeps it and stages the preload delivery;
+		 * width, part offsets and drive strengths are unchanged. */
+	    if (!rise_time && !fall_time && !decay_time && !member_delay
+		&& !whole_vector_delay
+		&& lval->vector_width() == rval->vector_width()) {
+			/* A width conversion of a whole-variable reference
+			 * wraps it in a pad select with no base expression
+			 * (pad_to_width/cast_to_width: NetESelect(expr, 0,
+			 * wid)). Unwrap it so assignments with width
+			 * conversion stay within this rule; the driver
+			 * input net already carries the converted value,
+			 * so width, padding and signedness pass through
+			 * unchanged. */
+		  const NetExpr*src_expr = rval_expr;
+		  if (const NetESelect*sel
+			= dynamic_cast<const NetESelect*>(src_expr)) {
+			if (!sel->select()
+			    && sel->select_type() == IVL_SEL_OTHER)
+			      src_expr = sel->sub_expr();
+		  }
+		  if (const NetESignal*esig
+			= dynamic_cast<const NetESignal*>(src_expr)) {
+			const NetNet*sig = esig->sig();
+			if (sig && !esig->word_index()
+			    && sig->type() == NetNet::REG
+			    && sig->data_type() == IVL_VT_BOOL
+			    && sig->vector_width() <= rval->vector_width())
+			      driver->active_preload(true);
+		  }
+	    }
+
 	    des->add_node(driver);
 
 	    connect(rval->pin(0), driver->pin(1));

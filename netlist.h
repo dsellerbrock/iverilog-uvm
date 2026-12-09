@@ -3337,6 +3337,11 @@ class NetBUFZ  : public NetNode {
       bool per_bit_delay() const { return per_bit_delay_; }
       void whole_vector_delay(bool flag) { whole_vector_delay_ = flag; }
       bool whole_vector_delay() const { return whole_vector_delay_; }
+	/* IEEE 1800-2017/2023 4.9.1/9.4.2: an undelayed explicit
+	   assignment from a whole packed two-state variable stages its
+	   preload value and delivers it in the time-zero Active region. */
+      void active_preload(bool flag) { active_preload_ = flag; }
+      bool active_preload() const { return active_preload_; }
 
       virtual void dump_node(std::ostream&, unsigned ind) const override;
       virtual bool emit_node(struct target_t*) const override;
@@ -3347,6 +3352,7 @@ class NetBUFZ  : public NetNode {
       bool reactive_output_ = false;
       bool per_bit_delay_ = false;
       bool whole_vector_delay_ = false;
+      bool active_preload_ = false;
       int port_info_index_;
 };
 

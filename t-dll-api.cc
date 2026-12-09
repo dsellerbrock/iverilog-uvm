@@ -1400,6 +1400,12 @@ extern "C" unsigned ivl_logic_delay_is_whole_vector(ivl_net_logic_t net)
       return net->delay_is_whole_vector;
 }
 
+extern "C" unsigned ivl_logic_active_preload(ivl_net_logic_t net)
+{
+      assert(net);
+      return net->active_preload;
+}
+
 extern "C" unsigned ivl_logic_width(ivl_net_logic_t net)
 {
       assert(net);

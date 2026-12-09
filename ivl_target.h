@@ -1327,6 +1327,9 @@ extern ivl_udp_t   ivl_logic_udp(ivl_net_logic_t net);
 extern ivl_expr_t  ivl_logic_delay(ivl_net_logic_t net, unsigned transition);
 extern unsigned    ivl_logic_delay_is_per_bit(ivl_net_logic_t net);
 extern unsigned    ivl_logic_delay_is_whole_vector(ivl_net_logic_t net);
+/* Nonzero for the BUFZ of an undelayed explicit assignment from a whole
+   packed two-state variable (IEEE 1800-2017/2023 4.9.1, 9.4.2). */
+extern unsigned    ivl_logic_active_preload(ivl_net_logic_t net);
 extern ivl_drive_t ivl_logic_drive0(ivl_net_logic_t net);
 extern ivl_drive_t ivl_logic_drive1(ivl_net_logic_t net);
 extern unsigned    ivl_logic_width(ivl_net_logic_t net);

@@ -184,6 +184,54 @@ class vvp_fun_buft: public vvp_fun_bufz {
     private:
 };
 
+/*
+ * The driver of an undelayed explicit continuous assignment from a
+ * whole packed two-state variable (IEEE 1800-2017/2023 4.9.1, 6.8
+ * Table 6-7, 9.4.2). A value received before the simulation starts
+ * (the variable's preload, including the default 0 of an
+ * uninitialized variable) is staged and delivered with exactly one
+ * Active event at time zero, so time-zero waiters observe the edge.
+ * A real input change that arrives in Active before the queued
+ * delivery forwards immediately through the ordinary path and
+ * retires the pending delivery, so stale data cannot overwrite the
+ * live value. Widths, partial offsets and drive strengths pass
+ * through unchanged.
+ */
+class vvp_fun_bufz_t0 : public vvp_net_fun_t, protected vvp_gen_event_s {
+
+    public:
+      explicit vvp_fun_bufz_t0(unsigned str0 = 6, unsigned str1 = 6);
+      virtual ~vvp_fun_bufz_t0() override;
+
+      void recv_vec4(vvp_net_ptr_t p, const vvp_vector4_t&bit,
+                     vvp_context_t) override;
+      void recv_vec4_pv(vvp_net_ptr_t p, const vvp_vector4_t&bit,
+			unsigned base, unsigned vwid,
+			vvp_context_t) override;
+      void recv_real(vvp_net_ptr_t p, double bit,
+                     vvp_context_t ctx) override;
+      void recv_vec8(vvp_net_ptr_t p, const vvp_vector8_t&bit) override;
+
+	/* The value the driver last delivered to its output, or 0 when
+	   it has delivered nothing yet (its output reads as Z). */
+      bool delivered_value(vvp_vector4_t&val) const;
+
+    private:
+      void run_run() override;
+      void queue_preload_delivery_();
+      void emit_(vvp_net_t*net, const vvp_vector4_t&val);
+
+      vvp_net_t*net_;
+      std::unique_ptr<vvp_vector4_t> staged_;
+      std::unique_ptr<vvp_vector4_t> delivered_;
+      bool have_pending_ = false;
+	/* The output drive strength. When not the default strong drive,
+	   deliveries are emitted as vvp_vector8_t so that resolved nets
+	   see the weak drive (the strength wrapper this functor replaces). */
+      unsigned char drive0_ = 6;
+      unsigned char drive1_ = 6;
+};
+
 enum sel_type {SEL_PORT0, SEL_PORT1, SEL_BOTH};
 
 /*

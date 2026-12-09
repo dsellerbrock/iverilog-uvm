@@ -27,6 +27,7 @@
 
 # include  "compile.h"
 # include  "delay.h"
+# include  "logic.h"
 # include  "vpi_priv.h"
 # include  "vvp_net.h"
 # include  <cstdlib>
@@ -344,10 +345,30 @@ void __vpiContAssign::vpi_get_value(p_vpi_value vp)
 {
 	/* The driver's last output; before the first change after the
 	   tap went in, the r-value read now. */
-      if (tap_ && tap_->have_value())
+      if (tap_ && tap_->have_value()) {
 	    tap_->get_value(vp);
-      else
-	    ::vpi_get_value(rhs(), vp);
+	    return;
+      }
+	/* A staged time-zero driver delivers nothing until its first
+	   Active event, so it reports Z until then (38.36.1, 38.36.3),
+	   never its r-value. */
+      vvp_fun_bufz_t0*t0 = driver_
+	? dynamic_cast<vvp_fun_bufz_t0*>(driver_->fun) : 0;
+      if (t0) {
+	    vvp_vector4_t del;
+	    if (t0->delivered_value(del)) {
+		  vpip_vec4_get_value(del, del.size(), false, vp);
+		  return;
+	    }
+	    int wid = ::vpi_get(vpiSize, lhs());
+	    if (wid <= 0)
+		  wid = ::vpi_get(vpiSize, rhs());
+	    if (wid > 0)
+		  vpip_vec4_get_value(vvp_vector4_t((unsigned)wid, BIT4_Z),
+				   (unsigned)wid, false, vp);
+	    return;
+      }
+      ::vpi_get_value(rhs(), vp);
 }
 
 vpiHandle __vpiContAssign::vpi_handle(int code)
@@ -403,12 +424,30 @@ bool __vpiContAssign::add_value_callback(value_callback*cb)
       }
       if (!driver_->fil) {
 	    tap_ = new contassign_tap_fil;
-	    s_vpi_value val;
-	    val.format = vpiObjTypeVal;
-	    ::vpi_get_value(rhs(), &val);
-	    int wid = ::vpi_get(vpiSize, rhs());
-	    if (val.format == vpiVectorVal && wid > 0)
-		  tap_->seed(vec4_from_vpi_value(&val, wid));
+	    vvp_fun_bufz_t0*t0 = dynamic_cast<vvp_fun_bufz_t0*>(driver_->fun);
+	    if (t0) {
+		/* The staged-delivery driver reads as Z until its
+		   time-zero Active event delivers, so seed the tap from
+		   the delivered state, not the r-value (38.36.1,
+		   38.36.3). */
+		  vvp_vector4_t del;
+		  if (t0->delivered_value(del)) {
+			tap_->seed(del);
+		  } else {
+			int wid = ::vpi_get(vpiSize, lhs());
+			if (wid <= 0)
+			  wid = ::vpi_get(vpiSize, rhs());
+			if (wid > 0)
+			  tap_->seed(vvp_vector4_t((unsigned)wid, BIT4_Z));
+		  }
+	    } else {
+		  s_vpi_value val;
+		  val.format = vpiObjTypeVal;
+		  ::vpi_get_value(rhs(), &val);
+		  int wid = ::vpi_get(vpiSize, rhs());
+		  if (val.format == vpiVectorVal && wid > 0)
+			tap_->seed(vec4_from_vpi_value(&val, wid));
+	    }
 	    driver_->fil = tap_;
       }
       tap_->add_vpi_callback(cb);
