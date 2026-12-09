@@ -203,6 +203,10 @@ class Module : public PScopeExtra, public PNamedItem {
       std::vector<port_t*> ports;
 
       std::map<perm_string,PExpr*> attributes;
+	/* Definition-site attributes with their source locations. VPI modules
+	   expose these (IEEE 1800-2017 37.81, 2023 37.83) after defparams have
+	   resolved, so an instance sees its final parameter values. */
+      std::map<perm_string,named_pexpr_t> def_attributes;
 
 	/* The module has a list of generate schemes that appear in
 	   the module definition. These are used at elaboration time. */

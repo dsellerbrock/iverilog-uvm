@@ -60057,6 +60057,7 @@ class top_defparams : public elaborator_work_item_t {
 	      // scopes and evaluate the parameters all the way down to
 	      // constants.
 	    des->evaluate_parameters();
+	    des->elaborate_scope_attributes();
 
 	    if (debug_scopes) {
 		  cerr << "debug: top_defparams::elaborate_runrun() done" << endl;

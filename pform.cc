@@ -2981,6 +2981,7 @@ void pform_startmodule(const struct vlltype&loc, const char*name,
 
       lexical_scope = cur_module;
 
+      pform_bind_attributes(cur_module->def_attributes, attr, true);
       pform_bind_attributes(cur_module->attributes, attr);
 }
 
