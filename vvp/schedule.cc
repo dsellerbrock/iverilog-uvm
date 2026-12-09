@@ -503,6 +503,32 @@ void propagate_vector4_event_s::single_step_display(void)
 }
 
 /*
+ * This class supports the initial propagation of a strength-aware
+ * vec8 output from a vvp_net_t object, through its filter.
+ */
+struct propagate_vector8_event_s : public event_s {
+      explicit propagate_vector8_event_s(const vvp_vector8_t&that) : val(that) {
+	    net = NULL;
+	    next = NULL;
+      }
+
+      vvp_net_t*net;
+      vvp_vector8_t val;
+      void run_run(void) override;
+      void single_step_display(void) override;
+};
+
+void propagate_vector8_event_s::run_run(void)
+{
+      net->send_vec8(val);
+}
+
+void propagate_vector8_event_s::single_step_display(void)
+{
+      cerr << "propagate_vector8_event: Propagate val=" << val << endl;
+}
+
+/*
  * This class supports the propagation of real outputs from a
  * vvp_net_t object.
  */
@@ -1541,6 +1567,13 @@ void schedule_init_propagate(vvp_net_t*net, double bit)
       struct propagate_real_event_s*cur = new struct propagate_real_event_s;
       cur->net = net;
       cur->val = bit;
+      schedule_init_event(cur);
+}
+
+void schedule_init_propagate(vvp_net_t*net, const vvp_vector8_t&bit)
+{
+      struct propagate_vector8_event_s*cur = new struct propagate_vector8_event_s(bit);
+      cur->net = net;
       schedule_init_event(cur);
 }
 

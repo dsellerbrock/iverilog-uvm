@@ -22,6 +22,7 @@
 # include  "array.h"
 # include  "vvp_net_sig.h"
 # include  "logic.h"
+# include  "resolv.h"
 # include  "schedule.h"
 #ifdef CHECK_WITH_VALGRIND
 # include  "vvp_cleanup.h"
@@ -960,6 +961,11 @@ static void do_compile_net(vvp_net_t*node, vvp_array_t array,
 	    assert(vsig);
 	    node->fil = vsig;
       }
+      /* A tri0/tri1 net's pull is part of the net type, so give the
+       * resolver its starting value now that the width is known. */
+      if (resolv_tri*resolv = dynamic_cast<resolv_tri*>(node->fun))
+	    resolv->seed_implicit_pull(wid);
+
       if (vpi_type_code == vpiIntVar)
 	    if (vvp_wire_vec4*wire4 = dynamic_cast<vvp_wire_vec4*>(vsig))
 		  wire4->set_two_state();
