@@ -2715,6 +2715,14 @@ class __vpiAssertion : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiAssertion; }
 
+	/* IEEE 1800-2023 39.3.2: the source position of the assertion item. */
+      void set_source_range(int start_column, int end_line, int end_column)
+	{
+	    start_col_ = start_column;
+	    end_line_ = end_line;
+	    end_col_ = end_column;
+	}
+
       int vpi_get(int code) override
       {
 	    if (code == vpiAssertAttemptCovered) return attempts_;
@@ -2725,7 +2733,15 @@ class __vpiAssertion : public __vpiHandle {
 		  return deferred_type_;
 	    if (code == vpiType)
 		  return assertion_type_;
-	    if (code == vpiLineNo) return line_;
+	    if (code == vpiLineNo || code == vpiStartLine) return line_;
+	    /* 39.3.2 source range.  A property lowered without a faithful
+	       source position reports vpiUndefined rather than a guess. */
+	    if (code == vpiColumn)
+		  return start_col_ > 0 ? start_col_ : vpiUndefined;
+	    if (code == vpiEndLine)
+		  return end_line_ > 0 ? end_line_ : vpiUndefined;
+	    if (code == vpiEndColumn)
+		  return end_col_ > 0 ? end_col_ : vpiUndefined;
 	    return vpiUndefined;
       }
 
@@ -3498,6 +3514,10 @@ class __vpiAssertion : public __vpiHandle {
       int deferred_type_ = vpiUndefined;
       int immediate_source_id_ = 0;
       int immediate_type_ = vpiUndefined;
+	/* IEEE 1800-2023 39.3.2 source range; <= 0 means unknown. */
+      int start_col_ = -1;
+      int end_line_ = 0;
+      int end_col_ = -1;
 	/* IEEE 1800-2023 20.11 control state. */
       int ctl_type_ = 1;                 // Table 20-6 assertion_type bit
       int ctl_dir_ = 1;                  // Table 20-7 directive_type bit
@@ -3900,6 +3920,20 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
 	    vpip_attach_to_scope(sc, obj);
 	    assertion_by_key[key] = obj;
       }
+}
+
+void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
+				   PLI_INT32 end_line, PLI_INT32 end_column,
+				   vpiHandle scope)
+{
+      __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+      if (!sc)
+	    return;
+      auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
+      if (it == assertion_by_key.end())
+	    return;
+      it->second->set_source_range((int)start_column, (int)end_line,
+				   (int)end_column);
 }
 
 void vpip_register_deferred_assertion(unsigned long source_id,

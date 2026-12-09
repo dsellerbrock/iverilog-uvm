@@ -322,3 +322,5 @@ issue3058_expect_stmt_2017 normal,-g2017 issue3058_expect_stmt.c issue3058_expec
 issue3058_expect_stmt_2023 normal,-g2023 issue3058_expect_stmt.c issue3058_expect_stmt_2023.log
 issue4290_vpi_assign_operands_2017 normal,-g2017,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2017.gold
 issue4290_vpi_assign_operands_2023 normal,-g2023,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2023.gold
+issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold
+issue3092_source_range_2023 normal,-g2023 issue3092_source_range.c issue3092_source_range_2023.gold

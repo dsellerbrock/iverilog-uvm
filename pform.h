@@ -444,6 +444,7 @@ extern void pform_make_assertion(const struct vlltype&loc,
    synthesizes a static assertion (release returns null); a procedural
    statement gets the statement that queues a pending instance. */
 extern void pform_sva_hold_assertion(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     sva_property_t*prop,
 				     Statement*fail_stmt, Statement*pass_stmt,
 				     int kind);

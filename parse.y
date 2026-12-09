@@ -1327,6 +1327,8 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).first_column = YYRHSLOC (Rhs, 1).first_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, N).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, N).last_column;	\
+	    (Current).first_col    = YYRHSLOC (Rhs, 1).first_col;	\
+	    (Current).last_col     = YYRHSLOC (Rhs, N).last_col;	\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 1).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 1).text;		\
       } else {								\
@@ -1334,6 +1336,8 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).first_column = YYRHSLOC (Rhs, 0).last_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, 0).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, 0).last_column;	\
+	    (Current).first_col    = YYRHSLOC (Rhs, 0).last_col;	\
+	    (Current).last_col     = YYRHSLOC (Rhs, 0).last_col;	\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 0).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 0).text;		\
       }									\
@@ -5150,7 +5154,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass action only. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5172,7 +5176,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @7);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, 0, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @8, $4, fail, 0, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5193,7 +5197,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @8);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @9, $4, fail, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5207,7 +5211,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, true);
 	  /* M9: cover property counts matches. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5224,7 +5228,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
 	      $4->sequence_cover = true;
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
