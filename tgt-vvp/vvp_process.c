@@ -9552,7 +9552,9 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
             return ivl_stmt_call(stmt) ? vpiDisable : vpiDisableFork;
           case IVL_ST_FOREVER: return vpiForever;
           case IVL_ST_REPEAT: return vpiRepeat;
-          case IVL_ST_WAIT: return vpiEventControl;
+          case IVL_ST_WAIT:
+		/* Source `wait (expr)` syntax keeps its own identity. */
+	    return ivl_stmt_source_wait(stmt) ? vpiWait : vpiEventControl;
           case IVL_ST_WHILE: return vpiWhile;
           case IVL_ST_DO_WHILE: return vpiDoWhile;
           case IVL_ST_FORLOOP: return vpiFor;

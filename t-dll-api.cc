@@ -4943,6 +4943,13 @@ extern "C" ivl_statement_t ivl_stmt_step_stmt(ivl_statement_t net)
       }
 }
 
+extern "C" int ivl_stmt_source_wait(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_WAIT) return 0;
+      return net->u_.wait_.source_wait ? 1 : 0;
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);

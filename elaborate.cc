@@ -31834,6 +31834,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    NetEvWait*wait = new NetEvWait(0);
 	    wait->add_event(wait_event);
 	    wait->set_line(*this);
+	    wait->set_source_wait();
 
 	    delete expr;
 	    delete enet;
@@ -31855,6 +31856,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 
 	      NetEvWait*wait = new NetEvWait(0 /* noop */);
 	      wait->set_line(*this);
+	      wait->set_source_wait();
 
 	      NexusSet*wait_set = expr->nex_input();
 	      NetNet*wait_implicit_this = find_implicit_this_handle(des, scope);

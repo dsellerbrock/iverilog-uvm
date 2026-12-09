@@ -4920,6 +4920,10 @@ class NetEvWait  : public NetProc {
       inline const NetEvent*event(unsigned idx) const { return events_[idx]; }
       inline NetEvent*event(unsigned idx) { return events_[idx]; }
       inline bool has_t0_trigger() const { return has_t0_trigger_; };
+	/* True when this statement is the lowering of source `wait (expr)`
+	   syntax, not of an `@` event control. */
+      inline bool is_source_wait() const { return source_wait_; }
+      inline void set_source_wait() { source_wait_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
 
@@ -4973,6 +4977,7 @@ class NetEvWait  : public NetProc {
 	// Events that I might wait for.
       std::vector<NetEvent*>events_;
       bool has_t0_trigger_;
+      bool source_wait_ = false;
       bool wait_order_ = false;
 };
 

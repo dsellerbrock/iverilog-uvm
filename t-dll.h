@@ -1214,6 +1214,7 @@ struct ivl_statement_s {
 	    struct { /* IVL_ST_TRIGGER IVL_ST_NB_TRIGGER IVL_ST_WAIT, IVL_ST_WAIT_ORDER */
 		  unsigned needs_t0_trigger;
 		  unsigned nevent;
+		  unsigned source_wait;   /* source `wait (expr)` syntax */
 		  union {
 			ivl_event_t event;
 			ivl_event_t*events;
