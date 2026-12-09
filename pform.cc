@@ -19068,11 +19068,20 @@ static Statement* sva_publish_success_(const struct vlltype&loc, unsigned inst,
 
 static PExpr* sva_num32_(const struct vlltype&loc, uint64_t v);
 
-/* One source boolean of a step report: its line and text (39.4.2). */
+static bool sva_expr_reads_lv_(PExpr*e,
+			       const std::map<perm_string,unsigned>&lv);
+
+/* One source boolean of a step report: its line, its text and the
+   expression itself (39.4.2). The expression is BORROWED from the
+   property chain and is cloned when the row is registered; it stays
+   nil where the checker's registration block cannot bind it (an
+   assertion local or a checker-generated capture), so that row keeps
+   only its source text. */
 struct sva_step_expr_t {
       std::string file;
       unsigned line;
       std::string text;
+      const PExpr*expr = nullptr;
 };
 
 /* Source-like text of a sequence boolean for vpiDecompile: operators as
@@ -19115,7 +19124,8 @@ static void sva_src_text_(std::ostream&out, const PExpr*e)
       e->dump(out);
 }
 
-static sva_step_expr_t sva_step_expr_(const PExpr*e)
+static sva_step_expr_t sva_step_expr_(const PExpr*e,
+				      const std::map<perm_string,unsigned>*locals = 0)
 {
       sva_step_expr_t r;
       r.file = e->get_file().str() ? e->get_file().str() : "";
@@ -19123,6 +19133,14 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e)
       std::ostringstream buf;
       sva_src_text_(buf, e);
       r.text = buf.str();
+	/* The registration block is not in the property's scope: a read of
+	   an assertion local, or a name the checker generated, cannot be
+	   bound there. Keep the row's text for those. */
+      bool reportable = !locals || !sva_expr_reads_lv_(const_cast<PExpr*>(e),
+						    *locals);
+      if (reportable && r.text.find("_ivl_sva") != std::string::npos)
+	    reportable = false;
+      r.expr = reportable ? e : 0;
       return r;
 }
 
@@ -19163,6 +19181,14 @@ struct sva_step_table_t {
 			arg(new PEString(strdup(exprs[i].file.c_str())));
 			arg(sva_num32_(loc, exprs[i].line));
 			arg(new PEString(strdup(exprs[i].text.c_str())));
+			/* 39.4.2: the boolean itself follows its source text, so a
+			   failure can report the predicate and not only its
+			   text. A delay step has no boolean. */
+			PExpr*be = exprs[i].expr
+			      ? sva_clone_expr_(const_cast<PExpr*>(exprs[i].expr))
+			      : nullptr;
+			arg(sva_num32_(loc, be ? 1 : 0));
+			arg(be ? be : new PEString(strdup("")));
 		  }
 		  PCallTask*t = new PCallTask(
 			lex_strings.make("$ivl_assert_step_row"), args);
@@ -31782,6 +31808,25 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa"), args);
 	    FILE_NAME(t, loc);
 	    init_zero.push_back(t);
+	/* 39.4.2: give each guard its elaborated predicate, so a failure
+	   reported against this automaton names the expression that failed
+	   and not only its source text. */
+	    for (size_t gi = 0 ; gi < step_guards.size() ; gi += 1) {
+		PExpr*g = step_guards[gi];
+		if (!g || local_guard_expr.count(g)
+		    || sva_step_expr_(g, 0).expr == 0) continue;
+		PExpr*gexpr = sva_clone_expr_(g);
+		if (!gexpr) continue;
+		std::list<named_pexpr_t> gargs;
+		named_pexpr_t ga;
+		ga.parm = sva_num32_(loc, inst); gargs.push_back(ga);
+		ga.parm = sva_num32_(loc, gi); gargs.push_back(ga);
+		ga.parm = gexpr; gargs.push_back(ga);
+		PCallTask*gt = new PCallTask(
+			lex_strings.make("$ivl_assert_nfa_guard"), gargs);
+		FILE_NAME(gt, loc);
+		init_zero.push_back(gt);
+	    }
       }
       sva_proc_each_ = false;
       if (proc_caps && sva_proc_capture_sets_[sva_active_proc_id_].inits) {
@@ -46419,16 +46464,23 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 
 	/* 39.4.2 step reports name each boolean by its source text; take it
 	   before the sampled-value rewrite below. */
+	/* Names a row's expression cannot bind from the checker's
+	   registration block: its own locals stay text only. */
+      std::map<perm_string,unsigned> report_locals;
+      for (size_t j = 0 ; j < prop->local_names.size() ; j += 1)
+	    report_locals[prop->local_names[j]] = 0;
       std::vector<sva_step_expr_t> seq_text (seq.size());
       for (size_t j = 0 ; j < seq.size() ; j += 1)
-	    if (seq[j].expr) seq_text[j] = sva_step_expr_(seq[j].expr);
+	    if (seq[j].expr)
+		  seq_text[j] = sva_step_expr_(seq[j].expr, &report_locals);
       std::vector<std::vector<sva_step_expr_t> > ante_text (ante_span+1);
       if (fixed_antecedent_pipeline) {
 	    long offset = 0;
 	    for (size_t j = 0 ; j < prop->antecedent->size() ; j += 1) {
 		  offset += (*prop->antecedent)[j].delay_lo;
 		  ante_text[offset].push_back(
-			sva_step_expr_((*prop->antecedent)[j].expr));
+			sva_step_expr_((*prop->antecedent)[j].expr,
+				       &report_locals));
 	    }
       }
 

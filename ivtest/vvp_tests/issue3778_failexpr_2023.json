@@ -1,0 +1,14 @@
+{
+  "type": "normal",
+  "source": "issue3778_failexpr.sv",
+  "iverilog-args": ["-g2023"],
+  "vpi-modules": ["issue3778_failexpr_2023"],
+  "vpi-sources": ["vpi/issue3778_failexpr.c"],
+  "output-contains": [
+    "REGISTERED=2",
+    "FAILURE ap_signal time=25 type=",
+    "FAILURE ap_and time=25 type=",
+    "ERRORS=0",
+    "PASSED: failExpr identifies the failed predicate"
+  ]
+}
