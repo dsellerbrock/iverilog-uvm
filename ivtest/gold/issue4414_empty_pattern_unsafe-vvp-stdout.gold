@@ -1,0 +1,2 @@
+PASSED
+ivltests/issue4414_empty_pattern_unsafe.v:16: $finish called at 0 (1s)
