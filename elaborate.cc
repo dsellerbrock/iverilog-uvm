@@ -18119,6 +18119,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 
       NetBlock*cur = new NetBlock(type, nscope);
       cur->randsequence_block(randsequence_block_);
+      if (is_expect_stmt())
+	    cur->set_expect_stmt();
       NetBlock*prefix = 0;
 
       if (nscope) {
@@ -18243,7 +18245,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	// referenced elsewhere.
       if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
           (pscope_name() == 0)
-	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)) {
+	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
+	  && !is_expect_stmt()) {
 	    ivl_assert(*this, list_[0]);
 	    NetProc*tmp = list_[0]->elaborate(des, nscope);
 	    return tmp;

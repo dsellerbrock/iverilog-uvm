@@ -1129,6 +1129,7 @@ struct ivl_statement_s {
 		  unsigned nstmt_;
 		  ivl_scope_t scope;
 		  ivl_randsequence_block_t randsequence;
+		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
 	    } block_;
 
 	    struct { /* IVL_ST_BREAK */

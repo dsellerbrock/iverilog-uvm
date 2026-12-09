@@ -36453,7 +36453,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	    delete prop->seq;      // step exprs stolen (nulled) above
 	    delete prop;
 
-	    return sva_block_(loc, body);
+	    Statement*blk = sva_block_(loc, body);
+	    blk->set_expect_stmt();
+	    return blk;
       }
 
 	/* ---- M9-11: inline single-attempt automaton driver ----
@@ -36563,7 +36565,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	    delete prop->seq;
       delete prop;
 
-      return sva_block_(loc, body);
+      Statement*blk = sva_block_(loc, body);
+      blk->set_expect_stmt();
+      return blk;
 }
 
 /*

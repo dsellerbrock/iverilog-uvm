@@ -9519,6 +9519,9 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_NOOP: return vpiNullStmt;
           case IVL_ST_BLOCK:
+	      /* IEEE 1800-2017 37.73: the lowered form of a procedural
+		 `expect' statement is exposed as its own statement type. */
+	    if (ivl_stmt_is_expect(stmt)) return vpiExpectStmt;
 	    if (vpi_value_return_block_(stmt)) return vpiReturnStmt;
 	    return ivl_stmt_block_scope(stmt) ? vpiNamedBegin : vpiBegin;
           case IVL_ST_FORK:
@@ -9663,7 +9666,8 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       if (!vpi_statement_visible_(stmt)) return;
       id = emit_vpi_stmt_node_(stmt, parent);
 	/* A return statement has no statements below it. */
-      if (vpi_value_return_block_(stmt)) return;
+      if (ivl_statement_type(stmt) == IVL_ST_BLOCK
+	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt)) return;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_BLOCK:
           case IVL_ST_FORK:
@@ -9673,7 +9677,13 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
                   scope = ivl_stmt_block_scope(stmt);
             count = ivl_stmt_block_count(stmt);
             for (idx = 0; idx < count; idx += 1)
-                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx), id, owner, scope);
+		  /* The implementation statements are not source children of
+		     expect. Keep their execution handles for callbacks without
+		     exposing the lowering as an expect statement's body. */
+                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx),
+			ivl_statement_type(stmt) == IVL_ST_BLOCK
+			&& ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
+			owner, scope);
             break;
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)
@@ -9726,7 +9736,7 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       ivl_statement_t only_stmt = 0;
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
-      if (ivl_statement_type(def) == IVL_ST_BLOCK) {
+      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;

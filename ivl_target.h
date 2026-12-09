@@ -2817,6 +2817,10 @@ extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net);
+  /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
+   * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
+   * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
+extern int ivl_stmt_is_expect(ivl_statement_t net);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */
