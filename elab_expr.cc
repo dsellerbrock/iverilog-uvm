@@ -633,6 +633,35 @@ static bool std_randomize_has_null_arg_(
       return false;
 }
 
+/* IEEE 1800-2017 18.4/18.12 permits only integral scope-randomize
+ * destinations; 1800-2023 permits a real destination and draws it over
+ * the type range. Diagnose the 2017 form once for both lowering paths. */
+static bool std_randomize_2017_real_arg_error_(
+      const vector<named_pexpr_t>&parms, Design*des, NetScope*scope,
+      const LineInfo*loc)
+{
+      if (generation_flag >= GN_VER2023) return false;
+      bool bad_arg = false;
+      for (const named_pexpr_t&parm : parms) {
+	    if (!parm.parm) continue;
+	    if (std_randomize_fixed_array_arg_(parm.parm, des, scope)) continue;
+	    NetExpr*ne = elab_and_eval(des, scope, parm.parm, -1, false);
+	    bool real_dest = ne && dynamic_cast<const NetESignal*>(ne)
+		  && ne->net_type()
+		  && ne->net_type()->base_type() == IVL_VT_REAL;
+	    delete ne;
+	    if (!real_dest) continue;
+	    cerr << (loc ? loc->get_fileline()
+			 : parm.parm->get_fileline())
+		 << ": error: a real or shortreal destination is not "
+		    "allowed in scope randomize() in IEEE 1800-2017; IEEE "
+		    "1800-2023 18.4 permits it." << endl;
+	    if (des) des->errors += 1;
+	    bad_arg = true;
+      }
+      return bad_arg;
+}
+
 /* A fixed unpacked array is one scope-randomize argument, but the VPI
  * implementation writes individual integral variables. Supply each
  * canonical memory word as an argument, retaining the existing RNG and
@@ -665,6 +694,20 @@ NetESFunc* make_std_randomize_simple_expr(
 		      return nullptr;
 		}
 		NetESignal*sig = dynamic_cast<NetESignal*>(arg);
+		  /* A real destination is legal only in IEEE 1800-2023
+		   * (18.4/18.12); the 2017 edition is integral-only. */
+		if (sig && arg->net_type()
+		    && arg->net_type()->base_type() == IVL_VT_REAL
+		    && generation_flag < GN_VER2023) {
+		      cerr << parm.parm->get_fileline() << ": error: a real "
+			   << "or shortreal destination is not allowed in "
+			   << "scope randomize() in IEEE 1800-2017; IEEE "
+			   << "1800-2023 18.4 permits it." << endl;
+		      des->errors += 1;
+		      delete arg;
+		      for (NetExpr*old : args) delete old;
+		      return nullptr;
+		}
 		const netstruct_t*record =
 		  dynamic_cast<const netstruct_t*>(arg->net_type());
 		if (record && !record->packed()) {
@@ -721,6 +764,8 @@ NetESFunc* make_std_randomize_with_expr(
 	    has_with_identifier_list ? no_identifiers : with_identifiers;
       if (!std_randomize_args_are_variables_(parms, des)) return nullptr;
       if (std_randomize_has_null_arg_(parms, des, loc)) return nullptr;
+      if (std_randomize_2017_real_arg_error_(parms, des, scope, loc))
+	    return nullptr;
       if (has_with_identifier_list) {
 	    cerr << loc->get_fileline() << ": error: A parenthesized lookup "
 		 << "restriction list after `with' is not allowed on scope "
