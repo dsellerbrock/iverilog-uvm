@@ -730,7 +730,8 @@ void __vpiStmtNode::add_child(__vpiStmtNode*child)
 
 bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 {
-      if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse)
+      if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse
+	   && type_ != vpiCase)
 	  || has_condition_ || (!symbol && !expr))
 	    return false;
       has_condition_ = true;

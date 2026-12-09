@@ -4335,6 +4335,23 @@ extern "C" unsigned ivl_stmt_case_count(ivl_statement_t net)
       }
 }
 
+extern "C" ivl_expr_t ivl_stmt_case_cond(ivl_statement_t net)
+{
+      assert(net);
+      switch (net->type_) {
+	  case IVL_ST_CASE:
+	  case IVL_ST_CASER:
+	  case IVL_ST_CASEX:
+	  case IVL_ST_CASEZ:
+	    return net->u_.case_.cond;
+
+	  default:
+	    assert(0);
+      }
+
+      return 0;
+}
+
 extern "C" ivl_expr_t ivl_stmt_case_expr(ivl_statement_t net, unsigned idx)
 {
       assert(net);
