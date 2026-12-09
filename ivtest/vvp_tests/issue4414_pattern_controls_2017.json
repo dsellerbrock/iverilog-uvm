@@ -1,0 +1,9 @@
+{
+  "type": "normal",
+  "source": "issue4414_pattern_controls_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ]
+}

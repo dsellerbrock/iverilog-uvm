@@ -1,0 +1,5 @@
+# Issue #4310: sequence-formal repetition operands in checker assertions.
+issue4310_checker_seq_formal_rep_ce_2017 CE,-g2017,-Iivltests,-s,issue4310_top ivltests gold=issue4310_checker_seq_formal_rep_ce-iverilog-stderr.gold
+issue4310_checker_seq_formal_rep_ce_2023 CE,-g2023,-Iivltests,-s,issue4310_top ivltests gold=issue4310_checker_seq_formal_rep_ce-iverilog-stderr.gold
+issue4310_checker_seq_formal_rep_ok_2017 normal,-g2017,-Iivltests,-s,issue4310_checker_seq_formal_rep_ok ivltests gold=issue4310_checker_seq_formal_rep_ok-vvp-stdout.gold
+issue4310_checker_seq_formal_rep_ok_2023 normal,-g2023,-Iivltests,-s,issue4310_checker_seq_formal_rep_ok ivltests gold=issue4310_checker_seq_formal_rep_ok-vvp-stdout.gold

@@ -1,0 +1,2 @@
+./ivltests/issue4362_let_cycle_delay_actual_fail.v:11: error: let `unused' used as a cycle-delay bound requires constant actuals (IEEE 1800-2017/2023 11.11).
+./ivltests/issue4362_let_cycle_delay_actual_fail.v:11: sorry: sequence cycle delays must be literal constants; the assertion is dropped.

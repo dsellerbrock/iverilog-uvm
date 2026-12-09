@@ -531,7 +531,10 @@ std::vector<perm_string> typedef_alias_names(const data_type_t*dt, bool include_
 	    if (!td || !seen.insert(td).second) break;
 	    const data_type_t*next = td->get_data_type();
 	    if (!dynamic_cast<const typeref_t*>(next)) {
-		  if (include_builtin) aliases.push_back(td->name);
+		/* Keep the terminal typedef too: a typedef of a built-in or
+		   explicit-range type is still a name on the declaration
+		   (IEEE 1800-2023 37.25 detail 1). */
+		  aliases.push_back(td->name);
 		  break;
 	    }
 	    aliases.push_back(td->name);

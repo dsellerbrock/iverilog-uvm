@@ -1,0 +1,2 @@
+issue4283_event_expr_finish_2017 normal,-g2017,-s,issue4283_event_expr_finish ivltests gold=issue4283_event_expr_finish.gold
+issue4283_event_expr_finish_2023 normal,-g2023,-s,issue4283_event_expr_finish ivltests gold=issue4283_event_expr_finish.gold

@@ -1,0 +1,3 @@
+// Library b holds two definitions of the cell bus (issue #4114).
+library a a_bus.v;
+library b b_bus.v dup_b_bus.v;

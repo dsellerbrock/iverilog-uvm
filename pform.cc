@@ -2981,6 +2981,7 @@ void pform_startmodule(const struct vlltype&loc, const char*name,
 
       lexical_scope = cur_module;
 
+      pform_bind_attributes(cur_module->def_attributes, attr, true);
       pform_bind_attributes(cur_module->attributes, attr);
 }
 
@@ -8842,6 +8843,15 @@ void pform_start_clocking_block(const struct vlltype&loc,
       if (is_global)
 	    scope->global_clocking = use_name;
 
+	/* Record the declaration on its lexical owner for VPI (14.3, 37.46).
+	   `name' is the name as written, so an unnamed declaration is kept
+	   iterable without publishing its internal storage key. */
+      if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+      } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+      }
+
       delete[] name;
 }
 
@@ -13347,6 +13357,10 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
       sva_decl_property_forget_sampled_(prop);
       sva_module_properties[key] = prop;
       sva_rec_note_decl_(loc, use_name, negs);
+	/* The declaration is scope-owned for VPI (37.49/37.51); the
+	   template does not survive to elaboration. */
+      if (lexical_scope)
+	    lexical_scope->property_decl_names.push_back(use_name);
 }
 
 static void sva_declare_property_sequence_(const struct vlltype&loc,
@@ -13424,6 +13438,7 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 		sva_decl_sequence_forget_sampled_(steps);
 		sva_module_sequences[key] = steps;
 		sva_module_sequence_locals[key] = declared_locals;
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
 	  }
 }
 
@@ -13478,6 +13493,8 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
 	/* Preserve the legacy splice representation whenever no property-shaped
 	   context exists.  This keeps every old unclocked named sequence on the
 	   exact same lowering path. */
+      if (!pform_cur_clocking)
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
       bool plain = body->seq && !body->tree && !body->clk_evt
 		 && !body->seq_clk_evt && !body->mc_prefix
 		 && (!body->mc_more || body->mc_more->empty())
@@ -13500,9 +13517,17 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
    16.9.2), regardless of the corresponding actual argument, because a
    sequence_expr may not be written in that position." Nonconsecutive
    repetition takes the same expression_or_dist operand (16.9.2). */
+/* `formal_scope' is the scope that declares `formals' itself (a checker,
+   whose sequence-typed formals are ports). When set, a bare name is only
+   checked when it resolves to the formal: a scope between the use and
+   `formal_scope' that declares the name again (a signal, parameter, genvar,
+   local symbol, or a locally declared sequence in a generate scope)
+   shadows the formal, so the reference is not to the formal and the
+   16.8.1 restriction does not apply to it here. */
 static void sva_check_sequence_formal_abbrev_(
       const struct vlltype&loc, const std::set<perm_string>&formals,
-      const std::vector<sva_seq_step_t>*steps)
+      const std::vector<sva_seq_step_t>*steps,
+      const LexicalScope*formal_scope = nullptr)
 {
       if (!steps || formals.empty()) return;
       for (const sva_seq_step_t&step : *steps) {
@@ -13512,6 +13537,31 @@ static void sva_check_sequence_formal_abbrev_(
 		|| !id->path().name.front().index.empty()
 		|| !formals.count(id->path().name.front().name))
 		  continue;
+	    if (formal_scope) {
+		  perm_string name = id->path().name.front().name;
+		  bool shadowed = false;
+		  for (const LexicalScope*sc = lexical_scope;
+		       sc && sc != formal_scope; sc = sc->parent_scope()) {
+			if (sva_scope_declares_name_(sc, name)) {
+			      shadowed = true;
+			      break;
+			}
+			if (const PGenerate*gen =
+			    dynamic_cast<const PGenerate*>(sc)) {
+			      sva_scoped_name_t key = {};
+			      key.name = name;
+			      key.gen = gen;
+			      if (sva_module_sequences.count(key)
+				  || sva_module_properties.count(key)
+				  || sva_param_sequences.count(key)
+				  || sva_property_shaped_sequences.count(key)) {
+				shadowed = true;
+				break;
+			      }
+			}
+		      }
+		  if (shadowed) continue;
+	    }
 	    cerr << loc << ": error: sequence-typed formal `"
 		 << id->path().name.front().name << "' cannot be the operand of "
 		 << (step.rep_kind == 1 ? "goto [->]" : "nonconsecutive [=]")
@@ -13523,14 +13573,18 @@ static void sva_check_sequence_formal_abbrev_(
 
 static void sva_check_sequence_formal_abbrev_(
       const struct vlltype&loc, const std::set<perm_string>&formals,
-      const sva_property_t*prop)
+      const sva_property_t*prop,
+      const LexicalScope*formal_scope = nullptr)
 {
       if (!prop || formals.empty()) return;
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->mc_prefix);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->antecedent);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->seq);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->pa);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->pb);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->mc_prefix,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->antecedent,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->seq,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->pa, formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->pb, formal_scope);
 }
 
 void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
@@ -13615,6 +13669,8 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       rec.body = prop;
       sva_param_properties[sva_decl_key_(use_name)] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
+      if (lexical_scope)
+	    lexical_scope->property_decl_names.push_back(use_name);
       delete formals;
 }
 
@@ -13655,6 +13711,8 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    pform_sva_destroy_sequence(steps);
 	    return;
       }
+      if (!pform_cur_clocking)
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
       sva_param_seq_t rec;
       if (formals) {
 	    std::set<perm_string> sequence_formals;
@@ -14656,12 +14714,30 @@ static bool sva_names_decl_formal_(const PExpr*expr)
       return false;
 }
 
+/* 11.11/11.12/16.7: a let is a constant function, so a let used as a
+   cycle-delay bound is folded at the use. -1 means "not a let use". */
+static int sva_let_delay_value_(const struct vlltype&loc, PExpr*&expr,
+				long&value);
+
 /* Single cycle delays share the range path's instance-elaboration boundary.
    -6 identifies an exact symbolic delay, as distinct from a general window. */
 void pform_sva_single_delay(const struct vlltype&loc,
                            sva_seq_step_t&step, PExpr*delay)
 {
       step.explicit_sequence = true;
+      long let_value = 0;
+      int let_state = sva_let_delay_value_(loc, delay, let_value);
+      if (let_state >= 0) {
+	    if (let_state == 1) {
+		  delete delay;
+		  delay = new PENumber(new verinum((uint64_t)let_value, 64));
+		  FILE_NAME(delay, loc);
+	    } else {
+		  delete delay;
+		  step.delay_lo = step.delay_hi = -2;
+		  return;
+	    }
+      }
       if (pform_sva_overridable_bound(delay)
           && step.delay_lo >= 0 && step.delay_hi >= 0) {
             PExpr*copy = sva_clone_expr_(delay);
@@ -15926,14 +16002,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 				     : std::map<perm_string,Module::PClocking*>::const_iterator();
 		  const Module::PClocking*cb = iface
 			&& cb_it != iface->clocking_blocks.end() ? cb_it->second : nullptr;
-		  PExpr*skew_delay = nullptr;
 		  if (cb && std::find(cb->signals.begin(), cb->signals.end(),
 				      signal->name) != cb->signals.end()
 		      && (cb->signal_direction(signal->name) == NetNet::PINPUT
-			  || cb->signal_direction(signal->name) == NetNet::PINOUT)
-		      && !cb->decl_assigns.count(signal->name)) {
-			if (cb->input_skew(signal->name, skew_delay)
-			    == Module::PClocking::SKEW_DELAY) {
+			  || cb->signal_direction(signal->name) == NetNet::PINOUT)) {
+			/* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: validate the
+			   effective input skew as soon as input/inout membership
+			   is known, before the mapping condition below that only
+			   decides how the sample can be lowered. */
+			if (!cb->input_skew_qualifies(signal->name)) {
 			      cerr << id->get_fileline() << ": error: clocking-block input `"
 				   << path.front().name << "." << cb->name << "."
 				   << signal->name << "' used in a concurrent assertion "
@@ -15942,15 +16019,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			      error_count += 1;
 			      return nullptr;
 			}
-			pform_name_t raw_path;
-			raw_path.push_back(path.front());
-			raw_path.insert(raw_path.end(), signal, path.end());
-			PEIdent raw_id(raw_path, id->lexical_pos());
-			raw_id.set_lookup_scope(lookup);
-			raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
-			raw_id.set_line(*id);
-			return sva_wrap_preponed_(&raw_id, sampled,
-						  live_operands, unsampled_locals);
+			if (!cb->decl_assigns.count(signal->name)) {
+			      pform_name_t raw_path;
+			      raw_path.push_back(path.front());
+			      raw_path.insert(raw_path.end(), signal, path.end());
+			      PEIdent raw_id(raw_path, id->lexical_pos());
+			      raw_id.set_lookup_scope(lookup);
+			      raw_id.set_sva_lookup_scope(id->path().sva_lookup_scope);
+			      raw_id.set_line(*id);
+			      return sva_wrap_preponed_(&raw_id, sampled,
+							live_operands, unsampled_locals);
+			}
 		  }
 	    }
 	    if (!id->path().package && id->path().name.size() >= 2
@@ -15967,10 +16046,12 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 					signal->name) != cb->signals.end()
 			      && (cb->signal_direction(signal->name) == NetNet::PINPUT
 				  || cb->signal_direction(signal->name) == NetNet::PINOUT);
-			PExpr*skew_delay = nullptr;
+	      /* IEEE 1800-2017/2023 14.3-14.4, 16.5.1: the effective input
+		 skew (item, then block default, then implicit #1step) must be
+		 implicit or an unqualified #1step; edge-only and numeric
+		 skews (including #0) do not qualify. */
 		    if (clocking_input && pform_procedural_sampling_context_
-			&& cb->input_skew(signal->name, skew_delay)
-			     == Module::PClocking::SKEW_DELAY) {
+			&& !cb->input_skew_qualifies(signal->name)) {
 			  pform_procedural_sampling_context_->error =
 				string("clocking-block input `") + cb->name.str() + "."
 				+ signal->name.str()
@@ -15987,8 +16068,7 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			  return nullptr;
 		    }
 			if (clocking_input
-			    && cb->input_skew(signal->name, skew_delay)
-				 == Module::PClocking::SKEW_DELAY) {
+			    && !cb->input_skew_qualifies(signal->name)) {
 			  cerr << id->get_fileline() << ": error: clocking-block input `"
 			       << cb->name << "." << signal->name
 			   << "' used in a concurrent assertion must be sampled with "
@@ -18664,6 +18744,21 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       named_pexpr_t a9;
       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
       args.push_back(a9);
+	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
+	   keyword and the end of the assertion item. 0 is unknown, and the
+	   VPI properties then keep reporting vpiUndefined. */
+      named_pexpr_t a10;
+      a10.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
+      args.push_back(a10);
+      named_pexpr_t a11;
+      a11.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
+      args.push_back(a11);
+      named_pexpr_t a12;
+      a12.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+      args.push_back(a12);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -19330,6 +19425,25 @@ void pform_sva_range_delay(const struct vlltype&loc, sva_seq_step_t&step,
 {
       step.explicit_sequence = true;
       long lo = 0, hi = 0;
+      long let_lo = 0, let_hi = 0;
+      int lo_state = sva_let_delay_value_(loc, lo_expr, let_lo);
+      int hi_state = sva_let_delay_value_(loc, hi_expr, let_hi);
+      if (lo_state == 0 || hi_state == 0) {
+	    delete lo_expr;
+	    delete hi_expr;
+	    step.delay_lo = step.delay_hi = -2;
+	    return;
+      }
+      if (lo_state == 1) {
+	    delete lo_expr;
+	    lo_expr = new PENumber(new verinum((uint64_t)let_lo, 64));
+	    FILE_NAME(lo_expr, loc);
+      }
+      if (hi_state == 1) {
+	    delete hi_expr;
+	    hi_expr = new PENumber(new verinum((uint64_t)let_hi, 64));
+	    FILE_NAME(hi_expr, loc);
+      }
       if ((pform_sva_overridable_bound(lo_expr)
            || pform_sva_overridable_bound(hi_expr))
           && step.delay_lo == 0 && step.delay_hi == 0) {
@@ -21722,6 +21836,68 @@ static PExpr* sva_expand_sampled_let_(PECallFunction*call, bool&found)
 	    binding[formals[idx]->name_] = value;
       }
       return sva_clone_subst_(let->let_expr(), &binding);
+}
+
+/* Fold a cycle-delay bound that is a call to, or a bare reference to, a
+   visible let. The declaration-scope expansion supplies typed formals,
+   defaults and nested names; a nonconstant body is a compile error rather
+   than a silently dropped assertion. */
+static int sva_let_delay_value_(const struct vlltype&loc, PExpr*&expr,
+				long&value)
+{
+      if (!expr) return -1;
+      bool found = false;
+      PExpr*expanded = nullptr;
+      perm_string name;
+      if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+	    if (call->receiver_expr() || call->path().package
+		|| call->path().name.size() != 1) return -1;
+	    name = call->path().name.front().name;
+	      /* 11.11: a let form is constant, so every actual is constant even
+		 when the body never reads that formal. */
+	    for (const named_pexpr_t&arg : call->get_parms()) {
+		  long arg_value = 0;
+		  if (arg.parm && (!pform_sva_const_long(arg.parm, arg_value)
+				   || arg_value < 0)) {
+			cerr << loc << ": error: let `" << name << "' used as a "
+			     << "cycle-delay bound requires constant actuals "
+			     << "(IEEE 1800-2017/2023 11.11)." << endl;
+			error_count += 1;
+			return 0;
+		  }
+	    }
+	    expanded = sva_expand_sampled_let_(call, found);
+      } else if (PEIdent*id = dynamic_cast<PEIdent*>(expr)) {
+	    if (id->path().package || id->path().name.size() != 1
+		|| !id->path().name.front().index.empty()) return -1;
+	    name = id->path().name.front().name;
+	    std::vector<named_pexpr_t> no_args;
+	    pform_name_t call_path = id->path().name;
+	    PECallFunction*call = new PECallFunction(call_path, no_args);
+	    FILE_NAME(call, loc);
+	    expanded = sva_expand_sampled_let_(call, found);
+	    delete call;
+      } else {
+	    return -1;
+      }
+      if (!found) return -1;
+      if (!expanded) {
+	    cerr << loc << ": error: let `" << name << "' used as a cycle-delay "
+		 << "bound cannot be expanded with its formals and defaults "
+		 << "(IEEE 1800-2017/2023 11.11, 16.7)." << endl;
+	    error_count += 1;
+	    return 0;
+      }
+      if (!pform_sva_const_long(expanded, value) || value < 0) {
+	    cerr << loc << ": error: let `" << name << "' used as a cycle-delay "
+		 << "bound must be a non-negative constant expression "
+		 << "(IEEE 1800-2017/2023 11.11, 16.7)." << endl;
+	    error_count += 1;
+	    delete expanded;
+	    return 0;
+      }
+      delete expanded;
+      return 1;
 }
 
 /* Capture automatic-operand classification while the parser still has the
@@ -25276,9 +25452,14 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 				       sva_enabled_expr_(loc, inst)));
       }
 
-      body.insert(body.begin(), sva_if_(loc,
+      /* cbAssertionStart is emitted below, between the kill-generation
+	 acknowledgement and the guarded continuation: a reset or kill
+	 issued from this synchronous callback must cancel this tick's
+	 body instead of advancing the attempt that just started
+	 (39.5.1/39.5.3). */
+      Statement*start_stmt = sva_if_(loc,
 	    sva_enabled_expr_(loc, inst),
-	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
 
       auto clear_temporal_state = [&]() -> Statement* {
 	    std::vector<Statement*> clear;
@@ -25295,12 +25476,23 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       full.push_back(sva_kill_reset_stmt_(
 	    loc, inst, r_kill, clear_temporal_state()));
       Statement*core = sva_block_(loc, body);
+      /* Guarded by the acknowledged generation: a canceled attempt may
+	 not advance or reach verdict dispatch on this tick. */
+      core = sva_if_(loc,
+		     sva_kill_generation_current_(loc, inst, r_kill),
+		     core, nullptr);
       if (disable) {
 	    sva_disable_abort_(loc, inst, disable, clear_temporal_state(),
 			       !is_nexttime);
-	    core = sva_if_(loc, disable, clear_temporal_state(), core);
+	    std::vector<Statement*>chain;
+	    chain.push_back(start_stmt);
+	    chain.push_back(core);
+	    full.push_back(new PCondit(disable, clear_temporal_state(),
+				       sva_block_(loc, chain)));
+      } else {
+	    full.push_back(start_stmt);
+	    full.push_back(core);
       }
-      full.push_back(core);
       for (size_t k = 0 ; k < post.size() ; k += 1)
 	    full.push_back(post[k]);
 
@@ -25351,10 +25543,16 @@ static PExpr* sva_proc_batch_count_(const struct vlltype&loc)
 }
 
 /* Load each instance's captures before injecting it. A static
-   `always assert` reaches this through the enabled gate with no instances. */
+   `always assert` reaches this through the enabled gate with no instances.
+   `guard' (when given) is re-evaluated before every batch iteration: a
+   kill or system reset issued from a synchronous callback inside an
+   earlier iteration (e.g. cbAssertionStart) must stop the remaining
+   iterations of the same batch from launching attempts on the canceled
+   generation (39.5.1/39.5.3). */
 static Statement* sva_proc_inject_(const struct vlltype&loc, unsigned inst,
 				   const std::vector<sva_proc_capture_t>*caps,
-				   Statement*inject, perm_string sequence = perm_string())
+				   Statement*inject, perm_string sequence = perm_string(),
+				   PExpr*guard = nullptr)
 {
       perm_string index = sva_make_reg_(loc, inst, "pn", 0, true);
       std::vector<Statement*> one;
@@ -25383,7 +25581,10 @@ static Statement* sva_proc_inject_(const struct vlltype&loc, unsigned inst,
 	    sva_id_(loc, index), sva_num32_(loc, 1))));
       std::vector<Statement*> start;
       start.push_back(sva_assign_(loc, index, sva_num32_(loc, 0)));
-      start.push_back(sva_repeat_(loc, sva_proc_batch_count_(loc), sva_block_(loc, one)));
+      Statement*batch = sva_block_(loc, one);
+      if (guard)
+	    batch = sva_if_(loc, guard, batch, nullptr);
+      start.push_back(sva_repeat_(loc, sva_proc_batch_count_(loc), batch));
       return sva_block_(loc, start);
 }
 
@@ -30064,10 +30265,13 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
       std::vector<Statement*> body;
 	/* cbAssertionStart: an attempt launches every evaluated tick
 	   while this directive is enabled (inside the disable guard, like the
-	   legacy engine). Existing slots continue advancing after $assertoff. */
-      if (!sub && !endpoint)
-	    body.push_back(sva_kill_reset_stmt_(
-		  loc, inst, r_kill, clear_attempt_state()));
+	   legacy engine). Existing slots continue advancing after $assertoff.
+	   The kill-generation acknowledgement for this form moved to the
+	   assembly below: it must run BEFORE cbAssertionStart, and the core
+	   must be guarded by the generation it acknowledged, so a reset or
+	   kill issued from a synchronous assertion callback skips this tick's
+	   injection and verdicts instead of relaunching the attempt that
+	   just started (39.5.1/39.5.3). */
       if (cover && match_action)
 	    body.push_back(sva_assign_(loc, r_match, sva_num32_(loc, 0)));
 
@@ -30223,7 +30427,10 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    else {
 		  if (proc_each)
 			inj = sva_proc_inject_(loc, inst, proc_caps, inj,
-					       slot_dispatch ? sqn : perm_string());
+					       slot_dispatch ? sqn : perm_string(),
+					       r_kill.nil() ? nullptr
+					       : (PExpr*)sva_kill_generation_current_(
+							 loc, inst, r_kill));
 		  body.push_back(endpoint ? inj
 				 : sva_if_(loc, sva_enabled_expr_(loc, inst),
 					   inj, nullptr));
@@ -31122,6 +31329,16 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	   with no reports; history updates outside the guard. */
       std::vector<Statement*> full = sva_captures_then_observed_(
 	    loc, pre, disable, sva_clock_role_t::leading, endpoint);
+	/* The kill-generation acknowledgement runs BEFORE cbAssertionStart
+	   and the core is guarded by the generation it acknowledged: a
+	   reset or kill issued from a synchronous assertion callback (e.g.
+	   cbAssertionStart itself) must cancel the attempt that just
+	   started instead of launching it on the same tick (39.5.1/
+	   39.5.3). The next sampled tick clears the live slots and starts
+	   a fresh attempt. */
+      if (!r_kill.nil())
+	  full.push_back(sva_kill_reset_stmt_(
+			loc, inst, r_kill, clear_attempt_state()));
       if (!endpoint)
 	  full.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
 				 sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
@@ -31129,10 +31346,14 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	  if (disable) {
 	    PCondit*dc = new PCondit(disable, clear_attempt_state(), core);
 	    FILE_NAME(dc, loc);
-	    full.push_back(dc);
-      } else {
-	    full.push_back(core);
+	    core = dc;
       }
+      if (!r_kill.nil())
+	  full.push_back(sva_if_(loc,
+				 sva_kill_generation_current_(loc, inst, r_kill),
+				 core, nullptr));
+      else
+	  full.push_back(core);
       for (size_t i = 0 ; i < post.size() ; i += 1)
 	    full.push_back(post[i]);
 
@@ -36453,7 +36674,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	    delete prop->seq;      // step exprs stolen (nulled) above
 	    delete prop;
 
-	    return sva_block_(loc, body);
+	    Statement*blk = sva_block_(loc, body);
+	    blk->set_expect_stmt();
+	    return blk;
       }
 
 	/* ---- M9-11: inline single-attempt automaton driver ----
@@ -36563,7 +36786,9 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	    delete prop->seq;
       delete prop;
 
-      return sva_block_(loc, body);
+      Statement*blk = sva_block_(loc, body);
+      blk->set_expect_stmt();
+      return blk;
 }
 
 /*
@@ -38006,6 +38231,13 @@ static bool sva_parameter_repeat_try_assertion_(
 	    return cover ? sva_coverage_success_(loc, inst, count)
 			 : sva_publish_success_(loc, inst, r_vac_req, count);
       };
+      /* cbAssertionStart is captured here and emitted between the
+	 kill-generation acknowledgement and the guarded continuation
+	 below, so a reset from this synchronous callback cancels the
+	 attempt that just started instead of advancing it on the same
+	 tick (39.5.1/39.5.3).  Exactly one of the two branches emits
+	 it. */
+      Statement*start_stmt = nullptr;
       if (replay_checker) {
             auto binary = [&](char op, PExpr*a, PExpr*b) -> PExpr* {
                   PExpr*expr = new PEBinary(op, a, b);
@@ -38065,8 +38297,9 @@ static bool sva_parameter_repeat_try_assertion_(
                         index = binary('-', index, number32(1));
                   return sva_index_(loc, r_start_history, index);
             };
-            body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
-                  sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+            start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
+                  sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+            body.push_back(start_stmt);
 
             /* Vacuity is observable before a delayed child could exist.
                Retain only real-time ages that have never matched. */
@@ -38218,8 +38451,9 @@ static bool sva_parameter_repeat_try_assertion_(
                         nullptr));
             }
       }
-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
-			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+      start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
+			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+      body.push_back(start_stmt);
 
 	/* r_cpipe holds one bit for every exact-repetition endpoint whose
 	   consequence window is live. Bits below `lo' are not eligible yet;
@@ -38473,7 +38707,30 @@ static bool sva_parameter_repeat_try_assertion_(
       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
       full.push_back(sva_kill_reset_stmt_(
 	    loc, inst, r_kill, clear_state()));
-      Statement*core = sva_block_(loc, body);
+      /* Split the body around cbAssertionStart: everything after it
+	 runs only while the acknowledged generation is current, so a
+	 reset issued from the start callback cancels this tick's
+	 continuation instead of advancing a canceled attempt
+	 (39.5.1/39.5.3). */
+      size_t split = body.size();
+      if (start_stmt) {
+	    for (size_t i = 0 ; i < body.size() ; i += 1)
+		  if (body[i] == start_stmt) { split = i; break; }
+      }
+      Statement*core;
+      if (start_stmt) {
+	    std::vector<Statement*> pre_body(body.begin(), body.begin() + split);
+	    std::vector<Statement*> post_body(body.begin() + split + 1,
+					      body.end());
+	    std::vector<Statement*>chain(pre_body);
+	    chain.push_back(start_stmt);
+	    chain.push_back(sva_if_(loc,
+		sva_kill_generation_current_(loc, inst, r_kill),
+		sva_block_(loc, post_body), nullptr));
+	    core = sva_block_(loc, chain);
+      } else {
+	    core = sva_block_(loc, body);
+      }
       if (disable) {
 	    PCondit*dc = new PCondit(disable, clear_state(), core);
 	    FILE_NAME(dc, loc);
@@ -38969,8 +39226,13 @@ static bool sva_parameter_consequent_repeat_try_assertion_(
       };
 
       std::vector<Statement*> body;
-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
-            sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+      /* cbAssertionStart is emitted between the kill-generation
+	 acknowledgement and the guarded continuation below, so a reset
+	 from this synchronous callback cancels the attempt that just
+	 started instead of advancing it on the same tick (39.5.1/
+	 39.5.3). */
+      Statement*start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
+            sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
       body.push_back(sva_if_(loc, due(),
             sva_if_(loc, true_sample(r_finish),
                   add(pass_req, sva_num32_(loc, 1)),
@@ -39003,12 +39265,23 @@ static bool sva_parameter_consequent_repeat_try_assertion_(
 
       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
       full.push_back(sva_kill_reset_stmt_(loc, inst, kill, clear()));
-      Statement*core = sva_block_(loc, body);
+      /* Guarded by the acknowledged generation: a canceled attempt may
+	 not advance or reach verdict dispatch on this tick. */
+      Statement*core = sva_if_(loc,
+	    sva_kill_generation_current_(loc, inst, kill),
+	    sva_block_(loc, body), nullptr);
       if (disable) {
-            PCondit*guard = new PCondit(disable, clear(), core);
+            std::vector<Statement*>chain;
+            chain.push_back(start_stmt);
+            chain.push_back(core);
+            PCondit*guard = new PCondit(disable, clear(),
+					sva_block_(loc, chain));
             FILE_NAME(guard, loc);
             full.push_back(guard);
-      } else full.push_back(core);
+      } else {
+            full.push_back(start_stmt);
+            full.push_back(core);
+      }
       full.insert(full.end(), post.begin(), post.end());
       clk->set_statement(sva_block_(loc, full));
       PProcess*checker = pform_make_behavior(IVL_PR_ALWAYS, clk, nullptr);
@@ -39206,10 +39479,13 @@ static bool sva_genvar_delay_try_assertion_(const struct vlltype&loc,
       perm_string r_kill = sva_kill_seen_reg_(loc, inst, 0, init_zero);
 
       std::vector<Statement*> body;
-      body.push_back(sva_kill_reset_stmt_(loc, inst, r_kill,
-	    sva_assign_(loc, pipe, sva_bit_(loc, 0))));
-      body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
-			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+      /* The kill-generation acknowledgement is emitted below, before
+	 cbAssertionStart, and the continuation is guarded by the
+	 generation it acknowledged: a reset from the start callback must
+	 cancel the attempt that just started instead of injecting it on
+	 the same tick (39.5.1/39.5.3). */
+      Statement*start_stmt = sva_if_(loc, sva_enabled_expr_(loc, inst),
+			     sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
 
       std::vector<std::vector<perm_string> > ante_checks(1);
       ante_checks[0].push_back(r_ante);
@@ -39234,13 +39510,23 @@ static bool sva_genvar_delay_try_assertion_(const struct vlltype&loc,
       body.push_back(sva_if_(loc, due, verdict, nullptr));
 
       std::vector<Statement*> full = sva_captures_then_observed_(loc, pre, disable);
-      Statement*core = sva_block_(loc, body);
+      full.push_back(sva_kill_reset_stmt_(loc, inst, r_kill,
+	    sva_assign_(loc, pipe, sva_bit_(loc, 0))));
+      /* Guarded by the acknowledged generation: a canceled attempt may
+	 not be injected or reach verdict dispatch on this tick. */
+      Statement*core = sva_if_(loc,
+	    sva_kill_generation_current_(loc, inst, r_kill),
+	    sva_block_(loc, body), nullptr);
       if (disable) {
 	    Statement*clear = sva_assign_(loc, pipe, sva_bit_(loc, 0));
-	    PCondit*dc = new PCondit(disable, clear, core);
+	    std::vector<Statement*>chain;
+	    chain.push_back(start_stmt);
+	    chain.push_back(core);
+	    PCondit*dc = new PCondit(disable, clear, sva_block_(loc, chain));
 	    FILE_NAME(dc, loc);
 	    full.push_back(dc);
       } else {
+	    full.push_back(start_stmt);
 	    full.push_back(core);
       }
       for (size_t k = 0 ; k < post.size() ; k += 1)
@@ -42177,6 +42463,11 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
       perm_string r_ovf = sva_make_reg_(loc, inst, "ovf", 0);
       init.push_back(sva_assign_(loc, r_ovf, sva_bit_(loc, 0)));
+      /* Index just past the attempt-injection chain: for proc_each the
+	 cbAssertionStart callback runs inside it, so everything after the
+	 chain must be guarded by the acknowledged generation (39.5.1/
+	 39.5.3). */
+      size_t post_inj = (size_t)-1;
 
       auto sweep = [&](std::vector<Statement*>&out) {
 	    for (Statement*s : m.sweep) {
@@ -42213,7 +42504,6 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       perm_string r_kill;
       if (!endpoint) {
 	    r_kill = sva_kill_seen_reg_(loc, inst, 0, init);
-	    body.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
       }
 
 	/* A new attempt every enabled tick, into the first free slot of every
@@ -42260,9 +42550,14 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 		  }
 		  inj = sva_if_(loc, free, sva_block_(loc, take), inj);
 	    }
-	    if (proc_each) inj = sva_proc_inject_(loc, inst, caps, inj, next_seq);
+	    if (proc_each)
+		  inj = sva_proc_inject_(loc, inst, caps, inj, next_seq,
+			r_kill.nil() ? nullptr
+			: (PExpr*)sva_kill_generation_current_(loc, inst,
+							       r_kill));
 	    body.push_back(endpoint ? inj
 			   : sva_if_(loc, sva_enabled_expr_(loc, inst), inj, nullptr));
+	    post_inj = body.size();
       }
       sva_comp_append_(body, m.body);
 	/* 16.12.17: advance the recursion pool and settle its verdicts. */
@@ -42429,8 +42724,13 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       for (size_t d = 0 ; d < m.domains.size() ; d += 1) {
 	    sva_nfa_domain_t&dom = m.domains[d];
 	    std::vector<Statement*> dbody;
-	    if (proc_each)
-		  dbody.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
+	    /* 39.5.1/39.5.3: a kill or system reset cancels every attempt in
+	       the shared composite state. Check the shared generation before
+	       advancing this domain. The first domain to observe a new
+	       generation clears live slots, descendant obligations and
+	       handoff requests together, acknowledges it, and skips its
+	       advance for this event. Completed verdict records awaiting
+	       Reactive dispatch are outside clear_all() and survive. */
 	    sva_comp_append_(dbody, dom.body);
 	    for (Statement*st : m.recompute) {
 		  Statement*c = sva_clone_stmt_(st);
@@ -42446,10 +42746,15 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    if (ddisable) {
 		  PCondit*dc = new PCondit(ddisable, clear_all(), dcore);
 		  FILE_NAME(dc, loc);
-		  dfull.push_back(dc);
-	    } else {
-		  dfull.push_back(dcore);
+		  dcore = dc;
 	    }
+	    if (!r_kill.nil())
+		  dfull.push_back(sva_if_(loc,
+			  sva_kill_generation_current_(loc, inst, r_kill),
+			  dcore,
+			  sva_kill_reset_stmt_(loc, inst, r_kill, clear_all())));
+	    else
+		  dfull.push_back(dcore);
 	    sva_comp_append_(dfull, dom.post);
 	    dom.clk->set_statement(sva_block_(loc, dfull));
 	    PProcess*dp = pform_make_behavior(IVL_PR_ALWAYS, dom.clk, nullptr);
@@ -42459,28 +42764,62 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 
       std::vector<Statement*> full = sva_captures_then_observed_(
 	    loc, m.pre, disable, sva_clock_role_t::leading, endpoint);
+	/* The generation acknowledgement precedes cbAssertionStart and the
+	   core is guarded by it, so a reset issued from a synchronous
+	   assertion callback cancels the attempt that just started instead
+	   of launching it on the same tick (39.5.1/39.5.3). */
+      if (!r_kill.nil())
+	  full.push_back(sva_kill_reset_stmt_(loc, inst, r_kill, clear_all()));
       if (!proc_each && !endpoint)
 	    full.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
 				   sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
+	/* proc_each: cbAssertionStart runs inside the injection chain
+	   above, so a reset issued from that callback must also stop the
+	   post-injection continuation (operand advance, verdict
+	   bookkeeping) on the canceled generation. */
+      if (proc_each && !r_kill.nil() && post_inj < body.size()) {
+	    std::vector<Statement*> head(body.begin(), body.begin() + post_inj);
+	    std::vector<Statement*> tail(body.begin() + post_inj, body.end());
+	    head.push_back(sva_if_(loc,
+		sva_kill_generation_current_(loc, inst, r_kill),
+		sva_block_(loc, tail), nullptr));
+	    body = head;
+      }
       Statement*core = sva_block_(loc, body);
       if (disable) {
 	    Statement*disabled = clear_all();
 	    if (proc_each) {
 		  std::vector<Statement*> report;
 		  report.push_back(sva_report_stmt_(loc, inst, SVA_CB_START));
-		  report.push_back(sva_if_(loc, sva_not_(loc, sva_proc_is_static_(loc)),
-			sva_report_stmt_(loc, inst, SVA_CB_DISABLED_EVAL), nullptr));
-		  Statement*batch = sva_repeat_(loc, sva_proc_batch_count_(loc),
-						 sva_block_(loc, report));
+		  Statement*disabled_report = sva_if_(loc,
+			sva_not_(loc, sva_proc_is_static_(loc)),
+			sva_report_stmt_(loc, inst, SVA_CB_DISABLED_EVAL), nullptr);
+		  if (!r_kill.nil())
+			disabled_report = sva_if_(loc,
+			      sva_kill_generation_current_(loc, inst, r_kill),
+			      disabled_report, nullptr);
+		  report.push_back(disabled_report);
+		  Statement*one = sva_block_(loc, report);
+		  if (!r_kill.nil())
+			one = sva_if_(loc,
+			      sva_kill_generation_current_(loc, inst, r_kill),
+			      one, nullptr);
+		  Statement*batch = sva_repeat_(loc, sva_proc_batch_count_(loc), one);
 		  disabled = sva_block_(loc, {disabled,
 			sva_if_(loc, sva_enabled_expr_(loc, inst), batch, nullptr)});
 	    }
 	    PCondit*dc = new PCondit(disable, disabled, core);
 	    FILE_NAME(dc, loc);
-	    full.push_back(dc);
-      } else {
-	    full.push_back(core);
+	    core = dc;
       }
+	/* Guarded by the acknowledged generation: a canceled attempt may
+	   not reach verdict dispatch or injection on this tick. */
+      if (!r_kill.nil())
+	  full.push_back(sva_if_(loc,
+			  sva_kill_generation_current_(loc, inst, r_kill),
+			  core, nullptr));
+      else
+	  full.push_back(core);
       sva_comp_append_(full, m.post);
       if (disable) sva_disable_abort_(loc, inst, disable, clear_all());
       for (long k = 0 ; k < K ; k += 1)
@@ -42560,7 +42899,9 @@ static struct {
 } sva_held_assertion_;
 static unsigned sva_proc_assertion_id_ = 0;
 
-void pform_sva_hold_assertion(const struct vlltype&loc, sva_property_t*prop,
+void pform_sva_hold_assertion(const struct vlltype&loc,
+			      const struct vlltype&end_loc,
+			      sva_property_t*prop,
 			      Statement*fail_stmt, Statement*pass_stmt,
 			      int kind)
 {
@@ -42568,6 +42909,12 @@ void pform_sva_hold_assertion(const struct vlltype&loc, sva_property_t*prop,
       assert(!sva_held_assertion_.held);
       sva_held_assertion_.held = true;
       sva_held_assertion_.loc = loc;
+	/* IEEE 1800-2023 39.3.2 source range: first_* come from the assertion
+	   keyword, last_* from the end of the assertion item. */
+      if (end_loc.last_line > 0)
+	    sva_held_assertion_.loc.last_line = end_loc.last_line;
+      if (end_loc.last_col > 0)
+	    sva_held_assertion_.loc.last_col = end_loc.last_col;
       sva_held_assertion_.prop = prop;
       sva_held_assertion_.fail_stmt = fail_stmt;
       sva_held_assertion_.pass_stmt = pass_stmt;
@@ -42650,6 +42997,27 @@ static const std::list<PGate*>& sva_scope_gates_(LexicalScope*scope)
 {
       if (PGenerate*gen = dynamic_cast<PGenerate*>(scope)) return gen->gates;
       return dynamic_cast<Module*>(scope)->get_gates();
+}
+
+/* IEEE 1800-2017/2023 17.2, 17.3, 16.8.1 and 16.9.2: a checker's
+   sequence-typed formal follows the same restriction as a property's
+   sequence formal -- it may not be the operand of a goto `[->]' or
+   nonconsecutive `[=]' repetition, regardless of the corresponding actual
+   argument, because a sequence_expr may not be written in that position.
+   A bare name is only checked when it resolves to the formal: a scope
+   between the assertion and the checker that declares the name again
+   shadows it. */
+static void sva_check_checker_sequence_formal_abbrev_(
+      const struct vlltype&loc, const sva_property_t*prop)
+{
+      if (!prop || !pform_module_is_checker()) return;
+      Module*checker = pform_cur_module.front();
+      std::set<perm_string> sequence_formals;
+      for (Module::port_t*port : checker->ports)
+	    if (port->assertion_kind
+		== Module::port_t::AssertionKind::SEQUENCE)
+		  sequence_formals.insert(port->name);
+      sva_check_sequence_formal_abbrev_(loc, sequence_formals, prop, checker);
 }
 
 /* Called before a static concurrent assertion is lowered: inside a checker,
@@ -43087,6 +43455,8 @@ Statement* pform_sva_release_assertion(bool procedural)
       sva_held_assertion_.held = false;
       const struct vlltype loc = sva_held_assertion_.loc;
       if (!procedural) {
+	    sva_check_checker_sequence_formal_abbrev_(loc,
+						      sva_held_assertion_.prop);
 	    sva_checker_items_t*items = sva_checker_keep_template_(loc);
 	    if (sva_checker_defer_sequence_assertion_(loc)) return nullptr;
 	    pform_make_assertion(loc, sva_held_assertion_.prop,
@@ -43509,7 +43879,7 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 			delete pass;
 			continue;
 		  }
-		  pform_sva_hold_assertion(t.loc, prop, fail, pass, t.kind);
+		  pform_sva_hold_assertion(t.loc, t.loc, prop, fail, pass, t.kind);
 		  pform_sva_set_assertion_label(t.label.nil() ? nullptr
 						: t.label.str());
 		  Statement*queue = pform_sva_release_assertion(true);
@@ -45975,26 +46345,29 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       if (track_failure_age || steps_ok)
 	    full.push_back(sva_clock_stmt_(loc, inst));
       if (!endpoint) {
-	    Statement*sync_kill = sva_kill_reset_stmt_(
-		  loc, inst, r_kill, clear_attempt_state());
+	    /* The generation acknowledgement precedes cbAssertionStart and
+	       the core below is guarded by it: a reset issued from a
+	       synchronous assertion callback cancels the attempt that just
+	       started instead of launching it on the same tick. */
+	    full.push_back(sva_kill_reset_stmt_(
+		  loc, inst, r_kill, clear_attempt_state()));
 	    if (step_wait) {
-		  full.push_back(sync_kill);
-		    /* Off during a callback affects only subsequent attempts. */
+		  /* Off during a callback affects only subsequent attempts. */
 		  full.push_back(sva_assign_(loc, r_launch, sva_enabled_expr_(loc, inst)));
-	    } else {
-		  body.insert(body.begin(), sync_kill);
 	    }
 	    full.push_back(sva_if_(loc, launch(),
 				   sva_report_stmt_(loc, inst, SVA_CB_START), nullptr));
       }
       Statement*core = sva_block_(loc, body);
-      if (step_wait) {
+      if (!endpoint) {
 	      /* START or a step callback can kill/reset the checker. In
 		 that case no canceled attempt may reach verdict dispatch. */
-	    wait_steps.push_back(sva_if_(loc,
+	    if (step_wait)
+	      wait_steps.push_back(sva_if_(loc,
 		  sva_kill_generation_current_(loc, inst, r_kill), core, nullptr));
 	    core = sva_if_(loc, sva_kill_generation_current_(loc, inst, r_kill),
-			   sva_block_(loc, wait_steps), nullptr);
+			   step_wait ? (Statement*)sva_block_(loc, wait_steps)
+			   : core, nullptr);
       }
       if (disable) {
 	    std::vector<Statement*> disabled;

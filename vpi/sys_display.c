@@ -91,7 +91,22 @@ struct strobe_cb_info {
       vpiHandle*items;
       unsigned nitems;
       unsigned fd_mcd;
+	/* Per-argument roles from the compiler ('f' format literal, 's' string
+	 * value, 'v' ordinary value), or null for an untagged call
+	 * (IEEE 1800-2017/2023 21.2.1). */
+      char*roles;
+	/* The file variants consume their descriptor before the item array is
+	 * built, so their roles start one argument later. */
+      unsigned roles_base;
 };
+
+static char display_role_at(const struct strobe_cb_info*info, unsigned idx)
+{
+      if (!info->roles) return 0;
+      idx += info->roles_base;
+      if (strlen(info->roles) <= idx) return 0;
+      return info->roles[idx];
+}
 
 /*
  * The number of decimal digits needed to represent a
@@ -908,6 +923,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
         PLI_INT32 type = vpi_get(vpiType, arg);
         char *owned_string = 0;
         int is_integral = 0;
+        int is_string_const = 0;
         switch (type) {
           case vpiConstant:
           case vpiParameter: {
@@ -916,6 +932,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
                           || const_type == vpiOctConst
                           || const_type == vpiDecConst
                           || const_type == vpiHexConst;
+            is_string_const = const_type == vpiStringConst;
             break;
           }
           case vpiSysFuncCall: {
@@ -1009,10 +1026,12 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           if (width == -1) {
             /* If all we have is a leading zero then we want a zero width. */
             if (ld_zero == 1) width = 0;
-            /* Integral %s values have already had leading zero bytes removed
-               by the VPI string conversion. Do not reintroduce them as field
+            /* Integral and string %s values have already had leading zero
+               bytes removed by the VPI string conversion (21.2.1.7: leading
+               zeros are never printed). Do not reintroduce them as field
                padding when the format does not specify a width. */
-            else if (is_integral) width = strlen(value.value.str);
+            else if (is_integral || is_string_const)
+              width = strlen(value.value.str);
             /* Otherwise if a width was not given, use the value width. */
             else width = (vpi_get(vpiSize, info->items[*idx])+7) / 8;
           }
@@ -1401,16 +1420,26 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
   for  (idx = 0; idx < info->nitems; idx += 1) {
     vpiHandle item = info->items[idx];
 
+    char role = display_role_at(info, idx);
+
     switch (vpi_get(vpiType, item)) {
 
       case vpiConstant:
       case vpiParameter:
-        if (vpi_get(vpiConstType, item) == vpiStringConst) {
+        if (vpi_get(vpiConstType, item) == vpiStringConst
+            && (role == 'f' || role == 0)) {
           value.format = vpiStringVal;
           vpi_get_value(item, &value);
           fmt = strdup(value.value.str);
           width = get_format(&result, fmt, info, &idx);
           free(fmt);
+        } else if (vpi_get(vpiConstType, item) == vpiStringConst
+                   && role == 's') {
+	      /* A string value is data, not a format string. */
+          value.format = vpiStringVal;
+          vpi_get_value(item, &value);
+          result = strdup(value.value.str);
+          width = strlen(result);
         } else if (vpi_get(vpiConstType, item) == vpiRealConst) {
           value.format = vpiRealVal;
           vpi_get_value(item, &value);
@@ -1475,14 +1504,20 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
         memcpy(rtn+size-1, buf, width);
         break;
 
-       /* Process string variables like string constants: interpret
-	  the contained strings like format strings. */
+       /* A string variable is a value, not a source format string
+	  (IEEE 1800-2017/2023 21.2.1). Untagged VVP keeps the historical
+	  format interpretation. */
       case vpiStringVar:
 	value.format = vpiStringVal;
 	vpi_get_value(item, &value);
-	fmt = strdup(value.value.str);
-	width = get_format(&result, fmt, info, &idx);
-	free(fmt);
+	if (role == 0 || role == 'f') {
+	  fmt = strdup(value.value.str);
+	  width = get_format(&result, fmt, info, &idx);
+	  free(fmt);
+	} else {
+	  result = strdup(value.value.str);
+	  width = strlen(result);
+	}
         rtn = realloc(rtn, (size+width)*sizeof(char));
         memcpy(rtn+size-1, result, width);
         free(result);
@@ -1739,6 +1774,11 @@ static PLI_INT32 sys_display_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
       info.lineno = (int)vpi_get(vpiLineNo, callh);
       info.default_format = get_default_format(name);
       info.scope = scope;
+      {
+	    const char*roles = vpi_get_str(_vpiDisplayRoles, callh);
+	    info.roles = roles ? strdup(roles) : 0;
+	    info.roles_base = name[1] == 'f' ? 1 : 0;
+      }
       array_from_iterator(&info, argv);
 
 	/* Because %u and %z may put embedded NULL characters into the
@@ -1812,6 +1852,7 @@ static PLI_INT32 strobe_cb(p_cb_data cb)
 
       free(info->filename);
       free(info->items);
+      free(info->roles);
       free(info);
       return 0;
 }
@@ -1859,6 +1900,11 @@ static PLI_INT32 sys_strobe_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       info->lineno = (int)vpi_get(vpiLineNo, callh);
       info->default_format = get_default_format(name);
       info->scope= scope;
+      {
+	    const char*roles = vpi_get_str(_vpiDisplayRoles, callh);
+	    info->roles = roles ? strdup(roles) : 0;
+	    info->roles_base = name[1] == 'f' ? 1 : 0;
+      }
       array_from_iterator(info, argv);
 
       timerec.type = vpiSimTime;
@@ -2036,6 +2082,12 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       monitor->strobe.default_format = get_default_format(name);
       monitor->strobe.scope = scope;
       monitor->strobe.fd_mcd = fd_mcd;
+      {
+	    const char*roles = vpi_get_str(_vpiDisplayRoles, callh);
+	    free(monitor->strobe.roles);
+	    monitor->strobe.roles = roles ? strdup(roles) : 0;
+	    monitor->strobe.roles_base = name[1] == 'f' ? 1 : 0;
+      }
 
 	/* Attach callbacks to all the parameters that might change. */
       monitor->callbacks = calloc(monitor->strobe.nitems, sizeof(vpiHandle));
@@ -2072,6 +2124,17 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		       changes value too (IEEE 1800 21.2.3). */
 		  cb.obj = monitor->strobe.items[idx];
 		  monitor->callbacks[idx] = vpi_register_cb(&cb);
+		  break;
+
+		case vpiUnionVar:
+		    /* A whole unpacked tagged-union value changes on any tag or
+		       active-payload update (IEEE 1800 21.2.3). Untagged and
+		       packed unions keep their display-only path. */
+		  if (vpi_get(vpiPacked, monitor->strobe.items[idx]) == 0
+		      && vpi_get(vpiTagged, monitor->strobe.items[idx])) {
+			cb.obj = monitor->strobe.items[idx];
+			monitor->callbacks[idx] = vpi_register_cb(&cb);
+		  }
 		  break;
 
 	    }
@@ -2264,6 +2327,9 @@ static PLI_INT32 sys_swrite_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   info.lineno = (int)vpi_get(vpiLineNo, callh);
   info.default_format = get_default_format(name);
   info.scope = scope;
+  /* String-output activation carries roles in a dependent change. */
+  info.roles = 0;
+  info.roles_base = 0;
   array_from_iterator(&info, argv);
 
   /* Because %u and %z may put embedded NULL characters into the returned
@@ -2361,6 +2427,8 @@ static PLI_INT32 sys_sformat_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   info.lineno = (int)vpi_get(vpiLineNo, callh);
   info.default_format = get_default_format(name);
   info.scope = scope;
+  info.roles = 0;
+  info.roles_base = 0;
   array_from_iterator(&info, argv);
   idx = -1;
   size = get_format(&result, fmt, &info, &idx);
@@ -2751,6 +2819,8 @@ static PLI_INT32 sys_severity_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       info.lineno = (int)vpi_get(vpiLineNo, callh);
       info.default_format = vpiDecStrVal;
       info.scope = scope;
+      info.roles = 0;
+      info.roles_base = 0;
       array_from_iterator(&info, argv);
 
       vpi_printf("%s: %s:%d: ", sstr, info.filename, info.lineno);

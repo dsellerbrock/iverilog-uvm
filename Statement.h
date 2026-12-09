@@ -126,6 +126,16 @@ class Statement : virtual public LineInfo {
       virtual bool detached_fork_refs_name(perm_string name) const;
 
       std::map<perm_string,PExpr*> attributes;
+
+	// IEEE 1800-2017 16.17 / 2023 16.17: this statement is the lowered
+	// form of a procedural `expect' statement. VPI exposes the lowered
+	// block as vpiExpectStmt (IEEE 1800-2017 37.73) instead of a plain
+	// vpiBegin; the flag rides through elaboration to the VPI metadata.
+      void set_expect_stmt() { expect_stmt_ = true; }
+      bool is_expect_stmt() const { return expect_stmt_; }
+
+    private:
+      bool expect_stmt_ = false;
 };
 
 /*

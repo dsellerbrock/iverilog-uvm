@@ -1,0 +1,2 @@
+issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold
+issue3092_source_range_2023 normal,-g2023 issue3092_source_range.c issue3092_source_range_2023.gold

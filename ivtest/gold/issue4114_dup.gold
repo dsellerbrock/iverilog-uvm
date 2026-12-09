@@ -1,0 +1,4 @@
+./ivltests/issue4114/dup_src.v:8: error: 'bus' has already been declared in this scope.
+./ivltests/issue4114/dup_src.v:4:      : It was declared here as an interface.
+./ivltests/issue4114/dup_src.v:10: error: Module bus was already declared here: ./ivltests/issue4114/dup_src.v:4
+

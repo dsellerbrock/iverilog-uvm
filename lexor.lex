@@ -77,16 +77,72 @@ extern bool pform_in_task_function_scope();
    innermost brackets around it). */
 static int lexor_token_ordinal = 0;
 
+/* Real 1-based source columns, kept separately from the ordinal-bearing
+   column fields above.  A token whose text was assembled with yymore()
+   (string and line-comment bodies) or remapped by a source-line directive
+   has no faithful column, so tracking resumes at the next physical
+   newline. */
+static int lexor_column = 1;
+static bool lexor_column_known = false;
+
+/* A REJECT'ed rule runs YY_USER_ACTION again for the same token start.  The
+   column scan must not advance twice for it, so remember where the current
+   token started and restore that before measuring the replacement match. */
+static const char*lexor_attempt_text = 0;
+static int lexor_attempt_line = 0;
+static int lexor_attempt_column = 1;
+static bool lexor_attempt_known = false;
+
+static void lexor_update_columns(void)
+{
+      /* A REJECT'ed rule or a yymore() continuation starts a new match at
+	 the same text, so measure from where that attempt began rather than
+	 from an already advanced column. */
+      if (lexor_attempt_text == yytext
+	  && lexor_attempt_line == yylloc.first_line) {
+	    lexor_column = lexor_attempt_column;
+	    lexor_column_known = lexor_attempt_known;
+      } else {
+	    lexor_attempt_text = yytext;
+	    lexor_attempt_line = yylloc.first_line;
+	    lexor_attempt_column = lexor_column;
+	    lexor_attempt_known = lexor_column_known;
+      }
+      bool spans_lines = memchr(yytext, '\n', yyleng) != 0;
+      bool ends_newline = yyleng > 0 && yytext[yyleng-1] == '\n';
+      if (lexor_column_known && !spans_lines) {
+	    yylloc.first_col = lexor_column;
+	    yylloc.last_col = lexor_column + (int)yyleng - 1;
+	    lexor_column += (int)yyleng;
+      } else {
+	    yylloc.first_col = yylloc.last_col = -1;
+	    lexor_column_known = false;
+      }
+      if (ends_newline) {
+	    lexor_column = 1;
+	    lexor_column_known = true;
+	    lexor_attempt_text = 0;
+      }
+}
+
 # define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; } while (0);
 # define YY_USER_ACTION do { \
       if (pending_source_close_token) { \
             int token__ = pending_source_close_token; \
             pending_source_close_token = 0; \
             yyless(0); \
+            lexor_column_known = false; \
+            yylloc.first_col = yylloc.last_col = -1; \
             return token__; \
       } \
+      bool remapped__ = pending_source_location; \
       apply_pending_source_location(); \
+      if (remapped__) lexor_column_known = false; \
       yylloc.first_column = yylloc.last_column = ++lexor_token_ordinal; \
+      /* Tokens do not span source lines; empty rules inherit last_line\
+	 from the preceding symbol, so keep it meaningful. */ \
+      yylloc.last_line = yylloc.first_line; \
+      lexor_update_columns(); \
 } while (0);
 # define yylval VLlval
 
@@ -181,6 +237,8 @@ static void apply_pending_source_location()
       pending_source_location = false;
       pending_source_file = nullptr;
       pending_source_line = 0;
+      /* The physical text no longer maps to these columns. */
+      lexor_column_known = false;
 }
 
 verinum*make_unsized_binary(const char*txt);
@@ -345,6 +403,8 @@ TU [munpf]
 			 * the input stream.
 			 */
 			yyless(1);
+			if (lexor_column_known)
+			      lexor_column -= (int)yyleng - 1;
 			return yytext[0];
 		}
 "*>" { return K_SG; }
@@ -1972,6 +2032,7 @@ static void line_directive()
 	/* Now we can assign the new values to yyloc. */
       yylloc.text = set_file_name(buf);
       yylloc.first_line = lineno;
+      lexor_column_known = false;
 }
 
 /*
@@ -2077,6 +2138,7 @@ static bool line_directive2()
 
 	  yylloc.text = next_file;
 	  yylloc.first_line = lineno-1;
+	  lexor_column_known = false;
 	  return false;
 }
 
@@ -2113,6 +2175,9 @@ void reset_lexor()
 	    yyrestart(vl_input);
       BEGIN(0);
       yylloc.first_line = 1;
+      lexor_column = 1;
+      lexor_column_known = true;
+      lexor_attempt_text = 0;
 
 	/* Announce the first file name. */
       yylloc.text = set_file_name(strdupnew(vl_file.c_str()));

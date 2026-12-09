@@ -1,0 +1,4 @@
+// IEEE 1800-2023 33.3.1: libraries a and b each hold an interface
+// named bus (issue #4114, part 1/4 of #3421).
+library a a_bus.v;
+library b b_bus.v;

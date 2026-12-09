@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4414_pattern_controls_2017.v:24: $finish called at 0 (1s)

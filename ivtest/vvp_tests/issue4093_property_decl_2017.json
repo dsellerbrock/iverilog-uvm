@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4093_property_decl.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4093_property_decl"
+  ],
+  "vpi-modules": [
+    "issue4093_property_decl_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4093_property_decl.c"
+  ],
+  "output-contains": [
+    "PASSED (36 checks)"
+  ]
+}

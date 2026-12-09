@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4338_supply_start_value.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4338_supply_start_value"],
+  "gold": "issue4338_supply_start_value"
+}

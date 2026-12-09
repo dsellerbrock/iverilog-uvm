@@ -471,6 +471,168 @@ void vvp_fun_buft::recv_vec8(vvp_net_ptr_t ptr, const vvp_vector8_t&bit)
       ptr.ptr()->send_vec8(bit);
 }
 
+/*
+ * The undelayed two-state assignment driver (IEEE 1800-2017/2023
+ * 4.9.1, 6.8 Table 6-7, 9.4.2). See the class comment in logic.h.
+ */
+vvp_fun_bufz_t0::vvp_fun_bufz_t0(unsigned str0, unsigned str1)
+: drive0_(str0), drive1_(str1)
+{
+      net_ = 0;
+      count_functors_logic += 1;
+}
+
+vvp_fun_bufz_t0::~vvp_fun_bufz_t0()
+{
+}
+
+void vvp_fun_bufz_t0::queue_preload_delivery_()
+{
+      if (have_pending_)
+	    return;
+      have_pending_ = true;
+	/* Queue on the time-zero ACTIVE queue even when the value arrives
+	   before the simulation starts (design load or a cbEndOfCompile
+	   callback), so the delivery can never run on the pre-simulation
+	   initialization list ahead of the cbStartOfSimulation callbacks
+	   (IEEE 1800-2017/2023 4.9.1 preload staging). */
+      schedule_active_event(this);
+}
+
+/* Deliver a full-width value. With a non-default drive strength the
+   value goes out as a vector8 carrying that strength, so resolved nets
+   resolve contention correctly (Table 6-7). */
+void vvp_fun_bufz_t0::emit_(vvp_net_t*net, const vvp_vector4_t&val)
+{
+      if (drive0_ == 6 && drive1_ == 6)
+	    net->send_vec4(val, 0);
+      else
+	    net->send_vec8(vvp_vector8_t(val, drive0_, drive1_));
+}
+
+
+void vvp_fun_bufz_t0::recv_vec4(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
+                                vvp_context_t)
+{
+      if (ptr.port() != 0)
+	    return;
+
+      if (net_ == 0)
+	    net_ = ptr.ptr();
+
+      if (schedule_time_zero_preload_window()
+	  || schedule_in_start_of_sim_callbacks()) {
+	    /* Preload staging: retain the value (the default 0 of an
+	       uninitialized variable included) and queue exactly one
+	       Active delivery at time zero. The staging window covers the
+	       design-load initialization events and the cbStartOfSimulation
+	       callbacks, both before the first Active delivery (IEEE
+	       1800-2017/2023 4.9.1). */
+	    if (!staged_)
+		  staged_.reset(new vvp_vector4_t(bit));
+	    else
+		  *staged_ = bit;
+	    queue_preload_delivery_();
+	    return;
+      }
+
+      /* A real change in the Active region: deliver the current
+	 value through the ordinary path and retire the pending
+	 staged delivery so it cannot overwrite the live value. */
+      have_pending_ = false;
+      delivered_.reset(new vvp_vector4_t(bit));
+      emit_(ptr.ptr(), bit);
+}
+
+void vvp_fun_bufz_t0::recv_vec4_pv(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
+                                   unsigned base, unsigned vwid,
+                                   vvp_context_t)
+{
+      if (ptr.port() != 0)
+	    return;
+
+      assert(base + bit.size() <= vwid);
+      if (net_ == 0)
+	    net_ = ptr.ptr();
+
+      if (schedule_time_zero_preload_window()
+	  || schedule_in_start_of_sim_callbacks()) {
+	    /* Partial preload: stage into the full-width slice, then
+	       queue exactly one Active delivery of the whole vector;
+	       the staging window covers cbStartOfSimulation too. */
+	    if (!staged_)
+		  staged_.reset(new vvp_vector4_t(vwid, BIT4_Z));
+	    else if (staged_->size() < vwid)
+		  staged_->resize(vwid);
+	    staged_->set_vec(base, bit);
+	    queue_preload_delivery_();
+	    return;
+      }
+
+      /* A real partial change in Active: retire the pending staged
+	 delivery so it cannot overwrite the live value, merge the slice
+	 into the most complete known full-width state, and deliver the
+	 current whole value through the ordinary path. Delivering only
+	 the slice would strand the other staged bits undelivered. */
+      have_pending_ = false;
+      vvp_vector4_t full;
+      if (staged_ && staged_->size() == vwid)
+	    full = *staged_;
+      else if (delivered_ && delivered_->size() == vwid)
+	    full = *delivered_;
+      else
+	    full = vvp_vector4_t(vwid, BIT4_Z);
+      full.set_vec(base, bit);
+      delivered_.reset(new vvp_vector4_t(full));
+      emit_(ptr.ptr(), full);
+}
+
+void vvp_fun_bufz_t0::recv_real(vvp_net_ptr_t ptr, double bit,
+                                vvp_context_t)
+{
+      if (ptr.port() != 0)
+	    return;
+
+      if (net_ == 0)
+	    net_ = ptr.ptr();
+
+      /* A real value cannot come from a two-state variable; keep the
+	 ordinary pass-through behavior, retiring any staged delivery. */
+      have_pending_ = false;
+      ptr.ptr()->send_real(bit, 0);
+}
+
+void vvp_fun_bufz_t0::recv_vec8(vvp_net_ptr_t ptr, const vvp_vector8_t&bit)
+{
+      /* The input may be delivered as a strength-carrying vector8 when
+	 it comes through a resolution/pad funnel; extract its four-state
+	 value and continue through the vector4 path so preload staging and
+	 delivery are identical. */
+      vvp_vector4_t val (bit.size());
+      for (unsigned idx = 0 ;  idx < val.size() ;  idx += 1)
+	    val.set_bit(idx, bit.value(idx).value());
+      recv_vec4(ptr, val, 0);
+}
+
+bool vvp_fun_bufz_t0::delivered_value(vvp_vector4_t&val) const
+{
+      if (delivered_) {
+	    val = *delivered_;
+	    return true;
+      }
+      return false;
+}
+
+void vvp_fun_bufz_t0::run_run()
+{
+      if (!have_pending_ || !net_ || !staged_)
+	    return;
+      have_pending_ = false;
+
+      delivered_.reset(new vvp_vector4_t(*staged_));
+      emit_(net_, *staged_);
+}
+
 vvp_fun_muxr::vvp_fun_muxr()
 : a_(0.0), b_(0.0)
 {
@@ -939,6 +1101,14 @@ void compile_functor(char*label, char*type, unsigned width,
 
       } else if (strcmp(type, "BUFZ") == 0) {
 	    obj = new vvp_fun_bufz();
+
+      } else if (strcmp(type, "BUFZT0") == 0) {
+	    /* The two-state assignment driver carries its own drive
+	       strength and emits vector8 deliveries itself, so no
+	       separate strength wrapper is needed (or wanted): the label
+	       stays on the delivering functor for VPI. */
+	    obj = new vvp_fun_bufz_t0(ostr0, ostr1);
+	    strength_aware = true;
 
       } else if (strcmp(type, "MUXR") == 0) {
 	    obj = new vvp_fun_muxr;

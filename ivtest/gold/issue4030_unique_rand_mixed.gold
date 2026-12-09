@@ -1,0 +1,2 @@
+./ivltests/issue4030_unique_rand_mixed.v:8: error: unique group member 'q' is a rand dynamic array or queue beside other operands; solving its elements is not yet implemented (IEEE 1800-2017 18.5.5 / 1800-2023 18.5.4).
+1 error(s) during elaboration.

@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4310_checker_seq_formal_rep_ce.v",
+  "iverilog-args": ["-g2023", "-gassertions", "-s", "issue4310_top"],
+  "gold": "issue4310_checker_seq_formal_rep_ce"
+}

@@ -1,0 +1,12 @@
+{
+    "type": "CE",
+    "source": "issue4114/issue4114_duplib_2023.v",
+    "iverilog-args": [
+        "-g2023",
+        "--libmap=ivltests/issue4114/lib_dup.map",
+        "-livltests/issue4114/a_bus.v",
+        "-livltests/issue4114/b_bus.v",
+        "-livltests/issue4114/dup_b_bus.v"
+    ],
+    "gold": "issue4114_duplib"
+}

@@ -493,8 +493,9 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		cp += len + 2;
 		bool inner_named = *cp == 'N';
 		bool inner_time = *cp == 'T';
+		bool inner_builtin = *cp == 'A';
 		vpiHandle type = parse_vartype(cp, width, missing);
-		if (type && inner_time)
+		if (type && (inner_time || inner_builtin))
 		      return new __vpiTypespecAlias(name, type);
 		if (type && inner_named && type->vpi_get_str(vpiName))
 		      return new __vpiTypespecAlias(name, type);
@@ -513,6 +514,43 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		if (signed_flag) ++cp;
 		width = 64;
 		return new __vpiVectorTypespec(vpiTimeTypespec, 63, 0, signed_flag);
+	  }
+	  case 'A': {
+		/* A<vpitype>:<width>:<signed> -- a declared built-in atom. The
+		   kind must match the width so a corrupt string is rejected. */
+		long code = strtol(cp + 1, &end, 10);
+		if (end == cp + 1 || *end != ':') return 0;
+		cp = end + 1;
+		long size = strtol(cp, &end, 10);
+		if (end == cp || *end != ':' || size <= 0 || size > INT_MAX)
+		      return 0;
+		cp = end + 1;
+		if (*cp != '0' && *cp != '1') return 0;
+		bool signed_flag = *cp == '1';
+		cp += 1;
+		width = size;
+		switch (code) {
+		  case vpiIntTypespec:
+			if (size != 32) return 0;
+			return vpip_make_builtin_typespec(vpiIntTypespec);
+		  case vpiIntegerTypespec:
+			if (size != 32) return 0;
+			break;
+		  case vpiByteTypespec:
+			if (size != 8) return 0;
+			break;
+		  case vpiShortIntTypespec:
+			if (size != 16) return 0;
+			break;
+		  case vpiLongIntTypespec:
+			if (size != 64) return 0;
+			break;
+		  default:
+			return 0;
+		}
+		return new __vpiVectorTypespec(static_cast<int>(code),
+					       static_cast<int>(size) - 1, 0,
+					       signed_flag);
 	  }
 	  case 'V':
 	  case 'B': {

@@ -1,0 +1,7 @@
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:23: error: Unable to bind wire/reg/memory `g.sig' in `issue4170_case'
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:23: error: Unable to elaborate this case expression.
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:42: error: Unable to bind wire/reg/memory `g.sig' in `issue4170_for_init.$unm_blk_2'
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:34: error: Unable to bind wire/reg/memory `g.sig' in `issue4170_for_test.$unm_blk_1'
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:10: error: Unable to bind wire/reg/memory `g.sig' in `issue4170_if'
+./ivltests/issue4170_uninstantiated_generate_ref_fail.v:52: error: Unable to bind wire/reg/memory `inner.sig' in `issue4170_nested'
+Elaboration failed

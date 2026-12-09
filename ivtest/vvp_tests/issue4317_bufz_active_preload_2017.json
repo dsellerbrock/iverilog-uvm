@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4317_bufz_active_preload.v",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue4317_bufz_active_preload"
+}

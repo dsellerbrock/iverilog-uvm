@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4016_net_typespec.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4016_net_typespec_2017"],
+  "vpi-sources": ["vpi/issue4016_net_typespec.c"],
+  "gold": "issue4016_net_typespec"
+}

@@ -20,6 +20,12 @@
 
 issue1268_vpi_import_2017 normal,-g2017 issue1268_vpi_import.c issue1268_vpi_import_2017.gold
 issue1268_vpi_import_2023 normal,-g2023 issue1268_vpi_import.c issue1268_vpi_import_2023.gold
+issue4091_property_decl_2017 normal,-g2017,-s,issue4091_property_decl issue4091_property_decl.c issue4091_property_decl_2017.gold
+issue4091_property_decl_2023 normal,-g2023,-s,issue4091_property_decl issue4091_property_decl.c issue4091_property_decl_2023.gold
+issue4093_property_decl_2017 normal,-g2017,-s,issue4093_property_decl issue4093_property_decl.c issue4093_property_decl_2017.gold
+issue4093_property_decl_2023 normal,-g2023,-s,issue4093_property_decl issue4093_property_decl.c issue4093_property_decl_2023.gold
+issue4079_clocking_vpi_2017 normal,-g2017,-s,issue4079_clocking_vpi issue4079_clocking_vpi.c issue4079_clocking_vpi_2017.gold
+issue4079_clocking_vpi_2023 normal,-g2023,-s,issue4079_clocking_vpi issue4079_clocking_vpi.c issue4079_clocking_vpi_2023.gold
 issue3052_vpi_variable_attribute_2017 normal,-g2017,-s,top issue3052_vpi_variable_attribute.c issue3052_vpi_variable_attribute_2017.gold
 issue3052_vpi_variable_attribute_2023 normal,-g2023,-s,top issue3052_vpi_variable_attribute.c issue3052_vpi_variable_attribute_2023.gold
 issue3403_vpi_charge_strength_2017 normal,-g2017,-s,top issue3403_vpi_charge_strength.c issue3403_vpi_charge_strength_2017.gold
@@ -28,6 +34,8 @@ issue3178_vpi_port_bit_conn_2017 normal,-g2017,-s,top issue3178_vpi_port_bit_con
 issue3178_vpi_port_bit_conn_2023 normal,-g2023,-s,top issue3178_vpi_port_bit_conn.c issue3178_vpi_port_bit_conn_2023.gold
 issue3959_scalar_interconnect_2017 normal,-g2017,-s,top issue3959_scalar_interconnect.c issue3959_scalar_interconnect_2017.gold
 issue3959_scalar_interconnect_2023 normal,-g2023,-s,top issue3959_scalar_interconnect.c issue3959_scalar_interconnect_2023.gold
+issue4016_net_typespec_2017 normal,-g2017,-s,top issue4016_net_typespec.c issue4016_net_typespec_2017.gold
+issue4016_net_typespec_2023 normal,-g2023,-s,top issue4016_net_typespec.c issue4016_net_typespec_2023.gold
 issue3960_interconnect_arrays_2017 normal,-g2017,-s,top issue3960_interconnect_arrays.c issue3960_interconnect_arrays_2017.gold
 issue3960_interconnect_arrays_2023 normal,-g2023,-s,top issue3960_interconnect_arrays.c issue3960_interconnect_arrays_2023.gold
 # The compiler option field is optional and when present will contain
@@ -298,6 +306,8 @@ issue3746_class_inheritance_2017 normal,-g2017,-s,top issue3746_class_inheritanc
 issue3746_class_inheritance_2023 normal,-g2023,-s,top,-DCHECK_DEFAULT_FORWARDING issue3746_class_inheritance.c issue3746_class_inheritance_2023.gold
 issue3750_class_constraints_2017 normal,-g2017,-s,top issue3750_class_constraints.c issue3750_class_constraints_2017.gold
 issue3750_class_constraints_2023 normal,-g2023,-s,top issue3750_class_constraints.c issue3750_class_constraints_2023.gold
+issue3747_class_methods_2017 normal,-g2017,-s,top issue3747_class_methods.c issue3747_class_methods_2017.gold
+issue3747_class_methods_2023 normal,-g2023,-s,top issue3747_class_methods.c issue3747_class_methods_2023.gold
 sva_step_unbounded_2017 normal,-g2017,-s,top sva_step_unbounded.c sva_step_unbounded_2017.gold
 sva_step_unbounded_2023 normal,-g2023,-s,top sva_step_unbounded.c sva_step_unbounded_2023.gold
 sva_failure_expr_2017 normal,-g2017,-s,sva_failure_expr sva_failure_expr.c sva_failure_expr_2017.gold
@@ -316,3 +326,24 @@ issue3920_interconnect_terms_2017 normal,-g2017,-gspecify,-ginterconnect,-s,top 
 issue3920_interconnect_terms_2023 normal,-g2023,-gspecify,-ginterconnect,-s,top issue3920_interconnect_terms.c issue3920_interconnect_terms_2023.gold
 issue3985_tagged_union_cb_2017 normal,-g2017,-s,top issue3985_tagged_union_cb.c issue3985_tagged_union_cb_2017.gold
 issue3985_tagged_union_cb_2023 normal,-g2023,-s,top issue3985_tagged_union_cb.c issue3985_tagged_union_cb_2023.gold
+issue3058_expect_stmt_2017 normal,-g2017 issue3058_expect_stmt.c issue3058_expect_stmt_2017.log
+issue3058_expect_stmt_2023 normal,-g2023 issue3058_expect_stmt.c issue3058_expect_stmt_2023.log
+issue4290_vpi_assign_operands_2017 normal,-g2017,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2017.gold
+issue4290_vpi_assign_operands_2023 normal,-g2023,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2023.gold
+issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold
+issue3092_source_range_2023 normal,-g2023 issue3092_source_range.c issue3092_source_range_2023.gold
+sva_vpi_kill_handoff_2017 normal,-g2017,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2017.gold
+sva_vpi_kill_handoff_2023 normal,-g2023,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2023.gold
+issue3857_wait_identity_2017 normal,-g2017,-s,top issue3857_wait_identity.c issue3857_wait_identity_2017.gold
+issue3857_wait_identity_2023 normal,-g2023,-s,top issue3857_wait_identity.c issue3857_wait_identity_2023.gold
+issue3874_case_cond_2017 normal,-g2017,-s,top issue3874_case_cond.c issue3874_case_cond_2017.gold
+issue3874_case_cond_2023 normal,-g2023,-s,top issue3874_case_cond.c issue3874_case_cond_2023.gold
+issue3883_loop_body_2017 normal,-g2017,-s,top issue3883_loop_body.c issue3883_loop_body_2017.gold
+issue3883_loop_body_2023 normal,-g2023,-s,top issue3883_loop_body.c issue3883_loop_body_2023.gold
+issue4099_sequence_decls_2017 normal,-g2017,-s,top issue4099_sequence_decls.c issue4099_sequence_decls_2017.gold
+issue4099_sequence_decls_2023 normal,-g2023,-s,top issue4099_sequence_decls.c issue4099_sequence_decls_2023.gold
+issue4054_typedef_scalar_typespec_2017 normal,-g2017,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2017.gold
+issue4054_typedef_scalar_typespec_2023 normal,-g2023,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2023.gold
+issue3046_vpi_blocking_2017 normal,-g2017 issue3046_vpi_blocking.c issue3046_vpi_blocking_2017.gold
+issue3046_vpi_blocking_2023 normal,-g2023 issue3046_vpi_blocking.c issue3046_vpi_blocking_2023.gold
+issue4402_module_attr normal,-g2017 issue4402_module_attr.c issue4402_module_attr.gold

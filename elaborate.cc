@@ -6239,8 +6239,32 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	// Detect the case that the rvalue-expression is a simple
 	// expression. In this case, we will need to create a driver
 	// (later) to carry strengths.
+	/* A width conversion of a whole-variable reference (IEEE 1800-2017/
+	   2023 4.9.1 Active preload eligibility, below) wraps it in a pad
+	   select with no base expression; the synthesized r-value net is
+	   already linked, so it must be counted here to get a driver. */
+      bool pad_select_whole_var = false;
+      if (!rise_time && !fall_time && !decay_time && !member_delay
+	  && lval->vector_width() == rval->vector_width()) {
+	  if (const NetESelect*sel
+		= dynamic_cast<const NetESelect*>(rval_expr)) {
+		if (!sel->select() && sel->select_type() == IVL_SEL_OTHER) {
+		      if (const NetESignal*esig
+			    = dynamic_cast<const NetESignal*>(sel->sub_expr())) {
+			    const NetNet*sig = esig->sig();
+			    if (sig && !esig->word_index()
+				&& sig->type() == NetNet::REG
+				&& sig->data_type() == IVL_VT_BOOL
+				&& sig->vector_width() <= rval->vector_width())
+				  pad_select_whole_var = true;
+		      }
+		}
+	  }
+      }
+
       bool need_driver_flag = call_rhs
-	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked();
+	    || dynamic_cast<NetESignal*>(rval_expr) || !rval->is_linked()
+	    || pad_select_whole_var;
 
       /* A delayed continuous assignment to a complete vector selects one
 	 * rise/fall/turn-off delay from the complete RHS value (1800-2023
@@ -6306,6 +6330,43 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 					 rval->vector_width(), false);
 	    driver->set_line(*this);
 	    driver->whole_vector_delay(whole_vector_delay);
+
+		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
+		 * undelayed explicit continuous assignment from a whole
+		 * packed two-state variable must deliver its value in the
+		 * time-zero Active region, even when the value is the
+		 * default 0 of an uninitialized variable. Mark the driver
+		 * so the target keeps it and stages the preload delivery;
+		 * width, part offsets and drive strengths are unchanged. */
+	    if (!rise_time && !fall_time && !decay_time && !member_delay
+		&& !whole_vector_delay
+		&& lval->vector_width() == rval->vector_width()) {
+			/* A width conversion of a whole-variable reference
+			 * wraps it in a pad select with no base expression
+			 * (pad_to_width/cast_to_width: NetESelect(expr, 0,
+			 * wid)). Unwrap it so assignments with width
+			 * conversion stay within this rule; the driver
+			 * input net already carries the converted value,
+			 * so width, padding and signedness pass through
+			 * unchanged. */
+		  const NetExpr*src_expr = rval_expr;
+		  if (const NetESelect*sel
+			= dynamic_cast<const NetESelect*>(src_expr)) {
+			if (!sel->select()
+			    && sel->select_type() == IVL_SEL_OTHER)
+			      src_expr = sel->sub_expr();
+		  }
+		  if (const NetESignal*esig
+			= dynamic_cast<const NetESignal*>(src_expr)) {
+			const NetNet*sig = esig->sig();
+			if (sig && !esig->word_index()
+			    && sig->type() == NetNet::REG
+			    && sig->data_type() == IVL_VT_BOOL
+			    && sig->vector_width() <= rval->vector_width())
+			      driver->active_preload(true);
+		  }
+	    }
+
 	    des->add_node(driver);
 
 	    connect(rval->pin(0), driver->pin(1));
@@ -18119,6 +18180,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 
       NetBlock*cur = new NetBlock(type, nscope);
       cur->randsequence_block(randsequence_block_);
+      if (is_expect_stmt())
+	    cur->set_expect_stmt();
       NetBlock*prefix = 0;
 
       if (nscope) {
@@ -18243,7 +18306,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	// referenced elsewhere.
       if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
           (pscope_name() == 0)
-	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)) {
+	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
+	  && !is_expect_stmt()) {
 	    ivl_assert(*this, list_[0]);
 	    NetProc*tmp = list_[0]->elaborate(des, nscope);
 	    return tmp;
@@ -20224,6 +20288,27 @@ void NetEvent::validate_sva_disable_clock(Design*des, NetScope*scope,
       des->errors += 1;
 }
 
+/* IEEE 1800-2017/2023 21.2.1: only the string *literal* arguments of the
+ * display, write, strobe and monitor families (including the file and
+ * b/h/o variants) are format strings. The compiler marks the original
+ * actuals so the runtime can print a string variable or parameter as a
+ * value instead of interpreting its contents as a format. */
+static bool display_role_task_(const char*name)
+{
+      if (!name || name[0] != '$') return false;
+      const char*stem = name + 1;
+      if (*stem == 'f') stem += 1;
+      size_t len;
+      if (strncmp(stem, "display", 7) == 0) len = 7;
+      else if (strncmp(stem, "write", 5) == 0) len = 5;
+      else if (strncmp(stem, "strobe", 6) == 0) len = 6;
+      else if (strncmp(stem, "monitor", 7) == 0) len = 7;
+      else return false;
+      if (stem[len] == 0) return true;
+      return stem[len+1] == 0
+	    && (stem[len] == 'b' || stem[len] == 'h' || stem[len] == 'o');
+}
+
 /*
  * A call to a system task involves elaborating all the parameters,
  * then passing the list to the NetSTask object.
@@ -20295,6 +20380,8 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	       || name == "$assertfailoff" || name == "$assertnonvacuouson"
 	       || name == "$assertvacuousoff")
 	    assertion_selector_first = 1;
+      const bool display_roles = display_role_task_(name.str());
+      std::string roles;
       const bool coverage_db_task =
 	    name == "$set_coverage_db_name" || name == "$load_coverage_db";
       const bool pla_task =
@@ -20421,8 +20508,34 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	    if (pla_concat && idx == 2)
 		  continue;
 
+	    const bool literal_format =
+		  dynamic_cast<const PEString*>(parm.parm) != nullptr;
             eparms[idx] = elab_sys_task_arg(des, scope, name, idx,
 			    parm.parm);
+
+	    if (display_roles) {
+		  if (!parm.parm) roles += 's';
+		  else if (literal_format) roles += 'f';
+		  else if (eparms[idx]
+			   && eparms[idx]->expr_type() == IVL_VT_STRING) roles += 's';
+		  else {
+			roles += 'v';
+			/* A packed constant may still carry the verinum string
+			   flag (untyped parameters, literal-only concatenations).
+			   It is an ordinary value here, so send its bits as a
+			   numeric constant instead of letting the runtime treat
+			   the text as a four-byte decimal string. */
+			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
+			if (ce && ce->value().is_string()) {
+			      verinum val = ce->value();
+			      val.clear_string_flag();
+			      NetEConst*num = new NetEConst(val);
+			      num->set_line(*ce);
+			      delete ce;
+			      eparms[idx] = num;
+			}
+		  }
+	    }
 
 	    if (coverage_db_task && idx == 0 && eparms[idx]) {
 		  bool is_string = eparms[idx]->expr_type() == IVL_VT_STRING;
@@ -20655,6 +20768,8 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
       }
 
       NetSTask*cur = new NetSTask(name, def_sfunc_as_task, eparms);
+      if (display_roles && !roles.empty())
+	    cur->set_display_roles(roles);
       if (pla_output)
 	    cur->set_ref_output(pla_output, 2);
       if (pla_output && strncmp(name, "$async$", 7) == 0) {
@@ -29306,6 +29421,128 @@ static bool event_expr_needs_size_observer_(const NetExpr*expr)
 	  && event_expr_has_darray_size_(expr);
 }
 
+/* IEEE 1800-2017/2023 14.15: in an event control such as
+ * @(posedge d[index]) the dynamic index is evaluated once when the event
+ * control executes; a later change of the index must not redirect the wait.
+ * The observer recipe re-evaluates the whole expression on every input
+ * occurrence, which would re-read the index, so give such expressions a
+ * per-waiter frozen observer. Eligibility is limited to expressions built
+ * from signal reads, constants, concatenations, binary operators, and
+ * bit/part selects, and requires at least one select with a non-constant
+ * index. Anything else (functions, properties, objects, ...) keeps the
+ * established handling. */
+/* IEEE 1800-2017/2023 14.15 freezes the index of a clocking-block input in a
+ * clocking event. An ordinary event control keeps the 9.4.2 value-change
+ * semantics: its whole event expression, including a select index, is
+ * re-evaluated whenever any operand changes, so the index must not be frozen
+ * there. Clocking inputs are read from the generated sampled net, which
+ * elaborate_sig_clocking_samples_ marks with this attribute. */
+static bool event_expr_clocking_input_select_(const NetESelect*sel)
+{
+      const NetESignal*sig =
+	    dynamic_cast<const NetESignal*>(sel->sub_expr());
+      if (!sig || !sig->sig())
+	    return false;
+      return sig->sig()->attribute(
+	    perm_string::literal("_ivl_clockvar_input")).len() != 0;
+}
+
+static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
+{
+      if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr)) {
+	    if (!event_expr_select_freeze_scan_(sel->sub_expr(), dynamic))
+		  return false;
+	    const NetExpr*index = sel->select();
+	    if (!index)
+		  return true;
+	    if (dynamic_cast<const NetEConst*>(index))
+		  return true;
+	    if (!event_expr_clocking_input_select_(sel))
+		  return false;
+	    if (!event_expr_select_freeze_scan_(index, dynamic))
+		  return false;
+	    dynamic = true;
+	    return true;
+      }
+      if (const NetEBinary*bin = dynamic_cast<const NetEBinary*>(expr))
+	    return event_expr_select_freeze_scan_(bin->left(), dynamic)
+		&& event_expr_select_freeze_scan_(bin->right(), dynamic);
+      if (const NetEConcat*cat = dynamic_cast<const NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  if (!event_expr_select_freeze_scan_(cat->parm(cur), dynamic))
+			return false;
+	    return true;
+      }
+      return dynamic_cast<const NetEConst*>(expr)
+	  || dynamic_cast<const NetESignal*>(expr);
+}
+
+static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
+{
+      bool dynamic_index = false;
+      return event_expr_select_freeze_scan_(expr, dynamic_index)
+	  && dynamic_index;
+}
+
+/* IEEE 1800-2017/2023 14.15 freeze eligibility: a single-bit integral
+ * expression whose top level is a select with a dynamic index. Expressions
+ * with class-property or VIF-member dependencies keep their established
+ * observer paths, and unqualified (ANYEDGE) controls keep the ordinary
+ * value-change semantics of 9.4.2. */
+static bool event_expr_freeze_edge_observer_(const NetExpr*expr)
+{
+      if (!dynamic_cast<const NetESelect*>(expr))
+	    return false;
+      if (expr->expr_width() != 1)
+	    return false;
+      ivl_variable_type_t et = expr->expr_type();
+      if (et != IVL_VT_BOOL && et != IVL_VT_LOGIC)
+	    return false;
+      if (has_class_property_mutation_dep_(expr))
+	    return false;
+      std::vector<vif_member_path_t>vif_paths;
+      collect_vif_member_paths_(expr, vif_paths);
+      if (!vif_paths.empty())
+	    return false;
+      return event_expr_needs_select_freeze_observer_(expr);
+}
+
+/* Wrap each non-constant select index in a freeze marker so the recipe
+ * evaluates the index once for the waiter and replays the frozen value. */
+static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
+{
+      if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
+	    if (sel->sub_expr())
+		  event_expr_freeze_dynamic_selects_(
+			const_cast<NetExpr*>(sel->sub_expr()), slot);
+	    const NetExpr*index = sel->select();
+	    if (index && !dynamic_cast<const NetEConst*>(index)) {
+		  NetESFunc*freeze = new NetESFunc(
+			"$ivl_event_select_freeze", index->expr_type(),
+			index->expr_width(), 2);
+		  freeze->parm(0, new NetEConst(verinum(static_cast<uint64_t>(slot), 32)));
+		  /* set_select() deletes the old index, so the freeze
+		   * function keeps a copy it owns (IEEE 1800 14.15). */
+		  freeze->parm(1, index->dup_expr());
+		  sel->set_select(freeze);
+		  slot += 1;
+	    }
+	    return;
+      }
+      if (NetEBinary*bin = dynamic_cast<NetEBinary*>(expr)) {
+	    event_expr_freeze_dynamic_selects_(
+		  const_cast<NetExpr*>(bin->left()), slot);
+	    event_expr_freeze_dynamic_selects_(
+		  const_cast<NetExpr*>(bin->right()), slot);
+	    return;
+      }
+      if (NetEConcat*cat = dynamic_cast<NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  event_expr_freeze_dynamic_selects_(
+			const_cast<NetExpr*>(cat->parm(cur)), slot);
+      }
+}
+
 /* Retain each elaborated leaf for the shared or independent wait path. */
 static void prepare_event_leaf_(Design*des, NetScope*scope,
 			const LineInfo&loc, const PEEvent*event,
@@ -30718,11 +30955,26 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
     }
 
 	    /* IEEE 1800-2017/2023 9.4.2: each input can request reevaluation.
-	     * The observer applies the qualifier to the resulting value. */
-	    if (gn_system_verilog() && event_expr_needs_size_observer_(tmp)) {
+	     * The observer applies the qualifier to the resulting value.
+	     * IEEE 1800-2017/2023 14.15: a dynamic select index in the event
+	     * expression is evaluated once when the event control executes,
+	     * so route those expressions through the observer with frozen
+	     * index values instead of re-reading the index on each occurrence. */
+	    PEEvent::edge_t freeze_edge = expr_[idx]->type();
+	    bool select_freeze = gn_system_verilog()
+		&& (freeze_edge == PEEvent::POSEDGE
+		    || freeze_edge == PEEvent::NEGEDGE
+		    || freeze_edge == PEEvent::EDGE)
+		&& event_expr_freeze_edge_observer_(tmp);
+	    if (gn_system_verilog() && (event_expr_needs_size_observer_(tmp)
+					|| select_freeze)) {
 		  unique_ptr<NexusSet>sources(tmp->nex_input(
 			true, expr_has_user_function_call_(tmp)));
 		  if (sources) {
+			if (select_freeze) {
+			      unsigned slot = 0;
+			      event_expr_freeze_dynamic_selects_(tmp, slot);
+			}
 			PEEvent::edge_t edge = expr_[idx]->type();
 			NetEvProbe::edge_t observer_edge =
 			      edge == PEEvent::POSEDGE ? NetEvProbe::POSEDGE
@@ -31834,6 +32086,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    NetEvWait*wait = new NetEvWait(0);
 	    wait->add_event(wait_event);
 	    wait->set_line(*this);
+	    wait->set_source_wait();
 
 	    delete expr;
 	    delete enet;
@@ -31855,6 +32108,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 
 	      NetEvWait*wait = new NetEvWait(0 /* noop */);
 	      wait->set_line(*this);
+	      wait->set_source_wait();
 
 	      NexusSet*wait_set = expr->nex_input();
 	      NetNet*wait_implicit_this = find_implicit_this_handle(des, scope);
@@ -34643,28 +34897,39 @@ NetProc* PReturn::elaborate(Design*des, NetScope*scope) const
  * that is what I did in pform_make_task_ports, so there it is.
  */
 
-static bool covergroup_end_event_names_task_(
-	const class_type_t::pform_covergroup_t*cgdef, perm_string task_name)
+/* The sampling edges of a same-scope task that a standalone covergroup
+   selects with block events (IEEE 1800-2023 19.3). A repeated reference to
+   the same edge samples once per entry or exit, not once per reference. */
+static void covergroup_subroutine_edges_(
+	const class_type_t::pform_covergroup_t*cgdef, perm_string name,
+	bool&begin_edge, bool&end_edge)
 {
-	if (!cgdef) return false;
+	begin_edge = false;
+	end_edge = false;
+	if (!cgdef) return;
 	for (const PEEvent*event : cgdef->sample_events) {
-		if (!event || event->type() != PEEvent::BLOCK_END) continue;
+		if (!event) continue;
+		if (event->type() != PEEvent::BLOCK_BEGIN
+		    && event->type() != PEEvent::BLOCK_END) continue;
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 		if (!id || id->path().name.size() != 1) continue;
-		if (id->path().name.front().name == task_name) return true;
+		if (id->path().name.front().name != name) continue;
+		if (event->type() == PEEvent::BLOCK_BEGIN) begin_edge = true;
+		else end_edge = true;
 	}
-	return false;
 }
 
 /* A same-scope task's normal fall-through is the end block event's
    completion point. Put the sample call in that path so a `disable` or
-   `return` that unwinds the task skips it, as required by 19.3. */
-static std::vector<NetProc*> elaborate_task_end_samples_(
-	const PTask*ptask, Design*des, NetScope*task)
+   `return` that unwinds the task skips it, as required by 19.3. A begin
+   block event samples after the activation initializers, so the callee's
+   initial state is visible to the coverpoints. */
+static std::vector<NetProc*> elaborate_subroutine_block_samples_(
+	const PTaskFunc*psub, Design*des, NetScope*sub, bool begin_edge)
 {
 	std::vector<NetProc*> result;
-	if (!task || !task->parent()) return result;
-	NetScope*owner_scope = task->parent();
+	if (!sub || !sub->parent()) return result;
+	NetScope*owner_scope = sub->parent();
 	if (owner_scope->type() != NetScope::MODULE
 	    && owner_scope->type() != NetScope::PACKAGE)
 		return result;
@@ -34681,22 +34946,24 @@ static std::vector<NetProc*> elaborate_task_end_samples_(
 		    || pcl->type->covergroups.empty()) continue;
 		const class_type_t::pform_covergroup_t*cgdef =
 			pcl->type->covergroups.front();
-		if (!covergroup_end_event_names_task_(cgdef,
-						      ptask->pscope_name())) continue;
+		bool has_begin = false, has_end = false;
+		covergroup_subroutine_edges_(cgdef, psub->pscope_name(),
+					     has_begin, has_end);
+		if (begin_edge ? !has_begin : !has_end) continue;
 
 		pform_name_t path;
 		path.push_back(name_component_t(sig->name()));
 		path.push_back(name_component_t(perm_string::literal("sample")));
 		std::list<named_pexpr_t> no_parms;
 		PCallTask call(path, no_parms);
-		call.set_line(*ptask);
+		call.set_line(*psub);
 		PExprProceduralContextGuard procedural_context(true);
-		NetProc*sample = call.elaborate(des, task);
+		NetProc*sample = call.elaborate(des, sub);
 		if (sample)
 			result.push_back(sample);
 		else {
-		std::cerr << ptask->get_fileline() << ": error: Unable to elaborate "
-			  << "end-event sampling call for covergroup instance `"
+		std::cerr << psub->get_fileline() << ": error: Unable to elaborate "
+			  << "block-event sampling call for covergroup instance `"
 			  << sig->name() << "`." << std::endl;
 		++des->errors;
 		}
@@ -34751,6 +35018,20 @@ void PTask::elaborate(Design*des, NetScope*task) const
 	    }
       }
 
+	/* A begin block event samples the task's initial state. Wrap the body
+	   now: the per-call initializers below are prepended to this block, so
+	   they still run before the sample. */
+      std::vector<NetProc*> begin_samples =
+	    elaborate_subroutine_block_samples_(this, des, task, true);
+      if (!begin_samples.empty()) {
+	    NetBlock*blk = new NetBlock(NetBlock::SEQU, task);
+	    blk->set_line(*this);
+	    blk->append(st);
+	    for (size_t idx = begin_samples.size(); idx > 0; idx -= 1)
+		  blk->prepend(begin_samples[idx-1]);
+	    st = blk;
+      }
+
 	/* Split declaration initializers by effective lifetime. In an automatic
 	   task, an explicitly static declaration is initialized once; in a
 	   static task, an explicitly automatic declaration is initialized on
@@ -34792,7 +35073,7 @@ void PTask::elaborate(Design*des, NetScope*task) const
 	   Appending these calls to the normal completion path also means a task
 	   disabled before completion does not generate the coverage event. */
       std::vector<NetProc*> end_samples =
-		elaborate_task_end_samples_(this, des, task);
+		elaborate_subroutine_block_samples_(this, des, task, false);
       if (!end_samples.empty()) {
 	    NetBlock*blk = new NetBlock(NetBlock::SEQU, task);
 	    blk->set_line(*this);
@@ -36488,20 +36769,23 @@ static bool covergroup_has_block_event_(
 	return false;
 }
 
-/* This implementation handles end events naming a task in the same
-   module/package scope. Reject other valid block-event forms until their
-   corresponding entry/exit hooks are implemented instead of installing a
-   sampler that never fires. */
-static bool covergroup_local_task_end_events_supported_(NetScope*scope,
+/* This implementation handles begin and end events naming a task in the
+   same module/package scope. A function elaborates before the module's
+   variables, so its covergroup instances do not exist yet: reject them
+   until a deferred binding exists instead of installing a sampler that
+   never fires. */
+static bool covergroup_local_block_events_supported_(NetScope*scope,
 					 const class_type_t::pform_covergroup_t*cgdef)
 {
 	if (!scope || !cgdef || cgdef->sample_events.empty()) return false;
 	for (const PEEvent*event : cgdef->sample_events) {
-		if (!event || event->type() != PEEvent::BLOCK_END) return false;
+		if (!event) return false;
+		if (event->type() != PEEvent::BLOCK_BEGIN
+		    && event->type() != PEEvent::BLOCK_END) return false;
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 		if (!id || id->path().name.size() != 1) return false;
-		NetScope*task = scope->child(hname_t(id->path().name.front().name));
-		if (!task || !task->task_pform()) return false;
+		NetScope*sub = scope->child(hname_t(id->path().name.front().name));
+		if (!sub || !sub->task_pform()) return false;
 	}
 	return true;
 }
@@ -36672,7 +36956,7 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    class_type_t::pform_covergroup_t*cgdef = pcl->type->covergroups.front();
 	    if (!cgdef || cgdef->sample_events.empty()) continue;
 	    if (covergroup_has_block_event_(cgdef)) {
-		if (!covergroup_local_task_end_events_supported_(scope, cgdef)) {
+		if (!covergroup_local_block_events_supported_(scope, cgdef)) {
 		      report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
 		      ++des->errors;
 		}
@@ -51163,32 +51447,65 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 					  expanded = true;
 				    }
 			      }
-			      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
-			      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
-			      if (dyn && !(dq && dq->assoc_compat())) {
-				    ivl_type_t etype = dyn->element_type();
-				    unsigned ewid = etype && etype->packed()
-					  ? etype->packed_width() : 0;
-				    ivl_variable_type_t ebase = etype
-					  ? etype->base_type() : IVL_VT_NO_TYPE;
-				    if (uq->items().size() != 1
-					|| !cls->get_prop_qual((size_t)pidx).test_rand()
-					|| ewid == 0 || ewid > 64
-					|| (ebase != IVL_VT_BOOL && ebase != IVL_VT_LOGIC)) {
-					  cerr << uq->get_fileline() << ": sorry: unique over "
-					       << "dynamic array or queue '" << pname
-					       << "' needs it to be the only operand, a rand "
-					       << "property of integral elements." << endl;
-					  if (constraint_ir_design_ctx_)
-						constraint_ir_design_ctx_->errors += 1;
-					  return "";
-				    }
-				    string hdr = to_string(pidx) + ":" + to_string(ewid)
-					  + (etype->get_signed() ? ":s" : "");
-				    return "(dynforeach " + hdr + " (dynforeach " + hdr
-					  + "@M (impl (lt L M) (ne (delem " + hdr
-					  + " L) (delem " + hdr + " M)))))";
-			      }
+		      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
+		      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
+		      if (dyn && !(dq && dq->assoc_compat())) {
+			    ivl_type_t etype = dyn->element_type();
+			    unsigned ewid = etype && etype->packed()
+				  ? etype->packed_width() : 0;
+			    ivl_variable_type_t ebase = etype
+				  ? etype->base_type() : IVL_VT_NO_TYPE;
+			    bool integral_leaf = ewid != 0 && ewid <= 64
+				&& (ebase == IVL_VT_BOOL || ebase == IVL_VT_LOGIC);
+			    bool is_rand = cls->get_prop_qual((size_t)pidx).test_rand();
+			    bool sole_rand = uq->items().size() == 1 && is_rand;
+			    if (!integral_leaf) {
+			      cerr << uq->get_fileline() << ": sorry: unique over "
+				   << "dynamic array or queue '" << pname
+				   << "' needs it to be the only operand, a rand "
+				   << "property of integral elements." << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    if (sole_rand) {
+			      /* `unique {q}' over a rand container: the element
+			       * count is solved first, so emit the pairwise
+			       * template the runtime expands once the size is
+			       * known. It was silently dropped, leaving
+			       * duplicates. */
+			      string hdr = to_string(pidx) + ":" + to_string(ewid)
+				+ (etype->get_signed() ? ":s" : "");
+			      return "(dynforeach " + hdr + " (dynforeach " + hdr
+				+ "@M (impl (lt L M) (ne (delem " + hdr
+				+ " L) (delem " + hdr + " M)))))";
+			    }
+			    if (is_rand) {
+			      /* A rand container beside another operand has active
+			       * dynamic leaves: those elements must be solved, which
+			       * is deferred to a later part. Name it instead of
+			       * dropping the group. */
+			      cerr << uq->get_fileline() << ": error: unique group "
+				    "member '" << pname
+				    << "' is a rand dynamic array or queue beside "
+				    "other operands; solving its elements is not "
+				    "yet implemented (IEEE 1800-2017 18.5.5 / "
+				    "1800-2023 18.5.4)." << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    /* Mixed group with a directly named non-rand integral
+			     * container (IEEE 1800-2017 18.5.5): emit one typed
+			     * operand the runtime expands into the container's
+			     * live elements, so every pair of leaves -- within a
+			     * container and across operands -- participates in
+			     * the same uniqueness group. */
+			    atoms.push_back("dq:" + to_string(pidx) + ":"
+					    + to_string(ewid)
+					    + (etype->get_signed() ? ":s" : ""));
+			    expanded = true;
+		      }
 			}
 			if (pidx >= 0
 			    && (cls->get_prop_qual((size_t)pidx).test_rand()
@@ -51239,9 +51556,22 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    if (constraint_ir_references_randc_(referenced, cls))
 		  constraint_randc_reference_error_(uq, "unique");
 	      // Fewer than two operands is trivially satisfied; emit an
-	      // always-true term so the enclosing conjunction is unharmed.
-	    if (atoms.size() < 2)
+	      // always-true term so the enclosing conjunction is unharmed. A
+	      // typed dynamic-container operand defers that decision to the
+	      // runtime: its live element count decides whether at least two
+	      // leaves participate, so empty containers stay vacuous.
+	    bool dynamic_operand = false;
+	    for (const string&atom : atoms)
+		  if (atom.compare(0, 3, "dq:") == 0)
+			dynamic_operand = true;
+	    if (!dynamic_operand && atoms.size() < 2)
 		  return "(ne c:0 c:1)";
+	    if (dynamic_operand) {
+		  string group = "(dunq";
+		  for (const string&atom : atoms)
+			group += " " + atom;
+		  return group + ")";
+	    }
 	    string acc;
 	    // Retain the source of real inequalities so the runtime can group
 	    // array uniqueness without changing scalar-only sampling.
@@ -59727,6 +60057,7 @@ class top_defparams : public elaborator_work_item_t {
 	      // scopes and evaluate the parameters all the way down to
 	      // constants.
 	    des->evaluate_parameters();
+	    des->elaborate_scope_attributes();
 
 	    if (debug_scopes) {
 		  cerr << "debug: top_defparams::elaborate_runrun() done" << endl;
