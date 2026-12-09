@@ -687,13 +687,6 @@ __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int bl
 int __vpiStmtNode::get_type_code(void) const
 { return type_; }
 
-int __vpiStmtNode::vpi_get(int code)
-{
-      if (code == vpiBlocking && type_ == vpiEventStmt && blocking_ >= 0)
-            return blocking_;
-      return __vpiHandle::vpi_get(code);
-}
-
 char* __vpiStmtNode::vpi_get_str(int code)
 {
       if (code == vpiName && name_ && *name_)
@@ -707,6 +700,10 @@ char* __vpiStmtNode::vpi_get_str(int code)
 
 int __vpiStmtNode::vpi_get(int code)
 {
+	/* IEEE 1800 37.60/37.62: an event trigger statement reports its
+	   polarity (-> is blocking, ->> is not) through vpiBlocking. */
+      if (code == vpiBlocking && type_ == vpiEventStmt && blocking_ >= 0)
+	    return blocking_;
       if (code == vpiLineNo)
 	    if (vpiHandle id = vpip_force_conn_identity(this))
 		  return id->vpi_get(code);
