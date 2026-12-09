@@ -1,0 +1,1495 @@
+From dd8e12ef0043d0c9ec928a08b2756309e24291a5 Mon Sep 17 00:00:00 2001
+From: Daniel Ellerbrock <dsellerbrock@gmail.com>
+Date: Sun, 6 Dec 2026 01:49:22 -0700
+Subject: [PATCH] Preserve expect repetition and first_match operations in VPI
+ (part 4/5 of #3058)
+
+Fixes #3904
+
+Written by a Codex worker (gpt-6.1-terra); passed the Linux ivtest hard gate on ab8fcba0. Earlier attempts on it were made by a Codex worker (gpt-6-luna), a local Qwen4-35B-A3B worker.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ ivtest/ivltests/issue3904_vpi_repeat_graph.sv |  32 +++
+ ivtest/vpi/issue3904_vpi_repeat_graph.c       | 248 ++++++++++++++++++
+ ivtest/vpi/issue3904_vpi_repeat_graph_2017.v  |   1 +
+ ivtest/vpi/issue3904_vpi_repeat_graph_2023.v  |   1 +
+ .../issue3904_vpi_repeat_graph_2017.gold      |   5 +
+ .../issue3904_vpi_repeat_graph_2023.gold      |   5 +
+ .../issue3904_vpi_repeat_graph_2017.json      |  21 ++
+ .../issue3904_vpi_repeat_graph_2023.json      |  21 ++
+ parse.y                                       |  87 +++++-
+ parse_misc.h                                  |   9 +
+ pform.cc                                      | 182 +++++++++++++
+ pform.h                                       |  21 ++
+ tests/issue3904_test.sv                       |  83 ++++++
+ vpi/libvpi.c                                  |   5 +-
+ vpi/sys_sva.c                                 | 210 ++++++++++++++-
+ vpi_user.h                                    |  21 +-
+ vvp/vpi_scope.cc                              | 197 +++++++++++++-
+ 17 files changed, 1131 insertions(+), 18 deletions(-)
+ create mode 100644 ivtest/ivltests/issue3904_vpi_repeat_graph.sv
+ create mode 100644 ivtest/vpi/issue3904_vpi_repeat_graph.c
+ create mode 100644 ivtest/vpi/issue3904_vpi_repeat_graph_2017.v
+ create mode 100644 ivtest/vpi/issue3904_vpi_repeat_graph_2023.v
+ create mode 100644 ivtest/vpi_gold/issue3904_vpi_repeat_graph_2017.gold
+ create mode 100644 ivtest/vpi_gold/issue3904_vpi_repeat_graph_2023.gold
+ create mode 100644 ivtest/vvp_tests/issue3904_vpi_repeat_graph_2017.json
+ create mode 100644 ivtest/vvp_tests/issue3904_vpi_repeat_graph_2023.json
+ create mode 100644 tests/issue3904_test.sv
+
+diff --git a/ivtest/ivltests/issue3904_vpi_repeat_graph.sv b/ivtest/ivltests/issue3904_vpi_repeat_graph.sv
+new file mode 100644
+index 00000000..6d28fa18
+--- /dev/null
++++ b/ivtest/ivltests/issue3904_vpi_repeat_graph.sv
+@@ -0,0 +1,32 @@
++// #3904: every form below must survive as a VPI property expression
++// graph. The C probe ($probe_repeat_graph) checks the operators, bounds
++// and operand order; c_seq is the negative control separating a[*2] from
++// a ##1 a. Inputs are held true so all assertions also run and pass.
++module top;
++  logic clk = 0;
++  logic a = 1;
++  logic b = 1;
++  always #5 clk = ~clk;
++
++  c_rep: assert property (@(posedge clk) a[*2]);
++  c_rng: assert property (@(posedge clk) a[*2:3]);
++  c_grp: assert property (@(posedge clk) (a ##1 b)[*2]);
++  c_nc:  assert property (@(posedge clk) a[=2]);
++  c_fm:  assert property (@(posedge clk) first_match(a ##1 b) ##0 b);
++  c_got: assert property (@(posedge clk) a[->2] ##1 b);
++  c_seq: assert property (@(posedge clk) a ##1 a);
++
++  bit expect_done = 0;
++  initial begin
++    expect (@(posedge clk) a[*2]) expect_done = 1;
++    else $fatal(1, "expect failed");
++  end
++
++  initial begin
++    $probe_repeat_graph;
++    repeat (6) @(posedge clk);
++    if (!expect_done) $fatal(1, "expect did not complete");
++    $display("ISSUE3904 PASSED");
++    $finish;
++  end
++endmodule
+diff --git a/ivtest/vpi/issue3904_vpi_repeat_graph.c b/ivtest/vpi/issue3904_vpi_repeat_graph.c
+new file mode 100644
+index 00000000..98d67876
+--- /dev/null
++++ b/ivtest/vpi/issue3904_vpi_repeat_graph.c
+@@ -0,0 +1,248 @@
++/*
++ * #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): sequence repetition and
++ * first_match must stay queryable through the VPI property expression
++ * graph. The design asserts each form with inputs held true, so the only
++ * output is this probe's report plus the run-time completion marker.
++ */
++#include <vpi_user.h>
++#include <sv_vpi_user.h>
++#include <stdio.h>
++#include <string.h>
++
++static int failures;
++
++static void fail(const char *what, const char *fmt, long got, long want)
++{
++    vpi_printf("FAIL %s: %s got %ld, expected %ld\n", what, fmt, got, want);
++    failures++;
++}
++
++static void failstr(const char *what, const char *msg)
++{
++    vpi_printf("FAIL %s: %s\n", what, msg);
++    failures++;
++}
++
++/* The assertion instance declared as LABEL in top. */
++static vpiHandle find_assertion(const char *label)
++{
++    vpiHandle top = vpi_handle_by_name("top", 0);
++    vpiHandle it = top ? vpi_iterate(vpiAssertion, top) : 0;
++    vpiHandle obj;
++    if (!it) return 0;
++    while ((obj = vpi_scan(it)) != 0) {
++        const char *nm = vpi_get_str(vpiName, obj);
++        if (nm && strcmp(nm, label) == 0) return obj;
++    }
++    return 0;
++}
++
++/* The vpiSequenceOp graph container of an assertion (0 when absent). */
++static vpiHandle find_graph(vpiHandle as, const char *what)
++{
++    vpiHandle graph = vpi_handle(vpiPropertyGraph, as);
++    if (!graph) {
++        failstr(what, "no property graph");
++        return 0;
++    }
++    if (vpi_get(vpiOpType, graph) != vpiSequenceOp)
++        failstr(what, "graph root is not a vpiSequenceOp container");
++    return graph;
++}
++
++static int count_operands(vpiHandle node)
++{
++    vpiHandle it = vpi_iterate(vpiOperand, node);
++    int n = 0;
++    vpiHandle obj;
++    if (!it) return -1;
++    while ((obj = vpi_scan(it)) != 0) n++;
++    return n;
++}
++
++/* Operands of NODE, each item's leaf text into TEXT[] (up to 8 items). */
++static int operand_texts(vpiHandle node, char texts[8][64])
++{
++    vpiHandle it = vpi_iterate(vpiOperand, node);
++    int n = 0;
++    vpiHandle obj;
++    if (!it) return 0;
++    while ((obj = vpi_scan(it)) != 0 && n < 8) {
++        const char *t = vpi_get_str(vpiDecompile, obj);
++        strcpy(texts[n], t ? t : "");
++        n++;
++    }
++    return n;
++}
++
++/* LABEL's graph root must hold exactly one operator of OPTYPE with the
++   given bounds (checked only when CHECK_BOUNDS) and operand leaf texts. */
++static void check_op(const char *label, int optype, long lo, long hi,
++                     int check_bounds, const char *texts[], int ntexts)
++{
++    char got[8][64];
++    vpiHandle as = find_assertion(label);
++    if (!as) { failstr(label, "no assertion handle"); return; }
++    vpiHandle graph = find_graph(as, label);
++    if (!graph) return;
++    if (count_operands(graph) != 1) {
++        failstr(label, "graph must hold exactly one top-level operator");
++        return;
++    }
++    vpiHandle it = vpi_iterate(vpiOperand, graph);
++    vpiHandle op = vpi_scan(it);
++    if (vpi_get(vpiOpType, op) != optype) {
++        fail(label, "op type", vpi_get(vpiOpType, op), optype);
++        return;
++    }
++    if (check_bounds) {
++        long g = (long)vpi_get(vpiRepeatLo, op);
++        if (g != lo) fail(label, "repeat lo", g, lo);
++        g = (long)vpi_get(vpiRepeatHi, op);
++        if (g != hi) fail(label, "repeat hi", g, hi);
++    }
++    int n = operand_texts(op, got);
++    if (n != ntexts) {
++        fail(label, "operand count", n, ntexts);
++        return;
++    }
++    for (int i = 0; i < ntexts; i++)
++        if (strcmp(got[i], texts[i]) != 0) {
++            vpi_printf("FAIL %s: operand %d text '%s', expected '%s'\n",
++                       label, i, got[i], texts[i]);
++            failures++;
++        }
++}
++
++static void check_ab(const char *label, int optype, long lo, long hi)
++{
++    static const char *ab[2] = {"a", "b"};
++    check_op(label, optype, lo, hi, 1, ab, 2);
++}
++
++static PLI_INT32 probe_calltf(PLI_BYTE8 *user_data)
++{
++    static const char *a_only[1] = {"a"};
++    (void)user_data;
++
++    /* a[*2] is ONE repetition operator over ONE operand -- never two
++       plain steps (that would be `a ##1 a', checked by c_seq below). */
++    check_op("c_rep", vpiConsecutiveRepeatOp, 2, 2, 1, a_only, 1);
++    check_op("c_rng", vpiConsecutiveRepeatOp, 2, 3, 1, a_only, 1);
++    /* (a ##1 b)[*2]: the repeated group stays grouped -- two operands
++       in order under the operator. */
++    check_ab("c_grp", vpiConsecutiveRepeatOp, 2, 2);
++    /* Nonconsecutive repetition uses the generic repetition op. */
++    check_op("c_nc", vpiRepeatOp, 2, 2, 1, a_only, 1);
++    /* The procedural expect is registered with a generated assertion name. */
++    {
++        vpiHandle top = vpi_handle_by_name("top", 0);
++        vpiHandle it = top ? vpi_iterate(vpiAssertion, top) : 0;
++        vpiHandle obj;
++        int found = 0;
++        while (it && (obj = vpi_scan(it)) != 0) {
++            const char *name = vpi_get_str(vpiName, obj);
++            if (name && strncmp(name, "assert_L", 8) == 0) {
++                char saved[128];
++                snprintf(saved, sizeof saved, "%s", name);
++                check_op(saved, vpiConsecutiveRepeatOp, 2, 2, 1, a_only, 1);
++                found++;
++            }
++        }
++        if (found != 1) failstr("expect", "expected one procedural expect");
++    }
++    /* first_match(a ##1 b) ##0 b: the first_match node is followed by
++       the trailing step, both operands of it nested and in order. */
++    {
++        vpiHandle as = find_assertion("c_fm");
++        if (!as) {
++            failstr("c_fm", "no assertion handle");
++        } else {
++            vpiHandle graph = find_graph(as, "c_fm");
++            if (graph && count_operands(graph) == 2) {
++                vpiHandle it = vpi_iterate(vpiOperand, graph);
++                vpiHandle op = vpi_scan(it);
++                if (vpi_get(vpiOpType, op) != vpiFirstMatchOp)
++                    fail("c_fm", "op type",
++                         vpi_get(vpiOpType, op), vpiFirstMatchOp);
++                char got[8][64];
++                int n = operand_texts(op, got);
++                if (n != 2 || strcmp(got[0], "a") != 0
++                    || strcmp(got[1], "b") != 0)
++                    failstr("c_fm",
++                            "first_match operands must be 'a' then 'b'");
++                vpiHandle tail = vpi_scan(it);
++                const char *t = tail
++                    ? vpi_get_str(vpiDecompile, tail) : 0;
++                if (!t || strcmp(t, "b") != 0)
++                    failstr("c_fm", "suffix operand must be 'b'");
++            } else
++                failstr("c_fm", "graph must hold the operator and its "
++                        "suffix operand");
++        }
++    }
++
++    /* a[->2] ##1 b: the goto operator is followed by a plain operand. */
++    {
++        vpiHandle as = find_assertion("c_got");
++        if (!as) {
++            failstr("c_got", "no assertion handle");
++        } else {
++            vpiHandle graph = find_graph(as, "c_got");
++            if (graph && count_operands(graph) == 2) {
++                vpiHandle it = vpi_iterate(vpiOperand, graph);
++                vpiHandle op = vpi_scan(it);
++                if (vpi_get(vpiOpType, op) != vpiGotoRepeatOp)
++                    fail("c_got", "op type",
++                         vpi_get(vpiOpType, op), vpiGotoRepeatOp);
++                else if ((long)vpi_get(vpiRepeatLo, op) != 2
++                         || (long)vpi_get(vpiRepeatHi, op) != 2) {
++                    fail("c_got", "repeat bounds",
++                         (long)vpi_get(vpiRepeatHi, op), 2);
++                }
++                vpiHandle tail = vpi_scan(it);
++                const char *t = tail
++                    ? vpi_get_str(vpiDecompile, tail) : 0;
++                if (!t || strcmp(t, "b") != 0)
++                    failstr("c_got", "suffix operand must be 'b'");
++            } else
++                failstr("c_got", "graph must hold the operator and its "
++                        "suffix operand");
++        }
++    }
++
++    /* a ##1 a: plain steps, NO operator -- the negative control that
++       distinguishes it from a[*2]. */
++    {
++        vpiHandle as = find_assertion("c_seq");
++        if (!as) {
++            failstr("c_seq", "no assertion handle");
++        } else {
++            vpiHandle graph = find_graph(as, "c_seq");
++            if (graph && count_operands(graph) == 2) {
++                vpiHandle it = vpi_iterate(vpiOperand, graph);
++                vpiHandle obj;
++                while ((obj = vpi_scan(it)) != 0) {
++                    if (vpi_get(vpiOpType, obj) != vpiUndefined)
++                        failstr("c_seq",
++                                "plain steps carry no operator type");
++                }
++            } else
++                failstr("c_seq", "graph must hold both plain steps");
++        }
++    }
++
++    vpi_printf(failures ? "FAILED\n" : "PASSED\n");
++    return 0;
++}
++
++static void register_probe(void)
++{
++    s_vpi_systf_data data = {0};
++    data.type = vpiSysTask;
++    data.tfname = "$probe_repeat_graph";
++    data.calltf = probe_calltf;
++    vpi_register_systf(&data);
++}
++
++void (*vlog_startup_routines[])(void) = { register_probe, 0 };
+diff --git a/ivtest/vpi/issue3904_vpi_repeat_graph_2017.v b/ivtest/vpi/issue3904_vpi_repeat_graph_2017.v
+new file mode 100644
+index 00000000..7e92b31f
+--- /dev/null
++++ b/ivtest/vpi/issue3904_vpi_repeat_graph_2017.v
+@@ -0,0 +1 @@
++`include "ivltests/issue3904_vpi_repeat_graph.sv"
+diff --git a/ivtest/vpi/issue3904_vpi_repeat_graph_2023.v b/ivtest/vpi/issue3904_vpi_repeat_graph_2023.v
+new file mode 100644
+index 00000000..7e92b31f
+--- /dev/null
++++ b/ivtest/vpi/issue3904_vpi_repeat_graph_2023.v
+@@ -0,0 +1 @@
++`include "ivltests/issue3904_vpi_repeat_graph.sv"
+diff --git a/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2017.gold b/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2017.gold
+new file mode 100644
+index 00000000..8361439a
+--- /dev/null
++++ b/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2017.gold
+@@ -0,0 +1,5 @@
++Compiling vpi/issue3904_vpi_repeat_graph.c...
++Making issue3904_vpi_repeat_graph_2017.vpi from  issue3904_vpi_repeat_graph.o...
++PASSED
++ISSUE3904 PASSED
++./ivltests/issue3904_vpi_repeat_graph.sv:30: $finish called at 55 (1s)
+diff --git a/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2023.gold b/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2023.gold
+new file mode 100644
+index 00000000..3082b21c
+--- /dev/null
++++ b/ivtest/vpi_gold/issue3904_vpi_repeat_graph_2023.gold
+@@ -0,0 +1,5 @@
++Compiling vpi/issue3904_vpi_repeat_graph.c...
++Making issue3904_vpi_repeat_graph_2023.vpi from  issue3904_vpi_repeat_graph.o...
++PASSED
++ISSUE3904 PASSED
++./ivltests/issue3904_vpi_repeat_graph.sv:30: $finish called at 55 (1s)
+diff --git a/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2017.json b/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2017.json
+new file mode 100644
+index 00000000..1e8ceddc
+--- /dev/null
++++ b/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2017.json
+@@ -0,0 +1,21 @@
++{
++  "type": "normal",
++  "source": "issue3904_vpi_repeat_graph.sv",
++  "iverilog-args": [
++    "-g2017",
++    "-s",
++    "top"
++  ],
++  "vpi-modules": [
++    "issue3904_vpi_repeat_graph_2017"
++  ],
++  "vpi-sources": [
++    "vpi/issue3904_vpi_repeat_graph.c"
++  ],
++  "output-contains": [
++    "ISSUE3904 PASSED"
++  ],
++  "output-not-contains": [
++    "FAIL"
++  ]
++}
+diff --git a/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2023.json b/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2023.json
+new file mode 100644
+index 00000000..43547094
+--- /dev/null
++++ b/ivtest/vvp_tests/issue3904_vpi_repeat_graph_2023.json
+@@ -0,0 +1,21 @@
++{
++  "type": "normal",
++  "source": "issue3904_vpi_repeat_graph.sv",
++  "iverilog-args": [
++    "-g2023",
++    "-s",
++    "top"
++  ],
++  "vpi-modules": [
++    "issue3904_vpi_repeat_graph_2023"
++  ],
++  "vpi-sources": [
++    "vpi/issue3904_vpi_repeat_graph.c"
++  ],
++  "output-contains": [
++    "ISSUE3904 PASSED"
++  ],
++  "output-not-contains": [
++    "FAIL"
++  ]
++}
+diff --git a/parse.y b/parse.y
+index 0a745312..20fac17b 100644
+--- a/parse.y
++++ b/parse.y
+@@ -311,6 +311,21 @@ static void sva_mark_first_match_(std::vector<sva_seq_step_t>&steps)
+ 	  }
+ }
+ 
++/* #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): attach a captured
++   VPI property graph operator to the first step of the sequence it
++   subsumes.  The graph is captured BEFORE `pform_sva_repeat'/
++   `pform_sva_goto_repeat' consume the bounds or expand exact
++   repetition, and attached AFTER, so the expansion clones plain steps
++   and the graph text is not duplicated onto them. */
++static void sva_attach_graph_(std::vector<sva_seq_step_t>*steps,
++			      const std::string&graph)
++{
++	if (graph.empty() || !steps || steps->empty())
++		    return;
++	(*steps)[0].vpi_graph = graph;
++	(*steps)[0].vpi_graph_span = (unsigned)steps->size();
++}
++
+ static void sva_check_first_match_lvalues_(
+ 	const struct vlltype&loc, const std::vector<sva_seq_step_t>&steps)
+ {
+@@ -11091,6 +11106,10 @@ sva_seq_temporal_atom
+      diagnosed at lowering rather than silently over-matching. */
+   | K_first_match '(' sva_seq_expr ')'
+ 	  { sva_check_first_match_lvalues_(@1, *$3);
++	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
++	    std::string graph;
++	    pform_sva_capture_first_match(*$3, graph);
++	    sva_attach_graph_($3, graph);
+ 	    sva_mark_first_match_(*$3);
+ 	$$ = $3; }
+   /* IEEE 1800-2017/2023 16.9.8: match items following the operand
+@@ -11105,6 +11124,10 @@ sva_seq_temporal_atom
+ 	    st.items.insert(st.items.end(), $5->begin(), $5->end());
+ 	    $5->clear();
+ 	    sva_check_first_match_lvalues_(@1, *$3);
++	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
++	    std::string graph;
++	    pform_sva_capture_first_match(*$3, graph);
++	    sva_attach_graph_($3, graph);
+ 	    sva_mark_first_match_(*$3);
+ 	  } else {
+ 	    for (size_t i = 0; i < $5->size(); i += 1) {
+@@ -11115,37 +11138,77 @@ sva_seq_temporal_atom
+ 	delete $5;
+ 	$$ = $3; }
+   | sva_seq_postfix K_LBSTAR expression ']'
+-      { $$ = pform_sva_repeat(@2, $1, $3, 0); }
++      { /* 37.52/37.54 (#3904): capture before the expansion consumes. */
++	std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, false);
++	$$ = pform_sva_repeat(@2, $1, $3, 0);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBSTAR expression ':' expression ']'
+-      { $$ = pform_sva_repeat(@2, $1, $3, $5); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 0, $3, $5, false);
++	$$ = pform_sva_repeat(@2, $1, $3, $5);
++	sva_attach_graph_($$, graph); }
+   /* IEEE 1800-2017 16.9.2: unbounded consecutive repetition `e[*m:$]'.
+      The goto and nonconsecutive forms already had their `:$' variants;
+      the plain star form did not, so `a[*1:$]' was a syntax error. */
+   | sva_seq_postfix K_LBSTAR expression ':' '$' ']'
+-      { $$ = pform_sva_repeat(@2, $1, $3, nullptr, true); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, true);
++	$$ = pform_sva_repeat(@2, $1, $3, 0, true);
++	sva_attach_graph_($$, graph); }
+   /* 16.9.2: [*] and [+] abbreviate [*0:$] and [*1:$]. */
+   | sva_seq_postfix K_LBSTAR ']'
+-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(0)), nullptr, true); }
++      { std::string graph;
++	PExpr*bound = new PENumber(new verinum(0));
++	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
++	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBSPACESTAR '*' ']'
+-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(0)), nullptr, true); }
++      { std::string graph;
++	PExpr*bound = new PENumber(new verinum(0));
++	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
++	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBPLUS '+' ']'
+-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(1)), nullptr, true); }
++      { std::string graph;
++	PExpr*bound = new PENumber(new verinum(1));
++	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
++	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
++	sva_attach_graph_($$, graph); }
+   /* M9-NFA stage C.1: goto `b[->n]'/`b[->m:n]' and nonconsecutive
+      `b[=n]'/`b[=m:n]' repetition of a boolean (16.9.2). kind 1 = goto,
+      2 = nonconsecutive; the trailing bool marks an unbounded `:$' upper.
+      For the single-count form the low expression IS the high one. */
+   | sva_seq_postfix K_LBGOTO expression ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, nullptr, false); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, false);
++	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, false);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBGOTO expression ':' expression ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 1, $3, $5, false);
++	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBGOTO expression ':' '$' ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, nullptr, true); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, true);
++	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, true);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBEQ expression ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, nullptr, false); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, false);
++	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, false);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBEQ expression ':' expression ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 2, $3, $5, false);
++	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false);
++	sva_attach_graph_($$, graph); }
+   | sva_seq_postfix K_LBEQ expression ':' '$' ']'
+-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, nullptr, true); }
++      { std::string graph;
++	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, true);
++	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, true);
++	sva_attach_graph_($$, graph); }
+   /* Parenthesized sub-sequence: `(a ##1 b) |-> c`. Plain
+      parenthesized booleans keep the ordinary expression path (the
+      reduce/reduce conflict resolves to the earlier expression
+diff --git a/parse_misc.h b/parse_misc.h
+index 063b0ef1..cbdd06ef 100644
+--- a/parse_misc.h
++++ b/parse_misc.h
+@@ -164,6 +164,15 @@ struct sva_seq_step_t {
+       // rep_hi_expr == nullptr with rep_hi == -1 denotes `[*lo:$]'.
+       PExpr* rep_lo_expr = nullptr;
+       PExpr* rep_hi_expr = nullptr;
++      // IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): VPI property
++      // expression graph capture. The first step of a captured span owns
++      // the composed operator text (repetition/first_match reduction in
++      // parse.y records the source operator and bounds before the
++      // pform transformations expand or consume them); `vpi_graph_span'
++      // counts the steps that operator subsumes. Empty when the step was
++      // not written with a preserved repetition or first_match operator.
++      std::string vpi_graph;
++      unsigned vpi_graph_span = 0;
+ };
+ 
+ extern unsigned pform_sva_new_first_match_group_id();
+diff --git a/pform.cc b/pform.cc
+index 5ab3ae5d..c39a61de 100644
+--- a/pform.cc
++++ b/pform.cc
+@@ -18610,6 +18610,10 @@ static perm_string sva_active_instance_name_;
+    failure for an attempt that dies at its FIRST step, whose start is
+    the failing tick itself, so its start time must not be recovered
+    from the latency ring. */
++/* #3904: preserved property graph text of the assertion being
++   synthesized; the capture helpers below install/reset it. */
++static const char* sva_active_property_graph_ = nullptr;
++
+ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
+ 				     long edges = -1,
+ 				     bool fail_full_latency = false,
+@@ -18668,6 +18672,12 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
+       named_pexpr_t a9;
+       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
+       args.push_back(a9);
++	/* 37.52/37.54: the preserved property expression graph text
++	   (#3904), empty when no repetition/first_match was captured. */
++      named_pexpr_t a10;
++      a10.parm = new PEString(strdup(sva_active_property_graph_
++				     ? sva_active_property_graph_ : ""));
++      args.push_back(a10);
+       PCallTask*t = new PCallTask(
+ 	    lex_strings.make("$ivl_register_assertion"), args);
+       FILE_NAME(t, loc);
+@@ -19034,6 +19044,170 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e)
+       return r;
+ }
+ 
++/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
++   expression graph for repetition and first_match operators. The graph is
++   captured at the grammar reduction (before `pform_sva_repeat' expands
++   exact repetition or `pform_sva_goto_repeat' consumes the bounds) and
++   serialized to a small s-expression vocabulary that the assertion
++   registration channel carries to the VPI runtime:
++
++     (S dlo dhi (L "text"))  one source step: cycle-delay range + text
++     (R kind lo hi (Q ...))  repetition; kind 0=[*], 1=[->], 2=[=];
++                             lo/hi are constant bounds, -1 = unbounded,
++                             -2 = not constant-foldable; single-count
++                             forms carry hi == lo
++     (M (Q ...))             first_match(...)
++     (Q item ...)            ordered operand list
++
++   Operators nest inside (Q ...); the chain graph is the ordered list of
++   top-level items. Captured text is owned by the step's std::string. */
++static void sva_graph_escape_(std::string&out, const std::string&text)
++{
++      out += '"';
++      for (std::string::size_type i = 0 ; i < text.size() ; i += 1) {
++	    if (text[i] == '"' || text[i] == '\\')
++		  out += '\\';
++	    out += text[i];
++      }
++      out += '"';
++}
++
++static std::string sva_step_frag_(const sva_seq_step_t&step)
++{
++      std::string out = "(S ";
++      out += std::to_string(step.delay_lo);
++      out += ' ';
++      out += std::to_string(step.delay_hi);
++      out += " (L ";
++      if (step.expr) {
++	    std::ostringstream buf;
++	    sva_src_text_(buf, step.expr);
++	    sva_graph_escape_(out, buf.str());
++      } else
++	    sva_graph_escape_(out, "");
++      out += "))";
++      return out;
++}
++
++/* The graph text of a step chain: each captured operator replaces the
++   steps its span covers; other steps contribute their source fragment. */
++static std::string sva_chain_graph_(const std::vector<sva_seq_step_t>&steps)
++{
++      std::string out;
++      size_t i = 0;
++      while (i < steps.size()) {
++	    const sva_seq_step_t&step = steps[i];
++	    if (!out.empty())
++		  out += ' ';
++	    if (!step.vpi_graph.empty()) {
++		  out += step.vpi_graph;
++		  i += step.vpi_graph_span >= 1 ? step.vpi_graph_span : 1;
++	    } else {
++		  out += sva_step_frag_(step);
++		  i += 1;
++	    }
++      }
++      return out;
++}
++
++static long sva_graph_bound_(PExpr*expr, bool*ok)
++{
++      long value = 0;
++      *ok = expr != nullptr && pform_sva_const_long(expr, value);
++      return *ok ? value : -2;
++}
++
++void pform_sva_capture_repeat(const std::vector<sva_seq_step_t>&steps,
++			      std::string&out, int kind,
++			      PExpr*lo, PExpr*hi, bool unbounded)
++{
++      out.clear();
++      if (steps.empty())
++	    return;
++      bool lok = false, hik = false;
++      long lov = sva_graph_bound_(lo, &lok);
++      long hiv;
++      if (unbounded)
++	    hiv = -1;
++      else if (hi == nullptr)
++	    /* Single-count form `[->n]' / `[=n]': hi equals lo. */
++	    hiv = lok ? lov : -2;
++      else
++	    hiv = sva_graph_bound_(hi, &hik);
++      std::ostringstream buf;
++      buf << "(R " << kind << ' ' << lov << ' ' << hiv
++	  << " (Q " << sva_chain_graph_(steps) << "))";
++      out = buf.str();
++}
++
++void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
++				   std::string&out)
++{
++      out.clear();
++      if (steps.empty())
++	    return;
++      std::ostringstream buf;
++      buf << "(M (Q " << sva_chain_graph_(steps) << "))";
++      out = buf.str();
++}
++
++static std::string sva_stree_graph_(const sva_stree_t*tree)
++{
++      if (!tree)
++	    return "";
++      switch (tree->kind) {
++	  case sva_stree_t::LEAF:
++		return tree->chain ? sva_chain_graph_(*tree->chain) : "";
++	  case sva_stree_t::SEQ_FIRST_MATCH: {
++		std::string a = sva_stree_graph_(tree->a);
++		if (a.empty())
++		      return "";
++		std::ostringstream buf;
++		buf << "(M (Q " << a << "))";
++		return buf.str();
++	  }
++	  case sva_stree_t::SEQ_CONCAT: {
++		std::string a = sva_stree_graph_(tree->a);
++		std::string b = sva_stree_graph_(tree->b);
++		if (a.empty() || b.empty())
++		      return "";
++		return a + ' ' + b;
++	  }
++	  default:
++		/* and/intersect/within/throughout are not flattened here. */
++		return "";
++      }
++}
++
++std::string pform_sva_property_graph(const sva_property_t*prop)
++{
++      if (!prop)
++	    return "";
++      if (prop->seq && !prop->seq->empty())
++	    return sva_chain_graph_(*prop->seq);
++      if (prop->ante_tree)
++	    return sva_stree_graph_(prop->ante_tree);
++      if (prop->tree)
++	    return sva_stree_graph_(prop->tree);
++      return "";
++}
++
++/* #3904: the preserved property graph text of the assertion being
++   synthesized (empty when nothing was captured) is defined above; the
++   scope installs it and sva_register_stmt_ carries it to the VPI
++   runtime as a trailing argument. */
++
++struct sva_property_graph_scope_t {
++      const char*prev;
++      std::string graph_;
++      explicit sva_property_graph_scope_t(const std::string&graph)
++	: prev(sva_active_property_graph_), graph_(graph)
++      {
++	    sva_active_property_graph_ = graph_.empty() ? nullptr : graph_.c_str();
++      }
++      ~sva_property_graph_scope_t() { sva_active_property_graph_ = prev; }
++};
++
+ /* IEEE 1800-2023 39.4.2: a checker's distinct steps (reason, state ids,
+    expressions), registered once at time 0 so a report names only its
+    row. State 0 is the origin, 1 the accepting state. */
+@@ -36743,6 +36917,8 @@ static PEventStatement* sva_clone_wait_(const struct vlltype&loc,
+ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
+ 			     Statement*pass_stmt, Statement*else_stmt)
+ {
++      /* Capture before sequence splicing or the fast path consumes operands. */
++      sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
+       const char*why = nullptr;
+       bool have_tree = prop && prop->tree;
+       if (!prop || (!have_tree && (!prop->seq || prop->seq->empty())))
+@@ -44320,6 +44496,12 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
+ 	    return;
+       }
+ 
++	/* #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): capture the
++	   property's preserved repetition/first_match graph once, after
++	   checker sequence expansion and before lowering consumes it.
++	   sva_register_stmt_ carries the text to the VPI runtime. */
++      sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
++
+ 	/* `else ;' is an explicit null failure action, whereas a null
+ 	   fail_stmt pointer means there was no else arm and requests the LRM
+ 	   default $error action. parse.y carries the former as a PNoop sentinel.
+diff --git a/pform.h b/pform.h
+index 7b3859f0..deb2cf8c 100644
+--- a/pform.h
++++ b/pform.h
+@@ -588,6 +588,27 @@ pform_sva_goto_repeat(const struct vlltype&loc,
+ 		      std::vector<sva_seq_step_t>*steps,
+ 		      int kind, PExpr*lo, PExpr*hi, bool unbounded);
+ 
++/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): capture the repetition
++   and first_match operators as written, before pform_sva_repeat expands
++   exact repetition or pform_sva_goto_repeat consumes the bounds. `kind':
++   0 = consecutive [*], 1 = goto [->], 2 = nonconsecutive [=]. The bound
++   expressions are read, not consumed; `unbounded' marks a `:$' upper, and
++   a null `hi' is the single-count form whose upper equals `lo'. The
++   result is an s-expression: `(R kind lo hi (Q operand...))' where an
++   operand is a step fragment `(S dlo dhi (L "text"))' or an inner
++   captured operator. */
++extern void pform_sva_capture_repeat(const std::vector<sva_seq_step_t>&steps,
++				     std::string&out, int kind,
++				     PExpr*lo, PExpr*hi, bool unbounded);
++/* Captures `first_match(s)' as `(M operand...)' over the same fragment
++   vocabulary. Empty `out' when no operand steps exist. */
++extern void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
++					  std::string&out);
++/* The preserved property expression graph text of a property (its
++   sequence chain or combinator tree), for the assertion registration
++   channel; empty when nothing was captured. */
++extern std::string pform_sva_property_graph(const sva_property_t*prop);
++
+ /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
+    ordinary unit-delay sequence with `guard` AND-ed into every cycle.
+    Returns the transformed step list, or nullptr (diagnosed) for the
+diff --git a/tests/issue3904_test.sv b/tests/issue3904_test.sv
+new file mode 100644
+index 00000000..2783ea4a
+--- /dev/null
++++ b/tests/issue3904_test.sv
+@@ -0,0 +1,83 @@
++// #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): repetition and
++// first_match must stay queryable through the VPI property expression
++// graph, distinguished from plain step expansion. $ivl_assert_property_graph
++// is a built-in VPI-backed query (added with the fix): it reads the
++// preserved graph via vpiPropertyGraph/vpiOperand/vpiOpType/
++// vpiRepeatLo/vpiRepeatHi/vpiDecompile. On an unpatched build the
++// unknown system function fails compilation, which pins the bug; with
++// the fix, each form must serialize to its preserved structure, and
++// a[*2] must differ from a ##1 a (no operator, two plain steps).
++// The assertions still run at least once with inputs held true so a
++// regression in fast-path acceptance or repetition expansion also fails.
++module test;
++  logic clk = 0;
++  logic a = 1;
++  logic b = 1;
++  always #5 clk = ~clk;
++
++  int n_rep = 0, n_rng = 0, n_grp = 0, n_nc = 0, n_fm = 0, n_got = 0;
++
++  c_rep: assert property (@(posedge clk) a[*2])
++    n_rep += 1;
++  c_rng: assert property (@(posedge clk) a[*2:3])
++    n_rng += 1;
++  c_grp: assert property (@(posedge clk) (a ##1 b)[*2])
++    n_grp += 1;
++  c_nc:  assert property (@(posedge clk) a[=2])
++    n_nc += 1;
++  c_fm:  assert property (@(posedge clk) first_match(a ##1 b) ##0 b)
++    n_fm += 1;
++  c_got: assert property (@(posedge clk) a[->2] ##1 b)
++    n_got += 1;
++  c_seq: assert property (@(posedge clk) a ##1 a);
++
++  int bad = 0;
++  bit expect_done = 0;
++  initial begin
++    expect (@(posedge clk) a[*2]) expect_done = 1;
++    else $fatal(1, "expect failed");
++  end
++
++  task check(input string what, input string label,
++             input string want);
++    string got;
++    got = $ivl_assert_property_graph(label);
++    if (got != want) begin
++      $display("FAIL %s: graph '%s', expected '%s'", what, got, want);
++      bad += 1;
++    end
++  endtask
++
++  initial begin
++    repeat (6) @(posedge clk);
++
++    // a[*2]: one consecutive-repeat operator, bounds 2..2, one operand.
++    check("a[*2]",       "c_rep", "(Seq (RepC 2 2 (Q (Step 0 0 \"a\"))))");
++    // a[*2:3]: bounded range keeps both bounds.
++    check("a[*2:3]",     "c_rng", "(Seq (RepC 2 3 (Q (Step 0 0 \"a\"))))");
++    // (a ##1 b)[*2]: the repeated group stays grouped, operands in order.
++    check("(a ##1 b)[*2]", "c_grp",
++          "(Seq (RepC 2 2 (Q (Step 0 0 \"a\") (Step 1 1 \"b\"))))");
++    // a[=2]: nonconsecutive repetition is the generic repeat operator.
++    check("a[=2]",       "c_nc",  "(Seq (Rep 2 2 (Q (Step 0 0 \"a\"))))");
++    // first_match(a ##1 b) ##0 b: FM node over both operands, then tail.
++    check("first_match", "c_fm",
++          "(Seq (FM (Q (Step 0 0 \"a\") (Step 1 1 \"b\"))) (Step 0 0 \"b\"))");
++    // a[->2] ##1 b: goto operator, then the trailing plain step.
++    check("a[->2] ##1 b", "c_got",
++          "(Seq (RepG 2 2 (Q (Step 0 0 \"a\"))) (Step 1 1 \"b\"))");
++    // a ##1 a: negative control -- plain steps carry NO operator, so the
++    // graph differs from a[*2] even though expansion produces the same
++    // step chain.
++    check("a ##1 a",     "c_seq",
++          "(Seq (Step 0 0 \"a\") (Step 1 1 \"a\"))");
++
++    if (bad || !n_rep || !n_rng || !n_grp || !n_nc || !n_fm || !n_got || !expect_done) begin
++      $display("FAIL: graph mismatches=%0d success counts rep=%0d rng=%0d grp=%0d nc=%0d fm=%0d got=%0d",
++               bad, n_rep, n_rng, n_grp, n_nc, n_fm, n_got);
++      $fatal(1, "#3904 acceptance regression");
++    end
++    $display("PASS: repetition and first_match preserved in VPI property graph");
++    $finish;
++  end
++endmodule
+diff --git a/vpi/libvpi.c b/vpi/libvpi.c
+index bf1c1a43..47533b51 100644
+--- a/vpi/libvpi.c
++++ b/vpi/libvpi.c
+@@ -401,12 +401,13 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
+                              PLI_INT32 line, vpiHandle scope,
+                              PLI_INT32 depth_arg, PLI_INT32 flags,
+                              PLI_INT32 assertion_kind, PLI_INT32 inst_kind,
+-                             const char*inst_name, PLI_INT32 control_type)
++const char*inst_name, PLI_INT32 control_type, const char*property_graph)
+ {
+       assert(vpip_routines);
+       vpip_routines->register_assertion(idx, name, file, line, scope,
+                                         depth_arg, flags, assertion_kind,
+-                                        inst_kind, inst_name, control_type);
++                                        inst_kind, inst_name, control_type,
++                                        property_graph);
+ }
+ 
+ void vpip_assertion_report_all(PLI_INT32 reason)
+diff --git a/vpi/sys_sva.c b/vpi/sys_sva.c
+index 723438d7..af6eed2b 100644
+--- a/vpi/sys_sva.c
++++ b/vpi/sys_sva.c
+@@ -255,6 +255,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+       vpiHandle argv  = vpi_iterate(vpiArgument, callh);
+       char nbuf[1024], fbuf[1024], ibuf[1024];
++      char*gbuf = 0;
+       const char*nm = "";
+       const char*fl = "";
+       PLI_INT32 idx = 0, ln = 0, depth = 0, flags = 0, assertion_kind = 1;
+@@ -330,6 +331,14 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+ 					  v.format = vpiIntVal;
+ 					  vpi_get_value(a, &v);
+ 					  control_type = v.value.integer;
++/* 37.52/37.54 (#3904): optional preserved property graph text;
++					   absent in older .vvp output. */
++					if ((a = vpi_scan(argv))) {
++					      v.format = vpiStringVal;
++					      vpi_get_value(a, &v);
++					      if (v.value.str)
++					            gbuf = strdup(v.value.str);
++					}
+ 				    }
+ 			      }
+ 			}
+@@ -339,7 +348,8 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+       } else return 0;
+       vpip_register_assertion(idx, nm, fl, ln, vpi_handle(vpiScope, callh),
+ 			      depth, flags, assertion_kind, inst_kind, ibuf,
+-			      control_type);
++			      control_type, gbuf ? gbuf : "");
++      free(gbuf);
+       return 0;
+ }
+ 
+@@ -835,6 +845,183 @@ static PLI_INT32 sva_cb_active_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+       return 0;
+ }
+ 
++/*
++ * 37.52/37.54 (#3904): $ivl_assert_property_graph(label) returns the
++ * preserved property expression graph of the concurrent assertion named
++ * `label' in the caller's scope as a compact s-expression string, or ""
++ * when the assertion has no preserved graph (no repetition or
++ * first_match).  The nodes are read through the public VPI graph API
++ * (vpiPropertyGraph, vpiOperand, vpiOpType, vpiRepeatLo/vpiRepeatHi,
++ * vpiDecompile), so this reports exactly what a VPI consumer sees:
++ *
++ *   graph := '(' 'Seq' item* ')'              -- vpiSequenceOp container
++ *   item  := '(' 'Step' lo hi '"' text '"' ')'        -- one source step
++ *          | '(' 'FM'    '(' 'Q' item* ')' ')'        -- vpiFirstMatchOp
++ *          | '(' 'RepC'|'Rep'|'RepG' lo hi           -- repeat operators
++ *                '(' 'Q' item* ')' ')'                   with bounds
++ */
++struct sva_graph_buf_t {
++      char*buf;
++      size_t len, cap;
++};
++
++static void sva_graph_putn_(struct sva_graph_buf_t*b, const char*text,
++			    size_t n)
++{
++      if (b->len + n + 1 > b->cap) {
++	    size_t cap = b->cap ? b->cap : 128;
++	    while (cap < b->len + n + 1)
++		  cap *= 2;
++	    b->buf = (char*)realloc(b->buf, cap);
++	    b->cap = cap;
++      }
++      memcpy(b->buf + b->len, text, n);
++      b->len += n;
++      b->buf[b->len] = 0;
++}
++
++static void sva_graph_puts_(struct sva_graph_buf_t*b, const char*text)
++{
++      sva_graph_putn_(b, text, strlen(text));
++}
++
++static void sva_graph_format_(struct sva_graph_buf_t*b, const char*fmt,
++			      long a, long c)
++{
++      char tmp[64];
++      snprintf(tmp, sizeof tmp, fmt, a, c);
++      sva_graph_puts_(b, tmp);
++}
++
++static void sva_serialize_graph_(vpiHandle node, struct sva_graph_buf_t*b)
++{
++      int op = (int)vpi_get(vpiOpType, node);
++      const char*tag;
++      switch (op) {
++	  case vpiSequenceOp:          tag = "Seq";  break;
++	  case vpiConsecutiveRepeatOp: tag = "RepC"; break;
++	  case vpiRepeatOp:            tag = "Rep";  break;
++	  case vpiGotoRepeatOp:        tag = "RepG"; break;
++	  case vpiFirstMatchOp:        tag = "FM";   break;
++	  default:                     tag = "Step"; break;
++      }
++      sva_graph_puts_(b, "(");
++      sva_graph_puts_(b, tag);
++      if (op != vpiSequenceOp && op != vpiFirstMatchOp) {
++	    sva_graph_format_(b, " %ld %ld",
++			      (long)vpi_get(vpiRepeatLo, node),
++			      (long)vpi_get(vpiRepeatHi, node));
++      }
++      if (op == vpiSequenceOp || op == vpiFirstMatchOp) {
++	    if (op == vpiFirstMatchOp)
++		  sva_graph_puts_(b, " (Q");
++      } else if (strcmp(tag, "Step") == 0) {
++	    const char*text = vpi_get_str(vpiDecompile, node);
++	    sva_graph_puts_(b, " \"");
++	    if (text) {
++		  const char*p;
++		  for (p = text; *p; p += 1) {
++			if (*p == '"' || *p == '\\') {
++			      char esc[2] = { '\\', 0 };
++			      sva_graph_putn_(b, esc, 1);
++			}
++			sva_graph_putn_(b, p, 1);
++		  }
++	    }
++	    sva_graph_puts_(b, "\"");
++      } else {
++	    sva_graph_puts_(b, " (Q");
++      }
++      {
++	    vpiHandle it = vpi_iterate(vpiOperand, node);
++	    vpiHandle obj;
++	    /* vpi_scan() frees an exhausted iterator by itself, so the loop
++	       below must NOT be followed by vpi_free_object() (double free). */
++	    while (it && (obj = vpi_scan(it)) != 0) {
++		  sva_graph_puts_(b, " ");
++		  sva_serialize_graph_(obj, b);
++	    }
++      }
++	/* "(Seq" and "(Step" open one paren; the repeat and first-match
++	   forms open the node and its "(Q" operand group. */
++      sva_graph_puts_(b, op == vpiSequenceOp ||
++			strcmp(tag, "Step") == 0 ? ")" : "))");
++}
++
++/* Serialize the preserved graph of the assertion named LABEL in SCOPE,
++   if any. Returns 1 when the label was found. */
++static int sva_scope_graph_(vpiHandle scope, const char*label,
++			    struct sva_graph_buf_t*out)
++{
++      vpiHandle it = scope ? vpi_iterate(vpiAssertion, scope) : 0;
++      vpiHandle obj;
++      /* No vpi_free_object(it): a scan that runs to exhaustion frees the
++	 iterator itself; a scan that breaks leaves it live (as the C probe
++	 in ivtest does). */
++      while (it && (obj = vpi_scan(it)) != 0) {
++	    const char*nm = vpi_get_str(vpiName, obj);
++	    if (nm && strcmp(nm, label) == 0) {
++		  vpiHandle g = vpi_handle(vpiPropertyGraph, obj);
++		  if (g)
++			sva_serialize_graph_(g, out);
++		  return 1;
++	    }
++      }
++      return 0;
++}
++
++static PLI_INT32 sva_graph_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
++{
++      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
++      vpiHandle argv = vpi_iterate(vpiArgument, callh);
++      s_vpi_value rv;
++      struct sva_graph_buf_t out;
++      char nbuf[256];
++      (void)name;
++      nbuf[0] = 0;
++      out.buf = 0; out.len = 0; out.cap = 0;
++      if (argv) {
++	    vpiHandle arg = vpi_scan(argv);
++	    vpi_free_object(argv);
++	    if (arg) {
++		  s_vpi_value v;
++		  v.format = vpiStringVal;
++		  vpi_get_value(arg, &v);
++		  if (v.value.str) {
++			strncpy(nbuf, v.value.str, sizeof nbuf - 1);
++			nbuf[sizeof nbuf - 1] = 0;
++		  }
++	    }
++      }
++      if (nbuf[0]) {
++	    /* The call may run in a task or function scope that holds no
++	       assertions.  Walk the fully-qualified scope name from the
++	       innermost scope up to the root and check each scope for the
++	       label (vpiParent is not exposed on task scopes). */
++	    vpiHandle scope = vpi_handle(vpiScope, callh);
++	    const char*full = scope ? vpi_get_str(vpiFullName, scope) : 0;
++	    if (full) {
++		  char path[512];
++		  strncpy(path, full, sizeof path - 1);
++		  path[sizeof path - 1] = 0;
++		  for (;;) {
++			vpiHandle sc = vpi_handle_by_name(path, 0);
++			if (sc && sva_scope_graph_(sc, nbuf, &out))
++			      break;
++			char*dot = strrchr(path, 46 /* . */);
++			if (!dot || dot == path)
++			      break;
++			*dot = 0;
++		  }
++	    }
++      }
++      rv.format = vpiStringVal;
++      rv.value.str = out.buf ? out.buf : (char*)"";
++      vpi_put_value(callh, &rv, 0, vpiNoDelay);
++      free(out.buf);
++      return 0;
++}
++
+ static void register_one_(const char*tfname,
+                           PLI_INT32 (*calltf)(ICARUS_VPI_CONST PLI_BYTE8*))
+ {
+@@ -872,6 +1059,23 @@ static void register_task_(const char*tfname,
+       register_task_with_compiletf_(tfname, calltf, sva_compiletf);
+ }
+ 
++/* 37.52/37.54 (#3904): string-returning introspection function. */
++static void register_string_func_(const char*tfname,
++				  PLI_INT32 (*calltf)(ICARUS_VPI_CONST
++						       PLI_BYTE8*))
++{
++      s_vpi_systf_data tf_data;
++      memset(&tf_data, 0, sizeof tf_data);
++      tf_data.type        = vpiSysFunc;
++      tf_data.sysfunctype = vpiStringFunc;
++      tf_data.tfname      = (PLI_BYTE8*)tfname;
++      tf_data.calltf      = calltf;
++      tf_data.compiletf   = sva_compiletf;
++      tf_data.user_data   = (PLI_BYTE8*)tfname;
++      vpiHandle h = vpi_register_systf(&tf_data);
++      vpip_make_systf_system_defined(h);
++}
++
+ void sys_sva_register(void)
+ {
+       register_one_("$rose",   sva_const_calltf);
+@@ -918,4 +1122,8 @@ void sys_sva_register(void)
+       register_one_("$ivl_assert_serial", sva_serial_calltf);
+       register_task_("$ivl_checker_free", sva_checker_free_calltf);
+       register_one_("$ivl_assert_cb_active", sva_cb_active_calltf);
++	/* 37.52/37.54 (#3904): preserved property graph of a named
++	   assertion, for SV-side introspection and tests. */
++      register_string_func_("$ivl_assert_property_graph",
++			    sva_graph_calltf);
+ }
+diff --git a/vpi_user.h b/vpi_user.h
+index baffbf31..2b99ae2f 100644
+--- a/vpi_user.h
++++ b/vpi_user.h
+@@ -398,6 +398,12 @@ typedef struct t_vpi_delay  {
+ #define vpiVariables   100
+ #define vpiUse         101 /* usage */
+ #define vpiLoopVars    737 /* foreach loop index variables */
++/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
++   expression graph of a concurrent assertion (vpi_handle on an assertion
++   handle), with the repetition bounds of its repeat operators. */
++#define vpiPropertyGraph 780
++#define vpiRepeatLo      781 /* lower repetition bound */
++#define vpiRepeatHi      782 /* upper repetition bound */
+ #define vpiExpr        102
+ #define vpiStmt        104 /* statement in process or task */
+ 
+@@ -493,6 +499,16 @@ typedef struct t_vpi_delay  {
+ #define vpiArithLShiftOp  41
+ #define vpiArithRShiftOp  42
+ #define vpiPowerOp        43
++/* IEEE 1800-2017 37.52 / 1800-2023 37.54: sequence repetition and
++   first_match operators in the property expression graph (#3904). */
++#define vpiConsecutiveRepeatOp 44 /* e[*m:n] */
++#define vpiRepeatOp      45 /* generic repetition operator */
++#define vpiGotoRepeatOp  46 /* e[->m:n] */
++#define vpiFirstMatchOp  47 /* first_match(s) */
++/* #3904: the root of a preserved property graph that concatenates more
++   than one top-level item (e.g. `a[->2] ##1 b'); its operands are the
++   top-level items in order. */
++#define vpiSequenceOp    48 /* property graph concatenation root */
+ #define vpiBlocking      41 /* blocking assignment (Boolean) */
+ #define vpiCaseType      42 /* case statement subtype */
+ #define vpiCaseExact      1 /* exact match */
+@@ -1189,7 +1205,8 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
+                                     PLI_INT32 assertion_kind,
+                                     PLI_INT32 inst_kind,
+                                     const char*inst_name,
+-                                    PLI_INT32 control_type);
++                                    PLI_INT32 control_type,
++                                    const char*property_graph);
+ /* M12B-cb: report a success/failure event for the assertion identified
+    by (scope, idx); fires any matching registered callbacks. */
+ enum {
+@@ -1395,7 +1412,7 @@ typedef struct {
+     void        (*make_systf_system_defined)(vpiHandle);
+     void        (*mcd_rawwrite)(PLI_UINT32, const char*, size_t);
+     void        (*set_return_value)(int);
+-    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32);
++    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32, const char*);
+     void        (*assertion_report)(PLI_INT32, PLI_INT32, vpiHandle);
+     void        (*assertion_clock)(PLI_INT32, vpiHandle);
+     void        (*assertion_report_age)(PLI_INT32, PLI_INT32, vpiHandle,
+diff --git a/vvp/vpi_scope.cc b/vvp/vpi_scope.cc
+index b6cb3bb6..c1ab383d 100644
+--- a/vvp/vpi_scope.cc
++++ b/vvp/vpi_scope.cc
+@@ -2599,6 +2599,177 @@ enum {
+ 
+ class __vpiAssertion;
+ 
++/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
++   expression graph. The front end captures repetition and first_match
++   structure at the grammar reduction (before it expands exact repetition
++   or consumes the bounds) and serializes it to a compact s-expression;
++   this parses it into VPI handles. Node handles answer vpiOpType
++   (vpiConsecutiveRepeatOp / vpiGotoRepeatOp / vpiRepeatOp /
++   vpiFirstMatchOp), vpiRepeatLo / vpiRepeatHi (-1 = unbounded), and
++   iterate vpiOperand over the ordered operand items; leaf step handles
++   answer vpiDecompile with the step's source text. */
++class __vpiPropNode : public __vpiHandle {
++    public:
++      __vpiPropNode(int optype, long lo, long hi)
++	: optype_(optype), lo_(lo), hi_(hi) { }
++
++      int get_type_code(void) const override { return vpiOperation; }
++      int vpi_get(int code) override
++      {
++	    if (code == vpiOpType) return optype_;
++	    if (code == vpiRepeatLo) return lo_;
++	    if (code == vpiRepeatHi) return hi_;
++	    return vpiUndefined;
++      }
++      char* vpi_get_str(int code) override
++      {
++	    if (code != 54 /* vpiDecompile */ || text_.empty()) return 0;
++	    char*rbuf = (char*)need_result_buf(text_.size()+1, RBUF_STR);
++	    strcpy(rbuf, text_.c_str());
++	    return rbuf;
++      }
++      vpiHandle vpi_iterate(int code) override
++      {
++	    if (code != vpiOperand || kids_.empty()) return 0;
++	    vpiHandle*args =
++		  (vpiHandle*)malloc(sizeof(vpiHandle) * kids_.size());
++	    for (size_t i = 0 ; i < kids_.size() ; i += 1)
++		  args[i] = kids_[i];
++	    return vpip_make_iterator((unsigned)kids_.size(), args, true);
++      }
++
++      void add_kid(__vpiPropNode*node) { kids_.push_back(node); }
++      void set_text(const std::string&t) { text_ = t; }
++
++    private:
++      std::vector<__vpiPropNode*>kids_;
++      int optype_;
++      long lo_, hi_;
++      std::string text_;
++};
++
++/* #3904 graph-text parsing. Grammar (whitespace between tokens):
++     chain := item*          item := '(' 'S' int int '(' 'L' str ')' ')'
++                                   | '(' 'R' int int int chain ')'
++                                   | '(' 'M' chain ')'   (R/M wrap one (Q))
++   A parse failure yields no nodes. Nodes are owned by __vpiAssertion. */
++static bool vpip_g_space_(const char*&p)
++{
++      while (*p == ' ' || *p == '\t' || *p == '\n')
++	    p += 1;
++      return *p != 0;
++}
++
++static bool vpip_g_int_(const char*&p, long&out)
++{
++      if (!vpip_g_space_(p)) return false;
++      char*end = 0;
++      long v = strtol(p, &end, 10);
++      if (end == p) return false;
++      out = v;
++      p = end;
++      return true;
++}
++
++static bool vpip_g_str_(const char*&p, std::string&out)
++{
++      if (!vpip_g_space_(p) || *p != '"') return false;
++      p += 1;
++      out.clear();
++      while (*p && *p != '"') {
++	    if (*p == '\\' && p[1] != 0)
++		  p += 1;
++	    out += *p;
++	    p += 1;
++      }
++      if (*p != '"') return false;
++      p += 1;
++      return true;
++}
++
++static __vpiPropNode* vpip_g_node_(const char*&p)
++{
++      if (!vpip_g_space_(p) || *p != '(') return 0;
++      p += 1;
++      if (*p == 'S') {
++	    p += 1;
++	    long dlo = 0, dhi = 0;
++	    if (!vpip_g_int_(p, dlo) || !vpip_g_int_(p, dhi)) return 0;
++	    if (!vpip_g_space_(p) || *p++ != '(') return 0;
++	    if (*p++ != 'L') return 0;
++	    std::string text;
++	    if (!vpip_g_str_(p, text)) return 0;
++	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
++	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
++	    __vpiPropNode*node = new __vpiPropNode(vpiUndefined, dlo, dhi);
++	    node->set_text(text);
++	    return node;
++      }
++      if (*p != 'R' && *p != 'M') return 0;
++      bool is_m = *p == 'M';
++      p += 1;
++      long kind = 0, lo = 0, hi = 0;
++      if (!is_m) {
++	    if (!vpip_g_int_(p, kind)) return 0;
++	    if (!vpip_g_int_(p, lo)) return 0;
++	    if (!vpip_g_int_(p, hi)) return 0;
++      }
++      if (!vpip_g_space_(p) || *p++ != '(') return 0;
++      if (*p++ != 'Q') return 0;
++      /* The single (Q ...) operand group: parse its item chain. */
++      std::vector<__vpiPropNode*>kids;
++      for (;;) {
++	    if (!vpip_g_space_(p)) {
++		  while (kids.size()) delete kids.back(), kids.pop_back();
++		  return 0;
++	    }
++	    if (*p == ')') { p += 1; break; }
++	    __vpiPropNode*node = vpip_g_node_(p);
++	    if (!node) {
++		  while (kids.size()) delete kids.back(), kids.pop_back();
++		  return 0;
++	    }
++	    kids.push_back(node);
++      }
++      if (*p != ')') {
++	    while (kids.size()) delete kids.back(), kids.pop_back();
++	    return 0;
++      }
++      p += 1;
++      int op = is_m ? vpiFirstMatchOp
++		: kind == 1 ? vpiGotoRepeatOp
++		: kind == 2 ? vpiRepeatOp
++		: vpiConsecutiveRepeatOp;
++      __vpiPropNode*node = new __vpiPropNode(op, lo, hi);
++      for (size_t i = 0 ; i < kids.size() ; i += 1)
++	    node->add_kid(kids[i]);
++      return node;
++}
++
++static void vpip_g_free_(std::vector<__vpiPropNode*>&nodes)
++{
++      while (nodes.size()) {
++	    delete nodes.back();
++	    nodes.pop_back();
++      }
++}
++
++static std::vector<__vpiPropNode*> vpip_parse_property_graph_(const char*text)
++{
++      std::vector<__vpiPropNode*>out;
++      if (!text || !text[0]) return out;
++      const char*p = text;
++      while (vpip_g_space_(p)) {
++	    __vpiPropNode*node = vpip_g_node_(p);
++	    if (!node) {
++		  vpip_g_free_(out);
++		  return out;
++	    }
++	    out.push_back(node);
++      }
++      return out;
++}
++
+ /* IEEE 1800-2023 39.4.2 / 37.51, 37.54: the named property or sequence
+    instance that is the whole property of an assertion. It accepts the
+    cbAssertionStart, cbAssertionSuccess and cbAssertionFailure callbacks,
+@@ -2736,6 +2907,10 @@ class __vpiAssertion : public __vpiHandle {
+       {
+ 	    if (code == vpiScope || code == vpiInstance)
+ 		  return scope_;
++		/* 37.52/37.54 (#3904): the root of the preserved property
++		   expression graph, when the front end captured one. */
++	    if (code == vpiPropertyGraph && !graph_.empty())
++		  return graph_[0];
+ 	    return 0;
+       }
+ 
+@@ -2747,6 +2922,21 @@ class __vpiAssertion : public __vpiHandle {
+ 	    return vpip_make_iterator(1, args, true);
+       }
+ 
++	/* 37.52/37.54 (#3904): parse and keep the captured property graph.
++	   The root handle is always a vpiSequenceOp container whose operands
++	   are the top-level graph items in source order, so a caller walks
++	   one uniform shape. */
++      void set_property_graph(const char*text)
++      {
++	    std::vector<__vpiPropNode*>roots = vpip_parse_property_graph_(text);
++	    if (roots.empty())
++		  return;
++	    __vpiPropNode*box = new __vpiPropNode(vpiSequenceOp, 0, 0);
++	    for (size_t i = 0 ; i < roots.size() ; i += 1)
++		  box->add_kid(roots[i]);
++	    graph_.push_back(box);
++      }
++
+ 	/* 39.4.2: the top-level property (1) or sequence (2) instance. */
+       void set_instance(int kind, const char*name)
+ 	{
+@@ -3487,6 +3677,8 @@ class __vpiAssertion : public __vpiHandle {
+       bool ended_ = false;
+       bool vpi_action_noted_ = false;
+       __vpiAssertionInst*inst_ = 0;
++	/* 37.52/37.54 (#3904): preserved property expression graph roots. */
++      std::vector<__vpiPropNode*> graph_;
+       bool enabled_ = true;
+       unsigned kill_generation_ = 0;
+       bool fail_action_ = true;
+@@ -3858,7 +4050,7 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
+ 			     PLI_INT32 line, vpiHandle scope, PLI_INT32 depth_arg,
+ 			     PLI_INT32 flags, PLI_INT32 assertion_kind,
+ 			     PLI_INT32 inst_kind, const char*inst_name,
+-			     PLI_INT32 control_type)
++			     PLI_INT32 control_type, const char*property_graph)
+ {
+       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+       auto key = std::make_pair(sc, (int)idx);
+@@ -3870,6 +4062,9 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
+       if (inst_name && inst_name[0])
+ 	    obj->set_instance((int)inst_kind, inst_name);
+       obj->set_control_type(control_type);
++	/* 37.52/37.54 (#3904): the preserved property expression graph. */
++      if (property_graph && property_graph[0])
++	    obj->set_property_graph(property_graph);
+       assertion_registry.push_back(obj);
+       replay_assertion_control_(obj);
+       if (sc) {
+-- 
+2.54.0.windows.1
+
