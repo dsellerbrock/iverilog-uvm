@@ -13500,9 +13500,17 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
    16.9.2), regardless of the corresponding actual argument, because a
    sequence_expr may not be written in that position." Nonconsecutive
    repetition takes the same expression_or_dist operand (16.9.2). */
+/* `formal_scope' is the scope that declares `formals' itself (a checker,
+   whose sequence-typed formals are ports). When set, a bare name is only
+   checked when it resolves to the formal: a scope between the use and
+   `formal_scope' that declares the name again (a signal, parameter, genvar,
+   local symbol, or a locally declared sequence in a generate scope)
+   shadows the formal, so the reference is not to the formal and the
+   16.8.1 restriction does not apply to it here. */
 static void sva_check_sequence_formal_abbrev_(
       const struct vlltype&loc, const std::set<perm_string>&formals,
-      const std::vector<sva_seq_step_t>*steps)
+      const std::vector<sva_seq_step_t>*steps,
+      const LexicalScope*formal_scope = nullptr)
 {
       if (!steps || formals.empty()) return;
       for (const sva_seq_step_t&step : *steps) {
@@ -13512,6 +13520,31 @@ static void sva_check_sequence_formal_abbrev_(
 		|| !id->path().name.front().index.empty()
 		|| !formals.count(id->path().name.front().name))
 		  continue;
+	    if (formal_scope) {
+		  perm_string name = id->path().name.front().name;
+		  bool shadowed = false;
+		  for (const LexicalScope*sc = lexical_scope;
+		       sc && sc != formal_scope; sc = sc->parent_scope()) {
+			if (sva_scope_declares_name_(sc, name)) {
+			      shadowed = true;
+			      break;
+			}
+			if (const PGenerate*gen =
+			    dynamic_cast<const PGenerate*>(sc)) {
+			      sva_scoped_name_t key = {};
+			      key.name = name;
+			      key.gen = gen;
+			      if (sva_module_sequences.count(key)
+				  || sva_module_properties.count(key)
+				  || sva_param_sequences.count(key)
+				  || sva_property_shaped_sequences.count(key)) {
+				shadowed = true;
+				break;
+			      }
+			}
+		      }
+		  if (shadowed) continue;
+	    }
 	    cerr << loc << ": error: sequence-typed formal `"
 		 << id->path().name.front().name << "' cannot be the operand of "
 		 << (step.rep_kind == 1 ? "goto [->]" : "nonconsecutive [=]")
@@ -13523,14 +13556,18 @@ static void sva_check_sequence_formal_abbrev_(
 
 static void sva_check_sequence_formal_abbrev_(
       const struct vlltype&loc, const std::set<perm_string>&formals,
-      const sva_property_t*prop)
+      const sva_property_t*prop,
+      const LexicalScope*formal_scope = nullptr)
 {
       if (!prop || formals.empty()) return;
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->mc_prefix);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->antecedent);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->seq);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->pa);
-      sva_check_sequence_formal_abbrev_(loc, formals, prop->pb);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->mc_prefix,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->antecedent,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->seq,
+					formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->pa, formal_scope);
+      sva_check_sequence_formal_abbrev_(loc, formals, prop->pb, formal_scope);
 }
 
 void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
@@ -42656,6 +42693,27 @@ static const std::list<PGate*>& sva_scope_gates_(LexicalScope*scope)
       return dynamic_cast<Module*>(scope)->get_gates();
 }
 
+/* IEEE 1800-2017/2023 17.2, 17.3, 16.8.1 and 16.9.2: a checker's
+   sequence-typed formal follows the same restriction as a property's
+   sequence formal -- it may not be the operand of a goto `[->]' or
+   nonconsecutive `[=]' repetition, regardless of the corresponding actual
+   argument, because a sequence_expr may not be written in that position.
+   A bare name is only checked when it resolves to the formal: a scope
+   between the assertion and the checker that declares the name again
+   shadows it. */
+static void sva_check_checker_sequence_formal_abbrev_(
+      const struct vlltype&loc, const sva_property_t*prop)
+{
+      if (!prop || !pform_module_is_checker()) return;
+      Module*checker = pform_cur_module.front();
+      std::set<perm_string> sequence_formals;
+      for (Module::port_t*port : checker->ports)
+	    if (port->assertion_kind
+		== Module::port_t::AssertionKind::SEQUENCE)
+		  sequence_formals.insert(port->name);
+      sva_check_sequence_formal_abbrev_(loc, sequence_formals, prop, checker);
+}
+
 /* Called before a static concurrent assertion is lowered: inside a checker,
    keep its template and note the items already in its scope. */
 static sva_checker_items_t* sva_checker_keep_template_(const struct vlltype&loc)
@@ -43091,6 +43149,8 @@ Statement* pform_sva_release_assertion(bool procedural)
       sva_held_assertion_.held = false;
       const struct vlltype loc = sva_held_assertion_.loc;
       if (!procedural) {
+	    sva_check_checker_sequence_formal_abbrev_(loc,
+						      sva_held_assertion_.prop);
 	    sva_checker_items_t*items = sva_checker_keep_template_(loc);
 	    if (sva_checker_defer_sequence_assertion_(loc)) return nullptr;
 	    pform_make_assertion(loc, sva_held_assertion_.prop,
