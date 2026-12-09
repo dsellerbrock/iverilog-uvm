@@ -336,3 +336,5 @@ issue3857_wait_identity_2017 normal,-g2017,-s,top issue3857_wait_identity.c issu
 issue3857_wait_identity_2023 normal,-g2023,-s,top issue3857_wait_identity.c issue3857_wait_identity_2023.gold
 issue3874_case_cond_2017 normal,-g2017,-s,top issue3874_case_cond.c issue3874_case_cond_2017.gold
 issue3874_case_cond_2023 normal,-g2023,-s,top issue3874_case_cond.c issue3874_case_cond_2023.gold
+issue3883_loop_body_2017 normal,-g2017,-s,top issue3883_loop_body.c issue3883_loop_body_2017.gold
+issue3883_loop_body_2023 normal,-g2023,-s,top issue3883_loop_body.c issue3883_loop_body_2023.gold

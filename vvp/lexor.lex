@@ -326,6 +326,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 .iodecl         { return K_IODECL; }
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_at"      { return K_STMT_AT; }
+".stmt_body"    { return K_STMT_BODY; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
 ".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
 ".sfunc"        { return K_SFUNC; }

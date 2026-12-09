@@ -711,6 +711,7 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
       if (code == vpiParent) return parent_;
       if (code == vpiScope) return scope_;
       if (code == vpiCondition) return condition_;
+      if (code == vpiStmt) return body_;
       if (vpiHandle rel = vpip_force_conn_relation(this, code)) return rel;
 	/* An assignment keeps its driven and read handles persistent. */
       if (code == vpiLhs) return lhs_;
@@ -730,6 +731,22 @@ vpiHandle __vpiStmtNode::vpi_iterate(int code)
 
 void __vpiStmtNode::add_child(__vpiStmtNode*child)
 { children_.push_back(child); child->parent_ = this; }
+
+bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
+{
+      if (!child || body_ || child->parent_ != this) return false;
+      switch (type_) {
+	  case vpiRepeat:
+	  case vpiForever:
+	  case vpiWhile:
+	  case vpiDoWhile:
+	    break;
+	  default:
+	    return false;
+      }
+      body_ = child;
+      return true;
+}
 
 bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 {
@@ -4745,6 +4762,15 @@ static __vpiStmtNode* find_stmt_node_(uint64_t id)
 	    scope = scope->scope;
       }
       return nullptr;
+}
+
+void compile_vpi_stmt_body(uint64_t owner, uint64_t body)
+{
+      __vpiStmtNode*node = find_stmt_node_(owner);
+      __vpiStmtNode*child = find_stmt_node_(body);
+      if (node && child && node->attach_body(child)) return;
+      yyerror("invalid .stmt_body metadata");
+      compile_errors += 1;
 }
 
 void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr)
