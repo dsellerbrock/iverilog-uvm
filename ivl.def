@@ -483,6 +483,7 @@ ivl_stmt_ref_lval_arg
 ivl_stmt_pla_probe
 ivl_stmt_rval
 ivl_stmt_sfunc_as_task
+ivl_stmt_source_wait
 ivl_stmt_step_stmt
 ivl_stmt_sub_stmt
 ivl_stmt_wait_order_fail_stmt

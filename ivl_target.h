@@ -2861,6 +2861,9 @@ extern ivl_expr_t      ivl_stmt_cond_expr(ivl_statement_t net);
 extern unsigned        ivl_stmt_is_clocking_drive(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_false(ivl_statement_t net);
+  /* IVL_ST_WAIT: true when the statement is source `wait (expr)` syntax
+     rather than an `@` event control. */
+extern int ivl_stmt_source_wait(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_true(ivl_statement_t net);
   /* Source syntax for IVL_ST_CONDIT, independent of the lowered arms. */

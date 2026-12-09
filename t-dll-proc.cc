@@ -1218,6 +1218,7 @@ bool dll_target::proc_wait(const NetEvWait*net)
 	    stmt_cur_->u_.wait_.failure_stmt_ = new struct ivl_statement_s();
 
       stmt_cur_->u_.wait_.nevent = net->nevents();
+      stmt_cur_->u_.wait_.source_wait = net->is_source_wait() ? 1 : 0;
 
 	/* This is a wait fork statement. */
       if ((net->nevents() == 1) && (net->event(0) == 0)) {
