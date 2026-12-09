@@ -320,3 +320,5 @@ issue3985_tagged_union_cb_2017 normal,-g2017,-s,top issue3985_tagged_union_cb.c 
 issue3985_tagged_union_cb_2023 normal,-g2023,-s,top issue3985_tagged_union_cb.c issue3985_tagged_union_cb_2023.gold
 issue3058_expect_stmt_2017 normal,-g2017 issue3058_expect_stmt.c issue3058_expect_stmt_2017.log
 issue3058_expect_stmt_2023 normal,-g2023 issue3058_expect_stmt.c issue3058_expect_stmt_2023.log
+issue4290_vpi_assign_operands_2017 normal,-g2017,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2017.gold
+issue4290_vpi_assign_operands_2023 normal,-g2023,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2023.gold

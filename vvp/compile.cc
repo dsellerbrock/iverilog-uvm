@@ -1614,6 +1614,35 @@ void compile_vpi_lookup(vpiHandle *handle, char*label)
       resolv_submit(res);
 }
 
+/* A .vpi_3042_operand relation must resolve to the real object the
+   assignment drives or reads. An unresolved label is a compile error,
+   not a silent null fallback. */
+struct vpi_operand_resolv_list_s: public vpi_handle_resolv_list_s {
+      explicit vpi_operand_resolv_list_s(char*lab)
+	    : vpi_handle_resolv_list_s(lab) { }
+      bool resolve(bool mes) override
+      {
+	    /* The generic resolution accepts registered labels and the
+	       synthesized forms. Retry until the last pass: an alias net is
+	       registered only after the net it aliases is known. */
+	    if (vpi_handle_resolv_list_s::resolve(false)) return true;
+	    if (!mes) return false;
+	    fprintf(stderr, "vvp: unresolved .vpi_3042_operand label %s\n",
+		    label());
+	    compile_errors += 1;
+	    *handle = vpip_make_null_const();
+	    return true;
+      }
+};
+
+void compile_vpi_operand_lookup(vpiHandle *handle, char*label)
+{
+      struct vpi_operand_resolv_list_s*res = new vpi_operand_resolv_list_s(label);
+
+      res->handle = handle;
+      resolv_submit(res);
+}
+
 /* A /proto operand is narrower than a generic VPI reference: it must resolve
  * to the class_type record that describes the value element. Validate it in
  * the deferred resolver so forward labels are accepted, while wrong-kind and

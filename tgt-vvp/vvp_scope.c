@@ -369,6 +369,30 @@ int signal_is_return_value(ivl_signal_t sig)
       return signal_is_function_result(sig) && !signal_is_materialized_return(sig);
 }
 
+/* Whether draw_reg_in_scope or draw_net_in_scope defines the VPI handle
+   "v%p_0" for this signal. A signal the scope drawing omits has no VPI
+   object, so a relation that would name it must not be emitted.
+   This mirrors the elision cases in those two functions. */
+int signal_has_vpi_handle(ivl_signal_t sig)
+{
+      ivl_variable_type_t type;
+
+      if (!sig) return 0;
+      if (ivl_signal_type(sig) == IVL_SIT_REG) {
+            type = ivl_signal_data_type(sig);
+            if (ivl_signal_dimensions(sig) == 0 && signal_is_return_value(sig)
+                && (type == IVL_VT_REAL || type == IVL_VT_STRING
+                    || type == IVL_VT_LOGIC || type == IVL_VT_BOOL))
+                  return 0;
+            return 1;
+      }
+      /* A local/automatic net is elided: it has no storage of its own. */
+      if (ivl_signal_dimensions(sig) == 0 && ivl_signal_local(sig)
+          && ivl_scope_is_auto(ivl_signal_scope(sig)))
+            return 0;
+      return 1;
+}
+
 /*
  * This tests a bufz device against an output receiver, and determines
  * if the device can be skipped. If this function returns false, then a

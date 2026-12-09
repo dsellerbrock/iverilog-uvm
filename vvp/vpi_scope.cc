@@ -712,6 +712,9 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
       if (code == vpiScope) return scope_;
       if (code == vpiCondition) return condition_;
       if (vpiHandle rel = vpip_force_conn_relation(this, code)) return rel;
+	/* An assignment keeps its driven and read handles persistent. */
+      if (code == vpiLhs) return lhs_;
+      if (code == vpiRhs) return rhs_;
       return __vpiHandle::vpi_handle(code);
 }
 
@@ -739,6 +742,27 @@ bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 	    compile_vpi_lookup(&condition_, symbol);
       else
 	    condition_ = expr;
+      return true;
+}
+
+/* IEEE 1800-2017 37.62: an assignment statement answers vpiLhs and vpiRhs
+   from the relation records the emitter wrote for it. Only one relation of
+   each kind may bind, and only an assignment statement takes operands. */
+bool __vpiStmtNode::attach_operand(uint64_t code, char*symbol, vpiHandle expr)
+{
+      if (type_ != vpiAssignment || (code != vpiLhs && code != vpiRhs)
+	  || (!symbol && !expr))
+	    return false;
+      bool lhs = code == vpiLhs;
+      if (lhs ? has_lhs_ : has_rhs_) return false;
+      if (lhs) has_lhs_ = true; else has_rhs_ = true;
+	/* A forward reference writes into this node's persistent slot. */
+      if (symbol)
+	    compile_vpi_operand_lookup(lhs ? &lhs_ : &rhs_, symbol);
+      else if (lhs)
+	    lhs_ = expr;
+      else
+	    rhs_ = expr;
       return true;
 }
 
@@ -4551,6 +4575,16 @@ void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr)
       if (node && node->attach_condition(symbol, expr)) return;
       free(symbol);
       yyerror("invalid .vpi_3041_condition metadata");
+      compile_errors += 1;
+}
+
+void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
+			      vpiHandle expr)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (node && node->attach_operand(code, symbol, expr)) return;
+      free(symbol);
+      yyerror("invalid .vpi_3042_operand metadata");
       compile_errors += 1;
 }
 

@@ -448,6 +448,7 @@ class __vpiStmtNode : public __vpiHandle {
       vpiHandle vpi_iterate(int code) override;
       void add_child(__vpiStmtNode*child);
       bool attach_condition(char*symbol, vpiHandle expr);
+      bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
 
       __vpiScope*scope_;
       std::vector<struct vvp_code_s*> code_addresses_;
@@ -458,6 +459,11 @@ class __vpiStmtNode : public __vpiHandle {
       std::vector<__vpiStmtNode*> children_;
       vpiHandle condition_ = nullptr;
       bool has_condition_ = false;
+      /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */
+      vpiHandle lhs_ = nullptr;
+      vpiHandle rhs_ = nullptr;
+      bool has_lhs_ = false;
+      bool has_rhs_ = false;
 };
 
 /* Deferred-report selectors use module/cell hierarchy depth, not the number
