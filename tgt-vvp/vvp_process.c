@@ -9732,6 +9732,11 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_CASER:
           case IVL_ST_CASEX:
           case IVL_ST_CASEZ:
+		/* A qualified if is lowered to a case with a generated
+		   constant-true selector; that is not a source case. */
+            if (vpi_stmt_conditions_flag && !ivl_stmt_case_is_quality_if(stmt))
+                  emit_vpi_stmt_condition_(ivl_stmt_case_cond(stmt), id,
+                                           owner, scope);
             count = ivl_stmt_case_count(stmt);
             for (idx = 0; idx < count; idx += 1)
                   emit_vpi_stmt_tree_(ivl_stmt_case_stmt(stmt, idx), id, owner, scope);
