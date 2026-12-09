@@ -340,3 +340,5 @@ issue3883_loop_body_2017 normal,-g2017,-s,top issue3883_loop_body.c issue3883_lo
 issue3883_loop_body_2023 normal,-g2023,-s,top issue3883_loop_body.c issue3883_loop_body_2023.gold
 issue4099_sequence_decls_2017 normal,-g2017,-s,top issue4099_sequence_decls.c issue4099_sequence_decls_2017.gold
 issue4099_sequence_decls_2023 normal,-g2023,-s,top issue4099_sequence_decls.c issue4099_sequence_decls_2023.gold
+issue4054_typedef_scalar_typespec_2017 normal,-g2017,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2017.gold
+issue4054_typedef_scalar_typespec_2023 normal,-g2023,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2023.gold
