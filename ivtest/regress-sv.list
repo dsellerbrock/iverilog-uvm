@@ -7504,3 +7504,5 @@ issue4423_darray_concat_fixed_slice_oob_2017 CE,-g2017,-s,issue4423_darray_conca
 issue4423_darray_concat_fixed_slice_oob_2023 CE,-g2023,-s,issue4423_darray_concat_fixed_slice_oob ivltests gold=issue4423_darray_concat_fixed_slice_oob.gold
 issue4283_event_expr_finish_2017 normal,-g2017,-s,issue4283_event_expr_finish ivltests gold=issue4283_event_expr_finish.gold
 issue4283_event_expr_finish_2023 normal,-g2023,-s,issue4283_event_expr_finish ivltests gold=issue4283_event_expr_finish.gold
+issue4010_unique_shift_2017 normal,-g2017,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold
+issue4010_unique_shift_2023 normal,-g2023,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold

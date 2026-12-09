@@ -824,6 +824,22 @@ active:
       evidence: "JSON runner: issue4324_string_const_xindex_2017/2023 pass; issue2495_string_index_x_2017/2023 pass; 297 string-named vvp tests pass, 0 failed."
       next_action: "Publish the branch, open the pull request, and run the required CI gates."
       stop_after_completion: true
+    ieee_4010_unique_with_shift:
+      id: "IEEE-4010"
+      owner: "agent"
+      github_issue: "#4010"
+      branch: "fix/ieee-4010"
+      baseline: "origin/main ab8fcba08"
+      status: "verified locally; draft PR pending CI"
+      goal: "unique()/unique_index() with a with-clause key containing a shift must keep its internal result and key queues unbounded."
+      standards: "IEEE 1800-2017 and IEEE 1800-2023 §7.12.1."
+      failing_reproducer: "ivtest/ivltests/issue4010_unique_shift.sv; on main, `sg.unique_index with (item >>> 1)` prints '{0} plus 'skipped for already full bounded queue<vector[4]> [1]' warnings."
+      root_cause_hypothesis: "Confirmed: draw_binary_vec4_lrs allocates the shared scratch word for the shift count, and %store/qb reads that word as the queue maximum size. The keyed unique loop only zeroed it once before the loop."
+      fix: "tgt-vvp/eval_object.c reloads ix5 with 0 after the key expression is evaluated and before appending the key, so both fresh queues stay unbounded regardless of the key's scratch-word use."
+      current_validation: "Focused legacy 2/2 and JSON 2/2; neighbor unique/find/sort entries legacy 66/66 and JSON 59/59. Red on an unmodified vvp.tgt: FAIL size 1 with bounded-queue warnings. Full combined ivtest gate not run."
+      next_action: "Push and open the draft PR; run the full combined gate and exact-head CI before claiming qualification."
+      stop_after_completion: true
+
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4010_unique_shift_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4010_unique_shift"],
+  "gold": "issue4010_unique_shift"
+}

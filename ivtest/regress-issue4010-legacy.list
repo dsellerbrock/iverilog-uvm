@@ -1,0 +1,2 @@
+issue4010_unique_shift_2017 normal,-g2017,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold
+issue4010_unique_shift_2023 normal,-g2023,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold
