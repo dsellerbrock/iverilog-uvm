@@ -238,7 +238,7 @@ class vvp_fun_signal_real : public vvp_fun_signal_base {
 class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
 
     public:
-      explicit vvp_fun_signal_real_sa();
+      explicit vvp_fun_signal_real_sa(bool shortreal = false);
 
       void recv_real(vvp_net_ptr_t port, double bit,
                      vvp_context_t) override;
@@ -248,6 +248,9 @@ class vvp_fun_signal_real_sa : public vvp_fun_signal_real {
 
     private:
       double bits_;
+	// Storage holds binary32 even though the carrier is double:
+	// every write rounds to the nearest float (IEEE 1800 6.12).
+      bool shortreal_;
 };
 
 /*

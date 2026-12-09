@@ -1185,7 +1185,14 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		  datatype_flag = "/2u";
 	    break;
 	  case IVL_VT_REAL:
-	    datatype_flag = "/real";
+	      /* A class-property backing signal that carries a shortreal
+	       * declaration stores binary32 in the same double carrier.
+	       * Every write (assignment, force, VPI put) reaches the signal
+	       * functor, which rounds it there. */
+	    datatype_flag = ivl_signal_dimensions(sig) == 0
+		  && ivl_scope_type(ivl_signal_scope(sig)) == IVL_SCT_CLASS
+		  && ivl_type_is_shortreal(ivl_signal_net_type(sig))
+		  ? "/real32" : "/real";
 	    vector_dims = 0;
 	    break;
 	  case IVL_VT_STRING:

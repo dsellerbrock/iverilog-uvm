@@ -156,7 +156,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_UDP K_UDP_C K_UDP_S K_UDP_DELAY
 %token K_VAR K_VAR_COBJECT K_VAR_VIF K_VAR_VIF_MODPORT K_VAR_DARRAY
 %token K_VAR_QUEUE
-%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
+%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_R32 K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
 %token K_vpi_call K_vpi_call_w K_vpi_call_i K_vpi_call_observed
 %token K_vpi_func K_vpi_func_r K_vpi_func_s
 %token K_ivl_version K_ivl_systemverilog K_ivl_delay_selection
@@ -1281,6 +1281,13 @@ statement
      scope-dump suppression. */
   | T_LABEL K_VAR_R local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
       { (void)$3; compile_var_real($1, $5, $4); }
+
+  /* A real-carrier variable whose storage rounds every write to
+     binary32 (a shortreal class-property backing signal). */
+  | T_LABEL K_VAR_R32 storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+      { compile_var_real32($1, $4, $3); }
+  | T_LABEL K_VAR_R32 local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+      { (void)$3; compile_var_real32($1, $5, $4); }
 
   | T_LABEL K_VAR_STR storage_flag T_STRING ';'
       { compile_var_string($1, $4, $3); }

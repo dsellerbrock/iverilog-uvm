@@ -2505,9 +2505,10 @@ bool bits_equal(double a, double b)
       return memcmp(&a, &b, sizeof a) == 0;
 }
 
-vvp_fun_signal_real_sa::vvp_fun_signal_real_sa()
+vvp_fun_signal_real_sa::vvp_fun_signal_real_sa(bool shortreal)
 {
       bits_ = 0.0;
+      shortreal_ = shortreal;
 }
 
 double vvp_fun_signal_real_sa::real_unfiltered_value() const
@@ -2518,6 +2519,8 @@ double vvp_fun_signal_real_sa::real_unfiltered_value() const
 void vvp_fun_signal_real_sa::recv_real(vvp_net_ptr_t ptr, double bit,
                                        vvp_context_t)
 {
+      if (shortreal_)
+	    bit = (double)(float)bit;
       switch (ptr.port()) {
 	  case 0:
 	    if (!continuous_assign_active_) {
