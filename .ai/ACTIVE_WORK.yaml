@@ -879,6 +879,20 @@ active:
       fix: "Emit a typed 'dq:' operand for a directly named non-rand integral container and a (dunq ...) group at runtime, expanding the receiver's live count, pinning each element as a state read, and requiring all expanded leaves pairwise distinct; a rand container beside other operands gets a named deferred-support diagnostic instead of a silent drop."
       current_validation: "Red on main (4 sorry diagnostics, both editions). After the fix: focused legacy 4/4 and JSON 4/4 (runtime PASS + X/Z stderr gold, and the CE diagnostic pinned in both editions), 40-draw distinctness, within/cross-container duplicates rejected, randomize(null) with mutated state, cleared container, lone state queue, disabled/enabled guarded group, X/Z leaf failing per ruling #2726; neighboring unique/constraint legacy 670/670 and JSON 732/732 clean; no grammar change."
       next_action: "Push fix/ieee-4030 and open the draft PR; report exact-head CI."
+    ieee_4114_interface_cell_libraries:
+      id: "IEEE-4114"
+      owner: "agent"
+      github_issue: "#4114 (part 1/4 of #3421)"
+      branch: "fix/ieee-4114"
+      baseline: "origin/main ab8fcba08"
+      status: "implemented and locally qualified; draft PR pending CI"
+      goal: "Accept the same interface cell name declared in two different libraries, in the declaration position and in config cell spellings, while keeping the settled same-scope duplicate error."
+      standards: "IEEE 1800-2017/2023 §25.3, §33.2.1, §33.3.1, §33.4.1 (config cell names and library-scoped cells)."
+      failing_reproducer: "ivtest/ivltests/issue4114/issue4114_2017.v with ivtest/ivltests/issue4114/lib.map; on main the second 'interface bus;' is a syntax error and a config cell spelling 'a.bus' is a syntax error."
+      root_cause_hypothesis: "Confirmed: an interface declaration also introduces a type name, so a second same-named interface spelling lexes as TYPE_IDENTIFIER, which module_identifier and lib_cell_id did not accept."
+      fix: "Accept TYPE_IDENTIFIER in module_identifier, and TYPE_IDENTIFIER / IDENTIFIER '.' TYPE_IDENTIFIER in lib_cell_id, reusing existing ownership conventions; no lexer or pform change was needed because the cross-library key and registration already handle libraries."
+      current_validation: "Red on main (syntax error on the second interface in both source orders and on the config cell spelling). After the fix: focused legacy 8/8 and JSON 8/8 for both editions, covering two-library instantiation with width assertions, reversed library source order, a config written after the declarations, a same-scope duplicate negative, and a library-qualified duplicate negative; Chapter 33 config/library-map neighbours legacy 18/18 and JSON 39/39 clean; Bison conflicts unchanged at 678 shift/reduce and 1185 reduce/reduce."
+      next_action: "Push fix/ieee-4114 and open the draft PR; report exact-head CI."
       discovery_policy: "park"
       stop_after_completion: true
 

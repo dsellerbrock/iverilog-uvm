@@ -7513,3 +7513,13 @@ issue4030_unique_mixed_container_2017 normal,-g2017,-s,issue4030_unique_mixed_co
 issue4030_unique_mixed_container_2023 normal,-g2023,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
 issue4030_unique_rand_mixed_2017 CE,-g2017,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
 issue4030_unique_rand_mixed_2023 CE,-g2023,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
+# IEEE 1800-2017/2023 25.3/33.2.1/33.3.1/33.4.1: same-named interface cells
+# in different libraries; config cell spellings after the declarations.
+issue4114_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114 gold=issue4114_2017.gold
+issue4114_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114 gold=issue4114_2023.gold
+issue4114_rev_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/b_bus.v,-livltests/issue4114/a_bus.v ivltests/issue4114 gold=issue4114_rev_2017.gold
+issue4114_rev_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/b_bus.v,-livltests/issue4114/a_bus.v ivltests/issue4114 gold=issue4114_rev_2023.gold
+issue4114_dup_2017 CE,-g2017 ivltests/issue4114 gold=issue4114_dup.gold
+issue4114_dup_2023 CE,-g2023 ivltests/issue4114 gold=issue4114_dup.gold
+issue4114_duplib_2017 CE,-g2017,--libmap=ivltests/issue4114/lib_dup.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v,-livltests/issue4114/dup_b_bus.v ivltests/issue4114 gold=issue4114_duplib.gold
+issue4114_duplib_2023 CE,-g2023,--libmap=ivltests/issue4114/lib_dup.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v,-livltests/issue4114/dup_b_bus.v ivltests/issue4114 gold=issue4114_duplib.gold

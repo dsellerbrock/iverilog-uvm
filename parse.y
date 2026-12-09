@@ -13543,6 +13543,21 @@ lib_cell_id
 	delete[] $1;
 	delete[] $3;
       }
+  /* IEEE 1800-2017/2023 33.4.1: a config cell name may spell a cell
+     whose name a previously declared interface also uses; the lexer
+     then reports TYPE_IDENTIFIER. */
+  | TYPE_IDENTIFIER
+      { $$ = new std::list<perm_string>;
+	$$->push_back(lex_strings.make($1.text));
+	delete[] $1.text;
+      }
+  | IDENTIFIER '.' TYPE_IDENTIFIER
+      { $$ = new std::list<perm_string>;
+	$$->push_back(lex_strings.make($1));
+	$$->push_back(lex_strings.make($3.text));
+	delete[] $1;
+	delete[] $3.text;
+      }
   ;
 
 list_of_libraries
@@ -18088,6 +18103,11 @@ module_start
 module_identifier
   : IDENTIFIER { $$ = $1; }
   | PACKAGE_IDENTIFIER { $$ = dup_cstr($1->pscope_name().str()); }
+  /* IEEE 1800-2017/2023 25.3, 33.3.1: an interface declaration also
+     declares a type, so the lexer classifies a second same-named
+     interface spelling as TYPE_IDENTIFIER. It remains a valid
+     design-unit name in a declaration. */
+  | TYPE_IDENTIFIER { $$ = $1.text; }
   ;
 
 module_end
