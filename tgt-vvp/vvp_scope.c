@@ -1855,6 +1855,16 @@ static void draw_net_in_scope(ivl_signal_t sig)
           }
       }
 
+      /* IEEE 1800-2017/2023 37.16 and Annex K.2: publish the declared net
+         kind so the run-time VPI reports supply0/tri1/... instead of wire. */
+      {
+            int kind = ivl_signal_declared_net_type(sig);
+            if (kind > vpiWire && ivl_signal_type(sig) != IVL_SIT_REG
+                && (ivl_signal_dimensions(sig) > 0 || !ivl_signal_local(sig)))
+                  fprintf(vvp_out, "v%p%s .vpi_net_type %d;\n", sig,
+                          ivl_signal_dimensions(sig) > 0 ? "" : "_0", kind);
+      }
+
       if (charge != IVL_DR_HiZ &&
           (ivl_signal_dimensions(sig) > 0 || !ivl_signal_local(sig))) {
             int strength;
