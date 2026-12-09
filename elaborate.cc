@@ -51303,32 +51303,65 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 					  expanded = true;
 				    }
 			      }
-			      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
-			      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
-			      if (dyn && !(dq && dq->assoc_compat())) {
-				    ivl_type_t etype = dyn->element_type();
-				    unsigned ewid = etype && etype->packed()
-					  ? etype->packed_width() : 0;
-				    ivl_variable_type_t ebase = etype
-					  ? etype->base_type() : IVL_VT_NO_TYPE;
-				    if (uq->items().size() != 1
-					|| !cls->get_prop_qual((size_t)pidx).test_rand()
-					|| ewid == 0 || ewid > 64
-					|| (ebase != IVL_VT_BOOL && ebase != IVL_VT_LOGIC)) {
-					  cerr << uq->get_fileline() << ": sorry: unique over "
-					       << "dynamic array or queue '" << pname
-					       << "' needs it to be the only operand, a rand "
-					       << "property of integral elements." << endl;
-					  if (constraint_ir_design_ctx_)
-						constraint_ir_design_ctx_->errors += 1;
-					  return "";
-				    }
-				    string hdr = to_string(pidx) + ":" + to_string(ewid)
-					  + (etype->get_signed() ? ":s" : "");
-				    return "(dynforeach " + hdr + " (dynforeach " + hdr
-					  + "@M (impl (lt L M) (ne (delem " + hdr
-					  + " L) (delem " + hdr + " M)))))";
-			      }
+		      const netdarray_t*dyn = dynamic_cast<const netdarray_t*>(ptype);
+		      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
+		      if (dyn && !(dq && dq->assoc_compat())) {
+			    ivl_type_t etype = dyn->element_type();
+			    unsigned ewid = etype && etype->packed()
+				  ? etype->packed_width() : 0;
+			    ivl_variable_type_t ebase = etype
+				  ? etype->base_type() : IVL_VT_NO_TYPE;
+			    bool integral_leaf = ewid != 0 && ewid <= 64
+				&& (ebase == IVL_VT_BOOL || ebase == IVL_VT_LOGIC);
+			    bool is_rand = cls->get_prop_qual((size_t)pidx).test_rand();
+			    bool sole_rand = uq->items().size() == 1 && is_rand;
+			    if (!integral_leaf) {
+			      cerr << uq->get_fileline() << ": sorry: unique over "
+				   << "dynamic array or queue '" << pname
+				   << "' needs it to be the only operand, a rand "
+				   << "property of integral elements." << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    if (sole_rand) {
+			      /* `unique {q}' over a rand container: the element
+			       * count is solved first, so emit the pairwise
+			       * template the runtime expands once the size is
+			       * known. It was silently dropped, leaving
+			       * duplicates. */
+			      string hdr = to_string(pidx) + ":" + to_string(ewid)
+				+ (etype->get_signed() ? ":s" : "");
+			      return "(dynforeach " + hdr + " (dynforeach " + hdr
+				+ "@M (impl (lt L M) (ne (delem " + hdr
+				+ " L) (delem " + hdr + " M)))))";
+			    }
+			    if (is_rand) {
+			      /* A rand container beside another operand has active
+			       * dynamic leaves: those elements must be solved, which
+			       * is deferred to a later part. Name it instead of
+			       * dropping the group. */
+			      cerr << uq->get_fileline() << ": error: unique group "
+				    "member '" << pname
+				    << "' is a rand dynamic array or queue beside "
+				    "other operands; solving its elements is not "
+				    "yet implemented (IEEE 1800-2017 18.5.5 / "
+				    "1800-2023 18.5.4)." << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    /* Mixed group with a directly named non-rand integral
+			     * container (IEEE 1800-2017 18.5.5): emit one typed
+			     * operand the runtime expands into the container's
+			     * live elements, so every pair of leaves -- within a
+			     * container and across operands -- participates in
+			     * the same uniqueness group. */
+			    atoms.push_back("dq:" + to_string(pidx) + ":"
+					    + to_string(ewid)
+					    + (etype->get_signed() ? ":s" : ""));
+			    expanded = true;
+		      }
 			}
 			if (pidx >= 0
 			    && (cls->get_prop_qual((size_t)pidx).test_rand()
@@ -51379,9 +51412,22 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    if (constraint_ir_references_randc_(referenced, cls))
 		  constraint_randc_reference_error_(uq, "unique");
 	      // Fewer than two operands is trivially satisfied; emit an
-	      // always-true term so the enclosing conjunction is unharmed.
-	    if (atoms.size() < 2)
+	      // always-true term so the enclosing conjunction is unharmed. A
+	      // typed dynamic-container operand defers that decision to the
+	      // runtime: its live element count decides whether at least two
+	      // leaves participate, so empty containers stay vacuous.
+	    bool dynamic_operand = false;
+	    for (const string&atom : atoms)
+		  if (atom.compare(0, 3, "dq:") == 0)
+			dynamic_operand = true;
+	    if (!dynamic_operand && atoms.size() < 2)
 		  return "(ne c:0 c:1)";
+	    if (dynamic_operand) {
+		  string group = "(dunq";
+		  for (const string&atom : atoms)
+			group += " " + atom;
+		  return group + ")";
+	    }
 	    string acc;
 	    // Retain the source of real inequalities so the runtime can group
 	    // array uniqueness without changing scalar-only sampling.

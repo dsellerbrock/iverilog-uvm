@@ -7509,3 +7509,7 @@ issue4010_unique_shift_2023 normal,-g2023,-s,issue4010_unique_shift ivltests gol
 issue3617_strength_after_type_2017 CE,-g2017 ivltests
 issue3617_strength_after_type_2023 CE,-g2023 ivltests
 issue3617_strength_after_type_unsafe_2017 normal,-g2017,-s,test,-gcommercial-unsafe ivltests
+issue4030_unique_mixed_container_2017 normal,-g2017,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
+issue4030_unique_mixed_container_2023 normal,-g2023,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
+issue4030_unique_rand_mixed_2017 CE,-g2017,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
+issue4030_unique_rand_mixed_2023 CE,-g2023,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
