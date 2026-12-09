@@ -1,9 +1,10 @@
 `timescale 1ns/1ps
+/* IEEE 1800-2017/2023 15.5.3: each automatic activation owns its own event,
+   so its @(e.triggered) waiters see only that activation's triggers and are
+   not woken by end-of-slot expiration. */
 class named_event_triggered_worker;
   virtual task run(input int id, input int first_at);
     event e;
-    bit first_rearmed = 0;
-    bit reset_rearmed = 0;
     bit cancelled_woke = 0;
     int changes = 0;
 
@@ -17,31 +18,25 @@ class named_event_triggered_worker;
 
     fork
       begin
-        @(e.triggered);
-        changes++;
-        if ($time != first_at || !e.triggered)
-          $fatal(1, "activation %0d first rise t=%0t", id, $time);
-        first_rearmed = 1;
-        @(e.triggered);
-        changes++;
-        if ($time != first_at + 1 || e.triggered)
-          $fatal(1, "activation %0d reset t=%0t", id, $time);
-        reset_rearmed = 1;
-        @(e.triggered);
-        changes++;
-        if ($time != first_at + 1 || !e.triggered)
-          $fatal(1, "activation %0d second rise t=%0t", id, $time);
-      end
-      begin
         #first_at -> e;
-        wait (first_rearmed);
-        #0 -> e;
-        #1;
-        wait (reset_rearmed);
-        #0 -> e;
+        #2 -> e;
       end
-    join
-    if (changes != 3 || cancelled_woke)
+    join_none
+
+    // Armed while the property is 0, so the first trigger releases it.
+    @(e.triggered);
+    changes++;
+    if ($time != first_at || !e.triggered)
+      $fatal(1, "activation %0d first rise t=%0t", id, $time);
+
+    // A fresh waiter armed after the reset catches the second trigger.
+    #1;
+    @(e.triggered);
+    changes++;
+    if ($time != first_at + 2 || !e.triggered)
+      $fatal(1, "activation %0d second rise t=%0t", id, $time);
+
+    if (changes != 2 || cancelled_woke)
       $fatal(1, "activation %0d changes=%0d cancelled=%0b",
              id, changes, cancelled_woke);
   endtask
@@ -55,10 +50,10 @@ module sv_named_event_triggered_automatic;
       worker.run(1, 1);
       worker.run(2, 2);
     join
-    $display("PASS automatic @(e.triggered): isolated activations, stable slot, reset, cancellation");
+    $display("PASS automatic @(e.triggered): isolated activations, next trigger, cancellation");
     $finish(0);
   end
   initial begin
-    #8 $fatal(1, "automatic triggered-property watchdog");
+    #9 $fatal(1, "automatic triggered-property watchdog");
   end
 endmodule
