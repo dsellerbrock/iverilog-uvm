@@ -329,9 +329,16 @@ static void str_repeat(char*buf, const char*str, unsigned rpt)
  * This function draws a BUFT to drive a net pullup or pulldown value.
  * If the drive strength is strong we can draw a C4<> constant as the
  * pull value, otherwise we need to draw a C8<> constant.
+ *
+ * A supply-strength pull is the value of the declared supply0/supply1 net
+ * itself (IEEE 1800-2017/2023 28.15 and 28.15.3), so it must already drive
+ * the net before time 0. A lowercase constant is queued on the init
+ * schedule, which runs before static variable initializers and time-0
+ * processes; an uppercase one is only delivered when time 0 starts.
  */
 static char* draw_net_pull(ivl_net_logic_t lptr, ivl_drive_t drive, const char*level)
 {
+      int init_drive = (drive == IVL_DR_SUPPLY);
       char*result;
       char tmp[32];
       if (drive == IVL_DR_STRONG) {
@@ -357,7 +364,7 @@ static char* draw_net_pull(ivl_net_logic_t lptr, ivl_drive_t drive, const char*l
             val[2] = level[0];
             val[3] = 0;
 
-            strcpy(dp, "C8<");
+            strcpy(dp, init_drive ? "c8<" : "C8<");
             dp += strlen(dp);
             str_repeat(dp, val, ivl_logic_width(lptr));
             dp += 3*ivl_logic_width(lptr);
