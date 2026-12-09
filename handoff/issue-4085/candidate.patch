@@ -1,0 +1,748 @@
+From 5d3b94cc5a1b35ca49e737137cae77b303056b11 Mon Sep 17 00:00:00 2001
+From: Daniel Ellerbrock <dsellerbrock@gmail.com>
+Date: Sat, 5 Dec 2026 23:32:45 -0700
+Subject: [PATCH] Support class-qualified static method block events (part 4/6
+ of #3620)
+
+Fixes #4085
+
+Written by a Codex worker (gpt-6-luna); passed the Linux ivtest hard gate on ab8fcba0. Earlier attempts on it were made by a local Qwen4-35B-A3B worker.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ elaborate.cc                                  | 236 +++++++++++++++++-
+ ...issue4085_covergroup_method_block_event.sv | 111 ++++++++
+ ...85_covergroup_method_block_event_2017.json |   6 +
+ ...85_covergroup_method_block_event_2023.json |   6 +
+ netlist.cc                                    |   7 +
+ netlist.h                                     |   6 +
+ parse.y                                       |  53 ++++
+ ...4085_covergroup_method_block_event_test.sv | 134 ++++++++++
+ .../covergroup_block_event_no_receiver.sv     |  32 +++
+ 9 files changed, 580 insertions(+), 11 deletions(-)
+ create mode 100644 ivtest/ivltests/issue4085_covergroup_method_block_event.sv
+ create mode 100644 ivtest/vvp_tests/issue4085_covergroup_method_block_event_2017.json
+ create mode 100644 ivtest/vvp_tests/issue4085_covergroup_method_block_event_2023.json
+ create mode 100644 tests/issue4085_covergroup_method_block_event_test.sv
+ create mode 100644 tests/negative/covergroup_block_event_no_receiver.sv
+
+diff --git a/elaborate.cc b/elaborate.cc
+index 6ca9d458..a1a52d7e 100644
+--- a/elaborate.cc
++++ b/elaborate.cc
+@@ -34656,6 +34656,41 @@ static bool covergroup_end_event_names_task_(
+ 	return false;
+ }
+ 
++/* IEEE 1800-2017/2023 19.3: a block event may be qualified with the
++   class name (`@@(begin C::m)', `@@(end C::m)'). Resolve the qualified
++   method in the declaring lexical scope with the scoped subroutine
++   lookup; the target must be static and accessible from the scope that
++   declares the covergroup instance. Report a focused diagnostic for
++   every invalid target form. */
++static NetScope* resolve_block_event_method_target_(Design*des,
++						    const LineInfo&loc,
++						    NetScope*use_scope,
++						    const PEIdent*id)
++{
++	const pform_name_t&path = id->path().name;
++	if (path.size() != 2)
++		return nullptr;
++	pform_name_t type_path(1, path.front());
++	NetScope*search_scope = use_scope;
++	if (id->path().package) {
++		search_scope = des->find_package(id->path().package
++						 ->pscope_name());
++		if (!search_scope)
++			return nullptr;
++	}
++	bool illegal_nonstatic = false;
++	NetScope*method = resolve_scoped_class_method_task_(des, use_scope,
++	   search_scope, type_path, path.back().name, 0, 0, 0, 0,
++	   &illegal_nonstatic);
++	/* Unresolvable and non-qualified-target forms are already reported
++	   by the covergroup block-event gate; stay quiet here. */
++	if (!method || illegal_nonstatic)
++		return nullptr;
++	if (!protected_method_accessible_(des, loc, use_scope, method))
++		return nullptr;
++	return method;
++}
++
+ /* A same-scope task's normal fall-through is the end block event's
+    completion point. Put the sample call in that path so a `disable` or
+    `return` that unwinds the task skips it, as required by 19.3. */
+@@ -34704,6 +34739,111 @@ static std::vector<NetProc*> elaborate_task_end_samples_(
+ 	return result;
+ }
+ 
++/* IEEE 1800-2017/2023 19.3: a qualified block event (`@@(begin C::m)',
++   `@@(end C::m)') binds after every class body has been elaborated. The
++   coverpoint metadata of a standalone covergroup is completed by
++   netclass_t::elaborate() of the synthesized covergroup class, which runs
++   AFTER the user classes that lexically precede it; lowering the sample
++   call while the target method elaborates would emit a zero-input sample
++   operation. Collect the qualified targets here and wrap the already-built
++   method bodies: the begin samples run before the first statement of the
++   body, and the end samples follow its normal completion path, so an
++   explicit `return` skips them as 19.3 requires. */
++static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
++{
++	if (!scope) return;
++
++	struct pending_samples_t {
++		std::vector<NetProc*> begins;
++		std::vector<NetProc*> ends;
++		const LineInfo*line = nullptr;
++	};
++	std::map<NetScope*, pending_samples_t> pending;
++
++	for (const auto&sig_item : scope->signals_map()) {
++		NetNet*sig = sig_item.second;
++		if (!sig) continue;
++		const netclass_t*cgct = dynamic_cast<const netclass_t*>(
++			sig->net_type());
++		if (!cgct || !cgct->is_covergroup()) continue;
++		const NetScope*cg_scope = cgct->class_scope();
++		const PClass*pcl = cg_scope ? cg_scope->class_pform() : nullptr;
++		if (!pcl || !pcl->type || !pcl->type->is_covergroup_standalone
++		    || pcl->type->covergroups.empty()) continue;
++		const class_type_t::pform_covergroup_t*cgdef =
++			pcl->type->covergroups.front();
++		if (cgdef->sample_events.empty()) continue;
++
++		for (const PEEvent*event : cgdef->sample_events) {
++			if (!event) continue;
++			PEEvent::edge_t edge = event->type();
++			if (edge != PEEvent::BLOCK_BEGIN
++			    && edge != PEEvent::BLOCK_END)
++				continue;
++			const PEIdent*id =
++				dynamic_cast<const PEIdent*>(event->expr());
++			if (!id) continue;
++			NetScope*method = resolve_block_event_method_target_(
++				des, *event, scope, id);
++			if (!method) continue;
++
++			pform_name_t call_path;
++			call_path.push_back(name_component_t(sig->name()));
++			call_path.push_back(name_component_t(
++			  perm_string::literal("sample")));
++			std::list<named_pexpr_t> no_parms;
++			PCallTask call(call_path, no_parms);
++			call.set_line(*event);
++			PExprProceduralContextGuard procedural_context(true);
++			NetProc*sample = call.elaborate(des, scope);
++			if (!sample) {
++				std::cerr << event->get_fileline()
++					  << ": error: Unable to elaborate "
++					  << "block-event sampling call for "
++					  << "covergroup instance `"
++					  << sig->name() << "`." << std::endl;
++				++des->errors;
++				continue;
++			}
++			pending_samples_t&slot = pending[method];
++			if (edge == PEEvent::BLOCK_BEGIN)
++				slot.begins.push_back(sample);
++			else
++				slot.ends.push_back(sample);
++			if (!slot.line)
++				slot.line = event;
++		}
++	}
++
++	for (const auto&entry : pending) {
++		NetScope*method = entry.first;
++		NetBaseDef*def = 0;
++		if (method->type() == NetScope::TASK)
++		      def = method->task_def();
++		else if (method->type() == NetScope::FUNC)
++		      def = method->func_def();
++		NetProc*body = def ? const_cast<NetProc*>(def->proc()) : nullptr;
++		if (!body) continue;
++		/* Bind begin samples, the body, and end samples inside one
++		   block scoped to the method. A flow-control exit (`return`,
++		   `break`, a labeled disable on the method) unwinds the
++		   single thread running that block, so end samples after an
++		   early exit are skipped, matching the same-scope block-event
++		   path. Two nested wrappers would each fork a child thread and
++		   a return inside the inner one would let the outer wrapper
++		   fall through to its appended end samples. */
++		NetBlock*blk = new NetBlock(NetBlock::SEQU, method);
++		if (entry.second.line)
++		      blk->set_line(*entry.second.line);
++		for (NetProc*sample : entry.second.begins)
++		      blk->append(sample);
++		blk->append(body);
++		for (NetProc*sample : entry.second.ends)
++		      blk->append(sample);
++		def->replace_proc(blk);
++	}
++}
++
+ void PTask::elaborate(Design*des, NetScope*task) const
+ {
+       if (task->elab_stage() > 2)
+@@ -36489,18 +36629,77 @@ static bool covergroup_has_block_event_(
+ }
+ 
+ /* This implementation handles end events naming a task in the same
+-   module/package scope. Reject other valid block-event forms until their
+-   corresponding entry/exit hooks are implemented instead of installing a
+-   sampler that never fires. */
+-static bool covergroup_local_task_end_events_supported_(NetScope*scope,
+-					 const class_type_t::pform_covergroup_t*cgdef)
+-{
++   module/package scope, and begin/end events qualified with a class
++   name that resolve to a static, accessible class method (the method
++   body hook in PTask/PFunction::elaborate binds the sample call).
++   Reject other valid block-event forms until their corresponding
++   entry/exit hooks are implemented instead of installing a sampler
++   that never fires. */
++static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
++				 const class_type_t::pform_covergroup_t*cgdef,
++				 bool*target_error_reported)
++{
++	if (target_error_reported)
++		*target_error_reported = false;
+ 	if (!scope || !cgdef || cgdef->sample_events.empty()) return false;
+ 	for (const PEEvent*event : cgdef->sample_events) {
+-		if (!event || event->type() != PEEvent::BLOCK_END) return false;
++		if (!event) return false;
++		PEEvent::edge_t edge = event->type();
++		if (edge != PEEvent::BLOCK_END && edge != PEEvent::BLOCK_BEGIN)
++			return false;
+ 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
+-		if (!id || id->path().name.size() != 1) return false;
+-		NetScope*task = scope->child(hname_t(id->path().name.front().name));
++		if (!id) return false;
++		if (id->path().name.size() == 2) {
++			/* A qualified target must resolve to a static,
++			   accessible class method; elaborate_qualified_
++			   block_event_samples_ binds the actual sample
++			   call into that method's body. */
++			pform_name_t type_path(1, id->path().name.front());
++			bool illegal_nonstatic = false;
++			NetScope*search_scope = scope;
++			if (id->path().package) {
++				search_scope = des->find_package(
++					id->path().package->pscope_name());
++				if (!search_scope) {
++				      std::cerr << event->get_fileline()
++						<< ": error: Block event package qualifier `"
++						<< id->path().package->pscope_name()
++						<< "` cannot be resolved." << std::endl;
++				      if (target_error_reported)
++					    *target_error_reported = true;
++				      return false;
++				}
++			}
++			NetScope*method =
++				resolve_scoped_class_method_task_(des, scope,
++				     search_scope, type_path,
++				     id->path().name.back().name, 0, 0, 0, 0,
++				     &illegal_nonstatic);
++			if (illegal_nonstatic || !method) {
++			      std::cerr << event->get_fileline()
++					<< ": error: Block event target `"
++					<< id->path().name.front().name
++					<< "::"
++					<< id->path().name.back().name
++					<< "` "
++					<< (illegal_nonstatic
++					    ? "is not a static method; a "
++					      "qualified block event can "
++					      "only name a static class "
++					      "method."
++					    : "cannot be resolved as a "
++					      "class method.")
++					<< std::endl;
++			      if (target_error_reported)
++				    *target_error_reported = true;
++			      return false;
++			}
++			continue;
++		}
++		if (edge != PEEvent::BLOCK_END) return false;
++		if (id->path().name.size() != 1) return false;
++		NetScope*task = scope->child(
++		      hname_t(id->path().name.front().name));
+ 		if (!task || !task->task_pform()) return false;
+ 	}
+ 	return true;
+@@ -36672,8 +36871,11 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
+ 	    class_type_t::pform_covergroup_t*cgdef = pcl->type->covergroups.front();
+ 	    if (!cgdef || cgdef->sample_events.empty()) continue;
+ 	    if (covergroup_has_block_event_(cgdef)) {
+-		if (!covergroup_local_task_end_events_supported_(scope, cgdef)) {
+-		      report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
++		bool target_error_reported = false;
++		if (!covergroup_block_events_supported_(des, scope, cgdef,
++							&target_error_reported)) {
++		      if (!target_error_reported)
++				    report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
+ 		      ++des->errors;
+ 		}
+ 		continue;
+@@ -36794,6 +36996,12 @@ bool PPackage::elaborate(Design*des, NetScope*scope) const
+ 	// declaration sampling event declared at package scope.
+       elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
+ 
++	// IEEE 1800-2017/2023 19.3: bind begin/end block events qualified
++	// with a class name to the static methods they name. This runs
++	// after every class body, so the coverpoint metadata that sample()
++	// lowers against is complete.
++	elaborate_qualified_block_event_samples_(des, scope);
++
+ 	// Elaborate the variable initialization statements, making a
+ 	// single initial process out of them.
+       result_flag &= elaborate_var_inits_(des, scope);
+@@ -37661,6 +37869,11 @@ bool Module::elaborate(Design*des, NetScope*scope) const
+ 	      // with a sampling event.
+ 	    elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
+ 
++		// IEEE 1800-2017/2023 19.3: bind begin/end block events
++		// qualified with a class name to the static methods they
++		// name, after every class body has been elaborated.
++		elaborate_qualified_block_event_samples_(des, scope);
++
+ 	      // Get all the gates of the module and elaborate them by
+ 	      // connecting them to the signals. The gate may be simple or
+ 	      // complex.
+@@ -59566,6 +59779,7 @@ bool PGenerate::elaborate_(Design*des, NetScope*scope) const
+ 	    elaborate_functions(des, scope, funcs);
+ 	    elaborate_tasks(des, scope, tasks);
+ 	    elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
++	    elaborate_qualified_block_event_samples_(des, scope);
+ 
+ 	    for (const auto gt : gates) gt->elaborate(des, scope);
+ 
+diff --git a/ivtest/ivltests/issue4085_covergroup_method_block_event.sv b/ivtest/ivltests/issue4085_covergroup_method_block_event.sv
+new file mode 100644
+index 00000000..12d09766
+--- /dev/null
++++ b/ivtest/ivltests/issue4085_covergroup_method_block_event.sv
+@@ -0,0 +1,111 @@
++module issue4085_covergroup_method_block_event;
++  // IEEE 1800-2017/2023 19.3: class-qualified static method block
++  // events. No object of the class is ever constructed.
++  int mode = 0;
++  int r;
++
++  class C;
++    static function int f_m(int x);
++      f_m = x;
++    endfunction
++
++    static function int f_r(int x);
++      mode = 7;
++      return x;
++    endfunction
++
++    static task t_m();
++      mode = 1;
++    endtask
++
++    static task t_ret();
++      mode = 2;
++      return;
++    endtask
++  endclass
++
++  class D;
++    static function int f_m(int x);
++      return 0;
++    endfunction
++
++    static task t_m();
++      mode = 9;
++    endtask
++  endclass
++
++  covergroup cg_task @@(begin C::t_m or end C::t_m);
++    cp: coverpoint mode { bins zero = {0}; bins one = {1}; }
++  endgroup
++
++  covergroup cg_func @@(end C::f_m);
++    cp: coverpoint mode { bins zero = {0}; }
++  endgroup
++
++  covergroup cg_fret @@(begin C::f_r or end C::f_r);
++    cp: coverpoint mode { bins zero = {0}; bins seven = {7}; }
++  endgroup
++
++  covergroup cg_ret @@(begin C::t_ret or end C::t_ret);
++    cp: coverpoint mode { bins zero = {0}; bins two = {2}; }
++  endgroup
++
++  covergroup cg_strobe @@(end C::t_m);
++    type_option.strobe = 1;
++    cp: coverpoint mode { bins zero = {0}; bins one = {1}; }
++  endgroup
++
++  cg_task cgt = new;
++  cg_func cgf = new;
++  cg_fret cgfr = new;
++  cg_ret cgr = new;
++  cg_strobe cgs = new;
++
++  initial begin
++    if (cgt.get_inst_coverage() != 0.0)
++      $fatal(1, "sampled before any call");
++
++    r = D::f_m(0);
++    D::t_m();
++    if (cgf.get_inst_coverage() != 0.0)
++      $fatal(1, "D::f_m triggered C::f_m block event");
++    if (cgt.get_inst_coverage() != 0.0)
++      $fatal(1, "D::t_m triggered C::t_m block event");
++    if (mode != 9)
++      $fatal(1, "D::t_m body did not run");
++
++    mode = 0;
++    r = C::f_m(5);
++    if (r != 5)
++      $fatal(1, "C::f_m returned %0d", r);
++    if (cgf.get_inst_coverage() != 100.0)
++      $fatal(1, "end C::f_m did not sample the function");
++
++    mode = 0;
++    C::t_m();
++    if (cgt.get_inst_coverage() != 100.0)
++      $fatal(1, "begin/end C::t_m did not sample both edges");
++
++    mode = 0;
++    r = C::f_r(3);
++    if (r != 3 || mode != 7)
++      $fatal(1, "C::f_r returned %0d mode=%0d", r, mode);
++    if (cgfr.get_inst_coverage() != 50.0)
++      $fatal(1, "explicit return in C::f_r did not skip the end sample");
++
++    mode = 0;
++    C::t_ret();
++    if (mode != 2)
++      $fatal(1, "C::t_ret body did not run");
++    if (cgr.get_inst_coverage() != 50.0)
++      $fatal(1, "explicit return in C::t_ret did not skip the end sample");
++
++    mode = 0;
++    C::t_m();
++    if (cgs.get_inst_coverage() != 50.0)
++      $fatal(1, "strobe covergroup did not sample immediately");
++
++    $display("PASSED");
++    $finish;
++  end
++endmodule
+diff --git a/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2017.json b/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2017.json
+new file mode 100644
+index 00000000..e73859e0
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2017.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4085_covergroup_method_block_event.sv",
++  "iverilog-args": ["-g2017", "-s", "issue4085_covergroup_method_block_event"],
++  "output-contains": ["PASSED"]
++}
+diff --git a/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2023.json b/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2023.json
+new file mode 100644
+index 00000000..a59c3241
+--- /dev/null
++++ b/ivtest/vvp_tests/issue4085_covergroup_method_block_event_2023.json
+@@ -0,0 +1,6 @@
++{
++  "type": "normal",
++  "source": "issue4085_covergroup_method_block_event.sv",
++  "iverilog-args": ["-g2023", "-s", "issue4085_covergroup_method_block_event"],
++  "output-contains": ["PASSED"]
++}
+diff --git a/netlist.cc b/netlist.cc
+index 9e254f4c..bffd516f 100644
+--- a/netlist.cc
++++ b/netlist.cc
+@@ -2988,6 +2988,13 @@ void NetBaseDef::set_proc(NetProc*st)
+       proc_ = st;
+ }
+ 
++void NetBaseDef::replace_proc(NetProc*st)
++{
++      assert(proc_ != 0);
++      assert(st != 0);
++      proc_ = st;
++}
++
+ void NetBaseDef::release_proc()
+ {
+       delete proc_;
+diff --git a/netlist.h b/netlist.h
+index 182c4b69..283a54ca 100644
+--- a/netlist.h
++++ b/netlist.h
+@@ -1328,6 +1328,12 @@ class NetBaseDef {
+ 
+       void set_proc(NetProc*p);
+ 
++	// Replace an already-set body. Qualified class-method block events
++	// (IEEE 1800-2017/2023 19.3) bind their sample calls to the method
++	// after its body has been elaborated; the replacement wraps the
++	// existing body, which remains owned by the new proc tree.
++      void replace_proc(NetProc*p);
++
+ 	// Target emission has copied the complete procedural definition. Release
+ 	// the elaborated body while keeping the signature and scope metadata.
+       void release_proc();
+diff --git a/parse.y b/parse.y
+index 879e38e6..0a745312 100644
+--- a/parse.y
++++ b/parse.y
+@@ -1612,6 +1612,42 @@ static char* dup_cstr(const char*txt)
+       return strcpy(new char[strlen(txt)+1], txt);
+ }
+ 
++/* IEEE 1800-2017/2023 19.3 Syntax 19-1: a block event expression may
++   name the beginning or end of a class method, spelled with the
++   class qualifier (C::m, pkg::C::m). Keep the qualifier as a leading
++   name component so the elaborator can resolve the qualified method
++   with the scoped subroutine lookup, and report a focused diagnostic
++   when the qualifier does not name a type. */
++static PEIdent* pform_make_block_event_method_ident(const YYLTYPE&loc,
++                                                    data_type_t*qualifier,
++                                                    char*method)
++{
++      perm_string method_name = lex_strings.make(method);
++      delete[]method;
++      typeref_t*qualifier_ref = dynamic_cast<typeref_t*>(qualifier);
++      typedef_t*qualifier_type = qualifier_ref ? qualifier_ref->typedef_ref()
++					       : 0;
++      PPackage*package = qualifier_ref
++            ? dynamic_cast<PPackage*>(qualifier_ref->scope_ref()) : 0;
++      delete qualifier;
++      if (!qualifier_type) {
++            std::cerr << loc << ": error: block event target `"
++                      << method_name << "' does not name a class "
++                      << "method; the qualifier must be a class "
++                      << "type name." << std::endl;
++            error_count += 1;
++            return new PEIdent(method_name, loc.lexical_pos);
++      }
++      pform_name_t path;
++      path.push_back(name_component_t(qualifier_type->name));
++      path.push_back(name_component_t(method_name));
++      PEIdent*id = package
++            ? new PEIdent(package, path, loc.lexical_pos)
++            : new PEIdent(path, loc.lexical_pos);
++      FILE_NAME(id, loc);
++      return id;
++}
++
+ template <class T> void append(vector<T>&out, const std::vector<T>&in)
+ {
+       for (size_t idx = 0 ; idx < in.size() ; idx += 1)
+@@ -13768,6 +13804,23 @@ block_event_expression
+ 	delete $2;
+ 	$$ = tmp;
+       }
++  /* IEEE 1800-2017/2023 19.3: the block event may also name the
++     beginning or end of a class method (`@@(begin C::m)',
++     `@@(end C::m)'). Keep the class qualifier as a leading path
++     component; the covergroup elaborator resolves the qualified
++     method in the declaring scope and checks access and staticness. */
++  | K_begin class_scope IDENTIFIER
++      { PEIdent*id = pform_make_block_event_method_ident(@1, $2, $3);
++	PEEvent*tmp = new PEEvent(PEEvent::BLOCK_BEGIN, id);
++	FILE_NAME(tmp, @1);
++	$$ = tmp;
++      }
++  | K_end class_scope IDENTIFIER
++      { PEIdent*id = pform_make_block_event_method_ident(@1, $2, $3);
++	PEEvent*tmp = new PEEvent(PEEvent::BLOCK_END, id);
++	FILE_NAME(tmp, @1);
++	$$ = tmp;
++      }
+   ;
+ 
+   /* A branch probe expression applies a probe function (potential or
+diff --git a/tests/issue4085_covergroup_method_block_event_test.sv b/tests/issue4085_covergroup_method_block_event_test.sv
+new file mode 100644
+index 00000000..03eb656f
+--- /dev/null
++++ b/tests/issue4085_covergroup_method_block_event_test.sv
+@@ -0,0 +1,134 @@
++// IEEE 1800-2017/2023 19.3 (Syntax 19-1), 8.10, 8.23: a covergroup
++// block event may name a static class method qualified by its class,
++// e.g. `covergroup cg @(begin C::m or end C::m);`. The events bind to
++// the method without any object handle.
++module issue4085_covergroup_method_block_event_test;
++  int mode = 0;
++  int r;
++  int errors = 0;
++
++  class C;
++    static function int f_m(int x);
++      f_m = x;
++    endfunction
++
++    static task t_m();
++      mode = 1;
++    endtask
++
++    static function int f_r(int x);
++      mode = 7;
++      return x;
++    endfunction
++
++    static task t_ret();
++      mode = 2;
++      return;
++    endtask
++  endclass
++
++  class D;
++    static function int f_m(int x);
++      return 0;
++    endfunction
++
++    static task t_m();
++      mode = 9;
++    endtask
++  endclass
++
++  covergroup cg_task @@(begin C::t_m or end C::t_m);
++    cp: coverpoint mode { bins zero = {0}; bins one = {1}; }
++  endgroup
++
++  covergroup cg_func @@(end C::f_m);
++    cp: coverpoint mode { bins zero = {0}; }
++  endgroup
++
++  covergroup cg_ret @@(begin C::t_ret or end C::t_ret);
++    cp: coverpoint mode { bins zero = {0}; bins two = {2}; }
++  endgroup
++
++  covergroup cg_fret @@(begin C::f_r or end C::f_r);
++    cp: coverpoint mode { bins zero = {0}; bins seven = {7}; }
++  endgroup
++
++  covergroup cg_strobe @@(end C::t_m);
++    type_option.strobe = 1;
++    cp: coverpoint mode { bins zero = {0}; bins one = {1}; }
++  endgroup
++
++  cg_task cgt = new;
++  cg_func cgf = new;
++  cg_ret cgr = new;
++  cg_fret cgfr = new;
++  cg_strobe cgs = new;
++
++  task chk(string what, real got, real want);
++    if (got != want) begin
++      $display("FAIL: %s: got %f want %f", what, got, want);
++      errors += 1;
++    end
++  endtask
++
++  initial begin
++    chk("no sampling before any call", cgt.get_inst_coverage(), 0.0);
++
++    // A same-named method in another class must not trigger samples.
++    r = D::f_m(0);
++    D::t_m();
++    chk("D::f_m leaves cg_func untouched", cgf.get_inst_coverage(), 0.0);
++    chk("D::t_m leaves cg_task untouched", cgt.get_inst_coverage(), 0.0);
++    if (mode !== 9) begin
++      $display("FAIL: D::t_m body did not run (mode=%0d)", mode);
++      errors += 1;
++    end
++
++    // End edge on a static function; return value passes through.
++    mode = 0;
++    r = C::f_m(5);
++    if (r !== 5) begin
++      $display("FAIL: C::f_m returned %0d", r);
++      errors += 1;
++    end
++    chk("C::f_m end edge samples", cgf.get_inst_coverage(), 100.0);
++
++    // Both edges on a static task: begin sees mode=0, end sees mode=1.
++    mode = 0;
++    C::t_m();
++    chk("C::t_m begin and end edges sample",
++        cgt.get_inst_coverage(), 100.0);
++
++    // An explicit return skips the end event sample.
++    mode = 0;
++    C::t_ret();
++    if (mode !== 2) begin
++      $display("FAIL: C::t_ret body did not run (mode=%0d)", mode);
++      errors += 1;
++    end
++    chk("C::t_ret begin sampled, end skipped by return",
++        cgr.get_inst_coverage(), 50.0);
++
++    // A function exiting via explicit return samples only the begin edge.
++    mode = 0;
++    r = C::f_r(3);
++    if (r != 3 || mode != 7) begin
++      $display("FAIL: C::f_r returned %0d mode=%0d", r, mode);
++      errors += 1;
++    end
++    chk("C::f_r begin sampled, end skipped by return",
++        cgfr.get_inst_coverage(), 50.0);
++
++    // With strobe enabled, the block-event sample is still immediate.
++    mode = 0;
++    C::t_m();
++    chk("strobe group samples immediately",
++        cgs.get_inst_coverage(), 50.0);
++
++    if (errors == 0)
++      $display("PASS");
++    else
++      $display("FAIL: %0d checks failed", errors);
++    $finish;
++  end
++endmodule
+diff --git a/tests/negative/covergroup_block_event_no_receiver.sv b/tests/negative/covergroup_block_event_no_receiver.sv
+new file mode 100644
+index 00000000..5fb3943e
+--- /dev/null
++++ b/tests/negative/covergroup_block_event_no_receiver.sv
+@@ -0,0 +1,32 @@
++// NEG-DIAG: cannot be resolved as a class method
++// IEEE 1800-2017/2023 19.3: a class-qualified block-event target must
++// name a static method of a class that is in scope. A qualifier with no
++// legal receiver (no such method) is rejected with a focused diagnostic
++// instead of being silently ignored or crashing.
++module covergroup_block_event_no_receiver;
++  class C;
++    static task ok();
++    endtask
++
++    // A qualified block event can only name a static method.
++    function int nonstatic_m();
++      nonstatic_m = 1;
++    endfunction
++  endclass
++
++  covergroup cg_missing @@(end C::no_such_method);
++    cp: coverpoint 1;
++  endgroup
++
++  covergroup cg_nonstatic @@(end C::nonstatic_m);
++    cp: coverpoint 1;
++  endgroup
++
++  cg_missing cgm = new;
++  cg_nonstatic cgn = new;
++
++  initial begin
++    $display("SHOULD-NOT-COMPILE");
++    $finish;
++  end
++endmodule
+-- 
+2.54.0.windows.1
+
