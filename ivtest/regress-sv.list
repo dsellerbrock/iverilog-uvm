@@ -7541,3 +7541,5 @@ issue4074_auto_event_array_2017 normal,-g2017,-s,issue4074_auto_event_array ivlt
 issue4074_auto_event_array_2023 normal,-g2023,-s,issue4074_auto_event_array ivltests gold=issue4074_auto_event_array.gold
 issue3986_monitor_tagged_union_2017 normal,-g2017,-s,top ivltests gold=issue3986_monitor_tagged_union.gold
 issue3986_monitor_tagged_union_2023 normal,-g2023,-s,top ivltests gold=issue3986_monitor_tagged_union.gold
+issue4082_task_block_events_2017 normal,-g2017,-s,issue4082_task_block_events ivltests
+issue4082_task_block_events_2023 normal,-g2023,-s,issue4082_task_block_events ivltests
