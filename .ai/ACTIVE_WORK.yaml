@@ -896,6 +896,16 @@ active:
       discovery_policy: "park"
       stop_after_completion: true
 
+    ieee_4016_net_typespec:
+      id: "IEEE-4016"
+      owner: "Freebuff (handoff/freebuff-issue-4016)"
+      github_issue: "#4016 (part 1/4 of #3566)"
+      branch: "fix/ieee-4016"
+      baseline: "origin/main ab8fcba08"
+      status: "delivered_draft_pr"
+      phase: "LOCAL_GATE_GREEN"
+      scope: "elab_sig.cc typedef alias for a typedef'd ordinary net; tgt-vvp/vvp_scope.c note_net_signal_vartype emits .vartype for plain scalar/vector nets; vvp/vpi_priv.cc typespec names; ivtest VPI 2017/2023 cases."
+      evidence: "Red on main: typespec relation NULL for implicit wire, signed ascending vector, [0:0] vector, typedef'd net and collapsed port. Green: focused VPI 2/2, JSON 2/2, full VPI suite 231/231, ci/run-smoke.sh (smoke 56/56, negative 152/152). parse.y untouched; bison 678 SR / 1185 RR unchanged."
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"
