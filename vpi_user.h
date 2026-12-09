@@ -1235,6 +1235,11 @@ extern void vpip_assertion_step_row(PLI_INT32 idx, vpiHandle scope,
 extern void vpip_assertion_step(PLI_INT32 idx, vpiHandle scope,
                                 PLI_INT32 row, PLI_INT32 age,
                                 PLI_INT32 serial);
+/* Replace row INDEX's source-text wrapper with the boolean itself, so a
+   failure row reports the predicate (39.4.2). */
+extern void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
+                                         PLI_INT32 row, PLI_INT32 index,
+                                         vpiHandle expr);
 /* The automaton checker describes its automaton once (guards as source
    file/line/text; edges as from, to, guard count, guard indices), then
    reports each slot's tick as state and guard bit strings. */
@@ -1244,6 +1249,11 @@ extern void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope,
                                const char*const*files, const PLI_INT32*lines,
                                const char*const*texts, PLI_INT32 nwords,
                                const PLI_INT32*words);
+/* Attach the elaborated predicate handle of one automaton guard to the
+   automaton described by vpip_assertion_nfa, so a failure can report the
+   expression itself and not only its source text. */
+extern void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
+                                     PLI_INT32 guard, vpiHandle expr);
 extern void vpip_assertion_nfa_step(PLI_INT32 idx, vpiHandle scope,
                                     PLI_INT32 serial, const char*pre,
                                     const char*nx, const char*guards,
@@ -1443,6 +1453,12 @@ typedef struct {
                                      s_vpi_strengthval*, unsigned*, unsigned*);
     PLI_INT32   (*assertion_coverage)(PLI_INT32, PLI_INT32, vpiHandle, const char*);
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
+	/* Appended after the initial table: a module built against an older
+	   header keeps reading the members at their original offsets. */
+    void        (*assertion_step_row_expr)(PLI_INT32, vpiHandle, PLI_INT32,
+                                           PLI_INT32, vpiHandle);
+    void        (*assertion_nfa_guard)(PLI_INT32, vpiHandle, PLI_INT32,
+                                       vpiHandle);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);

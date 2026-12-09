@@ -3711,5 +3711,7 @@ vpip_routines_s vpi_routines = {
     .sample_evcd_inout          = vpip_sample_evcd_inout,
     .assertion_coverage         = vpip_assertion_coverage,
     .coverage_snapshot          = vpip_coverage_snapshot,
+    .assertion_step_row_expr    = vpip_assertion_step_row_expr,
+    .assertion_nfa_guard        = vpip_assertion_nfa_guard,
 };
 #endif
