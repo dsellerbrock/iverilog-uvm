@@ -1469,6 +1469,18 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		  fprintf(vvp_out, "%s\";\n", modport ? vvp_mangle_name(modport) : "");
 	    }
 
+      } else if (ivl_signal_data_type(sig) == IVL_VT_REAL
+	         && ivl_type_is_shortreal(ivl_signal_net_type(sig))) {
+	    /* IEEE 1800-2017 §6.12/§6.12.2 (1800-2023 §6.12/§6.12.1):
+	       a scalar shortreal variable holds binary32 precision.
+	       The dedicated .var/real32 record makes the runtime select
+	       the binary32 scalar reducer in vvp_fun_signal_real_sa/aa,
+	       which rounds every received value before it compares,
+	       stores or notifies. */
+	    fprintf(vvp_out, "v%p_0 .var/real32 %s%s\"%s\", %d %d;%s\n",
+		    sig, local_flag, storage_flag,
+		    vvp_mangle_name(ivl_signal_basename(sig)), msb, lsb,
+		    ivl_signal_local(sig)? " Local signal" : "" );
       } else {
 
 	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d;%s\n",

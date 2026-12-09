@@ -747,7 +747,7 @@ extern void compile_ref_variable_2state(char*label, char*name,
 extern void compile_ref_variable_real(char*label, char*name, bool local_flag);
 extern void compile_ref_variable_string(char*label, char*name, bool local_flag);
 
-extern void compile_var_real(char*label, char*name, int lifetime_flag);
+extern void compile_var_real(char*label, char*name, int lifetime_flag, int binary32);
 extern void compile_var_string(char*label, char*name, int lifetime_flag);
 extern void compile_var_darray(char*label, char*name, unsigned size,
 			       int lifetime_flag, bool element_signed = false,

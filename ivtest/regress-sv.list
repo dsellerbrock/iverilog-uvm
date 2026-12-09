@@ -7535,3 +7535,5 @@ issue4170_active_generate_ref normal,-g2017 ivltests gold=issue4170_active_gener
 issue4170_active_generate_ref_2023 normal,-g2023 ivltests gold=issue4170_active_generate_ref_2023.gold
 issue3806_sformat_string_const_2017 normal,-g2017,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
 issue3806_sformat_string_const_2023 normal,-g2023,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
+issue4105_shortreal_scalar_2017 normal,-g2017,-s,shortreal_scalar_test ivltests
+issue4105_shortreal_scalar_2023 normal,-g2023,-s,shortreal_scalar_test ivltests

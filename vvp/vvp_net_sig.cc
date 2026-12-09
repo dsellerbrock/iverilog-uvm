@@ -378,6 +378,16 @@ void vvp_net_t::force_vec8(const vvp_vector8_t&val, const vvp_vector2_t&mask)
 void vvp_net_t::force_real(double val, const vvp_vector2_t&mask)
 {
       assert(fil);
+	/* IEEE 1800 §6.12: force publishes its argument directly,
+	   bypassing the receive functor, so apply the destination's
+	   precision conversion here for binary32 (shortreal) signals
+	   before both force storage and fanout. */
+      if (fun) {
+	    if (vvp_fun_signal_real*srf = fun->as_signal_real()) {
+		  if (srf->real_binary32())
+			val = vvp_round_real_binary32(val);
+	    }
+      }
       fil->force_fil_real(val, mask);
       fun->force_flag(false);
 	// M12B-fr: report the force to any cbForce callbacks.
@@ -2505,9 +2515,10 @@ bool bits_equal(double a, double b)
       return memcmp(&a, &b, sizeof a) == 0;
 }
 
-vvp_fun_signal_real_sa::vvp_fun_signal_real_sa()
+vvp_fun_signal_real_sa::vvp_fun_signal_real_sa(bool binary32)
 {
       bits_ = 0.0;
+      f32_ = binary32;
 }
 
 double vvp_fun_signal_real_sa::real_unfiltered_value() const
@@ -2518,6 +2529,12 @@ double vvp_fun_signal_real_sa::real_unfiltered_value() const
 void vvp_fun_signal_real_sa::recv_real(vvp_net_ptr_t ptr, double bit,
                                        vvp_context_t)
 {
+	/* IEEE 1800 §6.12: a shortreal variable receives binary32
+	   values. Round before the compare/store/notify so two writes
+	   that round to the same float are one value change. */
+      if (f32_)
+	    bit = vvp_round_real_binary32(bit);
+
       switch (ptr.port()) {
 	  case 0:
 	    if (!continuous_assign_active_) {
@@ -2542,10 +2559,11 @@ void vvp_fun_signal_real_sa::recv_real(vvp_net_ptr_t ptr, double bit,
       }
 }
 
-vvp_fun_signal_real_aa::vvp_fun_signal_real_aa()
+vvp_fun_signal_real_aa::vvp_fun_signal_real_aa(bool binary32)
 {
       context_scope_ = vpip_peek_context_scope();
       context_idx_ = vpip_add_item_to_context(this, context_scope_);
+      f32_ = binary32;
 }
 
 vvp_fun_signal_real_aa::~vvp_fun_signal_real_aa()
@@ -2603,6 +2621,11 @@ void vvp_fun_signal_real_aa::recv_real(vvp_net_ptr_t ptr, double bit,
       context = recover_automatic_recv_context_(context, context_scope_, "recv-real-aa");
       if (!context)
             return;
+
+	/* IEEE 1800 §6.12: an automatic shortreal formal receives
+	   binary32 values; round before the compare/store/notify. */
+      if (f32_)
+	    bit = vvp_round_real_binary32(bit);
 
       double*bits = static_cast<double*>
             (vvp_get_context_item(context, context_idx_));
