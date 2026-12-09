@@ -2893,6 +2893,10 @@ extern unsigned ivl_stmt_lvals(ivl_statement_t net);
 extern unsigned ivl_stmt_lwidth(ivl_statement_t net);
   /* IVL_ST_STASK */
 extern const char* ivl_stmt_name(ivl_statement_t net);
+  /* IVL_ST_STASK: per-argument display roles ('f', 's' or 'v'), or an empty
+   * string when the task is outside the display/write/strobe/monitor
+   * families (IEEE 1800-2017/2023 21.2.1). */
+extern const char* ivl_stmt_display_roles(ivl_statement_t net);
   /* IVL_ST_ASSIGN */
 extern char ivl_stmt_opcode(ivl_statement_t net);
   /* IVL_ST_ASSIGN: compiler-expanded associative read-modify-write. */

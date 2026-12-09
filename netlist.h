@@ -5410,6 +5410,15 @@ class NetSTask  : public NetProc {
       void set_pla_probe(unsigned arg, NetEEvent*event) { pla_probe_[arg] = event; }
       const NetEEvent* pla_probe(unsigned arg) const { return pla_probe_[arg]; }
 
+	/* IEEE 1800-2017/2023 21.2.1: for the $display/$write/$strobe/$monitor
+	 * families the source compiler classifies each actual as a format
+	 * literal ('f'), a string value or empty display slot ('s'), or an
+	 * ordinary value ('v'). The runtime needs this to stop treating a
+	 * string variable or parameter as a format string. Empty for tasks
+	 * outside those families. */
+      void set_display_roles(const std::string&roles) { display_roles_ = roles; }
+      const std::string& display_roles() const { return display_roles_; }
+
 	/* A dynamic virtual-interface task call carries the exact concrete
 	 * method scopes represented by its instance-keyed argument rows. The
 	 * Design owns these scopes; this statement only borrows their pointers. */
@@ -5444,6 +5453,7 @@ class NetSTask  : public NetProc {
       NetAssign_*ref_output_;
       unsigned ref_output_arg_ = ~0U;
       NetEEvent*pla_probe_[2] = {};
+      std::string display_roles_;
       std::vector<NetScope*>vif_methods_;
       bool assertion_action_ = false;
 };

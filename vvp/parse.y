@@ -1043,12 +1043,24 @@ statement
       { compile_vpi_call($1, $5, true, false, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
 
+  /* The same call with the optional per-argument display roles
+     (IEEE 1800-2017/2023 21.2.1) after the stack counts. */
+  | label_opt K_vpi_call T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, true, false, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
+
   /* This version allows a function to be called as a task, but prints a
    * warning message. */
   | label_opt K_vpi_call_w T_NUMBER T_NUMBER T_STRING
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
       { compile_vpi_call($1, $5, false, true, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
+
+  | label_opt K_vpi_call_w T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, false, true, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
 
   | label_opt K_vpi_call_observed T_NUMBER T_NUMBER T_STRING
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
@@ -1071,6 +1083,11 @@ statement
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
       { compile_vpi_call($1, $5, false, false, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
+
+  | label_opt K_vpi_call_i T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, false, false, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
 
   | label_opt K_vpi_func T_NUMBER T_NUMBER T_STRING T_NUMBER
     argument_opt  '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'

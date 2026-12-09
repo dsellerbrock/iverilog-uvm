@@ -4807,6 +4807,19 @@ extern "C" const char* ivl_stmt_name(ivl_statement_t net)
       return 0;
 }
 
+extern "C" const char* ivl_stmt_display_roles(ivl_statement_t net)
+{
+      assert(net);
+      switch (net->type_) {
+	  case IVL_ST_STASK:
+	    return net->u_.stask_.display_roles_;
+	  default:
+	    assert(0);
+      }
+
+      return 0;
+}
+
 extern "C" char ivl_stmt_opcode(ivl_statement_t net)
 {
       assert(net);

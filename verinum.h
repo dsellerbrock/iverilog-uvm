@@ -84,6 +84,10 @@ class verinum {
 	// A number is "a string" if its value came directly from
 	// an ASCII description instead of a number value.
       bool is_string() const { return string_flag_; }
+	// A display argument that is an ordinary value must not reach the
+	// runtime as a string constant (IEEE 1800-2017/2023 21.2.1), so the
+	// compiler clears this flag when it emits the numeric value.
+      void clear_string_flag() { string_flag_ = false; }
 
 	// Comparison for use in sorting algorithms.
       bool is_before(const verinum&that) const;

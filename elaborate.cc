@@ -20227,6 +20227,27 @@ void NetEvent::validate_sva_disable_clock(Design*des, NetScope*scope,
       des->errors += 1;
 }
 
+/* IEEE 1800-2017/2023 21.2.1: only the string *literal* arguments of the
+ * display, write, strobe and monitor families (including the file and
+ * b/h/o variants) are format strings. The compiler marks the original
+ * actuals so the runtime can print a string variable or parameter as a
+ * value instead of interpreting its contents as a format. */
+static bool display_role_task_(const char*name)
+{
+      if (!name || name[0] != '$') return false;
+      const char*stem = name + 1;
+      if (*stem == 'f') stem += 1;
+      size_t len;
+      if (strncmp(stem, "display", 7) == 0) len = 7;
+      else if (strncmp(stem, "write", 5) == 0) len = 5;
+      else if (strncmp(stem, "strobe", 6) == 0) len = 6;
+      else if (strncmp(stem, "monitor", 7) == 0) len = 7;
+      else return false;
+      if (stem[len] == 0) return true;
+      return stem[len+1] == 0
+	    && (stem[len] == 'b' || stem[len] == 'h' || stem[len] == 'o');
+}
+
 /*
  * A call to a system task involves elaborating all the parameters,
  * then passing the list to the NetSTask object.
@@ -20298,6 +20319,8 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	       || name == "$assertfailoff" || name == "$assertnonvacuouson"
 	       || name == "$assertvacuousoff")
 	    assertion_selector_first = 1;
+      const bool display_roles = display_role_task_(name.str());
+      std::string roles;
       const bool coverage_db_task =
 	    name == "$set_coverage_db_name" || name == "$load_coverage_db";
       const bool pla_task =
@@ -20424,8 +20447,34 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	    if (pla_concat && idx == 2)
 		  continue;
 
+	    const bool literal_format =
+		  dynamic_cast<const PEString*>(parm.parm) != nullptr;
             eparms[idx] = elab_sys_task_arg(des, scope, name, idx,
 			    parm.parm);
+
+	    if (display_roles) {
+		  if (!parm.parm) roles += 's';
+		  else if (literal_format) roles += 'f';
+		  else if (eparms[idx]
+			   && eparms[idx]->expr_type() == IVL_VT_STRING) roles += 's';
+		  else {
+			roles += 'v';
+			/* A packed constant may still carry the verinum string
+			   flag (untyped parameters, literal-only concatenations).
+			   It is an ordinary value here, so send its bits as a
+			   numeric constant instead of letting the runtime treat
+			   the text as a four-byte decimal string. */
+			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
+			if (ce && ce->value().is_string()) {
+			      verinum val = ce->value();
+			      val.clear_string_flag();
+			      NetEConst*num = new NetEConst(val);
+			      num->set_line(*ce);
+			      delete ce;
+			      eparms[idx] = num;
+			}
+		  }
+	    }
 
 	    if (coverage_db_task && idx == 0 && eparms[idx]) {
 		  bool is_string = eparms[idx]->expr_type() == IVL_VT_STRING;
@@ -20658,6 +20707,8 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
       }
 
       NetSTask*cur = new NetSTask(name, def_sfunc_as_task, eparms);
+      if (display_roles && !roles.empty())
+	    cur->set_display_roles(roles);
       if (pla_output)
 	    cur->set_ref_output(pla_output, 2);
       if (pla_output && strncmp(name, "$async$", 7) == 0) {
