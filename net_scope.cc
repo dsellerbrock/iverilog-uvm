@@ -1777,6 +1777,32 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 		  }
 		  arr.conns.push_back(tmp);
 	    }
+	/* A whole actual is broadcast to every element of the array, so each
+	   element's port reports that complete actual as its vpiHighConn
+	   (IEEE 1800-2023 23.3.3.5, 37.14 detail 3). A split actual needs a
+	   per-element projection that is not described yet: such a port is
+	   left without a high connection instead of a misleading one. */
+	    if (elems.size() > 1) {
+		  const std::vector<PortInfo>&ports = elems.front()->module_port_info();
+		  for (size_t idx = 0; idx < actuals.size() && idx < ports.size()
+			     && idx < arr.conns.size(); idx += 1) {
+			if (!actuals[idx] || !arr.conns[idx]) continue;
+			if (ports[idx].type == PortType::NOT_A_PORT) continue;
+			if (ports[idx].vpi_type != PortInfo::VPI_PORT) continue;
+			NetNet*formal = ports[idx].name.nil()
+			      ? 0 : elems.front()->find_signal(ports[idx].name);
+			if (!formal || formal->unpacked_dimensions() != 0)
+			      continue;
+			if (arr.conns[idx]->expr_width() != ports[idx].width)
+			      continue;
+			for (NetScope*elem : elems) {
+			      if (elem->port_highconns.size() != ports.size())
+				    elem->port_highconns.assign(ports.size(), nullptr);
+			      elem->port_highconns[idx] = elaborate_for_vpi(
+				    des, this, actuals[idx]);
+			}
+		  }
+	    }
 	    vpi_inst_arrays.push_back(arr);
       }
       if (!class_def() && type_ != TASK && type_ != FUNC) {
