@@ -7506,3 +7506,6 @@ issue4283_event_expr_finish_2017 normal,-g2017,-s,issue4283_event_expr_finish iv
 issue4283_event_expr_finish_2023 normal,-g2023,-s,issue4283_event_expr_finish ivltests gold=issue4283_event_expr_finish.gold
 issue4010_unique_shift_2017 normal,-g2017,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold
 issue4010_unique_shift_2023 normal,-g2023,-s,issue4010_unique_shift ivltests gold=issue4010_unique_shift.gold
+issue3617_strength_after_type_2017 CE,-g2017 ivltests
+issue3617_strength_after_type_2023 CE,-g2023 ivltests
+issue3617_strength_after_type_unsafe_2017 normal,-g2017,-s,test,-gcommercial-unsafe ivltests
