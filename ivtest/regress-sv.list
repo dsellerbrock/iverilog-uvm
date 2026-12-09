@@ -7539,3 +7539,5 @@ issue4105_shortreal_scalar_2017 normal,-g2017,-s,shortreal_scalar_test ivltests
 issue4105_shortreal_scalar_2023 normal,-g2023,-s,shortreal_scalar_test ivltests
 issue4074_auto_event_array_2017 normal,-g2017,-s,issue4074_auto_event_array ivltests gold=issue4074_auto_event_array.gold
 issue4074_auto_event_array_2023 normal,-g2023,-s,issue4074_auto_event_array ivltests gold=issue4074_auto_event_array.gold
+issue3986_monitor_tagged_union_2017 normal,-g2017,-s,top ivltests gold=issue3986_monitor_tagged_union.gold
+issue3986_monitor_tagged_union_2023 normal,-g2023,-s,top ivltests gold=issue3986_monitor_tagged_union.gold

@@ -120,6 +120,10 @@ EXTERN_C_START
 #define vpiTypespec         605
 /* Property: true for a packed struct or union typespec. */
 #define vpiPacked           630
+/* IEEE 1800-2017/2023 Annex M property: true when the union typespec or
+ * union variable is tagged. Shares its value with vpiChandleTypespec; the
+ * object that vpi_get() inspects tells the two apart. */
+#define vpiTagged           632
 
 #define vpiClassDefn        652
 #define vpiConstraint       653
