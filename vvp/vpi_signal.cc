@@ -559,6 +559,12 @@ static int signal_get(int code, vpiHandle ref)
 	  case vpiSigned:
 	    return rfp->signed_flag != 0;
 
+	  case vpiTagged:
+	    /* A packed union cannot be tagged (IEEE 1800 7.3.1), and a whole
+	       unpacked union is an object-backed variable that reports its
+	       tag through __vpiCobjectVar::vpi_get. */
+	    return 0;
+
 	  case vpiArray:
 	    return rfp->is_netarray != 0;
 

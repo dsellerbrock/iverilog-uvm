@@ -443,6 +443,12 @@ int __vpiCobjectVar::vpi_get(int code)
 	    if (get_type_code() == vpiStructVar || get_type_code() == vpiUnionVar)
 		  return 0;
 	    break;
+	case vpiTagged: {
+	      if (get_type_code() != vpiUnionVar) return 0;
+	      const class_type*defn =
+		    get_declared_class_type_(get_object_fun_(this));
+	      return defn && defn->is_tagged_union_type();
+	}
 	case vpiIsModPort:
 	    return virtual_interface_modport_ ? 1 : 0;
 	case vpiIsStruct: {
