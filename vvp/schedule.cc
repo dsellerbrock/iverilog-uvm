@@ -1988,6 +1988,14 @@ void schedule_simulate(void)
       // Execute end of compile callbacks
       vpiEndOfCompile();
 
+	/* A compiletf or similar compile-time error finishes the simulation
+	 * here, before any initialization event runs; such an aborted run must
+	 * not execute final procedures. Capture that decision now: a $finish
+	 * reached later, including one from a static variable initializer, is
+	 * an explicit end of simulation, and IEEE 1800-2017/2023 9.2.3 still
+	 * requires its final procedures to run. */
+      run_finals = schedule_runnable;
+
       if (verbose_flag) {
 	    vpi_mcd_printf(1, " ...propagate initialization events\n");
       }
@@ -2041,9 +2049,6 @@ void schedule_simulate(void)
 	    vpi_mcd_printf(1, " ...run scheduler\n");
       }
 
-      // If there were no compiletf, etc. errors then we are going to
-      // process events and when done run the final blocks.
-      run_finals = schedule_runnable;
 
       // Phase 59 diagnostics (env-gated, no overhead when disabled):
       // IVL_SAME_TIME_LIMIT=N: bail out after N consecutive events at the
