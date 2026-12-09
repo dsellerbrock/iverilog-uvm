@@ -1161,6 +1161,45 @@ static void draw_reg_attributes(ivl_signal_t sig, const char*suffix)
       }
 }
 
+static void draw_scope_decl_attributes(ivl_scope_t net)
+{
+      const struct ivl_decl_attr_s*attr;
+      for (unsigned idx = 0; (attr = ivl_scope_decl_attr(net, idx)); ++idx) {
+	    ivl_expr_t value = attr->value;
+	    fprintf(vvp_out, " .vpi_attribute S_%p, \"%s\" %u %u 1, ",
+		    net, vvp_mangle_name(attr->name),
+		    ivl_file_table_index(attr->file), attr->lineno);
+	    switch (ivl_expr_type(value)) {
+		case IVL_EX_STRING:
+		  fprintf(vvp_out, "\"%s\";\n", ivl_expr_string(value));
+		  break;
+		case IVL_EX_REALNUM: {
+		  char*real = draw_Cr_to_string(ivl_expr_dvalue(value));
+		  fprintf(vvp_out, "real %s;\n", real);
+		  free(real);
+		  break;
+		}
+		case IVL_EX_NUMBER: {
+		  const char*kind = "vector";
+		  switch (attr->integral_kind) {
+		      case IVL_DECL_ATTR_VECTOR: break;
+		      case IVL_DECL_ATTR_SCALAR: kind = "scalar"; break;
+		      case IVL_DECL_ATTR_INTEGER: kind = "integer"; break;
+		      case IVL_DECL_ATTR_TIME: kind = "time"; break;
+		  }
+		  fprintf(vvp_out, "%s %sC4<", kind, ivl_expr_signed(value) ? "+" : "");
+		  const char*bits = ivl_expr_bits(value);
+		  for (unsigned bit = ivl_expr_width(value); bit > 0; --bit)
+			fputc(bits[bit-1], vvp_out);
+		  fputs(">;\n", vvp_out);
+		  break;
+		}
+		default:
+		  assert(0);
+	    }
+      }
+}
+
 static void draw_reg_in_scope(ivl_signal_t sig)
 {
       int msb;
@@ -4346,6 +4385,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       fprintf(vvp_out, " .timescale %d %d;\n", ivl_scope_time_units(net),
                                                ivl_scope_time_precision(net));
 
+
       if (ivl_scope_type(net) == IVL_SCT_CLASS) {
 	    int concrete;
 	    ivl_scope_t decl = ivl_scope_class_declaration(net, &concrete);
@@ -4859,6 +4899,11 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	   || ivl_scope_type(net) == IVL_SCT_TASK)
 	  && ivl_scope_is_dpi_export(net))
 	    note_dpi_export(net);
+
+	/* Emit definition attributes after the scope's nets: the runtime
+	   string table owns the name buffers that the net records publish. */
+      if (ivl_scope_type(net) == IVL_SCT_MODULE)
+	    draw_scope_decl_attributes(net);
 
       if (!child_scopes_drawn)
 	    ivl_scope_children(net, (ivl_scope_f*) draw_scope, net);

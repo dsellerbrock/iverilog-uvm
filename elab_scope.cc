@@ -5700,15 +5700,13 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 	    scope->defparams.push_back(make_pair(cur->first, cur->second));
       }
 
-	// Evaluate the attributes. Evaluate them in the scope of the
-	// module that the attribute is attached to. Is this correct?
-      unsigned nattr;
-      attrib_list_t*attr = evaluate_attributes(attributes, nattr, des, scope);
-
-      for (unsigned idx = 0 ;  idx < nattr ;  idx += 1)
-	    scope->attribute(attr[idx].key, attr[idx].val);
-
-      delete[]attr;
+	/* Module definition attributes are evaluated after defparams, in this
+	   concrete scope, so parameters are final (IEEE 1800-2017 37.81,
+	   2023 37.83). The legacy scope attribute map is filled there too. */
+      if (!def_attributes.empty()) {
+	    scope->set_def_attribute_source(&def_attributes);
+	    des->scope_attr_work_list.push_back(scope);
+      }
 
 	// Generate schemes need to have their scopes elaborated, but
 	// we can not do that until defparams are run, so push it off
