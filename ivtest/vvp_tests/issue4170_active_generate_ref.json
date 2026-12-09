@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4170_active_generate_ref.v",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue4170_active_generate_ref"
+}

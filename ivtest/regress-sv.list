@@ -7529,3 +7529,7 @@ issue4310_checker_seq_formal_rep_ce_2017 CE,-g2017,-Iivltests,-s,issue4310_top i
 issue4310_checker_seq_formal_rep_ce_2023 CE,-g2023,-Iivltests,-s,issue4310_top ivltests gold=issue4310_checker_seq_formal_rep_ce-iverilog-stderr.gold
 issue4310_checker_seq_formal_rep_ok_2017 normal,-g2017,-Iivltests,-s,issue4310_checker_seq_formal_rep_ok ivltests gold=issue4310_checker_seq_formal_rep_ok-vvp-stdout.gold
 issue4310_checker_seq_formal_rep_ok_2023 normal,-g2023,-Iivltests,-s,issue4310_checker_seq_formal_rep_ok ivltests gold=issue4310_checker_seq_formal_rep_ok-vvp-stdout.gold
+issue4170_uninstantiated_generate_ref_fail CE,-g2017 ivltests gold=issue4170_uninstantiated_generate_ref_fail.gold
+issue4170_uninstantiated_generate_ref_fail_2023 CE,-g2023 ivltests gold=issue4170_uninstantiated_generate_ref_fail_2023.gold
+issue4170_active_generate_ref normal,-g2017 ivltests gold=issue4170_active_generate_ref.gold
+issue4170_active_generate_ref_2023 normal,-g2023 ivltests gold=issue4170_active_generate_ref_2023.gold
