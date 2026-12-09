@@ -1327,6 +1327,8 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).first_column = YYRHSLOC (Rhs, 1).first_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, N).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, N).last_column;	\
+	    (Current).first_col    = YYRHSLOC (Rhs, 1).first_col;	\
+	    (Current).last_col     = YYRHSLOC (Rhs, N).last_col;	\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 1).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 1).text;		\
       } else {								\
@@ -1334,6 +1336,8 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).first_column = YYRHSLOC (Rhs, 0).last_column;	\
 	    (Current).last_line    = YYRHSLOC (Rhs, 0).last_line;	\
 	    (Current).last_column  = YYRHSLOC (Rhs, 0).last_column;	\
+	    (Current).first_col    = YYRHSLOC (Rhs, 0).last_col;	\
+	    (Current).last_col     = YYRHSLOC (Rhs, 0).last_col;	\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 0).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 0).text;		\
       }									\
@@ -5150,7 +5154,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass action only. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5172,7 +5176,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @7);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, 0, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @8, $4, fail, 0, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5193,7 +5197,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @8);
 	      }
-	      pform_sva_hold_assertion(@1, $4, fail, $7, ($1==4) ? 1 : 0);
+	      pform_sva_hold_assertion(@1, @9, $4, fail, $7, ($1==4) ? 1 : 0);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5207,7 +5211,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, true);
 	  /* M9: cover property counts matches. */
 	if (gn_supported_assertions_flag) {
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -5224,7 +5228,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
 	      $4->sequence_cover = true;
-	      pform_sva_hold_assertion(@1, $4, 0, $7, 2);
+	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
 		    yyerror(@1, "sorry: concurrent_assertion_item not supported."
@@ -13543,6 +13547,21 @@ lib_cell_id
 	delete[] $1;
 	delete[] $3;
       }
+  /* IEEE 1800-2017/2023 33.4.1: a config cell name may spell a cell
+     whose name a previously declared interface also uses; the lexer
+     then reports TYPE_IDENTIFIER. */
+  | TYPE_IDENTIFIER
+      { $$ = new std::list<perm_string>;
+	$$->push_back(lex_strings.make($1.text));
+	delete[] $1.text;
+      }
+  | IDENTIFIER '.' TYPE_IDENTIFIER
+      { $$ = new std::list<perm_string>;
+	$$->push_back(lex_strings.make($1));
+	$$->push_back(lex_strings.make($3.text));
+	delete[] $1;
+	delete[] $3.text;
+      }
   ;
 
 list_of_libraries
@@ -18088,6 +18107,11 @@ module_start
 module_identifier
   : IDENTIFIER { $$ = $1; }
   | PACKAGE_IDENTIFIER { $$ = dup_cstr($1->pscope_name().str()); }
+  /* IEEE 1800-2017/2023 25.3, 33.3.1: an interface declaration also
+     declares a type, so the lexer classifies a second same-named
+     interface spelling as TYPE_IDENTIFIER. It remains a valid
+     design-unit name in a declaration. */
+  | TYPE_IDENTIFIER { $$ = $1.text; }
   ;
 
 module_end
@@ -18305,13 +18329,29 @@ module_item
 	delete $1;
       }
 
-  /* Preserve the historical Icarus extension that placed drive strength
-     after a nonempty data type/range. Restricting the carrier to the
-     nonempty form avoids competing with the standards-order production
-     when the data type is omitted. */
+  /* IEEE 1800-2017/2023 Annex A.2 (net_declaration) places the optional
+     drive strength BEFORE data_type_or_implicit; there is no production
+     putting strength after a nonempty data type. The historical Icarus
+     extension is rejected in the IEEE 1800-2017/2023 editions and kept,
+     with a warning, under -gcommercial-unsafe; earlier language modes
+     retain the silent historical behavior. Restricting the carrier to
+     the nonempty form avoids competing with the standards-order
+     production when the data type is omitted. */
   | attribute_list_opt net_type data_type_or_implicit_no_opt drive_strength delay3_opt net_decl_assigns_mixed ';'
       { data_type_t*data_type = $3;
         pform_check_net_data_type(@2, $2, $3);
+	if (gn_commercial_unsafe_flag) {
+	      cerr << @4 << ": warning: Drive strength after the net data "
+		      "type is a historical Icarus extension, not IEEE 1800 "
+		      "net_declaration syntax (allowed only under "
+		      "-gcommercial-unsafe)." << endl;
+	} else if (generation_flag >= GN_VER2017) {
+	      yyerror(@4, "error: Drive strength after the net data type "
+		      "is not allowed by the IEEE 1800-2017/2023 "
+		      "net_declaration grammar; place the drive strength "
+		      "before the data type (accepted only under "
+		      "-gcommercial-unsafe).");
+	}
 	pform_makewire(@2, $5, $4, $6, $2, data_type, $1);
 	delete $1;
       }

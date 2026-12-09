@@ -141,12 +141,13 @@ static bool is_force_release_opcode(const char* name)
 %token K_ISLAND_PORT_EVCD K_EVCD_SOURCE K_EVCD_PORT
 %token K_REDUCE_NAND K_REDUCE_NOR K_REDUCE_XNOR K_REPEAT
 %token K_RESOLV K_RTRAN K_RTRANIF0 K_RTRANIF1 K_TRIREG
-%token K_SCOPE K_STMT_AT K_STMT_NODE K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
+%token K_SCOPE K_STMT_AT K_STMT_BODY K_STMT_NODE K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
+%token K_VPI_3042_OPERAND
 %token K_CLASS_DEFN K_CLASS_TYPESPEC K_CLASS_RUNTIME
-%token K_CLASS_CONSTRAINT
+%token K_CLASS_CONSTRAINT K_CLASS_METHOD
 %token K_CLASS_EXTENDS K_CLASS_BASE K_CLASS_CTOR K_CLASS_PARAM
 %token K_IODECL
 %token K_SUBSTITUTE K_SUBSTITUTE_V
@@ -156,15 +157,18 @@ static bool is_force_release_opcode(const char* name)
 %token K_UDP K_UDP_C K_UDP_S K_UDP_DELAY
 %token K_VAR K_VAR_COBJECT K_VAR_VIF K_VAR_VIF_MODPORT K_VAR_DARRAY
 %token K_VAR_QUEUE
-%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
+%token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_R32 K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
 %token K_vpi_call K_vpi_call_w K_vpi_call_i K_vpi_call_observed
 %token K_vpi_func K_vpi_func_r K_vpi_func_s
 %token K_ivl_version K_ivl_systemverilog K_ivl_delay_selection
 %token K_ivl_coverage_design
 %token K_vpi_module K_vpi_time_precision K_file_names K_file_line
 %token K_NETTYPE_DECL
+%token K_VPI_PROPERTY_DECL
+%token K_VPI_CLOCKING_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
+%token K_VPI_SEQ_DECL
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_interconnect
@@ -1043,12 +1047,24 @@ statement
       { compile_vpi_call($1, $5, true, false, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
 
+  /* The same call with the optional per-argument display roles
+     (IEEE 1800-2017/2023 21.2.1) after the stack counts. */
+  | label_opt K_vpi_call T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, true, false, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
+
   /* This version allows a function to be called as a task, but prints a
    * warning message. */
   | label_opt K_vpi_call_w T_NUMBER T_NUMBER T_STRING
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
       { compile_vpi_call($1, $5, false, true, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
+
+  | label_opt K_vpi_call_w T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, false, true, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
 
   | label_opt K_vpi_call_observed T_NUMBER T_NUMBER T_STRING
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
@@ -1071,6 +1087,11 @@ statement
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
       { compile_vpi_call($1, $5, false, false, $3, $4,
 			 $6.argc, $6.argv, $8, $9, $10, $11); }
+
+  | label_opt K_vpi_call_i T_NUMBER T_NUMBER T_STRING
+    argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING '}' ';'
+      { compile_vpi_call($1, $5, false, false, $3, $4,
+			 $6.argc, $6.argv, $8, $9, $10, $11, 0, $12); }
 
   | label_opt K_vpi_func T_NUMBER T_NUMBER T_STRING T_NUMBER
     argument_opt  '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
@@ -1127,6 +1148,9 @@ statement
 	| K_CLASS_CONSTRAINT T_STRING T_NUMBER T_NUMBER T_NUMBER ';'
 		{ compile_vpi_class_constraint($2, $3, $4, $5); }
 
+	| K_CLASS_METHOD T_STRING T_NUMBER T_NUMBER ';'
+		{ compile_vpi_class_method($2, $3, $4); }
+
 	| K_CLASS_TYPESPEC T_SYMBOL T_NUMBER ';'
 		{ compile_vpi_class_typespec($2, $3); }
 
@@ -1160,11 +1184,20 @@ statement
 	| K_STMT_AT T_NUMBER ';'
 		{ compile_stmt_at($2); }
 
+	| K_STMT_BODY T_NUMBER T_NUMBER ';'
+		{ compile_vpi_stmt_body($2, $3); }
+
 	| K_VPI_3041_CONDITION T_NUMBER ',' T_SYMBOL ';'
 		{ compile_vpi_3041_condition($2, $4, nullptr); }
 
 	| K_VPI_3041_CONDITION T_NUMBER ',' argument ';'
 		{ compile_vpi_3041_condition($2, nullptr, $4); }
+
+	| K_VPI_3042_OPERAND T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_vpi_3042_operand($2, $4, $6, nullptr); }
+
+	| K_VPI_3042_OPERAND T_NUMBER ',' T_NUMBER ',' argument ';'
+		{ compile_vpi_3042_operand($2, $4, nullptr, $6); }
 
 
   /* Port information for scopes... currently this is just meta-data for VPI queries */
@@ -1203,11 +1236,19 @@ statement
 	|         K_NETTYPE_DECL T_STRING T_STRING T_STRING ';'
 		{ compile_nettype_decl($2, $3, $4); }
 
+	|         K_VPI_PROPERTY_DECL T_STRING ';'
+		{ compile_property_decl($2); }
+	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
+		{ compile_clocking_decl($2, $3); }
+
 	|         K_TYPEDEF T_STRING T_NUMBER T_STRING T_STRING ';'
 		{ compile_typedef($2, $3, $4, $5); }
 
 	|         K_VPI_IMPORT T_STRING T_STRING ';'
 		{ compile_vpi_import($2, $3); }
+
+	|         K_VPI_SEQ_DECL T_STRING ';'
+		{ compile_seq_decl($2); }
 
 	|         K_TIMESCALE T_NUMBER T_NUMBER';'
 		{ compile_timescale($2, $3); }
@@ -1272,7 +1313,7 @@ statement
       { (void)$6; (void)$7; compile_ref_variable_string($1, $4, $3); }
 
   | T_LABEL K_VAR_R storage_flag T_STRING ',' signed_t_number signed_t_number ';'
-      { compile_var_real($1, $4, $3); }
+      { compile_var_real($1, $4, $3, 0); }
 
   /* Phase 63b/B1 (real impl): tgt-vvp emits the local_flag prefix
      (`*`) on synthetic iter NetNets for non-vector types (real/str/
@@ -1280,7 +1321,15 @@ statement
      parses.  The flag is consumed but not used for anything beyond
      scope-dump suppression. */
   | T_LABEL K_VAR_R local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
-      { (void)$3; compile_var_real($1, $5, $4); }
+      { (void)$3; compile_var_real($1, $5, $4, 0); }
+
+  /* IEEE 1800 §6.12/§6.12.2: scalar shortreal variables are stored
+     at binary32 precision; the .var/real32 record marks them. */
+  | T_LABEL K_VAR_R32 storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+      { compile_var_real($1, $4, $3, 1); }
+
+  | T_LABEL K_VAR_R32 local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+      { (void)$3; compile_var_real($1, $5, $4, 1); }
 
   | T_LABEL K_VAR_STR storage_flag T_STRING ';'
       { compile_var_string($1, $4, $3); }

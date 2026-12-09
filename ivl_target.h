@@ -1327,6 +1327,9 @@ extern ivl_udp_t   ivl_logic_udp(ivl_net_logic_t net);
 extern ivl_expr_t  ivl_logic_delay(ivl_net_logic_t net, unsigned transition);
 extern unsigned    ivl_logic_delay_is_per_bit(ivl_net_logic_t net);
 extern unsigned    ivl_logic_delay_is_whole_vector(ivl_net_logic_t net);
+/* Nonzero for the BUFZ of an undelayed explicit assignment from a whole
+   packed two-state variable (IEEE 1800-2017/2023 4.9.1, 9.4.2). */
+extern unsigned    ivl_logic_active_preload(ivl_net_logic_t net);
 extern ivl_drive_t ivl_logic_drive0(ivl_net_logic_t net);
 extern ivl_drive_t ivl_logic_drive1(ivl_net_logic_t net);
 extern unsigned    ivl_logic_width(ivl_net_logic_t net);
@@ -2162,6 +2165,32 @@ extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
  *    returned by ivl_scope_name above.
  */
 
+/*
+ * ivl_scope_property_decl_count
+ * ivl_scope_property_decl_name
+ *    Concurrent property declarations owned by this scope (IEEE 1800-2017
+ *    37.49, 1800-2023 37.51), in declaration order. Exposed to VPI as
+ *    vpiPropertyDecl objects.
+ */
+extern unsigned        ivl_scope_property_decl_count(ivl_scope_t net);
+extern const char*     ivl_scope_property_decl_name(ivl_scope_t net,
+						     unsigned idx);
+
+/*
+ * ivl_scope_clocking_decl_count
+ * ivl_scope_clocking_decl_name
+ * ivl_scope_clocking_decl_named
+ *    Clocking block declarations owned by this scope (IEEE 1800-2017 14.3,
+ *    37.46; 1800-2023 37.48), in declaration order, exposed to VPI as
+ *    vpiClockingBlock objects. An unnamed declaration has no public name
+ *    (ivl_scope_clocking_decl_name returns 0) but is still counted.
+ */
+extern unsigned        ivl_scope_clocking_decl_count(ivl_scope_t net);
+extern const char*     ivl_scope_clocking_decl_name(ivl_scope_t net,
+						      unsigned idx);
+extern int             ivl_scope_clocking_decl_named(ivl_scope_t net,
+						     unsigned idx);
+
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
 
@@ -2186,6 +2215,12 @@ extern unsigned ivl_scope_class_constraints(ivl_scope_t net);
 extern const char*ivl_scope_class_constraint(ivl_scope_t net, unsigned idx,
 					     int*is_static, int*is_pure,
 					     int*is_external);
+/* Declared class methods in source order, including prototypes that have
+   no executable scope in the emitted design (IEEE 1800-2017 37.29). */
+extern unsigned ivl_scope_class_methods(ivl_scope_t net);
+extern const char*ivl_scope_class_method_name(ivl_scope_t net, unsigned idx);
+extern int ivl_scope_class_method_is_task(ivl_scope_t net, unsigned idx);
+extern int ivl_scope_class_method_is_static(ivl_scope_t net, unsigned idx);
 /* The ordinary superclass, excluding interface-class relations. */
 extern ivl_type_t ivl_scope_class_base(ivl_scope_t net);
 extern int ivl_type_class_builtin(ivl_type_t net);
@@ -2232,6 +2267,10 @@ extern unsigned ivl_scope_program(ivl_scope_t net);
 extern unsigned ivl_scope_is_interface(ivl_scope_t net);
 extern unsigned ivl_scope_modports(ivl_scope_t net);
 extern const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx);
+  /* Sequence declarations owned directly by this scope, in declaration
+     order (IEEE 1800-2017 37.51 / 2023 37.53 VPI identity). */
+extern unsigned ivl_scope_sequence_decls(ivl_scope_t net);
+extern const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);
@@ -2817,6 +2856,10 @@ extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net);
+  /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
+   * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
+   * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
+extern int ivl_stmt_is_expect(ivl_statement_t net);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */
@@ -2829,6 +2872,8 @@ extern unsigned ivl_stmt_is_super_call(ivl_statement_t net);
 extern unsigned ivl_stmt_case_count(ivl_statement_t net);
   /* IVL_ST_CASE,IVL_ST_CASER,IVL_ST_CASEX,IVL_ST_CASEZ */
 extern ivl_expr_t ivl_stmt_case_expr(ivl_statement_t net, unsigned i);
+  /* IVL_ST_CASE, IVL_ST_CASER, IVL_ST_CASEX, IVL_ST_CASEZ */
+extern ivl_expr_t ivl_stmt_case_cond(ivl_statement_t net);
   /* IVL+ST_CASE,IVL_ST_CASER,IVL_ST_CASEX,IVL_ST_CASEZ */
 extern ivl_case_quality_t ivl_stmt_case_quality(ivl_statement_t net);
   /* True when a case node is the internal lowering of unique/unique0/priority if. */
@@ -2843,6 +2888,9 @@ extern ivl_expr_t      ivl_stmt_cond_expr(ivl_statement_t net);
 extern unsigned        ivl_stmt_is_clocking_drive(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_false(ivl_statement_t net);
+  /* IVL_ST_WAIT: true when the statement is source `wait (expr)` syntax
+     rather than an `@` event control. */
+extern int ivl_stmt_source_wait(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_true(ivl_statement_t net);
   /* Source syntax for IVL_ST_CONDIT, independent of the lowered arms. */
@@ -2889,6 +2937,10 @@ extern unsigned ivl_stmt_lvals(ivl_statement_t net);
 extern unsigned ivl_stmt_lwidth(ivl_statement_t net);
   /* IVL_ST_STASK */
 extern const char* ivl_stmt_name(ivl_statement_t net);
+  /* IVL_ST_STASK: per-argument display roles ('f', 's' or 'v'), or an empty
+   * string when the task is outside the display/write/strobe/monitor
+   * families (IEEE 1800-2017/2023 21.2.1). */
+extern const char* ivl_stmt_display_roles(ivl_statement_t net);
   /* IVL_ST_ASSIGN */
 extern char ivl_stmt_opcode(ivl_statement_t net);
   /* IVL_ST_ASSIGN: compiler-expanded associative read-modify-write. */

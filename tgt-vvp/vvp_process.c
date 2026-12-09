@@ -69,7 +69,7 @@ static uint64_t vpi_stmt_id_(ivl_statement_t stmt)
 }
 
 static int vpi_statement_visible_(ivl_statement_t stmt);
-static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 			       ivl_scope_t owner, ivl_scope_t scope);
 
 static ivl_statement_t folded_if_arm_(ivl_statement_t stmt)
@@ -9519,6 +9519,9 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_NOOP: return vpiNullStmt;
           case IVL_ST_BLOCK:
+	      /* IEEE 1800-2017 37.73: the lowered form of a procedural
+		 `expect' statement is exposed as its own statement type. */
+	    if (ivl_stmt_is_expect(stmt)) return vpiExpectStmt;
 	    if (vpi_value_return_block_(stmt)) return vpiReturnStmt;
 	    return ivl_stmt_block_scope(stmt) ? vpiNamedBegin : vpiBegin;
           case IVL_ST_FORK:
@@ -9552,7 +9555,9 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
             return ivl_stmt_call(stmt) ? vpiDisable : vpiDisableFork;
           case IVL_ST_FOREVER: return vpiForever;
           case IVL_ST_REPEAT: return vpiRepeat;
-          case IVL_ST_WAIT: return vpiEventControl;
+          case IVL_ST_WAIT:
+		/* Source `wait (expr)` syntax keeps its own identity. */
+	    return ivl_stmt_source_wait(stmt) ? vpiWait : vpiEventControl;
           case IVL_ST_WHILE: return vpiWhile;
           case IVL_ST_DO_WHILE: return vpiDoWhile;
           case IVL_ST_FORLOOP: return vpiFor;
@@ -9655,15 +9660,50 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
 }
 
-static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
-			       ivl_scope_t owner, ivl_scope_t scope)
+/* IEEE 1800-2017 37.62: the relation records of an assignment statement.
+   The LHS is the whole target signal; the RHS is drawn as a lazy thunk in
+   the statement's own lexical scope, with the owner scope restored after.
+   A relation that cannot be described gets no record. */
+static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
+                                    ivl_scope_t owner, ivl_scope_t scope)
+{
+      char*lhs = 0, *rhs = 0;
+      ivl_expr_t rval = ivl_stmt_rval(stmt);
+
+	/* An l-value with no VPI object of its own (a call-stack function
+	   result, an elided automatic net) cannot be named in a relation. */
+      if (ivl_stmt_lvals(stmt) == 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(stmt, 0);
+	    if (signal_has_vpi_handle(ivl_lval_sig(lval)))
+		  lhs = force_lval_handle_(lval);
+      }
+      if (lhs)
+	    fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
+		    id, vpiLhs, lhs);
+      if (rval) {
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	    rhs = draw_vpi_stmt_condition(rval);
+	    if (rhs)
+		  fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
+			  id, vpiRhs, rhs);
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
+      }
+      free(lhs);
+      free(rhs);
+}
+
+static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
+				    ivl_scope_t owner, ivl_scope_t scope)
 {
       uint64_t id;
       unsigned idx, count = 0;
-      if (!vpi_statement_visible_(stmt)) return;
+      if (!vpi_statement_visible_(stmt)) return 0;
       id = emit_vpi_stmt_node_(stmt, parent);
 	/* A return statement has no statements below it. */
-      if (vpi_value_return_block_(stmt)) return;
+      if (ivl_statement_type(stmt) == IVL_ST_BLOCK
+	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt)) return id;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_BLOCK:
           case IVL_ST_FORK:
@@ -9673,7 +9713,13 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
                   scope = ivl_stmt_block_scope(stmt);
             count = ivl_stmt_block_count(stmt);
             for (idx = 0; idx < count; idx += 1)
-                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx), id, owner, scope);
+		  /* The implementation statements are not source children of
+		     expect. Keep their execution handles for callbacks without
+		     exposing the lowering as an expect statement's body. */
+                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx),
+			ivl_statement_type(stmt) == IVL_ST_BLOCK
+			&& ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
+			owner, scope);
             break;
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)
@@ -9686,6 +9732,11 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_CASER:
           case IVL_ST_CASEX:
           case IVL_ST_CASEZ:
+		/* A qualified if is lowered to a case with a generated
+		   constant-true selector; that is not a source case. */
+            if (vpi_stmt_conditions_flag && !ivl_stmt_case_is_quality_if(stmt))
+                  emit_vpi_stmt_condition_(ivl_stmt_case_cond(stmt), id,
+                                           owner, scope);
             count = ivl_stmt_case_count(stmt);
             for (idx = 0; idx < count; idx += 1)
                   emit_vpi_stmt_tree_(ivl_stmt_case_stmt(stmt, idx), id, owner, scope);
@@ -9694,17 +9745,29 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_cond_expr(stmt), id,
                                            owner, scope);
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body) fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			      id, body);
+	  }
             break;
           case IVL_ST_DELAY:
           case IVL_ST_DELAYX:
-          case IVL_ST_FOREVER:
-          case IVL_ST_REPEAT:
           case IVL_ST_WAIT:
           case IVL_ST_WAIT_OBJ:
           case IVL_ST_WAIT_ARR:
-          case IVL_ST_DO_WHILE:
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+            break;
+          case IVL_ST_FOREVER:
+          case IVL_ST_REPEAT:
+          case IVL_ST_DO_WHILE:
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body) fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			      id, body);
+	  }
             break;
           case IVL_ST_WAIT_ORDER:
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
@@ -9715,9 +9778,15 @@ static void emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_step_stmt(stmt), id, owner, scope);
             break;
+          case IVL_ST_ASSIGN:
+          case IVL_ST_ASSIGN_NB:
+            if (vpi_stmt_conditions_flag)
+                  emit_vpi_3042_operands_(stmt, id, owner, scope);
+            break;
           default:
             break;
       }
+      return id;
 }
 
 static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
@@ -9726,7 +9795,7 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       ivl_statement_t only_stmt = 0;
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
-      if (ivl_statement_type(def) == IVL_ST_BLOCK) {
+      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;

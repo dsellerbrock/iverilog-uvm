@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4332_tri_start_value.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4332_tri_start_value"],
+  "gold": "issue4332_tri_start_value"
+}

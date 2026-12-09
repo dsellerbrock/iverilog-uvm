@@ -460,6 +460,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/assign/arr",of_EVENT_ASSIGN_ARR,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%event/assign/null",of_EVENT_ASSIGN_NULL,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/cmp",of_EVENT_CMP,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%event/expr/freeze/v",of_EVENT_EXPR_FREEZE_VEC4,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/o",of_EVENT_EXPR_LOAD_OBJECT,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/v",of_EVENT_EXPR_LOAD_VEC4,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
       { "%event/expr/return",of_EVENT_EXPR_RETURN,1,{OA_NUMBER,OA_NONE,OA_NONE} },
@@ -1608,6 +1609,35 @@ void compile_vpi_lookup(vpiHandle *handle, char*label)
 
       struct vpi_handle_resolv_list_s*res
 	    = new struct vpi_handle_resolv_list_s(label);
+
+      res->handle = handle;
+      resolv_submit(res);
+}
+
+/* A .vpi_3042_operand relation must resolve to the real object the
+   assignment drives or reads. An unresolved label is a compile error,
+   not a silent null fallback. */
+struct vpi_operand_resolv_list_s: public vpi_handle_resolv_list_s {
+      explicit vpi_operand_resolv_list_s(char*lab)
+	    : vpi_handle_resolv_list_s(lab) { }
+      bool resolve(bool mes) override
+      {
+	    /* The generic resolution accepts registered labels and the
+	       synthesized forms. Retry until the last pass: an alias net is
+	       registered only after the net it aliases is known. */
+	    if (vpi_handle_resolv_list_s::resolve(false)) return true;
+	    if (!mes) return false;
+	    fprintf(stderr, "vvp: unresolved .vpi_3042_operand label %s\n",
+		    label());
+	    compile_errors += 1;
+	    *handle = vpip_make_null_const();
+	    return true;
+      }
+};
+
+void compile_vpi_operand_lookup(vpiHandle *handle, char*label)
+{
+      struct vpi_operand_resolv_list_s*res = new vpi_operand_resolv_list_s(label);
 
       res->handle = handle;
       resolv_submit(res);
@@ -3912,8 +3942,27 @@ void compile_vpi_call(char*label, char*name,
                       unsigned argc, vpiHandle*argv,
 		      unsigned vec4_stack, unsigned real_stack,
 		      unsigned string_stack, unsigned object_stack,
-		      unsigned defer_observed)
+		      unsigned defer_observed, const char*display_roles)
 {
+	/* IEEE 1800-2017/2023 21.2.1: validate the optional display roles
+	 * before the call reaches compiletf. */
+      if (display_roles && display_roles[0]) {
+	    size_t len = strlen(display_roles);
+	    if (len != argc) {
+		  yyerror("display role count does not match the argument count");
+		  compile_errors += 1;
+		  display_roles = 0;
+	    } else {
+		  for (size_t idx = 0; idx < len; idx += 1) {
+			if (!strchr("fsv", display_roles[idx])) {
+			      yyerror("invalid display argument role");
+			      compile_errors += 1;
+			      display_roles = 0;
+			      break;
+			}
+		  }
+	    }
+      }
       if (label)
 	    compile_codelabel(label);
 
@@ -3927,7 +3976,7 @@ void compile_vpi_call(char*label, char*name,
 					 0, func_as_task_err, func_as_task_warn,
                                          argc, argv, vec4_stack, real_stack,
                                          string_stack, object_stack,
-					 file_idx, lineno);
+					 file_idx, lineno, display_roles);
       code->bit_idx[0] = defer_observed;
       if (code->handle == 0)
 	    compile_errors += 1;

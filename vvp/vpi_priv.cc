@@ -505,6 +505,7 @@ const char* vpi_type_as_string(PLI_INT32 code)
       static char buf[32];
       switch (code) {
 	  case VPI_IODECL_TYPE: return "vpiIODecl";
+	  case vpiSequenceDecl: return "vpiSequenceDecl";
 	  case VPI_REF_OBJ_TYPE: return "vpiRefObj";
 	  case vpiBegin: return "vpiBegin";
 	  case vpiAssignment: return "vpiAssignment";
@@ -568,6 +569,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiDelayTerm";
 	  case vpiEnumTypespec:
 	    return "vpiEnumTypespec";
+	  case vpiBitTypespec:
+	    return "vpiBitTypespec";
+	  case vpiLogicTypespec:
+	    return "vpiLogicTypespec";
 	  case vpiFunction:
 	    return "vpiFunction";
 	  case vpiForeachStmt:
@@ -3681,6 +3686,7 @@ vpip_routines_s vpi_routines = {
     .mcd_rawwrite               = vpip_mcd_rawwrite,
     .set_return_value           = vpip_set_return_value,
     .register_assertion         = vpip_register_assertion,
+    .register_assertion_range   = vpip_register_assertion_range,
     .assertion_report           = vpip_assertion_report,
     .assertion_clock            = vpip_assertion_clock,
     .assertion_report_age       = vpip_assertion_report_age,

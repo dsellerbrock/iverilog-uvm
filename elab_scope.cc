@@ -5131,6 +5131,10 @@ static void elaborate_scope_class(Design*des, NetScope*scope, PClass*pclass)
       for (map<perm_string,PTask*>::iterator cur = pclass->tasks.begin()
 		 ; cur != pclass->tasks.end() ; ++cur) {
 
+	  /* A compiler-made constructor (`new@`) is not a declared method. */
+	    if (!strchr(cur->first.str(), '@'))
+		  class_scope->add_class_method(cur->first, true,
+						cur->second->method_qualifiers().test_static());
 	    hname_t use_name (cur->first);
 	    NetScope*method_scope = new NetScope(class_scope, use_name, NetScope::TASK);
 
@@ -5159,6 +5163,9 @@ static void elaborate_scope_class(Design*des, NetScope*scope, PClass*pclass)
       for (map<perm_string,PFunction*>::iterator cur = pclass->funcs.begin()
 		 ; cur != pclass->funcs.end() ; ++cur) {
 
+	    if (!strchr(cur->first.str(), '@'))
+		  class_scope->add_class_method(cur->first, false,
+						cur->second->method_qualifiers().test_static());
 	    hname_t use_name (cur->first);
 	    NetScope*method_scope = new NetScope(class_scope, use_name, NetScope::FUNC);
 
@@ -5567,6 +5574,10 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
 
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
+      scope->add_property_decls(&property_decl_names);
+
+      for (perm_string nm : sva_sequence_decls)
+	    scope->add_sequence_decl(nm);
 
       for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 		 ; lt != lets.end() ; ++ lt)
@@ -5596,6 +5607,15 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 {
 	/* Create the interface-owned call scopes before elaborating task scopes. */
 	add_modport_provider_task_stubs_(this);
+
+	/* Property declarations are scope-owned VPI objects (37.49/37.51). */
+      scope->add_property_decls(&property_decl_names);
+
+	for (perm_string nm : sva_sequence_decls)
+	      scope->add_sequence_decl(nm);
+	/* Clocking block declarations are scope-owned VPI objects
+	   (14.3, 37.46/37.48). */
+      scope->add_clocking_decls(&clocking_decls);
 
 	// M12: record modport names on interface scopes for VPI —
 	// M12-6 adds each modport's port list with VPI direction
@@ -6248,6 +6268,11 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
 {
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
+      scope->add_property_decls(&property_decl_names);
+
+      for (perm_string nm : sva_sequence_decls)
+	    scope->add_sequence_decl(nm);
+      scope->add_clocking_decls(&clocking_decls);
 
 	for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 	     ; lt != lets.end() ; ++ lt)

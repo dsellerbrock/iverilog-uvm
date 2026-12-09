@@ -169,13 +169,33 @@ vpiHandle __vpiNamedEvent::vpi_index(int index)
                   scope_, member_name.c_str(), automatic_storage_);
             member->is_array_member_ = true;
             member->index_value_.set_value(index);
-            vvp_net_t*net = event_array_slot_net(array_base_ + offset);
+	    /* An automatic array element belongs to the calling activation
+	       (37.41/37.43 vpiAutomatic); re-resolve on every lookup because
+	       the cached member handle is shared by all activations. With no
+	       live owner context (a VPI query outside any activation) the
+	       declaration's shared slot storage remains the best available
+	       element. */
+            vvp_net_t*net = event_array_element_net(
+		  vthread_get_wt_context(), array_base_, offset);
+            if (!net)
+                  net = event_array_slot_net(array_base_ + offset);
             member->funct = net;
             vvp_named_event_dyn*event =
                   dynamic_cast<vvp_named_event_dyn*>(net->fun);
             assert(event);
             event->set_vpi_handle(member);
             array_members_[offset] = member;
+      } else if (automatic_storage_) {
+	    /* Re-bind the shared member to this activation's element. */
+            vvp_net_t*net = event_array_element_net(
+		  vthread_get_wt_context(), array_base_, offset);
+            if (net && net != array_members_[offset]->funct) {
+                  array_members_[offset]->funct = net;
+                  vvp_named_event_dyn*event =
+                        dynamic_cast<vvp_named_event_dyn*>(net->fun);
+                  assert(event);
+                  event->set_vpi_handle(array_members_[offset]);
+            }
       }
       return array_members_[offset];
 }

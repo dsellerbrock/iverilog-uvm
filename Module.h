@@ -87,6 +87,13 @@ class Module : public PScopeExtra, public PNamedItem {
 		 block `default input/output` skews. */
 	    enum skew_kind_t { SKEW_1STEP, SKEW_DELAY };
 	    skew_kind_t input_skew(perm_string sig_name, PExpr*&delay) const;
+	      /* 16.5.1 declaration-level qualification: the effective input
+		 skew (item, then block default, then implicit #1step)
+		 qualifies for use in a sampled expression only if it is
+		 implicit or an explicit unqualified #1step. Edge-only and
+		 edge-qualified skews, and numeric delays (including #0),
+		 do not qualify. */
+	    bool input_skew_qualifies(perm_string sig_name) const;
 	    const pform_clocking_skew_t* output_skew(perm_string sig_name) const;
 	    PExpr* output_skew_delay(perm_string sig_name) const;
 	    void set_default_skews(const pform_clocking_skew_t*in_skew,

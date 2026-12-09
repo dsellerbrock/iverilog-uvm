@@ -115,6 +115,9 @@ extern void emit_deferred_array_decls(void);
 /* Record the enum or packed struct/union type of a scalar signal word and
  * emit them all, as .vartype records, once every enumeration is drawn. */
 extern void note_signal_vartype(ivl_signal_t sig, const char*suffix);
+/* As note_signal_vartype, but for ordinary (non-interconnect) nets: also
+ * records plain scalar/vector net types (#4016, part 1 of #3566). */
+extern void note_net_signal_vartype(ivl_signal_t sig, const char*suffix);
 extern void note_property_vartype(ivl_type_t classtype, unsigned idx);
 extern ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width);
 extern void emit_vartypes(void);
@@ -293,6 +296,7 @@ extern int draw_eval_condition(ivl_expr_t expr);
  * Return true if the signal is the return value of a function.
  */
 extern int signal_is_return_value(ivl_signal_t sig);
+extern int signal_has_vpi_handle(ivl_signal_t sig);
 extern int signal_is_function_result(ivl_signal_t sig);
 extern int signal_is_materialized_return(ivl_signal_t sig);
 

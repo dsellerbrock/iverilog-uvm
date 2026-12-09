@@ -154,6 +154,7 @@ class resolv_tri : public resolv_core {
       void watch_evcd(vvp_island*island) override;
       vvp_scalar_t evcd_driver(unsigned slot, unsigned bit) const override;
       vvp_scalar_t implicit_pull() const { return hiz_value_; }
+      void seed_implicit_pull(unsigned wid);
 
     private:
       void recv_vec4_(unsigned port, const vvp_vector4_t&bit) override;
@@ -163,6 +164,7 @@ class resolv_tri : public resolv_core {
       struct strength_summary;
         // The implicit pull driver for tri0/tri1, or HiZ for a plain net.
       vvp_scalar_t hiz_value_;
+      bool pull_seeded_ = false;
       vvp_vector8_t*val_;
       std::vector<strength_summary>*branches_;
       vvp_vector8_t out_;

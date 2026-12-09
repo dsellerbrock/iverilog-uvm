@@ -481,6 +481,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
+	  !net->is_expect_stmt() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -513,6 +514,7 @@ bool dll_target::proc_block(const NetBlock*net)
       else
 	    stmt_cur_->u_.block_.scope = 0;
       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
+      stmt_cur_->u_.block_.expect = net->is_expect_stmt();
 
       struct ivl_statement_s*save_cur_ = stmt_cur_;
       unsigned idx = 0;
@@ -970,6 +972,7 @@ void dll_target::proc_stask(const NetSTask*net)
       stmt_cur_->type_ = IVL_ST_STASK;
 	/* System task names are lex_strings strings. */
       stmt_cur_->u_.stask_.name_ = net->name();
+      stmt_cur_->u_.stask_.display_roles_ = dll_procedure_strdup(net->display_roles().c_str());
       stmt_cur_->u_.stask_.sfunc_as_task_ = net->sfunc_as_task();
       stmt_cur_->u_.stask_.nparm_= nparms;
       stmt_cur_->u_.stask_.parms_ = static_cast<ivl_expr_t*>(
@@ -1215,6 +1218,7 @@ bool dll_target::proc_wait(const NetEvWait*net)
 	    stmt_cur_->u_.wait_.failure_stmt_ = new struct ivl_statement_s();
 
       stmt_cur_->u_.wait_.nevent = net->nevents();
+      stmt_cur_->u_.wait_.source_wait = net->is_source_wait() ? 1 : 0;
 
 	/* This is a wait fork statement. */
       if ((net->nevents() == 1) && (net->event(0) == 0)) {

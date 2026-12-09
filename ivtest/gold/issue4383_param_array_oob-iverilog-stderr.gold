@@ -1,0 +1,2 @@
+ivltests/issue4383_param_array_oob.sv:23: warning: Index [5] is outside array parameter `PB' [0:3]; replacing select with the element default.
+ivltests/issue4383_param_array_oob.sv:24: warning: Index [5] is outside array parameter `PA' [0:3]; replacing select with the element default.
