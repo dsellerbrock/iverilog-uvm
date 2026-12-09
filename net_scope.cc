@@ -287,6 +287,12 @@ void NetScope::add_class_method(perm_string name, bool is_task, bool is_static)
       class_methods_.push_back(class_method_t{name, is_task, is_static});
 }
 
+void NetScope::add_clocking_decls(const std::vector<clocking_decl_t>*decls)
+{
+      if (!decls->empty())
+	    clocking_decls_ = *decls;
+}
+
 NetScope*NetScope::find_import(const Design*des, perm_string name)
 {
       if (imports_ == 0)

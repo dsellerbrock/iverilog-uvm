@@ -53,6 +53,15 @@ class NetScope;
  * hierarchy. That is represented by NetScope objects after elaboration.
  */
 
+/* One clocking block declaration owned by a lexical scope. `named' is true
+   when the source wrote a name; unnamed declarations keep their internal
+   storage key private and only remain iterable through VPI (IEEE 1800-2017
+   14.3, 37.46). */
+struct clocking_decl_t {
+      perm_string name;
+      bool named;
+};
+
 class LexicalScope {
 
     public:
@@ -87,6 +96,9 @@ class LexicalScope {
 	// 1800-2023 37.51). The assertion templates themselves are destroyed
 	// at end of parse, so the names are retained on the scope for VPI.
       std::vector<perm_string> property_decl_names;
+	// Clocking block declarations owned by this scope, in declaration
+	// order (VPI vpiClockingBlock, IEEE 1800-2017 37.46 / 2023 37.48).
+      std::vector<clocking_decl_t> clocking_decls;
 
 	// Symbols that are explicitly imported. This contains the package where
 	// the symbol has been decelared. When using exports, this might not be

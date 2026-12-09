@@ -1,0 +1,6 @@
+Compiling vpi/issue4079_clocking_vpi.c...
+Making issue4079_clocking_vpi_2023.vpi from  issue4079_clocking_vpi.o...
+CB EVENT
+PASSED (28 checks)
+PASSED
+./ivltests/issue4079_clocking_vpi.sv:43: $finish called at 2 (1s)

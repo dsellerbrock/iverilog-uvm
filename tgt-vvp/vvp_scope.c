@@ -4400,6 +4400,17 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			  vvp_mangle_name(pname));
       }
 
+	/* Clocking block declarations are scope-owned VPI objects
+	   (IEEE 1800-2017 14.3/37.46, 1800-2023 37.48). An unnamed block is
+	   published as an empty-named, iterable object; its internal
+	   storage key is never exposed. */
+      for (idx = 0; idx < ivl_scope_clocking_decl_count(net); idx += 1) {
+	    const char*cbname = ivl_scope_clocking_decl_name(net, idx);
+	    fprintf(vvp_out, " .vpi_clocking_decl %d \"%s\";\n",
+		    ivl_scope_clocking_decl_named(net, idx),
+		    cbname ? vvp_mangle_name(cbname) : "");
+      }
+
 	/* Nettype declarations are scope-owned VPI objects (IEEE 1800-2023
 	   37.23). Keep aliases and resolution-function names for runtime queries. */
       for (idx = 0; idx < ivl_scope_nettypes(net); idx += 1) {

@@ -2176,6 +2176,21 @@ extern unsigned        ivl_scope_property_decl_count(ivl_scope_t net);
 extern const char*     ivl_scope_property_decl_name(ivl_scope_t net,
 						     unsigned idx);
 
+/*
+ * ivl_scope_clocking_decl_count
+ * ivl_scope_clocking_decl_name
+ * ivl_scope_clocking_decl_named
+ *    Clocking block declarations owned by this scope (IEEE 1800-2017 14.3,
+ *    37.46; 1800-2023 37.48), in declaration order, exposed to VPI as
+ *    vpiClockingBlock objects. An unnamed declaration has no public name
+ *    (ivl_scope_clocking_decl_name returns 0) but is still counted.
+ */
+extern unsigned        ivl_scope_clocking_decl_count(ivl_scope_t net);
+extern const char*     ivl_scope_clocking_decl_name(ivl_scope_t net,
+						      unsigned idx);
+extern int             ivl_scope_clocking_decl_named(ivl_scope_t net,
+						     unsigned idx);
+
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
 

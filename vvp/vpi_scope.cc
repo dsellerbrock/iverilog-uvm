@@ -1408,6 +1408,53 @@ void compile_property_decl(char*name)
       delete[] name;
 }
 
+/*
+ * A clocking block declaration owned by a scope (IEEE 1800-2017 14.3 and
+ * 37.46, 1800-2023 37.48). It has no simulation storage in this part; VPI
+ * observes its identity, name, full name and owning scope. An unnamed
+ * declaration is iterable but carries no public name, so the compiler's
+ * internal storage key is never exposed.
+ */
+class __vpiClockingBlock : public __vpiHandle {
+    public:
+      __vpiClockingBlock(__vpiScope*scope, const char*name, bool named)
+      : scope_(scope), name_(named ? vpip_name_string(name) : ""),
+	named_(named) { }
+      int get_type_code(void) const override { return vpiClockingBlock; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
+		  if (!named_) return simple_set_rbuf_str(path.c_str());
+		  if (!path.empty() && path.compare(path.size() >= 2
+						  ? path.size()-2 : 0, 2, "::") != 0)
+			path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      __vpiScope*scope_;
+      const char*name_;
+      bool named_;
+};
+
+void compile_clocking_decl(int named, char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      vpip_attach_to_current_scope(new __vpiClockingBlock(scope,
+					  name ? name : "", named != 0));
+      delete[] name;
+}
+
 void compile_nettype_decl(char*name, char*alias, char*with)
 {
       __vpiScope*scope = vpip_peek_current_scope();
