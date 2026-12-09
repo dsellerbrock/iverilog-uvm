@@ -344,3 +344,5 @@ issue4099_sequence_decls_2017 normal,-g2017,-s,top issue4099_sequence_decls.c is
 issue4099_sequence_decls_2023 normal,-g2023,-s,top issue4099_sequence_decls.c issue4099_sequence_decls_2023.gold
 issue4054_typedef_scalar_typespec_2017 normal,-g2017,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2017.gold
 issue4054_typedef_scalar_typespec_2023 normal,-g2023,-s,top issue4054_typedef_scalar_typespec.c issue4054_typedef_scalar_typespec_2023.gold
+issue3046_vpi_blocking_2017 normal,-g2017 issue3046_vpi_blocking.c issue3046_vpi_blocking_2017.gold
+issue3046_vpi_blocking_2023 normal,-g2023 issue3046_vpi_blocking.c issue3046_vpi_blocking_2023.gold

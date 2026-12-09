@@ -712,7 +712,7 @@ extern void compile_vpi_class_param(char*label, uint64_t by_name,
 				    unsigned argc, vpiHandle*argv);
 extern void compile_vpi_import(char*package, char*name);
 extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
-                              char*name);
+                              char*name, int blocking);
 extern void compile_stmt_at(uint64_t id);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
