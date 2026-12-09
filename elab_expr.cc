@@ -33503,9 +33503,22 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 			     << endl;
 		  }
 
-		    // FIXME: Should I be using slice_width() here?
+		    /* IEEE 1800-2017/2023 11.5.1: an x/z index is invalid and the
+		     * value returned is x (0 for a 2-state type) for the whole
+		     * selected element. A constant leading index into a
+		     * multi-dimensional packed array selects every remaining
+		     * packed dimension, so the constant must carry that slice
+		     * width instead of a single bit that later gets zero-filled.
+		     * A plain bit select, and an unpacked array word select (not
+		     * handled by this packed-dimension width), stay one bit. */
+		  unsigned long invalid_wid = 1;
+		  if (!net->word_index()
+		      && prefix_indices.size()+1 < net->sig()->packed_dims().size()) {
+			invalid_wid = net->sig()->slice_width(prefix_indices.size()+1);
+			ivl_assert(*this, invalid_wid > 0);
+		  }
 		  NetEConst*tmp = net->expr_type() == IVL_VT_BOOL
-			? make_const_0(1) : make_const_x(1);
+			? make_const_0(invalid_wid) : make_const_x(invalid_wid);
 		  tmp->set_line(*this);
 		  delete mux;
 		  return tmp;

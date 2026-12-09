@@ -783,6 +783,28 @@ suspended_m4: |
 
 active:
   features:
+    ieee_4287_packed_const_xindex:
+      id: "IEEE-4287"
+      owner: "A3 (IEEE 1800 features)"
+      github_issue: "#4287"
+      branch: "agent/ieee-4287-packed-const-xindex"
+      baseline: "ab8fcba08ac9ce61a58017507b28df0e449a423a"
+      status: "in_progress"
+      phase: "PATCHED; FOCUSED_TESTED"
+      goal: "A constant x/z index into a multi-dimensional packed array returns all x for the selected element, matching the run-time index path."
+      standards: "IEEE 1800-2017/2023 §11.5.1: reading a 4-state type through an invalid index returns x for every bit of the selected element, and 0 for a 2-state type."
+      failing_reproducer: "ivtest/ivltests/issue4287_packed_const_xindex.sv; before the patch pk[1'bx] printed 0000000x and p4[2'bx] printed 000x while the run-time index printed xxxxxxxx and xxxx."
+      expected_semantics: "The constant-folded select carries the width of the selected element, so every bit is x for 4-state types (0 for 2-state) and agrees with the run-time index path."
+      root_cause_hypothesis: "PEIdent::elaborate_expr_net_bit_ folded an undefined constant index to a one-bit x constant; zero extension to the element width then left the high bits defined."
+      suspected_symbols: "PEIdent::elaborate_expr_net_bit_ in elab_expr.cc."
+      allowed_scope: "Undefined constant packed-index fold width in elab_expr.cc; shared source plus per-edition shims, gold, split-stream gold, JSON configs, and legacy/JSON runner registration."
+      forbidden_scope: "No change to the run-time select path, unpacked array word selects, out-of-range diagnostics, or string index handling."
+      dependencies: "Branch-local autotools build with Z3 and libffi; paired legacy and JSON regression runners."
+      completion_requirements: "Paired 2017/2023 tests pass in the legacy and JSON runners; neighboring packed-select tests pass; exact-head CI still required before DONE."
+      evidence: "Legacy focus 2/2; JSON focus 21/21, 0 failed (two pre-existing Not Implemented entries), including issue1280 constant select, issue1316 indexed part select, issue1825 foreach bit select, issue3634, and packed array value/read tests."
+      discovery_policy: "Record part selects of an invalid-index packed element in DISCOVERED_DEBT.md; do not expand this fix."
+      next_action: "Publish the branch and open the pull request; run the required CI gates."
+      stop_after_completion: true
     m9_issue1183:
       id: "M9-1183"
       owner: "A3 (IEEE 1800 features)"

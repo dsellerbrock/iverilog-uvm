@@ -5065,3 +5065,16 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   branch with `-g2012`.
 - **Triage status:** Parked as a separate §16.10 parser-support issue; not
   caused by or fixed in #714.
+
+### DD-158 — part select of a constant x-indexed packed array element keeps defined bits
+
+- **Discovered while working:** IEEE-4287 (#4287).
+- **Observation:** With `logic [1:0][7:0] pk`, `pk[1'bx][7:4]` prints `0101`
+  instead of `xxxx`, although `pk[1'bx]` now correctly reads all x after the
+  #4287 fix.
+- **File/function:** `PEIdent::elaborate_expr_net_part_` in `elab_expr.cc`
+  (part select applied on top of the folded select).
+- **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
+- **Evidence:** direct `-g2023` run of the #4287 edge probe.
+- **Reproducer status:** confirmed.
+- **Triage status:** untriaged
