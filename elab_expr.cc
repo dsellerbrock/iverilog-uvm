@@ -31075,10 +31075,24 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 	  }
 
 	// The array parameter's declared type is its ELEMENT type; an
-	// out-of-range or undefined select answers x at that width.
+	// out-of-range or undefined select answers that type at that width.
       unsigned xwid = 1;
       if (par_type && par_type->packed())
 	    xwid = par_type->packed_width();
+
+	// IEEE 1800-2017 7.4.6 / 2023 7.4.5, Table 7-1: an invalid index
+	// reads the element type's default -- 0 for a 2-state integral
+	// element, x for a 4-state one.
+      const bool elem_two_state = par_type && par_type->packed()
+	    && par_type->base_type() == IVL_VT_BOOL;
+      const auto elem_default = [&](unsigned wid) -> NetEConst* {
+	    NetEConst*res = new NetEConst(elem_two_state
+		  ? verinum(uint64_t(0), wid)
+		  : verinum(verinum::Vx, wid, true));
+	    res->cast_signed(true);
+	    res->set_line(*this);
+	    return res;
+      };
 
 	// The declared bounds of every unpacked dimension, recorded when
 	// the array was expanded.
@@ -31339,10 +31353,8 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 			cerr << " [" << adims[k].get_msb() << ":"
 			     << adims[k].get_lsb() << "]";
 	    }
-	    cerr << "; replacing select with 'bx." << endl;
-	    NetEConst*res = new NetEConst(verinum(verinum::Vx, xwid, true));
-	    res->set_line(*this);
-	    return res;
+	    cerr << "; replacing select with the element default." << endl;
+	    return elem_default(xwid);
       }
 
 	// Run-time index: materialize the element table as one flat
@@ -31355,8 +31367,7 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 	    des->errors += 1;
 	    return 0;
       }
-      for (size_t k = 0 ; k < ndims ; k += 1)
-	    delete sels[k];
+	/* sels[] is kept for the run-time bounds guard at the end. */
 
 	/* The table is laid out ROW-MAJOR over the REAL declared
 	   indices, ascending from the LOW index of every dimension and
@@ -31508,9 +31519,51 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
       for (size_t k = 0 ; k < elem_dims.size() ; k += 1)
 	    dims.push_back(elem_dims[k]);
 
-      return param_select_packed_(des, scope, this, name, table_ex,
-				  dims, name_tail.index, found_in,
-				  need_const);
+      NetExpr*selected = param_select_packed_(des, scope, this, name,
+					      table_ex, dims,
+					      name_tail.index, found_in,
+					      need_const);
+      if (!selected) {
+	    for (size_t k = 0 ; k < ndims ; k += 1)
+		  delete sels[k];
+	    return 0;
+      }
+
+	/* A run-time index can fall outside the declared bounds, and the
+	 * flat packed select would then read past the table. Guard it per
+	 * dimension and answer Table 7-1's element default instead. The
+	 * test uses the same normalization param_select_packed_ applies to
+	 * the offset, so both agree on what is in range. */
+      NetExpr*in_bounds = 0;
+      for (size_t k = 0 ; k < ndims ; k += 1) {
+	    NetEConst*zero = new NetEConst(
+		  verinum(uint64_t(0), sels[k]->expr_width()));
+	    zero->set_line(*this);
+	    NetEBComp*ge = new NetEBComp('G',
+		  normalize_variable_base(sels[k], hi[k], lo[k], 1, true),
+		  zero);
+	    ge->set_line(*this);
+
+	    NetExpr*lt_norm = normalize_variable_base(sels[k]->dup_expr(),
+						 hi[k], lo[k], 1, true);
+	    NetEConst*limit = new NetEConst(
+		  verinum((uint64_t)adims[k].width(), lt_norm->expr_width()));
+	    limit->set_line(*this);
+	    NetEBComp*lt = new NetEBComp('<', lt_norm, limit);
+	    lt->set_line(*this);
+
+	    NetEBLogic*in_range = new NetEBLogic('a', ge, lt);
+	    in_range->set_line(*this);
+	    in_bounds = in_bounds
+		  ? new NetEBLogic('a', in_bounds, in_range) : in_range;
+      }
+
+      NetETernary*guarded = new NetETernary(in_bounds, selected,
+					    elem_default(selected->expr_width()),
+					    selected->expr_width(),
+					    selected->has_sign());
+      guarded->set_line(*this);
+      return guarded;
 }
 
 NetExpr* PEIdent::elaborate_expr_param_array_value_(
