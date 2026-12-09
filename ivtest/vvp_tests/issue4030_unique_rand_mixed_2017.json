@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4030_unique_rand_mixed.v",
+  "iverilog-args": ["-g2017", "-s", "issue4030_unique_rand_mixed"],
+  "gold": "issue4030_unique_rand_mixed"
+}

@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4079_clocking_vpi.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4079_clocking_vpi"
+  ],
+  "vpi-modules": [
+    "issue4079_clocking_vpi_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4079_clocking_vpi.c"
+  ],
+  "output-contains": [
+    "PASSED (28 checks)"
+  ]
+}

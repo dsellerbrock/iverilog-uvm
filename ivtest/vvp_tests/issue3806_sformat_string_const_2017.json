@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3806_sformat_string_const.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3806_sformat_string_const"],
+  "gold": "issue3806_sformat_string_const"
+}

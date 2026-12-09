@@ -1,0 +1,6 @@
+{
+    "type"          : "CE",
+    "source"        : "issue4362_let_cycle_delay_actual_fail.v",
+    "iverilog-args" : [ "-g2017", "-gassertions" ],
+    "gold"          : "issue4362_let_cycle_delay_actual_fail"
+}

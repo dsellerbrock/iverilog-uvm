@@ -397,6 +397,10 @@ struct event_expr_observer_s {
       vvp_fun_edge::edge_t edge;
       std::vector<event_expr_vif_source_s>vif_sources;
       std::vector<vvp_net_t*>vif_relays;
+      /* IEEE 1800-2017/2023 14.15: frozen dynamic select indices. The index
+       * of an indexed event expression is evaluated once when the event
+       * control executes; recipe replays reuse the frozen value. */
+      std::map<unsigned,vvp_vector4_t>frozen_vecs;
       phase_t phase;
       bool have_last;
       bool recipe_failed;
@@ -22671,8 +22675,11 @@ bool of_EVENT_ASSIGN_ARR(vthread_t thr, vvp_code_t cp)
       uint32_t count = static_cast<uint32_t>(packed);
       bool valid = thr->flags[4] != BIT4_1 && index >= 0
 	    && static_cast<uint64_t>(index) < count;
+	/* Route through the per-activation resolution: an automatic array
+	   element aliases the calling activation's own queue. */
       vvp_named_event_sa::assign(cp->net, valid
-	    ? event_array_slot_net(base + static_cast<uint32_t>(index))
+	    ? event_array_element_net(ensure_write_context_(thr, "evarr-assign"),
+				      base, static_cast<uint32_t>(index))
 	    : nullptr);
       return true;
 }
@@ -22866,7 +22873,11 @@ static vvp_net_t* evarr_resolve_(vthread_t thr, vvp_code_t cp, const char*opname
 	    return 0;
       }
 
-      return event_array_slot_net(base + (uint32_t)index);
+	/* Automatic arrays resolve through the owning activation's
+	   per-context element state; static arrays keep the flat slot
+	   table (IEEE 1800-2017 6.21). */
+      return event_array_element_net(ensure_write_context_(thr, "evarr-resolve"),
+				     base, (uint32_t)index);
 }
 
 /*
@@ -26088,6 +26099,15 @@ bool vthread_s::static_call_overlay_load_real(__vpiHandle*handle,
 
 bool vthread_s::static_call_overlay_store_real(vvp_net_t*net, double value)
 {
+	/* This path bypasses the receive functor, so a binary32
+	   (shortreal, IEEE 1800 §6.12) static formal needs the same
+	   destination conversion here before the value is staged. */
+      if (net && net->fun) {
+	    if (vvp_fun_signal_real*srf = net->fun->as_signal_real()) {
+		  if (srf->real_binary32())
+			value = vvp_round_real_binary32(value);
+	    }
+      }
       static_formal_snapshot_s*save = static_call_overlay_(
             STATIC_FORMAL_REAL, net, true);
       if (!save)
@@ -40622,6 +40642,28 @@ bool of_VPI_CALL(vthread_t thr, vvp_code_t cp)
       }
       vpip_execute_vpi_call(thr, cp->handle);
 
+      /* A $finish/$fatal reached from inside an event-expression recipe
+         parks the trampoline child here without ending it, so the
+         trampoline call stack is still non-empty when run_event_expr_recipe_
+         returns and the assert there aborts the run. Abort the recipe the
+         way event_expr_runtime_error_ does: disabling the recipe root reaps
+         the whole call tree and lets the trampoline unwind to an empty
+         stack. The $finish/$fatal task already reported the diagnostic and
+         scheduled the finish, so neither is repeated here. */
+	            if (schedule_finished() && thr) {
+		    vthread_t frame = event_expr_recipe_frame_(thr);
+		    if (frame) {
+			  frame->event_expr_recipe_failed = true;
+			  frame->event_expr_recipe_observer->recipe_failed = true;
+			  do_disable(frame, frame);
+			  /* do_disable() reaps the recipe's whole call tree, and that
+			   * includes the calling thread here, so nothing may touch
+			   * thr afterwards. End the call the same way
+			   * event_expr_runtime_error_ does. */
+			  return false;
+		    }
+	      }
+
       /* A matured unique/priority case warning borrows the source VPI-call
          instruction, but its fresh action thread must stop after that call
          rather than continuing through the original process body. */
@@ -41290,6 +41332,29 @@ bool of_EVENT_EXPR_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
       else if (value.size() < width)
             value.resize(width, BIT4_X);
       thr->push_vec4(value);
+      return true;
+}
+
+bool of_EVENT_EXPR_FREEZE_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->event_expr_recipe_observer)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/v executed outside an event recipe");
+      if (thr->vec4_stack_size() == 0)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/v has no value to freeze");
+      /* IEEE 1800-2017/2023 14.15: the first evaluation stores the dynamic
+       * select index for the lifetime of the wait; every later recipe
+       * replay pushes the frozen value instead of the current one, so the
+       * selected bit cannot be redirected by an index change. The operand
+       * is consumed like any other select index, keeping the recipe stack
+       * balanced for %event/expr/return. */
+      vvp_vector4_t current = thr->pop_vec4();
+      event_expr_observer_s*observer = thr->event_expr_recipe_observer;
+      auto found = observer->frozen_vecs.find(cp->number);
+      if (found == observer->frozen_vecs.end())
+            found = observer->frozen_vecs.emplace(cp->number, current).first;
+      thr->push_vec4(found->second);
       return true;
 }
 

@@ -3658,15 +3658,27 @@ static int eval_object_sfunc(ivl_expr_t expr)
 	      /* Evaluate and append the key exactly once per source element. */
 	    if (key_vt == IVL_VT_STRING) {
 		  draw_eval_string(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/str v%p_0, 5;\n", keys_sig);
 	    } else if (key_vt == IVL_VT_REAL) {
 		  draw_eval_real(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
 	    } else if (key_vt == IVL_VT_CLASS) {
 		  draw_eval_object(key_expr);
-		  fprintf(vvp_out, "    %%store/qb/obj v%p_0, 5;\n", keys_sig);
 	    } else {
 		  draw_eval_vec4(key_expr);
+	    }
+
+	      /* Evaluating the key can allocate the shared scratch word 5
+	       * (`draw_binary_vec4_lrs' does this for a shift count), and
+	       * %store/qb reads that word as the queue's maximum size. This
+	       * loop needs both fresh queues unbounded, so restore the marker
+	       * after the key expression, not only once before the loop. */
+	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+	    if (key_vt == IVL_VT_STRING) {
+		  fprintf(vvp_out, "    %%store/qb/str v%p_0, 5;\n", keys_sig);
+	    } else if (key_vt == IVL_VT_REAL) {
+		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
+	    } else if (key_vt == IVL_VT_CLASS) {
+		  fprintf(vvp_out, "    %%store/qb/obj v%p_0, 5;\n", keys_sig);
+	    } else {
 		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
 			  keys_sig, key_wid);
 	    }

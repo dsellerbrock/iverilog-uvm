@@ -1,0 +1,2 @@
+./ivltests/issue3617_strength_after_type_unsafe_2017.v:5: warning: Drive strength after the net data type is a historical Icarus extension, not IEEE 1800 net_declaration syntax (allowed only under -gcommercial-unsafe).
+PASSED

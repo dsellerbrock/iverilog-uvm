@@ -1290,6 +1290,14 @@ class NetNet  : public NetObj, public PortType {
       target_emit_aux_t*ensure_target_emit_aux_();
 };
 
+/* Build the typed VPI payload of one declaration attribute. The value is
+   already evaluated in the concrete scope. Used by signal declarations
+   and by module definition attributes. */
+extern NetNet::decl_attribute_t evaluate_typed_decl_attribute(
+      const named<PExpr*>&spec, class Design*des, class NetScope*scope,
+      std::unique_ptr<NetExpr>&value);
+
+
 /*
  * This object type is used for holding local variable values when
  * evaluating constant user functions.
@@ -1420,6 +1428,25 @@ class NetScope : public Definitions, public Attrib {
       bool auto_name(const char* prefix, char pad, const char* suffix);
 
       void add_imports(const std::map<perm_string,PPackage*>*imports);
+	/* Concurrent property declarations belong to the scope for VPI
+	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
+      void add_property_decls(const std::vector<perm_string>*names);
+      unsigned property_decl_count() const
+	{ return property_decls_.size(); }
+      const char*property_decl_name(unsigned idx) const
+	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
+	/* Clocking block declarations belong to the scope for VPI
+	   (vpiClockingBlock; IEEE 1800-2017 37.46, 2023 37.48). An unnamed
+	   declaration has no public name but is still counted and iterable. */
+      void add_clocking_decls(
+	    const std::vector<clocking_decl_t>*decls);
+      unsigned clocking_decl_count() const
+	{ return clocking_decls_.size(); }
+      const char*clocking_decl_name(unsigned idx) const
+	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named
+		? clocking_decls_[idx].name.str() : 0; }
+      bool clocking_decl_named(unsigned idx) const
+	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -1440,6 +1467,17 @@ class NetScope : public Definitions, public Attrib {
       void elaborate_nettypes(Design*des);
       const std::map<perm_string,NetNetType*>& local_nettypes() const
         { return nettypes_by_name_; }
+
+	/* Definition attributes of a module scope, evaluated once in the
+	   concrete scope after defparams (37.81/37.83). */
+      void set_def_attribute_source(const std::map<perm_string,named_pexpr_t>*src)
+	    { def_attribute_source_ = src; }
+      const std::map<perm_string,named_pexpr_t>* def_attribute_source() const
+	    { return def_attribute_source_; }
+      void set_def_attributes(std::vector<NetNet::decl_attribute_t>&&attrs)
+	    { def_attributes_ = std::move(attrs); }
+      const std::vector<NetNet::decl_attribute_t>& def_attributes() const
+	    { return def_attributes_; }
 
         /* Search the scope hierarchy for the scope where 'type' was defined. */
       NetScope*find_typedef_scope(const Design*des, const typedef_t*type,
@@ -1553,6 +1591,10 @@ class NetScope : public Definitions, public Attrib {
       size_t release_signal_connectivity();
 
     private:
+	/* Definition attributes, evaluated after defparams (37.81/37.83). */
+      const std::map<perm_string,named_pexpr_t>* def_attribute_source_ = nullptr;
+      std::vector<NetNet::decl_attribute_t> def_attributes_;
+
       std::vector<std::pair<const NetNet*, const NetNet*>> alias_pairs_;
 
     public:
@@ -1597,6 +1639,10 @@ class NetScope : public Definitions, public Attrib {
 	// M12: modport names declared by an interface, for VPI
 	// introspection (directions stay pform-side).
       void add_modport_name(perm_string nm) { modport_names_.push_back(nm); }
+	// Sequence declarations owned by this scope, in declaration order.
+      void add_sequence_decl(perm_string nm) { sequence_decls_.push_back(nm); }
+      const std::vector<perm_string>& sequence_decls() const
+      { return sequence_decls_; }
       const std::vector<perm_string>& modport_names() const
       { return modport_names_; }
 	// M13: let declarations (IEEE 1800-2017 11.13) visible in this
@@ -1745,6 +1791,19 @@ class NetScope : public Definitions, public Attrib {
 	   keyword in a class body, enabling dynamic dispatch. */
       void is_virtual_method(bool v) { is_virtual_method_ = v; };
       bool is_virtual_method() const { return is_virtual_method_; };
+
+	/* Declared class methods (IEEE 1800-2017 8.2, 37.29). The list keeps
+	   the source declaration, including prototypes that never get an
+	   executable scope, and each name appears once. */
+      struct class_method_t {
+	    perm_string name;
+	    bool is_task;
+	    bool is_static;
+      };
+      void add_class_method(perm_string name, bool is_task, bool is_static);
+      unsigned class_method_count() const { return class_methods_.size(); }
+      const class_method_t&class_method(unsigned idx) const
+      { return class_methods_[idx]; }
 
         /* Is this scope elaborating a final procedure? */
       void in_final(bool in_final__) { in_final_ = in_final__; };
@@ -2059,6 +2118,7 @@ class NetScope : public Definitions, public Attrib {
 	// True if the scope is an interface
       bool is_interface_;
       std::vector<perm_string> modport_names_;
+      std::vector<perm_string> sequence_decls_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit
@@ -2074,6 +2134,8 @@ class NetScope : public Definitions, public Attrib {
 
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
+      std::vector<perm_string> property_decls_;
+      std::vector<clocking_decl_t> clocking_decls_;
 
       std::map<perm_string,typedef_t*>typedefs_;
       std::map<perm_string,ivl_type_t>typedef_types_;
@@ -2129,6 +2191,7 @@ class NetScope : public Definitions, public Attrib {
       bool need_const_func_, is_const_func_, is_auto_, auto_frame_, is_cell_, calls_stask_;
       bool is_disable_target_;
       bool is_virtual_method_ = false;
+      std::vector<class_method_t> class_methods_;
 
       /* Final procedures sets this to notify statements that
 	 they are part of a final procedure. */
@@ -3337,6 +3400,11 @@ class NetBUFZ  : public NetNode {
       bool per_bit_delay() const { return per_bit_delay_; }
       void whole_vector_delay(bool flag) { whole_vector_delay_ = flag; }
       bool whole_vector_delay() const { return whole_vector_delay_; }
+	/* IEEE 1800-2017/2023 4.9.1/9.4.2: an undelayed explicit
+	   assignment from a whole packed two-state variable stages its
+	   preload value and delivers it in the time-zero Active region. */
+      void active_preload(bool flag) { active_preload_ = flag; }
+      bool active_preload() const { return active_preload_; }
 
       virtual void dump_node(std::ostream&, unsigned ind) const override;
       virtual bool emit_node(struct target_t*) const override;
@@ -3347,6 +3415,7 @@ class NetBUFZ  : public NetNode {
       bool reactive_output_ = false;
       bool per_bit_delay_ = false;
       bool whole_vector_delay_ = false;
+      bool active_preload_ = false;
       int port_info_index_;
 };
 
@@ -4164,6 +4233,11 @@ class NetBlock  : public NetProc {
       ivl_randsequence_block_t randsequence_block() const
       { return randsequence_block_; }
 
+	// IEEE 1800-2017 16.17: this block is the lowered form of a
+	// procedural `expect' statement; VPI reports vpiExpectStmt.
+      void set_expect_stmt() { expect_stmt_ = true; }
+      bool is_expect_stmt() const { return expect_stmt_; }
+
       void append(NetProc*);
       void prepend(NetProc*);
 
@@ -4207,6 +4281,7 @@ class NetBlock  : public NetProc {
       NetScope*subscope_;
       const NetScope*automatic_task_call_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
+      bool expect_stmt_ = false;
 
       NetProc*last_;
 };
@@ -4920,6 +4995,10 @@ class NetEvWait  : public NetProc {
       inline const NetEvent*event(unsigned idx) const { return events_[idx]; }
       inline NetEvent*event(unsigned idx) { return events_[idx]; }
       inline bool has_t0_trigger() const { return has_t0_trigger_; };
+	/* True when this statement is the lowering of source `wait (expr)`
+	   syntax, not of an `@` event control. */
+      inline bool is_source_wait() const { return source_wait_; }
+      inline void set_source_wait() { source_wait_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
 
@@ -4973,6 +5052,7 @@ class NetEvWait  : public NetProc {
 	// Events that I might wait for.
       std::vector<NetEvent*>events_;
       bool has_t0_trigger_;
+      bool source_wait_ = false;
       bool wait_order_ = false;
 };
 
@@ -5404,6 +5484,15 @@ class NetSTask  : public NetProc {
       void set_pla_probe(unsigned arg, NetEEvent*event) { pla_probe_[arg] = event; }
       const NetEEvent* pla_probe(unsigned arg) const { return pla_probe_[arg]; }
 
+	/* IEEE 1800-2017/2023 21.2.1: for the $display/$write/$strobe/$monitor
+	 * families the source compiler classifies each actual as a format
+	 * literal ('f'), a string value or empty display slot ('s'), or an
+	 * ordinary value ('v'). The runtime needs this to stop treating a
+	 * string variable or parameter as a format string. Empty for tasks
+	 * outside those families. */
+      void set_display_roles(const std::string&roles) { display_roles_ = roles; }
+      const std::string& display_roles() const { return display_roles_; }
+
 	/* A dynamic virtual-interface task call carries the exact concrete
 	 * method scopes represented by its instance-keyed argument rows. The
 	 * Design owns these scopes; this statement only borrows their pointers. */
@@ -5438,6 +5527,7 @@ class NetSTask  : public NetProc {
       NetAssign_*ref_output_;
       unsigned ref_output_arg_ = ~0U;
       NetEEvent*pla_probe_[2] = {};
+      std::string display_roles_;
       std::vector<NetScope*>vif_methods_;
       bool assertion_action_ = false;
 };
@@ -6821,6 +6911,10 @@ class Design {
 	   until the list is empty. */
       std::list<elaborator_work_item_t*>elaboration_work_list;
       void run_elaboration_work(void);
+
+	/* Scopes whose definition attributes wait for final defparams. */
+      std::vector<NetScope*> scope_attr_work_list;
+      void elaborate_scope_attributes();
 
       std::set<NetScope*> defparams_later;
 

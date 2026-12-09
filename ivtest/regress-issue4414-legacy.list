@@ -1,0 +1,5 @@
+issue4414_empty_pattern_2017 CE,-g2017 ivltests gold=issue4414_empty_pattern_2017.gold
+issue4414_empty_pattern_2023 CE,-g2023 ivltests gold=issue4414_empty_pattern_2023.gold
+issue4414_pattern_controls_2017 normal,-g2017,-s,top ivltests
+issue4414_pattern_controls_2023 normal,-g2023,-s,top ivltests
+issue4414_empty_pattern_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4414_empty_pattern_unsafe.gold

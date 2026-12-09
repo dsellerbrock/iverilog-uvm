@@ -1,0 +1,4 @@
+i=5
+sig=5
+task
+./ivltests/issue4170_active_generate_ref_2023.v:15: $finish called at 0 (1s)

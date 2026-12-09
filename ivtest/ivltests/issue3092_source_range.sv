@@ -1,0 +1,20 @@
+// IEEE 1800-2023 39.3.2: vpiStartLine, vpiColumn, vpiEndLine and
+// vpiEndColumn on a concurrent assertion identify its source range.
+// Columns are 1-based; the range starts at the assert/assume/cover
+// keyword and ends at the last token of the assertion item.
+module top;
+  logic clk = 1;
+  logic x = 1;
+
+  simple: assert property (@(posedge clk) x);
+
+  spread: assert property (@(posedge clk)
+                           x) else $error("spread failed");
+
+  assumed: assume property (@(posedge clk) x);
+
+  covered: cover property (@(posedge clk) x) $display("covered");
+
+  initial $check_source_range;
+  initial #1 $finish;
+endmodule

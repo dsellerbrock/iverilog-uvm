@@ -2115,7 +2115,8 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 				   unsigned parm_base,
 				   const char*tf_name_override,
 				   int force_value_capture,
-				   const struct deferred_vpi_call_info*deferred)
+				   const struct deferred_vpi_call_info*deferred,
+				   const char*display_roles)
 {
       unsigned idx;
       const char*tf_name = tf_name_override ? tf_name_override
@@ -2651,9 +2652,15 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 
       free(args);
 
-      fprintf(vvp_out, " {%u %u %u %u}",
+      fprintf(vvp_out, " {%u %u %u %u",
               vec4_stack_need, real_stack_need, str_stack_need, obj_stack_need);
-      fprintf(vvp_out, ";\n");
+	/* IEEE 1800-2017/2023 21.2.1: display argument roles ('f' format
+	 * literal, 's' string value, 'v' ordinary value) follow the stack
+	 * counts. Untagged calls, including hand-written VVP, keep the
+	 * historical rendering. */
+      if (display_roles && display_roles[0])
+	    fprintf(vvp_out, " \"%s\"", display_roles);
+      fprintf(vvp_out, "};\n");
 
       if (deferred) {
 	    fprintf(vvp_out, "    %%end;\n");
@@ -2700,7 +2707,8 @@ void draw_vpi_task_call(ivl_statement_t tnet)
 		     "    %s %u %u \"%s\"", command,
 		     ivl_file_table_index(ivl_stmt_file(tnet)),
                      ivl_stmt_lineno(tnet), task_name);
-	    draw_vpi_taskfunc_args(call_string, tnet, 0, 0, task_name, 0, 0);
+	    draw_vpi_taskfunc_args(call_string, tnet, 0, 0, task_name, 0, 0,
+				   ivl_stmt_display_roles(tnet));
       }
 }
 
@@ -2787,7 +2795,7 @@ int draw_vpi_deferred_call(ivl_statement_t tnet, unsigned parm_base,
 	       ivl_file_table_index(ivl_stmt_file(tnet)),
 	       ivl_stmt_lineno(tnet), task_name);
       draw_vpi_taskfunc_args(call_string, tnet, 0, parm_base, task_name,
-			     1, &deferred);
+			     1, &deferred, 0);
       return 0;
 }
 
@@ -2820,7 +2828,7 @@ void draw_vpi_func_call(ivl_expr_t fnet)
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet),
 	       ivl_expr_width(fnet));
 
-      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0);
+      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0, 0);
 }
 
 void draw_vpi_rfunc_call(ivl_expr_t fnet)
@@ -2832,7 +2840,7 @@ void draw_vpi_rfunc_call(ivl_expr_t fnet)
 	       ivl_file_table_index(ivl_expr_file(fnet)),
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet));
 
-      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0);
+      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0, 0);
 }
 
 void draw_vpi_sfunc_call(ivl_expr_t fnet)
@@ -2844,5 +2852,5 @@ void draw_vpi_sfunc_call(ivl_expr_t fnet)
 	       ivl_file_table_index(ivl_expr_file(fnet)),
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet));
 
-      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0);
+      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0, 0);
 }

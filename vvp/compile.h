@@ -395,6 +395,8 @@ extern void compile_timescale(long units, long precision);
 extern void compile_modport_decl(char*name);
 extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
+extern void compile_property_decl(char*name);
+extern void compile_clocking_decl(int named, char*name);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);
@@ -431,12 +433,16 @@ extern void compile_param_assign_logic(char*label, char*value,
 				       bool signed_flag);
 extern void compile_param_assign_string(char*label, char*value);
 extern void compile_param_assign_real(char*label, char*value);
+extern void compile_vpi_attribute(char*label, char*name, uint64_t file_idx,
+				 uint64_t line, uint64_t origin, char*kind,
+				 bool is_signed, char*value);
 extern void compile_decl_attribute(char*label, char*name, uint64_t file_idx,
 				    uint64_t line, char*kind, bool is_signed,
 				    char*value);
 extern void vpip_register_decl_attribute(vpiHandle owner, const char*name,
 					 unsigned file_idx, int line,
-					 vpiHandle constant, int natural_format);
+					 vpiHandle constant, int natural_format,
+					 bool defn);
 
 /*
  * The resolv_list_s is the base class for a symbol resolve
@@ -664,7 +670,8 @@ extern void compile_vpi_call(char*label, char*name,
 			     unsigned real_stack,
 			     unsigned string_stack,
 			     unsigned object_stack,
-			     unsigned defer_observed = 0);
+			     unsigned defer_observed = 0,
+			     const char*display_roles = 0);
 
 /* Compile a function call. The vbit and vwid encode the return
    type. If the vwid >0, the return type is a vector. If the vwid is
@@ -691,10 +698,13 @@ extern void compile_scope_decl(char*typ, char*lab, char*nam, char*tnam,
                                long def_file_idx, long def_lineno,
                                long is_cell);
 extern void compile_io_decl(long direction, char*name, char*formal);
+extern void compile_seq_decl(char*name);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);
 extern void compile_vpi_class_defn(char*label, uint64_t is_virtual);
+extern void compile_vpi_class_method(char*name, uint64_t is_task,
+				     uint64_t is_static);
 extern void compile_vpi_class_constraint(char*name, uint64_t is_static,
 					 uint64_t is_pure, uint64_t is_external);
 extern void compile_vpi_class_typespec(char*label, uint64_t concrete);
@@ -706,9 +716,13 @@ extern void compile_vpi_class_param(char*label, uint64_t by_name,
 				    unsigned argc, vpiHandle*argv);
 extern void compile_vpi_import(char*package, char*name);
 extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
-                              char*name);
+                              char*name, int blocking);
 extern void compile_stmt_at(uint64_t id);
+extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
+extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
+				     vpiHandle expr);
+extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*
  * The parser uses this function to declare a thread. The start_sym is
@@ -746,7 +760,7 @@ extern void compile_ref_variable_2state(char*label, char*name,
 extern void compile_ref_variable_real(char*label, char*name, bool local_flag);
 extern void compile_ref_variable_string(char*label, char*name, bool local_flag);
 
-extern void compile_var_real(char*label, char*name, int lifetime_flag);
+extern void compile_var_real(char*label, char*name, int lifetime_flag, int binary32);
 extern void compile_var_string(char*label, char*name, int lifetime_flag);
 extern void compile_var_darray(char*label, char*name, unsigned size,
 			       int lifetime_flag, bool element_signed = false,

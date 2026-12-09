@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4082_task_block_events_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4082_task_block_events"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

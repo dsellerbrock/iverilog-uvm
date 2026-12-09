@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4359_display_roles_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4359_display_roles"],
+  "gold": "issue4359_display_roles"
+}

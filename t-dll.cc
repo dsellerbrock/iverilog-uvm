@@ -1005,6 +1005,25 @@ static void scope_add_typedefs_(ivl_scope_t target, const NetScope*scope)
       }
 }
 
+void dll_target::scope_decl_attrs_(ivl_scope_t scop, const NetScope*net)
+{
+      const auto& decl_attrs = net->def_attributes();
+      if (decl_attrs.empty())
+	    return;
+      ivl_scope_aux_s*aux = scop->ensure_aux_();
+      aux->decl_attr_count = decl_attrs.size();
+      aux->decl_attrs = dll_procedure_new_array<ivl_decl_attr_s>(decl_attrs.size());
+      for (unsigned idx = 0; idx < decl_attrs.size(); ++idx) {
+	    const auto&src = decl_attrs[idx];
+	    auto&dst = aux->decl_attrs[idx];
+	    dst.name = src.name.str();
+	    dst.file = src.get_file().str();
+	    dst.lineno = src.get_lineno();
+	    dst.integral_kind = src.integral_kind;
+	    make_scope_param_expr(nullptr, src.value.get(), &dst.value);
+      }
+}
+
 void dll_target::add_root(const NetScope *s)
 {
       ivl_scope_t root_ = new struct ivl_scope_s;
@@ -1023,6 +1042,7 @@ void dll_target::add_root(const NetScope *s)
       scope_add_typedefs_(root_, s);
       if (ivl_attribute_s*attr = fill_in_attributes(s))
 	    root_->ensure_aux_()->attr = attr;
+      scope_decl_attrs_(root_, s);
       root_->is_auto = 0;
       root_->is_disable_target = s->is_disable_target();
       root_->auto_frame = 1;
@@ -1644,6 +1664,7 @@ bool dll_target::bufz(const NetBUFZ*net)
       obj->is_reactive_output = net->reactive_output();
       obj->delay_is_per_bit = net->per_bit_delay();
       obj->delay_is_whole_vector = net->whole_vector_delay();
+      obj->active_preload = net->active_preload();
       ivl_assert(*net, !(obj->delay_is_per_bit
 			 && obj->delay_is_whole_vector));
       obj->npins_= 2;
@@ -3804,6 +3825,7 @@ void dll_target::scope(const NetScope*net)
 	    scop->time_units = net->time_unit();
 	    if (ivl_attribute_s*attr = fill_in_attributes(net))
 		  scop->ensure_aux_()->attr = attr;
+	    scope_decl_attrs_(scop, net);
 	    scop->is_auto = net->is_auto();
 	    scop->is_disable_target = net->is_disable_target();
 	    scop->auto_frame = net->auto_frame();

@@ -680,8 +680,8 @@ void compile_vpi_primitive_term(char *primitive_label, long direction,
       free(net_label);
 }
 
-__vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope)
-: scope_(scope), type_(type), name_(vpip_name_string(name)), parent_(0)
+__vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)
+: scope_(scope), type_(type), blocking_(blocking), name_(vpip_name_string(name)), parent_(0)
 { }
 
 int __vpiStmtNode::get_type_code(void) const
@@ -700,6 +700,10 @@ char* __vpiStmtNode::vpi_get_str(int code)
 
 int __vpiStmtNode::vpi_get(int code)
 {
+	/* IEEE 1800 37.60/37.62: an event trigger statement reports its
+	   polarity (-> is blocking, ->> is not) through vpiBlocking. */
+      if (code == vpiBlocking && type_ == vpiEventStmt && blocking_ >= 0)
+	    return blocking_;
       if (code == vpiLineNo)
 	    if (vpiHandle id = vpip_force_conn_identity(this))
 		  return id->vpi_get(code);
@@ -711,7 +715,11 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
       if (code == vpiParent) return parent_;
       if (code == vpiScope) return scope_;
       if (code == vpiCondition) return condition_;
+      if (code == vpiStmt) return body_;
       if (vpiHandle rel = vpip_force_conn_relation(this, code)) return rel;
+	/* An assignment keeps its driven and read handles persistent. */
+      if (code == vpiLhs) return lhs_;
+      if (code == vpiRhs) return rhs_;
       return __vpiHandle::vpi_handle(code);
 }
 
@@ -728,9 +736,26 @@ vpiHandle __vpiStmtNode::vpi_iterate(int code)
 void __vpiStmtNode::add_child(__vpiStmtNode*child)
 { children_.push_back(child); child->parent_ = this; }
 
+bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
+{
+      if (!child || body_ || child->parent_ != this) return false;
+      switch (type_) {
+	  case vpiRepeat:
+	  case vpiForever:
+	  case vpiWhile:
+	  case vpiDoWhile:
+	    break;
+	  default:
+	    return false;
+      }
+      body_ = child;
+      return true;
+}
+
 bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 {
-      if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse)
+      if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse
+	   && type_ != vpiCase)
 	  || has_condition_ || (!symbol && !expr))
 	    return false;
       has_condition_ = true;
@@ -739,6 +764,27 @@ bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 	    compile_vpi_lookup(&condition_, symbol);
       else
 	    condition_ = expr;
+      return true;
+}
+
+/* IEEE 1800-2017 37.62: an assignment statement answers vpiLhs and vpiRhs
+   from the relation records the emitter wrote for it. Only one relation of
+   each kind may bind, and only an assignment statement takes operands. */
+bool __vpiStmtNode::attach_operand(uint64_t code, char*symbol, vpiHandle expr)
+{
+      if (type_ != vpiAssignment || (code != vpiLhs && code != vpiRhs)
+	  || (!symbol && !expr))
+	    return false;
+      bool lhs = code == vpiLhs;
+      if (lhs ? has_lhs_ : has_rhs_) return false;
+      if (lhs) has_lhs_ = true; else has_rhs_ = true;
+	/* A forward reference writes into this node's persistent slot. */
+      if (symbol)
+	    compile_vpi_operand_lookup(lhs ? &lhs_ : &rhs_, symbol);
+      else if (lhs)
+	    lhs_ = expr;
+      else
+	    rhs_ = expr;
       return true;
 }
 
@@ -1324,6 +1370,95 @@ class __vpiNettypeDecl : public __vpiHandle {
       const char*with_;
 };
 
+/*
+ * A concurrent property declaration owned by a scope (IEEE 1800-2017
+ * 37.49, 1800-2023 37.51). It has no simulation storage; VPI observes its
+ * identity, name, full name and owning scope.
+ */
+class __vpiPropertyDecl : public __vpiHandle {
+    public:
+      __vpiPropertyDecl(__vpiScope*scope, const char*name)
+      : scope_(scope), name_(vpip_name_string(name)) { }
+      int get_type_code(void) const override { return vpiPropertyDecl; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
+		  /* Package scopes end in "::", everything else needs a dot. */
+		  if (!path.empty() && path.compare(path.size() >= 2
+						  ? path.size()-2 : 0, 2, "::") != 0)
+			path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      __vpiScope*scope_;
+      const char*name_;
+};
+
+void compile_property_decl(char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      vpip_attach_to_current_scope(new __vpiPropertyDecl(scope, name));
+      delete[] name;
+}
+
+/*
+ * A clocking block declaration owned by a scope (IEEE 1800-2017 14.3 and
+ * 37.46, 1800-2023 37.48). It has no simulation storage in this part; VPI
+ * observes its identity, name, full name and owning scope. An unnamed
+ * declaration is iterable but carries no public name, so the compiler's
+ * internal storage key is never exposed.
+ */
+class __vpiClockingBlock : public __vpiHandle {
+    public:
+      __vpiClockingBlock(__vpiScope*scope, const char*name, bool named)
+      : scope_(scope), name_(named ? vpip_name_string(name) : ""),
+	named_(named) { }
+      int get_type_code(void) const override { return vpiClockingBlock; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
+		  if (!named_) return simple_set_rbuf_str(path.c_str());
+		  if (!path.empty() && path.compare(path.size() >= 2
+						  ? path.size()-2 : 0, 2, "::") != 0)
+			path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      __vpiScope*scope_;
+      const char*name_;
+      bool named_;
+};
+
+void compile_clocking_decl(int named, char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      vpip_attach_to_current_scope(new __vpiClockingBlock(scope,
+					  name ? name : "", named != 0));
+      delete[] name;
+}
+
 void compile_nettype_decl(char*name, char*alias, char*with)
 {
       __vpiScope*scope = vpip_peek_current_scope();
@@ -1440,6 +1575,46 @@ static vpiHandle module_port_iodecls_(__vpiScope*mod)
       for (unsigned idx = 0; idx < decls.size(); idx += 1)
 	    args[idx] = decls[idx];
       return vpip_make_iterator(decls.size(), args, true);
+}
+
+/* A sequence declaration owned by this scope (IEEE 1800-2017 37.51 /
+   2023 37.53). One scope-owned handle per emitted record. */
+class __vpiSequenceDecl : public __vpiHandle {
+    public:
+      __vpiSequenceDecl(__vpiScope*parent, const char*name)
+      : parent_(parent), name_(vpip_name_string(name)) { }
+
+      int get_type_code(void) const override { return vpiSequenceDecl; }
+
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName || code == vpiFullName)
+		  return generic_get_str(code, parent_, name_, 0);
+	    return 0;
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent || code == vpiScope) return parent_;
+	    return 0;
+      }
+
+    private:
+      __vpiScope*parent_;
+      const char*name_;
+};
+
+void compile_seq_decl(char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || name == 0 || name[0] == 0) {
+	    yyerror("invalid .vpi_seq_decl name");
+	    compile_errors += 1;
+	    delete[] name;
+	    return;
+      }
+      vpip_attach_to_current_scope(new __vpiSequenceDecl(scope, name));
+      delete[] name;
 }
 
 void compile_io_decl(long direction, char*name, char*formal)
@@ -1865,8 +2040,48 @@ class vpiConstraintDecl : public __vpiHandle {
       const bool is_static_, is_pure_, is_external_;
 };
 
+/* A declared method that has no executable scope in this image (for
+ * example a pure virtual prototype). It keeps the declaration visible
+ * from vpiMethods without inventing a scope object. */
+class vpiClassMethodDecl : public __vpiHandle {
+    public:
+      vpiClassMethodDecl(__vpiScope*decl, const char*name, bool is_task,
+			bool is_static)
+      : decl_(decl), name_(vpip_name_string(name)), is_task_(is_task),
+	is_static_(is_static) { }
+      int get_type_code() const override { return is_task_ ? vpiTask : vpiFunction; }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName || code == vpiFullName)
+		  return const_cast<char*>(name_);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiAutomatic)
+		  return is_static_ ? 0 : 1;
+	    return __vpiHandle::vpi_get(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope)
+		  return decl_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+
+    private:
+      __vpiScope*const decl_;
+      const char*const name_;
+      const bool is_task_, is_static_;
+};
+
 class vpiClassDefinition : public __vpiHandle {
     public:
+      struct method_decl_t {
+	    const char*name;
+	    bool is_task;
+	    bool is_static;
+      };
       vpiClassDefinition(__vpiScope*decl, bool is_virtual)
       : decl_(decl), is_virtual_(is_virtual) { }
       ~vpiClassDefinition() override
@@ -1900,6 +2115,10 @@ class vpiClassDefinition : public __vpiHandle {
       }
       vpiHandle vpi_iterate(int code) override
       {
+	    if (code == vpiMethods)
+		  return method_iter(false);
+	    if (code == vpiInternalScope)
+		  return method_iter(true);
 	    if (code == vpiClassTypespec)
 		  return specializations_.empty() ? nullptr
 			: vpip_make_iterator(specializations_.size(),
@@ -1912,6 +2131,13 @@ class vpiClassDefinition : public __vpiHandle {
 		  return constraints_.empty() ? nullptr
 			: vpip_make_iterator(constraints_.size(), constraints_.data(), false);
 	    return __vpiHandle::vpi_iterate(code);
+      }
+      void add_method(const char*name, bool is_task, bool is_static)
+      {
+	    for (const method_decl_t&cur : methods_)
+		  if (strcmp(cur.name, name) == 0)
+			return;
+	    methods_.push_back(method_decl_t{vpip_name_string(name), is_task, is_static});
       }
       void add_specialization(vpiHandle spec)
       { specializations_.push_back(spec); }
@@ -1932,6 +2158,42 @@ class vpiClassDefinition : public __vpiHandle {
       }
 
     private:
+	/* The emitted task/function scope for one declared method, found by
+	   name among the immediate children of the class scope. */
+      vpiHandle method_scope_(const method_decl_t&method) const
+      {
+	    const int want = method.is_task ? vpiTask : vpiFunction;
+	    for (vpiHandle item : decl_->intern) {
+		  if (item->get_type_code() != want)
+			continue;
+		  const char*name = item->vpi_get_str(vpiName);
+		  if (name && strcmp(name, method.name) == 0)
+			return item;
+	    }
+	    return nullptr;
+      }
+	/* vpiMethods lists every declaration; vpiInternalScope lists only the
+	   method scopes this image actually emitted. */
+      vpiHandle method_iter(bool scopes_only)
+      {
+	    vector<vpiHandle> handles;
+	    for (const method_decl_t&method : methods_) {
+		  vpiHandle scope = method_scope_(method);
+		  if (scope)
+			handles.push_back(scope);
+		  else if (!scopes_only)
+			handles.push_back(new vpiClassMethodDecl(
+			      decl_, method.name, method.is_task, method.is_static));
+	    }
+	    if (handles.empty())
+		  return nullptr;
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(handles.size(), sizeof(vpiHandle)));
+	    for (unsigned idx = 0; idx < handles.size(); idx += 1)
+		  args[idx] = handles[idx];
+	    return vpip_make_iterator(handles.size(), args, true);
+      }
+
       vpiHandle derived_iterator()
       {
 	    set<vpiClassDefinition*> seen{this};
@@ -1948,6 +2210,7 @@ class vpiClassDefinition : public __vpiHandle {
 
       __vpiScope*const decl_;
       const bool is_virtual_;
+      vector<method_decl_t> methods_;
       vector<vpiHandle> specializations_;
       vector<vpiHandle> constraints_;
       unique_ptr<vpiClassExtends> extends_;
@@ -2089,6 +2352,19 @@ void compile_vpi_class_defn(char*label, uint64_t is_virtual)
 	    class_definitions.push_back(defn);
       }
       free(label);
+}
+
+void compile_vpi_class_method(char*name, uint64_t is_task, uint64_t is_static)
+{
+      auto*scope = dynamic_cast<vpiScopeClass*>(vpip_peek_current_scope());
+      auto*defn = scope ? scope->lexical_definition() : nullptr;
+      if (!defn || !name || !*name || is_task > 1 || is_static > 1) {
+	    yyerror("invalid .class/method record");
+	    compile_errors += 1;
+      } else {
+	    defn->add_method(name, is_task != 0, is_static != 0);
+      }
+      delete[] name;
 }
 
 void compile_vpi_class_constraint(char*name, uint64_t is_static,
@@ -2714,6 +2990,14 @@ class __vpiAssertion : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiAssertion; }
 
+	/* IEEE 1800-2023 39.3.2: the source position of the assertion item. */
+      void set_source_range(int start_column, int end_line, int end_column)
+	{
+	    start_col_ = start_column;
+	    end_line_ = end_line;
+	    end_col_ = end_column;
+	}
+
       int vpi_get(int code) override
       {
 	    if (code == vpiAssertAttemptCovered) return attempts_;
@@ -2724,7 +3008,15 @@ class __vpiAssertion : public __vpiHandle {
 		  return deferred_type_;
 	    if (code == vpiType)
 		  return assertion_type_;
-	    if (code == vpiLineNo) return line_;
+	    if (code == vpiLineNo || code == vpiStartLine) return line_;
+	    /* 39.3.2 source range.  A property lowered without a faithful
+	       source position reports vpiUndefined rather than a guess. */
+	    if (code == vpiColumn)
+		  return start_col_ > 0 ? start_col_ : vpiUndefined;
+	    if (code == vpiEndLine)
+		  return end_line_ > 0 ? end_line_ : vpiUndefined;
+	    if (code == vpiEndColumn)
+		  return end_col_ > 0 ? end_col_ : vpiUndefined;
 	    return vpiUndefined;
       }
 
@@ -3519,6 +3811,10 @@ class __vpiAssertion : public __vpiHandle {
       int deferred_type_ = vpiUndefined;
       int immediate_source_id_ = 0;
       int immediate_type_ = vpiUndefined;
+	/* IEEE 1800-2023 39.3.2 source range; <= 0 means unknown. */
+      int start_col_ = -1;
+      int end_line_ = 0;
+      int end_col_ = -1;
 	/* IEEE 1800-2023 20.11 control state. */
       int ctl_type_ = 1;                 // Table 20-6 assertion_type bit
       int ctl_dir_ = 1;                  // Table 20-7 directive_type bit
@@ -3921,6 +4217,20 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
 	    vpip_attach_to_scope(sc, obj);
 	    assertion_by_key[key] = obj;
       }
+}
+
+void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
+				   PLI_INT32 end_line, PLI_INT32 end_column,
+				   vpiHandle scope)
+{
+      __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+      if (!sc)
+	    return;
+      auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
+      if (it == assertion_by_key.end())
+	    return;
+      it->second->set_source_range((int)start_column, (int)end_line,
+				   (int)end_column);
 }
 
 void vpip_register_deferred_assertion(unsigned long source_id,
@@ -4570,13 +4880,13 @@ void vpip_attach_to_scope(__vpiScope*scope, vpiHandle obj)
       scope->intern.push_back(obj);
 }
 
-void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type, char*name)
+void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type, char*name, int blocking)
 {
       __vpiScope*scope = vpip_peek_current_scope();
       assert(id != 0 && type <= INT_MAX);
       assert(scope);
       __vpiStmtNode*obj = new __vpiStmtNode(static_cast<int>(type), name,
-						       scope);
+						       scope, blocking);
       assert(scope->statement_node_by_id.find(id)
 	     == scope->statement_node_by_id.end());
       if (parent == UINT64_MAX) {
@@ -4611,12 +4921,31 @@ static __vpiStmtNode* find_stmt_node_(uint64_t id)
       return nullptr;
 }
 
+void compile_vpi_stmt_body(uint64_t owner, uint64_t body)
+{
+      __vpiStmtNode*node = find_stmt_node_(owner);
+      __vpiStmtNode*child = find_stmt_node_(body);
+      if (node && child && node->attach_body(child)) return;
+      yyerror("invalid .stmt_body metadata");
+      compile_errors += 1;
+}
+
 void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr)
 {
       __vpiStmtNode*node = find_stmt_node_(id);
       if (node && node->attach_condition(symbol, expr)) return;
       free(symbol);
       yyerror("invalid .vpi_3041_condition metadata");
+      compile_errors += 1;
+}
+
+void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
+			      vpiHandle expr)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (node && node->attach_operand(code, symbol, expr)) return;
+      free(symbol);
+      yyerror("invalid .vpi_3042_operand metadata");
       compile_errors += 1;
 }
 

@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4170_uninstantiated_generate_ref_fail_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4170_uninstantiated_generate_ref_fail_2023"
+}

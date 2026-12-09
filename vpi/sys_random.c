@@ -24,6 +24,7 @@
 # include  <stdlib.h>
 # include  <math.h>
 # include  <limits.h>
+# include  <float.h>
 
 /*
  * The following code is largely copied from the IEEE standard (section 17.9.3
@@ -1043,6 +1044,25 @@ static PLI_INT32 sys_rand_func_sizetf(ICARUS_VPI_CONST PLI_BYTE8 *name)
       return 32;
 }
 
+/* One uniform draw over the finite double range for a scope-randomize
+ * real destination (IEEE 1800-2023 18.4/18.14.2): a 53-bit unit
+ * fraction from the caller's process RNG, then scaled so both signs and
+ * the full magnitude range are reachable without overflow. */
+static double std_randomize_real_draw_(void)
+{
+      unsigned int hi = 0;
+      unsigned int lo = 0;
+
+      if (!vpip_object_urandom(0, &hi))
+	    hi = (unsigned int)urandom(0, UINT32_MAX, 0);
+      if (!vpip_object_urandom(0, &lo))
+	    lo = (unsigned int)urandom(0, UINT32_MAX, 0);
+
+      uint64_t bits53 = ((uint64_t)hi << 21) | ((uint64_t)lo >> 11);
+      double unit = (double)bits53 / 9007199254740992.0; /* 2**53 */
+      return (2.0 * unit - 1.0) * DBL_MAX;
+}
+
 /* $ivl_std_randomize(vars...): implementation of the expression form of
  * std::randomize(vars) without a with-clause (IEEE 1800-2017 18.12).
  * Every variable argument receives an unconstrained random value (drawn
@@ -1063,11 +1083,11 @@ static PLI_INT32 sys_std_randomize_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
       if (argv) for (arg = vpi_scan(argv) ; arg ; arg = vpi_scan(argv)) {
             PLI_INT32 atype = vpi_get(vpiType, arg);
             if (atype == vpiRealVar) {
-                  vpi_printf("WARNING: %s:%d: std::randomize() argument is "
-                             "real-typed; only integral variables are "
-                             "randomized -- skipped.\n",
-                             vpi_get_str(vpiFile, callh),
-                             (int)vpi_get(vpiLineNo, callh));
+                    /* IEEE 1800-2023 18.4: a real destination receives a
+                     * uniform draw over the finite range of the type. */
+                  val.format = vpiRealVal;
+                  val.value.real = std_randomize_real_draw_();
+                  vpi_put_value(arg, &val, 0, vpiNoDelay);
                   continue;
             }
 

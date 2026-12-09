@@ -263,6 +263,7 @@ struct dll_target  : public target_t, public expr_scan_t {
       bool validate_scope_event_pins_(ivl_scope_t scope) const;
 
       void add_root(const NetScope *s);
+      void scope_decl_attrs_(ivl_scope_t scop, const NetScope*net);
 
       bool make_assign_lvals_(const NetAssignBase*net);
       bool make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, const NetAssign_*asn);
@@ -755,6 +756,9 @@ struct ivl_net_logic_s {
       unsigned signed_xz_mask;
       unsigned delay_is_per_bit = 0;
       unsigned delay_is_whole_vector = 0;
+	/* Set for the BUFZ of an undelayed explicit assignment from a
+	   whole packed two-state variable (IEEE 1800-2017/2023 4.9.1). */
+      unsigned active_preload = 0;
       ivl_udp_t udp;
 
       perm_string name_;
@@ -975,6 +979,8 @@ struct ivl_scope_aux_s {
       ivl_scope_objects_s*objects_;
       ivl_scope_proc_s*proc_;
       struct ivl_attribute_s*attr;
+      ivl_decl_attr_s*decl_attrs = nullptr;
+      unsigned decl_attr_count = 0;
 };
 
 struct ivl_defparam_s {
@@ -1129,6 +1135,7 @@ struct ivl_statement_s {
 		  unsigned nstmt_;
 		  ivl_scope_t scope;
 		  ivl_randsequence_block_t randsequence;
+		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
 	    } block_;
 
 	    struct { /* IVL_ST_BREAK */
@@ -1195,6 +1202,7 @@ struct ivl_statement_s {
 
 	    struct { /* IVL_ST_STASK */
 		  const char*name_;
+		  const char*display_roles_;
 		  ivl_sfunc_as_task_t sfunc_as_task_;
 		  unsigned   nparm_;
 		  ivl_expr_t*parms_;
@@ -1214,6 +1222,7 @@ struct ivl_statement_s {
 	    struct { /* IVL_ST_TRIGGER IVL_ST_NB_TRIGGER IVL_ST_WAIT, IVL_ST_WAIT_ORDER */
 		  unsigned needs_t0_trigger;
 		  unsigned nevent;
+		  unsigned source_wait;   /* source `wait (expr)` syntax */
 		  union {
 			ivl_event_t event;
 			ivl_event_t*events;

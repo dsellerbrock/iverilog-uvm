@@ -4691,58 +4691,7 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 		|| (spec.parm && !value))
 		  continue;
 
-	    NetNet::decl_attribute_t attr;
-	    attr.name = spec.name;
-	    attr.set_line(spec);
-	    if (!spec.parm) {
-		  value.reset(new NetEConst(&netvector_t::scalar_bool,
-					    verinum(verinum::V1, 1)));
-		  attr.integral_kind = IVL_DECL_ATTR_SCALAR;
-	    } else if (const auto*constant = dynamic_cast<const NetEConst*>(value.get())) {
-		  ivl_type_t type = constant->net_type();
-		  const auto*number = dynamic_cast<const PENumber*>(spec.parm);
-		  if (const auto*cast = dynamic_cast<const PECastType*>(spec.parm)) {
-			type = cast->resolve_target_type(des, scope);
-		  } else if (const auto*par = dynamic_cast<const NetEConstParam*>(constant)) {
-			const auto&params = par->scope()->parameters;
-			auto it = params.find(par->name());
-			if (it != params.end() && it->second.ivl_type)
-			      type = it->second.ivl_type;
-		  }
-
-		    // Unsized constant folding can trim the materialized value.
-		    // Restore the self-determined width for VPI.
-		  unsigned width = max(constant->expr_width(), spec.parm->expr_width());
-		  const verinum&bits = constant->value();
-		  const bool packed_text = bits.is_string() && type && type->packed();
-		  if (packed_text || (!bits.is_string() && width > bits.len())) {
-			verinum full = cast_to_width(bits, width);
-			if (packed_text) {
-			      verinum packed(verinum::V0, width);
-			      for (unsigned i = 0; i < width; ++i)
-				    packed.set(i, full.get(i));
-			      full = packed;
-			}
-			full.has_sign(constant->has_sign());
-			value.reset(new NetEConst(full));
-		  }
-
-		  const auto*vec = dynamic_cast<const netvector_t*>(type);
-		  if (vec == &netvector_t::time_signed || vec == &netvector_t::time_unsigned)
-			attr.integral_kind = IVL_DECL_ATTR_TIME;
-		  else if (type ? type->get_scalar()
-				: width == 1 && (!number || number->value().is_single()))
-			attr.integral_kind = IVL_DECL_ATTR_SCALAR;
-		  else if (width <= 32 &&
-			   (vec == &netvector_t::atom2s32 || vec == &netvector_t::atom2u32
-			    || vec == &netvector_t::atom2s16 || vec == &netvector_t::atom2u16
-			    || vec == &netvector_t::atom2s8 || vec == &netvector_t::atom2u8
-			    || (vec && vec->get_isint())))
-			attr.integral_kind = IVL_DECL_ATTR_INTEGER;
-	    }
-	    value->set_line(spec);
-	    attr.value = std::move(value);
-	    decl_attrs.push_back(std::move(attr));
+	    decl_attrs.push_back(evaluate_typed_decl_attribute(spec, des, scope, value));
       }
 
       if (!sig_predeclared && set_data_type_ && packed_dimensions.empty() && unpacked_.empty()) {
@@ -4897,6 +4846,22 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	/* The typedef aliases of the declared type (37.25 detail 1). */
       sig->set_typedef_aliases(typedef_alias_names(data_type(),
             type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));
+	/* #4016 (part 1 of #3566): an ordinary net declared through a
+	   single-level typedef of a plain vector type (e.g. "typedef
+	   logic [3:0] nibble_t; wire nibble_t nib;") carries no alias
+	   chain, and vector types have no type-level typedef name, so
+	   record the declaration's own typedef name explicitly. Enum
+	   and struct typedefs already name themselves via
+	   record_typename, and alias chains and time are covered by
+	   the call above. */
+      if (wtype != NetNet::REG && sig->typedef_aliases().empty()
+	  && dynamic_cast<const netvector_t*>(type)) {
+	    if (const typeref_t*dtr = dynamic_cast<const typeref_t*>(data_type())) {
+		  typedef_t*td = dtr->typedef_ref();
+		  if (td && !dynamic_cast<const typeref_t*>(td->get_data_type()))
+			sig->set_typedef_aliases({td->name});
+	    }
+      }
 
       if (user_type) {
             sig->set_user_nettype(user_type);

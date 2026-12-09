@@ -150,6 +150,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".arith/sum.r"  { return K_ARITH_SUM_R; }
 ".array"        { return K_ARRAY; }
 ".attribute"    { return K_ATTRIBUTE; }
+".vpi_attribute" { return K_VPI_ATTRIBUTE; }
 ".array/2s"     { return K_ARRAY_2S; }
 ".array/2u"     { return K_ARRAY_2U; }
 ".array/i"      { return K_ARRAY_I; }
@@ -166,6 +167,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".class"        { return K_CLASS; }
 ".class/defn"   { return K_CLASS_DEFN; }
 ".class/constraint" { return K_CLASS_CONSTRAINT; }
+".class/method" { return K_CLASS_METHOD; }
 ".class/typespec" { return K_CLASS_TYPESPEC; }
 ".class/runtime"  { return K_CLASS_RUNTIME; }
 ".class/extends"  { return K_CLASS_EXTENDS; }
@@ -209,8 +211,11 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".covgrp_src_expr" { return K_COVGRP_SRC_EXPR; }
 ".modport"      { return K_MODPORT; }
 ".nettype_decl" { return K_NETTYPE_DECL; }
+".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
+".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }
+".vpi_seq_decl" { return K_VPI_SEQ_DECL; }
 ".cmp/eeq"      { return K_CMP_EEQ; }
 ".cmp/eqx"      { return K_CMP_EQX; }
 ".cmp/eqz"      { return K_CMP_EQZ; }
@@ -324,7 +329,9 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 .iodecl         { return K_IODECL; }
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_at"      { return K_STMT_AT; }
+".stmt_body"    { return K_STMT_BODY; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
+".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
 ".sfunc"        { return K_SFUNC; }
 ".sfunc/e"      { return K_SFUNC_E; }
 ".shift/l"      { return K_SHIFTL; }
@@ -353,6 +360,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".var/darray"   { return K_VAR_DARRAY; }
 ".var/queue"    { return K_VAR_QUEUE; }
 ".var/real"     { return K_VAR_R; }
+".var/real32"   { return K_VAR_R32; }
 ".var/s"        { return K_VAR_S; }
 ".var/str"      { return K_VAR_STR; }
 ".var/i"        { return K_VAR_I; /* integer */ }

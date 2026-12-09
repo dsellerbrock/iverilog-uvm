@@ -1,0 +1,11 @@
+{
+    "type": "normal",
+    "source": "issue4114/issue4114_rev_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s", "cfg",
+        "--libmap=ivltests/issue4114/lib.map",
+        "-livltests/issue4114/b_bus.v",
+        "-livltests/issue4114/a_bus.v"
+    ]
+}

@@ -135,6 +135,7 @@ ivl_file_table_size
 ivl_island_flag_set
 ivl_island_flag_test
 
+ivl_logic_active_preload
 ivl_logic_attr
 ivl_logic_attr_cnt
 ivl_logic_attr_val
@@ -283,6 +284,7 @@ ivl_process_type
 
 ivl_scope_attr_cnt
 ivl_scope_attr_val
+ivl_scope_decl_attr
 ivl_scope_basename
 ivl_scope_children
 ivl_scope_child
@@ -293,6 +295,10 @@ ivl_scope_class_declaration
 ivl_scope_class_virtual
 ivl_scope_class_constraints
 ivl_scope_class_constraint
+ivl_scope_class_methods
+ivl_scope_class_method_name
+ivl_scope_class_method_is_task
+ivl_scope_class_method_is_static
 ivl_scope_class_base
 ivl_scope_class_base_declaration
 ivl_scope_class_base_name
@@ -313,6 +319,11 @@ ivl_scope_typedef_name
 ivl_scope_typedef_type
 ivl_scope_nettype
 ivl_scope_nettypes
+ivl_scope_property_decl_count
+ivl_scope_property_decl_name
+ivl_scope_clocking_decl_count
+ivl_scope_clocking_decl_name
+ivl_scope_clocking_decl_named
 ivl_nettype_name
 ivl_nettype_alias
 ivl_nettype_with
@@ -336,6 +347,8 @@ ivl_scope_modport_name
 ivl_scope_modport_ports
 ivl_scope_modport_port_name
 ivl_scope_modport_port_dir
+ivl_scope_sequence_decls
+ivl_scope_sequence_decl_name
 ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn
@@ -434,6 +447,7 @@ ivl_stmt_block_scope
 ivl_stmt_block_stmt
 ivl_stmt_break_kind
 ivl_stmt_call
+ivl_stmt_case_cond
 ivl_stmt_case_count
 ivl_stmt_case_expr
 ivl_stmt_case_group
@@ -468,6 +482,7 @@ ivl_stmt_lane_slot
 ivl_stmt_lval
 ivl_stmt_lvals
 ivl_stmt_lwidth
+ivl_stmt_display_roles
 ivl_stmt_name
 ivl_stmt_needs_t0_trigger
 ivl_stmt_nevent
@@ -479,11 +494,13 @@ ivl_stmt_ref_lval_arg
 ivl_stmt_pla_probe
 ivl_stmt_rval
 ivl_stmt_sfunc_as_task
+ivl_stmt_source_wait
 ivl_stmt_step_stmt
 ivl_stmt_sub_stmt
 ivl_stmt_wait_order_fail_stmt
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion
+ivl_stmt_is_expect
 ivl_stmt_vif_method
 ivl_stmt_vif_methods
 

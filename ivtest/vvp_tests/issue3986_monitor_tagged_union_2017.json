@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3986_monitor_tagged_union_2017.v",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "gold": "issue3986_monitor_tagged_union"
+}

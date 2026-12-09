@@ -1,0 +1,5 @@
+simple start=9:11 end=9:45 line=9
+spread start=11:11 end=12:59 line=11
+assumed start=14:12 end=14:46 line=14
+covered start=16:12 end=16:65 line=16
+ivltests/issue3092_source_range.sv:19: $finish called at 1 (1s)

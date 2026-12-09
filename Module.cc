@@ -107,6 +107,28 @@ Module::PClocking::input_skew(perm_string sig_name, PExpr*&delay) const
       return SKEW_DELAY;
 }
 
+/* IEEE 1800-2017/2023 14.3-14.4 and 16.5.1: the effective input skew of
+   a clocking variable is its input item skew, then the block `default
+   input` skew, then the implicit #1step. A clockvar used in a sampled
+   expression qualifies only when that effective skew is implicit or an
+   explicit unqualified #1step: a numeric delay (including #0) and any
+   edge-only or edge-qualified skew do not qualify. This is a
+   declaration-level check; it does not change input_skew()'s runtime
+   classification. */
+bool Module::PClocking::input_skew_qualifies(perm_string sig_name) const
+{
+      std::map<perm_string,pform_clocking_skew_t>::const_iterator cur =
+	    in_skews.find(sig_name);
+      const pform_clocking_skew_t*sk;
+      if (cur != in_skews.end())
+	    sk = &cur->second;
+      else if (default_in_set)
+	    sk = &default_in;
+      else
+	    return true;  /* implicit #1step */
+      return sk->one_step && !sk->edge;
+}
+
 /* An item's output skew overrides the block default. */
 const pform_clocking_skew_t* Module::PClocking::output_skew(
       perm_string sig_name) const

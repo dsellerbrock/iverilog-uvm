@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4054_typedef_scalar_typespec.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4054_typedef_scalar_typespec_2017"],
+  "vpi-sources": ["vpi/issue4054_typedef_scalar_typespec.c"],
+  "output-contains": ["PASSED"]
+}

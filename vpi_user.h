@@ -1190,6 +1190,13 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
                                     PLI_INT32 inst_kind,
                                     const char*inst_name,
                                     PLI_INT32 control_type);
+/* IEEE 1800-2023 39.3.2: attach the assertion's source column and end
+   position to the identity registered by vpip_register_assertion. */
+extern void vpip_register_assertion_range(PLI_INT32 idx,
+					  PLI_INT32 start_column,
+					  PLI_INT32 end_line,
+					  PLI_INT32 end_column,
+					  vpiHandle scope);
 /* M12B-cb: report a success/failure event for the assertion identified
    by (scope, idx); fires any matching registered callbacks. */
 enum {
@@ -1235,11 +1242,6 @@ extern void vpip_assertion_step_row(PLI_INT32 idx, vpiHandle scope,
 extern void vpip_assertion_step(PLI_INT32 idx, vpiHandle scope,
                                 PLI_INT32 row, PLI_INT32 age,
                                 PLI_INT32 serial);
-/* Replace row INDEX's source-text wrapper with the boolean itself, so a
-   failure row reports the predicate (39.4.2). */
-extern void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
-                                         PLI_INT32 row, PLI_INT32 index,
-                                         vpiHandle expr);
 /* The automaton checker describes its automaton once (guards as source
    file/line/text; edges as from, to, guard count, guard indices), then
    reports each slot's tick as state and guard bit strings. */
@@ -1249,11 +1251,6 @@ extern void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope,
                                const char*const*files, const PLI_INT32*lines,
                                const char*const*texts, PLI_INT32 nwords,
                                const PLI_INT32*words);
-/* Attach the elaborated predicate handle of one automaton guard to the
-   automaton described by vpip_assertion_nfa, so a failure can report the
-   expression itself and not only its source text. */
-extern void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
-                                     PLI_INT32 guard, vpiHandle expr);
 extern void vpip_assertion_nfa_step(PLI_INT32 idx, vpiHandle scope,
                                     PLI_INT32 serial, const char*pre,
                                     const char*nx, const char*guards,
@@ -1335,6 +1332,9 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
 #define BR916_STOPGAP_FIX
 #ifdef BR916_STOPGAP_FIX
 #define _vpiFromThr 0x1000001
+/* Per-argument roles of a $display/$write/$strobe/$monitor call
+ * (IEEE 1800-2017/2023 21.2.1). */
+#define _vpiDisplayRoles 0x1000009
 #   define _vpiNoThr   0
 #   define _vpiString  1
 #   define _vpiVThr    2
@@ -1355,7 +1355,7 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
  */
 
 // Increment the version number any time vpip_routines_s is changed.
-static const PLI_UINT32 vpip_routines_version = 23;
+static const PLI_UINT32 vpip_routines_version = 24;
 
 typedef struct {
     vpiHandle   (*register_cb)(p_cb_data);
@@ -1453,6 +1453,8 @@ typedef struct {
                                      s_vpi_strengthval*, unsigned*, unsigned*);
     PLI_INT32   (*assertion_coverage)(PLI_INT32, PLI_INT32, vpiHandle, const char*);
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
+    void        (*register_assertion_range)(PLI_INT32, PLI_INT32, PLI_INT32,
+                                            PLI_INT32, vpiHandle);
 	/* Appended after the initial table: a module built against an older
 	   header keeps reading the members at their original offsets. */
     void        (*assertion_step_row_expr)(PLI_INT32, vpiHandle, PLI_INT32,

@@ -131,6 +131,10 @@ static char *systask_get_str(int type, vpiHandle ref)
 
           case vpiName:
             return simple_set_rbuf_str(rfp->defn->info.tfname);
+
+          case _vpiDisplayRoles:
+            return rfp->display_roles
+		  ? simple_set_rbuf_str(rfp->display_roles) : 0;
       }
 
       return 0;
@@ -832,7 +836,7 @@ vpiHandle vpip_build_vpi_call(const char*name, int val_code, unsigned return_wid
 			      unsigned argc, vpiHandle*argv,
 			      unsigned vec4_stack, unsigned real_stack,
 			      unsigned string_stack, unsigned object_stack,
-			      long file_idx, long lineno)
+			      long file_idx, long lineno, const char*display_roles)
 {
       assert(!(func_as_task_err && func_as_task_warn));
 
@@ -937,6 +941,8 @@ vpiHandle vpip_build_vpi_call(const char*name, int val_code, unsigned return_wid
       obj->fnet  = fnet;
       obj->file_idx  = (unsigned) file_idx;
       obj->lineno   = (unsigned) lineno;
+      obj->display_roles = display_roles && display_roles[0]
+	    ? strdup(display_roles) : 0;
       obj->userdata  = 0;
       obj->put_value = false;
 
