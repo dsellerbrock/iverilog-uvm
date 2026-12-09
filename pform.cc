@@ -13428,6 +13428,7 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 		sva_decl_sequence_forget_sampled_(steps);
 		sva_module_sequences[key] = steps;
 		sva_module_sequence_locals[key] = declared_locals;
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
 	  }
 }
 
@@ -13482,6 +13483,8 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
 	/* Preserve the legacy splice representation whenever no property-shaped
 	   context exists.  This keeps every old unclocked named sequence on the
 	   exact same lowering path. */
+      if (!pform_cur_clocking)
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
       bool plain = body->seq && !body->tree && !body->clk_evt
 		 && !body->seq_clk_evt && !body->mc_prefix
 		 && (!body->mc_more || body->mc_more->empty())
@@ -13698,6 +13701,8 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    pform_sva_destroy_sequence(steps);
 	    return;
       }
+      if (!pform_cur_clocking)
+		pform_peek_scope()->add_sva_sequence_decl(use_name);
       sva_param_seq_t rec;
       if (formals) {
 	    std::set<perm_string> sequence_formals;

@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4099_sequence_decls.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4099_sequence_decls_2017"],
+  "vpi-sources": ["vpi/issue4099_sequence_decls.c"],
+  "gold": "issue4099_sequence_decls"
+}

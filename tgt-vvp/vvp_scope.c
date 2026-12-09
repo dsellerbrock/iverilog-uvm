@@ -4382,6 +4382,14 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 		    vvp_mangle_name(ivl_scope_import_name(net, idx)));
       }
 
+	/* Sequence declarations owned by this scope, for VPI. */
+      for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
+	    const char*name = ivl_scope_sequence_decl_name(net, idx);
+	    if (name && *name)
+		  fprintf(vvp_out, " .vpi_seq_decl \"%s\";\n",
+			  vvp_mangle_name(name));
+      }
+
 	/* M12: modport declarations of an interface, for VPI —
 	   M12-6 appends each port as "name" direction pairs. */
       if (ivl_scope_is_interface(net)) {

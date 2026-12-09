@@ -213,6 +213,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }
+".vpi_seq_decl" { return K_VPI_SEQ_DECL; }
 ".cmp/eeq"      { return K_CMP_EEQ; }
 ".cmp/eqx"      { return K_CMP_EQX; }
 ".cmp/eqz"      { return K_CMP_EQZ; }

@@ -3140,6 +3140,21 @@ extern "C" unsigned ivl_scope_modports(ivl_scope_t net)
       return net->net_->modport_names().size();
 }
 
+extern "C" unsigned ivl_scope_sequence_decls(ivl_scope_t net)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decls().size();
+}
+
+extern "C" const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned idx)
+{
+      assert(net && net->net_);
+      const vector<perm_string>&names = net->net_->sequence_decls();
+      if (idx >= names.size())
+	    return 0;
+      return names[idx].str();
+}
+
 extern "C" const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx)
 {
       assert(net);

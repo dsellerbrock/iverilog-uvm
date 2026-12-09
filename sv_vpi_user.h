@@ -97,6 +97,7 @@ EXTERN_C_START
    object a vpi_iterate() call starts from tells them apart. */
 #define vpiPropertyInst     660
 #define vpiSequenceInst     664
+#define vpiSequenceDecl     661
 #define vpiCoverCount       665
 #define vpiCoverTypeCount   666
 /* IEEE 1800-2017 37.49 / 1800-2023 37.51: a concurrent property

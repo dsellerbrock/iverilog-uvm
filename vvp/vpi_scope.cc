@@ -1526,6 +1526,46 @@ static vpiHandle module_port_iodecls_(__vpiScope*mod)
       return vpip_make_iterator(decls.size(), args, true);
 }
 
+/* A sequence declaration owned by this scope (IEEE 1800-2017 37.51 /
+   2023 37.53). One scope-owned handle per emitted record. */
+class __vpiSequenceDecl : public __vpiHandle {
+    public:
+      __vpiSequenceDecl(__vpiScope*parent, const char*name)
+      : parent_(parent), name_(vpip_name_string(name)) { }
+
+      int get_type_code(void) const override { return vpiSequenceDecl; }
+
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName || code == vpiFullName)
+		  return generic_get_str(code, parent_, name_, 0);
+	    return 0;
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent || code == vpiScope) return parent_;
+	    return 0;
+      }
+
+    private:
+      __vpiScope*parent_;
+      const char*name_;
+};
+
+void compile_seq_decl(char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || name == 0 || name[0] == 0) {
+	    yyerror("invalid .vpi_seq_decl name");
+	    compile_errors += 1;
+	    delete[] name;
+	    return;
+      }
+      vpip_attach_to_current_scope(new __vpiSequenceDecl(scope, name));
+      delete[] name;
+}
+
 void compile_io_decl(long direction, char*name, char*formal)
 {
       __vpiScope*scope = vpip_peek_current_scope();
