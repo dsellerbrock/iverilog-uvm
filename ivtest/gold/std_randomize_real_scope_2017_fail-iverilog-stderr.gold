@@ -1,0 +1,2 @@
+ivltests/std_randomize_real_scope_2017_fail.v:10: error: a real or shortreal destination is not allowed in scope randomize() in IEEE 1800-2017; IEEE 1800-2023 18.4 permits it.
+1 error(s) during elaboration.
