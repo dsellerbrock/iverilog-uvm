@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "std_randomize_real_scope.v",
+    "iverilog-args" : [ "-g2023" ],
+    "gold"          : "std_randomize_real_scope"
+}
