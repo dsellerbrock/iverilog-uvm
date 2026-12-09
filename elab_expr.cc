@@ -33472,6 +33472,28 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	    return res;
       }
 
+	/* IEEE 1800-2017/2023 6.16: Str[index] is semantically Str.getc(index),
+	 * and the getc formal is a signed 32-bit 2-state int. A constant index
+	 * therefore converts its width and X/Z bits exactly like the run-time
+	 * index path does, rather than being treated as an undefined bit select.
+	 * Doing this before the constant-select fold keeps `s[1'bx]' reading the
+	 * character at index zero instead of becoming a constant 1'bx. */
+      if (net->sig()->data_type() == IVL_VT_STRING) {
+	    if (NetEConst*idx_value = dynamic_cast<NetEConst*>(mux)) {
+		  const verinum&raw = idx_value->value();
+		  verinum converted(verinum::V0, 32, true);
+		  for (unsigned bit = 0 ; bit < 32 && bit < raw.len() ; bit += 1) {
+			if (raw.get(bit) == verinum::V1)
+			  converted.set(bit, verinum::V1);
+		  }
+		  converted.has_sign(true);
+		  NetEConst*idx_const = new NetEConst(converted);
+		  idx_const->set_line(*this);
+		  delete mux;
+		  mux = idx_const;
+	    }
+      }
+
 	// If the bit select is constant, then treat it similar
 	// to the part select, so that I save the effort of
 	// making a mux part in the netlist.
