@@ -263,6 +263,7 @@ struct dll_target  : public target_t, public expr_scan_t {
       bool validate_scope_event_pins_(ivl_scope_t scope) const;
 
       void add_root(const NetScope *s);
+      void scope_decl_attrs_(ivl_scope_t scop, const NetScope*net);
 
       bool make_assign_lvals_(const NetAssignBase*net);
       bool make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, const NetAssign_*asn);
@@ -978,6 +979,8 @@ struct ivl_scope_aux_s {
       ivl_scope_objects_s*objects_;
       ivl_scope_proc_s*proc_;
       struct ivl_attribute_s*attr;
+      ivl_decl_attr_s*decl_attrs = nullptr;
+      unsigned decl_attr_count = 0;
 };
 
 struct ivl_defparam_s {

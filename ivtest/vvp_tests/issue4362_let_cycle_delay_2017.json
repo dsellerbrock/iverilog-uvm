@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4362_let_cycle_delay_2017.v",
+    "iverilog-args" : [ "-g2017", "-gassertions", "-s", "issue4362_let_cycle_delay" ],
+    "gold"          : "issue4362_let_cycle_delay"
+}

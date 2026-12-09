@@ -2981,6 +2981,7 @@ void pform_startmodule(const struct vlltype&loc, const char*name,
 
       lexical_scope = cur_module;
 
+      pform_bind_attributes(cur_module->def_attributes, attr, true);
       pform_bind_attributes(cur_module->attributes, attr);
 }
 
@@ -14713,12 +14714,30 @@ static bool sva_names_decl_formal_(const PExpr*expr)
       return false;
 }
 
+/* 11.11/11.12/16.7: a let is a constant function, so a let used as a
+   cycle-delay bound is folded at the use. -1 means "not a let use". */
+static int sva_let_delay_value_(const struct vlltype&loc, PExpr*&expr,
+				long&value);
+
 /* Single cycle delays share the range path's instance-elaboration boundary.
    -6 identifies an exact symbolic delay, as distinct from a general window. */
 void pform_sva_single_delay(const struct vlltype&loc,
                            sva_seq_step_t&step, PExpr*delay)
 {
       step.explicit_sequence = true;
+      long let_value = 0;
+      int let_state = sva_let_delay_value_(loc, delay, let_value);
+      if (let_state >= 0) {
+	    if (let_state == 1) {
+		  delete delay;
+		  delay = new PENumber(new verinum((uint64_t)let_value, 64));
+		  FILE_NAME(delay, loc);
+	    } else {
+		  delete delay;
+		  step.delay_lo = step.delay_hi = -2;
+		  return;
+	    }
+      }
       if (pform_sva_overridable_bound(delay)
           && step.delay_lo >= 0 && step.delay_hi >= 0) {
             PExpr*copy = sva_clone_expr_(delay);
@@ -19406,6 +19425,25 @@ void pform_sva_range_delay(const struct vlltype&loc, sva_seq_step_t&step,
 {
       step.explicit_sequence = true;
       long lo = 0, hi = 0;
+      long let_lo = 0, let_hi = 0;
+      int lo_state = sva_let_delay_value_(loc, lo_expr, let_lo);
+      int hi_state = sva_let_delay_value_(loc, hi_expr, let_hi);
+      if (lo_state == 0 || hi_state == 0) {
+	    delete lo_expr;
+	    delete hi_expr;
+	    step.delay_lo = step.delay_hi = -2;
+	    return;
+      }
+      if (lo_state == 1) {
+	    delete lo_expr;
+	    lo_expr = new PENumber(new verinum((uint64_t)let_lo, 64));
+	    FILE_NAME(lo_expr, loc);
+      }
+      if (hi_state == 1) {
+	    delete hi_expr;
+	    hi_expr = new PENumber(new verinum((uint64_t)let_hi, 64));
+	    FILE_NAME(hi_expr, loc);
+      }
       if ((pform_sva_overridable_bound(lo_expr)
            || pform_sva_overridable_bound(hi_expr))
           && step.delay_lo == 0 && step.delay_hi == 0) {
@@ -21798,6 +21836,68 @@ static PExpr* sva_expand_sampled_let_(PECallFunction*call, bool&found)
 	    binding[formals[idx]->name_] = value;
       }
       return sva_clone_subst_(let->let_expr(), &binding);
+}
+
+/* Fold a cycle-delay bound that is a call to, or a bare reference to, a
+   visible let. The declaration-scope expansion supplies typed formals,
+   defaults and nested names; a nonconstant body is a compile error rather
+   than a silently dropped assertion. */
+static int sva_let_delay_value_(const struct vlltype&loc, PExpr*&expr,
+				long&value)
+{
+      if (!expr) return -1;
+      bool found = false;
+      PExpr*expanded = nullptr;
+      perm_string name;
+      if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+	    if (call->receiver_expr() || call->path().package
+		|| call->path().name.size() != 1) return -1;
+	    name = call->path().name.front().name;
+	      /* 11.11: a let form is constant, so every actual is constant even
+		 when the body never reads that formal. */
+	    for (const named_pexpr_t&arg : call->get_parms()) {
+		  long arg_value = 0;
+		  if (arg.parm && (!pform_sva_const_long(arg.parm, arg_value)
+				   || arg_value < 0)) {
+			cerr << loc << ": error: let `" << name << "' used as a "
+			     << "cycle-delay bound requires constant actuals "
+			     << "(IEEE 1800-2017/2023 11.11)." << endl;
+			error_count += 1;
+			return 0;
+		  }
+	    }
+	    expanded = sva_expand_sampled_let_(call, found);
+      } else if (PEIdent*id = dynamic_cast<PEIdent*>(expr)) {
+	    if (id->path().package || id->path().name.size() != 1
+		|| !id->path().name.front().index.empty()) return -1;
+	    name = id->path().name.front().name;
+	    std::vector<named_pexpr_t> no_args;
+	    pform_name_t call_path = id->path().name;
+	    PECallFunction*call = new PECallFunction(call_path, no_args);
+	    FILE_NAME(call, loc);
+	    expanded = sva_expand_sampled_let_(call, found);
+	    delete call;
+      } else {
+	    return -1;
+      }
+      if (!found) return -1;
+      if (!expanded) {
+	    cerr << loc << ": error: let `" << name << "' used as a cycle-delay "
+		 << "bound cannot be expanded with its formals and defaults "
+		 << "(IEEE 1800-2017/2023 11.11, 16.7)." << endl;
+	    error_count += 1;
+	    return 0;
+      }
+      if (!pform_sva_const_long(expanded, value) || value < 0) {
+	    cerr << loc << ": error: let `" << name << "' used as a cycle-delay "
+		 << "bound must be a non-negative constant expression "
+		 << "(IEEE 1800-2017/2023 11.11, 16.7)." << endl;
+	    error_count += 1;
+	    delete expanded;
+	    return 0;
+      }
+      delete expanded;
+      return 1;
 }
 
 /* Capture automatic-operand classification while the parser still has the

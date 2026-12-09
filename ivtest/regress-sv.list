@@ -5,35 +5,25 @@ issue3719_value_plusargs_packed_struct_2017 normal,-g2017,-s,issue3719_value_plu
 issue3719_value_plusargs_packed_struct_2023 normal,-g2023,-s,issue3719_value_plusargs_packed_struct,+v=123456789abcdef0123,+p=00112233445566778899aabbccddeeff,+four=12xz,+two=12xz ivltests gold=issue3719_value_plusargs_packed_struct.gold
 issue3842_positional_output_2017 normal,-g2017,-Iivltests,-s,issue3842_positional_output,+elem=-51,+real=7.5 ivltests gold=issue3842_positional_output.gold
 issue3842_positional_output_2023 normal,-g2023,-Iivltests,-s,issue3842_positional_output,+elem=-51,+real=7.5 ivltests gold=issue3842_positional_output.gold
-
 issue2935_ansi_port_concat_2017 normal,-g2017,-s,issue2935_ansi_port_concat_top ivltests gold=issue2935_ansi_port_concat-vvp-stdout.gold
 issue2935_ansi_port_concat_2023 normal,-g2023,-s,issue2935_ansi_port_concat_top ivltests gold=issue2935_ansi_port_concat-vvp-stdout.gold
-
 issue2796_wildcard_handle_eq_2017 normal,-g2017,-s,issue2796_wildcard_handle_eq ivltests gold=issue2796_wildcard_handle_eq-vvp-stdout.gold
 issue2796_wildcard_handle_eq_2023 normal,-g2023,-s,issue2796_wildcard_handle_eq ivltests gold=issue2796_wildcard_handle_eq-vvp-stdout.gold
 issue2798_assoc_unsigned_query normal,-g2017,-s,issue2798_assoc_unsigned_query ivltests gold=issue2798_assoc_unsigned_query-legacy.gold
-
 issue2717_cond_string_cast normal,-g2017,-s,issue2717_cond_string_cast ivltests gold=issue2717_cond_string_cast-vvp-stdout.gold
-
 issue2791_inside_queue_x_left_2017 normal,-g2017,-s,issue2791_inside_queue_x_left ivltests gold=issue2791_inside_queue_x_left.gold
 issue2791_inside_queue_x_left_2023 normal,-g2023,-s,issue2791_inside_queue_x_left ivltests gold=issue2791_inside_queue_x_left.gold
-
 issue2602_nested_object_dynamic_array2_2017 normal,-g2017,-s,issue2602_nested_object_dynamic_array2 ivltests gold=issue2602_nested_object_dynamic_array2.gold
 issue2602_nested_object_dynamic_array2_2023 normal,-g2023,-s,issue2602_nested_object_dynamic_array2 ivltests gold=issue2602_nested_object_dynamic_array2.gold
-
 issue2590_nested_wide_rand_array normal,-g2017,-s,main ivltests gold=issue2590_nested_wide_rand_array-legacy.gold
-
 issue2428_class_property_array_percent_p_2017 normal,-g2017,-s,issue2428_class_property_array_percent_p_2017 ivltests gold=issue2428_class_property_array_percent_p-legacy.gold
 issue2428_class_property_array_percent_p_2023 normal,-g2023,-s,issue2428_class_property_array_percent_p_2023 ivltests gold=issue2428_class_property_array_percent_p-legacy.gold
-
 issue722_followed_by_2017 normal,-g2017,-s,issue722_followed_by ivltests gold=issue722_followed_by_legacy.gold
 issue722_followed_by_2023 normal,-g2023,-s,issue722_followed_by ivltests gold=issue722_followed_by_legacy.gold
-
 issue2572_fixed_queue_rand_mode_2017 normal,-g2017,-s,main ivltests gold=issue2572_fixed_queue_rand_mode-vvp-stdout.gold
 issue2572_fixed_queue_rand_mode_2023 normal,-g2023,-s,main ivltests gold=issue2572_fixed_queue_rand_mode-vvp-stdout.gold
 issue2572_queue_element_reenable_2017 normal,-g2017,-s,main ivltests gold=issue2572_queue_element_reenable-vvp-stdout.gold
 issue2572_queue_element_reenable_2023 normal,-g2023,-s,main ivltests gold=issue2572_queue_element_reenable-vvp-stdout.gold
-
 issue2406_const_ref_class_property_array_2017 normal,-g2017,-s,issue2406_const_ref_class_property_array ivltests gold=issue2406_const_ref_class_property_array-legacy.gold
 issue2406_const_ref_class_property_array_2023 normal,-g2023,-s,issue2406_const_ref_class_property_array ivltests gold=issue2406_const_ref_class_property_array-legacy.gold
 issue1198_dynamic_set_2017 normal,-g2017,-s,issue1198_dynamic_set ivltests gold=issue1198_dynamic_set-vvp-stdout.gold
@@ -48,7 +38,6 @@ issue1411_covergroup_ref_event_2017 normal,-g2017,-s,issue1411_covergroup_ref_ev
 issue1411_covergroup_ref_event_2023 normal,-g2023,-s,issue1411_covergroup_ref_event ivltests gold=issue1411_covergroup_ref_event-vvp-stdout.gold
 issue1515_vector_strength CE,-g2017 ivltests
 issue1515_supply_vector_strength normal,-g2017 ivltests gold=issue1515_supply_vector_strength.gold
-
 issue1374_sva_local_variable_selects_2017 normal,-g2017,-s,issue1374_sva_local_variable_selects ivltests gold=issue1374_sva_local_variable_selects-vvp-stdout.gold
 issue1374_sva_local_variable_selects_2023 normal,-g2023,-s,issue1374_sva_local_variable_selects ivltests gold=issue1374_sva_local_variable_selects-vvp-stdout.gold
 issue2363_vif_nested_interface_member_2017 normal,-g2017,-s,tb ivltests gold=issue2363_vif_nested_interface_member.gold
@@ -65,22 +54,18 @@ issue2724_constraint_array_state_2017 normal,-g2017,-s,issue2724_constraint_arra
 issue2724_constraint_array_state_2023 normal,-g2023,-s,issue2724_constraint_array_state ivltests gold=issue2724_constraint_array_state.gold
 issue2516_class_array_part_store_2017 normal,-g2017,-s,issue2516_class_array_part_store ivltests gold=issue2516_class_array_part_store-legacy-vvp-stdout.gold
 issue2516_class_array_part_store_2023 normal,-g2023,-s,issue2516_class_array_part_store ivltests gold=issue2516_class_array_part_store-legacy-vvp-stdout.gold
-
 issue1616_cross_constructor_arg_2017 normal,-g2017,-s,tb ivltests gold=issue1616_cross_constructor_arg-vvp-stdout.gold
 issue1616_cross_constructor_arg_2023 normal,-g2023,-s,tb ivltests gold=issue1616_cross_constructor_arg-vvp-stdout.gold
-
 issue1569_down_hierarchy_interconnect_2017 normal,-g2017,-gspecify,-ginterconnect,-s,tb ivltests gold=issue1569_down_hierarchy_interconnect-legacy.gold
 issue1569_down_hierarchy_interconnect_2023 normal,-g2023,-gspecify,-ginterconnect,-s,tb ivltests gold=issue1569_down_hierarchy_interconnect-legacy.gold
 issue625_covergroup_block_event_2017 normal,-g2017,-s,issue625_covergroup_block_event ivltests
 issue625_covergroup_block_event_2023 normal,-g2023,-s,issue625_covergroup_block_event ivltests
 issue3391_covdb_2017 normal,-g2017,-s,issue3391_covdb ivltests gold=issue3391_covdb.gold
 issue3391_covdb_2023 normal,-g2023,-s,issue3391_covdb ivltests gold=issue3391_covdb.gold
-
 issue1568_mismatched_interconnect_source_2017 normal,-g2017,-gspecify,-ginterconnect,-s,tb ivltests gold=issue1568_mismatched_interconnect_source-legacy.gold
 issue1568_mismatched_interconnect_source_2023 normal,-g2023,-gspecify,-ginterconnect,-s,tb ivltests gold=issue1568_mismatched_interconnect_source-legacy.gold
 issue1565_sdf_timingenv_2017 normal,-g2017,-ginterconnect,-gspecify,-Iivltests ivltests gold=issue1565_sdf_timingenv.gold
 issue1565_sdf_timingenv_2023 normal,-g2023,-ginterconnect,-gspecify,-Iivltests ivltests gold=issue1565_sdf_timingenv.gold
-
 issue2150_explicit_named_package_ports_2017 normal,-g2017,-s,issue2150_explicit_named_package_ports ivltests gold=issue2150_explicit_named_package_ports-legacy.gold
 issue2150_explicit_named_package_ports_2023 normal,-g2023,-s,issue2150_explicit_named_package_ports ivltests gold=issue2150_explicit_named_package_ports-legacy.gold
 issue1571_sdf_interconnect_source_direction_2017 normal,-g2017,-Ttyp,-ginterconnect,-gspecify ivltests gold=issue1571_sdf_interconnect_source_direction.gold
@@ -93,14 +78,11 @@ issue2450_real_delay_2017 normal,-g2017,-s,issue2450_real_delay ivltests gold=is
 issue2450_real_delay_2023 normal,-g2023,-s,issue2450_real_delay ivltests gold=issue2450_real_delay-vvp-stdout.gold
 issue2461_dumpports_shared_vector_2017 normal,-g2017,-s,issue2461_dumpports_shared_vector ivltests gold=issue2461_dumpports_shared_vector-vvp-stdout.gold
 issue2461_dumpports_shared_vector_2023 normal,-g2023,-s,issue2461_dumpports_shared_vector ivltests gold=issue2461_dumpports_shared_vector-vvp-stdout.gold
-
 # IEEE 1800-2017/2023 15.2: built-in semaphore/mailbox inheritance.
 issue1511_builtin_resource_inheritance_2017 normal,-g2017,-s,issue1511_builtin_resource_inheritance ivltests gold=issue1511_builtin_resource_inheritance-vvp-stdout.gold
 issue1511_builtin_resource_inheritance_2023 normal,-g2023,-s,issue1511_builtin_resource_inheritance ivltests gold=issue1511_builtin_resource_inheritance-vvp-stdout.gold
-
 issue765_vector_range_unknown_2017 CE,-g2017 ivltests gold=issue765_vector_range_unknown_2017.gold
 issue765_vector_range_unknown_2023 CE,-g2023 ivltests gold=issue765_vector_range_unknown_2023.gold
-
 issue1807_constraint_nested_sum_2017 normal,-g2017,-s,top ivltests gold=issue1807_constraint_nested_sum-vvp-stdout.gold
 issue1807_constraint_nested_sum_2023 normal,-g2023,-s,top ivltests gold=issue1807_constraint_nested_sum-vvp-stdout.gold
 issue2206_inferred_defaults_2017 normal,-g2017,-s,issue2206_inferred_defaults ivltests gold=issue2206_inferred_defaults.gold
@@ -108,7 +90,6 @@ issue2206_inferred_defaults_2023 normal,-g2023,-s,issue2206_inferred_defaults iv
 issue2200_variable_array_output_port_2017 normal,-g2017,-s,test ivltests gold=issue2200_variable_array_output_port.gold
 issue2200_variable_array_output_port_2023 normal,-g2023,-s,test ivltests gold=issue2200_variable_array_output_port.gold
 issue801_assoc_struct_p normal,-g2017,-s,issue801_assoc_struct_p ivltests gold=issue801_assoc_struct_p.gold
-
 issue1709_array_slice_snapshot_2017 normal,-g2017,-s,test ivltests gold=issue1709_array_slice_snapshot_2017.gold
 issue1709_array_slice_snapshot_2023 normal,-g2023,-s,test ivltests gold=issue1709_array_slice_snapshot_2023.gold
 issue1760_constraint_state_xz_or_2017 normal,-g2017,-s,tb ivltests gold=issue1760_constraint_state_xz_or.gold
@@ -129,7 +110,6 @@ issue1847_packed_rand_index normal,-g2017,-s,test ivltests gold=issue1847_packed
 issue1847_packed_rand_index_2023 normal,-g2023,-s,test ivltests gold=issue1847_packed_rand_index.gold
 issue1838_scope_randomize_array_2017 normal,-g2017,-s,test ivltests gold=issue1838_scope_randomize_array.gold
 issue1838_scope_randomize_array_2023 normal,-g2023,-s,test ivltests gold=issue1838_scope_randomize_array.gold
-
 issue1537_clocking_concat_2017 normal,-g2017,-s,issue1537_clocking_concat ivltests gold=issue1537_clocking_concat_2017.gold
 issue1537_clocking_concat_2023 normal,-g2023,-s,issue1537_clocking_concat ivltests gold=issue1537_clocking_concat_2023.gold
 issue1711_timing_notifier_x_2017 normal,-g2017,-gspecify,-s,issue1711_timing_notifier_x ivltests gold=issue1711_timing_notifier_x_2017.gold
@@ -165,7 +145,6 @@ issue2365_wide_literal_2017 normal,-g2017,-s,top ivltests gold=issue2365_wide_li
 issue2365_wide_literal_2023 normal,-g2023,-s,top ivltests gold=issue2365_wide_literal.gold
 issue2498_struct_to_fixed_array_2017 normal,-g2017,-s,issue2498_struct_to_fixed_array ivltests gold=issue2498_struct_to_fixed_array.gold
 issue2498_struct_to_fixed_array_2023 normal,-g2023,-s,issue2498_struct_to_fixed_array ivltests gold=issue2498_struct_to_fixed_array.gold
-
 issue1493_stream_unpack_2state_2017 normal,-g2017,-s,issue1493_stream_unpack_2state ivltests
 issue1493_stream_unpack_2state_2023 normal,-g2023,-s,issue1493_stream_unpack_2state ivltests
 issue650_array_size_event normal,-g2017,-s,top ivltests
@@ -175,7 +154,6 @@ issue1514_nettype_array_delay_2017 normal,-g2017,-s,tb ivltests gold=issue1514_n
 issue1514_nettype_array_delay_2023 normal,-g2023,-s,tb ivltests gold=issue1514_nettype_array_delay.gold
 issue1526_input_port_context_2017 normal,-g2017,-s,main ivltests gold=issue1526_input_port_context_2017.gold
 issue1526_input_port_context_2023 normal,-g2023,-s,main ivltests gold=issue1526_input_port_context_2023.gold
-
 issue1431_illegal_unbounded_transition CE,-g2017,-s,issue1431_illegal_unbounded_transition ivltests
 issue1491_proc_cont_assign_expr_2017 CE,-g2017,-s,issue1491_proc_cont_assign_expr ivltests
 issue1491_proc_cont_assign_expr_2023 CE,-g2023,-s,issue1491_proc_cont_assign_expr ivltests
@@ -207,16 +185,13 @@ issue3861_checker_explicit_output_2017 CE,-g2017,-Iivltests,-s,issue3861_top ivl
 issue3861_checker_explicit_output_2023 CE,-g2023,-Iivltests,-s,issue3861_top ivltests gold=issue3861_checker_explicit_output-iverilog-stderr.gold
 issue1555_checker_initial_delay_fail_2017 CE,-g2017 ivltests gold=issue1555_checker_initial_delay_fail_2017.gold
 issue1555_checker_initial_delay_fail_2023 CE,-g2023 ivltests gold=issue1555_checker_initial_delay_fail_2023.gold
-
 #
 # Copyright (c) 1999-2021 Guy Hutchison (ghutchis@pacbell.net)
-#
 #    This source code is free software; you can redistribute it
 #    and/or modify it in source code form under the terms of the GNU
 #    General Public License as published by the Free Software
 #    Foundation; either version 2 of the License, or (at your option)
 #    any later version.
-#
 issue1241_showcancelled_negative_pulse_2017 normal,-g2017,-gspecify,-s,issue1241_showcancelled_negative_pulse_2017 ivltests gold=issue1241_showcancelled_negative_pulse_2017.gold
 issue1241_showcancelled_negative_pulse_2023 normal,-g2023,-gspecify,-s,issue1241_showcancelled_negative_pulse_2023 ivltests gold=issue1241_showcancelled_negative_pulse_2023.gold
 issue1390_abort_cover_properties normal,-g2017,-gassertions,-s,issue1390_abort_cover_properties ivltests gold=issue1390_abort_cover_properties.gold
@@ -280,7 +255,6 @@ issue1341_vpi_implicit_decl_2017 normal,-g2017,-s,top ivltests
 issue1341_vpi_implicit_decl_2023 normal,-g2023,-s,top ivltests
 issue1356_sva_untyped_dollar_2017 normal,-g2017,-s,issue1356_sva_untyped_dollar ivltests gold=issue1356_sva_untyped_dollar.gold
 issue1356_sva_untyped_dollar_2023 normal,-g2023,-s,issue1356_sva_untyped_dollar ivltests gold=issue1356_sva_untyped_dollar.gold
-
 issue1184_sva_sampled_queue_delete_2017 normal,-g2017,-gassertions ivltests gold=issue1184_sva_sampled_queue_delete.gold
 issue1184_sva_sampled_queue_delete_2023 normal,-g2023,-gassertions ivltests gold=issue1184_sva_sampled_queue_delete.gold
 issue1239_global_clocking_generate_2017 CE,-g2017,-s,issue1239_global_clocking_generate ivltests
@@ -357,15 +331,11 @@ sv_modport_expression_concat_2023 normal,-g2023 ivltests gold=sv_modport_express
 #    but WITHOUT ANY WARRANTY; without even the implied warranty of
 #    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 #    GNU General Public License for more details.
-#
 #    You should have received a copy of the GNU General Public License
 #    along with this program; if not, write to the Free Software
 #    Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA
-#
 # Format of the file
-#
 # testname		testtype		directory
-#
 # The <testname> is the verilog file name minus an extension.
 sv_urandom_extra_arg_fail_2017 CE,-g2017,-s,main ivltests gold=sv_urandom_extra_arg_fail_2017.gold
 sv_urandom_extra_arg_fail_2023 CE,-g2023,-s,main ivltests gold=sv_urandom_extra_arg_fail_2023.gold
@@ -379,36 +349,22 @@ sv_checker_always_ff_blocking_fail_2017 CE,-g2017,-s,sv_checker_always_ff_blocki
 sv_checker_always_ff_blocking_fail_2023 CE,-g2023,-s,sv_checker_always_ff_blocking_fail ivltests gold=sv_checker_always_ff_blocking_fail_2023.gold
 sv_checker_always_ff_assignments normal,-g2017,-s,sv_checker_always_ff_assignments ivltests gold=sv_checker_always_ff_assignments.gold
 sv_checker_always_ff_assignments_2023 normal,-g2023,-s,sv_checker_always_ff_assignments ivltests gold=sv_checker_always_ff_assignments.gold
-#
 # The <testtype> can be one of the following:
-#
 # normal:  Normal results expected, i.e it should compile and execute
 #          producing at least a single line with PASSED.
-#
 # CO:      Compile Only - Compile the file to the default output type.
-#
 # CN:      Compile Null - Compile with the null target. Similar to CO.
-#
 # CE:      Compile with Errors - We EXPECT errors - we're checking
 #                                illegal syntax
-#
 # RE:      Runtime with Errors - We EXPECT errors - we're checking
-#                                illegal syntax
-#
 # EF:      Expected Fail - We EXPECT this test to fail - only use
 #                          with older versions of Icarus.
-#
 # TE:      Translation Error - We EXPECT the translated code to fail -
 #                              only supported in the vlog95 checker.
-#
 # NI:      Not implemented. Only use for version specific tests.
-#
 # <directory> is where the <testname>.v file is located.
-#
 # An optional fourth and fifth argument can be supplied.
-#
 # The fourth argument may be one of the following.
-#
 #   modulename                       - Defines the top level module
 #   gold=filename                    - Compare a gold file against the
 #                                      generated log file.
@@ -417,13 +373,9 @@ sv_checker_always_ff_assignments_2023 normal,-g2023,-s,sv_checker_always_ff_assi
 #                                      to appear in any order
 #   diff=filename1:filename2:skip_ln - Compare the two files for equality.
 #                                      Skip the first <skip_ln> lines or none.
-#
 # If a <modulename> is given you can supply a fifth argument for the
 # gold or diff commands.
-#
-
 sv_vcd_event_checkpoint_2017 normal,-g2017,-s,sv_vcd_event_checkpoint ivltests gold=sv_vcd_event_checkpoint_2017.gold
-
 always_comb		normal,-g2005-sv	ivltests
 sv_default_clocking_procedural_override normal,-g2017 ivltests gold=sv_default_clocking_procedural_override.gold
 always_comb_fail	CE,-g2005-sv		ivltests
@@ -636,7 +588,6 @@ display_bug		normal,-g2009		ivltests gold=display_bug.gold
 edge			normal,-g2009		ivltests
 enum_base_atom2		normal,-g2005-sv	ivltests
 enum_base_fail_array	CE,-g2005-sv		ivltests
-enum_base_fail_darray	CE,-g2005-sv		ivltests
 enum_base_fail_darray	CE,-g2005-sv		ivltests
 enum_base_fail_enum	CE,-g2005-sv		ivltests
 enum_base_fail_queue	CE,-g2005-sv		ivltests
@@ -1503,7 +1454,6 @@ sv_queue_class_member_lval1 normal,-g2012	ivltests
 sv_queue_class_concat_member1 normal,-g2012 ivltests
 sv_uarray_struct_pattern1 normal,-g2012	ivltests
 sv_class_static_assoc_string_literal1 normal,-g2012 ivltests
-
 br_gh175		normal,-g2012		ivltests
 br_gh307		normal,-g2012		ivltests
 br_gh390a		CE,-g2012		ivltests
@@ -1886,7 +1836,6 @@ sv_clocking_vif_vpi_write_fail RE,-g2012,-ssv_clocking_vif_vpi_write_fail,+CBIN=
 sv_clocking_nonconstant_output_skew_fail CE,-g2012,-ssv_clocking_nonconstant_output_skew_fail ivltests gold=sv_clocking_nonconstant_output_skew_fail.gold
 sv_clocking_output_nonlvalue_fail_2017 CE,-g2017,-ssv_clocking_output_nonlvalue_fail_2017 ivltests
 sv_clocking_output_nonlvalue_fail_2023 CE,-g2023,-ssv_clocking_output_nonlvalue_fail_2023 ivltests
-
 # Clocking-output/continuous-driver identity; 2023 pairs are in regress-vvp.list
 sv_interface_class_nested_ordinary_2017 CE,-g2017,-s,top ivltests
 sv_interface_class_nested_ordinary_2023 normal,-g2023,-s,top ivltests gold=sv_interface_class_nested_ordinary_2023-legacy.gold
@@ -2827,7 +2776,6 @@ sv_param_class_virtual_override_tlm normal,-g2012 ivltests gold=sv_param_class_v
 sv_randomization_builtin_method_override_fail CE,-g2012 ivltests gold=sv_randomization_builtin_method_override_fail.gold
 sv_randomization_builtin_method_override_adversarial_fail CE,-g2012 ivltests gold=sv_randomization_builtin_method_override_adversarial_fail.gold
 sv_randomization_builtin_method_override_multiroot_fail CE,-g2012 ivltests gold=sv_randomization_builtin_method_override_multiroot_fail.gold
-
 # IEEE declaration grammar and unpacked-struct member qualifiers
 issue1468_unpacked_struct_net normal,-g2017,-sissue1468_unpacked_struct_net ivltests gold=issue1468_unpacked_struct_net.gold
 sv_unpacked_struct_ports normal,-g2017,-ssv_unpacked_struct_ports ivltests gold=sv_unpacked_struct_ports.gold
@@ -2848,7 +2796,6 @@ sv_struct_member_randomization normal,-g2012 ivltests gold=sv_struct_member_rand
 sv_struct_member_random_qualifier_fail CE,-g2012 ivltests gold=sv_struct_member_random_qualifier_fail.gold
 sv_struct_member_random_unsupported_fail normal,-g2017 ivltests gold=sv_struct_member_random_unsupported_fail.gold
 sv_struct_member_random_unsupported_fail_2023 normal,-g2023 ivltests gold=sv_struct_member_random_unsupported_fail.gold
-
 # Static randomized property storage
 sv_static_rand_value_storage normal,-g2012 ivltests gold=sv_static_rand_value_storage.gold
 sv_static_rand_typed_storage normal,-g2012 ivltests gold=sv_static_rand_typed_storage.gold
@@ -2859,7 +2806,6 @@ sv_static_rand_unsat_copy_mode normal,-g2012 ivltests gold=sv_static_rand_unsat_
 sv_rand_mode_nested_class_property normal,-g2012 ivltests gold=sv_rand_mode_nested_class_property.gold
 sv_rand_mode_static_inheritance_specialization normal,-g2012 ivltests gold=sv_rand_mode_static_inheritance_specialization.gold
 sv_param_value_forward_compound_identity normal,-g2012 ivltests gold=sv_param_value_forward_compound_identity.gold
-
 # IEEE 1800-2017 randc transaction semantics
 sv_copy_base_handle_derived normal,-g2017 ivltests gold=sv_copy_base_handle_derived.gold
 sv_randc_txn_unsat_history normal,-g2012 ivltests gold=sv_randc_txn_unsat_history.gold
@@ -2887,7 +2833,6 @@ sv_constraint_darray_size_nonrand_order_fail CE,-g2012 ivltests gold=sv_constrai
 sv_randc_txn_unique_fail CE,-g2012 ivltests gold=sv_randc_txn_unique_fail.gold
 sv_randc_container_cycles normal,-g2012 ivltests gold=sv_randc_container_cycles.gold
 sv_randc_container_transactions normal,-g2012 ivltests gold=sv_randc_container_transactions.gold
-
 # Fixed-unpacked-array rand_mode and independent randc leaf state
 sv_randc_fixed_array_modes normal,-g2012 ivltests gold=sv_randc_fixed_array_modes.gold
 sv_static_constraint_mode normal,-g2017,-s,test ivltests gold=sv_static_constraint_mode.gold
@@ -2903,19 +2848,15 @@ sv_static_rand_mode_dynamic_indexing normal,-g2012 ivltests gold=sv_static_rand_
 sv_rand_mode_dynamic_whole_query_fail CE,-g2012 ivltests gold=sv_rand_mode_dynamic_whole_query_fail.gold
 sv_rand_mode_fixed_array_query_fail_2017 CE,-g2017 ivltests gold=sv_rand_mode_fixed_array_query_fail_2017.gold
 sv_rand_mode_fixed_array_query_fail_2023 CE,-g2023 ivltests gold=sv_rand_mode_fixed_array_query_fail_2023.gold
-
 # Randc constraint qualifier provenance (strict Slang differential polarity)
 sv_randc_constraint_provenance normal,-g2012 ivltests gold=sv_randc_constraint_provenance.gold
 sv_randc_constraint_provenance_fail CE,-g2012 ivltests gold=sv_randc_constraint_provenance_fail.gold
-
 # IEEE 1800-2017 associative-array integral key contexts and traversal refs
 sv_assoc_integral_key_context normal,-g2012 ivltests gold=sv_assoc_integral_key_context.gold
 sv_assoc_traversal_key_type_fail CE,-g2012 ivltests gold=sv_assoc_traversal_key_type_fail.gold
-
 # IEEE 1800-2017 sequential statement labels and matching end labels
 sv_statement_label_seq normal,-g2012 ivltests gold=sv_statement_label_seq.gold
 sv_statement_label_seq_fail CE,-g2012 ivltests gold=sv_statement_label_seq_fail.gold
-
 # IEEE 1800-2017 parallel statement labels and conditional event controls
 sv_statement_label_parallel normal,-g2012 ivltests gold=sv_statement_label_parallel.gold
 sv_statement_label_parallel_fail CE,-g2012 ivltests gold=sv_statement_label_parallel_fail.gold
@@ -2923,31 +2864,24 @@ sv_statement_labels_2017 normal,-g2017,-s,main ivltests gold=sv_statement_labels
 sv_statement_labels_2023 normal,-g2023,-s,main ivltests gold=sv_statement_labels.gold
 sv_event_conditional normal,-g2012 ivltests gold=sv_event_conditional.gold
 sv_event_conditional_fail CE,-g2012 ivltests gold=sv_event_conditional_fail.gold
-
 # IEEE 1800-2017 unpacked-array assignment-pattern arity
 sv_struct_array_flat_pattern_fail CE,-g2012 ivltests gold=sv_struct_array_flat_pattern_fail.gold
-
 # IEEE 1800-2017 parenthesized blocking assignment expressions
 sv_assignment_expression normal,-g2012 ivltests gold=sv_assignment_expression.gold
 sv_assignment_expression_unparenthesized_fail CE,-g2012 ivltests gold=sv_assignment_expression_unparenthesized_fail.gold
 sv_assignment_expression_select_fail CE,-g2012 ivltests gold=sv_assignment_expression_select_fail.gold
-
 # IEEE 1800-2017 string-literal conversion to unpacked byte arrays
 sv_byte_array_string normal,-g2012 ivltests gold=sv_byte_array_string.gold
 sv_byte_array_string_fail CE,-g2012 ivltests gold=sv_byte_array_string_fail.gold
-
 # IEEE 1800-2017 postfix selects on concatenation expressions
 sv_concat_postfix_select normal,-g2012 ivltests gold=sv_concat_postfix_select.gold
 sv_concat_postfix_select_ascending_fail CE,-g2012 ivltests gold=sv_concat_postfix_select_ascending_fail.gold
 sv_concat_postfix_select_queue_element normal,-g2012 ivltests
 sv_concat_postfix_select_queue_operand_fail CE,-g2012 ivltests gold=sv_concat_postfix_select_queue_operand_fail.gold
-
 # VVP atomic initial delivery for ordinary and strength-aware concatenations
 sv_concat_initial_port_delivery normal,-g2012,-ssv_concat_initial_port_delivery ivltests gold=sv_concat_initial_port_delivery.gold
-
 # IEEE 1800-2017 qualified if statements
 sv_quality_if normal,-g2012 ivltests gold=sv_quality_if.gold
-
 # IEEE 1800-2017 unpacked and tagged union runtime semantics
 issue2544_union_percent_p_2017 normal,-g2017 ivltests gold=issue2544_union_percent_p-legacy.gold
 issue2544_union_percent_p_2023 normal,-g2023 ivltests gold=issue2544_union_percent_p-legacy.gold
@@ -2958,17 +2892,14 @@ sv_union_tagged_inactive_read_fail RE,-g2012 ivltests gold=sv_union_tagged_inact
 sv_soft_packed_union_2023 normal,-g2023 ivltests gold=sv_soft_packed_union.gold
 sv_soft_packed_union_2017 CE,-g2017 ivltests
 sv_soft_packed_union_bad_member_2023 CE,-g2023 ivltests
-
 # IEEE 1800-2017 pattern matching
 sv_pattern_matching_structured normal,-g2012 ivltests gold=sv_pattern_matching_structured.gold
 sv_pattern_matching_invalid_fail CE,-g2012 ivltests gold=sv_pattern_matching_invalid_fail.gold
 sv_pattern_matching_duplicate_fail CE,-g2012 ivltests gold=sv_pattern_matching_duplicate_fail.gold
 issue1500_nested_tagged_pattern normal,-g2017 ivltests gold=issue1500_nested_tagged_pattern.gold
-
 # IEEE 1800-2017 assignment-pattern replication and keyed forms
 sv_assignment_pattern_keys_replication normal,-g2012 ivltests gold=sv_assignment_pattern_keys_replication.gold
 sv_assignment_pattern_keys_fail CE,-g2012 ivltests gold=sv_assignment_pattern_keys_fail.gold
-
 # IEEE 1800-2017 interface classes and required generic-class actuals
 sv_interface_class_runtime normal,-g2012 ivltests gold=sv_interface_class_runtime.gold
 sv_interface_class_lexical_boundary normal,-g2012 ivltests gold=sv_interface_class_lexical_boundary.gold
@@ -2987,7 +2918,6 @@ sv_interface_class_relation_fail CE,-g2012 ivltests gold=sv_interface_class_rela
 sv_interface_class_qualifier_fail CE,-g2012 ivltests gold=sv_interface_class_qualifier_fail.gold
 sv_interface_class_nonvirtual_method_fail CE,-g2012 ivltests gold=sv_interface_class_nonvirtual_method_fail.gold
 sv_package_param_interface_relations normal,-g2012 ivltests gold=sv_package_param_interface_relations.gold
-
 # IEEE 1800-2017 6.6.7 user-defined nettypes and 6.6.8 interconnect
 issue435_class_resolver_2017 normal,-g2017,-s,issue435_class_resolver ivltests gold=issue435_class_resolver.gold
 issue435_class_resolver_2023 normal,-g2023,-s,issue435_class_resolver ivltests gold=issue435_class_resolver.gold
@@ -3017,7 +2947,6 @@ sv_interconnect_reference_fail CE,-g2012 ivltests gold=sv_interconnect_reference
 sv_interconnect_variable_fail CE,-g2012 ivltests gold=sv_interconnect_variable_fail.gold
 sv_interconnect_udnt_conflict_fail CE,-g2012 ivltests gold=sv_interconnect_udnt_conflict_fail.gold
 sv_interconnect_unresolved_fail CE,-g2012 ivltests gold=sv_interconnect_unresolved_fail.gold
-
 # IEEE 1800-2017 compilation units without module roots
 sv_rootless_compilation_unit normal,-g2012 ivltests gold=sv_rootless_compilation_unit.gold
 sv_empty_compilation_unit normal,-g2012 ivltests gold=sv_empty_compilation_unit.gold
@@ -3026,7 +2955,6 @@ sv_rootless_randsequence_undeclared_fail CE,-g2012 ivltests gold=sv_rootless_ran
 sv_rootless_extern_constraint_missing_fail CE,-g2012 ivltests gold=sv_rootless_extern_constraint_missing_fail.gold
 sv_rootless_explicit_top_fail CE,-g2012,-s,missing_root ivltests gold=sv_rootless_explicit_top_fail.gold
 sv_rootless_verilog_fail CE,-g2005 ivltests gold=sv_rootless_verilog_fail.gold
-
 # IEEE 1800-2023 EVCD port dumping and controls
 sv_dumpports_runtime normal,-g2012 ivltests gold=sv_dumpports_runtime.gold
 issue3820_2017 normal,-g2017,-s,issue3820 ivltests gold=issue3820-vvp-stdout.gold
@@ -3045,14 +2973,11 @@ sv_dumpports_limit_args_fail RE,-g2012 ivltests gold=sv_dumpports_limit_args_fai
 sv_dumpports_duplicate_scope_fail RE,-g2012 ivltests gold=sv_dumpports_duplicate_scope_fail.gold
 sv_dumpports_duplicate_file_fail RE,-g2012 ivltests gold=sv_dumpports_duplicate_file_fail.gold
 sv_dumpports_late_fail RE,-g2012 ivltests gold=sv_dumpports_late_fail.gold
-
 # IEEE 1800-2017/2023 §21.7.5: unpacked structures are fork scopes in VCD.
 sv_vcd_unpacked_struct_2017 normal,-g2017,-s,sv_vcd_unpacked_struct_2017 ivltests gold=sv_vcd_unpacked_struct_2017.gold
 sv_vcd_unpacked_struct_2023 normal,-g2023,-s,sv_vcd_unpacked_struct_2023 ivltests gold=sv_vcd_unpacked_struct_2023.gold
-
 # $finish drains already-scheduled work but event controls do not re-spawn it
 sv_finish_event_rearm normal,-g2012 ivltests gold=sv_finish_event_rearm.gold
-
 # IEEE 1800-2017 unbounded parameters and code-coverage access functions
 issue2903_unpacked_struct_member_ca normal,-g2017,-s,top ivltests gold=issue2903_unpacked_struct_member_ca-legacy.gold
 sv_ch20_isunbounded normal,-g2012 ivltests gold=sv_ch20_isunbounded.gold
@@ -3068,11 +2993,9 @@ sv_struct_pattern_member_context_width_2023 normal,-g2023,-s,main ivltests gold=
 sv_ch20_coverage normal,-g2012 ivltests gold=sv_ch20_coverage.gold
 sv_ch20_coverage_bad_domain normal,-g2012 ivltests gold=sv_ch20_coverage_bad_domain.gold
 sv_ch20_coverage_call_fail CE,-g2012 ivltests gold=sv_ch20_coverage_call_fail.gold
-
 # Bounded reclamation of completed zero-time named-block activations
 sv_vthread_zero_time_callf_reclaim normal,-g2012 ivltests gold=sv_vthread_zero_time_callf_reclaim.gold
 sv_vthread_zero_time_named_reclaim normal,-g2012 ivltests gold=sv_vthread_zero_time_named_reclaim.gold
-
 # IEEE 1800-2017 10.3.3 net declaration delays and 23.3.3.7 port dominance
 issue1754_net_output_variable_pull_2017 normal,-g2017 ivltests gold=issue1754_net_output_variable_pull.gold
 issue1754_net_output_variable_pull_2023 normal,-g2023 ivltests gold=issue1754_net_output_variable_pull.gold
@@ -3086,7 +3009,6 @@ sv_net_decl_delay_strength normal,-g2012 ivltests gold=sv_net_decl_delay_strengt
 sv_net_decl_delay_wide normal,-g2012 ivltests gold=sv_net_decl_delay_wide.gold
 sv_net_decl_delay_invalid_expr_fail CE,-g2012 ivltests gold=sv_net_decl_delay_invalid_expr_fail.gold
 sv_net_decl_delay_port_inline_fail CE,-g2012 ivltests gold=sv_net_decl_delay_port_inline_fail.gold
-
 # IEEE 1800-2017/2023 13.4.3/13.4.4 function fork boundary and deferred side effects
 sv_const_function_fork_fail_2017 CE,-g2017 ivltests gold=sv_const_function_fork_fail_2017.gold
 sv_const_function_fork_fail_2023 CE,-g2023 ivltests gold=sv_const_function_fork_fail_2023.gold
@@ -3105,10 +3027,8 @@ sv_function_background_always_fork_ok_2023 normal,-g2023,-I./ivltests ivltests g
 sv_function_deferred_final_context_fail_2017 RE,-g2017,-I./ivltests ivltests gold=sv_function_deferred_final_context_fail.gold
 sv_function_deferred_final_context_fail_2023 RE,-g2023,-I./ivltests ivltests gold=sv_function_deferred_final_context_fail.gold
 sv_function_immediate_event_contassign_ok normal,-g2012 ivltests gold=sv_function_immediate_event_contassign_ok.gold
-
 # IEEE 1800-2017 11.8.1 binary operand contextual sizing
 sv_binary_self_determined_operand_width normal,-g2012 ivltests gold=sv_binary_self_determined_operand_width.gold
-
 # Typed fixed-array read-port event sensitivity
 sv_array_port_string_event normal,-g2012,-ssv_array_port_string_event ivltests gold=sv_array_port_string_event.gold
 sv_array_port_object_event normal,-g2012,-ssv_array_port_object_event ivltests gold=sv_array_port_object_event.gold
@@ -3116,14 +3036,12 @@ sv_ansi_event_port_2017 normal,-g2017,-s,sv_ansi_event_port ivltests gold=sv_ans
 sv_ansi_event_port_2023 normal,-g2023,-s,sv_ansi_event_port ivltests gold=sv_ansi_event_port_2023.gold
 sv_checker_event_formal_2017 normal,-g2017,-s,sv_checker_event_formal ivltests gold=sv_checker_event_formal_2017.gold
 sv_checker_event_formal_2023 normal,-g2023,-s,sv_checker_event_formal ivltests gold=sv_checker_event_formal_2023.gold
-
 # IEEE 1800-2023 7.6/23.3.3.5 interface-port array shape and order
 sv_instance_array_unpacked_port normal,-g2017 ivltests gold=sv_instance_array_unpacked_port.gold
 sv_interface_port_array_direction_methods normal,-g2012,-ssv_interface_port_array_direction_methods ivltests gold=sv_interface_port_array_direction_methods.gold
 sv_interface_port_array_shape_fail CE,-g2012,-ssv_interface_port_array_shape_fail ivltests gold=sv_interface_port_array_shape_fail.gold
 sv_interface_port_array_forwarded_shape_fail CE,-g2012,-ssv_interface_port_array_forwarded_shape_fail ivltests gold=sv_interface_port_array_forwarded_shape_fail.gold
 sv_interface_port_array_copyback_task normal,-g2012,-ssv_interface_port_array_copyback_task ivltests gold=sv_interface_port_array_copyback_task.gold
-
 # IEEE 1800-2017 fixed unpacked arrays of queue-valued class properties
 sv_class_fixed_array_container_property normal,-g2012 ivltests gold=sv_class_fixed_array_container_property.gold
 sv_class_fixed_array_container_packed_select_oob normal,-g2012 ivltests gold=sv_class_fixed_array_container_packed_select_oob.gold
@@ -3140,7 +3058,6 @@ sv_signal_struct_fixed_array_container_fail CE,-g2012 ivltests gold=sv_signal_st
 sv_class_fixed_array_container_outer_read normal,-g2012 ivltests gold=sv_class_fixed_array_container_outer_read.gold
 sv_class_fixed_array_container_slice_lvalue_fail CE,-g2012 ivltests gold=sv_class_fixed_array_container_slice_lvalue_fail.gold
 sv_class_struct_nested_fixed_array_container_fail CE,-g2012 ivltests gold=sv_class_struct_nested_fixed_array_container_fail.gold
-
 # IEEE 1800-2017 interface/modport member binding through synthesis
 synth_interface_member_top_port CO,-g2012,-ssynth_interface_member_top_port ivltests
 synth_compound_assignment_carrier normal,-g2012 ivltests
@@ -3152,7 +3069,6 @@ synth_parameterized_interface_member_array normal,-g2012,-ssynth_parameterized_i
 synth_parameterized_interface_selected_instance normal,-g2012,-ssynth_parameterized_interface_selected_instance ivltests gold=synth_parameterized_interface_selected_instance.gold
 synth_forwarded_parameterized_interface_array normal,-g2012,-ssynth_forwarded_parameterized_interface_array ivltests gold=synth_forwarded_parameterized_interface_array.gold
 sv_synth_integral_member_lvalue normal,-g2012 ivltests gold=sv_synth_integral_member_lvalue.gold
-
 # Cancellable resource waits (IEEE 1800-2017 9.7, 15.3, 15.4): a
 # mailbox/semaphore/process::await waiter killed by `disable fork' must be
 # unlinked from the wait queue instead of being woken as a freed thread.
@@ -3164,7 +3080,6 @@ sv_resource_wait_normal_wake normal,-g2012 ivltests gold=sv_resource_wait_normal
 sv_process_await_resource_wait normal,-g2012 ivltests gold=sv_process_await_resource_wait.gold
 sv_resource_wait_sync_nested normal,-g2012 ivltests gold=sv_resource_wait_sync_nested.gold
 sv_process_kill_join_reducer normal,-g2012 ivltests gold=sv_process_kill_join_reducer.gold
-
 # Explicit automatic declarations in an otherwise static subroutine (IEEE
 # 1800-2023 6.21/13.3.1): per-call storage without changing static locals.
 sv_static_task_explicit_auto_darray normal,-g2012 ivltests gold=sv_static_task_explicit_auto_darray.gold
@@ -3173,7 +3088,6 @@ sv_subroutine_init_before_fork normal,-g2012 ivltests gold=sv_subroutine_init_be
 sv_vif_mixed_lifetime_call_frame normal,-g2012 ivltests gold=sv_vif_mixed_lifetime_call_frame.gold
 sv_explicit_static_fixed_array_force_release normal,-g2012 ivltests gold=sv_explicit_static_fixed_array_force_release.gold
 sv_static_task_auto_array_port_context normal,-g2012 ivltests gold=sv_static_task_auto_array_port_context.gold
-
 # IEEE 1800-2017 9.4.2/9.4.3 class-property event controls and waits
 sv_class_property_always_comb_mutation normal,-g2012,-ssv_class_property_always_comb_mutation ivltests gold=sv_class_property_always_comb_mutation.gold
 sv_class_property_event_value_change normal,-g2012,-ssv_class_property_event_value_change ivltests gold=sv_class_property_event_value_change.gold
@@ -3201,7 +3115,6 @@ sv_class_property_mixed_wait_value_change normal,-g2012,-ssv_class_property_mixe
 sv_class_property_wait_method_receiver normal,-g2012,-ssv_class_property_wait_method_receiver ivltests gold=sv_class_property_wait_method_receiver.gold
 sv_class_assoc_object_property_wait normal,-g2012,-ssv_class_assoc_object_property_wait ivltests gold=sv_class_assoc_object_property_wait.gold
 sv_class_assoc_object_property_event normal,-g2012,-ssv_class_assoc_object_property_event ivltests gold=sv_class_assoc_object_property_event.gold
-
 # IEEE 1800-2017/2023 7.6 destination-kind preservation plus the narrow
 # OpenTitan/VCS cross-kind bit/logic container-assignment extension.
 sv_queue_darray_state_compat normal,-g2017,-gcommercial-unsafe ivltests gold=sv_queue_darray_state_compat.gold
@@ -3274,7 +3187,6 @@ sv_container_explicit_cast_fail CE,-g2017,-ssv_container_explicit_cast_fail ivlt
 sv_container_explicit_cast_fail_2023 CE,-g2023,-ssv_container_explicit_cast_fail ivltests gold=sv_container_explicit_cast_fail.gold
 sv_container_explicit_cast_fail_reverse CE,-g2017,-ssv_container_explicit_cast_fail_reverse ivltests gold=sv_container_explicit_cast_fail_reverse.gold
 sv_container_explicit_cast_fail_reverse_2023 CE,-g2023,-ssv_container_explicit_cast_fail_reverse ivltests gold=sv_container_explicit_cast_fail_reverse.gold
-
 # Pure always_comb fixed-point wake coalescing and observable-waiter boundaries
 sv_always_comb_fixed_point normal,-g2012,-ssv_always_comb_fixed_point ivltests gold=sv_always_comb_fixed_point.gold
 sv_variable_input_port_signedness normal,-g2017,-ssv_variable_input_port_signedness ivltests
@@ -3282,7 +3194,6 @@ sv_variable_input_port_signedness_2023 normal,-g2023,-ssv_variable_input_port_si
 sv_always_comb_named_fixed_point normal,-g2012,-ssv_always_comb_named_fixed_point ivltests gold=sv_always_comb_named_fixed_point.gold
 sv_always_comb_observer_visibility normal,-g2012,-ssv_always_comb_observer_visibility ivltests gold=sv_always_comb_observer_visibility.gold
 sv_always_comb_assertion_action_visibility normal,-g2012,-ssv_always_comb_assertion_action_visibility ivltests gold=sv_always_comb_assertion_action_visibility.gold
-
 # IEEE 1800-2017/2023 25.9 and 13.4.1 value-returning virtual-interface
 # function dispatch, null receivers, and typed discarded results. The final
 # pair also pins 9.2.2.2.1 always_comb sensitivity through an interface-port
@@ -3324,7 +3235,6 @@ sv_interface_port_forward_onehop normal,-g2017,-s,sv_interface_port_forward_oneh
 sv_interface_port_forward_onehop_2023 normal,-g2023,-s,sv_interface_port_forward_onehop ivltests gold=sv_interface_port_forward_chain.gold
 sv_interface_port_forward_null RE,-g2017,-s,sv_interface_port_forward_null ivltests gold=sv_interface_port_forward_null.gold
 sv_interface_port_forward_null_2023 RE,-g2023,-s,sv_interface_port_forward_null ivltests gold=sv_interface_port_forward_null.gold
-
 # IEEE 1800-2017/2023 25.8/25.9 parameter-specialized virtual-interface
 # members, method dispatch, assignment/comparison identity, modports, and null.
 sv_vif_parameter_specialization_members normal,-g2017,-s,sv_vif_parameter_specialization_members ivltests gold=sv_vif_parameter_specialization_members.gold
@@ -3527,7 +3437,6 @@ sv_randomize_member_container_modes normal,-g2017,-s,main ivltests gold=sv_rando
 sv_randomize_member_container_modes_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_member_container_modes.gold
 sv_randomize_member_nested_hooks normal,-g2017,-s,main ivltests gold=sv_randomize_member_nested_hooks.gold
 sv_randomize_member_nested_hooks_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_member_nested_hooks.gold
-
 # Simultaneous global constraints and priority.
 sv_randomize_global_domain normal,-g2017,-s,main ivltests gold=sv_randomize_global_domain.gold
 sv_randomize_global_domain_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_domain.gold
@@ -3552,7 +3461,6 @@ sv_rand_object_array_resize_2017 normal,-g2017,-s,test ivltests gold=sv_rand_obj
 sv_rand_object_array_resize_2023 normal,-g2023,-s,test ivltests gold=sv_rand_object_array_resize.gold
 sv_randomize_global_cycle_soft_priority normal,-g2017,-s,main ivltests gold=sv_randomize_global_cycle_soft_priority.gold
 sv_randomize_global_cycle_soft_priority_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_cycle_soft_priority.gold
-
 # Bounded joint sampling and constraint prototype identity.
 sv_randomize_global_uniform normal,-g2017,-s,main ivltests gold=sv_randomize_global_uniform.gold
 sv_randomize_global_uniform_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_uniform.gold
@@ -3572,17 +3480,14 @@ sv_constraint_prototype_block_collision_fail CE,-g2017,-s,main ivltests gold=sv_
 sv_constraint_prototype_block_collision_fail_2023 CE,-g2023,-s,main ivltests gold=sv_constraint_prototype_block_collision_fail.gold
 sv_constraint_explicit_prototype_block_collision_fail CE,-g2017,-s,main ivltests gold=sv_constraint_explicit_prototype_block_collision_fail.gold
 sv_constraint_explicit_prototype_block_collision_fail_2023 CE,-g2023,-s,main ivltests gold=sv_constraint_explicit_prototype_block_collision_fail.gold
-
 # Joint randc history admission and deferred container rollback.
 sv_randomize_global_history_fail normal,-g2017,-s,main ivltests gold=sv_randomize_global_history_fail.gold
 sv_randomize_global_history_fail_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_history_fail.gold
 sv_randomize_global_container_history normal,-g2017,-s,main ivltests gold=sv_randomize_global_container_history.gold
 sv_randomize_global_container_history_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_container_history.gold
-
 # Queue cyclic history width and fixed-word boundary.
 sv_randomize_global_queue_fail normal,-g2017,-s,main ivltests gold=sv_randomize_global_queue_fail.gold
 sv_randomize_global_queue_fail_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_queue_fail.gold
-
 # Scope randomization of one local queue: exact sizing and explicit limits.
 sv_scope_randomize_local_queue_exact normal,-g2017,-s,test ivltests gold=sv_scope_randomize_local_queue_exact.gold
 sv_scope_randomize_local_queue_exact_2023 normal,-g2023,-s,test ivltests gold=sv_scope_randomize_local_queue_exact.gold
@@ -3592,7 +3497,6 @@ sv_scope_randomize_local_queue_unsupported normal,-g2017,-s,test ivltests gold=s
 sv_scope_randomize_local_queue_unsupported_2023 normal,-g2023,-s,test ivltests gold=sv_scope_randomize_local_queue_unsupported-legacy.gold
 sv_scope_randomize_local_queue_open_ended_size normal,-g2017,-s,test ivltests gold=sv_scope_randomize_local_queue_open_ended_size.gold
 sv_scope_randomize_local_queue_open_ended_size_2023 normal,-g2023,-s,test ivltests gold=sv_scope_randomize_local_queue_open_ended_size.gold
-
 # Typed handle identity and IEEE constraint guards.
 sv_constraint_handle_identity normal,-g2017,-s,main ivltests gold=sv_constraint_handle_identity.gold
 sv_constraint_handle_identity_2023 normal,-g2023,-s,main ivltests gold=sv_constraint_handle_identity.gold
@@ -3650,10 +3554,8 @@ sv_randomize_nested_dist_cross_object_2017 normal,-g2017,-s,main ivltests gold=s
 sv_randomize_nested_dist_cross_object_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_nested_dist_cross_object.gold
 sv_randomize_global_components_fail normal,-g2017,-s,main ivltests gold=sv_randomize_global_components_fail.gold
 sv_randomize_global_components_fail_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_components_fail.gold
-
 sv_fork_function_children normal,-g2017,-s,main ivltests gold=sv_fork_function_children.gold
 sv_fork_function_children_2023 normal,-g2023,-s,main ivltests gold=sv_fork_function_children.gold
-
 sv_fork_null_child normal,-g2017,-s,main ivltests gold=sv_fork_null_child.gold
 sv_fork_null_child_2023 normal,-g2023,-s,main ivltests gold=sv_fork_null_child.gold
 sv_wait_fork_excludes_descendants_2017 normal,-g2017,-s,main ivltests gold=sv_wait_fork_excludes_descendants.gold
@@ -3666,7 +3568,6 @@ sv_fork_empty_child normal,-g2017,-s,main ivltests gold=sv_fork_empty_child.gold
 sv_fork_empty_child_2023 normal,-g2023,-s,main ivltests gold=sv_fork_empty_child.gold
 sv_fork_deferred_null_action normal,-g2017,-s,main ivltests gold=sv_fork_deferred_null_action.gold
 sv_fork_deferred_null_action_2023 normal,-g2023,-s,main ivltests gold=sv_fork_deferred_null_action.gold
-
 sv_fork_singleton_process normal,-g2017 ivltests gold=sv_fork_singleton_process.gold
 sv_fork_singleton_process_2023 normal,-g2023 ivltests gold=sv_fork_singleton_process.gold
 sv_fork_singleton_control normal,-g2017 ivltests gold=sv_fork_singleton_control.gold
@@ -3865,7 +3766,6 @@ sv_covergroup_type_population_cross normal,-g2017 ivltests gold=sv_covergroup_ty
 sv_covergroup_type_population_cross_2023 normal,-g2023 ivltests gold=sv_covergroup_type_population_cross.gold
 sv_covergroup_type_population_modes normal,-g2017 ivltests gold=sv_covergroup_type_population_modes.gold
 sv_covergroup_type_population_modes_2023 normal,-g2023 ivltests gold=sv_covergroup_type_population_modes.gold
-
 sv_ustruct_queue_defaults normal,-g2017 ivltests gold=sv_ustruct_queue_defaults.gold
 sv_ustruct_queue_defaults_2023 normal,-g2023 ivltests gold=sv_ustruct_queue_defaults.gold
 sv_ustruct_queue_defaults_array_boundary_fail normal,-g2017 ivltests gold=sv_ustruct_queue_defaults_array_boundary_fail.gold
@@ -3880,7 +3780,6 @@ sv_ustruct_queue_defaults_shape_boundary_fail CE,-g2017 ivltests gold=sv_ustruct
 sv_ustruct_queue_defaults_shape_boundary_fail_2023 CE,-g2023 ivltests gold=sv_ustruct_queue_defaults_shape_boundary_fail.gold
 sv_ustruct_queue_defaults_shapes normal,-g2017 ivltests gold=sv_ustruct_queue_defaults_shapes.gold
 sv_ustruct_queue_defaults_shapes_2023 normal,-g2023 ivltests gold=sv_ustruct_queue_defaults_shapes.gold
-
 sv_queue_last_lvalue normal,-g2017 ivltests gold=sv_queue_last_lvalue.gold
 sv_queue_last_lvalue_2023 normal,-g2023 ivltests gold=sv_queue_last_lvalue.gold
 sv_queue_last_lvalue_parts normal,-g2017 ivltests gold=sv_queue_last_lvalue_parts.gold
@@ -3989,22 +3888,16 @@ sv_const_handle_property_fail CE,-g2017,-s,sv_const_handle_property_fail ivltest
 sv_const_handle_property_fail_2023 CE,-g2023,-s,sv_const_handle_property_fail ivltests gold=sv_const_handle_property_fail.gold
 sv_const_value_member_fail CE,-g2017,-s,sv_const_value_member_fail ivltests gold=sv_const_value_member_fail.gold
 sv_const_value_member_fail_2023 CE,-g2023,-s,sv_const_value_member_fail ivltests gold=sv_const_value_member_fail.gold
-
 sv_property_compound_signed normal,-g2017,-s,sv_property_compound_signed ivltests gold=sv_property_compound_signed.gold
 sv_property_compound_signed_2023 normal,-g2023,-s,sv_property_compound_signed ivltests gold=sv_property_compound_signed.gold
-
 sv_compound_four_state_operand normal,-g2017,-s,sv_compound_four_state_operand ivltests gold=sv_compound_four_state_operand.gold
 sv_compound_four_state_operand_2023 normal,-g2023,-s,sv_compound_four_state_operand ivltests gold=sv_compound_four_state_operand.gold
-
 sv_compound_operation_width normal,-g2017,-s,sv_compound_operation_width ivltests gold=sv_compound_operation_width.gold
 sv_compound_operation_width_2023 normal,-g2023,-s,sv_compound_operation_width ivltests gold=sv_compound_operation_width.gold
-
 sv_captured_class_root_rebind normal,-g2017,-s,sv_captured_class_root_rebind ivltests gold=sv_captured_class_root_rebind.gold
 sv_captured_class_root_rebind_2023 normal,-g2023,-s,sv_captured_class_root_rebind ivltests gold=sv_captured_class_root_rebind.gold
-
 sv_darray_property_compound normal,-g2017,-s,sv_darray_property_compound ivltests gold=sv_darray_property_compound.gold
 sv_darray_property_compound_2023 normal,-g2023,-s,sv_darray_property_compound ivltests gold=sv_darray_property_compound.gold
-
 sv_process_state_type normal,-g2017 ivltests
 sv_process_state_type_2023 normal,-g2023 ivltests
 sv_process_state_type_fail CE,-g2017 ivltests gold=sv_process_state_type_fail.gold
@@ -4123,7 +4016,6 @@ sv_type_parameter_static_method_missing_fail CE,-g2017 ivltests
 sv_type_parameter_static_method_nonstatic_fail CE,-g2017 ivltests
 sv_type_parameter_static_method_nonclass_fail CE,-g2017 ivltests
 sv_type_parameter_static_method_static_context_fail CE,-g2017 ivltests
-
 # Function-valued constraints (IEEE 1800-2017 / 2023).
 sv_constraint_function_state_changes normal,-g2017,-s,test ivltests gold=sv_constraint_function_state_changes.gold
 sv_constraint_function_state_changes_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_function_state_changes.gold
@@ -4356,7 +4248,6 @@ sv_constraint_function_conditional_nested_handle normal,-g2017,-s,test ivltests 
 sv_constraint_function_conditional_nested_handle_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_function_conditional_nested_handle.gold
 sv_constraint_function_conditional_nested_scopes normal,-g2017,-s,test ivltests gold=sv_constraint_function_conditional_nested_scopes.gold
 sv_constraint_function_conditional_nested_scopes_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_function_conditional_nested_scopes.gold
-
 # Multidimensional selected-row reductions.
 sv_constraint_multiprefix_state normal,-g2017,-s,test ivltests gold=sv_constraint_multiprefix_state.gold
 sv_constraint_multiprefix_state_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_multiprefix_state.gold
@@ -4375,7 +4266,6 @@ sv_real_uarray_return_boundary normal,-g2017 ivltests gold=sv_real_uarray_return
 sv_real_uarray_return_boundary_2023 normal,-g2023 ivltests gold=sv_real_uarray_return_boundary.gold
 sv_string_uarray_return_boundary normal,-g2017 ivltests gold=sv_string_uarray_return_boundary.gold
 sv_string_uarray_return_boundary_2023 normal,-g2023 ivltests gold=sv_string_uarray_return_boundary.gold
-
 # Packed bit/part-select increment and decrement.
 sv_packed_select_incdec normal,-g2017,-s,sv_packed_select_incdec ivltests gold=sv_packed_select_incdec.gold
 sv_packed_select_incdec_2023 normal,-g2023,-s,sv_packed_select_incdec ivltests gold=sv_packed_select_incdec.gold
@@ -4385,7 +4275,6 @@ sv_packed_select_incdec_context normal,-g2017,-s,sv_packed_select_incdec_context
 sv_packed_select_incdec_context_2023 normal,-g2023,-s,sv_packed_select_incdec_context ivltests gold=sv_packed_select_incdec_context.gold
 sv_packed_select_incdec_fail CE,-g2017,-s,sv_packed_select_incdec_fail ivltests gold=sv_packed_select_incdec_fail.gold
 sv_packed_select_incdec_fail_2023 CE,-g2023,-s,sv_packed_select_incdec_fail ivltests gold=sv_packed_select_incdec_fail.gold
-
 # Packed selects within fixed unpacked-array words.
 sv_array_packed_select_incdec normal,-g2017,-s,sv_array_packed_select_incdec ivltests gold=sv_array_packed_select_incdec.gold
 sv_array_packed_select_incdec_2023 normal,-g2023,-s,sv_array_packed_select_incdec ivltests gold=sv_array_packed_select_incdec.gold
@@ -4395,7 +4284,6 @@ sv_array_packed_select_incdec_scopes normal,-g2017,-s,sv_array_packed_select_inc
 sv_array_packed_select_incdec_scopes_2023 normal,-g2023,-s,sv_array_packed_select_incdec_scopes ivltests gold=sv_array_packed_select_incdec_scopes.gold
 sv_array_packed_select_incdec_fail CE,-g2017,-s,sv_array_packed_select_incdec_fail ivltests gold=sv_array_packed_select_incdec_fail.gold
 sv_array_packed_select_incdec_fail_2023 CE,-g2023,-s,sv_array_packed_select_incdec_fail ivltests gold=sv_array_packed_select_incdec_fail.gold
-
 # Packed selects within scalar class properties.
 sv_class_packed_select_incdec normal,-g2017,-s,sv_class_packed_select_incdec ivltests gold=sv_class_packed_select_incdec.gold
 sv_class_packed_enum_property_index_2017 normal,-g2017,-s,sv_class_packed_enum_property_index ivltests gold=sv_class_packed_enum_property_index.gold
@@ -4438,7 +4326,6 @@ sv_restricted_type_parameter_enum_default_mismatch_2023 CE,-g2023,-s,test ivltes
 sv_restricted_type_parameters_reject_2017 CE,-g2017,-s,test ivltests
 sv_class_packed_select_incdec_fail CE,-g2017,-s,sv_class_packed_select_incdec_fail ivltests gold=sv_class_packed_select_incdec_fail.gold
 sv_class_packed_select_incdec_fail_2023 CE,-g2023,-s,sv_class_packed_select_incdec_fail ivltests gold=sv_class_packed_select_incdec_fail.gold
-
 # Packed selects within fixed-array class-property words.
 issue2486_class_property_packed_incdec_2017 normal,-g2017,-s,issue2486_class_property_packed_incdec ivltests gold=issue2486_class_property_packed_incdec.gold
 issue2486_class_property_packed_incdec_2023 normal,-g2023,-s,issue2486_class_property_packed_incdec ivltests gold=issue2486_class_property_packed_incdec.gold
@@ -4452,13 +4339,11 @@ sv_class_array_packed_incdec_context normal,-g2017,-s,sv_class_array_packed_incd
 sv_class_array_packed_incdec_context_2023 normal,-g2023,-s,sv_class_array_packed_incdec_context ivltests gold=sv_class_array_packed_incdec_context.gold
 sv_class_array_packed_incdec_fail CE,-g2017,-s,sv_class_array_packed_incdec_fail ivltests gold=sv_class_array_packed_incdec_fail.gold
 sv_class_array_packed_incdec_fail_2023 CE,-g2023,-s,sv_class_array_packed_incdec_fail ivltests gold=sv_class_array_packed_incdec_fail.gold
-
 # L72 constant-function string character evaluation
 sv_const_string_character normal,-g2017,-s,sv_const_string_character ivltests gold=sv_const_string_character.gold
 sv_const_string_character_2023 normal,-g2023,-s,sv_const_string_character ivltests gold=sv_const_string_character.gold
 sv_const_string_character_fail CE,-g2017,-s,sv_const_string_character_fail ivltests gold=sv_const_string_character_fail.gold
 sv_const_string_character_fail_2023 CE,-g2023,-s,sv_const_string_character_fail ivltests gold=sv_const_string_character_fail.gold
-
 # L71: nested packed increment/decrement
 sv_nested_packed_incdec normal,-g2017 ivltests gold=sv_nested_packed_incdec.gold
 sv_nested_packed_incdec_2023 normal,-g2023 ivltests gold=sv_nested_packed_incdec.gold
@@ -4466,7 +4351,6 @@ sv_nested_packed_incdec_bounds normal,-g2017 ivltests gold=sv_nested_packed_incd
 sv_nested_packed_incdec_bounds_2023 normal,-g2023 ivltests gold=sv_nested_packed_incdec_bounds.gold
 sv_nested_packed_incdec_fail CE,-g2017 ivltests gold=sv_nested_packed_incdec_fail.gold
 sv_nested_packed_incdec_fail_2023 CE,-g2023 ivltests gold=sv_nested_packed_incdec_fail.gold
-
 # L73: constant-function character writes
 sv_const_string_character_write normal,-g2017,-s,sv_const_string_character_write ivltests gold=sv_const_string_character_write.gold
 sv_const_string_character_write_2023 normal,-g2023,-s,sv_const_string_character_write ivltests gold=sv_const_string_character_write.gold
@@ -4482,7 +4366,6 @@ sv_const_string_character_write_mixed_fail CE,-g2017,-s,sv_const_string_characte
 sv_const_string_character_write_mixed_fail_2023 CE,-g2023,-s,sv_const_string_character_write_mixed_fail ivltests gold=sv_const_string_character_write_mixed_fail.gold
 sv_const_string_character_write_compound_const CO,-g2017,-tnull,-s,sv_const_string_character_write_compound_const ivltests
 sv_const_string_character_write_compound_const_2023 CO,-g2023,-tnull,-s,sv_const_string_character_write_compound_const ivltests
-
 # L74: runtime string character compound assignment
 sv_string_character_compound normal,-g2017 ivltests gold=sv_string_character_compound.gold
 sv_string_character_compound_2023 normal,-g2023 ivltests gold=sv_string_character_compound.gold
@@ -4490,7 +4373,6 @@ sv_string_character_compound_bounds normal,-g2017 ivltests gold=sv_string_charac
 sv_string_character_compound_bounds_2023 normal,-g2023 ivltests gold=sv_string_character_compound_bounds.gold
 sv_string_character_compound_fail CE,-g2017 ivltests gold=sv_string_character_compound_fail.gold
 sv_string_character_compound_fail_2023 CE,-g2023 ivltests gold=sv_string_character_compound_fail.gold
-
 # L75: scalar string-function-return character stores
 sv_string_return_character normal,-g2017 ivltests gold=sv_string_return_character.gold
 sv_string_return_character_2023 normal,-g2023 ivltests gold=sv_string_return_character.gold
@@ -4500,7 +4382,6 @@ sv_string_return_character_ops normal,-g2017 ivltests gold=sv_string_return_char
 sv_string_return_character_ops_2023 normal,-g2023 ivltests gold=sv_string_return_character_ops.gold
 sv_string_return_character_fail CE,-g2017 ivltests gold=sv_string_return_character_fail.gold
 sv_string_return_character_fail_2023 CE,-g2023 ivltests gold=sv_string_return_character_fail.gold
-
 # L76: constant-function string case conversion
 sv_const_string_toupper normal,-g2017,-s,sv_const_string_toupper ivltests gold=sv_const_string_toupper.gold
 sv_const_string_toupper_2023 normal,-g2023,-s,sv_const_string_toupper ivltests gold=sv_const_string_toupper.gold
@@ -4508,7 +4389,6 @@ sv_const_string_toupper_bounds normal,-g2017,-s,sv_const_string_toupper_bounds i
 sv_const_string_toupper_bounds_2023 normal,-g2023,-s,sv_const_string_toupper_bounds ivltests gold=sv_const_string_toupper_bounds.gold
 sv_const_string_toupper_fail CE,-g2017,-s,sv_const_string_toupper_fail ivltests gold=sv_const_string_toupper_fail.gold
 sv_const_string_toupper_fail_2023 CE,-g2023,-s,sv_const_string_toupper_fail ivltests gold=sv_const_string_toupper_fail.gold
-
 # L77 focused regressions
 sv_string_character_incdec normal,-g2017 ivltests gold=sv_string_character_incdec.gold
 sv_string_character_incdec_2023 normal,-g2023 ivltests gold=sv_string_character_incdec.gold
@@ -4518,7 +4398,6 @@ sv_string_character_incdec_fail CE,-g2017 ivltests gold=sv_string_character_incd
 sv_string_character_incdec_fail_2023 CE,-g2023 ivltests gold=sv_string_character_incdec_fail.gold
 sv_string_character_incdec_bounds normal,-g2017 ivltests gold=sv_string_character_incdec_bounds.gold
 sv_string_character_incdec_bounds_2023 normal,-g2023 ivltests gold=sv_string_character_incdec_bounds.gold
-
 # L78 focused regressions
 sv_const_string_comparison normal,-g2017,-s,sv_const_string_comparison ivltests gold=sv_const_string_comparison.gold
 sv_const_string_comparison_2023 normal,-g2023,-s,sv_const_string_comparison ivltests gold=sv_const_string_comparison.gold
@@ -4526,7 +4405,6 @@ sv_const_string_comparison_bounds normal,-g2017,-s,sv_const_string_comparison_bo
 sv_const_string_comparison_bounds_2023 normal,-g2023,-s,sv_const_string_comparison_bounds ivltests gold=sv_const_string_comparison_bounds.gold
 sv_const_string_comparison_fail CE,-g2017,-s,sv_const_string_comparison_fail ivltests gold=sv_const_string_comparison_fail.gold
 sv_const_string_comparison_fail_2023 CE,-g2023,-s,sv_const_string_comparison_fail ivltests gold=sv_const_string_comparison_fail.gold
-
 # L79 focused regressions
 sv_array_string_character_store normal,-g2017 ivltests gold=sv_array_string_character_store.gold
 sv_array_string_character_store_2023 normal,-g2023 ivltests gold=sv_array_string_character_store.gold
@@ -4534,7 +4412,6 @@ sv_array_string_character_store_bounds normal,-g2017 ivltests gold=sv_array_stri
 sv_array_string_character_store_bounds_2023 normal,-g2023 ivltests gold=sv_array_string_character_store_bounds.gold
 sv_array_string_character_store_fail CE,-g2017 ivltests gold=sv_array_string_character_store_fail.gold
 sv_array_string_character_store_fail_2023 CE,-g2023 ivltests gold=sv_array_string_character_store_fail.gold
-
 # L80 focused regressions
 sv_const_string_substr normal,-g2017,-s,sv_const_string_substr ivltests gold=sv_const_string_substr.gold
 sv_const_string_substr_2023 normal,-g2023,-s,sv_const_string_substr ivltests gold=sv_const_string_substr.gold
@@ -4542,7 +4419,6 @@ sv_const_string_substr_bounds normal,-g2017,-s,sv_const_string_substr_bounds ivl
 sv_const_string_substr_bounds_2023 normal,-g2023,-s,sv_const_string_substr_bounds ivltests gold=sv_const_string_substr_bounds.gold
 sv_const_string_substr_fail CE,-g2017,-s,sv_const_string_substr_fail ivltests gold=sv_const_string_substr_fail.gold
 sv_const_string_substr_fail_2023 CE,-g2023,-s,sv_const_string_substr_fail ivltests gold=sv_const_string_substr_fail.gold
-
 # L81 focused regressions
 sv_array_string_character_compound normal,-g2017 ivltests gold=sv_array_string_character_compound.gold
 sv_array_string_character_compound_2023 normal,-g2023 ivltests gold=sv_array_string_character_compound.gold
@@ -4552,7 +4428,6 @@ sv_array_string_character_compound_bounds normal,-g2017 ivltests gold=sv_array_s
 sv_array_string_character_compound_bounds_2023 normal,-g2023 ivltests gold=sv_array_string_character_compound_bounds.gold
 sv_array_string_character_compound_fail CE,-g2017 ivltests gold=sv_array_string_character_compound_fail.gold
 sv_array_string_character_compound_fail_2023 CE,-g2023 ivltests gold=sv_array_string_character_compound_fail.gold
-
 # L82 focused regressions
 sv_const_string_integer normal,-g2017,-s,sv_const_string_integer ivltests gold=sv_const_string_integer.gold
 sv_const_string_integer_2023 normal,-g2023,-s,sv_const_string_integer ivltests gold=sv_const_string_integer.gold
@@ -4560,7 +4435,6 @@ sv_const_string_integer_bounds normal,-g2017,-s,sv_const_string_integer_bounds i
 sv_const_string_integer_bounds_2023 normal,-g2023,-s,sv_const_string_integer_bounds ivltests gold=sv_const_string_integer_bounds.gold
 sv_const_string_integer_fail CE,-g2017,-s,sv_const_string_integer_fail ivltests gold=sv_const_string_integer_fail.gold
 sv_const_string_integer_fail_2023 CE,-g2023,-s,sv_const_string_integer_fail ivltests gold=sv_const_string_integer_fail.gold
-
 # L83 focused regressions
 sv_array_string_character_incdec normal,-g2017 ivltests gold=sv_array_string_character_incdec.gold
 sv_array_string_character_incdec_2023 normal,-g2023 ivltests gold=sv_array_string_character_incdec.gold
@@ -4574,7 +4448,6 @@ sv_udnt_port_alias normal,-g2017,-s,sv_udnt_port_alias ivltests gold=sv_udnt_por
 sv_udnt_port_alias_2023 normal,-g2023,-s,sv_udnt_port_alias ivltests gold=sv_udnt_port_alias.gold
 sv_array_string_character_incdec_return_fail CE,-g2017 ivltests gold=sv_array_string_character_incdec_return_fail.gold
 sv_array_string_character_incdec_return_fail_2023 CE,-g2023 ivltests gold=sv_array_string_character_incdec_return_fail.gold
-
 # L84 focused regressions
 sv_const_string_character_incdec normal,-g2017,-s,sv_const_string_character_incdec ivltests gold=sv_const_string_character_incdec.gold
 sv_const_string_character_incdec_2023 normal,-g2023,-s,sv_const_string_character_incdec ivltests gold=sv_const_string_character_incdec.gold
@@ -4602,7 +4475,6 @@ sv_randomize_joint_element_order_fail normal,-g2017,-gcommercial-unsafe ivltests
 sv_randomize_joint_element_order_fail_2023 normal,-g2023,-gcommercial-unsafe ivltests gold=sv_randomize_joint_element_order_fail.gold
 sv_randomize_joint_element_order_oob_fail CE,-g2017 ivltests gold=sv_randomize_joint_element_order_oob_fail.gold
 sv_randomize_joint_element_order_oob_fail_2023 CE,-g2023 ivltests gold=sv_randomize_joint_element_order_oob_fail.gold
-
 # L88: selected dynamic-array ordering
 sv_randomize_joint_dynamic_element_order normal,-g2017 ivltests gold=sv_randomize_joint_dynamic_element_order.gold
 sv_randomize_joint_dynamic_element_order_2023 normal,-g2023 ivltests gold=sv_randomize_joint_dynamic_element_order.gold
@@ -4614,7 +4486,6 @@ sv_randomize_joint_dynamic_element_order_fail normal,-g2017 ivltests gold=sv_ran
 sv_randomize_joint_dynamic_element_order_fail_2023 normal,-g2023 ivltests gold=sv_randomize_joint_dynamic_element_order_fail.gold
 sv_randomize_joint_dynamic_element_order_nonrandom_fail CE,-g2017 ivltests gold=sv_randomize_joint_dynamic_element_order_nonrandom_fail.gold
 sv_randomize_joint_dynamic_element_order_nonrandom_fail_2023 CE,-g2023 ivltests gold=sv_randomize_joint_dynamic_element_order_nonrandom_fail.gold
-
 # L89: selected queue ordering
 sv_randomize_joint_queue_element_order normal,-g2017 ivltests gold=sv_randomize_joint_queue_element_order.gold
 sv_randomize_joint_queue_element_order_2023 normal,-g2023 ivltests gold=sv_randomize_joint_queue_element_order.gold
@@ -4628,7 +4499,6 @@ sv_randomize_joint_queue_element_order_nonrandom_fail CE,-g2017 ivltests gold=sv
 sv_randomize_joint_queue_element_order_nonrandom_fail_2023 CE,-g2023 ivltests gold=sv_randomize_joint_queue_element_order_nonrandom_fail.gold
 sv_randomize_joint_power_two_component normal,-g2017 ivltests gold=sv_randomize_joint_power_two_component_legacy.gold
 sv_randomize_joint_power_two_component_2023 normal,-g2023 ivltests gold=sv_randomize_joint_power_two_component_legacy.gold
-
 # L86: bounded multiclock antecedent parent semantics
 sv_assert_multiclock_bounded_antecedent normal,-g2017 ivltests
 sv_assert_multiclock_bounded_antecedent_2023 normal,-g2023 ivltests
@@ -4676,7 +4546,6 @@ sv_assert_multiclock_bounded_antecedent_unsupported_unbounded CE,-g2017 ivltests
 sv_assert_multiclock_bounded_antecedent_unsupported_unbounded_2023 CE,-g2023 ivltests gold=sv_assert_multiclock_bounded_antecedent_unsupported_unbounded_2023.gold
 sv_assert_multiclock_bounded_antecedent_backlog normal,-g2017 ivltests gold=sv_assert_multiclock_bounded_antecedent_backlog.gold
 sv_assert_multiclock_bounded_antecedent_backlog_2023 normal,-g2023 ivltests gold=sv_assert_multiclock_bounded_antecedent_backlog_2023.gold
-
 # L91 finite Boolean multiclock repetition
 issue1395_empty_only_nonoverlap normal,-g2017 ivltests gold=issue1395_empty_only_nonoverlap.gold
 issue1395_empty_only_nonoverlap_2023 normal,-g2023 ivltests gold=issue1395_empty_only_nonoverlap.gold
@@ -4712,7 +4581,6 @@ sv_assert_multiclock_boolean_repeat_mixed_prefix_coincident normal,-g2017 ivltes
 sv_assert_multiclock_boolean_repeat_mixed_prefix_coincident_2023 normal,-g2023 ivltests
 sv_assert_multiclock_boolean_repeat_paused_backlog normal,-g2017 ivltests
 sv_assert_multiclock_boolean_repeat_paused_backlog_2023 normal,-g2023 ivltests
-
 # L90 enum container packed selects
 sv_class_enum_container_packed_select normal,-g2017 ivltests gold=sv_class_enum_container_packed_select.gold
 sv_class_enum_container_packed_select_2023 normal,-g2023 ivltests gold=sv_class_enum_container_packed_select.gold
@@ -4730,16 +4598,13 @@ sv_elab_task_fatal_undef_arg_fail CE,-g2012 ivltests gold=sv_elab_task_fatal_und
 sv_static_qualifier_module_task_fail CE,-g2012 ivltests gold=sv_static_qualifier_module_task_fail.gold
 # DD-035: selected local assignments preserve ordered read-modify-write values.
 sv_sva_match_item_selected_lhs normal,-g2017 ivltests gold=sv_sva_match_item_selected_lhs.gold
-
 # DD-039 chained leading cycle delay fix
 sv_sva_chained_leading_cycle_delay normal,-g2012 ivltests
-
 # DD-040 foreach selected-prefix into an associative array
 sv_foreach_selected_prefix_assoc normal,-g2012 ivltests
 sv_foreach_undotted_selected_prefix_fail CE,-g2012 ivltests gold=sv_foreach_undotted_selected_prefix_fail.gold
 sv_foreach_nested_assoc_no_selector normal,-g2012 ivltests
 sv_foreach_selected_prefix_static_array normal,-g2012 ivltests
-
 # L92 fixed multiclock assertion control
 sv_assert_multiclock_fixed_control_off normal,-g2017 ivltests
 sv_assert_multiclock_fixed_control_off_2023 normal,-g2023 ivltests
@@ -4771,7 +4636,6 @@ sv_assert_multiclock_disable_edge_boundaries normal,-g2017 ivltests
 sv_assert_multiclock_disable_edge_boundaries_2023 normal,-g2023 ivltests
 sv_assert_multiclock_disable_branch_unsupported CE,-g2017 ivltests gold=sv_assert_multiclock_disable_branch_unsupported.gold
 sv_assert_multiclock_disable_branch_unsupported_2023 CE,-g2023 ivltests gold=sv_assert_multiclock_disable_branch_unsupported_2023.gold
-
 sv_const_string_format normal,-g2017 ivltests gold=sv_const_string_format.gold
 sv_const_string_format_2023 normal,-g2023 ivltests gold=sv_const_string_format.gold
 sv_const_string_format_fail CE,-g2017,-s,sv_const_string_format_fail ivltests gold=sv_const_string_format_fail.gold
@@ -4782,7 +4646,6 @@ issue730_string_toa_2017 normal,-g2017,-s,issue730_string_toa ivltests gold=issu
 issue730_string_toa_2023 normal,-g2023,-s,issue730_string_toa ivltests gold=issue730_string_toa.gold
 sv_const_string_real_format_argument_fail CE,-g2017,-s,sv_const_string_real_format_argument_fail ivltests gold=sv_const_string_real_format_argument_fail.gold
 sv_const_string_real_format_argument_fail_2023 CE,-g2023,-s,sv_const_string_real_format_argument_fail ivltests gold=sv_const_string_real_format_argument_fail.gold
-
 sv_const_string_putc normal,-g2017 ivltests gold=sv_const_string_putc.gold
 sv_const_string_putc_2023 normal,-g2023 ivltests gold=sv_const_string_putc.gold
 sv_const_string_putc_fail CE,-g2017,-s,sv_const_string_putc_fail ivltests gold=sv_const_string_putc_fail.gold
@@ -4791,7 +4654,6 @@ sv_const_string_putc_argument_fail CE,-g2017,-s,sv_const_string_putc_argument_fa
 sv_const_string_putc_argument_fail_2023 CE,-g2023,-s,sv_const_string_putc_argument_fail ivltests gold=sv_const_string_putc_argument_fail.gold
 sv_const_string_putc_character_fail CE,-g2017,-s,sv_const_string_putc_character_fail ivltests gold=sv_const_string_putc_character_fail.gold
 sv_const_string_putc_character_fail_2023 CE,-g2023,-s,sv_const_string_putc_character_fail ivltests gold=sv_const_string_putc_character_fail.gold
-
 sv_assert_multiclock_group_repeat normal,-g2017 ivltests
 sv_assert_multiclock_group_repeat_2023 normal,-g2023 ivltests
 sv_assert_multiclock_group_repeat_64tick_bound normal,-g2017 ivltests
@@ -4850,11 +4712,9 @@ sv_assert_multiclock_group_repeat_zero_then_concat0 CE,-g2017 ivltests
 sv_assert_multiclock_group_repeat_zero_then_concat0_2023 CE,-g2023 ivltests
 sv_assert_multiclock_group_repeat_zero_trailing normal,-g2017 ivltests
 sv_assert_multiclock_group_repeat_zero_trailing_2023 normal,-g2023 ivltests
-
 sv_assert_multiclock_variable_antecedent_2012 normal,-g2012 ivltests gold=sv_assert_multiclock_variable_antecedent.gold
 sv_assert_multiclock_variable_antecedent normal,-g2017 ivltests gold=sv_assert_multiclock_variable_antecedent.gold
 sv_assert_multiclock_variable_antecedent_2023 normal,-g2023 ivltests gold=sv_assert_multiclock_variable_antecedent.gold
-
 # L96 constant-function formal legality
 sv_const_function_formal normal,-g2017 ivltests gold=sv_const_function_formal.gold
 sv_const_function_formal_2023 normal,-g2023 ivltests gold=sv_const_function_formal.gold
@@ -4866,7 +4726,6 @@ sv_const_function_formal_ref_fail CE,-g2017,-s,sv_const_function_formal_ref_fail
 sv_const_function_formal_ref_fail_2023 CE,-g2023,-s,sv_const_function_formal_ref_fail ivltests gold=sv_const_function_formal_ref_fail.gold
 sv_const_function_formal_const_ref_fail CE,-g2017,-s,sv_const_function_formal_const_ref_fail ivltests gold=sv_const_function_formal_const_ref_fail.gold
 sv_const_function_formal_const_ref_fail_2023 CE,-g2023,-s,sv_const_function_formal_const_ref_fail ivltests gold=sv_const_function_formal_const_ref_fail.gold
-
 # L98 generated-function constant legality
 sv_const_function_generate normal,-g2017 ivltests gold=sv_const_function_generate.gold
 sv_const_function_generate_2023 normal,-g2023 ivltests gold=sv_const_function_generate.gold
@@ -4878,7 +4737,6 @@ sv_const_function_generate_for_fail CE,-g2017,-s,sv_const_function_generate_for_
 sv_const_function_generate_for_fail_2023 CE,-g2023,-s,sv_const_function_generate_for_fail ivltests gold=sv_const_function_generate_for_fail.gold
 sv_const_function_generate_cached_fail CE,-g2017,-s,sv_const_function_generate_cached_fail ivltests gold=sv_const_function_generate_cached_fail.gold
 sv_const_function_generate_cached_fail_2023 CE,-g2023,-s,sv_const_function_generate_cached_fail ivltests gold=sv_const_function_generate_cached_fail.gold
-
 # L97 nested finite whole-sequence groups
 sv_assert_nested_group_exact normal,-g2017 ivltests
 sv_assert_nested_group_exact_2023 normal,-g2023 ivltests
@@ -4908,7 +4766,6 @@ sv_assert_nested_group_unbounded_fail CE,-g2017 ivltests
 sv_assert_nested_group_unbounded_fail_2023 CE,-g2023 ivltests
 sv_assert_nested_group_sameclock normal,-g2017 ivltests
 sv_assert_nested_group_sameclock_2023 normal,-g2023 ivltests
-
 # L99 fixed string-array methods
 sv_const_string_array_method normal,-g2017,-s,sv_const_string_array_method ivltests gold=sv_const_string_array_method.gold
 sv_const_string_array_method_2023 normal,-g2023,-s,sv_const_string_array_method ivltests gold=sv_const_string_array_method.gold
@@ -4920,7 +4777,6 @@ sv_const_string_array_method_argument_fail CE,-g2017,-s,sv_const_string_array_me
 sv_const_string_array_method_argument_fail_2023 CE,-g2023,-s,sv_const_string_array_method_argument_fail ivltests gold=sv_const_string_array_method_argument_fail_2023.gold
 sv_const_string_array_method_external_fail CE,-g2017,-s,sv_const_string_array_method_external_fail ivltests gold=sv_const_string_array_method_external_fail.gold
 sv_const_string_array_method_external_fail_2023 CE,-g2023,-s,sv_const_string_array_method_external_fail ivltests gold=sv_const_string_array_method_external_fail_2023.gold
-
 # L100 finite multiclock consequence alternatives
 sv_assert_multiclock_consequence_nfa_late normal,-g2017,-gassertions ivltests gold=sv_assert_multiclock_consequence_nfa_late.gold
 sv_assert_multiclock_consequence_nfa_late_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_consequence_nfa_late_2023.gold
@@ -4952,7 +4808,6 @@ sv_assert_multiclock_consequence_nfa_reverse_order normal,-g2017,-gassertions iv
 sv_assert_multiclock_consequence_nfa_reverse_order_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_consequence_nfa_reverse_order_2023.gold
 sv_assert_multiclock_consequence_nfa_depth65_fail CE,-g2017,-gassertions ivltests gold=sv_assert_multiclock_consequence_nfa_depth65_fail.gold
 sv_assert_multiclock_consequence_nfa_depth65_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_consequence_nfa_depth65_fail_2023.gold
-
 # L102 plain multiclock finite consequences
 sv_assert_plain_multiclock_consequence_nfa_late normal,-g2017,-gassertions ivltests gold=sv_assert_plain_multiclock_consequence_nfa_late.gold
 sv_assert_plain_multiclock_consequence_nfa_late_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_consequence_nfa_late_2023.gold
@@ -4984,7 +4839,6 @@ sv_assert_plain_multiclock_consequence_nfa_disable normal,-g2017,-gassertions iv
 sv_assert_plain_multiclock_consequence_nfa_disable_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_consequence_nfa_disable_2023.gold
 sv_assert_plain_multiclock_consequence_nfa_unbounded_fail CE,-g2017,-gassertions ivltests gold=sv_assert_plain_multiclock_consequence_nfa_unbounded_fail.gold
 sv_assert_plain_multiclock_consequence_nfa_unbounded_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_consequence_nfa_unbounded_fail_2023.gold
-
 # L101 Constant fixed-array string-character increment
 sv_const_array_string_character_incdec normal,-g2017,-s,sv_const_array_string_character_incdec ivltests gold=sv_const_array_string_character_incdec.gold
 sv_const_array_string_character_incdec_2023 normal,-g2023,-s,sv_const_array_string_character_incdec ivltests gold=sv_const_array_string_character_incdec.gold
@@ -4996,7 +4850,6 @@ sv_const_array_string_character_incdec_fail CE,-g2017,-s,sv_const_array_string_c
 sv_const_array_string_character_incdec_fail_2023 CE,-g2023,-s,sv_const_array_string_character_incdec_fail ivltests gold=sv_const_array_string_character_incdec_fail_2023.gold
 sv_const_array_string_character_incdec_readonly_fail CE,-g2017,-s,sv_const_array_string_character_incdec_readonly_fail ivltests gold=sv_const_array_string_character_incdec_readonly_fail.gold
 sv_const_array_string_character_incdec_readonly_fail_2023 CE,-g2023,-s,sv_const_array_string_character_incdec_readonly_fail ivltests gold=sv_const_array_string_character_incdec_readonly_fail_2023.gold
-
 # L103 Plain multiclock ranged first-clock prefixes
 sv_assert_plain_multiclock_ranged_prefix_late_success normal,-g2017,-gassertions ivltests gold=sv_assert_plain_multiclock_ranged_prefix_late_success.gold
 sv_assert_plain_multiclock_ranged_prefix_late_success_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_ranged_prefix_late_success_2023.gold
@@ -5026,7 +4879,6 @@ sv_assert_plain_multiclock_ranged_prefix_depth64 normal,-g2017,-gassertions ivlt
 sv_assert_plain_multiclock_ranged_prefix_depth64_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_ranged_prefix_depth64_2023.gold
 sv_assert_plain_multiclock_ranged_prefix_fixed_suffix normal,-g2017,-gassertions ivltests gold=sv_assert_plain_multiclock_ranged_prefix_fixed_suffix.gold
 sv_assert_plain_multiclock_ranged_prefix_fixed_suffix_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_plain_multiclock_ranged_prefix_fixed_suffix_2023.gold
-
 # L104 constant mixed equality
 sv_const_mixed_equality normal,-g2017,-s,sv_const_mixed_equality ivltests gold=sv_const_mixed_equality.gold
 sv_const_mixed_equality_2023 normal,-g2023,-s,sv_const_mixed_equality ivltests gold=sv_const_mixed_equality.gold
@@ -5036,7 +4888,6 @@ sv_const_mixed_equality_strings normal,-g2017,-s,sv_const_mixed_equality_strings
 sv_const_mixed_equality_strings_2023 normal,-g2023,-s,sv_const_mixed_equality_strings ivltests gold=sv_const_mixed_equality_strings.gold
 sv_const_mixed_equality_fail CE,-g2017,-s,sv_const_mixed_equality_fail ivltests gold=sv_const_mixed_equality_fail.gold
 sv_const_mixed_equality_fail_2023 CE,-g2023,-s,sv_const_mixed_equality_fail ivltests gold=sv_const_mixed_equality_fail_2023.gold
-
 # L105 nonlocal constant-function values
 sv_const_nonlocal_static_package_scalar_initialized CE,-g2017 ivltests gold=sv_const_nonlocal_static_package_scalar_initialized.gold
 sv_const_nonlocal_static_package_scalar_initialized_2023 CE,-g2023 ivltests gold=sv_const_nonlocal_static_package_scalar_initialized_2023.gold
@@ -5056,7 +4907,6 @@ sv_const_nonlocal_static_legal_locals_parameters normal,-g2017 ivltests gold=sv_
 sv_const_nonlocal_static_legal_locals_parameters_2023 normal,-g2023 ivltests gold=sv_const_nonlocal_static_legal_locals_parameters_2023.gold
 sv_const_nonlocal_static_runtime_state normal,-g2017 ivltests gold=sv_const_nonlocal_static_runtime_state.gold
 sv_const_nonlocal_static_runtime_state_2023 normal,-g2023 ivltests gold=sv_const_nonlocal_static_runtime_state_2023.gold
-
 # September20 cross-with repairs
 sv_covergroup_cross_with_range_values normal,-g2017 ivltests gold=sv_covergroup_cross_with_range_values.gold
 sv_covergroup_cross_with_range_values_2023 normal,-g2023 ivltests gold=sv_covergroup_cross_with_range_values.gold
@@ -5064,7 +4914,6 @@ sv_covergroup_cross_with_value_limit normal,-g2017 ivltests gold=sv_covergroup_c
 sv_covergroup_cross_with_value_limit_2023 normal,-g2023 ivltests gold=sv_covergroup_cross_with_value_limit.gold
 sv_covergroup_cross_with_value_limit_fail CE,-g2017 ivltests gold=sv_covergroup_cross_with_value_limit_fail.gold
 sv_covergroup_cross_with_value_limit_fail_2023 CE,-g2023 ivltests gold=sv_covergroup_cross_with_value_limit_fail.gold
-
 # September20 selected-prefix validation and evaluation
 sv_constraint_foreach_selector_unknown CE,-g2017,-s,main ivltests gold=sv_constraint_foreach_selector_unknown.gold
 sv_constraint_foreach_selector_unknown_2023 CE,-g2023,-s,main ivltests gold=sv_constraint_foreach_selector_unknown.gold
@@ -5078,7 +4927,6 @@ sv_foreach_selector_unresolved CE,-g2017,-s,main ivltests gold=sv_foreach_select
 sv_foreach_selector_unresolved_2023 CE,-g2023,-s,main ivltests gold=sv_foreach_selector_unresolved.gold
 sv_foreach_selector_real CE,-g2017,-s,main ivltests gold=sv_foreach_selector_real.gold
 sv_foreach_selector_real_2023 CE,-g2023,-s,main ivltests gold=sv_foreach_selector_real.gold
-
 # Recursive cross with predicates, IEEE 1800-2017 and 2023.
 sv_covergroup_cross_recursive_with normal,-g2017 ivltests gold=sv_covergroup_cross_recursive_with.gold
 sv_covergroup_cross_recursive_with_2023 normal,-g2023 ivltests gold=sv_covergroup_cross_recursive_with.gold
@@ -5100,11 +4948,9 @@ sv_covergroup_cross_wildcard_with normal,-g2017 ivltests gold=sv_covergroup_cros
 sv_covergroup_cross_wildcard_with_2023 normal,-g2023,-I./ivltests ivltests gold=sv_covergroup_cross_wildcard_with.gold
 sv_covergroup_wildcard_transition normal,-g2017 ivltests
 sv_covergroup_wildcard_transition_2023 normal,-g2023,-I./ivltests ivltests
-
 # Grouped explicitly clocked implication consequents.
 sv_assert_grouped_clocked_consequent normal,-g2017 ivltests gold=sv_assert_grouped_clocked_consequent.gold
 sv_assert_grouped_clocked_consequent_2023 normal,-g2023 ivltests gold=sv_assert_grouped_clocked_consequent.gold
-
 # Variable row assignment: snapshots and invalid indices.
 sv_variable_row_assignment normal,-g2017 ivltests gold=sv_variable_row_assignment.gold
 sv_variable_row_assignment_2023 normal,-g2023 ivltests gold=sv_variable_row_assignment.gold
@@ -5118,7 +4964,6 @@ sv_variable_row_loop normal,-g2017 ivltests gold=sv_variable_row_loop.gold
 sv_variable_row_loop_2023 normal,-g2023 ivltests gold=sv_variable_row_loop.gold
 sv_variable_row_shape_fail CE,-g2017 ivltests gold=sv_variable_row_shape_fail.gold
 sv_variable_row_shape_fail_2023 CE,-g2023 ivltests gold=sv_variable_row_shape_fail.gold
-
 # DD044 state-selected fixed arrays, paired editions.
 sv_constraint_state_selected_fixed_array normal,-g2017 ivltests gold=sv_constraint_state_selected_fixed_array.gold
 sv_constraint_state_selected_fixed_array_2023 normal,-g2023 ivltests gold=sv_constraint_state_selected_fixed_array.gold
@@ -5135,7 +4980,6 @@ issue3925_real_unique_2017 CE,-g2017,-s,test ivltests gold=issue3925_real_unique
 issue3925_real_unique_2023 normal,-g2023,-s,test ivltests gold=issue3925_real_unique_2023.gold
 sv_constraint_two_state_x_index_error normal,-g2017 ivltests gold=sv_constraint_two_state_x_index_error.gold
 sv_constraint_two_state_x_index_error_2023 normal,-g2023 ivltests gold=sv_constraint_two_state_x_index_error.gold
-
 # Integral constraint casts and self-determined index contexts
 sv_cast_exact_width_solver normal,-g2017 ivltests gold=sv_cast_exact_width_solver.gold
 sv_cast_exact_width_solver_2023 normal,-g2023 ivltests gold=sv_cast_exact_width_solver.gold
@@ -5163,7 +5007,6 @@ sv_constraint_integral_cast_state_fail normal,-g2017 ivltests gold=sv_constraint
 sv_constraint_integral_cast_state_fail_2023 normal,-g2023 ivltests gold=sv_constraint_integral_cast_state_fail.gold
 sv_constraint_cast_fixed_index normal,-g2017 ivltests gold=sv_constraint_cast_fixed_index.gold
 sv_constraint_cast_fixed_index_2023 normal,-g2023 ivltests gold=sv_constraint_cast_fixed_index.gold
-
 # Coupled multiple-distribution sampling
 sv_randomize_joint_multiple_dist normal,-g2017 ivltests gold=sv_randomize_joint_multiple_dist.gold
 sv_randomize_joint_multiple_dist_2023 normal,-g2023 ivltests gold=sv_randomize_joint_multiple_dist.gold
@@ -5171,13 +5014,11 @@ sv_randomize_joint_multiple_dist_fail normal,-g2017 ivltests gold=sv_randomize_j
 sv_randomize_joint_multiple_dist_fail_2023 normal,-g2023 ivltests gold=sv_randomize_joint_multiple_dist_fail.gold
 sv_enum_next_xz_constraint_2017 normal,-g2017 ivltests gold=sv_enum_next_xz_constraint.gold
 sv_enum_next_xz_constraint_2023 normal,-g2023 ivltests gold=sv_enum_next_xz_constraint.gold
-
 # Inside common types and unsupported container widths
 sv_constraint_cast_inside_global_common normal,-g2017 ivltests gold=sv_constraint_cast_inside_global_common.gold
 sv_constraint_cast_inside_global_common_2023 normal,-g2023 ivltests gold=sv_constraint_cast_inside_global_common.gold
 sv_constraint_inside_wide_class_fail CE,-g2017 ivltests gold=sv_constraint_inside_wide_class_fail.gold
 sv_constraint_inside_wide_class_fail_2023 CE,-g2023 ivltests gold=sv_constraint_inside_wide_class_fail.gold
-
 sv_constraint_cast_inside_queue_state normal,-g2017 ivltests gold=sv_constraint_cast_inside_queue_state.gold
 sv_constraint_cast_inside_queue_state_2023 normal,-g2023 ivltests gold=sv_constraint_cast_inside_queue_state.gold
 sv_constraint_cast_inside_scope_queue_state normal,-g2017 ivltests gold=sv_constraint_cast_inside_scope_queue_state.gold
@@ -5186,7 +5027,6 @@ sv_constraint_inside_queue_state normal,-g2017 ivltests gold=sv_constraint_insid
 sv_constraint_inside_queue_state_2023 normal,-g2023 ivltests gold=sv_constraint_inside_queue_state.gold
 sv_constraint_inside_scope_queue_state normal,-g2017 ivltests gold=sv_constraint_inside_scope_queue_state.gold
 sv_constraint_inside_scope_queue_state_2023 normal,-g2023 ivltests gold=sv_constraint_inside_scope_queue_state.gold
-
 synth_pending_nba_case_default normal,-g2017,-S ivltests gold=synth_pending_nba_case_default.gold
 synth_pending_nba_case_default_2023 normal,-g2023,-S ivltests gold=synth_pending_nba_case_default.gold
 synth_pending_nba_case_no_match normal,-g2017,-S ivltests gold=synth_pending_nba_case_no_match.gold
@@ -5215,7 +5055,6 @@ synth_pending_nba_blocking-overwrite-boundary normal,-g2017,-S ivltests gold=syn
 synth_pending_nba_blocking-overwrite-boundary_2023 normal,-g2023,-S ivltests gold=synth_pending_nba_blocking-overwrite-boundary.gold
 synth_pending_nba_blocking-overwrite-packed-boundary normal,-g2017,-S ivltests gold=synth_pending_nba_blocking-overwrite-packed-boundary.gold
 synth_pending_nba_blocking-overwrite-packed-boundary_2023 normal,-g2023,-S ivltests gold=synth_pending_nba_blocking-overwrite-packed-boundary.gold
-
 sv_wide_word_positive_oob normal,-g2017 ivltests gold=sv_wide_word_positive_oob.gold
 sv_wide_word_positive_oob_2023 normal,-g2023 ivltests gold=sv_wide_word_positive_oob.gold
 sv_wide_word_positive_oob_synth normal,-g2017,-S ivltests gold=sv_wide_word_positive_oob_synth.gold
@@ -5234,10 +5073,8 @@ sv_unowned_unpacked_word_initialization_synth normal,-g2017,-S ivltests gold=sv_
 sv_unowned_unpacked_word_initialization_synth_2023 normal,-g2023,-S ivltests gold=sv_unowned_unpacked_word_initialization_synth.gold
 sv_word_part_selector_once normal,-g2017 ivltests gold=sv_word_part_selector_once.gold
 sv_word_part_selector_once_2023 normal,-g2023 ivltests gold=sv_word_part_selector_once.gold
-
 sv_uarray_invalid_row_mixed_driver normal,-g2017 ivltests gold=sv_uarray_invalid_row_mixed_driver.gold
 sv_uarray_invalid_row_mixed_driver_2023 normal,-g2023 ivltests gold=sv_uarray_invalid_row_mixed_driver.gold
-
 dffsynth4_2017 normal,-S,-g2017 ivltests
 dffsynth4_2023 normal,-S,-g2023 ivltests
 sv_constraint_object_method_receiver normal,-g2017,-s,test ivltests gold=sv_constraint_object_method_receiver.gold
@@ -5254,7 +5091,6 @@ issue1233_signed_x_bitwise_2017 normal,-g2017,-s,main ivltests gold=issue1233_si
 issue1233_signed_x_bitwise_2023 normal,-g2023,-s,main ivltests gold=issue1233_signed_x_bitwise_2023.gold
 sv_enum_bare_num_string_fail CE,-g2017,-s,test ivltests gold=sv_enum_bare_num_string_fail.gold
 sv_enum_bare_num_string_fail_2023 CE,-g2023,-s,test ivltests gold=sv_enum_bare_num_string_fail.gold
-
 sv_covergroup_signed_ranges normal,-g2017,-s,test ivltests gold=sv_covergroup_signed_ranges.gold
 sv_covergroup_signed_ranges_2023 normal,-g2023,-s,test ivltests gold=sv_covergroup_signed_ranges.gold
 sv_covergroup_array_default_bins_2017 normal,-g2017,-s,test ivltests gold=sv_covergroup_array_default_bins.gold
@@ -5282,12 +5118,10 @@ sv_covergroup_signed_range_cap normal,-g2017,-s,test ivltests
 sv_covergroup_signed_range_cap_2023 normal,-g2023,-s,test ivltests
 sv_constraint_divmod_zero normal,-g2017 ivltests gold=sv_constraint_divmod_zero.gold
 sv_constraint_divmod_zero_2023 normal,-g2023 ivltests gold=sv_constraint_divmod_zero.gold
-
 sv_randomize_joint_ordered_randc normal,-g2017 ivltests gold=sv_randomize_joint_ordered_randc.gold
 sv_randomize_joint_ordered_randc_2023 normal,-g2023 ivltests gold=sv_randomize_joint_ordered_randc.gold
 sv_randomize_joint_ordered_randc_fail normal,-g2017 ivltests gold=sv_randomize_joint_ordered_randc_fail.gold
 sv_randomize_joint_ordered_randc_fail_2023 normal,-g2023 ivltests gold=sv_randomize_joint_ordered_randc_fail.gold
-
 # Application foundation: directional ports, strings, compound events, randc distributions.
 sv_continuous_string normal,-g2017,-s,test ivltests gold=sv_continuous_string.gold
 sv_continuous_string_dynamic normal,-g2017,-s,test ivltests gold=sv_continuous_string_dynamic.gold
@@ -5408,7 +5242,6 @@ sv_event_nba_vif_active_null_fail RE,-g2017 ivltests gold=sv_event_nba_vif_activ
 sv_event_nba_vif_active_null_fail_2023 RE,-g2023 ivltests gold=sv_event_nba_vif_active_null_fail_2023.gold
 sv_event_renba_boolean_coalescing normal,-g2017 ivltests gold=sv_event_renba_boolean_coalescing.gold
 sv_event_renba_boolean_coalescing_2023 normal,-g2023 ivltests gold=sv_event_renba_boolean_coalescing_2023.gold
-
 # Selected fixed unpacked-struct member-array constraints and activation (IEEE 18)
 sv_struct_array_constraint normal,-g2017 ivltests gold=sv_struct_array_constraint.gold
 sv_struct_array_constraint_bounds normal,-g2017 ivltests gold=sv_struct_array_constraint_bounds.gold
@@ -5422,7 +5255,6 @@ sv_struct_array_constraint_4state normal,-g2017 ivltests gold=sv_struct_array_co
 sv_struct_array_rand_mode_query_fail CE,-g2017 ivltests gold=sv_struct_array_rand_mode_query_fail.gold
 sv_struct_array_constraint_shape_fail CE,-g2017 ivltests gold=sv_struct_array_constraint_shape_fail.gold
 sv_struct_array_randc_subset normal,-g2017 ivltests gold=sv_struct_array_randc_subset.gold
-
 # Descendant automatic VIF event root initialization.
 sv_vif_descendant_detached normal,-g2017 ivltests gold=sv_vif_descendant_detached.gold
 sv_vif_descendant_retained normal,-g2017 ivltests gold=sv_vif_descendant_retained.gold
@@ -5433,7 +5265,6 @@ sv_vif_descendant_nested normal,-g2017 ivltests gold=sv_vif_descendant_nested.go
 sv_vif_descendant_reuse normal,-g2017 ivltests gold=sv_vif_descendant_reuse.gold
 sv_vif_descendant_recursive normal,-g2017 ivltests gold=sv_vif_descendant_recursive.gold
 sv_vif_descendant_null_fail RE,-g2017 ivltests gold=sv_vif_descendant_null_fail.gold
-
 # Exact large-range dist items: paired IEEE editions.
 sv_dist_large_exact_probability normal,-g2017 ivltests gold=sv_dist_large_exact_probability.gold
 sv_dist_large_exact_probability_2023 normal,-g2023 ivltests gold=sv_dist_large_exact_probability_2023.gold
@@ -5457,7 +5288,6 @@ sv_packed_tri_feedback_resolution normal,-g2017,-s,sv_packed_tri_feedback_resolu
 sv_packed_tri_feedback_resolution_2023 normal,-g2023,-s,sv_packed_tri_feedback_resolution ivltests gold=sv_packed_tri_feedback_resolution.gold
 sv_packed_tri_startup_slot normal,-g2017,-s,sv_packed_tri_startup_slot ivltests gold=sv_packed_tri_startup_slot.gold
 sv_packed_tri_startup_slot_2023 normal,-g2023,-s,sv_packed_tri_startup_slot ivltests gold=sv_packed_tri_startup_slot.gold
-
 # Exact singleton expression distribution boundaries.
 sv_dist_large_exact_singleton_expression normal,-g2017 ivltests gold=sv_dist_large_exact_singleton_expression.gold
 sv_dist_large_exact_nonsingleton_expression_fail normal,-g2017 ivltests gold=sv_dist_large_exact_nonsingleton_expression_fail.gold
@@ -5472,7 +5302,6 @@ issue2032_dist_expression_range_2023 normal,-g2023 ivltests gold=issue2032_dist_
 sv_dist_default_missing_weight_fail CE,-g2023 ivltests gold=sv_dist_default_missing_weight_fail.gold
 sv_dist_default_assign_weight_fail CE,-g2023 ivltests gold=sv_dist_default_assign_weight_fail.gold
 sv_dist_default_duplicate_fail CE,-g2023 ivltests gold=sv_dist_default_duplicate_fail.gold
-
 # Synchronous mixed ordinary/class-mutation event controls (IEEE 9.4.2)
 sv_mixed_event_disable_reuse_2017 normal,-g2017,-ssv_mixed_event_disable_reuse ivltests gold=sv_mixed_event_disable_reuse_2017.gold
 sv_mixed_event_disable_reuse_2023 normal,-g2023,-ssv_mixed_event_disable_reuse ivltests gold=sv_mixed_event_disable_reuse_2023.gold
@@ -5494,7 +5323,6 @@ sv_mixed_event_simultaneous_2017 normal,-g2017,-ssv_mixed_event_simultaneous ivl
 sv_mixed_event_simultaneous_2023 normal,-g2023,-ssv_mixed_event_simultaneous ivltests gold=sv_mixed_event_simultaneous_2023.gold
 sv_mixed_event_runtime_chain_2017 normal,-g2017,-ssv_mixed_event_runtime_chain ivltests gold=sv_mixed_event_runtime_chain_2017.gold
 sv_mixed_event_runtime_chain_2023 normal,-g2023,-ssv_mixed_event_runtime_chain ivltests gold=sv_mixed_event_runtime_chain_2023.gold
-
 # Occurrence-time class event expressions (IEEE 1800 9.4.2)
 sv_mixed_event_original_shape_data_pulse_2017 normal,-g2017,-ssv_mixed_event_original_shape_data_pulse ivltests gold=sv_mixed_event_original_shape_data_pulse_2017.gold
 sv_mixed_event_original_shape_data_pulse_2023 normal,-g2023,-ssv_mixed_event_original_shape_data_pulse ivltests gold=sv_mixed_event_original_shape_data_pulse_2023.gold
@@ -5520,7 +5348,6 @@ sv_mixed_event_full_expr_forms_2017 normal,-g2017,-stop ivltests gold=sv_mixed_e
 sv_mixed_event_full_expr_forms_2023 normal,-g2023,-stop ivltests gold=sv_mixed_event_full_expr_forms_2023.gold
 sv_mixed_event_disable_during_sample_2017 normal,-g2017,-stop ivltests gold=sv_mixed_event_disable_during_sample_2017.gold
 sv_mixed_event_disable_during_sample_2023 normal,-g2023,-stop ivltests gold=sv_mixed_event_disable_during_sample_2023.gold
-
 # Whole-function class event expressions (IEEE 1800 9.4.2)
 sv_whole_function_event_assoc_num_2017 normal,-g2017,-ssv_whole_function_event_assoc_num ivltests gold=sv_whole_function_event_assoc_num_2017.gold
 sv_whole_function_event_assoc_num_2023 normal,-g2023,-ssv_whole_function_event_assoc_num ivltests gold=sv_whole_function_event_assoc_num_2023.gold
@@ -5574,7 +5401,6 @@ sv_whole_function_event_static_later_2017 normal,-g2017,-ssv_whole_function_even
 sv_whole_function_event_static_later_2023 normal,-g2023,-ssv_whole_function_event_static_later ivltests gold=sv_whole_function_event_static_later_2023.gold
 sv_whole_function_event_static_member_2017 normal,-g2017,-ssv_whole_function_event_static_member ivltests gold=sv_whole_function_event_static_member_2017.gold
 sv_whole_function_event_static_member_2023 normal,-g2023,-ssv_whole_function_event_static_member ivltests gold=sv_whole_function_event_static_member_2023.gold
-
 # Compound class-property event lists (IEEE 1800 9.4.2)
 sv_class_event_list_comma_or_2017 normal,-g2017,-score_comma_or ivltests gold=sv_class_event_list_comma_or_2017.gold
 sv_class_event_list_comma_or_2023 normal,-g2023,-score_comma_or ivltests gold=sv_class_event_list_comma_or_2023.gold
@@ -5600,7 +5426,6 @@ sv_class_event_triggered_2017 normal,-g2017,-I./ivltests,-ssv_class_event_trigge
 sv_class_event_triggered_2023 normal,-g2023,-I./ivltests,-ssv_class_event_triggered ivltests gold=sv_class_event_triggered.gold
 sv_event_triggered_call_2017 normal,-g2017,-I./ivltests,-ssv_event_triggered_call ivltests gold=sv_event_triggered_call.gold
 sv_event_triggered_call_2023 normal,-g2023,-I./ivltests,-ssv_event_triggered_call ivltests gold=sv_event_triggered_call.gold
-
 # Selected virtual-interface edge expressions (IEEE 1800 9.4.2/25.9)
 sv_selected_vif_edge_automatic_cancel_2017 normal,-g2017,-sautomatic_cancel ivltests gold=sv_selected_vif_edge_automatic_cancel_2017.gold
 sv_selected_vif_edge_automatic_cancel_2023 normal,-g2023,-sautomatic_cancel ivltests gold=sv_selected_vif_edge_automatic_cancel_2023.gold
@@ -5640,7 +5465,6 @@ sv_selected_vif_edge_unknown_index_edge_2017 normal,-g2017,-sunknown_index_edge 
 sv_selected_vif_edge_unknown_index_edge_2023 normal,-g2023,-sunknown_index_edge ivltests gold=sv_selected_vif_edge_unknown_index_edge_2023.gold
 sv_selected_vif_edge_vif_function_dependency_2017 normal,-g2017,-svif_function_dependency ivltests gold=sv_selected_vif_edge_vif_function_dependency_2017.gold
 sv_selected_vif_edge_vif_function_dependency_2023 normal,-g2023,-svif_function_dependency ivltests gold=sv_selected_vif_edge_vif_function_dependency_2023.gold
-
 sv_until_continuation_2017 normal,-g2017,-gassertions,-suntil_implication_continuation ivltests gold=sv_until_continuation_2017.gold
 sv_until_continuation_2023 normal,-g2023,-gassertions,-suntil_implication_continuation ivltests gold=sv_until_continuation_2023.gold
 sv_until_fourstate_2017 normal,-g2017,-gassertions,-suntil_implication_fourstate ivltests gold=sv_until_fourstate_2017.gold
@@ -5657,7 +5481,6 @@ sv_until_empty_or_2017 normal,-g2017,-gassertions,-sempty_or ivltests gold=sv_un
 sv_until_empty_or_2023 normal,-g2023,-gassertions,-sempty_or ivltests gold=sv_until_empty_or_2023.gold
 sv_until_unknown_local_snapshot_2017 normal,-g2017,-gassertions,-ssva_recursive_consequent_local_var_test ivltests gold=sv_until_unknown_local_snapshot_2017.gold
 sv_until_unknown_local_snapshot_2023 normal,-g2023,-gassertions,-ssva_recursive_consequent_local_var_test ivltests gold=sv_until_unknown_local_snapshot_2023.gold
-
 # Caller-owned integral queue/dynamic-array inline foreach.
 sv_constraint_caller_queue normal,-g2017,-s,test ivltests gold=sv_constraint_caller_queue.gold
 sv_constraint_caller_queue_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_caller_queue.gold
@@ -5677,7 +5500,6 @@ sv_constraint_inline_function_caller_null_2017 normal,-g2017,-s,caller_null_2017
 sv_constraint_inline_function_caller_null_2023 normal,-g2023,-s,caller_null_2023 ivltests gold=sv_constraint_inline_function_caller_null_2023.gold
 sv_constraint_inline_function_caller_xz_2017 normal,-g2017,-s,caller_xz_2017 ivltests gold=sv_constraint_inline_function_caller_xz_2017.gold
 sv_constraint_inline_function_caller_xz_2023 normal,-g2023,-s,caller_xz_2023 ivltests gold=sv_constraint_inline_function_caller_xz_2023.gold
-
 # Caller-scope object method calls in inline constraints.
 sv_constraint_local_this_super_2017 normal,-g2017,-s,sv_constraint_local_this_super_2017 ivltests gold=sv_constraint_local_this_super.gold
 sv_constraint_local_this_super_2023 normal,-g2023,-s,sv_constraint_local_this_super_2023 ivltests gold=sv_constraint_local_this_super.gold
@@ -5689,7 +5511,6 @@ sv_constraint_caller_method_local normal,-g2017,-s,top ivltests gold=sv_constrai
 sv_constraint_caller_method_local_2023 normal,-g2023,-s,top ivltests gold=sv_constraint_caller_method_local.gold
 sv_constraint_caller_method_collision CE,-g2017,-s,top ivltests gold=sv_constraint_caller_method_collision.gold
 sv_constraint_caller_method_collision_2023 CE,-g2023,-s,top ivltests gold=sv_constraint_caller_method_collision.gold
-
 # Whole fixed rand arrays in solve...before.
 sv_constraint_solve_before_fixed_array normal,-g2017,-s,top ivltests
 sv_constraint_solve_before_fixed_array_2023 normal,-g2023,-s,top ivltests
@@ -5708,7 +5529,6 @@ sv_constraint_solve_before_fixed_array_neg CE,-g2017,-s,top ivltests gold=sv_con
 sv_constraint_solve_before_fixed_array_neg_2023 CE,-g2023,-s,top ivltests gold=sv_constraint_solve_before_fixed_array_neg.gold
 sv_constraint_fixed_queue_leaf_order normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stest ivltests gold=sv_constraint_fixed_queue_leaf_order.gold
 sv_constraint_fixed_queue_leaf_order_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stest ivltests gold=sv_constraint_fixed_queue_leaf_order.gold
-
 # External object fields are state unless the containing handle is rand.
 sv_constraint_external_handle_state normal,-g2017,-s,top ivltests gold=sv_constraint_external_handle_state.gold
 sv_constraint_external_handle_state_2023 normal,-g2023,-s,top ivltests gold=sv_constraint_external_handle_state.gold
@@ -5720,11 +5540,9 @@ issue3830_qualified_2017 normal,-g2017,-s,top ivltests gold=issue3830_qualified.
 issue3830_state_2023 CE,-g2023,-DISSUE3830_SIZE,-s,top ivltests gold=issue3830_state_2023.gold
 issue3830_state_unsafe_2023 CE,-g2023,-gcommercial-unsafe,-DISSUE3830_SIZE,-s,top ivltests gold=issue3830_state_2023.gold
 issue3830_qualified_2023 normal,-g2023,-s,top ivltests gold=issue3830_qualified.gold
-
 # X/Z caller state in constraints (18.3).
 sv_constraint_state_xz normal,-g2017,-s,top ivltests gold=sv_constraint_state_xz.gold
 sv_constraint_state_xz_2023 normal,-g2023,-s,top ivltests gold=sv_constraint_state_xz.gold
-
 # Parenthesis-free class-property queue pops (IEEE 1800 5.13, 7.10.2.4).
 sv_class_prop_queue_pop_front_noparen normal,-g2017,-s,test ivltests gold=sv_class_prop_queue_pop_front_noparen.gold
 sv_class_prop_queue_pop_front_noparen_2023 normal,-g2023,-s,test ivltests gold=sv_class_prop_queue_pop_front_noparen.gold
@@ -5822,7 +5640,6 @@ sv_interface_task_mixed_driver_ref_class_strict CE,-g2017,-ssv_interface_task_mi
 sv_interface_task_mixed_driver_ref_class_strict_2023 CE,-g2023,-ssv_interface_task_mixed_driver_ref_class ivltests gold=sv_interface_task_mixed_driver_ref_class.gold
 sv_interface_task_mixed_driver_ref_class_unsafe CE,-g2017,-gcommercial-unsafe,-ssv_interface_task_mixed_driver_ref_class ivltests gold=sv_interface_task_mixed_driver_ref_class.gold
 sv_interface_task_mixed_driver_ref_class_unsafe_2023 CE,-g2023,-gcommercial-unsafe,-ssv_interface_task_mixed_driver_ref_class ivltests gold=sv_interface_task_mixed_driver_ref_class.gold
-
 # A nested virtual-interface ref actual writes only its selected member.
 sv_vif_nested_ref_member_alias_no_ref_2017 normal,-g2017,-stop ivltests gold=sv_vif_nested_ref_member_alias_pass.gold
 sv_vif_nested_ref_member_alias_ref_call_2017 normal,-g2017,-DREF_CALL,-stop ivltests gold=sv_vif_nested_ref_member_alias_pass.gold
@@ -5830,7 +5647,6 @@ sv_vif_nested_ref_member_alias_ref_conflict_2017 CE,-g2017,-DREF_CONFLICT,-stop 
 sv_vif_nested_ref_member_alias_no_ref_2023 normal,-g2023,-stop ivltests gold=sv_vif_nested_ref_member_alias_pass.gold
 sv_vif_nested_ref_member_alias_ref_call_2023 normal,-g2023,-DREF_CALL,-stop ivltests gold=sv_vif_nested_ref_member_alias_pass.gold
 sv_vif_nested_ref_member_alias_ref_conflict_2023 CE,-g2023,-DREF_CONFLICT,-stop ivltests gold=sv_vif_nested_ref_member_alias_conflict.gold
-
 # IEEE 1800-2017/2023 20.10 requires a numeric $fatal finish argument.
 # The string-first spelling is accepted only by nonstandard -gcommercial-unsafe.
 sv_fatal_string_first_strict RE,-g2017,-ssv_fatal_string_first ivltests gold=sv_fatal_string_first_strict.gold
@@ -5841,11 +5657,9 @@ sv_fatal_string_variable_unsafe RE,-g2017,-gcommercial-unsafe,-ssv_fatal_string_
 sv_fatal_string_variable_unsafe_2023 RE,-g2023,-gcommercial-unsafe,-ssv_fatal_string_variable ivltests gold=sv_fatal_string_variable_unsafe.gold
 sv_fatal_explicit_finish RE,-g2017,-ssv_fatal_explicit_finish ivltests gold=sv_fatal_explicit_finish.gold
 sv_fatal_explicit_finish_2023 RE,-g2023,-ssv_fatal_explicit_finish ivltests gold=sv_fatal_explicit_finish.gold
-
 # IEEE 1800-2017/2023 16.5.1: nested packed-select assertion operands sample Preponed values.
 sv_assert_nested_packed_preponed normal,-g2017,-gassertions,-ssv_assert_nested_packed_preponed ivltests gold=sv_assert_nested_packed_preponed.gold
 sv_assert_nested_packed_preponed_2023 normal,-g2023,-gassertions,-ssv_assert_nested_packed_preponed ivltests gold=sv_assert_nested_packed_preponed.gold
-
 # IEEE 1800-2017/2023 strict interface-port mixed-driver binding and opt-in proven-dead task compatibility.
 sv_interface_port_mixed_driver_called_unsafe CE,-g2017,-gcommercial-unsafe,-ssv_interface_port_mixed_driver_called ivltests gold=sv_interface_port_mixed_driver_port_ce.gold
 sv_interface_port_mixed_driver_called_unsafe_2023 CE,-g2023,-gcommercial-unsafe,-ssv_interface_port_mixed_driver_called ivltests gold=sv_interface_port_mixed_driver_port_ce.gold
@@ -5875,7 +5689,6 @@ sv_interface_port_mixed_driver_unused_strict CE,-g2017,-ssv_interface_port_mixed
 sv_interface_port_mixed_driver_unused_strict_2023 CE,-g2023,-ssv_interface_port_mixed_driver_unused ivltests gold=sv_interface_port_mixed_driver_port_ce.gold
 sv_interface_port_mixed_driver_unused_unsafe normal,-g2017,-gcommercial-unsafe,-ssv_interface_port_mixed_driver_unused ivltests gold=sv_interface_port_mixed_driver_pass.gold
 sv_interface_port_mixed_driver_unused_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-ssv_interface_port_mixed_driver_unused ivltests gold=sv_interface_port_mixed_driver_pass.gold
-
 # PIC packed-driver cases, paired 2017/2023.
 sv_packed_full_feedback_chain normal,-g2017,-ssv_packed_full_feedback_chain ivltests gold=sv_packed_full_feedback_chain.gold
 sv_packed_full_feedback_chain_2023 normal,-g2023,-ssv_packed_full_feedback_chain ivltests gold=sv_packed_full_feedback_chain.gold
@@ -5883,7 +5696,6 @@ sv_packed_partial_feedback normal,-g2017,-ssv_packed_partial_feedback ivltests g
 sv_packed_partial_feedback_2023 normal,-g2023,-ssv_packed_partial_feedback ivltests gold=sv_packed_partial_feedback.gold
 sv_packed_partial_overlap_fail CE,-g2017,-ssv_packed_partial_overlap_fail ivltests gold=sv_packed_partial_overlap_fail.gold
 sv_packed_partial_overlap_fail_2023 CE,-g2023,-ssv_packed_partial_overlap_fail ivltests gold=sv_packed_partial_overlap_fail.gold
-
 # OTP packed continuous bit DAG, paired 2017/2023.
 sv_packed_continuous_bit_dag normal,-g2017,-ssv_packed_continuous_bit_dag ivltests gold=sv_packed_continuous_bit_dag.gold
 sv_packed_continuous_bit_dag_2023 normal,-g2023,-ssv_packed_continuous_bit_dag ivltests gold=sv_packed_continuous_bit_dag.gold
@@ -5891,7 +5703,6 @@ sv_packed_continuous_bit_strength normal,-g2017,-ssv_packed_continuous_bit_stren
 sv_packed_continuous_bit_strength_2023 normal,-g2023,-ssv_packed_continuous_bit_strength ivltests gold=sv_packed_continuous_bit_strength.gold
 sv_packed_continuous_bit_dag_overlap_fail CE,-g2017,-ssv_packed_continuous_bit_dag_overlap_fail ivltests gold=sv_packed_continuous_bit_dag_overlap_fail.gold
 sv_packed_continuous_bit_dag_overlap_fail_2023 CE,-g2023,-ssv_packed_continuous_bit_dag_overlap_fail ivltests gold=sv_packed_continuous_bit_dag_overlap_fail.gold
-
 # Class-held nested interface value handoff, paired IEEE 1800-2017/2023.
 sv_vif_class_nested_value_handoff normal,-g2017,-s,sv_vif_class_nested_value_handoff ivltests gold=sv_vif_class_nested_value_handoff.gold
 sv_vif_class_nested_value_handoff_2023 normal,-g2023,-s,sv_vif_class_nested_value_handoff ivltests gold=sv_vif_class_nested_value_handoff.gold
@@ -5962,17 +5773,14 @@ sv_const_ref_forward_type_fail CE,-g2017,-s,sv_const_ref_forward_type_fail ivlte
 sv_const_ref_forward_function_type_fail CE,-g2017,-s,sv_const_ref_forward_function_type_fail ivltests gold=sv_const_ref_forward_function_type_fail.gold
 sv_const_ref_forward_expr_fail CE,-g2017,-s,sv_const_ref_forward_expr_fail ivltests gold=sv_const_ref_forward_expr_fail.gold
 sv_const_ref_forward_packed_property_fail CE,-g2017,-s,sv_const_ref_forward_packed_property_fail ivltests gold=sv_const_ref_forward_packed_property_fail.gold
-
 # Flash mixed fixed/runtime foreach whole-target traversal.
 sv_foreach_mixed_fixed_runtime_2017 normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_mixed_fixed_runtime.gold
 sv_foreach_mixed_fixed_excess_fail_2017 CE,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_mixed_fixed_excess_fail.gold
 sv_foreach_mixed_fixed_runtime_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_mixed_fixed_runtime.gold
 sv_foreach_mixed_fixed_excess_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_mixed_fixed_excess_fail.gold
-
 # Packed rank after a queue element.
 sv_foreach_queue_packed_tail_2017 normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_queue_packed_tail.gold
 sv_foreach_queue_packed_tail_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_queue_packed_tail.gold
-
 # Flash two-dimensional packed struct fields through a virtual interface.
 sv_vif_packed_struct_field_runtime_2017 normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_vif_packed_struct_field_runtime.gold
 sv_vif_packed_struct_field_missing_fail_2017 CE,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_vif_packed_struct_field_missing_fail.gold
@@ -5988,7 +5796,6 @@ sv_vif_packed_struct_field_range_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtype
 sv_vif_packed_struct_field_string_index_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_vif_packed_struct_field_string_index_fail.gold
 sv_vif_packed_struct_field_real_index_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_vif_packed_struct_field_real_index_fail.gold
 sv_vif_packed_struct_field_enum_method_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_vif_packed_struct_field_enum_method_fail.gold
-
 # Omitted associative key with fixed and packed child ranks.
 sv_foreach_omitted_assoc_fixed_2017 normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_omitted_assoc_fixed.gold
 sv_foreach_omitted_assoc_excess_fail_2017 CE,-g2017,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_omitted_assoc_excess_fail.gold
@@ -5998,7 +5805,6 @@ sv_foreach_omitted_assoc_fixed_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-
 sv_foreach_omitted_assoc_excess_fail_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_omitted_assoc_excess_fail.gold
 sv_foreach_omitted_assoc_packed_tail_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_omitted_assoc_packed_tail.gold
 sv_foreach_omitted_assoc_indexed_prefix_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_foreach_omitted_assoc_indexed_prefix.gold
-
 # Indexed part-selects in randomize constraints.
 sv_constraint_indexed_part_dynamic_2017 normal,-g2017,-s,test ivltests gold=sv_constraint_indexed_part_dynamic.gold
 sv_constraint_indexed_part_dynamic_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_indexed_part_dynamic.gold
@@ -6010,7 +5816,6 @@ sv_constraint_indexed_part_unsupported_2017 CE,-g2017,-gno-icarus-misc,-gno-xtyp
 sv_constraint_indexed_part_inline_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_constraint_indexed_part_inline.gold
 sv_constraint_indexed_part_class_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_constraint_indexed_part_class.gold
 sv_constraint_indexed_part_unsupported_2023 CE,-g2023,-gno-icarus-misc,-gno-xtypes,-stop ivltests gold=sv_constraint_indexed_part_unsupported.gold
-
 # Named coverpoint and cross coverage methods through nested class properties.
 sv_covergroup_nested_item_method normal,-g2017 ivltests gold=sv_covergroup_nested_item_method.gold
 sv_covergroup_nested_item_method_2023 normal,-g2023 ivltests gold=sv_covergroup_nested_item_method.gold
@@ -6020,7 +5825,6 @@ sv_covergroup_nested_item_method_fail CE,-g2017 ivltests gold=sv_covergroup_nest
 sv_covergroup_nested_item_method_fail_2023 CE,-g2023 ivltests gold=sv_covergroup_nested_item_method_fail.gold
 sv_covergroup_parameterized_class_2017 normal,-g2017 ivltests gold=sv_covergroup_parameterized_class.gold
 sv_covergroup_parameterized_class_2023 normal,-g2023 ivltests gold=sv_covergroup_parameterized_class.gold
-
 # Fixed-array indexed rand queue sizes and explicit unsupported boundaries.
 sv_constraint_fixed_queue_leaf_size normal,-g2017,-gno-icarus-misc,-gno-xtypes,-stest ivltests gold=sv_constraint_fixed_queue_leaf_size.gold
 sv_constraint_fixed_queue_leaf_size_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-stest ivltests gold=sv_constraint_fixed_queue_leaf_size.gold
@@ -6054,14 +5858,12 @@ sv_csrng_packed_bit_joint_dist normal,-g2017,-scsrng_packed_bit_joint_dist_repro
 sv_csrng_packed_bit_joint_dist_2023 normal,-g2023,-Iivltests,-scsrng_packed_bit_joint_dist_repro ivltests gold=sv_csrng_packed_bit_joint_dist.gold
 sv_csrng_packed_bit_joint_dist_derived_2017 normal,-g2017,-scsrng_packed_bit_joint_dist_multileaf ivltests gold=sv_csrng_packed_bit_joint_dist_multileaf.gold
 sv_csrng_packed_bit_joint_dist_derived_2023 normal,-g2023,-Iivltests,-scsrng_packed_bit_joint_dist_multileaf ivltests gold=sv_csrng_packed_bit_joint_dist_multileaf.gold
-
 # Sequence match-item subroutine calls on cover endpoints.
 sv_sva_cover_match_item_runtime normal,-g2017,-gno-icarus-misc,-gno-xtypes,-ssv_sva_cover_match_item_runtime ivltests gold=sv_sva_cover_match_item_runtime.gold
 sv_sva_cover_match_item_runtime_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-ssv_sva_cover_match_item_runtime ivltests gold=sv_sva_cover_match_item_runtime.gold
 sv_sva_match_item_subroutine_args_2017 normal,-g2017,-gno-icarus-misc,-gno-xtypes,-ssv_sva_match_item_subroutine_args ivltests gold=sv_sva_match_item_subroutine_args.gold
 sv_sva_match_item_subroutine_args_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-ssv_sva_match_item_subroutine_args ivltests gold=sv_sva_match_item_subroutine_args.gold
 sv_sva_match_item_ranged_endpoint normal,-g2017,-gno-icarus-misc,-gno-xtypes,-ssv_sva_match_item_ranged_endpoint ivltests gold=sv_sva_match_item_ranged_endpoint.gold
-
 # Scope randomization of fixed unpacked integral arrays.
 sv_std_randomize_fixed_array normal,-g2017,-gno-icarus-misc,-gno-xtypes,-ssv_std_randomize_fixed_array ivltests gold=sv_std_randomize_fixed_array.gold
 sv_std_randomize_fixed_array_2023 normal,-g2023,-gno-icarus-misc,-gno-xtypes,-ssv_std_randomize_fixed_array ivltests gold=sv_std_randomize_fixed_array.gold
@@ -6198,7 +6000,6 @@ sv_const_local_array_pattern_readonly_fail CE,-g2017,-s,sv_const_local_array_pat
 sv_const_local_array_pattern_readonly_fail_2023 CE,-g2023,-s,sv_const_local_array_pattern_readonly_fail ivltests gold=sv_const_local_array_pattern_readonly_fail_2023.gold
 sv_const_local_array_pattern_shape_fail CE,-g2017,-s,sv_const_local_array_pattern_shape_fail ivltests gold=sv_const_local_array_pattern_shape_fail.gold
 sv_const_local_array_pattern_shape_fail_2023 CE,-g2023,-s,sv_const_local_array_pattern_shape_fail ivltests gold=sv_const_local_array_pattern_shape_fail_2023.gold
-
 # L107 finite first_match multiclock prefixes
 sv_assert_multiclock_first_match_prefix_async_disable normal,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_prefix_async_disable.gold
 sv_assert_multiclock_first_match_prefix_async_disable_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_prefix_async_disable_2023.gold
@@ -6236,7 +6037,6 @@ sv_assert_multiclock_first_match_prefix_two_windows_fail normal,-g2017,-gasserti
 sv_assert_multiclock_first_match_prefix_two_windows_fail_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_prefix_two_windows_fail_2023.gold
 sv_assert_multiclock_first_match_prefix_unbounded_fail CE,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_prefix_unbounded_fail.gold
 sv_assert_multiclock_first_match_prefix_unbounded_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_prefix_unbounded_fail_2023.gold
-
 # L108 implicit object method lookup
 sv_implicit_property_method_collision normal,-g2017,-s,sv_implicit_property_method_collision ivltests gold=sv_implicit_property_method_collision.gold
 sv_implicit_property_method_collision_2023 normal,-g2023,-s,sv_implicit_property_method_collision ivltests gold=sv_implicit_property_method_collision.gold
@@ -6252,7 +6052,6 @@ sv_implicit_property_method_collision_access_fail CE,-g2017,-s,sv_implicit_prope
 sv_implicit_property_method_collision_access_fail_2023 CE,-g2023,-s,sv_implicit_property_method_collision_access_fail ivltests gold=sv_implicit_property_method_collision_access_fail_2023.gold
 sv_implicit_property_method_collision_shadow_fail CE,-g2017,-s,sv_implicit_property_method_collision_shadow_fail ivltests gold=sv_implicit_property_method_collision_shadow_fail.gold
 sv_implicit_property_method_collision_shadow_fail_2023 CE,-g2023,-s,sv_implicit_property_method_collision_shadow_fail ivltests gold=sv_implicit_property_method_collision_shadow_fail_2023.gold
-
 # L109: independent cyclic components with ordered solving.
 sv_joint_ordered_independent_randc normal,-g2017,-s,sv_joint_ordered_independent_randc ivltests gold=sv_joint_ordered_independent_randc.gold
 sv_joint_ordered_independent_randc_2023 normal,-g2023,-s,sv_joint_ordered_independent_randc ivltests gold=sv_joint_ordered_independent_randc.gold
@@ -6260,7 +6059,6 @@ sv_joint_ordered_independent_randc_element normal,-g2017,-s,sv_joint_ordered_ind
 sv_joint_ordered_independent_randc_element_2023 normal,-g2023,-s,sv_joint_ordered_independent_randc_element ivltests gold=sv_joint_ordered_independent_randc_element.gold
 sv_joint_ordered_independent_randc_illegal_order_fail CE,-g2017 ivltests gold=sv_joint_ordered_independent_randc_illegal_order_fail.gold
 sv_joint_ordered_independent_randc_illegal_order_fail_2023 CE,-g2023 ivltests gold=sv_joint_ordered_independent_randc_illegal_order_fail_2023.gold
-
 # L110 constructor-dependent transition endpoints.
 sv_cov_ctor_transition_invalid RE,-g2017 ivltests gold=sv_cov_ctor_transition_invalid.gold
 sv_cov_ctor_transition_invalid_2023 RE,-g2023 ivltests gold=sv_cov_ctor_transition_invalid.gold
@@ -6295,7 +6093,6 @@ sv_runtime_root_seed_2023 normal,-g2023,-stest,+ntb_random_seed=1 ivltests gold=
 sv_runtime_root_seed_hierarchy normal,-g2017,-stest,+ntb_random_seed=1 ivltests gold=sv_runtime_root_seed_hierarchy.gold
 sv_runtime_root_seed_hierarchy_2023 normal,-g2023,-stest,+ntb_random_seed=1 ivltests gold=sv_runtime_root_seed_hierarchy.gold
 sv_shuffle_thread_stability normal,-g2017,-s,test ivltests gold=sv_shuffle_thread_stability.gold
-
 # L112 finite multi-window first_match source prefixes
 sv_assert_multiclock_first_match_two_window normal,-g2017,-gassertions,-s,sv_assert_multiclock_first_match_two_window ivltests gold=sv_assert_multiclock_first_match_two_window.gold
 sv_assert_multiclock_first_match_two_window_2023 normal,-g2023,-gassertions,-s,sv_assert_multiclock_first_match_two_window ivltests gold=sv_assert_multiclock_first_match_two_window.gold
@@ -6313,7 +6110,6 @@ sv_assert_multiclock_first_match_two_window_kill_restart normal,-g2017,-gasserti
 sv_assert_multiclock_first_match_two_window_kill_restart_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_two_window_kill_restart_2023.gold
 sv_assert_multiclock_first_match_two_window_depth65_fail CE,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_two_window_depth65_fail.gold
 sv_assert_multiclock_first_match_two_window_depth65_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_two_window_depth65_fail_2023.gold
-
 # L113 nested fixed-element constraints
 sv_constraint_nested_fixed_element_alias_rollback normal,-g2017 ivltests gold=sv_constraint_nested_fixed_element_alias_rollback.gold
 sv_constraint_nested_fixed_element_alias_rollback_2023 normal,-g2023 ivltests gold=sv_constraint_nested_fixed_element_alias_rollback.gold
@@ -6327,7 +6123,6 @@ sv_constraint_nested_fixed_element_access_fail CE,-g2017 ivltests gold=sv_constr
 sv_constraint_nested_fixed_element_access_fail_2023 CE,-g2023 ivltests gold=sv_constraint_nested_fixed_element_access_fail_2023.gold
 sv_constraint_nested_fixed_element_missing_fail CE,-g2017 ivltests gold=sv_constraint_nested_fixed_element_missing_fail.gold
 sv_constraint_nested_fixed_element_missing_fail_2023 CE,-g2023 ivltests gold=sv_constraint_nested_fixed_element_missing_fail_2023.gold
-
 # L114 first_match prefix with source-clock suffix
 sv_assert_multiclock_first_match_source_suffix normal,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_source_suffix.gold
 sv_assert_multiclock_first_match_source_suffix_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_source_suffix_2023.gold
@@ -6349,7 +6144,6 @@ sv_assert_multiclock_first_match_source_suffix_depth65_fail CE,-g2017,-gassertio
 sv_assert_multiclock_first_match_source_suffix_depth65_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_source_suffix_depth65_fail_2023.gold
 sv_assert_multiclock_first_match_source_suffix_ranged_fail normal,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_source_suffix_ranged_fail.gold
 sv_assert_multiclock_first_match_source_suffix_ranged_fail_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_source_suffix_ranged_fail_2023.gold
-
 # L116 finite ranged source suffix after first_match
 sv_assert_multiclock_first_match_ranged_suffix normal,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_ranged_suffix.gold
 sv_assert_multiclock_first_match_ranged_suffix_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_ranged_suffix_2023.gold
@@ -6375,7 +6169,6 @@ sv_assert_multiclock_first_match_ranged_suffix_depth65_fail CE,-g2017,-gassertio
 sv_assert_multiclock_first_match_ranged_suffix_depth65_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_ranged_suffix_depth65_fail_2023.gold
 sv_assert_multiclock_first_match_ranged_suffix_unbounded_fail CE,-g2017,-gassertions ivltests gold=sv_assert_multiclock_first_match_ranged_suffix_unbounded_fail.gold
 sv_assert_multiclock_first_match_ranged_suffix_unbounded_fail_2023 CE,-g2023,-gassertions ivltests gold=sv_assert_multiclock_first_match_ranged_suffix_unbounded_fail_2023.gold
-
 # L115 wide fixed constraint elements
 sv_constraint_wide_fixed_element_direct normal,-g2017 ivltests gold=sv_constraint_wide_fixed_element_direct.gold
 sv_constraint_wide_fixed_element_direct_2023 normal,-g2023 ivltests gold=sv_constraint_wide_fixed_element_direct.gold
@@ -6484,7 +6277,6 @@ sv_wait_order_duplicate_interpretation_2023 normal,-g2023,-s,sv_wait_order_dupli
 sv_wait_order_vlog95 CE,-g2017,-tvlog95,-s,sv_wait_order_target ivltests gold=sv_wait_order_vlog95.gold
 sv_wait_order_vhdl CE,-g2017,-tvhdl,-s,sv_wait_order_target ivltests gold=sv_wait_order_vhdl.gold
 sv_wait_order_synth CE,-g2017,-S,-tnull,-s,sv_wait_order_synthesis ivltests gold=sv_wait_order_synth.gold
-
 # IEEE 1800-2017 §12.5: multiple defaults in a case statement are illegal.
 sv_case_multiple_default_fail CE,-g2017,-s,sv_case_multiple_default_fail ivltests
 sv_case_matches_multiple_default_fail CE,-g2017,-s,sv_case_matches_multiple_default_fail ivltests
@@ -6526,7 +6318,6 @@ sv_constraint_dist_state_only_fail_2017 CE,-g2017,-s,main ivltests gold=sv_const
 sv_constraint_dist_state_only_fail_2023 CE,-g2023,-s,main ivltests gold=sv_constraint_dist_state_only_fail.gold
 sv_constraint_dist_rand_subject_forms_2017 normal,-g2017,-s,main ivltests gold=sv_constraint_dist_rand_subject_forms.gold
 sv_constraint_dist_rand_subject_forms_2023 normal,-g2023,-s,main ivltests gold=sv_constraint_dist_rand_subject_forms.gold
-
 # IEEE 1800-2017/2023 §8.10.
 sv_static_virtual_method_fail_2017 CE,-g2017,-s,sv_static_virtual_method_fail ivltests
 sv_static_virtual_method_fail_2023 CE,-g2023,-s,sv_static_virtual_method_fail ivltests
@@ -6638,7 +6429,6 @@ issue1194_always_assertion_2017 normal,-g2017,-s,issue1194_always_assertion ivlt
 issue1194_always_assertion_2023 normal,-g2023,-s,issue1194_always_assertion ivltests gold=issue1194_always_assertion.gold
 issue1207_duplicate_random_qualifier_2017 CE,-g2017 ivltests
 issue1207_duplicate_random_qualifier_2023 CE,-g2023 ivltests
-
 # IEEE 1800-2017/2023 §19.5 explicitly typed coverpoints
 issue1417_typed_coverpoint_2017 normal,-g2017,-s,test ivltests gold=issue1417_typed_coverpoint.gold
 issue1417_typed_coverpoint_2023 normal,-g2023,-s,test ivltests gold=issue1417_typed_coverpoint.gold
@@ -6646,11 +6436,9 @@ issue1461_cross_namespace_name_2017 normal,-g2017,-s,tb ivltests gold=issue1461_
 issue1461_cross_namespace_name_2023 normal,-g2023,-s,tb ivltests gold=issue1461_cross_namespace_name.gold
 issue1426_distribute_first_2017 normal,-g2017,-s,test ivltests gold=issue1426_distribute_first.gold
 issue1426_distribute_first_2023 normal,-g2023,-s,test ivltests gold=issue1426_distribute_first.gold
-
 # IEEE 1800-2017/2023 assignment expressions with concatenation l-values
 issue1229_assignment_concat_expr_2017 normal,-g2017,-s,issue1229_assignment_concat_expr ivltests gold=issue1229_assignment_concat_expr.gold
 issue1229_assignment_concat_expr_2023 normal,-g2023,-s,issue1229_assignment_concat_expr ivltests gold=issue1229_assignment_concat_expr.gold
-
 sv_multidimensional_array_equality normal,-g2017,-s,sv_multidimensional_array_equality ivltests gold=sv_multidimensional_array_equality.gold
 sv_multidimensional_array_equality_2023 normal,-g2023,-s,sv_multidimensional_array_equality ivltests gold=sv_multidimensional_array_equality.gold
 sv_multidimensional_array_equality_shape_err CE,-g2017,-s,sv_multidimensional_array_equality_shape_err ivltests gold=sv_multidimensional_array_equality_shape_err.gold
@@ -6678,28 +6466,23 @@ sv_specify_interface_actual_modport_typed_fail CE,-g2017,-gspecify,-Iivltests,-s
 sv_specify_interface_actual_modport_generic_fail CE,-g2017,-gspecify,-Iivltests,-s,sv_specify_interface_actual_modport_generic_fail ivltests gold=sv_specify_interface_actual_modport_generic_fail.gold
 sv_specify_interface_forward_chain normal,-g2017,-gspecify,-Iivltests,-s,sv_specify_interface_forward_chain ivltests
 sv_specify_interface_forward_chain_bad CE,-g2017,-gspecify,-Iivltests,-s,sv_specify_interface_forward_chain_bad ivltests gold=sv_specify_interface_forward_chain_bad.gold
-
 # IEEE 1800-2017/2023 §27.4: genvars are not runtime references.
 sv_genvar_reference_outside_loop_fail_2017 CE,-g2017,-s,sv_genvar_reference_outside_loop_fail ivltests gold=sv_genvar_reference_outside_loop_fail_2017.gold
 sv_genvar_reference_outside_loop_fail_2023 CE,-g2023,-s,sv_genvar_reference_outside_loop_fail ivltests gold=sv_genvar_reference_outside_loop_fail_2023.gold
-
 # IEEE 1800-2017/2023 §16.8: sequence actual names must identify formals.
 issue1359_unknown_named_sequence_2017 CE,-g2017,-s,issue1359_unknown_named_sequence_2017 ivltests
 issue1359_unknown_named_sequence_2023 CE,-g2023,-s,issue1359_unknown_named_sequence_2023 ivltests
 issue1364_named_sequence_combinators_2017 CN,-g2017,-s,top ivltests
 issue1364_named_sequence_combinators_2023 CN,-g2023,-s,top ivltests
-
 # IEEE 1800-2017/2023 §19.5.6: illegal transition subsequences remove bins.
 issue1429_illegal_transition_overlap_2017 normal,-g2017,-s,issue1429_illegal_transition_overlap ivltests gold=issue1429_illegal_transition_overlap.gold
 issue1429_illegal_transition_overlap_2023 normal,-g2023,-s,issue1429_illegal_transition_overlap ivltests gold=issue1429_illegal_transition_overlap.gold
-
 issue1372_sequence_or_local_flow normal,-g2017,-gassertions,-s,top ivltests gold=issue1372_sequence_or_local_flow.gold
 issue1372_sequence_or_local_flow_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue1372_sequence_or_local_flow.gold
 issue1372_sequence_or_local_flow_fail CE,-g2017,-gassertions,-s,top ivltests gold=issue1372_sequence_or_local_flow_fail.gold
 issue1372_sequence_or_local_flow_fail_2023 CE,-g2023,-gassertions,-s,top ivltests gold=issue1372_sequence_or_local_flow_fail.gold
 issue1373_sequence_and_intersect_local_flow_2017 normal,-g2017,-gassertions,-stop ivltests gold=issue1373_sequence_and_intersect_local_flow_2017.gold
 issue1373_sequence_and_intersect_local_flow_2023 normal,-g2023,-gassertions,-stop ivltests gold=issue1373_sequence_and_intersect_local_flow_2023.gold
-
 # IEEE 1800-2017/2023 §19.5.1: fixed coverpoint bin array sizes must be positive.
 issue1424_zero_sized_coverpoint_bin_2017 CE,-g2017,-s,top ivltests
 issue1424_zero_sized_coverpoint_bin_2023 CE,-g2023,-s,top ivltests
@@ -6753,19 +6536,16 @@ issue1386_nested_disable_iff_property_2023 CE,-g2023,-gassertions,-s,issue1386_n
 issue726_property_local_unassigned_actual_fail CE,-g2017,-gassertions,-s,issue726_property_local_unassigned_actual_fail ivltests gold=issue726_property_local_unassigned_actual_fail.gold
 issue794_nested_dynamic_array_queries_2017 normal,-g2017,-s,test ivltests gold=issue794_nested_dynamic_array_queries.gold
 issue794_nested_dynamic_array_queries_2023 normal,-g2023,-s,test ivltests gold=issue794_nested_dynamic_array_queries.gold
-
 issue767_undeclared_ref CE,-g2017,-s,issue767_undeclared_ref ivltests
 issue767_generate_implicit_scope CE,-g2017,-s,issue767_generate_implicit_scope ivltests
 issue1829_linear_equality_chain_2017 normal,-g2017,-s,tb ivltests gold=issue1829_linear_equality_chain.gold
 issue1829_linear_equality_chain_2023 normal,-g2023,-s,tb ivltests gold=issue1829_linear_equality_chain.gold
-
 issue736_string_property_index_2017 normal,-g2017,-s,issue736_string_property_index ivltests gold=issue736_string_property_index.gold
 issue736_string_property_index_2023 normal,-g2023,-s,issue736_string_property_index ivltests gold=issue736_string_property_index.gold
 issue2417_descending_array_percent_p_2017 normal,-g2017,-s,issue2417_descending_array_percent_p ivltests gold=issue2417_descending_array_percent_p.gold
 issue2417_descending_array_percent_p_2023 normal,-g2023,-s,issue2417_descending_array_percent_p ivltests gold=issue2417_descending_array_percent_p.gold
 issue2656_descending_inner_array_percent_p_2017 normal,-g2017,-s,issue2656_descending_inner_array_percent_p_2017 ivltests gold=issue2656_descending_inner_array_percent_p.gold
 issue2656_descending_inner_array_percent_p_2023 normal,-g2023,-s,issue2656_descending_inner_array_percent_p_2023 ivltests gold=issue2656_descending_inner_array_percent_p.gold
-
 # IEEE 1800-2017/2023 §18.4.2: constrained wide randc fixed-array leaves
 issue2029_randc_fixed_array_wide normal,-g2017 ivltests gold=issue2029_randc_fixed_array_wide.gold
 issue2029_randc_fixed_array_wide_2023 normal,-g2023 ivltests gold=issue2029_randc_fixed_array_wide_2023.gold
@@ -6773,9 +6553,7 @@ issue2120_class_handle_collections normal,-g2017,-s,main ivltests gold=issue2120
 issue2120_class_handle_collections_2023 normal,-g2023,-s,main ivltests gold=issue2120_class_handle_collections.gold
 issue2178_delay_overflow_2017 normal,-g2017,-s,issue2178_delay_overflow_2017 ivltests gold=issue2178_delay_overflow_2017.gold
 issue2178_delay_overflow_2023 normal,-g2023,-s,issue2178_delay_overflow_2023 ivltests gold=issue2178_delay_overflow_2023.gold
-
 sv_randsequence_value_return normal,-g2017 ivltests gold=sv_randsequence_value_return-vvp-stdout.gold
-
 # IEEE 1800-2017/2023 12.4.2.1: deferred unique/priority if reports
 sv_if_violation_observed_2017 normal,-g2017,-s,sv_if_violation_observed ivltests gold=sv_if_violation_observed_legacy.gold
 sv_if_violation_observed_2023 normal,-g2023,-s,sv_if_violation_observed ivltests gold=sv_if_violation_observed_legacy.gold
@@ -6855,7 +6633,6 @@ sva_proc_composite_capture_fail_2017 CE,-g2017,-s,sva_proc_composite_capture_fai
 sva_proc_composite_capture_fail_2023 CE,-g2023,-s,sva_proc_composite_capture_fail ivltests gold=sva_proc_composite_capture_fail.gold
 sva_proc_composite_overflow_2017 RE,-g2017,-s,sva_proc_composite_overflow ivltests gold=sva_proc_composite_overflow.gold
 sva_proc_composite_overflow_2023 RE,-g2023,-s,sva_proc_composite_overflow ivltests gold=sva_proc_composite_overflow.gold
-
 issue2831_sdf_log_2017 normal,-g2017,-gspecify,-s,top ivltests gold=issue2831_sdf_log_2017.gold
 issue2831_sdf_log_2023 normal,-g2023,-gspecify,-s,top ivltests gold=issue2831_sdf_log_2023.gold
 issue2618_assoc_fixed_array_copy_2017 normal,-g2017,-s,issue2618_assoc_fixed_array_copy ivltests gold=issue2618_assoc_fixed_array_copy_2017-legacy.gold
@@ -6868,7 +6645,6 @@ sva_match_call_intermediate_2017 normal,-g2017,-s,sva_match_call_intermediate iv
 sva_match_call_intermediate_2023 normal,-g2023,-s,sva_match_call_intermediate ivltests gold=sva_match_call_intermediate.gold
 sva_same_tick_verdicts_2017 normal,-g2017,-s,sva_same_tick_verdicts ivltests gold=sva_same_tick_verdicts.gold
 sva_same_tick_verdicts_2023 normal,-g2023,-s,sva_same_tick_verdicts ivltests gold=sva_same_tick_verdicts.gold
-
 issue2952_constraint_side_effect_2017 CE,-g2017 ivltests gold=issue2952_constraint_side_effect_2017.gold
 issue2952_constraint_side_effect_2023 CE,-g2023 ivltests gold=issue2952_constraint_side_effect_2023.gold
 issue2965_unique_multidim_2017 normal,-g2017,-s,issue2965_unique_multidim ivltests gold=issue2965_unique_multidim.gold
@@ -6931,7 +6707,6 @@ issue3155_nested_interface_2017 normal,-g2017,-s,issue3155_nested_interface ivlt
 issue3155_nested_interface_2023 normal,-g2023,-s,issue3155_nested_interface ivltests gold=issue3155_nested_interface.gold
 issue2846_size_fail CE,-g2017,-s,issue2846_size_fail ivltests gold=issue2846_size_fail.gold
 issue2846_aligned normal,-g2017,-s,issue2846_aligned ivltests gold=issue2846_aligned.gold
-
 sv_assert_first_match_leading_cont normal,-g2017,-gassertions ivltests gold=sv_assert_first_match_leading_cont.gold
 sv_assert_first_match_leading_cont_2023 normal,-g2023,-gassertions ivltests gold=sv_assert_first_match_leading_cont.gold
 issue2416_stream_queue_2017 normal,-g2017,-s,issue2416_stream_queue ivltests gold=issue2416_stream_queue.gold
@@ -6954,7 +6729,6 @@ issue2970_foreach_oob_2017 normal,-g2017,-s,top ivltests gold=issue2970_foreach_
 issue2970_foreach_oob_2023 normal,-g2023,-s,top ivltests gold=issue2970_foreach_oob.gold
 issue2873_violation_control_2017 normal,-g2017,-s,issue2873_violation_control ivltests gold=issue2873_violation_control.gold
 issue2873_violation_control_2023 normal,-g2023,-s,issue2873_violation_control ivltests gold=issue2873_violation_control.gold
-
 issue2981_local_type_cast_2017 normal,-g2017,-s,main ivltests gold=issue2981_local_type_cast.gold
 issue2981_local_type_cast_2023 normal,-g2023,-s,main ivltests gold=issue2981_local_type_cast.gold
 issue2966_unique_real_2017 CE,-g2017,-s,top ivltests gold=issue2966_unique_real_2017.gold
@@ -7007,7 +6781,6 @@ issue3213_slice_dynamic_type_fail_2017 CE,-g2017,-s,main ivltests gold=issue3213
 issue3213_slice_dynamic_type_fail_2023 CE,-g2023,-s,main ivltests gold=issue3213_slice_dynamic_type_fail.gold
 issue3613_queue_slice_type_fail_2017 CE,-g2017,-s,test ivltests gold=issue3613_queue_slice_type_fail.gold
 issue3613_queue_slice_type_fail_2023 CE,-g2023,-s,test ivltests gold=issue3613_queue_slice_type_fail.gold
-
 issue3194_readmem_enum normal,-g2017,-s,issue3194_readmem_enum ivltests gold=issue3194_readmem_enum.gold
 issue3194_readmem_enum_2023 normal,-g2023,-s,issue3194_readmem_enum ivltests gold=issue3194_readmem_enum.gold
 issue3214_nexttime_named_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3214_nexttime_named.gold
@@ -7119,7 +6892,6 @@ issue3518_tagged_call_2017 normal,-g2017 ivltests gold=issue3518_tagged_call.gol
 issue3518_tagged_call_2023 normal,-g2023 ivltests gold=issue3518_tagged_call.gold
 issue3524_cycle_delay_2017 normal,-g2017,-s,issue3524_cycle_delay ivltests gold=issue3524_cycle_delay.gold
 issue3524_cycle_delay_2023 normal,-g2023,-s,issue3524_cycle_delay,-DISSUE3524_2023 ivltests gold=issue3524_cycle_delay.gold
-
 # IEEE 1800 14.11: runtime cycle-delay expression bounds.
 issue705_cycle_delay_zero_2017 RE,-g2017,-s,issue705_cycle_delay ivltests gold=issue705_cycle_delay_invalid_2017.gold
 issue705_cycle_delay_negative_2017 RE,-g2017,-s,issue705_cycle_delay,-Pissue705_cycle_delay.COUNT=-1 ivltests gold=issue705_cycle_delay_invalid_2017.gold
@@ -7127,7 +6899,6 @@ issue705_cycle_delay_unknown_2017 RE,-g2017,-s,issue705_cycle_delay,-DISSUE705_U
 issue705_cycle_delay_zero_2023 normal,-g2023,-s,issue705_cycle_delay ivltests gold=issue705_cycle_delay_zero_2023.gold
 issue705_cycle_delay_negative_2023 RE,-g2023,-s,issue705_cycle_delay,-Pissue705_cycle_delay.COUNT=-1 ivltests gold=issue705_cycle_delay_invalid_2023.gold
 issue705_cycle_delay_unknown_2023 RE,-g2023,-s,issue705_cycle_delay,-DISSUE705_UNKNOWN ivltests gold=issue705_cycle_delay_invalid_2023.gold
-
 issue3525_auto_task_2017 normal,-g2017,-s,issue3525_auto_task ivltests gold=issue3525_auto_task.gold
 issue3525_auto_task_2023 normal,-g2023,-s,issue3525_auto_task ivltests gold=issue3525_auto_task.gold
 issue3531_scope_randomize_method_2017 normal,-g2017,-s,tb ivltests gold=issue3531_scope_randomize_method.gold
@@ -7271,7 +7042,6 @@ issue2978_constraint_mode_purity_2017 CE,-g2017,-s,test ivltests gold=issue2978_
 issue2978_constraint_mode_purity_2023 CE,-g2023,-s,test ivltests gold=issue2978_constraint_mode_purity.gold
 issue2978_constraint_mode_all_2017 normal,-g2017,-s,test ivltests gold=issue2978_constraint_mode_all.gold
 issue2978_constraint_mode_all_2023 normal,-g2023,-s,test ivltests gold=issue2978_constraint_mode_all.gold
-
 # IEEE 1800-2017/2023 26.2: package references to compilation-unit values.
 issue3768_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3768_ce-iverilog-stderr.gold
 issue3768_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3768_unsafe.gold
@@ -7289,7 +7059,6 @@ issue3787_bad_2017 CE,-g2017,-s,issue3787_bad ivltests gold=issue3787_bad.gold
 issue3787_bad_2023 CE,-g2023,-s,issue3787_bad ivltests gold=issue3787_bad.gold
 issue1166_program_completion_2017 normal,-g2017,-s,issue1166_program_completion ivltests gold=issue1166_program_completion.gold
 issue1166_program_completion_2023 normal,-g2023,-s,issue1166_program_completion ivltests gold=issue1166_program_completion.gold
-
 # IEEE 1800-2017/2023 26.2: package calls to compilation-unit subroutines.
 issue3769_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3769_ce-iverilog-stderr.gold
 issue3769_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3769_unsafe.gold
@@ -7297,7 +7066,6 @@ issue3769_legal_2017 normal,-g2017,-Iivltests,-s,test ivltests gold=issue3769_le
 issue3769_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3769_ce-iverilog-stderr.gold
 issue3769_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3769_unsafe.gold
 issue3769_legal_2023 normal,-g2023,-Iivltests,-s,test ivltests gold=issue3769_legal-vvp-stdout.gold
-
 # IEEE 1800-2017/2023 16.13.2: grouped multiclock property operands.
 issue3767_reopened_2017 normal,-g2017,-gassertions,-s,tb ivltests gold=issue3767_reopened.gold
 issue3767_multiclock_2017 normal,-g2017,-gassertions,-s,issue3767_multiclock ivltests
@@ -7305,7 +7073,6 @@ issue3767_leading_clock_fail_2017 CE,-g2017,-gassertions,-s,issue3767_leading_cl
 issue3767_reopened_2023 normal,-g2023,-gassertions,-s,tb ivltests gold=issue3767_reopened.gold
 issue3767_multiclock_2023 normal,-g2023,-gassertions,-s,issue3767_multiclock ivltests
 issue3767_leading_clock_fail_2023 CE,-g2023,-gassertions,-s,issue3767_leading_clock_fail ivltests gold=issue3767_leading_clock_fail.gold
-
 # IEEE 1800-2017/2023 26.2: package references to compilation-unit types.
 issue3770_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3770_ce-iverilog-stderr.gold
 issue3770_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3770_unsafe.gold
@@ -7328,7 +7095,6 @@ issue3771_legal_2017 normal,-g2017,-Iivltests,-s,top ivltests gold=issue3771_leg
 issue3771_ce_2023 CE,-g2023,-Iivltests,-s,top ivltests gold=issue3771_ce-iverilog-stderr.gold
 issue3771_unsafe_2023 normal,-g2023,-Iivltests,-s,top,-gcommercial-unsafe ivltests gold=issue3771_unsafe.gold
 issue3771_legal_2023 normal,-g2023,-Iivltests,-s,top ivltests gold=issue3771_legal-vvp-stdout.gold
-
 # IEEE 1800-2017/2023 10.3.2 and 13.4.4 continuous-assignment NBA contexts
 issue432_struct_nba_2017 RE,-g2017 ivltests gold=sv_function_deferred_nba_context_fail.gold
 issue432_struct_nba_2023 RE,-g2023,-I./ivltests ivltests gold=sv_function_deferred_nba_context_fail.gold
@@ -7338,23 +7104,19 @@ issue432_nettype_nba_2017 RE,-g2017 ivltests gold=sv_function_deferred_nba_conte
 issue432_nettype_nba_2023 RE,-g2023,-I./ivltests ivltests gold=sv_function_deferred_nba_context_fail.gold
 issue432_struct_nba_ok_2017 normal,-g2017 ivltests
 issue432_struct_nba_ok_2023 normal,-g2023,-I./ivltests ivltests
-
 # IEEE 1800-2017/2023 16.8 and 16.13.3: parameterized sequence clocks.
 issue3799_sequence_clock_2017 normal,-g2017,-gassertions,-s,issue3799_sequence_clock ivltests gold=issue3799_sequence_clock.gold
 issue3799_sequence_clock_2023 normal,-g2023,-gassertions,-s,issue3799_sequence_clock ivltests gold=issue3799_sequence_clock.gold
 issue3799_sequence_clock_unsupported_2017 CE,-g2017,-gassertions,-s,issue3799_sequence_clock_unsupported ivltests gold=issue3799_sequence_clock_unsupported.gold
 issue3799_sequence_clock_unsupported_2023 CE,-g2023,-gassertions,-s,issue3799_sequence_clock_unsupported ivltests gold=issue3799_sequence_clock_unsupported.gold
-
 # IEEE 1800-2017/2023 16.8 and 16.12.1: reusable named multiclock bodies.
 issue3801_2017 normal,-g2017,-gassertions,-s,issue3801 ivltests gold=issue3801.gold
 issue3801_2023 normal,-g2023,-gassertions,-s,issue3801 ivltests gold=issue3801.gold
-
 # IEEE 1800-2017/2023 10.10: self-determined integral queue operands.
 issue1158_signed_queue_sort_2017 normal,-g2017 ivltests gold=issue1158_signed_queue_sort.gold
 issue1158_signed_queue_sort_2023 normal,-g2023 ivltests gold=issue1158_signed_queue_sort.gold
 issue3380_covergroup_class_sample_2017 normal,-g2017 ivltests gold=issue3380_covergroup_class_sample.gold
 issue3380_covergroup_class_sample_2023 normal,-g2023 ivltests gold=issue3380_covergroup_class_sample.gold
-
 # IEEE 1800-2017/2023 11.4.14.1–11.4.14.3: blocking class unpack.
 issue3864_class_unpack_2017 normal,-g2017,-s,issue3864_class_unpack ivltests gold=issue3864_class_unpack-vvp-stdout.gold
 issue3864_class_unpack_short_2017 RE,-g2017,-s,issue3864_class_unpack_short ivltests gold=issue3864_class_unpack_short-vvp-stderr.gold
@@ -7362,7 +7124,6 @@ issue3864_class_unpack_2023 normal,-g2023,-s,issue3864_class_unpack ivltests gol
 issue3864_class_unpack_short_2023 RE,-g2023,-s,issue3864_class_unpack_short ivltests gold=issue3864_class_unpack_short-vvp-stderr.gold
 issue3865_class_greedy_2017 normal,-g2017,-s,issue3865_class_greedy ivltests gold=issue3865_class_greedy.gold
 issue3865_class_greedy_2023 normal,-g2023,-s,issue3865_class_greedy ivltests gold=issue3865_class_greedy.gold
-
 # Clocked sequence instances with actuals and .triggered (issue #3800)
 issue3800_clocked_triggered_2017 normal,-g2017,-gassertions,-s,issue3800_clocked_triggered ivltests gold=issue3800_clocked_triggered.gold
 issue3800_clocked_triggered_2023 normal,-g2023,-gassertions,-s,issue3800_clocked_triggered ivltests gold=issue3800_clocked_triggered.gold
@@ -7370,11 +7131,9 @@ issue3800_triggered_delays_2017 normal,-g2017,-gassertions,-s,issue3800_triggere
 issue3800_triggered_delays_2023 normal,-g2023,-gassertions,-s,issue3800_triggered_delays ivltests gold=issue3800_triggered_delays.gold
 issue3800_triggered_clock_error_2017 CE,-g2017,-gassertions,-s,issue3800_triggered_clock_error ivltests gold=issue3800_triggered_clock_error.gold
 issue3800_triggered_clock_error_2023 CE,-g2023,-gassertions,-s,issue3800_triggered_clock_error ivltests gold=issue3800_triggered_clock_error.gold
-
 # IEEE 1800-2017/2023 12.6.2: expression subjects in if-matches predicates.
 issue3477_if_matches_expression_2017 normal,-g2017,-s,issue3477_if_matches_expression ivltests gold=issue3477_if_matches_expression.gold
 issue3477_if_matches_expression_2023 normal,-g2023,-s,issue3477_if_matches_expression ivltests gold=issue3477_if_matches_expression.gold
-
 # IEEE 1800-2017/2023 10.6.2 and 28.16.2: trireg charge under a tran island force.
 issue3491_2017 normal,-g2017,-gspecify,-ginterconnect,-s,issue3491 ivltests gold=issue3491.gold
 issue3491_2023 normal,-g2023,-gspecify,-ginterconnect,-s,issue3491 ivltests gold=issue3491.gold
@@ -7387,23 +7146,19 @@ issue3896_concat_leaves_2017 normal,-g2017,-s,issue3896_concat_leaves ivltests g
 issue3896_concat_leaves_2023 normal,-g2023,-s,issue3896_concat_leaves ivltests gold=issue3896_concat_leaves.gold
 issue818_unpacked_struct_net_ca_2017 normal,-g2017,-s,issue818_unpacked_struct_net_ca ivltests gold=issue818_unpacked_struct_net_ca-vvp-stdout.gold
 issue818_unpacked_struct_net_ca_2023 normal,-g2023,-s,issue818_unpacked_struct_net_ca ivltests gold=issue818_unpacked_struct_net_ca-vvp-stdout.gold
-
 # IEEE 1800-2017/2023 18.7.1: local:: is restricted to inline constraint blocks.
 issue3365_local_scope_2017 normal,-g2017,-s,issue3365_local_scope ivltests gold=issue3365_local_scope.gold
 issue3365_local_scope_2023 normal,-g2023,-s,issue3365_local_scope ivltests gold=issue3365_local_scope.gold
 issue3365_local_scope_bad_2017 CE,-g2017,-s,issue3365_local_scope_bad ivltests gold=issue3365_local_scope_bad.gold
 issue3365_local_scope_bad_2023 CE,-g2023,-s,issue3365_local_scope_bad ivltests gold=issue3365_local_scope_bad.gold
-
 # IEEE 1800-2017/2023 5.9: string literals assigned to dynamic byte containers.
 issue3868_2017 normal,-g2017,-s,issue3868 ivltests gold=issue3868.gold
 issue3868_2023 normal,-g2023,-s,issue3868 ivltests gold=issue3868.gold
 issue3868_bad_2017 CE,-g2017,-s,issue3868_bad ivltests gold=issue3868_bad.gold
 issue3868_bad_2023 CE,-g2023,-s,issue3868_bad ivltests gold=issue3868_bad.gold
-
 # IEEE 1800-2017/2023 14.11-14.12: default clocking in nested modules.
 issue894_nested_default_clocking_2017 normal,-g2017,-s,top ivltests gold=issue894_nested_default_clocking.gold
 issue894_nested_default_clocking_2023 normal,-g2023,-s,top ivltests gold=issue894_nested_default_clocking.gold
-
 # IEEE 1800-2017/2023 16.8 and 16.16(f): clocked hierarchical sequences.
 issue3862_2017 normal,-g2017,-s,issue3862 ivltests gold=issue3862.gold
 issue3862_2023 normal,-g2023,-s,issue3862 ivltests gold=issue3862.gold
@@ -7421,7 +7176,6 @@ issue3701_2017 normal,-g2017,-s,issue3701 ivltests gold=issue3701.gold
 issue3701_2023 normal,-g2023,-s,issue3701 ivltests gold=issue3701.gold
 issue3701_bad_2017 CE,-g2017,-s,issue3701_bad ivltests gold=issue3701_bad.gold
 issue3701_bad_2023 CE,-g2023,-s,issue3701_bad ivltests gold=issue3701_bad.gold
-
 # IEEE 1800-2017/2023 33.4.3: config parameter override restrictions.
 issue3422_2017 normal,-g2017,-s,cfg ivltests
 issue3422_bad_2017 CE,-g2017,-s,cfg ivltests gold=issue3422_bad.gold
@@ -7446,13 +7200,11 @@ issue3863_2017 normal,-g2017,-gassertions,-s,issue3863 ivltests gold=issue3863.g
 issue3863_error_2017 CE,-g2017,-gassertions,-sissue3863_unclocked,-sissue3863_embedded ivltests gold=issue3863_error.gold
 issue3863_2023 normal,-g2023,-gassertions,-s,issue3863 ivltests gold=issue3863.gold
 issue3863_error_2023 CE,-g2023,-gassertions,-sissue3863_unclocked,-sissue3863_embedded ivltests gold=issue3863_error.gold
-
 # IEEE 1800-2017/2023 21.3.3: formatting into resizable byte containers.
 issue3869_2017 normal,-g2017,-s,issue3869 ivltests gold=issue3869.gold
 issue3869_2023 normal,-g2023,-s,issue3869 ivltests gold=issue3869.gold
 issue3869_bad_2017 CE,-g2017,-s,issue3869_bad ivltests gold=issue3869_bad.gold
 issue3869_bad_2023 CE,-g2023,-s,issue3869_bad ivltests gold=issue3869_bad.gold
-
 # IEEE 1800 7.8.4: %p of class associative properties with integral keys.
 issue2591_p_class_assoc_signed_2017 normal,-g2017 ivltests gold=issue2591_p_class_assoc_signed.gold
 issue2591_p_class_assoc_signed_2023 normal,-g2023 ivltests gold=issue2591_p_class_assoc_signed.gold
@@ -7466,7 +7218,6 @@ issue3741_clocking_fail_2017 RE,-g2017 ivltests gold=sv_function_deferred_clocki
 issue3741_clocking_fail_2023 RE,-g2023 ivltests gold=sv_function_deferred_clocking_context_fail.gold
 issue3634_2017 normal,-g2017,-s,issue3634 ivltests gold=issue3634.gold
 issue3634_2023 normal,-g2023,-s,issue3634 ivltests gold=issue3634.gold
-
 # IEEE 1800 16.12.18 delayed property actuals
 issue3977_delayed_actual_2017 normal,-g2017,-s,issue3977_delayed_actual ivltests gold=issue3977_delayed_actual.gold
 issue3977_delayed_data_formal_2017 CE,-g2017,-s,issue3977_delayed_bad ivltests gold=issue3977_delayed_data_formal.gold
@@ -7490,7 +7241,6 @@ issue3979_sequence_actual_2017 normal,-g2017,-gassertions,-s,issue3979_sequence_
 issue3979_invalid_actual_2017 CE,-g2017,-gassertions,-s,issue3979_invalid_actual ivltests gold=issue3979_invalid_actual.gold
 issue3979_sequence_actual_2023 normal,-g2023,-gassertions,-s,issue3979_sequence_actual ivltests gold=issue3979_sequence_actual.gold
 issue3979_invalid_actual_2023 CE,-g2023,-gassertions,-s,issue3979_invalid_actual ivltests gold=issue3979_invalid_actual.gold
-
 # Multidimensional module instance arrays (IEEE 1800 23.3.3.5 and 23.6).
 issue4047_2017 normal,-g2017,-s,issue4047 ivltests
 issue4047_2023 normal,-g2023,-s,issue4047 ivltests
@@ -7551,3 +7301,13 @@ issue4317_bufz_active_preload_2017 normal,-g2017 ivltests gold=issue4317_bufz_ac
 issue4317_bufz_active_preload_2023 normal,-g2023 ivltests gold=issue4317_bufz_active_preload.gold
 issue4392_net_kind_2017 normal,-g2017 ivltests gold=issue4392_net_kind_2017-vvp-stdout.gold
 issue4392_net_kind_2023 normal,-g2023 ivltests gold=issue4392_net_kind_2023-vvp-stdout.gold
+std_randomize_real_scope normal,-g2023 ivltests gold=std_randomize_real_scope.gold
+std_randomize_real_scope_2017_fail CE,-g2017 ivltests gold=std_randomize_real_scope_2017_fail.gold
+issue4362_let_cycle_delay_2017 normal,-g2017,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
+issue4362_let_cycle_delay_2023 normal,-g2023,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
+issue4362_let_cycle_delay_actual_fail CE,-g2017,-gassertions ivltests gold=issue4362_let_cycle_delay_actual_fail.gold
+issue4414_empty_pattern_2017 CE,-g2017 ivltests gold=issue4414_empty_pattern_2017.gold
+issue4414_empty_pattern_2023 CE,-g2023 ivltests gold=issue4414_empty_pattern_2023.gold
+issue4414_pattern_controls_2017 normal,-g2017,-s,top ivltests
+issue4414_pattern_controls_2023 normal,-g2023,-s,top ivltests
+issue4414_empty_pattern_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4414_empty_pattern_unsafe.gold

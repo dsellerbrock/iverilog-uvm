@@ -2193,6 +2193,10 @@ extern int             ivl_scope_clocking_decl_named(ivl_scope_t net,
 
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
+/* Typed definition attribute of a module scope, or null past the end
+   (IEEE 1800-2017 37.81, 2023 37.83). */
+extern const struct ivl_decl_attr_s* ivl_scope_decl_attr(ivl_scope_t net,
+							 unsigned idx);
 
 extern int          ivl_scope_children(ivl_scope_t net,
 				       ivl_scope_f func, void*cd);

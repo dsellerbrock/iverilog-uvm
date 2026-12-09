@@ -2708,6 +2708,15 @@ extern "C" unsigned ivl_scope_attr_cnt(ivl_scope_t net)
       return net->net_->attr_cnt();
 }
 
+extern "C" const ivl_decl_attr_s* ivl_scope_decl_attr(ivl_scope_t net,
+						       unsigned idx)
+{
+      assert(net);
+      if (!net->aux_ || idx >= net->aux_->decl_attr_count)
+	    return nullptr;
+      return net->aux_->decl_attrs + idx;
+}
+
 extern "C" ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net,
 					      unsigned idx)
 {

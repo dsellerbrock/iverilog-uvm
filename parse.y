@@ -369,6 +369,24 @@ static void pform_check_deprecated_dpi_spec_(const struct vlltype&loc,
 	  }
 }
 
+/* IEEE 1800-2017/2023 10.9 Syntax 10-5 and Annex A.6.7.1 require at least
+ * one member expression in an assignment pattern. Keep the memberless node
+ * so parsing can recover, but diagnose the bare '{} form in the editions
+ * that require a member. */
+static void pform_check_empty_assignment_pattern_(const struct vlltype&loc)
+{
+      if (generation_flag < GN_VER2017)
+	    return;
+      if (gn_commercial_unsafe_flag) {
+	    yywarn(loc, "warning: An assignment pattern must have at least one "
+		   "member (IEEE 1800-2017/2023 10.9); accepted only under "
+		   "-gcommercial-unsafe.");
+	    return;
+      }
+      yyerror(loc, "error: An assignment pattern must have at least one "
+	      "member (IEEE 1800-2017/2023 10.9).");
+}
+
 /* IEEE 1800-2017/2023 35.4 requires every declaration of a linkage name
  * to use the same DPI version string syntax. */
 static map<string, pair<bool, string> > dpi_linkage_versions_;
@@ -3634,7 +3652,8 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	$$ = tmp;
       }
   | K_LP '}'
-      { PEAssignPattern*tmp = new PEAssignPattern;
+      { pform_check_empty_assignment_pattern_(@1);
+	PEAssignPattern*tmp = new PEAssignPattern;
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }

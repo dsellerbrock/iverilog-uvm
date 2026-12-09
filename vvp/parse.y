@@ -126,6 +126,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_PATHEXPR K_PARAM_STORAGE
 %token K_MODPATH_CONN
 %token K_ATTRIBUTE
+%token K_VPI_ATTRIBUTE
 %token K_PARAM_TYPE
 %token K_VIF_PROXY K_STRUCT_LEAF K_EVENT_VALID
 %token K_NET K_NET_S K_NET_R K_NET_2S K_NET_2U
@@ -753,6 +754,10 @@ statement
       pathexpr_strings.clear(); }
  | T_LABEL K_PARAM_STORAGE T_SYMBOL ';'
     { compile_param_storage($1, $3); }
+ | K_VPI_ATTRIBUTE T_SYMBOL ',' T_STRING T_NUMBER T_NUMBER T_NUMBER ',' T_STRING ';'
+    { compile_vpi_attribute($2, $4, $5, $6, $7, nullptr, false, $9); }
+ | K_VPI_ATTRIBUTE T_SYMBOL ',' T_STRING T_NUMBER T_NUMBER T_NUMBER ',' T_SYMBOL signed_opt T_SYMBOL ';'
+    { compile_vpi_attribute($2, $4, $5, $6, $7, $9, $10, $11); }
  | K_ATTRIBUTE T_SYMBOL ',' T_STRING T_NUMBER T_NUMBER ',' T_STRING ';'
     { compile_decl_attribute($2, $4, $5, $6, nullptr, false, $8); }
  | K_ATTRIBUTE T_SYMBOL ',' T_STRING T_NUMBER T_NUMBER ',' T_SYMBOL signed_opt T_SYMBOL ';'
