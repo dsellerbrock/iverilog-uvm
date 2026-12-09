@@ -48,6 +48,7 @@ bool pform_type_operator_context = false;
 # include  "pform.h"
 # include  "parse_api.h"
 # include  "Module.h"
+# include  "PGenerate.h"
 # include  "PModport.h"
 # include  "PTask.h"
 # include  "netlist.h"
@@ -633,6 +634,35 @@ static bool std_randomize_has_null_arg_(
       return false;
 }
 
+/* IEEE 1800-2017 18.4/18.12 permits only integral scope-randomize
+ * destinations; 1800-2023 permits a real destination and draws it over
+ * the type range. Diagnose the 2017 form once for both lowering paths. */
+static bool std_randomize_2017_real_arg_error_(
+      const vector<named_pexpr_t>&parms, Design*des, NetScope*scope,
+      const LineInfo*loc)
+{
+      if (generation_flag >= GN_VER2023) return false;
+      bool bad_arg = false;
+      for (const named_pexpr_t&parm : parms) {
+	    if (!parm.parm) continue;
+	    if (std_randomize_fixed_array_arg_(parm.parm, des, scope)) continue;
+	    NetExpr*ne = elab_and_eval(des, scope, parm.parm, -1, false);
+	    bool real_dest = ne && dynamic_cast<const NetESignal*>(ne)
+		  && ne->net_type()
+		  && ne->net_type()->base_type() == IVL_VT_REAL;
+	    delete ne;
+	    if (!real_dest) continue;
+	    cerr << (loc ? loc->get_fileline()
+			 : parm.parm->get_fileline())
+		 << ": error: a real or shortreal destination is not "
+		    "allowed in scope randomize() in IEEE 1800-2017; IEEE "
+		    "1800-2023 18.4 permits it." << endl;
+	    if (des) des->errors += 1;
+	    bad_arg = true;
+      }
+      return bad_arg;
+}
+
 /* A fixed unpacked array is one scope-randomize argument, but the VPI
  * implementation writes individual integral variables. Supply each
  * canonical memory word as an argument, retaining the existing RNG and
@@ -665,6 +695,20 @@ NetESFunc* make_std_randomize_simple_expr(
 		      return nullptr;
 		}
 		NetESignal*sig = dynamic_cast<NetESignal*>(arg);
+		  /* A real destination is legal only in IEEE 1800-2023
+		   * (18.4/18.12); the 2017 edition is integral-only. */
+		if (sig && arg->net_type()
+		    && arg->net_type()->base_type() == IVL_VT_REAL
+		    && generation_flag < GN_VER2023) {
+		      cerr << parm.parm->get_fileline() << ": error: a real "
+			   << "or shortreal destination is not allowed in "
+			   << "scope randomize() in IEEE 1800-2017; IEEE "
+			   << "1800-2023 18.4 permits it." << endl;
+		      des->errors += 1;
+		      delete arg;
+		      for (NetExpr*old : args) delete old;
+		      return nullptr;
+		}
 		const netstruct_t*record =
 		  dynamic_cast<const netstruct_t*>(arg->net_type());
 		if (record && !record->packed()) {
@@ -721,6 +765,8 @@ NetESFunc* make_std_randomize_with_expr(
 	    has_with_identifier_list ? no_identifiers : with_identifiers;
       if (!std_randomize_args_are_variables_(parms, des)) return nullptr;
       if (std_randomize_has_null_arg_(parms, des, loc)) return nullptr;
+      if (std_randomize_2017_real_arg_error_(parms, des, scope, loc))
+	    return nullptr;
       if (has_with_identifier_list) {
 	    cerr << loc->get_fileline() << ": error: A parenthesized lookup "
 		 << "restriction list after `with' is not allowed on scope "
@@ -25693,6 +25739,115 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 				delete previous;
 			  return nullptr;
 			}
+			/* A fixed-array slice contributes its elements in order
+			 * (IEEE 1800-2017/2023 10.10). Splice the constant-bounded
+			 * slice inline, mirroring the fixed-array target path, instead
+			 * of elaborating it as a scalar element. */
+			if (const PEIdent*slice_ident =
+			      dynamic_cast<const PEIdent*>(parms_[idx])) {
+			  if (slice_ident->path().name.back().index.size() == 1
+			      && slice_ident->path().name.back().index.back().sel
+			         == index_component_t::SEL_PART) {
+			    pform_name_t base_path = slice_ident->path().name;
+			    index_component_t select =
+			      base_path.back().index.back();
+			    base_path.back().index.clear();
+			    PEIdent*base = slice_ident->path().package
+			      ? new PEIdent(slice_ident->path().package, base_path,
+				        slice_ident->lexical_pos())
+			      : new PEIdent(base_path, slice_ident->lexical_pos());
+			    base->set_line(*slice_ident);
+			    const netuarray_t*fixed =
+			      dynamic_cast<const netuarray_t*>(
+				      base->test_type_of_ident(des, scope));
+			    if (fixed && !fixed->static_dimensions().empty()) {
+			      ivl_type_t slice_element = fixed->element_type();
+			      netuarray_t source_suffix(
+				      netranges_t(fixed->static_dimensions().begin() + 1,
+					      fixed->static_dimensions().end()),
+				      fixed->element_type());
+			      if (fixed->static_dimensions().size() > 1)
+				      slice_element = &source_suffix;
+			      if (unpacked_concat_value_type_matches_(
+				        elem_type, slice_element)) {
+				      NetExpr*first_expr = elab_and_eval(
+					      des, scope, select.msb, -1, true);
+				      NetExpr*last_expr = elab_and_eval(
+					      des, scope, select.lsb, -1, true);
+				      const NetEConst*first_const =
+					      dynamic_cast<const NetEConst*>(first_expr);
+				      const NetEConst*last_const =
+					      dynamic_cast<const NetEConst*>(last_expr);
+				      bool defined = first_const && last_const
+					      && first_const->value().is_defined()
+					      && last_const->value().is_defined();
+				      if (!defined) {
+					      cerr << slice_ident->get_fileline()
+					           << ": error: fixed unpacked array slice bounds "
+					           << "must be constant integral values." << endl;
+					      des->errors += 1;
+					      delete first_expr;
+					      delete last_expr;
+					      delete base;
+					      for (NetExpr*previous : elem_exprs)
+					        delete previous;
+					      return nullptr;
+				      }
+				      long first = first_const->value().as_long();
+				      long last = last_const->value().as_long();
+				      delete first_expr;
+				      delete last_expr;
+				      /* Both endpoints must lie inside the declared index range
+				       * before anything is expanded. A slice is statically
+				       * bounded, and expanding an arbitrarily distant constant
+				       * endpoint would otherwise cost one elaboration per index.
+				       * Direction follows the written range, as on the
+				       * fixed-target path. */
+				      const netrange_t&declared =
+				            fixed->static_dimensions().front();
+				      long declared_low =
+				            std::min(declared.get_msb(), declared.get_lsb());
+				      long declared_high =
+				            std::max(declared.get_msb(), declared.get_lsb());
+				      if (first < declared_low || first > declared_high
+				          || last < declared_low || last > declared_high) {
+					    cerr << slice_ident->get_fileline()
+					         << ": error: unpacked-array slice [" << first
+					         << ":" << last << "] is outside declared range ["
+					         << declared.get_msb() << ":"
+					         << declared.get_lsb() << "]." << endl;
+					    des->errors += 1;
+					    delete base;
+					    for (NetExpr*previous : elem_exprs)
+					          delete previous;
+					    return nullptr;
+				      }
+				      long source_index = first;
+				      long source_end = last;
+				      long source_step = source_index <= source_end ? 1 : -1;
+				      for (;;) {
+					      index_component_t bit_select;
+					      bit_select.sel = index_component_t::SEL_BIT;
+					      bit_select.msb = new PENumber(
+						      new verinum((int64_t)source_index, 64U));
+					      bit_select.msb->set_line(*slice_ident);
+					      PEIdent*element = aggregate_operand_with_(
+						      base, nullptr, &bit_select, *slice_ident);
+					      NetExpr*item = elaborate_rval_expr(
+						      des, scope, elem_type, element, false);
+					      delete element;
+					      elem_exprs.push_back(item);
+					      if (source_index == source_end)
+						      break;
+					      source_index += source_step;
+				      }
+				      delete base;
+				      continue;
+			      }
+			    }
+			    delete base;
+			  }
+			}
 			ivl_type_t want_type = elem_type;
 			unsigned item_flags = flags;
 			/* A multidimensional fixed-array operand contributes one
@@ -28727,6 +28882,32 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
       return pad_to_width(result, expr_wid, signed_flag_, *this);
 }
 
+/* True if NAME labels a generate block declared anywhere in SCHEMES. The
+ * label is declared even when an inactive if/case/loop branch creates no
+ * scope for it (IEEE 1800-2017/2023 27.5), so it identifies a user-written
+ * hierarchical path into generate hierarchy. */
+static bool declared_generate_name_(const std::list<PGenerate*>&schemes,
+				    perm_string name)
+{
+      for (const PGenerate*scheme : schemes) {
+	    if (!scheme->directly_nested && scheme->scope_name == name)
+		  return true;
+	    if (declared_generate_name_(scheme->generate_schemes, name))
+		  return true;
+      }
+      return false;
+}
+
+static bool declared_generate_name_(NetScope*scope, perm_string name)
+{
+      for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
+	    const Module*mod = cur->module_definition();
+	    if (mod != nullptr)
+		  return declared_generate_name_(mod->generate_schemes, name);
+      }
+      return false;
+}
+
 /* Keep compile-progress warnings for unresolved frontend-stub names
  * (clocking members, macro-collapsed names), but not for package-qualified
  * names or hierarchical paths rooted in a real design scope. */
@@ -28737,6 +28918,11 @@ static bool unresolved_prefix_is_real_scope(Design*des, NetScope*scope,
 	    return true;
       if (path.name.size() < 2)
 	    return false;
+      // A path rooted at a declared generate label is user-written
+      // hierarchy even when that branch is not instantiated and therefore
+      // left no scope to find.
+      if (declared_generate_name_(scope, path.name.front().name))
+	    return true;
       std::list<hname_t> prefix;
       for (pform_name_t::const_iterator cur = path.name.begin()
 		 ; std::next(cur) != path.name.end() ; ++cur) {
@@ -30934,10 +31120,24 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 	  }
 
 	// The array parameter's declared type is its ELEMENT type; an
-	// out-of-range or undefined select answers x at that width.
+	// out-of-range or undefined select answers that type at that width.
       unsigned xwid = 1;
       if (par_type && par_type->packed())
 	    xwid = par_type->packed_width();
+
+	// IEEE 1800-2017 7.4.6 / 2023 7.4.5, Table 7-1: an invalid index
+	// reads the element type's default -- 0 for a 2-state integral
+	// element, x for a 4-state one.
+      const bool elem_two_state = par_type && par_type->packed()
+	    && par_type->base_type() == IVL_VT_BOOL;
+      const auto elem_default = [&](unsigned wid) -> NetEConst* {
+	    NetEConst*res = new NetEConst(elem_two_state
+		  ? verinum(uint64_t(0), wid)
+		  : verinum(verinum::Vx, wid, true));
+	    res->cast_signed(true);
+	    res->set_line(*this);
+	    return res;
+      };
 
 	// The declared bounds of every unpacked dimension, recorded when
 	// the array was expanded.
@@ -31198,10 +31398,8 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 			cerr << " [" << adims[k].get_msb() << ":"
 			     << adims[k].get_lsb() << "]";
 	    }
-	    cerr << "; replacing select with 'bx." << endl;
-	    NetEConst*res = new NetEConst(verinum(verinum::Vx, xwid, true));
-	    res->set_line(*this);
-	    return res;
+	    cerr << "; replacing select with the element default." << endl;
+	    return elem_default(xwid);
       }
 
 	// Run-time index: materialize the element table as one flat
@@ -31214,8 +31412,7 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
 	    des->errors += 1;
 	    return 0;
       }
-      for (size_t k = 0 ; k < ndims ; k += 1)
-	    delete sels[k];
+	/* sels[] is kept for the run-time bounds guard at the end. */
 
 	/* The table is laid out ROW-MAJOR over the REAL declared
 	   indices, ascending from the LOW index of every dimension and
@@ -31367,9 +31564,51 @@ NetExpr* PEIdent::elaborate_expr_param_array_(Design*des, NetScope*scope,
       for (size_t k = 0 ; k < elem_dims.size() ; k += 1)
 	    dims.push_back(elem_dims[k]);
 
-      return param_select_packed_(des, scope, this, name, table_ex,
-				  dims, name_tail.index, found_in,
-				  need_const);
+      NetExpr*selected = param_select_packed_(des, scope, this, name,
+					      table_ex, dims,
+					      name_tail.index, found_in,
+					      need_const);
+      if (!selected) {
+	    for (size_t k = 0 ; k < ndims ; k += 1)
+		  delete sels[k];
+	    return 0;
+      }
+
+	/* A run-time index can fall outside the declared bounds, and the
+	 * flat packed select would then read past the table. Guard it per
+	 * dimension and answer Table 7-1's element default instead. The
+	 * test uses the same normalization param_select_packed_ applies to
+	 * the offset, so both agree on what is in range. */
+      NetExpr*in_bounds = 0;
+      for (size_t k = 0 ; k < ndims ; k += 1) {
+	    NetEConst*zero = new NetEConst(
+		  verinum(uint64_t(0), sels[k]->expr_width()));
+	    zero->set_line(*this);
+	    NetEBComp*ge = new NetEBComp('G',
+		  normalize_variable_base(sels[k], hi[k], lo[k], 1, true),
+		  zero);
+	    ge->set_line(*this);
+
+	    NetExpr*lt_norm = normalize_variable_base(sels[k]->dup_expr(),
+						 hi[k], lo[k], 1, true);
+	    NetEConst*limit = new NetEConst(
+		  verinum((uint64_t)adims[k].width(), lt_norm->expr_width()));
+	    limit->set_line(*this);
+	    NetEBComp*lt = new NetEBComp('<', lt_norm, limit);
+	    lt->set_line(*this);
+
+	    NetEBLogic*in_range = new NetEBLogic('a', ge, lt);
+	    in_range->set_line(*this);
+	    in_bounds = in_bounds
+		  ? new NetEBLogic('a', in_bounds, in_range) : in_range;
+      }
+
+      NetETernary*guarded = new NetETernary(in_bounds, selected,
+					    elem_default(selected->expr_width()),
+					    selected->expr_width(),
+					    selected->has_sign());
+      guarded->set_line(*this);
+      return guarded;
 }
 
 NetExpr* PEIdent::elaborate_expr_param_array_value_(
@@ -33470,6 +33709,28 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	    NetESelect*res = new NetESelect(net, mux, darray->element_width(), darray->element_type());
 	    res->set_line(*net);
 	    return res;
+      }
+
+	/* IEEE 1800-2017/2023 6.16: Str[index] is semantically Str.getc(index),
+	 * and the getc formal is a signed 32-bit 2-state int. A constant index
+	 * therefore converts its width and X/Z bits exactly like the run-time
+	 * index path does, rather than being treated as an undefined bit select.
+	 * Doing this before the constant-select fold keeps `s[1'bx]' reading the
+	 * character at index zero instead of becoming a constant 1'bx. */
+      if (net->sig()->data_type() == IVL_VT_STRING) {
+	    if (NetEConst*idx_value = dynamic_cast<NetEConst*>(mux)) {
+		  const verinum&raw = idx_value->value();
+		  verinum converted(verinum::V0, 32, true);
+		  for (unsigned bit = 0 ; bit < 32 && bit < raw.len() ; bit += 1) {
+			if (raw.get(bit) == verinum::V1)
+			  converted.set(bit, verinum::V1);
+		  }
+		  converted.has_sign(true);
+		  NetEConst*idx_const = new NetEConst(converted);
+		  idx_const->set_line(*this);
+		  delete mux;
+		  mux = idx_const;
+	    }
       }
 
 	// If the bit select is constant, then treat it similar
@@ -35928,6 +36189,9 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 				  unsigned expr_wid, unsigned flags) const
 {
+	/* A conditional used directly as a system task argument keeps the
+	 argument context, so a literal alternative can stay a string. */
+      bool task_arg = (flags & SYS_TASK_ARG) != 0;
       flags &= ~SYS_TASK_ARG; // don't propagate the SYS_TASK_ARG flag
 
       ivl_assert(*this, expr_);
@@ -36034,6 +36298,34 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    delete con;
 	    delete tru;
 	    return 0;
+      }
+
+	/* IEEE 1800-2017/2023 6.16 and 11.4.11: a string literal is of string
+	 type, and a conditional with a string operand is a string. Two literal
+	 alternatives elaborate as boolean vectors, so the compatibility test
+	 below accepts them and the conditional stays integral; a display task
+	 then formats the chosen text as its packed bytes (a decimal number).
+	 Elaborate both literals as strings when the conditional is used as a
+	 system task argument. */
+      if (gn_system_verilog() && task_arg
+	  && dynamic_cast<const PEString*>(tru_) != 0
+	  && dynamic_cast<const PEString*>(fal_) != 0
+	  && tru->expr_type() != IVL_VT_STRING) {
+	    NetExpr*tru_str = tru_->elaborate_expr(des, true_scope,
+					   &netstring_t::type_string, flags);
+	    NetExpr*fal_str = fal_->elaborate_expr(des, scope,
+					   &netstring_t::type_string, flags);
+	    if (tru_str && fal_str && tru_str->expr_type() == IVL_VT_STRING
+		&& fal_str->expr_type() == IVL_VT_STRING) {
+		  delete tru;
+		  delete fal;
+		  NetETernary*res = new NetETernary(con, tru_str, fal_str,
+						    expr_wid, false);
+		  res->set_line(*this);
+		  return res;
+	    }
+	    delete tru_str;
+	    delete fal_str;
       }
 
       if (! NetETernary::test_operand_compat(tru->expr_type(), fal->expr_type())) {

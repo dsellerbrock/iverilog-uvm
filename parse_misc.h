@@ -374,6 +374,13 @@ struct vlltype {
       int first_column;
       int last_line;
       int last_column;
+	/* Real 1-based source columns of the token.  first_column and
+	   last_column above are token ordinals, not columns, so the source
+	   columns get their own fields.  A token whose text was assembled
+	   with yymore() or remapped by a source-line directive has no
+	   faithful column and carries <= 0 here. */
+      int first_col;
+      int last_col;
       unsigned lexical_pos;
       const char*text;
       std::string get_fileline() const;

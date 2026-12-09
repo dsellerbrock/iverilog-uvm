@@ -31,7 +31,7 @@ module main;
     q = {addr[15:8], addr[31:24]};
     expect_q("queue reordered", q, '{8'hC3, 8'hA1});
 
-    q = '{};
+    q = {};
     q = {q, addr[8*lane +: 8], addr[8*1 +: 8]};
     expect_q("queue indexed part select", q, '{8'hB2, 8'hC3});
 

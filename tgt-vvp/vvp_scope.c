@@ -369,6 +369,30 @@ int signal_is_return_value(ivl_signal_t sig)
       return signal_is_function_result(sig) && !signal_is_materialized_return(sig);
 }
 
+/* Whether draw_reg_in_scope or draw_net_in_scope defines the VPI handle
+   "v%p_0" for this signal. A signal the scope drawing omits has no VPI
+   object, so a relation that would name it must not be emitted.
+   This mirrors the elision cases in those two functions. */
+int signal_has_vpi_handle(ivl_signal_t sig)
+{
+      ivl_variable_type_t type;
+
+      if (!sig) return 0;
+      if (ivl_signal_type(sig) == IVL_SIT_REG) {
+            type = ivl_signal_data_type(sig);
+            if (ivl_signal_dimensions(sig) == 0 && signal_is_return_value(sig)
+                && (type == IVL_VT_REAL || type == IVL_VT_STRING
+                    || type == IVL_VT_LOGIC || type == IVL_VT_BOOL))
+                  return 0;
+            return 1;
+      }
+      /* A local/automatic net is elided: it has no storage of its own. */
+      if (ivl_signal_dimensions(sig) == 0 && ivl_signal_local(sig)
+          && ivl_scope_is_auto(ivl_signal_scope(sig)))
+            return 0;
+      return 1;
+}
+
 /*
  * This tests a bufz device against an output receiver, and determines
  * if the device can be skipped. If this function returns false, then a
@@ -390,6 +414,12 @@ int can_elide_bufz(ivl_net_logic_t net, ivl_nexus_ptr_t nptr)
 
 	/* If the gate carries a delay, it must remain. */
       if (ivl_logic_delay(net, 0) != 0)
+	    return 0;
+
+	/* The driver of an undelayed assignment from a whole packed
+	   two-state variable stages a time-zero Active delivery
+	   (IEEE 1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
+      if (ivl_logic_active_preload(net))
 	    return 0;
 
 	/* If the input is connected to the output, then do not elide
@@ -754,6 +784,37 @@ static int type_has_vartype_(ivl_type_t type)
               ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
 }
 
+static void note_signal_vartype_rec_(ivl_signal_t sig, ivl_type_t type,
+                                     const char*suffix)
+{
+      vartype_notes = realloc(vartype_notes,
+                              (nvartype_notes+1) * sizeof(*vartype_notes));
+      vartype_notes[nvartype_notes].sig = sig;
+      vartype_notes[nvartype_notes].type = type;
+      snprintf(vartype_notes[nvartype_notes].suffix,
+               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
+      nvartype_notes += 1;
+}
+
+/* A scalar or single-range declaration whose type is a plain built-in
+ * atom only needs a typespec when the declaration names its type. */
+static int vartype_atom_kind_(ivl_type_t type)
+{
+      switch (ivl_type_typedef_vpi_type(type)) {
+	  case vpiIntegerTypespec:
+	  case vpiLongIntTypespec:
+	  case vpiByteTypespec:
+	  case vpiShortIntTypespec:
+	  case vpiIntTypespec:
+	    return ivl_type_packed_width(type) > 0;
+	  case vpiLogicTypespec:
+	  case vpiBitTypespec:
+	    return ivl_type_packed_width(type) > 0;
+	  default:
+	    return 0;
+      }
+}
+
 void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
       ivl_type_t type = ivl_signal_net_type(sig);
@@ -769,14 +830,42 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
           ivl_signal_packed_dimensions(sig) > 1 &&
           ivl_type_typedef_vpi_type(type) == vpiArrayTypespec)
 	    type = ivl_type_element(type);
-      if (!type_has_vartype_(type)) return;
-      vartype_notes = realloc(vartype_notes,
-                              (nvartype_notes+1) * sizeof(*vartype_notes));
-      vartype_notes[nvartype_notes].sig = sig;
-      vartype_notes[nvartype_notes].type = type;
-      snprintf(vartype_notes[nvartype_notes].suffix,
-               sizeof vartype_notes[nvartype_notes].suffix, "%s", suffix);
-      nvartype_notes += 1;
+      if (!type_has_vartype_(type)
+	  && !(ivl_signal_typedef_aliases(sig) > 0 && vartype_atom_kind_(type)))
+	    return;
+      note_signal_vartype_rec_(sig, type, suffix);
+}
+
+/* #4016 (part 1 of #3566): an ordinary scalar/vector net exposes its
+   declared typespec (IEEE 1800-2017 37.16, 37.23; 2023 37.25) through the
+   same deferred .vartype path used for enums and packed aggregates, with
+   typedef aliases and the exact declared range. Interconnect nets (#3959)
+   have their own declared-shape emission, so they are excluded and the
+   ordinary-net typespec path stays distinct. */
+void note_net_signal_vartype(ivl_signal_t sig, const char*suffix)
+{
+      if (ivl_signal_is_interconnect(sig)) return;
+      ivl_type_t type = ivl_signal_net_type(sig);
+      if (type_has_vartype_(type)) {
+            note_signal_vartype_rec_(sig, type, suffix);
+            return;
+      }
+      if (!type || ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
+          ivl_type_base(type) == IVL_VT_CLASS)
+            return;
+      switch (ivl_type_typedef_vpi_type(type)) {
+          case vpiLogicTypespec:
+          case vpiBitTypespec:
+          case vpiIntegerTypespec:
+          case vpiByteTypespec:
+          case vpiShortIntTypespec:
+          case vpiIntTypespec:
+          case vpiLongIntTypespec:
+                note_signal_vartype_rec_(sig, type, suffix);
+                return;
+          default:
+                return;
+      }
 }
 
 struct vartype_buf_s {
@@ -812,11 +901,33 @@ static void vartype_put_name_(struct vartype_buf_s*buf, const char*name)
 /* Append the type string for TYPE and return its width. Return 0 for a
  * type it cannot describe: a tagged union (its tag has no member), a member
  * name that needs escaping, or an enumeration that was not drawn. */
-static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
+static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
+				 bool allow_atom)
 {
       char tmp[64];
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
+
+	/* A declared built-in atom: its exact kind, width and signedness
+	   (37.23 detail 1). Only the declared type of a variable uses this;
+	   a struct member keeps its compact vector representation. */
+      switch (allow_atom ? ivl_type_typedef_vpi_type(type) : 0) {
+	  case vpiIntegerTypespec:
+	  case vpiLongIntTypespec:
+	  case vpiByteTypespec:
+	  case vpiShortIntTypespec:
+	  case vpiIntTypespec: {
+		unsigned width = ivl_type_packed_width(type);
+		if (width == 0) return 0;
+		snprintf(tmp, sizeof tmp, "A%d:%u:%d",
+			 ivl_type_typedef_vpi_type(type), width,
+			 ivl_type_signed(type) ? 1 : 0);
+		vartype_put_(buf, tmp);
+		return width;
+	  }
+	  default:
+	    break;
+      }
 
 	/* Only a packed type has a type string. A class also has properties,
 	   and one can hold a handle of its own type: treating it as a struct
@@ -856,12 +967,18 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type)
 		  if (idx) vartype_put_(buf, ",");
 		  vartype_put_(buf, name);
 		  vartype_put_(buf, "=");
+		  const char*member_own = ivl_type_typedef_name(
+			ivl_type_prop_type(type, idx));
 		  for (unsigned adx = 0
 			     ; adx < ivl_type_prop_typedef_aliases(type, idx)
-			     ; adx += 1)
-			vartype_put_name_(buf,
-			      ivl_type_prop_typedef_alias(type, idx, adx));
-		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx));
+			     ; adx += 1) {
+			const char*alias = ivl_type_prop_typedef_alias(type, idx, adx);
+			if (member_own && alias && strcmp(member_own, alias) == 0)
+			      continue;
+			vartype_put_name_(buf, alias);
+		  }
+		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx),
+					       false);
 		  if (!member_width) return 0;
 		  if (!ivl_type_is_union(type)) width += member_width;
 		  else if (member_width > width) width = member_width;
@@ -902,7 +1019,7 @@ ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
 	    if (expr_vartype_notes[idx].type == type) return type;
 
       struct vartype_buf_s buf = {0, 0, 0};
-      if (vartype_spec_(&buf, type) != width) {
+      if (vartype_spec_(&buf, type, true) != width) {
 	    free(buf.text);
 	    return 0;
       }
@@ -925,9 +1042,15 @@ void emit_vartypes(void)
 	    vartype_put_(&buf, "");
 	      /* The typedef aliases the signal was declared with, outermost
 		 first: each N prefix on an already named type is an alias. */
-	    for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1)
-		  vartype_put_name_(&buf, ivl_signal_typedef_alias(sig, adx));
-	    unsigned type_width = vartype_spec_(&buf, type);
+	    const char*own_name = ivl_type_typedef_name(type);
+    for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+		  const char*alias = ivl_signal_typedef_alias(sig, adx);
+		  if (own_name && alias && strcmp(own_name, alias) == 0)
+			continue; // the type already appends its defining name
+		  vartype_put_name_(&buf, alias);
+    }
+	    unsigned type_width = vartype_spec_(&buf, type,
+		  ivl_signal_typedef_aliases(sig) > 0);
 	    int packed_aggregate = ivl_type_enum(type) ||
 	                           ivl_type_properties(type) > 0;
 	    if ((ivl_signal_dimensions(sig) == 0 &&
@@ -948,7 +1071,7 @@ void emit_vartypes(void)
 	         ; adx += 1)
 		  vartype_put_name_(&buf,
 		        ivl_type_prop_typedef_alias(note->classtype, note->idx, adx));
-	    unsigned width = vartype_spec_(&buf, note->type);
+	    unsigned width = vartype_spec_(&buf, note->type, false);
 	    if (width && width == ivl_type_packed_width(note->type))
 		  fprintf(vvp_out, " .vartype C%p, %u, \"%s\";\n",
 		          note->classtype, note->idx, buf.text);
@@ -1431,6 +1554,18 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		  fprintf(vvp_out, "%s\";\n", modport ? vvp_mangle_name(modport) : "");
 	    }
 
+      } else if (ivl_signal_data_type(sig) == IVL_VT_REAL
+	         && ivl_type_is_shortreal(ivl_signal_net_type(sig))) {
+	    /* IEEE 1800-2017 §6.12/§6.12.2 (1800-2023 §6.12/§6.12.1):
+	       a scalar shortreal variable holds binary32 precision.
+	       The dedicated .var/real32 record makes the runtime select
+	       the binary32 scalar reducer in vvp_fun_signal_real_sa/aa,
+	       which rounds every received value before it compares,
+	       stores or notifies. */
+	    fprintf(vvp_out, "v%p_0 .var/real32 %s%s\"%s\", %d %d;%s\n",
+		    sig, local_flag, storage_flag,
+		    vvp_mangle_name(ivl_signal_basename(sig)), msb, lsb,
+		    ivl_signal_local(sig)? " Local signal" : "" );
       } else {
 
 	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d;%s\n",
@@ -1672,7 +1807,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
           if (dimensions > 0 && packed_rank == 0) {
                 char suffix[32];
                 snprintf(suffix, sizeof suffix, "_%u", iword);
-                note_signal_vartype(sig, suffix);
+                note_net_signal_vartype(sig, suffix);
           }
           if (interconnect) {
                 fprintf(vvp_out, "v%p_%u .vpi_interconnect", sig, iword);
@@ -1699,7 +1834,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
 	      || ivl_signal_data_type(sig) == IVL_VT_LOGIC)) {
 	    emit_signal_source_location_(sig, "_0");
 	    if (packed_rank == 0)
-	          note_signal_vartype(sig, "_0");
+	          note_net_signal_vartype(sig, "_0");
       }
 }
 
@@ -1986,6 +2121,12 @@ static void draw_logic_in_scope(ivl_net_logic_t lptr)
 
 		if (can_elide_bufz(lptr, nptr))
 		      return;
+
+		  /* The undelayed two-state assignment driver stages its
+		     preload and delivers it in Active (IEEE 1800-2017/2023
+		     4.9.1, 9.4.2); it is a distinct functor type. */
+		if (ivl_logic_active_preload(lptr))
+		      ltype = "BUFZT0";
 
 		  /* A variable port connection is a continuous assignment
 		     that delivers the settled value (see bufz_input_is_var). */
@@ -4219,6 +4360,13 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			fprintf(vvp_out, " .class/constraint \"%s\" %d %d %d;\n",
 				vvp_mangle_name(name), is_static, is_pure, is_external);
 		  }
+		  for (unsigned i = 0; i < ivl_scope_class_methods(net); i += 1) {
+			fprintf(vvp_out, " .class/method \"%s\" %d %d;\n",
+				vvp_mangle_name(
+				      ivl_scope_class_method_name(net, i)),
+				ivl_scope_class_method_is_task(net, i),
+				ivl_scope_class_method_is_static(net, i));
+		  }
 		  const char*name = ivl_scope_class_base_name(net);
 		  if (name) {
 			ivl_scope_t base = ivl_scope_class_base_declaration(net);
@@ -4241,6 +4389,26 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 				      base, vvp_mangle_name(ivl_type_name(base)));
 		  }
 	    }
+      }
+
+	/* Concurrent property declarations are scope-owned VPI objects
+	   (IEEE 1800-2017 37.49, 1800-2023 37.51). */
+      for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
+	    const char*pname = ivl_scope_property_decl_name(net, idx);
+	    if (pname && *pname)
+		  fprintf(vvp_out, " .vpi_property_decl \"%s\";\n",
+			  vvp_mangle_name(pname));
+      }
+
+	/* Clocking block declarations are scope-owned VPI objects
+	   (IEEE 1800-2017 14.3/37.46, 1800-2023 37.48). An unnamed block is
+	   published as an empty-named, iterable object; its internal
+	   storage key is never exposed. */
+      for (idx = 0; idx < ivl_scope_clocking_decl_count(net); idx += 1) {
+	    const char*cbname = ivl_scope_clocking_decl_name(net, idx);
+	    fprintf(vvp_out, " .vpi_clocking_decl %d \"%s\";\n",
+		    ivl_scope_clocking_decl_named(net, idx),
+		    cbname ? vvp_mangle_name(cbname) : "");
       }
 
 	/* Nettype declarations are scope-owned VPI objects (IEEE 1800-2023
@@ -4278,6 +4446,14 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    fprintf(vvp_out, " .vpi_import \"%s\" \"%s\";\n",
 		    vvp_mangle_name(ivl_scope_import_package(net, idx)),
 		    vvp_mangle_name(ivl_scope_import_name(net, idx)));
+      }
+
+	/* Sequence declarations owned by this scope, for VPI. */
+      for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
+	    const char*name = ivl_scope_sequence_decl_name(net, idx);
+	    if (name && *name)
+		  fprintf(vvp_out, " .vpi_seq_decl \"%s\";\n",
+			  vvp_mangle_name(name));
       }
 
 	/* M12: modport declarations of an interface, for VPI —
@@ -4473,7 +4649,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	      vartype_put_(&param_type_buf, "");
 	        // A class, string or unpacked type parameter has no vartype
 	        // string (vartype_spec_ describes packed types only).
-	      if (type && vartype_spec_(&param_type_buf, type))
+	      if (type && vartype_spec_(&param_type_buf, type, false))
 		fprintf(vvp_out, "P_%p .param/type \"%s\" %d %u %u, \"%s\";\n",
 			par, vvp_mangle_name(ivl_parameter_basename(par)),
 			ivl_parameter_local(par),

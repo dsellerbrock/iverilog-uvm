@@ -1,0 +1,14 @@
+t=0 mon '{Number:7}
+t=2 mon '{Number:8}
+t=3 mon '{Number:8}
+t=4 mon '{Empty}
+t=5 mon '{Pair:'{A:9, B:10}}
+t=6 mon '{Pair:'{A:11, B:10}}
+t=7 mon '{Real:1}
+t=8 mon '{Real:1}
+t=9 repl '{Real:1}
+t=12 repl '{Empty}
+t=13 repl '{Number:3}
+t=14 third '{Number:3}
+t=15 third '{Number:4}
+./ivltests/issue3986_monitor_tagged_union.sv:40: $finish called at 16 (1ns)

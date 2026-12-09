@@ -1,0 +1,2 @@
+sva_vpi_kill_handoff_2017 normal,-g2017,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2017.gold
+sva_vpi_kill_handoff_2023 normal,-g2023,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2023.gold

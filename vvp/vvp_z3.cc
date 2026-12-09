@@ -3793,6 +3793,111 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
       } real_bounds_scope(b,
 	    real_bounds_parent && op == "and");
 
+      /* (dunq operand...): a mixed uniqueness group (IEEE 1800-2017 18.5.5 /
+       * 1800-2023 18.5.4) carrying typed dynamic-container operands. Each
+       * "dq:P:W[:s]" operand expands to the container's live elements; the
+       * resolved receiver's current count fixes cardinality before any value
+       * is read, so empty containers stay vacuous. Every pair of leaves is
+       * then checked distinct at a common bitvector width and repeated
+       * occurrences are retained. */
+      if (op == "dunq") {
+            vector<Z3_ast> leaves;
+            for (;;) {
+                  par.skip_ws();
+                  if (par.at_end() || par.peek() == ')') break;
+                  string operand = par.read_token();
+                  if (operand.empty()) break;
+                  if (operand.compare(0, 3, "dq:") == 0) {
+                        unsigned pidx = 0, width = 0;
+                        bool sflag = false;
+                        parse_pws_header(operand.substr(3), pidx, width, sflag);
+                        if (width == 0 || width > 64) {
+                              b.state_errors.push_back(
+                                    "malformed unique dynamic-container operand");
+                              return b.mk_true();
+                        }
+                        vvp_cobject*owner = b.object(pidx);
+                        unsigned local = b.local_index(pidx);
+                        if (!owner) {
+                              b.state_errors.push_back(
+                                    "unique dynamic-container receiver is not "
+                                    "an object");
+                              return b.mk_true();
+                        }
+                        uint64_t count = cobj_darray_size(owner, local, 0);
+                        for (uint64_t elem = 0; elem < count; ++elem) {
+                              /* Solving live element values is deferred; a
+                               * rand container selected for this call reaches
+                               * the deferred active-dynamic-leaf path, so
+                               * name it instead of mis-solving. */
+                              if (rand_elem_active_(b, b.prop_active, pidx,
+                                                    (unsigned)elem)) {
+                                    b.state_errors.push_back(
+                                          "active dynamic-leaf elements in a "
+                                          "mixed unique group are not yet "
+                                          "supported");
+                                    return b.mk_true();
+                              }
+                              if (b.collect_refs)
+                                    b.collect_refs->insert(
+                                          Z3Builder::VarRef(
+                                            Z3Builder::VarRef::ELEM, pidx,
+                                            (unsigned)elem));
+                              if (b.collect_refs_only) {
+                                    leaves.push_back(Z3_mk_unsigned_int64(
+                                          b.ctx, 0,
+                                          Z3_mk_bv_sort(b.ctx, width)));
+                                    continue;
+                              }
+                              vvp_vector4_t value;
+                              if (!cobj_elem_vec4_(owner, local,
+                                                   (unsigned)elem, value)
+                                  || value.size() != width
+                                  || !vec4_is_two_state_(value))
+                                    b.state_checks.push_back({Z3_mk_true(b.ctx),
+                                          "unknown or invalid dynamic-array "
+                                          "state element in unique constraint"});
+                              Z3_ast var = b.get_elem_var(pidx, width,
+                                                          (unsigned)elem);
+                              if (sflag) b.signed_vars.insert(var);
+                              leaves.push_back(var);
+                        }
+                  } else {
+                        unsigned outer_context = b.integral_context_width;
+                        int outer_sign = b.integral_context_sign;
+                        b.integral_context_width = 0;
+                        b.integral_context_sign = -1;
+                        IRParser sub(operand);
+                        leaves.push_back(build_z3_atom(sub, b));
+                        b.integral_context_width = outer_context;
+                        b.integral_context_sign = outer_sign;
+                  }
+            }
+            par.expect(')');
+            // Fewer than two expanded leaves is vacuously unique.
+            if (leaves.size() < 2)
+                  return b.mk_true();
+            unsigned common = 0;
+            for (size_t i = 0; i < leaves.size(); ++i)
+                  if (b.sv_of(leaves[i]) > common) common = b.sv_of(leaves[i]);
+            Z3_ast distinct = b.mk_true();
+            for (size_t i = 0; i < leaves.size(); ++i) {
+                  for (size_t j = i + 1; j < leaves.size(); ++j) {
+                        Z3_ast x = leaves[i];
+                        Z3_ast y = leaves[j];
+                        if (b.sv_of(x) < common)
+                              x = Z3_mk_zero_ext(b.ctx,
+                                    common - b.sv_of(x), x);
+                        if (b.sv_of(y) < common)
+                              y = Z3_mk_zero_ext(b.ctx,
+                                    common - b.sv_of(y), y);
+                        Z3_ast term = Z3_mk_not(b.ctx, Z3_mk_eq(b.ctx, x, y));
+                        Z3_ast both[2] = {distinct, term};
+                        distinct = Z3_mk_and(b.ctx, 2, both);
+                  }
+            }
+            return distinct;
+      }
       if (op == "heq" || op == "hne") {
             auto index_value = [](IRParser&index, uint64_t&value, string&error) {
                   if (eval_const_ir(index, value)) return true;

@@ -109,7 +109,8 @@ char *generic_get_str(int code, vpiHandle ref, const char *name, const char *ind
       if (code == vpiFullName) {
 	    bn = strdup(vpi_get_str(code,ref));
 	    size_t bn_len = strlen(bn);
-	    is_bn_a_pkg = (bn_len > 3) && (bn[bn_len-1] == ':') && (bn[bn_len-2] == ':');
+	    /* A one-character package has a three-character "p::" prefix. */
+	    is_bn_a_pkg = (bn_len >= 3) && (bn[bn_len-1] == ':') && (bn[bn_len-2] == ':');
 	    len += bn_len;
 	    if (! is_bn_a_pkg) len += 1; // include space for "." separator
       }
@@ -558,6 +559,12 @@ static int signal_get(int code, vpiHandle ref)
 
 	  case vpiSigned:
 	    return rfp->signed_flag != 0;
+
+	  case vpiTagged:
+	    /* A packed union cannot be tagged (IEEE 1800 7.3.1), and a whole
+	       unpacked union is an object-backed variable that reports its
+	       tag through __vpiCobjectVar::vpi_get. */
+	    return 0;
 
 	  case vpiArray:
 	    return rfp->is_netarray != 0;

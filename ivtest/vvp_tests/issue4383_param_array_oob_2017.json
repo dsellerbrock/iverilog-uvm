@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4383_param_array_oob.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4383_param_array_oob"],
+  "gold": "issue4383_param_array_oob"
+}

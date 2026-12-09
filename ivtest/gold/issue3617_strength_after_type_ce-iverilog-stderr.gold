@@ -1,0 +1,1 @@
+ivltests/issue3617_strength_after_type.v:6: error: Drive strength after the net data type is not allowed by the IEEE 1800-2017/2023 net_declaration grammar; place the drive strength before the data type (accepted only under -gcommercial-unsafe).

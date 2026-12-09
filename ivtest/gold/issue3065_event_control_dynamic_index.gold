@@ -1,0 +1,2 @@
+PASS: ordinary event control follows a changed index
+./ivltests/issue3065_event_control_dynamic_index.sv:43: $finish called at 26000 (1ps)

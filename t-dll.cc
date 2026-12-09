@@ -1644,6 +1644,7 @@ bool dll_target::bufz(const NetBUFZ*net)
       obj->is_reactive_output = net->reactive_output();
       obj->delay_is_per_bit = net->per_bit_delay();
       obj->delay_is_whole_vector = net->whole_vector_delay();
+      obj->active_preload = net->active_preload();
       ivl_assert(*net, !(obj->delay_is_per_bit
 			 && obj->delay_is_whole_vector));
       obj->npins_= 2;

@@ -232,6 +232,25 @@ void resolv_tri::replay_input(unsigned port, vvp_net_ptr_t dest) const
 	    dest.ptr()->fun->recv_vec8(dest, val_[port]);
 }
 
+/*
+ * A tri0/tri1 pull exists as part of the net type (IEEE 1800-2017/2023
+ * 6.6.5 and 28.15), not as a driver that waits for time 0. A resolver
+ * only drives its output when an input arrives, so seed the resolved
+ * pull before the simulation starts; static variable initializers read
+ * the net before any driver has run. The width is known when the .net8
+ * view is compiled.
+ */
+void resolv_tri::seed_implicit_pull(unsigned wid)
+{
+      if (hiz_value_.is_hiz() || pull_seeded_)
+            return;
+      pull_seeded_ = true;
+      out_ = vvp_vector8_t(wid);
+      for (unsigned idx = 0; idx < wid; idx += 1)
+            out_.set_bit(idx, hiz_value_);
+      schedule_init_propagate(net_, out_);
+}
+
 void resolv_tri::watch_evcd(vvp_island*island)
 {
       if (!evcd_island_ && nports_ == 1 && !hiz_value_.is_hiz()) {

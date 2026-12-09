@@ -97,8 +97,19 @@ EXTERN_C_START
    object a vpi_iterate() call starts from tells them apart. */
 #define vpiPropertyInst     660
 #define vpiSequenceInst     664
+#define vpiSequenceDecl     661
 #define vpiCoverCount       665
 #define vpiCoverTypeCount   666
+/* IEEE 1800-2017 37.49 / 1800-2023 37.51: a concurrent property
+ * declaration in a module, interface, package or generate scope. The
+ * Annex M code is also the existing signal query selector below, which
+ * keeps its meaning for vpi_get() on signals. */
+#define vpiPropertyDecl     655
+/* IEEE 1800-2017 37.46 / 1800-2023 37.48: a clocking block declaration
+ * owned by a module, interface, program, checker or generate scope. The
+ * Annex M object code is also used for a callback constant below; the
+ * code spaces are independent. */
+#define vpiClockingBlock    650
 #define vpiPackedArrayMember 655
 #define vpiStructUnionMember 615
 /* Icarus extension: true when a vpiClassVar or member has a declared
@@ -120,8 +131,13 @@ EXTERN_C_START
 #define vpiTypespec         605
 /* Property: true for a packed struct or union typespec. */
 #define vpiPacked           630
+/* IEEE 1800-2017/2023 Annex M property: true when the union typespec or
+ * union variable is tagged. Shares its value with vpiChandleTypespec; the
+ * object that vpi_get() inspects tells the two apart. */
+#define vpiTagged           632
 
 #define vpiClassDefn        652
+#define vpiMethods          730
 #define vpiConstraint       653
 #define vpiClassObj         621
 #define vpiVirtual          635

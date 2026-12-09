@@ -113,6 +113,7 @@ extern const char* direction_as_string(int dir);
  */
 #if defined(CHECK_WITH_VALGRIND) || defined(BR916_STOPGAP_FIX)
 #define _vpiFromThr 0x1000001
+#define _vpiDisplayRoles 0x1000009
 #   define _vpiNoThr   0
 #   define _vpiString  1
 #   define _vpiVThr    2
@@ -439,24 +440,36 @@ class __vpiScope : public __vpiHandle {
    entries used by cbStmt dispatch; they do not occupy VVP instructions. */
 class __vpiStmtNode : public __vpiHandle {
     public:
-      __vpiStmtNode(int type, const char*name, __vpiScope*scope);
+      __vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking);
       int get_type_code(void) const override;
-      char* vpi_get_str(int code) override;
       int vpi_get(int code) override;
+      char* vpi_get_str(int code) override;
       vpiHandle vpi_handle(int code) override;
       vpiHandle vpi_iterate(int code) override;
       void add_child(__vpiStmtNode*child);
       bool attach_condition(char*symbol, vpiHandle expr);
+      bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
+	/* IEEE 1800-2017 37.64/37.68/37.73 and 2023 37.66/37.70/37.75: the
+	   source body of a repeat, forever, while or do-while statement. */
+      bool attach_body(__vpiStmtNode*child);
+      int stmt_type() const { return type_; }
 
       __vpiScope*scope_;
       std::vector<struct vvp_code_s*> code_addresses_;
     private:
       int type_;
+      int blocking_;
       const char*name_;
       __vpiStmtNode*parent_;
       std::vector<__vpiStmtNode*> children_;
       vpiHandle condition_ = nullptr;
       bool has_condition_ = false;
+      /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */
+      vpiHandle lhs_ = nullptr;
+      vpiHandle rhs_ = nullptr;
+      bool has_lhs_ = false;
+      bool has_rhs_ = false;
+      __vpiStmtNode*body_ = nullptr;
 };
 
 /* Deferred-report selectors use module/cell hierarchy depth, not the number
@@ -1770,6 +1783,9 @@ struct __vpiSysTaskCall : public __vpiHandle {
       unsigned real_stack;
       unsigned string_stack;
       unsigned object_stack;
+	/* Display argument roles ('f', 's' or 'v'), or null when the call is
+	 * not classified (IEEE 1800-2017/2023 21.2.1). */
+      char*display_roles;
 	/* Support for vpi_get_userdata. */
       void*userdata;
 	// This is set if this is a structural call to a function
@@ -1784,6 +1800,7 @@ struct __vpiSysTaskCall : public __vpiHandle {
 	    real_stack = 0;
 	    string_stack = 0;
 	    object_stack = 0;
+	    display_roles = 0;
       }
 };
 
@@ -1931,7 +1948,8 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 				     unsigned string_stack,
 				     unsigned object_stack,
 				     long file_idx,
-				     long lineno);
+				     long lineno,
+				     const char*display_roles = 0);
 
 extern vthread_t vpip_current_vthread;
 

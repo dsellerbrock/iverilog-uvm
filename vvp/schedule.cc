@@ -503,6 +503,32 @@ void propagate_vector4_event_s::single_step_display(void)
 }
 
 /*
+ * This class supports the initial propagation of a strength-aware
+ * vec8 output from a vvp_net_t object, through its filter.
+ */
+struct propagate_vector8_event_s : public event_s {
+      explicit propagate_vector8_event_s(const vvp_vector8_t&that) : val(that) {
+	    net = NULL;
+	    next = NULL;
+      }
+
+      vvp_net_t*net;
+      vvp_vector8_t val;
+      void run_run(void) override;
+      void single_step_display(void) override;
+};
+
+void propagate_vector8_event_s::run_run(void)
+{
+      net->send_vec8(val);
+}
+
+void propagate_vector8_event_s::single_step_display(void)
+{
+      cerr << "propagate_vector8_event: Propagate val=" << val << endl;
+}
+
+/*
  * This class supports the propagation of real outputs from a
  * vvp_net_t object.
  */
@@ -858,6 +884,17 @@ static bool sched_in_start_of_simtime = false;
 bool schedule_in_start_of_simtime(void)
 {
       return sched_in_start_of_simtime;
+}
+
+/* True while the cbStartOfSimulation callbacks of time zero run. The
+   scheduler has already set the simulation-started flag, but the
+   Active region has not run, so time-zero staged deliveries are still
+   pending (IEEE 1800-2017/2023 4.9.1 preload staging). */
+static bool sched_in_start_of_sim_callbacks = false;
+
+bool schedule_in_start_of_sim_callbacks(void)
+{
+      return sched_in_start_of_sim_callbacks;
 }
 
 static void region_check_schedule_(event_queue_t target, vvp_time64_t delay)
@@ -1544,6 +1581,13 @@ void schedule_init_propagate(vvp_net_t*net, double bit)
       schedule_init_event(cur);
 }
 
+void schedule_init_propagate(vvp_net_t*net, const vvp_vector8_t&bit)
+{
+      struct propagate_vector8_event_s*cur = new struct propagate_vector8_event_s(bit);
+      cur->net = net;
+      schedule_init_event(cur);
+}
+
 void schedule_init_propagate(vvp_net_t*net, const std::string&bit)
 {
       propagate_string_event_s*cur = new propagate_string_event_s;
@@ -1599,10 +1643,21 @@ void schedule_post_final(vvp_gen_event_t obj)
 
 static bool sim_started;
 static bool init_events_running;
+/* True while the design is being loaded and the pre-simulation
+   initialization events run. A time-zero continuous-assignment driver
+   that stages its preload delivery must stay staged through this window
+   and the cbStartOfSimulation callbacks, and only deliver in the
+   time-zero Active region (IEEE 1800-2017/2023 4.9.1). */
+static bool time_zero_preload_window = false;
 
 bool schedule_simulation_started(void)
 {
       return sim_started;
+}
+
+bool schedule_time_zero_preload_window(void)
+{
+      return time_zero_preload_window;
 }
 
 bool schedule_in_nba_update_region(void)
@@ -1622,6 +1677,18 @@ void schedule_functor(vvp_gen_event_t obj)
       } else {
             schedule_event_(cur, 0, SEQ_ACTIVE);
       }
+}
+
+void schedule_active_event(vvp_gen_event_t obj)
+{
+      struct generic_event_s*cur = new generic_event_s;
+
+      cur->obj = obj;
+      cur->delete_obj_when_done = false;
+      /* Always the time-zero ACTIVE queue, never the pre-simulation
+	 initialization list: the delivery must run after the
+	 cbStartOfSimulation callbacks (IEEE 1800-2017/2023 4.9.1). */
+      schedule_event_(cur, 0, SEQ_ACTIVE);
 }
 
 void schedule_at_active_sync(vvp_gen_event_t obj)
@@ -1955,6 +2022,14 @@ void schedule_simulate(void)
       // Execute end of compile callbacks
       vpiEndOfCompile();
 
+	/* A compiletf or similar compile-time error finishes the simulation
+	 * here, before any initialization event runs; such an aborted run must
+	 * not execute final procedures. Capture that decision now: a $finish
+	 * reached later, including one from a static variable initializer, is
+	 * an explicit end of simulation, and IEEE 1800-2017/2023 9.2.3 still
+	 * requires its final procedures to run. */
+      run_finals = schedule_runnable;
+
       if (verbose_flag) {
 	    vpi_mcd_printf(1, " ...propagate initialization events\n");
       }
@@ -1967,6 +2042,7 @@ void schedule_simulate(void)
       struct event_s*initial_events = schedule_init_list;
       schedule_init_list = 0;
       init_events_running = true;
+      time_zero_preload_window = true;
       while (initial_events) {
 	    struct event_s*cur = initial_events->next;
 	    if (cur->next == cur) {
@@ -1978,6 +2054,7 @@ void schedule_simulate(void)
 	    delete cur;
       }
       init_events_running = false;
+      time_zero_preload_window = false;
 
       // Initialization requests made while executing the original list are
       // also time-zero events, not another pre-simulation propagation pass.
@@ -2000,7 +2077,9 @@ void schedule_simulate(void)
       }
 
       // Execute start of simulation callbacks
+      sched_in_start_of_sim_callbacks = true;
       vpiStartOfSim();
+      sched_in_start_of_sim_callbacks = false;
 
       signals_capture();
 
@@ -2008,9 +2087,6 @@ void schedule_simulate(void)
 	    vpi_mcd_printf(1, " ...run scheduler\n");
       }
 
-      // If there were no compiletf, etc. errors then we are going to
-      // process events and when done run the final blocks.
-      run_finals = schedule_runnable;
 
       // Phase 59 diagnostics (env-gated, no overhead when disabled):
       // IVL_SAME_TIME_LIMIT=N: bail out after N consecutive events at the

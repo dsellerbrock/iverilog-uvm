@@ -4897,6 +4897,22 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	/* The typedef aliases of the declared type (37.25 detail 1). */
       sig->set_typedef_aliases(typedef_alias_names(data_type(),
             type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));
+	/* #4016 (part 1 of #3566): an ordinary net declared through a
+	   single-level typedef of a plain vector type (e.g. "typedef
+	   logic [3:0] nibble_t; wire nibble_t nib;") carries no alias
+	   chain, and vector types have no type-level typedef name, so
+	   record the declaration's own typedef name explicitly. Enum
+	   and struct typedefs already name themselves via
+	   record_typename, and alias chains and time are covered by
+	   the call above. */
+      if (wtype != NetNet::REG && sig->typedef_aliases().empty()
+	  && dynamic_cast<const netvector_t*>(type)) {
+	    if (const typeref_t*dtr = dynamic_cast<const typeref_t*>(data_type())) {
+		  typedef_t*td = dtr->typedef_ref();
+		  if (td && !dynamic_cast<const typeref_t*>(td->get_data_type()))
+			sig->set_typedef_aliases({td->name});
+	    }
+      }
 
       if (user_type) {
             sig->set_user_nettype(user_type);
