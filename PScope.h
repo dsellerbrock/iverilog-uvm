@@ -72,6 +72,13 @@ class LexicalScope {
 
       lifetime_t default_lifetime;
 
+	/* Sequence declarations made directly in this scope, in declaration
+	   order. Clocking-owned declarations stay out of this list (IEEE
+	   1800-2017 37.12/37.51, 1800-2023 37.12/37.53). */
+      std::vector<perm_string> sva_sequence_decls;
+      void add_sva_sequence_decl(perm_string nm)
+      { sva_sequence_decls.push_back(nm); }
+
 	// Symbols that are defined or declared in this scope.
       std::map<perm_string,PNamedItem*>local_symbols;
 

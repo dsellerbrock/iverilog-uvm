@@ -5568,6 +5568,9 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
 
+      for (perm_string nm : sva_sequence_decls)
+	    scope->add_sequence_decl(nm);
+
       for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 		 ; lt != lets.end() ; ++ lt)
 	    scope->add_let(lt->first, lt->second);
@@ -5596,6 +5599,9 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 {
 	/* Create the interface-owned call scopes before elaborating task scopes. */
 	add_modport_provider_task_stubs_(this);
+
+	for (perm_string nm : sva_sequence_decls)
+	      scope->add_sequence_decl(nm);
 
 	// M12: record modport names on interface scopes for VPI —
 	// M12-6 adds each modport's port list with VPI direction
@@ -6248,6 +6254,9 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
 {
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
+
+      for (perm_string nm : sva_sequence_decls)
+	    scope->add_sequence_decl(nm);
 
 	for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 	     ; lt != lets.end() ; ++ lt)

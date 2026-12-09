@@ -1597,6 +1597,10 @@ class NetScope : public Definitions, public Attrib {
 	// M12: modport names declared by an interface, for VPI
 	// introspection (directions stay pform-side).
       void add_modport_name(perm_string nm) { modport_names_.push_back(nm); }
+	// Sequence declarations owned by this scope, in declaration order.
+      void add_sequence_decl(perm_string nm) { sequence_decls_.push_back(nm); }
+      const std::vector<perm_string>& sequence_decls() const
+      { return sequence_decls_; }
       const std::vector<perm_string>& modport_names() const
       { return modport_names_; }
 	// M13: let declarations (IEEE 1800-2017 11.13) visible in this
@@ -2059,6 +2063,7 @@ class NetScope : public Definitions, public Attrib {
 	// True if the scope is an interface
       bool is_interface_;
       std::vector<perm_string> modport_names_;
+      std::vector<perm_string> sequence_decls_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit
