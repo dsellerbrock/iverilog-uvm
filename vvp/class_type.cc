@@ -2058,6 +2058,7 @@ void class_type::set_property(size_t idx, const string&name, const string&type,
       properties_[idx].qualifier = qualifier;
       properties_[idx].randc_flag = (qualifier & 16) != 0;
       properties_[idx].rand_flag = (qualifier & (8 | 16)) != 0;
+      properties_[idx].shortreal_flag = (qualifier & 128) != 0;
 
       uint64_t array_size = 1;
       for (const pair<int,int>&range : dimensions) {
@@ -2429,6 +2430,12 @@ void class_type::set_real(class_type::inst_t obj, size_t pid,
 			  double val, size_t idx) const
 {
       char*buf = reinterpret_cast<char*> (obj);
+      if (pid < properties_.size() && properties_[pid].shortreal_flag) {
+	    // A shortreal property stores binary32: round the binary64 value
+	    // once, here, so the instance cell, a staged randomize write and
+	    // a static property all hold the same representable value.
+	    val = (double)(float)val;
+      }
       if (pid >= properties_.size()) {
 	    static bool warned = false;
 	    if (!warned) {
