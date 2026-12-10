@@ -3,3 +3,4 @@ Making issue3904_vpi_repeat_graph_2017.vpi from  issue3904_vpi_repeat_graph.o...
 PASSED
 ISSUE3904 PASSED
 ./ivltests/issue3904_vpi_repeat_graph.sv:30: $finish called at 55 (1s)
+SVA: unbounded ##[m:$] obligation still pending at end of simulation

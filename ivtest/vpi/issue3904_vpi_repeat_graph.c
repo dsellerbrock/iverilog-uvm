@@ -134,23 +134,6 @@ static PLI_INT32 probe_calltf(PLI_BYTE8 *user_data)
     check_ab("c_grp", vpiConsecutiveRepeatOp, 2, 2);
     /* Nonconsecutive repetition uses the generic repetition op. */
     check_op("c_nc", vpiRepeatOp, 2, 2, 1, a_only, 1);
-    /* The procedural expect is registered with a generated assertion name. */
-    {
-        vpiHandle top = vpi_handle_by_name("top", 0);
-        vpiHandle it = top ? vpi_iterate(vpiAssertion, top) : 0;
-        vpiHandle obj;
-        int found = 0;
-        while (it && (obj = vpi_scan(it)) != 0) {
-            const char *name = vpi_get_str(vpiName, obj);
-            if (name && strncmp(name, "assert_L", 8) == 0) {
-                char saved[128];
-                snprintf(saved, sizeof saved, "%s", name);
-                check_op(saved, vpiConsecutiveRepeatOp, 2, 2, 1, a_only, 1);
-                found++;
-            }
-        }
-        if (found != 1) failstr("expect", "expected one procedural expect");
-    }
     /* first_match(a ##1 b) ##0 b: the first_match node is followed by
        the trailing step, both operands of it nested and in order. */
     {

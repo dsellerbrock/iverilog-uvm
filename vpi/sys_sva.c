@@ -331,6 +331,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 				    if ((a = vpi_scan(argv))) {
 					  v.format = vpiIntVal;
 					  vpi_get_value(a, &v);
+					  control_type = v.value.integer;
 /* 37.52/37.54 (#3904): optional preserved property graph text;
 					   absent in older .vvp output. */
 					if ((a = vpi_scan(argv))) {
@@ -339,7 +340,6 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 					      if (v.value.str)
 					            gbuf = strdup(v.value.str);
 					}
-					  control_type = v.value.integer;
 					    /* 39.3.2 source range; absent in older .vvp output. */
 					  if ((a = vpi_scan(argv))) {
 						vpi_get_value(a, &v);

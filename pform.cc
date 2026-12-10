@@ -18770,18 +18770,18 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
 	   keyword and the end of the assertion item. 0 is unknown, and the
 	   VPI properties then keep reporting vpiUndefined. */
-      named_pexpr_t a10;
-      a10.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
-      args.push_back(a10);
       named_pexpr_t a11;
       a11.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
+	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
       args.push_back(a11);
       named_pexpr_t a12;
       a12.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
       args.push_back(a12);
+      named_pexpr_t a13;
+      a13.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+      args.push_back(a13);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
