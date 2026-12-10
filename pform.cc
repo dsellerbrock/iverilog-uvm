@@ -18699,6 +18699,10 @@ static perm_string sva_active_instance_name_;
    failure for an attempt that dies at its FIRST step, whose start is
    the failing tick itself, so its start time must not be recovered
    from the latency ring. */
+/* #3904: preserved property graph text of the assertion being
+   synthesized; the capture helpers below install/reset it. */
+static const char* sva_active_property_graph_ = nullptr;
+
 static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 				     long edges = -1,
 				     bool fail_full_latency = false,
@@ -18757,6 +18761,12 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       named_pexpr_t a9;
       a9.parm = new PENumber(new verinum((uint64_t)ctl_type, 32));
       args.push_back(a9);
+	/* 37.52/37.54: the preserved property expression graph text
+	   (#3904), empty when no repetition/first_match was captured. */
+      named_pexpr_t a10;
+      a10.parm = new PEString(strdup(sva_active_property_graph_
+				     ? sva_active_property_graph_ : ""));
+      args.push_back(a10);
 	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
 	   keyword and the end of the assertion item. 0 is unknown, and the
 	   VPI properties then keep reporting vpiUndefined. */
@@ -19155,6 +19165,170 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e,
       r.expr = reportable ? e : 0;
       return r;
 }
+
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
+   expression graph for repetition and first_match operators. The graph is
+   captured at the grammar reduction (before `pform_sva_repeat' expands
+   exact repetition or `pform_sva_goto_repeat' consumes the bounds) and
+   serialized to a small s-expression vocabulary that the assertion
+   registration channel carries to the VPI runtime:
+
+     (S dlo dhi (L "text"))  one source step: cycle-delay range + text
+     (R kind lo hi (Q ...))  repetition; kind 0=[*], 1=[->], 2=[=];
+                             lo/hi are constant bounds, -1 = unbounded,
+                             -2 = not constant-foldable; single-count
+                             forms carry hi == lo
+     (M (Q ...))             first_match(...)
+     (Q item ...)            ordered operand list
+
+   Operators nest inside (Q ...); the chain graph is the ordered list of
+   top-level items. Captured text is owned by the step's std::string. */
+static void sva_graph_escape_(std::string&out, const std::string&text)
+{
+      out += '"';
+      for (std::string::size_type i = 0 ; i < text.size() ; i += 1) {
+	    if (text[i] == '"' || text[i] == '\\')
+		  out += '\\';
+	    out += text[i];
+      }
+      out += '"';
+}
+
+static std::string sva_step_frag_(const sva_seq_step_t&step)
+{
+      std::string out = "(S ";
+      out += std::to_string(step.delay_lo);
+      out += ' ';
+      out += std::to_string(step.delay_hi);
+      out += " (L ";
+      if (step.expr) {
+	    std::ostringstream buf;
+	    sva_src_text_(buf, step.expr);
+	    sva_graph_escape_(out, buf.str());
+      } else
+	    sva_graph_escape_(out, "");
+      out += "))";
+      return out;
+}
+
+/* The graph text of a step chain: each captured operator replaces the
+   steps its span covers; other steps contribute their source fragment. */
+static std::string sva_chain_graph_(const std::vector<sva_seq_step_t>&steps)
+{
+      std::string out;
+      size_t i = 0;
+      while (i < steps.size()) {
+	    const sva_seq_step_t&step = steps[i];
+	    if (!out.empty())
+		  out += ' ';
+	    if (!step.vpi_graph.empty()) {
+		  out += step.vpi_graph;
+		  i += step.vpi_graph_span >= 1 ? step.vpi_graph_span : 1;
+	    } else {
+		  out += sva_step_frag_(step);
+		  i += 1;
+	    }
+      }
+      return out;
+}
+
+static long sva_graph_bound_(PExpr*expr, bool*ok)
+{
+      long value = 0;
+      *ok = expr != nullptr && pform_sva_const_long(expr, value);
+      return *ok ? value : -2;
+}
+
+void pform_sva_capture_repeat(const std::vector<sva_seq_step_t>&steps,
+			      std::string&out, int kind,
+			      PExpr*lo, PExpr*hi, bool unbounded)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      bool lok = false, hik = false;
+      long lov = sva_graph_bound_(lo, &lok);
+      long hiv;
+      if (unbounded)
+	    hiv = -1;
+      else if (hi == nullptr)
+	    /* Single-count form `[->n]' / `[=n]': hi equals lo. */
+	    hiv = lok ? lov : -2;
+      else
+	    hiv = sva_graph_bound_(hi, &hik);
+      std::ostringstream buf;
+      buf << "(R " << kind << ' ' << lov << ' ' << hiv
+	  << " (Q " << sva_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
+				   std::string&out)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      std::ostringstream buf;
+      buf << "(M (Q " << sva_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+static std::string sva_stree_graph_(const sva_stree_t*tree)
+{
+      if (!tree)
+	    return "";
+      switch (tree->kind) {
+	  case sva_stree_t::LEAF:
+		return tree->chain ? sva_chain_graph_(*tree->chain) : "";
+	  case sva_stree_t::SEQ_FIRST_MATCH: {
+		std::string a = sva_stree_graph_(tree->a);
+		if (a.empty())
+		      return "";
+		std::ostringstream buf;
+		buf << "(M (Q " << a << "))";
+		return buf.str();
+	  }
+	  case sva_stree_t::SEQ_CONCAT: {
+		std::string a = sva_stree_graph_(tree->a);
+		std::string b = sva_stree_graph_(tree->b);
+		if (a.empty() || b.empty())
+		      return "";
+		return a + ' ' + b;
+	  }
+	  default:
+		/* and/intersect/within/throughout are not flattened here. */
+		return "";
+      }
+}
+
+std::string pform_sva_property_graph(const sva_property_t*prop)
+{
+      if (!prop)
+	    return "";
+      if (prop->seq && !prop->seq->empty())
+	    return sva_chain_graph_(*prop->seq);
+      if (prop->ante_tree)
+	    return sva_stree_graph_(prop->ante_tree);
+      if (prop->tree)
+	    return sva_stree_graph_(prop->tree);
+      return "";
+}
+
+/* #3904: the preserved property graph text of the assertion being
+   synthesized (empty when nothing was captured) is defined above; the
+   scope installs it and sva_register_stmt_ carries it to the VPI
+   runtime as a trailing argument. */
+
+struct sva_property_graph_scope_t {
+      const char*prev;
+      std::string graph_;
+      explicit sva_property_graph_scope_t(const std::string&graph)
+	: prev(sva_active_property_graph_), graph_(graph)
+      {
+	    sva_active_property_graph_ = graph_.empty() ? nullptr : graph_.c_str();
+      }
+      ~sva_property_graph_scope_t() { sva_active_property_graph_ = prev; }
+};
 
 /* IEEE 1800-2023 39.4.2: a checker's distinct steps (reason, state ids,
    expressions), registered once at time 0 so a report names only its
@@ -37127,6 +37301,8 @@ static PEventStatement* sva_clone_wait_(const struct vlltype&loc,
 Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 			     Statement*pass_stmt, Statement*else_stmt)
 {
+      /* Capture before sequence splicing or the fast path consumes operands. */
+      sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
       const char*why = nullptr;
       bool have_tree = prop && prop->tree;
       if (!prop || (!have_tree && (!prop->seq || prop->seq->empty())))
@@ -44952,6 +45128,12 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 	    pform_sva_destroy_property(prop);
 	    return;
       }
+
+	/* #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): capture the
+	   property's preserved repetition/first_match graph once, after
+	   checker sequence expansion and before lowering consumes it.
+	   sva_register_stmt_ carries the text to the VPI runtime. */
+      sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
 
 	/* `else ;' is an explicit null failure action, whereas a null
 	   fail_stmt pointer means there was no else arm and requests the LRM

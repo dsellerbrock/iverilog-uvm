@@ -398,6 +398,12 @@ typedef struct t_vpi_delay  {
 #define vpiVariables   100
 #define vpiUse         101 /* usage */
 #define vpiLoopVars    737 /* foreach loop index variables */
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
+   expression graph of a concurrent assertion (vpi_handle on an assertion
+   handle), with the repetition bounds of its repeat operators. */
+#define vpiPropertyGraph 780
+#define vpiRepeatLo      781 /* lower repetition bound */
+#define vpiRepeatHi      782 /* upper repetition bound */
 #define vpiExpr        102
 #define vpiStmt        104 /* statement in process or task */
 
@@ -493,6 +499,16 @@ typedef struct t_vpi_delay  {
 #define vpiArithLShiftOp  41
 #define vpiArithRShiftOp  42
 #define vpiPowerOp        43
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54: sequence repetition and
+   first_match operators in the property expression graph (#3904). */
+#define vpiConsecutiveRepeatOp 44 /* e[*m:n] */
+#define vpiRepeatOp      45 /* generic repetition operator */
+#define vpiGotoRepeatOp  46 /* e[->m:n] */
+#define vpiFirstMatchOp  47 /* first_match(s) */
+/* #3904: the root of a preserved property graph that concatenates more
+   than one top-level item (e.g. `a[->2] ##1 b'); its operands are the
+   top-level items in order. */
+#define vpiSequenceOp    48 /* property graph concatenation root */
 #define vpiBlocking      41 /* blocking assignment (Boolean) */
 #define vpiCaseType      42 /* case statement subtype */
 #define vpiCaseExact      1 /* exact match */
@@ -1189,7 +1205,8 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
                                     PLI_INT32 assertion_kind,
                                     PLI_INT32 inst_kind,
                                     const char*inst_name,
-                                    PLI_INT32 control_type);
+                                    PLI_INT32 control_type,
+                                    const char*property_graph);
 /* IEEE 1800-2023 39.3.2: attach the assertion's source column and end
    position to the identity registered by vpip_register_assertion. */
 extern void vpip_register_assertion_range(PLI_INT32 idx,
@@ -1411,7 +1428,7 @@ typedef struct {
     void        (*make_systf_system_defined)(vpiHandle);
     void        (*mcd_rawwrite)(PLI_UINT32, const char*, size_t);
     void        (*set_return_value)(int);
-    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32);
+    void        (*register_assertion)(PLI_INT32, const char*, const char*, PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32, PLI_INT32, PLI_INT32, const char*, PLI_INT32, const char*);
     void        (*assertion_report)(PLI_INT32, PLI_INT32, vpiHandle);
     void        (*assertion_clock)(PLI_INT32, vpiHandle);
     void        (*assertion_report_age)(PLI_INT32, PLI_INT32, vpiHandle,

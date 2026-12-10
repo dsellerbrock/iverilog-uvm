@@ -356,6 +356,21 @@ static void sva_mark_first_match_(std::vector<sva_seq_step_t>&steps)
 	  }
 }
 
+/* #3904 (IEEE 1800-2017 37.52 / 1800-2023 37.54): attach a captured
+   VPI property graph operator to the first step of the sequence it
+   subsumes.  The graph is captured BEFORE `pform_sva_repeat'/
+   `pform_sva_goto_repeat' consume the bounds or expand exact
+   repetition, and attached AFTER, so the expansion clones plain steps
+   and the graph text is not duplicated onto them. */
+static void sva_attach_graph_(std::vector<sva_seq_step_t>*steps,
+			      const std::string&graph)
+{
+	if (graph.empty() || !steps || steps->empty())
+		    return;
+	(*steps)[0].vpi_graph = graph;
+	(*steps)[0].vpi_graph_span = (unsigned)steps->size();
+}
+
 static void sva_check_first_match_lvalues_(
 	const struct vlltype&loc, const std::vector<sva_seq_step_t>&steps)
 {
@@ -11159,6 +11174,10 @@ sva_seq_temporal_atom
      diagnosed at lowering rather than silently over-matching. */
   | K_first_match '(' sva_seq_expr ')'
 	  { sva_check_first_match_lvalues_(@1, *$3);
+	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
+	    std::string graph;
+	    pform_sva_capture_first_match(*$3, graph);
+	    sva_attach_graph_($3, graph);
 	    sva_mark_first_match_(*$3);
 	$$ = $3; }
   /* IEEE 1800-2017/2023 16.9.8: match items following the operand
@@ -11173,6 +11192,10 @@ sva_seq_temporal_atom
 	    st.items.insert(st.items.end(), $5->begin(), $5->end());
 	    $5->clear();
 	    sva_check_first_match_lvalues_(@1, *$3);
+	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
+	    std::string graph;
+	    pform_sva_capture_first_match(*$3, graph);
+	    sva_attach_graph_($3, graph);
 	    sva_mark_first_match_(*$3);
 	  } else {
 	    for (size_t i = 0; i < $5->size(); i += 1) {
@@ -11183,37 +11206,77 @@ sva_seq_temporal_atom
 	delete $5;
 	$$ = $3; }
   | sva_seq_postfix K_LBSTAR expression ']'
-      { $$ = pform_sva_repeat(@2, $1, $3, 0); }
+      { /* 37.52/37.54 (#3904): capture before the expansion consumes. */
+	std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, false);
+	$$ = pform_sva_repeat(@2, $1, $3, 0);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBSTAR expression ':' expression ']'
-      { $$ = pform_sva_repeat(@2, $1, $3, $5); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 0, $3, $5, false);
+	$$ = pform_sva_repeat(@2, $1, $3, $5);
+	sva_attach_graph_($$, graph); }
   /* IEEE 1800-2017 16.9.2: unbounded consecutive repetition `e[*m:$]'.
      The goto and nonconsecutive forms already had their `:$' variants;
      the plain star form did not, so `a[*1:$]' was a syntax error. */
   | sva_seq_postfix K_LBSTAR expression ':' '$' ']'
-      { $$ = pform_sva_repeat(@2, $1, $3, nullptr, true); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, true);
+	$$ = pform_sva_repeat(@2, $1, $3, 0, true);
+	sva_attach_graph_($$, graph); }
   /* 16.9.2: [*] and [+] abbreviate [*0:$] and [*1:$]. */
   | sva_seq_postfix K_LBSTAR ']'
-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(0)), nullptr, true); }
+      { std::string graph;
+	PExpr*bound = new PENumber(new verinum(0));
+	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBSPACESTAR '*' ']'
-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(0)), nullptr, true); }
+      { std::string graph;
+	PExpr*bound = new PENumber(new verinum(0));
+	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBPLUS '+' ']'
-      { $$ = pform_sva_repeat(@2, $1, new PENumber(new verinum(1)), nullptr, true); }
+      { std::string graph;
+	PExpr*bound = new PENumber(new verinum(1));
+	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
+	sva_attach_graph_($$, graph); }
   /* M9-NFA stage C.1: goto `b[->n]'/`b[->m:n]' and nonconsecutive
      `b[=n]'/`b[=m:n]' repetition of a boolean (16.9.2). kind 1 = goto,
      2 = nonconsecutive; the trailing bool marks an unbounded `:$' upper.
      For the single-count form the low expression IS the high one. */
   | sva_seq_postfix K_LBGOTO expression ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, nullptr, false); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, false);
+	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, false);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBGOTO expression ':' expression ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 1, $3, $5, false);
+	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBGOTO expression ':' '$' ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 1, $3, nullptr, true); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, true);
+	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, true);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBEQ expression ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, nullptr, false); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, false);
+	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, false);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBEQ expression ':' expression ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 2, $3, $5, false);
+	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false);
+	sva_attach_graph_($$, graph); }
   | sva_seq_postfix K_LBEQ expression ':' '$' ']'
-      { $$ = pform_sva_goto_repeat(@2, $1, 2, $3, nullptr, true); }
+      { std::string graph;
+	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, true);
+	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, true);
+	sva_attach_graph_($$, graph); }
   /* Parenthesized sub-sequence: `(a ##1 b) |-> c`. Plain
      parenthesized booleans keep the ordinary expression path (the
      reduce/reduce conflict resolves to the earlier expression

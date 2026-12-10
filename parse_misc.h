@@ -165,6 +165,15 @@ struct sva_seq_step_t {
       // rep_hi_expr == nullptr with rep_hi == -1 denotes `[*lo:$]'.
       PExpr* rep_lo_expr = nullptr;
       PExpr* rep_hi_expr = nullptr;
+      // IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): VPI property
+      // expression graph capture. The first step of a captured span owns
+      // the composed operator text (repetition/first_match reduction in
+      // parse.y records the source operator and bounds before the
+      // pform transformations expand or consume them); `vpi_graph_span'
+      // counts the steps that operator subsumes. Empty when the step was
+      // not written with a preserved repetition or first_match operator.
+      std::string vpi_graph;
+      unsigned vpi_graph_span = 0;
 };
 
 extern unsigned pform_sva_new_first_match_group_id();
