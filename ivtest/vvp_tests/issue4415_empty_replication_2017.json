@@ -1,0 +1,8 @@
+{
+  "type": "CE",
+  "source": "issue4415_empty_replication_2017.v",
+  "iverilog-args": [
+    "-g2017"
+  ],
+  "gold": "issue4415_empty_replication_2017"
+}

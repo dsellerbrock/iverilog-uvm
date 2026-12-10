@@ -1,0 +1,1 @@
+ivltests/issue4415_empty_replication_2023.v:5: error: An assignment pattern must have at least one member (IEEE 1800-2017/2023 10.9).
