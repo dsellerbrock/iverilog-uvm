@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4429_multidim_path.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue4429_multidim_path_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue4429_multidim_path.c"
+  ],
+  "gold": "issue4429_multidim_path"
+}

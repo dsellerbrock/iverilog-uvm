@@ -353,3 +353,7 @@ issue4393_net_array_kinds_2017 normal,-g2017,-s,top issue4393_net_array_kinds.c 
 issue4393_net_array_kinds_2023 normal,-g2023,-s,top issue4393_net_array_kinds.c issue4393_net_array_kinds_2023.gold
 issue4428_uvm_hdl_array_2017 normal,-g2017,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2017.gold
 issue4428_uvm_hdl_array_2023 normal,-g2023,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2023.gold
+issue4429_multidim_path_2017 normal,-g2017,-s,top issue4429_multidim_path.c issue4429_multidim_path_2017.gold
+issue4429_multidim_path_2023 normal,-g2023,-s,top issue4429_multidim_path.c issue4429_multidim_path_2023.gold
+issue3716_uvm_hdl_2017 normal,-g2017,-s,tb issue3716_uvm_hdl.cc issue3716_uvm_hdl_2017.gold
+issue3716_uvm_hdl_2023 normal,-g2023,-s,tb issue3716_uvm_hdl.cc issue3716_uvm_hdl_2023.gold
