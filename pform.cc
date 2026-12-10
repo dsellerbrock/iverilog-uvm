@@ -44532,6 +44532,17 @@ static bool sva_static_expr_needs_defer_(const PExpr*ce)
       if (dynamic_cast<const PESvaActual*>(e)) return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
 	    if (id->path().package || id->path().name.empty()) return false;
+	    /* A lone identifier is a named property/sequence (whose forward
+	       reference already resolves late) or a plain signal. Deferring
+	       it would reorder the assertion and is not needed. */
+	    if (id->path().name.size() == 1
+		&& id->path().name.front().index.empty())
+		  return false;
+	    perm_string property_name;
+	    std::map<sva_scoped_name_t, sva_property_t*>::iterator pit;
+	    if (sva_named_property_ref_(id, property_name, pit)
+		&& pit != sva_module_properties.end() && pit->second)
+		  return false;
 	    const name_component_t&head = id->path().name.front();
 	    if (head.local_scope || head.name == THIS_TOKEN
 		|| head.name == SUPER_TOKEN) return false;
