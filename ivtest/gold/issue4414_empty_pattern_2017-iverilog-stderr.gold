@@ -1,2 +1,0 @@
-ivltests/issue4414_empty_pattern_2017.v:8: error: An assignment pattern must have at least one member (IEEE 1800-2017/2023 10.9).
-ivltests/issue4414_empty_pattern_2017.v:9: error: An assignment pattern must have at least one member (IEEE 1800-2017/2023 10.9).
