@@ -1196,6 +1196,8 @@ class NetNet  : public NetObj, public PortType {
 	    perm_string name;
 	    std::unique_ptr<NetExpr> value;
 	    ivl_decl_attr_kind_t integral_kind = IVL_DECL_ATTR_VECTOR;
+	    // 1 for a definition-site attribute, 0 for an instance-site one.
+	    unsigned origin = 1;
       };
       void set_decl_attributes(std::vector<decl_attribute_t>&&attrs);
       const std::vector<decl_attribute_t>& decl_attributes() const;
@@ -1485,6 +1487,13 @@ class NetScope : public Definitions, public Attrib {
       const std::vector<NetNet::decl_attribute_t>& def_attributes() const
 	    { return def_attributes_; }
 
+	/* Instantiation-site attributes, evaluated once in the enclosing
+	   scope after parameter and defparam resolution (37.81/37.83). */
+      void set_inst_attributes(std::vector<NetNet::decl_attribute_t>&&attrs)
+	    { inst_attributes_ = std::move(attrs); }
+      const std::vector<NetNet::decl_attribute_t>& inst_attributes() const
+	    { return inst_attributes_; }
+
         /* Search the scope hierarchy for the scope where 'type' was defined. */
       NetScope*find_typedef_scope(const Design*des, const typedef_t*type,
 				 bool allow_name_fallback = true);
@@ -1600,6 +1609,7 @@ class NetScope : public Definitions, public Attrib {
 	/* Definition attributes, evaluated after defparams (37.81/37.83). */
       const std::map<perm_string,named_pexpr_t>* def_attribute_source_ = nullptr;
       std::vector<NetNet::decl_attribute_t> def_attributes_;
+      std::vector<NetNet::decl_attribute_t> inst_attributes_;
 
       std::vector<std::pair<const NetNet*, const NetNet*>> alias_pairs_;
 
@@ -6920,6 +6930,14 @@ class Design {
 
 	/* Scopes whose definition attributes wait for final defparams. */
       std::vector<NetScope*> scope_attr_work_list;
+	// A module statement evaluates its attributes once in the enclosing
+	// scope; every concrete instance receives a private copy.
+      struct scope_inst_attr_job_t {
+	    const std::map<perm_string,named_pexpr_t>* source = nullptr;
+	    NetScope* eval_scope = nullptr;
+	    std::vector<NetScope*> owners;
+      };
+      std::vector<scope_inst_attr_job_t> scope_inst_attr_work_list;
       void elaborate_scope_attributes();
 
       std::set<NetScope*> defparams_later;

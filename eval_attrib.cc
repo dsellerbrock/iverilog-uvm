@@ -143,8 +143,51 @@ NetNet::decl_attribute_t evaluate_typed_decl_attribute(
       return attr;
 }
 
-/* Evaluate the definition attributes of every annotated module scope once
-   defparams and parameters are final (IEEE 1800-2017 37.81, 2023 37.83). */
+static NetNet::decl_attribute_t copy_decl_attribute_(
+      const NetNet::decl_attribute_t&src)
+{
+      NetNet::decl_attribute_t dst;
+      dst.name = src.name;
+      dst.integral_kind = src.integral_kind;
+      dst.origin = src.origin;
+      dst.set_line(src);
+      if (src.value)
+	    dst.value.reset(src.value->dup_expr());
+      return dst;
+}
+
+static std::vector<NetNet::decl_attribute_t> evaluate_decl_attributes_(
+      const std::map<perm_string,named_pexpr_t>&src, Design*des,
+      NetScope*scope, unsigned origin)
+{
+      std::vector<NetNet::decl_attribute_t> attrs;
+      attrs.reserve(src.size());
+      for (const auto&entry : src) {
+	    const named_pexpr_t&spec = entry.second;
+	    if (spec.get_file().nil())
+		  continue;
+	    verinum legacy;
+	    std::unique_ptr<NetExpr> value;
+	    if (spec.parm) {
+		  value.reset(evaluate_attribute(spec.parm, legacy, des, scope));
+		  if (!value)
+			continue;
+	    } else {
+		  legacy = verinum(1);
+	    }
+	    if (origin != 0)
+		  scope->attribute(spec.name, legacy);
+	    NetNet::decl_attribute_t attr =
+		  evaluate_typed_decl_attribute(spec, des, scope, value);
+	    attr.origin = origin;
+	    attrs.push_back(std::move(attr));
+      }
+      return attrs;
+}
+
+/* Evaluate the definition and instantiation attributes of module scopes
+   once defparams and parameters are final (IEEE 1800-2017 37.81, 2023
+   37.83). */
 void Design::elaborate_scope_attributes()
 {
       for (NetScope*scope : scope_attr_work_list) {
@@ -152,25 +195,27 @@ void Design::elaborate_scope_attributes()
 		  scope->def_attribute_source();
 	    if (!src)
 		  continue;
-	    std::vector<NetNet::decl_attribute_t> attrs;
-	    attrs.reserve(src->size());
-	    for (const auto&entry : *src) {
-		  const named_pexpr_t&spec = entry.second;
-		  if (spec.get_file().nil())
-			continue;
-		  verinum legacy;
-		  std::unique_ptr<NetExpr> value;
-		  if (spec.parm) {
-			value.reset(evaluate_attribute(spec.parm, legacy, this, scope));
-			if (!value)
-			      continue;
-		  } else {
-			legacy = verinum(1);
-		  }
-		  scope->attribute(spec.name, legacy);
-		  attrs.push_back(evaluate_typed_decl_attribute(spec, this, scope, value));
-	    }
-	    scope->set_def_attributes(std::move(attrs));
+	    scope->set_def_attributes(
+		  evaluate_decl_attributes_(*src, this, scope, 1));
       }
       scope_attr_work_list.clear();
+
+	// An instantiation statement evaluates its attributes once in the
+	// enclosing scope, then each instance keeps a private copy.
+      for (const scope_inst_attr_job_t&job : scope_inst_attr_work_list) {
+	    if (!job.source || !job.eval_scope)
+		  continue;
+	    std::vector<NetNet::decl_attribute_t> attrs =
+		  evaluate_decl_attributes_(*job.source, this, job.eval_scope, 0);
+	    for (NetScope*owner : job.owners) {
+		  if (!owner)
+			continue;
+		  std::vector<NetNet::decl_attribute_t> copy;
+		  copy.reserve(attrs.size());
+		  for (const auto&attr : attrs)
+			copy.push_back(copy_decl_attribute_(attr));
+		  owner->set_inst_attributes(std::move(copy));
+	    }
+      }
+      scope_inst_attr_work_list.clear();
 }

@@ -6702,6 +6702,17 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
       }
 	    delete[]attrib_list;
 
+	// Defer the typed instantiation attributes until parameters and
+	// defparams are final. The expressions belong to the enclosing
+	// scope, not to the child module.
+      if (!inst_attributes_.empty() && !instances.empty()) {
+	    Design::scope_inst_attr_job_t job;
+	    job.source = &inst_attributes_;
+	    job.eval_scope = sc;
+	    job.owners = instances;
+	    des->scope_inst_attr_work_list.push_back(std::move(job));
+      }
+
 	/* Stash the instance array of scopes into the parent
 	   scope. Later elaboration passes will use this vector to
 	   further elaborate the array.

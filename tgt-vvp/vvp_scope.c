@@ -1166,9 +1166,10 @@ static void draw_scope_decl_attributes(ivl_scope_t net)
       const struct ivl_decl_attr_s*attr;
       for (unsigned idx = 0; (attr = ivl_scope_decl_attr(net, idx)); ++idx) {
 	    ivl_expr_t value = attr->value;
-	    fprintf(vvp_out, " .vpi_attribute S_%p, \"%s\" %u %u 1, ",
+	    fprintf(vvp_out, " .vpi_attribute S_%p, \"%s\" %u %u %u, ",
 		    net, vvp_mangle_name(attr->name),
-		    ivl_file_table_index(attr->file), attr->lineno);
+		    ivl_file_table_index(attr->file), attr->lineno,
+		    attr->origin);
 	    switch (ivl_expr_type(value)) {
 		case IVL_EX_STRING:
 		  fprintf(vvp_out, "\"%s\";\n", ivl_expr_string(value));

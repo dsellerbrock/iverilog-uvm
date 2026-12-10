@@ -313,6 +313,15 @@ PGModule::~PGModule()
 {
 }
 
+void PGModule::set_instantiation_attributes(
+      const std::list<named_pexpr_t>*attr)
+{
+      if (!attr)
+	    return;
+      for (const named_pexpr_t&spec : *attr)
+	    inst_attributes_[spec.name] = spec;
+}
+
 void PGModule::set_parameters(list<PExpr*>*o)
 {
       ivl_assert(*this, overrides_ == 0);
