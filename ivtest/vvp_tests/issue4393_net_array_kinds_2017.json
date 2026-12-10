@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4393_net_array_kinds.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue4393_net_array_kinds_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4393_net_array_kinds.c"
+  ],
+  "gold": "issue4393_net_array_kinds"
+}

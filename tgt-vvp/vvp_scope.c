@@ -1775,6 +1775,8 @@ static void draw_net_in_scope(ivl_signal_t sig)
 		  if (iword == 0 && ivl_signal_dimensions(nex_data->net) > 0 &&
                       word_count == ivl_signal_array_count(nex_data->net) &&
                       charge == ivl_signal_charge_strength(nex_data->net) &&
+                      ivl_signal_declared_net_type(sig) ==
+                      ivl_signal_declared_net_type(nex_data->net) &&
                       !interconnect && !ivl_signal_is_interconnect(nex_data->net)) {
 
 			fprintf(vvp_out, "v%p .array \"%s\", v%p; Alias to %s \n",
