@@ -2072,8 +2072,27 @@ static vpiHandle find_name(const char *name, vpiHandle handle)
       return rtn;
 }
 
-static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope)
+static bool parse_index_(const char*&suffix, PLI_INT32&index)
 {
+      if (*suffix++ != '[') return false;
+      char*end = 0;
+      long value = strtol(suffix, &end, 10);
+      if (end == suffix || *end != ']' || value < INT_MIN ||
+          value > INT_MAX) return false;
+      index = static_cast<PLI_INT32>(value);
+      suffix = end + 1;
+      return true;
+}
+
+/* Resolve a leaf with index brackets. An ordinary fixed array with more than
+   one unpacked dimension takes one checked index per declared dimension,
+   with numeric-low origins and rightmost-fastest strides (the layout of
+   normalize_variable_unpacked and __vpiArray::interconnect_index). Remaining
+   brackets stay packed selections on the resolved word. */
+static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
+                                    bool&multidim_owner)
+{
+      multidim_owner = false;
       string base;
       const char*suffix = 0;
       if (!leaf.empty() && leaf[0] == '\\') {
@@ -2090,15 +2109,61 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope)
       if (!suffix || *suffix != '[' || base.empty()) return 0;
       vpiHandle obj = find_name(base.c_str(), scope);
       if (!obj) return 0;
-      while (*suffix) {
-            if (*suffix++ != '[') return 0;
-            char*end = 0;
-            long index = strtol(suffix, &end, 10);
-            if (end == suffix || *end != ']' || index < INT_MIN ||
-                index > INT_MAX) return 0;
-            obj = vpi_handle_by_index(obj, static_cast<PLI_INT32>(index));
+
+      __vpiArray*array = dynamic_cast<__vpiArray*>(obj);
+      const size_t dims = array ? array->unpacked_ranges.size() : 0;
+      if (array && !array->interconnect_vpi_type()
+          && !array->is_virtual_interface_array() && dims > 1) {
+            multidim_owner = true;
+            vector<PLI_INT32> indices;
+            const char*scan = suffix;
+            while (*scan) {
+                  PLI_INT32 index;
+                  if (!parse_index_(scan, index)) return 0;
+                  indices.push_back(index);
+            }
+            if (indices.size() < dims) return 0;
+
+            int64_t offset = 0;
+            for (size_t dim = 0; dim < dims; dim += 1) {
+                  const __vpiSignal::packed_range_t&range =
+                        array->unpacked_ranges[dim];
+                  const int64_t low = std::min(range.left, range.right);
+                  const int64_t high = std::max(range.left, range.right);
+                  if (indices[dim] < low || indices[dim] > high) return 0;
+                  uint64_t stride = 1;
+                  for (size_t tail = dim + 1; tail < dims; tail += 1) {
+                        const __vpiSignal::packed_range_t&next =
+                              array->unpacked_ranges[tail];
+                        const uint64_t width = static_cast<uint64_t>(
+                              std::max(next.left, next.right) -
+                              std::min(next.left, next.right)) + 1;
+                        if (stride > UINT64_MAX / width) return 0;
+                        stride *= width;
+                  }
+                  const int64_t slot = indices[dim] - low;
+                  if (stride > static_cast<uint64_t>(INT64_MAX) ||
+                      slot > INT64_MAX / static_cast<int64_t>(stride))
+                        return 0;
+                  offset += slot * static_cast<int64_t>(stride);
+                  if (offset >= static_cast<int64_t>(array->get_size()))
+                        return 0;
+            }
+            if (offset > INT_MAX) return 0;
+            obj = array->get_iter_index(nullptr, static_cast<int>(offset));
             if (!obj) return 0;
-            suffix = end + 1;
+            for (size_t dim = dims; dim < indices.size(); dim += 1) {
+                  obj = vpi_handle_by_index(obj, indices[dim]);
+                  if (!obj) return 0;
+            }
+            return obj;
+      }
+
+      while (*suffix) {
+            PLI_INT32 index;
+            if (!parse_index_(suffix, index)) return 0;
+            obj = vpi_handle_by_index(obj, index);
+            if (!obj) return 0;
       }
       return obj;
 }
@@ -2380,8 +2445,9 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	    && indexed_leaf[escaped_end + 1] == '[';
       // Resolve array words by their parent and index first. A literal-name
       // search walks every word of the memory before reaching mem[index].
-      vpiHandle out = find_indexed_name_(indexed_leaf, hand);
-	if (out == 0 && !escaped_indexed)
+      bool multidim_owner = false;
+      vpiHandle out = find_indexed_name_(indexed_leaf, hand, multidim_owner);
+	if (out == 0 && !escaped_indexed && !multidim_owner)
 	    out = find_name(nm_base, hand);
 
 	/* A label on an assertion has both its procedural named-block scope
