@@ -1689,6 +1689,9 @@ extern int            ivl_lpm_signed(ivl_lpm_t net);
 extern ivl_lpm_type_t ivl_lpm_type(ivl_lpm_t net);
 extern unsigned       ivl_lpm_width(ivl_lpm_t net);
 extern unsigned       ivl_lpm_event_synchronous(ivl_lpm_t net);
+  /* True for a fixed packed-select part that is the root of an event
+     expression and must publish every NBA update. */
+extern int            ivl_lpm_part_event_direct(ivl_lpm_t net);
   /* True for reductions that yield X if any operand bit is X/Z. */
 extern int            ivl_lpm_reduce_signed_xz(ivl_lpm_t net);
 extern int            ivl_lpm_shift_signed_xz(ivl_lpm_t net);

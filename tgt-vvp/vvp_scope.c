@@ -3501,6 +3501,8 @@ static void draw_lpm_part(ivl_lpm_t net)
 	    const char*mode = "";
 	    if (part_is_force_rhs_slice_(net))
 		  mode = "/force";
+	    else if (ivl_lpm_part_event_direct(net))
+		  mode = "/event/direct";
 	    else if (ivl_lpm_event_synchronous(net))
 		  mode = "/event";
 	    fprintf(vvp_out, "L_%p%s .part%s %s", net, dly, mode, input);

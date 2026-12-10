@@ -73,6 +73,7 @@ class NetExpr;
 class NetEAccess;
 class NetEConstEnum;
 class NetESignal;
+class NetESelect;
 class NetFuncDef;
 class NetNetType;
 class NetInterconnectType;
@@ -3310,6 +3311,11 @@ class NetPartSelect  : public NetNode {
       unsigned width() const;
       inline dir_t dir()   const { return dir_; }
       bool event_synchronous() const { return event_synchronous_; }
+	// A fixed select of an ordinary packed variable at the root of an
+	// event expression. Its selected value must be published for every
+	// NBA update, including a 0->1->0 pulse in one time step.
+      bool event_direct() const { return event_direct_; }
+      void set_event_direct(bool flag) { event_direct_ = flag; }
 
 	/* Is the select signal signed? */
       inline bool signed_flag() const { return signed_flag_; }
@@ -3324,6 +3330,7 @@ class NetPartSelect  : public NetNode {
       dir_t    dir_;
       bool signed_flag_;
       bool event_synchronous_;
+      bool event_direct_ = false;
 };
 
 /* A simulation-only member projection. Pin 0 is the projected value and
@@ -3603,6 +3610,11 @@ class NetLogic  : public NetNode {
    within one scheduler time slot. */
 extern bool net_expr_event_synchronous(bool enable);
 extern bool net_expr_event_synchronous();
+
+/* The root select of the event expression currently being synthesized.
+   Only this node may take the direct fixed-select event path. */
+extern void net_expr_event_direct_select(const NetESelect*root);
+extern const NetESelect* net_expr_event_direct_select();
 
 /*
  * This class represents a structural sign extension. The pin-0 is a

@@ -5105,6 +5105,20 @@ class event_synchronous_synthesis_scope_ {
       bool previous_;
 };
 
+class event_direct_select_scope_ {
+    public:
+      explicit event_direct_select_scope_(const NetExpr*root)
+      : previous_(net_expr_event_direct_select())
+      { net_expr_event_direct_select(
+	      dynamic_cast<const NetESelect*>(root)); }
+
+      ~event_direct_select_scope_()
+      { net_expr_event_direct_select(previous_); }
+
+    private:
+      const NetESelect*previous_;
+};
+
 struct deferred_extern_sensitivity_t {
       NetScope*scope;
       NetProcTop*process = nullptr;
@@ -31769,6 +31783,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	       && (struct_event_member || dynamic_cast<const NetESignal*>(tmp))
 	       && dynamic_cast<const netclass_t*>(tmp->net_type());
 	    event_synchronous_synthesis_scope_ event_synchronous_scope;
+	    event_direct_select_scope_ event_direct_select_scope(tmp);
 	    map<const NetEProperty*,NetNet*> vif_validity_leaves;
 	    NetEProperty::set_synthesis_vif_validity_collector(
 	          &vif_validity_leaves);

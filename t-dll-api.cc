@@ -2170,6 +2170,13 @@ extern "C" unsigned ivl_lpm_event_synchronous(ivl_lpm_t net)
       return net->event_synchronous;
 }
 
+extern "C" int ivl_lpm_part_event_direct(ivl_lpm_t net)
+{
+      assert(net);
+      if (net->type != IVL_LPM_PART_VP) return 0;
+      return net->u_.part.event_direct;
+}
+
 extern "C" unsigned ivl_lpm_vif_root_word(ivl_lpm_t net)
 {
       assert(net && net->type == IVL_LPM_VIF_PROXY);

@@ -49,7 +49,7 @@ class vvp_fun_part_sa  : public vvp_fun_part, public vvp_gen_event_s {
 
     public:
       vvp_fun_part_sa(unsigned base, unsigned wid, bool event_synchronous,
-		      bool force_rhs_slice);
+		      bool force_rhs_slice, bool event_direct = false);
       ~vvp_fun_part_sa() override;
 
     public:
@@ -72,6 +72,7 @@ class vvp_fun_part_sa  : public vvp_fun_part, public vvp_gen_event_s {
       vvp_net_t*net_;
       bool event_synchronous_;
       bool force_rhs_slice_;
+      bool event_direct_;
       bool strength_;
 };
 

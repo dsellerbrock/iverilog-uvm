@@ -229,7 +229,8 @@ extern void compile_member_delay(char*label, uint64_t width, uint64_t whole,
 extern void compile_part_select(char*label, char*src,
 				unsigned base, unsigned wid,
                                 bool event_synchronous = false,
-                                bool force_rhs_slice = false);
+                                bool force_rhs_slice = false,
+                                bool event_direct = false);
 extern void compile_part_select_pv(char*label, char*src,
 				   unsigned base, unsigned wid,
 				   unsigned vec_wid);

@@ -1576,9 +1576,24 @@ NetNet* NetESelect::synthesize(Design *des, NetScope*scope, NetExpr*root)
 	    }
 
 	      // Make the make part select.
-	    NetPartSelect*sel = new NetPartSelect(sub, base_val, select_width,
+	        NetPartSelect*sel = new NetPartSelect(sub, base_val, select_width,
 						  NetPartSelect::VP);
-	    des->add_node(sel);
+	  /* A root fixed select of an ordinary packed variable keeps every NBA
+	     update, even when two updates return the selected value to its old
+	     state in one time step. Dynamic, compound, padded and out-of-range
+	     selects stay on the existing event path. */
+    NetESignal*event_sig = dynamic_cast<NetESignal*>(expr_);
+    if (net_expr_event_direct_select() == this
+	&& !evaluated_base && dynamic_cast<const NetEConst*>(base_)
+	&& below == 0 && above == 0
+	&& select_width == expr_width()
+	&& sub->scope() == scope && !sub->local_flag()
+	&& (sub->data_type() == IVL_VT_LOGIC
+	    || sub->data_type() == IVL_VT_BOOL)
+	&& event_sig && event_sig->word_index() == 0
+	&& !scope->is_auto())
+	  sel->set_event_direct(true);
+    des->add_node(sel);
 
 	    ivl_assert(*this, select_width > 0);
 	    const netvector_t*tmp_vec = new netvector_t(result_type,
