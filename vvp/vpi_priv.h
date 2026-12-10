@@ -715,6 +715,9 @@ struct __vpiSignal : public __vpiHandle {
       unsigned source_lineno = 0;
       bool has_source_location = false;
       signed char charge_strength = vpiUndefined;
+	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire
+	// for a net that carries no more specific declaration.
+      signed char declared_net_type = vpiWire;
 	/* The represented value is here. */
       vvp_net_t*node;
 
@@ -1465,6 +1468,9 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       bool automatic_storage;
       bool virtual_interface_array_ = false;
       signed char charge_strength = vpiUndefined;
+	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire
+	// for a net that carries no more specific declaration.
+      signed char declared_net_type = vpiWire;
 	// Declared `integer` (.array/i), distinct from a 32-bit signed reg
 	// array only for the IEEE 1364 VPI compatibility modes (36.12.1).
       bool integer_array = false;

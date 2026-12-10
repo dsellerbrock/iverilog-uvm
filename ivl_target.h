@@ -2623,6 +2623,9 @@ extern unsigned    ivl_signal_forced_net(ivl_signal_t net);
 extern unsigned    ivl_signal_npath(ivl_signal_t net);
 extern ivl_delaypath_t ivl_signal_path(ivl_signal_t net, unsigned idx);
 extern ivl_signal_type_t ivl_signal_type(ivl_signal_t net);
+/* Declared built-in net kind as a VPI vpiNetType code (vpiWire for a net
+   that has no more specific declared kind). IEEE 1800-2017/2023 37.16. */
+extern int ivl_signal_declared_net_type(ivl_signal_t net);
 extern ivl_variable_type_t ivl_signal_data_type(ivl_signal_t net);
 extern ivl_type_t  ivl_signal_net_type(ivl_signal_t net);
 /* The original interconnect declaration, independent of its resolved type. */

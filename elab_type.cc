@@ -2358,12 +2358,46 @@ void finalize_virtual_interface_hierarchical_references(Design*des)
  * available at the right time. At that time, the netenum_t* object is
  * stashed in the scope so that I can retrieve it here.
  */
-static string nominal_type_owner_key_(const NetScope*scope)
+/* A concrete interface instance elaborates the interface body into its own
+ * scope, but a type reference (or a modport view) resolves declarations
+ * through the interface's detached layout scope. Both describe the same
+ * interface type, so their nominal owner identities must agree: derive the
+ * same "interface@<definition>:parameters=<key>" owner that
+ * publish_interface_layout_() installs on the layout scope. Distinct
+ * parameterizations still evaluate to distinct keys and stay separate. */
+static string interface_instance_owner_key_(Design*des, const NetScope*scope)
+{
+      if (!scope || !scope->is_interface())
+	    return string();
+      const Module*mod = scope->module_definition();
+      if (!mod || !mod->is_interface)
+	    return string();
+
+      std::string parameter_key;
+      std::string layout_key;
+      if (!evaluated_parameter_signatures(des,
+					  const_cast<NetScope*>(scope),
+					  mod->param_names,
+					  parameter_key, layout_key))
+	    return string();
+
+      ostringstream owner;
+      owner << "interface@" << (const void*)mod
+	    << ":parameters=" << parameter_key.size() << ":";
+      owner.write(parameter_key.data(), parameter_key.size());
+      return owner.str();
+}
+
+static string nominal_type_owner_key_(Design*des, const NetScope*scope)
 {
       if (!scope)
 	    return string();
       if (!scope->type_owner_identity().empty())
 	    return scope->type_owner_identity();
+
+      string interface_owner = interface_instance_owner_key_(des, scope);
+      if (!interface_owner.empty())
+	    return interface_owner;
 
 	/* IEEE 1800-2017/2023 6.22 gives an in-instance user-defined type a
 	 * distinct nominal identity. Package and compilation-unit declarations
@@ -2429,7 +2463,7 @@ ivl_type_t enum_type_t::elaborate_type_raw(Design *des, NetScope *scope) const
 
       netenum_t *type = new netenum_t(base, names->size(), integer_flag);
       type->set_nominal_identity(
-	    this, nominal_type_owner_key_(scope));
+	    this, nominal_type_owner_key_(des, scope));
 
 	  // IEEE 1800-2017/2023 20.6.1(c): anonymous enumerations have
 	  // system-generated names. Keep the declaring scope in the spelling
@@ -2646,7 +2680,7 @@ ivl_type_t struct_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 {
       netstruct_t*res = new netstruct_t;
       res->set_nominal_identity(
-	    this, nominal_type_owner_key_(scope));
+	    this, nominal_type_owner_key_(des, scope));
 
       res->set_line(*this);
 

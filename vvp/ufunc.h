@@ -20,8 +20,11 @@
  */
 
 # include  "config.h"
+# include  <vector>
 
 class __vpiScope;
+class vvp_island;
+class vvp_net_t;
 
 /*
  * The .ufunc statement creates functors to represent user defined
@@ -74,12 +77,23 @@ class ufunc_core : public vvp_wide_fun_core {
       virtual void finish_thread() =0;
       void activate_resolver_without_drivers();
 
+      /* A union resolver (IEEE 1800 4.9.5 across enabled switches) delivers
+         its result to the island endpoints of a tran island instead of
+         propagating into a single net. */
+      void set_island_result(class vvp_island*island, const char*const*ports,
+			     unsigned count);
+      bool island_bound() const { return !island_ports_.empty(); }
+
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
                      vvp_context_t context) override;
 
     protected:
       void finish_thread_real_();
       void finish_thread_vec4_();
+      bool finish_island_vec4_(void);
+      bool finish_island_real_(void);
+      void inject_island_vec4_(const vvp_vector4_t&val);
+      void inject_island_real_(double val);
 
     private:
       void assign_resolver_to_port_(vvp_context_t context);
@@ -105,6 +119,11 @@ class ufunc_core : public vvp_wide_fun_core {
       resolver_kind_t resolver_kind_;
       bool*input_valid_;
       bool resolver_error_reported_;
+
+	// The island endpoints (if any) that receive the resolved value of
+	// the nets joined by the switches of a tran island.
+      class vvp_island*island_ = 0;
+      std::vector<class vvp_net_t*>island_ports_;
 
 	// This is a thread to execute the behavioral portion of the
 	// function.

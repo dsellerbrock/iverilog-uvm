@@ -152,6 +152,36 @@ class source_location_resolv_t : public resolv_list_s {
       unsigned lineno_;
 };
 
+class net_type_resolv_t : public resolv_list_s {
+    public:
+      net_type_resolv_t(char*label, int net_type)
+      : resolv_list_s(label), net_type_(net_type) { }
+
+      bool resolve(bool message_flag) override
+      {
+            vpiHandle obj = vvp_lookup_handle(label());
+            if (!obj && !message_flag) return false;
+
+            if (auto*sig = dynamic_cast<__vpiSignal*>(obj)) {
+                  if (sig->get_type_code() == vpiNet && !sig->is_netarray) {
+                        sig->declared_net_type = net_type_;
+                        return true;
+                  }
+            } else if (auto*array = dynamic_cast<__vpiArray*>(obj)) {
+                  if (array->nets) {
+                        array->declared_net_type = net_type_;
+                        return true;
+                  }
+            }
+            yyerror("VPI net type target is not a net declaration");
+            compile_errors += 1;
+            return true;
+      }
+
+    private:
+      int net_type_;
+};
+
 class charge_strength_resolv_t : public resolv_list_s {
     public:
       charge_strength_resolv_t(char*label, int strength)
@@ -656,6 +686,18 @@ void compile_vpi_source_location(char*label, uint64_t file_idx,
 		  static_cast<unsigned>(lineno)));
 	    return;
       }
+      free(label);
+}
+
+void compile_vpi_net_type(char*label, uint64_t net_type)
+{
+	  /* vpiNone is not a declared net kind and is never emitted. */
+      if (net_type >= vpiWire && net_type <= vpiUwire && net_type != vpiNone) {
+            resolv_submit(new net_type_resolv_t(label, (int)net_type));
+            return;
+      }
+      yyerror("invalid VPI net type");
+      compile_errors += 1;
       free(label);
 }
 

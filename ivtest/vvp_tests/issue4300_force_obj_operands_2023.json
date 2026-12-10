@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4300_force_obj_operands.sv",
+  "iverilog-args": ["-g2023"],
+  "output-contains": ["VPI FORCE OBJ OPERANDS PASS"]
+}

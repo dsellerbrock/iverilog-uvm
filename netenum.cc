@@ -167,5 +167,19 @@ verinum netenum_t::value_at(size_t idx) const
 
 bool netenum_t::matches(const netenum_t*other) const
 {
-      return this == other;
+      if (this == other)
+	    return true;
+	/* IEEE 1800-2017/2023 25.10: one interface declaration can be
+	 * elaborated both into a concrete interface instance scope and into
+	 * the detached layout scope that modport type references resolve
+	 * through, producing two netenum_t objects for the same enum.
+	 * They name the same type only when both come from the same
+	 * declaration and carry the same nominal owner identity (the
+	 * interface's semantic owner key); genuinely distinct declarations
+	 * or specializations keep distinct identities and stay separate. */
+      if (definition_ && other
+	  && other->definition_ == definition_
+	  && owner_identity_ == other->owner_identity_)
+	    return true;
+      return false;
 }

@@ -7308,6 +7308,13 @@ issue4082_task_block_events_2017 normal,-g2017,-s,issue4082_task_block_events iv
 issue4082_task_block_events_2023 normal,-g2023,-s,issue4082_task_block_events ivltests
 issue4317_bufz_active_preload_2017 normal,-g2017 ivltests gold=issue4317_bufz_active_preload.gold
 issue4317_bufz_active_preload_2023 normal,-g2023 ivltests gold=issue4317_bufz_active_preload.gold
+issue4392_net_kind_2017 normal,-g2017 ivltests gold=issue4392_net_kind_2017-vvp-stdout.gold
+issue4392_net_kind_2023 normal,-g2023 ivltests gold=issue4392_net_kind_2023-vvp-stdout.gold
+std_randomize_real_scope normal,-g2023 ivltests gold=std_randomize_real_scope.gold
+std_randomize_real_scope_2017_fail CE,-g2017 ivltests gold=std_randomize_real_scope_2017_fail.gold
+issue4362_let_cycle_delay_2017 normal,-g2017,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
+issue4362_let_cycle_delay_2023 normal,-g2023,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
+issue4362_let_cycle_delay_actual_fail CE,-g2017,-gassertions ivltests gold=issue4362_let_cycle_delay_actual_fail.gold
 issue4414_empty_pattern_2017 CE,-g2017 ivltests gold=issue4414_empty_pattern_2017.gold
 issue4414_empty_pattern_2023 CE,-g2023 ivltests gold=issue4414_empty_pattern_2023.gold
 issue4414_pattern_controls_2017 normal,-g2017,-s,top ivltests
