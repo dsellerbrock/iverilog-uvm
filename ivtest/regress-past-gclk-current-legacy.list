@@ -1,0 +1,2 @@
+issue3967_past_gclk_current_2017 normal,-g2017 ivltests gold=issue3967_past_gclk_current_2017.gold
+issue3967_past_gclk_current_2023 normal,-g2023 ivltests gold=issue3967_past_gclk_current_2023.gold

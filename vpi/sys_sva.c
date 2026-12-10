@@ -544,6 +544,8 @@ static PLI_INT32 sva_step_row_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       PLI_INT32 head[5], lines[64], n = 0, i;
       char*files[64];
       char*texts[64];
+      vpiHandle exprs[64];
+      vpiHandle scope;
       (void)name;
       if (!argv) return 0;
       for (i = 0 ; i < 5 ; i += 1) head[i] = sva_step_int_(argv, &a, 0);
@@ -553,13 +555,26 @@ static PLI_INT32 sva_step_row_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		  free(files[n]);
 		  break;
 	    }
+	      /* The row's boolean follows its text: a has-expression flag,
+		 then the expression handle itself (39.4.2). A delay step
+		 has no boolean, only a placeholder. */
+	    if (sva_step_int_(argv, &a, 0))
+		exprs[n] = a = vpi_scan(argv);
+	    else {
+		exprs[n] = 0;
+		a = vpi_scan(argv);
+	    }
 	    n += 1;
       }
-      if (a) vpi_free_object(argv);
-      vpip_assertion_step_row(head[0], vpi_handle(vpiScope, callh), head[1],
-			      head[2], head[3], head[4], n,
-			      (const char*const*)files, lines,
+      scope = vpi_handle(vpiScope, callh);
+      vpip_assertion_step_row(head[0], scope, head[1], head[2], head[3],
+			      head[4], n, (const char*const*)files, lines,
 			      (const char*const*)texts);
+      for (i = 0 ; i < n ; i += 1)
+	    if (exprs[i])
+		  vpip_assertion_step_row_expr(head[0], scope, head[1], i,
+					       exprs[i]);
+      if (a) vpi_free_object(argv);
       for (i = 0 ; i < n ; i += 1) {
 	    free(files[i]);
 	    free(texts[i]);
@@ -633,6 +648,27 @@ static PLI_INT32 sva_nfa_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       free(texts);
       free(lines);
       free(words);
+      return 0;
+}
+
+/* $ivl_assert_nfa_guard(idx, guard, expr) — attach the elaborated
+   predicate of automaton guard `guard' to the automaton registered by
+   $ivl_assert_nfa, so a reported failure names the expression (39.4.2). */
+static PLI_INT32 sva_nfa_guard_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      vpiHandle a = argv, guard;
+      PLI_INT32 idx, gi;
+      (void)name;
+      if (!argv) return 0;
+      idx = sva_step_int_(argv, &a, 0);
+      gi = sva_step_int_(argv, &a, 0);
+	/* The two reads above leave `a' on the guard index; the handle is
+	   the argument that follows it. */
+      guard = a ? vpi_scan(argv) : 0;
+      vpip_assertion_nfa_guard(idx, vpi_handle(vpiScope, callh), gi, guard);
+      if (guard) vpi_free_object(argv);
       return 0;
 }
 
@@ -932,6 +968,7 @@ void sys_sva_register(void)
       register_task_("$ivl_assert_step_row", sva_step_row_calltf);
       register_task_("$ivl_assert_step", sva_step_calltf);
       register_task_("$ivl_assert_nfa", sva_nfa_calltf);
+      register_task_("$ivl_assert_nfa_guard", sva_nfa_guard_calltf);
       register_task_("$ivl_assert_nfa_step", sva_nfa_step_calltf);
       register_task_("$ivl_assert_nfa_failure", sva_nfa_failure_calltf);
       register_one_("$ivl_assert_serial", sva_serial_calltf);

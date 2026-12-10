@@ -1197,6 +1197,12 @@ extern void vpip_register_assertion_range(PLI_INT32 idx,
 					  PLI_INT32 end_line,
 					  PLI_INT32 end_column,
 					  vpiHandle scope);
+/* Assertion attempt-row and NFA-guard metadata used by system.vpi. */
+extern void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
+					PLI_INT32 row, PLI_INT32 index,
+					vpiHandle expr);
+extern void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
+				     PLI_INT32 guard, vpiHandle expr);
 /* M12B-cb: report a success/failure event for the assertion identified
    by (scope, idx); fires any matching registered callbacks. */
 enum {
@@ -1455,6 +1461,12 @@ typedef struct {
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
     void        (*register_assertion_range)(PLI_INT32, PLI_INT32, PLI_INT32,
                                             PLI_INT32, vpiHandle);
+	/* Appended after the initial table: a module built against an older
+	   header keeps reading the members at their original offsets. */
+    void        (*assertion_step_row_expr)(PLI_INT32, vpiHandle, PLI_INT32,
+                                           PLI_INT32, vpiHandle);
+    void        (*assertion_nfa_guard)(PLI_INT32, vpiHandle, PLI_INT32,
+                                       vpiHandle);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);

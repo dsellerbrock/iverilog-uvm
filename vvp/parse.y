@@ -153,6 +153,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_IODECL
 %token K_SUBSTITUTE K_SUBSTITUTE_V
 %token K_THREAD K_TIMESCALE K_TRAN K_TRAN_PHYSICAL K_TRANIF0 K_TRANIF1 K_TRANVP
+%token K_SWITCH_USER
 %token K_UFUNC_REAL K_UFUNC_VEC4 K_UFUNC_E
 %token K_UFUNC_RESOLV_REAL K_UFUNC_RESOLV_VEC2 K_UFUNC_RESOLV_VEC4
 %token K_UDP K_UDP_C K_UDP_S K_UDP_DELAY
@@ -172,6 +173,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_SEQ_DECL
 %token K_vpi_source_location
 %token K_vpi_charge_strength
+%token K_vpi_net_type
 %token K_vpi_interconnect
 %token K_vpi_primitive K_vpi_primterm
 %token K_export_dpi
@@ -200,6 +202,7 @@ static bool is_force_release_opcode(const char* name)
 %type <delay_operand> delay_operand
 %type <text> label_opt
 %type <text> tran_desc_opt
+%type <flag> switch_user_opt
 %type <text> modpath_condition_text_opt
 %type <opa>  operand operands operands_opt
 %type <table> udp_table
@@ -428,11 +431,21 @@ statement
      dynamic-array formal. Unlike ordinary .ufunc, the two lists therefore
      intentionally have different cardinalities. */
   | T_LABEL K_UFUNC_RESOLV_REAL T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11); }
+      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, 0, 0); }
   | T_LABEL K_UFUNC_RESOLV_VEC2 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true); }
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true, 0, 0); }
   | T_LABEL K_UFUNC_RESOLV_VEC4 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ';'
-      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false); }
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false, 0, 0); }
+
+  /* A union resolver (IEEE 1800 4.9.5 across the enabled switches of a
+     tran island) carries the island label and the island endpoint port
+     labels after the resolver symbol. */
+  | T_LABEL K_UFUNC_RESOLV_REAL T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_real($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, $13.cnt, $13.vect); }
+  | T_LABEL K_UFUNC_RESOLV_VEC2 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, true, $13.cnt, $13.vect); }
+  | T_LABEL K_UFUNC_RESOLV_VEC4 T_SYMBOL ',' T_NUMBER ',' symbols '(' symbols ')' T_SYMBOL ',' symbols ';'
+      { compile_ufunc_resolver_vec4($1, $3, $5, $7.cnt, $7.vect, $9.cnt, $9.vect, $11, false, $13.cnt, $13.vect); }
 
   /* Resolver statements are very much like functors. They are
      compiled to functors of a different mode. */
@@ -995,6 +1008,8 @@ statement
 	| T_LABEL K_vpi_source_location T_NUMBER T_NUMBER ';'
 		{ compile_vpi_source_location($1, $3, $4); }
 
+	| T_LABEL K_vpi_net_type T_NUMBER ';'
+		{ compile_vpi_net_type((yyvsp[-3].text), (yyvsp[-1].numb)); }
 	| T_LABEL K_vpi_charge_strength T_NUMBER ';'
 		{ compile_vpi_charge_strength($1, $3); }
 
@@ -1577,11 +1592,11 @@ statement
   | K_RTRAN T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 1, $6); }
 
-  | K_RTRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(0, $2, $4, $5, $7, 1, $8); }
+  | K_RTRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(0, $2, $4, $5, $7, 1, $9, false, $8); }
 
-  | K_RTRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(1, $2, $4, $5, $7, 1, $8); }
+  | K_RTRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(1, $2, $4, $5, $7, 1, $9, false, $8); }
 
   | K_TRAN T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 0, $6); }
@@ -1589,11 +1604,11 @@ statement
   | K_TRAN_PHYSICAL T_SYMBOL ',' T_SYMBOL T_SYMBOL tran_desc_opt ';'
       { compile_island_tranif(0, $2, $4, $5, 0, 0, $6, true); }
 
-  | K_TRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(0, $2, $4, $5, $7, 0, $8); }
+  | K_TRANIF0 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(0, $2, $4, $5, $7, 0, $9, false, $8); }
 
-  | K_TRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL tran_desc_opt ';'
-      { compile_island_tranif(1, $2, $4, $5, $7, 0, $8); }
+  | K_TRANIF1 T_SYMBOL ',' T_SYMBOL T_SYMBOL ',' T_SYMBOL switch_user_opt tran_desc_opt ';'
+      { compile_island_tranif(1, $2, $4, $5, $7, 0, $9, false, $8); }
 
   | K_TRANVP T_NUMBER T_NUMBER T_NUMBER ',' T_SYMBOL ',' T_SYMBOL T_SYMBOL ';'
       {
@@ -1906,6 +1921,15 @@ label_opt
 tran_desc_opt
 	: ',' T_STRING { $$ = $2; }
 	|              { $$ = 0; }
+	;
+
+  /* The optional ".user" flag of a conditional switch: the switch
+     connects a user-defined nettype, so an X/Z control turns it off
+     (IEEE 1800 4.9.5) instead of injecting X into both nets. */
+
+switch_user_opt
+	: K_SWITCH_USER { $$ = 1; }
+	|               { $$ = 0; }
 	;
 
 operands_opt
@@ -2300,5 +2324,7 @@ int compile_design(const char*path)
 
       int rc = yyparse();
       fclose(yyin);
+      if (rc == 0)
+	    compile_link_island_resolvers();
       return rc;
 }

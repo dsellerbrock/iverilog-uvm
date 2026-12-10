@@ -688,7 +688,11 @@ int __vpiArray::vpi_get(int code)
 	    return get_size();
 
 	  case vpiNetType:
-	    return is_interconnect_ ? vpiInterconnect : 0;
+	    /* IEEE 1800-2017/2023 37.16: a net array reports its declared kind; an
+	     ordinary net array of undeclared kind reports vpiWire. A variable
+	     array is not a net and keeps reporting vpiUndefined. */
+	    if (is_interconnect_) return vpiInterconnect;
+	    return nets ? declared_net_type : 0;
 
 	  case vpiArrayType:
 	    return vpiStaticArray;

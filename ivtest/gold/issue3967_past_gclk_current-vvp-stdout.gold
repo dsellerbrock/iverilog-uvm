@@ -1,0 +1,2 @@
+PASS
+ivltests/issue3967_past_gclk_current.sv:51: $finish called at 16 (1s)

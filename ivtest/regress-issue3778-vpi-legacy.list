@@ -1,0 +1,3 @@
+# cbAssertionFailure detail.failExpr carries the elaborated predicate.
+issue3778_failexpr_2017 normal,-g2017 issue3778_failexpr.c issue3778_failexpr_2017.log
+issue3778_failexpr_2023 normal,-g2023 issue3778_failexpr.c issue3778_failexpr_2023.log
