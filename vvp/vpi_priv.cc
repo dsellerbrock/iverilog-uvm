@@ -2114,7 +2114,6 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
       const size_t dims = array ? array->unpacked_ranges.size() : 0;
       if (array && !array->interconnect_vpi_type()
           && !array->is_virtual_interface_array() && dims > 1) {
-            multidim_owner = true;
             vector<PLI_INT32> indices;
             const char*scan = suffix;
             while (*scan) {
@@ -2122,41 +2121,59 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
                   if (!parse_index_(scan, index)) return 0;
                   indices.push_back(index);
             }
-            if (indices.size() < dims) return 0;
 
-            int64_t offset = 0;
-            for (size_t dim = 0; dim < dims; dim += 1) {
-                  const __vpiSignal::packed_range_t&range =
-                        array->unpacked_ranges[dim];
-                  const int64_t low = std::min(range.left, range.right);
-                  const int64_t high = std::max(range.left, range.right);
-                  if (indices[dim] < low || indices[dim] > high) return 0;
-                  uint64_t stride = 1;
-                  for (size_t tail = dim + 1; tail < dims; tail += 1) {
-                        const __vpiSignal::packed_range_t&next =
-                              array->unpacked_ranges[tail];
-                        const uint64_t width = static_cast<uint64_t>(
-                              std::max(next.left, next.right) -
-                              std::min(next.left, next.right)) + 1;
-                        if (stride > UINT64_MAX / width) return 0;
-                        stride *= width;
+            if (indices.size() < dims) {
+		  /* A leading index on the first declared axis is a partial
+		     tuple and must not expose a flat word. A leading index
+		     outside that axis is the legacy canonical word name used
+		     by whole-array port views (#3960), so keep the flat
+		     lookup for it. */
+                  const __vpiSignal::packed_range_t&first =
+                        array->unpacked_ranges[0];
+                  const int64_t first_low = std::min(first.left, first.right);
+                  const int64_t first_high = std::max(first.left, first.right);
+                  if (indices[0] >= first_low && indices[0] <= first_high) {
+                        multidim_owner = true;
+                        return 0;
                   }
-                  const int64_t slot = indices[dim] - low;
-                  if (stride > static_cast<uint64_t>(INT64_MAX) ||
-                      slot > INT64_MAX / static_cast<int64_t>(stride))
-                        return 0;
-                  offset += slot * static_cast<int64_t>(stride);
-                  if (offset >= static_cast<int64_t>(array->get_size()))
-                        return 0;
-            }
-            if (offset > INT_MAX) return 0;
-            obj = array->get_iter_index(nullptr, static_cast<int>(offset));
-            if (!obj) return 0;
-            for (size_t dim = dims; dim < indices.size(); dim += 1) {
-                  obj = vpi_handle_by_index(obj, indices[dim]);
+            } else {
+                  multidim_owner = true;
+                  int64_t offset = 0;
+                  for (size_t dim = 0; dim < dims; dim += 1) {
+                        const __vpiSignal::packed_range_t&range =
+                              array->unpacked_ranges[dim];
+                        const int64_t low = std::min(range.left, range.right);
+                        const int64_t high = std::max(range.left, range.right);
+                        if (indices[dim] < low || indices[dim] > high)
+                              return 0;
+                        uint64_t stride = 1;
+                        for (size_t tail = dim + 1; tail < dims; tail += 1) {
+                              const __vpiSignal::packed_range_t&next =
+                                    array->unpacked_ranges[tail];
+                              const uint64_t width = static_cast<uint64_t>(
+                                    std::max(next.left, next.right) -
+                                    std::min(next.left, next.right)) + 1;
+                              if (stride > UINT64_MAX / width) return 0;
+                              stride *= width;
+                        }
+                        const int64_t slot = indices[dim] - low;
+                        if (stride > static_cast<uint64_t>(INT64_MAX) ||
+                            slot > INT64_MAX / static_cast<int64_t>(stride))
+                              return 0;
+                        offset += slot * static_cast<int64_t>(stride);
+                        if (offset >= static_cast<int64_t>(array->get_size()))
+                              return 0;
+                  }
+                  if (offset > INT_MAX) return 0;
+                  obj = array->get_iter_index(nullptr,
+                                              static_cast<int>(offset));
                   if (!obj) return 0;
+                  for (size_t dim = dims; dim < indices.size(); dim += 1) {
+                        obj = vpi_handle_by_index(obj, indices[dim]);
+                        if (!obj) return 0;
+                  }
+                  return obj;
             }
-            return obj;
       }
 
       while (*suffix) {
