@@ -2226,6 +2226,34 @@ vpiHandle vpiClassReference::vpi_handle(int code)
       return nullptr;
 }
 
+class vpiScopeClass;
+
+/* IEEE 1800-2017/2023 37.30 detail 11 and 37.32 detail 11: a concrete class
+ * typespec exposes the declared virtual-interface member slots before any
+ * object exists. A handle describes one declaration (or one fixed-array
+ * element). It never reads or writes a live object. */
+class __vpiClassVifDecl : public __vpiHandle {
+    public:
+      __vpiClassVifDecl(vpiScopeClass*scope, const class_type*defn,
+			unsigned prop, bool element, int index,
+			vpiHandle typespec)
+      : scope_(scope), defn_(defn), prop_(prop), element_(element),
+	index_(index), typespec_(typespec) { }
+      int get_type_code(void) const override { return vpiVirtualInterfaceVar; }
+      int vpi_get(int code) override;
+      char* vpi_get_str(int code) override;
+      vpiHandle vpi_handle(int code) override;
+      void vpi_get_value(p_vpi_value val) override;
+      vpiHandle vpi_put_value(p_vpi_value val, int flags) override;
+    private:
+      vpiScopeClass*scope_;
+      const class_type*defn_;
+      unsigned prop_;
+      bool element_;
+      int index_;
+      vpiHandle typespec_;
+};
+
 class vpiScopeClass : public __vpiScope {
     public:
       vpiScopeClass(const char*nam, const char*tnam, bool linked)
@@ -2251,6 +2279,8 @@ class vpiScopeClass : public __vpiScope {
       {
 	    if (code == vpiConstraint)
 		  return concrete() && definition_ ? definition_->vpi_iterate(code) : nullptr;
+	    if (code == vpiVirtualInterfaceVar)
+		  return class_vif_declaration_iter();
 	    return __vpiScope::vpi_iterate(code);
       }
       char* vpi_get_str(int code) override
@@ -2266,6 +2296,10 @@ class vpiScopeClass : public __vpiScope {
       bool linked() const { return linked_; }
       bool concrete() const { return concrete_ == 1; }
       vpiClassDefinition* definition() const { return definition_; }
+	// Declared virtual-interface members of this concrete typespec.
+      vpiHandle class_vif_declaration_iter();
+      vpiHandle class_vif_typespec_(const std::string&defname,
+				    const std::string&modport);
       bool bind_base(vpiHandle base)
       {
 	    if (!concrete() || base_)
@@ -2312,7 +2346,113 @@ class vpiScopeClass : public __vpiScope {
       vpiClassDefinition*definition_ = nullptr;
       class_type*runtime_ = nullptr;
       vpiHandle base_ = nullptr;
+	// Cache declaration handles so repeated scans return the same handles.
+      std::vector<vpiHandle> vif_decl_handles_;
+      std::map<std::string, vpiHandle> vif_typespec_handles_;
 };
+
+int __vpiClassVifDecl::vpi_get(int code)
+{
+      switch (code) {
+	  case vpiSize: return 64;
+	  case vpiSigned: return 0;
+	  case vpiIndex: return element_ ? index_ : vpiUndefined;
+	  case vpiAutomatic: return 0;
+	  default: return __vpiHandle::vpi_get(code);
+      }
+}
+
+char* __vpiClassVifDecl::vpi_get_str(int code)
+{
+      const std::string&nm = defn_->property_name(prop_);
+      if (code == vpiName) {
+	    char*buf = (char*)need_result_buf(nm.size()+1, RBUF_STR);
+	    strcpy(buf, nm.c_str());
+	    return buf;
+      }
+      if (code == vpiFullName) {
+	    const char*scope_name = scope_->vpi_get_str(vpiFullName);
+	    std::string full = std::string(scope_name ? scope_name : "") + "." + nm;
+	    char*buf = (char*)need_result_buf(full.size()+1, RBUF_STR);
+	    strcpy(buf, full.c_str());
+	    return buf;
+      }
+      return __vpiHandle::vpi_get_str(code);
+}
+
+vpiHandle __vpiClassVifDecl::vpi_handle(int code)
+{
+      switch (code) {
+	  case vpiTypespec: return typespec_;
+	  case vpiScope: return scope_;
+	  case vpiParent: return scope_;
+	  default: return __vpiHandle::vpi_handle(code);
+      }
+}
+
+void __vpiClassVifDecl::vpi_get_value(p_vpi_value val)
+{
+	/* A declaration handle must not read an arbitrary object. */
+      val->format = vpiSuppressVal;
+}
+
+vpiHandle __vpiClassVifDecl::vpi_put_value(p_vpi_value, int)
+{
+      return 0;
+}
+
+vpiHandle vpiScopeClass::class_vif_typespec_(const std::string&defname,
+					     const std::string&modport)
+{
+      if (defname.empty()) return nullptr;
+      std::string key = defname;
+      key += '\001';
+      key += modport;
+      auto found = vif_typespec_handles_.find(key);
+      if (found != vif_typespec_handles_.end()) return found->second;
+      vpiHandle spec = vpip_make_interface_typespec(
+	    defname.c_str(), modport.empty() ? nullptr : modport.c_str());
+      vif_typespec_handles_[key] = spec;
+      return spec;
+}
+
+vpiHandle vpiScopeClass::class_vif_declaration_iter()
+{
+      if (!concrete() || !runtime_) return nullptr;
+      if (vif_decl_handles_.empty()) {
+	    const class_type*defn = runtime_;
+	    for (unsigned idx = 0; idx < defn->property_count(); idx += 1) {
+		  if (!defn->property_is_virtual_interface(idx)) continue;
+		  vpiHandle typespec = defn->property_typespec(idx);
+		  if (!typespec)
+			typespec = class_vif_typespec_(
+			      defn->property_interface_defname(idx),
+			      defn->property_interface_modport(idx));
+		  const std::vector<std::pair<int,int> >&dims =
+			defn->property_dimensions(idx);
+		  if (dims.empty()) {
+			vif_decl_handles_.push_back(
+			      new __vpiClassVifDecl(this, defn, idx, false, 0, typespec));
+			continue;
+		  }
+		  const int left = dims[0].first;
+		  const int right = dims[0].second;
+		  const int lo = left < right ? left : right;
+		  const int hi = left < right ? right : left;
+		  for (int index = lo; index <= hi; index += 1) {
+			vif_decl_handles_.push_back(
+			      new __vpiClassVifDecl(this, defn, idx, true, index, typespec));
+			if (index == INT_MAX) break;
+		  }
+	    }
+      }
+      if (vif_decl_handles_.empty()) return nullptr;
+      unsigned count = vif_decl_handles_.size();
+      vpiHandle*args = static_cast<vpiHandle*>(calloc(count, sizeof(vpiHandle)));
+      for (unsigned idx = 0; idx < count; idx += 1)
+	    args[idx] = vif_decl_handles_[idx];
+      return vpip_make_iterator(count, args, true);
+}
 
 static vpiHandle class_definition_iter(__vpiScope*scope)
 {

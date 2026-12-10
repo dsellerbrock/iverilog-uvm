@@ -1473,6 +1473,20 @@ bool class_type::property_is_enum(size_t idx) const
       return idx < properties_.size() && !properties_[idx].enum_values.empty();
 }
 
+const string& class_type::property_interface_defname(size_t idx) const
+{
+      static const string empty;
+      return idx < properties_.size()
+	? properties_[idx].interface_defname : empty;
+}
+
+const string& class_type::property_interface_modport(size_t idx) const
+{
+      static const string empty;
+      return idx < properties_.size()
+	? properties_[idx].interface_modport : empty;
+}
+
 bool class_type::property_is_virtual_interface(size_t idx) const
 {
       return idx < properties_.size() && properties_[idx].virtual_interface;
@@ -2089,9 +2103,35 @@ void class_type::set_property(size_t idx, const string&name, const string&type,
       }
 	// Preserve the declared VPI object kind for virtual-interface properties
 	// while retaining the same object storage representation as class handles.
-      if (base_type.compare(0, 7, "vif:oh:") == 0) {
+      if (base_type.compare(0, 4, "vif:") == 0) {
 	    properties_[idx].virtual_interface = true;
-	    base_type.erase(0, 4);
+	    string::size_type iface_end = base_type.find("|oh:", 4);
+	    if (iface_end != string::npos) {
+		  /* New records: vif:<defname>|<modport>|oh:C<type>. */
+		  string iface = base_type.substr(4, iface_end - 4);
+		  string::size_type bar = iface.find('|');
+		  string defname = bar == string::npos
+			? string() : iface.substr(0, bar);
+		  string modport = bar == string::npos
+			? string() : iface.substr(bar + 1);
+		  if (defname.empty() || iface.find('"') != string::npos
+		      || defname.find('|') != string::npos
+		      || modport.find('|') != string::npos) {
+			yyerror("malformed virtual-interface class-property type");
+			compile_errors += 1;
+		  } else {
+			properties_[idx].interface_defname = defname;
+			properties_[idx].interface_modport = modport;
+		  }
+		  base_type.erase(0, iface_end + 1);
+	    } else if (base_type.compare(4, 3, "oh:") == 0) {
+		  /* Legacy records carry only the vif storage flag. */
+		  base_type.erase(0, 4);
+	    } else {
+		  yyerror("malformed virtual-interface class-property type");
+		  compile_errors += 1;
+		  base_type.erase(0, 4);
+	    }
       }
 
 	// An enum property is stored through the same bit/logic property class
