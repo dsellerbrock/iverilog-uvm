@@ -7311,9 +7311,9 @@ issue4414_empty_pattern_2023 CE,-g2023 ivltests gold=issue4414_empty_pattern_202
 issue4414_pattern_controls_2017 normal,-g2017,-s,top ivltests
 issue4414_pattern_controls_2023 normal,-g2023,-s,top ivltests
 issue4414_empty_pattern_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4414_empty_pattern_unsafe.gold
+sv_named_event_triggered_expiration normal,-g2017,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
+sv_named_event_triggered_expiration_2023 normal,-g2023,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
 issue3814_always_zero_2017 normal,-g2017,-gassertions,-s,issue3814_always_zero ivltests gold=issue3814_always_zero-vvp-stdout.gold
 issue3814_always_zero_2023 normal,-g2023,-gassertions,-s,issue3814_always_zero ivltests gold=issue3814_always_zero-vvp-stdout.gold
 issue3814_always_actions_2017 normal,-g2017,-gassertions,-s,issue3814_always_actions ivltests gold=issue3814_always_actions-vvp-stdout.gold
 issue3814_always_actions_2023 normal,-g2023,-gassertions,-s,issue3814_always_actions ivltests gold=issue3814_always_actions-vvp-stdout.gold
-sv_named_event_triggered_expiration normal,-g2017,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
-sv_named_event_triggered_expiration_2023 normal,-g2023,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
