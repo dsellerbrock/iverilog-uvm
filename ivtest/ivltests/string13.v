@@ -22,8 +22,11 @@ module test;
   assign w = 32'h00610062;
 
   initial begin
+    // IEEE 1800-2017/2023 21.2.1.7: a string constant's VPI value
+    // already omits its leading zero bytes; %s without an explicit width
+    // must not re-add them as leading spaces.
     $sformat(s, ":%x:%0x:%s:%0s:", "\000a\000b", "\000a\000b", "\000a\000b", "\000a\000b");
-    `check(s, ":00610062:610062: a b:a b:")
+    `check(s, ":00610062:610062:a b:a b:")
     $sformat(s, ":%x:%0x:%s:%0s:", 32'h00610062, 32'h00610062, 32'h00610062, 32'h00610062);
     `check(s, ":00610062:610062:a b:a b:")
 

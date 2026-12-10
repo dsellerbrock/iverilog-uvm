@@ -20534,20 +20534,34 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 		  else if (eparms[idx]
 			   && eparms[idx]->expr_type() == IVL_VT_STRING) roles += 's';
 		  else {
-			roles += 'v';
-			/* A packed constant may still carry the verinum string
-			   flag (untyped parameters, literal-only concatenations).
-			   It is an ordinary value here, so send its bits as a
-			   numeric constant instead of letting the runtime treat
-			   the text as a four-byte decimal string. */
+			/* An untyped parameter initialised with a string has the
+			   string type but is emitted as a packed constant carrying
+			   the verinum string flag. It is string data, not a format,
+			   so keep the flag and let the display runtime print the
+			   text value. An explicitly packed parameter keeps the
+			   ordinary numeric-value treatment. */
+			bool parameter_string = false;
+			if (const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm)) {
+			  symbol_search_results sr;
+			  parameter_string =
+				symbol_search(id, des, scope, id->path(),
+					      id->lexical_pos(), &sr)
+				&& sr.type
+				&& sr.type->base_type() == IVL_VT_STRING;
+			}
 			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
-			if (ce && ce->value().is_string()) {
-			      verinum val = ce->value();
-			      val.clear_string_flag();
-			      NetEConst*num = new NetEConst(val);
-			      num->set_line(*ce);
-			      delete ce;
-			      eparms[idx] = num;
+			if (parameter_string && ce && ce->value().is_string()) {
+			      roles += 's';
+			} else {
+			      roles += 'v';
+			      if (ce && ce->value().is_string()) {
+				    verinum val = ce->value();
+				    val.clear_string_flag();
+				    NetEConst*num = new NetEConst(val);
+				    num->set_line(*ce);
+				    delete ce;
+				    eparms[idx] = num;
+			      }
 			}
 		  }
 	    }
