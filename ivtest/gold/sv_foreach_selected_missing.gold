@@ -1,4 +1,3 @@
 ./ivltests/sv_foreach_selected_missing.v:4: error: Unable to bind wire/reg/memory `missing' in `main.$ivl_foreach0'
-./ivltests/sv_foreach_selected_missing.v:4: error: Unable to bind wire/reg/memory `missing' in `main.$ivl_foreach0'
 ./ivltests/sv_foreach_selected_missing.v:4: error: Unable to resolve foreach target rows[missing].values in scope main.$ivl_foreach0.
-3 error(s) during elaboration.
+2 error(s) during elaboration.

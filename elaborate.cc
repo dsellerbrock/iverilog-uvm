@@ -20554,12 +20554,28 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			   ordinary numeric-value treatment. */
 			bool parameter_string = false;
 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm)) {
-			  symbol_search_results sr;
-			  parameter_string =
-				symbol_search(id, des, scope, id->path(),
-					      id->lexical_pos(), &sr)
-				&& sr.type
-				&& sr.type->base_type() == IVL_VT_STRING;
+			  const pform_scoped_name_t&path = id->path();
+			  /* Only look up a plain local name that is a parameter.
+			     symbol_search reports diagnostics for invalid
+			     hierarchical or indexed names, and an ordinary display
+			     argument must not gain an extra error from this
+			     type probe. */
+			  if (path.name.size() == 1
+			      && path.name.front().index.empty()) {
+			    perm_string pname = path.name.front().name;
+			    for (NetScope*cur = scope; cur; cur = cur->parent()) {
+				  if (cur->parameters.find(pname)
+				      == cur->parameters.end())
+					continue;
+				  symbol_search_results sr;
+				  parameter_string =
+					symbol_search(id, des, scope, path,
+						      id->lexical_pos(), &sr)
+					&& sr.type
+					&& sr.type->base_type() == IVL_VT_STRING;
+				  break;
+			    }
+			  }
 			}
 			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
 			if (parameter_string && ce && ce->value().is_string()) {
