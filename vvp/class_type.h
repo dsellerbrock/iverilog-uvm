@@ -263,6 +263,9 @@ class class_type : public __vpiHandle {
 	    unsigned qualifier = 0;
 	    bool rand_flag  = false;
 	    bool randc_flag = false;
+	    // Declared shortreal: the double carrier narrows to binary32
+	    // before storage (IEEE 1800-2017/2023 6.12).
+	    bool shortreal_flag = false;
 	    bool virtual_interface = false;
 	    bool assoc_index_signed = false;
 	    std::string base_type;
