@@ -1,0 +1,9 @@
+{
+  "type": "normal",
+  "source": "issue4415_replication_controls_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ]
+}

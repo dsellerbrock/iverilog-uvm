@@ -1,0 +1,2 @@
+PASSED
+ivltests/issue4415_empty_replication_unsafe.v:14: $finish called at 0 (1s)
