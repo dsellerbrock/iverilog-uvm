@@ -1,0 +1,9 @@
+INFO: ivltests/issue4360_severity_roles_2017.v:13: info %0d|%h          7
+      Time: 0  Scope: issue4360_severity_roles
+INFO: ivltests/issue4360_severity_roles_2017.v:15: info 7|00000007
+      Time: 0  Scope: issue4360_severity_roles
+WARNING: ivltests/issue4360_severity_roles_2017.v:17: typed %0d          9
+         Time: 0  Scope: issue4360_severity_roles
+capture %0d          3
+changed %0d          4
+DONE

@@ -1579,6 +1579,10 @@ sv_display_explicit_width_2017 normal,-g2017,-s,sv_display_explicit_width ivltes
 sv_display_explicit_width_2023 normal,-g2023,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
 issue4359_display_roles_2017 normal,-g2017,-s,issue4359_display_roles ivltests gold=issue4359_display_roles-vvp-stdout.gold
 issue4359_display_roles_2023 normal,-g2023,-s,issue4359_display_roles ivltests gold=issue4359_display_roles-vvp-stdout.gold
+issue4360_severity_roles_2017 normal,-g2017,-s,issue4360_severity_roles ivltests gold=issue4360_severity_roles-legacy-vvp-stdout.gold
+issue4360_severity_roles_2023 normal,-g2023,-s,issue4360_severity_roles ivltests gold=issue4360_severity_roles_2023-vvp-stdout.gold
+issue4360_fatal_offset_2017 RE,-g2017,-s,issue4360_fatal_offset ivltests gold=issue4360_fatal_offset-legacy-vvp-stdout.gold
+issue4360_fatal_offset_2023 RE,-g2023,-s,issue4360_fatal_offset ivltests gold=issue4360_fatal_offset_2023-vvp-stdout.gold
 sv_process_suspend_resume normal,-g2012 ivltests
 sv_process_resume_event_rearm normal,-g2017 ivltests gold=sv_process_resume_event_rearm.gold
 sv_process_resume_event_rearm_2023 normal,-g2023 ivltests gold=sv_process_resume_event_rearm.gold
