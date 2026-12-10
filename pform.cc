@@ -19176,6 +19176,23 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e,
 						    *locals);
       if (reportable && sva_step_expr_has_uarray_(e))
 	    reportable = false;
+      /* A sampled-value call exists only after the checker lowers it to
+	 history registers. Cloning the raw call into the registration
+	 block re-elaborates it as an ordinary system function, which either
+	 reports missing arguments or leaves an undefined runtime name. */
+      if (reportable && r.text.find('$') != std::string::npos) {
+	    static const char*const sampled[] = {
+		  "$past", "$rose", "$fell", "$stable", "$changed",
+		  "$sampled", "$past_gclk", "$rose_gclk", "$fell_gclk",
+		  "$stable_gclk", "$changed_gclk", "$rising_gclk",
+		  "$falling_gclk", "$steady_gclk", "$changing_gclk"
+	    };
+	    for (const char*name : sampled)
+		  if (r.text.find(name) != std::string::npos) {
+			reportable = false;
+			break;
+		  }
+      }
       if (reportable && r.text.find("_ivl_sva") != std::string::npos)
 	    reportable = false;
       r.expr = reportable ? e : 0;
