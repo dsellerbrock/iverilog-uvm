@@ -9,7 +9,7 @@
 // the Icarus equivalent: it combines the vendored, tool-independent UVM
 // DPI sources (regex, command-line, and the common reporting bridge) with
 // an Icarus-specific HDL-backdoor backend implemented on standard IEEE
-// 1800 VPI. Polling (uvm_hdl_polling.c) is intentionally excluded — it is
+// 1800 VPI. Polling (uvm_hdl_polling.c) is intentionally excluded â€” it is
 // only used under +define+UVM_PLI_POLLING_ENABLE.
 //
 // Build (see .github/uvm_test.sh):
@@ -290,6 +290,9 @@ static vpiHandle uvm_ivl_hdl_lookup_sel(const char* path, uvm_ivl_hdl_sel* sel)
       r = uvm_ivl_hdl_lookup(base.c_str());
       if (r == 0)
 	    return 0;
+      // An unpacked array's size counts words, not packed bits. If the
+      // complete word lookup failed, do not reinterpret its index as a
+      // bit select on the parent. Array word handles remain eligible.
       if (uvm_ivl_hdl_is_array(r)) {
 	    vpi_release_handle(r);
 	    return 0;
@@ -530,7 +533,7 @@ void m__uvm_report_dpi(int severity, const char* id, const char* message,
 // vvp loads a module named by a `:vpi_module "uvm_dpi";' directive (which
 // `iverilog -uvm' bakes into the compiled program) through the same path as
 // a `-m' module, and that path requires a `vlog_startup_routines' table.
-// Most of the umbrella registers no system tasks/functions of its own — it
+// Most of the umbrella registers no system tasks/functions of its own â€” it
 // exists to export the uvm_re_*/uvm_hdl_*/uvm_dpi_* C functions that the
 // design imports through DPI (vvp makes a loaded module's symbols available
 // to DPI import resolution). U15 adds one systf, registered below: unlike

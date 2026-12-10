@@ -1,0 +1,2 @@
+issue4392_net_kind_2017 normal,-g2017 ivltests gold=issue4392_net_kind_2017-vvp-stdout.gold
+issue4392_net_kind_2023 normal,-g2023 ivltests gold=issue4392_net_kind_2023-vvp-stdout.gold

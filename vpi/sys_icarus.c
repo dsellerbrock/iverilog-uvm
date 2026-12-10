@@ -18,6 +18,8 @@
 
 #include "sys_priv.h"
 #include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -292,6 +294,128 @@ static PLI_INT32 missing_optional_compiletf(ICARUS_VPI_CONST PLI_BYTE8* name)
 }
 
 /*
+ * Issue #4300 (part 5 of #3057, IEEE 1800-2017 37.77 / 1800-2023 37.79):
+ * expose the operands of the object-backed force statement nodes (scalar
+ * static class handles, singular members of an unpacked struct variable and
+ * whole nets of a struct nettype) to the tests. $ivl_force_operands is a
+ * built-in query, so a regression test can pin the vpiLhs/vpiRhs exposure
+ * of a scope without linking a user VPI module at compile time.
+ */
+typedef struct force_operand_str_s {
+      char*buf;
+      size_t len;
+      size_t cap;
+} force_operand_str_t;
+
+static void fo_append_(force_operand_str_t*out, const char*fmt, ...)
+{
+      va_list ap;
+      int n;
+
+      if (out->len >= out->cap - 1) return;
+      va_start(ap, fmt);
+      n = vsnprintf(out->buf + out->len, out->cap - out->len, fmt, ap);
+      va_end(ap);
+      if (n > 0) out->len += (size_t)n < out->cap - out->len - 1
+	? (size_t)n : out->cap - out->len - 1;
+}
+
+static const char*fo_type_name_(PLI_INT32 type)
+{
+      switch (type) {
+      case vpiConstant:  return "Constant";
+      case vpiClassVar:  return "ClassVar";
+      case vpiIntVar:    return "IntVar";
+      case vpiNet:       return "Net";
+      case vpiParameter: return "Parameter";
+      case vpiRealVar:   return "RealVar";
+      case vpiReg:       return "Reg";
+      case vpiStructVar: return "StructVar";
+      default:           return 0;
+      }
+}
+
+static void fo_operand_(vpiHandle h, force_operand_str_t*out)
+{
+      s_vpi_value val;
+      PLI_INT32 type;
+      const char*oname;
+
+      if (!h) {
+	    fo_append_(out, "nil");
+	    return;
+      }
+      type = vpi_get(vpiType, h);
+      if (fo_type_name_(type))
+	    fo_append_(out, "%s", fo_type_name_(type));
+      else
+	    fo_append_(out, "Type%ld", (long)type);
+      oname = vpi_get_str(vpiName, h);
+      if (oname) fo_append_(out, ":%s", oname);
+      if (type == vpiConstant) {
+	    if (vpi_get(vpiConstType, h) == vpiNullConst)
+		  fo_append_(out, ":null");
+	    return;
+      }
+      memset(&val, 0, sizeof val);
+      if (type == vpiRealVar) {
+	    val.format = vpiRealVal;
+	    vpi_get_value(h, &val);
+	    fo_append_(out, "=%g", val.value.real);
+      } else if (type == vpiIntVar || type == vpiNet || type == vpiReg) {
+	    val.format = vpiIntVal;
+	    vpi_get_value(h, &val);
+	    fo_append_(out, "=%d", (int)val.value.integer);
+      }
+}
+
+static PLI_INT32 ivl_force_operands_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      vpiHandle arg = argv ? vpi_scan(argv) : 0;
+      vpiHandle scope = 0, root = 0, iter, s;
+      s_vpi_value sv;
+      char buf[1024];
+      force_operand_str_t out;
+
+      (void)name;
+      out.buf = buf;
+      out.len = 0;
+      out.cap = sizeof buf;
+      buf[0] = '\0';
+
+      if (!arg)
+	    fo_append_(&out, "error:missing scope name");
+      else {
+	    memset(&sv, 0, sizeof sv);
+	    sv.format = vpiStringVal;
+	    vpi_get_value(arg, &sv);
+	    scope = sv.value.str ? vpi_handle_by_name(sv.value.str, 0) : 0;
+      }
+      if (scope && !(root = vpi_handle(vpiStmt, scope)))
+	    fo_append_(&out, "error:no statement tree");
+      else if (!scope)
+	    fo_append_(&out, "error:unknown scope");
+      else {
+	    iter = vpi_iterate(vpiStmt, root);
+	    while (iter && (s = vpi_scan(iter))) {
+		  if (vpi_get(vpiType, s) != vpiForce) continue;
+		  if (out.len) fo_append_(&out, ";");
+		  fo_append_(&out, "L=");
+		  fo_operand_(vpi_handle(vpiLhs, s), &out);
+		  fo_append_(&out, "|R=");
+		  fo_operand_(vpi_handle(vpiRhs, s), &out);
+	    }
+	    vpi_free_object(root);
+      }
+      if (argv) vpi_free_object(argv);
+      if (scope) vpi_free_object(scope);
+      vpip_set_counted_string_result(callh, out.buf, out.len);
+      return 0;
+}
+
+/*
  * Register the function with Verilog.
  */
 void sys_special_register(void)
@@ -305,6 +429,16 @@ void sys_special_register(void)
       tf_data.sizetf      = 0;
       tf_data.tfname      = "$finish_and_return";
       tf_data.user_data   = "$finish_and_return";
+      res = vpi_register_systf(&tf_data);
+      vpip_make_systf_system_defined(res);
+
+      tf_data.type        = vpiSysFunc;
+      tf_data.sysfunctype = vpiStringFunc;
+      tf_data.calltf      = ivl_force_operands_calltf;
+      tf_data.compiletf   = sys_one_string_arg_compiletf;
+      tf_data.sizetf      = 0;
+      tf_data.tfname      = "$ivl_force_operands";
+      tf_data.user_data   = "$ivl_force_operands";
       res = vpi_register_systf(&tf_data);
       vpip_make_systf_system_defined(res);
 

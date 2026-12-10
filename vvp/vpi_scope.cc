@@ -2835,21 +2835,36 @@ struct assert_cb_t {
       vpiHandle report;            // handle the callback reports
 };
 
-/* IEEE 1800-2023 39.4.2: an expression matched (or failed) in a step,
-   with its source reference. The checkers keep only the boolean's source
-   text, so the handle answers vpiDecompile, vpiFile and vpiLineNo. */
+/* IEEE 1800-2023 39.4.2: a boolean matched (or failed) in a step, with
+   its source reference. The handle answers vpiDecompile, vpiFile and
+   vpiLineNo for the source text, and once the checker registers the
+   elaborated predicate it answers that predicate's type, operator, name
+   and operands, so a failure names the expression that failed. */
 class __vpiAssertionStepExpr : public __vpiHandle {
     public:
       __vpiAssertionStepExpr(const std::string&file, int line,
 			     const std::string&text)
       : file_(file), line_(line), text_(text) { }
-      int get_type_code(void) const override { return vpiOperation; }
-      int vpi_get(int code) override
+	/* The predicate this boolean evaluates. */
+      void set_subject(vpiHandle h) { subject_ = h; }
+      int get_type_code(void) const override
       {
-	    return code == vpiLineNo ? line_ : vpiUndefined;
-      }
-      char* vpi_get_str(int code) override
-      {
+	    	    if (subject_) return ::vpi_get(vpiType, subject_);
+	    return vpiOperation;
+	  }
+	  int vpi_get(int code) override
+	  {
+	    if (code == vpiLineNo) return line_;
+	      /* vpiOpType is defined for an operation only. */
+	    if (subject_ && code == vpiOpType
+		&& ::vpi_get(vpiType, subject_) == vpiOperation)
+		  return ::vpi_get(vpiOpType, subject_);
+	    return vpiUndefined;
+	  }
+	  char* vpi_get_str(int code) override
+	  {
+	    if (subject_ && code == vpiName)
+		  return ::vpi_get_str(vpiName, subject_);
 	    const std::string*use = code == vpiFile ? &file_
 				  : code == 54 /* vpiDecompile */ ? &text_ : 0;
 	    if (!use) return 0;
@@ -2857,10 +2872,18 @@ class __vpiAssertionStepExpr : public __vpiHandle {
 	    strcpy(rbuf, use->c_str());
 	    return rbuf;
       }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (subject_ && code == vpiOperand
+		&& ::vpi_get(vpiType, subject_) == vpiOperation)
+		  return ::vpi_iterate(vpiOperand, subject_);
+	    return 0;
+      }
     private:
       std::string file_;
       int line_;
       std::string text_;
+      vpiHandle subject_ = 0;
 };
 
 /* IEEE 1800-2023 39.4.2 per-assertion control callback reasons, with their
@@ -3467,6 +3490,28 @@ class __vpiAssertion : public __vpiHandle {
 			e.guards.push_back(words[w++]);
 		  nfa_.edges.push_back(e);
 	    }
+      }
+
+	/* 39.4.2: replace one step row expression's source-text wrapper
+	   with the boolean itself. */
+      void step_row_expr(int row, int index, vpiHandle expr)
+      {
+	    if (!expr || row < 1 || (size_t)row > step_rows_.size()) return;
+	    step_row_t&r = step_rows_[row-1];
+	    if (index < 0 || (size_t)index >= r.exprs.size()) return;
+	    if (__vpiAssertionStepExpr*w =
+		dynamic_cast<__vpiAssertionStepExpr*>(r.exprs[index]))
+	      w->set_subject(expr);
+      }
+
+	/* 39.4.2: give a guard's handle its elaborated predicate, so
+	   cbAssertionFailure's detail.failExpr identifies the expression. */
+      void nfa_guard(int guard, vpiHandle expr)
+      {
+	    if (!expr || guard < 0 || (size_t)guard >= nfa_.guards.size()) return;
+	    if (__vpiAssertionStepExpr*w =
+		dynamic_cast<__vpiAssertionStepExpr*>(nfa_.guards[guard]))
+	      w->set_subject(expr);
       }
 
 	/* IEEE 1800-2017/2023 39.4.2, one tick of the slot holding the
@@ -4638,6 +4683,17 @@ void vpip_assertion_step(PLI_INT32 idx, vpiHandle scope, PLI_INT32 row,
       if (it != assertion_by_key.end()) it->second->step(row, age, serial);
 }
 
+void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
+				  PLI_INT32 row, PLI_INT32 index,
+				  vpiHandle expr)
+{
+      __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+      if (!sc) return;
+      auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
+      if (it != assertion_by_key.end())
+	    it->second->step_row_expr(row, index, expr);
+}
+
 void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope, PLI_INT32 nstates,
 			PLI_INT32 start, PLI_INT32 accept, PLI_INT32 nguards,
 			const char*const*files, const PLI_INT32*lines,
@@ -4650,6 +4706,16 @@ void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope, PLI_INT32 nstates,
       if (it != assertion_by_key.end())
 	    it->second->nfa(nstates, start, accept, nguards, files, lines, texts,
 			    nwords, words);
+}
+
+void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
+			      PLI_INT32 guard, vpiHandle expr)
+{
+      __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+      if (!sc) return;
+      auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
+      if (it != assertion_by_key.end())
+	    it->second->nfa_guard(guard, expr);
 }
 
 void vpip_assertion_nfa_step(PLI_INT32 idx, vpiHandle scope, PLI_INT32 serial,

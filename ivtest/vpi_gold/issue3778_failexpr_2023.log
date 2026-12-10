@@ -1,0 +1,12 @@
+Compiling vpi/issue3778_failexpr.c...
+Making issue3778_failexpr_2023.vpi from  issue3778_failexpr.o...
+REGISTERED=2
+FAIL_SIGNAL
+FAIL_AND
+FAIL_SIGNAL
+FAIL_AND
+FAILURE ap_signal time=25 type=48 op=-1 name=a operands=0 list=
+FAILURE ap_and time=25 type=39 op=26 name= operands=2 list=a,b
+ERRORS=0
+PASSED: failExpr identifies the failed predicate
+PASSED

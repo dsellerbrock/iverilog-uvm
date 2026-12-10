@@ -460,6 +460,15 @@ void vpip_assertion_step(PLI_INT32 idx, vpiHandle scope, PLI_INT32 row,
       vpip_routines->assertion_step(idx, scope, row, age, serial);
 }
 
+void vpip_assertion_step_row_expr(PLI_INT32 idx, vpiHandle scope,
+                                  PLI_INT32 row, PLI_INT32 index,
+                                  vpiHandle expr)
+{
+      assert(vpip_routines);
+      if (!vpip_routines->assertion_step_row_expr) return;
+      vpip_routines->assertion_step_row_expr(idx, scope, row, index, expr);
+}
+
 void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope, PLI_INT32 nstates,
                         PLI_INT32 start, PLI_INT32 accept, PLI_INT32 nguards,
                         const char*const*files, const PLI_INT32*lines,
@@ -470,6 +479,13 @@ void vpip_assertion_nfa(PLI_INT32 idx, vpiHandle scope, PLI_INT32 nstates,
       vpip_routines->assertion_nfa(idx, scope, nstates, start, accept,
                                    nguards, files, lines, texts, nwords,
                                    words);
+}
+
+void vpip_assertion_nfa_guard(PLI_INT32 idx, vpiHandle scope,
+                              PLI_INT32 guard, vpiHandle expr)
+{
+      assert(vpip_routines);
+      vpip_routines->assertion_nfa_guard(idx, scope, guard, expr);
 }
 
 void vpip_assertion_nfa_step(PLI_INT32 idx, vpiHandle scope, PLI_INT32 serial,

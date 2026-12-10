@@ -1,0 +1,21 @@
+{
+  "type": "normal",
+  "source": "issue4392_net_kind_2017.v",
+  "iverilog-args": [
+    "-g2017"
+  ],
+  "output-contains": [
+    "$var supply0 1 ! s0 $end",
+    "$var supply1 1 \" s1 $end",
+    "$var tri 1 # t $end",
+    "$var tri0 1 $ t0 $end",
+    "$var tri1 1 % t1 $end",
+    "$var triand 1 & ta $end",
+    "$var trior 1 ' to $end",
+    "$var trireg 1 ( tr $end",
+    "$var wire 1 ) uw $end",
+    "$var wire 1 * w $end",
+    "$var wand 1 + wa $end",
+    "$var wor 1 , wo $end"
+  ]
+}
