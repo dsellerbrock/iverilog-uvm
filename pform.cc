@@ -19136,6 +19136,30 @@ static void sva_src_text_(std::ostream&out, const PExpr*e)
       e->dump(out);
 }
 
+/* A whole unpacked-array predicate is lowered only in the assertion
+   checker, after its array bounds are known and its sampled operands have
+   been replaced by generated arrays. The registration block has neither,
+   so cloning the raw predicate there re-elaborates an aggregate comparison
+   and fails. Such rows keep their source text, like locals and generated
+   checker names. */
+static bool sva_step_expr_has_uarray_(const PExpr*ce)
+{
+      PExpr*e = const_cast<PExpr*>(ce);
+      sva_uarray_operand_t op;
+      if (sva_uarray_operand_(e, op))
+	return true;
+      if (const PEUnary*un = dynamic_cast<const PEUnary*>(e))
+	return sva_step_expr_has_uarray_(un->get_expr());
+      if (const PEBinary*bin = dynamic_cast<const PEBinary*>(e))
+	return sva_step_expr_has_uarray_(bin->get_left())
+	    || sva_step_expr_has_uarray_(bin->get_right());
+      if (const PETernary*ter = dynamic_cast<const PETernary*>(e))
+	return sva_step_expr_has_uarray_(ter->get_cond())
+	    || sva_step_expr_has_uarray_(ter->get_true())
+	    || sva_step_expr_has_uarray_(ter->get_false());
+      return false;
+}
+
 static sva_step_expr_t sva_step_expr_(const PExpr*e,
 				      const std::map<perm_string,unsigned>*locals = 0)
 {
@@ -19150,6 +19174,8 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e,
 	   bound there. Keep the row's text for those. */
       bool reportable = !locals || !sva_expr_reads_lv_(const_cast<PExpr*>(e),
 						    *locals);
+      if (reportable && sva_step_expr_has_uarray_(e))
+	    reportable = false;
       if (reportable && r.text.find("_ivl_sva") != std::string::npos)
 	    reportable = false;
       r.expr = reportable ? e : 0;
