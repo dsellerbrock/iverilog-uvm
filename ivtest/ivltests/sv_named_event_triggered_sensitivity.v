@@ -1,11 +1,10 @@
 `timescale 1ns/1ps
+/* IEEE 1800-2017/2023 15.5.3: @(e.triggered) resumes on the next trigger
+   observed while the property is 0. End-of-slot expiration is not a
+   reevaluation point, so arming a waiter inside a trigger slot parks it. */
 module sv_named_event_triggered_sensitivity;
   event e;
   int wakes = 0;
-  bit same_slot_wait_rearmed = 0;
-  bit next_slot_wait_rearmed = 0;
-  bit nba_reset_wait_rearmed = 0;
-  bit nba_rise_wait_rearmed = 0;
   bit finished = 0;
   int ordinary_wakes = 0;
   bit wait_saw_trigger = 0;
@@ -34,60 +33,47 @@ module sv_named_event_triggered_sensitivity;
   end
 
   initial begin
-    // First trigger changes e.triggered from 0 to 1.
+    // Armed while e.triggered is 0: the t=1 trigger wakes this waiter.
     @(e.triggered);
     wakes++;
     if ($time != 1 || wakes != 1 || !e.triggered)
       $fatal(1, "first rise: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
 
-    // A second trigger in this slot leaves the property at 1, so this wait
-    // must remain armed until the time-slot reset changes it to 0.
-    same_slot_wait_rearmed = 1;
+    // A fresh waiter armed at t=2, after the slot expired, catches the
+    // t=3 trigger.
+    #1;
     @(e.triggered);
     wakes++;
-    if ($time != 2 || wakes != 2 || e.triggered)
-      $fatal(1, "slot reset: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
-
-    // The producer waits for this handshake and a #0 before triggering at t=2.
-    next_slot_wait_rearmed = 1;
-    @(e.triggered);
-    wakes++;
-    if ($time != 2 || wakes != 3 || !e.triggered)
+    if ($time != 3 || wakes != 2 || !e.triggered)
       $fatal(1, "next-slot rise: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
 
-    // At t=3 the property resets to 0; ->>e rises in the t=4 NBA region.
-    nba_reset_wait_rearmed = 1;
-    @(e.triggered);
-    wakes++;
-    if ($time != 3 || wakes != 4 || e.triggered)
-      $fatal(1, "NBA-slot reset: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
-
-    nba_rise_wait_rearmed = 1;
-    @(e.triggered);
-    wakes++;
-    if ($time != 4 || wakes != 5 || !e.triggered)
-      $fatal(1, "NBA rise: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
+    // A waiter armed at t=4 catches the t=5 NBA trigger.
+    #1;
+    fork
+      begin
+        @(e.triggered);
+        wakes++;
+        if ($time != 5 || wakes != 3 || !e.triggered)
+          $fatal(1, "NBA rise: t=%0t wakes=%0d value=%0b", $time, wakes, e.triggered);
+      end
+      begin
+        #1 ->> e;
+      end
+    join
 
     finished = 1;
-    $display("PASS @(e.triggered): 0->1, same-slot stable, 1->0, next-slot 0->1, NBA 1->0->1");
+    $display("PASS @(e.triggered): next trigger, later rise, NBA rise");
   end
 
   initial begin
     #1 -> e;
-    wait (same_slot_wait_rearmed);
-    #0 -> e;
-    #1;
-    wait (next_slot_wait_rearmed);
-    #0 -> e;
-    #1;
-    wait (nba_reset_wait_rearmed);
-    wait (nba_rise_wait_rearmed);
-    #1 ->> e;
+    #2 -> e;
   end
+
 
   initial begin
     #6;
-    if (!finished || wakes != 5 || ordinary_wakes != 4
+    if (!finished || wakes != 3 || ordinary_wakes != 3
         || !wait_saw_trigger || cancelled_woke)
       $fatal(1, "watchdog: finished=%0b wakes=%0d ordinary=%0d wait=%0b cancelled=%0b",
              finished, wakes, ordinary_wakes, wait_saw_trigger, cancelled_woke);

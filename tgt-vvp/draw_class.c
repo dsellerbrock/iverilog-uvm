@@ -121,7 +121,13 @@ static unsigned runtime_property_qualifier_(ivl_type_t type, unsigned qual)
 	    type = ivl_type_element(type);
       // Class storage encodes both chandle and a 64-bit value as b64.
       // Preserve the distinction for the class unpack layout check.
-      return ivl_type_is_chandle(type) ? qual | 64U : qual;
+      if (ivl_type_is_chandle(type)) qual |= 64U;
+      // A shortreal property keeps the historical "r" storage code so
+      // every existing real reader, writer, copy and VPI view keeps
+      // working, and carries its binary32 precision as a qualifier bit
+      // instead (IEEE 1800-2017/2023 6.12: shortreal is binary32).
+      if (type && ivl_type_is_shortreal(type)) qual |= 128U;
+      return qual;
 }
 
 static void emit_struct_cobject_definition_(ivl_type_t struct_type)
