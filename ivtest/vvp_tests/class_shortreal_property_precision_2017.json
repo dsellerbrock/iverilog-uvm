@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "class_shortreal_property_precision.v",
+    "iverilog-args" : [ "-g2017" ],
+    "gold"          : "class_shortreal_property_precision"
+}
