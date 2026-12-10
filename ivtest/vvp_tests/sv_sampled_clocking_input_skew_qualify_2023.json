@@ -2,5 +2,5 @@
   "type": "normal",
   "source": "sv_sampled_clocking_input_skew_qualify.v",
   "iverilog-args": ["-g2023"],
-  "gold": "sv_sampled_clocking_input_skew_qualify"
+  "gold": "sv_sampled_clocking_input_skew_qualify_json"
 }
