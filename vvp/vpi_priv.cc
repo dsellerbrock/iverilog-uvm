@@ -3774,7 +3774,6 @@ vpip_routines_s vpi_routines = {
     .mcd_rawwrite               = vpip_mcd_rawwrite,
     .set_return_value           = vpip_set_return_value,
     .register_assertion         = vpip_register_assertion,
-    .register_assertion_range   = vpip_register_assertion_range,
     .assertion_report           = vpip_assertion_report,
     .assertion_clock            = vpip_assertion_clock,
     .assertion_report_age       = vpip_assertion_report_age,
@@ -3805,6 +3804,7 @@ vpip_routines_s vpi_routines = {
     .sample_evcd_inout          = vpip_sample_evcd_inout,
     .assertion_coverage         = vpip_assertion_coverage,
     .coverage_snapshot          = vpip_coverage_snapshot,
+    .register_assertion_range   = vpip_register_assertion_range,
     .assertion_step_row_expr    = vpip_assertion_step_row_expr,
     .assertion_nfa_guard        = vpip_assertion_nfa_guard,
 };
