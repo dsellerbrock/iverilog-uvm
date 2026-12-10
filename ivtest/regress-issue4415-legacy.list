@@ -1,0 +1,5 @@
+issue4415_empty_replication_2017 CE,-g2017 ivltests gold=issue4415_empty_replication_2017.gold
+issue4415_empty_replication_2023 CE,-g2023 ivltests gold=issue4415_empty_replication_2023.gold
+issue4415_replication_controls_2017 normal,-g2017,-s,top ivltests
+issue4415_replication_controls_2023 normal,-g2023,-s,top ivltests
+issue4415_empty_replication_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4415_empty_replication_unsafe.gold
