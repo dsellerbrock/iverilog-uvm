@@ -10,6 +10,10 @@ on:
   schedule:
     - cron: '17 10 * * *'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -39,8 +43,14 @@ jobs:
 
     - name: Install
       run: |
+        # The runner image leaves python.org 3.15 links in /usr/local/bin.
+        # Homebrew installs python@3.15 as a z3 dependency and its link
+        # fails on these files. Remove only the 3.15 links.
+        for name in idle3.15 pip3.15 pydoc3.15 python3.15 python3.15-config; do
+          rm -f "/usr/local/bin/$name"
+        done
         brew install bison z3 libffi
-        pip3 install --break-system-packages docopt || pip3 install docopt
+        python3 -m pip install --break-system-packages docopt || python3 -m pip install docopt
 
     - name: Build
       run: |
