@@ -240,8 +240,13 @@ struct waitable_state_s {
 
 struct named_event_aa_state_s : waitable_state_s {
       named_event_aa_state_s() : triggered_change_threads(0),
+            triggered_parked_threads(0),
             last_trigger_time(0), ever_triggered(false), context(0) {}
       vthread_t triggered_change_threads;
+      /* Waiters armed while triggered was already true. IEEE 1800-2017/
+         2023 15.5.3 does not reevaluate the property at slot end, so these
+         waiters stay blocked until they are cancelled or torn down. */
+      vthread_t triggered_parked_threads;
       vvp_time64_t last_trigger_time;
       bool ever_triggered;
       vvp_context_t context;
@@ -622,6 +627,7 @@ class vvp_named_event_sa : public vvp_named_event {
 
       vthread_t threads_;
       vthread_t triggered_change_threads_;
+      vthread_t triggered_parked_threads_ = 0;
       vvp_net_t*triggered_binding_source_ = nullptr;
       vvp_net_t*alias_ = nullptr;
       bool detached_ = false;

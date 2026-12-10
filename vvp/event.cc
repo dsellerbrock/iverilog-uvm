@@ -2218,7 +2218,6 @@ void vvp_fun_wait_order::trigger(vvp_named_event*source,
 /* Only events that fired in the current slot need an expiration
  * notification. Automatic events keep their per-activation set. */
 static std::set<vvp_named_event*> triggered_in_slot;
-static std::set<named_event_aa_state_s*> triggered_aa_in_slot;
 
 vvp_named_event::vvp_named_event(__vpiHandle*h)
 {
@@ -2277,10 +2276,6 @@ void vvp_named_event_triggered_time_advance()
       expired.swap(triggered_in_slot);
       for (vvp_named_event*event : expired)
             event->triggered_time_advance();
-      std::set<named_event_aa_state_s*> expired_aa;
-      expired_aa.swap(triggered_aa_in_slot);
-      for (named_event_aa_state_s*state : expired_aa)
-            vthread_schedule_event_waiters(state->triggered_change_threads);
 }
 
 vvp_named_event_sa::vvp_named_event_sa(__vpiHandle*h)
@@ -2293,6 +2288,8 @@ vvp_named_event_sa::~vvp_named_event_sa()
       triggered_in_slot.erase(this);
       while (triggered_change_threads_)
             vthread_cancel_event_wait(triggered_change_threads_);
+      while (triggered_parked_threads_)
+            vthread_cancel_event_wait(triggered_parked_threads_);
 }
 
 vvp_named_event_sa* vvp_named_event_sa::queue_owner_(vvp_net_t*net)
@@ -2365,17 +2362,27 @@ void vvp_named_event_sa::collect_waiting_threads(
       collect_event_wait_list_(threads_, threads);
 }
 
+/* Resolve a static alias once, then sample and register on that owner. A
+ * waiter armed while the property is already true is parked: end-of-slot
+ * expiration is not a reevaluation point (IEEE 1800-2017/2023 15.5.3), so
+ * only a later 0->1 trigger can release a parked waiter, and by then the
+ * event has already triggered again without an observed change. */
 vthread_t vvp_named_event_sa::add_triggered_change_waiter(vthread_t thread)
 {
-      if (vvp_named_event_sa*owner = queue_owner_(alias_))
+      vvp_named_event_sa*owner = queue_owner_(alias_);
+      if (!owner)
+            owner = this;
+      if (owner->vvp_named_event::triggered_now())
             return vthread_add_event_wait(thread,
-                                          &owner->triggered_change_threads_);
-      return vthread_add_event_wait(thread, &triggered_change_threads_);
+                                          &owner->triggered_parked_threads_);
+      return vthread_add_event_wait(thread,
+                                    &owner->triggered_change_threads_);
 }
 
+/* Expiration notifies assertion observers only; it must not wake a
+ * procedural @(e.triggered) waiter. */
 void vvp_named_event_sa::triggered_time_advance()
 {
-      vthread_schedule_event_waiters(triggered_change_threads_);
       vvp_named_event::triggered_time_advance();
 }
 
@@ -2463,9 +2470,10 @@ vvp_named_event_aa::~vvp_named_event_aa()
 {
       for (named_event_aa_state_s*state : active_states_) {
 	    cancel_wait_order_context(state->context);
-            triggered_aa_in_slot.erase(state);
             while (state->triggered_change_threads)
                   vthread_cancel_event_wait(state->triggered_change_threads);
+            while (state->triggered_parked_threads)
+                  vthread_cancel_event_wait(state->triggered_parked_threads);
       }
 }
 
@@ -2483,9 +2491,10 @@ void vvp_named_event_aa::reset_instance(vvp_context_t context)
       named_event_aa_state_s*state = static_cast<named_event_aa_state_s*>
             (vvp_get_context_item(context, context_idx_));
 
-      triggered_aa_in_slot.erase(state);
       while (state->triggered_change_threads)
             vthread_cancel_event_wait(state->triggered_change_threads);
+      while (state->triggered_parked_threads)
+            vthread_cancel_event_wait(state->triggered_parked_threads);
       assert(state->threads == 0);
       state->threads = 0;
       state->last_trigger_time = 0;
@@ -2498,7 +2507,8 @@ void vvp_named_event_aa::free_instance(vvp_context_t context)
       cancel_wait_order_context(context);
       named_event_aa_state_s*state = static_cast<named_event_aa_state_s*>
             (vvp_get_context_item(context, context_idx_));
-      triggered_aa_in_slot.erase(state);
+      while (state->triggered_parked_threads)
+            vthread_cancel_event_wait(state->triggered_parked_threads);
       active_states_.erase(state);
       delete state;
 }
@@ -2518,6 +2528,9 @@ vthread_t vvp_named_event_aa::add_triggered_change_waiter(vthread_t thread)
       named_event_aa_state_s*state = static_cast<named_event_aa_state_s*>
             (vthread_get_wt_context_item_scoped(context_idx_, context_scope_));
       assert(state);
+      if (triggered_now())
+            return vthread_add_event_wait(thread,
+                                          &state->triggered_parked_threads);
       return vthread_add_event_wait(thread, &state->triggered_change_threads);
 }
 
@@ -2794,10 +2807,8 @@ void vvp_named_event_aa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
       state->last_trigger_time = schedule_simtime();
       state->ever_triggered = true;
       notify_wait_order_observers(context);
-      if (first_trigger) {
-            triggered_aa_in_slot.insert(state);
+      if (first_trigger)
             vthread_schedule_event_waiters(state->triggered_change_threads);
-      }
       run_waiting_threads_(state->threads);
       vvp_net_t*net = port.ptr();
       net->send_vec4(bit, context);
