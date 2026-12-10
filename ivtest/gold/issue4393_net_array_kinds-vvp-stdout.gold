@@ -1,0 +1,2 @@
+PASSED
+ivltests/issue4393_net_array_kinds.sv:19: $finish called at 2 (1s)

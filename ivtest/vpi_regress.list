@@ -349,5 +349,7 @@ issue4054_typedef_scalar_typespec_2023 normal,-g2023,-s,top issue4054_typedef_sc
 issue3046_vpi_blocking_2017 normal,-g2017 issue3046_vpi_blocking.c issue3046_vpi_blocking_2017.gold
 issue3046_vpi_blocking_2023 normal,-g2023 issue3046_vpi_blocking.c issue3046_vpi_blocking_2023.gold
 issue4402_module_attr normal,-g2017 issue4402_module_attr.c issue4402_module_attr.gold
+issue4393_net_array_kinds_2017 normal,-g2017,-s,top issue4393_net_array_kinds.c issue4393_net_array_kinds_2017.gold
+issue4393_net_array_kinds_2023 normal,-g2023,-s,top issue4393_net_array_kinds.c issue4393_net_array_kinds_2023.gold
 issue4428_uvm_hdl_array_2017 normal,-g2017,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2017.gold
 issue4428_uvm_hdl_array_2023 normal,-g2023,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2023.gold

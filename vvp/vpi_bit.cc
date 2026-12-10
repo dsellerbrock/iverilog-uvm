@@ -78,6 +78,11 @@ static int bit_get(int code, vpiHandle ref)
 	case vpiExpanded:
 	    return vpi_get(vpiExpanded, parent);
 
+	case vpiNetType:
+	    /* A net bit inherits the declared kind of its word, which in turn
+	       forwards to the owning net array (37.16 and Annex K.2). */
+	    return vpi_get(vpiNetType, parent);
+
 	case vpiChargeStrength:
 	    return vpi_get(code, parent);
 
