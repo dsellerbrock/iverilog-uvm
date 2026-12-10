@@ -1,3 +1,3 @@
 passes=40 fails=0
 PASSED
-ivltests/sv_sampled_clocking_input_skew_qualify.v:28: $finish called at 200 (1s)
+./ivltests/sv_sampled_clocking_input_skew_qualify.v:28: $finish called at 200 (1s)

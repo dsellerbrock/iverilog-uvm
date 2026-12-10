@@ -20,8 +20,10 @@ module test;
     `check("", 8'h00);
     `check($bits(""), 8);
 
+    // IEEE 1800-2017/2023 21.2.1.7: %s of an empty string constant
+    // prints nothing when the format gives no explicit width.
     $sformat(s, ":%s:%0s:", "", "");
-    `check(s, ": ::");
+    `check(s, ":::");
 
     x = 8'h00;
     $sformat(s, ":%s:%0s:", x, x);
