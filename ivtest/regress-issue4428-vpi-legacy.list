@@ -1,0 +1,2 @@
+issue4428_uvm_hdl_array_2017 normal,-g2017,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2017.gold
+issue4428_uvm_hdl_array_2023 normal,-g2023,-s,tb issue4428_uvm_hdl_array.cc issue4428_uvm_hdl_array_2023.gold
