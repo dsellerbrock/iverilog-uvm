@@ -452,14 +452,31 @@ static void show_prop_type(ivl_type_t ptype, const char*rand_prefix,
 	  case IVL_VT_DARRAY:
 	    show_prop_type_darray(base_ptype, rand_prefix);
 	    break;
-	  case IVL_VT_CLASS:
+	  case IVL_VT_CLASS: {
 	      /* A rand class-handle property must retain its qualifier in
 	       * the runtime metadata, just like containers and vectors. Keep
 	       * its declared class too, so a base-typed VPI view does not
-	       * expose a derived hidden member from the live object. */
+	       * expose a derived hidden member from the live object. A virtual
+	       * interface also carries its resolved interface name and modport
+	       * so a concrete class typespec can describe the declaration before
+	       * any object exists (IEEE 1800-2017/2023 37.30, 37.32). */
+	    char vif_metadata[1024];
+	    vif_metadata[0] = 0;
+	    if (ivl_type_is_interface(base_ptype)) {
+		  const char*defname = ivl_type_interface_defname(base_ptype);
+		  const char*modport = ivl_type_interface_modport(base_ptype);
+		  /* The interface class of a class property can lack the
+		   * elaborated definition identity; its declared name is still the
+		   * interface type name. */
+		  if (!defname || !*defname) defname = ivl_type_name(base_ptype);
+		  if (defname && *defname)
+			snprintf(vif_metadata, sizeof vif_metadata, "vif:%s|%s|",
+				  defname, modport ? modport : "");
+		  else
+			snprintf(vif_metadata, sizeof vif_metadata, "vif:");
+	    }
 	    fprintf(vvp_out, "\"%s%soh:C%p\"", rand_prefix ? rand_prefix : "",
-		    ivl_type_is_interface(base_ptype) ? "vif:" : "",
-		    base_ptype);
+		    vif_metadata, base_ptype);
 	    if (packed_dimensions > 0) {
 		  unsigned idx;
 		  fprintf(vvp_out, " ");
@@ -470,6 +487,7 @@ static void show_prop_type(ivl_type_t ptype, const char*rand_prefix,
 		  }
 	    }
 	    break;
+	  }
 	  default:
 	    fprintf(stderr, "ERROR: Unknown property type: %d\n", data_type);
 	    fprintf(stderr, "  Type name: %s\n",
