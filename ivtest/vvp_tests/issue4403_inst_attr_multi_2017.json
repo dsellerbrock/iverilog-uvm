@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4403_inst_attr_multi.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue4403_inst_attr"
+  ],
+  "vpi-sources": [
+    "vpi/issue4403_inst_attr.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

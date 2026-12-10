@@ -1432,13 +1432,20 @@ void pform_bind_attributes(map<perm_string,PExpr*>&attributes,
       if (attr == 0)
 	    return;
 
+	// A shared annotation list is copied for every declarator. Only the
+	// owning caller drains and deletes it.
+      if (keep_attrs) {
+	    for (const named_pexpr_t&spec : *attr)
+		  attributes[spec.name] = spec.parm;
+	    return;
+      }
+
       while (! attr->empty()) {
 	    named_pexpr_t tmp = attr->front();
 	    attr->pop_front();
 	    attributes[tmp.name] = tmp.parm;
       }
-      if (!keep_attrs)
-	    delete attr;
+      delete attr;
 }
 
 static void pform_bind_attributes(map<perm_string,named_pexpr_t>&attributes,
@@ -4742,7 +4749,8 @@ static void pform_make_modgate(perm_string type,
 	    if (name != "") add_local_symbol(pform_cur_module.front(), name, cur);
 	    pform_cur_module.front()->add_gate(cur);
       }
-      pform_bind_attributes(cur->attributes, attr);
+      pform_bind_attributes(cur->attributes, attr, true);
+      cur->set_instantiation_attributes(attr);
 }
 
 static void pform_make_modgate(perm_string type,
@@ -4794,7 +4802,8 @@ static void pform_make_modgate(perm_string type,
 	    add_local_symbol(pform_cur_module.front(), name, cur);
 	    pform_cur_module.front()->add_gate(cur);
       }
-      pform_bind_attributes(cur->attributes, attr);
+      pform_bind_attributes(cur->attributes, attr, true);
+      cur->set_instantiation_attributes(attr);
 }
 
 /* Find a design element using the lexical declaration scopes available
@@ -4915,6 +4924,7 @@ void pform_make_modgates(const struct vlltype&loc,
 		 << "instantiation cannot have an initializer." << endl;
 	    error_count += 1;
 	    delete gates;
+	    delete attr;
 	    return;
       }
 
@@ -4928,6 +4938,7 @@ void pform_make_modgates(const struct vlltype&loc,
 		 << endl;
 	    error_count += 1;
 	    delete gates;
+	    delete attr;
 	    return;
       }
       ivl_assert(loc, !pform_cur_module.empty());
@@ -4978,6 +4989,7 @@ void pform_make_modgates(const struct vlltype&loc,
       }
 
       delete gates;
+      delete attr;
 }
 
 /*

@@ -313,6 +313,11 @@ class PGModule  : public PGate {
 
       // Checker port lists use named_pexpr_t entries for named connections.
       bool has_duplicate_wildcard_port_connections() const;
+	// Instantiation-site attributes keep their source locations so the
+	// deferred VPI evaluation can report the instance origin.
+      void set_instantiation_attributes(const std::list<named_pexpr_t>*attr);
+      const std::map<perm_string,named_pexpr_t>& instantiation_attributes() const
+	{ return inst_attributes_; }
       void mark_no_port_list() { no_port_list_ = true; }
       void mark_drive_strength() { drive_strength_specified_ = true; }
 
@@ -343,6 +348,7 @@ class PGModule  : public PGate {
       unsigned npins_;
       bool no_port_list_;
       bool drive_strength_specified_ = false;
+      std::map<perm_string,named_pexpr_t> inst_attributes_;
 
 	// These members support parameter override by name
       named_pexpr_t *parms_;

@@ -1007,19 +1007,30 @@ static void scope_add_typedefs_(ivl_scope_t target, const NetScope*scope)
 
 void dll_target::scope_decl_attrs_(ivl_scope_t scop, const NetScope*net)
 {
-      const auto& decl_attrs = net->def_attributes();
-      if (decl_attrs.empty())
+	// Instance-site records come first, then definition-site records. A
+	// repeated name deliberately yields two VPI objects with separate
+	// origins, as IEEE 1800-2017 37.81 requires.
+      std::vector<const NetNet::decl_attribute_t*> attrs;
+      const auto& inst_attrs = net->inst_attributes();
+      const auto& def_attrs = net->def_attributes();
+      attrs.reserve(inst_attrs.size() + def_attrs.size());
+      for (const auto&attr : inst_attrs)
+	    attrs.push_back(&attr);
+      for (const auto&attr : def_attrs)
+	    attrs.push_back(&attr);
+      if (attrs.empty())
 	    return;
       ivl_scope_aux_s*aux = scop->ensure_aux_();
-      aux->decl_attr_count = decl_attrs.size();
-      aux->decl_attrs = dll_procedure_new_array<ivl_decl_attr_s>(decl_attrs.size());
-      for (unsigned idx = 0; idx < decl_attrs.size(); ++idx) {
-	    const auto&src = decl_attrs[idx];
+      aux->decl_attr_count = attrs.size();
+      aux->decl_attrs = dll_procedure_new_array<ivl_decl_attr_s>(attrs.size());
+      for (unsigned idx = 0; idx < attrs.size(); ++idx) {
+	    const auto&src = *attrs[idx];
 	    auto&dst = aux->decl_attrs[idx];
 	    dst.name = src.name.str();
 	    dst.file = src.get_file().str();
 	    dst.lineno = src.get_lineno();
 	    dst.integral_kind = src.integral_kind;
+	    dst.origin = src.origin;
 	    make_scope_param_expr(nullptr, src.value.get(), &dst.value);
       }
 }
@@ -4106,6 +4117,7 @@ void dll_target::signal(const NetNet*net)
 		  dst.file = src.get_file().str();
 		  dst.lineno = src.get_lineno();
 		  dst.integral_kind = src.integral_kind;
+		  dst.origin = src.origin;
 		  make_scope_param_expr(nullptr, src.value.get(), &dst.value);
 	    }
       }

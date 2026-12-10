@@ -573,6 +573,8 @@ struct ivl_decl_attr_s {
       unsigned lineno;
       ivl_expr_t value;
       ivl_decl_attr_kind_t integral_kind;
+      // 1 for a definition-site attribute, 0 for an instance-site one.
+      unsigned origin;
 };
 
 /* BRANCH
