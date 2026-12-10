@@ -44521,11 +44521,15 @@ struct sva_pending_static_assertion_t {
       Statement*fail_stmt;
       Statement*pass_stmt;
       int kind;
+      perm_string label;
       LexicalScope*scope;
 };
 static bool sva_static_expr_needs_defer_(const PExpr*ce)
 {
       PExpr*e = const_cast<PExpr*>(ce);
+      /* A named property/sequence has its own deferred resolution and may
+	 name later property declarations. It is not a signal reference. */
+      if (dynamic_cast<const PESvaActual*>(e)) return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
 	    if (id->path().package || id->path().name.empty()) return false;
 	    const name_component_t&head = id->path().name.front();
@@ -44568,6 +44572,8 @@ static bool sva_static_expr_needs_defer_(const PExpr*ce)
 static bool sva_property_needs_defer_(sva_property_t*prop)
 {
       if (!prop) return false;
+      /* Assertion locals are per-attempt variables, not module signals. */
+      if (!prop->local_names.empty()) return false;
       auto steps_need = [](std::vector<sva_seq_step_t>*steps) {
 	    if (!steps) return false;
 	    for (sva_seq_step_t&step : *steps)
@@ -44613,7 +44619,7 @@ static void sva_flush_pending_static_assertions_()
 	    lexical_scope = item.scope;
 	    sva_reloc_static_property_(item.prop);
 	    pform_make_assertion(item.loc, item.prop, item.fail_stmt,
-				 item.pass_stmt, item.kind);
+				 item.pass_stmt, item.kind, item.label);
 	    lexical_scope = saved;
       }
       sva_reloc_forward_static_ = saved_reloc;
@@ -44637,6 +44643,7 @@ Statement* pform_sva_release_assertion(bool procedural)
 		  item.fail_stmt = sva_held_assertion_.fail_stmt;
 		  item.pass_stmt = sva_held_assertion_.pass_stmt;
 		  item.kind = sva_held_assertion_.kind;
+		  item.label = sva_parser_assertion_label_;
 		  item.scope = lexical_scope;
 		  sva_pending_static_assertions_.push_back(item);
 		  sva_held_assertion_.prop = nullptr;
