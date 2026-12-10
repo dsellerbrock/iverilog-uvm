@@ -7322,3 +7322,7 @@ issue3814_always_zero_2017 normal,-g2017,-gassertions,-s,issue3814_always_zero i
 issue3814_always_zero_2023 normal,-g2023,-gassertions,-s,issue3814_always_zero ivltests gold=issue3814_always_zero-vvp-stdout.gold
 issue3814_always_actions_2017 normal,-g2017,-gassertions,-s,issue3814_always_actions ivltests gold=issue3814_always_actions-vvp-stdout.gold
 issue3814_always_actions_2023 normal,-g2023,-gassertions,-s,issue3814_always_actions ivltests gold=issue3814_always_actions-vvp-stdout.gold
+issue4085_covergroup_method_block_event_2017 normal,-g2017,-s,issue4085_covergroup_method_block_event ivltests
+issue4085_covergroup_method_block_event_2023 normal,-g2023,-s,issue4085_covergroup_method_block_event ivltests
+issue4085_covergroup_block_event_bad_2017 CE,-g2017,-s,issue4085_covergroup_block_event_bad ivltests gold=issue4085_covergroup_block_event_bad_2017.gold
+issue4085_covergroup_block_event_bad_2023 CE,-g2023,-s,issue4085_covergroup_block_event_bad ivltests gold=issue4085_covergroup_block_event_bad_2023.gold
