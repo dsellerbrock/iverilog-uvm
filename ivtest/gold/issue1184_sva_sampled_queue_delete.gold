@@ -1,1 +1,4 @@
+: warning: read of a nonexistent associative-array entry (IEEE 1800-2017/2023 7.8.6).
+: warning: read of a nonexistent associative-array entry (IEEE 1800-2017/2023 7.8.6).
+: warning: read of a nonexistent associative-array entry (IEEE 1800-2017/2023 7.8.6).
 ARRAY_LEN=0 pass=4 fail=0
