@@ -655,6 +655,8 @@ first_last_num		normal,-g2005-sv	ivltests
 fork_join_any		normal,-g2009		ivltests
 fork_join_dis		normal,-g2009		ivltests
 fork_join_none		normal,-g2009		ivltests
+class_shortreal_property_precision_2017 normal,-g2017 ivltests gold=class_shortreal_property_precision.gold
+class_shortreal_property_precision_2023 normal,-g2023 ivltests gold=class_shortreal_property_precision.gold
 sv_class_prop_packed_member_var normal,-g2012 ivltests
 sv_class_prop_struct_member_index normal,-g2012 ivltests
 sv_class_static_prop_arrays normal,-g2012 ivltests
@@ -7314,3 +7316,5 @@ issue4415_empty_replication_2023 CE,-g2023 ivltests gold=issue4415_empty_replica
 issue4415_replication_controls_2017 normal,-g2017,-s,top ivltests
 issue4415_replication_controls_2023 normal,-g2023,-s,top ivltests
 issue4415_empty_replication_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4415_empty_replication_unsafe.gold
+sv_named_event_triggered_expiration normal,-g2017,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
+sv_named_event_triggered_expiration_2023 normal,-g2023,-ssv_named_event_triggered_expiration ivltests gold=sv_named_event_triggered_expiration.gold
