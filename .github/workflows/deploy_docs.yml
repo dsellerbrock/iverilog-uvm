@@ -7,6 +7,10 @@ on:
     branches:
       - 'master'
 
+concurrency:
+  group: iverilog-uvm-ci
+  cancel-in-progress: true
+
 jobs:
 
   do-deploy:
