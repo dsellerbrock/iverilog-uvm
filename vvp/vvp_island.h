@@ -220,12 +220,20 @@ class vvp_island_port  : public vvp_net_fun_t {
       using injection_list = std::vector<std::pair<const void*,vvp_vector8_t> >;
       const injection_list& injections(island_channel channel) const
       { return injections_[static_cast<unsigned>(channel)]; }
+	// A union resolver (IEEE 1800 4.9.5) delivers the resolved value of
+	// the electrically connected component of joined user nets that this
+	// port belongs to. Mark the port so that island_get_input replaces
+	// the port input with the injected value while the port is on a
+	// conducting branch, instead of resolving the two together.
+      void set_union_resolver() { union_resolver_ = true; }
+      bool union_resolver() const { return union_resolver_; }
 
     private:
       vvp_island*island_;
       vvp_net_ptr_t charge_feedback_;
       vvp_vector8_t charge_sent_;
       injection_list injections_[2];
+      bool union_resolver_ = false;
 
     public: // Support for $countdrivers.
       inline void count_drivers(unsigned bit_idx, unsigned counts[3])
@@ -311,6 +319,11 @@ struct vvp_island_branch {
 	// Source description of the branch (switch kind, file:line, nets)
 	// for run-time diagnostics; null when the compiler gave none.
       char*desc = nullptr;
+	// True while this branch conducts. A switch with no control
+	// conducts always; a controlled switch conducts while enabled.
+	// Union resolver injections (IEEE 1800 4.9.5) apply only while
+	// an endpoint's branch conducts.
+      virtual bool enabled() const { return true; }
 };
 
 static inline vvp_branch_ptr_t next(vvp_branch_ptr_t cur)

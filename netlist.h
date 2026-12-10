@@ -1177,6 +1177,11 @@ class NetNet  : public NetObj, public PortType {
       std::vector<class NetBUFZ*>& mutable_net_delay_boundaries();
       void net_delay_declared_type(Type type)
 	    { net_delay_declared_type_ = type; }
+	/* IEEE 1800-2017/2023 37.16, Annex K.2: the built-in net kind as it
+	   was declared, before the target collapses supply/tri kinds into a
+	   resolver or storage category. NONE for synthetic signals. */
+      void declared_net_kind(Type t) { declared_net_kind_ = t; }
+      Type declared_net_kind() const { return declared_net_kind_; }
       Type net_delay_declared_type() const
 	    { return net_delay_declared_type_ == NONE
 		   ? type_ : net_delay_declared_type_; }
@@ -1263,6 +1268,7 @@ class NetNet  : public NetObj, public PortType {
       NetNet*net_delay_driver_ = 0;
       NetNet*net_delay_public_ = 0;
       Type net_delay_declared_type_ = NONE;
+      Type declared_net_kind_ = NONE;
       ivl_drive_t declared_charge_strength_ = IVL_DR_HiZ;
       class NetLogic*net_delay_pull_ = 0;
       int       port_index_ = -1;
