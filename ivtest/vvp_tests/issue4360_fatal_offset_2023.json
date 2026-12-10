@@ -1,0 +1,6 @@
+{
+  "type": "RE",
+  "source": "issue4360_fatal_offset_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4360_fatal_offset"],
+  "gold": "issue4360_fatal_offset_2023"
+}

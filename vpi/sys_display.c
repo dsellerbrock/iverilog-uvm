@@ -2819,8 +2819,14 @@ static PLI_INT32 sys_severity_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       info.lineno = (int)vpi_get(vpiLineNo, callh);
       info.default_format = vpiDecStrVal;
       info.scope = scope;
-      info.roles = 0;
-      info.roles_base = 0;
+      {
+	/* IEEE 1800-2017/2023 20.10: the message arguments follow the display
+	 * rules. $fatal spends its first argument on the finish number, which
+	 * is removed from the item list below, so its roles start one later. */
+	const char*roles = vpi_get_str(_vpiDisplayRoles, callh);
+	info.roles = roles ? strdup(roles) : 0;
+	info.roles_base = is_fatal ? 1 : 0;
+      }
       array_from_iterator(&info, argv);
 
       vpi_printf("%s: %s:%d: ", sstr, info.filename, info.lineno);
@@ -2850,6 +2856,7 @@ static PLI_INT32 sys_severity_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       free(--sstr);  /* Get the $ back. */
       free(info.filename);
       free(info.items);
+      free(info.roles);
       free(dstr);
 
       if (is_fatal) {

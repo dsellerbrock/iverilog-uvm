@@ -2789,13 +2789,23 @@ int draw_vpi_deferred_call(ivl_statement_t tnet, unsigned parm_base,
       deferred.after_lab = local_count++;
       deferred.is_final = is_final != 0;
 
+      /* The compiler tags every marker argument; the action thunk only
+	 carries the source action actuals, so start at parm_base
+	 (IEEE 1800-2017/2023 16.4.2). */
+      const char*display_roles = ivl_stmt_display_roles(tnet);
+      if (display_roles) {
+	    size_t roles_len = strlen(display_roles);
+	    display_roles += parm_base < roles_len ? parm_base : roles_len;
+	    if (!*display_roles) display_roles = 0;
+      }
+
       char call_string[1024];
       snprintf(call_string, sizeof(call_string),
 	       "    %%vpi_call %u %u \"%s\"",
 	       ivl_file_table_index(ivl_stmt_file(tnet)),
 	       ivl_stmt_lineno(tnet), task_name);
       draw_vpi_taskfunc_args(call_string, tnet, 0, parm_base, task_name,
-			     1, &deferred, 0);
+			     1, &deferred, display_roles);
       return 0;
 }
 
