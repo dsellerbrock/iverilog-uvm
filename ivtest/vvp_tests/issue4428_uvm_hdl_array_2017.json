@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4428_uvm_hdl_array.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "tb"
+  ],
+  "vpi-modules": [
+    "issue4428_uvm_hdl_array_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4428_uvm_hdl_array.cc"
+  ],
+  "gold": "issue4428_uvm_hdl_array"
+}
