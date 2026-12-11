@@ -14294,8 +14294,11 @@ expression
     /* Close the pattern scope opened by the head, so a malformed or
        unsupported predicate is a diagnostic rather than a parser abort. */
   | pattern_expr_head error
-      { yyerror(@1, "sorry: an &&& clause in a conditional-expression "
-		"predicate is not supported yet (IEEE 1800-2017/2023 12.6.3).");
+      { /* The &&& clause form is supported (see the K_TAND rule above), so a
+	   failure after the head is a malformed predicate, not an
+	   unimplemented feature. Report it as an ordinary syntax error. */
+	yyerror(@1, "error: malformed pattern predicate in a conditional "
+		"expression (IEEE 1800-2017/2023 12.4, 12.6.3).");
 	assert(!current_pattern_blocks.empty());
 	pattern_scope_owners.erase(current_pattern_blocks.top());
 	current_pattern_blocks.pop();

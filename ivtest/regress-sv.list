@@ -7338,3 +7338,5 @@ issue4333_malformed_pattern_ternary_2017 CE,-g2017 ivltests gold=issue4333_malfo
 issue4333_malformed_pattern_ternary_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_ternary.gold
 issue4333_malformed_pattern_tand_2017 CE,-g2017 ivltests gold=issue4333_malformed_pattern_tand.gold
 issue4333_malformed_pattern_tand_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_tand.gold
+issue4333_malformed_pattern_tail_2017 CE,-g2017 ivltests gold=issue4333_malformed_pattern_tail.gold
+issue4333_malformed_pattern_tail_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_tail.gold
