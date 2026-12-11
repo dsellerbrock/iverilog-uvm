@@ -3442,6 +3442,12 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    if (code == vpiAssertAttemptCovered) return attempts_;
 	    if (code == vpiAssertSuccessCovered) return successes_;
+	    /* IEEE 1800-2017/2023 40.5.2: an assertion that has succeeded at
+	       least once is covered, its maximum is the number of successes,
+	       and the failure-covered count is the number of failures. */
+	    if (code == vpiCovered) return successes_ > 0 ? 1 : 0;
+	    if (code == vpiCoveredMax) return successes_;
+	    if (code == vpiAssertFailureCovered) return failures_;
 	    if (code == vpiType && immediate_type_ != vpiUndefined)
 		  return immediate_type_;
 	    if (code == vpiType && deferred_source_id_)
@@ -4172,6 +4178,7 @@ class __vpiAssertion : public __vpiHandle {
 		    attempts_ += 1;
 	    if (reason == cbAssertionStart) attempts_ += 1;
 	    else if (reason == cbAssertionSuccess) successes_ += 1;
+	    else if (reason == cbAssertionFailure) failures_ += 1;
 	    if (cbs_.empty()) return;
 	    /* Control and action-state events are not associated with a
 	       particular assertion attempt. IEEE 1800-2017/2023 39.4.2
@@ -4260,6 +4267,7 @@ class __vpiAssertion : public __vpiHandle {
       std::vector<assert_cb_t> cbs_;
       int attempts_ = 0;
       int successes_ = 0;
+      int failures_ = 0;
       bool coverage_enabled_ = true;
       bool coverage_hit_ = false;
       int latency_;                    // M12-2: fixed tick latency, or -1
