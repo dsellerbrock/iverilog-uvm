@@ -7360,3 +7360,5 @@ issue4412_randc_wide_fixed_struct_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4412_randc_wide_fixed_struct_2023 normal,-g2023,-Iivltests,-s,t ivltests
 issue4413_randc_wide_variable_containers_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4413_randc_wide_variable_containers_2023 normal,-g2023,-Iivltests,-s,t ivltests
+issue4417_triggered_always_delay_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4417_triggered_always_delay_2023 normal,-g2023,-Iivltests,-s,t ivltests

@@ -31098,6 +31098,9 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			      "$ivl_wait_event_triggered_change",
 			      IVL_SFUNC_AS_TASK_IGNORE, argv);
 			wait->set_line(*this);
+			/* This task stands in for an event control; keep the
+			 * process-delay checks from rejecting it (9.2.2.1). */
+			wait->event_control(true);
 			NetBlock*block = new NetBlock(NetBlock::SEQU, nullptr);
 			block->set_line(*this);
 			block->append(wait);
