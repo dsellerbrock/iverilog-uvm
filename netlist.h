@@ -1784,6 +1784,12 @@ class NetScope : public Definitions, public Attrib {
       void is_auto(bool is_auto__) { is_auto_ = is_auto__; };
       bool is_auto() const { return is_auto_; };
 
+	/* Is this the scope of an unnamed generate block? Such a scope gets
+	   an implicit genblk<n> name for external (VPI) use only; IEEE
+	   1800-2017/2023 27.6 forbids source hierarchical names through it. */
+      void set_unnamed_generate() { unnamed_generate_ = true; }
+      bool unnamed_generate() const { return unnamed_generate_; }
+
 	/* Does any disable statement (including the break, continue and
 	   return flow controls lowered to disables) target this scope?
 	   A target needs its own threads so the disable can find them. */
@@ -2212,6 +2218,7 @@ class NetScope : public Definitions, public Attrib {
       unsigned lcounter_;
       bool need_const_func_, is_const_func_, is_auto_, auto_frame_, is_cell_, calls_stask_;
       bool is_disable_target_;
+      bool unnamed_generate_ = false;
       bool is_virtual_method_ = false;
       std::vector<class_method_t> class_methods_;
 

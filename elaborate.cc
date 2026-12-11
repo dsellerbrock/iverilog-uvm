@@ -60093,6 +60093,9 @@ bool PGenerate::elaborate(Design*des, NetScope*container) const
 			     << " unique name for unnamed generate block"
 			     << " - using internal name " << name << endl;
 		  }
+		  /* The generated genblk<n> name is for external interfaces; a
+		   * source hierarchical name may not go through it (27.6). */
+		  scope->set_unnamed_generate();
 	    }
 	    if (debug_elaborate)
 		  cerr << get_fileline() << ": debug: Elaborate in "
