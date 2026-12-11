@@ -1,0 +1,21 @@
+{
+  "type": "normal",
+  "source": "issue3904_vpi_repeat_graph.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue3904_vpi_repeat_graph_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue3904_vpi_repeat_graph.c"
+  ],
+  "output-contains": [
+    "ISSUE3904 PASSED"
+  ],
+  "output-not-contains": [
+    "FAIL"
+  ]
+}

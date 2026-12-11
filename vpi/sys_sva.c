@@ -255,6 +255,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv  = vpi_iterate(vpiArgument, callh);
       char nbuf[1024], fbuf[1024], ibuf[1024];
+      char*gbuf = 0;
       const char*nm = "";
       const char*fl = "";
       PLI_INT32 idx = 0, ln = 0, depth = 0, flags = 0, assertion_kind = 1;
@@ -331,8 +332,19 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 					  v.format = vpiIntVal;
 					  vpi_get_value(a, &v);
 					  control_type = v.value.integer;
-					    /* 39.3.2 source range; absent in older .vvp output. */
+					  /* 37.52/37.54 (#3904): optional preserved property
+					     graph text; absent in older .vvp output. */
 					  if ((a = vpi_scan(argv))) {
+						v.format = vpiStringVal;
+						vpi_get_value(a, &v);
+						if (v.value.str)
+						      gbuf = strdup(v.value.str);
+					  }
+					    /* 39.3.2 source range; absent in older .vvp output.
+					       The graph read above left the format at
+					       vpiStringVal, so reset it for these integers. */
+					  v.format = vpiIntVal;
+					  if (a && (a = vpi_scan(argv))) {
 						vpi_get_value(a, &v);
 						start_col = v.value.integer;
 						if ((a = vpi_scan(argv))) {
@@ -354,7 +366,8 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       vpiHandle scope = vpi_handle(vpiScope, callh);
       vpip_register_assertion(idx, nm, fl, ln, scope,
 			      depth, flags, assertion_kind, inst_kind, ibuf,
-			      control_type);
+			      control_type, gbuf ? gbuf : "");
+      free(gbuf);
       /* Each component is reported as given; vpiUndefined covers the rest. */
       if (start_col > 0)
 	    vpip_register_assertion_range(idx, start_col, end_line, end_col,
@@ -890,6 +903,183 @@ static PLI_INT32 sva_cb_active_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       return 0;
 }
 
+/*
+ * 37.52/37.54 (#3904): $ivl_assert_property_graph(label) returns the
+ * preserved property expression graph of the concurrent assertion named
+ * `label' in the caller's scope as a compact s-expression string, or ""
+ * when the assertion has no preserved graph (no repetition or
+ * first_match).  The nodes are read through the public VPI graph API
+ * (vpiPropertyGraph, vpiOperand, vpiOpType, vpiRepeatLo/vpiRepeatHi,
+ * vpiDecompile), so this reports exactly what a VPI consumer sees:
+ *
+ *   graph := '(' 'Seq' item* ')'              -- vpiSequenceOp container
+ *   item  := '(' 'Step' lo hi '"' text '"' ')'        -- one source step
+ *          | '(' 'FM'    '(' 'Q' item* ')' ')'        -- vpiFirstMatchOp
+ *          | '(' 'RepC'|'Rep'|'RepG' lo hi           -- repeat operators
+ *                '(' 'Q' item* ')' ')'                   with bounds
+ */
+struct sva_graph_buf_t {
+      char*buf;
+      size_t len, cap;
+};
+
+static void sva_graph_putn_(struct sva_graph_buf_t*b, const char*text,
+			    size_t n)
+{
+      if (b->len + n + 1 > b->cap) {
+	    size_t cap = b->cap ? b->cap : 128;
+	    while (cap < b->len + n + 1)
+		  cap *= 2;
+	    b->buf = (char*)realloc(b->buf, cap);
+	    b->cap = cap;
+      }
+      memcpy(b->buf + b->len, text, n);
+      b->len += n;
+      b->buf[b->len] = 0;
+}
+
+static void sva_graph_puts_(struct sva_graph_buf_t*b, const char*text)
+{
+      sva_graph_putn_(b, text, strlen(text));
+}
+
+static void sva_graph_format_(struct sva_graph_buf_t*b, const char*fmt,
+			      long a, long c)
+{
+      char tmp[64];
+      snprintf(tmp, sizeof tmp, fmt, a, c);
+      sva_graph_puts_(b, tmp);
+}
+
+static void sva_serialize_graph_(vpiHandle node, struct sva_graph_buf_t*b)
+{
+      int op = (int)vpi_get(vpiOpType, node);
+      const char*tag;
+      switch (op) {
+	  case vpiSequenceOp:          tag = "Seq";  break;
+	  case vpiConsecutiveRepeatOp: tag = "RepC"; break;
+	  case vpiRepeatOp:            tag = "Rep";  break;
+	  case vpiGotoRepeatOp:        tag = "RepG"; break;
+	  case vpiFirstMatchOp:        tag = "FM";   break;
+	  default:                     tag = "Step"; break;
+      }
+      sva_graph_puts_(b, "(");
+      sva_graph_puts_(b, tag);
+      if (op != vpiSequenceOp && op != vpiFirstMatchOp) {
+	    sva_graph_format_(b, " %ld %ld",
+			      (long)vpi_get(vpiRepeatLo, node),
+			      (long)vpi_get(vpiRepeatHi, node));
+      }
+      if (op == vpiSequenceOp || op == vpiFirstMatchOp) {
+	    if (op == vpiFirstMatchOp)
+		  sva_graph_puts_(b, " (Q");
+      } else if (strcmp(tag, "Step") == 0) {
+	    const char*text = vpi_get_str(vpiDecompile, node);
+	    sva_graph_puts_(b, " \"");
+	    if (text) {
+		  const char*p;
+		  for (p = text; *p; p += 1) {
+			if (*p == '"' || *p == '\\') {
+			      char esc[2] = { '\\', 0 };
+			      sva_graph_putn_(b, esc, 1);
+			}
+			sva_graph_putn_(b, p, 1);
+		  }
+	    }
+	    sva_graph_puts_(b, "\"");
+      } else {
+	    sva_graph_puts_(b, " (Q");
+      }
+      {
+	    vpiHandle it = vpi_iterate(vpiOperand, node);
+	    vpiHandle obj;
+	    /* vpi_scan() frees an exhausted iterator by itself, so the loop
+	       below must NOT be followed by vpi_free_object() (double free). */
+	    while (it && (obj = vpi_scan(it)) != 0) {
+		  sva_graph_puts_(b, " ");
+		  sva_serialize_graph_(obj, b);
+	    }
+      }
+	/* "(Seq" and "(Step" open one paren; the repeat and first-match
+	   forms open the node and its "(Q" operand group. */
+      sva_graph_puts_(b, op == vpiSequenceOp ||
+			strcmp(tag, "Step") == 0 ? ")" : "))");
+}
+
+/* Serialize the preserved graph of the assertion named LABEL in SCOPE,
+   if any. Returns 1 when the label was found. */
+static int sva_scope_graph_(vpiHandle scope, const char*label,
+			    struct sva_graph_buf_t*out)
+{
+      vpiHandle it = scope ? vpi_iterate(vpiAssertion, scope) : 0;
+      vpiHandle obj;
+      /* No vpi_free_object(it): a scan that runs to exhaustion frees the
+	 iterator itself; a scan that breaks leaves it live (as the C probe
+	 in ivtest does). */
+      while (it && (obj = vpi_scan(it)) != 0) {
+	    const char*nm = vpi_get_str(vpiName, obj);
+	    if (nm && strcmp(nm, label) == 0) {
+		  vpiHandle g = vpi_handle(vpiPropertyGraph, obj);
+		  if (g)
+			sva_serialize_graph_(g, out);
+		  return 1;
+	    }
+      }
+      return 0;
+}
+
+static PLI_INT32 sva_graph_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      s_vpi_value rv;
+      struct sva_graph_buf_t out;
+      char nbuf[256];
+      (void)name;
+      nbuf[0] = 0;
+      out.buf = 0; out.len = 0; out.cap = 0;
+      if (argv) {
+	    vpiHandle arg = vpi_scan(argv);
+	    vpi_free_object(argv);
+	    if (arg) {
+		  s_vpi_value v;
+		  v.format = vpiStringVal;
+		  vpi_get_value(arg, &v);
+		  if (v.value.str) {
+			strncpy(nbuf, v.value.str, sizeof nbuf - 1);
+			nbuf[sizeof nbuf - 1] = 0;
+		  }
+	    }
+      }
+      if (nbuf[0]) {
+	    /* The call may run in a task or function scope that holds no
+	       assertions.  Walk the fully-qualified scope name from the
+	       innermost scope up to the root and check each scope for the
+	       label (vpiParent is not exposed on task scopes). */
+	    vpiHandle scope = vpi_handle(vpiScope, callh);
+	    const char*full = scope ? vpi_get_str(vpiFullName, scope) : 0;
+	    if (full) {
+		  char path[512];
+		  strncpy(path, full, sizeof path - 1);
+		  path[sizeof path - 1] = 0;
+		  for (;;) {
+			vpiHandle sc = vpi_handle_by_name(path, 0);
+			if (sc && sva_scope_graph_(sc, nbuf, &out))
+			      break;
+			char*dot = strrchr(path, 46 /* . */);
+			if (!dot || dot == path)
+			      break;
+			*dot = 0;
+		  }
+	    }
+      }
+      rv.format = vpiStringVal;
+      rv.value.str = out.buf ? out.buf : (char*)"";
+      vpi_put_value(callh, &rv, 0, vpiNoDelay);
+      free(out.buf);
+      return 0;
+}
+
 static void register_one_(const char*tfname,
                           PLI_INT32 (*calltf)(ICARUS_VPI_CONST PLI_BYTE8*))
 {
@@ -925,6 +1115,23 @@ static void register_task_(const char*tfname,
 			   PLI_INT32 (*calltf)(ICARUS_VPI_CONST PLI_BYTE8*))
 {
       register_task_with_compiletf_(tfname, calltf, sva_compiletf);
+}
+
+/* 37.52/37.54 (#3904): string-returning introspection function. */
+static void register_string_func_(const char*tfname,
+				  PLI_INT32 (*calltf)(ICARUS_VPI_CONST
+						       PLI_BYTE8*))
+{
+      s_vpi_systf_data tf_data;
+      memset(&tf_data, 0, sizeof tf_data);
+      tf_data.type        = vpiSysFunc;
+      tf_data.sysfunctype = vpiStringFunc;
+      tf_data.tfname      = (PLI_BYTE8*)tfname;
+      tf_data.calltf      = calltf;
+      tf_data.compiletf   = sva_compiletf;
+      tf_data.user_data   = (PLI_BYTE8*)tfname;
+      vpiHandle h = vpi_register_systf(&tf_data);
+      vpip_make_systf_system_defined(h);
 }
 
 void sys_sva_register(void)
@@ -974,4 +1181,8 @@ void sys_sva_register(void)
       register_one_("$ivl_assert_serial", sva_serial_calltf);
       register_task_("$ivl_checker_free", sva_checker_free_calltf);
       register_one_("$ivl_assert_cb_active", sva_cb_active_calltf);
+	/* 37.52/37.54 (#3904): preserved property graph of a named
+	   assertion, for SV-side introspection and tests. */
+      register_string_func_("$ivl_assert_property_graph",
+			    sva_graph_calltf);
 }

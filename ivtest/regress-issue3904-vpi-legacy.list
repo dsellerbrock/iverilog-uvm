@@ -1,0 +1,2 @@
+issue3904_vpi_repeat_graph_2017 normal,-g2017 issue3904_vpi_repeat_graph.c issue3904_vpi_repeat_graph_2017.gold
+issue3904_vpi_repeat_graph_2023 normal,-g2023 issue3904_vpi_repeat_graph.c issue3904_vpi_repeat_graph_2023.gold

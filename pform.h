@@ -589,6 +589,27 @@ pform_sva_goto_repeat(const struct vlltype&loc,
 		      std::vector<sva_seq_step_t>*steps,
 		      int kind, PExpr*lo, PExpr*hi, bool unbounded);
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): capture the repetition
+   and first_match operators as written, before pform_sva_repeat expands
+   exact repetition or pform_sva_goto_repeat consumes the bounds. `kind':
+   0 = consecutive [*], 1 = goto [->], 2 = nonconsecutive [=]. The bound
+   expressions are read, not consumed; `unbounded' marks a `:$' upper, and
+   a null `hi' is the single-count form whose upper equals `lo'. The
+   result is an s-expression: `(R kind lo hi (Q operand...))' where an
+   operand is a step fragment `(S dlo dhi (L "text"))' or an inner
+   captured operator. */
+extern void pform_sva_capture_repeat(const std::vector<sva_seq_step_t>&steps,
+				     std::string&out, int kind,
+				     PExpr*lo, PExpr*hi, bool unbounded);
+/* Captures `first_match(s)' as `(M operand...)' over the same fragment
+   vocabulary. Empty `out' when no operand steps exist. */
+extern void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
+					  std::string&out);
+/* The preserved property expression graph text of a property (its
+   sequence chain or combinator tree), for the assertion registration
+   channel; empty when nothing was captured. */
+extern std::string pform_sva_property_graph(const sva_property_t*prop);
+
 /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
    ordinary unit-delay sequence with `guard` AND-ed into every cycle.
    Returns the transformed step list, or nullptr (diagnosed) for the

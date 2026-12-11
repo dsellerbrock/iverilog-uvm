@@ -3167,6 +3167,177 @@ enum {
 
 class __vpiAssertion;
 
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3904): the preserved property
+   expression graph. The front end captures repetition and first_match
+   structure at the grammar reduction (before it expands exact repetition
+   or consumes the bounds) and serializes it to a compact s-expression;
+   this parses it into VPI handles. Node handles answer vpiOpType
+   (vpiConsecutiveRepeatOp / vpiGotoRepeatOp / vpiRepeatOp /
+   vpiFirstMatchOp), vpiRepeatLo / vpiRepeatHi (-1 = unbounded), and
+   iterate vpiOperand over the ordered operand items; leaf step handles
+   answer vpiDecompile with the step's source text. */
+class __vpiPropNode : public __vpiHandle {
+    public:
+      __vpiPropNode(int optype, long lo, long hi)
+	: optype_(optype), lo_(lo), hi_(hi) { }
+
+      int get_type_code(void) const override { return vpiOperation; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiOpType) return optype_;
+	    if (code == vpiRepeatLo) return lo_;
+	    if (code == vpiRepeatHi) return hi_;
+	    return vpiUndefined;
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if (code != 54 /* vpiDecompile */ || text_.empty()) return 0;
+	    char*rbuf = (char*)need_result_buf(text_.size()+1, RBUF_STR);
+	    strcpy(rbuf, text_.c_str());
+	    return rbuf;
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiOperand || kids_.empty()) return 0;
+	    vpiHandle*args =
+		  (vpiHandle*)malloc(sizeof(vpiHandle) * kids_.size());
+	    for (size_t i = 0 ; i < kids_.size() ; i += 1)
+		  args[i] = kids_[i];
+	    return vpip_make_iterator((unsigned)kids_.size(), args, true);
+      }
+
+      void add_kid(__vpiPropNode*node) { kids_.push_back(node); }
+      void set_text(const std::string&t) { text_ = t; }
+
+    private:
+      std::vector<__vpiPropNode*>kids_;
+      int optype_;
+      long lo_, hi_;
+      std::string text_;
+};
+
+/* #3904 graph-text parsing. Grammar (whitespace between tokens):
+     chain := item*          item := '(' 'S' int int '(' 'L' str ')' ')'
+                                   | '(' 'R' int int int chain ')'
+                                   | '(' 'M' chain ')'   (R/M wrap one (Q))
+   A parse failure yields no nodes. Nodes are owned by __vpiAssertion. */
+static bool vpip_g_space_(const char*&p)
+{
+      while (*p == ' ' || *p == '\t' || *p == '\n')
+	    p += 1;
+      return *p != 0;
+}
+
+static bool vpip_g_int_(const char*&p, long&out)
+{
+      if (!vpip_g_space_(p)) return false;
+      char*end = 0;
+      long v = strtol(p, &end, 10);
+      if (end == p) return false;
+      out = v;
+      p = end;
+      return true;
+}
+
+static bool vpip_g_str_(const char*&p, std::string&out)
+{
+      if (!vpip_g_space_(p) || *p != '"') return false;
+      p += 1;
+      out.clear();
+      while (*p && *p != '"') {
+	    if (*p == '\\' && p[1] != 0)
+		  p += 1;
+	    out += *p;
+	    p += 1;
+      }
+      if (*p != '"') return false;
+      p += 1;
+      return true;
+}
+
+static __vpiPropNode* vpip_g_node_(const char*&p)
+{
+      if (!vpip_g_space_(p) || *p != '(') return 0;
+      p += 1;
+      if (*p == 'S') {
+	    p += 1;
+	    long dlo = 0, dhi = 0;
+	    if (!vpip_g_int_(p, dlo) || !vpip_g_int_(p, dhi)) return 0;
+	    if (!vpip_g_space_(p) || *p++ != '(') return 0;
+	    if (*p++ != 'L') return 0;
+	    std::string text;
+	    if (!vpip_g_str_(p, text)) return 0;
+	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
+	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
+	    __vpiPropNode*node = new __vpiPropNode(vpiUndefined, dlo, dhi);
+	    node->set_text(text);
+	    return node;
+      }
+      if (*p != 'R' && *p != 'M') return 0;
+      bool is_m = *p == 'M';
+      p += 1;
+      long kind = 0, lo = 0, hi = 0;
+      if (!is_m) {
+	    if (!vpip_g_int_(p, kind)) return 0;
+	    if (!vpip_g_int_(p, lo)) return 0;
+	    if (!vpip_g_int_(p, hi)) return 0;
+      }
+      if (!vpip_g_space_(p) || *p++ != '(') return 0;
+      if (*p++ != 'Q') return 0;
+      /* The single (Q ...) operand group: parse its item chain. */
+      std::vector<__vpiPropNode*>kids;
+      for (;;) {
+	    if (!vpip_g_space_(p)) {
+		  while (kids.size()) delete kids.back(), kids.pop_back();
+		  return 0;
+	    }
+	    if (*p == ')') { p += 1; break; }
+	    __vpiPropNode*node = vpip_g_node_(p);
+	    if (!node) {
+		  while (kids.size()) delete kids.back(), kids.pop_back();
+		  return 0;
+	    }
+	    kids.push_back(node);
+      }
+      if (*p != ')') {
+	    while (kids.size()) delete kids.back(), kids.pop_back();
+	    return 0;
+      }
+      p += 1;
+      int op = is_m ? vpiFirstMatchOp
+		: kind == 1 ? vpiGotoRepeatOp
+		: kind == 2 ? vpiRepeatOp
+		: vpiConsecutiveRepeatOp;
+      __vpiPropNode*node = new __vpiPropNode(op, lo, hi);
+      for (size_t i = 0 ; i < kids.size() ; i += 1)
+	    node->add_kid(kids[i]);
+      return node;
+}
+
+static void vpip_g_free_(std::vector<__vpiPropNode*>&nodes)
+{
+      while (nodes.size()) {
+	    delete nodes.back();
+	    nodes.pop_back();
+      }
+}
+
+static std::vector<__vpiPropNode*> vpip_parse_property_graph_(const char*text)
+{
+      std::vector<__vpiPropNode*>out;
+      if (!text || !text[0]) return out;
+      const char*p = text;
+      while (vpip_g_space_(p)) {
+	    __vpiPropNode*node = vpip_g_node_(p);
+	    if (!node) {
+		  vpip_g_free_(out);
+		  return out;
+	    }
+	    out.push_back(node);
+      }
+      return out;
+}
+
 /* IEEE 1800-2023 39.4.2 / 37.51, 37.54: the named property or sequence
    instance that is the whole property of an assertion. It accepts the
    cbAssertionStart, cbAssertionSuccess and cbAssertionFailure callbacks,
@@ -3320,6 +3491,10 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    if (code == vpiScope || code == vpiInstance)
 		  return scope_;
+		/* 37.52/37.54 (#3904): the root of the preserved property
+		   expression graph, when the front end captured one. */
+	    if (code == vpiPropertyGraph && !graph_.empty())
+		  return graph_[0];
 	    return 0;
       }
 
@@ -3329,6 +3504,21 @@ class __vpiAssertion : public __vpiHandle {
 	    vpiHandle*args = (vpiHandle*)malloc(sizeof(vpiHandle));
 	    args[0] = inst_;
 	    return vpip_make_iterator(1, args, true);
+      }
+
+	/* 37.52/37.54 (#3904): parse and keep the captured property graph.
+	   The root handle is always a vpiSequenceOp container whose operands
+	   are the top-level graph items in source order, so a caller walks
+	   one uniform shape. */
+      void set_property_graph(const char*text)
+      {
+	    std::vector<__vpiPropNode*>roots = vpip_parse_property_graph_(text);
+	    if (roots.empty())
+		  return;
+	    __vpiPropNode*box = new __vpiPropNode(vpiSequenceOp, 0, 0);
+	    for (size_t i = 0 ; i < roots.size() ; i += 1)
+		  box->add_kid(roots[i]);
+	    graph_.push_back(box);
       }
 
 	/* 39.4.2: the top-level property (1) or sequence (2) instance. */
@@ -4097,6 +4287,8 @@ class __vpiAssertion : public __vpiHandle {
       bool ended_ = false;
       bool vpi_action_noted_ = false;
       __vpiAssertionInst*inst_ = 0;
+	/* 37.52/37.54 (#3904): preserved property expression graph roots. */
+      std::vector<__vpiPropNode*> graph_;
       bool enabled_ = true;
       unsigned kill_generation_ = 0;
       bool fail_action_ = true;
@@ -4468,7 +4660,7 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
 			     PLI_INT32 line, vpiHandle scope, PLI_INT32 depth_arg,
 			     PLI_INT32 flags, PLI_INT32 assertion_kind,
 			     PLI_INT32 inst_kind, const char*inst_name,
-			     PLI_INT32 control_type)
+			     PLI_INT32 control_type, const char*property_graph)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       auto key = std::make_pair(sc, (int)idx);
@@ -4480,6 +4672,9 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
       if (inst_name && inst_name[0])
 	    obj->set_instance((int)inst_kind, inst_name);
       obj->set_control_type(control_type);
+	/* 37.52/37.54 (#3904): the preserved property expression graph. */
+      if (property_graph && property_graph[0])
+	    obj->set_property_graph(property_graph);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       if (sc) {
