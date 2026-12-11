@@ -7356,3 +7356,5 @@ issue4419_array_word_nba_edges_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4419_array_word_nba_edges_2023 normal,-g2023,-Iivltests,-s,t ivltests
 issue4411_randc_scalar_ceiling_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4411_randc_scalar_ceiling_2023 normal,-g2023,-Iivltests,-s,t ivltests
+issue4412_randc_wide_fixed_struct_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4412_randc_wide_fixed_struct_2023 normal,-g2023,-Iivltests,-s,t ivltests
