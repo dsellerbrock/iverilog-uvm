@@ -21,6 +21,7 @@
 # include  "compile.h"
 # include  "part.h"
 # include  "event.h"
+# include  "schedule.h"
 # include  "scalar_event_history.h"
 # include  <cstdlib>
 # include  <climits>
@@ -46,9 +47,11 @@ vvp_fun_part::~vvp_fun_part()
 }
 
 vvp_fun_part_sa::vvp_fun_part_sa(unsigned base, unsigned wid,
-                                 bool event_synchronous, bool force_rhs_slice)
+                                 bool event_synchronous, bool force_rhs_slice,
+                                 bool event_direct)
 : vvp_fun_part(base, wid), event_synchronous_(event_synchronous),
-  force_rhs_slice_(force_rhs_slice), strength_(false)
+  force_rhs_slice_(force_rhs_slice), event_direct_(event_direct),
+  strength_(false)
 {
       net_ = 0;
 }
@@ -78,6 +81,15 @@ void vvp_fun_part_sa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
 
       if (event_synchronous_) {
             vvp_net_t*out = port.ptr();
+	      /* A direct root fixed select publishes each NBA update now, so a
+	         0->1->0 pulse is two distinct edge occurrences instead of one
+	         coalesced final value. Other event paths keep their coalescing. */
+            if (event_direct_ && schedule_in_nba_update_region()
+		&& !vvp_event_cone_dispatch_active()) {
+		  if (strength_) out->send_vec8(val8_);
+		  else out->send_vec4(val_, 0);
+		  return;
+	    }
             vvp_event_enqueue_comb(this, 0, [this, out]() {
                   if (strength_) out->send_vec8(val8_);
                   else out->send_vec4(val_, 0);
@@ -108,6 +120,11 @@ void vvp_fun_part_sa::recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit)
       strength_ = true;
       if (event_synchronous_) {
             vvp_net_t*out = port.ptr();
+            if (event_direct_ && schedule_in_nba_update_region()
+		&& !vvp_event_cone_dispatch_active()) {
+		  out->send_vec8(val8_);
+		  return;
+	    }
             vvp_event_enqueue_comb(this, 0, [this, out]() {
                   if (strength_) out->send_vec8(val8_);
                   else out->send_vec4(val_, 0);
@@ -579,7 +596,7 @@ void link_node_1(char*label, char*source, vvp_net_fun_t*fun)
 
 void compile_part_select(char*label, char*source,
 			 unsigned base, unsigned wid, bool event_synchronous,
-			 bool force_rhs_slice)
+			 bool force_rhs_slice, bool event_direct)
 {
       vvp_fun_part*fun = 0;
       __vpiScope*owner = vpip_peek_context_scope();
@@ -594,7 +611,7 @@ void compile_part_select(char*label, char*source,
             fun = new vvp_fun_part_aa(base, wid, event_synchronous);
       } else {
             fun = new vvp_fun_part_sa(base, wid, event_synchronous,
-				      force_rhs_slice);
+				      force_rhs_slice, event_direct);
       }
       link_node_1(label, source, fun);
 }

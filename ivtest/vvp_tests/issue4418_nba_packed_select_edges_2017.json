@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4418_nba_packed_select_edges.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4418_nba_packed_select_edges"],
+  "output-contains": ["PASSED"]
+}

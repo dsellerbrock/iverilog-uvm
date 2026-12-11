@@ -1679,6 +1679,41 @@ static char* dup_cstr(const char*txt)
       return strcpy(new char[strlen(txt)+1], txt);
 }
 
+/* IEEE 1800-2017/2023 19.3 Syntax 19-1: a block event expression may
+   name the beginning or end of a class method, spelled with the class
+   qualifier (C::m, pkg::C::m). Keep the qualifier as a leading name
+   component so the covergroup elaborator can resolve the qualified
+   method with the scoped subroutine lookup. */
+static PEIdent* pform_make_block_event_method_ident(const YYLTYPE&loc,
+                                                    data_type_t*qualifier,
+                                                    char*method)
+{
+      perm_string method_name = lex_strings.make(method);
+      delete[]method;
+      typeref_t*qualifier_ref = dynamic_cast<typeref_t*>(qualifier);
+      typedef_t*qualifier_type = qualifier_ref ? qualifier_ref->typedef_ref()
+					       : 0;
+      PPackage*package = qualifier_ref
+            ? dynamic_cast<PPackage*>(qualifier_ref->scope_ref()) : 0;
+      delete qualifier;
+      if (!qualifier_type) {
+            std::cerr << loc << ": error: block event target `"
+                      << method_name << "' does not name a class "
+                      << "method; the qualifier must be a class "
+                      << "type name." << std::endl;
+            error_count += 1;
+            return new PEIdent(method_name, loc.lexical_pos);
+      }
+      pform_name_t path;
+      path.push_back(name_component_t(qualifier_type->name));
+      path.push_back(name_component_t(method_name));
+      PEIdent*id = package
+            ? new PEIdent(package, path, loc.lexical_pos)
+            : new PEIdent(path, loc.lexical_pos);
+      FILE_NAME(id, loc);
+      return id;
+}
+
 template <class T> void append(vector<T>&out, const std::vector<T>&in)
 {
       for (size_t idx = 0 ; idx < in.size() ; idx += 1)
@@ -13849,6 +13884,22 @@ block_event_expression
 	PEEvent*tmp = new PEEvent(PEEvent::BLOCK_END, id);
 	FILE_NAME(tmp, @1);
 	delete $2;
+	$$ = tmp;
+      }
+  /* IEEE 1800-2017/2023 19.3: a block event may name the beginning or
+     end of a class method (`@@(begin C::m)', `@@(end C::m)'). Keep the
+     class qualifier as a leading path component; the covergroup
+     elaborator resolves the method and checks access and staticness. */
+  | K_begin class_scope IDENTIFIER
+      { PEIdent*id = pform_make_block_event_method_ident(@1, $2, $3);
+	PEEvent*tmp = new PEEvent(PEEvent::BLOCK_BEGIN, id);
+	FILE_NAME(tmp, @1);
+	$$ = tmp;
+      }
+  | K_end class_scope IDENTIFIER
+      { PEIdent*id = pform_make_block_event_method_ident(@1, $2, $3);
+	PEEvent*tmp = new PEEvent(PEEvent::BLOCK_END, id);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   ;

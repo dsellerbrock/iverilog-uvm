@@ -2708,6 +2708,18 @@ bool net_expr_event_synchronous()
       return net_expr_event_synchronous_flag;
 }
 
+static const NetESelect*net_expr_event_direct_select_flag = 0;
+
+void net_expr_event_direct_select(const NetESelect*root)
+{
+      net_expr_event_direct_select_flag = root;
+}
+
+const NetESelect*net_expr_event_direct_select()
+{
+      return net_expr_event_direct_select_flag;
+}
+
 NetMux::NetMux(NetScope*s, perm_string n,
 	       unsigned wi, unsigned si, unsigned sw)
 : NetNode(s, n, 2+si),
@@ -2984,6 +2996,13 @@ void NetBaseDef::release_port_defaults()
 void NetBaseDef::set_proc(NetProc*st)
 {
       assert(proc_ == 0);
+      assert(st != 0);
+      proc_ = st;
+}
+
+void NetBaseDef::replace_proc(NetProc*st)
+{
+      assert(proc_ != 0);
       assert(st != 0);
       proc_ = st;
 }

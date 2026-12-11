@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4085_covergroup_method_block_event.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4085_covergroup_method_block_event"],
+  "output-contains": ["PASSED"]
+}
