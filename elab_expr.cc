@@ -47,6 +47,19 @@ bool pform_type_operator_context = false;
 # include  "PGate.h"
 # include  "pform.h"
 # include  "parse_api.h"
+
+/* One unresolved name can be visited by both the r-value and l-value
+   elaboration paths, and again when an assertion body is copied. Report
+   the binding failure once per source reference and scope. */
+static std::set<std::string> reported_bind_refs_;
+static bool bind_ref_seen_(const std::string&file,
+			   const pform_scoped_name_t&path,
+			   const std::string&scope)
+{
+      std::ostringstream key;
+      key << file << '\x1f' << path << '\x1f' << scope;
+      return !reported_bind_refs_.insert(key.str()).second;
+}
 # include  "Module.h"
 # include  "PGenerate.h"
 # include  "PModport.h"
@@ -24363,6 +24376,17 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
       if (sub == 0)
 	    return 0;
 
+	/* test_width has already reported an incompatible class actual for
+	 this property formal. Elaborating the operand above preserved its
+	 sampling warning, but the raw class value must not reach the
+	 generic bit-stream checks and add cascading errors. */
+      if (property_formal_actual_ && target_type_
+	  && base_->expr_type() == IVL_VT_CLASS
+	  && type_is_vectorable(target_type_->base_type())) {
+	    delete sub;
+	    return nullptr;
+      }
+
 	/* IEEE 1800-2017/2023 6.24.3 excludes class-handle sources whose
 	 * class declares local or protected instance properties. The sole
 	 * exception is the current instance handle itself. Check this before
@@ -29036,6 +29060,10 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 	              }
 	        }
 	        if (checker_scope && !declared_in_checker) {
+	              std::ostringstream scope_text;
+	              scope_text << scope_path(checker_scope);
+	              if (bind_ref_seen_(get_fileline(), path_, scope_text.str()))
+	                    return nullptr;
 	              cerr << get_fileline() << ": error: Reference to element of "
 	                   << "enclosing dynamic variable `" << path_.name.front().name
 	                   << "' is illegal in a checker (IEEE 1800-2017/2023 17.2)."
@@ -30518,6 +30546,10 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 		       << scope_path(scope) << "'"
 		       << " (compile-progress: unresolved reference)." << endl;
 	    } else {
+		  std::ostringstream scope_text;
+		  scope_text << scope_path(scope);
+		  if (bind_ref_seen_(get_fileline(), path_, scope_text.str()))
+			return 0;
 		  cerr << get_fileline() << ": error: Unable to bind "
 		       << ((NEED_CONST & flags) ? "parameter" : "wire/reg/memory")
 		       << " `" << path_ << "' in `" << scope_path(scope) << "'"
@@ -30710,6 +30742,10 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 		    "`" << path_ << "' in `" << scope_path(scope) << "'"
 		    " (compile-progress: unresolved reference)." << endl;
       } else {
+	    std::ostringstream scope_text;
+	    scope_text << scope_path(scope);
+	    if (bind_ref_seen_(get_fileline(), path_, scope_text.str()))
+		  return 0;
 	    cerr << get_fileline() << ": error: Unable to bind wire/reg/memory "
 		    "`" << path_ << "' in `" << scope_path(scope) << "'" << endl;
 	    if (sr.decl_after_use) {

@@ -103,6 +103,12 @@ class class_type : public __vpiHandle {
       bool property_is_const(size_t idx) const;
       bool property_is_enum(size_t idx) const;
       bool property_is_virtual_interface(size_t idx) const;
+	// Resolved interface definition and modport of a virtual-interface
+	// property, carried by the .class record (IEEE 1800-2017/2023
+	// 37.30, 37.32). Empty for non-interface properties and for older
+	// records that only carry the vif storage flag.
+      const std::string& property_interface_defname(size_t idx) const;
+      const std::string& property_interface_modport(size_t idx) const;
       unsigned property_qualifier(size_t idx) const;
       const std::vector<vvp_vector4_t>&property_enum_values(size_t idx) const;
       const std::vector<std::string>&property_enum_names(size_t idx) const;
@@ -267,6 +273,8 @@ class class_type : public __vpiHandle {
 	    // before storage (IEEE 1800-2017/2023 6.12).
 	    bool shortreal_flag = false;
 	    bool virtual_interface = false;
+	    std::string interface_defname;
+	    std::string interface_modport;
 	    bool assoc_index_signed = false;
 	    std::string base_type;
 	    std::vector<vvp_vector4_t> enum_values;
