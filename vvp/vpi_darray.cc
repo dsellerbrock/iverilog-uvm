@@ -237,7 +237,12 @@ void __vpiDarrayVar::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
 			    if (defn)
 				  oval = vvp_object_t(new vvp_cobject(defn));
 		      }
-		      std::string s = vvp_format_cobject_p(oval, 0, false,
+		    /* The decimal leaves of an object-backed element keep the
+		       declared element signedness, so a negative int/byte leaf
+		       inside a queue or dynamic array prints as a negative
+		       number and not as its unsigned bit pattern (IEEE 1800-2017
+		       21.2.1.7 and 6.11.3; IEEE 1800-2023 21.2.1.6 and 6.11.3). */
+		      std::string s = vvp_format_cobject_p(oval, 0, element_signed_,
 					element_layout, packed_leaf_typespec);
 		      char*rbuf = (char*)need_result_buf(s.size()+1, RBUF_VAL);
 		      strcpy(rbuf, s.c_str());

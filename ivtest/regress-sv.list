@@ -7346,3 +7346,5 @@ issue4129_null_vif_read_2017 RE,-g2017 ivltests gold=issue4129_null_vif_read.gol
 issue4129_null_vif_read_2023 RE,-g2023 ivltests gold=issue4129_null_vif_read.gold
 issue4129_null_vif_nba_write_2017 RE,-g2017 ivltests gold=issue4129_null_vif_nba_write.gold
 issue4129_null_vif_nba_write_2023 RE,-g2023 ivltests gold=issue4129_null_vif_nba_write.gold
+issue4430_p_signed_nested_containers_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4430_p_signed_nested_containers_2023 normal,-g2023,-Iivltests,-s,t ivltests
