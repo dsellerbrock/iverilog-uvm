@@ -1,0 +1,3 @@
+BEFORE
+FATAL: ivltests/issue4360_fatal_offset_2017.v:8: fatal %0d         42
+       Time: 0  Scope: issue4360_fatal_offset

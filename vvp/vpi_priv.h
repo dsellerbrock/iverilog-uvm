@@ -734,6 +734,8 @@ extern void vpip_trim_packed_base_dimension(__vpiSignal*sig);
 extern unsigned vpip_size(__vpiSignal *sig);
 extern __vpiScope* vpip_scope(__vpiSignal*sig);
 extern vpiHandle vpip_wrap_refobj(vpiHandle formal);
+extern vpiHandle vpip_wrap_decl_refobj(vpiHandle decl);
+extern vpiHandle vpip_lexical_vif_iter(vpiHandle defn);
 extern vpiHandle vpip_find_signal_by_net(vvp_net_t*net);
 
 extern vpiHandle vpip_make_int2(const char*name, int msb, int lsb,

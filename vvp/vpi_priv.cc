@@ -3550,6 +3550,19 @@ char* vpip_compat_get_str(int mode, PLI_INT32 property, vpiHandle ref)
 
 vpiHandle vpip_compat_iterate(int mode, PLI_INT32 type, vpiHandle ref)
 {
+	// Rows 8-9: the 1800-2005 and 1800-2009 modes report class
+	// virtual-interface declarations as reference objects.
+      if ((mode == VPIP_COMPAT_1800v2005 || mode == VPIP_COMPAT_1800v2009)
+	  && (type == vpiVirtualInterfaceVar || type == vpiInterfaceDecl)) {
+	    vpiHandle native = ref && ref->get_type_code() == vpiClassDefn
+		  ? vpip_lexical_vif_iter(ref) : vpi_iterate(type, ref);
+	    std::vector<vpiHandle> items;
+	    compat_collect_(native, items, [](vpiHandle) { return true; });
+	    for (size_t idx = 0; idx < items.size(); idx += 1)
+		  items[idx] = vpip_wrap_decl_refobj(items[idx]);
+	    return compat_make_iterator_(items);
+      }
+
 	// Rows 5-7 describe the IEEE 1800 iterations, which are native.
       if (!compat_1364_(mode)) return vpi_iterate(type, ref);
 

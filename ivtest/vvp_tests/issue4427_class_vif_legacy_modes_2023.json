@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4427_class_vif_legacy_modes.sv",
+  "iverilog-args": ["-g2023"],
+  "vpi-modules": ["issue4427_class_vif_legacy_modes_2023"],
+  "vpi-sources": ["vpi/issue4427_class_vif_legacy_modes.c"],
+  "output-contains": ["PASSED"]
+}

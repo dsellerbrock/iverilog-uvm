@@ -1,8 +1,10 @@
 {
-  "type": "CE",
+  "type": "normal",
   "source": "issue4414_empty_pattern_2023.v",
   "iverilog-args": [
-    "-g2023"
+    "-g2023",
+    "-s",
+    "top"
   ],
   "gold": "issue4414_empty_pattern_2023"
 }

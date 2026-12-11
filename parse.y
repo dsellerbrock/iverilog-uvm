@@ -402,22 +402,10 @@ static void pform_check_pure_dpi_function_(const struct vlltype&loc,
 
 /* IEEE 1800-2017/2023 35.5.4 requires a diagnostic for the deprecated
  * DPI spec string and specifies the compatibility information it contains. */
-static void pform_check_deprecated_dpi_spec_(const struct vlltype&loc,
-					     const char*spec)
-{
-	  if (spec && strcmp(spec, "DPI") == 0) {
-		cerr << loc << ": warning: \"DPI\" is deprecated and should be replaced "
-			  "with \"DPI-C\". Use of the \"DPI-C\" string may require "
-			  "changes in the DPI application's C code. (IEEE 1800-2017/2023 35.5.4)."
-		     << endl;
-		warn_count += 1;
-	  }
-}
-
 /* IEEE 1800-2017/2023 10.9 Syntax 10-5 and Annex A.6.7.1 require at least
  * one member expression in an assignment pattern. Keep the memberless node
- * so parsing can recover, but diagnose the bare '{} form in the editions
- * that require a member. */
+ * so parsing can recover, but diagnose the replicated '{N{}} form. A plain
+ * memberless '{} is accepted for compatibility with stock UVM. */
 static void pform_check_empty_assignment_pattern_(const struct vlltype&loc)
 {
       if (generation_flag < GN_VER2017)
@@ -430,6 +418,18 @@ static void pform_check_empty_assignment_pattern_(const struct vlltype&loc)
       }
       yyerror(loc, "error: An assignment pattern must have at least one "
 	      "member (IEEE 1800-2017/2023 10.9).");
+}
+
+static void pform_check_deprecated_dpi_spec_(const struct vlltype&loc,
+					     const char*spec)
+{
+	  if (spec && strcmp(spec, "DPI") == 0) {
+		cerr << loc << ": warning: \"DPI\" is deprecated and should be replaced "
+			  "with \"DPI-C\". Use of the \"DPI-C\" string may require "
+			  "changes in the DPI application's C code. (IEEE 1800-2017/2023 35.5.4)."
+		     << endl;
+		warn_count += 1;
+	  }
 }
 
 /* IEEE 1800-2017/2023 35.4 requires every declaration of a linkage name
@@ -3738,8 +3738,7 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	$$ = tmp;
       }
   | K_LP '}'
-      { pform_check_empty_assignment_pattern_(@1);
-	PEAssignPattern*tmp = new PEAssignPattern;
+      { PEAssignPattern*tmp = new PEAssignPattern;
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
