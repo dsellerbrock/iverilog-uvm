@@ -7350,3 +7350,5 @@ issue4430_p_signed_nested_containers_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4430_p_signed_nested_containers_2023 normal,-g2023,-Iivltests,-s,t ivltests
 issue4130_automatic_container_formals_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4130_automatic_container_formals_2023 normal,-g2023,-Iivltests,-s,t ivltests
+issue4431_p_assoc_signed_queue_values_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4431_p_assoc_signed_queue_values_2023 normal,-g2023,-Iivltests,-s,t ivltests

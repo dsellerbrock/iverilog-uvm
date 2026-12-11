@@ -177,8 +177,12 @@ void __vpiDarrayVar::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
 				case vpiDecStrVal:
 				case vpiHexStrVal:
 				case vpiStringVal: {
+				      /* The queue value keeps its declared element
+					 signedness inside an associative array, the
+					 same as a direct queue (IEEE 1800-2017
+					 21.2.1.7; 2023 21.2.1.6; 6.11.3). */
 				      std::string text =
-					vvp_format_cobject_p(object_value);
+					vvp_format_cobject_p(object_value, 0, element_signed_);
 				      char*rbuf = (char*)need_result_buf(
 					text.size()+1, RBUF_VAL);
 				      strcpy(rbuf, text.c_str());
