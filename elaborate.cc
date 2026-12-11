@@ -61585,9 +61585,13 @@ static void elaborate_modport_export_tasks_(Design*des, NetScope*scope)
 			continue;
 		  }
 
+		  /* IEEE 1800-2017/2023 25.7: "The formal argument names in the
+		   * prototype shall be the same as the formal argument names in a
+		   * declaration." Compare the import prototype with the connected
+		   * provider's declaration, not just the stub's types. */
 		  if (prototype && !interface_modport_prototype_matches_method_(
 			*stub, des, prototype,
-			provider, provider_def, false, false, scope)) {
+			provider, provider_def, true, false, scope)) {
 			cerr << provider->get_fileline()
 			     << ": error: Exported modport task provider `"
 			     << provider->basename()
