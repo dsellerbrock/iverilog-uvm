@@ -3167,12 +3167,24 @@ static bool step_trace_enabled_(const char*scope_name);
  * parameterized by the queue type so that we can create the right
  * derived type of queue object.
  */
-template <class VVP_QUEUE> static vvp_queue*get_queue_object(vthread_t thr, vvp_net_t*net)
+template <class VVP_QUEUE> static vvp_queue*get_queue_object(vthread_t thr, vvp_net_t*net,
+                                                            vvp_context_t target=0)
 {
       vvp_fun_signal_object*obj = vvp_fun_as_signal_object(net->fun);
       assert(obj);
 
-      vvp_queue*queue = obj->get_object().peek<vvp_queue>();
+      /* A whole-variable store passes the frame it is writing, so the
+       * object comes from that activation instead of the read path. */
+      vvp_object_t current;
+      if (target) {
+	    vvp_fun_signal_object_aa*aa =
+		  dynamic_cast<vvp_fun_signal_object_aa*>(obj);
+	    current = aa ? aa->peek_object(target) : obj->get_object();
+      } else {
+	    current = obj->get_object();
+      }
+
+      vvp_queue*queue = current.peek<vvp_queue>();
       VVP_QUEUE*typed_queue = dynamic_cast<VVP_QUEUE*>(queue);
       if (typed_queue == 0) {
 	    /* Compile-progress fallback: queue variables can be touched by mixed
@@ -3193,7 +3205,8 @@ template <class VVP_QUEUE> static vvp_queue*get_queue_object(vthread_t thr, vvp_
 	    queue->set_declared_container_layout(obj->default_container_layout());
 	    vvp_object_t val (queue);
 	    vvp_net_ptr_t ptr (net, 0);
-	    vvp_send_object(ptr, val, ensure_write_context_(thr, "queue-init"));
+	    vvp_send_object(ptr, val, target ? target
+					  : ensure_write_context_(thr, "queue-init"));
 	    typed_queue = static_cast<VVP_QUEUE*>(queue);
       }
 
@@ -26263,6 +26276,44 @@ static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const ch
       vvp_send_object(vvp_net_ptr_t(net, 0), root, ensure_write_context_(thr, where));
 }
 
+/* Notify about an object this store already mutated in place, and deliver
+ * the wake-up to the same frame the store wrote. Re-peeking through
+ * peek_object() would read the staged caller activation again and rebind
+ * the write frame to the caller's object (see #4130). */
+static void notify_mutated_object_in_(vvp_net_t*net, const vvp_object_t&obj,
+                                      vvp_context_t context)
+{
+      if (obj.test_nil())
+            return;
+
+      obj.touch();
+      obj.notify_signal_aliases();
+      vvp_send_object(vvp_net_ptr_t(net, 0), obj, context);
+}
+
+/*
+ * Return the automatic frame a whole-variable container store must write.
+ * %alloc stages argument reads on the caller's activation, so the read
+ * path resolves a formal to the OUTER call. A store that mutates that
+ * object in place then corrupts the caller's formal, and the notify would
+ * rebind the new frame to it. Only a write frame that is a live activation
+ * of the destination signal's own scope qualifies; otherwise return 0 and
+ * keep the existing read-path behavior.
+ */
+static vvp_context_t store_target_context_(vthread_t thr, vvp_net_t*net)
+{
+      if (!(thr && thr->wt_context))
+            return 0;
+      vvp_fun_signal_object*fun = signal_object_fun_(net);
+      vvp_fun_signal_object_aa*aa =
+            fun ? dynamic_cast<vvp_fun_signal_object_aa*>(fun) : 0;
+      if (!aa || !aa->context_scope())
+            return 0;
+      if (!vthread_context_live_matches_scope(thr->wt_context, aa->context_scope()))
+            return 0;
+      return thr->wt_context;
+}
+
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
                                         const char*where)
@@ -39526,7 +39577,10 @@ static bool store_qobj(vthread_t thr, vvp_code_t cp, unsigned wid=0)
       (void)wid;
       vvp_net_t*net = cp->net;
 
-      vvp_queue*queue = get_queue_object<QTYPE>(thr, net);
+      /* Write the frame %alloc just pushed (the callee formal during a
+       * copy-in), not the caller activation the read path is staged to. */
+      const vvp_context_t target = store_target_context_(thr, net);
+      vvp_queue*queue = get_queue_object<QTYPE>(thr, net, target);
       assert(queue);
 	/* The queue object is the storage owned by the destination variable.
 	 * Whole-container assignment copies the source value and its passive
@@ -39552,7 +39606,10 @@ static bool store_qobj(vthread_t thr, vvp_code_t cp, unsigned wid=0)
 		  src_container->copy_passive_value_metadata_to(queue);
       }
       queue->set_declared_container_layout(destination_layout);
-      notify_mutated_object_signal_(thr, net, "store-qobj");
+      if (target)
+            notify_mutated_object_in_(net, vvp_object_t(queue), target);
+      else
+            notify_mutated_object_signal_(thr, net, "store-qobj");
 
       return true;
 }
