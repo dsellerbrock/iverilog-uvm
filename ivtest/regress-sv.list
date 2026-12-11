@@ -7358,3 +7358,5 @@ issue4411_randc_scalar_ceiling_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4411_randc_scalar_ceiling_2023 normal,-g2023,-Iivltests,-s,t ivltests
 issue4412_randc_wide_fixed_struct_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4412_randc_wide_fixed_struct_2023 normal,-g2023,-Iivltests,-s,t ivltests
+issue4413_randc_wide_variable_containers_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4413_randc_wide_variable_containers_2023 normal,-g2023,-Iivltests,-s,t ivltests

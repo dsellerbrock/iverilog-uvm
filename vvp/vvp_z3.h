@@ -49,6 +49,9 @@ struct vvp_z3_object_s {
 
 // Reject unsupported cyclic storage before prefill mutates any participant.
 bool vvp_z3_graph_history_supported(const std::vector<vvp_z3_object_s>&objects);
+// Check variable-size container elements after their realized size is known.
+bool vvp_z3_graph_randc_containers_supported(
+      const std::vector<vvp_z3_object_s>&objects);
 bool vvp_z3_randomize_graph(const std::vector<vvp_z3_object_s>&objects);
 
 struct vvp_z3_plan_item_s {

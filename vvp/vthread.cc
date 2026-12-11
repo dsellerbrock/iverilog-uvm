@@ -6659,7 +6659,12 @@ static bool randomize_solve_(randomize_graph_session_t&session,
       std::set<vvp_cobject*> reachable;
       randomize_reachable_(vvp_object_t(cobj), sel, reachable);
       session.release_unreachable(reachable);
-      return true;
+      std::vector<vvp_z3_object_s> retained;
+      for (const auto&scope : session.solve_objects)
+            if (reachable.count(scope.object)
+                || scope.object->get_defn()->is_struct_type())
+                  retained.push_back(scope);
+      return vvp_z3_graph_randc_containers_supported(retained);
 }
 
 /* Retain the actual successful participants before the transaction journal
@@ -6700,7 +6705,13 @@ static bool randomize_staged_finish_(vthread_t thr, bool success,
             randomize_reachable_(call.root, call.explicit_selection
                                  ? &call.selection : nullptr, reachable);
             state->session.release_unreachable(reachable);
-            success = state->session.commit();
+            std::vector<vvp_z3_object_s> retained;
+            for (const auto&scope : state->session.solve_objects)
+                  if (reachable.count(scope.object)
+                      || scope.object->get_defn()->is_struct_type())
+                        retained.push_back(scope);
+            success = vvp_z3_graph_randc_containers_supported(retained)
+                  && state->session.commit();
       }
       if (!success) state->session.rollback(!keep_rng_advance);
       randomize_callbacks_solved_(thr, call.root.peek<vvp_cobject>(),
