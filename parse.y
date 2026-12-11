@@ -10432,6 +10432,12 @@ sva_multiclock_seq
 	p->op_type = 0;
 	delete $3;
 	$$ = p; }
+  /* IEEE 1800-2017/2023 16.13.2 and 16.13.3: parentheses are transparent
+     around a multiclocked subsequence. `((x ##1 @(d) y))' is the same
+     sequence with redundant grouping, so reuse the inner carrier and keep
+     its clocks and delays. */
+  | '(' sva_multiclock_seq ')'
+      { $$ = $2; }
   ;
 
 /* M9-7 residual: any further clock changes after the first boundary

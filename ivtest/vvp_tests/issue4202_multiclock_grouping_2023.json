@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4202_multiclock_grouping_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4202_multiclock_grouping"
+}
