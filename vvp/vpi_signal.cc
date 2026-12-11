@@ -1513,6 +1513,48 @@ vpiHandle vpip_wrap_refobj(vpiHandle formal)
       return refobj;
 }
 
+/* The 1800-2005 and 1800-2009 compatibility modes report a class
+   virtual-interface declaration as a reference object (Table 36-10 rows
+   8-9). The declaration stays behind this view. */
+class __vpiDeclRefObj : public __vpiHandle {
+    public:
+      explicit __vpiDeclRefObj(vpiHandle decl) : decl_(decl) { }
+      int get_type_code(void) const override { return VPI_REF_OBJ_TYPE; }
+      int vpi_get(int code) override { return decl_->vpi_get(code); }
+      int64_t vpi_get64(int code) override { return decl_->vpi_get64(code); }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiType)
+		  return simple_set_rbuf_str("vpiRefObj");
+	    return decl_->vpi_get_str(code);
+      }
+      void vpi_get_value(p_vpi_value val) override
+      { val->format = vpiSuppressVal; }
+      vpiHandle vpi_put_value(p_vpi_value, int) override { return 0; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent || code == vpiScope)
+		  return decl_->vpi_handle(vpiScope);
+	    return decl_->vpi_handle(code);
+      }
+      vpiHandle vpi_iterate(int code) override
+      { return decl_->vpi_iterate(code); }
+
+    private:
+      vpiHandle decl_;
+};
+
+vpiHandle vpip_wrap_decl_refobj(vpiHandle decl)
+{
+      static std::map<vpiHandle, vpiHandle> refobjs;
+      if (!decl) return 0;
+      std::map<vpiHandle, vpiHandle>::iterator found = refobjs.find(decl);
+      if (found != refobjs.end()) return found->second;
+      vpiHandle refobj = new __vpiDeclRefObj(decl);
+      refobjs[decl] = refobj;
+      return refobj;
+}
+
 struct signal_reg : public __vpiSignal {
       inline signal_reg() { }
       int get_type_code(void) const override { return vpiReg; }

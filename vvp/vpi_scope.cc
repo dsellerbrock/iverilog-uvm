@@ -2208,6 +2208,13 @@ class vpiClassDefinition : public __vpiHandle {
 	    return make_subset_iterator_(vpiClassDefn, descendants);
       }
 
+    public:
+	/* The lexical virtual-interface declarations of this class
+	   definition (IEEE 1800-2017 37.30 detail 11). They have no
+	   instance binding; the 1800-2005/2009 modes expose them as
+	   reference objects (Table 36-10 rows 8-9). */
+      vpiHandle vif_declaration_iter();
+    private:
       __vpiScope*const decl_;
       const bool is_virtual_;
       vector<method_decl_t> methods_;
@@ -2215,6 +2222,8 @@ class vpiClassDefinition : public __vpiHandle {
       vector<vpiHandle> constraints_;
       unique_ptr<vpiClassExtends> extends_;
       set<vpiClassDefinition*> derived_;
+      vector<vpiHandle> vif_decl_handles_;
+      map<string, vpiHandle> vif_typespec_handles_;
 };
 
 vpiHandle vpiClassReference::vpi_handle(int code)
@@ -2248,6 +2257,57 @@ class __vpiClassVifDecl : public __vpiHandle {
     private:
       vpiScopeClass*scope_;
       const class_type*defn_;
+      unsigned prop_;
+      bool element_;
+      int index_;
+      vpiHandle typespec_;
+};
+
+/* A lexical virtual-interface declaration of a class definition. It
+ * carries the declaration identity only and cannot resolve an instance. */
+class __vpiClassVifDeclLex : public __vpiHandle {
+    public:
+      __vpiClassVifDeclLex(vpiClassDefinition*defn, const class_type*type,
+			   unsigned prop, bool element, int index,
+			   vpiHandle typespec)
+      : defn_(defn), type_(type), prop_(prop), element_(element),
+	index_(index), typespec_(typespec) { }
+      int get_type_code(void) const override { return vpiVirtualInterfaceVar; }
+      int vpi_get(int code) override
+      {
+	    switch (code) {
+		case vpiSize: return 64;
+		case vpiSigned: return 0;
+		case vpiIndex: return element_ ? index_ : vpiUndefined;
+		case vpiAutomatic: return 0;
+		default: return __vpiHandle::vpi_get(code);
+	    }
+      }
+      char* vpi_get_str(int code) override
+      {
+	    const std::string&nm = type_->property_name(prop_);
+	    if (code == vpiName)
+		  return simple_set_rbuf_str(nm.c_str());
+	    if (code == vpiFullName) {
+		  std::string full = defn_->vpi_get_str(vpiName);
+		  full += "." + nm;
+		  return simple_set_rbuf_str(full.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiTypespec) return typespec_;
+	    if (code == vpiScope || code == vpiParent)
+		  return defn_->vpi_handle(vpiScope);
+	    return __vpiHandle::vpi_handle(code);
+      }
+      void vpi_get_value(p_vpi_value val) override
+      { val->format = vpiSuppressVal; }
+      vpiHandle vpi_put_value(p_vpi_value, int) override { return 0; }
+    private:
+      vpiClassDefinition*const defn_;
+      const class_type*const type_;
       unsigned prop_;
       bool element_;
       int index_;
@@ -2452,6 +2512,75 @@ vpiHandle vpiScopeClass::class_vif_declaration_iter()
       for (unsigned idx = 0; idx < count; idx += 1)
 	    args[idx] = vif_decl_handles_[idx];
       return vpip_make_iterator(count, args, true);
+}
+
+/* The class_type that owns a lexical class definition is the one the
+ * enclosing scope registered under the class name during elaboration. */
+static const class_type* lexical_class_layout(__vpiScope*decl)
+{
+      if (!decl || !decl->scope) return nullptr;
+      auto found = decl->scope->classes.find(decl->scope_name());
+      return found == decl->scope->classes.end() ? nullptr : found->second;
+}
+
+vpiHandle vpiClassDefinition::vif_declaration_iter()
+{
+      if (vif_decl_handles_.empty()) {
+	    const class_type*type = lexical_class_layout(decl_);
+	    if (!type) return nullptr;
+	    for (unsigned idx = 0; idx < type->property_count(); idx += 1) {
+		  if (!type->property_is_virtual_interface(idx)) continue;
+		  vpiHandle typespec = type->property_typespec(idx);
+		  if (!typespec) {
+			const std::string&defname =
+			      type->property_interface_defname(idx);
+			const std::string&modport =
+			      type->property_interface_modport(idx);
+			if (!defname.empty()) {
+			      std::string key = defname;
+			      key += '\001';
+			      key += modport;
+			      auto found = vif_typespec_handles_.find(key);
+			      if (found != vif_typespec_handles_.end())
+				    typespec = found->second;
+			      else {
+				    typespec = vpip_make_interface_typespec(
+					  defname.c_str(),
+					  modport.empty() ? nullptr : modport.c_str());
+				    vif_typespec_handles_[key] = typespec;
+			      }
+			}
+		  }
+		  const std::vector<std::pair<int,int> >&dims =
+			type->property_dimensions(idx);
+		  if (dims.empty()) {
+			vif_decl_handles_.push_back(new __vpiClassVifDeclLex(
+			      this, type, idx, false, 0, typespec));
+			continue;
+		  }
+		  const int left = dims[0].first;
+		  const int right = dims[0].second;
+		  const int lo = left < right ? left : right;
+		  const int hi = left < right ? right : left;
+		  for (int index = lo; index <= hi; index += 1) {
+			vif_decl_handles_.push_back(new __vpiClassVifDeclLex(
+			      this, type, idx, true, index, typespec));
+			if (index == INT_MAX) break;
+		  }
+	    }
+      }
+      if (vif_decl_handles_.empty()) return nullptr;
+      unsigned count = vif_decl_handles_.size();
+      vpiHandle*args = static_cast<vpiHandle*>(calloc(count, sizeof(vpiHandle)));
+      for (unsigned idx = 0; idx < count; idx += 1)
+	    args[idx] = vif_decl_handles_[idx];
+      return vpip_make_iterator(count, args, true);
+}
+
+vpiHandle vpip_lexical_vif_iter(vpiHandle defn)
+{
+      auto*decl = dynamic_cast<vpiClassDefinition*>(defn);
+      return decl ? decl->vif_declaration_iter() : nullptr;
 }
 
 static vpiHandle class_definition_iter(__vpiScope*scope)
