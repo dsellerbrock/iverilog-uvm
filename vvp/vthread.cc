@@ -6584,6 +6584,15 @@ static bool randomize_prepare_graph_(randomize_graph_session_t&session,
       const randomize_solve_options_s*options)
 {
       if (!randomize_collect_graph_(session, cobj, sel, options)) return false;
+      /* A selected scalar randc leaf above the 64-bit ceiling cannot be
+         represented. Check the root before the size solve can allocate or
+         fill anything; a handle-array child may still be dropped by that
+         solve, so the rebuilt graph is checked again below. */
+      if (!session.solve_objects.empty()) {
+            std::vector<vvp_z3_object_s> root_only(1,
+                  session.solve_objects.front());
+            if (!vvp_z3_graph_history_supported(root_only)) return false;
+      }
       /* A rand dynamic array of class handles determines which child objects
        * participate in this call. Solve the root constraints first, while the
        * graph contains only the root, so a handle removed by the chosen size

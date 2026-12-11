@@ -19185,6 +19185,28 @@ bool vvp_z3_graph_history_supported(const vector<vvp_z3_object_s>&objects)
             }
             return false;
       };
+      /* IEEE 1800-2017/2023 18.4.2: the runtime keeps a selected scalar
+         randc leaf only up to the 64-bit ceiling. This applies to a lone
+         receiver too; without it an unconstrained 65-bit randc skips the
+         history picker, takes the ordinary prefill, and reports success.
+         Fixed arrays and containers are handled by the multi-owner
+         eligibility checks below. */
+      for (const auto&owner : objects) {
+            const class_type*type = owner.object->get_defn();
+            if (type->is_struct_type()) continue;
+            for (size_t pid = 0; pid < type->property_count(); ++pid) {
+                  if (!type->property_is_randc(pid)) continue;
+                  if (!rand_active_(type, owner.object, owner.selection(), pid))
+                        continue;
+                  if (!type->property_dimensions(pid).empty()
+                      || type->property_array_size(pid) != 1)
+                        continue;
+                  if (type->property_vec4_width(pid) > 64) {
+                        fprintf(stderr, "ERROR: global constraint sampling failed: a randc leaf exceeds the supported history representation.\n");
+                        return false;
+                  }
+            }
+      }
       unsigned class_owners = 0;
       for (const auto&owner : objects)
             if (!owner.object->get_defn()->is_struct_type()) ++class_owners;

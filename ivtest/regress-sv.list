@@ -7354,3 +7354,5 @@ issue4431_p_assoc_signed_queue_values_2017 normal,-g2017,-Iivltests,-s,t ivltest
 issue4431_p_assoc_signed_queue_values_2023 normal,-g2023,-Iivltests,-s,t ivltests
 issue4419_array_word_nba_edges_2017 normal,-g2017,-Iivltests,-s,t ivltests
 issue4419_array_word_nba_edges_2023 normal,-g2023,-Iivltests,-s,t ivltests
+issue4411_randc_scalar_ceiling_2017 normal,-g2017,-Iivltests,-s,t ivltests
+issue4411_randc_scalar_ceiling_2023 normal,-g2023,-Iivltests,-s,t ivltests
