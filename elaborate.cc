@@ -53040,12 +53040,18 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 	    constraint_ir_state_calls_ctx_ = save_state_calls;
 	    for (size_t idx = edges_before; idx < order_edges.size(); idx += 1)
 		  order_edges[idx].constraint = cit.first;
-	    if (!ir.empty()) {
-		  const auto decl = pclass->type->constraint_declarations.find(cit.first);
-		  const bool is_static = decl != pclass->type->constraint_declarations.end()
-			&& decl->second.is_static;
+	    const auto decl = pclass->type->constraint_declarations.find(cit.first);
+	    const bool is_static = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_static;
+	    const bool prototype = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_prototype;
+	    /* IEEE 1800-2017/2023 18.5.1: a constraint prototype with no body is
+	     * an implicit empty constraint block, so it is a real constraint.
+	     * Registering it keeps constraint_mode() resolvable and lets a derived
+	     * prototype replace the inherited constraint of the same name (§18.5.2).
+	     * A block that produced no IR for another reason stays unregistered. */
+	    if (!ir.empty() || prototype)
 		  add_constraint_ir(string(cit.first), ir, state_calls, is_static);
-	    }
       }
       constraint_order_edges_ctx_ = save_order_edges;
       constraint_order_check_cycles_(des, this, super_, pclass, order_edges);
