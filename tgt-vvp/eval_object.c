@@ -1807,6 +1807,12 @@ static int eval_object_ternary(ivl_expr_t expr)
 		      case IVL_VT_LOGIC:
 		      case IVL_VT_REAL:
 		      case IVL_VT_STRING:
+		      /* A nested container element also has the Table 7-1 empty
+			 default (IEEE 1800-2017/2023 11.4.11), so a dynamic array of
+			 queues merges exactly like a queue of queues and then converts
+			 the merged queue to the darray result. */
+		      case IVL_VT_QUEUE:
+		      case IVL_VT_DARRAY:
 			result_type = type;
 			to_darray = 1;
 			break;

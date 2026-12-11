@@ -7370,3 +7370,5 @@ issue4286_unnamed_genblk_hier_2017 CE,-g2017,-Iivltests,-s,top ivltests gold=iss
 issue4286_unnamed_genblk_hier_2023 CE,-g2023,-Iivltests,-s,top ivltests gold=issue4286_unnamed_genblk_hier.gold
 issue4368_variable_net_start_2017 normal,-g2017,-Iivltests,-s,tb ivltests gold=issue4368_variable_net_start.gold
 issue4368_variable_net_start_2023 normal,-g2023,-Iivltests,-s,tb ivltests gold=issue4368_variable_net_start.gold
+issue4173_darray_of_queues_ternary_2017 normal,-g2017,-Iivltests,-s,tb ivltests gold=issue4173_darray_of_queues_ternary.gold
+issue4173_darray_of_queues_ternary_2023 normal,-g2023,-Iivltests,-s,tb ivltests gold=issue4173_darray_of_queues_ternary.gold
