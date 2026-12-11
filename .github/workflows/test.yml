@@ -12,7 +12,10 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull-request runs may cancel their own older attempts. A main run must
+  # never be cancelled: the macOS jobs can queue for hours, so a push would
+  # otherwise hide the real result of the previous merge.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
