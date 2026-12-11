@@ -1193,6 +1193,10 @@ static void draw_property_vec4(ivl_expr_t expr)
       } else {
 	    draw_eval_object(base_expr);
       }
+      /* IEEE 1800-2017/2023 25.9: reading a component through a null virtual
+         interface is a fatal run-time error, not an x value. */
+      if (sig && ivl_type_is_interface(ivl_signal_net_type(sig)))
+	    fprintf(vvp_out, "    %%vif/nullcheck;\n");
       /* Unlike a null comparison, this guard precedes a property read.
          Diagnose it inside observer recipes, including called functions. */
       fprintf(vvp_out, "    %%test_nul/obj/prop;\n");

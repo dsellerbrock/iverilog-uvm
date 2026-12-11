@@ -7342,3 +7342,7 @@ issue4333_malformed_pattern_tail_2017 CE,-g2017 ivltests gold=issue4333_malforme
 issue4333_malformed_pattern_tail_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_tail.gold
 issue4202_multiclock_grouping_2017 normal,-g2017 ivltests gold=issue4202_multiclock_grouping.gold
 issue4202_multiclock_grouping_2023 normal,-g2023 ivltests gold=issue4202_multiclock_grouping.gold
+issue4129_null_vif_read_2017 RE,-g2017 ivltests gold=issue4129_null_vif_read.gold
+issue4129_null_vif_read_2023 RE,-g2023 ivltests gold=issue4129_null_vif_read.gold
+issue4129_null_vif_nba_write_2017 RE,-g2017 ivltests gold=issue4129_null_vif_nba_write.gold
+issue4129_null_vif_nba_write_2023 RE,-g2023 ivltests gold=issue4129_null_vif_nba_write.gold
