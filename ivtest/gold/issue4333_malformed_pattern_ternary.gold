@@ -1,0 +1,2 @@
+./ivltests/issue4333_malformed_pattern_ternary.sv:11: syntax error
+./ivltests/issue4333_malformed_pattern_ternary.sv:11: error: Malformed statement
