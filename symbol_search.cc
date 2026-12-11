@@ -34,6 +34,9 @@
 # include  "pform_types.h"
 # include  "ivl_assert.h"
 
+# include  <set>
+# include  <sstream>
+
 using namespace std;
 
 // The cache key must be the CONTENT of the query, never the address of
@@ -119,6 +122,16 @@ void check_package_unit_value(Design*des, const LineInfo&loc,
 
       perm_string package = enclosing_package_name_(use_scope);
       if (package.nil())
+	    return;
+
+      /* A checker body or a property expression can be elaborated more
+	 than once for one source reference. Report each reference once,
+	 like check_package_unit_subroutine_call() does, so the diagnostic
+	 count follows the source and not the elaboration count. */
+      static set<string> reported;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << name << '\x1f' << package;
+      if (!reported.insert(key.str()).second)
 	    return;
 
       // IEEE 1800-2017/2023 26.2. The binding survives in both modes so

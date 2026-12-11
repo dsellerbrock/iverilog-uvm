@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4360_severity_roles_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4360_severity_roles"],
+  "gold": "issue4360_severity_roles_2023"
+}

@@ -3440,6 +3440,8 @@ static void checker_free_finish_(Module*m)
 /* The checkers each package declares (IEEE 1800 17.3, #941). */
 static map<PPackage*, set<perm_string> > pform_package_checkers_;
 
+static void sva_flush_pending_static_assertions_();
+
 void pform_endmodule(const char*name, bool inside_celldefine,
                      Module::UCDriveType uc_drive_def)
 {
@@ -3487,6 +3489,7 @@ void pform_endmodule(const char*name, bool inside_celldefine,
 	   waiting for a clock. */
 	  if (!pform_cur_module.empty())
 		sva_resolve_late_disable_slots_(pform_cur_module.front());
+      sva_flush_pending_static_assertions_();
       pform_flush_pending_sampled_calls();
 
 	/* M9-SV2: retry any assert/assume/cover that named a property before
@@ -11073,6 +11076,9 @@ struct sva_clone_scope_t {
 
 
 static sva_clone_scope_t sva_clone_scope_;
+/* Set while a deferred module assertion is lowered at module end. Its names
+   must bind against the completed module, not the source position. */
+static bool sva_reloc_forward_static_ = false;
 static sva_clone_scope_t sva_clone_actual_scope_;
 
 static bool sva_scope_declares_name_(const LexicalScope*sc, perm_string name)
@@ -16208,7 +16214,9 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		    /* The checker is a compiler-generated module process and can
 		       be emitted before a later module-item declaration. Resolve
 		       its cloned operand against the completed module scope. */
-		  if (lookup) cp->set_lookup_scope(lookup);
+		  if (sva_reloc_forward_static_)
+			cp->reloc_lexical_pos_bind(false);
+		  else if (lookup) cp->set_lookup_scope(lookup);
 		  else cp->reloc_lexical_pos_bind(false);
 		  cp->set_sva_lookup_scope(id->path().sva_lookup_scope);
 		  cp->set_line(*e);
@@ -16222,7 +16230,9 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    PEIdent*cp = id->path().package
 		  ? new PEIdent(id->path().package, path, id->lexical_pos())
 		  : new PEIdent(path, id->lexical_pos());
-	    if (lookup) cp->set_lookup_scope(lookup);
+	    if (sva_reloc_forward_static_)
+		  cp->reloc_lexical_pos_bind(false);
+	    else if (lookup) cp->set_lookup_scope(lookup);
 	    else cp->reloc_lexical_pos_bind(false);
 	    cp->set_sva_lookup_scope(id->path().sva_lookup_scope);
 	    cp->set_line(*e);
@@ -18184,6 +18194,8 @@ static PExpr* sva_expand_sampled_let_(PECallFunction*call, bool&found);
 /* The global-clock binder retains the unwrapped operand for startup. */
 static const PECallFunction* sva_global_seed_call_ = nullptr;
 static PExpr* sva_global_seed_operand_ = nullptr;
+static PExpr* sva_global_seed_leaf_ = nullptr;
+static bool sva_global_seed_active_ = false;
 
 static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				   unsigned inst, unsigned&hist_idx,
@@ -19146,6 +19158,30 @@ static void sva_src_text_(std::ostream&out, const PExpr*e)
       e->dump(out);
 }
 
+/* A whole unpacked-array predicate is lowered only in the assertion
+   checker, after its array bounds are known and its sampled operands have
+   been replaced by generated arrays. The registration block has neither,
+   so cloning the raw predicate there re-elaborates an aggregate comparison
+   and fails. Such rows keep their source text, like locals and generated
+   checker names. */
+static bool sva_step_expr_has_uarray_(const PExpr*ce)
+{
+      PExpr*e = const_cast<PExpr*>(ce);
+      sva_uarray_operand_t op;
+      if (sva_uarray_operand_(e, op))
+	return true;
+      if (const PEUnary*un = dynamic_cast<const PEUnary*>(e))
+	return sva_step_expr_has_uarray_(un->get_expr());
+      if (const PEBinary*bin = dynamic_cast<const PEBinary*>(e))
+	return sva_step_expr_has_uarray_(bin->get_left())
+	    || sva_step_expr_has_uarray_(bin->get_right());
+      if (const PETernary*ter = dynamic_cast<const PETernary*>(e))
+	return sva_step_expr_has_uarray_(ter->get_cond())
+	    || sva_step_expr_has_uarray_(ter->get_true())
+	    || sva_step_expr_has_uarray_(ter->get_false());
+      return false;
+}
+
 static sva_step_expr_t sva_step_expr_(const PExpr*e,
 				      const std::map<perm_string,unsigned>*locals = 0)
 {
@@ -19160,6 +19196,25 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e,
 	   bound there. Keep the row's text for those. */
       bool reportable = !locals || !sva_expr_reads_lv_(const_cast<PExpr*>(e),
 						    *locals);
+      if (reportable && sva_step_expr_has_uarray_(e))
+	    reportable = false;
+      /* A sampled-value call exists only after the checker lowers it to
+	 history registers. Cloning the raw call into the registration
+	 block re-elaborates it as an ordinary system function, which either
+	 reports missing arguments or leaves an undefined runtime name. */
+      if (reportable && r.text.find('$') != std::string::npos) {
+	    static const char*const sampled[] = {
+		  "$past", "$rose", "$fell", "$stable", "$changed",
+		  "$sampled", "$past_gclk", "$rose_gclk", "$fell_gclk",
+		  "$stable_gclk", "$changed_gclk", "$rising_gclk",
+		  "$falling_gclk", "$steady_gclk", "$changing_gclk"
+	    };
+	    for (const char*name : sampled)
+		  if (r.text.find(name) != std::string::npos) {
+			reportable = false;
+			break;
+		  }
+      }
       if (reportable && r.text.find("_ivl_sva") != std::string::npos)
 	    reportable = false;
       r.expr = reportable ? e : 0;
@@ -21571,9 +21626,14 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      /* Global aliases use the operand's value after declaration
 			         initialization, before procedural time-zero writes. */
 			      PExpr*seed = sva_bit_(loc, 0);
-			      if (cf == sva_global_seed_call_) {
+			      PExpr*seed_src = nullptr;
+			      if (cf == sva_global_seed_call_)
+				    seed_src = sva_global_seed_operand_;
+			      else if (sva_global_seed_leaf_)
+				    seed_src = sva_global_seed_leaf_;
+			      if (seed_src) {
 				    delete seed;
-				    seed = sva_clone_expr_(sva_global_seed_operand_);
+				    seed = sva_clone_expr_(seed_src);
 				    if (is_rose || is_fell) {
 					  seed = new PEBinary('&', seed, sva_bit_(loc, 1));
 					  FILE_NAME(seed, loc);
@@ -22498,9 +22558,18 @@ static PExpr* pform_past_rebuild_operand_(
 	    return nc;
       }
 
+	/* A literal has the same value in every cycle. Giving it a history
+	   register would seed that register with zero instead of the literal
+	   and corrupt the first sampled value of an expression such as
+	   $past_gclk(d + 1). */
+      if (dynamic_cast<const PENumber*>(e))
+	    return sva_clone_expr_(const_cast<PExpr*>(e));
+
 	/* History leaf: synthesize $past(leaf) and lower it exactly like
 	   the ordinary call, so the prior value is the sample of the
-	   call's clocking event with the same width and type. */
+	   call's clocking event with the same width and type. The global
+	   seed must be this leaf's own declaration value, not the whole
+	   expression, or a decomposed operand starts from zero. */
       std::list<named_pexpr_t>past_args;
       named_pexpr_t arg0;
       arg0.parm = sva_clone_expr_(const_cast<PExpr*>(e));
@@ -22515,9 +22584,13 @@ static PExpr* pform_past_rebuild_operand_(
 	    live_operands += 1;
 	    return nullptr;
       }
+      PExpr*outer_seed_leaf = sva_global_seed_leaf_;
+      if (sva_global_seed_active_)
+	    sva_global_seed_leaf_ = arg0.parm;
       PExpr*history = sva_rewrite_sampled_(pending.loc, source, inst,
 					   hist_idx, pre, post, init, true,
 					   reactive_past_offset);
+      sva_global_seed_leaf_ = outer_seed_leaf;
       if (source != past && history != source)
 	    delete source;
       if (!history || history == source) {
@@ -23327,9 +23400,12 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
       std::vector<Statement*> pre, post, init;
 	sva_sampled_names_t sampled;
 	unsigned live_operands = 0;
+	bool outer_seed_active = sva_global_seed_active_;
+	sva_global_seed_active_ = global_seed;
 	pform_capture_procedural_sampled_(pending, inst, hist_idx,
 					  pre, post, init, sampled,
 					  live_operands, ev, 0, global_seed);
+	sva_global_seed_active_ = outer_seed_active;
 	if (live_operands != 0) {
 	      cerr << loc << ": sorry: procedural sampled-value expression has "
 		   << live_operands
@@ -44611,6 +44687,131 @@ Statement* pform_sva_static_always_assertion(Statement*body)
       return sva_assign_(loc, sva_proc_static_reg_(loc, pid), sva_bit_(loc, 1));
 }
 
+/* Module items are order independent (IEEE 1800-2023 3.2). A module-scope
+   assertion can name a signal declared later in the module, but the checker
+   is synthesized while parsing, before that declaration exists. Park such
+   assertions until the module ends, when every declaration is visible. */
+struct sva_pending_static_assertion_t {
+      struct vlltype loc;
+      sva_property_t*prop;
+      Statement*fail_stmt;
+      Statement*pass_stmt;
+      int kind;
+      perm_string label;
+      LexicalScope*scope;
+};
+static bool sva_static_expr_needs_defer_(const PExpr*ce)
+{
+      PExpr*e = const_cast<PExpr*>(ce);
+      /* A named property/sequence has its own deferred resolution and may
+	 name later property declarations. It is not a signal reference. */
+      if (dynamic_cast<const PESvaActual*>(e)) return false;
+      if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
+	    if (id->path().package || id->path().name.empty()) return false;
+	    /* A lone identifier is a named property/sequence (whose forward
+	       reference already resolves late) or a plain signal. Deferring
+	       it would reorder the assertion and is not needed. */
+	    if (id->path().name.size() == 1
+		&& id->path().name.front().index.empty())
+		  return false;
+	    perm_string property_name;
+	    std::map<sva_scoped_name_t, sva_property_t*>::iterator pit;
+	    if (sva_named_property_ref_(id, property_name, pit)
+		&& pit != sva_module_properties.end() && pit->second)
+		  return false;
+	    const name_component_t&head = id->path().name.front();
+	    if (head.local_scope || head.name == THIS_TOKEN
+		|| head.name == SUPER_TOKEN) return false;
+	    return pform_get_wire_in_scope(head.name) == nullptr;
+      }
+      if (const PECallFunction*call = dynamic_cast<const PECallFunction*>(e)) {
+	    for (const named_pexpr_t&arg : call->get_parms())
+		  if (arg.parm && sva_static_expr_needs_defer_(arg.parm))
+			return true;
+	    return false;
+      }
+      if (const PEBinary*bin = dynamic_cast<const PEBinary*>(e))
+	    return sva_static_expr_needs_defer_(bin->get_left())
+		  || sva_static_expr_needs_defer_(bin->get_right());
+      if (const PEBComp*cmp = dynamic_cast<const PEBComp*>(e))
+	    return sva_static_expr_needs_defer_(cmp->get_left())
+		  || sva_static_expr_needs_defer_(cmp->get_right());
+      if (const PEBLogic*log = dynamic_cast<const PEBLogic*>(e))
+	    return sva_static_expr_needs_defer_(log->get_left())
+		  || sva_static_expr_needs_defer_(log->get_right());
+      if (const PEUnary*un = dynamic_cast<const PEUnary*>(e))
+	    return sva_static_expr_needs_defer_(un->get_expr());
+      if (const PETernary*ter = dynamic_cast<const PETernary*>(e))
+	    return sva_static_expr_needs_defer_(ter->get_cond())
+		  || sva_static_expr_needs_defer_(ter->get_true())
+		  || sva_static_expr_needs_defer_(ter->get_false());
+      if (const PEPostSelect*sel = dynamic_cast<const PEPostSelect*>(e))
+	    return sva_static_expr_needs_defer_(sel->base());
+      if (const PECastSize*cs = dynamic_cast<const PECastSize*>(e))
+	    return sva_static_expr_needs_defer_(cs->cast_base());
+      if (const PECastType*ct = dynamic_cast<const PECastType*>(e))
+	    return sva_static_expr_needs_defer_(ct->cast_base());
+      if (const PECastSign*csg = dynamic_cast<const PECastSign*>(e))
+	    return sva_static_expr_needs_defer_(csg->cast_base());
+      return false;
+}
+
+static bool sva_property_needs_defer_(sva_property_t*prop)
+{
+      if (!prop) return false;
+      /* Assertion locals are per-attempt variables, not module signals. */
+      if (!prop->local_names.empty()) return false;
+      auto steps_need = [](std::vector<sva_seq_step_t>*steps) {
+	    if (!steps) return false;
+	    for (sva_seq_step_t&step : *steps)
+		  if (step.expr && sva_static_expr_needs_defer_(step.expr))
+			return true;
+	    return false;
+      };
+      return steps_need(prop->antecedent) || steps_need(prop->seq)
+	  || (prop->disable_iff_expr
+	      && sva_static_expr_needs_defer_(prop->disable_iff_expr));
+}
+
+static std::vector<sva_pending_static_assertion_t> sva_pending_static_assertions_;
+
+static void sva_reloc_static_property_(sva_property_t*prop)
+{
+      if (!prop) return;
+      auto reloc_steps = [](std::vector<sva_seq_step_t>*steps) {
+	    if (!steps) return;
+	    for (sva_seq_step_t&step : *steps) {
+		  if (step.expr) step.expr->reloc_lexical_pos_bind(false);
+		  if (step.delay_lo_expr)
+			step.delay_lo_expr->reloc_lexical_pos_bind(false);
+		  if (step.delay_hi_expr)
+			step.delay_hi_expr->reloc_lexical_pos_bind(false);
+	    }
+      };
+      reloc_steps(prop->antecedent);
+      reloc_steps(prop->seq);
+      if (prop->disable_iff_expr)
+	    prop->disable_iff_expr->reloc_lexical_pos_bind(false);
+}
+
+static void sva_flush_pending_static_assertions_()
+{
+      if (sva_pending_static_assertions_.empty()) return;
+      std::vector<sva_pending_static_assertion_t> pending;
+      pending.swap(sva_pending_static_assertions_);
+      bool saved_reloc = sva_reloc_forward_static_;
+      sva_reloc_forward_static_ = true;
+      for (sva_pending_static_assertion_t&item : pending) {
+	    LexicalScope*saved = lexical_scope;
+	    lexical_scope = item.scope;
+	    sva_reloc_static_property_(item.prop);
+	    pform_make_assertion(item.loc, item.prop, item.fail_stmt,
+				 item.pass_stmt, item.kind, item.label);
+	    lexical_scope = saved;
+      }
+      sva_reloc_forward_static_ = saved_reloc;
+}
+
 /* A module item becomes a static assertion. A procedural concurrent
    assertion becomes the same checker, gated to start an attempt only for a
    matured pending instance, plus the statement that queues one where the
@@ -44621,6 +44822,22 @@ Statement* pform_sva_release_assertion(bool procedural)
       sva_held_assertion_.held = false;
       const struct vlltype loc = sva_held_assertion_.loc;
       if (!procedural) {
+	    if (!pform_module_is_checker() && !pform_cur_generate
+		&& sva_property_needs_defer_(sva_held_assertion_.prop)) {
+		  sva_pending_static_assertion_t item;
+		  item.loc = loc;
+		  item.prop = sva_held_assertion_.prop;
+		  item.fail_stmt = sva_held_assertion_.fail_stmt;
+		  item.pass_stmt = sva_held_assertion_.pass_stmt;
+		  item.kind = sva_held_assertion_.kind;
+		  item.label = sva_parser_assertion_label_;
+		  item.scope = lexical_scope;
+		  sva_pending_static_assertions_.push_back(item);
+		  sva_held_assertion_.prop = nullptr;
+		  sva_held_assertion_.fail_stmt = nullptr;
+		  sva_held_assertion_.pass_stmt = nullptr;
+		  return nullptr;
+	    }
 	    sva_check_checker_sequence_formal_abbrev_(loc,
 						      sva_held_assertion_.prop);
 	    sva_checker_items_t*items = sva_checker_keep_template_(loc);

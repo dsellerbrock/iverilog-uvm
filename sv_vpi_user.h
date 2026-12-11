@@ -75,6 +75,10 @@ EXTERN_C_START
 #define vpiPackedArrayVar   623
 #define vpiArrayVar         vpiRegArray
 #define vpiVirtualInterfaceVar 728
+/* Annex M alias: a virtual-interface declaration of a class typespec. */
+#define vpiInterfaceDecl      vpiVirtualInterfaceVar
+/* The reference-object view of a declaration (IEEE 1800 Annex L). */
+#define vpiRefObj             608
 
 /* M12-7: covergroup drill-down (Icarus extension — IEEE 1800 defines
  * no covergroup VPI object model; UCIS covers interchange). On a

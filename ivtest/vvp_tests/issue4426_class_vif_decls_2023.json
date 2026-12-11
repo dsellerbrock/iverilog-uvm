@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4426_class_vif_decls.sv",
+  "iverilog-args": ["-g2023"],
+  "vpi-modules": ["issue4426_class_vif_decls_2023"],
+  "vpi-sources": ["vpi/issue4426_class_vif_decls.c"],
+  "output-contains": ["PASSED"]
+}

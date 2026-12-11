@@ -1342,6 +1342,7 @@ sv_union4b		normal,-g2009		ivltests
 sv_unit1b		normal,-g2009,-DMACRO1=1,-DMACRO2=2,\
   ./ivltests/sv_unit1a.v			ivltests gold=sv_unit1b.gold
 sv_unit1c		normal,-g2009,-DMACRO1=1,-DMACRO2=2,-u,\
+  ./ivltests/sv_unit1a.v			ivltests gold=sv_unit1c.gold
 sv_unit2b		normal,-g2009,-u,\
   ./ivltests/sv_unit2a.v			ivltests gold=sv_unit2b.gold
 sv_unit3b		normal,-g2009,-u,\
@@ -1578,6 +1579,10 @@ sv_display_explicit_width_2017 normal,-g2017,-s,sv_display_explicit_width ivltes
 sv_display_explicit_width_2023 normal,-g2023,-s,sv_display_explicit_width ivltests gold=sv_const_string_format.gold
 issue4359_display_roles_2017 normal,-g2017,-s,issue4359_display_roles ivltests gold=issue4359_display_roles-vvp-stdout.gold
 issue4359_display_roles_2023 normal,-g2023,-s,issue4359_display_roles ivltests gold=issue4359_display_roles-vvp-stdout.gold
+issue4360_severity_roles_2017 normal,-g2017,-s,issue4360_severity_roles ivltests gold=issue4360_severity_roles-legacy-vvp-stdout.gold
+issue4360_severity_roles_2023 normal,-g2023,-s,issue4360_severity_roles ivltests gold=issue4360_severity_roles_2023-vvp-stdout.gold
+issue4360_fatal_offset_2017 RE,-g2017,-s,issue4360_fatal_offset ivltests gold=issue4360_fatal_offset-legacy-vvp-stdout.gold
+issue4360_fatal_offset_2023 RE,-g2023,-s,issue4360_fatal_offset ivltests gold=issue4360_fatal_offset_2023-vvp-stdout.gold
 sv_process_suspend_resume normal,-g2012 ivltests
 sv_process_resume_event_rearm normal,-g2017 ivltests gold=sv_process_resume_event_rearm.gold
 sv_process_resume_event_rearm_2023 normal,-g2023 ivltests gold=sv_process_resume_event_rearm.gold
@@ -1771,6 +1776,7 @@ sv_assert_select_preponed_sample normal,-g2012 ivltests
 sv_assert_packed_member_preponed_sample normal,-g2012 ivltests gold=sv_assert_packed_member_preponed_sample.gold
 sv_assert_preponed_resolved_net_strength normal,-g2012,-ssv_assert_preponed_resolved_net_strength ivltests gold=sv_assert_preponed_resolved_net_strength.gold
 sv_assert_net_uarray_preponed normal,-g2017,-ssv_assert_net_uarray_preponed ivltests gold=sv_assert_net_uarray_preponed.gold
+sv_assert_uarray_sampled_predicate normal,-g2017 ivltests gold=sv_assert_uarray_sampled_predicate.gold
 sv_clocking_itemless_static_event normal,-g2012,-ssv_clocking_itemless_static_event ivltests gold=sv_clocking_itemless_static_event.gold
 sv_clocking_itemless_vif_event normal,-g2012,-ssv_clocking_itemless_vif_event ivltests gold=sv_clocking_itemless_vif_event.gold
 sv_clocking_itemless_program_event normal,-g2012,-ssv_clocking_itemless_program_event ivltests gold=sv_clocking_itemless_program_event.gold
@@ -7306,8 +7312,8 @@ std_randomize_real_scope_2017_fail CE,-g2017 ivltests gold=std_randomize_real_sc
 issue4362_let_cycle_delay_2017 normal,-g2017,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
 issue4362_let_cycle_delay_2023 normal,-g2023,-gassertions,-s,issue4362_let_cycle_delay ivltests gold=issue4362_let_cycle_delay-vvp-stdout.gold
 issue4362_let_cycle_delay_actual_fail CE,-g2017,-gassertions ivltests gold=issue4362_let_cycle_delay_actual_fail.gold
-issue4414_empty_pattern_2017 CE,-g2017 ivltests gold=issue4414_empty_pattern_2017.gold
-issue4414_empty_pattern_2023 CE,-g2023 ivltests gold=issue4414_empty_pattern_2023.gold
+issue4414_empty_pattern_2017 normal,-g2017,-s,top ivltests gold=issue4414_empty_pattern_2017.gold
+issue4414_empty_pattern_2023 normal,-g2023,-s,top ivltests gold=issue4414_empty_pattern_2023.gold
 issue4414_pattern_controls_2017 normal,-g2017,-s,top ivltests
 issue4414_pattern_controls_2023 normal,-g2023,-s,top ivltests
 issue4414_empty_pattern_unsafe normal,-g2017,-gcommercial-unsafe,-s,top ivltests gold=issue4414_empty_pattern_unsafe.gold

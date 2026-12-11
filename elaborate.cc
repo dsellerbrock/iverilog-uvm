@@ -20325,7 +20325,19 @@ void NetEvent::validate_sva_disable_clock(Design*des, NetScope*scope,
 static bool display_role_task_(const char*name)
 {
       if (!name || name[0] != '$') return false;
+      /* A deferred immediate assertion report replays its source $display or
+       * $error action as a plain VPI call, so the action actuals carry the
+       * same per-argument roles. The target slices them past the control
+       * arguments (IEEE 1800-2017/2023 16.4.2). */
+      if (strcmp(name, "$ivl_deferred_enqueue") == 0
+          || strcmp(name, "$ivl_deferred_final_enqueue") == 0)
+            return true;
       const char*stem = name + 1;
+      /* IEEE 1800-2017/2023 20.10: the severity tasks take the same display
+       * arguments. Check them before the file-variant 'f' prefix. */
+      if (strcmp(stem, "info") == 0 || strcmp(stem, "warning") == 0
+          || strcmp(stem, "error") == 0 || strcmp(stem, "fatal") == 0)
+            return true;
       if (*stem == 'f') stem += 1;
       size_t len;
       if (strncmp(stem, "display", 7) == 0) len = 7;
@@ -20556,12 +20568,28 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			   ordinary numeric-value treatment. */
 			bool parameter_string = false;
 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm)) {
-			  symbol_search_results sr;
-			  parameter_string =
-				symbol_search(id, des, scope, id->path(),
-					      id->lexical_pos(), &sr)
-				&& sr.type
-				&& sr.type->base_type() == IVL_VT_STRING;
+			  const pform_scoped_name_t&path = id->path();
+			  /* Only look up a plain local name that is a parameter.
+			     symbol_search reports diagnostics for invalid
+			     hierarchical or indexed names, and an ordinary display
+			     argument must not gain an extra error from this
+			     type probe. */
+			  if (path.name.size() == 1
+			      && path.name.front().index.empty()) {
+			    perm_string pname = path.name.front().name;
+			    for (NetScope*cur = scope; cur; cur = cur->parent()) {
+				  if (cur->parameters.find(pname)
+				      == cur->parameters.end())
+					continue;
+				  symbol_search_results sr;
+				  parameter_string =
+					symbol_search(id, des, scope, path,
+						      id->lexical_pos(), &sr)
+					&& sr.type
+					&& sr.type->base_type() == IVL_VT_STRING;
+				  break;
+			    }
+			  }
 			}
 			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
 			if (parameter_string && ce && ce->value().is_string()) {
@@ -20807,6 +20835,13 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 		  NetEConst*finish_number = new NetEConst(verinum((uint64_t)1, 32));
 		  finish_number->set_line(*this);
 		  eparms.insert(eparms.begin(), finish_number);
+		  if (display_roles && !roles.empty()) {
+			/* The inserted finish number takes the first role slot.
+			 * This compatibility path deliberately keeps formatting
+			 * the string-first message, so its role is a format. */
+			roles.insert(roles.begin(), 'v');
+			roles[1] = 'f';
+		  }
 	    }
       }
 

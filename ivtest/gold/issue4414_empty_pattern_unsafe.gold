@@ -1,3 +1,2 @@
-./ivltests/issue4414_empty_pattern_unsafe.v:10: warning: An assignment pattern must have at least one member (IEEE 1800-2017/2023 10.9); accepted only under -gcommercial-unsafe.
 PASSED
-./ivltests/issue4414_empty_pattern_unsafe.v:16: $finish called at 0 (1s)
+./ivltests/issue4414_empty_pattern_unsafe.v:15: $finish called at 0 (1s)
