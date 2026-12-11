@@ -1,0 +1,2 @@
+./ivltests/issue4085_covergroup_block_event_bad_2023.v:12: error: Block event target `C::t` is not a static method; a qualified block event can only name a static class method.
+1 error(s) during elaboration.

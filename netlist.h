@@ -1344,6 +1344,11 @@ class NetBaseDef {
 
       void set_proc(NetProc*p);
 
+	// Replace an already-set body. Qualified class-method block events
+	// (IEEE 1800-2017/2023 19.3) bind their sample calls after the body
+	// has been elaborated; the new tree owns the old body.
+      void replace_proc(NetProc*p);
+
 	// Target emission has copied the complete procedural definition. Release
 	// the elaborated body while keeping the signature and scope metadata.
       void release_proc();

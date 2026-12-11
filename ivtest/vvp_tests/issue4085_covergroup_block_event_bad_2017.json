@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4085_covergroup_block_event_bad.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4085_covergroup_block_event_bad"],
+  "gold": "issue4085_covergroup_block_event_bad"
+}
