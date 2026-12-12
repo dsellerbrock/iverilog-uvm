@@ -14811,9 +14811,16 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    if (const PETypename*type_expr = dynamic_cast<PETypename*>(expr)) {
 		  ivl_type_t data_type = type_expr->get_type()->elaborate_type(des, scope);
 		  ivl_assert(*this, data_type);
+		    /* A real is a C double and a shortreal a C float (IEEE
+		       1800-2017/2023 6.12); $realtobits and $shortrealtobits give
+		       their only defined bit sizes of 64 and 32 (20.5). */
+		  if (data_type == &netreal_t::type_shortreal)
+			use_width = 32;
+		  else if (data_type == &netreal_t::type_real)
+			use_width = 64;
 		    /* 20.6.2: the number of data bits of a fixed-size type,
 		       including unpacked structs and arrays of them. */
-		  if (dynamic_cast<const netclass_t*>(data_type)
+		  else if (dynamic_cast<const netclass_t*>(data_type)
 		      || type_has_unpacked_union_(data_type)
 		      || !fixed_bitstream_width_(data_type, use_width)) {
 			use_width = 0;
@@ -14835,6 +14842,22 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 			      cast_expr->resolve_target_type(des, scope);
 			if (!fixed_bitstream_width_(cast_type, use_width))
 			      use_width = expr->expr_width();
+		  } else if (expr->expr_type() == IVL_VT_REAL) {
+			/* A real expression is a C double. A shortreal variable is
+			   stored at binary32 precision, so its $bits is 32. */
+			use_width = 64;
+			const PEIdent*id = dynamic_cast<const PEIdent*>(expr);
+			if (id && !(flags & NEED_CONST)) {
+			      symbol_search_results sr;
+			      if (symbol_search(id, des, scope, id->path(),
+					id->lexical_pos(), &sr) && sr.net) {
+				    ivl_type_t arg_type = sr.net->net_type();
+				    if (arg_type == &netreal_t::type_shortreal)
+					  use_width = 32;
+				    else if (arg_type == &netreal_t::type_real)
+					  use_width = 64;
+			      }
+			}
 		  } else {
 			use_width = expr->expr_width();
 			  /* ponytail: only a plain identifier or member path is
