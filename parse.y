@@ -14159,7 +14159,19 @@ expression
 	$$ = tmp;
       }
   | expression K_NAND attribute_list_opt expression
-      { if (gn_icarus_misc_flag) {
+      { if (generation_flag >= GN_VER2017 && !gn_commercial_unsafe_flag) {
+	      /* Annex A.8.6 lists ~& in unary_operator only, never in
+		 binary_operator (IEEE 1800-2017/2023 11.4.8). */
+	      yyerror(@2, "error: The binary NAND operator is not a "
+			  "SystemVerilog operator (IEEE 1800-2017/2023 "
+			  "A.8.6, 11.4.8). Use the unary reduction ~&, or "
+			  "-gcommercial-unsafe for the Icarus Verilog extension.");
+	      $$ = 0;
+	} else if (gn_icarus_misc_flag) {
+	      if (gn_commercial_unsafe_flag)
+		yywarn(@2, "warning: The binary NAND operator is an "
+		       "Icarus Verilog extension; accepted only under "
+		       "-gcommercial-unsafe.");
 	      PEBinary*tmp = new PEBinary('A', $1, $4);
 	      FILE_NAME(tmp, @2);
 	      $$ = tmp;
@@ -14171,7 +14183,17 @@ expression
 	}
       }
   | expression K_NOR attribute_list_opt expression
-      { if (gn_icarus_misc_flag) {
+      { if (generation_flag >= GN_VER2017 && !gn_commercial_unsafe_flag) {
+	      yyerror(@2, "error: The binary NOR operator is not a "
+			  "SystemVerilog operator (IEEE 1800-2017/2023 "
+			  "A.8.6, 11.4.8). Use the unary reduction ~|, or "
+			  "-gcommercial-unsafe for the Icarus Verilog extension.");
+	      $$ = 0;
+	} else if (gn_icarus_misc_flag) {
+	      if (gn_commercial_unsafe_flag)
+		yywarn(@2, "warning: The binary NOR operator is an "
+		       "Icarus Verilog extension; accepted only under "
+		       "-gcommercial-unsafe.");
 	      PEBinary*tmp = new PEBinary('O', $1, $4);
 	      FILE_NAME(tmp, @2);
 	      $$ = tmp;

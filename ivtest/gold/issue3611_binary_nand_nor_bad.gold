@@ -1,0 +1,2 @@
+./ivltests/issue3611_binary_nand_nor_bad.sv:11: error: The binary NAND operator is not a SystemVerilog operator (IEEE 1800-2017/2023 A.8.6, 11.4.8). Use the unary reduction ~&, or -gcommercial-unsafe for the Icarus Verilog extension.
+./ivltests/issue3611_binary_nand_nor_bad.sv:12: error: The binary NOR operator is not a SystemVerilog operator (IEEE 1800-2017/2023 A.8.6, 11.4.8). Use the unary reduction ~|, or -gcommercial-unsafe for the Icarus Verilog extension.

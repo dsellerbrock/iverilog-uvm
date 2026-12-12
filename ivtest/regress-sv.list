@@ -7388,3 +7388,7 @@ issue4304_pkg_checker_decl_2017 normal,-g2017,-s,issue4304_pkg_checker_decl ivlt
 issue4304_pkg_checker_decl_2023 normal,-g2023,-s,issue4304_pkg_checker_decl ivltests gold=issue4304_pkg_checker_decl.gold
 issue3709_real_bits_2017 normal,-g2017,-s,issue3709_real_bits ivltests gold=issue3709_real_bits.gold
 issue3709_real_bits_2023 normal,-g2023,-s,issue3709_real_bits ivltests gold=issue3709_real_bits.gold
+issue3611_binary_nand_nor_2017 normal,-g2017,-gcommercial-unsafe,-s,issue3611_binary_nand_nor ivltests gold=issue3611_binary_nand_nor.gold
+issue3611_binary_nand_nor_bad_2017 CE,-g2017 ivltests gold=issue3611_binary_nand_nor_bad.gold
+issue3611_binary_nand_nor_2023 normal,-g2023,-gcommercial-unsafe,-s,issue3611_binary_nand_nor ivltests gold=issue3611_binary_nand_nor.gold
+issue3611_binary_nand_nor_bad_2023 CE,-g2023 ivltests gold=issue3611_binary_nand_nor_bad.gold
