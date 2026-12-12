@@ -11635,7 +11635,12 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 	      $$ = 0;
 	}
       }
-  | assert_or_assume '(' expression ')' statement_or_null K_else statement_or_null
+  /* IEEE 1800-2017/2023 16.3 Syntax 16-1 and Annex A.6.3: when an
+     action_block carries an else, its optional pass statement must be a
+     real statement, not a null `;'. A null pass followed by else is not
+     in the grammar, and `if (c) assert (x); else ...' binds the else to
+     the enclosing if. */
+  | assert_or_assume '(' expression ')' statement K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
 	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, $7);
