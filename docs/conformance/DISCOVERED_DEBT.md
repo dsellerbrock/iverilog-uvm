@@ -5082,22 +5082,37 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   a leading packed index is a constant x/z value; the defined-index cases and
   the #4287 whole-element read are unchanged.
 
-### DD-159 — bit select and run-time x index still read a defined element
+### DD-159 — bit select of a constant x/z indexed packed element
 
 - **Discovered while working:** #4510.
 - **Observation:** With `logic [1:0][7:0] pk = 16'h1234`, `pk[1'bx][3]`
-  prints `0` (bit 3 of element 0) instead of `x`, and `i = 1'bx;
-  pk[i][7:4]` prints `0011` instead of `xxxx`. The part-select fix for a
-  constant x/z index does not cover the bit-select path or a run-time index
-  whose value is x.
-- **File/function:** `PEIdent::elaborate_expr_net_bit_` and the run-time
-  packed-offset path in `elab_expr.cc`; both still fold the select to element
-  0.
+  printed `0` (bit 3 of element 0) instead of `x`.
+- **File/function:** `PEIdent::elaborate_expr_net_bit_` in `elab_expr.cc`.
 - **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
-- **Evidence:** direct `-g2012` run of the #4510 probe on the batch head.
+- **Evidence:** direct `-g2012` run of the #4512 probe before the fix.
 - **Reproducer status:** confirmed.
-- **Triage status:** untriaged; filed separately so this cycle stays on the
-  part-select defect.
+- **Triage status:** Fixed by #4512. The bit-select path now returns an
+  undefined bit (zero for a 2-state net) when a leading packed index is a
+  constant x/z value; defined indices and the whole-element read are
+  unchanged. The run-time index case moved to DD-160.
+
+### DD-160 — run-time x/z packed index reads element 0
+
+- **Discovered while working:** #4511, #4512.
+- **Observation:** With `logic [7:0] v = 8'h34; int j = 1'bx;`, `v[j]`
+  prints `0` (bit 0 of the vector) instead of `x`. The same happens below a
+  packed element: `pk[j][7:4]` prints `0011` and `pk[j][2]` prints `1`, both
+  values of element 0. Defined run-time indices are correct.
+- **File/function:** the computed packed-offset path in `elab_expr.cc`
+  (`collapse_packed_base`, `normalize_variable_bit_base`) and the vvp
+  packed-select lowering; the x is lost while the offset is built.
+- **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
+- **Evidence:** direct `-g2012` run of the #4511 and #4512 probes on the
+  batch head.
+- **Reproducer status:** confirmed.
+- **Triage status:** untriaged. It is broader than the packed-element
+  family: it affects a plain packed vector as well. It is not the same root
+  cause as DD-159, so #4511 stays open for it.
 
 ### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
 

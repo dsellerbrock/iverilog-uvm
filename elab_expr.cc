@@ -33867,6 +33867,38 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
       if (!rc)
 	    return 0;
 
+	/* IEEE 1800-2017/2023 11.5.1: a constant x/z leading packed index
+	   selects an undefined element, so a bit select of that element is
+	   undefined too (0 for a 2-state net). calculate_packed_indices_()
+	   folds such an index through eval_as_long(), which reads it as 0,
+	   so the select would otherwise read a defined bit of element 0.
+	   The selected index itself is checked by the constant-x arm below. */
+      if (!prefix_indices.empty()) {
+	    const std::list<index_component_t>&indices = path_.back().index;
+	    size_t skip = net->sig()->unpacked_dimensions();
+	    size_t pos = 0;
+	    bool undefined_element = false;
+	    for (const index_component_t&index : indices) {
+		  if ((pos + 1) >= indices.size()) break;
+		  pos += 1;
+		  if (pos <= skip) continue;
+		  if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		  NetExpr*index_expr = elab_and_eval(des, scope, index.msb, -1, need_const);
+		  const NetEConst*index_const =
+			dynamic_cast<const NetEConst*>(index_expr);
+		  undefined_element = index_const
+			&& !index_const->value().is_defined();
+		  delete index_expr;
+		  if (undefined_element) break;
+	    }
+	    if (undefined_element) {
+		  NetEConst*tmp = net->expr_type() == IVL_VT_BOOL
+			? make_const_0(1) : make_const_x(1);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
+      }
+
       const name_component_t&name_tail = path_.back();
       ivl_assert(*this, !name_tail.index.empty());
 
