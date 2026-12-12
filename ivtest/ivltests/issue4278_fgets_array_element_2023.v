@@ -1,0 +1,1 @@
+`include "ivltests/issue4278_fgets_array_element.sv"

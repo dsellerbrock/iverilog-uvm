@@ -7400,3 +7400,5 @@ issue3727_builtin_resource_ctor_2017 normal,-g2017,-s,issue3727_builtin_resource
 issue3727_builtin_resource_ctor_2023 normal,-g2023,-s,issue3727_builtin_resource_ctor ivltests gold=issue3727_builtin_resource_ctor.gold
 issue3696_queue_dollar_arithmetic_2017 normal,-g2017,-s,issue3696_regression ivltests gold=issue3696_queue_dollar_arithmetic.gold
 issue3696_queue_dollar_arithmetic_2023 normal,-g2023,-s,issue3696_regression ivltests gold=issue3696_queue_dollar_arithmetic.gold
+issue4278_fgets_array_element_2017 normal,-g2017,-s,t ivltests gold=issue4278_fgets_array_element.gold
+issue4278_fgets_array_element_2023 normal,-g2023,-s,t ivltests gold=issue4278_fgets_array_element.gold

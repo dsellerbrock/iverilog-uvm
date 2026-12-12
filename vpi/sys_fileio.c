@@ -348,7 +348,8 @@ static PLI_INT32 sys_fgets_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
 	    return 0;
       }
 
-      if (! is_variable(vpi_scan(argv))) {
+      vpiHandle _arg = vpi_scan(argv);
+      if (! (_arg && (is_variable(_arg) || vpi_get(vpiType, _arg) == vpiMemoryWord))) {
 	    vpi_printf("ERROR: %s:%d: ", vpi_get_str(vpiFile, callh),
 	               (int)vpi_get(vpiLineNo, callh));
 	    vpi_printf("%s's first argument must be a variable.\n", name);
@@ -426,7 +427,10 @@ static PLI_INT32 sys_fgets_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 	    return 0;
       }
 
-      if (vpi_get(vpiType, varh) == vpiStringVar) {
+      if (vpi_get(vpiType, varh) == vpiStringVar
+	  || (vpi_get(vpiType, varh) == vpiMemoryWord
+	      && vpi_get(vpiSize, varh) == 1)
+	  || vpi_get(vpiType, varh) == 7) {
 	    PLI_INT32 base_size = 1024;
 	    size_t txt_len;
 	    var_size = 0;
