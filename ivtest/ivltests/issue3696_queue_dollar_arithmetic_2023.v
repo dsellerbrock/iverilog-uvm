@@ -1,0 +1,1 @@
+`include "ivltests/issue3696_queue_dollar_arithmetic.sv"
