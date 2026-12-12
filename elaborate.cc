@@ -6268,7 +6268,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			    const NetNet*sig = esig->sig();
 			    if (sig && !esig->word_index()
 				&& sig->type() == NetNet::REG
-				&& sig->data_type() == IVL_VT_BOOL
+				&& (sig->data_type() == IVL_VT_BOOL
+				    || sig->data_type() == IVL_VT_LOGIC)
 				&& sig->vector_width() <= rval->vector_width())
 				  pad_select_whole_var = true;
 		      }
@@ -6347,9 +6348,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
-		 * packed two-state variable must deliver its value in the
-		 * time-zero Active region, even when the value is the
-		 * default 0 of an uninitialized variable. Mark the driver
+		 * packed variable, in either state domain, must deliver its
+		 * value in the time-zero Active region. Mark the driver
 		 * so the target keeps it and stages the preload delivery;
 		 * width, part offsets and drive strengths are unchanged. */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
@@ -6375,7 +6375,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			const NetNet*sig = esig->sig();
 			if (sig && !esig->word_index()
 			    && sig->type() == NetNet::REG
-			    && sig->data_type() == IVL_VT_BOOL
+			    && (sig->data_type() == IVL_VT_BOOL
+				|| sig->data_type() == IVL_VT_LOGIC)
 			    && sig->vector_width() <= rval->vector_width())
 			      driver->active_preload(true);
 		  }

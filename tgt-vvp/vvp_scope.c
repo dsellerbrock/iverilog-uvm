@@ -417,8 +417,8 @@ int can_elide_bufz(ivl_net_logic_t net, ivl_nexus_ptr_t nptr)
 	    return 0;
 
 	/* The driver of an undelayed assignment from a whole packed
-	   two-state variable stages a time-zero Active delivery
-	   (IEEE 1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
+	   variable stages a time-zero Active delivery (IEEE
+	   1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
       if (ivl_logic_active_preload(net))
 	    return 0;
 
@@ -2181,9 +2181,9 @@ static void draw_logic_in_scope(ivl_net_logic_t lptr)
 		if (can_elide_bufz(lptr, nptr))
 		      return;
 
-		  /* The undelayed two-state assignment driver stages its
-		     preload and delivers it in Active (IEEE 1800-2017/2023
-		     4.9.1, 9.4.2); it is a distinct functor type. */
+		  /* The undelayed assignment driver stages its preload and
+		     delivers it in Active (IEEE 1800-2017/2023 4.9.1,
+		     9.4.2); it is a distinct functor type. */
 		if (ivl_logic_active_preload(lptr))
 		      ltype = "BUFZT0";
 
