@@ -17580,7 +17580,13 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  event_subst[formal.name] = &event_controls.back();
 		  continue;
 	    }
-	    if (dynamic_cast<PESvaActual*>(parm) && !formal.sequence_type) {
+	    /* IEEE 1800-2017/2023 16.8: a formal with no data type and no
+       `sequence', `event' or `local input' declaration is an untyped
+       sequence formal, so its actual may be a sequence expression. */
+    const bool untyped_sequence = !formal.type && !formal.local_input
+	  && !formal.event_type;
+    if (dynamic_cast<PESvaActual*>(parm) && !formal.sequence_type
+	&& !untyped_sequence) {
 		  cerr << loc << ": error: sequence `" << nm << "' formal `"
 		       << formal.name << "' cannot take a temporal actual "
 		       << "(IEEE 1800-2017/2023 16.8.1)." << endl;

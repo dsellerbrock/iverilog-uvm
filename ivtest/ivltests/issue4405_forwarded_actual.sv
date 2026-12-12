@@ -13,6 +13,7 @@ module top;
   int n_relay = 0, n_relay_direct = 0;
   int n_build = 0, n_build_direct = 0;
   int n_missing = 0, n_missing_direct = 0;
+  int n_untyped = 0, n_untyped_named = 0, n_untyped_build = 0;
 
   generate
     if (1) begin : source
@@ -28,6 +29,13 @@ module top;
       sequence build(sequence x);
         wide(x ##1 b);
       endsequence
+      // An untyped formal is a sequence formal, so it takes the same actuals.
+      sequence untyped_relay(q);
+        q ##1 c;
+      endsequence
+      sequence untyped_build(x);
+        wide(x ##1 b);
+      endsequence
 
       // A delayed actual passed from a generate scope, and its direct
       // expansion.
@@ -41,6 +49,11 @@ module top;
       // The same calls with the suffix operand never asserted: no match.
       cp5: cover property (@(posedge clk) relay(a ##[1:2] d)) n_missing++;
       cp6: cover property (@(posedge clk) a ##[1:2] d ##1 c) n_missing_direct++;
+      // The same bindings to untyped formals, positional and named, plus a
+      // forwarded actual through an untyped formal.
+      cp7: cover property (@(posedge clk) untyped_relay(a ##[1:2] b)) n_untyped++;
+      cp8: cover property (@(posedge clk) untyped_relay(.q(a ##[1:2] b))) n_untyped_named++;
+      cp9: cover property (@(posedge clk) untyped_build(a)) n_untyped_build++;
     end
   endgenerate
 
@@ -50,12 +63,14 @@ module top;
     @(posedge clk) c <= 1;
     @(posedge clk) a <= 0;
     repeat (5) @(posedge clk);
-    $display("relay=%0d/%0d build=%0d/%0d missing=%0d/%0d",
+    $display("relay=%0d/%0d build=%0d/%0d missing=%0d/%0d untyped=%0d/%0d/%0d",
              n_relay, n_relay_direct, n_build, n_build_direct,
-             n_missing, n_missing_direct);
+             n_missing, n_missing_direct, n_untyped, n_untyped_named,
+             n_untyped_build);
     if (n_relay_direct == 4 && n_build_direct == 4
         && n_relay == n_relay_direct && n_build == n_build_direct
-        && n_missing == 0 && n_missing_direct == 0)
+        && n_missing == 0 && n_missing_direct == 0
+        && n_untyped == 4 && n_untyped_named == 4 && n_untyped_build == 4)
       $display("PASSED");
     else
       $display("FAILED");
