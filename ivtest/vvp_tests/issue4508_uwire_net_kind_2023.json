@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4508_uwire_net_kind.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue4508_uwire_net_kind_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue4508_uwire_net_kind.c"
+  ],
+  "gold": "issue4508_uwire_net_kind"
+}

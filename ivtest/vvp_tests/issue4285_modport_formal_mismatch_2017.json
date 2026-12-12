@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4285_modport_formal_mismatch.sv",
+  "iverilog-args": ["-g2017", "-Iivltests", "-s", "top"],
+  "gold": "issue4285_modport_formal_mismatch"
+}

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4419_array_word_nba_edges.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "t"],
+  "output-contains": ["PASSED"]
+}

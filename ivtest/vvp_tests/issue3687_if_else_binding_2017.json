@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3687_if_else_binding_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3687_if_else_binding"],
+  "gold": "issue3687_if_else_binding"
+}

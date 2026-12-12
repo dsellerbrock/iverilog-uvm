@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4431_p_assoc_signed_queue_values.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "t"],
+  "output-contains": ["PASSED"]
+}

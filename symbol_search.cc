@@ -897,6 +897,30 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 			res->scope_index_error = true;
 			return false;
 		  } else if (NetScope*chld = scope->child(path_item)) {
+		    /* IEEE 1800-2017/2023 27.6: an unnamed generate block has no
+		     * name usable in a source hierarchical name. genblk<n> exists
+		     * only for external interfaces (VPI), so a source path may
+		     * not descend through it. */
+		  if (chld->unnamed_generate() && gn_system_verilog()) {
+			/* One source reference can be elaborated more than once;
+			 * report each reference once (same pattern as the
+			 * package/unit checks above). */
+			static set<string> reported;
+			ostringstream key;
+			key << li->get_fileline() << '\x1f' << path_tail.name;
+			if (!reported.insert(key.str()).second) {
+			      res->scope_index_error = true;
+			      return false;
+			}
+			cerr << li->get_fileline() << ": error: `"
+			     << path_tail.name
+			     << "' names an unnamed generate block and cannot be"
+				" used in a hierarchical name (IEEE 1800-2017/2023 "
+				"27.6)." << endl;
+			des->errors += 1;
+			res->scope_index_error = true;
+			return false;
+		  }
 			path.push_back(path_tail);
 			res->scope = chld;
 			res->path_head = path;

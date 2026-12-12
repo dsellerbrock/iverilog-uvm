@@ -1024,6 +1024,35 @@ static char* vpi_container_arg_type_(ivl_expr_t expr)
       return 0;
 }
 
+/* A packed-struct value expression, used to give a conditional argument
+   of %p the member layout the frontend already checked for both arms. */
+static ivl_type_t packed_struct_arg_type_(ivl_expr_t expr)
+{
+      if (!expr)
+	    return 0;
+      ivl_type_t type = ivl_expr_net_type(expr);
+      if (!type && ivl_expr_type(expr) == IVL_EX_SIGNAL && ivl_expr_signal(expr))
+	    type = ivl_signal_net_type(ivl_expr_signal(expr));
+      if (type
+	  && (ivl_type_base(type) == IVL_VT_LOGIC
+	      || ivl_type_base(type) == IVL_VT_BOOL)
+	  && ivl_type_properties(type) > 0)
+	    return type;
+      return 0;
+}
+
+/* t-dll omits net_type from a TERNARY node. When both arms are the same
+   packed struct type, that shared type is the conditional's type (IEEE
+   1800-2023 11.4.11), so %p can print member names instead of a number. */
+static ivl_type_t ternary_packed_struct_arg_type_(ivl_expr_t expr)
+{
+      if (!expr || ivl_expr_type(expr) != IVL_EX_TERNARY)
+	    return 0;
+      ivl_type_t true_type = packed_struct_arg_type_(ivl_expr_oper2(expr));
+      ivl_type_t false_type = packed_struct_arg_type_(ivl_expr_oper3(expr));
+      return true_type && true_type == false_type ? true_type : 0;
+}
+
 static int expr_is_tagged_union_(ivl_expr_t expr)
 {
       ivl_type_t type = ivl_expr_net_type(expr);
@@ -2485,6 +2514,8 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		  ivl_type_t type = ivl_expr_net_type(expr);
 		  if (!type && ivl_expr_type(expr) == IVL_EX_SIGNAL)
 			type = ivl_signal_net_type(ivl_expr_signal(expr));
+		  if (!type)
+			type = ternary_packed_struct_arg_type_(expr);
 		  args[idx].packed_type = note_packed_expr_vartype(type, args[idx].vec_wid);
 		  vec4_stack_need += 1;
 		  buffer[0] = 0;

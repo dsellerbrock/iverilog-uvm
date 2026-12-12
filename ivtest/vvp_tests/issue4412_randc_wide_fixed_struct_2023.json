@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4412_randc_wide_fixed_struct.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "t"],
+  "output-contains": ["PASSED"]
+}

@@ -1784,6 +1784,12 @@ class NetScope : public Definitions, public Attrib {
       void is_auto(bool is_auto__) { is_auto_ = is_auto__; };
       bool is_auto() const { return is_auto_; };
 
+	/* Is this the scope of an unnamed generate block? Such a scope gets
+	   an implicit genblk<n> name for external (VPI) use only; IEEE
+	   1800-2017/2023 27.6 forbids source hierarchical names through it. */
+      void set_unnamed_generate() { unnamed_generate_ = true; }
+      bool unnamed_generate() const { return unnamed_generate_; }
+
 	/* Does any disable statement (including the break, continue and
 	   return flow controls lowered to disables) target this scope?
 	   A target needs its own threads so the disable can find them. */
@@ -2212,6 +2218,7 @@ class NetScope : public Definitions, public Attrib {
       unsigned lcounter_;
       bool need_const_func_, is_const_func_, is_auto_, auto_frame_, is_cell_, calls_stask_;
       bool is_disable_target_;
+      bool unnamed_generate_ = false;
       bool is_virtual_method_ = false;
       std::vector<class_method_t> class_methods_;
 
@@ -5517,6 +5524,13 @@ class NetSTask  : public NetProc {
       void set_pla_probe(unsigned arg, NetEEvent*event) { pla_probe_[arg] = event; }
       const NetEEvent* pla_probe(unsigned arg) const { return pla_probe_[arg]; }
 
+	/* A compiler-generated named-event triggered wait is an event
+	 * control (IEEE 1800-2017/2023 9.2.2.1, 9.4.2, 15.5.3), even though
+	 * it is lowered to a system task. Mark only that lowerer's task so
+	 * the process-delay checks see a definite event delay. */
+      void event_control(bool flag = true) { event_control_ = flag; }
+      bool is_event_control() const { return event_control_; }
+
 	/* IEEE 1800-2017/2023 21.2.1: for the $display/$write/$strobe/$monitor
 	 * families the source compiler classifies each actual as a format
 	 * literal ('f'), a string value or empty display slot ('s'), or an
@@ -5544,6 +5558,7 @@ class NetSTask  : public NetProc {
                                   bool nested_func = false) const override;
       virtual void nex_output(NexusSet&) override;
       virtual bool emit_proc(struct target_t*) const override;
+      virtual DelayType delay_type(bool print_delay=false) const override;
       virtual void dump(std::ostream&, unsigned ind) const override;
       virtual bool check_synth(ivl_process_type_t pr_type, const NetScope*scope) const override;
       virtual bool synth_async(Design*des, NetScope*scope,
@@ -5559,7 +5574,8 @@ class NetSTask  : public NetProc {
       std::vector<NetExpr*>parms_;
       NetAssign_*ref_output_;
       unsigned ref_output_arg_ = ~0U;
-      NetEEvent*pla_probe_[2] = {};
+            NetEEvent* pla_probe_[2] = {};
+      bool event_control_ = false;
       std::string display_roles_;
       std::vector<NetScope*>vif_methods_;
       bool assertion_action_ = false;

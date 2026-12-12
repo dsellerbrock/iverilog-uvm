@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4333_malformed_pattern_tail.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4333_malformed_pattern_tail"
+}

@@ -19185,6 +19185,27 @@ bool vvp_z3_graph_history_supported(const vector<vvp_z3_object_s>&objects)
             }
             return false;
       };
+      /* IEEE 1800-2017/2023 18.4.2: the runtime keeps a selected scalar
+         randc leaf only up to the 64-bit ceiling. This applies to a lone
+         receiver too; without it an unconstrained 65-bit randc skips the
+         history picker, takes the ordinary prefill, and reports success.
+         Fixed arrays and containers are handled by the multi-owner
+         eligibility checks below. */
+      for (const auto&owner : objects) {
+            const class_type*type = owner.object->get_defn();
+            if (type->is_struct_type() && type->is_union_type()) continue;
+            for (size_t pid = 0; pid < type->property_count(); ++pid) {
+                  if (!type->property_is_randc(pid)) continue;
+                  /* Fixed unpacked arrays of packed vectors (including [1])
+                     and scalar leaves share one rejection. Dynamic and
+                     associative containers report width 0 here. */
+                  if (type->property_vec4_width(pid) <= 64) continue;
+                  if (!rand_active_(type, owner.object, owner.selection(), pid))
+                        continue;
+                  fprintf(stderr, "ERROR: global constraint sampling failed: a randc leaf exceeds the supported history representation.\n");
+                  return false;
+            }
+      }
       unsigned class_owners = 0;
       for (const auto&owner : objects)
             if (!owner.object->get_defn()->is_struct_type()) ++class_owners;
@@ -19301,6 +19322,63 @@ bool vvp_z3_graph_history_supported(const vector<vvp_z3_object_s>&objects)
                               // cannot bypass the solver and commit untracked.
                               // The sampler still proves the complete feasible
                               // set within ENUM_DOMAIN_CAP before it commits.
+                        }
+                  }
+            }
+      }
+      return true;
+}
+
+/* IEEE 1800-2017/2023 18.4.2: the randc history also has a 64-bit ceiling
+ * for elements of dynamic arrays, queues and associative arrays. Their
+ * property metadata carries no element width, so inspect the elements the
+ * solve actually realized. Run this after the size write-back and before
+ * the graph transaction commits: an element removed by a shrinking size is
+ * not a leaf of this call, while one introduced by a growing size is. */
+bool vvp_z3_graph_randc_containers_supported(
+      const vector<vvp_z3_object_s>&objects)
+{
+      for (const auto&owner : objects) {
+            const class_type*type = owner.object->get_defn();
+            if (!type) continue;
+            for (size_t pid = 0; pid < type->property_count(); ++pid) {
+                  if (!type->property_is_randc(pid)) continue;
+                  const string&base = type->property_base_type(pid);
+                  if (base.empty()
+                      || (base[0] != 'D' && base[0] != 'Q'
+                          && base[0] != 'M')) continue;
+                  vvp_object_t value;
+                  owner.object->get_object(pid, value, 0);
+                  if (vvp_darray*array = value.peek<vvp_darray>()) {
+                        for (size_t position = 0;
+                             position < array->get_size(); ++position) {
+                              if (!rand_elem_active_(type, owner.object,
+                                        owner.selection(), pid,
+                                        (unsigned)position)) continue;
+                              vvp_vector4_t word;
+                              array->get_word((unsigned)position, word);
+                              if (word.size() > 64) {
+                                    fprintf(stderr, "ERROR: global constraint sampling failed: a randc leaf exceeds the supported history representation.\n");
+                                    return false;
+                              }
+                        }
+                  } else if (vvp_assoc_base*assoc =
+                                 value.peek<vvp_assoc_base>()) {
+                        for (size_t position = 0;
+                             position < assoc->size(); ++position) {
+                              if (!rand_elem_active_(type, owner.object,
+                                        owner.selection(), pid,
+                                        (unsigned)position)) continue;
+                              vvp_vector4_t word;
+                              string key, text;
+                              double real = 0;
+                              int kind = -1;
+                              if (!assoc->peek_entry(position, key, word,
+                                        real, text, kind)) continue;
+                              if (kind == 0 && word.size() > 64) {
+                                    fprintf(stderr, "ERROR: global constraint sampling failed: a randc leaf exceeds the supported history representation.\n");
+                                    return false;
+                              }
                         }
                   }
             }

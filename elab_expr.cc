@@ -25,6 +25,7 @@ bool pform_default_argument_context = false;
 bool pform_default_argument_requires_procedural_context = false;
 bool pform_type_operator_context = false;
 # include  <algorithm>
+# include  <functional>
 # include  <utility>
 # include  <typeinfo>
 # include  <cstdlib>
@@ -14811,9 +14812,16 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    if (const PETypename*type_expr = dynamic_cast<PETypename*>(expr)) {
 		  ivl_type_t data_type = type_expr->get_type()->elaborate_type(des, scope);
 		  ivl_assert(*this, data_type);
+		    /* A real is a C double and a shortreal a C float (IEEE
+		       1800-2017/2023 6.12); $realtobits and $shortrealtobits give
+		       their only defined bit sizes of 64 and 32 (20.5). */
+		  if (data_type == &netreal_t::type_shortreal)
+			use_width = 32;
+		  else if (data_type == &netreal_t::type_real)
+			use_width = 64;
 		    /* 20.6.2: the number of data bits of a fixed-size type,
 		       including unpacked structs and arrays of them. */
-		  if (dynamic_cast<const netclass_t*>(data_type)
+		  else if (dynamic_cast<const netclass_t*>(data_type)
 		      || type_has_unpacked_union_(data_type)
 		      || !fixed_bitstream_width_(data_type, use_width)) {
 			use_width = 0;
@@ -14835,6 +14843,22 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 			      cast_expr->resolve_target_type(des, scope);
 			if (!fixed_bitstream_width_(cast_type, use_width))
 			      use_width = expr->expr_width();
+		  } else if (expr->expr_type() == IVL_VT_REAL) {
+			/* A real expression is a C double. A shortreal variable is
+			   stored at binary32 precision, so its $bits is 32. */
+			use_width = 64;
+			const PEIdent*id = dynamic_cast<const PEIdent*>(expr);
+			if (id && !(flags & NEED_CONST)) {
+			      symbol_search_results sr;
+			      if (symbol_search(id, des, scope, id->path(),
+					id->lexical_pos(), &sr) && sr.net) {
+				    ivl_type_t arg_type = sr.net->net_type();
+				    if (arg_type == &netreal_t::type_shortreal)
+					  use_width = 32;
+				    else if (arg_type == &netreal_t::type_real)
+					  use_width = 64;
+			      }
+			}
 		  } else {
 			use_width = expr->expr_width();
 			  /* ponytail: only a plain identifier or member path is
@@ -17708,6 +17732,72 @@ static NetExpr* elaborate_nested_method_target_property(const LineInfo*li,
       }
 
       const index_component_t&idx_comp = comp.index.front();
+      /* General queue-dollar capture: any index expression that contains a
+         synthesized `$' size call is evaluated with the receiver captured
+         once, instead of re-evaluating the (possibly side-effecting)
+         receiver for each `$' and for the element load. */
+      if (idx_comp.sel == index_component_t::SEL_BIT) {
+	    const netqueue_t*queue = dynamic_cast<const netqueue_t*>(prop_type);
+	    std::vector<PECallFunction*> dollar_calls;
+	    /* collect queue-dollar size calls in the index expression */
+	    /* (helper defined below via recursive traversal) */
+	    std::function<void(PExpr*)> collect = [&](PExpr*expr) {
+		  if (!expr) return;
+		  if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+			if (call->is_queue_dollar())
+			      dollar_calls.push_back(call);
+		  }
+		  /* traverse children: PECallFunction has receiver_ and parms_ */
+		  if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+			collect(call->receiver_expr());
+			for (const auto&parm : call->get_parms())
+			      if (parm.parm) collect(parm.parm);
+		  }
+		  /* PEBinary */
+		  if (PEBinary*bin = dynamic_cast<PEBinary*>(expr)) {
+			collect(bin->get_left());
+			collect(bin->get_right());
+		  }
+		  /* PEUnary */
+		  if (PEUnary*un = dynamic_cast<PEUnary*>(expr)) {
+			collect(un->get_expr());
+		  }
+		  /* PEConcat */
+		  if (PEConcat*cat = dynamic_cast<PEConcat*>(expr)) {
+			for (PExpr*o : cat->stream_parms()) collect(o);
+		  }
+	    };
+	    collect(const_cast<PExpr*>(idx_comp.msb));
+	    if (queue && !queue->assoc_compat() && !dollar_calls.empty()) {
+		  if (!queue->element_type()) {
+			cerr << li->get_fileline() << ": error: queue element type is unavailable." << endl;
+			des->errors += 1;
+			delete prop_expr;
+			return nullptr;
+		  }
+		  for (auto*s : dollar_calls)
+			s->capture_queue_dollar(true);
+		  NetExpr*index = elab_assoc_index(des, scope, idx_comp.msb,
+							prop_type, false);
+		  for (auto*s : dollar_calls)
+			s->capture_queue_dollar(false);
+		  if (!index) {
+			delete prop_expr;
+			return nullptr;
+		  }
+		  NetESFunc*cur = new NetESFunc("$ivl_queue$captured_select",
+						queue->element_type(), 2);
+		  cur->set_line(*li);
+		  cur->parm(0, prop_expr);
+		  cur->parm(1, index);
+		  list<index_component_t>::const_iterator idx_it = comp.index.begin();
+		  ++idx_it;
+		  list<index_component_t>trailing_indices(idx_it, comp.index.cend());
+		  return apply_trailing_container_indices_(
+			*li, des, scope, cur, queue->element_type(), trailing_indices,
+			out_type);
+	    }
+      }
       if (idx_comp.sel == index_component_t::SEL_BIT_LAST) {
 	    const netqueue_t*queue = dynamic_cast<const netqueue_t*>(prop_type);
 	    if (queue && !queue->assoc_compat()) {
@@ -19649,6 +19739,12 @@ static bool constant_function_declaration_is_legal_(
 NetExpr* PECallFunction::elaborate_expr(Design*des, NetScope*scope,
 					unsigned expr_wid, unsigned flags) const
 {
+      if (capture_queue_dollar()) {
+	    NetESFunc*size = new NetESFunc("$ivl_queue$captured_size",
+					   &netvector_t::atom2s32, 0);
+	    size->set_line(*this);
+	    return pad_to_width(size, expr_wid, signed_flag_, *this);
+      }
       if (unbound_queue_last_(receiver_, path_))
 	    return report_unbound_queue_last_(this, des);
       if (!receiver_ && peek_tail_name(path_) == "$ivl_const_cast"

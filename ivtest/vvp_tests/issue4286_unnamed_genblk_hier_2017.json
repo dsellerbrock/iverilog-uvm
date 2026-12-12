@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4286_unnamed_genblk_hier.sv",
+  "iverilog-args": ["-g2017", "-Iivltests", "-s", "top"],
+  "gold": "issue4286_unnamed_genblk_hier"
+}

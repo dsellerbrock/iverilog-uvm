@@ -1807,6 +1807,12 @@ static int eval_object_ternary(ivl_expr_t expr)
 		      case IVL_VT_LOGIC:
 		      case IVL_VT_REAL:
 		      case IVL_VT_STRING:
+		      /* A nested container element also has the Table 7-1 empty
+			 default (IEEE 1800-2017/2023 11.4.11), so a dynamic array of
+			 queues merges exactly like a queue of queues and then converts
+			 the merged queue to the darray result. */
+		      case IVL_VT_QUEUE:
+		      case IVL_VT_DARRAY:
 			result_type = type;
 			to_darray = 1;
 			break;
@@ -3199,6 +3205,11 @@ static int eval_object_sfunc(ivl_expr_t expr)
       if (strcmp(name, "$ivl_container_cast") == 0)
 	    return draw_eval_explicit_container_cast(expr);
 
+      if (strcmp(name, "$ivl_queue$captured_select") == 0) {
+	    draw_captured_queue_index_(expr);
+	    fprintf(vvp_out, "    %%load/qo/obj;\n");
+	    return 0;
+      }
       /* The frontend lowers a queue `$' object-element read to this
        * one-argument marker. Evaluate the receiver once, retain an alias for
        * the eventual element load while %qsize/o consumes its duplicate, then
@@ -5059,7 +5070,8 @@ int draw_eval_object_value_copy(ivl_expr_t ex, ivl_type_t element_type)
        * selected through q[$], while leaving class-handle elements shared. */
       if (rvt == IVL_EX_SFUNC) {
 	    const char*name = ivl_expr_name(ex);
-	    if (name && strcmp(name, "$ivl_queue$last") == 0)
+	    if (name && (strcmp(name, "$ivl_queue$last") == 0
+			 || strcmp(name, "$ivl_queue$captured_select") == 0))
 		  rval_aliases = 1;
       }
 

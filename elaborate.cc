@@ -6268,7 +6268,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			    const NetNet*sig = esig->sig();
 			    if (sig && !esig->word_index()
 				&& sig->type() == NetNet::REG
-				&& sig->data_type() == IVL_VT_BOOL
+				&& (sig->data_type() == IVL_VT_BOOL
+				    || sig->data_type() == IVL_VT_LOGIC)
 				&& sig->vector_width() <= rval->vector_width())
 				  pad_select_whole_var = true;
 		      }
@@ -6347,9 +6348,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
-		 * packed two-state variable must deliver its value in the
-		 * time-zero Active region, even when the value is the
-		 * default 0 of an uninitialized variable. Mark the driver
+		 * packed variable, in either state domain, must deliver its
+		 * value in the time-zero Active region. Mark the driver
 		 * so the target keeps it and stages the preload delivery;
 		 * width, part offsets and drive strengths are unchanged. */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
@@ -6375,7 +6375,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			const NetNet*sig = esig->sig();
 			if (sig && !esig->word_index()
 			    && sig->type() == NetNet::REG
-			    && sig->data_type() == IVL_VT_BOOL
+			    && (sig->data_type() == IVL_VT_BOOL
+				|| sig->data_type() == IVL_VT_LOGIC)
 			    && sig->vector_width() <= rval->vector_width())
 			      driver->active_preload(true);
 		  }
@@ -31098,6 +31099,9 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			      "$ivl_wait_event_triggered_change",
 			      IVL_SFUNC_AS_TASK_IGNORE, argv);
 			wait->set_line(*this);
+			/* This task stands in for an event control; keep the
+			 * process-delay checks from rejecting it (9.2.2.1). */
+			wait->event_control(true);
 			NetBlock*block = new NetBlock(NetBlock::SEQU, nullptr);
 			block->set_line(*this);
 			block->append(wait);
@@ -38506,7 +38510,19 @@ static bool constraint_target_path_begin_(
       if (!cls || path.package || path.name.empty()) return false;
 
       const name_component_t&root = *component;
-      if (root.local_scope) return false;
+      if (root.local_scope) {
+	/* IEEE 1800-2017/2023 18.7.1: in `obj.randomize() with', the name
+	   local::obj binds to the scope of the object being randomized, so
+	   its members are target random variables, not caller state. Other
+	   local:: names keep their caller-scope lookup. */
+	if (!constraint_class_object_root_.nil()
+	    && root.name == constraint_class_object_root_
+	    && root.index.empty()) {
+	      ++component;
+	      return component != path.name.end();
+	}
+	return false;
+      }
       if (constraint_this_name_(root.name)) {
 	    ++component;
 	    return component != path.name.end();
@@ -46331,6 +46347,14 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    perm_string name = id->path().back().name;
 	    bool local_qualified = !id->path().name.empty()
 		  && id->path().name.front().local_scope;
+	      /* IEEE 1800-2017/2023 18.7.1: local::obj in obj.randomize() with names
+		 the object being randomized, not the caller handle, so it lowers to
+		 the target member instead of a caller-value capture. */
+	    bool local_object_root = local_qualified
+		  && !constraint_class_object_root_.nil()
+		  && id->path().name.size() > 1
+		  && id->path().name.front().name == constraint_class_object_root_
+		  && id->path().name.front().index.empty();
 
 	      // A signature-time covergroup binding is authoritative. In
 	      // particular, found-but-illegal parent properties and ref formals
@@ -47729,7 +47753,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	      // Capture it at the call site instead of emitting a target-class
 	      // property token (which would turn `data == local::data' into
 	      // the tautology `p:data == p:data').
-	    if (local_qualified && value_slots) {
+	    if (local_qualified && !local_object_root && value_slots) {
 		  bool loop_dependent = false;
 		  string element = constraint_local_indexed_ir_(
 			id, cls, value_slots, scope, loop_env, loop_dependent);
@@ -53037,12 +53061,18 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 	    constraint_ir_state_calls_ctx_ = save_state_calls;
 	    for (size_t idx = edges_before; idx < order_edges.size(); idx += 1)
 		  order_edges[idx].constraint = cit.first;
-	    if (!ir.empty()) {
-		  const auto decl = pclass->type->constraint_declarations.find(cit.first);
-		  const bool is_static = decl != pclass->type->constraint_declarations.end()
-			&& decl->second.is_static;
+	    const auto decl = pclass->type->constraint_declarations.find(cit.first);
+	    const bool is_static = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_static;
+	    const bool prototype = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_prototype;
+	    /* IEEE 1800-2017/2023 18.5.1: a constraint prototype with no body is
+	     * an implicit empty constraint block, so it is a real constraint.
+	     * Registering it keeps constraint_mode() resolvable and lets a derived
+	     * prototype replace the inherited constraint of the same name (§18.5.2).
+	     * A block that produced no IR for another reason stays unregistered. */
+	    if (!ir.empty() || prototype)
 		  add_constraint_ir(string(cit.first), ir, state_calls, is_static);
-	    }
       }
       constraint_order_edges_ctx_ = save_order_edges;
       constraint_order_check_cycles_(des, this, super_, pclass, order_edges);
@@ -60084,6 +60114,9 @@ bool PGenerate::elaborate(Design*des, NetScope*container) const
 			     << " unique name for unnamed generate block"
 			     << " - using internal name " << name << endl;
 		  }
+		  /* The generated genblk<n> name is for external interfaces; a
+		   * source hierarchical name may not go through it (27.6). */
+		  scope->set_unnamed_generate();
 	    }
 	    if (debug_elaborate)
 		  cerr << get_fileline() << ": debug: Elaborate in "
@@ -61576,9 +61609,13 @@ static void elaborate_modport_export_tasks_(Design*des, NetScope*scope)
 			continue;
 		  }
 
+		  /* IEEE 1800-2017/2023 25.7: "The formal argument names in the
+		   * prototype shall be the same as the formal argument names in a
+		   * declaration." Compare the import prototype with the connected
+		   * provider's declaration, not just the stub's types. */
 		  if (prototype && !interface_modport_prototype_matches_method_(
 			*stub, des, prototype,
-			provider, provider_def, false, false, scope)) {
+			provider, provider_def, true, false, scope)) {
 			cerr << provider->get_fileline()
 			     << ": error: Exported modport task provider `"
 			     << provider->basename()

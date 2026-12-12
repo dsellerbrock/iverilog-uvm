@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4368_variable_net_start.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "tb"],
+  "output-contains": ["PASSED"]
+}

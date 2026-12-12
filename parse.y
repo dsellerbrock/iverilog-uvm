@@ -110,6 +110,7 @@ static PExpr* make_queue_last_placeholder_(const struct vlltype&loc)
       name.push_back(name_component_t(lex_strings.make("size")));
       std::vector<named_pexpr_t> no_args;
       PECallFunction*size_call = new PECallFunction(name, no_args);
+      size_call->mark_queue_dollar();
       FILE_NAME(static_cast<LineInfo*>(size_call), loc);
       PENumber*one = new PENumber(new verinum((uint64_t)1, integer_width));
       FILE_NAME(one, loc);
@@ -835,6 +836,10 @@ static std::set<PBlock*> procedural_block_scopes;
 static std::set<PBlock*> procedural_blocks_with_statements;
 static stack<const PExpr*> current_case_match_subjects;
 static stack<PBlock*> current_pattern_blocks;
+/* Pattern scopes that are open because a pattern head reduced. Error recovery
+   can discard that head before any rule closes its scope; the set lets the
+   enclosing block close a leftover scope instead of aborting. */
+static std::set<PBlock*> pattern_scope_owners;
 
 static PEMatches* pform_statement_match(const struct vlltype&loc,
                                         PExpr*subject, PMatchPattern*pattern)
@@ -844,6 +849,7 @@ static PEMatches* pform_statement_match(const struct vlltype&loc,
       FILE_NAME(condition, loc);
       current_pattern_blocks.push(
             pform_pattern_push_scope(loc, subject, pattern, true));
+      pattern_scope_owners.insert(current_pattern_blocks.top());
       return condition;
 }
 
@@ -2128,9 +2134,39 @@ static void pform_destroy_procedural_block(procedural_block_scope_t*scope)
       delete scope;
 }
 
+/* A pattern head opens its lexical scope as soon as the subject and pattern
+   reduce. If a later syntax error makes Bison discard that head or its
+   &&& clause chain, no rule closes the scope, and the enclosing procedural
+   block then fails its own scope invariant. Pattern scopes are always
+   synthesized unnamed blocks, so close those here and report the syntax
+   error instead of aborting (IEEE 1800-2017/2023 12.4, 12.6.2, 12.6.3). */
+static void pform_unwind_stale_pattern_scopes(PBlock*stop)
+{
+      while (pform_peek_scope() != stop) {
+	    PBlock*stale = dynamic_cast<PBlock*>(pform_peek_scope());
+	    if (!stale || strncmp(stale->pscope_name().str(),
+				  "$unm_blk_", 9) != 0)
+		  break;
+
+	    std::vector<PBlock*> kept;
+	    while (!current_pattern_blocks.empty()) {
+		  PBlock*block = current_pattern_blocks.top();
+		  current_pattern_blocks.pop();
+		  if (block != stale)
+			kept.push_back(block);
+	    }
+	    for (std::vector<PBlock*>::reverse_iterator it = kept.rbegin();
+		 it != kept.rend(); ++it)
+		  current_pattern_blocks.push(*it);
+
+	    pform_pop_scope();
+      }
+}
+
 static PBlock* pform_finish_procedural_block(procedural_block_scope_t*scope)
 {
       assert(scope && scope->active);
+      pform_unwind_stale_pattern_scopes(scope->block);
       assert(pform_peek_scope() == scope->block);
       assert(current_block_stack.size() == scope->block_stack_depth + 1);
       assert(current_block_stack.top() == scope->block);
@@ -10111,7 +10147,7 @@ sva_sequence_formals
 sva_sequence_formal_list
   /* IEEE 1800-2017/2023 16.8: "A type shall apply to all formal arguments
      whose identifiers both follow the type and precede the next type". */
-  : sva_sequence_formal_list ',' IDENTIFIER initializer_opt
+  : sva_sequence_formal_list ',' IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($3);
 	if (!$1->empty()) {
@@ -10185,7 +10221,10 @@ sva_sequence_formal_list
 	l->push_back(formal);
 	delete[]$2;
 	$$ = l; }
-  | sva_sequence_formal_list ',' K_event IDENTIFIER initializer_opt
+  /* IEEE 1800-2017/2023 16.8.1(b): an event formal may carry an event
+     expression default (`= posedge clk'), so use the property-formal
+     initializer that admits an event actual as well as an expression. */
+  | sva_sequence_formal_list ',' K_event IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($4);
 	formal.event_type = true;
@@ -10193,7 +10232,7 @@ sva_sequence_formal_list
 	$1->push_back(formal);
 	delete[]$4;
 	$$ = $1; }
-  | K_event IDENTIFIER initializer_opt
+  | K_event IDENTIFIER sva_property_initializer_opt
       { std::list<sva_sequence_formal_t>*l =
 	      new std::list<sva_sequence_formal_t>;
 	sva_sequence_formal_t formal;
@@ -10397,6 +10436,12 @@ sva_multiclock_seq
 	p->op_type = 0;
 	delete $3;
 	$$ = p; }
+  /* IEEE 1800-2017/2023 16.13.2 and 16.13.3: parentheses are transparent
+     around a multiclocked subsequence. `((x ##1 @(d) y))' is the same
+     sequence with redundant grouping, so reuse the inner carrier and keep
+     its clocks and delays. */
+  | '(' sva_multiclock_seq ')'
+      { $$ = $2; }
   ;
 
 /* M9-7 residual: any further clock changes after the first boundary
@@ -11594,7 +11639,12 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 	      $$ = 0;
 	}
       }
-  | assert_or_assume '(' expression ')' statement_or_null K_else statement_or_null
+  /* IEEE 1800-2017/2023 16.3 Syntax 16-1 and Annex A.6.3: when an
+     action_block carries an else, its optional pass statement must be a
+     real statement, not a null `;'. A null pass followed by else is not
+     in the grammar, and `if (c) assert (x); else ...' binds the else to
+     the enclosing if. */
+  | assert_or_assume '(' expression ')' statement K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
 	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, $7);
@@ -13329,7 +13379,8 @@ tand_clause
   | pattern_condition %prec COND_TAND_PREC
       { $$ = new cond_clause_t; $$->cond = $1;
 	$$->block = current_pattern_blocks.top();
-	current_pattern_blocks.pop(); }
+	current_pattern_blocks.pop();
+	pattern_scope_owners.erase($$->block); }
   ;
 
 tand_chain
@@ -13353,6 +13404,7 @@ pattern_if_prefix
 	assert(condition);
 	PBlock*block = current_pattern_blocks.top();
 	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(block);
 	Statement*if_true = pform_pattern_finish_scope(
 	      @1, block, $5, condition->subject(), condition->pattern(), true);
 	PCondit*tmp = new PCondit(condition, if_true, nullptr);
@@ -14116,7 +14168,19 @@ expression
 	$$ = tmp;
       }
   | expression K_NAND attribute_list_opt expression
-      { if (gn_icarus_misc_flag) {
+      { if (generation_flag >= GN_VER2017 && !gn_commercial_unsafe_flag) {
+	      /* Annex A.8.6 lists ~& in unary_operator only, never in
+		 binary_operator (IEEE 1800-2017/2023 11.4.8). */
+	      yyerror(@2, "error: The binary NAND operator is not a "
+			  "SystemVerilog operator (IEEE 1800-2017/2023 "
+			  "A.8.6, 11.4.8). Use the unary reduction ~&, or "
+			  "-gcommercial-unsafe for the Icarus Verilog extension.");
+	      $$ = 0;
+	} else if (gn_icarus_misc_flag) {
+	      if (gn_commercial_unsafe_flag)
+		yywarn(@2, "warning: The binary NAND operator is an "
+		       "Icarus Verilog extension; accepted only under "
+		       "-gcommercial-unsafe.");
 	      PEBinary*tmp = new PEBinary('A', $1, $4);
 	      FILE_NAME(tmp, @2);
 	      $$ = tmp;
@@ -14128,7 +14192,17 @@ expression
 	}
       }
   | expression K_NOR attribute_list_opt expression
-      { if (gn_icarus_misc_flag) {
+      { if (generation_flag >= GN_VER2017 && !gn_commercial_unsafe_flag) {
+	      yyerror(@2, "error: The binary NOR operator is not a "
+			  "SystemVerilog operator (IEEE 1800-2017/2023 "
+			  "A.8.6, 11.4.8). Use the unary reduction ~|, or "
+			  "-gcommercial-unsafe for the Icarus Verilog extension.");
+	      $$ = 0;
+	} else if (gn_icarus_misc_flag) {
+	      if (gn_commercial_unsafe_flag)
+		yywarn(@2, "warning: The binary NOR operator is an "
+		       "Icarus Verilog extension; accepted only under "
+		       "-gcommercial-unsafe.");
 	      PEBinary*tmp = new PEBinary('O', $1, $4);
 	      FILE_NAME(tmp, @2);
 	      $$ = tmp;
@@ -14248,6 +14322,7 @@ expression
       { assert(!current_pattern_blocks.empty());
 	PBlock*block = current_pattern_blocks.top();
 	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(block);
 	PETernary*tmp = new PETernary($1, $4, $7);
 	tmp->set_pattern_scope(block);
 	FILE_NAME(tmp, @2);
@@ -14256,9 +14331,13 @@ expression
     /* Close the pattern scope opened by the head, so a malformed or
        unsupported predicate is a diagnostic rather than a parser abort. */
   | pattern_expr_head error
-      { yyerror(@1, "sorry: an &&& clause in a conditional-expression "
-		"predicate is not supported yet (IEEE 1800-2017/2023 12.6.3).");
+      { /* The &&& clause form is supported (see the K_TAND rule above), so a
+	   failure after the head is a malformed predicate, not an
+	   unimplemented feature. Report it as an ordinary syntax error. */
+	yyerror(@1, "error: malformed pattern predicate in a conditional "
+		"expression (IEEE 1800-2017/2023 12.4, 12.6.3).");
 	assert(!current_pattern_blocks.empty());
+	pattern_scope_owners.erase(current_pattern_blocks.top());
 	current_pattern_blocks.pop();
 	pform_pop_scope();
 	$$ = $1;
@@ -14293,6 +14372,7 @@ pattern_expr_head
       { pform_requires_sv(@1, "pattern-matching conditional expression");
 	PBlock*block = pform_pattern_push_scope(@1, $1, $2);
 	current_pattern_blocks.push(block);
+	pattern_scope_owners.insert(block);
 	PEMatches*condition = new PEMatches($1, $2, NetCase::EQ);
 	FILE_NAME(condition, @1);
 	$$ = condition;

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4318_four_state_t0_preload.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4318_four_state_t0_preload"],
+  "gold": "issue4318_four_state_t0_preload"
+}

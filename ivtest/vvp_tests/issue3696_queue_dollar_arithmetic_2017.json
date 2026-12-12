@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue3696_queue_dollar_arithmetic.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3696_regression"
+  ],
+  "gold": "issue3696_queue_dollar_arithmetic"
+}

@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4379_sequence_event_boolean_bad.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "t"
+  ],
+  "gold": "issue4379_sequence_event_boolean_bad"
+}
