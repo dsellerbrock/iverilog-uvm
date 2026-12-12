@@ -115,8 +115,12 @@ static bool procedural_continuous_var_select_(NetNet*reg,
 	    if (!member)
 		  return false;
 	    if (&*it == &last) {
+		  /* A member of a packed structure is itself part of the variable's
+		     packed value, so force/release of the whole member is a
+		     part-select of the variable (IEEE 1800-2017/2023 10.6.2), not a
+		     singular variable. This holds with or without a further index. */
 		  if (struct_type->packed())
-			return target.index.size() != 0;
+			return true;
 		  ivl_type_t selected = member->net_type;
 		  size_t unpacked_dims = 0;
 		  if (const netuarray_t*array =

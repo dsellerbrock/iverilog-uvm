@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4288_force_packed_struct_member_fail_2023.v",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "issue4288_force_packed_struct_member_fail"],
+  "gold": "issue4288_force_packed_struct_member_fail_2023"
+}

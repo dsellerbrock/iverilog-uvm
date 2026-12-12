@@ -1,15 +1,21 @@
 // Reduced OTP shape: two packed partition access arrays and live banked RHS.
+// The partition arrays are nets so that force/release of a constant member
+// select is legal (IEEE 1800-2023 10.6.2). Their procedural value comes from
+// the drive variables below through continuous assignments.
 package p;
   typedef enum logic [7:0] {Zero = 8'h00} m_t;
   typedef struct packed {m_t read_lock, write_lock;} access_t;
 endpackage
 
 module dut;
-  p::access_t [1:0] part_access, part_access_dai;
+  wire p::access_t [1:0] part_access, part_access_dai;
 endmodule
 
 module top;
   dut dut();
+  p::access_t [1:0] drive_access, drive_access_dai;
+  assign dut.part_access = drive_access;
+  assign dut.part_access_dai = drive_access_dai;
   p::m_t [1:0][1:0][1:0] read_values, write_values;
   bit [1:0] next_read_bank, next_write_bank;
   bit [1:0] selected_read, selected_write;
@@ -74,8 +80,8 @@ module top;
   `FORCE_LOCK_BANKED(IDX, write_lock, selected_write, next_write_bank, write_values, expected_write, forced_write)
 
   initial begin
-    dut.part_access = '0;
-    dut.part_access_dai = '0;
+    drive_access = '0;
+    drive_access_dai = '0;
 
     selected_read = 2'b01; selected_write = 2'b00;
     `FORCE_PART(0)
@@ -101,8 +107,8 @@ module top;
     release dut.part_access_dai;
     forced_read = '0;
     forced_write = '0;
-    dut.part_access = '0;
-    dut.part_access_dai = '0;
+    drive_access = '0;
+    drive_access_dai = '0;
     #1;
     if (dut.part_access !== '0 || dut.part_access_dai !== '0)
       $fatal(1, "released packed arrays did not return to procedural drive");
