@@ -10767,30 +10767,38 @@ static bool sva_actual_refs_name_(const sva_property_t*p, perm_string name)
 	  || sva_actual_refs_name_(p->pb, name);
 }
 
-static bool sva_actual_uses_assertion_locals_(const sva_property_t*payload);
+static void sva_actual_assertion_local_names_(const sva_property_t*payload,
+					      std::vector<perm_string>&out);
 static bool sva_tree_has_property_operand_(const sva_stree_t*t);
 
 PESvaActual::PESvaActual(syntax_t syntax, sva_property_t*payload,
 			 LexicalScope*scope)
 : syntax_(syntax), payload_(payload), scope_(scope)
 {
-      uses_local_ = scope_ && sva_actual_uses_assertion_locals_(payload_);
+      if (scope_) sva_actual_assertion_local_names_(payload_, local_names_);
       /* The monitor is hoisted out of procedural blocks, and the parser
 	 can discard an empty block. Preserve the enclosing scope for its
 	 design operands and diagnose actuals that need a block-local value. */
       while (auto*block = dynamic_cast<PBlock*>(scope_)) {
 	    for (const auto&symbol : block->local_symbols)
-		  uses_local_ |= sva_actual_refs_name_(payload_, symbol.first);
+		  if (sva_actual_refs_name_(payload_, symbol.first)
+		      && std::find(local_names_.begin(), local_names_.end(),
+				   symbol.first) == local_names_.end())
+			local_names_.push_back(symbol.first);
 	    for (const auto&symbol : block->explicit_imports)
-		  uses_local_ |= sva_actual_refs_name_(payload_, symbol.first);
+		  if (sva_actual_refs_name_(payload_, symbol.first)
+		      && std::find(local_names_.begin(), local_names_.end(),
+				   symbol.first) == local_names_.end())
+			local_names_.push_back(symbol.first);
 	    scope_ = block->parent_scope();
       }
+      uses_local_ = !local_names_.empty();
       sva_decl_property_forget_sampled_(payload_);
 }
 
 PESvaActual::PESvaActual(const PESvaActual&source, sva_property_t*payload)
 : syntax_(source.syntax_), payload_(payload), scope_(source.scope_),
-  uses_local_(source.uses_local_)
+  uses_local_(source.uses_local_), local_names_(source.local_names_)
 {
       set_line(source);
 }
@@ -11146,6 +11154,10 @@ struct sva_clone_scope_t {
       const LexicalScope*free_scope = nullptr;
       NetScope*concrete_scope = nullptr;
       LexicalScope*temporal_scope = nullptr;
+	/* Formals of the sequence whose body is being retained unbound. An
+	   actual that reads one of them is still substitutable later, so it
+	   must not be rejected as an unhoistable caller local. */
+      const std::set<perm_string>*pending_formals = nullptr;
 };
 
 
@@ -14228,13 +14240,6 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		return copy;
 	  }
       if (auto*actual = dynamic_cast<PESvaActual*>(e)) {
-	    if (actual->uses_local()) {
-		  cerr << actual->get_fileline() << ": sorry: a temporal actual "
-		       << "that refers to a caller local is not supported in "
-		       << "named-property substitution." << endl;
-		  error_count += 1;
-		  return nullptr;
-	    }
 	    sva_clone_scope_t use = sva_clone_scope_;
 	    use.temporal_scope = actual->scope();
 	    sva_clone_scope_guard_t scope(use, sva_clone_actual_scope_);
@@ -14243,7 +14248,30 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    loc.first_line = e->get_lineno();
 	    auto*payload = sva_clone_property_(loc, actual->payload(), subst);
 	    if (!payload) return nullptr;
+	    /* A formal of the enclosing sequence is not a caller local: it is
+	       substituted when the sequence is instantiated. Only an operand
+	       that still names a local after the clone is unsupported (the
+	       monitor is hoisted out of the block). */
+	    std::vector<perm_string> remaining_locals;
+	    if (actual->uses_local()) {
+		  for (perm_string name : actual->local_names()) {
+			if (subst && subst->count(name)) continue;
+			if (sva_clone_scope_.pending_formals
+			    && sva_clone_scope_.pending_formals->count(name)) continue;
+			if (!sva_actual_refs_name_(payload, name)) continue;
+			remaining_locals.push_back(name);
+		  }
+		  if (!remaining_locals.empty()) {
+			cerr << actual->get_fileline() << ": sorry: a temporal actual "
+			     << "that refers to a caller local is not supported in "
+			     << "named-property substitution." << endl;
+			error_count += 1;
+			pform_sva_destroy_property(payload);
+			return nullptr;
+		  }
+	    }
 	    auto*copy = new PESvaActual(*actual, payload);
+	    copy->set_local_names(remaining_locals);
 	    // An actual containing an and/or of formals may now have a property
 	    // operand. Carry that kind through another property call.
 	    if (sva_tree_has_property_operand_(payload->tree)) copy->as_property();
@@ -14924,13 +14952,17 @@ static std::map<perm_string,sva_local_decl_type_t> sva_local_decl_types_;
 static std::vector<perm_string> sva_local_decl_order_;
 static std::set<perm_string> sva_local_formal_names_;
 
-static bool sva_actual_uses_assertion_locals_(const sva_property_t*payload)
+static void sva_actual_assertion_local_names_(const sva_property_t*payload,
+					      std::vector<perm_string>&out)
 {
-      auto refers = [payload](perm_string name) {
-	    return sva_actual_refs_name_(payload, name);
-      };
-      return std::any_of(sva_local_decl_order_.begin(), sva_local_decl_order_.end(), refers)
-	  || std::any_of(sva_local_formal_names_.begin(), sva_local_formal_names_.end(), refers);
+      for (perm_string name : sva_local_decl_order_)
+	    if (sva_actual_refs_name_(payload, name)
+		&& std::find(out.begin(), out.end(), name) == out.end())
+		  out.push_back(name);
+      for (perm_string name : sva_local_formal_names_)
+	    if (sva_actual_refs_name_(payload, name)
+		&& std::find(out.begin(), out.end(), name) == out.end())
+		  out.push_back(name);
 }
 
 static std::vector<perm_string> sva_current_local_decl_names_()
@@ -15563,7 +15595,16 @@ static void sva_retain_module_sequences_(const Module*module)
 	    sva_scoped_name_t key = entry.first;
 	    sva_param_seq_t declaration;
 	    declaration.formals = entry.second.formals;
+	    /* An actual in the body that names one of these formals is
+	       substituted when the sequence is instantiated; it is not a
+	       caller local that the monitor cannot hoist. */
+	    std::set<perm_string> pending_formals;
+	    for (const auto&formal : entry.second.formals)
+		  pending_formals.insert(formal.name);
+	    sva_clone_scope_t saved_scope = sva_clone_scope_;
+	    sva_clone_scope_.pending_formals = &pending_formals;
 	    declaration.body = sva_clone_sequence_body_(entry.second.body);
+	    sva_clone_scope_ = saved_scope;
 	    if (entry.second.clk_evt) {
 		  const PEventStatement*clock = entry.second.clk_evt;
 		  struct vlltype loc = {};

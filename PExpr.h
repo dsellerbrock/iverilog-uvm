@@ -649,6 +649,10 @@ class PESvaActual final : public PExpr {
       const sva_property_t* payload() const { return payload_; }
       LexicalScope* scope() const { return scope_; }
       bool uses_local() const { return uses_local_; }
+      const std::vector<perm_string>& local_names() const
+	{ return local_names_; }
+      void set_local_names(std::vector<perm_string> names)
+	{ uses_local_ = !names.empty(); local_names_.swap(names); }
       std::vector<struct sva_seq_step_t>* take_sequence();
       sva_property_t* take_property();
 
@@ -665,6 +669,12 @@ class PESvaActual final : public PExpr {
       sva_property_t* payload_;
       LexicalScope* scope_;
       bool uses_local_ = false;
+	/* The names that made this actual a local reference: assertion
+	   variables, sequence formals, or block-local objects. A formal of
+	   the enclosing sequence is substituted at instantiation, so this
+	   list lets the clone tell it apart from an unhoistable caller
+	   local. */
+      std::vector<perm_string> local_names_;
       mutable bool diagnosed_ = false;
 };
 
