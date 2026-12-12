@@ -7423,4 +7423,6 @@ issue4509_concat_slice_desc_oob_2017 CE,-g2017,-s,top ivltests gold=issue4509_co
 issue4509_concat_slice_desc_oob_2023 CE,-g2023,-s,top ivltests gold=issue4509_concat_slice_desc_oob.gold
 issue4509_concat_slice_2017 normal,-g2017,-s,top ivltests gold=issue4509_concat_slice.gold
 issue4509_concat_slice_2023 normal,-g2023,-s,top ivltests gold=issue4509_concat_slice.gold
+issue4510_const_xindex_part_select_2017 normal,-g2017,-s,top ivltests gold=issue4510_const_xindex_part_select.gold
+issue4510_const_xindex_part_select_2023 normal,-g2023,-s,top ivltests gold=issue4510_const_xindex_part_select.gold
 issue4404_sequence_delayed_bit_bad_2023 CE,-g2023,-s,top ivltests gold=issue4404_sequence_delayed_bit_bad.gold

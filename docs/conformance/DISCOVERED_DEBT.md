@@ -5077,7 +5077,28 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
 - **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
 - **Evidence:** direct `-g2023` run of the #4287 edge probe.
 - **Reproducer status:** confirmed.
-- **Triage status:** untriaged
+- **Triage status:** Fixed by #4510. `PEIdent::elaborate_expr_net_part_` now
+  returns an all-x constant of the part width (zeros for a 2-state net) when
+  a leading packed index is a constant x/z value; the defined-index cases and
+  the #4287 whole-element read are unchanged.
+
+### DD-159 — bit select and run-time x index still read a defined element
+
+- **Discovered while working:** #4510.
+- **Observation:** With `logic [1:0][7:0] pk = 16'h1234`, `pk[1'bx][3]`
+  prints `0` (bit 3 of element 0) instead of `x`, and `i = 1'bx;
+  pk[i][7:4]` prints `0011` instead of `xxxx`. The part-select fix for a
+  constant x/z index does not cover the bit-select path or a run-time index
+  whose value is x.
+- **File/function:** `PEIdent::elaborate_expr_net_bit_` and the run-time
+  packed-offset path in `elab_expr.cc`; both still fold the select to element
+  0.
+- **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
+- **Evidence:** direct `-g2012` run of the #4510 probe on the batch head.
+- **Reproducer status:** confirmed.
+- **Triage status:** untriaged; filed separately so this cycle stays on the
+  part-select defect.
+
 ### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
 
 - **Discovered while working:** #4423 dynamic-array concatenation slice fix.

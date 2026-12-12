@@ -33198,6 +33198,38 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
       bool parts_defined_flag;
       calculate_parts_(des, scope, msv, lsv, parts_defined_flag);
 
+	/* IEEE 1800-2017/2023 11.5.1: a constant x/z index selects an
+	   undefined element, and a part select of it is undefined too.
+	   calculate_packed_indices_() folds such a leading packed index
+	   through eval_as_long(), which reads it as 0, so the part select
+	   would otherwise keep defined bits of element 0. */
+      if (parts_defined_flag) {
+	    const std::list<index_component_t>&indices = path_.back().index;
+	    size_t skip = net->sig()->unpacked_dimensions();
+	    size_t pos = 0;
+	    bool undefined_element = false;
+	    for (const index_component_t&index : indices) {
+		  if ((pos + 1) >= indices.size()) break;
+		  pos += 1;
+		  if (pos <= skip) continue;
+		  if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		  NetExpr*index_expr = elab_and_eval(des, scope, index.msb, -1, false);
+		  const NetEConst*index_const =
+			dynamic_cast<const NetEConst*>(index_expr);
+		  undefined_element = index_const
+			&& !index_const->value().is_defined();
+		  delete index_expr;
+		  if (undefined_element) break;
+	    }
+	    if (undefined_element) {
+		  long wid = msv >= lsv ? (msv - lsv) + 1 : (lsv - msv) + 1;
+		  NetEConst*tmp = net->expr_type() == IVL_VT_BOOL
+			? make_const_0(wid) : make_const_x(wid);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
+      }
+
 	/* But wait... if the part select expressions are not fully
 	   defined, then fall back on the tested width. */
       if (!parts_defined_flag) {
