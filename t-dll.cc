@@ -3997,6 +3997,7 @@ void dll_target::signal(const NetNet*net)
 	  case NetNet::TRIOR:   obj->declared_kind_ = 9; break;
 	  case NetNet::SUPPLY1: obj->declared_kind_ = 10; break;
 	  case NetNet::SUPPLY0: obj->declared_kind_ = 11; break;
+	  case NetNet::UNRESOLVED_WIRE: obj->declared_kind_ = 13; break;
 	  default:              obj->declared_kind_ = 1; break;  /* vpiWire */
       }
 

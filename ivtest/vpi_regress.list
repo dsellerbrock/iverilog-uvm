@@ -363,3 +363,5 @@ issue4427_class_vif_legacy_modes_2017 normal,-g2017,-s,top issue4427_class_vif_l
 issue4427_class_vif_legacy_modes_2023 normal,-g2023,-s,top issue4427_class_vif_legacy_modes.c issue4427_class_vif_legacy_modes_2023.gold
 issue4329_assert_status_2017 normal,-g2017 issue4329_assert_status.c issue4329_assert_status_2017.gold
 issue4329_assert_status_2023 normal,-g2023 issue4329_assert_status.c issue4329_assert_status_2023.gold
+issue4508_uwire_net_kind_2017 normal,-g2017,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2017.gold
+issue4508_uwire_net_kind_2023 normal,-g2023,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2023.gold
