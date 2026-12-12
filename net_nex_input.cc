@@ -664,7 +664,32 @@ NexusSet* NetEUFunc::nex_input(bool rem_out, bool always_sens, bool nested_func)
 {
       NexusSet*result = new NexusSet;
 
+      const NetFuncDef*def = func_ ? func_->func_def() : nullptr;
       for (unsigned idx = 0 ;  idx < parms_.size() ;  idx += 1) {
+	    if (!parms_[idx]) continue;
+	    /* IEEE 1800-2017/2023 9.2.2.2.1 excludes from an always_comb or
+	       always_latch implicit sensitivity any expression that the block
+	       writes. An output or inout actual of a called subroutine is
+	       written by the call, so the actual storage is not an input
+	       (a fragment or a DPI import leaves no caller-side copy-out
+	       statement for the output walk to find). Keep the select and
+	       index expressions, which are read to choose the storage. */
+	    if (always_sens && def && idx < def->port_count()) {
+		  NetNet::PortType dir = def->port(idx)->port_type();
+		  if (dir == NetNet::POUTPUT || dir == NetNet::PINOUT) {
+			const NetESignal*sig =
+			      dynamic_cast<const NetESignal*>(parms_[idx]);
+			if (sig) {
+			      if (const NetExpr*word = sig->word_index()) {
+				    NexusSet*tmp = word->nex_input(rem_out, always_sens,
+								   nested_func);
+				    result->add(*tmp);
+				    delete tmp;
+			      }
+			      continue;
+			}
+		  }
+	    }
 	    NexusSet*tmp = parms_[idx]->nex_input(rem_out, always_sens, nested_func);
 	    result->add(*tmp);
 	    delete tmp;
