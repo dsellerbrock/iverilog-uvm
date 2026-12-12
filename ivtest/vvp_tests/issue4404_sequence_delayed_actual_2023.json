@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4404_sequence_delayed_actual.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "gold": "issue4404_sequence_delayed_actual"
+}

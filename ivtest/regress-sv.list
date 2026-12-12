@@ -7412,3 +7412,7 @@ issue4380_sequence_event_default_2017 normal,-g2017,-s,t ivltests gold=issue4380
 issue4380_sequence_event_default_2023 normal,-g2023,-s,t ivltests gold=issue4380_sequence_event_default.gold
 issue4380_sequence_event_missing_bad_2017 CE,-g2017,-s,t ivltests gold=issue4380_sequence_event_missing_bad.gold
 issue4380_sequence_event_missing_bad_2023 CE,-g2023,-s,t ivltests gold=issue4380_sequence_event_missing_bad.gold
+issue4404_sequence_delayed_actual_2017 normal,-g2017,-s,top ivltests gold=issue4404_sequence_delayed_actual.gold
+issue4404_sequence_delayed_actual_2023 normal,-g2023,-s,top ivltests gold=issue4404_sequence_delayed_actual.gold
+issue4404_sequence_delayed_bit_bad_2017 CE,-g2017,-s,top ivltests gold=issue4404_sequence_delayed_bit_bad.gold
+issue4404_sequence_delayed_bit_bad_2023 CE,-g2023,-s,top ivltests gold=issue4404_sequence_delayed_bit_bad.gold

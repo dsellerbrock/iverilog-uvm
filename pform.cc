@@ -17539,6 +17539,15 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  event_subst[formal.name] = &event_controls.back();
 		  continue;
 	    }
+	    if (dynamic_cast<PESvaActual*>(parm) && !formal.sequence_type) {
+		  cerr << loc << ": error: sequence `" << nm << "' formal `"
+		       << formal.name << "' cannot take a temporal actual "
+		       << "(IEEE 1800-2017/2023 16.8.1)." << endl;
+		  error_count += 1;
+		  sva_destroy_local_init_steps_(initializers);
+		  for (PExpr*expr : owned_subst) delete expr;
+		  return nullptr;
+	    }
 	    if (!formal.local_input && formal.type) {
 		  /* 16.8.1 c): a non-lvalue actual "shall be cast to the type
 		     of the formal argument before being substituted". */
@@ -17612,6 +17621,72 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    sva_seq_step_t st = (*decl.body)[k];   /* copies delays */
 	    st.items.clear();
 	    st.expr = sva_clone_subst_((*decl.body)[k].expr, &subst);
+	    /* IEEE 1800-2017/2023 16.8.1: a sequence actual is spliced into the
+	       body at the use. The clone above already resolved the actual's
+	       operands in the caller's scope. */
+	    if (PESvaActual*whole = dynamic_cast<PESvaActual*>(st.expr)) {
+		  if (whole->syntax() != PESvaActual::SEQUENCE
+		      || !whole->payload() || !whole->payload()->seq
+		      || whole->payload()->tree) {
+			cerr << loc << ": error: sequence `" << nm
+			     << "' cannot substitute this temporal actual for its "
+			     << "formal (IEEE 1800-2017/2023 16.8.1)." << endl;
+			error_count += 1;
+			delete st.expr;
+			st.expr = nullptr;
+			sva_destroy_match_items_(st.items);
+			delete st.delay_lo_expr;
+			delete st.delay_hi_expr;
+			delete st.rep_lo_expr;
+			delete st.rep_hi_expr;
+			pform_sva_destroy_sequence(out);
+			sva_destroy_local_init_steps_(initializers);
+			for (PExpr*expr : owned_subst) delete expr;
+			return nullptr;
+		  }
+		  std::vector<sva_seq_step_t>*steps = whole->take_sequence();
+		  delete whole;
+		  st.expr = nullptr;
+		  bool boundary = st.delay_lo_expr || st.delay_hi_expr
+			|| st.delay_lo != 0 || st.delay_hi != 0
+			|| st.rep_lo_expr || st.rep_hi_expr;
+		  if (boundary) {
+			if (steps->empty() || steps->front().delay_lo_expr
+			    || steps->front().delay_hi_expr
+			    || steps->front().rep_lo_expr
+			    || steps->front().rep_hi_expr
+			    || steps->front().delay_lo != 0
+			    || steps->front().delay_hi != 0) {
+			      cerr << loc << ": error: sequence `" << nm
+				   << "' applies a delay or repetition to a sequence "
+				   << "actual that already has one (IEEE 1800-2017/2023 "
+				   << "16.8.1)." << endl;
+			      error_count += 1;
+			      for (sva_seq_step_t&step : *steps)
+				    sva_destroy_match_items_(step.items);
+			      delete steps;
+			      delete st.delay_lo_expr;
+			      delete st.delay_hi_expr;
+			      delete st.rep_lo_expr;
+			      delete st.rep_hi_expr;
+			      pform_sva_destroy_sequence(out);
+			      sva_destroy_local_init_steps_(initializers);
+			      for (PExpr*expr : owned_subst) delete expr;
+			      return nullptr;
+			}
+			steps->front().delay_lo_expr = st.delay_lo_expr;
+			steps->front().delay_hi_expr = st.delay_hi_expr;
+			steps->front().delay_lo = st.delay_lo;
+			steps->front().delay_hi = st.delay_hi;
+			steps->front().rep_lo_expr = st.rep_lo_expr;
+			steps->front().rep_hi_expr = st.rep_hi_expr;
+		  }
+		  for (sva_seq_step_t&step : *steps)
+		    out->push_back(step);
+		  steps->clear();
+		  delete steps;
+		  continue;
+	    }
 	    st.delay_lo_expr = (*decl.body)[k].delay_lo_expr
 		? sva_clone_subst_((*decl.body)[k].delay_lo_expr, &subst) : nullptr;
 	    st.delay_hi_expr = (*decl.body)[k].delay_hi_expr
