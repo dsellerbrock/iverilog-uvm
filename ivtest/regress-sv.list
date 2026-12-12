@@ -7402,3 +7402,9 @@ issue3696_queue_dollar_arithmetic_2017 normal,-g2017,-s,issue3696_regression ivl
 issue3696_queue_dollar_arithmetic_2023 normal,-g2023,-s,issue3696_regression ivltests gold=issue3696_queue_dollar_arithmetic.gold
 issue4278_fgets_array_element_2017 normal,-g2017,-s,t ivltests gold=issue4278_fgets_array_element.gold
 issue4278_fgets_array_element_2023 normal,-g2023,-s,t ivltests gold=issue4278_fgets_array_element.gold
+issue4379_sequence_event_actual_2017 normal,-g2017,-s,t ivltests gold=issue4379_sequence_event_actual.gold
+issue4379_sequence_event_actual_2023 normal,-g2023,-s,t ivltests gold=issue4379_sequence_event_actual.gold
+issue4379_sequence_event_boolean_bad_2017 CE,-g2017,-s,t ivltests gold=issue4379_sequence_event_boolean_bad.gold
+issue4379_sequence_event_boolean_bad_2023 CE,-g2023,-s,t ivltests gold=issue4379_sequence_event_boolean_bad.gold
+issue4379_sequence_event_edge_bad_2017 CE,-g2017,-s,t ivltests gold=issue4379_sequence_event_edge_bad.gold
+issue4379_sequence_event_edge_bad_2023 CE,-g2023,-s,t ivltests gold=issue4379_sequence_event_edge_bad.gold

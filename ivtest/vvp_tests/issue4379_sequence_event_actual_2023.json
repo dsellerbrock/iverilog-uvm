@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4379_sequence_event_actual.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "t"
+  ],
+  "gold": "issue4379_sequence_event_actual"
+}

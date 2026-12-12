@@ -17306,12 +17306,29 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  error_count += 1;
 		  return nullptr;
 	    }
-	    if (decl.formals[k].event_type) {
-		  cerr << loc << ": sorry: sequence `" << nm << "' event formal `"
-		       << decl.formals[k].name << "' is not supported yet." << endl;
-		  error_count += 1;
-		  return nullptr;
+      }
+	/* IEEE 1800-2017/2023 16.8.1(b): an event formal takes an event
+	   expression actual or default. An event formal used as a Boolean or
+	   match-item value has no value, so reject it here where the formal
+	   binding is known. */
+      for (size_t k = 0 ; k < decl.formals.size() ; k += 1) {
+	    if (!decl.formals[k].event_type || !decl.body) continue;
+	    if (sva_steps_refs_(decl.body, decl.formals[k].name)) {
+		cerr << loc << ": error: sequence `" << nm << "' event formal `"
+		     << decl.formals[k].name << "' cannot be used as a value "
+		     << "(IEEE 1800-2017/2023 16.8.1(b))." << endl;
+		error_count += 1;
+		return nullptr;
 	    }
+	    for (const sva_seq_step_t&step : *decl.body)
+		  for (const sva_match_item_t&item : step.items)
+			if (item.lv_rhs && item.lv_rhs->refs_name(decl.formals[k].name)) {
+			      cerr << loc << ": error: sequence `" << nm << "' event formal `"
+				   << decl.formals[k].name << "' cannot be used as a "
+				   << "match-item value (IEEE 1800-2017/2023 16.8.1(b))." << endl;
+			      error_count += 1;
+			      return nullptr;
+			}
       }
 
 	/* IEEE 1800-2017/2023 16.10 permits an enclosing assertion local to
@@ -17359,6 +17376,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    lv_subst[formal.name] = actual_name;
       }
 
+      std::map<perm_string,const PEventStatement*> event_subst;
+      std::list<PEventStatement> event_controls;
       std::vector<sva_seq_step_t> initializers;
       for (size_t k = 0 ; k < decl.formals.size() ; k += 1) {
 	    const sva_sequence_formal_t&formal = decl.formals[k];
@@ -17376,6 +17395,75 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    std::unique_ptr<sva_clone_scope_guard_t>default_scope;
 	    if (!actuals[k] && declaration.concrete_scope)
 		  default_scope.reset(new sva_clone_scope_guard_t(declaration, declaration));
+	    if (formal.event_type) {
+		  /* Build the formal's event control from the actual event expression.
+		     A bare expression actual is a value-change event. Event terms that
+		     come from the caller are borrowed until the leading clock and the
+		     body have been cloned, like the property-formal binding. */
+		  std::vector<PEEvent*> borrowed_terms;
+		  const std::vector<PEEvent*>*borrowed = nullptr;
+		  PEEventList*owned_events = nullptr;
+		  bool ok = true;
+		  if (PESvaActual*temporal = dynamic_cast<PESvaActual*>(parm)) {
+			if (temporal->syntax() != PESvaActual::SEQUENCE
+			    || !temporal->payload() || !temporal->payload()->tree
+			    || !sva_actual_can_be_events_(temporal->payload())) {
+			      cerr << loc << ": error: sequence `" << nm << "' event formal `"
+				   << formal.name << "' cannot take this temporal actual "
+				   << "(IEEE 1800-2017/2023 16.8.1(b))." << endl;
+			      error_count += 1;
+			      sva_destroy_local_init_steps_(initializers);
+			      for (PExpr*expr : owned_subst) delete expr;
+			      return nullptr;
+			}
+			std::unique_ptr<PESvaActual>copy(
+			      static_cast<PESvaActual*>(sva_clone_subst_(temporal, nullptr)));
+			if (!copy) ok = false;
+			if (ok) {
+			      std::vector<PEEvent*>*taken =
+				    pform_sva_take_actual_events(loc, copy->take_property());
+			      if (!taken) ok = false;
+			      else {
+				    owned_events = new PEEventList(*taken);
+				    delete taken;
+			}
+			}
+		  } else if (PEEvent*event = dynamic_cast<PEEvent*>(parm)) {
+			borrowed_terms.push_back(event);
+			borrowed = &borrowed_terms;
+		  } else if (PEEventList*list = dynamic_cast<PEEventList*>(parm)) {
+			borrowed = &list->events();
+		  } else {
+			PExpr*expr = sva_clone_subst_(parm, nullptr);
+			if (!expr) ok = false;
+			else {
+			      std::vector<PEEvent*>one;
+			      PEEvent*event = new PEEvent(PEEvent::ANYEDGE, expr, nullptr);
+			      FILE_NAME(event, loc);
+			      one.push_back(event);
+			      owned_events = new PEEventList(one);
+			}
+		  }
+		  const std::vector<PEEvent*>&terms = owned_events
+			? owned_events->events() : (borrowed ? *borrowed : borrowed_terms);
+		  if (!ok || terms.empty()) {
+			delete owned_events;
+			cerr << loc << ": sorry: cannot copy the event actual of sequence `"
+			     << nm << "' formal `" << formal.name << "'." << endl;
+			error_count += 1;
+			sva_destroy_local_init_steps_(initializers);
+			for (PExpr*expr : owned_subst) delete expr;
+			return nullptr;
+		  }
+		  if (owned_events) {
+			owned_events->set_line(*parm);
+			owned_subst.push_back(owned_events);
+		  }
+		  event_controls.emplace_back(terms);
+		  event_controls.back().set_line(*parm);
+		  event_subst[formal.name] = &event_controls.back();
+		  continue;
+	    }
 	    if (!formal.local_input && formal.type) {
 		  /* 16.8.1 c): a non-lvalue actual "shall be cast to the type
 		     of the formal argument before being substituted". */
@@ -17528,8 +17616,30 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
       }
       out->insert(out->begin(), initializers.begin(), initializers.end());
       initializers.clear();
+      if (decl.clk_evt && !event_subst.empty()) {
+	/* 16.8.1(b): the event formal already names the whole event expression,
+	   so an additional edge qualifier on it is meaningless. */
+	for (const PEEvent*event : decl.clk_evt->event_expressions()) {
+	      if (!event) continue;
+	      const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
+	      if (!id || id->path().package || id->path().name.size() != 1
+		  || !id->path().name.front().index.empty()) continue;
+	      if (event_subst.count(id->path().name.front().name)
+		  && event->type() != PEEvent::ANYEDGE) {
+		    cerr << loc << ": error: a clocking event shall not add an edge "
+			 << "qualifier to an event formal (IEEE 1800-2017/2023 "
+			 << "16.8.1(b))." << endl;
+		    error_count += 1;
+		    pform_sva_destroy_sequence(out);
+		    out = nullptr;
+		    sva_destroy_local_init_steps_(initializers);
+		    for (PExpr*expr : owned_subst) delete expr;
+		    return nullptr;
+		  }
+	}
+      }
       if (decl.clk_evt) {
-	    clock = sva_clone_event_control_(decl.clk_evt, loc, &subst);
+	    clock = sva_clone_event_control_(decl.clk_evt, loc, &subst, &event_subst);
 	    if (!clock) {
 		  cerr << loc << ": sorry: cannot instantiate the leading clock of "
 		       << "sequence `" << nm << "'." << endl;
