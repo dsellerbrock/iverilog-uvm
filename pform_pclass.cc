@@ -73,6 +73,36 @@ static PClass* pform_class_base_scope_(PClass*class_scope)
 	    class_scope, base_ref->typedef_ref()->name);
 }
 
+/* IEEE 1800-2017/2023 8.7 and 8.17: a class with no constructor has an
+   implicit new that calls super.new() first. That matters for the built-in
+   semaphore and mailbox classes, whose native resource is created by their
+   constructor. A subclass that declares no constructor therefore still needs
+   a synthesized constructor so the resource chain is established. */
+static bool pform_extends_builtin_resource_(PClass*class_scope)
+{
+      set<PClass*>seen;
+      for (PClass*cur = class_scope ; cur && seen.insert(cur).second ;
+	   cur = pform_class_base_scope_(cur)) {
+	    if (!cur->type || !cur->type->base_type)
+		  return false;
+
+	    perm_string name;
+	    if (const type_parameter_t*base_name = dynamic_cast<const type_parameter_t*>(
+		  cur->type->base_type.get())) {
+		  name = base_name->name;
+	    } else if (const typeref_t*base_ref = dynamic_cast<const typeref_t*>(
+		  cur->type->base_type.get())) {
+		  if (base_ref->typedef_ref()) name = base_ref->typedef_ref()->name;
+	    }
+
+	    if (name == perm_string::literal("mailbox")
+		|| name == perm_string::literal("semaphore"))
+		  return true;
+      }
+
+      return false;
+}
+
 void pform_class_covergroup_set_extends(const char*name)
 {
       pending_covergroup_extends_ = name ? lex_strings.make(name) : perm_string();
@@ -615,13 +645,22 @@ void pform_end_class_declaration(const struct vlltype&loc)
 	      && pform_cur_class->funcs.find(perm_string::literal("new"))
 		 == pform_cur_class->funcs.end();
 
+	// A class that extends semaphore or mailbox and declares no constructor
+	// needs the implicit constructor that calls super.new() (IEEE 1800-2017/
+	// 2023 8.7, 8.17). Without it the native resource is never created.
+	bool needs_builtin_resource_ctor =
+	      pform_cur_class->funcs.find(perm_string::literal("new"))
+		 == pform_cur_class->funcs.end()
+	      && pform_extends_builtin_resource_(pform_cur_class);
+
 	// If there were initializer statements, then collect them
 	// into an implicit constructor function. Also make sure that an
 	// explicit constructor exists if base class constructor arguments are
 	// specified, so that the base class constructor will be called.
       if (!pform_cur_class->type->initialize.empty() ||
 	  !pform_cur_class->type->base_args.empty() ||
-	  pform_cur_class->type->base_default || needs_extension_ctor) {
+	  pform_cur_class->type->base_default || needs_extension_ctor
+	  || needs_builtin_resource_ctor) {
 	    PFunction*func = pform_push_function_scope(loc, "new@", LexicalScope::AUTOMATIC);
 	    if (pform_cur_class->type->base_default) {
 		  func->set_ports(pform_class_constructor_default_ports(loc, func));

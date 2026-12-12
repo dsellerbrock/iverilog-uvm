@@ -7396,3 +7396,5 @@ issue3687_if_else_binding_2017 normal,-g2017,-s,issue3687_if_else_binding ivltes
 issue3687_null_action_bad_2017 CE,-g2017,-s,issue3687_null_action_bad ivltests gold=issue3687_null_action_bad.gold
 issue3687_if_else_binding_2023 normal,-g2023,-s,issue3687_if_else_binding ivltests gold=issue3687_if_else_binding.gold
 issue3687_null_action_bad_2023 CE,-g2023,-s,issue3687_null_action_bad ivltests gold=issue3687_null_action_bad.gold
+issue3727_builtin_resource_ctor_2017 normal,-g2017,-s,issue3727_builtin_resource_ctor ivltests gold=issue3727_builtin_resource_ctor.gold
+issue3727_builtin_resource_ctor_2023 normal,-g2023,-s,issue3727_builtin_resource_ctor ivltests gold=issue3727_builtin_resource_ctor.gold
