@@ -38509,7 +38509,19 @@ static bool constraint_target_path_begin_(
       if (!cls || path.package || path.name.empty()) return false;
 
       const name_component_t&root = *component;
-      if (root.local_scope) return false;
+      if (root.local_scope) {
+	/* IEEE 1800-2017/2023 18.7.1: in `obj.randomize() with', the name
+	   local::obj binds to the scope of the object being randomized, so
+	   its members are target random variables, not caller state. Other
+	   local:: names keep their caller-scope lookup. */
+	if (!constraint_class_object_root_.nil()
+	    && root.name == constraint_class_object_root_
+	    && root.index.empty()) {
+	      ++component;
+	      return component != path.name.end();
+	}
+	return false;
+      }
       if (constraint_this_name_(root.name)) {
 	    ++component;
 	    return component != path.name.end();
@@ -46334,6 +46346,14 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    perm_string name = id->path().back().name;
 	    bool local_qualified = !id->path().name.empty()
 		  && id->path().name.front().local_scope;
+	      /* IEEE 1800-2017/2023 18.7.1: local::obj in obj.randomize() with names
+		 the object being randomized, not the caller handle, so it lowers to
+		 the target member instead of a caller-value capture. */
+	    bool local_object_root = local_qualified
+		  && !constraint_class_object_root_.nil()
+		  && id->path().name.size() > 1
+		  && id->path().name.front().name == constraint_class_object_root_
+		  && id->path().name.front().index.empty();
 
 	      // A signature-time covergroup binding is authoritative. In
 	      // particular, found-but-illegal parent properties and ref formals
@@ -47732,7 +47752,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	      // Capture it at the call site instead of emitting a target-class
 	      // property token (which would turn `data == local::data' into
 	      // the tautology `p:data == p:data').
-	    if (local_qualified && value_slots) {
+	    if (local_qualified && !local_object_root && value_slots) {
 		  bool loop_dependent = false;
 		  string element = constraint_local_indexed_ir_(
 			id, cls, value_slots, scope, loop_env, loop_dependent);

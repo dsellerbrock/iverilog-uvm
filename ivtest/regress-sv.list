@@ -7378,3 +7378,5 @@ issue4288_force_packed_struct_member_fail_2017 CE,-g2017,-Iivltests,-s,issue4288
 issue4288_force_packed_struct_member_fail_2023 CE,-g2023,-Iivltests,-s,issue4288_force_packed_struct_member_fail ivltests gold=issue4288_force_packed_struct_member_fail_2023.gold
 issue4288_force_legal_targets_2017 normal,-g2017,-Iivltests,-s,issue4288_force_legal_targets ivltests gold=issue4288_force_legal_targets.gold
 issue4288_force_legal_targets_2023 normal,-g2023,-Iivltests,-s,issue4288_force_legal_targets ivltests gold=issue4288_force_legal_targets.gold
+issue4180_local_obj_randomize_with_2017 normal,-g2017,-s,issue4180 ivltests gold=issue4180_local_obj_randomize_with.gold
+issue4180_local_obj_randomize_with_2023 normal,-g2023,-s,issue4180 ivltests gold=issue4180_local_obj_randomize_with.gold
