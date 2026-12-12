@@ -1368,10 +1368,11 @@ extern void pform_makegates(const struct vlltype&loc,
 			    std::vector<lgate>*gates,
 			    std::list<named_pexpr_t>*attr);
 
-/* IEEE 1800 17.3 ps_checker_identifier: true when package PKG declares a
-   checker named NAME; otherwise reports an error at LOC. */
-extern bool pform_package_declares_checker(const struct vlltype&loc,
-					   PPackage*pkg, perm_string name);
+/* IEEE 1800 17.3 ps_checker_identifier: the checker declaration that
+   package PKG exports under NAME (directly or through an import);
+   otherwise reports an error at LOC and returns null. */
+extern Module *pform_package_checker_decl(const struct vlltype&loc,
+					  PPackage*pkg, perm_string name);
 
 /* Instantiate checker NAME of package PKG (p::c u(...);) as a module or
    generate item. Takes GATES. */
@@ -1384,7 +1385,8 @@ extern void pform_make_modgates(const struct vlltype&loc,
 				struct parmvalue_t*overrides,
 				std::vector<lgate>*gates,
 				std::list<named_pexpr_t>*attr,
-				const struct str_pair_t*strength = 0);
+				const struct str_pair_t*strength = 0,
+				Module*checker_decl = 0);
 
 /* SystemVerilog bind directive (IEEE 1800-2017 23.11): record a bind
    of a module instantiation into a named target module/interface.

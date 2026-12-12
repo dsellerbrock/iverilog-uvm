@@ -3437,8 +3437,11 @@ static void checker_free_finish_(Module*m)
       checker_free_vars_.erase(it);
 }
 
-/* The checkers each package declares (IEEE 1800 17.3, #941). */
-static map<PPackage*, set<perm_string> > pform_package_checkers_;
+/* The checkers each package declares (IEEE 1800 17.3, #941). Map each
+   declared name to its Module so a package-qualified instance keeps the
+   exact declaration that was selected, even when a same-named checker is
+   visible where the instance is written. */
+static map<PPackage*, map<perm_string,Module*> > pform_package_checkers_;
 
 static void sva_flush_pending_static_assertions_();
 
@@ -3589,24 +3592,60 @@ void pform_endmodule(const char*name, bool inside_celldefine,
       ivl_assert(*cur_module, lexical_scope == cur_module);
       pform_pop_scope();
 
-	/* Remember which package declared a checker, for p::c instances. */
+	/* Remember which package declared a checker, for p::c instances. Also
+	   register the name in the package scope so that `import p::c;' and
+	   `import p::*;' re-export the checker like any other package item. */
       if (cur_module->is_checker)
-	    if (PPackage*pkg = dynamic_cast<PPackage*>(lexical_scope))
-		  pform_package_checkers_[pkg].insert(mod_name);
+	    if (PPackage*pkg = dynamic_cast<PPackage*>(lexical_scope)) {
+		  pform_package_checkers_[pkg][mod_name] = cur_module;
+		  pkg->local_symbols[mod_name] = cur_module;
+	    }
 }
 
-bool pform_package_declares_checker(const struct vlltype&loc, PPackage*pkg,
-				    perm_string name)
+/* Find the checker NAME declared by PKG, either directly or through a
+   package it imports (including a re-export). */
+static Module* pform_find_pkg_checker_(PPackage*pkg, perm_string name,
+				       unsigned depth)
 {
-      map<PPackage*, set<perm_string> >::const_iterator cur
+      map<PPackage*, map<perm_string,Module*> >::const_iterator cur
 	    = pform_package_checkers_.find(pkg);
-      if (cur != pform_package_checkers_.end() && cur->second.count(name))
-	    return true;
+      if (cur != pform_package_checkers_.end()) {
+	    map<perm_string,Module*>::const_iterator hit = cur->second.find(name);
+	    if (hit != cur->second.end())
+		  return hit->second;
+      }
+
+      if (!pkg || depth > 16)
+	    return 0;
+
+	/* A wildcard import records only the imported package; an explicit
+	   import also pins the name. Follow both, and the package's re-export
+	   declarations, so q::c finds p::c behind `import p::*;'. */
+      if (PPackage*decl = pform_package_importable(pkg, name))
+	    if (decl != pkg)
+		  if (Module*found = pform_find_pkg_checker_(decl, name, depth + 1))
+			return found;
+
+      for (PPackage*imported : pkg->potential_imports)
+	    if (imported != pkg)
+		  if (Module*found = pform_find_pkg_checker_(imported, name,
+							      depth + 1))
+			return found;
+
+      return 0;
+}
+
+Module *pform_package_checker_decl(const struct vlltype&loc, PPackage*pkg,
+				   perm_string name)
+{
+      if (Module*decl = pform_find_pkg_checker_(pkg, name, 0))
+	    return decl;
+
       cerr << loc << ": error: Package " << pkg->pscope_name()
 	   << " has no checker " << name << "; only a checker can be "
 	   << "instantiated through a package scope (IEEE 1800 17.3)." << endl;
       error_count += 1;
-      return false;
+      return 0;
 }
 
 void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
@@ -3620,11 +3659,12 @@ void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
 	    delete gates;
 	    return;
       }
-      if (!pform_package_declares_checker(loc, pkg, name)) {
+      Module*decl = pform_package_checker_decl(loc, pkg, name);
+      if (!decl) {
 	    delete gates;
 	    return;
       }
-      pform_make_modgates(loc, name, nullptr, gates, nullptr);
+      pform_make_modgates(loc, name, nullptr, gates, nullptr, nullptr, decl);
 }
 
 void pform_genvars(const struct vlltype&li, list<pform_ident_t>*names)
@@ -4714,7 +4754,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       for (list<PExpr*>::iterator idx = wires->begin()
 		 ; idx != wires->end() ; ++idx) {
@@ -4723,6 +4764,7 @@ static void pform_make_modgate(perm_string type,
       }
 
       PGModule*cur = new PGModule(type, name, wires);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4764,7 +4806,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       unsigned npins = bind->size();
       named_pexpr_t *pins = new named_pexpr_t[npins];
@@ -4775,6 +4818,7 @@ static void pform_make_modgate(perm_string type,
       std::copy(bind->begin(), bind->end(), pins);
 
       PGModule*cur = new PGModule(type, name, pins, npins);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4844,7 +4888,8 @@ void pform_make_modgates(const struct vlltype&loc,
 			 struct parmvalue_t*overrides,
 			 std::vector<lgate>*gates,
 			 std::list<named_pexpr_t>*attr,
-			 const struct str_pair_t*strength)
+			 const struct str_pair_t*strength,
+			 Module*checker_decl)
 {
 	// SystemVerilog user-type declarations at module scope (e.g. `foo_t x;`)
 	// parse through the same no-port shape as degenerate module instances.
@@ -4968,7 +5013,8 @@ void pform_make_modgates(const struct vlltype&loc,
 	    if (cur.parms_by_name) {
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms_by_name, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else if (cur.parms) {
 
@@ -4981,13 +5027,15 @@ void pform_make_modgates(const struct vlltype&loc,
 		  }
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else {
 		  list<PExpr*>*wires = new list<PExpr*>;
 		  pform_make_modgate(type, cur_name, overrides,
 				     wires, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 	    }
       }
 

@@ -320,6 +320,9 @@ class PGModule  : public PGate {
 	{ return inst_attributes_; }
       void mark_no_port_list() { no_port_list_ = true; }
       void mark_drive_strength() { drive_strength_specified_ = true; }
+	// Bind this instance to a declaration selected at parse time (a
+	// package-qualified checker) instead of a later name lookup.
+      void set_bound_type(Module*type);
 
 	// When this instantiation was created by a bind directive that
 	// targets specific instances (bind top.u1 ... / bind mod : u1,

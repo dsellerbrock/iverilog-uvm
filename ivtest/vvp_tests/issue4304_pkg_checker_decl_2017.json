@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4304_pkg_checker_decl.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4304_pkg_checker_decl"],
+  "gold": "issue4304_pkg_checker_decl"
+}

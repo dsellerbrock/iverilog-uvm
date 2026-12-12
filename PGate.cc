@@ -302,6 +302,12 @@ PGModule::PGModule(perm_string type, perm_string name,
 {
 }
 
+void PGModule::set_bound_type(Module*type)
+{
+      ivl_assert(*this, bound_type_ == 0);
+      bound_type_ = type;
+}
+
 PGModule::PGModule(Module*type, perm_string name)
 : PGate(name, 0), bound_type_(type), is_bind_instance_(false),
   bind_disabled_(false), overrides_(0), pins_(0), npins_(0),
