@@ -10147,7 +10147,7 @@ sva_sequence_formals
 sva_sequence_formal_list
   /* IEEE 1800-2017/2023 16.8: "A type shall apply to all formal arguments
      whose identifiers both follow the type and precede the next type". */
-  : sva_sequence_formal_list ',' IDENTIFIER initializer_opt
+  : sva_sequence_formal_list ',' IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($3);
 	if (!$1->empty()) {
@@ -10221,7 +10221,10 @@ sva_sequence_formal_list
 	l->push_back(formal);
 	delete[]$2;
 	$$ = l; }
-  | sva_sequence_formal_list ',' K_event IDENTIFIER initializer_opt
+  /* IEEE 1800-2017/2023 16.8.1(b): an event formal may carry an event
+     expression default (`= posedge clk'), so use the property-formal
+     initializer that admits an event actual as well as an expression. */
+  | sva_sequence_formal_list ',' K_event IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($4);
 	formal.event_type = true;
@@ -10229,7 +10232,7 @@ sva_sequence_formal_list
 	$1->push_back(formal);
 	delete[]$4;
 	$$ = $1; }
-  | K_event IDENTIFIER initializer_opt
+  | K_event IDENTIFIER sva_property_initializer_opt
       { std::list<sva_sequence_formal_t>*l =
 	      new std::list<sva_sequence_formal_t>;
 	sva_sequence_formal_t formal;

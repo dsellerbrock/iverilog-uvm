@@ -10966,6 +10966,32 @@ static typename MAP::iterator sva_resolve_retained_(const Module*module,
 	    ? declarations.find(key) : declarations.end();
 }
 
+/* IEEE 1800-2017/2023 16.8.1(b): a bare reference `s' to a clocked
+   parameterized sequence whose formals all have defaults instantiates it
+   with those defaults, like an empty argument list. */
+static bool sva_bare_sequence_default_call_(PExpr*&expr,
+					    const PGenerate*scope)
+{
+      PEIdent*bare = dynamic_cast<PEIdent*>(expr);
+      if (!bare || bare->path().package || bare->path().name.size() != 1
+	  || !bare->path().name.front().index.empty())
+	    return false;
+      perm_string name = bare->path().name.front().name;
+      std::map<sva_scoped_name_t, sva_param_seq_t>::iterator pit =
+	    sva_resolve_(sva_param_sequences, name, scope);
+      if (pit == sva_param_sequences.end() || !pit->second.body
+	  || !pit->second.clk_evt)
+	    return false;
+      for (const sva_sequence_formal_t&formal : pit->second.formals)
+	    if (!formal.default_expr) return false;
+      std::vector<named_pexpr_t> no_args;
+      PECallFunction*call = new PECallFunction(bare->path().name, no_args);
+      call->set_line(*bare);
+      delete bare;
+      expr = call;
+      return true;
+}
+
 struct sva_hier_seq_scope_t {
       const Module*module = nullptr;
       const PGenerate*generate = nullptr;
@@ -17299,7 +17325,10 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	 * argument ... for each formal argument that does not have a default
 	 * actual argument declared." */
       for (size_t k = 0 ; k < actuals.size() ; k += 1) {
-	    if (!actuals[k] && !decl.formals[k].default_expr) {
+	    /* An empty positional or named slot selects the declared default
+	       (IEEE 1800-2017/2023 16.8). */
+	    if ((!actuals[k] || !actuals[k]->parm)
+		&& !decl.formals[k].default_expr) {
 		  cerr << loc << ": error: sequence `" << nm
 		       << "' is missing required argument `"
 		       << decl.formals[k].name << "'." << endl;
@@ -17383,7 +17412,9 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    const sva_sequence_formal_t&formal = decl.formals[k];
 	    /* A default actual is resolved in the declaration's scope, like
 	       the body text, so it is substituted without the actual mark. */
-	    PExpr*parm = actuals[k] ? actuals[k]->parm : formal.default_expr;
+	    PExpr*parm = (actuals[k] && actuals[k]->parm)
+		  ? actuals[k]->parm : formal.default_expr;
+	    const bool has_actual = actuals[k] && actuals[k]->parm;
 	    if (!parm) {
 		  cerr << loc << ": error: sequence `" << nm
 		       << "' argument " << (k+1) << " is empty." << endl;
@@ -17393,7 +17424,12 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  return nullptr;
 	    }
 	    std::unique_ptr<sva_clone_scope_guard_t>default_scope;
-	    if (!actuals[k] && declaration.concrete_scope)
+	    /* A default is resolved in the declaration's scope and, for a
+	       hierarchical instance, qualified through that instance path. */
+	    if (!has_actual
+		&& (declaration.concrete_scope || declaration.module
+		    || declaration.prefix || declaration.module_prefix
+		    || declaration.free_scope || declaration.temporal_scope))
 		  default_scope.reset(new sva_clone_scope_guard_t(declaration, declaration));
 	    if (formal.event_type) {
 		  /* Build the formal's event control from the actual event expression.
@@ -17429,10 +17465,49 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 			}
 			}
 		  } else if (PEEvent*event = dynamic_cast<PEEvent*>(parm)) {
-			borrowed_terms.push_back(event);
-			borrowed = &borrowed_terms;
+			if (has_actual) {
+			      borrowed_terms.push_back(event);
+			      borrowed = &borrowed_terms;
+			} else {
+			      /* A default is written in the declaration scope, so copy
+				 its terms while that scope is current. */
+			      PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
+			      PExpr*condition = event->condition()
+				    ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
+			      if (!expr || (event->condition() && !condition)) {
+				    delete expr;
+				    delete condition;
+				    ok = false;
+			      } else {
+				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
+				    FILE_NAME(copy, loc);
+				    owned_events = new PEEventList({copy});
+			      }
+			}
 		  } else if (PEEventList*list = dynamic_cast<PEEventList*>(parm)) {
-			borrowed = &list->events();
+			if (has_actual) {
+			      borrowed = &list->events();
+			} else {
+			      std::vector<PEEvent*>terms;
+			      for (PEEvent*event : list->events()) {
+				    if (!event) continue;
+				    PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
+				    PExpr*condition = event->condition()
+					  ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
+				    if (!expr || (event->condition() && !condition)) {
+					  delete expr;
+					  delete condition;
+					  ok = false;
+					  break;
+				    }
+				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
+				    FILE_NAME(copy, loc);
+				    terms.push_back(copy);
+			      }
+			      if (ok) owned_events = new PEEventList(terms);
+			      else
+				    for (PEEvent*event : terms) delete event;
+			}
 		  } else {
 			PExpr*expr = sva_clone_subst_(parm, nullptr);
 			if (!expr) ok = false;
@@ -17478,7 +17553,7 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  }
 		  PECastType*typed = new PECastType(formal.type, actual);
 		  FILE_NAME(typed, loc);
-		  if (actuals[k]) typed->sva_actual_scope(true);
+		  if (actuals[k] && actuals[k]->parm) typed->sva_actual_scope(true);
 		  subst[formal.name] = typed;
 		  owned_subst.push_back(typed);
 		  continue;
@@ -24038,6 +24113,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 		  auto*retained = sva_retained_sequences_for_(expr_module);
 		  expr_retained_scope = retained && retained->complete;
 	    }
+	    sva_bare_sequence_default_call_(steps[i].expr, expr_scope);
 	      /* M9D: parameterized sequence instantiation `name(args)`. */
 	    if (PECallFunction*cf = dynamic_cast<PECallFunction*>(steps[i].expr)) {
 		  if (!cf->path().package && !cf->path().name.empty()
@@ -45495,6 +45571,15 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 	    sva_note_top_instance_(prop);
       sva_clocking_scope_guard_t clocking_scope(prop);
       if (kind == 1) sva_note_checker_assume_(loc);
+
+	/* IEEE 1800-2017/2023 16.8.1(b): a bare reference to a clocked
+	   parameterized sequence with defaults becomes an explicit empty-argument
+	   call before any clock inference runs. */
+      if (prop && prop->op_type == 0 && !prop->tree && !prop->seq_clk_evt
+	  && !prop->mc_prefix && prop->seq && prop->seq->size() == 1
+	  && prop->seq->front().items.empty())
+	    sva_bare_sequence_default_call_(prop->seq->front().expr,
+					    pform_cur_generate);
 
       if (sva_checker_design_ && !sva_expand_checker_sequence_(loc, prop)) {
 	    if (sva_sub_request_) sva_sub_request_->error = true;
