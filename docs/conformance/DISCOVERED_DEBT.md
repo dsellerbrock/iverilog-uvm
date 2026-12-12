@@ -5096,5 +5096,9 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   repository-local build: `fa = {src[5:6]};` warned twice and printed
   `'{0, 0}`.
 - **Reproducer status:** Confirmed on the exact main baseline.
-- **Triage status:** Parked. It is a pre-existing defect in a different
-  branch of the same expression; #4423 does not change it.
+- **Triage status:** Fixed by #4509. `PEConcat::elaborate_expr` now rejects
+  a constant slice item whose endpoints leave the source array's declared
+  range, with the existing diagnostic wording. `issue4509_concat_slice_oob`
+  and `issue4509_concat_slice_desc_oob` pin the rejection in both editions,
+  and `issue4509_concat_slice` keeps in-range ascending and descending
+  slices working.

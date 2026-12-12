@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4509_concat_slice.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "gold": "issue4509_concat_slice"
+}

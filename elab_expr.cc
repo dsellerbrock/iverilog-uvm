@@ -25595,6 +25595,32 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 				    long last = last_const->value().as_long();
 				    delete first_expr;
 				    delete last_expr;
+				    /* IEEE 1800-2017/2023 10.10: a fixed-array slice
+				       contributes only elements inside the source
+				       array's declared range. Bound the expansion
+				       instead of letting each written index read as
+				       an out-of-bounds element. */
+				    const netrange_t&declared =
+					  fixed->static_dimensions().front();
+				    long declared_low = std::min(declared.get_msb(),
+								declared.get_lsb());
+				    long declared_high = std::max(declared.get_msb(),
+								 declared.get_lsb());
+				    long slice_low = std::min(first, last);
+				    long slice_high = std::max(first, last);
+				    if (slice_low < declared_low
+					|| slice_high > declared_high) {
+					  cerr << ident->get_fileline()
+					       << ": error: unpacked-array slice ["
+					       << first << ":" << last
+					       << "] is outside the declared range ["
+					       << declared.get_msb() << ":"
+					       << declared.get_lsb() << "] of '"
+					       << base_path.back().name.str() << "'."
+					       << endl;
+					  des->errors += 1;
+					  return nullptr;
+				    }
 				    slice_items[idx] = {ident, first, last};
 				    result_count += (size_t)labs(first - last) + 1;
 				    continue;
