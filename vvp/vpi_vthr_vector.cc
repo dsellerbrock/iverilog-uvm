@@ -62,11 +62,15 @@ static std::string describe_thread_object_(const vvp_object_t&obj,
       if (obj.peek<vvp_cobject>())
             return vvp_format_cobject_p(obj);
 
-      if (const auto*assoc = obj.peek<vvp_assoc_base>()) {
-            const auto*layout = assoc->declared_container_layout().get();
-            if (layout && layout->assoc.index_width)
-                  return vvp_format_cobject_p(obj, 0, element_signed,
-                                             layout, packed_leaf);
+      if (obj.peek<vvp_assoc_base>()) {
+            // A string-keyed map has no integral index width, so the
+            // earlier test skipped it and `%p' reported `<object>'. Pass
+            // the declared layout for every map; the renderer walks the
+            // value kinds itself (IEEE 1800-2017/2023 21.2.1.6).
+            const auto*layout = obj.peek<vvp_assoc_base>()
+                  ->declared_container_layout().get();
+            return vvp_format_cobject_p(obj, 0, element_signed,
+                                       layout, packed_leaf);
       }
 
 	// A container value (queue/darray — e.g. a queue-slice

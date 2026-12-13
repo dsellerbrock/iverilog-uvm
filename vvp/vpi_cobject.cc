@@ -195,25 +195,59 @@ static void append_quoted_string_(std::string&out, const std::string&value)
       out += '"';
 }
 
+/* `%p' for an associative array whose index is not an integral vector
+   (a string-keyed map) or whose value is not a plain packed leaf. Every
+   value kind is rendered, so a map whose values are themselves maps or
+   queues prints its entries instead of a placeholder (IEEE 1800-2017/2023
+   21.2.1.6). */
 static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
-					vpiHandle leaf, bool signed_index)
+					vpiHandle leaf, bool signed_index,
+					int depth = 0,
+					const vvp_container_layout_s*layout = nullptr)
 {
+      const vvp_container_layout_s*value_layout = layout
+	    ? layout->element.get() : nullptr;
+      const bool value_signed = layout ? layout->assoc.value_signed : false;
       std::string out = "'{";
       const size_t count = assoc.size();
       for (size_t pos = 0; pos < count; ++pos) {
-	    std::string key, unused_str;
+	    std::string key, text;
 	    vvp_vector4_t value;
-	    double unused_real = 0;
+	    vvp_object_t object;
+	    double real = 0;
 	    int kind = -1;
 	    bool string_key = false;
-	    if (!assoc.peek_entry(pos, key, value, unused_real, unused_str,
-				  kind, signed_index, &string_key))
+	    if (!assoc.peek_entry(pos, key, value, real, text,
+				  kind, signed_index, &string_key, &object))
 		  break;
 	    if (pos) out += ", ";
-	    if (string_key) append_quoted_string_(out, key);
-	    else out += key;
+	    (void)string_key;
+	    out += key;
 	    out += ':';
-	    out += vpip_format_packed_value(leaf, std::move(value));
+	    switch (kind) {
+		case 1: {
+		  char buf[64];
+		  snprintf(buf, sizeof buf, "%g", real);
+		  out += buf;
+		  break;
+		}
+		case 2:
+		  append_quoted_string_(out, text);
+		  break;
+		case 3:
+		  out += vvp_format_cobject_p(object, depth + 1, value_signed,
+					      value_layout, leaf);
+		  break;
+		default:
+		  if (leaf)
+			out += vpip_format_packed_value(leaf, std::move(value));
+		  else {
+			char buf[256];
+			vpip_vec4_to_dec_str(value, buf, sizeof buf, value_signed);
+			out += buf;
+		  }
+		  break;
+	    }
       }
       out += '}';
       return out;
@@ -307,7 +341,16 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 	    return std::string("'{}");
       if (layout && layout->kind == VVP_CONTAINER_ASSOC && packed_leaf) {
 	    if (const auto*assoc = obj.peek<vvp_assoc_vec4>())
-		  return format_packed_assoc_(*assoc, packed_leaf, assoc_index_signed);
+		  return format_packed_assoc_(*assoc, packed_leaf, assoc_index_signed,
+					      depth);
+      }
+	// A string-keyed map, or one whose values are containers rather than
+	// packed leaves: render every entry by its value kind (21.2.1.6).
+      if (const auto*assoc = obj.peek<vvp_assoc_base>()) {
+	    if (depth > 32) return std::string("...");
+	    return format_packed_assoc_(*assoc, packed_leaf,
+					layout ? layout->assoc.index_signed : false,
+					depth, layout);
       }
 	// A container value (queue/darray element that is itself a
 	// queue or dynamic array — e.g. `int qq[$][$]`): render its
