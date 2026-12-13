@@ -7438,3 +7438,5 @@ issue4126_nested_assoc_p_2017 normal,-g2017,-s,issue4126_nested_assoc_p ivltests
 issue4126_nested_assoc_p_2023 normal,-g2023,-s,issue4126_nested_assoc_p ivltests gold=issue4126_nested_assoc_p.gold
 issue4513_struct_container_p_2017 normal,-g2017,-s,issue4513_struct_container_p ivltests gold=issue4513_struct_container_p.gold
 issue4513_struct_container_p_2023 normal,-g2023,-s,issue4513_struct_container_p ivltests gold=issue4513_struct_container_p.gold
+issue3888_fixed_array_map_p_2017 normal,-g2017,-s,issue3888_fixed_array_map_p ivltests gold=issue3888_fixed_array_map_p.gold
+issue3888_fixed_array_map_p_2023 normal,-g2023,-s,issue3888_fixed_array_map_p ivltests gold=issue3888_fixed_array_map_p.gold
