@@ -250,8 +250,8 @@ static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
 				  kind, signed_index, &string_key, &object))
 		  break;
 	    if (pos) out += ", ";
-	    (void)string_key;
-	    out += key;
+	    if (string_key) append_quoted_string_(out, key);
+	    else out += key;
 	    out += ':';
 	    switch (kind) {
 		case 1: {
