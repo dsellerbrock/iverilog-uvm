@@ -7442,3 +7442,5 @@ issue3888_fixed_array_map_p_2017 normal,-g2017,-s,issue3888_fixed_array_map_p iv
 issue3888_fixed_array_map_p_2023 normal,-g2023,-s,issue3888_fixed_array_map_p ivltests gold=issue3888_fixed_array_map_p.gold
 issue3890_class_fixed_assoc_p_2017 normal,-g2017,-s,issue3890_class_fixed_assoc_p ivltests gold=issue3890_class_fixed_assoc_p.gold
 issue3890_class_fixed_assoc_p_2023 normal,-g2023,-s,issue3890_class_fixed_assoc_p ivltests gold=issue3890_class_fixed_assoc_p.gold
+issue4515_class_fixed_scalar_p_2017 normal,-g2017,-s,issue4515_class_fixed_scalar_p ivltests gold=issue4515_class_fixed_scalar_p.gold
+issue4515_class_fixed_scalar_p_2023 normal,-g2023,-s,issue4515_class_fixed_scalar_p ivltests gold=issue4515_class_fixed_scalar_p.gold

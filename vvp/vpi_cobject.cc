@@ -151,6 +151,35 @@ static std::string format_cobject_property_(vvp_cobject* cobj,
 	return b;
 }
 
+/* Declared fixed dimensions of a scalar class property (real, string,
+ * vector): render every slot in declared order (IEEE 1800-2017 21.2.1.7,
+ * 1800-2023 21.2.1.6). */
+static std::string format_fixed_scalar_property_(
+      vvp_cobject*cobj, const class_type*defn, size_t prop,
+      const std::vector<std::pair<int,int> >&dims, size_t dim,
+      uint64_t leaf, int depth)
+{
+      if (dim == dims.size())
+	    return format_cobject_property_(cobj, defn, prop, (size_t)leaf,
+					  depth);
+      const int64_t left = dims[dim].first;
+      const int64_t right = dims[dim].second;
+      const int64_t low = std::min(left, right);
+      const uint64_t count = std::max(left, right) - low + 1;
+      const int step = left <= right ? 1 : -1;
+      std::string out = "'{";
+      for (int64_t idx = left;; idx += step) {
+	    if (idx != left) out += ", ";
+	    out += format_fixed_scalar_property_(cobj, defn, prop, dims,
+						 dim + 1, leaf * count + (idx - low),
+						 depth);
+	    if (idx == right) break;
+      }
+      out += "}";
+      return out;
+}
+
+
 static void format_packed_property_(std::string&out, vvp_cobject*cobj,
 				    const class_type*defn, size_t prop,
 				    int depth = 0, size_t dimension = 0,
@@ -446,6 +475,12 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 	    }
 	    if (defn->property_typespec(i)) {
 		  format_packed_property_(out, cobj, defn, i, depth);
+		  continue;
+	    }
+	    const auto&fixed_dims = defn->property_dimensions(i);
+	    if (!fixed_dims.empty()) {
+		  out += format_fixed_scalar_property_(cobj, defn, i, fixed_dims,
+						   0, 0, depth);
 		  continue;
 	    }
 	    uint64_t count = defn->property_array_size(i);
@@ -842,6 +877,12 @@ class __vpiClassMember : public __vpiDarrayVar {
 		&& dims.empty())
 		  return vvp_format_cobject_p(live_member_value_(), 0, false,
 					      layout, defn_->property_typespec(idx_));
+	    if (!dims.empty() && !defn_->property_typespec(idx_)) {
+		  vvp_cobject*cobj = live_object_();
+		  if (!cobj) return "null";
+		  return format_fixed_scalar_property_(cobj, defn_, idx_, dims, 0, 0,
+						0);
+	    }
 	    if (!defn_->property_typespec(idx_)) return {};
 	    vvp_cobject*cobj = live_object_();
 	    if (!cobj) return {};
