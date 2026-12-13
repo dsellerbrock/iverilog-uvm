@@ -5096,23 +5096,48 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   constant x/z value; defined indices and the whole-element read are
   unchanged. The run-time index case moved to DD-160.
 
-### DD-160 — run-time x/z packed index reads element 0
+### DD-160 — run-time x/z packed index (not a defect)
 
 - **Discovered while working:** #4511, #4512.
-- **Observation:** With `logic [7:0] v = 8'h34; int j = 1'bx;`, `v[j]`
-  prints `0` (bit 0 of the vector) instead of `x`. The same happens below a
-  packed element: `pk[j][7:4]` prints `0011` and `pk[j][2]` prints `1`, both
-  values of element 0. Defined run-time indices are correct.
-- **File/function:** the computed packed-offset path in `elab_expr.cc`
-  (`collapse_packed_base`, `normalize_variable_bit_base`) and the vvp
-  packed-select lowering; the x is lost while the offset is built.
-- **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
-- **Evidence:** direct `-g2012` run of the #4511 and #4512 probes on the
-  batch head.
-- **Reproducer status:** confirmed.
-- **Triage status:** untriaged. It is broader than the packed-element
-  family: it affects a plain packed vector as well. It is not the same root
-  cause as DD-159, so #4511 stays open for it.
+- **Observation:** the #4511 reproducer wrote `int j = 1'bx;` and then read
+  `v[j]` and `pk[j][7:4]`. `int` is a 2-state type, so the assignment
+  converts x to 0 (automatic 4-state to 2-state conversion, IEEE 1800-2017
+  §6.11.2 and 1800-2023 §6.11.2: "any unknown or high-impedance bits shall
+  be converted to zeros"). The index really is 0, so bit 0 of the vector
+  and element 0 of the packed array are the correct results.
+- **Evidence:** with a 4-state index (`integer j = 1'bx;`) on the batch
+  head, every read is already correct: `v[j]` is `x`, `pk[j][7:4]` is
+  `xxxx`, `pk[j]` is `xxxxxxxx`, `pk[j][2]` is a one-bit `x`, and a 2-state
+  `bit` packed array reads `0000` (its 2-state conversion of x). Defined
+  indices 0 and 1 give the stored values, and an out-of-range index gives
+  x. Assignment through an x index is a no-op, as §11.5.1 requires.
+- **Reproducer status:** the reported form is invalid; the 4-state form
+  passes.
+- **Triage status:** not a defect. #4511 is parked as invalid for this
+  campaign; no source change is justified.
+
+### DD-161 — joint dist on packed bit-select elements fails in an owned class
+
+- **Discovered while working:** #4511 analysis on the batch head.
+- **Observation:** `ivtest/ivltests/sv_joint_concat_dist_owned_class.v`
+  fails at run time in both editions, but is not in
+  `docs/conformance/ivtest_expected_fails.list`. The `staged_projection_cover`
+  class puts a `foreach (max_v[i]) max_v[i] dist {...}` and the same for
+  `min_v` on two rand bit vectors, adds `(max_v & min_v) == 0`, and is
+  randomized as an owned rand class. `randomize()` stops before sampling
+  with `ERROR: global constraint sampling failed: joint dist requires a
+  direct canonical scalar or element subject.` The process then hits
+  `FATAL: ... complete staged bit projection coverage failed`.
+- **File/function:** `vvp/vvp_z3.cc`, the joint tuple component match around
+  the `joint dist requires a direct canonical scalar or element subject`
+  failure; the earlier CSRNG fix admitted single bit-select expressions of
+  one active rand leaf, and this shape is not admitted.
+- **Clause:** IEEE 1800-2017 §18.5.4 and 2023 §18.5.3 (dist subject).
+- **Evidence:** direct `-g2017` run on the batch head `0b604277e`; the
+  legacy rows fail 2/2 (`Failed - running vvp`).
+- **Reproducer status:** confirmed with the existing registered test.
+- **Triage status:** untriaged. The legacy rows fail on the batch head, so
+  this is the next concrete unledgered defect.
 
 ### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
 
