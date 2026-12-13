@@ -3551,6 +3551,9 @@ class __vpiAssertion : public __vpiHandle {
 
       bool is_deferred(void) const { return deferred_source_id_ != 0; }
       bool is_concurrent(void) const { return idx_ >= 0; }
+	/* 20.11: an expect statement's action controls still apply, but the
+	   exact-statement pass controls are defined for assertion statements. */
+      bool is_expect_assertion(void) const { return (ctl_type_ & 16) != 0; }
 
 	/* 39.5.1: a vpi_control action operation has "no effect on any
 	   existing attempts". The concurrent lowerings do not yet track
@@ -4889,6 +4892,31 @@ PLI_INT32 vpip_assertion_control(PLI_INT32 ctl, PLI_INT32 atype,
 	    }
       }
       return assert_ctl_rules.size() > first;
+}
+
+/* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisableVacuousAction,
+   assertion) and vpi_control(vpiAssertionEnableNonvacuousAction, assertion)
+   apply to one exact assertion statement and return 1. They change the same
+   per-assertion pass bits the system forms (643/644) and the HDL tasks
+   (20.12) use, so the synthesized checker's action guard sees the new value.
+   Only a concurrent assertion handle is accepted: a scope, a deferred or
+   immediate assertion, an expect, or a property/sequence instance handle is
+   a VPI error, not a silent success. */
+PLI_INT32 vpip_assertion_exact_control(PLI_INT32 operation, vpiHandle handle)
+{
+      int ctl = operation == vpiAssertionDisableVacuousAction ? 11 : 10;
+      __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
+      if (!obj || !obj->is_concurrent() || obj->is_expect_assertion()) {
+	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
+		       "assertion statement handle.\n", (int)operation);
+	    return 0;
+      }
+	/* 39.5.1 exempts attempts already in progress; this lowering does not
+	   record when an attempt started, so say so once, as the system form
+	   does. */
+      obj->note_vpi_action_control((int)operation);
+      obj->apply_control(ctl, true);
+      return 1;
 }
 
 PLI_INT32 vpip_assertion_sys_control(PLI_INT32 operation, vpiHandle scope)
