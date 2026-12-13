@@ -6349,10 +6349,13 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
-		 * packed variable, in either state domain, must deliver its
-		 * value in the time-zero Active region. Mark the driver
-		 * so the target keeps it and stages the preload delivery;
-		 * width, part offsets and drive strengths are unchanged. */
+		 * packed two-state variable must deliver its value in the
+		 * time-zero Active region. Mark the driver so the target
+		 * keeps it and stages the preload delivery; width, part
+		 * offsets and drive strengths are unchanged. A four-state
+		 * source keeps the ordinary driver path: its value must be
+		 * visible to a time-zero reader, and a staged Active
+		 * delivery would run after the first initial block (#3469). */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
 		&& !whole_vector_delay
 		&& lval->vector_width() == rval->vector_width()) {
@@ -6376,8 +6379,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			const NetNet*sig = esig->sig();
 			if (sig && !esig->word_index()
 			    && sig->type() == NetNet::REG
-			    && (sig->data_type() == IVL_VT_BOOL
-				|| sig->data_type() == IVL_VT_LOGIC)
+			    && sig->data_type() == IVL_VT_BOOL
 			    && sig->vector_width() <= rval->vector_width())
 			      driver->active_preload(true);
 		  }
