@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3890_class_fixed_assoc_p.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3890_class_fixed_assoc_p"],
+  "gold": "issue3890_class_fixed_assoc_p"
+}

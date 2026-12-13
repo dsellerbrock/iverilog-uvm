@@ -762,6 +762,38 @@ vpiHandle __vpiCobjectVar::vpi_put_value(p_vpi_value val, int)
  * by a variable or nested member handle. */
 static vpiHandle covgrp_iterate_items_(vpiHandle root, int code);
 
+/* Fixed dimensions of a container-typed class property: read each slot in
+ * declared order and format it as its own pattern, so %p of the containing
+ * class keeps every element (IEEE 1800-2017 21.2.1.7,
+ * 1800-2023 21.2.1.6). */
+static std::string format_fixed_object_member_(
+      vvp_cobject*cobj, const class_type*defn, size_t prop,
+      const std::vector<std::pair<int,int> >&dims, size_t dim,
+      uint64_t leaf, const vvp_container_layout_s*layout)
+{
+      if (dim == dims.size()) {
+	    vvp_object_t sub;
+	    cobj->get_object(prop, sub, leaf);
+	    return vvp_format_cobject_p(sub, 1, false, layout, 0,
+				defn->property_assoc_index_signed(prop));
+      }
+      const int64_t left = dims[dim].first;
+      const int64_t right = dims[dim].second;
+      const int64_t low = std::min(left, right);
+      const uint64_t count = std::max(left, right) - low + 1;
+      const int step = left <= right ? 1 : -1;
+      std::string out = "'{";
+      for (int64_t idx = left;; idx += step) {
+	    if (idx != left) out += ", ";
+	    out += format_fixed_object_member_(cobj, defn, prop, dims,
+					       dim + 1, leaf * count + (idx - low),
+					       layout);
+	    if (idx == right) break;
+      }
+      out += "}";
+      return out;
+}
+
 class __vpiClassMember : public __vpiDarrayVar {
     public:
       __vpiClassMember(__vpiCobjectVar*parent, const class_type*defn,
@@ -799,8 +831,15 @@ class __vpiClassMember : public __vpiDarrayVar {
       std::string format_packed_p()
       {
 	    const auto*layout = container_layout();
+	    const auto&dims = defn_->property_dimensions(idx_);
+	    if (layout && !dims.empty()) {
+		  vvp_cobject*cobj = live_object_();
+		  if (!cobj) return "null";
+		  return format_fixed_object_member_(cobj, defn_, idx_, dims, 0, 0,
+					    layout);
+	    }
 	    if (layout && layout->assoc.index_width
-		&& defn_->property_dimensions(idx_).empty())
+		&& dims.empty())
 		  return vvp_format_cobject_p(live_member_value_(), 0, false,
 					      layout, defn_->property_typespec(idx_));
 	    if (!defn_->property_typespec(idx_)) return {};
