@@ -224,6 +224,23 @@ static void append_quoted_string_(std::string&out, const std::string&value)
       out += '"';
 }
 
+/* A string index is printed bare when it is a simple identifier, and
+   quoted otherwise (empty, space, or punctuation). This keeps the compact
+   `'{a:1}' form for ordinary keys and still disambiguates `""' and keys
+   that contain quotes or braces (IEEE 1800-2017/2023 21.2.1.6). */
+static bool string_key_is_bare_(const std::string&key)
+{
+      if (key.empty()) return false;
+      for (size_t i = 0; i < key.size(); i += 1) {
+	    unsigned char ch = key[i];
+	    bool alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+	    bool digit = (ch >= '0' && ch <= '9');
+	    if (i == 0 ? !(alpha || ch == '_') : !(alpha || digit || ch == '_'))
+		  return false;
+      }
+      return true;
+}
+
 /* `%p' for an associative array whose index is not an integral vector
    (a string-keyed map) or whose value is not a plain packed leaf. Every
    value kind is rendered, so a map whose values are themselves maps or
@@ -250,8 +267,10 @@ static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
 				  kind, signed_index, &string_key, &object))
 		  break;
 	    if (pos) out += ", ";
-	    if (string_key) append_quoted_string_(out, key);
-	    else out += key;
+	    if (string_key && !string_key_is_bare_(key))
+		  append_quoted_string_(out, key);
+	    else
+		  out += key;
 	    out += ':';
 	    switch (kind) {
 		case 1: {
