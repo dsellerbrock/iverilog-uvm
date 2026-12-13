@@ -7444,3 +7444,5 @@ sv_vif_instance_runtime_index_bad_2017 CE,-g2017,-s,sv_vif_instance_runtime_inde
 sv_vif_instance_runtime_index_bad_2023 CE,-g2023,-s,sv_vif_instance_runtime_index_bad ivltests gold=sv_vif_instance_runtime_index_bad.gold
 issue4368_variable_net_start_2017 normal,-g2017,-Iivltests,-s,tb ivltests gold=issue4368_variable_net_start.gold
 issue4368_variable_net_start_2023 normal,-g2023,-Iivltests,-s,tb ivltests gold=issue4368_variable_net_start.gold
+issue4361_swrite_roles_2017 normal,-g2017,-s,issue4361_swrite_roles ivltests gold=issue4361_swrite_roles-vvp-stdout.gold
+issue4361_swrite_roles_2023 normal,-g2023,-s,issue4361_swrite_roles ivltests gold=issue4361_swrite_roles-vvp-stdout.gold

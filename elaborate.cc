@@ -20347,6 +20347,13 @@ static bool display_role_task_(const char*name)
       if (strcmp(stem, "info") == 0 || strcmp(stem, "warning") == 0
           || strcmp(stem, "error") == 0 || strcmp(stem, "fatal") == 0)
             return true;
+      /* IEEE 1800-2017/2023 21.3.3: $swrite and its radix variants take the
+       * same display list after the destination argument. */
+      if (strncmp(stem, "swrite", 6) == 0) {
+            if (stem[6] == 0) return true;
+            return stem[7] == 0
+                  && (stem[6] == 'b' || stem[6] == 'h' || stem[6] == 'o');
+      }
       if (*stem == 'f') stem += 1;
       size_t len;
       if (strncmp(stem, "display", 7) == 0) len = 7;
