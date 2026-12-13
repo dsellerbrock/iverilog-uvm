@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4513_struct_container_p.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4513_struct_container_p"],
+  "gold": "issue4513_struct_container_p"
+}

@@ -440,7 +440,7 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 	    if (!defn->property_base_type(i).empty()
 		&& defn->property_base_type(i)[0] == 'M'
 		&& !defn->property_typespec(i)
-		&& !(property_layout && property_layout->assoc.index_width)) {
+		&& !property_layout) {
 		  out += "<container>";
 		  continue;
 	    }
