@@ -27795,7 +27795,8 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 						       Design*des, NetScope*scope,
 						       const pform_name_t&path,
 						       unsigned lexical_pos,
-						       ivl_type_t ntype)
+						       ivl_type_t ntype,
+						       bool need_const)
 {
       const netclass_t*want_class = dynamic_cast<const netclass_t*>(ntype);
       if (!want_class || !want_class->is_interface())
@@ -27807,6 +27808,14 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 	    return 0;
       const index_component_t&ic = comp.index.back();
       if (ic.sel != index_component_t::SEL_BIT || ic.msb == 0)
+	    return 0;
+
+	// IEEE 1800-2017/2023 23.6 requires a constant instance-array select.
+	// A runtime-selected instance is the -gcommercial-unsafe extension, and
+	// a constant elaboration context must never build a runtime table, so
+	// both cases fall through to the ordinary lookup, which reports the
+	// nonconstant scope index at this site.
+      if (need_const || !gn_commercial_unsafe_flag)
 	    return 0;
 
       NetScope*representative = visible_interface_instance_array_(
@@ -27858,11 +27867,21 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 	    return 0;
 
 	// Only synthesize the table for a NON-constant index; a constant
-	// index must use the normal scope-selecting path.
+	// index must use the normal scope-selecting path. Constant-function
+	// folding uses the same temporary level as eval_path_component() so a
+	// folded index is recognized as constant here.
+      unsigned saved_opt_const_func = opt_const_func;
+      opt_const_func = std::max(opt_const_func, 2u);
       NetExpr*idx = elab_and_eval(des, scope, ic.msb, -1, false);
+      opt_const_func = saved_opt_const_func;
       if (!idx)
 	    return 0;
       if (dynamic_cast<NetEConst*>(idx)) { delete idx; return 0; }
+
+      cerr << loc->get_fileline() << ": warning: a runtime index into an "
+	   << "interface-instance array is a commercial-unsafe extension; "
+	   << "IEEE 1800-2017/2023 23.6 requires a constant expression."
+	   << endl;
 
       unsigned wid = ntype->packed_width();
       if (wid == 0) wid = 32;
@@ -27962,7 +27981,8 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 	    unsigned dispatch_errors = des->errors;
 	    if (NetExpr*disp = elaborate_vif_instance_array_dispatch_(this, des,
 							scope, path_.name,
-							lexical_pos_, ntype))
+							lexical_pos_, ntype,
+							need_const))
 		  return disp;
 	    if (des->errors != dispatch_errors)
 		  return nullptr;
