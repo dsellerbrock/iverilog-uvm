@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4334_ternary_matches_chain.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4334_ternary_matches_chain"
+  ],
+  "gold": "issue4334_ternary_matches_chain"
+}

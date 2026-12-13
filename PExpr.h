@@ -380,6 +380,11 @@ class PEMatches : public PExpr {
       NetCase::TYPE case_type() const { return case_type_; }
       void set_conditional_tail(PExpr*tail) { conditional_tail_ = tail; }
       PExpr* conditional_tail() const { return conditional_tail_; }
+      /* A plain expression clause that precedes this match in a conditional
+       * predicate chain, e.g. the `y' of `y &&& v matches ... ? n : -1'.
+       * It is evaluated before the match, in the enclosing scope. */
+      void set_prefix(PExpr*prefix) { prefix_ = prefix; }
+      PExpr* prefix() const { return prefix_; }
 
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,
@@ -397,6 +402,7 @@ class PEMatches : public PExpr {
       PMatchPattern*pattern_;
       NetCase::TYPE case_type_;
       PExpr*conditional_tail_ = nullptr;
+      PExpr*prefix_ = nullptr;
 };
 
 std::ostream& operator << (std::ostream&, const PExpr&);
@@ -1616,6 +1622,11 @@ class PETernary : public PExpr {
 
       void set_pattern_scope(PBlock*scope) { pattern_scope_ = scope; }
       PBlock* pattern_scope() const { return pattern_scope_; }
+      /* The enclosing pattern clause's scope when a predicate chain has more
+       * than one pattern clause; it must be elaborated before the inner one
+       * so the inner bindings nest in it. */
+      void set_outer_pattern_scope(PBlock*scope) { outer_pattern_scope_ = scope; }
+      PBlock* outer_pattern_scope() const { return outer_pattern_scope_; }
 
       inline PExpr* get_cond()  const { return expr_; }
       inline PExpr* get_true()  const { return tru_; }
@@ -1654,6 +1665,7 @@ class PETernary : public PExpr {
       PExpr*tru_;
       PExpr*fal_;
       PBlock*pattern_scope_ = nullptr;
+      PBlock*outer_pattern_scope_ = nullptr;
 };
 
 /*

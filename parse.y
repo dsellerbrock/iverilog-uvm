@@ -14316,6 +14316,66 @@ expression
 	FILE_NAME(tmp, @4);
 	$$ = tmp;
       }
+    /* IEEE 1800-2017/2023 12.4: a cond_predicate clause may be a pattern
+       match in any position, not only as the first clause. The match here
+       follows a plain expression clause; its bindings stay in scope for the
+       clauses that follow and for the consequent. */
+  | expression K_TAND pattern_condition '?' attribute_list_opt expression
+      { pform_pop_scope(); }
+    ':' expression
+      { assert(!current_pattern_blocks.empty());
+	PBlock*block = current_pattern_blocks.top();
+	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(block);
+	PEMatches*matches = dynamic_cast<PEMatches*>($3);
+	assert(matches);
+	matches->set_prefix($1);
+	PETernary*tmp = new PETernary(matches, $6, $9);
+	tmp->set_pattern_scope(block);
+	FILE_NAME(tmp, @4);
+	$$ = tmp;
+      }
+  | expression K_TAND pattern_condition K_TAND conditional_tand_tail
+    '?' attribute_list_opt expression
+      { pform_pop_scope(); }
+    ':' expression
+      { assert(!current_pattern_blocks.empty());
+	PBlock*block = current_pattern_blocks.top();
+	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(block);
+	PEMatches*matches = dynamic_cast<PEMatches*>($3);
+	assert(matches);
+	matches->set_prefix($1);
+	matches->set_conditional_tail($5);
+	PETernary*tmp = new PETernary(matches, $8, $11);
+	tmp->set_pattern_scope(block);
+	FILE_NAME(tmp, @6);
+	$$ = tmp;
+      }
+  | expression K_TAND pattern_condition K_TAND pattern_condition
+    '?' attribute_list_opt expression
+      { pform_pop_scope();
+	pform_pop_scope(); }
+    ':' expression
+      { assert(current_pattern_blocks.size() >= 2);
+	PBlock*inner = current_pattern_blocks.top();
+	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(inner);
+	PBlock*outer = current_pattern_blocks.top();
+	current_pattern_blocks.pop();
+	pattern_scope_owners.erase(outer);
+	PEMatches*first = dynamic_cast<PEMatches*>($3);
+	assert(first);
+	PEMatches*second = dynamic_cast<PEMatches*>($5);
+	assert(second);
+	first->set_prefix($1);
+	first->set_conditional_tail(second);
+	PETernary*tmp = new PETernary(first, $8, $11);
+	tmp->set_pattern_scope(inner);
+	tmp->set_outer_pattern_scope(outer);
+	FILE_NAME(tmp, @6);
+	$$ = tmp;
+      }
   | pattern_expr_predicate '?' attribute_list_opt expression
       { pform_pop_scope(); }
     ':' expression

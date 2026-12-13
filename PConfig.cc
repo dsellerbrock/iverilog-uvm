@@ -495,6 +495,7 @@ void config_param_check::visit(PExpr*expr, bool entire_expression)
 		  visit(range.hi);
 	    }
       } else if (auto*matches = dynamic_cast<PEMatches*>(expr)) {
+	    visit(matches->prefix());
 	    visit(matches->subject());
 	    visit_pattern(matches->pattern());
 	    visit(matches->conditional_tail());

@@ -3062,6 +3062,7 @@ static void collect_pform_reads_(PExpr*e, std::vector<PExpr*>&out)
 	    return;
       }
       if (PEMatches*matches = dynamic_cast<PEMatches*>(e)) {
+	    collect_pform_reads_(matches->prefix(), out);
 	    collect_pform_reads_(matches->subject(), out);
 	    collect_pform_reads_(matches->conditional_tail(), out);
 	    return;
@@ -18705,6 +18706,7 @@ PEMatches::PEMatches(PExpr*subject, PMatchPattern*pattern,
 
 PEMatches::~PEMatches()
 {
+      delete prefix_;
       delete subject_;
       delete pattern_;
       delete conditional_tail_;
@@ -18712,6 +18714,7 @@ PEMatches::~PEMatches()
 
 void PEMatches::dump(ostream&out) const
 {
+      if (prefix_) { prefix_->dump(out); out << " &&& "; }
       if (subject_) subject_->dump(out);
       else out << "<missing-subject>";
       out << " matches ";
@@ -18721,6 +18724,7 @@ void PEMatches::dump(ostream&out) const
 
 void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 {
+      if (prefix_) prefix_->declare_implicit_nets(scope, type);
       if (subject_) subject_->declare_implicit_nets(scope, type);
       if (pattern_) pattern_->declare_implicit_nets(scope, type);
       if (conditional_tail_)
@@ -18729,7 +18733,8 @@ void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 
 bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
 {
-      return (subject_ && subject_->has_aa_term(des, scope))
+      return (prefix_ && prefix_->has_aa_term(des, scope))
+          || (subject_ && subject_->has_aa_term(des, scope))
           || (pattern_ && pattern_->has_aa_term(des, scope))
           || (conditional_tail_
 	      && conditional_tail_->has_aa_term(des, scope));
@@ -18737,6 +18742,7 @@ bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
 
 void PEMatches::reloc_lexical_pos_bind(bool parameter_context)
 {
+      if (prefix_) prefix_->reloc_lexical_pos_bind(parameter_context);
       if (subject_) subject_->reloc_lexical_pos_bind(parameter_context);
       if (pattern_) pattern_->reloc_lexical_pos_bind(parameter_context);
       if (conditional_tail_)

@@ -96,8 +96,21 @@ static NetScope* ternary_pattern_scope_(Design*des, NetScope*scope,
 {
       if (!ternary->pattern_scope())
 	    return scope;
+      NetScope*outer = scope;
+      if (ternary->outer_pattern_scope())
+	    outer = elaborate_pattern_expression_scope(
+	      des, scope, ternary->outer_pattern_scope());
       return elaborate_pattern_expression_scope(
-	    des, scope, ternary->pattern_scope());
+	    des, outer, ternary->pattern_scope());
+}
+
+static NetScope* ternary_outer_pattern_scope_(Design*des, NetScope*scope,
+					      const PETernary*ternary)
+{
+      if (!ternary->outer_pattern_scope())
+	    return nullptr;
+      return elaborate_pattern_expression_scope(
+	    des, scope, ternary->outer_pattern_scope());
 }
 
 static NetExpr* ternary_pattern_capture_(Design*des, NetScope*scope,
@@ -36161,18 +36174,44 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    return 0;
       con = condition_reduce(con);
 
-      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
-						     true_scope);
-      if (capture)
-	    con = ternary_capture_before_true_(*this, con, capture);
+      	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+	/* When the clause after this match is itself a pattern, this match's
+	 * bindings belong to the enclosing pattern scope, not the inner one. */
+      NetScope*capture_scope = true_scope;
+      if (matches
+	  && dynamic_cast<const PEMatches*>(matches->conditional_tail())) {
+	    if (NetScope*outer = ternary_outer_pattern_scope_(des, scope, this))
+		  capture_scope = outer;
+      }
 
-	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
+						     capture_scope);
+      if (capture)
+	con = ternary_capture_before_true_(*this, con, capture);
+	  if (matches && matches->prefix()) {
+	    /* A plain expression clause before the match is evaluated in the
+	     * enclosing scope, not in the pattern's binding scope. */
+	    NetExpr*pre = elab_and_eval(des, scope, matches->prefix(), -1,
+					NEED_CONST & flags);
+	    if (!pre) return nullptr;
+	    con = condition_reduce(new NetEBLogic('a', pre, con));
+	  }
 	  if (matches && matches->conditional_tail()) {
 	    PExpr*tail_expr = matches->conditional_tail();
 	    NetExpr*tail = elab_and_eval(des, true_scope,
 					 tail_expr, -1,
 					 NEED_CONST & flags);
 	    if (!tail) return nullptr;
+	    /* A second pattern clause binds its own variables into the inner
+	     * pattern scope, the same way the leading clause does. */
+	    if (const PEMatches*second = dynamic_cast<const PEMatches*>(tail_expr)) {
+		  NetScope*name_scope = ternary_outer_pattern_scope_(des, scope, this);
+		  if (!name_scope) name_scope = scope;
+		  NetExpr*capture2 = elaborate_pattern_expression_capture(
+		    second, des, name_scope, true_scope);
+		  if (!capture2) return nullptr;
+		  tail = new NetEBLogic('a', tail, capture2);
+	    }
 	    con = condition_reduce(new NetEBLogic('a', con, tail));
       }
 
@@ -36445,18 +36484,44 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	/* Make sure the condition expression reduces to a single bit. */
       con = condition_reduce(con);
 
-      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
-						     true_scope);
-      if (capture)
-	    con = ternary_capture_before_true_(*this, con, capture);
+      	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+	/* When the clause after this match is itself a pattern, this match's
+	 * bindings belong to the enclosing pattern scope, not the inner one. */
+      NetScope*capture_scope = true_scope;
+      if (matches
+	  && dynamic_cast<const PEMatches*>(matches->conditional_tail())) {
+	    if (NetScope*outer = ternary_outer_pattern_scope_(des, scope, this))
+		  capture_scope = outer;
+      }
 
-	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
+						     capture_scope);
+      if (capture)
+	con = ternary_capture_before_true_(*this, con, capture);
+	  if (matches && matches->prefix()) {
+	    /* A plain expression clause before the match is evaluated in the
+	     * enclosing scope, not in the pattern's binding scope. */
+	    NetExpr*pre = elab_and_eval(des, scope, matches->prefix(), -1,
+					NEED_CONST & flags);
+	    if (!pre) return nullptr;
+	    con = condition_reduce(new NetEBLogic('a', pre, con));
+	  }
 	  if (matches && matches->conditional_tail()) {
 	    PExpr*tail_expr = matches->conditional_tail();
 	    NetExpr*tail = elab_and_eval(des, true_scope,
 					 tail_expr, -1,
 					 NEED_CONST & flags);
 	    if (!tail) return nullptr;
+	    /* A second pattern clause binds its own variables into the inner
+	     * pattern scope, the same way the leading clause does. */
+	    if (const PEMatches*second = dynamic_cast<const PEMatches*>(tail_expr)) {
+		  NetScope*name_scope = ternary_outer_pattern_scope_(des, scope, this);
+		  if (!name_scope) name_scope = scope;
+		  NetExpr*capture2 = elaborate_pattern_expression_capture(
+		    second, des, name_scope, true_scope);
+		  if (!capture2) return nullptr;
+		  tail = new NetEBLogic('a', tail, capture2);
+	    }
 	    con = condition_reduce(new NetEBLogic('a', con, tail));
       }
 
