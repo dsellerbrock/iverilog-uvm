@@ -5116,28 +5116,29 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
 - **Triage status:** not a defect. #4511 is parked as invalid for this
   campaign; no source change is justified.
 
-### DD-161 — joint dist on packed bit-select elements fails in an owned class
+### DD-161 — joint dist on packed bit-select elements (not a defect)
 
 - **Discovered while working:** #4511 analysis on the batch head.
 - **Observation:** `ivtest/ivltests/sv_joint_concat_dist_owned_class.v`
-  fails at run time in both editions, but is not in
-  `docs/conformance/ivtest_expected_fails.list`. The `staged_projection_cover`
-  class puts a `foreach (max_v[i]) max_v[i] dist {...}` and the same for
-  `min_v` on two rand bit vectors, adds `(max_v & min_v) == 0`, and is
-  randomized as an owned rand class. `randomize()` stops before sampling
-  with `ERROR: global constraint sampling failed: joint dist requires a
-  direct canonical scalar or element subject.` The process then hits
-  `FATAL: ... complete staged bit projection coverage failed`.
-- **File/function:** `vvp/vvp_z3.cc`, the joint tuple component match around
-  the `joint dist requires a direct canonical scalar or element subject`
-  failure; the earlier CSRNG fix admitted single bit-select expressions of
-  one active rand leaf, and this shape is not admitted.
-- **Clause:** IEEE 1800-2017 §18.5.4 and 2023 §18.5.3 (dist subject).
-- **Evidence:** direct `-g2017` run on the batch head `0b604277e`; the
-  legacy rows fail 2/2 (`Failed - running vvp`).
-- **Reproducer status:** confirmed with the existing registered test.
-- **Triage status:** untriaged. The legacy rows fail on the batch head, so
-  this is the next concrete unledgered defect.
+  failed at run time in both editions with `ERROR: global constraint
+  sampling failed: joint dist requires a direct canonical scalar or
+  element subject.`
+- **Cause:** the failure came from the prebuilt `local-install/bin/vvp` in
+  this workspace, whose binary predated the source tree. The top-level
+  `make` target does not build vvp, so earlier cycles rebuilt only `ivl`
+  and tested against a stale runtime.
+- **Evidence:** after `make -C vvp` and reinstalling `vvp/vvp` from the
+  same source, both editions pass: `sv_joint_concat_dist_owned_class`
+  prints `PASSED` under `-g2017` and `-g2023`, and the minimal reducers
+  (an owned class with `foreach (max_v[i]) max_v[i] dist {...}`, the same
+  for `min_v`, and `(max_v & min_v) == 0`) also pass. The 80-row
+  rand/dist/class slice of `regress-sv.list` passes 80/80.
+- **Reproducer status:** does not reproduce with a source build.
+- **Triage status:** not a defect. No source change.
+- **Operational note:** rebuild `make -C vvp` and reinstall `vvp/vvp`
+  before trusting a run-time failure; a stale `vvp` can also make older
+  debt entries look open (DD-071, DD-084, DD-138 and the queue `%p`
+  signedness case all pass with a fresh build).
 
 ### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
 
