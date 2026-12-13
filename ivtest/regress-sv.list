@@ -7430,3 +7430,7 @@ issue4512_const_xindex_bit_select_2023 normal,-g2023,-s,top ivltests gold=issue4
 issue4404_sequence_delayed_bit_bad_2023 CE,-g2023,-s,top ivltests gold=issue4404_sequence_delayed_bit_bad.gold
 issue4334_ternary_matches_chain_2017 normal,-g2017,-s,issue4334_ternary_matches_chain ivltests gold=issue4334_ternary_matches_chain.gold
 issue4334_ternary_matches_chain_2023 normal,-g2023,-s,issue4334_ternary_matches_chain ivltests gold=issue4334_ternary_matches_chain.gold
+issue3508_clocking_let_2017 normal,-g2017,-gassertions,-s,issue3508_clocking_let ivltests gold=issue3508_clocking_let.gold
+issue3508_clocking_let_scope_2017 CE,-g2017,-gassertions,-s,issue3508_clocking_let_scope ivltests gold=issue3508_clocking_let_scope.gold
+issue3508_clocking_let_2023 normal,-g2023,-gassertions,-s,issue3508_clocking_let ivltests gold=issue3508_clocking_let.gold
+issue3508_clocking_let_scope_2023 CE,-g2023,-gassertions,-s,issue3508_clocking_let_scope ivltests gold=issue3508_clocking_let_scope.gold
