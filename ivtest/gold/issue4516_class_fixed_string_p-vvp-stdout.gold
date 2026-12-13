@@ -1,0 +1,5 @@
+expr '{"a", "b"}
+part '{"left", "right"}
+one "solo"
+handle '{s:'{"a", "b"}, t:'{"left", "right"}, one:"solo"}
+elem "a" "right"

@@ -2026,6 +2026,25 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       char* vpi_get_str(int) override { return nullptr; }
 
+	/* #4516: `%p' of a fixed string array read as an expression keeps
+	   every declared slot, in declared order (IEEE 1800-2017 21.2.1.7,
+	   1800-2023 21.2.1.6). Without this entry point the value falls back
+	   to the scalar string read, which is slot zero. */
+      std::string format_packed_p()
+      {
+	    if (index_) return {};
+	    vvp_object_t obj = resolve_container_();
+	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
+	    if (!cobj) return {};
+	    const class_type*defn = cobj->get_defn();
+	    if (!defn) return {};
+	    const size_t prop = prop_path_.back();
+	    const std::vector<std::pair<int,int> >&dims =
+		  defn->property_dimensions(prop);
+	    if (dims.empty()) return {};
+	    return format_fixed_scalar_property_(cobj, defn, prop, dims, 0, 0, 0);
+      }
+
       void vpi_get_value(p_vpi_value val) override
       {
             std::string current = read_property_string_();
@@ -2384,6 +2403,8 @@ extern "C" const char*vpip_format_packed_p(vpiHandle item)
 	    result = member->format_packed_p();
       } else if (auto*prop = dynamic_cast<__vpiClassPropertyVecVar*>(item)) {
 	    result = prop->format_packed_p();
+      } else if (auto*sprop = dynamic_cast<__vpiClassPropertyStringVar*>(item)) {
+	    result = sprop->format_packed_p();
       } else {
 	    if (dynamic_cast<__vpiArrayBase*>(item)) return nullptr;
 	    vpiHandle spec = vpi_handle(vpiTypespec, item);
