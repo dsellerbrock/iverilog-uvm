@@ -18122,6 +18122,25 @@ static NetProc*guard_function_background_event_(NetScope*scope,
       return block;
 }
 
+/* Record on the target signal that its declaration carries an
+   initializer. The target needs only the fact, not the value, to pick the
+   time-zero delivery region. Marking is best effort: a name that does not
+   resolve to a signal in this scope leaves the flag clear. */
+static void note_decl_init_signal_(const Statement*stmt, NetScope*scope)
+{
+      if (!scope)
+            return;
+      const PAssign_*as = dynamic_cast<const PAssign_*>(stmt);
+      if (!as)
+            return;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(as->lval());
+      if (!id)
+            return;
+      NetNet*sig = scope->find_signal(peek_head_name(id->path()));
+      if (sig)
+            sig->decl_init(true);
+}
+
 NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18250,6 +18269,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 				    lifetime = pw->lifetime_override();
 			}
 		  }
+		  note_decl_init_signal_(stmt, nscope);
 		  bool per_entry = nscope->is_auto()
 			? lifetime != IVL_VLT_STATIC
 			: lifetime == IVL_VLT_AUTOMATIC;
@@ -34739,6 +34759,7 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 			      lifetime = pw->lifetime_override();
 		  }
 	    }
+	    note_decl_init_signal_(stmt, scope);
 	    bool per_call = is_auto_ ? lifetime != IVL_VLT_STATIC
 				     : lifetime == IVL_VLT_AUTOMATIC;
 	    if (per_call)
@@ -60287,6 +60308,9 @@ bool LexicalScope::elaborate_var_inits_(Design*des, NetScope*scope) const
 {
       if (var_inits.size() == 0)
 	    return true;
+
+      for (Statement*init : var_inits)
+	    note_decl_init_signal_(init, scope);
 
       NetProc*proc = 0;
       if (var_inits.size() == 1) {

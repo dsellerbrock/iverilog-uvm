@@ -1618,9 +1618,18 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		    ivl_signal_local(sig)? " Local signal" : "" );
       } else {
 
-	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d;%s\n",
+	      /* A '@' after the bounds marks a four-state variable whose
+		 declaration has an initializer, so the run time keeps its
+		 time-zero delivery on the initialization list. */
+	    const char*decl_init_flag =
+		  ivl_signal_dimensions(sig) == 0
+		  && ivl_signal_data_type(sig) == IVL_VT_LOGIC
+		  && ivl_signal_decl_init(sig)? " @" : "";
+
+	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d%s;%s\n",
 		    sig, datatype_flag, local_flag, storage_flag,
 		    vvp_mangle_name(ivl_signal_basename(sig)), msb, lsb,
+		    decl_init_flag,
 		    ivl_signal_local(sig)? " Local signal" : "" );
       }
 

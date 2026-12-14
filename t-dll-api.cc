@@ -4116,6 +4116,13 @@ extern "C" int ivl_signal_local(ivl_signal_t net)
       return net->net_->local_flag()? 1 : 0;
 }
 
+extern "C" int ivl_signal_decl_init(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->decl_init()? 1 : 0;
+}
+
 extern "C" int ivl_signal_comb_driven(ivl_signal_t net)
 {
       assert(net);

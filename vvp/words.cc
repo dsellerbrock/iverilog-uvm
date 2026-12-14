@@ -607,7 +607,7 @@ void compile_var_cobject(char*label, char*name, char*type, int lifetime_flag,
 void compile_variable(char*label, char*name,
 		      int msb, int lsb, int vpi_type_code,
 		      bool signed_flag, bool local_flag,
-		      int lifetime_flag)
+		      int lifetime_flag, bool decl_init)
 {
       unsigned wid = ((msb > lsb)? msb-lsb : lsb-msb) + 1;
 
@@ -664,14 +664,14 @@ void compile_variable(char*label, char*name,
       if (name) {
 	    if (obj && !local_flag) vpip_attach_to_current_scope(obj);
             if (!use_auto) {
-		  if (init == BIT4_X) {
-			/* Deliver a four-state variable's current value (after
-			 * static initialization) at time 0, so a net driven from
-			 * the variable keeps its z default until the continuous
-			 * assignment settles (IEEE 1800-2017/2023 6.7, 10.3).
-			 * Reading the value when the event runs, rather than now,
-			 * keeps a static initializer value from being replaced by
-			 * the compile-time default x. */
+		  if (init == BIT4_X && !decl_init) {
+			/* Deliver an uninitialized four-state variable's current
+			 * value (after static initialization) at time 0, so a net
+			 * driven from the variable keeps its z default until the
+			 * continuous assignment settles (IEEE 1800-2017/2023 6.7,
+			 * 10.3). Reading the value when the event runs, rather than
+			 * now, keeps a static initializer value from being replaced
+			 * by the compile-time default x. */
 			schedule_set_current_vector(net);
 		  } else {
 			/* A two-state variable always holds a value (0 by default,

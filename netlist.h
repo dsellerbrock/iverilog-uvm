@@ -1148,6 +1148,13 @@ class NetNet  : public NetObj, public PortType {
       void set_variable_uwire() { variable_uwire_ = true; }
       bool is_variable_uwire() const { return variable_uwire_; }
 
+	/* True when this variable's declaration has an initializer. The
+	   target uses this flag to keep the time-zero delivery of an
+	   initialized variable in the initialization-event region, while an
+	   uninitialized variable delivers in the Active region. */
+      void decl_init(bool f) { decl_init_ = f; }
+      bool decl_init() const { return decl_init_; }
+
 	// Treating this node as a uwire, this function tests whether
 	// any bits in the canonical part are already driven and sets
 	// them if not. This is only useful for UNRESOLVED_WIRE objects.
@@ -1257,6 +1264,7 @@ class NetNet  : public NetObj, public PortType {
 	// that is known to be driven.
       std::vector<bool> lref_mask_;
       bool variable_uwire_ = false;
+      bool decl_init_ = false;
 
 	// The behavioural l-values that target this signal. lref_count_
 	// only says HOW MANY there are; these say WHICH BITS, which is

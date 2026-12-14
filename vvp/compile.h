@@ -750,7 +750,7 @@ extern void compile_thread(char*start_sym, char*flag, char*flag2);
 extern void compile_variable(char*label, char*name,
 			     int msb, int lsb, int vpi_type_code,
 			     bool signed_flag, bool local_flag,
-			     int lifetime_flag);
+			     int lifetime_flag, bool decl_init = false);
 
 /*
  * Declare a `ref' subroutine formal (IEEE 1800-2017 13.5.2). It holds
