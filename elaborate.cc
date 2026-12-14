@@ -20585,12 +20585,12 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 		  else if (eparms[idx]
 			   && eparms[idx]->expr_type() == IVL_VT_STRING) roles += 's';
 		  else {
-			/* An untyped parameter initialised with a string has the
-			   string type but is emitted as a packed constant carrying
-			   the verinum string flag. It is string data, not a format,
-			   so keep the flag and let the display runtime print the
-			   text value. An explicitly packed parameter keeps the
-			   ordinary numeric-value treatment. */
+			/* A parameter initialised with a string is a compile-time
+			   constant. Keep it as a format string, the same as a
+			   literal, so a parameter that names a format keeps working
+			   (see the long-standing swrite regression). A string
+			   variable remains data. An explicitly packed parameter
+			   keeps the ordinary numeric-value treatment. */
 			bool parameter_string = false;
 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm)) {
 			  const pform_scoped_name_t&path = id->path();
@@ -20618,7 +20618,7 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			}
 			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
 			if (parameter_string && ce && ce->value().is_string()) {
-			      roles += 's';
+			      roles += 'f';
 			} else {
 			      roles += 'v';
 			      if (ce && ce->value().is_string()) {
