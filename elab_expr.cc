@@ -21863,8 +21863,16 @@ NetExpr* PECallFunction::elaborate_receiver_method_(Design*des, NetScope*scope,
       width_mode_t receiver_mode = SIZED;
       receiver_->test_width(des, scope, receiver_mode);
       unsigned receiver_width = receiver_->expr_width();
-      NetExpr*sub_expr = receiver_->elaborate_expr(
-            des, scope, receiver_width, flags);
+	/* IEEE 1800-2017/2023 6.16.2: Str is any string expression, so the
+	   built-in string methods apply to a literal or any other string
+	   receiver. The width overload of PEString::elaborate_expr builds a
+	   padded vector and drops the string type, which would hide every
+	   string method from the dispatch below; keep the string type for a
+	   string-typed receiver. */
+      NetExpr*sub_expr = receiver_->expr_type() == IVL_VT_STRING
+	    ? receiver_->elaborate_expr(des, scope, &netstring_t::type_string,
+					flags)
+	    : receiver_->elaborate_expr(des, scope, receiver_width, flags);
       if (!sub_expr)
 	    return 0;
 
