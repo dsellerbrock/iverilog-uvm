@@ -1,0 +1,1 @@
+{"type":"normal","source":"issue3806_sformat_fold_leading_nul.sv","iverilog-args":["-g2017","-s","issue3806_sformat_fold_leading_nul"],"gold":"issue3806_sformat_fold_leading_nul"}
