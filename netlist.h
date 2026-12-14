@@ -5433,6 +5433,12 @@ class NetPDelay  : public NetProc {
                                   bool nested_func = false) const override;
       virtual void nex_output(NexusSet&) override;
 
+	// A zero-delay wrapper holds a vif time-zero result until the startup
+	// threads arm; synthesis lowers its inner statement.
+      bool synth_async(Design*des, NetScope*scope,
+		       NexusSet&nex_map, NetBus&nex_out,
+		       NetBus&enables, std::vector<mask_t>&bitmasks) override;
+
       virtual bool emit_proc(struct target_t*) const override;
       virtual void dump(std::ostream&, unsigned ind) const override;
       virtual DelayType delay_type(bool print_delay=false) const override;

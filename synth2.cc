@@ -1096,6 +1096,19 @@ bool NetProc::synth_async(Design*, NetScope*, NexusSet&, NetBus&, NetBus&, vecto
       return false;
 }
 
+/* A vif continuous assignment delivers its first result through a zero
+ * delay so the startup threads arm on the pre-time-0 value (#4319). The
+ * held statement is the assignment, so synthesize that statement. */
+bool NetPDelay::synth_async(Design*des, NetScope*scope, NexusSet&nex_map,
+			    NetBus&nex_out, NetBus&enables,
+			    vector<mask_t>&bitmasks)
+{
+      if (expr_ || delay_ != 0 || !statement_)
+	    return false;
+      return statement_->synth_async(des, scope, nex_map, nex_out, enables,
+				     bitmasks);
+}
+
 /* Automatic block activation frames are simulation bookkeeping. The signals
  * declared in the frame still participate in ordinary expression and
  * assignment synthesis, but allocating or releasing a run-time context has
