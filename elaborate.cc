@@ -20816,12 +20816,38 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	   through the result, so an empty string sent it into an unbounded
 	   loop. (Reached only once M3B-5 made srandom() evaluate its
 	   argument -- the discarded call had been hiding it.) */
-      if ((name == "$swrite" || name == "$sformat") && parm_count >= 2
+      const bool is_swrite_task = name == "$swrite" || name == "$swriteb"
+	    || name == "$swriteh" || name == "$swriteo";
+      if ((is_swrite_task || name == "$sformat") && parm_count >= 2
 	  && eparms[0] && scope->type() == NetScope::FUNC) {
 	    NetESignal*tgt = dynamic_cast<NetESignal*>(eparms[0]);
 	    NetNet*tgt_sig = tgt ? tgt->sig() : 0;
 	    if (tgt_sig && tgt_sig->scope() == scope
 		&& tgt_sig->name() == scope->basename()) {
+		  if (is_swrite_task) {
+			/* IEEE 1800-2017/2023 21.3.3: the display-list rules differ
+			 * from $sformatf, so write the formatted string into a
+			 * private local and then assign it to the return slot. */
+			NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+						NetNet::REG, &netstring_t::type_string);
+			tmp->set_line(*this);
+			tmp->local_flag(true);
+			delete eparms[0];
+			eparms[0] = new NetESignal(tmp);
+			scope->calls_sys_task(true);
+			NetSTask*write = new NetSTask(name, def_sfunc_as_task,
+							      eparms);
+			write->set_line(*this);
+			if (!roles.empty()) write->set_display_roles(roles);
+			NetBlock*blk = new NetBlock(NetBlock::SEQU, scope);
+			blk->set_line(*this);
+			blk->append(write);
+			NetAssign_*rlv = new NetAssign_(tgt_sig);
+			NetAssign*rasn = new NetAssign(rlv, new NetESignal(tmp));
+			rasn->set_line(*this);
+			blk->append(rasn);
+			return blk;
+		  }
 		  NetESFunc*fmt = new NetESFunc("$sformatf",
 						&netstring_t::type_string,
 						parm_count - 1);

@@ -7,6 +7,21 @@ module issue4361_swrite_roles;
   reg [8*32-1:0] packed_dst;
   string plain = "abc";
 
+  // A function return variable cannot go to VPI as an output handle, so
+  // $swrite must format into a private local and then assign it back.
+  function string sw_ret;
+    sw_ret = "";
+    $swrite(sw_ret, fs, 7);
+  endfunction
+  function string swh_ret;
+    swh_ret = "";
+    $swriteh(swh_ret, "%0d", 255);
+  endfunction
+  function string scope_ret;
+    scope_ret = "";
+    $swrite(scope_ret, "%m");
+  endfunction
+
   initial begin
     // The reported case: a string variable is data, not a format.
     $swrite(dst, fs, 7);
@@ -31,6 +46,10 @@ module issue4361_swrite_roles;
     $sformat(dst, fs, 7);
     $display("sformat=[%s]", dst);
     $display("sformatf=[%s]", $sformatf(fs, 7));
+    // Function-return destinations use the same display-list roles.
+    $display("ret=[%s]", sw_ret());
+    $display("reth=[%s]", swh_ret());
+    $display("retm=[%s]", scope_ret());
     $finish(0);
   end
 endmodule
