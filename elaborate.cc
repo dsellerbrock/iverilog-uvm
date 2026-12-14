@@ -32943,14 +32943,15 @@ static bool force_rhs_is_structural_(const NetExpr*expr)
 	    return true;
       }
 
-        /* A pure signal/select minus a constant has no procedural side
-	   effects or evaluation-order dependency, and NetEBAdd::synthesize()
-	   preserves the elaborated expression width and signedness. This covers
-	   live force values such as `random_key_size - 1` without admitting
-	   calls, division, shifts, or other binary forms whose force semantics
-	   need separate review. */
+        /* A pure signal/select plus or minus a constant has no procedural
+	   side effects or evaluation-order dependency, and
+	   NetEBAdd::synthesize() preserves the elaborated expression width and
+	   signedness. This covers live force values such as
+	   `random_key_size - 1` and `count + 1` without admitting calls,
+	   division, shifts, or other binary forms whose force semantics need
+	   separate review. */
       if (const NetEBAdd*sub = dynamic_cast<const NetEBAdd*>(expr)) {
-	    return sub->op() == '-'
+	    return (sub->op() == '-' || sub->op() == '+')
 		&& force_rhs_is_structural_(sub->left())
 		&& dynamic_cast<const NetEConst*>(sub->right());
       }

@@ -7459,3 +7459,5 @@ issue3729_nested_signed_queue_2017 normal,-g2017,-s,issue3729_nested_signed_queu
 issue3729_nested_signed_queue_2023 normal,-g2023,-s,issue3729_nested_signed_queue ivltests
 issue4520_string_case_equality_2017 normal,-g2017,-s,issue4520_string_case_equality ivltests
 issue4520_string_case_equality_2023 normal,-g2023,-s,issue4520_string_case_equality ivltests
+issue3649_force_rhs_operator_2017 normal,-g2017,-s,issue3649_force_rhs_operator ivltests
+issue3649_force_rhs_operator_2023 normal,-g2023,-s,issue3649_force_rhs_operator ivltests
