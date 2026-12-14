@@ -20031,7 +20031,11 @@ parameter_value_byname_item
       { $$ = $1;
       }
   | '.' IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (!gn_commercial_unsafe_flag) {
+	  yyerror(@2, "error: Implicit named parameter assignment "
+			"without parentheses requires -gcommercial-unsafe.");
+	}
+	pform_requires_sv(@2, "Implicit named parameter assignments");
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2);
@@ -20042,7 +20046,11 @@ parameter_value_byname_item
       }
   /* Allow TYPE_IDENTIFIER as an implicit named parameter key. */
   | '.' TYPE_IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (!gn_commercial_unsafe_flag) {
+	  yyerror(@2, "error: Implicit named parameter assignment "
+			"without parentheses requires -gcommercial-unsafe.");
+	}
+	pform_requires_sv(@2, "Implicit named parameter assignments");
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2.text);
