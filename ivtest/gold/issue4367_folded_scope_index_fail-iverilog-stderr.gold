@@ -1,0 +1,3 @@
+ivltests/issue4367_folded_scope_index_fail.v:13: error: Scope index expression is not constant: (index)*('sd0)
+ivltests/issue4367_folded_scope_index_fail.v:14: error: Scope index expression is not constant: ('sd0)?(index):('sd1)
+2 error(s) during elaboration.

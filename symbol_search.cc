@@ -890,9 +890,18 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 	    // expressions to constants to generate an hname_t object for a
 	    // more complete scope name search. Note that the index
 	    // expressions for scope names must be constant.
-	    if (scope->child_byname(path_tail.name)) {
+	    if (const NetScope*scope_rep = scope->child_byname(path_tail.name)) {
 		  bool flag = false;
-		  hname_t path_item = eval_path_component(des, start_scope, path_tail, flag);
+		  /* IEEE 1800-2017/2023 23.6: a variable cannot select an
+		   * interface-instance array element even when its value folds away
+		   * (`idx * 0'), so resolve the index in a constant context. Keep the
+		   * nonstandard run-time dispatch extension available under
+		   * -gcommercial-unsafe, and keep quiet lookup probes unchanged. */
+		  bool need_const = gn_system_verilog()
+			&& !gn_commercial_unsafe_flag
+			&& scope_rep->is_interface();
+		  hname_t path_item = eval_path_component(des, start_scope, path_tail,
+						 flag, false, need_const);
 		  if (flag) {
 			res->scope_index_error = true;
 			return false;

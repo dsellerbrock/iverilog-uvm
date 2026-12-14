@@ -800,7 +800,8 @@ extern std::list<hname_t> eval_scope_path(Design*des, NetScope*scope,
 extern hname_t eval_path_component(Design*des, NetScope*scope,
 				   const name_component_t&comp,
 				   bool&error_flag,
-				   bool quiet = false);
+				   bool quiet = false,
+				   bool need_const = false);
 
 /*
  * If this scope is contained within a class scope (i.e. a method of a

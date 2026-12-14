@@ -1,0 +1,6 @@
+{
+    "type"          : "CE",
+    "source"        : "issue4367_folded_scope_index_fail.v",
+    "iverilog-args" : [ "-g2023" ],
+    "gold"          : "issue4367_folded_scope_index_fail"
+}

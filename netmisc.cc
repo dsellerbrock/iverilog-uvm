@@ -3477,7 +3477,7 @@ static set<pair<const Design*,const PExpr*> > reported_scope_index_errors_;
 hname_t eval_path_component(Design*des, NetScope*scope,
 			    const name_component_t&comp,
 			    bool&error_flag,
-			    bool quiet)
+			    bool quiet, bool need_const)
 {
 	// No index expression, so the path component is an undecorated
 	// name, for example "foo".
@@ -3517,6 +3517,39 @@ hname_t eval_path_component(Design*des, NetScope*scope,
 	    if (!tmp) {
 		  error_flag = true;
 		  return hname_t(comp.name, 0);
+	    }
+
+	      /* A scope index must be a constant expression (IEEE 1800-2017/2023
+	       * 23.6), not merely an expression that folds to a constant after
+	       * elaboration. `idx * 0' and `0 ? idx : 1' are run-time values and
+	       * must be rejected even though they have a constant value. Probe the
+	       * same source expression in a constant context without emitting a
+	       * second diagnostic; the normal message below follows on failure. */
+	    if (need_const && dynamic_cast<NetEConst*>(tmp)) {
+		  unsigned errors_before = des->errors;
+		  std::ostringstream sink;
+		  std::streambuf*saved_cerr = std::cerr.rdbuf(sink.rdbuf());
+		  unsigned saved_opt_const_func = opt_const_func;
+		  opt_const_func = std::max(opt_const_func, 2u);
+		  NetExpr*probe = elab_and_eval(des, scope, index.msb, -1, true);
+		  opt_const_func = saved_opt_const_func;
+		  std::cerr.rdbuf(saved_cerr);
+		  des->errors = errors_before;
+		  bool probe_failed = (probe == nullptr);
+		  delete probe;
+		  if (probe_failed) {
+			pair<const Design*,const PExpr*>key(des, index.msb);
+			if (!quiet
+			    && reported_scope_index_errors_.insert(key).second) {
+			      cerr << index.msb->get_fileline() << ": error: "
+				   << "Scope index expression is not constant: "
+				   << *index.msb << endl;
+			      des->errors += 1;
+			}
+			error_flag = true;
+			delete tmp;
+			return hname_t(comp.name, 0);
+		  }
 	    }
 
 	    NetEConst*ctmp = dynamic_cast<NetEConst*>(tmp);
