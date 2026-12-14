@@ -7383,6 +7383,8 @@ issue4180_local_obj_randomize_with_2017 normal,-g2017,-s,issue4180 ivltests gold
 issue4180_local_obj_randomize_with_2023 normal,-g2023,-s,issue4180 ivltests gold=issue4180_local_obj_randomize_with.gold
 issue4317_two_state_and_four_state_t0_2017 normal,-g2017,-s,top ivltests gold=issue4317_two_state_and_four_state_t0.gold
 issue4317_two_state_and_four_state_t0_2023 normal,-g2023,-s,top ivltests gold=issue4317_two_state_and_four_state_t0.gold
+issue4319_vif_two_state_t0_negedge_2017 normal,-g2017,-s,top ivltests gold=issue4319_vif_two_state_t0_negedge-vvp-stdout.gold
+issue4319_vif_two_state_t0_negedge_2023 normal,-g2023,-s,top ivltests gold=issue4319_vif_two_state_t0_negedge-vvp-stdout.gold
 issue3709_real_bits_2017 normal,-g2017,-s,issue3709_real_bits ivltests gold=issue3709_real_bits.gold
 issue3709_real_bits_2023 normal,-g2023,-s,issue3709_real_bits ivltests gold=issue3709_real_bits.gold
 issue3611_binary_nand_nor_2017 normal,-g2017,-gcommercial-unsafe,-s,issue3611_binary_nand_nor ivltests gold=issue3611_binary_nand_nor.gold

@@ -3375,7 +3375,16 @@ static bool elaborate_vif_member_assign_(Design*des, NetScope*scope,
 	    report_failure();
 	    return false;
       }
-      NetProcTop*t0 = new NetProcTop(scope, IVL_PR_INITIAL, cur0);
+	      /* The first evaluated result is the continuous assignment's
+		 time-zero delivery. Hold it for one zero delay so an always
+		 block that starts at time 0 arms on the net's pre-time-0 z
+		 value before the driver writes; a two-state member value then
+		 produces the required z-to-0 negedge, as the plain
+		 `assign net = two_state_var` shape does (IEEE 1800-2017/2023
+		 4.9.1, 6.8, 9.4.2). Without the hold this synthesized initial
+		 runs in the Active startup queue ahead of the always block. */
+      NetProcTop*t0 = new NetProcTop(scope, IVL_PR_INITIAL,
+				     new NetPDelay(UINT64_C(0), cur0));
       t0->set_line(*li);
       t0->attribute(perm_string::literal("_ivl_vif_continuous"),
                     verinum(1));
