@@ -1912,10 +1912,42 @@ class vpiScopeLoop : public __vpiScope {
       int type_code_;
 };
 
+/* IEEE 1800-2017 27.6 / 2023 27.6: an unnamed generate block receives the
+   implicit name genblk<N>. A selected member of an unnamed generate loop
+   carries that name plus its index suffix (genblk<N>[<k>]). */
+static bool implicit_generate_digit_(char c)
+{ return c >= '0' && c <= '9'; }
+
+static bool implicit_generate_name_(const char*nam)
+{
+      if (!nam || strncmp(nam, "genblk", 6) != 0)
+            return false;
+      const char*digits = nam + 6;
+      if (!implicit_generate_digit_(*digits))
+            return false;
+      while (implicit_generate_digit_(*digits)) digits += 1;
+      if (*digits == '[') {
+            digits += 1;
+            if (!implicit_generate_digit_(*digits))
+                  return false;
+            while (implicit_generate_digit_(*digits)) digits += 1;
+            if (*digits != ']')
+                  return false;
+            digits += 1;
+      }
+      return *digits == 0;
+}
+
 struct vpiScopeGenerate  : public __vpiScope {
       inline vpiScopeGenerate(const char*nam, const char*tnam, bool array_member)
       : __vpiScope(nam,tnam), array_member_(array_member) { }
       int get_type_code(void) const override { return vpiGenScope; }
+      int vpi_get(int code) override
+      {
+            if (code == vpiImplicitDecl)
+                  return implicit_generate_name_(scope_name())? 1 : 0;
+            return __vpiScope::vpi_get(code);
+      }
       vpiHandle vpi_handle(int code) override
       {
             if (code == vpiIndex && array_member_ && has_module_array_index_)
