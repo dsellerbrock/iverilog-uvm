@@ -329,8 +329,11 @@ static std::string format_integral_assoc_(const vvp_assoc_base*assoc,
 	    out += ':';
 	    switch (kind) {
 		case 0:
+		  /* An entry value is displayed, not written as an assignment
+		     pattern: a four-state scalar prints z rather than 1'bz
+		     (IEEE 1800-2017/2023 21.2.1.7). */
 		  out += packed_leaf
-			? vpip_format_packed_value(packed_leaf, std::move(vec), true)
+			? vpip_format_packed_value(packed_leaf, std::move(vec))
 			: vpip_format_integral_literal(vec, decl.value_signed);
 		  break;
 		case 1: {
