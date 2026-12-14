@@ -2327,9 +2327,14 @@ static PLI_INT32 sys_swrite_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   info.lineno = (int)vpi_get(vpiLineNo, callh);
   info.default_format = get_default_format(name);
   info.scope = scope;
-  /* String-output activation carries roles in a dependent change. */
-  info.roles = 0;
-  info.roles_base = 0;
+  /* IEEE 1800-2017/2023 21.3.3: the display-list roles follow the
+   * destination, which vpi_scan removed above. The compiler tags the
+   * destination too, so the runtime starts one role later. */
+  {
+    const char*roles = vpi_get_str(_vpiDisplayRoles, callh);
+    info.roles = roles ? strdup(roles) : 0;
+    info.roles_base = reg ? 1 : 0;
+  }
   array_from_iterator(&info, argv);
 
   /* Because %u and %z may put embedded NULL characters into the returned
@@ -2340,6 +2345,7 @@ static PLI_INT32 sys_swrite_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   free(result);
   free(info.filename);
   free(info.items);
+  free(info.roles);
   return 0;
 }
 

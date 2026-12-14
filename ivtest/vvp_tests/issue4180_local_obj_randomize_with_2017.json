@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4180_local_obj_randomize_with.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4180"],
+  "gold": "issue4180_local_obj_randomize_with"
+}

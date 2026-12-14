@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4515_class_fixed_scalar_p.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4515_class_fixed_scalar_p"],
+  "gold": "issue4515_class_fixed_scalar_p"
+}

@@ -25,6 +25,7 @@ bool pform_default_argument_context = false;
 bool pform_default_argument_requires_procedural_context = false;
 bool pform_type_operator_context = false;
 # include  <algorithm>
+# include  <functional>
 # include  <utility>
 # include  <typeinfo>
 # include  <cstdlib>
@@ -45,6 +46,7 @@ bool pform_type_operator_context = false;
 # include  "PClass.h"
 # include  "PConfig.h"
 # include  "PGate.h"
+# include  "PGenerate.h"
 # include  "pform.h"
 # include  "parse_api.h"
 
@@ -95,8 +97,21 @@ static NetScope* ternary_pattern_scope_(Design*des, NetScope*scope,
 {
       if (!ternary->pattern_scope())
 	    return scope;
+      NetScope*outer = scope;
+      if (ternary->outer_pattern_scope())
+	    outer = elaborate_pattern_expression_scope(
+	      des, scope, ternary->outer_pattern_scope());
       return elaborate_pattern_expression_scope(
-	    des, scope, ternary->pattern_scope());
+	    des, outer, ternary->pattern_scope());
+}
+
+static NetScope* ternary_outer_pattern_scope_(Design*des, NetScope*scope,
+					      const PETernary*ternary)
+{
+      if (!ternary->outer_pattern_scope())
+	    return nullptr;
+      return elaborate_pattern_expression_scope(
+	    des, scope, ternary->outer_pattern_scope());
 }
 
 static NetExpr* ternary_pattern_capture_(Design*des, NetScope*scope,
@@ -12761,6 +12776,7 @@ static PExpr* let_clone_expr_(const PExpr*e,
                   cp->set_dotted_suffix(act->has_dotted_suffix() || path.name.size() > 1);
 		  cp->set_clocking_access(act->clocking_access());
 		  cp->set_let_body_scope(act->let_body_scope());
+		  cp->set_bound_let(act->bound_let());
 		  cp->set_line(*act);
 		  return cp;
 	    }
@@ -12784,6 +12800,7 @@ static PExpr* let_clone_expr_(const PExpr*e,
             cp->set_dotted_suffix(id->has_dotted_suffix());
 	    cp->set_clocking_access(id->clocking_access());
 	    cp->set_let_body_scope(id->let_body_scope() ? id->let_body_scope() : body_scope);
+	    cp->set_bound_let(id->bound_let());
 	    cp->set_line(*e);
 	    return cp;
       }
@@ -12944,6 +12961,7 @@ static PExpr* let_clone_expr_(const PExpr*e,
 	    cp->set_scoped_type_prefix(call->has_scoped_type_prefix());
 	    cp->set_lexical_pos(call->lexical_pos());
 	    cp->set_let_body_scope(call->let_body_scope() ? call->let_body_scope() : body_scope);
+	    cp->set_bound_let(call->bound_let());
 	    cp->set_line(*e);
 	    return cp;
       }
@@ -13068,6 +13086,27 @@ static PExpr* let_expand_(Design*des, const LineInfo&use, PLet*let,
       return body;
 }
 
+// A clocking block creates no NetScope. Its templates use the NetScope
+// corresponding to their enclosing lexical declaration.
+static const NetScope* bound_let_owner_(Design*des, const NetScope*scope,
+				       const PLet*let, const LineInfo&use)
+{
+      const LexicalScope*parent = let->parent_scope();
+      if (const PPackage*pkg = dynamic_cast<const PPackage*>(parent)) {
+	    if (const NetScope*owner = des->find_package(pkg->pscope_name()))
+		  return owner;
+      }
+      for (const NetScope*cur = scope; cur; cur = cur->parent()) {
+	    if (cur->module_definition() == parent
+		|| cur->generate_definition() == parent)
+		  return cur;
+      }
+      cerr << use.get_fileline() << ": error: cannot resolve the declaration scope of let `"
+	   << let->pscope_name() << "'." << endl;
+      des->errors += 1;
+      return nullptr;
+}
+
 PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
 {
       PExpr**config_subst = pform_configs.empty()
@@ -13077,6 +13116,7 @@ PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
       if (!config_subst && let_subst_tried_)
 	    return let_subst_;
 
+      if (clocking_assertion_local()) return nullptr;
       if (receiver_ || leading_type_args_) return 0;
       if (!with_constraints_.empty()) return 0;
       if (path_.name.size() != 1) return 0;
@@ -13087,8 +13127,12 @@ PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
       if (path_.package)
 	    lookup = des->find_package(path_.package->pscope_name());
       const NetScope*owner = nullptr;
-      PLet*let = lookup ? lookup->find_let(des, comp.name, lexical_pos_, &owner) : nullptr;
-      if (let == 0) return 0;
+      PLet*let = bound_let();
+      if (let)
+	    owner = bound_let_owner_(des, scope, let, *this);
+      else if (lookup)
+	    let = lookup->find_let(des, comp.name, lexical_pos_, &owner);
+      if (!let || !owner) return nullptr;
 
       if (config_subst)
 	    return *config_subst = let_expand_(des, *this, let, parms_, owner);
@@ -13107,6 +13151,7 @@ PExpr* PEIdent::let_substitution_(Design*des, NetScope*scope) const
       if (!config_subst && let_subst_tried_)
 	    return let_subst_;
 
+      if (clocking_assertion_local()) return nullptr;
       if (path_.name.size() != 1) return 0;
       const name_component_t&comp = path_.name.front();
       if (!comp.index.empty()) return 0;
@@ -13114,8 +13159,12 @@ PExpr* PEIdent::let_substitution_(Design*des, NetScope*scope) const
       if (path_.package)
 	    lookup = des->find_package(path_.package->pscope_name());
       const NetScope*owner = nullptr;
-      PLet*let = lookup ? lookup->find_let(des, comp.name, lexical_pos(), &owner) : nullptr;
-      if (let == 0) return 0;
+      PLet*let = bound_let();
+      if (let)
+	    owner = bound_let_owner_(des, scope, let, *this);
+      else if (lookup)
+	    let = lookup->find_let(des, comp.name, lexical_pos(), &owner);
+      if (!let || !owner) return nullptr;
 
       static const std::vector<named_pexpr_t> no_args;
       if (config_subst)
@@ -14811,9 +14860,16 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    if (const PETypename*type_expr = dynamic_cast<PETypename*>(expr)) {
 		  ivl_type_t data_type = type_expr->get_type()->elaborate_type(des, scope);
 		  ivl_assert(*this, data_type);
+		    /* A real is a C double and a shortreal a C float (IEEE
+		       1800-2017/2023 6.12); $realtobits and $shortrealtobits give
+		       their only defined bit sizes of 64 and 32 (20.5). */
+		  if (data_type == &netreal_t::type_shortreal)
+			use_width = 32;
+		  else if (data_type == &netreal_t::type_real)
+			use_width = 64;
 		    /* 20.6.2: the number of data bits of a fixed-size type,
 		       including unpacked structs and arrays of them. */
-		  if (dynamic_cast<const netclass_t*>(data_type)
+		  else if (dynamic_cast<const netclass_t*>(data_type)
 		      || type_has_unpacked_union_(data_type)
 		      || !fixed_bitstream_width_(data_type, use_width)) {
 			use_width = 0;
@@ -14835,6 +14891,22 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 			      cast_expr->resolve_target_type(des, scope);
 			if (!fixed_bitstream_width_(cast_type, use_width))
 			      use_width = expr->expr_width();
+		  } else if (expr->expr_type() == IVL_VT_REAL) {
+			/* A real expression is a C double. A shortreal variable is
+			   stored at binary32 precision, so its $bits is 32. */
+			use_width = 64;
+			const PEIdent*id = dynamic_cast<const PEIdent*>(expr);
+			if (id && !(flags & NEED_CONST)) {
+			      symbol_search_results sr;
+			      if (symbol_search(id, des, scope, id->path(),
+					id->lexical_pos(), &sr) && sr.net) {
+				    ivl_type_t arg_type = sr.net->net_type();
+				    if (arg_type == &netreal_t::type_shortreal)
+					  use_width = 32;
+				    else if (arg_type == &netreal_t::type_real)
+					  use_width = 64;
+			      }
+			}
 		  } else {
 			use_width = expr->expr_width();
 			  /* ponytail: only a plain identifier or member path is
@@ -17708,6 +17780,72 @@ static NetExpr* elaborate_nested_method_target_property(const LineInfo*li,
       }
 
       const index_component_t&idx_comp = comp.index.front();
+      /* General queue-dollar capture: any index expression that contains a
+         synthesized `$' size call is evaluated with the receiver captured
+         once, instead of re-evaluating the (possibly side-effecting)
+         receiver for each `$' and for the element load. */
+      if (idx_comp.sel == index_component_t::SEL_BIT) {
+	    const netqueue_t*queue = dynamic_cast<const netqueue_t*>(prop_type);
+	    std::vector<PECallFunction*> dollar_calls;
+	    /* collect queue-dollar size calls in the index expression */
+	    /* (helper defined below via recursive traversal) */
+	    std::function<void(PExpr*)> collect = [&](PExpr*expr) {
+		  if (!expr) return;
+		  if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+			if (call->is_queue_dollar())
+			      dollar_calls.push_back(call);
+		  }
+		  /* traverse children: PECallFunction has receiver_ and parms_ */
+		  if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+			collect(call->receiver_expr());
+			for (const auto&parm : call->get_parms())
+			      if (parm.parm) collect(parm.parm);
+		  }
+		  /* PEBinary */
+		  if (PEBinary*bin = dynamic_cast<PEBinary*>(expr)) {
+			collect(bin->get_left());
+			collect(bin->get_right());
+		  }
+		  /* PEUnary */
+		  if (PEUnary*un = dynamic_cast<PEUnary*>(expr)) {
+			collect(un->get_expr());
+		  }
+		  /* PEConcat */
+		  if (PEConcat*cat = dynamic_cast<PEConcat*>(expr)) {
+			for (PExpr*o : cat->stream_parms()) collect(o);
+		  }
+	    };
+	    collect(const_cast<PExpr*>(idx_comp.msb));
+	    if (queue && !queue->assoc_compat() && !dollar_calls.empty()) {
+		  if (!queue->element_type()) {
+			cerr << li->get_fileline() << ": error: queue element type is unavailable." << endl;
+			des->errors += 1;
+			delete prop_expr;
+			return nullptr;
+		  }
+		  for (auto*s : dollar_calls)
+			s->capture_queue_dollar(true);
+		  NetExpr*index = elab_assoc_index(des, scope, idx_comp.msb,
+							prop_type, false);
+		  for (auto*s : dollar_calls)
+			s->capture_queue_dollar(false);
+		  if (!index) {
+			delete prop_expr;
+			return nullptr;
+		  }
+		  NetESFunc*cur = new NetESFunc("$ivl_queue$captured_select",
+						queue->element_type(), 2);
+		  cur->set_line(*li);
+		  cur->parm(0, prop_expr);
+		  cur->parm(1, index);
+		  list<index_component_t>::const_iterator idx_it = comp.index.begin();
+		  ++idx_it;
+		  list<index_component_t>trailing_indices(idx_it, comp.index.cend());
+		  return apply_trailing_container_indices_(
+			*li, des, scope, cur, queue->element_type(), trailing_indices,
+			out_type);
+	    }
+      }
       if (idx_comp.sel == index_component_t::SEL_BIT_LAST) {
 	    const netqueue_t*queue = dynamic_cast<const netqueue_t*>(prop_type);
 	    if (queue && !queue->assoc_compat()) {
@@ -19649,6 +19787,12 @@ static bool constant_function_declaration_is_legal_(
 NetExpr* PECallFunction::elaborate_expr(Design*des, NetScope*scope,
 					unsigned expr_wid, unsigned flags) const
 {
+      if (capture_queue_dollar()) {
+	    NetESFunc*size = new NetESFunc("$ivl_queue$captured_size",
+					   &netvector_t::atom2s32, 0);
+	    size->set_line(*this);
+	    return pad_to_width(size, expr_wid, signed_flag_, *this);
+      }
       if (unbound_queue_last_(receiver_, path_))
 	    return report_unbound_queue_last_(this, des);
       if (!receiver_ && peek_tail_name(path_) == "$ivl_const_cast"
@@ -25499,6 +25643,32 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 				    long last = last_const->value().as_long();
 				    delete first_expr;
 				    delete last_expr;
+				    /* IEEE 1800-2017/2023 10.10: a fixed-array slice
+				       contributes only elements inside the source
+				       array's declared range. Bound the expansion
+				       instead of letting each written index read as
+				       an out-of-bounds element. */
+				    const netrange_t&declared =
+					  fixed->static_dimensions().front();
+				    long declared_low = std::min(declared.get_msb(),
+								declared.get_lsb());
+				    long declared_high = std::max(declared.get_msb(),
+								 declared.get_lsb());
+				    long slice_low = std::min(first, last);
+				    long slice_high = std::max(first, last);
+				    if (slice_low < declared_low
+					|| slice_high > declared_high) {
+					  cerr << ident->get_fileline()
+					       << ": error: unpacked-array slice ["
+					       << first << ":" << last
+					       << "] is outside the declared range ["
+					       << declared.get_msb() << ":"
+					       << declared.get_lsb() << "] of '"
+					       << base_path.back().name.str() << "'."
+					       << endl;
+					  des->errors += 1;
+					  return nullptr;
+				    }
 				    slice_items[idx] = {ident, first, last};
 				    result_count += (size_t)labs(first - last) + 1;
 				    continue;
@@ -27625,7 +27795,8 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 						       Design*des, NetScope*scope,
 						       const pform_name_t&path,
 						       unsigned lexical_pos,
-						       ivl_type_t ntype)
+						       ivl_type_t ntype,
+						       bool need_const)
 {
       const netclass_t*want_class = dynamic_cast<const netclass_t*>(ntype);
       if (!want_class || !want_class->is_interface())
@@ -27637,6 +27808,14 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 	    return 0;
       const index_component_t&ic = comp.index.back();
       if (ic.sel != index_component_t::SEL_BIT || ic.msb == 0)
+	    return 0;
+
+	// IEEE 1800-2017/2023 23.6 requires a constant instance-array select.
+	// A runtime-selected instance is the -gcommercial-unsafe extension, and
+	// a constant elaboration context must never build a runtime table, so
+	// both cases fall through to the ordinary lookup, which reports the
+	// nonconstant scope index at this site.
+      if (need_const || !gn_commercial_unsafe_flag)
 	    return 0;
 
       NetScope*representative = visible_interface_instance_array_(
@@ -27688,11 +27867,21 @@ static NetExpr* elaborate_vif_instance_array_dispatch_(const LineInfo*loc,
 	    return 0;
 
 	// Only synthesize the table for a NON-constant index; a constant
-	// index must use the normal scope-selecting path.
+	// index must use the normal scope-selecting path. Constant-function
+	// folding uses the same temporary level as eval_path_component() so a
+	// folded index is recognized as constant here.
+      unsigned saved_opt_const_func = opt_const_func;
+      opt_const_func = std::max(opt_const_func, 2u);
       NetExpr*idx = elab_and_eval(des, scope, ic.msb, -1, false);
+      opt_const_func = saved_opt_const_func;
       if (!idx)
 	    return 0;
       if (dynamic_cast<NetEConst*>(idx)) { delete idx; return 0; }
+
+      cerr << loc->get_fileline() << ": warning: a runtime index into an "
+	   << "interface-instance array is a commercial-unsafe extension; "
+	   << "IEEE 1800-2017/2023 23.6 requires a constant expression."
+	   << endl;
 
       unsigned wid = ntype->packed_width();
       if (wid == 0) wid = 32;
@@ -27792,7 +27981,8 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 	    unsigned dispatch_errors = des->errors;
 	    if (NetExpr*disp = elaborate_vif_instance_array_dispatch_(this, des,
 							scope, path_.name,
-							lexical_pos_, ntype))
+							lexical_pos_, ntype,
+							need_const))
 		  return disp;
 	    if (des->errors != dispatch_errors)
 		  return nullptr;
@@ -33076,6 +33266,38 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
       bool parts_defined_flag;
       calculate_parts_(des, scope, msv, lsv, parts_defined_flag);
 
+	/* IEEE 1800-2017/2023 11.5.1: a constant x/z index selects an
+	   undefined element, and a part select of it is undefined too.
+	   calculate_packed_indices_() folds such a leading packed index
+	   through eval_as_long(), which reads it as 0, so the part select
+	   would otherwise keep defined bits of element 0. */
+      if (parts_defined_flag) {
+	    const std::list<index_component_t>&indices = path_.back().index;
+	    size_t skip = net->sig()->unpacked_dimensions();
+	    size_t pos = 0;
+	    bool undefined_element = false;
+	    for (const index_component_t&index : indices) {
+		  if ((pos + 1) >= indices.size()) break;
+		  pos += 1;
+		  if (pos <= skip) continue;
+		  if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		  NetExpr*index_expr = elab_and_eval(des, scope, index.msb, -1, false);
+		  const NetEConst*index_const =
+			dynamic_cast<const NetEConst*>(index_expr);
+		  undefined_element = index_const
+			&& !index_const->value().is_defined();
+		  delete index_expr;
+		  if (undefined_element) break;
+	    }
+	    if (undefined_element) {
+		  long wid = msv >= lsv ? (msv - lsv) + 1 : (lsv - msv) + 1;
+		  NetEConst*tmp = net->expr_type() == IVL_VT_BOOL
+			? make_const_0(wid) : make_const_x(wid);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
+      }
+
 	/* But wait... if the part select expressions are not fully
 	   defined, then fall back on the tested width. */
       if (!parts_defined_flag) {
@@ -33712,6 +33934,38 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
       bool rc = calculate_packed_indices_(des, scope, net->sig(), prefix_indices);
       if (!rc)
 	    return 0;
+
+	/* IEEE 1800-2017/2023 11.5.1: a constant x/z leading packed index
+	   selects an undefined element, so a bit select of that element is
+	   undefined too (0 for a 2-state net). calculate_packed_indices_()
+	   folds such an index through eval_as_long(), which reads it as 0,
+	   so the select would otherwise read a defined bit of element 0.
+	   The selected index itself is checked by the constant-x arm below. */
+      if (!prefix_indices.empty()) {
+	    const std::list<index_component_t>&indices = path_.back().index;
+	    size_t skip = net->sig()->unpacked_dimensions();
+	    size_t pos = 0;
+	    bool undefined_element = false;
+	    for (const index_component_t&index : indices) {
+		  if ((pos + 1) >= indices.size()) break;
+		  pos += 1;
+		  if (pos <= skip) continue;
+		  if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		  NetExpr*index_expr = elab_and_eval(des, scope, index.msb, -1, need_const);
+		  const NetEConst*index_const =
+			dynamic_cast<const NetEConst*>(index_expr);
+		  undefined_element = index_const
+			&& !index_const->value().is_defined();
+		  delete index_expr;
+		  if (undefined_element) break;
+	    }
+	    if (undefined_element) {
+		  NetEConst*tmp = net->expr_type() == IVL_VT_BOOL
+			? make_const_0(1) : make_const_x(1);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
+      }
 
       const name_component_t&name_tail = path_.back();
       ivl_assert(*this, !name_tail.index.empty());
@@ -35975,18 +36229,44 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    return 0;
       con = condition_reduce(con);
 
-      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
-						     true_scope);
-      if (capture)
-	    con = ternary_capture_before_true_(*this, con, capture);
+      	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+	/* When the clause after this match is itself a pattern, this match's
+	 * bindings belong to the enclosing pattern scope, not the inner one. */
+      NetScope*capture_scope = true_scope;
+      if (matches
+	  && dynamic_cast<const PEMatches*>(matches->conditional_tail())) {
+	    if (NetScope*outer = ternary_outer_pattern_scope_(des, scope, this))
+		  capture_scope = outer;
+      }
 
-	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
+						     capture_scope);
+      if (capture)
+	con = ternary_capture_before_true_(*this, con, capture);
+	  if (matches && matches->prefix()) {
+	    /* A plain expression clause before the match is evaluated in the
+	     * enclosing scope, not in the pattern's binding scope. */
+	    NetExpr*pre = elab_and_eval(des, scope, matches->prefix(), -1,
+					NEED_CONST & flags);
+	    if (!pre) return nullptr;
+	    con = condition_reduce(new NetEBLogic('a', pre, con));
+	  }
 	  if (matches && matches->conditional_tail()) {
 	    PExpr*tail_expr = matches->conditional_tail();
 	    NetExpr*tail = elab_and_eval(des, true_scope,
 					 tail_expr, -1,
 					 NEED_CONST & flags);
 	    if (!tail) return nullptr;
+	    /* A second pattern clause binds its own variables into the inner
+	     * pattern scope, the same way the leading clause does. */
+	    if (const PEMatches*second = dynamic_cast<const PEMatches*>(tail_expr)) {
+		  NetScope*name_scope = ternary_outer_pattern_scope_(des, scope, this);
+		  if (!name_scope) name_scope = scope;
+		  NetExpr*capture2 = elaborate_pattern_expression_capture(
+		    second, des, name_scope, true_scope);
+		  if (!capture2) return nullptr;
+		  tail = new NetEBLogic('a', tail, capture2);
+	    }
 	    con = condition_reduce(new NetEBLogic('a', con, tail));
       }
 
@@ -36259,18 +36539,44 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	/* Make sure the condition expression reduces to a single bit. */
       con = condition_reduce(con);
 
-      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
-						     true_scope);
-      if (capture)
-	    con = ternary_capture_before_true_(*this, con, capture);
+      	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+	/* When the clause after this match is itself a pattern, this match's
+	 * bindings belong to the enclosing pattern scope, not the inner one. */
+      NetScope*capture_scope = true_scope;
+      if (matches
+	  && dynamic_cast<const PEMatches*>(matches->conditional_tail())) {
+	    if (NetScope*outer = ternary_outer_pattern_scope_(des, scope, this))
+		  capture_scope = outer;
+      }
 
-	  const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
+      NetExpr*capture = ternary_pattern_capture_(des, scope, this,
+						     capture_scope);
+      if (capture)
+	con = ternary_capture_before_true_(*this, con, capture);
+	  if (matches && matches->prefix()) {
+	    /* A plain expression clause before the match is evaluated in the
+	     * enclosing scope, not in the pattern's binding scope. */
+	    NetExpr*pre = elab_and_eval(des, scope, matches->prefix(), -1,
+					NEED_CONST & flags);
+	    if (!pre) return nullptr;
+	    con = condition_reduce(new NetEBLogic('a', pre, con));
+	  }
 	  if (matches && matches->conditional_tail()) {
 	    PExpr*tail_expr = matches->conditional_tail();
 	    NetExpr*tail = elab_and_eval(des, true_scope,
 					 tail_expr, -1,
 					 NEED_CONST & flags);
 	    if (!tail) return nullptr;
+	    /* A second pattern clause binds its own variables into the inner
+	     * pattern scope, the same way the leading clause does. */
+	    if (const PEMatches*second = dynamic_cast<const PEMatches*>(tail_expr)) {
+		  NetScope*name_scope = ternary_outer_pattern_scope_(des, scope, this);
+		  if (!name_scope) name_scope = scope;
+		  NetExpr*capture2 = elaborate_pattern_expression_capture(
+		    second, des, name_scope, true_scope);
+		  if (!capture2) return nullptr;
+		  tail = new NetEBLogic('a', tail, capture2);
+	    }
 	    con = condition_reduce(new NetEBLogic('a', con, tail));
       }
 

@@ -1,0 +1,8 @@
+control pass at 25
+redundant pass at 25
+control fail at 85
+control fail at 85
+redundant fail at 85
+redundant fail at 85
+done
+./ivltests/issue4202_multiclock_grouping.sv:45: $finish called at 100 (1s)

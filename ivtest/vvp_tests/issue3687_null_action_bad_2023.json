@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue3687_null_action_bad_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue3687_null_action_bad"],
+  "gold": "issue3687_null_action_bad"
+}

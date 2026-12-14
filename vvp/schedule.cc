@@ -1525,6 +1525,42 @@ void schedule_set_vector(vvp_net_ptr_t ptr, const vvp_vector4_t&bit)
       schedule_event_(cur, 0, SEQ_ACTIVE);
 }
 
+/*
+ * Deliver a variable's current value to its fanout at time 0, after the
+ * static variable initializers have run. The value is read when the event
+ * runs, not when it is queued, so an initialized variable sends the
+ * initializer value rather than the compile-time default.
+ */
+struct assign_current_vector4_event_s : public event_s {
+      vvp_net_t*net = nullptr;
+      void run_run(void) override;
+      void single_step_display(void) override;
+};
+
+void assign_current_vector4_event_s::run_run(void)
+{
+      count_assign_events += 1;
+      vvp_signal_value*sig = vvp_fil_signal_value(net->fil);
+      if (!sig)
+	    return;
+      vvp_vector4_t val;
+      sig->vec4_value(val);
+      vvp_send_vec4(vvp_net_ptr_t(net, 0), val, 0);
+}
+
+void assign_current_vector4_event_s::single_step_display(void)
+{
+      cerr << "assign_current_vector4_event: net=" << net << endl;
+}
+
+void schedule_set_current_vector(vvp_net_t*net)
+{
+      struct assign_current_vector4_event_s*cur =
+	    new struct assign_current_vector4_event_s;
+      cur->net = net;
+      schedule_event_(cur, 0, SEQ_ACTIVE);
+}
+
 void schedule_set_vector(vvp_net_ptr_t ptr, const vvp_vector8_t&bit)
 {
       struct assign_vector8_event_s*cur = new struct assign_vector8_event_s;

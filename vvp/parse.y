@@ -189,7 +189,7 @@ static bool is_force_release_opcode(const char* name)
 %type <flag>  local_flag
 %type <flag>  signed_opt
 %type <flag>  reduce_signed_xz_opt
-%type <numb>  storage_flag array_storage_flag shift_flags_opt
+%type <numb> storage_flag array_storage_flag shift_flags_opt decl_init_opt
 %type <vpi_enum> port_type
 %type <numb>  signed_t_number
 %type <ranges> dimension dimensions dimensions_opt
@@ -1302,11 +1302,11 @@ statement
      creates a functor with the same name that acts as the output of
      the variable in the netlist. */
 
-  | T_LABEL K_VAR local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
-      { compile_variable($1, $5, $7, $8, vpiLogicVar, false, $3, $4); }
+  | T_LABEL K_VAR local_flag storage_flag T_STRING ',' signed_t_number signed_t_number decl_init_opt ';'
+      { compile_variable($1, $5, $7, $8, vpiLogicVar, false, $3, $4, $9); }
 
-  | T_LABEL K_VAR_S local_flag storage_flag T_STRING ',' signed_t_number signed_t_number ';'
-      { compile_variable($1, $5, $7, $8, vpiLogicVar, true, $3, $4); }
+  | T_LABEL K_VAR_S local_flag storage_flag T_STRING ',' signed_t_number signed_t_number decl_init_opt ';'
+      { compile_variable($1, $5, $7, $8, vpiLogicVar, true, $3, $4, $9); }
 
   | T_LABEL K_VAR_I local_flag storage_flag T_STRING ',' T_NUMBER T_NUMBER ';'
       { compile_variable($1, $5, $7, $8, vpiIntegerVar, true, $3, $4); }
@@ -1870,6 +1870,14 @@ local_flag
 storage_flag
   : '!' { $$ = -1; }
   | '^' { $$ = 1; }
+  |     { $$ = 0; }
+  ;
+
+/* An '@' after a four-state variable's bounds marks a variable whose
+   declaration has an initializer. The target uses this to keep the
+   time-zero delivery in the initialization-event region. */
+decl_init_opt
+  : '@' { $$ = 1; }
   |     { $$ = 0; }
   ;
 

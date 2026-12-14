@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4278_fgets_array_element.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "t"
+  ],
+  "gold": "issue4278_fgets_array_element"
+}

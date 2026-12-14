@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4173_darray_of_queues_ternary.sv",
+  "iverilog-args": ["-g2017", "-Iivltests", "-s", "tb"],
+  "output-contains": ["PASSED"]
+}

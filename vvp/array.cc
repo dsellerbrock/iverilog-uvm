@@ -603,7 +603,7 @@ void __vpiArray::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
       }
 }
 
-void __vpiArray::put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int)
+void __vpiArray::put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags)
 {
       unsigned index = word->get_index();
 	if (vpi_array_is_real(this)) {
@@ -641,6 +641,19 @@ void __vpiArray::put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int)
 	      return;
 	}
       vvp_vector4_t val = vec4_from_vpi_value(vp, vals_width);
+	/* IEEE 1800-2017/2023 10.6.2: vpi_put_value(vpiForceFlag) holds a
+	   single variable element until it is released. An unpacked-array
+	   word is a singular variable, so route force and release through the
+	   same overlay that the packed-view and scalar-signal paths use. A
+	   plain deposit still writes storage directly. */
+      if (is_forceable_vec4_array()
+	  && (flags == vpiForceFlag || flags == vpiReleaseFlag)) {
+	    if (flags == vpiForceFlag)
+		  force_word(index, 0, val);
+	    else
+		  release_word(index, 0, vals_width);
+	    return;
+      }
       set_word(index, 0, val);
 }
 

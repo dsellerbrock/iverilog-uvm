@@ -4920,6 +4920,7 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	  case NetNet::TRIREG:
 	  case NetNet::SUPPLY0:
 	  case NetNet::SUPPLY1:
+	  case NetNet::UNRESOLVED_WIRE:   /* uwire */
 	    sig->declared_net_kind(declared_wtype);
 	    break;
 	  default:

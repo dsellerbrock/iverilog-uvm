@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4380_sequence_event_default.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "t"
+  ],
+  "gold": "issue4380_sequence_event_default"
+}

@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4510_const_xindex_part_select.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "gold": "issue4510_const_xindex_part_select"
+}

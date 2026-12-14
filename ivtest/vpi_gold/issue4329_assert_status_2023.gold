@@ -1,0 +1,6 @@
+Compiling vpi/issue4329_assert_status.c...
+Making issue4329_assert_status_2023.vpi from  issue4329_assert_status.o...
+ERROR: ./ivltests/issue4329_assert_status.sv:11: 
+       Time: 5  Scope: issue4329_assert_status
+./ivltests/issue4329_assert_status.sv:14: $finish called at 6 (1s)
+PASSED: assertion covered and failure-covered counts

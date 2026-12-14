@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4186_bodiless_constraint_mode.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "t"],
+  "output-contains": ["PASSED"]
+}

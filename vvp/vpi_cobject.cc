@@ -151,6 +151,35 @@ static std::string format_cobject_property_(vvp_cobject* cobj,
 	return b;
 }
 
+/* Declared fixed dimensions of a scalar class property (real, string,
+ * vector): render every slot in declared order (IEEE 1800-2017 21.2.1.7,
+ * 1800-2023 21.2.1.6). */
+static std::string format_fixed_scalar_property_(
+      vvp_cobject*cobj, const class_type*defn, size_t prop,
+      const std::vector<std::pair<int,int> >&dims, size_t dim,
+      uint64_t leaf, int depth)
+{
+      if (dim == dims.size())
+	    return format_cobject_property_(cobj, defn, prop, (size_t)leaf,
+					  depth);
+      const int64_t left = dims[dim].first;
+      const int64_t right = dims[dim].second;
+      const int64_t low = std::min(left, right);
+      const uint64_t count = std::max(left, right) - low + 1;
+      const int step = left <= right ? 1 : -1;
+      std::string out = "'{";
+      for (int64_t idx = left;; idx += step) {
+	    if (idx != left) out += ", ";
+	    out += format_fixed_scalar_property_(cobj, defn, prop, dims,
+						 dim + 1, leaf * count + (idx - low),
+						 depth);
+	    if (idx == right) break;
+      }
+      out += "}";
+      return out;
+}
+
+
 static void format_packed_property_(std::string&out, vvp_cobject*cobj,
 				    const class_type*defn, size_t prop,
 				    int depth = 0, size_t dimension = 0,
@@ -195,25 +224,78 @@ static void append_quoted_string_(std::string&out, const std::string&value)
       out += '"';
 }
 
-static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
-					vpiHandle leaf, bool signed_index)
+/* A string index is printed bare when it is a simple identifier, and
+   quoted otherwise (empty, space, or punctuation). This keeps the compact
+   `'{a:1}' form for ordinary keys and still disambiguates `""' and keys
+   that contain quotes or braces (IEEE 1800-2017/2023 21.2.1.6). */
+static bool string_key_is_bare_(const std::string&key)
 {
+      if (key.empty()) return false;
+      for (size_t i = 0; i < key.size(); i += 1) {
+	    unsigned char ch = key[i];
+	    bool alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+	    bool digit = (ch >= '0' && ch <= '9');
+	    if (i == 0 ? !(alpha || ch == '_') : !(alpha || digit || ch == '_'))
+		  return false;
+      }
+      return true;
+}
+
+/* `%p' for an associative array whose index is not an integral vector
+   (a string-keyed map) or whose value is not a plain packed leaf. Every
+   value kind is rendered, so a map whose values are themselves maps or
+   queues prints its entries instead of a placeholder (IEEE 1800-2017/2023
+   21.2.1.6). */
+static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
+					vpiHandle leaf, bool signed_index,
+					int depth = 0,
+					const vvp_container_layout_s*layout = nullptr)
+{
+      const vvp_container_layout_s*value_layout = layout
+	    ? layout->element.get() : nullptr;
+      const bool value_signed = layout ? layout->assoc.value_signed : false;
       std::string out = "'{";
       const size_t count = assoc.size();
       for (size_t pos = 0; pos < count; ++pos) {
-	    std::string key, unused_str;
+	    std::string key, text;
 	    vvp_vector4_t value;
-	    double unused_real = 0;
+	    vvp_object_t object;
+	    double real = 0;
 	    int kind = -1;
 	    bool string_key = false;
-	    if (!assoc.peek_entry(pos, key, value, unused_real, unused_str,
-				  kind, signed_index, &string_key))
+	    if (!assoc.peek_entry(pos, key, value, real, text,
+				  kind, signed_index, &string_key, &object))
 		  break;
 	    if (pos) out += ", ";
-	    if (string_key) append_quoted_string_(out, key);
-	    else out += key;
+	    if (string_key && !string_key_is_bare_(key))
+		  append_quoted_string_(out, key);
+	    else
+		  out += key;
 	    out += ':';
-	    out += vpip_format_packed_value(leaf, std::move(value));
+	    switch (kind) {
+		case 1: {
+		  char buf[64];
+		  snprintf(buf, sizeof buf, "%g", real);
+		  out += buf;
+		  break;
+		}
+		case 2:
+		  append_quoted_string_(out, text);
+		  break;
+		case 3:
+		  out += vvp_format_cobject_p(object, depth + 1, value_signed,
+					      value_layout, leaf);
+		  break;
+		default:
+		  if (leaf)
+			out += vpip_format_packed_value(leaf, std::move(value));
+		  else {
+			char buf[256];
+			vpip_vec4_to_dec_str(value, buf, sizeof buf, value_signed);
+			out += buf;
+		  }
+		  break;
+	    }
       }
       out += '}';
       return out;
@@ -307,7 +389,16 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 	    return std::string("'{}");
       if (layout && layout->kind == VVP_CONTAINER_ASSOC && packed_leaf) {
 	    if (const auto*assoc = obj.peek<vvp_assoc_vec4>())
-		  return format_packed_assoc_(*assoc, packed_leaf, assoc_index_signed);
+		  return format_packed_assoc_(*assoc, packed_leaf, assoc_index_signed,
+					      depth);
+      }
+	// A string-keyed map, or one whose values are containers rather than
+	// packed leaves: render every entry by its value kind (21.2.1.6).
+      if (const auto*assoc = obj.peek<vvp_assoc_base>()) {
+	    if (depth > 32) return std::string("...");
+	    return format_packed_assoc_(*assoc, packed_leaf,
+					layout ? layout->assoc.index_signed : false,
+					depth, layout);
       }
 	// A container value (queue/darray element that is itself a
 	// queue or dynamic array — e.g. `int qq[$][$]`): render its
@@ -397,12 +488,18 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 	    if (!defn->property_base_type(i).empty()
 		&& defn->property_base_type(i)[0] == 'M'
 		&& !defn->property_typespec(i)
-		&& !(property_layout && property_layout->assoc.index_width)) {
+		&& !property_layout) {
 		  out += "<container>";
 		  continue;
 	    }
 	    if (defn->property_typespec(i)) {
 		  format_packed_property_(out, cobj, defn, i, depth);
+		  continue;
+	    }
+	    const auto&fixed_dims = defn->property_dimensions(i);
+	    if (!fixed_dims.empty()) {
+		  out += format_fixed_scalar_property_(cobj, defn, i, fixed_dims,
+						   0, 0, depth);
 		  continue;
 	    }
 	    uint64_t count = defn->property_array_size(i);
@@ -719,6 +816,38 @@ vpiHandle __vpiCobjectVar::vpi_put_value(p_vpi_value val, int)
  * by a variable or nested member handle. */
 static vpiHandle covgrp_iterate_items_(vpiHandle root, int code);
 
+/* Fixed dimensions of a container-typed class property: read each slot in
+ * declared order and format it as its own pattern, so %p of the containing
+ * class keeps every element (IEEE 1800-2017 21.2.1.7,
+ * 1800-2023 21.2.1.6). */
+static std::string format_fixed_object_member_(
+      vvp_cobject*cobj, const class_type*defn, size_t prop,
+      const std::vector<std::pair<int,int> >&dims, size_t dim,
+      uint64_t leaf, const vvp_container_layout_s*layout)
+{
+      if (dim == dims.size()) {
+	    vvp_object_t sub;
+	    cobj->get_object(prop, sub, leaf);
+	    return vvp_format_cobject_p(sub, 1, false, layout, 0,
+				defn->property_assoc_index_signed(prop));
+      }
+      const int64_t left = dims[dim].first;
+      const int64_t right = dims[dim].second;
+      const int64_t low = std::min(left, right);
+      const uint64_t count = std::max(left, right) - low + 1;
+      const int step = left <= right ? 1 : -1;
+      std::string out = "'{";
+      for (int64_t idx = left;; idx += step) {
+	    if (idx != left) out += ", ";
+	    out += format_fixed_object_member_(cobj, defn, prop, dims,
+					       dim + 1, leaf * count + (idx - low),
+					       layout);
+	    if (idx == right) break;
+      }
+      out += "}";
+      return out;
+}
+
 class __vpiClassMember : public __vpiDarrayVar {
     public:
       __vpiClassMember(__vpiCobjectVar*parent, const class_type*defn,
@@ -756,10 +885,23 @@ class __vpiClassMember : public __vpiDarrayVar {
       std::string format_packed_p()
       {
 	    const auto*layout = container_layout();
+	    const auto&dims = defn_->property_dimensions(idx_);
+	    if (layout && !dims.empty()) {
+		  vvp_cobject*cobj = live_object_();
+		  if (!cobj) return "null";
+		  return format_fixed_object_member_(cobj, defn_, idx_, dims, 0, 0,
+					    layout);
+	    }
 	    if (layout && layout->assoc.index_width
-		&& defn_->property_dimensions(idx_).empty())
+		&& dims.empty())
 		  return vvp_format_cobject_p(live_member_value_(), 0, false,
 					      layout, defn_->property_typespec(idx_));
+	    if (!dims.empty() && !defn_->property_typespec(idx_)) {
+		  vvp_cobject*cobj = live_object_();
+		  if (!cobj) return "null";
+		  return format_fixed_scalar_property_(cobj, defn_, idx_, dims, 0, 0,
+						0);
+	    }
 	    if (!defn_->property_typespec(idx_)) return {};
 	    vvp_cobject*cobj = live_object_();
 	    if (!cobj) return {};
@@ -1903,6 +2045,25 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       char* vpi_get_str(int) override { return nullptr; }
 
+	/* #4516: `%p' of a fixed string array read as an expression keeps
+	   every declared slot, in declared order (IEEE 1800-2017 21.2.1.7,
+	   1800-2023 21.2.1.6). Without this entry point the value falls back
+	   to the scalar string read, which is slot zero. */
+      std::string format_packed_p()
+      {
+	    if (index_) return {};
+	    vvp_object_t obj = resolve_container_();
+	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
+	    if (!cobj) return {};
+	    const class_type*defn = cobj->get_defn();
+	    if (!defn) return {};
+	    const size_t prop = prop_path_.back();
+	    const std::vector<std::pair<int,int> >&dims =
+		  defn->property_dimensions(prop);
+	    if (dims.empty()) return {};
+	    return format_fixed_scalar_property_(cobj, defn, prop, dims, 0, 0, 0);
+      }
+
       void vpi_get_value(p_vpi_value val) override
       {
             std::string current = read_property_string_();
@@ -2261,6 +2422,8 @@ extern "C" const char*vpip_format_packed_p(vpiHandle item)
 	    result = member->format_packed_p();
       } else if (auto*prop = dynamic_cast<__vpiClassPropertyVecVar*>(item)) {
 	    result = prop->format_packed_p();
+      } else if (auto*sprop = dynamic_cast<__vpiClassPropertyStringVar*>(item)) {
+	    result = sprop->format_packed_p();
       } else {
 	    if (dynamic_cast<__vpiArrayBase*>(item)) return nullptr;
 	    vpiHandle spec = vpi_handle(vpiTypespec, item);

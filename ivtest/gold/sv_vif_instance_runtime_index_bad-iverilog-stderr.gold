@@ -1,0 +1,5 @@
+ivltests/sv_vif_instance_runtime_index_bad.v:19: error: Scope index expression is not constant: index
+ivltests/sv_vif_instance_runtime_index_bad.v:20: error: Scope index expression is not constant: index
+ivltests/sv_vif_instance_runtime_index_bad.v:21: error: Scope index expression is not constant: index
+ivltests/sv_vif_instance_runtime_index_bad.v:22: error: Scope index expression is not constant: index
+4 error(s) during elaboration.

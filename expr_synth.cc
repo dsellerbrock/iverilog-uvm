@@ -1576,22 +1576,44 @@ NetNet* NetESelect::synthesize(Design *des, NetScope*scope, NetExpr*root)
 	    }
 
 	      // Make the make part select.
-	        NetPartSelect*sel = new NetPartSelect(sub, base_val, select_width,
+      NetPartSelect*sel = new NetPartSelect(sub, base_val, select_width,
 						  NetPartSelect::VP);
-	  /* A root fixed select of an ordinary packed variable keeps every NBA
-	     update, even when two updates return the selected value to its old
-	     state in one time step. Dynamic, compound, padded and out-of-range
-	     selects stay on the existing event path. */
+  /* A root fixed select of an ordinary packed variable keeps every NBA
+     update, even when two updates return the selected value to its old
+     state in one time step. Dynamic, compound, padded and out-of-range
+     selects stay on the existing event path. */
     NetESignal*event_sig = dynamic_cast<NetESignal*>(expr_);
-    if (net_expr_event_direct_select() == this
+    /* #4419: a fixed bit/slice of a constant word of a static fixed-size
+       unpacked array. NetESignal::synthesize put the word alias in the
+       storage scope, so this projection is a static part node that keeps
+       every NBA update and can publish the stored baseline before an
+       automatic waiter enters. The probe stays in the waiter scope. */
+    bool const_static_word = false;
+    if (event_sig) {
+	  const NetEConst*word_const =
+		dynamic_cast<const NetEConst*>(event_sig->word_index());
+	  const NetNet*storage = event_sig->sig();
+	  if (word_const && word_const->value().is_defined() && storage) {
+		long word_idx = word_const->value().as_long();
+		if (word_idx >= 0
+		    && (unsigned long)word_idx < storage->pin_count()
+		    && storage->scope() && !storage->scope()->is_auto())
+		      const_static_word = true;
+	  }
+    }
+    bool direct_fixed =
+	  net_expr_event_direct_select() == this
 	&& !evaluated_base && dynamic_cast<const NetEConst*>(base_)
 	&& below == 0 && above == 0
 	&& select_width == expr_width()
-	&& sub->scope() == scope && !sub->local_flag()
 	&& (sub->data_type() == IVL_VT_LOGIC
 	    || sub->data_type() == IVL_VT_BOOL)
-	&& event_sig && event_sig->word_index() == 0
-	&& !scope->is_auto())
+	&& event_sig
+	&& ((event_sig->word_index() == 0 && sub->scope() == scope
+	     && !sub->local_flag() && !scope->is_auto())
+	    || (const_static_word
+		&& sub->scope() == event_sig->sig()->scope()));
+    if (direct_fixed)
 	  sel->set_event_direct(true);
     des->add_node(sel);
 
@@ -1879,10 +1901,26 @@ NetNet* NetESignal::synthesize(Design*des, NetScope*scope, NetExpr*root)
       // X for an invalid address. Convert at the read, before any consumer
       // can widen the two-state element to a four-state type.
       bool cast_read = !index_co && net_->data_type() == IVL_VT_BOOL;
+      /* #4419: a constant in-range word of a static fixed-size array that
+	 is the direct root of an event expression gets its alias in the
+	 signal's storage scope, not the consumer (possibly automatic) scope.
+	 NetESelect then builds a static fixed projection from it. */
+      bool event_direct_word = false;
+      if (index_co) {
+	    const NetESelect*event_root = net_expr_event_direct_select();
+	    if (event_root && event_root->sub_expr() == this) {
+		  long index = index_co->value().as_long();
+		  if (index_co->value().is_defined() && index >= 0
+		      && (unsigned long)index < net_->pin_count()
+		      && net_->scope() && !net_->scope()->is_auto())
+			event_direct_word = true;
+	    }
+      }
       const netvector_t*tmp_vec = new netvector_t(
 	    cast_read ? IVL_VT_LOGIC : net_->data_type(),
 	    net_->vector_width()-1, 0, has_sign());
-      NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+      NetNet*tmp = new NetNet(event_direct_word ? net_->scope() : scope,
+			      (event_direct_word ? net_->scope() : scope)->local_symbol(),
 			      NetNet::IMPLICIT, tmp_vec);
       tmp->set_line(*this);
       tmp->local_flag(true);

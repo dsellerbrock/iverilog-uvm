@@ -1,0 +1,7 @@
+{
+  "type": "normal",
+  "source": "issue4168_dpi_output_actual.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4168"],
+  "dpi-sources": ["dpi/issue4168_dpi_output_actual.c"],
+  "output-contains": ["PASSED"]
+}

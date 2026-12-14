@@ -131,6 +131,8 @@ extern void schedule_propagate_event(vvp_net_t*ptr,
 extern void schedule_set_vector(vvp_net_ptr_t ptr, const vvp_vector4_t&val);
 extern void schedule_set_vector(vvp_net_ptr_t ptr, const vvp_vector8_t&val);
 extern void schedule_set_vector(vvp_net_ptr_t ptr, double val);
+/* Deliver the net's current value to its fanout at time 0. */
+extern void schedule_set_current_vector(vvp_net_t*net);
 
 /*
  * Create a T0 event for always_comb/latch processes. This is the first

@@ -146,6 +146,13 @@ class PExpr : public LineInfo {
       PExpr();
       virtual ~PExpr() override;
 
+      // Source binding for a let reference in a clocking assertion.
+      PLet* bound_let() const { return bound_let_; }
+      void set_bound_let(PLet*let) { bound_let_ = let; }
+      bool clocking_assertion_local() const { return clocking_assertion_local_; }
+      void set_clocking_assertion_local(bool local) { clocking_assertion_local_ = local; }
+      bool is_clocking_value_ref() const { return bound_let_ || clocking_assertion_local_; }
+
       // Named-sequence actuals retain the lexical scope of the call site
       // while their expression tree is cloned into a declaration scope.
       bool sva_actual_scope() const { return sva_actual_scope_; }
@@ -308,6 +315,8 @@ class PExpr : public LineInfo {
       unsigned expr_width_;
       unsigned min_width_;
       bool signed_flag_;
+      PLet*bound_let_ = nullptr;
+      bool clocking_assertion_local_ = false;
       bool sva_actual_scope_ = false;
       bool sva_property_operand_ = false;
       const Module*sva_actual_module_ = nullptr;
@@ -380,6 +389,11 @@ class PEMatches : public PExpr {
       NetCase::TYPE case_type() const { return case_type_; }
       void set_conditional_tail(PExpr*tail) { conditional_tail_ = tail; }
       PExpr* conditional_tail() const { return conditional_tail_; }
+      /* A plain expression clause that precedes this match in a conditional
+       * predicate chain, e.g. the `y' of `y &&& v matches ... ? n : -1'.
+       * It is evaluated before the match, in the enclosing scope. */
+      void set_prefix(PExpr*prefix) { prefix_ = prefix; }
+      PExpr* prefix() const { return prefix_; }
 
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,
@@ -397,6 +411,7 @@ class PEMatches : public PExpr {
       PMatchPattern*pattern_;
       NetCase::TYPE case_type_;
       PExpr*conditional_tail_ = nullptr;
+      PExpr*prefix_ = nullptr;
 };
 
 std::ostream& operator << (std::ostream&, const PExpr&);
@@ -649,6 +664,10 @@ class PESvaActual final : public PExpr {
       const sva_property_t* payload() const { return payload_; }
       LexicalScope* scope() const { return scope_; }
       bool uses_local() const { return uses_local_; }
+      const std::vector<perm_string>& local_names() const
+	{ return local_names_; }
+      void set_local_names(std::vector<perm_string> names)
+	{ uses_local_ = !names.empty(); local_names_.swap(names); }
       std::vector<struct sva_seq_step_t>* take_sequence();
       sva_property_t* take_property();
 
@@ -665,6 +684,12 @@ class PESvaActual final : public PExpr {
       sva_property_t* payload_;
       LexicalScope* scope_;
       bool uses_local_ = false;
+	/* The names that made this actual a local reference: assertion
+	   variables, sequence formals, or block-local objects. A formal of
+	   the enclosing sequence is substituted at instantiation, so this
+	   list lets the clone tell it apart from an unhoistable caller
+	   local. */
+      std::vector<perm_string> local_names_;
       mutable bool diagnosed_ = false;
 };
 
@@ -799,6 +824,10 @@ class PEIdent : public PExpr {
       const NetScope*let_body_scope() const { return let_body_scope_; }
       void set_let_body_scope(const NetScope*scope) { let_body_scope_ = scope; }
 
+      // Template operands do not refer to assertion locals at the use site.
+      bool sva_let_free_name() const { return sva_let_free_name_; }
+      void set_sva_let_free_name(bool value) { sva_let_free_name_ = value; }
+
 	// Compiler-generated accesses to hidden properties that implement
 	// a modport clocking declaration carry the declared clocking-block
 	// name here. Source identifiers leave this nil.
@@ -874,6 +903,7 @@ class PEIdent : public PExpr {
       pform_scoped_name_t path_;
       unsigned lexical_pos_;
       const NetScope*let_body_scope_ = nullptr;
+      bool sva_let_free_name_ = false;
 
 	// M13: cached let-expansion for a bare let reference.
       mutable PExpr*let_subst_ = nullptr;
@@ -1606,6 +1636,11 @@ class PETernary : public PExpr {
 
       void set_pattern_scope(PBlock*scope) { pattern_scope_ = scope; }
       PBlock* pattern_scope() const { return pattern_scope_; }
+      /* The enclosing pattern clause's scope when a predicate chain has more
+       * than one pattern clause; it must be elaborated before the inner one
+       * so the inner bindings nest in it. */
+      void set_outer_pattern_scope(PBlock*scope) { outer_pattern_scope_ = scope; }
+      PBlock* outer_pattern_scope() const { return outer_pattern_scope_; }
 
       inline PExpr* get_cond()  const { return expr_; }
       inline PExpr* get_true()  const { return tru_; }
@@ -1644,6 +1679,7 @@ class PETernary : public PExpr {
       PExpr*tru_;
       PExpr*fal_;
       PBlock*pattern_scope_ = nullptr;
+      PBlock*outer_pattern_scope_ = nullptr;
 };
 
 /*
@@ -1696,6 +1732,10 @@ class PECallFunction : public PExpr {
             { receiver_ = receiver;
               path_.name.clear();
               path_.name.push_back(name_component_t(method)); }
+      void mark_queue_dollar() { queue_dollar_ = true; }
+      bool is_queue_dollar() const { return queue_dollar_; }
+      void capture_queue_dollar(bool flag) { capture_queue_dollar_ = flag; }
+      bool capture_queue_dollar() const { return capture_queue_dollar_; }
       unsigned lexical_pos() const { return lexical_pos_; }
       const NetScope*let_body_scope() const { return let_body_scope_; }
       void set_let_body_scope(const NetScope*scope) { let_body_scope_ = scope; }
@@ -1769,6 +1809,8 @@ class PECallFunction : public PExpr {
       bool sampled_explicit_clock() const { return sampled_explicit_clock_; }
 
     private:
+      bool queue_dollar_ = false;
+      bool capture_queue_dollar_ = false;
       PExpr*sampled_subst_ = nullptr;
       bool concurrent_assertion_expr_ = false;
       bool sampled_default_clock_ = false;

@@ -1,0 +1,2 @@
+ivltests/issue4509_concat_slice_desc_oob.sv:6: error: unpacked-array slice [5:4] is outside the declared range [3:0] of 'dsc'.
+Elaboration failed

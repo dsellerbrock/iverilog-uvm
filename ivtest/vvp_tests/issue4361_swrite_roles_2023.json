@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4361_swrite_roles_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4361_swrite_roles"],
+  "gold": "issue4361_swrite_roles"
+}

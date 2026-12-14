@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4126_nested_assoc_p.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4126_nested_assoc_p"],
+  "gold": "issue4126_nested_assoc_p"
+}

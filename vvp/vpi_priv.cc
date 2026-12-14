@@ -3370,6 +3370,11 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  case vpiAssertionSysDisableVacuousAction:
 	    return vpip_assertion_sys_control(operation, va_arg(ap, vpiHandle));
 
+	/* 39.5.2 exact-statement pass controls. */
+	  case vpiAssertionDisableVacuousAction:
+	  case vpiAssertionEnableNonvacuousAction:
+	    return vpip_assertion_exact_control(operation, va_arg(ap, vpiHandle));
+
 	  case vpiAssertionDisable:
 	  case vpiAssertionEnable:
 	    return vpip_assertion_enable_control(va_arg(ap, vpiHandle),

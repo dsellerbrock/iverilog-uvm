@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4413_randc_wide_variable_containers.sv",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "t"],
+  "output-contains": ["PASSED"]
+}

@@ -1,0 +1,2 @@
+ivltests/issue4285_modport_formal_mismatch.sv:14: error: Exported modport task provider `__ivl_ifport_bus_Read' does not match the imported task prototype (IEEE 1800-2017/2023 25.7.3).
+1 error(s) during elaboration.

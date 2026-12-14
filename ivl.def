@@ -403,6 +403,7 @@ ivl_signal_attr_val
 ivl_signal_decl_attr
 ivl_signal_basename
 ivl_signal_const
+ivl_signal_decl_init
 ivl_signal_ref_static
 ivl_signal_data_type
 ivl_signal_dimensions

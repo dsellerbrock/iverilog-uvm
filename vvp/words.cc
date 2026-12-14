@@ -607,7 +607,7 @@ void compile_var_cobject(char*label, char*name, char*type, int lifetime_flag,
 void compile_variable(char*label, char*name,
 		      int msb, int lsb, int vpi_type_code,
 		      bool signed_flag, bool local_flag,
-		      int lifetime_flag)
+		      int lifetime_flag, bool decl_init)
 {
       unsigned wid = ((msb > lsb)? msb-lsb : lsb-msb) + 1;
 
@@ -664,9 +664,26 @@ void compile_variable(char*label, char*name,
       if (name) {
 	    if (obj && !local_flag) vpip_attach_to_current_scope(obj);
             if (!use_auto) {
-		  vvp_vector4_t tmp;
-		  vfil->vec4_value(tmp);
-	          schedule_init_vector(vvp_net_ptr_t(net,0), tmp);
+		  if (init == BIT4_X && !decl_init) {
+			/* Deliver an uninitialized four-state variable's current
+			 * value (after static initialization) at time 0, so a net
+			 * driven from the variable keeps its z default until the
+			 * continuous assignment settles (IEEE 1800-2017/2023 6.7,
+			 * 10.3). Reading the value when the event runs, rather than
+			 * now, keeps a static initializer value from being replaced
+			 * by the compile-time default x. */
+			schedule_set_current_vector(net);
+		  } else {
+			/* A two-state variable always holds a value (0 by default,
+			 * Table 6-7), so publish it on the initialization list. A
+			 * time-zero assignment driver stages that value and
+			 * delivers it once in the Active region, so the net keeps
+			 * its pre-time-0 value until that delivery (IEEE
+			 * 1800-2017/2023 4.9.1, 6.8 Table 6-7, 9.4.2). */
+			vvp_vector4_t tmp;
+			vfil->vec4_value(tmp);
+			schedule_init_vector(vvp_net_ptr_t(net,0), tmp);
+		  }
 	    }
       }
 

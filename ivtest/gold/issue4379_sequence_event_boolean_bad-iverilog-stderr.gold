@@ -1,0 +1,1 @@
+ivltests/issue4379_sequence_event_boolean_bad.sv:9: error: sequence `s' event formal `e' cannot be used as a value (IEEE 1800-2017/2023 16.8.1(b)).

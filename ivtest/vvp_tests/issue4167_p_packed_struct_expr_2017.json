@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4167_p_packed_struct_expr.sv",
+  "iverilog-args": ["-g2017", "-Iivltests", "-s", "tb"],
+  "output-contains": ["PASSED"]
+}

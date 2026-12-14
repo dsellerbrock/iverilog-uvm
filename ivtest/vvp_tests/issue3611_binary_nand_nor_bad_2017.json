@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue3611_binary_nand_nor_bad_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3611_binary_nand_nor_bad"],
+  "gold": "issue3611_binary_nand_nor_bad"
+}

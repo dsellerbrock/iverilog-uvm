@@ -1,0 +1,6 @@
+{
+  "type": "EF",
+  "source": "issue4129_null_vif_read_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4129_null_vif_read"
+}

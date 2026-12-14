@@ -417,8 +417,8 @@ int can_elide_bufz(ivl_net_logic_t net, ivl_nexus_ptr_t nptr)
 	    return 0;
 
 	/* The driver of an undelayed assignment from a whole packed
-	   two-state variable stages a time-zero Active delivery
-	   (IEEE 1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
+	   variable stages a time-zero Active delivery (IEEE
+	   1800-2017/2023 4.9.1, 9.4.2), so it must remain. */
       if (ivl_logic_active_preload(net))
 	    return 0;
 
@@ -1431,7 +1431,10 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 			fputc('A', vvp_out);
 		  else
 			fputc('Q', vvp_out);
-		  emit_container_layout_suffix_(arr_elem_type, 0);
+		  /* A fixed unpacked array of containers has no separate index
+		     record for its element map, so the element's outermost
+		     associative layer carries its index width and signedness. */
+		  emit_container_layout_suffix_(arr_elem_type, 1);
 		  fputc('"', vvp_out);
 	    }
 	    fprintf(vvp_out, ";\n");
@@ -1615,9 +1618,19 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		    ivl_signal_local(sig)? " Local signal" : "" );
       } else {
 
-	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d;%s\n",
+	      /* A '@' after the bounds marks a four-state variable whose
+		 declaration has an initializer, so the run time keeps its
+		 time-zero delivery on the initialization list. */
+	    const char*decl_init_flag =
+		  ivl_signal_dimensions(sig) == 0
+		  && ivl_signal_data_type(sig) == IVL_VT_LOGIC
+		  && (!datatype_flag[0] || strcmp(datatype_flag, "/s") == 0)
+		  && ivl_signal_decl_init(sig)? " @" : "";
+
+	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d%s;%s\n",
 		    sig, datatype_flag, local_flag, storage_flag,
 		    vvp_mangle_name(ivl_signal_basename(sig)), msb, lsb,
+		    decl_init_flag,
 		    ivl_signal_local(sig)? " Local signal" : "" );
       }
 
@@ -2181,9 +2194,9 @@ static void draw_logic_in_scope(ivl_net_logic_t lptr)
 		if (can_elide_bufz(lptr, nptr))
 		      return;
 
-		  /* The undelayed two-state assignment driver stages its
-		     preload and delivers it in Active (IEEE 1800-2017/2023
-		     4.9.1, 9.4.2); it is a distinct functor type. */
+		  /* The undelayed assignment driver stages its preload and
+		     delivers it in Active (IEEE 1800-2017/2023 4.9.1,
+		     9.4.2); it is a distinct functor type. */
 		if (ivl_logic_active_preload(lptr))
 		      ltype = "BUFZT0";
 

@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4424_pass_controls.sv",
+  "iverilog-args": [
+    "-g2012",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue4424_pass_controls_2012"],
+  "vpi-sources": ["vpi/issue4424_pass_controls.c"],
+  "output-contains": [
+    "rc637=1",
+    "rc638=1",
+    "rcscope=0",
+    "passes=2",
+    "PASSED"
+  ]
+}

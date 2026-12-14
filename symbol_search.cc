@@ -890,13 +890,46 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 	    // expressions to constants to generate an hname_t object for a
 	    // more complete scope name search. Note that the index
 	    // expressions for scope names must be constant.
-	    if (scope->child_byname(path_tail.name)) {
+	    if (const NetScope*scope_rep = scope->child_byname(path_tail.name)) {
 		  bool flag = false;
-		  hname_t path_item = eval_path_component(des, start_scope, path_tail, flag);
+		  /* IEEE 1800-2017/2023 23.6: a variable cannot select an
+		   * interface-instance array element even when its value folds away
+		   * (`idx * 0'), so resolve the index in a constant context. Keep the
+		   * nonstandard run-time dispatch extension available under
+		   * -gcommercial-unsafe, and keep quiet lookup probes unchanged. */
+		  bool need_const = gn_system_verilog()
+			&& !gn_commercial_unsafe_flag
+			&& scope_rep->is_interface();
+		  hname_t path_item = eval_path_component(des, start_scope, path_tail,
+						 flag, false, need_const);
 		  if (flag) {
 			res->scope_index_error = true;
 			return false;
 		  } else if (NetScope*chld = scope->child(path_item)) {
+		    /* IEEE 1800-2017/2023 27.6: an unnamed generate block has no
+		     * name usable in a source hierarchical name. genblk<n> exists
+		     * only for external interfaces (VPI), so a source path may
+		     * not descend through it. */
+		  if (chld->unnamed_generate() && gn_system_verilog()) {
+			/* One source reference can be elaborated more than once;
+			 * report each reference once (same pattern as the
+			 * package/unit checks above). */
+			static set<string> reported;
+			ostringstream key;
+			key << li->get_fileline() << '\x1f' << path_tail.name;
+			if (!reported.insert(key.str()).second) {
+			      res->scope_index_error = true;
+			      return false;
+			}
+			cerr << li->get_fileline() << ": error: `"
+			     << path_tail.name
+			     << "' names an unnamed generate block and cannot be"
+				" used in a hierarchical name (IEEE 1800-2017/2023 "
+				"27.6)." << endl;
+			des->errors += 1;
+			res->scope_index_error = true;
+			return false;
+		  }
 			path.push_back(path_tail);
 			res->scope = chld;
 			res->path_head = path;

@@ -5522,6 +5522,10 @@ int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay)
 	    return -1;
 
       ivl_type_t sig_type = draw_lval_expr(lval);
+	/* IEEE 1800-2017/2023 25.9: a nonblocking write through a null virtual
+	   interface is a fatal run-time error, as the blocking write already is. */
+      if (ivl_type_is_interface(sig_type))
+	    fprintf(vvp_out, "    %%vif/nullcheck;\n");
       ivl_type_t prop_type = ivl_type_prop_type(sig_type, prop_idx);
       if (ivl_type_base(prop_type) != IVL_VT_BOOL &&
 	  ivl_type_base(prop_type) != IVL_VT_LOGIC) {

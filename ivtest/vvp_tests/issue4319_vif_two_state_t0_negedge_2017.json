@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4319_vif_two_state_t0_negedge.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "gold": "issue4319_vif_two_state_t0_negedge"
+}

@@ -3890,6 +3890,21 @@ DelayType NetDoWhile::delay_type(bool print_delay) const
       return ZERO_DELAY;
 }
 
+/* A compiler-generated named-event triggered wait is the lowered form of an
+ * event control, so it has the same definite delay as NetEvWait. Marking is
+ * limited to that lowerer so ordinary system-task calls keep NO_DELAY. */
+DelayType NetSTask::delay_type(bool print_delay) const
+{
+      if (!event_control_) return NO_DELAY;
+      if (print_delay) {
+	    cerr << get_fileline() << ": error: an event control is not allowed "
+	            "in an always_comb, always_ff or always_latch process."
+	         << endl;
+      }
+
+      return DEFINITE_DELAY;
+}
+
 DelayType NetEvWait::delay_type(bool print_delay) const
 {
       if (print_delay) {

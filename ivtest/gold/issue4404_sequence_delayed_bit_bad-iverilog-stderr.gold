@@ -1,0 +1,1 @@
+ivltests/issue4404_sequence_delayed_bit_bad.sv:7: error: sequence `sbit' formal `x' cannot take a temporal actual (IEEE 1800-2017/2023 16.8.1).

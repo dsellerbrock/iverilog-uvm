@@ -2843,7 +2843,13 @@ ivl_type_t struct_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 		      && memb.net_type) {
 			long pw = struct_randc_member_leaf_width_(memb.net_type);
 			const long randc_cap_bits = 20;
-			if (pw > randc_cap_bits) {
+			if (pw > 64) {
+			      cerr << curp->get_fileline() << ": warning: randc member '"
+				   << memb.name << "' of unpacked struct has a " << pw
+				   << "-bit cyclic leaf, beyond the 64-bit supported "
+				   << "scalar randc width; randomize() rejects a call "
+				   << "that selects this member at runtime." << endl;
+			} else if (pw > randc_cap_bits) {
 			      cerr << curp->get_fileline() << ": warning: randc member '"
 				   << memb.name << "' of unpacked struct has a " << pw
 				   << "-bit cyclic leaf, beyond the "

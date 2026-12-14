@@ -3062,6 +3062,7 @@ static void collect_pform_reads_(PExpr*e, std::vector<PExpr*>&out)
 	    return;
       }
       if (PEMatches*matches = dynamic_cast<PEMatches*>(e)) {
+	    collect_pform_reads_(matches->prefix(), out);
 	    collect_pform_reads_(matches->subject(), out);
 	    collect_pform_reads_(matches->conditional_tail(), out);
 	    return;
@@ -3374,7 +3375,16 @@ static bool elaborate_vif_member_assign_(Design*des, NetScope*scope,
 	    report_failure();
 	    return false;
       }
-      NetProcTop*t0 = new NetProcTop(scope, IVL_PR_INITIAL, cur0);
+	      /* The first evaluated result is the continuous assignment's
+		 time-zero delivery. Hold it for one zero delay so an always
+		 block that starts at time 0 arms on the net's pre-time-0 z
+		 value before the driver writes; a two-state member value then
+		 produces the required z-to-0 negedge, as the plain
+		 `assign net = two_state_var` shape does (IEEE 1800-2017/2023
+		 4.9.1, 6.8, 9.4.2). Without the hold this synthesized initial
+		 runs in the Active startup queue ahead of the always block. */
+      NetProcTop*t0 = new NetProcTop(scope, IVL_PR_INITIAL,
+				     new NetPDelay(UINT64_C(0), cur0));
       t0->set_line(*li);
       t0->attribute(perm_string::literal("_ivl_vif_continuous"),
                     verinum(1));
@@ -6268,7 +6278,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			    const NetNet*sig = esig->sig();
 			    if (sig && !esig->word_index()
 				&& sig->type() == NetNet::REG
-				&& sig->data_type() == IVL_VT_BOOL
+				&& (sig->data_type() == IVL_VT_BOOL
+				    || sig->data_type() == IVL_VT_LOGIC)
 				&& sig->vector_width() <= rval->vector_width())
 				  pad_select_whole_var = true;
 		      }
@@ -6348,10 +6359,12 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
 		 * packed two-state variable must deliver its value in the
-		 * time-zero Active region, even when the value is the
-		 * default 0 of an uninitialized variable. Mark the driver
-		 * so the target keeps it and stages the preload delivery;
-		 * width, part offsets and drive strengths are unchanged. */
+		 * time-zero Active region. Mark the driver so the target
+		 * keeps it and stages the preload delivery; width, part
+		 * offsets and drive strengths are unchanged. A four-state
+		 * source keeps the ordinary driver path: its value must be
+		 * visible to a time-zero reader, and a staged Active
+		 * delivery would run after the first initial block (#3469). */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
 		&& !whole_vector_delay
 		&& lval->vector_width() == rval->vector_width()) {
@@ -18109,6 +18122,25 @@ static NetProc*guard_function_background_event_(NetScope*scope,
       return block;
 }
 
+/* Record on the target signal that its declaration carries an
+   initializer. The target needs only the fact, not the value, to pick the
+   time-zero delivery region. Marking is best effort: a name that does not
+   resolve to a signal in this scope leaves the flag clear. */
+static void note_decl_init_signal_(const Statement*stmt, NetScope*scope)
+{
+      if (!scope)
+            return;
+      const PAssign_*as = dynamic_cast<const PAssign_*>(stmt);
+      if (!as)
+            return;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(as->lval());
+      if (!id)
+            return;
+      NetNet*sig = scope->find_signal(peek_head_name(id->path()));
+      if (sig)
+            sig->decl_init(true);
+}
+
 NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18237,6 +18269,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 				    lifetime = pw->lifetime_override();
 			}
 		  }
+		  note_decl_init_signal_(stmt, nscope);
 		  bool per_entry = nscope->is_auto()
 			? lifetime != IVL_VLT_STATIC
 			: lifetime == IVL_VLT_AUTOMATIC;
@@ -18704,6 +18737,7 @@ PEMatches::PEMatches(PExpr*subject, PMatchPattern*pattern,
 
 PEMatches::~PEMatches()
 {
+      delete prefix_;
       delete subject_;
       delete pattern_;
       delete conditional_tail_;
@@ -18711,6 +18745,7 @@ PEMatches::~PEMatches()
 
 void PEMatches::dump(ostream&out) const
 {
+      if (prefix_) { prefix_->dump(out); out << " &&& "; }
       if (subject_) subject_->dump(out);
       else out << "<missing-subject>";
       out << " matches ";
@@ -18720,6 +18755,7 @@ void PEMatches::dump(ostream&out) const
 
 void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 {
+      if (prefix_) prefix_->declare_implicit_nets(scope, type);
       if (subject_) subject_->declare_implicit_nets(scope, type);
       if (pattern_) pattern_->declare_implicit_nets(scope, type);
       if (conditional_tail_)
@@ -18728,7 +18764,8 @@ void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 
 bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
 {
-      return (subject_ && subject_->has_aa_term(des, scope))
+      return (prefix_ && prefix_->has_aa_term(des, scope))
+          || (subject_ && subject_->has_aa_term(des, scope))
           || (pattern_ && pattern_->has_aa_term(des, scope))
           || (conditional_tail_
 	      && conditional_tail_->has_aa_term(des, scope));
@@ -18736,6 +18773,7 @@ bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
 
 void PEMatches::reloc_lexical_pos_bind(bool parameter_context)
 {
+      if (prefix_) prefix_->reloc_lexical_pos_bind(parameter_context);
       if (subject_) subject_->reloc_lexical_pos_bind(parameter_context);
       if (pattern_) pattern_->reloc_lexical_pos_bind(parameter_context);
       if (conditional_tail_)
@@ -20338,6 +20376,13 @@ static bool display_role_task_(const char*name)
       if (strcmp(stem, "info") == 0 || strcmp(stem, "warning") == 0
           || strcmp(stem, "error") == 0 || strcmp(stem, "fatal") == 0)
             return true;
+      /* IEEE 1800-2017/2023 21.3.3: $swrite and its radix variants take the
+       * same display list after the destination argument. */
+      if (strncmp(stem, "swrite", 6) == 0) {
+            if (stem[6] == 0) return true;
+            return stem[7] == 0
+                  && (stem[6] == 'b' || stem[6] == 'h' || stem[6] == 'o');
+      }
       if (*stem == 'f') stem += 1;
       size_t len;
       if (strncmp(stem, "display", 7) == 0) len = 7;
@@ -20560,12 +20605,12 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 		  else if (eparms[idx]
 			   && eparms[idx]->expr_type() == IVL_VT_STRING) roles += 's';
 		  else {
-			/* An untyped parameter initialised with a string has the
-			   string type but is emitted as a packed constant carrying
-			   the verinum string flag. It is string data, not a format,
-			   so keep the flag and let the display runtime print the
-			   text value. An explicitly packed parameter keeps the
-			   ordinary numeric-value treatment. */
+			/* A parameter initialised with a string is a compile-time
+			   constant. Keep it as a format string, the same as a
+			   literal, so a parameter that names a format keeps working
+			   (see the long-standing swrite regression). A string
+			   variable remains data. An explicitly packed parameter
+			   keeps the ordinary numeric-value treatment. */
 			bool parameter_string = false;
 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm)) {
 			  const pform_scoped_name_t&path = id->path();
@@ -20593,7 +20638,7 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			}
 			NetEConst*ce = dynamic_cast<NetEConst*>(eparms[idx]);
 			if (parameter_string && ce && ce->value().is_string()) {
-			      roles += 's';
+			      roles += 'f';
 			} else {
 			      roles += 'v';
 			      if (ce && ce->value().is_string()) {
@@ -20800,12 +20845,38 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	   through the result, so an empty string sent it into an unbounded
 	   loop. (Reached only once M3B-5 made srandom() evaluate its
 	   argument -- the discarded call had been hiding it.) */
-      if ((name == "$swrite" || name == "$sformat") && parm_count >= 2
+      const bool is_swrite_task = name == "$swrite" || name == "$swriteb"
+	    || name == "$swriteh" || name == "$swriteo";
+      if ((is_swrite_task || name == "$sformat") && parm_count >= 2
 	  && eparms[0] && scope->type() == NetScope::FUNC) {
 	    NetESignal*tgt = dynamic_cast<NetESignal*>(eparms[0]);
 	    NetNet*tgt_sig = tgt ? tgt->sig() : 0;
 	    if (tgt_sig && tgt_sig->scope() == scope
 		&& tgt_sig->name() == scope->basename()) {
+		  if (is_swrite_task) {
+			/* IEEE 1800-2017/2023 21.3.3: the display-list rules differ
+			 * from $sformatf, so write the formatted string into a
+			 * private local and then assign it to the return slot. */
+			NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+						NetNet::REG, &netstring_t::type_string);
+			tmp->set_line(*this);
+			tmp->local_flag(true);
+			delete eparms[0];
+			eparms[0] = new NetESignal(tmp);
+			scope->calls_sys_task(true);
+			NetSTask*write = new NetSTask(name, def_sfunc_as_task,
+							      eparms);
+			write->set_line(*this);
+			if (!roles.empty()) write->set_display_roles(roles);
+			NetBlock*blk = new NetBlock(NetBlock::SEQU, scope);
+			blk->set_line(*this);
+			blk->append(write);
+			NetAssign_*rlv = new NetAssign_(tgt_sig);
+			NetAssign*rasn = new NetAssign(rlv, new NetESignal(tmp));
+			rasn->set_line(*this);
+			blk->append(rasn);
+			return blk;
+		  }
 		  NetESFunc*fmt = new NetESFunc("$sformatf",
 						&netstring_t::type_string,
 						parm_count - 1);
@@ -31098,6 +31169,9 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			      "$ivl_wait_event_triggered_change",
 			      IVL_SFUNC_AS_TASK_IGNORE, argv);
 			wait->set_line(*this);
+			/* This task stands in for an event control; keep the
+			 * process-delay checks from rejecting it (9.2.2.1). */
+			wait->event_control(true);
 			NetBlock*block = new NetBlock(NetBlock::SEQU, nullptr);
 			block->set_line(*this);
 			block->append(wait);
@@ -34685,6 +34759,7 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 			      lifetime = pw->lifetime_override();
 		  }
 	    }
+	    note_decl_init_signal_(stmt, scope);
 	    bool per_call = is_auto_ ? lifetime != IVL_VLT_STATIC
 				     : lifetime == IVL_VLT_AUTOMATIC;
 	    if (per_call)
@@ -38506,7 +38581,19 @@ static bool constraint_target_path_begin_(
       if (!cls || path.package || path.name.empty()) return false;
 
       const name_component_t&root = *component;
-      if (root.local_scope) return false;
+      if (root.local_scope) {
+	/* IEEE 1800-2017/2023 18.7.1: in `obj.randomize() with', the name
+	   local::obj binds to the scope of the object being randomized, so
+	   its members are target random variables, not caller state. Other
+	   local:: names keep their caller-scope lookup. */
+	if (!constraint_class_object_root_.nil()
+	    && root.name == constraint_class_object_root_
+	    && root.index.empty()) {
+	      ++component;
+	      return component != path.name.end();
+	}
+	return false;
+      }
       if (constraint_this_name_(root.name)) {
 	    ++component;
 	    return component != path.name.end();
@@ -46331,6 +46418,14 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    perm_string name = id->path().back().name;
 	    bool local_qualified = !id->path().name.empty()
 		  && id->path().name.front().local_scope;
+	      /* IEEE 1800-2017/2023 18.7.1: local::obj in obj.randomize() with names
+		 the object being randomized, not the caller handle, so it lowers to
+		 the target member instead of a caller-value capture. */
+	    bool local_object_root = local_qualified
+		  && !constraint_class_object_root_.nil()
+		  && id->path().name.size() > 1
+		  && id->path().name.front().name == constraint_class_object_root_
+		  && id->path().name.front().index.empty();
 
 	      // A signature-time covergroup binding is authoritative. In
 	      // particular, found-but-illegal parent properties and ref formals
@@ -47729,7 +47824,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	      // Capture it at the call site instead of emitting a target-class
 	      // property token (which would turn `data == local::data' into
 	      // the tautology `p:data == p:data').
-	    if (local_qualified && value_slots) {
+	    if (local_qualified && !local_object_root && value_slots) {
 		  bool loop_dependent = false;
 		  string element = constraint_local_indexed_ir_(
 			id, cls, value_slots, scope, loop_env, loop_dependent);
@@ -53037,12 +53132,18 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 	    constraint_ir_state_calls_ctx_ = save_state_calls;
 	    for (size_t idx = edges_before; idx < order_edges.size(); idx += 1)
 		  order_edges[idx].constraint = cit.first;
-	    if (!ir.empty()) {
-		  const auto decl = pclass->type->constraint_declarations.find(cit.first);
-		  const bool is_static = decl != pclass->type->constraint_declarations.end()
-			&& decl->second.is_static;
+	    const auto decl = pclass->type->constraint_declarations.find(cit.first);
+	    const bool is_static = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_static;
+	    const bool prototype = decl != pclass->type->constraint_declarations.end()
+		  && decl->second.is_prototype;
+	    /* IEEE 1800-2017/2023 18.5.1: a constraint prototype with no body is
+	     * an implicit empty constraint block, so it is a real constraint.
+	     * Registering it keeps constraint_mode() resolvable and lets a derived
+	     * prototype replace the inherited constraint of the same name (§18.5.2).
+	     * A block that produced no IR for another reason stays unregistered. */
+	    if (!ir.empty() || prototype)
 		  add_constraint_ir(string(cit.first), ir, state_calls, is_static);
-	    }
       }
       constraint_order_edges_ctx_ = save_order_edges;
       constraint_order_check_cycles_(des, this, super_, pclass, order_edges);
@@ -60084,6 +60185,9 @@ bool PGenerate::elaborate(Design*des, NetScope*container) const
 			     << " unique name for unnamed generate block"
 			     << " - using internal name " << name << endl;
 		  }
+		  /* The generated genblk<n> name is for external interfaces; a
+		   * source hierarchical name may not go through it (27.6). */
+		  scope->set_unnamed_generate();
 	    }
 	    if (debug_elaborate)
 		  cerr << get_fileline() << ": debug: Elaborate in "
@@ -60204,6 +60308,9 @@ bool LexicalScope::elaborate_var_inits_(Design*des, NetScope*scope) const
 {
       if (var_inits.size() == 0)
 	    return true;
+
+      for (Statement*init : var_inits)
+	    note_decl_init_signal_(init, scope);
 
       NetProc*proc = 0;
       if (var_inits.size() == 1) {
@@ -61576,9 +61683,13 @@ static void elaborate_modport_export_tasks_(Design*des, NetScope*scope)
 			continue;
 		  }
 
+		  /* IEEE 1800-2017/2023 25.7: "The formal argument names in the
+		   * prototype shall be the same as the formal argument names in a
+		   * declaration." Compare the import prototype with the connected
+		   * provider's declaration, not just the stub's types. */
 		  if (prototype && !interface_modport_prototype_matches_method_(
 			*stub, des, prototype,
-			provider, provider_def, false, false, scope)) {
+			provider, provider_def, true, false, scope)) {
 			cerr << provider->get_fileline()
 			     << ": error: Exported modport task provider `"
 			     << provider->basename()

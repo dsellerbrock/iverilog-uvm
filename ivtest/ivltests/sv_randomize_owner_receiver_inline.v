@@ -63,10 +63,16 @@ class inline_owner;
         || req.clen != 4'd9 || other.clen != 4'd7)
       $fatal(1, "distinct caller handle was not fixed state");
 
+    // IEEE 1800-2017/2023 18.7.1: in req.randomize() with, local::req is the
+    // object being randomized, so both items constrain the same variable.
     req.clen = 3;
-    if (!req.randomize() with { clen == 4'd12; local::req.clen == 4'd3; }
+    if (req.randomize() with { clen == 4'd12; local::req.clen == 4'd3; }
+        || req.clen != 4'd3)
+      $fatal(1, "local:: receiver did not bind to the randomized object");
+    req.clen = 3;
+    if (!req.randomize() with { clen == 4'd12; local::req.clen == 4'd12; }
         || req.clen != 4'd12)
-      $fatal(1, "bare target or explicit caller state bound incorrectly");
+      $fatal(1, "local:: receiver rejected a consistent target constraint");
 
     req.clen = 5;
     if (req.randomize() with { req.clen == 4'd13; } || req.clen != 4'd5)

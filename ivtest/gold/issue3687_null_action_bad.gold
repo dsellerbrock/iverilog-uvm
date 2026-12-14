@@ -1,0 +1,2 @@
+./ivltests/issue3687_null_action_bad.sv:6: syntax error
+./ivltests/issue3687_null_action_bad.sv:6: error: Malformed statement

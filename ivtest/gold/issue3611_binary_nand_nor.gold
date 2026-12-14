@@ -1,0 +1,3 @@
+./ivltests/issue3611_binary_nand_nor.sv:12: warning: The binary NAND operator is an Icarus Verilog extension; accepted only under -gcommercial-unsafe.
+./ivltests/issue3611_binary_nand_nor.sv:13: warning: The binary NOR operator is an Icarus Verilog extension; accepted only under -gcommercial-unsafe.
+nand=11 nor=00

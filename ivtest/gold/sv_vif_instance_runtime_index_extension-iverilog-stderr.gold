@@ -1,0 +1,7 @@
+ivltests/sv_vif_instance_runtime_index_extension.v:17: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:20: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:25: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:32: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:37: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:41: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.
+ivltests/sv_vif_instance_runtime_index_extension.v:44: warning: a runtime index into an interface-instance array is a commercial-unsafe extension; IEEE 1800-2017/2023 23.6 requires a constant expression.

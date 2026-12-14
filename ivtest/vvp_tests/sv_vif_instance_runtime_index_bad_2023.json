@@ -1,0 +1,6 @@
+{
+    "type"          : "CE",
+    "source"        : "sv_vif_instance_runtime_index_bad.v",
+    "iverilog-args" : [ "-g2023" ],
+    "gold"          : "sv_vif_instance_runtime_index_bad"
+}

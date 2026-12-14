@@ -4,7 +4,7 @@ package release_types;
 endpackage
 
 module release_dut;
-  release_types::access_t [1:0] part_access;
+  wire release_types::access_t [1:0] part_access;
 endmodule
 
 module release_net_dut;
@@ -16,7 +16,8 @@ module test;
   release_dut dut();
   release_net_dut net_dut();
   release_types::member_t sample [0:0];
-  release_types::access_t [1:0] variable_access;
+  release_types::access_t [1:0] drive_dut;
+  assign dut.part_access = drive_dut;
   logic [15:0] source;
   wire [15:0] bus = source;
 
@@ -27,8 +28,10 @@ module test;
     release bus[7:4];
     #1 if (bus !== 16'h1234) $fatal(1, "constant release value=%h", bus);
 
-    // A member select after a packed-array element is not a bit/part-select (10.6.2); variable part-select targets are covered by sv_force_var_select_fail.
-    dut.part_access = '0;
+    // A member select of a net is a constant part-select of that net, which
+    // 10.6.2 allows. Packed-struct members of variables are rejected; those
+    // compile-error cases live in issue4288_force_packed_struct_member_fail.
+    drive_dut = '0;
     sample[0] = release_types::One;
     force dut.part_access[0].read_lock = sample[0];
     if (dut.part_access[0].read_lock !== release_types::One ||
@@ -36,11 +39,9 @@ module test;
         dut.part_access[1] !== '0)
       $fatal(1, "packed member force changed unrelated bits");
     release dut.part_access[0].read_lock;
-    if (dut.part_access[0].read_lock !== release_types::One ||
-        dut.part_access[0].write_lock !== release_types::Zero ||
-        dut.part_access[1] !== '0)
-      $fatal(1, "packed member release changed unrelated bits");
-    dut.part_access = '0;
+    if (dut.part_access !== '0)
+      $fatal(1, "packed net member release did not restore the driver");
+    drive_dut = '0;
     if (dut.part_access !== '0)
       $fatal(1, "packed member force remained after release");
 
@@ -53,16 +54,6 @@ module test;
     release net_dut.part_access[0].read_lock;
     if (net_dut.part_access !== '0)
       $fatal(1, "packed net member release did not restore the driver");
-
-    variable_access = '0;
-    force variable_access[0].read_lock = sample[0];
-    release variable_access[0].read_lock;
-    if (variable_access[0].read_lock !== release_types::One ||
-        variable_access[0].write_lock !== release_types::Zero)
-      $fatal(1, "packed variable member release changed unrelated bits");
-    variable_access = '0;
-    if (variable_access !== '0)
-      $fatal(1, "packed variable member force remained after release");
 
     $display("PASSED");
   end

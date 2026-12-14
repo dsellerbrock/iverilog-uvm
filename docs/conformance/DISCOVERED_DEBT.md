@@ -5077,7 +5077,69 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
 - **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
 - **Evidence:** direct `-g2023` run of the #4287 edge probe.
 - **Reproducer status:** confirmed.
-- **Triage status:** untriaged
+- **Triage status:** Fixed by #4510. `PEIdent::elaborate_expr_net_part_` now
+  returns an all-x constant of the part width (zeros for a 2-state net) when
+  a leading packed index is a constant x/z value; the defined-index cases and
+  the #4287 whole-element read are unchanged.
+
+### DD-159 — bit select of a constant x/z indexed packed element
+
+- **Discovered while working:** #4510.
+- **Observation:** With `logic [1:0][7:0] pk = 16'h1234`, `pk[1'bx][3]`
+  printed `0` (bit 3 of element 0) instead of `x`.
+- **File/function:** `PEIdent::elaborate_expr_net_bit_` in `elab_expr.cc`.
+- **Possible clause:** IEEE 1800-2017/2023 §11.5.1.
+- **Evidence:** direct `-g2012` run of the #4512 probe before the fix.
+- **Reproducer status:** confirmed.
+- **Triage status:** Fixed by #4512. The bit-select path now returns an
+  undefined bit (zero for a 2-state net) when a leading packed index is a
+  constant x/z value; defined indices and the whole-element read are
+  unchanged. The run-time index case moved to DD-160.
+
+### DD-160 — run-time x/z packed index (not a defect)
+
+- **Discovered while working:** #4511, #4512.
+- **Observation:** the #4511 reproducer wrote `int j = 1'bx;` and then read
+  `v[j]` and `pk[j][7:4]`. `int` is a 2-state type, so the assignment
+  converts x to 0 (automatic 4-state to 2-state conversion, IEEE 1800-2017
+  §6.11.2 and 1800-2023 §6.11.2: "any unknown or high-impedance bits shall
+  be converted to zeros"). The index really is 0, so bit 0 of the vector
+  and element 0 of the packed array are the correct results.
+- **Evidence:** with a 4-state index (`integer j = 1'bx;`) on the batch
+  head, every read is already correct: `v[j]` is `x`, `pk[j][7:4]` is
+  `xxxx`, `pk[j]` is `xxxxxxxx`, `pk[j][2]` is a one-bit `x`, and a 2-state
+  `bit` packed array reads `0000` (its 2-state conversion of x). Defined
+  indices 0 and 1 give the stored values, and an out-of-range index gives
+  x. Assignment through an x index is a no-op, as §11.5.1 requires.
+- **Reproducer status:** the reported form is invalid; the 4-state form
+  passes.
+- **Triage status:** not a defect. #4511 is parked as invalid for this
+  campaign; no source change is justified.
+
+### DD-161 — joint dist on packed bit-select elements (not a defect)
+
+- **Discovered while working:** #4511 analysis on the batch head.
+- **Observation:** `ivtest/ivltests/sv_joint_concat_dist_owned_class.v`
+  failed at run time in both editions with `ERROR: global constraint
+  sampling failed: joint dist requires a direct canonical scalar or
+  element subject.`
+- **Cause:** the failure came from the prebuilt `local-install/bin/vvp` in
+  this workspace, whose binary predated the source tree. The top-level
+  `make` target does not build vvp, so earlier cycles rebuilt only `ivl`
+  and tested against a stale runtime.
+- **Evidence:** after `make -C vvp` and reinstalling `vvp/vvp` from the
+  same source, both editions pass: `sv_joint_concat_dist_owned_class`
+  prints `PASSED` under `-g2017` and `-g2023`, and the minimal reducers
+  (an owned class with `foreach (max_v[i]) max_v[i] dist {...}`, the same
+  for `min_v`, and `(max_v & min_v) == 0`) also pass. The 80-row
+  rand/dist/class slice of `regress-sv.list` passes 80/80.
+- **Reproducer status:** does not reproduce with a source build.
+- **Triage status:** not a defect. No source change.
+- **Operational note:** rebuild `make -C vvp` and reinstall `vvp/vvp`
+  before trusting a run-time failure; a stale `vvp` can also make older
+  debt entries look open (DD-071, DD-084, DD-138 and the queue `%p`
+  signedness case all pass with a fresh build).
+
 ### DD-158 — fixed-size-target array slice in a concatenation has no declared-range bound
 
 - **Discovered while working:** #4423 dynamic-array concatenation slice fix.
@@ -5096,5 +5158,9 @@ Active blocker: OT-SPI-SELECTED-VIF-EDGE. After the selected-event crash is remo
   repository-local build: `fa = {src[5:6]};` warned twice and printed
   `'{0, 0}`.
 - **Reproducer status:** Confirmed on the exact main baseline.
-- **Triage status:** Parked. It is a pre-existing defect in a different
-  branch of the same expression; #4423 does not change it.
+- **Triage status:** Fixed by #4509. `PEConcat::elaborate_expr` now rejects
+  a constant slice item whose endpoints leave the source array's declared
+  range, with the existing diagnostic wording. `issue4509_concat_slice_oob`
+  and `issue4509_concat_slice_desc_oob` pin the rejection in both editions,
+  and `issue4509_concat_slice` keeps in-range ascending and descending
+  slices working.
