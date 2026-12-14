@@ -180,9 +180,17 @@ void __vpiDarrayVar::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
 				      /* The queue value keeps its declared element
 					 signedness inside an associative array, the
 					 same as a direct queue (IEEE 1800-2017
-					 21.2.1.7; 2023 21.2.1.6; 6.11.3). */
+					 21.2.1.7; 2023 21.2.1.6; 6.11.3). The
+					 element's container layout carries the nested
+					 map's own index width and signedness, so an
+					 inner signed key prints as a negative number. */
+				      const vvp_container_layout_s*layout =
+					    container_layout();
+				      const vvp_container_layout_s*element_layout =
+					    layout ? layout->element.get() : nullptr;
 				      std::string text =
-					vvp_format_cobject_p(object_value, 0, element_signed_);
+					vvp_format_cobject_p(object_value, 0, element_signed_,
+						      element_layout, packed_leaf_typespec);
 				      char*rbuf = (char*)need_result_buf(
 					text.size()+1, RBUF_VAL);
 				      strcpy(rbuf, text.c_str());

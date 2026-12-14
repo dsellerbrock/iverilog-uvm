@@ -1431,7 +1431,10 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 			fputc('A', vvp_out);
 		  else
 			fputc('Q', vvp_out);
-		  emit_container_layout_suffix_(arr_elem_type, 0);
+		  /* A fixed unpacked array of containers has no separate index
+		     record for its element map, so the element's outermost
+		     associative layer carries its index width and signedness. */
+		  emit_container_layout_suffix_(arr_elem_type, 1);
 		  fputc('"', vvp_out);
 	    }
 	    fprintf(vvp_out, ";\n");

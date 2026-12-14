@@ -164,7 +164,10 @@ static void emit_struct_cobject_definition_(ivl_type_t struct_type)
 	    snprintf(qualifier_prefix, sizeof qualifier_prefix, "q%x:%s",
 		     runtime_property_qualifier_(ptype, (unsigned)qual), rand_prefix);
 	    fprintf(vvp_out, " %3d: \"%s\", ", idx, ivl_type_prop_name(struct_type, idx));
-	    show_prop_type(ptype, qualifier_prefix, 0);
+	      /* An unpacked struct property has no separate index record, so
+		 its outermost associative layer must carry its own index
+		 width and signedness in the layout (IEEE 1800-2023 21.2.1.6). */
+	    show_prop_type(ptype, qualifier_prefix, 1);
 	    note_property_vartype(struct_type, idx);
 	    if (is_unpacked_array_property_type(ptype)) {
 		  unsigned dim;
@@ -561,8 +564,10 @@ void draw_class_in_scope(ivl_type_t classtype)
 	    snprintf(qualifier_prefix, sizeof qualifier_prefix, "q%x:%s",
 		     runtime_property_qualifier_(ptype, (unsigned)qual), rand_prefix);
 	    fprintf(vvp_out, " %3d: \"%s\", ", idx, ivl_type_prop_name(classtype,idx));
-	    show_prop_type(ptype, qualifier_prefix,
-			   ivl_type_base(classtype) == IVL_VT_CLASS);
+	      /* Every property record spells out its own container layout:
+		 an unpacked struct has no separate index record, so its
+		 outermost associative layer must carry the index type too. */
+	    show_prop_type(ptype, qualifier_prefix, 1);
 	    note_property_vartype(classtype, idx);
 	    /* Keep the complete source qualifier in the runtime class
 	       definition. The q<hex>: prefix wraps the historical type string,

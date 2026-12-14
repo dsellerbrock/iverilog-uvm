@@ -8145,6 +8145,8 @@ issue3869_bad_2023 vvp_tests/issue3869_bad_2023.json
 # IEEE 1800 7.8.4: %p of class associative properties with integral keys.
 issue2591_p_class_assoc_signed_2017 vvp_tests/issue2591_p_class_assoc_signed_2017.json
 issue2591_p_class_assoc_signed_2023 vvp_tests/issue2591_p_class_assoc_signed_2023.json
+issue4514_p_assoc_signed_keys_nested_2017 vvp_tests/issue4514_p_assoc_signed_keys_nested_2017.json
+issue4514_p_assoc_signed_keys_nested_2023 vvp_tests/issue4514_p_assoc_signed_keys_nested_2023.json
 issue3941_2017 vvp_tests/issue3941_2017.json
 issue3941_2023 vvp_tests/issue3941_2023.json
 issue3942_2017 vvp_tests/issue3942_2017.json
