@@ -415,9 +415,14 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 		  || dynamic_cast<vvp_darray_string*>(da);
 	    bool is_obj = dynamic_cast<vvp_queue_object*>(da)
 		  || dynamic_cast<vvp_darray_object*>(da);
-	    const vvp_container_layout_s*element_layout = layout
+	        const vvp_container_layout_s*element_layout = layout
 		  ? layout->element.get() : da->declared_element_container_layout().get();
-	    std::string out = "'{";
+	// A fixed array of queues records the signedness of its integral
+	// elements in the element layout; the caller has no scalar type to
+	// pass, so honour the declaration here (IEEE 1800-2023 21.2.1.6).
+    const bool value_signed = element_signed
+		  || (layout && layout->queue_element_signed);
+    std::string out = "'{";
 	    size_t sz = da->get_size();
 	    for (size_t i = 0 ; i < sz ; i += 1) {
 		  if (i) out += ", ";
@@ -433,21 +438,21 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 			out += "\"";
 			out += s;
 			out += "\"";
-		  } else if (is_obj) {
+		            } else if (is_obj) {
 			vvp_object_t sub;
 			da->get_word(i, sub);
-			out += vvp_format_cobject_p(sub, depth+1, element_signed,
+			out += vvp_format_cobject_p(sub, depth+1, value_signed,
 				   element_layout, packed_leaf);
 		  } else {
 			vvp_vector4_t v;
 			da->get_word(i, v);
 			if (packed_leaf && layout && layout->packed_leaf_width) {
 			      out += vpip_format_packed_value(packed_leaf, std::move(v));
-			} else {
+			            } else {
 			      char b[256];
-			      vpip_vec4_to_dec_str(v, b, sizeof b, element_signed);
+			      vpip_vec4_to_dec_str(v, b, sizeof b, value_signed);
 			      out += b;
-			}
+			  }
 		  }
 	    }
 	    out += "}";

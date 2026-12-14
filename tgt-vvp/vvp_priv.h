@@ -1153,6 +1153,15 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             } else {
                   fprintf(vvp_out, "Q%" PRIu64,
                           ivl_type_queue_max_size(cur));
+                  /* Mark a signed integral element so a fixed array of
+                     signed queues renders its words like the scalar
+                     queue declaration does ('.var/queue ..., 32+'). */
+                  ivl_type_t elem = ivl_type_element(cur);
+                  if (elem && !ivl_type_element(elem)
+                      && (ivl_type_base(elem) == IVL_VT_BOOL
+                          || ivl_type_base(elem) == IVL_VT_LOGIC)
+                      && ivl_type_signed(elem))
+                        fputc('s', vvp_out);
             }
             emitted = 1;
             cur = ivl_type_element(cur);

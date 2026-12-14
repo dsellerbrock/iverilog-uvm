@@ -168,6 +168,9 @@ static bool parse_strict_container_layout_(
 {
       vector<vvp_container_layout_kind_t> kinds;
       vector<uint64_t> queue_bounds;
+	// Per-layer element signedness, for queue/darray layers whose
+	// integral elements are signed (a fixed array of signed queues).
+      vector<bool> layer_signed;
 	// Per-layer associative metadata. An associative layer nested in a
 	// queue/darray chain carries the index and value kind of that layer
 	// only; the layers around it keep the default (no index width).
@@ -186,14 +189,21 @@ static bool parse_strict_container_layout_(
                   uint64_t bound = 0;
                   if (!parse_layout_uint64_(cur, bound))
                         return false;
+                  bool element_signed = false;
+                  if (*cur == 's') {
+                        element_signed = true;
+                        ++cur;
+                  }
                   kinds.push_back(VVP_CONTAINER_QUEUE);
                   queue_bounds.push_back(bound);
                   layer_assoc.push_back(vvp_assoc_layout_t());
+                  layer_signed.push_back(element_signed);
             } else if (*cur == 'D') {
                   ++cur;
                   kinds.push_back(VVP_CONTAINER_DARRAY);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
+                  layer_signed.push_back(false);
             } else if (*cur == 'A') {
                   ++cur;
                   vvp_assoc_layout_t assoc;
@@ -217,6 +227,7 @@ static bool parse_strict_container_layout_(
                   kinds.push_back(VVP_CONTAINER_ASSOC);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(assoc);
+                  layer_signed.push_back(false);
             } else if (*cur == 'P') {
                   ++cur;
                   uint64_t width = 0;
@@ -260,6 +271,7 @@ static bool parse_strict_container_layout_(
                   kinds.push_back(VVP_CONTAINER_FIXED);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
+                  layer_signed.push_back(false);
             } else {
                   return false;
             }
@@ -293,7 +305,8 @@ static bool parse_strict_container_layout_(
             } else {
                   result = std::make_shared<vvp_container_layout_s>(
                         kind, kind == VVP_CONTAINER_QUEUE, queue_bounds[idx-1],
-                        result, packed_width, layer_assoc[idx-1]);
+                        result, packed_width, layer_assoc[idx-1],
+                        layer_signed[idx-1]);
                   packed_width = 0;
             }
       }

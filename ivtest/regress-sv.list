@@ -7455,3 +7455,5 @@ issue4367_folded_scope_index_fail_2017 CE,-g2017,-s,issue4367_folded_scope_index
 issue4367_folded_scope_index_fail_2023 CE,-g2023,-s,issue4367_folded_scope_index_fail ivltests gold=issue4367_folded_scope_index_fail.gold
 issue4518_string_literal_method_2017 normal,-g2017,-s,t ivltests gold=issue4518_string_literal_method.gold
 issue4518_string_literal_method_2023 normal,-g2023,-s,t ivltests gold=issue4518_string_literal_method.gold
+issue3729_nested_signed_queue_2017 normal,-g2017,-s,issue3729_nested_signed_queue ivltests
+issue3729_nested_signed_queue_2023 normal,-g2023,-s,issue3729_nested_signed_queue ivltests

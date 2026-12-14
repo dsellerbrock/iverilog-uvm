@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3729_nested_signed_queue.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3729_nested_signed_queue"],
+  "output-contains": ["PASSED"]
+}
