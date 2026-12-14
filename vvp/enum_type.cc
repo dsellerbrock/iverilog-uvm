@@ -429,8 +429,12 @@ std::string vpip_format_packed_value(vpiHandle spec, vvp_vector4_t value,
 		  if (member != aggregate->members.front()) result += ", ";
 		  result += member->name;
 		  result += ':';
+		  /* A one-bit four-state member displays as x or z, not as a
+		     sized literal; wider members keep every bit of an assignment
+		     pattern (IEEE 1800-2017/2023 21.2.1.7). */
 		  result += vpip_format_packed_value(member->typespec,
-		        value.subvalue(remaining, member->width), assignment_pattern);
+		        value.subvalue(remaining, member->width),
+		        assignment_pattern && member->width > 1);
 		  if (is_union) break;
 	    }
 	    result += '}';
