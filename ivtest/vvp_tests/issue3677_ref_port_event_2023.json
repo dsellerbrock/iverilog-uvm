@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3677_ref_port_event.sv",
+  "iverilog-args": ["-g2023", "-s", "top"],
+  "gold": "issue3677_ref_port_event"
+}

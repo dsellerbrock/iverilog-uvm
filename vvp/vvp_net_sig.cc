@@ -856,8 +856,8 @@ class ref_event_relay_s : public vvp_net_fun_t {
     private:
       bool accept_(vvp_context_t source) const
       {
-            if (!generation_
-                || vthread_context_generation(frame_) != generation_)
+            if (frame_ && (!generation_
+                || vthread_context_generation(frame_) != generation_))
                   return false;
             if (!automatic_source_) return true;
             if (!source) return false;
