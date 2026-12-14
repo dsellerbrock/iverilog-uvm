@@ -1624,6 +1624,7 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 	    const char*decl_init_flag =
 		  ivl_signal_dimensions(sig) == 0
 		  && ivl_signal_data_type(sig) == IVL_VT_LOGIC
+		  && (!datatype_flag[0] || strcmp(datatype_flag, "/s") == 0)
 		  && ivl_signal_decl_init(sig)? " @" : "";
 
 	    fprintf(vvp_out, "v%p_0 .var%s %s%s\"%s\", %d %d%s;%s\n",
