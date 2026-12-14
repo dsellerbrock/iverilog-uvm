@@ -7457,3 +7457,5 @@ issue4518_string_literal_method_2017 normal,-g2017,-s,t ivltests gold=issue4518_
 issue4518_string_literal_method_2023 normal,-g2023,-s,t ivltests gold=issue4518_string_literal_method.gold
 issue3729_nested_signed_queue_2017 normal,-g2017,-s,issue3729_nested_signed_queue ivltests
 issue3729_nested_signed_queue_2023 normal,-g2023,-s,issue3729_nested_signed_queue ivltests
+issue4520_string_case_equality_2017 normal,-g2017,-s,issue4520_string_case_equality ivltests
+issue4520_string_case_equality_2023 normal,-g2023,-s,issue4520_string_case_equality ivltests

@@ -8254,16 +8254,20 @@ NetExpr* PEBComp::elaborate_expr(Design*des, NetScope*scope,
 	  case 'E': /* === */
 	  case 'N': /* !== */
 	    if (lp->expr_type() == IVL_VT_REAL ||
-		lp->expr_type() == IVL_VT_STRING ||
-		rp->expr_type() == IVL_VT_REAL ||
-		rp->expr_type() == IVL_VT_STRING) {
+		rp->expr_type() == IVL_VT_REAL) {
 		  cerr << get_fileline() << ": error: "
 		       << human_readable_op(op_)
-		       << " operator may not have REAL or STRING operands."
+		       << " operator may not have REAL operands."
 		       << endl;
 		  des->errors += 1;
 		  return 0;
 	    }
+	    /* IEEE 1800-2009/2017/2023 Table 11-1 allows case equality on any
+	       type except real, so strings are legal. A string value never
+	       contains x or z, so case equality is the logical equality. */
+	    if (lp->expr_type() == IVL_VT_STRING ||
+		rp->expr_type() == IVL_VT_STRING)
+		  net_op = (op_ == 'E') ? 'e' : 'n';
 	    break;
 	  case 'w': /* ==? */
 	  case 'W': /* !=? */
