@@ -3049,12 +3049,13 @@ void netclass_t::elaborate_sig(Design*des, PClass*pclass)
 	      if (elem_type == &netreal_t::type_real
 		  || elem_type == &netreal_t::type_shortreal
 		  || (elem_type && elem_type->base_type() == IVL_VT_REAL)) {
-		    bool binary64_real_2023 = cur->second.qual.test_rand()
+		    bool real_shape_ok = cur->second.qual.test_rand()
 			  && !cur->second.qual.test_randc()
 			  && generation_flag >= GN_VER2023
-			  && elem_type == &netreal_t::type_real
-			  && fixed_shape;
-		    if (!binary64_real_2023) {
+			  && fixed_shape
+			  && (elem_type == &netreal_t::type_real
+			      || elem_type == &netreal_t::type_shortreal);
+		    if (!real_shape_ok) {
 			  bad_type = true;
 			  what = "real/shortreal";
 			  if (cur->second.qual.test_rand()
