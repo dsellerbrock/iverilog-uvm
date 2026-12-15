@@ -739,12 +739,21 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 	    ivl_expr_t key = ivl_expr_oper2(e);
 	    if (aa_type && ivl_type_queue_assoc_compat(aa_type)) {
 		  if (expr_is_object_assoc_key_(key)) {
-			fprintf(stderr, "%s:%u: vvp.tgt sorry: ++/-- expression "
-				"on an associative-array element with a class or "
-				"aggregate index is not supported.\n",
-				ivl_expr_file(e), ivl_expr_lineno(e));
-			vvp_errors += 1;
-			fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
+			/* Receiver first, then the key. %aa/loadk/r/obj
+			 * peeks the key at depth 0 and the receiver at depth 1;
+			 * %aa/store/r/obj pops the key and leaves the receiver
+			 * for the final pop. The real value stays on the real
+			 * stack, apart from the key. */
+			fprintf(vvp_out, "    %%load/obj v%p_0; associative ++/-- receiver\n",
+				aa_sig);
+			draw_eval_assoc_key_(key, 0);
+			fprintf(vvp_out, "    %%aa/loadk/r/obj;\n");
+			if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
+			fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
+			fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+			if (pre) fprintf(vvp_out, "    %%dup/real;\n");
+			fprintf(vvp_out, "    %%aa/store/r/obj;\n");
+			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 			return;
 		  }
 		  const char*kind = expr_is_string_assoc_key_(key) ? "str" : "v";

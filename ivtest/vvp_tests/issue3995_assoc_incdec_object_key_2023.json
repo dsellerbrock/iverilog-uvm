@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3995_assoc_incdec_object_key.v",
+  "iverilog-args": ["-g2023", "-s", "tb"],
+  "gold": "issue3995_assoc_incdec_object_key"
+}

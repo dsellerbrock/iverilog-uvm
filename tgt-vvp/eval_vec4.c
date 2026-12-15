@@ -2860,20 +2860,33 @@ static bool draw_assoc_elem_inc_dec_(ivl_expr_t sub, bool incr, bool pre)
 		    && ivl_type_base(elem) != IVL_VT_BOOL))
 	    return false;
 
-      if (expr_is_object_assoc_key_(key)) {
-	    fprintf(stderr, "%s:%u: vvp.tgt sorry: ++/-- expression on an "
-		    "associative-array element with a class or aggregate "
-		    "index is not supported.\n",
-		    ivl_expr_file(sub), ivl_expr_lineno(sub));
-	    vvp_errors += 1;
-	    fprintf(vvp_out, "    %%pushi/vec4 0, 0, %u;\n", ivl_expr_width(sub));
-	    return true;
-      }
-      bool vec_key = !expr_is_string_assoc_key_(key);
-      const char*kind = vec_key ? "v" : "str";
       unsigned wid = ivl_type_packed_width(elem);
       const char*cmd = incr ? "%addi" : "%subi";
       bool two_state = ivl_type_base(elem) == IVL_VT_BOOL;
+
+      if (expr_is_object_assoc_key_(key)) {
+	    /* The receiver goes on the object stack first, then the key.
+	     * %aa/loadk/v/obj peeks the key at depth 0 and the receiver at
+	     * depth 1, and %aa/store/v/obj pops the key and leaves the
+	     * receiver for the final pop. The value stays on the vec4
+	     * stack, so no key/value parking is needed. */
+	    fprintf(vvp_out, "    %%load/obj v%p_0; associative ++/-- receiver\n",
+		    sig);
+	    draw_eval_assoc_key_(key, 0);
+	    fprintf(vvp_out, "    %%aa/loadk/v/obj %u;\n", wid);
+	    if (two_state) fprintf(vvp_out, "    %%cast2; 2-state element value\n");
+	    if (pre)
+		  fprintf(vvp_out, "    %s 1, 0, %u;\n", cmd, wid);
+	    fprintf(vvp_out, "    %%dup/vec4; keep the yielded value\n");
+	    if (!pre)
+		  fprintf(vvp_out, "    %s 1, 0, %u;\n", cmd, wid);
+	    fprintf(vvp_out, "    %%aa/store/v/obj %u;\n", wid);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0; pop the receiver\n");
+	    return true;
+      }
+
+      bool vec_key = !expr_is_string_assoc_key_(key);
+      const char*kind = vec_key ? "v" : "str";
 
       /* Evaluate the key first: a key that calls a function must not run
        * with the receiver already pushed (the statement path orders it the

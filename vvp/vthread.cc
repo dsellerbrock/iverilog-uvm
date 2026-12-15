@@ -26841,7 +26841,10 @@ static bool aa_load_keep_obj(vthread_t thr, unsigned wid=0)
       dq_default(value, wid);
 
       ASSOC*assoc = peek_assoc_receiver_<ASSOC>(thr, 1);
-	  aa_materialize_rmw_(thr, assoc, key, value, 1);
+      if (aa_index_has_xz_(key))
+            aa_read_(thr, assoc, key, value, true);
+      else
+            aa_materialize_rmw_(thr, assoc, key, value, 1);
 
       push_loaded_qo_value_(thr, value, wid);
       return true;
@@ -26949,6 +26952,7 @@ static bool aa_store_obj(vthread_t thr, unsigned wid=0)
 
       vvp_object_t recv = thr->peek_object(0);
       ASSOC*assoc = peek_assoc_receiver_<ASSOC>(thr);
+      if (aa_invalid_write_(thr, assoc, key)) return true;
       if (assoc && apply_declared_child_container_layout_(assoc, value)) {
 	    assoc->set(key, value);
 	    notify_mutated_object_root_(thr, recv,
