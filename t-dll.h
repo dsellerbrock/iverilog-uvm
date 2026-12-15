@@ -1113,6 +1113,12 @@ struct ivl_statement_assign_aux_s {
       unsigned nevent;
 };
 
+struct ivl_force_lhs_s {
+      ivl_lval_t lval; /* null for a concatenation */
+      struct ivl_force_lhs_s**children;
+      unsigned nchildren;
+};
+
 struct ivl_statement_s {
       enum ivl_statement_type_e type_;
       unsigned lineno;
@@ -1130,6 +1136,7 @@ struct ivl_statement_s {
 		  ivl_expr_t rval_;
 		  ivl_expr_t force_link_rval_;
 		  ivl_statement_assign_aux_s*aux_;
+		  ivl_force_lhs_t force_lhs_;
 		  unsigned lvals_;
 		  char oper; // Operator if this is a compressed assignment.
 		  bool assoc_rmw;

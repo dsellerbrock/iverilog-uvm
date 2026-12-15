@@ -180,6 +180,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
       stmt_cur_->u_.assign_.rval_  = 0;
       stmt_cur_->u_.assign_.force_link_rval_ = 0;
       stmt_cur_->u_.assign_.aux_   = 0;
+      stmt_cur_->u_.assign_.force_lhs_ = 0;
       stmt_cur_->u_.assign_.oper   = 0;
 
       for (unsigned idx = 0 ;  idx < cnt ;  idx += 1) {
@@ -808,6 +809,34 @@ void dll_target::proc_do_while(const NetDoWhile*net)
       stmt_cur_ = save_cur_;
 }
 
+static ivl_force_lhs_t make_force_lhs_(const NetForce::LhsNode*node,
+				       const NetAssignBase*net,
+				       struct ivl_lval_s*lvals,
+				       unsigned nlvals)
+{
+      if (!node) return 0;
+      ivl_force_lhs_t res = dll_procedure_new<struct ivl_force_lhs_s>();
+      res->lval = 0;
+      res->children = 0;
+      res->nchildren = node->children.size();
+      if (!node->children.empty()) {
+	    res->children = dll_procedure_new_array<ivl_force_lhs_t>(
+		  res->nchildren);
+	    for (unsigned idx = 0 ; idx < res->nchildren ; idx += 1) {
+	      res->children[idx] = make_force_lhs_(node->children[idx], net,
+						   lvals, nlvals);
+	      if (!res->children[idx]) return 0;
+	    }
+	    return res;
+      }
+      for (unsigned idx = 0 ; idx < nlvals ; idx += 1)
+	    if (net->l_val(idx) == node->lval) {
+	      res->lval = lvals + idx;
+	      return res;
+	    }
+      return 0;
+}
+
 bool dll_target::proc_force(const NetForce*net)
 {
 
@@ -819,6 +848,11 @@ bool dll_target::proc_force(const NetForce*net)
 
 	/* Make the l-value fields. */
       make_assign_lvals_(net);
+      if (net->lhs_tree())
+	    stmt_cur_->u_.assign_.force_lhs_ =
+		  make_force_lhs_(net->lhs_tree(), net,
+				  stmt_cur_->u_.assign_.lval_,
+				  stmt_cur_->u_.assign_.lvals_);
 
       assert(expr_ == 0);
       const NetExpr*rval = net->rval();
@@ -947,6 +981,12 @@ bool dll_target::proc_release(const NetRelease*net)
 
 	/* Make the l-value fields. */
       make_assign_lvals_(net);
+      extern const NetForce::LhsNode*net_release_lhs_tree(const NetRelease*);
+      if (const NetForce::LhsNode*tree = net_release_lhs_tree(net))
+	    stmt_cur_->u_.assign_.force_lhs_ =
+		  make_force_lhs_(tree, net,
+				  stmt_cur_->u_.assign_.lval_,
+				  stmt_cur_->u_.assign_.lvals_);
 
       return true;
 }

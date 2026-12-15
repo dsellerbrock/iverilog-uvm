@@ -33142,6 +33142,39 @@ static NetExpr* elaborate_force_link_rval_(Design*des, NetScope*scope,
  * take, plus net signals. This is a little bit more lax than the
  * other procedural assignments.
  */
+static NetForce::LhsNode* elaborate_force_lhs_tree_(const PExpr*source,
+						    NetAssign_*lval)
+{
+      const PEConcat*cat = dynamic_cast<const PEConcat*>(source);
+      if (!cat || !lval) return 0;
+      std::vector<NetAssign_*>leaves;
+      for (NetAssign_*p = lval ; p ; p = p->more) leaves.push_back(p);
+      unsigned pos = leaves.size();
+      bool ok = true;
+      std::function<NetForce::LhsNode*(const PExpr*)> build =
+	    [&](const PExpr*expr) -> NetForce::LhsNode* {
+	    if (const PEConcat*sub = dynamic_cast<const PEConcat*>(expr)) {
+		  if (sub->has_repeat()) { ok = false; return 0; }
+		  NetForce::LhsNode*node = new NetForce::LhsNode(0);
+		  for (const PExpr*parm : sub->stream_parms()) {
+			if (!ok) break;
+			if (!parm) { ok = false; break; }
+			NetForce::LhsNode*child = build(parm);
+			if (!child) { ok = false; break; }
+			node->children.push_back(child);
+		  }
+		  if (!ok) { delete node; return 0; }
+		  return node;
+	    }
+	    if (pos == 0) { ok = false; return 0; }
+	    return new NetForce::LhsNode(leaves[--pos]);
+      };
+      NetForce::LhsNode*tree = build(cat);
+      if (tree && ok && pos == 0) return tree;
+      delete tree;
+      return 0;
+}
+
 NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 {
       NetForce*dev = 0;
@@ -33226,6 +33259,12 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
       NetExpr*force_link_rexp = elaborate_force_link_rval_(des, scope, rexp,
 							  lval, lwid, concat);
       dev = new NetForce(lval, rexp, force_link_rexp);
+
+	/* Preserve the source grouping of a concatenation force LHS. */
+      if (concat) {
+	    NetForce::LhsNode*tree = elaborate_force_lhs_tree_(lval_, lval);
+	    if (tree) dev->set_lhs_tree(tree);
+      }
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate force,"
@@ -34898,6 +34937,11 @@ NetProc* PRelease::elaborate(Design*des, NetScope*scope) const
 
       NetRelease*dev = new NetRelease(lval);
       dev->set_line( *this );
+      if (NetForce::LhsNode*tree = elaborate_force_lhs_tree_(lval_, lval)) {
+	    extern void net_release_set_lhs_tree(const NetRelease*,
+						  NetForce::LhsNode*);
+	    net_release_set_lhs_tree(dev, tree);
+      }
       return dev;
 }
 

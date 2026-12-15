@@ -179,6 +179,7 @@ typedef struct ivl_expr_s     *ivl_expr_t;
 typedef struct ivl_island_s   *ivl_island_t;
 typedef struct ivl_lpm_s      *ivl_lpm_t;
 typedef struct ivl_lval_s     *ivl_lval_t;
+typedef struct ivl_force_lhs_s*ivl_force_lhs_t;
 
 /* IEEE 1800 streaming `with [array_range_expression]' selector carried on
  * one assignment l-value.  NONE is the ordinary unbounded stream operand;
@@ -1855,6 +1856,14 @@ extern ivl_expr_t ivl_lval_stream_range_second(ivl_lval_t net);
 extern int ivl_lval_property_idx(ivl_lval_t net);
 extern ivl_signal_t ivl_lval_sig(ivl_lval_t net);
 extern ivl_lval_t  ivl_lval_nest(ivl_lval_t net);
+
+/* The source-order concatenation grouping of a force or release LHS.
+ * A concatenation node has no l-value and ordered children; a leaf has
+ * one l-value and no children. Returns null for a non-concatenation LHS. */
+extern ivl_force_lhs_t ivl_stmt_force_lhs(ivl_statement_t net);
+extern ivl_lval_t ivl_force_lhs_lval(ivl_force_lhs_t net);
+extern unsigned ivl_force_lhs_children(ivl_force_lhs_t net);
+extern ivl_force_lhs_t ivl_force_lhs_child(ivl_force_lhs_t net, unsigned idx);
 
 
 /* NEXUS

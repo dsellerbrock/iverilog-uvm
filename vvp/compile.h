@@ -520,6 +520,10 @@ extern void compile_vpi_param_expr(char*param, unsigned argc,
 extern void compile_vpi_force_conn(char*label, uint64_t stmt_id,
 				   unsigned long nlval, unsigned argc,
 				   vpiHandle*argv);
+extern void compile_vpi_force_operand(unsigned node_id,
+				      unsigned parent_id, uint64_t stmt_id,
+				      long kind, char*label, unsigned argc,
+				      vpiHandle*argv);
 extern void compile_vpi_port_conn(long index, long flags, unsigned argc,
 				  vpiHandle*argv);
 extern void compile_vpi_defparam(char*param, long file_idx, long lineno,

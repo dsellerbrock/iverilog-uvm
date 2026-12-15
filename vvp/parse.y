@@ -135,7 +135,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
 %token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
-%token K_VPI_FORCE_CONN
+%token K_VPI_FORCE_CONN K_VPI_FORCE_OPERAND
 %token K_VPI_PLA_OUTPUT
 %token K_VPI_PLA_INPUT
 %token K_PART_V K_PART_V_S K_PORT K_PORT_INFO K_PORT_INFO_EVCD K_PV K_REDUCE_AND K_REDUCE_OR K_REDUCE_XOR
@@ -990,6 +990,14 @@ statement
      the r-value handle (none for release and deassign). */
 	| K_VPI_FORCE_CONN T_SYMBOL ',' T_NUMBER ',' T_NUMBER argument_opt ';'
 		{ compile_vpi_force_conn($2, $4, $6, $7.argc, $7.argv); }
+
+	/* One node of a force/release LHS operand tree: node id, parent id
+	   (0 for root), statement node id, kind (0 concat, 1 leaf), statement
+	   identity label, then the leaf handle for a leaf node. */
+	| K_VPI_FORCE_OPERAND T_NUMBER ',' T_NUMBER ',' T_NUMBER ','
+	  T_NUMBER ',' T_SYMBOL argument_opt ';'
+		{ compile_vpi_force_operand($2, $4, $6, $8, $10,
+					     $11.argc, $11.argv); }
 
 	| T_LABEL K_EVENT K_DEBUG T_SYMBOL ',' symbols ';'
                 { compile_event($1, $4, $6.cnt, $6.vect); }

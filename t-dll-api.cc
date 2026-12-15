@@ -4990,6 +4990,34 @@ extern "C" unsigned ivl_stmt_lvals(ivl_statement_t net)
       return 0;
 }
 
+extern "C" ivl_force_lhs_t ivl_stmt_force_lhs(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORCE && net->type_ != IVL_ST_RELEASE)
+	    return 0;
+      return net->u_.assign_.force_lhs_;
+}
+
+extern "C" ivl_lval_t ivl_force_lhs_lval(ivl_force_lhs_t net)
+{
+      assert(net);
+      return net->lval;
+}
+
+extern "C" unsigned ivl_force_lhs_children(ivl_force_lhs_t net)
+{
+      assert(net);
+      return net->nchildren;
+}
+
+extern "C" ivl_force_lhs_t ivl_force_lhs_child(ivl_force_lhs_t net,
+					      unsigned idx)
+{
+      assert(net);
+      assert(idx < net->nchildren);
+      return net->children[idx];
+}
+
 extern "C" unsigned ivl_stmt_lwidth(ivl_statement_t net)
 {
       assert(net);

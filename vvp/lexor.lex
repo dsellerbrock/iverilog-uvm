@@ -319,6 +319,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_defparam" { return K_VPI_DEFPARAM; }
 ".vpi_port_conn" { return K_VPI_PORT_CONN; }
 ".vpi_force_conn" { return K_VPI_FORCE_CONN; }
+".vpi_force_operand" { return K_VPI_FORCE_OPERAND; }
 ".reduce/and"   { return K_REDUCE_AND; }
 ".reduce/or"    { return K_REDUCE_OR; }
 ".reduce/xor"   { return K_REDUCE_XOR; }

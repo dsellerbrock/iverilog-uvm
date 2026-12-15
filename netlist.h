@@ -5332,6 +5332,13 @@ class NetEvProbe  : public NetNode {
 class NetForce  : public NetAssignBase {
 
     public:
+      struct LhsNode {
+	    explicit LhsNode(NetAssign_*l) : lval(l), children() { }
+	    ~LhsNode();
+	    NetAssign_*lval; /* null for a concatenation operation */
+	    std::vector<LhsNode*>children;
+      };
+
       explicit NetForce(NetAssign_*l, NetExpr*r, NetExpr*link_r = 0);
       ~NetForce() override;
 
@@ -5340,12 +5347,18 @@ class NetForce  : public NetAssignBase {
 	 * the force first executes. */
       const NetExpr* force_link_rval() const;
 
+	/* Source-order concatenation grouping, when the force LHS is a
+	   concatenation. The flat lvalue chain is LSB-first and loses this. */
+      void set_lhs_tree(LhsNode*t) { lhs_tree_ = t; }
+      const LhsNode* lhs_tree() const { return lhs_tree_; }
+
       virtual void dump(std::ostream&, unsigned ind) const override;
       virtual bool emit_proc(struct target_t*) const override;
       virtual bool check_synth(ivl_process_type_t pr_type, const NetScope*scope) const override;
 
     private:
       NetExpr*force_link_rval_;
+      LhsNode*lhs_tree_ = nullptr;
 };
 
 /*

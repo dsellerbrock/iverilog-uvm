@@ -1468,6 +1468,65 @@ static char* force_obj_rval_handle_(ivl_expr_t rval)
    for vpiDriver and vpiLoad (IEEE 1800-2023 37.16, 37.21): its statement
    tree node, then its l-value handles and its r-value. A statement with an
    l-value that cannot be described gets no record. */
+static bool force_lhs_tree_supported_(ivl_force_lhs_t node)
+{
+      ivl_lval_t lval;
+      unsigned idx, n;
+      if (!node) return false;
+      lval = ivl_force_lhs_lval(node);
+      n = ivl_force_lhs_children(node);
+      if (lval) {
+	    if (n != 0) return false;
+	    char*h = force_lval_handle_(lval);
+	    if (!h) return false;
+	    free(h);
+	    return true;
+      }
+      if (n == 0) return false;
+      for (idx = 0 ; idx < n ; idx += 1)
+	    if (!force_lhs_tree_supported_(ivl_force_lhs_child(node, idx)))
+		  return false;
+      return true;
+}
+
+static void emit_force_lhs_node_(ivl_force_lhs_t node, unsigned*next_id,
+				 unsigned parent_id, ivl_statement_t stmt)
+{
+      unsigned id = (*next_id)++;
+      ivl_lval_t lval = ivl_force_lhs_lval(node);
+      unsigned n = ivl_force_lhs_children(node);
+      if (lval) {
+	    char*handle = force_lval_handle_(lval);
+	    fprintf(vvp_out,
+		    "    .vpi_force_operand %u, %u, %" PRIu64
+		    ", 1, FR_%p, %s;\n",
+		    id, parent_id, vpi_stmt_id_(stmt), stmt, handle);
+	    free(handle);
+	    return;
+      }
+      fprintf(vvp_out,
+	      "    .vpi_force_operand %u, %u, %" PRIu64
+	      ", 0, FR_%p;\n",
+	      id, parent_id, vpi_stmt_id_(stmt), stmt);
+      for (unsigned idx = 0 ; idx < n ; idx += 1)
+	    emit_force_lhs_node_(ivl_force_lhs_child(node, idx), next_id,
+				 id, stmt);
+}
+
+/* The full LHS relation of a force or release (IEEE 1800-2017 37.77,
+   1800-2023 37.79), including the source grouping of concatenations.
+   The record is optional and generated only for a user VPI module, as
+   ruled for #3057; runtime-only modules see null relations. */
+static void emit_force_operand_(ivl_statement_t stmt)
+{
+      ivl_force_lhs_t root;
+      unsigned next_id = 1;
+      if (!vpi_stmt_conditions_flag) return;
+      root = ivl_stmt_force_lhs(stmt);
+      if (!root || !force_lhs_tree_supported_(root)) return;
+      emit_force_lhs_node_(root, &next_id, 0, stmt);
+}
+
 static void emit_force_conn_(ivl_statement_t stmt)
 {
       unsigned idx, nlval = ivl_stmt_lvals(stmt);
@@ -1503,6 +1562,7 @@ static void emit_force_release_identity(ivl_statement_t stmt, const char*kind)
               stmt, ivl_file_table_index(ivl_stmt_file(stmt)),
               ivl_stmt_lineno(stmt), kind);
       emit_force_conn_(stmt);
+      emit_force_operand_(stmt);
 }
 
 static void emit_force_release_identity_end(void)

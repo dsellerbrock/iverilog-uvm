@@ -512,6 +512,83 @@ struct conn_ref_ {
       long lo, hi;
 };
 
+/* A live leaf of a force/release concatenation LHS. The base handle
+   keeps the declared name, bounds, and live four-state value; this
+   wrapper only supplies the concat operation as vpiParent. */
+class __vpiForceOperand : public __vpiHandle {
+    public:
+      __vpiForceOperand(vpiHandle base, vpiHandle parent)
+      : base_(base), parent_(parent) { }
+      int get_type_code(void) const override
+      {
+	 __vpiPV*pv = dynamic_cast<__vpiPV*>(base_);
+	 if (pv && pv->width == 1) return vpiBitSelect;
+	 return base_->get_type_code();
+      }
+      int vpi_get(int code) override { return base_->vpi_get(code); }
+      char* vpi_get_str(int code) override
+      {
+	 __vpiPV*pv = dynamic_cast<__vpiPV*>(base_);
+	 if (pv && pv->width == 1
+	     && (code == vpiName || code == vpiFullName)) {
+	       const char*nm = pv->parent
+			 ? ::vpi_get_str(code, pv->parent) : 0;
+	       if (!nm) return 0;
+	       size_t len = strlen(nm) + 32;
+	       char*buf = static_cast<char*>(malloc(len));
+	       snprintf(buf, len, "%s[%d]", nm, base_->vpi_get(vpiLeftRange));
+	       char*res = simple_set_rbuf_str(buf);
+	       free(buf);
+	       return res;
+	 }
+	 return base_->vpi_get_str(code);
+      }
+      void vpi_get_value(p_vpi_value val) override
+      { base_->vpi_get_value(val); }
+      vpiHandle vpi_put_value(p_vpi_value val, int flags) override
+      { return base_->vpi_put_value(val, flags); }
+      vpiHandle vpi_handle(int code) override
+      {
+	 if (code == vpiParent) return parent_;
+	 return base_->vpi_handle(code);
+      }
+    private:
+      vpiHandle base_;
+      vpiHandle parent_;
+};
+
+/* A vpiOperation/vpiConcatOp for a force/release LHS (37.77/37.79).
+   Its operands are in source order and keep the nested grouping. */
+class __vpiForceConcat : public __vpiHandle {
+    public:
+      explicit __vpiForceConcat(vpiHandle parent) : parent_(parent) { }
+      int get_type_code(void) const override { return vpiOperation; }
+      int vpi_get(int code) override
+      {
+	 if (code == vpiOpType) return vpiConcatOp;
+	 return __vpiHandle::vpi_get(code);
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	 if (code != vpiOperand || kids_.empty()) return 0;
+	 vpiHandle*args = static_cast<vpiHandle*>(
+		 malloc(sizeof(vpiHandle) * kids_.size()));
+	 for (size_t idx = 0 ; idx < kids_.size() ; idx += 1)
+	       args[idx] = kids_[idx];
+	 return vpip_make_iterator(static_cast<unsigned>(kids_.size()),
+				   args, false);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	 if (code == vpiParent) return parent_;
+	 return __vpiHandle::vpi_handle(code);
+      }
+      void add_kid(vpiHandle kid) { kids_.push_back(kid); }
+    private:
+      vpiHandle parent_;
+      std::vector<vpiHandle> kids_;
+};
+
 struct force_conn_;
 
 struct conn_item_ {
@@ -543,6 +620,32 @@ struct force_conn_ {
 };
 
 static std::vector<force_conn_*> force_conns_;
+
+struct force_operand_node_ {
+      bool concat;
+      unsigned parent;
+      unsigned argc;
+      vpiHandle*argv;
+      std::vector<unsigned> children;
+};
+
+struct force_operand_record_ {
+      uint64_t stmt_id;
+      __vpiScope*scope;
+      vpiHandle identity;
+      vpiHandle node;
+      bool valid;
+      bool have_root;
+      unsigned root_id;
+      std::map<unsigned, force_operand_node_*> nodes;
+      vpiHandle root;
+
+      force_operand_record_()
+      : stmt_id(0), scope(0), identity(0), node(0), valid(true),
+        have_root(false), root_id(0), root(0) { }
+};
+
+static std::vector<force_operand_record_*> force_operands_;
 
 /* ponytail: each query scans the whole index (and once more per joined
    net); key it by root object if iterating over many nets gets slow. */
@@ -1088,6 +1191,91 @@ vpiHandle vpip_conn_iterate(int code, vpiHandle ref)
       return conn_iterator_(found);
 }
 
+static vpiHandle force_operand_stmt_node_(__vpiScope*scope, uint64_t id)
+{
+      for ( ; scope ; scope = scope->scope) {
+	    std::map<uint64_t, vpiHandle>::iterator found =
+		  scope->statement_node_by_id.find(id);
+	    if (found != scope->statement_node_by_id.end())
+		  return found->second;
+      }
+      return 0;
+}
+
+static void force_operand_error_(void)
+{
+      yyerror("invalid .vpi_force_operand metadata");
+      compile_errors += 1;
+}
+
+void compile_vpi_force_operand(unsigned node_id, unsigned parent_id,
+			       uint64_t stmt_id, long kind, char*label,
+			       unsigned argc, vpiHandle*argv)
+{
+      if (node_id == 0 || stmt_id == 0 || label == 0
+	  || (kind != 0 && kind != 1)) {
+	    free(label);
+	    force_operand_error_();
+	    return;
+      }
+      __vpiScope*scope = vpip_peek_current_scope();
+      force_operand_record_*rec = 0;
+      for (size_t idx = 0 ; idx < force_operands_.size() ; idx += 1)
+	    if (force_operands_[idx]->stmt_id == stmt_id
+		&& force_operands_[idx]->scope == scope) {
+		  rec = force_operands_[idx];
+		  break;
+	    }
+      bool label_consumed = false;
+      if (!rec) {
+	    rec = new force_operand_record_;
+	    rec->stmt_id = stmt_id;
+	    rec->scope = scope;
+	    rec->node = force_operand_stmt_node_(scope, stmt_id);
+	    int type = rec->node ? rec->node->get_type_code() : vpiUndefined;
+	    if (!rec->node || (type != vpiForce && type != vpiRelease)) {
+		  rec->valid = false;
+		  force_operand_error_();
+	    } else {
+		  compile_vpi_lookup(&rec->identity, label);
+		  label_consumed = true;
+	    }
+	    force_operands_.push_back(rec);
+      }
+      if (!label_consumed) free(label);
+      if (!rec->valid) return;
+      if (rec->nodes.find(node_id) != rec->nodes.end()
+	  || (kind == 0 && argc != 0) || (kind == 1 && argc != 1)) {
+	    rec->valid = false;
+	    force_operand_error_();
+	    return;
+      }
+      if (parent_id == 0) {
+	    if (rec->have_root) {
+		  rec->valid = false;
+		  force_operand_error_();
+		  return;
+	    }
+	    rec->have_root = true;
+	    rec->root_id = node_id;
+      } else {
+	    std::map<unsigned, force_operand_node_*>::iterator par =
+		  rec->nodes.find(parent_id);
+	    if (par == rec->nodes.end() || !par->second->concat) {
+		  rec->valid = false;
+		  force_operand_error_();
+		  return;
+	    }
+	    par->second->children.push_back(node_id);
+      }
+      force_operand_node_*node = new force_operand_node_;
+      node->concat = kind == 0;
+      node->parent = parent_id;
+      node->argc = argc;
+      node->argv = argv;
+      rec->nodes[node_id] = node;
+}
+
 void compile_vpi_force_conn(char*label, uint64_t stmt_id, unsigned long nlval,
 			    unsigned argc, vpiHandle*argv)
 {
@@ -1154,11 +1342,57 @@ void vpip_force_statement_ran(vpiHandle statement)
       rec->active = rec->type == layer_type;
 }
 
+static vpiHandle force_operand_build_node_(force_operand_record_*rec,
+					       unsigned node_id, vpiHandle parent)
+{
+      std::map<unsigned, force_operand_node_*>::iterator found =
+	    rec->nodes.find(node_id);
+      if (found == rec->nodes.end()) return 0;
+      force_operand_node_*node = found->second;
+      if (node->concat) {
+	    __vpiForceConcat*concat = new __vpiForceConcat(parent);
+	    for (unsigned idx = 0 ; idx < node->children.size() ; idx += 1) {
+		  vpiHandle kid = force_operand_build_node_(rec,
+							   node->children[idx], concat);
+		  if (!kid) return 0;
+		  concat->add_kid(kid);
+	    }
+	    return concat;
+      }
+      if (node->argc != 1 || !node->argv || !node->argv[0]) return 0;
+      return new __vpiForceOperand(node->argv[0], parent);
+}
+
+static force_operand_record_*force_operand_of_(vpiHandle stmt)
+{
+      for (size_t idx = 0 ; idx < force_operands_.size() ; idx += 1) {
+	    force_operand_record_*rec = force_operands_[idx];
+	    if (!rec->valid || !rec->have_root) continue;
+	    if (rec->identity == stmt || rec->node == stmt) return rec;
+      }
+      return 0;
+}
+
+static vpiHandle force_operand_lhs_(vpiHandle stmt)
+{
+      force_operand_record_*rec = force_operand_of_(stmt);
+      if (!rec) return 0;
+      if (!rec->root)
+	    rec->root = force_operand_build_node_(rec, rec->root_id, 0);
+      return rec->root;
+}
+
 vpiHandle vpip_force_conn_relation(vpiHandle stmt, int code)
 {
       if (code != vpiLhs && code != vpiRhs) return 0;
+      if (code == vpiLhs) {
+	    if (vpiHandle lhs = force_operand_lhs_(stmt)) return lhs;
+      }
       force_conn_*rec = force_conn_of_(stmt);
       if (!rec) return 0;
+	/* Runtime-only modules have no operand record. A concatenated LHS
+	   must then answer null for both relations, as ruled for #3057. */
+      if (rec->nlval > 1 && !force_operand_of_(stmt)) return 0;
       if (code == vpiRhs) return rec->rval();
       return rec->nlval == 1 ? rec->lval(0) : 0;
 }
