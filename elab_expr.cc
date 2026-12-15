@@ -33376,6 +33376,8 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
       if (!rc)
 	    return 0;
 
+      NetExpr*prefix_undef_cond = 0;
+
       long msv, lsv;
       bool parts_defined_flag;
       calculate_parts_(des, scope, msv, lsv, parts_defined_flag);
@@ -33409,6 +33411,24 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
 			? make_const_0(wid) : make_const_x(wid);
 		  tmp->set_line(*this);
 		  return tmp;
+	    }
+	    pos = 0;
+	    for (const index_component_t&index : indices) {
+	      if ((pos + 1) >= indices.size()) break;
+	      pos += 1;
+	      if (pos <= skip) continue;
+	      if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+	      NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, false);
+	      const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+	      if (!ic || !ic->value().is_defined()) {
+		NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		cmp->parm(0, ie ? ie->dup_expr() : 0);
+		cmp->set_line(*this);
+		prefix_undef_cond = prefix_undef_cond
+		  ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		  : (NetExpr*)cmp;
+	      }
+	      delete ie;
 	    }
       }
 
@@ -33554,6 +33574,14 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
 
       NetExpr*ex = new NetEConst(verinum(sb_lsb));
       NetESelect*ss = make_four_state_packed_select_(*this, net, ex, wid);
+      if (prefix_undef_cond) {
+	NetEConst*invalid = net->expr_type() == IVL_VT_BOOL
+	  ? make_const_0(wid) : make_const_x(wid);
+	invalid->set_line(*this);
+	NetETernary*tern = new NetETernary(prefix_undef_cond, invalid, ss, wid, false);
+	tern->set_line(*this);
+	return tern;
+      }
       return ss;
 }
 
@@ -34030,20 +34058,53 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	    unsigned long sel_wid = 0;
 	    NetExpr*base = collapse_packed_base(des, scope, this, net->sig(),
 						path_.back().index, sel_wid);
+	    NetExpr*prefix_undef_cond = 0;
+	    {
+	      const std::list<index_component_t>&indices = path_.back().index;
+	      size_t pos = 0;
+	      for (const index_component_t&index : indices) {
+		if ((pos + 1) >= indices.size()) break;
+		pos += 1;
+		if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, need_const);
+		const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+		if (!ic || !ic->value().is_defined()) {
+		  NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		  cmp->parm(0, ie ? ie->dup_expr() : 0);
+		  cmp->set_line(*this);
+		  prefix_undef_cond = prefix_undef_cond
+		    ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		    : (NetExpr*)cmp;
+		}
+		delete ie;
+	      }
+	    }
 	    if (base && sel_wid > 0) {
 		  base->set_line(*this);
 		  ivl_type_t selected = packed_select_type_(net->sig(),
 							 path_.back().index,
 							 sel_wid);
+		  NetExpr*result = 0;
 		  if (sel_wid == 1 && net->expr_type() == IVL_VT_BOOL
 		      && (!selected || dynamic_cast<const netvector_t*>(selected))) {
-			return make_packed_bit_select_(*this, net, base);
+			result = make_packed_bit_select_(*this, net, base);
+		  } else {
+			NetESelect*res = selected
+			  ? new NetESelect(net, base, sel_wid, selected)
+			  : new NetESelect(net, base, sel_wid);
+			res->set_line(*this);
+			result = res;
 		  }
-		  NetESelect*res = selected
-			? new NetESelect(net, base, sel_wid, selected)
-			: new NetESelect(net, base, sel_wid);
-		  res->set_line(*this);
-		  return res;
+		  if (prefix_undef_cond) {
+			NetEConst*invalid = net->expr_type() == IVL_VT_BOOL
+			  ? make_const_0(sel_wid) : make_const_x(sel_wid);
+			invalid->set_line(*this);
+			NetETernary*tern = new NetETernary(prefix_undef_cond, invalid,
+							  result, sel_wid, false);
+			tern->set_line(*this);
+			return tern;
+		  }
+		  return result;
 	    }
 	    delete base;
       }
@@ -34737,6 +34798,27 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 	    unsigned long sel_wid = 0;
 	    NetExpr*pbase = collapse_packed_base(des, scope, this, node->sig(),
 						 path_.back().index, sel_wid);
+	    NetExpr*prefix_undef_cond = 0;
+	    {
+	      const std::list<index_component_t>&indices = path_.back().index;
+	      size_t pos = 0;
+	      for (const index_component_t&index : indices) {
+		if ((pos + 1) >= indices.size()) break;
+		pos += 1;
+		if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, need_const);
+		const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+		if (!ic || !ic->value().is_defined()) {
+		  NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		  cmp->parm(0, ie ? ie->dup_expr() : 0);
+		  cmp->set_line(*this);
+		  prefix_undef_cond = prefix_undef_cond
+		    ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		    : (NetExpr*)cmp;
+		}
+		delete ie;
+	      }
+	    }
 	    if (pbase && sel_wid > 0) {
 		  pbase->set_line(*this);
 		  ivl_type_t selected = packed_select_type_(node->sig(),
@@ -34746,6 +34828,15 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			? new NetESelect(node, pbase, sel_wid, selected)
 			: new NetESelect(node, pbase, sel_wid);
 		  res->set_line(*this);
+		  if (prefix_undef_cond) {
+		    NetEConst*invalid = node->expr_type() == IVL_VT_BOOL
+		      ? make_const_0(sel_wid) : make_const_x(sel_wid);
+		    invalid->set_line(*this);
+		    NetETernary*tern = new NetETernary(prefix_undef_cond, invalid,
+						      res, sel_wid, false);
+		    tern->set_line(*this);
+		    return tern;
+		  }
 		  return res;
 	    }
 	    delete pbase;
