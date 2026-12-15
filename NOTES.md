@@ -1,0 +1,3 @@
+# Parked: #3502 time-0 event for `assign w = e` with initialized variable
+
+Blocked: a structural continuous assignment whose RHS is a direct net (`assign w = e`) lowers to a `vvp_fun_bufz_t0` BUFZ driver, while an expression RHS lowers to a staged expression driver. For a variable `e` with a declaration initializer, the BUFZ driver does not receive/retain the initial value during the time-zero preload window, so its staged delivery is skipped and `w` never gets a time-0 event. The fix needs the net/RHS initial-value propagation or the BUFZ preload path corrected; not a one-cycle change. Repro: w1 missing at time 0; w5 expression RHS prints at time 0.
