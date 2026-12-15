@@ -4487,6 +4487,15 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    fprintf(vvp_out, " .vpi_clocking_decl %d \"%s\";\n",
 		    ivl_scope_clocking_decl_named(net, idx),
 		    cbname ? vvp_mangle_name(cbname) : "");
+	    for (unsigned io = 0
+			 ; io < ivl_scope_clocking_decl_io_count(net, idx) ; io += 1) {
+		  const char*ioname = ivl_scope_clocking_decl_io_name(net, idx, io);
+		  const char*ioexpr = ivl_scope_clocking_decl_io_expr(net, idx, io);
+		  fprintf(vvp_out, " .vpi_clocking_io_decl %d \"%s\" \"%s\";\n",
+			  ivl_scope_clocking_decl_io_direction(net, idx, io),
+			  ioname ? vvp_mangle_name(ioname) : "",
+			  ioexpr ? vvp_mangle_name(ioexpr) : "");
+	    }
       }
 
 	/* Nettype declarations are scope-owned VPI objects (IEEE 1800-2023

@@ -114,6 +114,7 @@ EXTERN_C_START
  * Annex M object code is also used for a callback constant below; the
  * code spaces are independent. */
 #define vpiClockingBlock    650
+#define vpiClockingIODecl   651
 #define vpiPackedArrayMember 655
 #define vpiStructUnionMember 615
 /* Icarus extension: true when a vpiClassVar or member has a declared

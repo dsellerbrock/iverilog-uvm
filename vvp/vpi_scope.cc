@@ -1423,7 +1423,7 @@ class __vpiClockingBlock : public __vpiHandle {
     public:
       __vpiClockingBlock(__vpiScope*scope, const char*name, bool named)
       : scope_(scope), name_(named ? vpip_name_string(name) : ""),
-	named_(named) { }
+	 named_(named) { }
       int get_type_code(void) const override { return vpiClockingBlock; }
       char* vpi_get_str(int code) override
       {
@@ -1444,10 +1444,69 @@ class __vpiClockingBlock : public __vpiHandle {
 	    if (code == vpiScope || code == vpiParent) return scope_;
 	    return __vpiHandle::vpi_handle(code);
       }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiClockingIODecl || io_decls_.empty()) return 0;
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(io_decls_.size(), sizeof(vpiHandle)));
+	    for (size_t idx = 0 ; idx < io_decls_.size() ; idx += 1)
+		  args[idx] = io_decls_[idx];
+	    return vpip_make_iterator(io_decls_.size(), args, true);
+      }
+      void add_io_decl(vpiHandle io) { io_decls_.push_back(io); }
     private:
       __vpiScope*scope_;
       const char*name_;
       bool named_;
+      std::vector<vpiHandle> io_decls_;
+};
+
+class __vpiClockingIODecl : public __vpiHandle {
+    public:
+      __vpiClockingIODecl(__vpiClockingBlock*parent, __vpiScope*scope,
+			  const char*name, int direction, const char*target)
+      : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
+	 direction_(direction),
+	 target_(target && *target ? vpip_name_string(target) : nullptr) { }
+      int get_type_code(void) const override { return vpiClockingIODecl; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiDirection) return direction_;
+	    return __vpiHandle::vpi_get(code);
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  const char*base = parent_ ? parent_->vpi_get_str(vpiFullName) : "";
+		  std::string path = base ? base : "";
+		  if (!path.empty()) path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    if (code == vpiExpr) return expr_handle_();
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle expr_handle_()
+      {
+	    if (!target_ || !*target_) return 0;
+	    std::string full = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
+	    if (!full.empty()) full += ".";
+	    full += target_;
+	    return vpi_handle_by_name(full.c_str(), 0);
+      }
+      __vpiClockingBlock*parent_;
+      __vpiScope*scope_;
+      const char*name_;
+      int direction_;
+      const char*target_;
 };
 
 void compile_clocking_decl(int named, char*name)
@@ -1455,8 +1514,25 @@ void compile_clocking_decl(int named, char*name)
       __vpiScope*scope = vpip_peek_current_scope();
       assert(scope);
       vpip_attach_to_current_scope(new __vpiClockingBlock(scope,
-					  name ? name : "", named != 0));
+						  name ? name : "", named != 0));
       delete[] name;
+}
+
+void compile_clocking_io_decl(int direction, char*name, char*target)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      __vpiClockingBlock*block = 0;
+      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+	    block = dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
+	    if (block) break;
+      }
+      if (block)
+	    block->add_io_decl(new __vpiClockingIODecl(block, scope,
+						      name ? name : "",
+						      direction, target));
+      delete[] name;
+      delete[] target;
 }
 
 void compile_nettype_decl(char*name, char*alias, char*with)

@@ -455,6 +455,7 @@ static bool pform_pending_modport_tf_is_function = false;
 static data_type_t*pform_pending_modport_tf_return_type = nullptr;
 static vector<pform_tf_port_t>*pform_pending_modport_tf_ports = nullptr;
 static Module::PClocking*pform_cur_clocking = 0;
+static LexicalScope*pform_cur_clocking_owner = nullptr;
 static const Module::PClocking*sva_active_clocking_scope_ = nullptr;
 static bool pform_cur_clocking_is_global = false;
 static const char* pform_cur_clocking_name = nullptr;
@@ -8890,6 +8891,7 @@ void pform_start_clocking_block(const struct vlltype&loc,
       ivl_assert(loc, scope);
       /* On parse error, a previous clocking block may not have been ended. Reset it. */
       if (pform_cur_clocking) pform_cur_clocking = 0;
+      pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
 
 	/* IEEE 1800-2017 14.14: global clocking declarations are not
@@ -8954,9 +8956,11 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}});
+	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}});
+	    pform_cur_clocking_owner = gowner;
       }
 
       delete[] name;
@@ -10349,7 +10353,56 @@ Statement* pform_make_randsequence(const struct vlltype&loc, perm_string start,
 
 void pform_end_clocking_block(const struct vlltype&loc)
 {
+      (void)loc;
       /* May be 0 if the block body had a parse error and was skipped */
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
+	    Module::PClocking*cb = pform_cur_clocking;
+	    std::vector<clocking_io_decl_t> io_decls;
+	    for (perm_string sig : cb->signals) {
+		  int direction = 3; /* vpiInout */
+		  switch (cb->signal_direction(sig)) {
+		      case NetNet::PINPUT: direction = 1; break;
+		      case NetNet::POUTPUT: direction = 2; break;
+		      case NetNet::PINOUT: direction = 3; break;
+		      default: direction = 3; break;
+		  }
+		  perm_string target = sig;
+		  std::map<perm_string,PExpr*>::const_iterator alias =
+			cb->decl_assigns.find(sig);
+		  if (alias != cb->decl_assigns.end() && alias->second) {
+			PEIdent*id = dynamic_cast<PEIdent*>(alias->second);
+			std::string path;
+			bool simple = id && !id->path().package;
+			if (simple) {
+			      pform_name_t::const_iterator cur;
+			      for (cur = id->path().name.begin()
+				     ; cur != id->path().name.end() ; ++cur) {
+				    if (!cur->index.empty() || cur->local_scope
+					|| cur->name.nil()) {
+					  simple = false;
+					  break;
+				    }
+				    if (!path.empty()) path += ".";
+				    path += cur->name.str();
+			      }
+			}
+			if (simple && !path.empty())
+			      target = lex_strings.make(path.c_str());
+			else
+			      target = perm_string();
+		  }
+		  clocking_io_decl_t io;
+		  io.name = sig;
+		  io.direction = direction;
+		  io.target = target;
+		  io_decls.push_back(io);
+	    }
+	    std::vector<clocking_decl_t>&decls =
+		pform_cur_clocking_owner->clocking_decls;
+	    if (!decls.empty() && decls.back().name == cb->name)
+		  decls.back().io_decls = io_decls;
+      }
+      pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
       pform_cur_clocking = 0;
       pform_cur_clocking_is_global = false;

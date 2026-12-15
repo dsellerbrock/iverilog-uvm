@@ -3069,6 +3069,40 @@ extern "C" int ivl_scope_clocking_decl_named(ivl_scope_t net, unsigned idx)
       return net->net_->clocking_decl_named(idx) ? 1 : 0;
 }
 
+extern "C" unsigned ivl_scope_clocking_decl_io_count(ivl_scope_t net,
+						       unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_io_count(cb_idx);
+}
+
+extern "C" const char* ivl_scope_clocking_decl_io_name(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io ? io->name.str() : 0;
+}
+
+extern "C" int ivl_scope_clocking_decl_io_direction(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io ? io->direction : 0;
+}
+
+extern "C" const char* ivl_scope_clocking_decl_io_expr(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io && !io->target.nil() ? io->target.str() : 0;
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

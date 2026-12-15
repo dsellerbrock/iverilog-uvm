@@ -57,9 +57,16 @@ class NetScope;
    when the source wrote a name; unnamed declarations keep their internal
    storage key private and only remain iterable through VPI (IEEE 1800-2017
    14.3, 37.46). */
+struct clocking_io_decl_t {
+      perm_string name;
+      int direction;
+      perm_string target;
+};
+
 struct clocking_decl_t {
       perm_string name;
       bool named;
+      std::vector<clocking_io_decl_t> io_decls;
 };
 
 class LexicalScope {

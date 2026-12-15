@@ -1469,6 +1469,14 @@ class NetScope : public Definitions, public Attrib {
 		? clocking_decls_[idx].name.str() : 0; }
       bool clocking_decl_named(unsigned idx) const
 	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named; }
+      unsigned clocking_decl_io_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].io_decls.size() : 0; }
+      const clocking_io_decl_t*clocking_decl_io(unsigned cb_idx,
+						unsigned io_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
+		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;

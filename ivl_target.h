@@ -2201,6 +2201,24 @@ extern const char*     ivl_scope_clocking_decl_name(ivl_scope_t net,
 extern int             ivl_scope_clocking_decl_named(ivl_scope_t net,
 						     unsigned idx);
 
+/*
+ * Clocking input/output declarations owned by a clocking block, in
+ * declaration order. direction is 1 (input), 2 (output), or 3 (inout),
+ * matching the VPI vpiDirection values. expr is the referenced signal
+ * path when it is a simple identifier, or null for other expressions.
+ */
+extern unsigned        ivl_scope_clocking_decl_io_count(ivl_scope_t net,
+						       unsigned cb_idx);
+extern const char*     ivl_scope_clocking_decl_io_name(ivl_scope_t net,
+						      unsigned cb_idx,
+						      unsigned io_idx);
+extern int             ivl_scope_clocking_decl_io_direction(ivl_scope_t net,
+							 unsigned cb_idx,
+							 unsigned io_idx);
+extern const char*     ivl_scope_clocking_decl_io_expr(ivl_scope_t net,
+						      unsigned cb_idx,
+						      unsigned io_idx);
+
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
 /* Typed definition attribute of a module scope, or null past the end
