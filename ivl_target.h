@@ -2218,6 +2218,10 @@ extern int             ivl_scope_clocking_decl_io_direction(ivl_scope_t net,
 extern const char*     ivl_scope_clocking_decl_io_expr(ivl_scope_t net,
 						      unsigned cb_idx,
 						      unsigned io_idx);
+extern int             ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
+							unsigned cb_idx);
+extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
+							 unsigned cb_idx);
 
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);

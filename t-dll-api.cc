@@ -3103,6 +3103,20 @@ extern "C" const char* ivl_scope_clocking_decl_io_expr(
       return io && !io->target.nil() ? io->target.str() : 0;
 }
 
+extern "C" int ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
+						    unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_input_edge(cb_idx);
+}
+
+extern "C" int ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
+						     unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_output_edge(cb_idx);
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

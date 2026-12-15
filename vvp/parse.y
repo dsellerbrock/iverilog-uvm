@@ -168,6 +168,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_NETTYPE_DECL
 %token K_VPI_PROPERTY_DECL
 %token K_VPI_CLOCKING_DECL
+%token K_VPI_CLOCKING_PROPS
 %token K_VPI_CLOCKING_IO_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
@@ -1277,6 +1278,8 @@ statement
 		{ compile_property_decl($2); }
 	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
 		{ compile_clocking_decl($2, $3); }
+	|         K_VPI_CLOCKING_PROPS T_NUMBER T_NUMBER ';'
+		{ compile_clocking_props($2, $3); }
 	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
 		{ compile_clocking_io_decl($2, $3, $4); }
 

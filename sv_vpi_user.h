@@ -115,6 +115,11 @@ EXTERN_C_START
  * code spaces are independent. */
 #define vpiClockingBlock    650
 #define vpiClockingIODecl   651
+#define vpiClockingEvent    690
+#define vpiInputSkew        706
+#define vpiOutputSkew       707
+#define vpiInputEdge        651
+#define vpiOutputEdge       652
 #define vpiPackedArrayMember 655
 #define vpiStructUnionMember 615
 /* Icarus extension: true when a vpiClassVar or member has a declared

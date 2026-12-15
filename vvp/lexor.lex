@@ -216,6 +216,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".nettype_decl" { return K_NETTYPE_DECL; }
 ".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
 ".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
+".vpi_clocking_props" { return K_VPI_CLOCKING_PROPS; }
 ".vpi_clocking_io_decl" { return K_VPI_CLOCKING_IO_DECL; }
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }

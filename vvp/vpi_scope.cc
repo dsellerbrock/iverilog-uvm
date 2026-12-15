@@ -1419,12 +1419,34 @@ void compile_property_decl(char*name)
  * declaration is iterable but carries no public name, so the compiler's
  * internal storage key is never exposed.
  */
+class __vpiClockingSkew : public __vpiHandle {
+    public:
+      __vpiClockingSkew(vpiHandle parent, __vpiScope*scope)
+      : parent_(parent), scope_(scope) { }
+      int get_type_code(void) const override { return vpiDelayControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+};
+
 class __vpiClockingBlock : public __vpiHandle {
     public:
       __vpiClockingBlock(__vpiScope*scope, const char*name, bool named)
       : scope_(scope), name_(named ? vpip_name_string(name) : ""),
 	 named_(named) { }
       int get_type_code(void) const override { return vpiClockingBlock; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiInputEdge) return edge_value_(input_edge_);
+	    if (code == vpiOutputEdge) return edge_value_(output_edge_);
+	    return __vpiHandle::vpi_get(code);
+      }
       char* vpi_get_str(int code) override
       {
 	    if (code == vpiName) return const_cast<char*>(name_);
@@ -1442,6 +1464,15 @@ class __vpiClockingBlock : public __vpiHandle {
       vpiHandle vpi_handle(int code) override
       {
 	    if (code == vpiScope || code == vpiParent) return scope_;
+	    if (code == vpiClockingEvent) return clocking_event_();
+	    if (code == vpiInputSkew) {
+		  if (!input_skew_) input_skew_ = new __vpiClockingSkew(this, scope_);
+		  return input_skew_;
+	    }
+	    if (code == vpiOutputSkew) {
+		  if (!output_skew_) output_skew_ = new __vpiClockingSkew(this, scope_);
+		  return output_skew_;
+	    }
 	    return __vpiHandle::vpi_handle(code);
       }
       vpiHandle vpi_iterate(int code) override
@@ -1454,10 +1485,32 @@ class __vpiClockingBlock : public __vpiHandle {
 	    return vpip_make_iterator(io_decls_.size(), args, true);
       }
       void add_io_decl(vpiHandle io) { io_decls_.push_back(io); }
+      void set_edges(int input_edge, int output_edge)
+      { input_edge_ = input_edge; output_edge_ = output_edge; }
     private:
+      static int edge_value_(int edge)
+      {
+	    if (edge == 1) return vpiPosedge;
+	    if (edge == 2) return vpiNegedge;
+	    if (edge == 3) return vpiAnyEdge;
+	    return vpiNoEdge;
+      }
+      vpiHandle clocking_event_()
+      {
+	    if (!named_ || !name_ || !*name_ || !scope_) return 0;
+	    std::string path = scope_->vpi_get_str(vpiFullName);
+	    if (!path.empty()) path += ".";
+	    path += "_ivl_cbtrig$";
+	    path += name_;
+	    return vpi_handle_by_name(path.c_str(), 0);
+      }
       __vpiScope*scope_;
       const char*name_;
       bool named_;
+      int input_edge_ = 0;
+      int output_edge_ = 0;
+      vpiHandle input_skew_ = nullptr;
+      vpiHandle output_skew_ = nullptr;
       std::vector<vpiHandle> io_decls_;
 };
 
@@ -1516,6 +1569,20 @@ void compile_clocking_decl(int named, char*name)
       vpip_attach_to_current_scope(new __vpiClockingBlock(scope,
 						  name ? name : "", named != 0));
       delete[] name;
+}
+
+void compile_clocking_props(int input_edge, int output_edge)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+	    __vpiClockingBlock*block =
+		  dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
+	    if (block) {
+		  block->set_edges(input_edge, output_edge);
+		  break;
+	    }
+      }
 }
 
 void compile_clocking_io_decl(int direction, char*name, char*target)

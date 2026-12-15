@@ -8956,10 +8956,10 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, 0, 0});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, 0, 0});
 	    pform_cur_clocking_owner = gowner;
       }
 
@@ -10399,8 +10399,23 @@ void pform_end_clocking_block(const struct vlltype&loc)
 	    }
 	    std::vector<clocking_decl_t>&decls =
 		pform_cur_clocking_owner->clocking_decls;
-	    if (!decls.empty() && decls.back().name == cb->name)
+	    if (!decls.empty() && decls.back().name == cb->name) {
 		  decls.back().io_decls = io_decls;
+		  int in_edge = 0;
+		  int out_edge = 0;
+		  if (cb->default_in_set) {
+			if (cb->default_in.edge == 'p') in_edge = 1;
+			else if (cb->default_in.edge == 'n') in_edge = 2;
+			else if (cb->default_in.edge == 'e') in_edge = 3;
+		  }
+		  if (cb->default_out_set) {
+			if (cb->default_out.edge == 'p') out_edge = 1;
+			else if (cb->default_out.edge == 'n') out_edge = 2;
+			else if (cb->default_out.edge == 'e') out_edge = 3;
+		  }
+		  decls.back().input_edge = in_edge;
+		  decls.back().output_edge = out_edge;
+	    }
       }
       pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
