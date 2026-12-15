@@ -378,3 +378,5 @@ issue3884_for_loop_body_2017 normal,-g2017,-s,top issue3884_for_loop_body.c issu
 issue3884_for_loop_body_2023 normal,-g2023,-s,top issue3884_for_loop_body.c issue3884_for_loop_body_2023.gold
 issue3887_event_control_wrapper_2017 normal,-g2017,-s,top issue3887_event_control_wrapper.c issue3887_event_control_wrapper_2017.gold
 issue3887_event_control_wrapper_2023 normal,-g2023,-s,top issue3887_event_control_wrapper.c issue3887_event_control_wrapper_2023.gold
+issue4297_force_array_word_rhs_2017 normal,-g2017,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2017.gold
+issue4297_force_array_word_rhs_2023 normal,-g2023,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2023.gold

@@ -1466,8 +1466,9 @@ static char* force_obj_rval_handle_(ivl_expr_t rval)
 
 /* What a force, release, assign or deassign statement drives and reads,
    for vpiDriver and vpiLoad (IEEE 1800-2023 37.16, 37.21): its statement
-   tree node, then its l-value handles and its r-value. A statement with an
-   l-value that cannot be described gets no record. */
+   tree node, then its l-value handles and its r-value. A zero l-value
+   count attaches just the force RHS for vpiRhs (IEEE 1800-2017 37.77,
+   IEEE 1800-2023 37.79). */
 static bool force_lhs_tree_supported_(ivl_force_lhs_t node)
 {
       ivl_lval_t lval;
@@ -1530,24 +1531,26 @@ static void emit_force_operand_(ivl_statement_t stmt)
 static void emit_force_conn_(ivl_statement_t stmt)
 {
       unsigned idx, nlval = ivl_stmt_lvals(stmt);
-      int has_rval = ivl_statement_type(stmt) == IVL_ST_FORCE
-	    || ivl_statement_type(stmt) == IVL_ST_CASSIGN;
+      ivl_statement_type_t type = ivl_statement_type(stmt);
+      int expose_force_rhs = type == IVL_ST_FORCE && vpi_stmt_conditions_flag;
+      int has_rval = type == IVL_ST_FORCE || type == IVL_ST_CASSIGN;
       char**lvals = calloc(nlval, sizeof(char*));
       char*rval = 0;
-      int ok = nlval > 0;
+      int lval_ok = nlval > 0;
 
-      for (idx = 0; ok && idx < nlval; idx += 1)
-	    ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
-      if (ok && has_rval) {
-	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+      for (idx = 0; lval_ok && idx < nlval; idx += 1)
+	    lval_ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
+      if (expose_force_rhs) {
+	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
 	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
-	    ok = rval != 0;
-      }
-      if (ok) {
+      } else if (lval_ok && has_rval)
+	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+      if ((lval_ok && (!has_rval || rval)) || (expose_force_rhs && rval)) {
 	    fprintf(vvp_out, "    .vpi_force_conn FR_%p, %" PRIu64 ", %u",
-		    stmt, vpi_stmt_id_(stmt), nlval);
-	    for (idx = 0; idx < nlval; idx += 1)
-		  fprintf(vvp_out, ", %s", lvals[idx]);
+		    stmt, vpi_stmt_id_(stmt), lval_ok ? nlval : 0);
+	    if (lval_ok)
+		  for (idx = 0; idx < nlval; idx += 1)
+			fprintf(vvp_out, ", %s", lvals[idx]);
 	    if (rval) fprintf(vvp_out, ", %s", rval);
 	    fprintf(vvp_out, ";\n");
       }

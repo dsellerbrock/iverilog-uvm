@@ -869,6 +869,7 @@ static void conn_build_(void)
 	    if (__vpiScope*scope = dynamic_cast<__vpiScope*>(table[idx]))
 		  conn_scan_scope_(scope);
       for (force_conn_*rec : force_conns_) {
+	    if (!rec->nlval) continue;
 	    if (!rec->type && rec->identity)
 		  rec->type = rec->identity->get_type_code();
 	    if (rec->type != vpiForce && rec->type != vpiAssignStmt) continue;
@@ -1279,7 +1280,8 @@ void compile_vpi_force_operand(unsigned node_id, unsigned parent_id,
 void compile_vpi_force_conn(char*label, uint64_t stmt_id, unsigned long nlval,
 			    unsigned argc, vpiHandle*argv)
 {
-      if (nlval == 0 || nlval > argc) {
+	/* A metadata-only record carries the RHS and zero l-values. */
+      if (argc == 0 || nlval > argc || argc - nlval > 1) {
 	    free(label);
 	    free(argv);
 	    return;
@@ -1293,10 +1295,15 @@ void compile_vpi_force_conn(char*label, uint64_t stmt_id, unsigned long nlval,
       rec->argc = argc;
       rec->argv = argv;
       rec->active = false;
-      std::map<uint64_t, vpiHandle>::iterator node =
-	    rec->scope->statement_node_by_id.find(stmt_id);
-      if (stmt_id && node != rec->scope->statement_node_by_id.end())
-	    rec->node = node->second;
+	/* The RHS is emitted at the execution site in its lexical scope.
+	   The process or task that owns the statement tree can enclose it. */
+      for (__vpiScope*scope = rec->scope; stmt_id && scope; scope = scope->scope) {
+	    auto node = scope->statement_node_by_id.find(stmt_id);
+	    if (node != scope->statement_node_by_id.end()) {
+		  rec->node = node->second;
+		  break;
+	    }
+      }
       compile_vpi_lookup(&rec->identity, label);
       force_conns_.push_back(rec);
 }
@@ -1328,7 +1335,7 @@ void vpip_force_statement_ran(vpiHandle statement)
 {
       if (!statement || force_conns_.empty()) return;
       force_conn_*rec = force_conn_of_(statement);
-      if (!rec) return;
+      if (!rec || !rec->nlval) return;
       if (!rec->type) rec->type = rec->identity->get_type_code();
 	/* A force or assign replaces, and a release or deassign ends, the
 	   active statement of its own layer on the bits it names. */

@@ -595,6 +595,8 @@ extern vpiPortInfo* vpip_find_scope_port(__vpiScope*scope, uint64_t index);
 extern vpiHandle vpip_conn_iterate(int code, vpiHandle ref);
 /* The array and canonical word a constant array word handle names. */
 extern bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word);
+/* The canonical VPI word object, for a constant addressed-word operand. */
+extern vpiHandle vpip_array_word_handle(vpiHandle ref);
 /* The operands of a lazily evaluated operation (.vpi_expr). */
 extern bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops,
 				    vpiHandle*&ops);
@@ -1333,6 +1335,7 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       void get_word_value(struct __vpiArrayWord*word, p_vpi_value vp) override;
       void put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags) override;
 
+      vpiHandle word_handle(unsigned idx);
       vpiHandle get_iter_index(struct __vpiArrayIterator*iter, int idx) override;
       int get_word_declared_index(unsigned idx) const override
 	{ return (int)idx + first_addr.get_value(); }

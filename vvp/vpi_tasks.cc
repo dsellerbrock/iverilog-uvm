@@ -1071,6 +1071,7 @@ class __vpiLazyExpr : public __vpiHandle {
       void vpi_get_value(p_vpi_value vp) override;
       vpiHandle vpi_handle(int code) override;
       vpiHandle vpi_iterate(int code) override;
+      vpiHandle select_array_word() const;
 
       int type_, op_type_;
       unsigned width_;
@@ -1106,6 +1107,14 @@ char* __vpiLazyExpr::vpi_get_str(int code)
       return 0;
 }
 
+vpiHandle __vpiLazyExpr::select_array_word() const
+{
+      if ((type_ == vpiBitSelect && nops_ == 2)
+	  || (type_ == vpiPartSelect && nops_ == 3))
+	    return vpip_array_word_handle(ops_[0]);
+      return nullptr;
+}
+
 vpiHandle __vpiLazyExpr::vpi_handle(int code)
 {
 	/* A select carries its parent signal, then its declared index or
@@ -1118,6 +1127,7 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	  case vpiScope:
 	    return scope_;
 	  case vpiParent:
+	    if (vpiHandle word = select_array_word()) return word;
 	    return bit || part || indexed ? ops_[0] : 0;
 	  case vpiIndex:
 	    return bit ? ops_[1] : 0;
@@ -1183,7 +1193,12 @@ void __vpiLazyExpr::vpi_get_value(p_vpi_value vp)
 	   callback outside the call reaches static storage only. */
       vthread_t caller = vpi_mode_flag == VPI_MODE_CALLTF
 	    ? vpip_current_vthread : 0;
-      if (!caller && scope_ && scope_->is_automatic()) {
+	/* A constant select of a static word can run in its lexical scope
+	   even after an enclosing automatic task has returned. */
+      vpiHandle word = select_array_word();
+      bool static_word = word && !word->vpi_get(vpiAutomatic);
+      if (static_word) caller = nullptr;
+      if (!caller && scope_ && scope_->is_automatic() && !static_word) {
 	    vpi_printf("Warning: an argument expression in automatic scope %s "
 		       "can only be evaluated during its call.\n",
 		       ::vpi_get_str(vpiFullName, scope_));

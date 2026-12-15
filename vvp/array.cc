@@ -693,9 +693,13 @@ vpiHandle __vpiArray::vpi_iterate(int code)
 
 vpiHandle __vpiArray::get_iter_index(struct __vpiArrayIterator*, int idx)
 {
-      if (nets) return nets[idx];
+      assert(nets || vals4 || vals);
+      return word_handle(idx);
+}
 
-      assert(vals4 || vals);
+vpiHandle __vpiArray::word_handle(unsigned idx)
+{
+      if (nets) return nets[idx];
 
       if (vals_words == 0) make_vals_words();
 
@@ -919,14 +923,7 @@ vpiHandle __vpiArray::vpi_index(int index)
       if (index < 0)
 	    return 0;
 
-      if (nets != 0) {
-	    return nets[index];
-      }
-
-      if (vals_words == 0)
-	    make_vals_words();
-
-      return &(vals_words[index].as_word);
+      return word_handle(index);
 }
 
 int __vpiArrayWord::as_word_t::vpi_get(int code)
@@ -3369,6 +3366,16 @@ bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word)
 		  return true;
 	    }
       return false;
+}
+
+/* Return the array's own word object for a constant &A operand. */
+vpiHandle vpip_array_word_handle(vpiHandle ref)
+{
+      __vpiArrayVthrA*obj = dynamic_cast<__vpiArrayVthrA*>(ref);
+      if (!obj || obj->address_handle || !obj->array
+	  || obj->address >= obj->array->get_size())
+	    return nullptr;
+      return obj->array->word_handle(obj->address);
 }
 
 /*
