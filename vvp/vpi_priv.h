@@ -481,6 +481,10 @@ extern bool vpip_deferred_assert_scope_matches(__vpiScope*scope,
 extern void vpip_fire_assertion_sys_cb(PLI_INT32 reason);
 /* IEEE 1800-2023 39.5.1: vpi_control(vpiAssertionSys*, scope); a NULL
    scope means every assertion. Returns 1 when the operation was applied. */
+/* IEEE 1800-2017/2023 39.5.2 pass/fail action controls: 633/634 disable and
+   enable both pass actions, 635/636 disable and enable the fail action. */
+extern PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation,
+					       vpiHandle assertion);
 /* IEEE 1800-2017/2023 39.5.2 exact-statement pass controls: 637 disables the
    vacuous pass action, 638 enables the nonvacuous pass action, for one
    assertion statement. */

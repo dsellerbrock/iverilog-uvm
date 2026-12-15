@@ -4926,9 +4926,37 @@ PLI_INT32 vpip_assertion_control(PLI_INT32 ctl, PLI_INT32 atype,
       return assert_ctl_rules.size() > first;
 }
 
+/* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisablePassAction,
+   assertion), vpiAssertionEnablePassAction, vpiAssertionDisableFailAction,
+   and vpiAssertionEnableFailAction apply to one exact assertion statement
+   and return 1. They change the same per-assertion action bits the system
+   forms (639-642) and the HDL tasks (20.12) use, so the synthesized
+   checker's action guard sees the new value. Only a concurrent assertion
+   handle is accepted. */
+PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation, vpiHandle handle)
+{
+      int ctl;
+      switch (operation) {
+	  case vpiAssertionEnablePassAction:  ctl = 6; break;
+	  case vpiAssertionDisablePassAction: ctl = 7; break;
+	  case vpiAssertionEnableFailAction:  ctl = 8; break;
+	  case vpiAssertionDisableFailAction: ctl = 9; break;
+	  default: return 0;
+      }
+      __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
+      if (!obj || !obj->is_concurrent()) {
+	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
+		       "assertion statement handle.\n", (int)operation);
+	    return 0;
+      }
+      obj->note_vpi_action_control((int)operation);
+      obj->apply_control(ctl, true);
+      return 1;
+}
+
 /* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisableVacuousAction,
-   assertion) and vpi_control(vpiAssertionEnableNonvacuousAction, assertion)
-   apply to one exact assertion statement and return 1. They change the same
+   assertion) and vpi_control(vpiAssertionEnableNonvacuousAction,
+   assertion) apply to one exact assertion statement and return 1. They change the same
    per-assertion pass bits the system forms (643/644) and the HDL tasks
    (20.12) use, so the synthesized checker's action guard sees the new value.
    Only a concurrent assertion handle is accepted: a scope, a deferred or

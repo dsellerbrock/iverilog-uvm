@@ -1,0 +1,20 @@
+{
+  "type": "normal",
+  "source": "issue3594_action_controls.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue3594_action_controls_2023"],
+  "vpi-sources": ["vpi/issue3594_action_controls.c"],
+  "output-contains": [
+    "rc633=1",
+    "rc634=1",
+    "rc635=1",
+    "rc636=1",
+    "rcscope=0",
+    "cb_fail=4 cb_succ=4",
+    "passes=2 fails=3",
+    "PASSED"
+  ]
+}
