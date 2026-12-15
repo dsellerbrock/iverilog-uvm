@@ -332,7 +332,19 @@ vpiHandle vpip_array_word_packed_index(vpiHandle ref, int idx)
       __vpiArrayWord*word = array_var_word_from_handle(ref);
       if (!word) return 0;
       __vpiArray*array = dynamic_cast<__vpiArray*>(word->get_parent());
-      if (!array || array->packed_ranges.empty() || array->nets) return 0;
+      if (!array || array->nets) return 0;
+      /* A variable array whose element has a single packed dimension has no
+         packed dimension metadata of its own, so packed_ranges is empty.
+         Treat the whole word as one packed dimension [width-1:0] so that
+         individual bits (va[3][1]) get handles. */
+      if (array->packed_ranges.empty()) {
+            int width = array->get_word_size();
+            if (width <= 1) return 0;
+            __vpiSignal::packed_range_t range;
+            range.left = width - 1;
+            range.right = 0;
+            array->packed_ranges.push_back(range);
+      }
       vector<int>prefix;
       return array_packed_index_(array, ref, word->get_index(), 0, 0,
                                  prefix, idx);

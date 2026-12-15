@@ -365,3 +365,4 @@ issue4329_assert_status_2017 normal,-g2017 issue4329_assert_status.c issue4329_a
 issue4329_assert_status_2023 normal,-g2023 issue4329_assert_status.c issue4329_assert_status_2023.gold
 issue4508_uwire_net_kind_2017 normal,-g2017,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2017.gold
 issue4508_uwire_net_kind_2023 normal,-g2023,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2023.gold
+issue3394_single_packed_var_bit normal,-g2012 issue3394_single_packed_var_bit.c issue3394_single_packed_var_bit.gold
