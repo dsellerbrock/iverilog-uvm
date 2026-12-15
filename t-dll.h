@@ -1141,6 +1141,8 @@ struct ivl_statement_s {
 		  ivl_scope_t scope;
 		  ivl_randsequence_block_t randsequence;
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
+		  bool source_event_control; /* source @ wrapper (37.63/37.65) */
+		  struct ivl_statement_s*source_event_body;
 	    } block_;
 
 	    struct { /* IVL_ST_BREAK */

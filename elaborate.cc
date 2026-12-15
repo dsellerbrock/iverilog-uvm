@@ -18260,6 +18260,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
       if (is_expect_stmt())
 	    cur->set_expect_stmt();
       NetBlock*prefix = 0;
+      NetProc*source_event_body = nullptr;
 
       if (nscope) {
 	      /* Split declaration initializers by effective lifetime without
@@ -18416,6 +18417,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    }
 
 	    NetProc*tmp = list_[idx]->elaborate(des, nscope);
+	    if (source_event_control_ && list_[idx] == source_event_body_)
+	      source_event_body = tmp;
 	      // If the statement fails to elaborate, then simply
 	      // ignore it. Presumably, the elaborate for the
 	      // statement already generated an error message and
@@ -18450,6 +18453,10 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    scope->calls_sys_task(true);
 
       cur->set_line(*this);
+      if (source_event_control_ && source_event_body) {
+	    if (NetBlock*block = dynamic_cast<NetBlock*>(cur))
+		  block->set_source_event_control(source_event_body);
+      }
       const bool needs_function_background_guard =
 	    type == NetBlock::PARA_JOIN_NONE
 	    && scope_is_within_function_(scope) && cur->proc_first();
@@ -30061,6 +30068,8 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
       result->append(qualified_wait);
       if (enet)
 	    result->append(enet);
+      if (source_event_control_)
+	    result->set_source_event_control(enet);
       return result;
 }
 
@@ -30399,6 +30408,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  update_previous->set_line(*this);
 		  result->append(update_previous);
 		  if (enet) result->append(enet);
+		  if (source_event_control_)
+		    result->set_source_event_control(enet);
 		  delete value;
 		  return result;
 	    }
@@ -30424,6 +30435,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             concat_event.set_line(*expr_.front());
             PEventStatement concat_wait(&concat_event);
             concat_wait.set_line(*this);
+            if (source_event_control_)
+                  concat_wait.set_source_event_control();
             return concat_wait.elaborate_st(des, scope, enet);
       }
 
@@ -30481,6 +30494,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    result->append(join_any_event_waiters_(*this, waiters));
 	    if (enet)
 		  result->append(enet);
+	    if (source_event_control_)
+		  result->set_source_event_control(enet);
 	    return result;
       }
 
@@ -30742,6 +30757,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				    PEventStatement tick_stmt(tick_events);
 				    tick_stmt.set_line(*this);
 				    tick_stmt.set_statement(statement_);
+				    if (source_event_control_)
+				          tick_stmt.set_source_event_control();
 				    return tick_stmt.elaborate_st(des, scope, enet);
 			      }
 			}
@@ -30780,6 +30797,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 
 			PEventStatement mapped_stmt(mapped_events);
 			mapped_stmt.set_statement(statement_);
+			if (source_event_control_)
+			      mapped_stmt.set_source_event_control();
 			return mapped_stmt.elaborate_st(des, scope, enet);
 		  }
 	    }
@@ -30892,13 +30911,9 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		       << endl;
 		    /* Add the currently unreferenced event to the scope. */
 		  scope->add_event(ev);
-		    /* Delete the current wait, create a new one with no
-		     * statement and add the event to it. This creates a
-		     * perpetual wait since nothing will ever trigger the
-		     * unreferenced event. */
-		  delete wa;
-		  wa = new NetEvWait(0);
-		  wa->set_line(*this);
+		    /* Keep the original wait and its source body for VPI
+		     * metadata. The event has no probes, so nothing can ever
+		     * trigger it and the body never executes. */
 		  wa->add_event(ev);
 		  return wa;
 	    }
@@ -31197,6 +31212,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			block->set_line(*this);
 			block->append(wait);
 			if (enet) block->append(enet);
+			if (source_event_control_)
+			      block->set_source_event_control(enet);
 			wa->set_statement(nullptr);
 			delete wa;
 			delete ev;
@@ -32132,6 +32149,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             if (body)
                   block->append(body);
             block->set_line(*this);
+            if (source_event_control_ && body)
+                  block->set_source_event_control(body);
             return block;
       }
 
@@ -32717,6 +32736,17 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope) const
 		  wait->set_source_event_control();
 	    else if (NetEvWaitArr*wait = dynamic_cast<NetEvWaitArr*>(result))
 		  wait->set_source_event_control();
+	    else if (NetBlock*block = dynamic_cast<NetBlock*>(result)) {
+		  if (!block->is_source_event_control()) {
+			const NetProc*last = nullptr;
+			for (const NetProc*p = block->proc_first(); p;
+			     p = block->proc_next(p))
+			      last = p;
+			if (last)
+			      block->set_source_event_control(
+				    const_cast<NetProc*>(last));
+		  }
+	    }
       }
       return result;
 }

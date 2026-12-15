@@ -290,6 +290,9 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       void vpi_foreach_scope() { vpi_foreach_scope_ = true; }
       bool is_vpi_for_scope() const { return vpi_for_scope_; }
       bool is_vpi_foreach_scope() const { return vpi_foreach_scope_; }
+      void set_source_event_control(Statement*body)
+      { source_event_control_ = true; source_event_body_ = body; }
+      bool is_source_event_control() const { return source_event_control_; }
       void deferred_assertion_process_scope()
       { deferred_assertion_process_scope_ = true; }
       void concurrent_assertion_only()
@@ -353,6 +356,8 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       ivl_randsequence_block_t randsequence_block_ = IVL_RANDSEQ_BLOCK_NONE;
       bool randsequence_lane_storage_ = false;
       std::vector<PTask*> randsequence_productions_;
+      bool source_event_control_ = false;
+      Statement*source_event_body_ = nullptr;
       std::vector<Statement*>list_;
 };
 

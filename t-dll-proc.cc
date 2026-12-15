@@ -481,7 +481,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
-	  !net->is_expect_stmt() &&
+	  !net->is_expect_stmt() && !net->is_source_event_control() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -515,16 +515,24 @@ bool dll_target::proc_block(const NetBlock*net)
 	    stmt_cur_->u_.block_.scope = 0;
       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
       stmt_cur_->u_.block_.expect = net->is_expect_stmt();
+      stmt_cur_->u_.block_.source_event_control =
+	    net->is_source_event_control();
+      stmt_cur_->u_.block_.source_event_body = 0;
 
       struct ivl_statement_s*save_cur_ = stmt_cur_;
+      const NetProc* source_body = net->source_event_body();
       unsigned idx = 0;
       bool flag = true;
 
       for (const NetProc*cur = net->proc_first()
 		 ;  cur ;  cur = net->proc_next(cur), idx += 1) {
 	    assert(idx < count);
-	    stmt_cur_ = save_cur_->u_.block_.stmt_ + idx;
+	    struct ivl_statement_s*child_stmt =
+		  save_cur_->u_.block_.stmt_ + idx;
+	    stmt_cur_ = child_stmt;
 	    bool rc = cur->emit_proc(this);
+	    if (cur == source_body)
+		  save_cur_->u_.block_.source_event_body = child_stmt;
 	    flag = flag && rc;
       }
       assert(idx == count);

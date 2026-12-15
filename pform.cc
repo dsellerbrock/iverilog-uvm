@@ -11754,10 +11754,12 @@ Statement* pform_sva_sequence_event(const struct vlltype&loc,
       body.push_back(activate);
       body.push_back(wait);
       body.push_back(new PAssign(sva_id_(loc, active_name), sva_bit_(loc, 0)));
-      body.push_back(ctl->statement());
+      Statement*source_body = ctl->statement();
+      body.push_back(source_body);
       PBlock*result = new PBlock(PBlock::BL_SEQ);
       FILE_NAME(result, loc);
       result->set_statement(body);
+      result->set_source_event_control(source_body);
       delete ctl;
       return result;
 }

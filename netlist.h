@@ -4329,6 +4329,14 @@ class NetBlock  : public NetProc {
       void set_expect_stmt() { expect_stmt_ = true; }
       bool is_expect_stmt() const { return expect_stmt_; }
 
+	// IEEE 1800-2017/2023 37.63/37.65: this wrapper block is the
+	// lowered form of a source @ event control. Keep the original body
+	// so the target can expose the source vpiEventControl body relation.
+      void set_source_event_control(NetProc*body)
+      { source_event_control_ = true; source_event_body_ = body; }
+      bool is_source_event_control() const { return source_event_control_; }
+      NetProc* source_event_body() const { return source_event_body_; }
+
       void append(NetProc*);
       void prepend(NetProc*);
 
@@ -4373,6 +4381,8 @@ class NetBlock  : public NetProc {
       const NetScope*automatic_task_call_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
       bool expect_stmt_ = false;
+      bool source_event_control_ = false;
+      NetProc*source_event_body_ = nullptr;
 
       NetProc*last_;
 };

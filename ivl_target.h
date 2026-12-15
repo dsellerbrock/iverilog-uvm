@@ -2911,6 +2911,9 @@ extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the exact child statement that is the source body of a
+     compound source @ event-control wrapper, or null. */
+extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
@@ -2946,8 +2949,9 @@ extern ivl_statement_t ivl_stmt_cond_false(ivl_statement_t net);
   /* IVL_ST_WAIT: true when the statement is source `wait (expr)` syntax
      rather than an `@` event control. */
 extern int ivl_stmt_source_wait(ivl_statement_t net);
-  /* IVL_ST_WAIT, IVL_ST_WAIT_OBJ, IVL_ST_WAIT_ARR: true when the wait
-     is source `@` event-control syntax, not a wait statement or internal wait. */
+  /* IVL_ST_WAIT, IVL_ST_WAIT_OBJ, IVL_ST_WAIT_ARR, IVL_ST_BLOCK: true
+     when the statement is source `@` event-control lowering, not a wait
+     statement or internal wait. */
 extern int ivl_stmt_source_event_control(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_true(ivl_statement_t net);

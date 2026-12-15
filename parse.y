@@ -22431,6 +22431,7 @@ statement_item /* This is roughly statement_item in the LRM */
       { PEventStatement*tmp = new PEventStatement;
 	FILE_NAME(tmp, @1);
 	tmp->set_statement($3);
+	tmp->set_source_event_control();
 	$$ = tmp;
       }
   | '@' '(' '*' ')' statement_or_null

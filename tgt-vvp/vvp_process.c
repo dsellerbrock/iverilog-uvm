@@ -9591,6 +9591,7 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
 	      /* IEEE 1800-2017 37.73: the lowered form of a procedural
 		 `expect' statement is exposed as its own statement type. */
 	    if (ivl_stmt_is_expect(stmt)) return vpiExpectStmt;
+	    if (ivl_stmt_source_event_control(stmt)) return vpiEventControl;
 	    if (vpi_value_return_block_(stmt)) return vpiReturnStmt;
 	    return ivl_stmt_block_scope(stmt) ? vpiNamedBegin : vpiBegin;
           case IVL_ST_FORK:
@@ -9795,14 +9796,34 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             if (ivl_stmt_block_scope(stmt))
                   scope = ivl_stmt_block_scope(stmt);
             count = ivl_stmt_block_count(stmt);
-            for (idx = 0; idx < count; idx += 1)
-		  /* The implementation statements are not source children of
-		     expect. Keep their execution handles for callbacks without
-		     exposing the lowering as an expect statement's body. */
-                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx),
-			ivl_statement_type(stmt) == IVL_ST_BLOCK
-			&& ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
-			owner, scope);
+	  {
+	    ivl_statement_t source_body =
+		  ivl_statement_type(stmt) == IVL_ST_BLOCK
+		  ? ivl_stmt_block_source_event_body(stmt) : 0;
+	    uint64_t body_id = 0;
+            for (idx = 0; idx < count; idx += 1) {
+		  ivl_statement_t child = ivl_stmt_block_stmt(stmt, idx);
+		  uint64_t child_id;
+		  if (child == source_body && !vpi_statement_visible_(child)
+		      && ivl_statement_type(child) == IVL_ST_NOOP)
+			child_id = emit_vpi_null_stmt_node_(id);
+		  else
+			  /* The implementation statements are not source children of
+			     expect. Keep their execution handles for callbacks without
+			     exposing the lowering as an expect statement's body. */
+			child_id = emit_vpi_stmt_tree_(child,
+			      ivl_statement_type(stmt) == IVL_ST_BLOCK
+			      && ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
+			      owner, scope);
+		  if (child == source_body)
+			body_id = child_id;
+	    }
+	    if (body_id
+		&& ivl_statement_type(stmt) == IVL_ST_BLOCK
+		&& ivl_stmt_source_event_control(stmt))
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, body_id);
+	  }
             break;
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)

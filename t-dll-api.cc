@@ -4474,6 +4474,16 @@ extern "C" unsigned ivl_stmt_block_count(ivl_statement_t net)
       }
 }
 
+extern "C" ivl_statement_t ivl_stmt_block_source_event_body(
+      ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK
+	  || !net->u_.block_.source_event_control)
+	    return 0;
+      return net->u_.block_.source_event_body;
+}
+
 extern "C" ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net,
 					       unsigned i)
 {
@@ -5200,6 +5210,8 @@ extern "C" int ivl_stmt_source_event_control(ivl_statement_t net)
 	    return net->u_.evobj_.source_event_control ? 1 : 0;
 	  case IVL_ST_WAIT_ARR:
 	    return net->u_.evarr_.source_event_control ? 1 : 0;
+	  case IVL_ST_BLOCK:
+	    return net->u_.block_.source_event_control ? 1 : 0;
 	  default:
 	    return 0;
       }
