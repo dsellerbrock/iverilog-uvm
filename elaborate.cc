@@ -28545,6 +28545,7 @@ NetProc* PDelayStatement::elaborate(Design*des, NetScope*scope) const
 		  obj = new NetPDelay(dex, 0);
       }
       obj->set_line(*this);
+      obj->set_source_delay();
       return obj;
 }
 

@@ -1177,11 +1177,13 @@ struct ivl_statement_s {
 	    struct { /* IVL_ST_DELAY */
 		  uint64_t value;
 		  ivl_statement_t stmt_;
+		  bool source_delay;
 	    } delay_;
 
 	    struct { /* IVL_ST_DELAYX */
 		  ivl_expr_t expr; /* XXXX */
 		  ivl_statement_t stmt_;
+		  bool source_delay;
 	    } delayx_;
 
 	    struct { /* IVL_ST_DISABLE */

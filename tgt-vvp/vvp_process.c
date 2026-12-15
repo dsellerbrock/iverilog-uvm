@@ -9829,6 +9829,14 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             break;
           case IVL_ST_DELAY:
           case IVL_ST_DELAYX:
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body && ivl_stmt_source_delay(stmt))
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, body);
+	  }
+            break;
           case IVL_ST_WAIT:
           case IVL_ST_WAIT_OBJ:
           case IVL_ST_WAIT_ARR:

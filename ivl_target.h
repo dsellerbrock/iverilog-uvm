@@ -2963,6 +2963,9 @@ extern unsigned ivl_stmt_is_immediate_assertion(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_delay_expr(ivl_statement_t net);
   /* IVL_ST_DELAY */
 extern uint64_t ivl_stmt_delay_val(ivl_statement_t net);
+  /* IVL_ST_DELAY, IVL_ST_DELAYX: true for a standalone source delay
+     control rather than an intra-assignment delay. */
+extern int ivl_stmt_source_delay(ivl_statement_t net);
   /* IVL_ST_WAIT IVL_ST_TRIGGER */
 extern unsigned    ivl_stmt_needs_t0_trigger(ivl_statement_t net);
 extern unsigned    ivl_stmt_nevent(ivl_statement_t net);

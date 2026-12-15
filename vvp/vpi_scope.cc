@@ -744,6 +744,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 	  case vpiForever:
 	  case vpiWhile:
 	  case vpiDoWhile:
+	  case vpiDelayControl:
 	    break;
 	  default:
 	    return false;

@@ -5190,6 +5190,19 @@ extern "C" int ivl_stmt_source_wait(ivl_statement_t net)
       return net->u_.wait_.source_wait ? 1 : 0;
 }
 
+extern "C" int ivl_stmt_source_delay(ivl_statement_t net)
+{
+      assert(net);
+      switch (net->type_) {
+	  case IVL_ST_DELAY:
+	    return net->u_.delay_.source_delay ? 1 : 0;
+	  case IVL_ST_DELAYX:
+	    return net->u_.delayx_.source_delay ? 1 : 0;
+	  default:
+	    return 0;
+      }
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);

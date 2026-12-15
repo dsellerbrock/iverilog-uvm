@@ -735,11 +735,13 @@ bool dll_target::proc_delay(const NetPDelay*net)
 	    expr_ = 0;
 
 	    stmt_cur_->u_.delayx_.stmt_ = tmp;
+	    stmt_cur_->u_.delayx_.source_delay = net->is_source_delay();
 
       } else {
 	    stmt_cur_->type_ = IVL_ST_DELAY;
 	    stmt_cur_->u_.delay_.stmt_  = tmp;
 	    stmt_cur_->u_.delay_.value = net->delay();
+	    stmt_cur_->u_.delay_.source_delay = net->is_source_delay();
       }
 
       ivl_statement_t save_cur_ = stmt_cur_;

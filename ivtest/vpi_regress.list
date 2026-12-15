@@ -368,3 +368,5 @@ issue4508_uwire_net_kind_2023 normal,-g2023,-s,top issue4508_uwire_net_kind.c is
 issue3394_single_packed_var_bit normal,-g2012 issue3394_single_packed_var_bit.c issue3394_single_packed_var_bit.gold
 issue4080_static_vpi_select_2017 normal,-g2017,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2017.gold
 issue4080_static_vpi_select_2023 normal,-g2023,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2023.gold
+issue3885_delay_control_2017 normal,-g2017,-s,top issue3885_delay_control.c issue3885_delay_control_2017.gold
+issue3885_delay_control_2023 normal,-g2023,-s,top issue3885_delay_control.c issue3885_delay_control_2023.gold
