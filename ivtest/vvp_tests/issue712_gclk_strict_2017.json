@@ -1,0 +1,6 @@
+{
+    "type" : "normal",
+    "source" : "issue712_gclk_strict.sv",
+    "iverilog-args" : [ "-g2017" ],
+    "gold" : "issue712_gclk_strict"
+}

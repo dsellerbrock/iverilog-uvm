@@ -17093,6 +17093,13 @@ static Statement* sva_hist_on_stmt_(const struct vlltype&loc,
       return t;
 }
 
+static Statement* sva_hist_on_reg_(const struct vlltype&loc, perm_string name)
+{
+      pform_name_t path;
+      path.push_back(name_component_t(name));
+      return sva_hist_on_stmt_(loc, pform_scoped_name_t(path));
+}
+
 static bool sva_expr_reads_lv_(PExpr*e,
 			       const std::map<perm_string,unsigned>&lv);
 static sva_property_t* sva_wrap_bool_(PExpr*e);
@@ -22236,6 +22243,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				    }
 			      }
 			      init.push_back(sva_assign_(loc, hist[k], seed));
+			      if (sva_global_seed_active_)
+				init.push_back(sva_hist_on_reg_(loc, hist[k]));
 			}
 			std::vector<Statement*> shift;
 			for (long k = depth-1 ; k >= 1 ; k -= 1)
@@ -22261,13 +22270,26 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				    post.push_back(shift[k]);
 			}
 			perm_string old_reg = hist[depth-1];
+			auto prior_value = [&]() -> PExpr* {
+			      PExpr*old_value = sva_id_(loc, old_reg);
+			      if (!sva_global_seed_active_)
+				return old_value;
+			      std::list<named_pexpr_t>args;
+			      named_pexpr_t arg0;
+			      arg0.parm = old_value;
+			      args.push_back(arg0);
+			      PECallFunction*smp = new PECallFunction(
+				    lex_strings.make("$ivl_clocking_sample"), args);
+			      FILE_NAME(smp, loc);
+			      return smp;
+			};
 
 			  /* This call now has a clock; it is no longer
 			     waiting for one. */
 			sampled_pending_drop_(cf);
 
 			if (is_past) {
-			      PExpr*old_value = sva_id_(loc, old_reg);
+			      PExpr*old_value = prior_value();
 			      if (data_type_t*sample_type =
 					    sva_expr_sample_type_(arg)) {
 				    PECastType*typed = new PECastType(sample_type,
@@ -22288,7 +22310,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 							 sva_bit_(loc, 1));
 			      FILE_NAME(now1, loc);
 			      PEBComp*was1 = new PEBComp('N',
-							 sva_id_(loc, old_reg),
+							 prior_value(),
 							 sva_bit_(loc, 1));
 			      FILE_NAME(was1, loc);
 			      PEBLogic*r = new PEBLogic('a', now1, was1);
@@ -22303,7 +22325,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 							 sva_bit_(loc, 0));
 			      FILE_NAME(now0, loc);
 			      PEBComp*was0 = new PEBComp('N',
-							 sva_id_(loc, old_reg),
+							 prior_value(),
 							 sva_bit_(loc, 0));
 			      FILE_NAME(was0, loc);
 			      PEBLogic*r = new PEBLogic('a', now0, was0);
@@ -22314,7 +22336,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			     sampled pair. */
 			PEBComp*r = new PEBComp(is_stbl ? 'E' : 'N',
 						mk_cur(),
-						sva_id_(loc, old_reg));
+						prior_value());
 			FILE_NAME(r, loc);
 			return r;
 		  }
