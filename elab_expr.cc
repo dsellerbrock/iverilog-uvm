@@ -1111,6 +1111,7 @@ static inline bool is_plain_array_unique_element_type_(ivl_type_t type)
           case IVL_VT_REAL:
           case IVL_VT_STRING:
           case IVL_VT_CLASS:
+          case IVL_VT_NO_TYPE:
             return true;
           default:
             return false;
@@ -1166,6 +1167,7 @@ static bool is_assoc_unique_scalar_or_class_type_(ivl_type_t type)
           case IVL_VT_REAL:
           case IVL_VT_STRING:
           case IVL_VT_CLASS:
+          case IVL_VT_NO_TYPE:
             return true;
           default:
             return false;
