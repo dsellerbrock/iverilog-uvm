@@ -105,7 +105,7 @@ static bool is_force_release_opcode(const char* name)
       int      vpi_enum;
 };
 
-%token K_A K_APV K_CPS K_CPV K_PE K_PS K_PC
+%token K_A K_APV K_CPS K_CPV K_CPR K_PE K_PS K_PC
 %token K_PACKED_VARTYPE
 %token K_ARITH_ABS K_ARITH_DIV K_ARITH_DIV_R K_ARITH_DIV_S K_ARITH_MOD
 %token K_ARITH_MOD_R K_ARITH_MOD_S
@@ -2102,6 +2102,12 @@ symbol_access
       /* #2475: an element of a fixed-array property; the trailing handle
          (a vec4 stack reference) holds the element index. */
       { $$ = vpip_make_cobject_property_vec_elem($3, $5, $7, $9.cnt, $9.nvec, $11); }
+  | K_CPR '<' T_SYMBOL ',' numbers '>'
+      /* L35: real class property handle (mirrors K_CPS). */
+      { $$ = vpip_make_cobject_property_real_var($3, $5.cnt, $5.nvec); }
+  | K_CPR '<' T_SYMBOL ',' numbers ',' T_SYMBOL '>'
+      /* #2745-style element of a real-array property; trailing handle holds index. */
+      { $$ = vpip_make_cobject_property_real_elem($3, $5.cnt, $5.nvec, $7); }
   | K_PE '<' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER '>'
       /* Object and index stack depths, VPI scalar type and width, flags
          (signed, two-state, signed index, queue, bare queue), capacity. */

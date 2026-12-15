@@ -1725,6 +1725,14 @@ extern vpiHandle vpip_make_cobject_property_string_elem(char*label,
                                                          unsigned prop_cnt,
                                                          long*prop_idx,
                                                          char*index_label);
+/* L35: real class property handle (mirrors the string variant). */
+extern vpiHandle vpip_make_cobject_property_real_var(char*label,
+                                                      unsigned prop_cnt,
+                                                      long*prop_idx);
+extern vpiHandle vpip_make_cobject_property_real_elem(char*label,
+                                                        unsigned prop_cnt,
+                                                        long*prop_idx,
+                                                        char*index_label);
 /* L34: prop_idx is now a path of prop_cnt indices, same as the string
  * variant above (and for the same reason -- a nested integral class
  * property chain, e.g. obj.inner.n, needs the identical property-aware

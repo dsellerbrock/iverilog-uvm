@@ -398,6 +398,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 "&APV" { return K_APV; }
 "&CPS" { return K_CPS; }
 "&CPV" { return K_CPV; }
+"&CPR" { return K_CPR; }
 "&PS" { return K_PS; }
 "&PC" { return K_PC; }
 "&PE" { return K_PE; }

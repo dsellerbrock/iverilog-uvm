@@ -1,0 +1,1 @@
+`include "ivltests/issue4517_class_fixed_real_p.sv"

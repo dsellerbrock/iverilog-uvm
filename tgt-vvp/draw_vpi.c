@@ -1293,6 +1293,8 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
 
       if (ivl_expr_value(value) == IVL_VT_STRING)
             n = snprintf(buffer, sizeof buffer, "&CPS<v%p_0", (void*)root_sig);
+      else if (ivl_expr_value(value) == IVL_VT_REAL)
+            n = snprintf(buffer, sizeof buffer, "&CPR<v%p_0", (void*)root_sig);
       else
             n = snprintf(buffer, sizeof buffer, "&CPV<v%p_0, %u, %u",
                          (void*)root_sig, ivl_expr_width(value),
@@ -1372,7 +1374,19 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
 		    if (draw_cpv_arg_(result, expr, elem, expr))
 			  return 1;
 	      }
-	      sig = expr_signal_base_(expr);
+	  /* L35: real class properties need the same property-aware VPI lvalue
+	     treatment as integral/string siblings, so %p (and $value$plusargs)
+	     can reach every slot instead of only slot zero. */
+      if (ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && ivl_expr_value(expr) == IVL_VT_REAL) {
+            ivl_expr_t elem = (property_selects_fixed_uarray_slot_(expr)
+                               || property_is_indexed_darray_expr_(expr)
+                               || property_is_indexed_queue_expr_(expr))
+              ? ivl_expr_oper1(expr) : 0;
+            if (draw_cpv_arg_(result, expr, elem, expr))
+                  return 1;
+      }
+      sig = expr_signal_base_(expr);
 	      if (!sig)
 		    return 0;
 	      class_like = expr_is_class_like_(expr);
