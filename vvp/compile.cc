@@ -3032,7 +3032,7 @@ void compile_delay(char*label, unsigned width,
       if (ignore_decay) stub.set_ignore_decay();
       vvp_net_t*net = new vvp_net_t;
       vvp_fun_delay*obj = new vvp_fun_delay(net, width, stub, per_bit,
-					   whole_vector);
+					   whole_vector, true);
       net->fun = obj;
 
       inputs_connect(net, argc, argv);

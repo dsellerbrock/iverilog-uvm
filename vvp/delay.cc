@@ -189,6 +189,12 @@ vvp_fun_delay::vvp_fun_delay(vvp_net_t*n, unsigned width, const vvp_delay_t&d,
       list_ = 0;
       type_ = UNKNOWN_DELAY;
       initial_ = true;
+      delay_initialized_ = (member_delays_ != nullptr);
+      var_delay_known_ = (member_delays_ == nullptr);
+      seen_first_recv_ = false;
+      pending_data_valid_ = false;
+      pending_type_ = 0;
+      pending_scheduled_ = false;
 	// Calculate the values used when converting variable delays
 	// to simulation time units.
       const __vpiScope*scope = vpip_peek_current_scope();
@@ -613,17 +619,40 @@ void vvp_fun_delay::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
 	    switch (port.port()) {
 		case 1:
 		  delay_.set_rise(val);
-		  return;
+		  break;
 		case 2:
 		  delay_.set_fall(val);
-		  return;
+		  break;
 		case 3:
 		  delay_.set_decay(val);
-		  return;
+		  break;
+	    }
+
+      var_delay_known_ = true;
+      if (pending_data_valid_) {
+	    pending_data_valid_ = false;
+	    pending_scheduled_ = false;
+	    vvp_net_ptr_t in(net_, 0);
+	    if (pending_type_ == 1) recv_vec4(in, pending_vec4_, nullptr);
+	    else if (pending_type_ == 2) recv_vec8(in, pending_vec8_);
+	    else if (pending_type_ == 3) recv_real(in, pending_real_, nullptr);
+      }
+      return;
+      }
+
+      if (seen_first_recv_ && !var_delay_known_ && !schedule_simulation_started()) {
+	    seen_first_recv_ = true;
+	    pending_vec4_ = bit;
+	    pending_type_ = 1;
+	    pending_data_valid_ = true;
+	    if (!pending_scheduled_) {
+	      pending_scheduled_ = true;
+	      schedule_generic(this, 0, false);
 	    }
 	    return;
       }
 
+      seen_first_recv_ = true;
       if (member_delays_ && defer_member_startup_(VEC4_DELAY, &event_::ptr_vec4, bit))
 	    return;
 
@@ -720,6 +749,18 @@ void vvp_fun_delay::recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit)
       }
       assert(port.port() == 0);
 
+      if (seen_first_recv_ && !var_delay_known_ && !schedule_simulation_started()) {
+	    pending_vec8_ = bit;
+	    pending_type_ = 2;
+	    pending_data_valid_ = true;
+	    if (!pending_scheduled_) {
+	      pending_scheduled_ = true;
+	      schedule_generic(this, 0, false);
+	    }
+	    return;
+      }
+
+      seen_first_recv_ = true;
       if (member_delays_ && defer_member_startup_(VEC8_DELAY, &event_::ptr_vec8, bit))
 	    return;
 
@@ -823,17 +864,39 @@ void vvp_fun_delay::recv_real(vvp_net_ptr_t port, double bit,
 	    switch (port.port()) {
 		case 1:
 		  delay_.set_rise(val);
-		  return;
+		  break;
 		case 2:
 		  delay_.set_fall(val);
-		  return;
+		  break;
 		case 3:
 		  delay_.set_decay(val);
-		  return;
+		  break;
+	    }
+
+      var_delay_known_ = true;
+      if (pending_data_valid_) {
+	    pending_data_valid_ = false;
+	    pending_scheduled_ = false;
+	    vvp_net_ptr_t in(net_, 0);
+	    if (pending_type_ == 1) recv_vec4(in, pending_vec4_, nullptr);
+	    else if (pending_type_ == 2) recv_vec8(in, pending_vec8_);
+	    else if (pending_type_ == 3) recv_real(in, pending_real_, nullptr);
+      }
+      return;
+      }
+
+      if (seen_first_recv_ && !var_delay_known_ && !schedule_simulation_started()) {
+	    pending_real_ = bit;
+	    pending_type_ = 3;
+	    pending_data_valid_ = true;
+	    if (!pending_scheduled_) {
+	      pending_scheduled_ = true;
+	      schedule_generic(this, 0, false);
 	    }
 	    return;
       }
 
+      seen_first_recv_ = true;
       if (member_delays_ && defer_member_startup_(REAL_DELAY, &event_::ptr_real, bit))
 	    return;
 
@@ -872,6 +935,17 @@ void vvp_fun_delay::recv_real(vvp_net_ptr_t port, double bit,
 
 void vvp_fun_delay::run_run()
 {
+      if (pending_data_valid_) {
+	    pending_data_valid_ = false;
+	    pending_scheduled_ = false;
+	    var_delay_known_ = true;
+	    vvp_net_ptr_t in(net_, 0);
+	    if (pending_type_ == 1) recv_vec4(in, pending_vec4_, nullptr);
+	    else if (pending_type_ == 2) recv_vec8(in, pending_vec8_);
+	    else if (pending_type_ == 3) recv_real(in, pending_real_, nullptr);
+	    return;
+      }
+
       if (member_delays_ && member_delays_->startup) {
 	    auto startup = std::move(member_delays_->startup);
 	    vvp_net_ptr_t input(net_, 0);

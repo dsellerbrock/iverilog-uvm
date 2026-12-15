@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue3497_variable_contassign_delay.sv",
+    "iverilog-args": ["-g2017", "-s", "tb"],
+    "gold": "issue3497_variable_contassign_delay"
+}

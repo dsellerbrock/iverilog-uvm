@@ -159,6 +159,15 @@ class vvp_fun_delay  : public vvp_net_fun_t, private vvp_gen_event_s {
       vvp_delay_t delay_;
       delay_type_t type_;
       bool initial_; // Indicates if the value is still the initial value.
+      bool delay_initialized_; // Whether the (possibly variable) delay is known.
+      bool var_delay_known_; // Whether a variable (member) delay value has arrived.
+      bool seen_first_recv_; // Whether a data receive has been seen.
+      bool pending_data_valid_;
+      int pending_type_;
+      vvp_vector4_t pending_vec4_;
+      vvp_vector8_t pending_vec8_;
+      double pending_real_;
+      bool pending_scheduled_;
       bool per_bit_;
       bool whole_vector_;
       struct member_delays;
