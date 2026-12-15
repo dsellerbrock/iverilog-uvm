@@ -1,0 +1,19 @@
+{
+  "type": "normal",
+  "source": "issue4092_clocking_property.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions",
+    "-s",
+    "issue4092_clocking_property"
+  ],
+  "vpi-modules": [
+    "issue4092_clocking_property_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4092_clocking_property.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

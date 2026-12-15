@@ -1475,6 +1475,14 @@ class NetScope : public Definitions, public Attrib {
       int clocking_decl_output_edge(unsigned idx) const
 	{ return idx < clocking_decls_.size()
 		  ? clocking_decls_[idx].output_edge : 0; }
+      unsigned clocking_decl_property_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].property_decls.size() : 0; }
+      const char*clocking_decl_property_name(unsigned cb_idx,
+						    unsigned prop_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& prop_idx < clocking_decls_[cb_idx].property_decls.size()
+		  ? clocking_decls_[cb_idx].property_decls[prop_idx].str() : 0; }
       unsigned clocking_decl_io_count(unsigned cb_idx) const
 	{ return cb_idx < clocking_decls_.size()
 		  ? clocking_decls_[cb_idx].io_decls.size() : 0; }

@@ -2305,6 +2305,24 @@ static vpiHandle class_member_descent_(const char*name, vpiHandle scope)
       return vpip_class_member_by_name(base, last_dot + 1);
 }
 
+static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name)
+{
+      vpiHandle iter = vpi_iterate(vpiClockingIODecl, cb);
+      vpiHandle item;
+      while (iter && (item = vpi_scan(iter))) {
+	    const char*ioname = vpi_get_str(vpiName, item);
+	    if (ioname && strcmp(ioname, name) == 0)
+		  return item;
+      }
+      iter = vpi_iterate(vpiPropertyDecl, cb);
+      while (iter && (item = vpi_scan(iter))) {
+	    const char*pname = vpi_get_str(vpiName, item);
+	    if (pname && strcmp(pname, name) == 0)
+		  return item;
+      }
+      return 0;
+}
+
 static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
 {
       const char*last_dot = strrchr(name, '.');
@@ -2314,14 +2332,7 @@ static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
       vpiHandle base = vpi_handle_by_name(prefix.c_str(), scope);
       if (!base || vpi_get(vpiType, base) != vpiClockingBlock)
 	    return 0;
-      vpiHandle iter = vpi_iterate(vpiClockingIODecl, base);
-      vpiHandle item;
-      while (iter && (item = vpi_scan(iter))) {
-	    const char*ioname = vpi_get_str(vpiName, item);
-	    if (ioname && strcmp(ioname, last_dot + 1) == 0)
-		  return item;
-      }
-      return 0;
+      return clocking_child_by_name_(base, last_dot + 1);
 }
 
 vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
@@ -2398,6 +2409,14 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
        * and try finding it there.
        */
       if (scope) {
+	    /* A clocking block owns atomic clockvars and property declarations.
+	       Resolve a simple leaf relative to that block. */
+	    if (vpi_get(vpiType, scope) == vpiClockingBlock) {
+	          if (nm_path)
+			return 0;
+	          vpiHandle item = clocking_child_by_name_(scope, nm_base);
+	          return vpip_wrap_refobj(item);
+	    }
 	    /* Some implementations support either a module or a scope. */
 	    switch (vpi_get(vpiType, scope)) {
 		case vpiScope:

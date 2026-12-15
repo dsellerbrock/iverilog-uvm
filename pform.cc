@@ -8956,10 +8956,10 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, 0, 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, 0, 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
 	    pform_cur_clocking_owner = gowner;
       }
 
@@ -10415,6 +10415,7 @@ void pform_end_clocking_block(const struct vlltype&loc)
 		  }
 		  decls.back().input_edge = in_edge;
 		  decls.back().output_edge = out_edge;
+		  decls.back().property_decls = cb->property_decl_names;
 	    }
       }
       pform_cur_clocking_owner = nullptr;
@@ -13627,8 +13628,11 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
       sva_module_properties[key] = prop;
       sva_rec_note_decl_(loc, use_name, negs);
 	/* The declaration is scope-owned for VPI (37.49/37.51); the
-	   template does not survive to elaboration. */
-      if (lexical_scope)
+	   template does not survive to elaboration. A property declared
+	   inside a clocking block stays in that block's namespace. */
+      if (pform_cur_clocking && pform_cur_clocking_owner)
+	    pform_cur_clocking->property_decl_names.push_back(use_name);
+      else if (lexical_scope)
 	    lexical_scope->property_decl_names.push_back(use_name);
 }
 
@@ -13938,7 +13942,9 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       rec.body = prop;
       sva_param_properties[sva_decl_key_(use_name)] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
-      if (lexical_scope)
+      if (pform_cur_clocking && pform_cur_clocking_owner)
+	    pform_cur_clocking->property_decl_names.push_back(use_name);
+      else if (lexical_scope)
 	    lexical_scope->property_decl_names.push_back(use_name);
       delete formals;
 }

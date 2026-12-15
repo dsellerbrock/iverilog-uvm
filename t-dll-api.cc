@@ -3117,6 +3117,20 @@ extern "C" int ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
       return net->net_->clocking_decl_output_edge(cb_idx);
 }
 
+extern "C" unsigned ivl_scope_clocking_decl_property_count(
+      ivl_scope_t net, unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_property_count(cb_idx);
+}
+
+extern "C" const char* ivl_scope_clocking_decl_property_name(
+      ivl_scope_t net, unsigned cb_idx, unsigned prop_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_property_name(cb_idx, prop_idx);
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

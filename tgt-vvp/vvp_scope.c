@@ -4490,6 +4490,15 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    fprintf(vvp_out, " .vpi_clocking_props %d %d;\n",
 		    ivl_scope_clocking_decl_input_edge(net, idx),
 		    ivl_scope_clocking_decl_output_edge(net, idx));
+	    for (unsigned prop = 0
+			 ; prop < ivl_scope_clocking_decl_property_count(net, idx)
+			 ; prop += 1) {
+		  const char*pname =
+			ivl_scope_clocking_decl_property_name(net, idx, prop);
+		  if (pname)
+			fprintf(vvp_out, " .vpi_clocking_property_decl \"%s\";\n",
+				vvp_mangle_name(pname));
+	    }
 	    for (unsigned io = 0
 			 ; io < ivl_scope_clocking_decl_io_count(net, idx) ; io += 1) {
 		  const char*ioname = ivl_scope_clocking_decl_io_name(net, idx, io);
