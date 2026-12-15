@@ -931,8 +931,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
                           || const_type == vpiOctConst
                           || const_type == vpiDecConst
                           || const_type == vpiHexConst
-                          || (const_type == vpiStringConst
-                              && vpip_is_system_verilog_mode());
+                          || const_type == vpiStringConst;
             break;
           }
           case vpiSysFuncCall: {
@@ -1026,7 +1025,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           if (width == -1) {
             /* VPI string conversion strips leading NUL bytes from integral
                values and string constants. Use the converted text without
-               implicit padding for integral values and SV string constants. */
+               implicit padding for integral values and string constants. */
             if (ld_zero == 1 || use_min_width) width = 0;
             else width = (vpi_get(vpiSize, info->items[*idx])+7) / 8;
           }
