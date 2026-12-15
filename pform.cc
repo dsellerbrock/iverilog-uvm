@@ -1418,6 +1418,27 @@ PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
 	    return new PEIdent(qualified, loc.lexical_pos);
       }
       PEIdent*id = new PEIdent(name, loc.lexical_pos);
+      FILE_NAME(id, loc);
+      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used in a
+         property declared inside that clocking block (unqualified name)
+         must have #1step sampling. */
+      if (pform_clocking_assertion_item_ && pform_cur_clocking
+	  && name.size() == 1 && name.front().index.empty()) {
+	    const perm_string&signal_name = name.front().name;
+	    if (std::find(pform_cur_clocking->signals.begin(),
+			  pform_cur_clocking->signals.end(),
+			  signal_name) != pform_cur_clocking->signals.end()
+		&& (pform_cur_clocking->signal_direction(signal_name) == NetNet::PINPUT
+		    || pform_cur_clocking->signal_direction(signal_name) == NetNet::PINOUT)
+		&& !pform_cur_clocking->input_skew_qualifies(signal_name)) {
+		  cerr << id->get_fileline() << ": error: clocking-block input `"
+		       << pform_cur_clocking->name << "." << signal_name
+		       << "' used in a concurrent assertion "
+		       << "must be sampled with #1step (IEEE 1800-2017/2023 "
+		       << "16.5.1)." << endl;
+		  error_count += 1;
+	    }
+      }
       pform_bind_clocking_let(loc, id);
       if (gn_system_verilog() && !id->is_clocking_value_ref())
 	    check_potential_imports(loc, name.front().name, false);

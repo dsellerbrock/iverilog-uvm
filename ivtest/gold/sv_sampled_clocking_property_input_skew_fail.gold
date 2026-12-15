@@ -1,0 +1,1 @@
+ivtest/ivltests/sv_sampled_clocking_property_input_skew_fail.v:8: error: clocking-block input `cb.a' used in a concurrent assertion must be sampled with #1step (IEEE 1800-2017/2023 16.5.1).
