@@ -2377,15 +2377,18 @@ class NetCastInt2  : public NetNode {
 class NetCastReal  : public NetNode {
 
     public:
-      NetCastReal(NetScope*s, perm_string n, bool signed_flag);
+      NetCastReal(NetScope*s, perm_string n, bool signed_flag,
+		  bool binary32 = false);
 
       bool signed_flag() const { return signed_flag_; }
+      bool binary32() const { return binary32_; }
 
       virtual void dump_node(std::ostream&, unsigned ind) const override;
       virtual bool emit_node(struct target_t*) const override;
 
     private:
       bool signed_flag_;
+      bool binary32_;
 };
 
 /*
@@ -3232,6 +3235,8 @@ class NetECReal  : public NetExpr {
       ~NetECReal() override;
 
       const verireal&value() const;
+
+      void set_result_net_type(ivl_type_t type) { set_net_type(type); }
 
 	// The type of this expression is ET_REAL
       ivl_variable_type_t expr_type() const override;

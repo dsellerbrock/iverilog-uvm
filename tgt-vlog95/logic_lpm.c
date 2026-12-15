@@ -392,6 +392,7 @@ static ivl_nexus_t get_lpm_output(ivl_scope_t scope, ivl_lpm_t lpm)
 	case IVL_LPM_CAST_INT:
 	case IVL_LPM_CAST_INT2:
 	case IVL_LPM_CAST_REAL:
+case IVL_LPM_CAST_REAL32:
 	case IVL_LPM_CMP_EEQ:
 	case IVL_LPM_CMP_EQ:
 	case IVL_LPM_CMP_EQX:
@@ -1247,6 +1248,7 @@ static void emit_lpm_as_ca(ivl_scope_t scope, ivl_lpm_t lpm,
 	case IVL_LPM_CAST_INT:
 	case IVL_LPM_CAST_INT2:
 	case IVL_LPM_CAST_REAL:
+case IVL_LPM_CAST_REAL32:
 	    emit_nexus_as_ca(scope, ivl_lpm_data(lpm, 0), 1, 0);
 	    break;
 	case IVL_LPM_CMP_EEQ:
@@ -2552,6 +2554,7 @@ void dump_nexus_information(ivl_scope_t scope, ivl_nexus_t nex)
 		      case IVL_LPM_CAST_INT:  fprintf(stderr, "<int>"); break;
 		      case IVL_LPM_CAST_INT2: fprintf(stderr, "<int2>"); break;
 		      case IVL_LPM_CAST_REAL: fprintf(stderr, "<real>"); break;
+		      case IVL_LPM_CAST_REAL32: fprintf(stderr, "<real32>"); break;
 		      case IVL_LPM_CONCAT:    fprintf(stderr, "concat"); break;
 		      case IVL_LPM_CONCATZ:   fprintf(stderr, "concatz"); break;
 		      case IVL_LPM_CMP_EEQ:   fprintf(stderr, "eeq"); break;

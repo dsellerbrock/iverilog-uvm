@@ -609,6 +609,28 @@ NetNet* cast_to_real(Design*des, NetScope*scope, NetNet*src)
       return tmp;
 }
 
+NetNet* cast_to_shortreal(Design*des, NetScope*scope, NetNet*src)
+{
+      if (src->data_type() == IVL_VT_REAL
+	  && src->net_type() == &netreal_t::type_shortreal)
+	    return src;
+
+      NetNet*tmp = new NetNet(scope, scope->local_symbol(), NetNet::WIRE,
+			      &netreal_t::type_shortreal);
+      tmp->set_line(*src);
+      tmp->local_flag(true);
+
+      NetCastReal*cast = new NetCastReal(scope, scope->local_symbol(),
+					 src->get_signed(), true);
+      cast->set_line(*src);
+      des->add_node(cast);
+
+      connect(cast->pin(0), tmp->pin(0));
+      connect(cast->pin(1), src->pin(0));
+
+      return tmp;
+}
+
 NetExpr* cast_to_int2(NetExpr*expr, unsigned width)
 {
 	// Special case: The expression is already BOOL
@@ -649,6 +671,21 @@ NetExpr* cast_to_real(NetExpr*expr)
 		 << "Cast expression to real." << endl;
 
       NetECast*cast = new NetECast('r', expr, 1, true);
+      cast->set_line(*expr);
+      return cast;
+}
+
+NetExpr* cast_to_shortreal(NetExpr*expr)
+{
+      if (expr->net_type() == &netreal_t::type_shortreal)
+	    return expr;
+
+      if (debug_elaborate)
+	    cerr << expr->get_fileline() << ": debug: "
+		 << "Cast expression to shortreal." << endl;
+
+      NetECast*cast = new NetECast('f', expr, 1, true,
+				    &netreal_t::type_shortreal);
       cast->set_line(*expr);
       return cast;
 }
@@ -2295,7 +2332,10 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
                   return tmp;
       }
 
-      if ((cast_type != IVL_VT_NO_TYPE) && (cast_type != tmp->expr_type())) {
+      if ((cast_type != IVL_VT_NO_TYPE)
+	  && ((cast_type != tmp->expr_type())
+	      || ((extra_flags & PExpr::SHORTREAL_CAST)
+		  && cast_type == IVL_VT_REAL))) {
 	    if (cast_type == IVL_VT_CLASS) {
 		  // Compile-progress fallback: if this path is explicitly
 		  // class-typed but expression typing arrived as non-class
@@ -2439,7 +2479,10 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
             }
             switch (cast_type) {
                 case IVL_VT_REAL:
-                  tmp = cast_to_real(tmp);
+                  if (extra_flags & PExpr::SHORTREAL_CAST)
+                    tmp = cast_to_shortreal(tmp);
+                  else
+                    tmp = cast_to_real(tmp);
                   break;
                 case IVL_VT_BOOL:
                   tmp = cast_to_int2(tmp, pos_context_width);

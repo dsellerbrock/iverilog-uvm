@@ -430,7 +430,7 @@ void dll_target::expr_creal(const NetECReal*net)
       expr_->type_ = IVL_EX_REALNUM;
       FILE_NAME(expr_, net);
       expr_->value_= IVL_VT_REAL;
-      expr_->net_type=0;
+      expr_->net_type=net->net_type();
       expr_->u_.real_.value = net->value().as_double();
 }
 
@@ -1044,7 +1044,7 @@ void dll_target::expr_unary(const NetEUnary*net)
       expr_ = new struct ivl_expr_s();
       expr_->type_ = IVL_EX_UNARY;
       expr_->value_= net->expr_type();
-      expr_->net_type=0;
+      expr_->net_type= net->net_type();
       expr_->width_ = net->expr_width();
       expr_->signed_ = net->has_sign()? 1 : 0;
       expr_->sized_ = 1;

@@ -117,6 +117,10 @@ class verinum {
       signed long   as_long() const;
       double as_double() const;
 
+	// Convert an integral value to shortreal (binary32) precision.
+	// X/Z bits count as zero; signed values round their magnitude.
+      double as_shortreal() const;
+
 	// Return the semantic string bytes. Unlike as_string(), this does not
 	// quote backslashes, quotes, or non-printing characters. SystemVerilog
 	// strings do not retain null bytes, so those are omitted (including the

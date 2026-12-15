@@ -7470,3 +7470,5 @@ issue3649_force_rhs_operator_2017 normal,-g2017,-s,issue3649_force_rhs_operator 
 issue3649_force_rhs_operator_2023 normal,-g2023,-s,issue3649_force_rhs_operator ivltests
 issue3428_sformat_byte_array_2017 normal,-g2017,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold
 issue3428_sformat_byte_array_2023 normal,-g2023,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold
+issue4106_shortreal_conversions_2017 normal,-g2017,-s,shortreal_conversions_test ivltests
+issue4106_shortreal_conversions_2023 normal,-g2023,-s,shortreal_conversions_test ivltests

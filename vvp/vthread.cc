@@ -19779,6 +19779,35 @@ bool of_CVT_RV_S(vthread_t thr, vvp_code_t)
 }
 
 /*
+ * %cvt/r32
+ */
+bool of_CVT_R32(vthread_t thr, vvp_code_t)
+{
+      thr->push_real(vvp_round_real_binary32(thr->pop_real()));
+      return true;
+}
+
+/*
+ * %cvt/rv32
+ */
+bool of_CVT_RV32(vthread_t thr, vvp_code_t)
+{
+      vvp_vector4_t val4 = thr->pop_vec4();
+      thr->push_real(vector4_to_real_binary32(val4, false));
+      return true;
+}
+
+/*
+ * %cvt/rv32/s
+ */
+bool of_CVT_RV32_S(vthread_t thr, vvp_code_t)
+{
+      vvp_vector4_t val4 = thr->pop_vec4();
+      thr->push_real(vector4_to_real_binary32(val4, true));
+      return true;
+}
+
+/*
  * %cvt/sr <idx>
  * Pop the top value from the real stack, convert it to a 64bit signed
  * and save it to the indexed register.

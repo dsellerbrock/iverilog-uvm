@@ -1781,6 +1781,24 @@ NetExpr* NetECast::eval_arguments_(const NetExpr*ex) const
 		  res = new NetECReal(res_val);
 	    }
 	    break;
+	  case 'f': {
+	    bool have = false;
+	    verireal res_val(0.0);
+	    if (const NetECReal*real_source = dynamic_cast<const NetECReal*>(ex)) {
+		  double val = static_cast<float>(real_source->value().as_double());
+		  res_val = verireal(val);
+		  have = true;
+	    } else if (const NetEConst*int_source = dynamic_cast<const NetEConst*>(ex)) {
+		  res_val = verireal(int_source->value().as_shortreal());
+		  have = true;
+	    }
+	    if (have) {
+		  NetECReal*tmp = new NetECReal(res_val);
+		  tmp->set_result_net_type(net_type());
+		  res = tmp;
+	    }
+	    break;
+	  }
 	  case '2':
 	    if (const NetEConst*int2_source = dynamic_cast<const NetEConst*>(ex)) {
 		  verinum res_val(int2_source->value());
@@ -1818,7 +1836,7 @@ NetExpr* NetECast::eval_arguments_(const NetExpr*ex) const
       if (res == 0) return 0;
 
       ivl_assert(*this, res);
-      eval_debug(this, res, op_ == 'r');
+      eval_debug(this, res, op_ == 'r' || op_ == 'f');
       return res;
 }
 

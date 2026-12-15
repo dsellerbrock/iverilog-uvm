@@ -392,8 +392,11 @@ static const struct opcode_table_s opcode_table[] = {
       { "%covgrp/strobe/wait", of_COVGRP_STROBE_WAIT, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/type/get_coverage", of_COVGRP_TYPE_GET_COVERAGE, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
       { "%covgrp/type/get_coverage/ref", of_COVGRP_TYPE_GET_COVERAGE_REF, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
+      { "%cvt/r32",  of_CVT_R32, 0, {OA_NONE,   OA_NONE,     OA_NONE} },
       { "%cvt/rv",   of_CVT_RV,  0, {OA_NONE,   OA_NONE,     OA_NONE} },
       { "%cvt/rv/s", of_CVT_RV_S,0, {OA_NONE,   OA_NONE,     OA_NONE} },
+      { "%cvt/rv32", of_CVT_RV32,0, {OA_NONE,   OA_NONE,     OA_NONE} },
+      { "%cvt/rv32/s",of_CVT_RV32_S,0,{OA_NONE,  OA_NONE,     OA_NONE} },
       { "%cvt/sr", of_CVT_SR, 1,  {OA_BIT1,     OA_NONE,     OA_NONE} },
       { "%cvt/ur", of_CVT_UR, 1,  {OA_BIT1,     OA_NONE,     OA_NONE} },
       { "%cvt/vr", of_CVT_VR, 1,  {OA_NUMBER,   OA_NONE,     OA_NONE} },
@@ -2606,10 +2609,11 @@ void compile_arith_cast_vec2(char*label, long width,
       free(argv);
 }
 
-void compile_arith_cast_real(char*label, bool signed_flag,
+void compile_arith_cast_real(char*label, bool signed_flag, bool binary32,
                              unsigned argc, struct symb_s*argv)
 {
-      vvp_arith_cast_real*arith = new vvp_arith_cast_real(signed_flag);
+      vvp_arith_cast_real*arith = new vvp_arith_cast_real(signed_flag,
+						  binary32);
 
       vvp_net_t* ptr = new vvp_net_t;
       ptr->fun = arith;

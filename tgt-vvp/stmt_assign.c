@@ -2800,6 +2800,8 @@ static void put_real_to_lval(ivl_lval_t lval, struct real_lval_info*slice)
 	   value and should be handled differently. */
       if (signal_is_return_value(sig) && ivl_signal_dimensions(sig) == 0) {
 	    assert(slice->u_.simple_word.use_word == 0);
+	    if (ivl_type_is_shortreal(ivl_signal_net_type(sig)))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    fprintf(vvp_out, "    %%ret/real 0;\n");
 	    return;
       }
@@ -2846,6 +2848,8 @@ void draw_store_real_lval(ivl_lval_t lval)
       assert(var != 0);
 
       if (signal_is_return_value(var) && ivl_signal_dimensions(var) == 0) {
+	    if (ivl_type_is_shortreal(ivl_signal_net_type(var)))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    fprintf(vvp_out, "    %%ret/real 0; Assign to %s\n",
 		    ivl_signal_basename(var));
 	    return;

@@ -164,6 +164,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".cast/int"     { return K_CAST_INT; }
 ".cast/real"    { return K_CAST_REAL; }
 ".cast/real.s"  { return K_CAST_REAL_S; }
+".cast/real32"  { return K_CAST_REAL32; }
+".cast/real32.s" { return K_CAST_REAL32_S; }
 ".class"        { return K_CLASS; }
 ".class/defn"   { return K_CLASS_DEFN; }
 ".class/constraint" { return K_CLASS_CONSTRAINT; }

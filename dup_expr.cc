@@ -181,6 +181,7 @@ NetECReal* NetECReal::dup_expr() const
       NetECReal*tmp = new NetECReal(value_);
       ivl_assert(*this, tmp);
       tmp->set_line(*this);
+      tmp->set_result_net_type(net_type());
       return tmp;
 }
 
@@ -197,6 +198,7 @@ NetECRealParam* NetECRealParam::dup_expr() const
       NetECRealParam*tmp = new NetECRealParam(scope_, name_, value());
       ivl_assert(*this, tmp);
       tmp->set_line(*this);
+      tmp->set_result_net_type(net_type());
       return tmp;
 }
 

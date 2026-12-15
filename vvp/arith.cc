@@ -19,6 +19,7 @@
 
 # include  "arith.h"
 # include  "schedule.h"
+# include  "vvp_net_sig.h"
 # include  <climits>
 # include  <iostream>
 # include  <cassert>
@@ -117,8 +118,8 @@ void vvp_arith_cast_int::recv_real(vvp_net_ptr_t ptr, double bit,
       ptr.ptr()->send_vec4(vvp_vector4_t(wid_, bit), 0);
 }
 
-vvp_arith_cast_real::vvp_arith_cast_real(bool signed_flag)
-: signed_(signed_flag)
+vvp_arith_cast_real::vvp_arith_cast_real(bool signed_flag, bool binary32)
+: signed_(signed_flag), binary32_(binary32)
 {
 }
 
@@ -126,11 +127,21 @@ vvp_arith_cast_real::~vvp_arith_cast_real()
 {
 }
 
+void vvp_arith_cast_real::recv_real(vvp_net_ptr_t ptr, double bit,
+                                    vvp_context_t)
+{
+      if (binary32_) bit = vvp_round_real_binary32(bit);
+      ptr.ptr()->send_real(bit, 0);
+}
+
 void vvp_arith_cast_real::recv_vec4(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
                                     vvp_context_t)
 {
       double val;
-      vector4_to_value(bit, val, signed_);
+      if (binary32_)
+	    val = vector4_to_real_binary32(bit, signed_);
+      else
+	    vector4_to_value(bit, val, signed_);
       ptr.ptr()->send_real(val, 0);
 }
 

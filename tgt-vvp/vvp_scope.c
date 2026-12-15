@@ -2751,8 +2751,10 @@ static void draw_lpm_cast_real(ivl_lpm_t net)
 
       if (ivl_lpm_signed(net)) is_signed = ".s";
 
-      fprintf(vvp_out, "L_%p%s .cast/real%s %s;\n",
-	      net, dly, is_signed, src_table[0]);
+      const char*width = ivl_lpm_type(net) == IVL_LPM_CAST_REAL32
+	    ? "32" : "";
+      fprintf(vvp_out, "L_%p%s .cast/real%s%s %s;\n",
+	      net, dly, width, is_signed, src_table[0]);
 }
 
 static void draw_lpm_add(ivl_lpm_t net)
@@ -3647,6 +3649,7 @@ static void draw_lpm_in_scope(ivl_lpm_t net)
 	    return;
 
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	    draw_lpm_cast_real(net);
 	    return;
 

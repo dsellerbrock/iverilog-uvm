@@ -4797,6 +4797,8 @@ NetExpr* elaborate_rval_expr(Design*des, NetScope*scope, ivl_type_t lv_net_type,
       int context_wid = -1;
       bool typed_elab = false;
       unsigned rval_errors_before = des->errors;
+      if (lv_net_type == &netreal_t::type_shortreal)
+            extra_flags |= PExpr::SHORTREAL_CAST;
 
       switch (lv_type) {
 	  case IVL_VT_DARRAY:
@@ -24958,12 +24960,15 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
 
       NetExpr*tmp = 0;
       if (dynamic_cast<const netreal_t*>(target_type_)) {
+	    const bool target_shortreal =
+		  target_type_ == &netreal_t::type_shortreal;
 	    switch (sub->expr_type()) {
 		case IVL_VT_REAL:
-		  return sub;
+		  return target_shortreal ? cast_to_shortreal(sub) : sub;
 		case IVL_VT_LOGIC:
 		case IVL_VT_BOOL:
-		  return cast_to_real(sub);
+		  return target_shortreal ? cast_to_shortreal(sub)
+		                          : cast_to_real(sub);
 	        default:
 		  break;
 	    }
@@ -32960,8 +32965,11 @@ NetExpr* PEIdent::elaborate_expr_param_(Design*des,
 
 	    const NetECReal*rtmp = dynamic_cast<const NetECReal*>(par);
 	    if (!tmp && rtmp) {
-		  tmp = new NetECRealParam(found_in, name, rtmp->value());
-		  tmp->set_line(*par);
+		  NetECRealParam*rparam =
+			new NetECRealParam(found_in, name, rtmp->value());
+		  rparam->set_line(*par);
+		  rparam->set_result_net_type(rtmp->net_type());
+		  tmp = rparam;
 
 		  if (debug_elaborate)
 			cerr << get_fileline() << ": debug: "

@@ -902,6 +902,19 @@ static void draw_unary_real(ivl_expr_t expr)
 	    return;
       }
 
+      if (ivl_expr_opcode(expr) == 'f') { /* Cast to shortreal (binary32). */
+	    if (ivl_expr_value(sube) == IVL_VT_REAL) {
+		  draw_eval_real(sube);
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
+	    } else {
+		  const char *suffix = "";
+		  draw_eval_vec4(sube);
+		  if (ivl_expr_signed(sube)) suffix = "/s";
+		  fprintf(vvp_out, "    %%cvt/rv32%s;\n", suffix);
+	    }
+	    return;
+      }
+
 
       if (ivl_expr_opcode(expr) == '+') {
 	    draw_eval_real(sube);

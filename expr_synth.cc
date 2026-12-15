@@ -1468,6 +1468,9 @@ NetNet* NetECast::synthesize(Design*des, NetScope*scope, NetExpr*root)
 	  case 'r':
 	    isig = cast_to_real(des, scope, isig);
 	    break;
+	  case 'f':
+	    isig = cast_to_shortreal(des, scope, isig);
+	    break;
 	  default:
 	    cerr << get_fileline() << ": internal error: "
 		 << "Unable to synthesize " << *this << "." << endl;
