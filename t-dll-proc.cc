@@ -1123,6 +1123,7 @@ bool dll_target::proc_wait_obj(const NetEvWaitObj*net)
       stmt_cur_->type_ = IVL_ST_WAIT_OBJ;
       stmt_cur_->u_.evobj_.ev_slot = net->slot();
       stmt_cur_->u_.evobj_.event_handle = net->is_event_handle();
+      stmt_cur_->u_.evobj_.source_event_control = net->is_source_event_control();
       stmt_cur_->u_.evobj_.delay = 0;
       stmt_cur_->u_.evobj_.stmt_ = new struct ivl_statement_s();
 
@@ -1178,6 +1179,7 @@ bool dll_target::proc_wait_arr(const NetEvWaitArr*net)
       stmt_cur_->type_ = IVL_ST_WAIT_ARR;
       stmt_cur_->u_.evarr_.base_slot = net->event()->array_base_slot();
       stmt_cur_->u_.evarr_.count = net->event()->array_count();
+      stmt_cur_->u_.evarr_.source_event_control = net->is_source_event_control();
       stmt_cur_->u_.evarr_.delay = 0;
       stmt_cur_->u_.evarr_.stmt_ = new struct ivl_statement_s();
 
@@ -1221,6 +1223,8 @@ bool dll_target::proc_wait(const NetEvWait*net)
 
       stmt_cur_->u_.wait_.nevent = net->nevents();
       stmt_cur_->u_.wait_.source_wait = net->is_source_wait() ? 1 : 0;
+      stmt_cur_->u_.wait_.source_event_control =
+	    net->is_source_event_control();
 
 	/* This is a wait fork statement. */
       if ((net->nevents() == 1) && (net->event(0) == 0)) {

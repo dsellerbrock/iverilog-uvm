@@ -892,6 +892,10 @@ class PEventStatement  : public Statement {
       ~PEventStatement() override;
 
       void set_statement(Statement*st);
+	/* True for an explicit procedural `@` event control, false for
+	   generated or implicit sensitivity waits. */
+      void set_source_event_control() { source_event_control_ = true; }
+      bool is_source_event_control() const { return source_event_control_; }
       void set_sva_disable_observer(bool endpoints_only = false)
       {
 	    sva_disable_observer_ = true;
@@ -943,6 +947,7 @@ class PEventStatement  : public Statement {
       bool wait_order_else_ = false;
       bool sva_disable_observer_ = false;
       bool sva_disable_endpoints_only_ = false;
+      bool source_event_control_ = false;
       bool always_sens_;
 };
 

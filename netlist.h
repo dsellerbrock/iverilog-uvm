@@ -4995,6 +4995,9 @@ class NetEvWaitObj : public NetProc {
 
       const NetExpr*obj() const { return obj_; }
       unsigned slot() const { return slot_; }
+	/* True for an explicit procedural `@` event control. */
+      bool is_source_event_control() const { return source_event_control_; }
+      void set_source_event_control() { source_event_control_ = true; }
 
       NetProc*statement() { return statement_; }
       const NetProc*statement() const { return statement_; }
@@ -5009,6 +5012,7 @@ class NetEvWaitObj : public NetProc {
       NetExpr*obj_;
       unsigned slot_;
       bool event_handle_;
+      bool source_event_control_ = false;
       NetProc*statement_ = nullptr;
 };
 
@@ -5056,6 +5060,9 @@ class NetEvWaitArr : public NetProc {
 
       const NetEvent*event() const { return event_; }
       const NetExpr*index() const { return index_; }
+	/* True for an explicit procedural `@` event control. */
+      bool is_source_event_control() const { return source_event_control_; }
+      void set_source_event_control() { source_event_control_ = true; }
 
       NetProc*statement() { return statement_; }
       const NetProc*statement() const { return statement_; }
@@ -5069,6 +5076,7 @@ class NetEvWaitArr : public NetProc {
     private:
       NetEvent*event_;
       NetExpr*index_;
+      bool source_event_control_ = false;
       NetProc*statement_ = nullptr;
 };
 
@@ -5090,6 +5098,11 @@ class NetEvWait  : public NetProc {
 	   syntax, not of an `@` event control. */
       inline bool is_source_wait() const { return source_wait_; }
       inline void set_source_wait() { source_wait_ = true; }
+	/* True for an explicit procedural `@` event control. */
+      inline bool is_source_event_control() const
+      { return source_event_control_; }
+      inline void set_source_event_control()
+      { source_event_control_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
 
@@ -5144,6 +5157,7 @@ class NetEvWait  : public NetProc {
       std::vector<NetEvent*>events_;
       bool has_t0_trigger_;
       bool source_wait_ = false;
+      bool source_event_control_ = false;
       bool wait_order_ = false;
 };
 

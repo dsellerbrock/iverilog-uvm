@@ -9717,6 +9717,14 @@ static uint64_t emit_vpi_stmt_node_(ivl_statement_t stmt, uint64_t parent)
       return id;
 }
 
+static uint64_t emit_vpi_null_stmt_node_(uint64_t parent)
+{
+      uint64_t id = next_vpi_stmt_id_++;
+      fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+              id, parent, (unsigned)vpiNullStmt);
+      return id;
+}
+
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 				     ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9840,7 +9848,18 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_WAIT:
           case IVL_ST_WAIT_OBJ:
           case IVL_ST_WAIT_ARR:
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+	  {
+	    ivl_statement_t substmt = ivl_stmt_sub_stmt(stmt);
+	    uint64_t body = emit_vpi_stmt_tree_(substmt, id, owner, scope);
+	    if (ivl_stmt_source_event_control(stmt)) {
+		  if (!body && substmt
+		      && ivl_statement_type(substmt) == IVL_ST_NOOP)
+		body = emit_vpi_null_stmt_node_(id);
+		  if (body)
+		fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			id, body);
+	    }
+	  }
             break;
           case IVL_ST_FOREVER:
           case IVL_ST_REPEAT:

@@ -22417,6 +22417,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	      $$ = 0;
 	} else {
 	      tmp->set_statement($2);
+	      tmp->set_source_event_control();
 	      Statement*sequence_stmt =
 		pform_sva_sequence_event(@1, tmp);
 	      bool is_sequence_event = sequence_stmt != tmp;

@@ -1230,6 +1230,7 @@ struct ivl_statement_s {
 		  unsigned needs_t0_trigger;
 		  unsigned nevent;
 		  unsigned source_wait;   /* source `wait (expr)` syntax */
+		  bool source_event_control; /* explicit procedural `@` syntax */
 		  union {
 			ivl_event_t event;
 			ivl_event_t*events;
@@ -1244,6 +1245,7 @@ struct ivl_statement_s {
 		  ivl_expr_t obj;      /* object-handle expression */
 		  unsigned ev_slot;    /* per-class event slot */
 		  bool event_handle;   /* event-valued task formal */
+		  bool source_event_control; /* explicit procedural `@` syntax */
 		  ivl_expr_t delay;    /* NB trigger delay, else 0 */
 		  ivl_statement_t stmt_; /* wait body, else 0 */
 	    } evobj_;
@@ -1253,6 +1255,7 @@ struct ivl_statement_s {
 		  ivl_expr_t index;      /* element index expression */
 		  unsigned   base_slot;  /* design-global base slot */
 		  unsigned   count;      /* element count (bounds check) */
+		  bool       source_event_control; /* explicit procedural `@` syntax */
 		  ivl_expr_t delay;      /* NB trigger delay, else 0 */
 		  ivl_statement_t stmt_; /* wait body, else 0 */
 	    } evarr_;

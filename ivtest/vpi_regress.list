@@ -370,3 +370,5 @@ issue4080_static_vpi_select_2017 normal,-g2017,-s,top issue4080_static_vpi_selec
 issue4080_static_vpi_select_2023 normal,-g2023,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2023.gold
 issue3885_delay_control_2017 normal,-g2017,-s,top issue3885_delay_control.c issue3885_delay_control_2017.gold
 issue3885_delay_control_2023 normal,-g2023,-s,top issue3885_delay_control.c issue3885_delay_control_2023.gold
+issue3886_event_control_2017 normal,-g2017,-s,top issue3886_event_control.c issue3886_event_control_2017.gold
+issue3886_event_control_2023 normal,-g2023,-s,top issue3886_event_control.c issue3886_event_control_2023.gold

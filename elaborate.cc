@@ -32705,7 +32705,16 @@ NetProc* PEventStatement::elaborate_wait_fork(Design*des, const NetScope*scope) 
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope) const
 {
-      return elaborate(des, scope, /*nba_event_control=*/false);
+      NetProc*result = elaborate(des, scope, /*nba_event_control=*/false);
+      if (result && source_event_control_) {
+	    if (NetEvWait*wait = dynamic_cast<NetEvWait*>(result))
+		  wait->set_source_event_control();
+	    else if (NetEvWaitObj*wait = dynamic_cast<NetEvWaitObj*>(result))
+		  wait->set_source_event_control();
+	    else if (NetEvWaitArr*wait = dynamic_cast<NetEvWaitArr*>(result))
+		  wait->set_source_event_control();
+      }
+      return result;
 }
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,

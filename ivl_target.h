@@ -2946,6 +2946,9 @@ extern ivl_statement_t ivl_stmt_cond_false(ivl_statement_t net);
   /* IVL_ST_WAIT: true when the statement is source `wait (expr)` syntax
      rather than an `@` event control. */
 extern int ivl_stmt_source_wait(ivl_statement_t net);
+  /* IVL_ST_WAIT, IVL_ST_WAIT_OBJ, IVL_ST_WAIT_ARR: true when the wait
+     is source `@` event-control syntax, not a wait statement or internal wait. */
+extern int ivl_stmt_source_event_control(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_true(ivl_statement_t net);
   /* Source syntax for IVL_ST_CONDIT, independent of the lowered arms. */
