@@ -1,0 +1,1 @@
+`include "ivltests/issue3428_sformat_byte_array.sv"
