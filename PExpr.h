@@ -396,7 +396,13 @@ class PEMatches : public PExpr {
        * predicate chain, e.g. the `y' of `y &&& v matches ... ? n : -1'.
        * It is evaluated before the match, in the enclosing scope. */
       void set_prefix(PExpr*prefix) { prefix_ = prefix; }
-      PExpr* prefix() const { return prefix_; }
+            PExpr*prefix() const { return prefix_; }
+
+      /* For a pattern subject that is an arbitrary expression, the subject
+         is evaluated once into this temporary net.  The assignment expression
+         that performs that evaluation must be evaluated before the match. */
+      mutable NetNet*expr_subject_net_ = nullptr;
+      mutable NetExpr*expr_subject_capture_ = nullptr;
 
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,

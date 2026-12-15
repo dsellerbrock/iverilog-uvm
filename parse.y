@@ -14444,6 +14444,15 @@ pattern_expr_head
 	FILE_NAME(condition, @1);
 	$$ = condition;
       }
+  | expression K_matches match_pattern %prec COND_TAND_PREC
+      { pform_requires_sv(@2, "pattern-matching conditional expression");
+	PBlock*block = pform_pattern_push_scope(@1, $1, $3, true);
+	current_pattern_blocks.push(block);
+	pattern_scope_owners.insert(block);
+	PEMatches*condition = new PEMatches($1, $3, NetCase::EQ);
+	FILE_NAME(condition, @2);
+	$$ = condition;
+      }
   ;
 
 expression_opt

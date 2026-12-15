@@ -4328,6 +4328,16 @@ static int eval_object_sfunc(ivl_expr_t expr)
 	    return 0;
       }
 
+      if (strncmp(name, "$ivl_assign_expr$", 17) == 0) {
+	    ivl_expr_t lhs = ivl_expr_parm(expr, 0);
+	    ivl_expr_t rhs = ivl_expr_parm(expr, 1);
+	    ivl_signal_t sig = ivl_expr_signal(lhs);
+	    int errors = draw_eval_object(rhs);
+	    fprintf(vvp_out, "    %%dup/obj/ref; assignment expression value\n");
+	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
+	    return errors;
+      }
+
       if (!warned_non_queue) {
 	    fprintf(stderr, "%s:%u: warning: eval_object_sfunc: unsupported sfunc '%s'"
 		    " in object context; emitting null fallback"

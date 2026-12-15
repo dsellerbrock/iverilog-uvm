@@ -708,6 +708,7 @@ struct pattern_subject_t {
       NetNet*net = nullptr;
       ivl_type_t type = nullptr;
       bool use_object_tag = false;
+      NetExpr*capture = nullptr;
 };
 
 static NetNet* pattern_temporary_(const LineInfo&loc, NetScope*scope,
@@ -758,15 +759,60 @@ static bool capture_pattern_subject_(const LineInfo*loc, PExpr*subject,
 
 static bool resolve_pattern_subject_(const LineInfo*loc, PExpr*subject,
                                      Design*des, NetScope*scope,
-                                     pattern_subject_t&result)
+                                     pattern_subject_t&result,
+                                     const PEMatches*matches = nullptr)
 {
       const PEIdent*ident = dynamic_cast<const PEIdent*>(subject);
       if (!ident || ident->leading_type_args()) {
-            cerr << loc->get_fileline() << ": sorry: pattern matching "
-                 << "currently requires an identifier-valued subject; "
-                 << "the expression was not evaluated or matched." << endl;
-            des->errors += 1;
-            return false;
+            if (!matches) {
+                  cerr << loc->get_fileline() << ": sorry: pattern matching "
+                       << "currently requires an identifier-valued subject; "
+                       << "the expression was not evaluated or matched." << endl;
+                  des->errors += 1;
+                  return false;
+            }
+
+            if (matches->expr_subject_net_) {
+                  result.net = matches->expr_subject_net_;
+                  result.type = matches->expr_subject_net_->net_type();
+                  result.use_object_tag = true;
+                  result.capture = matches->expr_subject_capture_;
+                  return result.type != nullptr;
+            }
+
+            PExpr::width_mode_t mode = PExpr::SIZED;
+            subject->test_width(des, scope, mode);
+            NetExpr*value = subject->elaborate_expr(
+                  des, scope, subject->expr_width(), PExpr::NO_FLAGS);
+            if (!value)
+                  return false;
+
+            ivl_type_t type = pattern_subject_type(*value);
+            if (!type) {
+                  cerr << loc->get_fileline()
+                       << ": error: Unable to determine the type of the "
+                          "pattern-matching subject expression." << endl;
+                  des->errors += 1;
+                  delete value;
+                  return false;
+            }
+
+            NetNet*net = pattern_temporary_(*loc, scope, type);
+            NetEAssignExpr*save = new NetEAssignExpr(
+                  "$ivl_assign_expr$=", net->data_type(),
+                  net->vector_width(), false);
+            save->set_line(*loc);
+            save->cast_signed(value->has_sign());
+            save->parm(0, new NetESignal(net));
+            save->parm(1, value);
+
+            matches->expr_subject_net_ = net;
+            matches->expr_subject_capture_ = save;
+            result.net = net;
+            result.type = type;
+            result.use_object_tag = true;
+            result.capture = save;
+            return true;
       }
 
       symbol_search_results search;
@@ -1145,16 +1191,23 @@ static NetExpr* elaborate_pattern_match_(const LineInfo*loc,
                                      des, scope);
 }
 
-static NetExpr* elaborate_pattern_match_(const LineInfo*loc, PExpr*subject_expr,
+static NetExpr* elaborate_pattern_match_(const LineInfo*loc,
+                                         const PEMatches*matches,
+                                         PExpr*subject_expr,
                                          const PMatchPattern*pattern,
                                          NetCase::TYPE case_type,
                                          Design*des, NetScope*scope)
 {
       pattern_subject_t subject;
-      if (!resolve_pattern_subject_(loc, subject_expr, des, scope, subject))
+      if (!resolve_pattern_subject_(loc, subject_expr, des, scope, subject,
+                                    matches))
             return nullptr;
-      return elaborate_pattern_match_(loc, subject, pattern, case_type,
-                                     des, scope);
+      NetExpr*match = elaborate_pattern_match_(loc, subject, pattern, case_type,
+                                             des, scope);
+      if (subject.capture && match)
+            match = condition_reduce(new NetEBLogic('a', subject.capture,
+                                                  match));
+      return match;
 }
 
 struct pattern_capture_t {
@@ -1244,7 +1297,7 @@ NetExpr* elaborate_pattern_expression_capture(const PEMatches*matches,
 
       pattern_subject_t subject;
       if (!resolve_pattern_subject_(matches, matches->subject(), des, scope,
-                                    subject))
+                                    subject, matches))
             return nullptr;
 
       NetExpr*result = nullptr;
@@ -18826,7 +18879,7 @@ NetExpr* PEMatches::elaborate_expr(Design*des, NetScope*scope,
             des->errors += 1;
             return nullptr;
       }
-      return elaborate_pattern_match_(this, subject_, pattern_, case_type_,
+      return elaborate_pattern_match_(this, this, subject_, pattern_, case_type_,
                                       des, scope);
 }
 
