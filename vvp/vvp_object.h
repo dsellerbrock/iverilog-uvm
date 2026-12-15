@@ -53,7 +53,9 @@ enum vvp_container_layout_kind_t {
 enum vvp_fixed_leaf_kind_t {
       VVP_FIXED_BOOL,
       VVP_FIXED_LOGIC,
-      VVP_FIXED_OBJECT
+      VVP_FIXED_OBJECT,
+      VVP_FIXED_REAL,
+      VVP_FIXED_STRING
 };
 
 struct vvp_assoc_layout_t {

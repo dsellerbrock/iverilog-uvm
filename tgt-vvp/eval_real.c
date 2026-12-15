@@ -380,6 +380,20 @@ static void draw_select_real(ivl_expr_t expr)
 	    }
       }
 
+	/* A map value selected from an associative fixed array of real rows
+	   (m[key][index]): load the row object, then read the typed word
+	   through the object-backed positional path. */
+      if (ivl_expr_type(sube) != IVL_EX_SIGNAL
+	  && fixed_uarray_expr_type_(sube)) {
+	    draw_eval_object(sube);
+	    if (shift)
+		  draw_eval_expr_into_integer(shift, 3);
+	    else
+		  fprintf(vvp_out, "    %%ix/load 3, 0, 0;\n");
+	    fprintf(vvp_out, "    %%load/qo/r; fixed real row element\n");
+	    return;
+      }
+
 	/* Assume the sub-expression is a signal */
       ivl_signal_t sig = ivl_expr_signal(sube);
       ivl_type_t net_type = ivl_signal_net_type(sig);

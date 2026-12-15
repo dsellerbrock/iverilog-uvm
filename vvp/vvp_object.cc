@@ -72,6 +72,12 @@ vvp_object_t vvp_make_fixed_array_value(
           case VVP_FIXED_OBJECT:
             array = new vvp_darray_object(count);
             break;
+          case VVP_FIXED_REAL:
+            array = new vvp_darray_real(count);
+            break;
+          case VVP_FIXED_STRING:
+            array = new vvp_darray_string(count);
+            break;
       }
       if (!array)
             return vvp_object_t();
@@ -112,6 +118,18 @@ void vvp_rebind_fixed_array_value(
                         const unsigned hi = static_cast<unsigned>(size-1-idx);
                         if (layout->fixed_leaf == VVP_FIXED_OBJECT) {
                               vvp_object_t a, b;
+                              array->get_word(lo, a);
+                              array->get_word(hi, b);
+                              array->set_word(lo, b);
+                              array->set_word(hi, a);
+                        } else if (layout->fixed_leaf == VVP_FIXED_REAL) {
+                              double a, b;
+                              array->get_word(lo, a);
+                              array->get_word(hi, b);
+                              array->set_word(lo, b);
+                              array->set_word(hi, a);
+                        } else if (layout->fixed_leaf == VVP_FIXED_STRING) {
+                              std::string a, b;
                               array->get_word(lo, a);
                               array->get_word(hi, b);
                               array->set_word(lo, b);
@@ -258,10 +276,14 @@ static bool parse_strict_container_layout_(
                   if (*cur == 'b') fixed_leaf = VVP_FIXED_BOOL;
                   else if (*cur == 'v') fixed_leaf = VVP_FIXED_LOGIC;
                   else if (*cur == 'o') fixed_leaf = VVP_FIXED_OBJECT;
+                  else if (*cur == 'r') fixed_leaf = VVP_FIXED_REAL;
+                  else if (*cur == 's') fixed_leaf = VVP_FIXED_STRING;
                   else return false;
                   ++cur;
                   uint64_t width = 0;
-                  if (fixed_leaf == VVP_FIXED_OBJECT) {
+                  if (fixed_leaf == VVP_FIXED_OBJECT
+                      || fixed_leaf == VVP_FIXED_REAL
+                      || fixed_leaf == VVP_FIXED_STRING) {
                         if (*cur) return false;
                   } else if (!parse_layout_uint64_(cur, width)
                              || width == 0 || width > UINT_MAX || *cur) {

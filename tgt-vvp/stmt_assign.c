@@ -4043,9 +4043,8 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       if (!type_is_fixed_uarray_property_(element_type)
 	  || ivl_type_packed_dimensions(element_type) != 1)
 	    return 0;
-      /* The fixed-child layout can bind vector and object words. */
-      ivl_variable_type_t leaf = ivl_type_base(ivl_type_element(element_type));
-      return leaf == IVL_VT_REAL || leaf == IVL_VT_STRING ? 0 : element_type;
+      /* The fixed-child layout binds vector, object, real and string words. */
+      return element_type;
 }
 
 /* Build the replacement privately. Only a valid builder remains on the

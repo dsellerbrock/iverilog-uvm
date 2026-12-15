@@ -235,6 +235,20 @@ static void string_ex_select(ivl_expr_t expr)
 	    }
       }
 
+      /* A map value selected from an associative fixed array of string
+	 rows (m[key][index]): load the row object, then read the typed
+	 string word through the object-backed positional path. */
+      if (ivl_expr_type(sube) != IVL_EX_SIGNAL
+	  && fixed_uarray_expr_type_(sube)) {
+	    draw_eval_object(sube);
+	    if (shift)
+		  draw_eval_expr_into_integer(shift, 3);
+	    else
+		  fprintf(vvp_out, "    %%ix/load 3, 0, 0;\n");
+	    fprintf(vvp_out, "    %%load/qo/str; fixed string row element\n");
+	    return;
+      }
+
       if (ivl_expr_type(sube) != IVL_EX_SIGNAL &&
 	  ivl_expr_type(sube) != IVL_EX_ARRAY &&
 	  ivl_expr_type(sube) != IVL_EX_PROPERTY) {
