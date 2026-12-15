@@ -1214,7 +1214,7 @@ static void draw_property_vec4(ivl_expr_t expr)
 	    fprintf(vvp_out, "    %%prop/obj %u, 0; eval_assoc_property\n", pidx);
             key_kind = draw_eval_assoc_key_(idx_expr, 0);
 	    fprintf(vvp_out, "    %%aa/load/v/%s %u;\n", key_kind, ivl_expr_width(expr));
-	    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+	    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 		  fprintf(vvp_out, "    %%cast2;\n");
 	    fprintf(vvp_out, "    %%pop/obj 2, 0;\n");
 	      } else if (idx_expr && declared_prop_type
@@ -1432,7 +1432,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 			draw_eval_object(subexpr);
 			draw_eval_string(base);
 			fprintf(vvp_out, "    %%aa/load/v/str %u;\n", wid);
-			if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+			if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			      fprintf(vvp_out, "    %%cast2;\n");
 			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 			return;
@@ -1441,7 +1441,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 			draw_eval_object(subexpr);
 			draw_eval_object(base);
 			fprintf(vvp_out, "    %%aa/load/v/obj %u;\n", wid);
-			if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+			if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			      fprintf(vvp_out, "    %%cast2;\n");
 			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 			return;
@@ -1451,7 +1451,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 		  draw_eval_object(subexpr);
 		  draw_eval_vec4(base);
 		  fprintf(vvp_out, "    %%aa/load/v/v %u;\n", wid);
-		  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+		  if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			fprintf(vvp_out, "    %%cast2;\n");
 		  fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 		  return;
@@ -1487,7 +1487,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 		  draw_eval_object(subexpr);
 		  key_kind = draw_eval_assoc_key_(base, 0);
 		  fprintf(vvp_out, "    %%aa/load/v/%s %u;\n", key_kind, wid);
-		  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+		  if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			fprintf(vvp_out, "    %%cast2;\n");
 		  fprintf(vvp_out,
 			  "    %%pop/obj 1, 0; fixed outer map receiver\n");
@@ -1510,7 +1510,7 @@ static void draw_select_vec4(ivl_expr_t expr)
                 && expr_is_object_assoc_key_(base)) {
                   draw_eval_object(base);
                   fprintf(vvp_out, "    %%aa/load/sig/v/obj v%p_0, %u;\n", sig, wid);
-                  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+                  if (ivl_expr_value(expr) == IVL_VT_BOOL)
                         fprintf(vvp_out, "    %%cast2;\n");
                   return;
             }
@@ -1520,7 +1520,7 @@ static void draw_select_vec4(ivl_expr_t expr)
                   draw_eval_string(base);
                   fprintf(vvp_out, "    %%load/obj v%p_0;\n", sig);
                   fprintf(vvp_out, "    %%aa/load/v/str %u;\n", wid);
-                  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+                  if (ivl_expr_value(expr) == IVL_VT_BOOL)
                         fprintf(vvp_out, "    %%cast2;\n");
                   fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
                   return;
@@ -1538,7 +1538,7 @@ static void draw_select_vec4(ivl_expr_t expr)
                   draw_eval_vec4(base);
                   fprintf(vvp_out, "    %%load/obj v%p_0;\n", sig);
                   fprintf(vvp_out, "    %%aa/load/v/v %u;\n", wid);
-                  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+                  if (ivl_expr_value(expr) == IVL_VT_BOOL)
                         fprintf(vvp_out, "    %%cast2;\n");
                   fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
                   return;
