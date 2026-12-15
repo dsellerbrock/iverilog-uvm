@@ -1375,6 +1375,46 @@ class __vpiNettypeDecl : public __vpiHandle {
  * 37.49, 1800-2023 37.51). It has no simulation storage; VPI observes its
  * identity, name, full name and owning scope.
  */
+class __vpiPropertyFormalDecl : public __vpiHandle {
+    public:
+      __vpiPropertyFormalDecl(vpiHandle parent, __vpiScope*scope,
+			      const char*name, int direction,
+			      const std::string&parent_full)
+      : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
+	 direction_(direction), parent_full_(parent_full) { }
+      int get_type_code(void) const override { return vpiPropFormalDecl; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiDirection) return direction_;
+	    return __vpiHandle::vpi_get(code);
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = !parent_full_.empty()
+			? parent_full_
+			: (scope_ ? scope_->vpi_get_str(vpiFullName) : "");
+		  if (!path.empty()) path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+      const char*name_;
+      int direction_;
+      std::string parent_full_;
+};
+
 class __vpiPropertyDecl : public __vpiHandle {
     public:
       __vpiPropertyDecl(__vpiScope*scope, const char*name,
@@ -1405,11 +1445,22 @@ class __vpiPropertyDecl : public __vpiHandle {
 	    if (code == vpiScope) return scope_;
 	    return __vpiHandle::vpi_handle(code);
       }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiPropFormalDecl || formal_decls_.empty()) return 0;
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(formal_decls_.size(), sizeof(vpiHandle)));
+	    for (size_t idx = 0 ; idx < formal_decls_.size() ; idx += 1)
+		  args[idx] = formal_decls_[idx];
+	    return vpip_make_iterator(formal_decls_.size(), args, true);
+      }
+      void add_formal(vpiHandle formal) { formal_decls_.push_back(formal); }
     private:
       __vpiScope*scope_;
       const char*name_;
       vpiHandle parent_;
       std::string parent_full_;
+      std::vector<vpiHandle> formal_decls_;
 };
 
 void compile_property_decl(char*name)
@@ -1417,6 +1468,23 @@ void compile_property_decl(char*name)
       __vpiScope*scope = vpip_peek_current_scope();
       assert(scope);
       vpip_attach_to_current_scope(new __vpiPropertyDecl(scope, name));
+      delete[] name;
+}
+
+void compile_property_formal_decl(char*name, int direction)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      __vpiPropertyDecl*owner = nullptr;
+      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+	    owner = dynamic_cast<__vpiPropertyDecl*>(scope->intern[idx]);
+	    if (owner) break;
+      }
+      if (owner && direction == vpiInput && name && *name) {
+	    const char*prop_full = owner->vpi_get_str(vpiFullName);
+	    owner->add_formal(new __vpiPropertyFormalDecl(
+		  owner, scope, name, direction, prop_full ? prop_full : ""));
+      }
       delete[] name;
 }
 

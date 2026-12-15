@@ -13632,8 +13632,11 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 	   inside a clocking block stays in that block's namespace. */
       if (pform_cur_clocking && pform_cur_clocking_owner)
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope)
+      else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
+	    lexical_scope->property_decl_formals.push_back(
+		  std::vector<perm_string>());
+      }
 }
 
 static void sva_declare_property_sequence_(const struct vlltype&loc,
@@ -13944,8 +13947,13 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       sva_rec_note_decl_(loc, use_name, negs);
       if (pform_cur_clocking && pform_cur_clocking_owner)
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope)
+      else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
+	    std::vector<perm_string> formal_names;
+	    for (const sva_property_formal_t&formal : rec.formals)
+		  formal_names.push_back(formal.name);
+	    lexical_scope->property_decl_formals.push_back(formal_names);
+      }
       delete formals;
 }
 

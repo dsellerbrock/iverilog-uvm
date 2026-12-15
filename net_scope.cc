@@ -271,10 +271,19 @@ void NetScope::add_imports(const map<perm_string,PPackage*>*imports)
       clear_lookup_caches_(true, true);
 }
 
-void NetScope::add_property_decls(const std::vector<perm_string>*names)
+void NetScope::add_property_decls(
+      const std::vector<perm_string>*names,
+      const std::vector<std::vector<perm_string> >*formals)
 {
-      if (!names->empty())
-	    property_decls_ = *names;
+      if (names->empty()) return;
+      property_decls_ = *names;
+      property_decl_formals_.assign(names->size(),
+				    std::vector<perm_string>());
+      if (!formals) return;
+      const size_t count = formals->size() < names->size()
+	    ? formals->size() : names->size();
+      for (size_t idx = 0 ; idx < count ; idx += 1)
+	    property_decl_formals_[idx] = (*formals)[idx];
 }
 
 void NetScope::add_class_method(perm_string name, bool is_task, bool is_static)

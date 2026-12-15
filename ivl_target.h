@@ -2184,7 +2184,16 @@ extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
  */
 extern unsigned        ivl_scope_property_decl_count(ivl_scope_t net);
 extern const char*     ivl_scope_property_decl_name(ivl_scope_t net,
-						     unsigned idx);
+						       unsigned idx);
+extern unsigned        ivl_scope_property_decl_formal_count(ivl_scope_t net,
+							  unsigned idx);
+extern const char*     ivl_scope_property_decl_formal_name(ivl_scope_t net,
+							 unsigned idx,
+							 unsigned formal_idx);
+extern int             ivl_scope_property_decl_formal_direction(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
 
 /*
  * ivl_scope_clocking_decl_count

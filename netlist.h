@@ -1452,11 +1452,25 @@ class NetScope : public Definitions, public Attrib {
       void add_imports(const std::map<perm_string,PPackage*>*imports);
 	/* Concurrent property declarations belong to the scope for VPI
 	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
-      void add_property_decls(const std::vector<perm_string>*names);
+      void add_property_decls(
+	    const std::vector<perm_string>*names,
+	    const std::vector<std::vector<perm_string> >*formals = nullptr);
       unsigned property_decl_count() const
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
 	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
+      unsigned property_decl_formal_count(unsigned idx) const
+	{ return idx < property_decl_formals_.size()
+		  ? property_decl_formals_[idx].size() : 0; }
+      const char*property_decl_formal_name(unsigned idx,
+						 unsigned formal_idx) const
+	{ return idx < property_decl_formals_.size()
+			&& formal_idx < property_decl_formals_[idx].size()
+		  ? property_decl_formals_[idx][formal_idx].str() : 0; }
+      int property_decl_formal_direction(unsigned idx,
+						 unsigned formal_idx) const
+	{ return idx < property_decl_formals_.size()
+			&& formal_idx < property_decl_formals_[idx].size() ? 1 : 0; }
 	/* Clocking block declarations belong to the scope for VPI
 	   (vpiClockingBlock; IEEE 1800-2017 37.46, 2023 37.48). An unnamed
 	   declaration has no public name but is still counted and iterable. */
@@ -2193,6 +2207,7 @@ class NetScope : public Definitions, public Attrib {
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
       std::vector<perm_string> property_decls_;
+      std::vector<std::vector<perm_string> > property_decl_formals_;
       std::vector<clocking_decl_t> clocking_decls_;
 
       std::map<perm_string,typedef_t*>typedefs_;

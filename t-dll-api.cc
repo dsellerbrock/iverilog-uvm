@@ -3050,6 +3050,27 @@ extern "C" const char* ivl_scope_property_decl_name(ivl_scope_t net,
       return net->net_->property_decl_name(idx);
 }
 
+extern "C" unsigned ivl_scope_property_decl_formal_count(
+      ivl_scope_t net, unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_count(idx);
+}
+
+extern "C" const char* ivl_scope_property_decl_formal_name(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_name(idx, formal_idx);
+}
+
+extern "C" int ivl_scope_property_decl_formal_direction(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_direction(idx, formal_idx);
+}
+
 extern "C" unsigned ivl_scope_clocking_decl_count(ivl_scope_t net)
 {
       assert(net && net->net_);

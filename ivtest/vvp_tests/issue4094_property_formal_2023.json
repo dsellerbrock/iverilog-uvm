@@ -1,0 +1,19 @@
+{
+  "type": "normal",
+  "source": "issue4094_property_formal.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue4094_property_formal"
+  ],
+  "vpi-modules": [
+    "issue4094_property_formal_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue4094_property_formal.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

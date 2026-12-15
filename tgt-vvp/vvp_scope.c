@@ -4473,9 +4473,22 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	   (IEEE 1800-2017 37.49, 1800-2023 37.51). */
       for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
 	    const char*pname = ivl_scope_property_decl_name(net, idx);
-	    if (pname && *pname)
+	    if (pname && *pname) {
 		  fprintf(vvp_out, " .vpi_property_decl \"%s\";\n",
 			  vvp_mangle_name(pname));
+		  for (unsigned formal = 0
+				; formal < ivl_scope_property_decl_formal_count(net, idx)
+				; formal += 1) {
+			const char*fname = ivl_scope_property_decl_formal_name(
+			      net, idx, formal);
+			int direction = ivl_scope_property_decl_formal_direction(
+			      net, idx, formal);
+			if (fname)
+			      fprintf(vvp_out,
+				    " .vpi_property_formal_decl \"%s\" %d;\n",
+				    vvp_mangle_name(fname), direction);
+		  }
+	    }
       }
 
 	/* Clocking block declarations are scope-owned VPI objects
