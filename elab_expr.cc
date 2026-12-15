@@ -25286,16 +25286,22 @@ unsigned PEConcat::test_width_(Design*des, NetScope*scope, width_mode_t&,
 	 excluded from has_string_expr: literal-only concatenations retain their
 	 self-determined integral behavior. */
       bool has_string_expr = false;
+      for (size_t idx = 0; idx < parms_.size(); idx += 1)
+	    if (string_concat_contains_string_expr_(parms_[idx]))
+		  has_string_expr = true;
+
       const PExpr*bad_string_operand = nullptr;
       size_t bad_string_operand_idx = 0;
       for (size_t idx = 0; idx < parms_.size(); idx += 1) {
-	    if (string_concat_contains_string_expr_(parms_[idx]))
-		  has_string_expr = true;
-	    if (!bad_string_operand
-		&& !valid_string_concat_operand_(des, scope, parms_[idx])) {
-		  bad_string_operand = parms_[idx];
-		  bad_string_operand_idx = idx;
-	    }
+	    if (bad_string_operand)
+		  continue;
+	    bool is_integral = parms_[idx]->expr_type() == IVL_VT_BOOL
+			       || parms_[idx]->expr_type() == IVL_VT_LOGIC;
+	    if (valid_string_concat_operand_(des, scope, parms_[idx])
+		|| (has_string_expr && is_integral))
+	      continue;
+	    bad_string_operand = parms_[idx];
+	    bad_string_operand_idx = idx;
       }
       if (has_string_expr && bad_string_operand) {
 	    if (!string_operand_error_reported_) {
@@ -25327,10 +25333,13 @@ unsigned PEConcat::test_width_(Design*des, NetScope*scope, width_mode_t&,
 	    bool literal_only = true;
 	    bool has_string_literal = false;
 	    for (PExpr*operand : parms_) {
-		  if (valid_string_concat_operand_(des, scope, operand))
-			has_string_operand = true;
-		  else
-			all_valid = false;
+	      bool is_integral = operand->expr_type() == IVL_VT_BOOL
+				 || operand->expr_type() == IVL_VT_LOGIC;
+	      if (valid_string_concat_operand_(des, scope, operand)
+		  || (has_string_expr && is_integral))
+		has_string_operand = true;
+	      else
+		all_valid = false;
 		  if (!string_concat_literal_only_(operand,
 						   has_string_literal))
 			literal_only = false;
@@ -25979,8 +25988,11 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 
 	    for (size_t idx = 0; idx < parms_.size(); idx += 1) {
 		  PExpr*operand = parms_[idx];
+		  bool is_integral = operand->expr_type() == IVL_VT_BOOL
+				 || operand->expr_type() == IVL_VT_LOGIC;
 		  if (valid_string_concat_operand_(des, scope, operand)
-		      || (literal_only && has_string_literal))
+		      || (literal_only && has_string_literal)
+		      || (has_string_operand && is_integral))
 			continue;
 
 		  cerr << operand->get_fileline() << ": error: String "
