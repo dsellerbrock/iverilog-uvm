@@ -1200,6 +1200,8 @@ struct ivl_statement_s {
 		  ivl_expr_t condition;
 		  ivl_statement_t stmt;
 		  ivl_statement_t step;
+		  ivl_scope_t for_scope;
+		  bool source_for;
 	    } forloop_;
 
 	    struct { /* IVL_ST_FREE */

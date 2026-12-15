@@ -18425,6 +18425,10 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 		  continue;
 	    }
 
+	    if (is_vpi_for_scope() && nscope)
+		  if (NetForLoop*loop = dynamic_cast<NetForLoop*>(tmp))
+			loop->set_for_scope(nscope);
+
 	      // Empty parallel children still terminate a process and can
 	      // release join_any (IEEE 1800-2017/2023 9.3.2, Table 9-1).
 	    if (NetBlock*tbl = dynamic_cast<NetBlock*>(tmp))
@@ -34672,6 +34676,7 @@ NetProc* PForStatement::elaborate(Design*des, NetScope*scope) const
 
       NetForLoop*loop = new NetForLoop(sig, initial_expr, ce, sub, step);
       loop->set_line(*this);
+      loop->set_source_for();
       if (!initial_statement)
 	    return loop;
 

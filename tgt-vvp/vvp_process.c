@@ -9876,9 +9876,18 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             emit_vpi_stmt_tree_(ivl_stmt_wait_order_fail_stmt(stmt), id, owner, scope);
             break;
           case IVL_ST_FORLOOP:
+	  {
+            uint64_t body;
             emit_vpi_stmt_tree_(ivl_stmt_init_stmt(stmt), id, owner, scope);
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+            body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_step_stmt(stmt), id, owner, scope);
+            if (body && ivl_stmt_source_for(stmt))
+                  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+                          id, body);
+            if (body && ivl_stmt_for_scope(stmt))
+                  fprintf(vvp_out, "    .vpi_stmt_for_scope S_%p, %" PRIu64 ";\n",
+                          ivl_stmt_for_scope(stmt), body);
+          }
             break;
           case IVL_ST_ASSIGN:
           case IVL_ST_ASSIGN_NB:

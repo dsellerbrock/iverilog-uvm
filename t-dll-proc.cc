@@ -866,6 +866,9 @@ bool dll_target::proc_forloop(const NetForLoop*net)
       assert(stmt_cur_->type_ == IVL_ST_NONE);
       FILE_NAME(stmt_cur_, net);
       stmt_cur_->type_ = IVL_ST_FORLOOP;
+      stmt_cur_->u_.forloop_.source_for = net->is_source_for();
+      stmt_cur_->u_.forloop_.for_scope = net->for_scope()
+	    ? lookup_scope_(net->for_scope()) : nullptr;
 
       ivl_statement_t save_cur_ = stmt_cur_;
 

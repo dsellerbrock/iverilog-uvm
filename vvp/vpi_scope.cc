@@ -392,6 +392,9 @@ static vpiHandle scope_get_handle(int code, vpiHandle obj)
 	    if (rfp->get_type_code() == vpiTask
 		|| rfp->get_type_code() == vpiFunction)
 		  return rfp->statement_root;
+	    if (rfp->get_type_code() == vpiFor
+		|| rfp->get_type_code() == vpiForeachStmt)
+		  return rfp->loop_body;
 	    return 0;
 	  case vpiIndex:
 	    if (rfp->get_type_code() == vpiModule &&
@@ -746,6 +749,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 	  case vpiDoWhile:
 	  case vpiDelayControl:
 	  case vpiEventControl:
+	  case vpiFor:
 	    break;
 	  default:
 	    return false;
@@ -1885,6 +1889,7 @@ __vpiScope::__vpiScope(const char*nam, const char*tnam, bool auto_flag)
 : is_automatic_(auto_flag)
 {
       statement_root = 0;
+      loop_body = nullptr;
       name_ = vpip_name_string(nam);
       tname_ = vpip_name_string(tnam? tnam : "");
       has_module_array_index_ = false;
@@ -5732,6 +5737,48 @@ void compile_vpi_stmt_body(uint64_t owner, uint64_t body)
       if (node && child && node->attach_body(child)) return;
       yyerror("invalid .stmt_body metadata");
       compile_errors += 1;
+}
+
+bool __vpiScope::attach_loop_body(__vpiStmtNode*body)
+{
+      if (!body || loop_body || (get_type_code() != vpiFor
+				 && get_type_code() != vpiForeachStmt))
+	    return false;
+      loop_body = body;
+      return true;
+}
+
+class scope_loop_body_link : public resolv_list_s {
+    public:
+      scope_loop_body_link(char*label, __vpiStmtNode*body)
+      : resolv_list_s(label), body_(body) { }
+      bool resolve(bool last) override
+      {
+	    vpiHandle target = vvp_lookup_handle(label());
+	    if (!target && !last)
+		  return false;
+	    auto*scope = dynamic_cast<__vpiScope*>(target);
+	    if (!scope || !scope->attach_loop_body(body_)) {
+		  fprintf(stderr, "vvp: invalid .vpi_stmt_for_scope '%s'\n",
+			  label());
+		  compile_errors += 1;
+	    }
+	    return true;
+      }
+    private:
+      __vpiStmtNode*body_;
+};
+
+void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id)
+{
+      __vpiStmtNode*body = find_stmt_node_(body_id);
+      if (!body) {
+	    free(scope_label);
+	    yyerror("invalid .vpi_stmt_for_scope metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      resolv_submit(new scope_loop_body_link(scope_label, body));
 }
 
 void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr)

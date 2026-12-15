@@ -5218,6 +5218,20 @@ extern "C" int ivl_stmt_source_delay(ivl_statement_t net)
       }
 }
 
+extern "C" int ivl_stmt_source_for(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORLOOP) return 0;
+      return net->u_.forloop_.source_for ? 1 : 0;
+}
+
+extern "C" ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORLOOP) return 0;
+      return net->u_.forloop_.for_scope;
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);

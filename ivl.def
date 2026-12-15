@@ -484,6 +484,7 @@ ivl_stmt_evobj_is_handle
 ivl_stmt_evobj_slot
 ivl_stmt_file
 ivl_stmt_flow_control
+ivl_stmt_for_scope
 ivl_stmt_force_link_rval
 ivl_stmt_cassign_link_rval
 ivl_stmt_if_is_folded
@@ -512,6 +513,7 @@ ivl_stmt_rval
 ivl_stmt_sfunc_as_task
 ivl_stmt_source_delay
 ivl_stmt_source_event_control
+ivl_stmt_source_for
 ivl_stmt_source_wait
 ivl_stmt_step_stmt
 ivl_stmt_sub_stmt

@@ -5388,6 +5388,14 @@ class NetForLoop : public NetProc {
       bool emit_recurse_step(struct target_t*) const;
       bool emit_recurse_condition(struct expr_scan_t*) const;
 
+	/* True for source `for' syntax, false for generated array-copy and
+	   foreach loops. */
+      bool is_source_for() const { return source_for_; }
+      void set_source_for() { source_for_ = true; }
+	/* Scope introduced by a declaring `for' initializer, if any. */
+      const NetScope*for_scope() const { return for_scope_; }
+      void set_for_scope(NetScope*scope) { for_scope_ = scope; }
+
 	// synthesize as asynchronous logic, and return true.
       bool synth_async(Design*des, NetScope*scope,
 		       NexusSet&nex_map, NetBus&nex_out,
@@ -5400,6 +5408,8 @@ class NetForLoop : public NetProc {
       NetExpr*condition_;
       NetProc*statement_;
       NetProc*step_statement_;
+      bool source_for_ = false;
+      NetScope*for_scope_ = nullptr;
 };
 
 class NetFree   : public NetProc {

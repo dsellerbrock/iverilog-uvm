@@ -395,6 +395,9 @@ class __vpiScope : public __vpiHandle {
       std::vector<class __vpiHandle*> intern;
 	/* Source statement tree exposed by vpiStmt for tasks/functions. */
       vpiHandle statement_root;
+	/* Source loop body exposed by vpiStmt on a declaring for scope. */
+      class __vpiStmtNode*loop_body = nullptr;
+      bool attach_loop_body(class __vpiStmtNode*body);
       std::vector<vpiHandle> statement_nodes;
       std::map<uint64_t, vpiHandle> statement_node_by_id;
 	/* Set of types */

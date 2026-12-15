@@ -3037,6 +3037,11 @@ extern ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_init_stmt(ivl_statement_t net);
   /* IVL_ST_FORLOOP */
 extern ivl_statement_t ivl_stmt_step_stmt(ivl_statement_t net);
+  /* IVL_ST_FORLOOP: true for source `for' syntax, false for generated
+     array-copy and foreach loops. */
+extern int ivl_stmt_source_for(ivl_statement_t net);
+  /* IVL_ST_FORLOOP: scope introduced by a declaring `for' initializer. */
+extern ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net);
 
 
 /* SWITCHES

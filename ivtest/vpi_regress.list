@@ -372,3 +372,5 @@ issue3885_delay_control_2017 normal,-g2017,-s,top issue3885_delay_control.c issu
 issue3885_delay_control_2023 normal,-g2023,-s,top issue3885_delay_control.c issue3885_delay_control_2023.gold
 issue3886_event_control_2017 normal,-g2017,-s,top issue3886_event_control.c issue3886_event_control_2017.gold
 issue3886_event_control_2023 normal,-g2023,-s,top issue3886_event_control.c issue3886_event_control_2023.gold
+issue3884_for_loop_body_2017 normal,-g2017,-s,top issue3884_for_loop_body.c issue3884_for_loop_body_2017.gold
+issue3884_for_loop_body_2023 normal,-g2023,-s,top issue3884_for_loop_body.c issue3884_for_loop_body_2023.gold
