@@ -7472,3 +7472,5 @@ issue3428_sformat_byte_array_2017 normal,-g2017,-s,issue3428_sformat_byte_array 
 issue3428_sformat_byte_array_2023 normal,-g2023,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold
 issue4106_shortreal_conversions_2017 normal,-g2017,-s,shortreal_conversions_test ivltests
 issue4106_shortreal_conversions_2023 normal,-g2023,-s,shortreal_conversions_test ivltests
+issue4107_shortreal_structural_2017 normal,-g2017,-s,shortreal_structural_test ivltests
+issue4107_shortreal_structural_2023 normal,-g2023,-s,shortreal_structural_test ivltests

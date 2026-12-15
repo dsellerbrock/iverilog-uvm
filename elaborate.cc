@@ -10581,9 +10581,14 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 
 		  int context_width = -1;
 		  /* Leaf identifiers have no operands to size. Keep their declared
-		     width for port conversion diagnostics and implicit type checks. */
+		     width for port conversion diagnostics and implicit type checks.
+		     A shortreal destination uses a real conversion width, not the
+		     one-bit real port width, so integral actuals keep their value. */
 		  if (!pins_implicit[idx]
-		      && !dynamic_cast<const PEIdent*>(pins[idx])) {
+		      && !dynamic_cast<const PEIdent*>(pins[idx])
+		      && (prts.empty() ||
+			  prts[0]->net_type() != &netreal_t::type_shortreal)) {
+
 			if (check_array_width) {
 			      /* Keep an array actual's own width so the packed-actual
 			         mapper can distinguish broadcast from per-instance
@@ -10697,10 +10702,21 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 			                   prts_vector_width/instance.size());
 		  }
 		    // If we have a bit/vector signal driving a real port
-		    // then we convert the value to a real.
+		    // then we convert the value to a real. A shortreal
+		    // destination keeps its own binary32 conversion node.
 		  if ((sig->data_type() != IVL_VT_REAL ) &&
 		      !prts.empty() && (prts[0]->data_type() == IVL_VT_REAL )) {
-			sig = cast_to_real(des, scope, sig);
+			sig = (prts[0]->net_type() == &netreal_t::type_shortreal)
+			      ? cast_to_shortreal(des, scope, sig)
+			      : cast_to_real(des, scope, sig);
+		  }
+		    // A real actual driving a shortreal port is rounded at
+		    // the destination boundary, not on the shared actual net.
+		  if ((sig->data_type() == IVL_VT_REAL ) &&
+		      !prts.empty() &&
+		      (prts[0]->net_type() == &netreal_t::type_shortreal) &&
+		      (sig->net_type() != &netreal_t::type_shortreal)) {
+			sig = cast_to_shortreal(des, scope, sig);
 		  }
 		    // If we have a 4-state bit/vector signal driving a
 		    // 2-state port then we convert the value to 2-state.
