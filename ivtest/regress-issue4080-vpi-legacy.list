@@ -1,0 +1,3 @@
+# Static VPI port connections with variable bit and indexed part selects.
+issue4080_static_vpi_select_2017 normal,-g2017,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2017.gold
+issue4080_static_vpi_select_2023 normal,-g2023,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2023.gold

@@ -1087,6 +1087,20 @@ extern "C" ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net)
       return net->u_.select_.sel_type_;
 }
 
+extern "C" ivl_expr_t ivl_expr_select_source(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.src_;
+}
+
+extern "C" unsigned char ivl_expr_select_source_kind(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.src_kind_;
+}
+
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
 {
       assert(net);

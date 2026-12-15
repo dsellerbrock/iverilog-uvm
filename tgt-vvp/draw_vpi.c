@@ -290,15 +290,39 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	  case IVL_EX_SELECT: {
 	      /* A constant bit- or part-select of a vector signal, written in
 		 the signal's declared range (the offset here is canonical:
-		 0 is the LSB). Anything else is left undescribed. */
+		 0 is the LSB). A variable select keeps its source selector so
+		 VPI can report the written index or base expression. */
 	    ivl_expr_t base = ivl_expr_oper1(expr);
 	    ivl_expr_t off = ivl_expr_oper2(expr);
+	    ivl_expr_t src = ivl_expr_select_source(expr);
 	    ivl_signal_t sig;
 	    long msb, lsb, lo, hi, first;
 	    unsigned wid = ivl_expr_width(expr);
 	    if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL
-		|| ivl_expr_oper1(base) || !off || !wid
-		|| !number_is_immediate(off, 32, 0))
+		|| ivl_expr_oper1(base) || !off || !wid)
+		  return 0;
+	    if (src) {
+		  struct lazy_text_ s = {0, 0, 0};
+		  int sp;
+		  unsigned char sk = ivl_expr_select_source_kind(expr);
+		  sig = ivl_expr_signal(base);
+		  if (ivl_signal_packed_dimensions(sig) != 1) return 0;
+		  sp = lazy_decompile_(src, &s, 0);
+		  if (!sp || !s.buf) { free(s.buf); return 0; }
+		  lazy_puts_(t, ivl_signal_basename(sig));
+		  lazy_puts_(t, "[");
+		  lazy_puts_(t, s.buf);
+		  if (sk == 2) {
+			lazy_puts_(t, ivl_expr_sel_type(expr) == IVL_SEL_IDX_DOWN
+				   ? " -: " : " +: ");
+			snprintf(buf, sizeof buf, "%u", wid);
+			lazy_puts_(t, buf);
+		  }
+		  lazy_puts_(t, "]");
+		  free(s.buf);
+		  return 100;
+	    }
+	    if (!number_is_immediate(off, 32, 0))
 		  return 0;
 	    sig = ivl_expr_signal(base);
 	    if (ivl_signal_packed_dimensions(sig) != 1) return 0;
@@ -591,12 +615,30 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    type = LAZY_vpiSysFuncCall;
 	    break;
 	  case IVL_EX_SELECT: {
+	    ivl_expr_t src = ivl_expr_select_source(node);
+	    if (src) {
+		  unsigned char sk = ivl_expr_select_source_kind(node);
+		  ivl_signal_t sig = ivl_expr_signal(ivl_expr_oper1(node));
+		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
+		  ops[nops++] = strdup(buffer);
+		  buffer[0] = 0;
+		  ops[nops++] = draw_lazy_expr_mode_(src, LAZY_ARGUMENT);
+		  if (sk == 2) {
+			type = LAZY_vpiIndexedPartSelect;
+			op_type = ivl_expr_sel_type(node) == IVL_SEL_IDX_DOWN
+			      ? 2 /* vpiNegIndexed */ : 1 /* vpiPosIndexed */;
+			ops[nops++] = lazy_int_const_(ivl_expr_width(node));
+		  } else {
+			type = LAZY_vpiBitSelect;
+		  }
+		  break;
+	    }
 	    if (!described) {
 		  type = ivl_expr_width(node) == 1 ? LAZY_vpiBitSelect
 			: LAZY_vpiIndexedPartSelect;
 		  break;
 	    }
-	      /* The decompiler only describes a constant select of a whole
+	      /* The decompiler describes a constant select of a whole
 		 vector signal: its operands are the signal (vpiParent) and
 		 the declared index (vpiIndex) or bounds (vpiLeftRange,
 		 vpiRightRange), as written. */

@@ -286,6 +286,9 @@ NetESelect* NetESelect::dup_expr() const
 			     base_? base_->dup_expr() : 0,
 			     expr_width(), sel_type_);
       ivl_assert(*this, tmp);
+      if (source_select_)
+	    tmp->set_source_select(source_select_->dup_expr(),
+				   source_select_is_bit_);
       tmp->cast_signed(has_sign());
       tmp->set_line(*this);
       tmp->inherit_deferred_type_parameter_stub(*this);

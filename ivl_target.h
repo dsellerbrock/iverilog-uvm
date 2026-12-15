@@ -1163,6 +1163,10 @@ extern int         ivl_expr_union_active_member(ivl_expr_t net);
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */
 extern ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net);
+  /* Source selector before canonical normalization, or nil. kind is 1 for
+     a bit-select index and 2 for an indexed part-select base. */
+extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
+extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
   /* IVL_EX_PROPERTY */

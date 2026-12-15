@@ -773,6 +773,13 @@ void dll_target::expr_select(const NetESelect*net)
 
       ivl_expr_t base = expr_;
 
+      ivl_expr_t src = 0;
+      if (net->source_select()) {
+	    expr_ = 0;
+	    net->source_select()->expr_scan(this);
+	    src = expr_;
+      }
+
       expr_ = new struct ivl_expr_s();
 
       expr_->type_ = IVL_EX_SELECT;
@@ -786,6 +793,8 @@ void dll_target::expr_select(const NetESelect*net)
       expr_->u_.select_.sel_type_ = net->select_type();
       expr_->u_.select_.expr_ = expr;
       expr_->u_.select_.base_ = base;
+      expr_->u_.select_.src_ = src;
+      expr_->u_.select_.src_kind_ = src ? (net->source_select_is_bit() ? 1 : 2) : 0;
 }
 
 void dll_target::expr_sfunc(const NetESFunc*net)

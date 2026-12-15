@@ -33237,10 +33237,10 @@ static NetESelect* make_four_state_packed_select_(const PEIdent&ident,
       return res;
 }
 
-static NetExpr* make_packed_bit_select_(const PEIdent&ident,
-						NetExpr*source,
-						NetExpr*base,
-						ivl_select_type_t sel_type = IVL_SEL_OTHER)
+static NetESelect* make_packed_bit_select_(const PEIdent&ident,
+						  NetExpr*source,
+						  NetExpr*base,
+						  ivl_select_type_t sel_type = IVL_SEL_OTHER)
 {
       if (source->expr_type() != IVL_VT_BOOL)
 	    return make_four_state_packed_select_(ident, source, base, 1,
@@ -33719,10 +33719,12 @@ NetExpr* PEIdent::elaborate_expr_net_idx_up_(Design*des, NetScope*scope,
 
 	// Convert the non-constant part select index expression into
 	// an expression that returns a canonical base.
+      NetExpr*src_base = base->dup_expr();
       base = normalize_variable_part_base(prefix_indices, base, net->sig(), wid, true);
 
       NetESelect*ss = make_four_state_packed_select_(*this, net, base, wid,
 							IVL_SEL_IDX_UP);
+      ss->set_source_select(src_base, false);
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate part "
@@ -33907,10 +33909,12 @@ NetExpr* PEIdent::elaborate_expr_net_idx_do_(Design*des, NetScope*scope,
 
 	// Convert the non-constant part select index expression into
 	// an expression that returns a canonical base.
+      NetExpr*src_base = base->dup_expr();
       base = normalize_variable_part_base(prefix_indices, base, net->sig(), wid, false);
 
       NetESelect*ss = make_four_state_packed_select_(*this, net, base, wid,
 							IVL_SEL_IDX_DOWN);
+      ss->set_source_select(src_base, false);
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate part "
@@ -34263,9 +34267,12 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	// complicated task because we need to generate
 	// expressions to convert calculated bit select
 	// values to canonical values that are used internally.
+      NetExpr*src_index = mux->dup_expr();
       mux = normalize_variable_bit_base(prefix_indices, mux, net->sig());
 
-      return make_packed_bit_select_(*this, net, mux);
+      NetESelect*res = make_packed_bit_select_(*this, net, mux);
+      res->set_source_select(src_index, true);
+      return res;
 }
 
 NetExpr* PEIdent::elaborate_expr_net_bit_last_(Design*, NetScope*,

@@ -606,7 +606,8 @@ NetNet* NetEProperty::resolve_interface_member_signal() const
 
 NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
                        ivl_select_type_t sel_type)
-: expr_(exp), base_(base), sel_type_(sel_type)
+: expr_(exp), base_(base), source_select_(0), source_select_is_bit_(false),
+  sel_type_(sel_type)
 {
       expr_width(wid);
       // IEEE 1800 6.16: a string character has signed byte type.
@@ -616,7 +617,8 @@ NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
 
 NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
                        ivl_type_t use_type, ivl_select_type_t sel_type)
-: NetExpr(use_type), expr_(exp), base_(base), sel_type_(sel_type)
+: NetExpr(use_type), expr_(exp), base_(base), source_select_(0),
+  source_select_is_bit_(false), sel_type_(sel_type)
 {
       expr_width(wid);
 }
@@ -625,6 +627,7 @@ NetESelect::~NetESelect()
 {
       delete expr_;
       delete base_;
+      delete source_select_;
 }
 
 const NetExpr*NetESelect::sub_expr() const

@@ -1089,6 +1089,8 @@ int __vpiLazyExpr::vpi_get(int code)
       switch (code) {
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
+	  case vpiIndexedPartSelectType:
+	    return type_ == vpiIndexedPartSelect ? op_type_ : vpiUndefined;
 	  case vpiSize:
 	    return (int)width_;
 	  case vpiSigned:
@@ -1106,21 +1108,27 @@ char* __vpiLazyExpr::vpi_get_str(int code)
 
 vpiHandle __vpiLazyExpr::vpi_handle(int code)
 {
-	/* A constant select carries its parent signal, then its declared
-	   index (37.58) or left and right bounds (37.59). */
+	/* A select carries its parent signal, then its declared index or
+	   bounds. An indexed part-select carries the source base and width
+	   expressions instead (37.59). */
       bool bit = type_ == vpiBitSelect && nops_ == 2;
       bool part = type_ == vpiPartSelect && nops_ == 3;
+      bool indexed = type_ == vpiIndexedPartSelect && nops_ == 3;
       switch (code) {
 	  case vpiScope:
 	    return scope_;
 	  case vpiParent:
-	    return bit || part ? ops_[0] : 0;
+	    return bit || part || indexed ? ops_[0] : 0;
 	  case vpiIndex:
 	    return bit ? ops_[1] : 0;
 	  case vpiLeftRange:
 	    return part ? ops_[1] : 0;
 	  case vpiRightRange:
 	    return part ? ops_[2] : 0;
+	  case vpiBaseExpr:
+	    return indexed ? ops_[1] : 0;
+	  case vpiWidthExpr:
+	    return indexed ? ops_[2] : 0;
 	  default:
 	    return 0;
       }
