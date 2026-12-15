@@ -5532,6 +5532,7 @@ sv_constraint_rand_real_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_r
 sv_constraint_rand_real_dist_points_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_rand_real_dist_points_2023.gold
 sv_constraint_rand_real_2017_fail CE,-g2017,-s,test ivltests gold=sv_constraint_rand_real_2017_fail.gold
 issue2563_rand_real_negative_2023 normal,-g2023,-s,test ivltests gold=issue2563_rand_real_negative.gold
+issue3540_rand_shortreal normal,-g2023,-s,tb ivltests gold=issue3540_rand_shortreal.gold
 sv_constraint_rand_real_randc_2023_fail CE,-g2023,-s,test ivltests gold=sv_constraint_rand_real_randc_2023_fail.gold
 sv_constraint_solve_before_fixed_array_neg CE,-g2017,-s,top ivltests gold=sv_constraint_solve_before_fixed_array_neg.gold
 sv_constraint_solve_before_fixed_array_neg_2023 CE,-g2023,-s,top ivltests gold=sv_constraint_solve_before_fixed_array_neg.gold
@@ -5560,6 +5561,9 @@ sv_assoc_queue_pop_invalid CE,-g2017,-s,test ivltests gold=sv_assoc_queue_pop_in
 sv_assoc_queue_pop_invalid_2023 CE,-g2023,-s,test ivltests gold=sv_assoc_queue_pop_invalid.gold
 sv_assoc_find_index_2017 normal,-g2017,-I./ivltests,-ssv_assoc_find_index ivltests gold=sv_assoc_find_index.gold
 sv_assoc_find_index_2023 normal,-g2023,-I./ivltests,-ssv_assoc_find_index ivltests gold=sv_assoc_find_index_2023.gold
+sv_assoc_struct_elem normal,-g2012,-I./ivltests,-ssv_assoc_struct_elem ivltests gold=sv_assoc_struct_elem.gold
+sv_assoc_struct_elem_2017 normal,-g2017,-I./ivltests,-ssv_assoc_struct_elem ivltests gold=sv_assoc_struct_elem.gold
+sv_assoc_struct_elem_2023 normal,-g2023,-I./ivltests,-ssv_assoc_struct_elem ivltests gold=sv_assoc_struct_elem.gold
 sv_assoc_find_first_index_2017 normal,-g2017,-I./ivltests,-ssv_assoc_find_first_index ivltests gold=sv_assoc_find_first_index.gold
 sv_assoc_find_first_index_2023 normal,-g2023,-I./ivltests,-ssv_assoc_find_first_index ivltests gold=sv_assoc_find_first_index.gold
 sv_assoc_find_last_index_2017 normal,-g2017,-I./ivltests,-ssv_assoc_find_last_index ivltests gold=sv_assoc_find_last_index.gold
@@ -7464,3 +7468,5 @@ issue4520_string_case_equality_2017 normal,-g2017,-s,issue4520_string_case_equal
 issue4520_string_case_equality_2023 normal,-g2023,-s,issue4520_string_case_equality ivltests
 issue3649_force_rhs_operator_2017 normal,-g2017,-s,issue3649_force_rhs_operator ivltests
 issue3649_force_rhs_operator_2023 normal,-g2023,-s,issue3649_force_rhs_operator ivltests
+issue3428_sformat_byte_array_2017 normal,-g2017,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold
+issue3428_sformat_byte_array_2023 normal,-g2023,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold

@@ -1431,6 +1431,9 @@ static void ref_elem_read_(const ref_aa_slot*slot, vvp_vector4_t&value)
       else if (vvp_assoc_element_ref*assoc_cell =
                      slot->obj.peek<vvp_assoc_element_ref>())
             assoc_cell->get_value(value);
+      else
+            value = vvp_vector4_t(value.size(),
+                  slot->two_state ? BIT4_0 : BIT4_X);
 }
 
 static void ref_elem_read_(const ref_aa_slot*slot, double&value)
@@ -1441,6 +1444,8 @@ static void ref_elem_read_(const ref_aa_slot*slot, double&value)
       else if (vvp_assoc_element_ref*assoc_cell =
                      slot->obj.peek<vvp_assoc_element_ref>())
             assoc_cell->get_value(value);
+      else
+            value = 0.0;
 }
 
 static void ref_elem_read_(const ref_aa_slot*slot, std::string&value)
@@ -1451,6 +1456,8 @@ static void ref_elem_read_(const ref_aa_slot*slot, std::string&value)
       else if (vvp_assoc_element_ref*assoc_cell =
                      slot->obj.peek<vvp_assoc_element_ref>())
             assoc_cell->get_value(value);
+      else
+            value.clear();
 }
 
 static void ref_elem_read_(const ref_aa_slot*slot, vvp_object_t&value)
@@ -1461,6 +1468,8 @@ static void ref_elem_read_(const ref_aa_slot*slot, vvp_object_t&value)
       else if (vvp_assoc_element_ref*assoc_cell =
                      slot->obj.peek<vvp_assoc_element_ref>())
             assoc_cell->get_value(value);
+      else
+            value = vvp_object_t();
 }
 
 static bool ref_inside_write_vec4_(ref_aa_slot*slot,

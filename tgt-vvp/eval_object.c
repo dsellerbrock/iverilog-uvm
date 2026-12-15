@@ -2012,6 +2012,7 @@ static int unique_runtime_type_supported_(ivl_type_t type)
 	  case IVL_VT_REAL:
 	  case IVL_VT_STRING:
 	  case IVL_VT_CLASS:
+	  case IVL_VT_NO_TYPE:
 	    return 1;
 	  default:
 	    return 0;
@@ -2045,6 +2046,11 @@ static int draw_unique_store_signal_(ivl_expr_t value, ivl_signal_t sig,
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
 	    return errors;
 	  }
+	  case IVL_VT_NO_TYPE: {
+	    int errors = draw_eval_object(value);
+	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
+	    return errors;
+	  }
 	  default:
 	    return 1;
       }
@@ -2074,6 +2080,11 @@ static int draw_unique_append_queue_(ivl_expr_t value, ivl_signal_t queue_sig,
 	    fprintf(vvp_out, "    %%store/qb/str v%p_0, 5;\n", queue_sig);
 	    return 0;
 	  case IVL_VT_CLASS: {
+	    int errors = draw_eval_object(value);
+	    fprintf(vvp_out, "    %%store/qb/obj v%p_0, 5;\n", queue_sig);
+	    return errors;
+	  }
+	  case IVL_VT_NO_TYPE: {
 	    int errors = draw_eval_object(value);
 	    fprintf(vvp_out, "    %%store/qb/obj v%p_0, 5;\n", queue_sig);
 	    return errors;

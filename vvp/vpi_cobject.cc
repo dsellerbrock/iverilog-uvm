@@ -1987,7 +1987,7 @@ static bool vinterface_property_element_index_(vpiHandle index, size_t&elem)
    type's default and writes are dropped. */
 static bool cobject_property_element_(vvp_cobject*cobj, size_t pid,
                                       vpiHandle index, size_t&elem,
-                                      vvp_darray*&dar)
+                                      vvp_darray*&dar, bool writing = false)
 {
       const std::string&kind = cobj->get_defn()->property_base_type(pid);
       uint64_t size;
@@ -2007,8 +2007,15 @@ static bool cobject_property_element_(vvp_cobject*cobj, size_t pid,
       s_vpi_value iv;
       iv.format = vpiIntVal;
       ::vpi_get_value(index, &iv);
-      if (iv.value.integer < 0 || (uint64_t)iv.value.integer >= size)
+      if (iv.value.integer < 0)
             return false;
+      if (writing && !kind.empty() && kind[0] == 'Q') {
+            if ((uint64_t)iv.value.integer > size)
+                  return false;
+      } else {
+            if ((uint64_t)iv.value.integer >= size)
+                  return false;
+      }
       elem = (size_t)iv.value.integer;
       return true;
 }
@@ -2166,10 +2173,17 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                   if (!index_)
                         cobj->set_string(prop_path_.back(), std::string(s));
                   else if (cobject_property_element_(cobj, prop_path_.back(),
-                                                     index_, elem, dar)) {
-                        if (dar)
-                              dar->set_word(elem, std::string(s));
-                        else
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, std::string(s), max_size);
+                              } else {
+                                    dar->set_word(elem, std::string(s));
+                              }
+                        } else
                               cobj->set_string(prop_path_.back(),
                                                std::string(s), elem);
                   }
@@ -2341,10 +2355,17 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                   if (!index_)
                         cobj->set_real(prop_path_.back(), v);
                   else if (cobject_property_element_(cobj, prop_path_.back(),
-                                                     index_, elem, dar)) {
-                        if (dar)
-                              dar->set_word(elem, v);
-                        else
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, v, max_size);
+                              } else {
+                                    dar->set_word(elem, v);
+                              }
+                        } else
                               cobj->set_real(prop_path_.back(), v, elem);
                   }
             }
@@ -2502,10 +2523,17 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   if (!index_)
                         cobj->set_vec4(prop_path_.back(), value, 0);
                   else if (cobject_property_element_(cobj, prop_path_.back(),
-                                                     index_, elem, dar)) {
-                        if (dar)
-                              dar->set_word(elem, value);
-                        else
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, value, max_size);
+                              } else {
+                                    dar->set_word(elem, value);
+                              }
+                        } else
                               cobj->set_vec4(prop_path_.back(), value, elem);
                   }
             }

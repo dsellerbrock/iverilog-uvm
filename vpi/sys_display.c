@@ -1730,6 +1730,8 @@ static PLI_INT32 sys_display_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
 
 /* This implements the $sformatf, $display/$fdisplay
  * and the $write/$fwrite based tasks. */
+static char *format_obj_to_string(vpiHandle obj);
+
 static PLI_INT32 sys_display_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
 {
       vpiHandle callh, argv, scope;
@@ -1780,9 +1782,7 @@ static PLI_INT32 sys_display_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
       if (fd_mcd == 0) {
 	    unsigned int idx = 0;
 	    char *fmt;
-	    val.format = vpiStringVal;
-	    vpi_get_value(info.items[0], &val);
-	    fmt = strdup(val.value.str);
+	    fmt = format_obj_to_string(info.items[0]);
 	    size = get_format(&result, fmt, &info, &idx);
 	    free(fmt);
 	    if (strcmp(name, "$ivl_psprintf_trailing_empty") == 0
@@ -2384,9 +2384,9 @@ static PLI_INT32 sys_sformat_compiletf(ICARUS_VPI_CONST PLI_BYTE8 *name)
     return 0;
   }
   type = vpi_get(vpiType, arg);
-  if (((type != vpiConstant && type != vpiParameter) ||
-      vpi_get(vpiConstType, arg) != vpiStringConst) &&
-      type != vpiReg && type != vpiStringVar) {
+  if (!is_string_obj(arg) &&
+      !((type == vpiConstant || type == vpiParameter) &&
+        vpi_get(vpiConstType, arg) == vpiStringConst)) {
     vpi_printf("ERROR:%s:%d: ", vpi_get_str(vpiFile, callh),
                (int)vpi_get(vpiLineNo, callh));
     vpi_printf("%s's second argument must be a string or a register.\n", name);
@@ -2403,20 +2403,109 @@ static PLI_INT32 sys_sformat_compiletf(ICARUS_VPI_CONST PLI_BYTE8 *name)
   return 0;
 }
 
+/* Convert a VPI object that represents a format string into a newly
+ * allocated C string. Handles ordinary string variables/registers and
+ * unpacked byte arrays (IEEE 1800-2017/2023 21.3.3), whose words are
+ * read as byte values. */
+static char *format_obj_to_string(vpiHandle obj)
+{
+  PLI_INT32 type = vpi_get(vpiType, obj);
+  if (type == vpiMemory || type == vpiRegArray || type == vpiNetArray
+      || type == vpiArray) {
+    /* Determine iteration bounds. */
+    int left = 0, right = 0, have_bounds = 0;
+    vpiHandle lb = vpi_handle(vpiLeftRange, obj);
+    vpiHandle rb = vpi_handle(vpiRightRange, obj);
+    if (lb && rb) {
+      s_vpi_value b;
+      b.format = vpiIntVal;
+      vpi_get_value(lb, &b);
+      left = b.value.integer;
+      b.format = vpiIntVal;
+      vpi_get_value(rb, &b);
+      right = b.value.integer;
+      have_bounds = 1;
+    }
+    size_t cap = 64, len = 0;
+    char *buf = malloc(cap);
+    if (!buf) return strdup("");
+    buf[0] = '\0';
+    int step = (left <= right) ? 1 : -1;
+    if (have_bounds) {
+      for (int idx = left; ; idx += step) {
+        vpiHandle word = vpi_handle_by_index(obj, idx);
+        if (!word) break;
+        s_vpi_value v;
+        v.format = vpiIntVal;
+        vpi_get_value(word, &v);
+        char c = (char)v.value.integer;
+        if (len + 2 > cap) {
+          cap *= 2;
+          char *nb = realloc(buf, cap);
+          if (!nb) break;
+          buf = nb;
+        }
+        buf[len++] = c;
+        buf[len] = '\0';
+        if (c == '\0') break;
+        if (idx == right) break;
+      }
+    } else {
+      vpiHandle iter = vpi_iterate(vpiMemoryWord, obj);
+      if (!iter) iter = vpi_iterate(vpiElement, obj);
+      if (iter) {
+        vpiHandle word;
+        word = vpi_scan(iter);
+        while (word) {
+          s_vpi_value v;
+          v.format = vpiIntVal;
+          vpi_get_value(word, &v);
+          char c = (char)v.value.integer;
+          if (len + 2 > cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap);
+            if (!nb) break;
+            buf = nb;
+          }
+          buf[len++] = c;
+          buf[len] = '\0';
+          if (c == '\0') break;
+          word = vpi_scan(iter);
+        }
+        vpi_free_object(iter);
+      }
+    }
+    if (len == 0) {
+      /* Fallback: try vpiStringVal. */
+      s_vpi_value val;
+      val.format = vpiStringVal;
+      vpi_get_value(obj, &val);
+      if (val.value.str) {
+        free(buf);
+        return strdup(val.value.str);
+      }
+    }
+    return buf;
+  }
+
+  s_vpi_value val;
+  val.format = vpiStringVal;
+  vpi_get_value(obj, &val);
+  if (val.value.str) return strdup(val.value.str);
+  return strdup("");
+}
+
 static PLI_INT32 sys_sformat_calltf(ICARUS_VPI_CONST PLI_BYTE8 *name)
 {
   vpiHandle callh, argv, reg, scope;
   struct strobe_cb_info info;
-  s_vpi_value val;
   char *result, *fmt;
   unsigned int idx, size;
 
   callh = vpi_handle(vpiSysTfCall, 0);
   argv = vpi_iterate(vpiArgument, callh);
   reg = vpi_get(vpiType, callh) == vpiSysFuncCall ? 0 : vpi_scan(argv);
-  val.format = vpiStringVal;
-  vpi_get_value(vpi_scan(argv), &val);
-  fmt = strdup(val.value.str);
+  fmt = format_obj_to_string(vpi_scan(argv));
 
   scope = vpi_handle(vpiScope, callh);
   assert(scope);

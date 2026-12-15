@@ -246,6 +246,9 @@ unsigned is_string_obj(vpiHandle obj)
       case vpiIntVar:
       case vpiLongIntVar:
       case vpiMemoryWord:
+      case vpiMemory:
+      case vpiArray:
+      case vpiRegArray:
       case vpiNet:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
