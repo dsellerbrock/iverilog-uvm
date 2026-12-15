@@ -591,7 +591,8 @@ NetNet* cast_to_int4(Design*des, NetScope*scope, NetNet*src, unsigned wid)
 
 NetNet* cast_to_real(Design*des, NetScope*scope, NetNet*src)
 {
-      if (src->data_type() == IVL_VT_REAL)
+      if (src->data_type() == IVL_VT_REAL
+	  && src->net_type() != &netreal_t::type_shortreal)
 	    return src;
 
       const netvector_t*tmp_vec = new netvector_t(IVL_VT_REAL);
@@ -663,14 +664,17 @@ NetExpr* cast_to_int4(NetExpr*expr, unsigned width)
 
 NetExpr* cast_to_real(NetExpr*expr)
 {
-      if (expr->expr_type() == IVL_VT_REAL)
+      if (expr->expr_type() == IVL_VT_REAL
+	  && expr->net_type() != &netreal_t::type_shortreal)
 	    return expr;
 
       if (debug_elaborate)
 	    cerr << expr->get_fileline() << ": debug: "
 		 << "Cast expression to real." << endl;
 
-      NetECast*cast = new NetECast('r', expr, 1, true);
+      NetECast*cast = (expr->expr_type() == IVL_VT_REAL)
+	    ? new NetECast('r', expr, 1, true, &netreal_t::type_real)
+	    : new NetECast('r', expr, 1, true);
       cast->set_line(*expr);
       return cast;
 }

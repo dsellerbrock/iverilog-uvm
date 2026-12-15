@@ -30,6 +30,7 @@
 # include  "netvector.h"
 # include  "netparray.h"
 # include  "netstruct.h"
+# include  "netscalar.h"
 # include  "netmisc.h"
 # include  "PTask.h"
 # include  "ivl_assert.h"
@@ -47,34 +48,50 @@ static NetNet* convert_to_real_const(Design*des, NetScope*scope, const NetEConst
       return sig;
 }
 
+static bool expr_synth_is_shortreal_(const NetExpr*expr)
+{
+      return expr && expr->expr_type() == IVL_VT_REAL
+	    && expr->net_type() == &netreal_t::type_shortreal;
+}
+
+static bool expr_synth_common_is_shortreal_(const NetExpr*left,
+					     const NetExpr*right)
+{
+      const bool left_real = left && left->expr_type() == IVL_VT_REAL;
+      const bool right_real = right && right->expr_type() == IVL_VT_REAL;
+      if (!left_real && !right_real)
+	    return false;
+      if ((left_real && !expr_synth_is_shortreal_(left))
+	  || (right_real && !expr_synth_is_shortreal_(right)))
+	    return false;
+      return true;
+}
+
   /* Note that lsig, rsig and real_args are references. */
 static bool process_binary_args(Design*des, NetScope*scope, NetExpr*root,
 				NetExpr*left, NetExpr*right,
-				NetNet*&lsig, NetNet*&rsig, bool&real_args)
+				NetNet*&lsig, NetNet*&rsig, bool&real_args,
+				bool shortreal_args = false)
 {
       if (left->expr_type() == IVL_VT_REAL ||
           right->expr_type() == IVL_VT_REAL) {
 	    real_args = true;
 
-	      /* Convert the arguments to real. Handle the special
-	         cases of constants, which can be converted more directly. */
-	    if (left->expr_type() == IVL_VT_REAL) {
-		  lsig = left->synthesize(des, scope, root);
-	    } else if (const NetEConst*tmpc = dynamic_cast<NetEConst*> (left)) {
-		  lsig = convert_to_real_const(des, scope, tmpc);
-	    } else {
-		  NetNet*tmp = left->synthesize(des, scope, root);
-		  lsig = cast_to_real(des, scope, tmp);
-	    }
-
-	    if (right->expr_type() == IVL_VT_REAL) {
-		  rsig = right->synthesize(des, scope, root);
-	    } else if (const NetEConst*tmpc = dynamic_cast<NetEConst*> (right)) {
-		  rsig = convert_to_real_const(des, scope, tmpc);
-	    } else {
-		  NetNet*tmp = right->synthesize(des, scope, root);
-		  rsig = cast_to_real(des, scope, tmp);
-	    }
+	    auto synth_real_arg = [&](NetExpr*expr) -> NetNet* {
+		  if (shortreal_args) {
+			NetNet*sig = expr->synthesize(des, scope, root);
+			return sig ? cast_to_shortreal(des, scope, sig) : 0;
+		  }
+		  if (expr->expr_type() == IVL_VT_REAL)
+			return expr->synthesize(des, scope, root);
+		  if (const NetEConst*tmpc =
+			dynamic_cast<NetEConst*> (expr))
+			return convert_to_real_const(des, scope, tmpc);
+		  NetNet*tmp = expr->synthesize(des, scope, root);
+		  return tmp ? cast_to_real(des, scope, tmp) : 0;
+	    };
+	    lsig = synth_real_arg(left);
+	    rsig = synth_real_arg(right);
 
       } else {
             real_args = false;
@@ -392,11 +409,12 @@ NetNet* NetEBAdd::synthesize(Design*des, NetScope*scope, NetExpr*root)
       NetNet *lsig=0, *rsig=0;
       bool real_args=false;
       if (process_binary_args(des, scope, root, left_, right_, lsig, rsig,
-                              real_args)) {
+			      real_args,
+			      net_type() == &netreal_t::type_shortreal)) {
 	    return 0;
       }
 
-      ivl_assert(*this, expr_width() >= lsig->vector_width());
+	  ivl_assert(*this, expr_width() >= lsig->vector_width());
       ivl_assert(*this, expr_width() >= rsig->vector_width());
 
       unsigned width;
@@ -439,6 +457,8 @@ NetNet* NetEBAdd::synthesize(Design*des, NetScope*scope, NetExpr*root)
 	    break;
       }
 
+      if (net_type() == &netreal_t::type_shortreal)
+	    osig = cast_to_shortreal(des, scope, osig);
       return osig;
 }
 
@@ -523,7 +543,8 @@ NetNet* NetEBComp::synthesize(Design*des, NetScope*scope, NetExpr*root)
       unsigned width;
       bool real_args=false;
       if (process_binary_args(des, scope, root, left_, right_, lsig, rsig,
-                              real_args)) {
+                              real_args,
+			      expr_synth_common_is_shortreal_(left_, right_))) {
 	    return 0;
       }
 
@@ -693,7 +714,8 @@ NetNet* NetEBPow::synthesize(Design*des, NetScope*scope, NetExpr*root)
       unsigned width;
       bool real_args=false;
       if (process_binary_args(des, scope, root, left_, right_, lsig, rsig,
-                              real_args)) {
+                              real_args,
+			      net_type() == &netreal_t::type_shortreal)) {
 	    return 0;
       }
 
@@ -721,6 +743,8 @@ NetNet* NetEBPow::synthesize(Design*des, NetScope*scope, NetExpr*root)
 
       connect(powr->pin_Result(), osig->pin(0));
 
+      if (net_type() == &netreal_t::type_shortreal)
+	    osig = cast_to_shortreal(des, scope, osig);
       return osig;
 }
 
@@ -730,7 +754,8 @@ NetNet* NetEBMult::synthesize(Design*des, NetScope*scope, NetExpr*root)
       unsigned width;
       bool real_args=false;
       if (process_binary_args(des, scope, root, left_, right_, lsig, rsig,
-                              real_args)) {
+                              real_args,
+			      net_type() == &netreal_t::type_shortreal)) {
 	    return 0;
       }
 
@@ -758,6 +783,8 @@ NetNet* NetEBMult::synthesize(Design*des, NetScope*scope, NetExpr*root)
 
       connect(mult->pin_Result(), osig->pin(0));
 
+      if (net_type() == &netreal_t::type_shortreal)
+	    osig = cast_to_shortreal(des, scope, osig);
       return osig;
 }
 
@@ -767,7 +794,8 @@ NetNet* NetEBDiv::synthesize(Design*des, NetScope*scope, NetExpr*root)
       unsigned width;
       bool real_args=false;
       if (process_binary_args(des, scope, root, left_, right_, lsig, rsig,
-                              real_args)) {
+                              real_args,
+			      net_type() == &netreal_t::type_shortreal)) {
 	    return 0;
       }
 
@@ -822,16 +850,18 @@ NetNet* NetEBDiv::synthesize(Design*des, NetScope*scope, NetExpr*root)
 	  }
 
 	  default: {
-		cerr << get_fileline() << ": internal error: "
-		     << "NetEBDiv has unexpected op() code: "
-		     << op() << endl;
-		des->errors += 1;
+			cerr << get_fileline() << ": internal error: "
+			     << "NetEBDiv has unexpected op() code: "
+			     << op() << endl;
+			des->errors += 1;
 
-		delete osig;
-		return 0;
-	  }
+			delete osig;
+			return 0;
+		  }
       }
 
+      if (net_type() == &netreal_t::type_shortreal)
+	    osig = cast_to_shortreal(des, scope, osig);
       return osig;
 }
 
@@ -1355,6 +1385,8 @@ NetNet* NetEUnary::synthesize(Design*des, NetScope*scope, NetExpr*root)
       if (op_ == '-') {
 	    NetNet*sig = expr_->synthesize(des, scope, root);
 	    sig = sub_net_from(des, scope, 0, sig);
+	    if (sig && net_type() == &netreal_t::type_shortreal)
+		  sig = cast_to_shortreal(des, scope, sig);
 	    return sig;
       }
 
@@ -1809,10 +1841,16 @@ NetNet* NetETernary::synthesize(Design *des, NetScope*scope, NetExpr*root)
       osig->local_flag(true);
 
 	/* Make sure the types match. */
+      const bool shortreal_result =
+	    net_type() == &netreal_t::type_shortreal;
       if (expr_type() == IVL_VT_REAL) {
-	    tsig = cast_to_real(des, scope, tsig);
-	    fsig = cast_to_real(des, scope, fsig);
-
+	    if (shortreal_result) {
+		  tsig = cast_to_shortreal(des, scope, tsig);
+		  fsig = cast_to_shortreal(des, scope, fsig);
+	    } else {
+		  tsig = cast_to_real(des, scope, tsig);
+		  fsig = cast_to_real(des, scope, fsig);
+	    }
       }
 
 	/* Make sure both value operands are the right width. */
@@ -1834,6 +1872,8 @@ NetNet* NetETernary::synthesize(Design *des, NetScope*scope, NetExpr*root)
       connect(csig->pin(0), mux->pin_Sel());
       des->add_node(mux);
 
+      if (shortreal_result)
+	    osig = cast_to_shortreal(des, scope, osig);
       return osig;
 }
 

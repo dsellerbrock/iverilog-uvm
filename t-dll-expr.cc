@@ -26,6 +26,7 @@
 # include  "t-dll.h"
 # include  "netlist.h"
 # include  "netclass.h"
+# include  "netscalar.h"
 # include  <cassert>
 # include  <cstdlib>
 # include  "ivl_alloc.h"
@@ -276,7 +277,8 @@ void dll_target::expr_binary(const NetEBinary*net)
 
       expr_->type_ = IVL_EX_BINARY;
       expr_->value_= get_expr_type(net);
-      expr_->net_type=0;
+      expr_->net_type = (net->net_type() == &netreal_t::type_shortreal)
+	    ? net->net_type() : 0;
       expr_->width_= net->expr_width();
       expr_->signed_ = net->has_sign()? 1 : 0;
       expr_->sized_= 1;
@@ -907,7 +909,8 @@ void dll_target::expr_ternary(const NetETernary*net)
 
       expr->type_  = IVL_EX_TERNARY;
       expr->value_= net->expr_type();
-      expr->net_type=0;
+      expr->net_type = (net->net_type() == &netreal_t::type_shortreal)
+	    ? net->net_type() : 0;
       expr->width_ = net->expr_width();
       expr->signed_ = net->has_sign()? 1 : 0;
       expr->sized_ = 1;

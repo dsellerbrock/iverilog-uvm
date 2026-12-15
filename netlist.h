@@ -2968,6 +2968,7 @@ class NetExpr  : public LineInfo {
 	// this single method. The default for this method returns
 	// nil.
       ivl_type_t net_type() const;
+      void set_result_net_type(ivl_type_t type) { set_net_type(type); }
 
 	// Expressions have type.
       virtual ivl_variable_type_t expr_type() const;

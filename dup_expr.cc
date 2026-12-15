@@ -66,6 +66,7 @@ NetEBAdd* NetEBAdd::dup_expr() const
       NetEBAdd*tmp = new NetEBAdd(op_, left_->dup_expr(), right_->dup_expr(),
                                   expr_width(), has_sign());
       ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
       tmp->set_line(*this);
       return tmp;
 }
@@ -92,6 +93,7 @@ NetEBDiv* NetEBDiv::dup_expr() const
       NetEBDiv*tmp = new NetEBDiv(op_, left_->dup_expr(), right_->dup_expr(),
                                   expr_width(), has_sign());
       ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
       tmp->set_line(*this);
       return tmp;
 }
@@ -109,6 +111,7 @@ NetEBMult* NetEBMult::dup_expr() const
       NetEBMult*tmp = new NetEBMult(op_, left_->dup_expr(), right_->dup_expr(),
                                     expr_width(), has_sign());
       ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
       tmp->set_line(*this);
       return tmp;
 }
@@ -118,6 +121,7 @@ NetEBPow* NetEBPow::dup_expr() const
       NetEBPow*tmp = new NetEBPow(op_, left_->dup_expr(), right_->dup_expr(),
                                   expr_width(), has_sign());
       ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
       tmp->set_line(*this);
       return tmp;
 }
@@ -419,6 +423,7 @@ NetEUnary* NetEUnary::dup_expr() const
 {
       NetEUnary*tmp = new NetEUnary(op_, expr_->dup_expr(), expr_width(), has_sign());
       ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
       tmp->two_state_part_incdec(two_state_part_incdec());
       if (incdec_lval_)
 	    tmp->set_incdec_lval(incdec_lval_->dup_lval());
