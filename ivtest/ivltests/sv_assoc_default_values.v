@@ -180,9 +180,9 @@ module main;
     // deliberately replaces the same array; the outer default assignment must
     // then supersede that side effect rather than mutate a captured old handle.
     eval_values[1] = 1;
-    eval_values = '{};
-    check("empty pattern remains legal",
-          eval_values.size() == 0 && !eval_values.exists(1));
+    // Empty bare assignment pattern is now rejected in strict IEEE modes
+    // (issue #4414); the historical clearing form is exercised by the
+    // commercial-unsafe control test.
     scalar_replacement[9] = 900;
     eval_values = '{default:replace_direct_scalar_during_rhs()};
     check("direct scalar RHS replacement superseded",

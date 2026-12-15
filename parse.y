@@ -3789,7 +3789,8 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	$$ = tmp;
       }
   | K_LP '}'
-      { PEAssignPattern*tmp = new PEAssignPattern;
+      { pform_check_empty_assignment_pattern_(@1);
+	PEAssignPattern*tmp = new PEAssignPattern;
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
