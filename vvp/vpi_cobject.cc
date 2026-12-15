@@ -1497,8 +1497,17 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    children_defn_ = defn;
 	    if (!defn)
 		  return;
-	    for (size_t idx = 0 ; idx < defn->property_count() ; idx += 1)
-		  children_.push_back(new __vpiClassMember(this, defn, idx));
+	    /* A tagged union exposes only its active member through VPI, so
+       iterating or reading an inactive alternative (including a void one)
+       is not allowed (IEEE 1800-2023 7.3.1 / 21.2.1.7). */
+    if (defn->is_tagged_union_type() && mobj) {
+      int active = mobj->union_active_member();
+      if (active >= 0 && (size_t)active < defn->property_count())
+        children_.push_back(new __vpiClassMember(this, defn, (size_t)active));
+    } else {
+      for (size_t idx = 0 ; idx < defn->property_count() ; idx += 1)
+        children_.push_back(new __vpiClassMember(this, defn, idx));
+    }
       }
 
 	// Decode the property base-type string into (vpi type code,
