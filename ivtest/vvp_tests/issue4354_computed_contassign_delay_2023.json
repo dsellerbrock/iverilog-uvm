@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4354_computed_contassign_delay.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4354"],
+  "gold": "issue4354_computed_contassign_delay"
+}

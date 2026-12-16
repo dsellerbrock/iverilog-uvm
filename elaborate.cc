@@ -3808,6 +3808,7 @@ static NetNet* make_vif_member_continuous_proxy_(
 		Design*des, NetScope*scope, const LineInfo&loc, NetNet*lval,
 		ivl_drive_t drive0, ivl_drive_t drive1,
 		NetExpr*rise_time, NetExpr*fall_time, NetExpr*decay_time,
+		bool sample_delay,
 		NetNet**driver_carrier = 0, perm_string*driver_name = nullptr)
 {
       ivl_assert(loc, lval);
@@ -3828,6 +3829,8 @@ static NetNet* make_vif_member_continuous_proxy_(
 	    driver->set_line(loc);
 	    driver->whole_vector_delay(
 		  (rise_time || fall_time || decay_time) && lval->vector_width() > 1);
+	    if (sample_delay)
+		  mark_sampled_contassign_delay(*driver);
 	    des->add_node(driver);
 	    if (driver_name && word == 0)
 		  *driver_name = driver->name();
@@ -5805,12 +5808,33 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
       ivl_assert(*this, scope);
       InterfaceContinuousContext context(interface_continuous_context_t::SOURCE);
 
+      const bool keep_delay_exprs = strcmp(des->get_flag("DLL"), "vvp.tgt") == 0
+	    && gn_system_verilog();
+
       NetExpr* rise_time, *fall_time, *decay_time;
       eval_delays(des, scope, rise_time, fall_time, decay_time,
-		  PDelays::CONTINUOUS_ASSIGN);
+		  keep_delay_exprs ? PDelays::CONTINUOUS_ASSIGN_SAMPLED
+				   : PDelays::CONTINUOUS_ASSIGN);
       bool member_delay = dynamic_cast<const NetEProperty*>(rise_time)
 	    || dynamic_cast<const NetEProperty*>(fall_time)
 	    || dynamic_cast<const NetEProperty*>(decay_time);
+
+      bool sample_delay = false;
+      if (keep_delay_exprs && !member_delay) {
+	    for (const NetExpr*expr : {rise_time, fall_time, decay_time}) {
+		  if (!expr || dynamic_cast<const NetEConst*>(expr))
+			continue;
+		  if (expr->expr_type() != IVL_VT_REAL
+		      && !type_is_vectorable(expr->expr_type())) {
+			cerr << expr->get_fileline() << ": error: Expression " << *expr
+			     << " is not suitable as a delay expression." << endl;
+			des->errors += 1;
+			delete_unique_delays_(rise_time, fall_time, decay_time);
+			return;
+		  }
+		  sample_delay = true;
+	    }
+      }
 
       ivl_drive_t drive0 = strength0();
       ivl_drive_t drive1 = strength1();
@@ -5984,6 +6008,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			      NetNet*proxy = make_vif_member_continuous_proxy_(
 				    des, scope, *this, placeholder, drive0, drive1,
 				    rise_time, fall_time, decay_time,
+				    sample_delay,
 				    &driver_carrier);
 			      bool ok = elaborate_interface_rhs(proxy, false);
 			      if (ok) {
@@ -6114,7 +6139,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 	    NetNet*proxy = make_vif_member_continuous_proxy_(
 		  des, scope, *this, lval, drive0, drive1,
-		  rise_time, fall_time, decay_time);
+		  rise_time, fall_time, decay_time, sample_delay);
 	    elaborate_vif_member_assign_(
 		  des, scope, this, const_cast<PExpr*>(pin(0)),
 		  const_cast<PExpr*>(pin(1)), proxy, false,
@@ -6214,7 +6239,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    auto record = vpi_contassign(nullptr, perm_string());
 	    NetNet*proxy = make_vif_member_continuous_proxy_(
 		  des, scope, *this, lval, drive0, drive1,
-		  rise_time, fall_time, decay_time, nullptr, &record.driver);
+		  rise_time, fall_time, decay_time, sample_delay,
+		  nullptr, &record.driver);
 	    pending_bound_interface_rhs_.push_back({
 		  this, scope, proxy, false, scope->contassigns.size()
 	    });
@@ -6251,7 +6277,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    elaborate_unpacked_array_(des, scope, lval,
 			      lval->user_nettype() ? rise_time : 0,
 			      lval->user_nettype() ? fall_time : 0,
-			      lval->user_nettype() ? decay_time : 0);
+			      lval->user_nettype() ? decay_time : 0,
+			      lval->user_nettype() && sample_delay);
 	    return;
       }
 
@@ -6383,7 +6410,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    need_driver_flag = false;
       }
 
-      if (whole_vector_delay || member_delay)
+      if (whole_vector_delay || member_delay || sample_delay)
 	    need_driver_flag = true;
 
       /* A select can carry the strength of a net into a switch. A
@@ -6446,6 +6473,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			      driver->active_preload(true);
 		  }
 	    }
+	    if (sample_delay)
+		  mark_sampled_contassign_delay(*driver);
 
 	    des->add_node(driver);
 
@@ -6719,14 +6748,15 @@ NetNet* elaborate_unpacked_array(Design*des, NetScope*scope, const LineInfo&loc,
 void PGAssign::elaborate_unpacked_array_(Design*des, NetScope*scope, NetNet*lval,
 					NetExpr*rise_time,
 					NetExpr*fall_time,
-					NetExpr*decay_time) const
+					NetExpr*decay_time, bool sample_delay) const
 {
       NetNet*rval_net = elaborate_unpacked_array(
 	    des, scope, *this, lval, pin(1), use_contassign_rhs_evaluator_(des, lval));
       if (rval_net) {
 	    assign_unpacked_with_bufz(des, scope, lval, lval, rval_net,
 			      rise_time, fall_time, decay_time,
-			      lval->user_nettype() && delay_count() > 0);
+			      lval->user_nettype() && delay_count() > 0,
+			      sample_delay);
 
 	    /* Keep the source-level assignment for VPI (IEEE 1800-2023 37.47).
 	       The structural driver for each array word is emitted above; the

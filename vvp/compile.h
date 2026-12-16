@@ -221,6 +221,9 @@ extern void compile_delay(char*label, unsigned width,
 
 extern void compile_member_delay(char*label, uint64_t width, uint64_t whole,
 				 char*input, struct delay_operand_s*operands);
+extern void compile_delay_expr(char*label, uint64_t width, uint64_t whole_vector,
+			       struct symb_s input,
+			       struct delay_expr_operand_s*operands);
 
 /*
  * This is called by the parser to create a part select node.
