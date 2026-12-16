@@ -7067,6 +7067,167 @@ static int eval_stream_range_(ivl_lval_t lval, int*first_reg,
       return 1;
 }
 
+static int stream_expr_mentions_signals_(ivl_expr_t expr, ivl_signal_t*sigs,
+					 unsigned count)
+{
+      if (!expr)
+	    return 0;
+      ivl_expr_type_t type = ivl_expr_type(expr);
+      if (type == IVL_EX_SIGNAL || type == IVL_EX_ARRAY
+	  || type == IVL_EX_ARRAY_SLICE || type == IVL_EX_PROPERTY) {
+	    ivl_signal_t sig = ivl_expr_signal(expr);
+	    if (sig) {
+		  for (unsigned idx = 0 ; idx < count ; idx += 1)
+			if (sigs[idx] == sig)
+			      return 1;
+	    }
+      }
+      switch (type) {
+	case IVL_EX_SIGNAL:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count);
+	case IVL_EX_BINARY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_UNARY:
+	case IVL_EX_UNION_TAG:
+	case IVL_EX_MEMORY:
+	case IVL_EX_SHALLOWCOPY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count);
+	case IVL_EX_SELECT:
+	case IVL_EX_NEW:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_PROPERTY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_TERNARY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper3(expr),
+					       sigs, count);
+	case IVL_EX_CONCAT:
+	case IVL_EX_ARRAY_PATTERN:
+	case IVL_EX_SFUNC:
+	case IVL_EX_UFUNC: {
+	      unsigned parms = ivl_expr_parms(expr);
+	      for (unsigned idx = 0 ; idx < parms ; idx += 1)
+		if (stream_expr_mentions_signals_(ivl_expr_parm(expr, idx),
+						  sigs, count))
+		      return 1;
+	      return 0;
+	}
+	default:
+	  return 0;
+      }
+}
+
+static int stream_const_expr_uvalue_(ivl_expr_t expr, uint64_t*value)
+{
+      if (!expr)
+	    return 0;
+      ivl_expr_type_t type = ivl_expr_type(expr);
+      if (type != IVL_EX_NUMBER && type != IVL_EX_ULONG)
+	    return 0;
+      if (type == IVL_EX_NUMBER && ivl_expr_signed(expr)
+	  && ivl_expr_width(expr) > 0) {
+	    unsigned top = ivl_expr_width(expr) - 1;
+	    if (top < sizeof(unsigned long) * 8
+		&& ((ivl_expr_uvalue(expr) >> top) & 1UL))
+		  return 0;
+      }
+      *value = (uint64_t)ivl_expr_uvalue(expr);
+      return 1;
+}
+
+/* Return the fixed element count of a constant streaming-with range. */
+static int stream_const_range_count_(ivl_lval_t lval, uint64_t*count)
+{
+      ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+      if (kind == IVL_STREAM_RANGE_INDEX) {
+	    *count = 1;
+	    return 1;
+      }
+      ivl_expr_t first = ivl_lval_stream_range_first(lval);
+      ivl_expr_t second = ivl_lval_stream_range_second(lval);
+      if (kind == IVL_STREAM_RANGE_UP || kind == IVL_STREAM_RANGE_DOWN) {
+	    uint64_t width;
+	    if (!stream_const_expr_uvalue_(second, &width) || width == 0)
+		  return 0;
+	    *count = width;
+	    return 1;
+      }
+      if (kind == IVL_STREAM_RANGE_RANGE) {
+	    uint64_t a, b;
+	    if (!stream_const_expr_uvalue_(first, &a)
+		|| !stream_const_expr_uvalue_(second, &b))
+		  return 0;
+	    *count = a > b ? a - b + 1 : b - a + 1;
+	    return 1;
+      }
+      return 0;
+}
+
+/* The left-stream unpack needs the total target width before it applies the
+ * inverse block order.  When every target field has a constant width, return
+ * that width so the source can be trimmed to it first (IEEE 1800-2023
+ * 11.4.14.3/11.4.14.4). */
+static int stream_dynamic_unpack_left_total_(ivl_statement_t net,
+					     uint64_t fixed_width,
+					     uint64_t*total)
+{
+      unsigned lvals = ivl_stmt_lvals(net);
+      uint64_t width = fixed_width;
+      for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(net, idx);
+	    ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+	    if (kind == IVL_STREAM_RANGE_NONE) {
+		  if (stream_lval_is_dynamic_(lval))
+			return 0;
+		  continue;
+	    }
+	    if (ivl_lval_property_idx(lval) >= 0)
+		  return 0;
+	    ivl_type_t type = ivl_lval_net_type(lval);
+	    ivl_type_t elem = type ? ivl_type_element(type) : 0;
+	    unsigned elem_width = elem ? ivl_type_packed_width(elem) : 0;
+	    uint64_t count;
+	    if (!elem_width || !stream_const_range_count_(lval, &count))
+		  return 0;
+	    if (count > UINT_MAX / elem_width
+		|| width > UINT_MAX - count * elem_width)
+		  return 0;
+	    width += count * elem_width;
+      }
+      *total = width;
+      return width > 0;
+}
+
+static int stream_unpack_left_slice_(ivl_expr_t rval, unsigned long*slice)
+{
+      const char*name = ivl_expr_name(rval);
+      if (!name || strncmp(name, "$ivl_stream$unpack$", 19) != 0)
+	    return 0;
+      const char*tail = name + 19;
+      if (tail[0] != 'l' || tail[1] != '$')
+	    return 0;
+      char*end = 0;
+      unsigned long value = strtoul(tail + 2, &end, 10);
+      if (*end || value == 0 || value > UINT_MAX)
+	    return 0;
+      *slice = value;
+      return 1;
+}
+
 static int validate_dynamic_stream_lval_(ivl_statement_t net,
 					  ivl_lval_t lval)
 {
@@ -7546,12 +7707,108 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 	    }
       }
 
-      int errors = draw_stream_pack_pieces(rval, 0);
-      if (errors < 0) {
-	    fprintf(stderr, "%s:%u: internal error: malformed dynamic "
-		    "streaming-target carrier.\n",
-		    ivl_stmt_file(net), ivl_stmt_lineno(net));
-	    return 1;
+      unsigned unpack_tw = 0;
+      unsigned long unpack_slice = 0;
+      int runtime_left = 0;
+      unsigned range_lvals = 0;
+      if (have_range && !saw_unbounded
+	  && stream_unpack_left_slice_(rval, &unpack_slice)) {
+	    int runtime_ok = 1;
+	    ivl_signal_t*target_sigs = (ivl_signal_t*)
+		  calloc(lvals ? lvals : 1, sizeof(ivl_signal_t));
+	    unsigned target_sig_count = 0;
+	    for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+		  ivl_signal_t sig = ivl_lval_sig(ivl_stmt_lval(net, idx));
+		  if (sig)
+			target_sigs[target_sig_count++] = sig;
+	    }
+	    for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+		  ivl_lval_t lval = ivl_stmt_lval(net, idx);
+		  ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+		  if (kind == IVL_STREAM_RANGE_NONE) {
+			if (stream_lval_is_dynamic_(lval))
+			      runtime_ok = 0;
+			continue;
+		  }
+		  range_lvals += 1;
+		  if (ivl_lval_property_idx(lval) >= 0) {
+			runtime_ok = 0;
+			continue;
+		  }
+		  ivl_type_t type = ivl_lval_net_type(lval);
+		  ivl_type_t elem = type ? ivl_type_element(type) : 0;
+		  if (!elem || (ivl_type_base(elem) != IVL_VT_BOOL
+				&& ivl_type_base(elem) != IVL_VT_LOGIC))
+			runtime_ok = 0;
+		  if (runtime_ok
+			&& (stream_expr_mentions_signals_(
+				ivl_lval_stream_range_first(lval),
+				target_sigs, target_sig_count)
+			    || stream_expr_mentions_signals_(
+				ivl_lval_stream_range_second(lval),
+				target_sigs, target_sig_count)))
+			runtime_ok = 0;
+	    }
+	    free(target_sigs);
+	    if (runtime_ok && range_lvals > 0 && range_lvals <= 5)
+		  runtime_left = 1;
+	    else {
+		  uint64_t total = 0;
+		  if (stream_dynamic_unpack_left_total_(net, fixed_width, &total))
+			unpack_tw = (unsigned)total;
+	    }
+      }
+
+      int *saved_first = 0;
+      int *saved_second = 0;
+      int total_reg = 0;
+      int errors;
+      if (runtime_left) {
+	    errors = draw_stream_pack_pieces_defer_unpack(rval);
+	    if (errors < 0) {
+		  fprintf(stderr, "%s:%u: internal error: malformed dynamic "
+			  "streaming-target carrier.\n",
+			  ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    saved_first = (int*)calloc(lvals, sizeof(int));
+	    saved_second = (int*)calloc(lvals, sizeof(int));
+	    total_reg = allocate_word();
+	    fprintf(vvp_out, "    %%ix/load %d, %" PRIu32 ", %" PRIu32 ";\n",
+		    total_reg, (uint32_t)fixed_width,
+		    (uint32_t)(fixed_width >> 32));
+	    for (unsigned pos = lvals ; pos > 0 ; pos -= 1) {
+		  ivl_lval_t lval = ivl_stmt_lval(net, pos - 1);
+		  ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+		  if (kind == IVL_STREAM_RANGE_NONE)
+			continue;
+		  int first_reg = 0, second_reg = 0;
+		  if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
+			fprintf(stderr, "%s:%u: internal error: streaming "
+				"range metadata has no first expression.\n",
+				ivl_stmt_file(net), ivl_stmt_lineno(net));
+			return errors + 1;
+		  }
+		  saved_first[pos - 1] = first_reg;
+		  saved_second[pos - 1] = second_reg;
+		  ivl_type_t elem = ivl_type_element(ivl_lval_net_type(lval));
+		  char elem_text[32];
+		  stream_elem_type_text(elem, elem_text, sizeof elem_text);
+		  fprintf(vvp_out,
+			  "    %%stream/range/add \"%s:%s:%d\", %d, %d;\n",
+			  stream_range_name_(kind), elem_text, total_reg,
+			  first_reg, second_reg);
+	    }
+	    fprintf(vvp_out, "    %%stream/unpack/l/reg %lu, %d;\n",
+		    unpack_slice, total_reg);
+      } else {
+	    errors = draw_stream_pack_pieces(rval, unpack_tw);
+	    if (errors < 0) {
+		  fprintf(stderr, "%s:%u: internal error: malformed dynamic "
+			  "streaming-target carrier.\n",
+			  ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
       }
 
       if (have_range) {
@@ -7582,7 +7839,10 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 			      }
 			}
 			int first_reg = 0, second_reg = 0;
-			if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
+			if (runtime_left) {
+			      first_reg = saved_first[pos - 1];
+			      second_reg = saved_second[pos - 1];
+			} else if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
 			      fprintf(stderr, "%s:%u: internal error: streaming "
 				      "range metadata has no first expression.\n",
 				      ivl_stmt_file(net), ivl_stmt_lineno(net));
@@ -7674,6 +7934,11 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 	    }
 	    /* Every take leaves the unconsumed suffix below its selected piece. */
 	    fprintf(vvp_out, "    %%pop/vec4 1;\n");
+	    if (runtime_left) {
+		  clr_word(total_reg);
+		  free(saved_first);
+		  free(saved_second);
+	    }
 	    return errors;
       }
 

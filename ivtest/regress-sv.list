@@ -7486,3 +7486,5 @@ issue4203_multiclock_suffix_2017 normal,-g2017,-gassertions ivltests gold=issue4
 issue4203_multiclock_suffix_2023 normal,-g2023,-gassertions ivltests gold=issue4203_multiclock_suffix.gold
 issue4203_multiclock_suffix_unsupported_2017 CE,-g2017,-gassertions ivltests gold=issue4203_multiclock_suffix_unsupported.gold
 issue4203_multiclock_suffix_unsupported_2023 CE,-g2023,-gassertions ivltests gold=issue4203_multiclock_suffix_unsupported.gold
+issue3656_stream_with_unpack_2017 normal,-g2017,-s,test ivltests gold=issue3656_stream_with_unpack.gold
+issue3656_stream_with_unpack_2023 normal,-g2023,-s,test ivltests gold=issue3656_stream_with_unpack.gold

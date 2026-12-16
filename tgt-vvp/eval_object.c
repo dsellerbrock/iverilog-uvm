@@ -343,7 +343,8 @@ static int parse_fixed_array_cast_suffix_(const char*text)
  * on the vec4 stack.
  */
 static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
-				    unsigned*unpack_slice, ivl_type_t*access_class)
+				    unsigned*unpack_slice, ivl_type_t*access_class,
+				    bool defer_unpack)
 {
       const char*name = ivl_expr_name(expr);
       if (strncmp(name, "$ivl_stream$", 12) != 0)
@@ -599,7 +600,7 @@ static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
 	    /* Unpack (11.4.14.3): consume tw bits from the left (error
 	       when the source is narrower), then the /l form applies
 	       the inverse block re-ordering. */
-	    if (dir == 'l' || tw > 0)
+	    if (!defer_unpack && (dir == 'l' || tw > 0))
 		  fprintf(vvp_out, "    %%stream/unpack/%c %lu, %u;\n",
 			  (dir == 'l') ? 'l' : 'r', slice, tw);
       } else {
@@ -613,13 +614,18 @@ static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
 
 int draw_stream_pack_pieces(ivl_expr_t expr, unsigned tw)
 {
-      return draw_stream_pack_pieces_(expr, tw, 0, 0);
+      return draw_stream_pack_pieces_(expr, tw, 0, 0, false);
+}
+
+int draw_stream_pack_pieces_defer_unpack(ivl_expr_t expr)
+{
+      return draw_stream_pack_pieces_(expr, 0, 0, 0, true);
 }
 
 int draw_stream_unpack_source(ivl_expr_t expr, unsigned*slice, ivl_type_t*access_class)
 {
       *access_class = 0;
-      return draw_stream_pack_pieces_(expr, 0, slice, access_class);
+      return draw_stream_pack_pieces_(expr, 0, slice, access_class, false);
 }
 
 static int eval_darray_new(ivl_expr_t ex)

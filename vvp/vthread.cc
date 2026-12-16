@@ -30889,6 +30889,22 @@ bool of_STREAM_RANGE_MARK(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+bool of_STREAM_RANGE_ADD(vthread_t thr, vvp_code_t cp)
+{
+      stream_with_desc_t desc;
+      stream_with_plan_t plan;
+      if (!parse_stream_with_desc_(thr, cp->text, desc))
+	    return true;
+      if (!make_stream_with_plan_(thr, cp, desc, plan, false))
+	    return true;
+      unsigned total_reg = (unsigned)desc.aux1;
+      if (total_reg >= vthread_s::WORDS_COUNT)
+	    return true;
+      thr->words[total_reg].w_int +=
+	    (int64_t)(plan.count * desc.elem_width);
+      return true;
+}
+
 bool of_STREAM_FLATTEN_VEC_WITH(vthread_t thr, vvp_code_t cp)
 {
       stream_with_desc_t desc;
@@ -31384,6 +31400,7 @@ static vvp_vector4_t inverse_stream_blocks_(const vvp_vector4_t&value,
 /*
  * %stream/unpack/l <slice>, <tw>   (stream operator <<)
  * %stream/unpack/r <slice>, <tw>   (stream operator >>)
+ * %stream/unpack/l/reg <slice>, <total-reg>
  *
  * Unpack side (11.4.14.3): pop the source stream; when <tw> is
  * nonzero the target consumes the left-most <tw> bits (a source with
@@ -31391,14 +31408,12 @@ static vvp_vector4_t inverse_stream_blocks_(const vvp_vector4_t&value,
  * the pack block re-ordering ("the streaming operators perform the
  * reverse operation").  Push the result.
  */
-static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
+static vvp_vector4_t stream_unpack_adjust_(vthread_t thr, vvp_vector4_t val,
+					   unsigned slice, unsigned tw,
+					   bool reverse)
 {
       static bool warned_stream_too_small = false;
 
-      unsigned slice = cp->bit_idx[0];
-      unsigned tw    = cp->bit_idx[1];
-
-      vvp_vector4_t val = thr->pop_vec4();
       unsigned w = val.size();
 
       if (tw > 0 && w != tw) {
@@ -31421,16 +31436,35 @@ static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
 		  // Consume from the left (most significant) end.
 		  val = val.subvalue(w - tw, tw);
 	    }
-	    w = val.size();
       }
 
-      thr->push_vec4(reverse ? inverse_stream_blocks_(val, slice) : val);
+      return reverse ? inverse_stream_blocks_(val, slice) : val;
+}
+
+static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
+{
+      unsigned slice = cp->bit_idx[0];
+      unsigned tw    = cp->bit_idx[1];
+      vvp_vector4_t val = thr->pop_vec4();
+      thr->push_vec4(stream_unpack_adjust_(thr, val, slice, tw, reverse));
       return true;
 }
 
 bool of_STREAM_UNPACK_L(vthread_t thr, vvp_code_t cp)
 {
       return do_stream_unpack(thr, cp, true);
+}
+
+bool of_STREAM_UNPACK_L_REG(vthread_t thr, vvp_code_t cp)
+{
+      unsigned slice = cp->bit_idx[0];
+      unsigned reg = cp->bit_idx[1];
+      int64_t total = reg < vthread_s::WORDS_COUNT ? thr->words[reg].w_int : 0;
+      unsigned tw = total <= 0 ? 0
+	    : total > UINT_MAX ? UINT_MAX : (unsigned)total;
+      vvp_vector4_t val = thr->pop_vec4();
+      thr->push_vec4(stream_unpack_adjust_(thr, val, slice, tw, true));
+      return true;
 }
 
 bool of_STREAM_UNPACK_R(vthread_t thr, vvp_code_t cp)
