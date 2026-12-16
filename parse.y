@@ -10614,6 +10614,14 @@ sva_property_sequence_operator
   | '(' sva_multiclock_seq ')' K_PIPE_IMPL_NOV sva_seq_expr
       { $$ = pform_sva_multiclock_grouped_sequence_implication(
 		@4, 2, nullptr, nullptr, $2, $5); }
+  | '(' sva_multiclock_seq ')' K_CYCLE_DELAY sva_cycle_delay_value
+	sva_seq_expr K_PIPE_IMPL_OV sva_seq_expr
+      { $$ = pform_sva_multiclock_grouped_sequence_implication(
+		@7, 1, nullptr, nullptr, $2, $8, $5, $6); }
+  | '(' sva_multiclock_seq ')' K_CYCLE_DELAY sva_cycle_delay_value
+	sva_seq_expr K_PIPE_IMPL_NOV sva_seq_expr
+      { $$ = pform_sva_multiclock_grouped_sequence_implication(
+		@7, 2, nullptr, nullptr, $2, $8, $5, $6); }
   | sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value
 	'(' sva_multiclock_seq ')' K_PIPE_IMPL_OV sva_seq_expr
       { $$ = pform_sva_multiclock_grouped_sequence_implication(
@@ -10622,6 +10630,16 @@ sva_property_sequence_operator
 	'(' sva_multiclock_seq ')' K_PIPE_IMPL_NOV sva_seq_expr
       { $$ = pform_sva_multiclock_grouped_sequence_implication(
 		@7, 2, $1, $3, $5, $8); }
+  | sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value
+	'(' sva_multiclock_seq ')' K_CYCLE_DELAY sva_cycle_delay_value
+	sva_seq_expr K_PIPE_IMPL_OV sva_seq_expr
+      { $$ = pform_sva_multiclock_grouped_sequence_implication(
+		@10, 1, $1, $3, $5, $11, $8, $9); }
+  | sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value
+	'(' sva_multiclock_seq ')' K_CYCLE_DELAY sva_cycle_delay_value
+	sva_seq_expr K_PIPE_IMPL_NOV sva_seq_expr
+      { $$ = pform_sva_multiclock_grouped_sequence_implication(
+		@10, 2, $1, $3, $5, $11, $8, $9); }
   /* IEEE 1800-2017 A.2.10: the consequent is recursively a complete
      property_expr. Keeping this as the grammar's single ordinary
      implication rule is essential: `not', `always', `until', throughout,

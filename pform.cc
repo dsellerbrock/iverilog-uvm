@@ -28232,22 +28232,52 @@ sva_property_t* pform_sva_multiclock_grouped_sequence_implication(
 					std::vector<sva_seq_step_t>*prefix,
 					PExpr*prefix_delay,
 					sva_property_t*grouped,
-					std::vector<sva_seq_step_t>*conseq)
+					std::vector<sva_seq_step_t>*conseq,
+					PExpr*suffix_delay,
+					std::vector<sva_seq_step_t>*suffix)
 {
-	if (!grouped || !grouped->mc_prefix || grouped->mc_prefix->empty()) {
+	auto cleanup = [&]() {
 	      pform_sva_destroy_sequence(prefix);
 	      delete prefix_delay;
 	      pform_sva_destroy_property(grouped);
 	      pform_sva_destroy_sequence(conseq);
+	      delete suffix_delay;
+	      pform_sva_destroy_sequence(suffix);
+	};
+	if (!grouped || !grouped->mc_prefix || grouped->mc_prefix->empty()
+	    || (suffix && !suffix_delay) || (!suffix && suffix_delay)) {
+	      cleanup();
 	      return nullptr;
+	}
+
+	if (suffix) {
+	      PENumber*num = dynamic_cast<PENumber*>(suffix_delay);
+	      if (!num || !num->value().is_defined() || num->value().is_negative()
+		  || num->value().as_long() != 1) {
+		    cerr << loc << ": sorry: a multiclocked antecedent suffix after "
+			 << "parentheses supports only a fixed ##1 boundary "
+			 << "(IEEE 1800-2017/2023 16.13.3); the assertion is dropped."
+			 << endl;
+		    error_count += 1;
+		    cleanup();
+		    return nullptr;
+	      }
+	      delete suffix_delay;
+	      suffix_delay = nullptr;
+	      if (!grouped->mc_more)
+		    grouped->mc_more = new std::vector<sva_mc_seg_t>;
+	      sva_mc_seg_t seg;
+	      seg.boundary = 1;
+	      seg.clk_evt = nullptr;
+	      seg.chain = suffix;
+	      seg.inherit_property_clock = true;
+	      grouped->mc_more->push_back(seg);
+	      suffix = nullptr;
 	}
 
 	if (prefix) {
 	      if (prefix->empty()) {
-		    pform_sva_destroy_sequence(prefix);
-		    delete prefix_delay;
-		    pform_sva_destroy_property(grouped);
-		    pform_sva_destroy_sequence(conseq);
+		    cleanup();
 		    return nullptr;
 	      }
 	      pform_sva_single_delay(loc, grouped->mc_prefix->front(), prefix_delay);
