@@ -405,6 +405,8 @@ extern int draw_eval_assoc_default(ivl_expr_t marker,
                                    ivl_type_t element_type);
 extern int draw_eval_assoc_pattern(ivl_expr_t marker,
                                    ivl_type_t element_type);
+extern int draw_eval_checked_assoc_pattern(ivl_expr_t marker, int flag);
+extern int draw_eval_container_pattern_checked(ivl_expr_t expr, int flag);
 extern int draw_stage_checked_assoc_pattern(ivl_expr_t marker, unsigned*done);
 extern const char*draw_assoc_object_store_key(ivl_expr_t idx, int*errors,
                                              int staged_pattern);

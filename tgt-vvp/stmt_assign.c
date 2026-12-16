@@ -4058,6 +4058,62 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       return element_type;
 }
 
+static unsigned fixed_uarray_pattern_size_(ivl_type_t element_type)
+{
+      int64_t left = ivl_type_packed_msb(element_type, 0);
+      int64_t right = ivl_type_packed_lsb(element_type, 0);
+      return (unsigned)((left >= right ? left - right : right - left) + 1);
+}
+
+/* Emit a checked fixed-row map item with a caller-owned sticky failure flag.
+ * Returns -1 when MARKER is not a checked map marker so generic evaluation can
+ * proceed unchanged. */
+int draw_eval_checked_assoc_pattern(ivl_expr_t marker, int flag)
+{
+      ivl_type_t element_type = checked_assoc_pattern_element_(marker);
+      if (!element_type)
+	    return -1;
+      unsigned size = fixed_uarray_pattern_size_(element_type);
+      return expr_is_assoc_default_(marker)
+	    ? draw_eval_assoc_default_checked_(marker, element_type, flag, size)
+	    : draw_eval_assoc_pattern_checked_(marker, element_type, flag, size);
+}
+
+static int checked_positional_pattern_contains_maps_(ivl_expr_t expr)
+{
+      if (!expr)
+	    return 0;
+      if (checked_assoc_pattern_element_(expr))
+	    return 1;
+      if (ivl_expr_type(expr) != IVL_EX_ARRAY_PATTERN)
+	    return 0;
+      for (unsigned idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+	    if (checked_positional_pattern_contains_maps_(
+			 ivl_expr_parm(expr, idx)))
+		  return 1;
+      return 0;
+}
+
+/* Build a complete positional container candidate with one shared sticky
+ * failure flag. Nested fixed-row map items remain candidates until the
+ * caller's commit label; every item still evaluates on failure. */
+static int stage_checked_positional_pattern_(ivl_expr_t rval,
+					     unsigned*commit, unsigned done)
+{
+      int flag = allocate_flag();
+      *commit = local_count++;
+      fprintf(vvp_out, "    %%flag_set/imm %d, 0; positional pattern transaction\n",
+	      flag);
+      int errors = draw_eval_container_pattern_checked(rval, flag);
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; valid positional pattern\n",
+	      thread_count, *commit, flag);
+      fprintf(vvp_out, "    %%pop/obj 1, 0; discard invalid positional pattern\n");
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, *commit);
+      clr_flag(flag);
+      return errors;
+}
+
 /* Build the replacement privately. Only a valid builder remains on the
  * object stack and reaches the store, which binds its fixed child layout. */
 static int stage_checked_assoc_pattern_(ivl_expr_t marker,
@@ -4065,9 +4121,7 @@ static int stage_checked_assoc_pattern_(ivl_expr_t marker,
 {
       int flag = allocate_flag();
       unsigned commit = local_count++;
-      int64_t left = ivl_type_packed_msb(element_type, 0);
-      int64_t right = ivl_type_packed_lsb(element_type, 0);
-      unsigned size = (unsigned)((left >= right ? left - right : right - left) + 1);
+      unsigned size = fixed_uarray_pattern_size_(element_type);
 
       fprintf(vvp_out, "    %%flag_set/imm %d, 0; pattern transaction\n", flag);
       int errors = expr_is_assoc_default_(marker)
@@ -7623,6 +7677,130 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
       return errors;
 }
 
+static int queue_of_fixed_row_map_type_(ivl_type_t type)
+{
+      if (!type || ivl_type_base(type) != IVL_VT_QUEUE
+	  || !ivl_type_queue_assoc_compat(type))
+	    return 0;
+      ivl_type_t row = ivl_type_element(type);
+      return row && type_is_fixed_uarray_property_(row);
+}
+
+static int checked_positional_target_type_(ivl_type_t type)
+{
+      if (!type)
+	    return 0;
+      ivl_type_t elem = ivl_type_element(type);
+      if (type_is_fixed_uarray_property_(type)) {
+	    if (queue_of_fixed_row_map_type_(elem))
+		  return 1;
+	    return checked_positional_target_type_(elem);
+      }
+      if (ivl_type_base(type) == IVL_VT_DARRAY)
+	    return queue_of_fixed_row_map_type_(elem);
+      if (ivl_type_base(type) == IVL_VT_QUEUE
+	  && !ivl_type_queue_assoc_compat(type))
+	    return queue_of_fixed_row_map_type_(elem);
+      return 0;
+}
+
+/* Stage a whole positional fixed/dynamic/queue container pattern whose map
+ * items carry fixed rows. Return -1 for every other assignment form. */
+static int show_stmt_assign_checked_positional_pattern_(ivl_statement_t net)
+{
+      if (ivl_statement_type(net) != IVL_ST_ASSIGN
+	  || ivl_stmt_delay_expr(net) || ivl_stmt_opcode(net) != 0
+	  || ivl_stmt_lvals(net) != 1)
+	    return -1;
+
+      ivl_lval_t lval = ivl_stmt_lval(net, 0);
+      ivl_expr_t rval = ivl_stmt_rval(net);
+      ivl_signal_t sig = ivl_lval_sig(lval);
+      int prop_idx = ivl_lval_property_idx(lval);
+
+      if (!rval || ivl_expr_type(rval) != IVL_EX_ARRAY_PATTERN
+	  || ivl_lval_idx(lval) || ivl_lval_nest(lval)
+	  || ivl_lval_part_off(lval) || ivl_lval_is_array_slice(lval)
+	  || !checked_positional_pattern_contains_maps_(rval))
+	    return -1;
+
+      if (prop_idx >= 0) {
+	    ivl_type_t pre_type = ivl_lval_net_type(lval);
+	    if (!checked_positional_target_type_(pre_type))
+		  return -1;
+
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    unsigned lab_out = local_count++;
+	    ivl_type_t sig_type = draw_lval_expr(lval);
+	    ivl_type_t prop_type = ivl_type_prop_type(sig_type, prop_idx);
+
+	    fprintf(vvp_out, "    %%test_nul/obj;\n");
+	    fprintf(vvp_out, "    %%jmp/1 T_%u.%u, 4;\n", thread_count, done);
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    if (type_is_fixed_uarray_property_(prop_type))
+		  fprintf(vvp_out, "    %%store/prop/arr/dar %d;\n", prop_idx);
+	    else
+		  fprintf(vvp_out, "    %%store/prop/obj %d, 0;\n", prop_idx);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+	    fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+	    return errors;
+      }
+
+      if (!sig)
+	    return -1;
+
+      if (lval_is_whole_uarray_(lval, sig)) {
+	    ivl_type_t target_type = ivl_signal_net_type(sig);
+	    if (!checked_positional_target_type_(target_type)
+		&& !queue_of_fixed_row_map_type_(target_type))
+		  return -1;
+	    unsigned kind;
+	    if (!uarray_container_kind_(sig, &kind, ivl_stmt_file(net),
+					ivl_stmt_lineno(net)))
+		  return 1;
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    note_array_signal_use(sig);
+	    emit_store_arr_dar_(sig, kind);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+
+      ivl_variable_type_t sig_kind = ivl_signal_data_type(sig);
+      ivl_type_t var_type = ivl_signal_net_type(sig);
+      if (sig_kind == IVL_VT_DARRAY
+	  && checked_positional_target_type_(var_type)) {
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    fprintf(vvp_out, "    %%store/obj v%p_0; complete checked darray pattern\n",
+		    sig);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+      if (sig_kind == IVL_VT_QUEUE
+	  && !ivl_type_queue_assoc_compat(var_type)
+	  && checked_positional_target_type_(var_type)) {
+	    int idx = allocate_word();
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    fprintf(vvp_out, "    %%ix/load %d, %u, 0;\n", idx,
+		    ivl_signal_array_count(sig));
+	    fprintf(vvp_out, "    %%store/qobj/obj v%p_0, %d;"
+		    " complete checked queue pattern\n", sig, idx);
+	    clr_word(idx);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+      return -1;
+}
+
 int show_stmt_assign(ivl_statement_t net)
 {
       ivl_lval_t lval;
@@ -7663,6 +7841,15 @@ int show_stmt_assign(ivl_statement_t net)
             int concat_array_errors = show_stmt_assign_concat_darray_(net);
             if (concat_array_errors >= 0)
                   return concat_array_errors;
+      }
+
+	/* Stage checked fixed-row map items inside a whole positional
+	   container assignment behind one shared failure flag. */
+      {
+	    int checked_positional =
+		  show_stmt_assign_checked_positional_pattern_(net);
+	    if (checked_positional >= 0)
+		  return checked_positional;
       }
 
 	/* Assignment of a function returning an unpacked array into an
