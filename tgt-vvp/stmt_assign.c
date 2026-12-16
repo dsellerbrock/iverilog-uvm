@@ -3786,16 +3786,22 @@ static int draw_eval_assoc_default_checked_(ivl_expr_t marker, ivl_type_t elemen
 	  case IVL_VT_QUEUE:
 	  case IVL_VT_NO_TYPE:
 	    {
-	      int converted = draw_eval_container_value_for_target(
-		    value, element_type);
-	      if (converted >= 0)
-		    errors += converted;
-	      else if (ivl_expr_type(value) == IVL_EX_ARRAY_PATTERN
-		&& (ivl_type_base(element_type) == IVL_VT_DARRAY
-		    || ivl_type_base(element_type) == IVL_VT_QUEUE))
-		    errors += draw_eval_object_value_copy(value, element_type);
-	      else
-		    errors += draw_eval_object(value);
+	      int checked = flag >= 0
+		    ? draw_eval_checked_assoc_pattern(value, flag) : -1;
+	      if (checked >= 0) {
+		    errors += checked;
+	      } else {
+		    int converted = draw_eval_container_value_for_target(
+			  value, element_type);
+		    if (converted >= 0)
+			  errors += converted;
+		    else if (ivl_expr_type(value) == IVL_EX_ARRAY_PATTERN
+			  && (ivl_type_base(element_type) == IVL_VT_DARRAY
+			      || ivl_type_base(element_type) == IVL_VT_QUEUE))
+			  errors += draw_eval_object_value_copy(value, element_type);
+		    else
+			  errors += draw_eval_object(value);
+		  }
 	    }
 	    fprintf(vvp_out, "    %%aa/new/default/obj;\n");
 	    break;
@@ -3939,13 +3945,17 @@ static int draw_assoc_pattern_value_(ivl_expr_t marker, ivl_expr_t value,
 	  case IVL_VT_CLASS:
 	  case IVL_VT_DARRAY:
 	  case IVL_VT_QUEUE:
-	  case IVL_VT_NO_TYPE:
-	    errors += assoc_pattern_object_value_(value, element_type);
+	  case IVL_VT_NO_TYPE: {
+	    int checked = flag >= 0
+		  ? draw_eval_checked_assoc_pattern(value, flag) : -1;
+	    errors += checked >= 0 ? checked
+		  : assoc_pattern_object_value_(value, element_type);
 	    if (is_default)
 		  fprintf(vvp_out, "    %%aa/%s/obj;\n", operation);
 	    else
 		  fprintf(vvp_out, "    %%aa/%s/obj/%s;\n", operation, key_kind);
 	    break;
+	  }
 
 	  default:
 	    fprintf(stderr, "%s:%u: internal error: unsupported associative "
@@ -4051,11 +4061,32 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       if (!ivl_type_queue_assoc_compat(map_type))
 	    return 0;
       ivl_type_t element_type = ivl_type_element(map_type);
-      if (!type_is_fixed_uarray_property_(element_type))
+      if (!element_type)
 	    return 0;
-      /* The fixed-child layout binds every declared fixed dimension and
-	 * vector, object, real and string leaf words. */
-      return element_type;
+      if (type_is_fixed_uarray_property_(element_type))
+	    return element_type;
+
+	/* Follow typed associative-map values so a parent map pattern can
+	 * share one transaction flag with every nested checked map marker.
+	 * Each nested marker supplies its own fixed-row count when drawn. */
+      if (!ivl_type_queue_assoc_compat(element_type))
+	    return 0;
+      unsigned parm_count = ivl_expr_parms(marker);
+      if (expr_is_assoc_default_(marker)) {
+	    if (parm_count != 1)
+		  return 0;
+	    ivl_expr_t value = ivl_expr_parm(marker, 0);
+	    return value && checked_assoc_pattern_element_(value)
+		  ? element_type : 0;
+      }
+      if (parm_count == 0 || (parm_count % 3) != 0)
+	    return 0;
+      for (unsigned parm = 0; parm < parm_count; parm += 3) {
+	    ivl_expr_t value = ivl_expr_parm(marker, parm + 2);
+	    if (value && checked_assoc_pattern_element_(value))
+		  return element_type;
+      }
+      return 0;
 }
 
 static unsigned fixed_uarray_pattern_size_(ivl_type_t element_type)
@@ -4073,7 +4104,8 @@ int draw_eval_checked_assoc_pattern(ivl_expr_t marker, int flag)
       ivl_type_t element_type = checked_assoc_pattern_element_(marker);
       if (!element_type)
 	    return -1;
-      unsigned size = fixed_uarray_pattern_size_(element_type);
+      unsigned size = type_is_fixed_uarray_property_(element_type)
+	    ? fixed_uarray_pattern_size_(element_type) : 0;
       return expr_is_assoc_default_(marker)
 	    ? draw_eval_assoc_default_checked_(marker, element_type, flag, size)
 	    : draw_eval_assoc_pattern_checked_(marker, element_type, flag, size);
@@ -4121,7 +4153,8 @@ static int stage_checked_assoc_pattern_(ivl_expr_t marker,
 {
       int flag = allocate_flag();
       unsigned commit = local_count++;
-      unsigned size = fixed_uarray_pattern_size_(element_type);
+      unsigned size = type_is_fixed_uarray_property_(element_type)
+	    ? fixed_uarray_pattern_size_(element_type) : 0;
 
       fprintf(vvp_out, "    %%flag_set/imm %d, 0; pattern transaction\n", flag);
       int errors = expr_is_assoc_default_(marker)
