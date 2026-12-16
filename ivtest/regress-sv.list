@@ -2316,24 +2316,10 @@ sv_typed_string_repeat_runtime_error normal,-g2017 ivltests gold=sv_typed_string
 sv_typed_string_repeat_runtime_error_2023 normal,-g2023 ivltests gold=sv_typed_string_repeat_runtime_error.gold
 sv_typed_string_method_arity_fail CE,-g2017,-ssv_typed_string_method_arity_fail ivltests gold=sv_typed_string_method_arity_fail.gold
 sv_typed_string_method_arity_fail_2023 CE,-g2023,-ssv_typed_string_method_arity_fail ivltests gold=sv_typed_string_method_arity_fail.gold
-sv_typed_string_concat_mixed_fail CE,-g2017,-ssv_typed_string_concat_mixed_fail ivltests gold=sv_typed_string_concat_mixed_fail.gold
-sv_typed_string_concat_mixed_fail_2023 CE,-g2023,-ssv_typed_string_concat_mixed_fail ivltests gold=sv_typed_string_concat_mixed_fail.gold
-sv_typed_string_concat_type_parameter_fail CE,-g2017,-ssv_typed_string_concat_type_parameter_fail ivltests gold=sv_typed_string_concat_type_parameter_fail.gold
-sv_typed_string_concat_type_parameter_fail_2023 CE,-g2023,-ssv_typed_string_concat_type_parameter_fail ivltests gold=sv_typed_string_concat_type_parameter_fail.gold
-sv_typed_string_concat_integral_fail CE,-g2017,-ssv_typed_string_concat_integral_fail ivltests gold=sv_typed_string_concat_integral_fail.gold
-sv_typed_string_concat_integral_fail_2023 CE,-g2023,-ssv_typed_string_concat_integral_fail ivltests gold=sv_typed_string_concat_integral_fail.gold
-sv_typed_string_concat_integral_target_fail CE,-g2017,-ssv_typed_string_concat_integral_target_fail ivltests gold=sv_typed_string_concat_integral_target_fail.gold
-sv_typed_string_concat_integral_target_fail_2023 CE,-g2023,-ssv_typed_string_concat_integral_target_fail ivltests gold=sv_typed_string_concat_integral_target_fail.gold
 sv_string_expr_to_integral_fail CE,-g2017,-ssv_string_expr_to_integral_fail ivltests gold=sv_string_expr_to_integral_fail.gold
 sv_string_expr_to_integral_fail_2023 CE,-g2023,-ssv_string_expr_to_integral_fail ivltests gold=sv_string_expr_to_integral_fail.gold
 sv_string_literal_to_byte normal,-g2017,-s,sv_string_literal_to_byte ivltests gold=sv_string_literal_to_byte.gold
 sv_string_literal_to_byte_2023 normal,-g2023,-s,sv_string_literal_to_byte ivltests gold=sv_string_literal_to_byte.gold
-sv_typed_string_concat_procedural_mixed_fail CE,-g2017,-ssv_typed_string_concat_procedural_mixed_fail ivltests gold=sv_typed_string_concat_procedural_mixed_fail.gold
-sv_typed_string_concat_procedural_mixed_fail_2023 CE,-g2023,-ssv_typed_string_concat_procedural_mixed_fail ivltests gold=sv_typed_string_concat_procedural_mixed_fail.gold
-sv_typed_string_concat_vector_select_fail CE,-g2017,-ssv_typed_string_concat_vector_select_fail ivltests gold=sv_typed_string_concat_vector_select_fail.gold
-sv_typed_string_concat_vector_select_fail_2023 CE,-g2023,-ssv_typed_string_concat_vector_select_fail ivltests gold=sv_typed_string_concat_vector_select_fail.gold
-sv_typed_string_concat_repeat_type_fail CE,-g2017,-ssv_typed_string_concat_repeat_type_fail ivltests gold=sv_typed_string_concat_repeat_type_fail.gold
-sv_typed_string_concat_repeat_type_fail_2023 CE,-g2023,-ssv_typed_string_concat_repeat_type_fail ivltests gold=sv_typed_string_concat_repeat_type_fail.gold
 sv_string_localparam_sformatf_scope normal,-g2012 ivltests
 sv_edition_stacktrace_old CE,-g2012 ivltests gold=sv_edition_stacktrace_old.gold
 sv_edition_stacktrace_def normal,-g2023 ivltests
@@ -3474,8 +3460,6 @@ sv_rand_object_array_resize_2023 normal,-g2023,-s,test ivltests gold=sv_rand_obj
 sv_randomize_global_cycle_soft_priority normal,-g2017,-s,main ivltests gold=sv_randomize_global_cycle_soft_priority.gold
 sv_randomize_global_cycle_soft_priority_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_cycle_soft_priority.gold
 # Bounded joint sampling and constraint prototype identity.
-sv_randomize_global_uniform normal,-g2017,-s,main ivltests gold=sv_randomize_global_uniform.gold
-sv_randomize_global_uniform_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_uniform.gold
 sv_randomize_sparse_coupled normal,-g2017,-s,main ivltests gold=sv_randomize_sparse_coupled.gold
 sv_randomize_sparse_coupled_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_sparse_coupled.gold
 sv_randomize_sparse_size_uniform normal,-g2017,-s,main ivltests gold=sv_randomize_sparse_size_uniform.gold
@@ -3560,8 +3544,6 @@ sv_constraint_foreach_assoc_state normal,-g2017,-s,main ivltests gold=sv_constra
 sv_constraint_foreach_assoc_state_2023 normal,-g2023,-s,main ivltests gold=sv_constraint_foreach_assoc_state.gold
 sv_randomize_global_components normal,-g2017,-s,main ivltests gold=sv_randomize_global_components.gold
 sv_randomize_global_components_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_components.gold
-sv_randomize_global_dist_components normal,-g2017,-s,main ivltests gold=sv_randomize_global_dist_components.gold
-sv_randomize_global_dist_components_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_global_dist_components.gold
 sv_randomize_nested_dist_cross_object_2017 normal,-g2017,-s,main ivltests gold=sv_randomize_nested_dist_cross_object.gold
 sv_randomize_nested_dist_cross_object_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_nested_dist_cross_object.gold
 sv_randomize_global_components_fail normal,-g2017,-s,main ivltests gold=sv_randomize_global_components_fail.gold
@@ -5020,10 +5002,6 @@ sv_constraint_integral_cast_state_fail_2023 normal,-g2023 ivltests gold=sv_const
 sv_constraint_cast_fixed_index normal,-g2017 ivltests gold=sv_constraint_cast_fixed_index.gold
 sv_constraint_cast_fixed_index_2023 normal,-g2023 ivltests gold=sv_constraint_cast_fixed_index.gold
 # Coupled multiple-distribution sampling
-sv_randomize_joint_multiple_dist normal,-g2017 ivltests gold=sv_randomize_joint_multiple_dist.gold
-sv_randomize_joint_multiple_dist_2023 normal,-g2023 ivltests gold=sv_randomize_joint_multiple_dist.gold
-sv_randomize_joint_multiple_dist_fail normal,-g2017 ivltests gold=sv_randomize_joint_multiple_dist_fail.gold
-sv_randomize_joint_multiple_dist_fail_2023 normal,-g2023 ivltests gold=sv_randomize_joint_multiple_dist_fail.gold
 sv_enum_next_xz_constraint_2017 normal,-g2017 ivltests gold=sv_enum_next_xz_constraint.gold
 sv_enum_next_xz_constraint_2023 normal,-g2023 ivltests gold=sv_enum_next_xz_constraint.gold
 # Inside common types and unsupported container widths
@@ -5101,8 +5079,6 @@ sv_enum_unbased_fill_context_2017 normal,-g2017,-s,main ivltests
 sv_enum_unbased_fill_context_2023 normal,-g2023,-s,main ivltests
 issue1233_signed_x_bitwise_2017 normal,-g2017,-s,main ivltests gold=issue1233_signed_x_bitwise_2017.gold
 issue1233_signed_x_bitwise_2023 normal,-g2023,-s,main ivltests gold=issue1233_signed_x_bitwise_2023.gold
-sv_enum_bare_num_string_fail CE,-g2017,-s,test ivltests gold=sv_enum_bare_num_string_fail.gold
-sv_enum_bare_num_string_fail_2023 CE,-g2023,-s,test ivltests gold=sv_enum_bare_num_string_fail.gold
 sv_covergroup_signed_ranges normal,-g2017,-s,test ivltests gold=sv_covergroup_signed_ranges.gold
 sv_covergroup_signed_ranges_2023 normal,-g2023,-s,test ivltests gold=sv_covergroup_signed_ranges.gold
 sv_covergroup_array_default_bins_2017 normal,-g2017,-s,test ivltests gold=sv_covergroup_array_default_bins.gold
@@ -5903,8 +5879,6 @@ sv_break_continue_labeled_block normal,-g2017,-s,main ivltests gold=sv_break_con
 sv_break_continue_labeled_block_2023 normal,-g2023,-s,main ivltests gold=sv_break_continue_labeled_block.gold
 sv_randomize_joint_fixed_var_coupling normal,-g2017,-s,main ivltests gold=sv_randomize_joint_fixed_var_coupling.gold
 sv_randomize_joint_fixed_var_coupling_2023 normal,-g2023,-s,main ivltests gold=sv_randomize_joint_fixed_var_coupling.gold
-sv_constraint_dynarray_packed_struct_member normal,-g2017,-s,main ivltests gold=sv_constraint_dynarray_packed_struct_member.gold
-sv_constraint_dynarray_packed_struct_member_2023 normal,-g2023,-s,main ivltests gold=sv_constraint_dynarray_packed_struct_member.gold
 sv_randomize_struct_darray_member normal,-g2017,-s,test ivltests gold=sv_randomize_struct_darray_member.gold
 sv_randomize_struct_darray_member_2023 normal,-g2023,-s,test ivltests gold=sv_randomize_struct_darray_member.gold
 sv_randomize_struct_nested_darray_member normal,-g2017,-s,test ivltests

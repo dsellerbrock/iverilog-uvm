@@ -1323,15 +1323,6 @@ static NetExpr* make_assoc_array_unique_expr_(
             delete array_expr;
             return nullptr;
       }
-      if (!is_assoc_unique_scalar_or_class_type_(element_type)) {
-            cerr << li->get_fileline() << ": sorry: " << method_name
-                 << "() on this associative array element type is not yet "
-                    "implemented."
-                 << endl;
-            des->errors += 1;
-            delete array_expr;
-            return nullptr;
-      }
       if (with_exprs.size() > 1) {
             cerr << li->get_fileline() << ": error: " << method_name
                  << "() takes exactly one with expression." << endl;
