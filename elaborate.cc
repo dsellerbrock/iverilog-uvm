@@ -39590,10 +39590,33 @@ static bool constraint_source_references_randc_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
       const map<perm_string,uint64_t>*loop_env);
+static string constraint_unsupported_site_(const string&where)
+{
+      string trimmed = where;
+      while (!trimmed.empty()
+	    && (trimmed.back() == ' ' || trimmed.back() == ':'))
+	trimmed.pop_back();
+      static const char hex[] = "0123456789ABCDEF";
+      string site;
+      for (unsigned char ch : trimmed) {
+	    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		|| (ch >= '0' && ch <= '9') || ch == '/' || ch == '.'
+		|| ch == '_' || ch == '-')
+		site += (char)ch;
+	    else {
+		site += '%';
+		site += hex[ch >> 4];
+		site += hex[ch & 0x0f];
+	    }
+      }
+      return site;
+}
+
 static void constraint_diagnose_source_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
-      const map<perm_string,uint64_t>*loop_env, bool check_names = false);
+      const map<perm_string,uint64_t>*loop_env, bool check_names = false,
+      bool validate_mutations = false, bool*mutation = nullptr);
 
 string pexpr_to_scope_constraint_ir(
       const PExpr*expr,
@@ -39647,7 +39670,8 @@ static string pexpr_to_class_constraint_ir_(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       Design*save = constraint_ir_design_ctx_;
       vector<NetExpr*>*save_objects = scope_randomize_object_slots_;
@@ -39666,12 +39690,22 @@ static string pexpr_to_class_constraint_ir_(
 	 * intentionally independent of whether the backend can represent the
 	 * enclosing constraint node. */
       unsigned errors_before = des->errors;
+      bool mutation = false;
       constraint_diagnose_source_(
-	    expr, cls, value_slots, scope, nullptr, check_names);
+	    expr, cls, value_slots, scope, nullptr, check_names,
+	    validate_mutations, &mutation);
       string out;
-      if (!check_names || des->errors == errors_before)
-	    out = pexpr_to_constraint_ir(expr, cls, value_slots, scope);
-      out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      if (validate_mutations && mutation && gn_commercial_unsafe_flag) {
+	    /* Unsafe mode accepts the source with a warning, but the invalid
+	     * item must fail every solve transactionally before it can allocate
+	     * solver values or captures. */
+	    string site = constraint_unsupported_site_(expr->get_fileline());
+	    out = "(unsupported " + site + ")";
+      } else {
+	    if (!check_names || des->errors == errors_before)
+		  out = pexpr_to_constraint_ir(expr, cls, value_slots, scope);
+	    out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      }
       constraint_inline_member_names_ = save_inline;
       constraint_inline_function_slots_ = save_function_slots;
       constraint_inline_prebuilt_value_slots_ = save_prebuilt_slots;
@@ -42550,18 +42584,120 @@ static bool constraint_source_name_declared_(
 static void constraint_diagnose_source_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
-      const map<perm_string,uint64_t>*loop_env, bool check_names)
+      const map<perm_string,uint64_t>*loop_env, bool check_names,
+      bool validate_mutations, bool*mutation)
 {
       if (!expr)
 	    return;
 
       auto visit = [&](const PExpr*child) {
 	    constraint_diagnose_source_(
-		  child, cls, value_slots, scope, loop_env, check_names);
+		  child, cls, value_slots, scope, loop_env, check_names,
+		  validate_mutations, mutation);
       };
       auto visit_indices = [&](const index_component_t&index) {
 	    visit(index.msb);
 	    visit(index.lsb);
+      };
+      std::set<const data_type_t*> visited_types;
+      std::function<void(const data_type_t*)> visit_type;
+      auto visit_parmvalue = [&](const parmvalue_t*parms) {
+	    if (!parms) return;
+	    bool saved_names = check_names;
+	    check_names = false;
+	    if (parms->by_order)
+		  for (const PExpr*item : *parms->by_order) visit(item);
+	    if (parms->by_name)
+		  for (const named_pexpr_t&item : *parms->by_name)
+			visit(item.parm);
+	    check_names = saved_names;
+      };
+      visit_type = [&](const data_type_t*type) {
+	    if (!type || !visited_types.insert(type).second) return;
+	    bool saved_names = check_names;
+	    check_names = false;
+	    if (const typeref_t*ref = dynamic_cast<const typeref_t*>(type)) {
+		  if (const class_scoped_typeref_t*scoped =
+			dynamic_cast<const class_scoped_typeref_t*>(type))
+			visit_type(scoped->qualifier());
+		  visit_parmvalue(ref->parameter_values());
+		  if (ref->typedef_ref())
+			visit_type(ref->typedef_ref()->get_data_type());
+	    }
+	    if (const type_reference_t*ref =
+		dynamic_cast<const type_reference_t*>(type)) {
+		  visit(ref->expr);
+		  visit_type(ref->named_type);
+	    }
+	    if (const enum_type_t*en = dynamic_cast<const enum_type_t*>(type)) {
+		  visit_type(en->base_type.get());
+		  if (en->names)
+			for (const named_pexpr_t&item : *en->names)
+			      visit(item.parm);
+	    }
+	    if (const struct_type_t*st = dynamic_cast<const struct_type_t*>(type)) {
+		  if (st->members) for (const struct_member_t*member : *st->members) {
+			    if (!member) continue;
+			    visit_type(member->type.get());
+			    if (member->names)
+				  for (const decl_assignment_t*decl : *member->names) {
+					if (!decl) continue;
+					for (const pform_range_t&range : decl->index) {
+					      visit(range.first);
+					      visit(range.second);
+					}
+					visit(decl->expr.get());
+				  }
+		  }
+	    }
+	    if (const vector_type_t*vec = dynamic_cast<const vector_type_t*>(type)) {
+		  if (vec->pdims)
+			for (const pform_range_t&range : *vec->pdims) {
+			      visit(range.first);
+			      visit(range.second);
+			}
+	    }
+	    if (const array_base_t*arr = dynamic_cast<const array_base_t*>(type)) {
+		  visit_type(arr->base_type.get());
+		  if (arr->dims)
+			for (const pform_range_t&range : *arr->dims) {
+			      visit(range.first);
+			      visit(range.second);
+			}
+	    }
+	    if (const interface_type_t*iface =
+		dynamic_cast<const interface_type_t*>(type))
+		  visit_parmvalue(iface->parameter_values());
+	    if (const class_type_t*cls_type =
+		dynamic_cast<const class_type_t*>(type)) {
+		  visit_type(cls_type->base_type.get());
+		  for (const named_pexpr_t&item : cls_type->base_args)
+			visit(item.parm);
+		  for (const auto&iface_type : cls_type->interface_types)
+			visit_type(iface_type.get());
+	    }
+	    check_names = saved_names;
+      };
+      auto visit_type_no_names = [&](const data_type_t*type) {
+	    visit_type(type);
+      };
+      auto report_mutation = [&](const PExpr*site, const string&op) {
+	    if (!validate_mutations) return;
+	    if (mutation) *mutation = true;
+	    if (gn_commercial_unsafe_flag) {
+		  cerr << site->get_fileline() << ": warning: Operator '"
+		       << op << "' with side effects is not allowed in a "
+		       << "constraint expression (IEEE 1800-2017/2023 18.5); "
+		       << "nonstandard compatibility behavior, the constraint item "
+		       << "is unsupported and randomize() will fail." << endl;
+	    } else {
+		  cerr << site->get_fileline() << ": error: Operator '"
+		       << op << "' with side effects is not allowed in a "
+		       << "constraint expression (IEEE 1800-2017/2023 18.5)."
+		       << endl;
+		  if (constraint_ir_design_ctx_)
+			constraint_ir_design_ctx_->errors += 1;
+	    }
       };
       auto check_name = [&](const LineInfo*site, const pform_scoped_name_t&path,
 			    unsigned lexical_pos, bool scoped_type_prefix,
@@ -42712,7 +42848,8 @@ static void constraint_diagnose_source_(
 	    constraint_reduction_iter_ctx_ = parent;
 	    for (const PExpr*item : foreach->items())
 		  constraint_diagnose_source_(
-			item, cls, value_slots, scope, &nested, check_names);
+			item, cls, value_slots, scope, &nested, check_names,
+			validate_mutations, mutation);
 	    constraint_reduction_iter_ctx_ = saved_iter_ctx;
 	    return;
       }
@@ -42721,6 +42858,7 @@ static void constraint_diagnose_source_(
 	    for (const name_component_t&component : id->path().name)
 		  for (const index_component_t&index : component.index)
 			visit_indices(index);
+	    visit_parmvalue(id->leading_type_args());
 	    check_name(id, id->path(), id->lexical_pos(),
 		  id->has_scoped_type_prefix(), id->let_body_scope());
 	    return;
@@ -42728,6 +42866,7 @@ static void constraint_diagnose_source_(
       if (const PECallFunction*call =
 	  dynamic_cast<const PECallFunction*>(expr)) {
 	    visit(call->receiver_expr());
+	    visit_parmvalue(call->leading_type_args());
 	    const pform_scoped_name_t&path = call->path();
 	    for (const name_component_t&component : path.name)
 		  for (const index_component_t&index : component.index)
@@ -42765,21 +42904,44 @@ static void constraint_diagnose_source_(
 	    visit(member->base());
 	    return;
       }
-      if (check_names) {
-	    if (const PEPostSelect*select = dynamic_cast<const PEPostSelect*>(expr)) {
-		  visit(select->base());
-		  visit_indices(select->index());
-		  return;
-	    }
-	    if (const PEStreamWith*with = dynamic_cast<const PEStreamWith*>(expr)) {
-		  visit(with->base());
-		  visit(with->range_first());
-		  visit(with->range_second());
-		  return;
-	    }
+      if (const PEPostSelect*select = dynamic_cast<const PEPostSelect*>(expr)) {
+	    visit(select->base());
+	    visit_indices(select->index());
+	    return;
+      }
+      if (const PEStreamWith*with = dynamic_cast<const PEStreamWith*>(expr)) {
+	    visit(with->base());
+	    visit(with->range_first());
+	    visit(with->range_second());
+	    return;
       }
       if (const PEUnary*unary = dynamic_cast<const PEUnary*>(expr)) {
+	    switch (unary->get_op()) {
+		  case 'I': case 'i': report_mutation(unary, "++"); break;
+		  case 'D': case 'd': report_mutation(unary, "--"); break;
+	    }
 	    visit(unary->get_expr());
+	    return;
+      }
+      if (const PEAssignExpr*assign = dynamic_cast<const PEAssignExpr*>(expr)) {
+	    string op;
+	    switch (assign->get_op()) {
+		  case '=': op = "="; break;
+		  case '+': op = "+="; break;
+		  case '-': op = "-="; break;
+		  case '*': op = "*="; break;
+		  case '/': op = "/="; break;
+		  case '%': op = "%="; break;
+		  case '&': op = "&="; break;
+		  case '|': op = "|="; break;
+		  case '^': op = "^="; break;
+		  case 'l': op = "<<="; break;
+		  case 'r': op = ">>="; break;
+		  case 'R': op = ">>>="; break;
+	    }
+	    if (!op.empty()) report_mutation(assign, op);
+	    visit(assign->get_left());
+	    visit(assign->get_right());
 	    return;
       }
       if (const PEBinary*binary = dynamic_cast<const PEBinary*>(expr)) {
@@ -42793,6 +42955,23 @@ static void constraint_diagnose_source_(
 	    visit(ternary->get_false());
 	    return;
       }
+      if (const PEMatches*matches = dynamic_cast<const PEMatches*>(expr)) {
+	    visit(matches->subject());
+	    visit(matches->prefix());
+	    visit(matches->conditional_tail());
+	    std::function<void(const PMatchPattern*)> visit_pattern;
+	    visit_pattern = [&](const PMatchPattern*pat) {
+		  if (!pat) return;
+		  bool saved_names = check_names;
+		  check_names = false;
+		  visit(pat->expression());
+		  check_names = saved_names;
+		  for (const PMatchPattern*child : pat->children())
+			visit_pattern(child);
+	    };
+	    visit_pattern(matches->pattern());
+	    return;
+      }
       if (const PEConcat*concat = dynamic_cast<const PEConcat*>(expr)) {
 	    visit(concat->repeat_expr());
 	    for (const PExpr*part : concat->stream_parms())
@@ -42804,11 +42983,18 @@ static void constraint_diagnose_source_(
 	    visit(pattern->replication());
 	    for (const PExpr*part : pattern->parms())
 		  visit(part);
+	    for (const assignment_pattern_key_t&key : pattern->keys()) {
+		  bool saved_names = check_names;
+		  check_names = false;
+		  visit(key.expr);
+		  check_names = saved_names;
+		  visit_type_no_names(key.type);
+	    }
 	    return;
       }
       if (const PEStreaming*stream = dynamic_cast<const PEStreaming*>(expr)) {
-	    if (check_names)
-		  visit(stream->get_slice_expr());
+	    visit(stream->get_slice_expr());
+	    visit_type_no_names(stream->get_slice_type());
 	    visit(stream->get_inner());
 	    return;
       }
@@ -42818,11 +43004,22 @@ static void constraint_diagnose_source_(
 	    return;
       }
       if (const PECastType*cast = dynamic_cast<const PECastType*>(expr)) {
+	    visit_type_no_names(cast->cast_target());
 	    visit(cast->cast_base());
 	    return;
       }
-      if (const PECastSign*cast = dynamic_cast<const PECastSign*>(expr))
+      if (const PECastSign*cast = dynamic_cast<const PECastSign*>(expr)) {
 	    visit(cast->cast_base());
+	    return;
+      }
+      if (const PEAssocType*assoc = dynamic_cast<const PEAssocType*>(expr)) {
+	    visit_type_no_names(assoc->index_type());
+	    return;
+      }
+      if (const PETypename*name = dynamic_cast<const PETypename*>(expr)) {
+	    visit_type_no_names(name->get_type());
+	    return;
+      }
 }
 
 /* Add a scalar caller-value slot while keeping the optional direct-signal
@@ -53283,8 +53480,9 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 		  if (!item) continue;
 		  unsigned errors_before = des->errors;
 		  size_t calls_before = state_calls.size();
-		  string s = pexpr_to_class_constraint_ir_(
-			item, this, nullptr, des, class_scope_, true);
+		            string s = pexpr_to_class_constraint_ir_(
+			item, this, nullptr, des, class_scope_, true,
+			nullptr, nullptr, nullptr, nullptr, true);
 		  if (s.empty()) state_calls.resize(calls_before);
 		  if (!s.empty()) {
 			if (!ir.empty()) ir += " ";

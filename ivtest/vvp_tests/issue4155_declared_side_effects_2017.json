@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4155_declared_side_effects_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4155_declared_side_effects"],
+  "gold": "issue4155_declared_side_effects"
+}

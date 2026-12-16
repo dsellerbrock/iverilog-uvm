@@ -7653,42 +7653,42 @@ class_hierarchy_identifier
 inc_or_dec_expression /* IEEE1800-2005: A.4.3 */
   : K_INCR lpvalue %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('I', $2);
-	FILE_NAME(tmp, @2);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   | K_INCR parameterized_scoped_identifier %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('I', $2);
-	FILE_NAME(tmp, @2);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   | lpvalue K_INCR %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('i', $1);
-	FILE_NAME(tmp, @1);
+	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
   | parameterized_scoped_identifier K_INCR %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('i', $1);
-	FILE_NAME(tmp, @1);
+	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
   | K_DECR lpvalue %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('D', $2);
-	FILE_NAME(tmp, @2);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   | K_DECR parameterized_scoped_identifier %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('D', $2);
-	FILE_NAME(tmp, @2);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   | lpvalue K_DECR %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('d', $1);
-	FILE_NAME(tmp, @1);
+	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
   | parameterized_scoped_identifier K_DECR %prec UNARY_PREC
       { PEUnary*tmp = new PEUnary('d', $1);
-	FILE_NAME(tmp, @1);
+	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
   ;

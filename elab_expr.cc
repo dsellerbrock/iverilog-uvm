@@ -12937,7 +12937,9 @@ static PExpr* let_clone_expr_(const PExpr*e,
 	    PExpr*r = let_clone_expr_(bin->get_right(), subst, body_scope);
 	    if (l == 0 || r == 0) { delete l; delete r; return 0; }
 	    PEBinary*cp;
-	    if (dynamic_cast<const PEBComp*>(e))
+	    if (dynamic_cast<const PEAssignExpr*>(e))
+		  cp = new PEAssignExpr(bin->get_op(), l, r);
+	    else if (dynamic_cast<const PEBComp*>(e))
 		  cp = new PEBComp(bin->get_op(), l, r);
 	    else if (dynamic_cast<const PEBLogic*>(e))
 		  cp = new PEBLogic(bin->get_op(), l, r);

@@ -1,0 +1,7 @@
+./ivltests/issue4155_declared_side_effects.sv:7: error: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+./ivltests/issue4155_declared_side_effects.sv:8: error: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+./ivltests/issue4155_declared_side_effects.sv:9: error: Operator '=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+./ivltests/issue4155_declared_side_effects.sv:10: error: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+./ivltests/issue4155_declared_side_effects.sv:11: error: Operator '-=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+./ivltests/issue4155_declared_side_effects.sv:14: error: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5).
+6 error(s) during elaboration.

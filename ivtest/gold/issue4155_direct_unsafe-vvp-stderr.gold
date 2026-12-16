@@ -1,0 +1,1 @@
+ERROR: constraint state read: the constraint item at ./ivltests/issue4155_direct_unsafe.sv:4 is not supported by the constraint solver; randomize() fails rather than ignore it.
