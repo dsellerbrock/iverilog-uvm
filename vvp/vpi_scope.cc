@@ -5741,9 +5741,11 @@ void compile_vpi_stmt_body(uint64_t owner, uint64_t body)
 
 bool __vpiScope::attach_loop_body(__vpiStmtNode*body)
 {
-      if (!body || loop_body || (get_type_code() != vpiFor
+      if (!body || (get_type_code() != vpiFor
 				 && get_type_code() != vpiForeachStmt))
 	    return false;
+      if (loop_body)
+	    return true; /* ignore duplicate attach */
       loop_body = body;
       return true;
 }
