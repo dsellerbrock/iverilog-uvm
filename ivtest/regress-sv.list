@@ -2280,7 +2280,7 @@ sv_tolerance_range_2017 CE,-g2017 ivltests gold=sv_tolerance_range_2017.gold
 sv_inside_string_real_ranges_2017 normal,-g2017 ivltests gold=sv_inside_string_real_ranges_2017.gold
 sv_inside_string_real_ranges_2023 normal,-g2023 ivltests gold=sv_inside_string_real_ranges_2023.gold
 sv_specparam_constant_expr_fail CE,-g2012 ivltests gold=sv_specparam_constant_expr_fail.gold
-sv_param_type_identity1 normal,-g2012 ivltests gold=sv_param_type_identity1.gold
+sv_param_type_identity1 normal,-g2012,-gcommercial-unsafe ivltests gold=sv_param_type_identity1.gold
 sv_assert_paren_property normal,-g2012 ivltests
 sv_assert_paren_boolean normal,-g2012 ivltests
 sv_case_inside_concat_selector normal,-g2012 ivltests
@@ -7307,7 +7307,7 @@ issue4170_uninstantiated_generate_ref_fail_2023 CE,-g2023 ivltests gold=issue417
 issue4170_active_generate_ref normal,-g2017 ivltests gold=issue4170_active_generate_ref.gold
 issue4170_active_generate_ref_2023 normal,-g2023 ivltests gold=issue4170_active_generate_ref_2023.gold
 issue3806_sformat_string_const_2017 normal,-g2017,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
-issue3806_sformat_fold_leading_nul_2017 normal,-g2017,-s,issue3806_sformat_fold_leading_nul ivltests gold=issue3806_sformat_fold_leading_nul.gold
+issue3806_sformat_fold_leading_nul_2017 normal,-g2017,-s,issue3806_sformat_fold_leading_nul ivltests gold=issue3806_sformat_fold_leading_nul-vvp-stdout.gold
 issue3806_sformat_string_const_2023 normal,-g2023,-s,issue3806_sformat_string_const ivltests gold=issue3806_sformat_string_const.gold
 issue4105_shortreal_scalar_2017 normal,-g2017,-s,shortreal_scalar_test ivltests
 issue4105_shortreal_scalar_2023 normal,-g2023,-s,shortreal_scalar_test ivltests
