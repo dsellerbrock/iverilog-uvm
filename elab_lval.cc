@@ -1402,41 +1402,59 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 	      ? dynamic_cast<const netuarray_t*>(assoc->element_type()) : nullptr;
 	if (tail_path.empty() && fixed_assoc_element
 	    && name_tail.index.size() >= 2) {
-	      if (fixed_assoc_element->static_dimensions().size() != 1
-		  || name_tail.index.size() != 2) {
+	      const size_t fixed_dims =
+		    fixed_assoc_element->static_dimensions().size();
+	      if (fixed_dims == 0
+		  || name_tail.index.size() != fixed_dims + 1) {
 		cerr << get_fileline() << ": sorry: this associative-array value"
 		     << " with a fixed unpacked dimension needs one key and"
-		     << " one fixed slot index." << endl;
+		     << " one fixed slot index per declared dimension." << endl;
 		des->errors += 1;
 		return nullptr;
+	      }
+	      for (const index_component_t&idx : name_tail.index) {
+		    if (idx.sel != index_component_t::SEL_BIT || !idx.msb
+			|| idx.lsb) {
+			  cerr << get_fileline() << ": sorry: an associative-array"
+			       << " fixed-element write needs simple key and slot"
+			       << " indices." << endl;
+			  des->errors += 1;
+			  return nullptr;
+		    }
 	      }
 	      const index_component_t&key = name_tail.index.front();
-	      const index_component_t&slot = name_tail.index.back();
-	      if (key.sel != index_component_t::SEL_BIT || !key.msb || key.lsb
-		  || slot.sel != index_component_t::SEL_BIT || !slot.msb
-		  || slot.lsb) {
-		cerr << get_fileline() << ": sorry: an associative-array"
-		     << " fixed-element write needs simple key and slot indices."
-		     << endl;
-		des->errors += 1;
-		return nullptr;
-	      }
 	      NetExpr*key_expr = elab_lval_container_index_(
 		    des, scope, *this, key, reg);
 	      if (!key_expr)
 		return nullptr;
-	      list<index_component_t>slot_index(1, slot);
-	      NetExpr*slot_expr = make_checked_canonical_property_index(
-		    des, scope, this, slot_index, fixed_assoc_element, false);
-	      if (!slot_expr) {
-		delete key_expr;
-		return nullptr;
+	      NetAssign_*fixed_lv = new NetAssign_(reg);
+	      fixed_lv->set_word(key_expr);
+	      for (list<index_component_t>::const_iterator slot_it =
+			 std::next(name_tail.index.begin());
+		   slot_it != name_tail.index.end(); ++slot_it) {
+		    const netuarray_t*fixed =
+			  dynamic_cast<const netuarray_t*>(fixed_lv->net_type());
+		    if (!fixed || fixed->static_dimensions().empty()) {
+			  cerr << get_fileline() << ": internal error: fixed"
+			       << " associative-array value lost its dimensions." << endl;
+			  des->errors += 1;
+			  delete fixed_lv;
+			  return nullptr;
+		    }
+		    netranges_t one_dim(1, fixed->static_dimensions().front());
+		    netuarray_t first_type(one_dim, fixed->element_type());
+		    list<index_component_t>slot_index(1, *slot_it);
+		    NetExpr*slot_expr = make_checked_canonical_property_index(
+			  des, scope, this, slot_index, &first_type, false);
+		    if (!slot_expr) {
+			  delete fixed_lv;
+			  return nullptr;
+		    }
+		    NetAssign_*slot_lv = new NetAssign_(fixed_lv);
+		    slot_lv->set_word(slot_expr);
+		    fixed_lv = slot_lv;
 	      }
-	      NetAssign_*key_lv = new NetAssign_(reg);
-	      key_lv->set_word(key_expr);
-	      NetAssign_*slot_lv = new NetAssign_(key_lv);
-	      slot_lv->set_word(slot_expr);
-	      return slot_lv;
+	      return fixed_lv;
 	}
 
 	// Special case: The l-value is an entire memory, or array
@@ -4715,17 +4733,22 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 			      NetExpr*idx_expr = nullptr;
 			      if (const netuarray_t*fixed =
 				    dynamic_cast<const netuarray_t*>(ptype)) {
-				if (fixed->static_dimensions().size() != 1) {
-				      cerr << get_fileline() << ": sorry: an associative-array"
-					   << " value with more than one fixed dimension is not"
-					   << " yet supported as an l-value." << endl;
+				const netranges_t&fixed_dims =
+				      fixed->static_dimensions();
+				if (fixed_dims.empty()) {
+				      cerr << get_fileline() << ": internal error: fixed"
+					   << " array l-value has no dimensions." << endl;
 				      des->errors += 1;
 				      delete lv;
 				      return 0;
 				}
+				/* Consume one fixed dimension; lval_type keeps
+				 * the remaining fixed dimensions for the next index. */
+				netranges_t one_dim(1, fixed_dims.front());
+				netuarray_t first_type(one_dim, fixed->element_type());
 				list<index_component_t>fixed_index(1, index_tail);
 				idx_expr = make_canonical_property_lval_index_(
-				      des, scope, this, fixed_index, fixed, false);
+				      des, scope, this, fixed_index, &first_type, false);
 			      } else if (index_tail.sel == index_component_t::SEL_BIT_LAST) {
 			const netqueue_t*queue = dynamic_cast<const netqueue_t*>(ptype);
 			if (!queue || queue->assoc_compat()) {

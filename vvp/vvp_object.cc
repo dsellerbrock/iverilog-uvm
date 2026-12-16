@@ -46,10 +46,11 @@ vvp_container_layout_t vvp_make_container_layout(
 }
 
 vvp_container_layout_t vvp_make_fixed_container_layout(
-      int left, int right, vvp_fixed_leaf_kind_t leaf, unsigned width)
+      int left, int right, vvp_fixed_leaf_kind_t leaf, unsigned width,
+      const vvp_container_layout_t&child)
 {
       return vvp_container_layout_t(new vvp_container_layout_s(
-            left, right, leaf, width));
+            left, right, leaf, width, child));
 }
 
 vvp_object_t vvp_make_fixed_array_value(
@@ -61,6 +62,18 @@ vvp_object_t vvp_make_fixed_array_value(
       const int64_t right = layout->fixed_right;
       const uint64_t count = static_cast<uint64_t>(
             left >= right ? left - right : right - left) + 1;
+      if (layout->element && layout->element->kind == VVP_CONTAINER_FIXED) {
+            vvp_darray_object*objects = new vvp_darray_object(count);
+            for (uint64_t idx = 0; idx < count; idx += 1) {
+                  vvp_object_t child = vvp_make_fixed_array_value(
+                        layout->element);
+                  if (child.test_nil())
+                        return vvp_object_t();
+                  objects->set_word(static_cast<unsigned>(idx), child);
+            }
+            objects->set_declared_container_layout(layout);
+            return vvp_object_t(objects);
+      }
       vvp_darray*array = 0;
       switch (layout->fixed_leaf) {
           case VVP_FIXED_BOOL:
@@ -193,16 +206,20 @@ static bool parse_strict_container_layout_(
 	// queue/darray chain carries the index and value kind of that layer
 	// only; the layers around it keep the default (no index width).
       vector<vvp_assoc_layout_t> layer_assoc;
-      int fixed_left = 0, fixed_right = 0;
-      vvp_fixed_leaf_kind_t fixed_leaf = VVP_FIXED_OBJECT;
-      unsigned fixed_width = 0;
+      vector<int> layer_fixed_lefts, layer_fixed_rights;
+      vector<vvp_fixed_leaf_kind_t> layer_fixed_leaves;
+      vector<unsigned> layer_fixed_widths;
       unsigned packed_width = 0;
+      bool seen_fixed = false;
       if (!cur || *cur != '!')
             return false;
       ++cur;
 
       while (*cur) {
+            if (seen_fixed && *cur != 'F' && *cur != ',')
+                  return false;
             if (*cur == 'Q') {
+                  if (seen_fixed) return false;
                   ++cur;
                   uint64_t bound = 0;
                   if (!parse_layout_uint64_(cur, bound))
@@ -216,13 +233,23 @@ static bool parse_strict_container_layout_(
                   queue_bounds.push_back(bound);
                   layer_assoc.push_back(vvp_assoc_layout_t());
                   layer_signed.push_back(element_signed);
+                  layer_fixed_lefts.push_back(0);
+                  layer_fixed_rights.push_back(0);
+                  layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
+                  layer_fixed_widths.push_back(0);
             } else if (*cur == 'D') {
+                  if (seen_fixed) return false;
                   ++cur;
                   kinds.push_back(VVP_CONTAINER_DARRAY);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
                   layer_signed.push_back(false);
+                  layer_fixed_lefts.push_back(0);
+                  layer_fixed_rights.push_back(0);
+                  layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
+                  layer_fixed_widths.push_back(0);
             } else if (*cur == 'A') {
+                  if (seen_fixed) return false;
                   ++cur;
                   vvp_assoc_layout_t assoc;
                   if (*cur >= '0' && *cur <= '9') {
@@ -246,7 +273,12 @@ static bool parse_strict_container_layout_(
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(assoc);
                   layer_signed.push_back(false);
+                  layer_fixed_lefts.push_back(0);
+                  layer_fixed_rights.push_back(0);
+                  layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
+                  layer_fixed_widths.push_back(0);
             } else if (*cur == 'P') {
+                  if (seen_fixed) return false;
                   ++cur;
                   uint64_t width = 0;
                   if (kinds.empty()
@@ -257,11 +289,16 @@ static bool parse_strict_container_layout_(
                                        VVP_CONTAINER_ASSOC) != kinds.end()))
                         return false;
                   packed_width = static_cast<unsigned>(width);
+                  layer_fixed_lefts.push_back(0);
+                  layer_fixed_rights.push_back(0);
+                  layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
+                  layer_fixed_widths.push_back(0);
             } else if (*cur == 'F') {
-                  if (kinds.empty()
-                      || kinds.back() == VVP_CONTAINER_FIXED)
+                  if (kinds.empty())
                         return false;
+                  seen_fixed = true;
                   ++cur;
+                  int fixed_left = 0, fixed_right = 0;
                   if (!parse_layout_int_(cur, fixed_left) || *cur != ':')
                         return false;
                   ++cur;
@@ -273,6 +310,7 @@ static bool parse_strict_container_layout_(
                         left >= right ? left - right : right - left) + 1;
                   if (count > UINT_MAX)
                         return false;
+                  vvp_fixed_leaf_kind_t fixed_leaf = VVP_FIXED_OBJECT;
                   if (*cur == 'b') fixed_leaf = VVP_FIXED_BOOL;
                   else if (*cur == 'v') fixed_leaf = VVP_FIXED_LOGIC;
                   else if (*cur == 'o') fixed_leaf = VVP_FIXED_OBJECT;
@@ -284,12 +322,16 @@ static bool parse_strict_container_layout_(
                   if (fixed_leaf == VVP_FIXED_OBJECT
                       || fixed_leaf == VVP_FIXED_REAL
                       || fixed_leaf == VVP_FIXED_STRING) {
-                        if (*cur) return false;
+                        if (*cur && *cur != ',') return false;
                   } else if (!parse_layout_uint64_(cur, width)
-                             || width == 0 || width > UINT_MAX || *cur) {
+                             || width == 0 || width > UINT_MAX
+                             || (*cur && *cur != ',')) {
                         return false;
                   }
-                  fixed_width = static_cast<unsigned>(width);
+                  layer_fixed_lefts.push_back(fixed_left);
+                  layer_fixed_rights.push_back(fixed_right);
+                  layer_fixed_leaves.push_back(fixed_leaf);
+                  layer_fixed_widths.push_back(static_cast<unsigned>(width));
                   kinds.push_back(VVP_CONTAINER_FIXED);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
@@ -322,8 +364,17 @@ static bool parse_strict_container_layout_(
       for (size_t idx = kinds.size(); idx > 0; --idx) {
             const vvp_container_layout_kind_t kind = kinds[idx-1];
             if (kind == VVP_CONTAINER_FIXED) {
+                  vvp_container_layout_t child;
+                  if (result && result->kind == VVP_CONTAINER_FIXED) {
+                        if (layer_fixed_leaves[idx-1] != VVP_FIXED_OBJECT
+                            || layer_fixed_widths[idx-1] != 0)
+                              return false;
+                        child = result;
+                  }
                   result = vvp_make_fixed_container_layout(
-                        fixed_left, fixed_right, fixed_leaf, fixed_width);
+                        layer_fixed_lefts[idx-1], layer_fixed_rights[idx-1],
+                        layer_fixed_leaves[idx-1],
+                        layer_fixed_widths[idx-1], child);
             } else {
                   result = std::make_shared<vvp_container_layout_s>(
                         kind, kind == VVP_CONTAINER_QUEUE, queue_bounds[idx-1],

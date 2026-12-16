@@ -1117,16 +1117,23 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             if (type_is_fixed_uarray_property_(cur)) {
                   ivl_type_t leaf = ivl_type_element(cur);
                   const ivl_variable_type_t leaf_base = ivl_type_base(leaf);
-                  const int left = ivl_type_packed_msb(cur, 0);
-                  const int right = ivl_type_packed_lsb(cur, 0);
-                  const char kind = leaf_base == IVL_VT_BOOL ? 'b'
-                        : leaf_base == IVL_VT_LOGIC ? 'v'
-                        : leaf_base == IVL_VT_REAL ? 'r'
-                        : leaf_base == IVL_VT_STRING ? 's' : 'o';
-                  fprintf(vvp_out, "%cF%d:%d:%c", emitted ? ',' : '!',
-                          left, right, kind);
-                  if (kind == 'b' || kind == 'v')
-                        fprintf(vvp_out, "%u", ivl_type_packed_width(leaf));
+                  const unsigned dims = ivl_type_packed_dimensions(cur);
+                  for (unsigned dim = 0; dim < dims; dim += 1) {
+                        const int left = ivl_type_packed_msb(cur, dim);
+                        const int right = ivl_type_packed_lsb(cur, dim);
+                        const bool last = dim + 1 == dims;
+                        const char kind = !last ? 'o'
+                              : leaf_base == IVL_VT_BOOL ? 'b'
+                              : leaf_base == IVL_VT_LOGIC ? 'v'
+                              : leaf_base == IVL_VT_REAL ? 'r'
+                              : leaf_base == IVL_VT_STRING ? 's' : 'o';
+                        fprintf(vvp_out, "%cF%d:%d:%c",
+                                (emitted || dim) ? ',' : '!',
+                                left, right, kind);
+                        if (kind == 'b' || kind == 'v')
+                              fprintf(vvp_out, "%u",
+                                      ivl_type_packed_width(leaf));
+                  }
                   break;
             }
             const ivl_variable_type_t base = ivl_type_base(cur);

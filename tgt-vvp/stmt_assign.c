@@ -1315,7 +1315,7 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 	    discard_nested_container_index_(container_idx, sub_type);
 	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 	    fprintf(vvp_out, "    %%null;\n");
-	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+		    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
 	    return selected_type;
       }
 
@@ -1345,7 +1345,7 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 
       /* Keep a module associative array's fixed child alive for the
 	 fixed-slot store in its enclosing l-value. */
-      if (lval && prop_idx < 0 && ivl_lval_idx(lval) && sub_type
+      if (lval && prop_idx < 0 && ivl_lval_idx(lval_nest) && sub_type
 	  && type_is_fixed_uarray_property_(sub_type)) {
 	    ivl_signal_t assoc_sig = ivl_lval_sig(lval_nest);
 	    ivl_type_t assoc_type = assoc_sig
@@ -1353,6 +1353,17 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 	    if (assoc_type && ivl_type_base(assoc_type) == IVL_VT_QUEUE
 		&& ivl_type_queue_assoc_compat(assoc_type))
 		  return sub_type;
+	    /* Select one declared fixed dimension and leave the remaining
+	     * nested row object on the stack. A one-dimensional fixed value
+	     * leaves its final leaf index to the enclosing store helper. */
+	    if (ivl_type_packed_dimensions(sub_type) > 1) {
+		  draw_eval_expr_into_integer(ivl_lval_idx(lval_nest), 3);
+		  fprintf(vvp_out, "    %%load/qo/obj; fixed subarray row\n");
+		  ivl_type_t remaining = ivl_lval_net_type(lval_nest);
+		  if (remaining && type_is_fixed_uarray_property_(remaining))
+			return remaining;
+	    }
+	    return sub_type;
       }
 
       if (capture && prop_idx < 0)
@@ -4040,10 +4051,10 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       if (!ivl_type_queue_assoc_compat(map_type))
 	    return 0;
       ivl_type_t element_type = ivl_type_element(map_type);
-      if (!type_is_fixed_uarray_property_(element_type)
-	  || ivl_type_packed_dimensions(element_type) != 1)
+      if (!type_is_fixed_uarray_property_(element_type))
 	    return 0;
-      /* The fixed-child layout binds vector, object, real and string words. */
+      /* The fixed-child layout binds every declared fixed dimension and
+	 * vector, object, real and string leaf words. */
       return element_type;
 }
 

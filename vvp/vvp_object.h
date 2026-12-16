@@ -83,9 +83,11 @@ struct vvp_container_layout_s {
         packed_leaf_width(packed_width), assoc(assoc_layout) { }
 
       vvp_container_layout_s(int left, int right,
-                             vvp_fixed_leaf_kind_t leaf, unsigned width)
+                             vvp_fixed_leaf_kind_t leaf, unsigned width,
+                             const vvp_container_layout_t&child =
+                                   vvp_container_layout_t())
       : kind(VVP_CONTAINER_FIXED), queue_bound_known(false),
-        queue_max_size(0), element(), fixed_left(left),
+        queue_max_size(0), element(child), fixed_left(left),
         fixed_right(right), fixed_leaf(leaf), fixed_width(width),
         packed_leaf_width(0) { }
 
@@ -114,7 +116,8 @@ extern vvp_container_layout_t vvp_make_container_layout(
       vvp_container_layout_kind_t kind, bool queue_bound_known,
       uint64_t queue_max_size, const vvp_container_layout_t&element);
 extern vvp_container_layout_t vvp_make_fixed_container_layout(
-      int left, int right, vvp_fixed_leaf_kind_t leaf, unsigned width);
+      int left, int right, vvp_fixed_leaf_kind_t leaf, unsigned width,
+      const vvp_container_layout_t&child = vvp_container_layout_t());
 extern vvp_object_t vvp_make_fixed_array_value(
       const vvp_container_layout_t&layout);
 extern void vvp_rebind_fixed_array_value(

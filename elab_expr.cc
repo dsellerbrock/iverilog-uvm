@@ -3907,21 +3907,28 @@ static NetExpr* apply_trailing_container_indices_(
 	    }
 
 	    NetExpr*index_expr = nullptr;
+	    const netuarray_t*fixed_current = nullptr;
 	    if (idx_comp.sel == index_component_t::SEL_BIT
 		       && idx_comp.msb && !idx_comp.lsb) {
-		  if (const netuarray_t*fixed =
-			dynamic_cast<const netuarray_t*>(cur_type)) {
-			if (fixed->static_dimensions().size() != 1) {
-			      cerr << loc.get_fileline() << ": sorry: an associative-array"
-				   << " value with more than one fixed dimension is not"
-				   << " yet supported." << endl;
+		  fixed_current = dynamic_cast<const netuarray_t*>(cur_type);
+		  if (fixed_current) {
+			const netranges_t&fixed_dims =
+			      fixed_current->static_dimensions();
+			if (fixed_dims.empty()) {
+			      cerr << loc.get_fileline() << ": internal error: fixed"
+				   << " array value has no declared dimensions." << endl;
 			      des->errors += 1;
 			      delete cur_expr;
 			      return nullptr;
 			}
+			/* Canonicalize one declared dimension at a time. The
+			 * remaining dimensions stay the selected value's type. */
+			netranges_t one_dim(1, fixed_dims.front());
+			netuarray_t first_type(one_dim,
+					       fixed_current->element_type());
 			list<index_component_t>fixed_index(1, idx_comp);
 			index_expr = make_checked_canonical_property_index(
-			      des, scope, &loc, fixed_index, fixed, false);
+			      des, scope, &loc, fixed_index, &first_type, false);
 		  } else {
 			index_expr = elab_assoc_index(des, scope, idx_comp.msb,
 					      cur_type, false);
@@ -3942,6 +3949,20 @@ static NetExpr* apply_trailing_container_indices_(
 
 	    ivl_type_t elem_type = array_type->element_type();
 	    unsigned elem_width = elem_type ? elem_type->packed_width() : 1;
+	    if (fixed_current) {
+		  const netranges_t&fixed_dims =
+			fixed_current->static_dimensions();
+		  if (fixed_dims.size() > 1) {
+			netranges_t remaining(fixed_dims.begin() + 1,
+					      fixed_dims.end());
+			elem_type = new netuarray_t(remaining,
+						    fixed_current->element_type());
+			elem_width = elem_type->packed_width();
+		  } else {
+			elem_type = fixed_current->element_type();
+			elem_width = elem_type ? elem_type->packed_width() : 1;
+		  }
+	    }
 	    if (const netdarray_t*darray_type =
 		  dynamic_cast<const netdarray_t*>(cur_type))
 		  elem_width = darray_type->element_width();
@@ -28612,10 +28633,10 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 	 * unpacked ranks.  Build the selected outer map first, then consume any
 	 * trailing map key.  The generic typed-container path below sees only
 	 * net_type() and otherwise mistakes the fixed index for that key. */
-      if (sr.path_tail.empty() && net->unpacked_dimensions() > 0
+            if (sr.path_tail.empty() && net->unpacked_dimensions() > 0
 	  && net->queue_type() && net->queue_type()->assoc_compat()
 	  && use_comp.index.size() >= net->unpacked_dimensions()) {
-	    ivl_type_t selected_type = nullptr;
+    ivl_type_t selected_type = nullptr;
 	    NetExpr*selected = elaborate_fixed_assoc_signal_select_(
 		  *this, des, scope, net, use_comp.index, need_const,
 		  selected_type);
@@ -34618,7 +34639,7 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			      return 0;
 			}
 
-			ivl_type_t et = level->element_type();
+						ivl_type_t et = level->element_type();
 			unsigned ew = 1;
 			if (level_darray)
 			      ew = level_darray->element_width();
@@ -34629,33 +34650,45 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 
 			NetExpr*mux = nullptr;
 			if (level_fixed) {
-				/* A fixed level takes one index per dimension, all
-				   at once: the element is stored flat and addressed
-				   by canonical index (int d[][2][3]: d[i][j][k]). */
-			      size_t ndims = level_fixed->static_dimensions().size();
-			      list<index_component_t>fixed_index;
-			      for (auto it = idx_it ; it != path_.back().index.end()
-					 && fixed_index.size() < ndims ; ++it) {
-				    if (it->sel != index_component_t::SEL_BIT
-					|| !it->msb || it->lsb)
-					  break;
-				    fixed_index.push_back(*it);
-			      }
-			      if (fixed_index.size() != ndims) {
-				    cerr << get_fileline() << ": sorry: selecting part "
-					 << "of a multi-dimensional unpacked element "
-					 << "of a container is not yet supported." << endl;
+				/* Canonicalize one declared fixed dimension and leave
+				 * the remaining dimensions as the selected row type.
+				 * Flattening all dimensions at once loses the nested
+				 * fixed object layout carried by map values. */
+			      const netranges_t&fdims =
+				    level_fixed->static_dimensions();
+			      if (fdims.empty()) {
+				    cerr << get_fileline() << ": internal error: fixed "
+					 << "container element has no dimensions." << endl;
 				    des->errors += 1;
 				    delete cur_sel;
 				    return 0;
 			      }
+			      netranges_t one_dim(1, fdims.front());
+			      netuarray_t first_type(one_dim,
+						     level_fixed->element_type());
+			      list<index_component_t>fixed_index(1, level_index);
 			      mux = make_checked_canonical_property_index(
-				    des, scope, this, fixed_index, level_fixed, need_const);
-			      std::advance(idx_it, ndims - 1);
+				    des, scope, this, fixed_index, &first_type,
+				    need_const);
+			      if (fdims.size() > 1) {
+				    netranges_t remaining(fdims.begin() + 1,
+							  fdims.end());
+				    et = new netuarray_t(remaining,
+							 level_fixed->element_type());
+				    ew = et->packed_width();
+				    if (ew == 0)
+					  ew = 1;
+			      } else {
+				    et = level_fixed->element_type();
+				    ew = et ? et->packed_width() : 1;
+				    if (ew == 0)
+					  ew = 1;
+			      }
 			} else {
 			      mux = elab_assoc_index(des, scope, level_index.msb,
 						     level, need_const);
 			}
+
 			if (!mux) {
 			      delete cur_sel;
 			      return 0;

@@ -7460,3 +7460,5 @@ issue4110_shortreal_operators_2017 normal,-g2017,-s,shortreal_operators_test ivl
 issue4110_shortreal_operators_2023 normal,-g2023,-s,shortreal_operators_test ivltests
 issue4372_fixed_row_2017 normal,-g2017 ivltests gold=issue4372_fixed_row.gold
 issue4372_fixed_row_2023 normal,-g2023 ivltests gold=issue4372_fixed_row.gold
+issue4373_fixed_matrix_2017 normal,-g2017 ivltests gold=issue4373_fixed_matrix.gold
+issue4373_fixed_matrix_2023 normal,-g2023 ivltests gold=issue4373_fixed_matrix.gold
