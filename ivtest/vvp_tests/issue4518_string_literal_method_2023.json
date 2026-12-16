@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4518_string_literal_method.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "t"
+  ],
+  "gold": "issue4518_string_literal_method"
+}

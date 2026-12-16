@@ -180,6 +180,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
       stmt_cur_->u_.assign_.rval_  = 0;
       stmt_cur_->u_.assign_.force_link_rval_ = 0;
       stmt_cur_->u_.assign_.aux_   = 0;
+      stmt_cur_->u_.assign_.force_lhs_ = 0;
       stmt_cur_->u_.assign_.oper   = 0;
 
       for (unsigned idx = 0 ;  idx < cnt ;  idx += 1) {
@@ -481,7 +482,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
-	  !net->is_expect_stmt() &&
+	  !net->is_expect_stmt() && !net->is_source_event_control() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -515,16 +516,24 @@ bool dll_target::proc_block(const NetBlock*net)
 	    stmt_cur_->u_.block_.scope = 0;
       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
       stmt_cur_->u_.block_.expect = net->is_expect_stmt();
+      stmt_cur_->u_.block_.source_event_control =
+	    net->is_source_event_control();
+      stmt_cur_->u_.block_.source_event_body = 0;
 
       struct ivl_statement_s*save_cur_ = stmt_cur_;
+      const NetProc* source_body = net->source_event_body();
       unsigned idx = 0;
       bool flag = true;
 
       for (const NetProc*cur = net->proc_first()
 		 ;  cur ;  cur = net->proc_next(cur), idx += 1) {
 	    assert(idx < count);
-	    stmt_cur_ = save_cur_->u_.block_.stmt_ + idx;
+	    struct ivl_statement_s*child_stmt =
+		  save_cur_->u_.block_.stmt_ + idx;
+	    stmt_cur_ = child_stmt;
 	    bool rc = cur->emit_proc(this);
+	    if (cur == source_body)
+		  save_cur_->u_.block_.source_event_body = child_stmt;
 	    flag = flag && rc;
       }
       assert(idx == count);
@@ -735,11 +744,13 @@ bool dll_target::proc_delay(const NetPDelay*net)
 	    expr_ = 0;
 
 	    stmt_cur_->u_.delayx_.stmt_ = tmp;
+	    stmt_cur_->u_.delayx_.source_delay = net->is_source_delay();
 
       } else {
 	    stmt_cur_->type_ = IVL_ST_DELAY;
 	    stmt_cur_->u_.delay_.stmt_  = tmp;
 	    stmt_cur_->u_.delay_.value = net->delay();
+	    stmt_cur_->u_.delay_.source_delay = net->is_source_delay();
       }
 
       ivl_statement_t save_cur_ = stmt_cur_;
@@ -798,6 +809,34 @@ void dll_target::proc_do_while(const NetDoWhile*net)
       stmt_cur_ = save_cur_;
 }
 
+static ivl_force_lhs_t make_force_lhs_(const NetForce::LhsNode*node,
+				       const NetAssignBase*net,
+				       struct ivl_lval_s*lvals,
+				       unsigned nlvals)
+{
+      if (!node) return 0;
+      ivl_force_lhs_t res = dll_procedure_new<struct ivl_force_lhs_s>();
+      res->lval = 0;
+      res->children = 0;
+      res->nchildren = node->children.size();
+      if (!node->children.empty()) {
+	    res->children = dll_procedure_new_array<ivl_force_lhs_t>(
+		  res->nchildren);
+	    for (unsigned idx = 0 ; idx < res->nchildren ; idx += 1) {
+	      res->children[idx] = make_force_lhs_(node->children[idx], net,
+						   lvals, nlvals);
+	      if (!res->children[idx]) return 0;
+	    }
+	    return res;
+      }
+      for (unsigned idx = 0 ; idx < nlvals ; idx += 1)
+	    if (net->l_val(idx) == node->lval) {
+	      res->lval = lvals + idx;
+	      return res;
+	    }
+      return 0;
+}
+
 bool dll_target::proc_force(const NetForce*net)
 {
 
@@ -809,6 +848,11 @@ bool dll_target::proc_force(const NetForce*net)
 
 	/* Make the l-value fields. */
       make_assign_lvals_(net);
+      if (net->lhs_tree())
+	    stmt_cur_->u_.assign_.force_lhs_ =
+		  make_force_lhs_(net->lhs_tree(), net,
+				  stmt_cur_->u_.assign_.lval_,
+				  stmt_cur_->u_.assign_.lvals_);
 
       assert(expr_ == 0);
       const NetExpr*rval = net->rval();
@@ -864,6 +908,9 @@ bool dll_target::proc_forloop(const NetForLoop*net)
       assert(stmt_cur_->type_ == IVL_ST_NONE);
       FILE_NAME(stmt_cur_, net);
       stmt_cur_->type_ = IVL_ST_FORLOOP;
+      stmt_cur_->u_.forloop_.source_for = net->is_source_for();
+      stmt_cur_->u_.forloop_.for_scope = net->for_scope()
+	    ? lookup_scope_(net->for_scope()) : nullptr;
 
       ivl_statement_t save_cur_ = stmt_cur_;
 
@@ -934,6 +981,12 @@ bool dll_target::proc_release(const NetRelease*net)
 
 	/* Make the l-value fields. */
       make_assign_lvals_(net);
+      extern const NetForce::LhsNode*net_release_lhs_tree(const NetRelease*);
+      if (const NetForce::LhsNode*tree = net_release_lhs_tree(net))
+	    stmt_cur_->u_.assign_.force_lhs_ =
+		  make_force_lhs_(tree, net,
+				  stmt_cur_->u_.assign_.lval_,
+				  stmt_cur_->u_.assign_.lvals_);
 
       return true;
 }
@@ -1121,6 +1174,7 @@ bool dll_target::proc_wait_obj(const NetEvWaitObj*net)
       stmt_cur_->type_ = IVL_ST_WAIT_OBJ;
       stmt_cur_->u_.evobj_.ev_slot = net->slot();
       stmt_cur_->u_.evobj_.event_handle = net->is_event_handle();
+      stmt_cur_->u_.evobj_.source_event_control = net->is_source_event_control();
       stmt_cur_->u_.evobj_.delay = 0;
       stmt_cur_->u_.evobj_.stmt_ = new struct ivl_statement_s();
 
@@ -1176,6 +1230,7 @@ bool dll_target::proc_wait_arr(const NetEvWaitArr*net)
       stmt_cur_->type_ = IVL_ST_WAIT_ARR;
       stmt_cur_->u_.evarr_.base_slot = net->event()->array_base_slot();
       stmt_cur_->u_.evarr_.count = net->event()->array_count();
+      stmt_cur_->u_.evarr_.source_event_control = net->is_source_event_control();
       stmt_cur_->u_.evarr_.delay = 0;
       stmt_cur_->u_.evarr_.stmt_ = new struct ivl_statement_s();
 
@@ -1219,6 +1274,8 @@ bool dll_target::proc_wait(const NetEvWait*net)
 
       stmt_cur_->u_.wait_.nevent = net->nevents();
       stmt_cur_->u_.wait_.source_wait = net->is_source_wait() ? 1 : 0;
+      stmt_cur_->u_.wait_.source_event_control =
+	    net->is_source_event_control();
 
 	/* This is a wait fork statement. */
       if ((net->nevents() == 1) && (net->event(0) == 0)) {

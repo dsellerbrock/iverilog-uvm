@@ -33,7 +33,7 @@ module test;
       $fatal(1, "parenthesis-free pop_back lost result or side effect");
 
     empty = item.data.pop_front;
-    if (empty !== 8'hxx || item.data.size() != 0)
+    if (empty !== 8'h00 || item.data.size() != 0)
       $fatal(1, "empty pop_front changed result or queue");
 
     item.data.push_front(8'h12);

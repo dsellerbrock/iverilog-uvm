@@ -35,19 +35,19 @@ module test;
 
     selected = data[14 +: 4];
     if (selected.size() != 4 || selected[0] !== data[14]
-        || selected[1] !== data[15] || selected[2] !== 1'bx
-        || selected[3] !== 1'bx)
+        || selected[1] !== data[15] || selected[2] !== 1'b0
+        || selected[3] !== 1'b0)
       $fatal(1, "indexed read out-of-range defaults");
 
     selected = data[-1 +: 2];
-    if (selected.size() != 2 || selected[0] !== 1'bx
+    if (selected.size() != 2 || selected[0] !== 1'b0
         || selected[1] !== data[0])
       $fatal(1, "negative-base read defaults");
     selected = data[64'hfffffffffffffffe +: 4];
     if (selected.size() != 4)
       $fatal(1, "wide-base read count");
     foreach (selected[i])
-      if (selected[i] !== 1'bx)
+      if (selected[i] !== 1'b0)
         $fatal(1, "wide-base read wrapped at %0d", i);
 
     wide_base = 65'd8;
@@ -58,13 +58,13 @@ module test;
     max_base = '1;
     selected = data[max_base +: 4];
     foreach (selected[i])
-      if (selected[i] !== 1'bx)
+      if (selected[i] !== 1'b0)
         $fatal(1, "127-bit base read wrapped at %0d", i);
 
     unknown_base = 'x;
     selected = data[unknown_base +: 2];
-    if (selected.size() != 2 || selected[0] !== 1'bx
-        || selected[1] !== 1'bx)
+    if (selected.size() != 2 || selected[0] !== 1'b0
+        || selected[1] !== 1'b0)
       $fatal(1, "indexed read unknown-base defaults");
 
     data = data[base(4) +: 4];

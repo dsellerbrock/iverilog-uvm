@@ -20,7 +20,8 @@ module test;
 
   initial begin
     #1
-    if (r == 12.423) begin
+    // binary32(1.23 * 10.1) = 0x4146c49c = 12.423000335693359375
+    if (r == 12.423000335693359375) begin
       $display("PASSED");
     end else begin
       $display("FAILED");

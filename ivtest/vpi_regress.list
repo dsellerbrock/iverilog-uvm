@@ -332,6 +332,8 @@ issue3058_expect_stmt_2017 normal,-g2017 issue3058_expect_stmt.c issue3058_expec
 issue3058_expect_stmt_2023 normal,-g2023 issue3058_expect_stmt.c issue3058_expect_stmt_2023.log
 issue4290_vpi_assign_operands_2017 normal,-g2017,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2017.gold
 issue4290_vpi_assign_operands_2023 normal,-g2023,-s,top issue4290_vpi_assign_operands.c issue4290_vpi_assign_operands_2023.gold
+issue4296_force_concat_lhs_2017 normal,-g2017,-s,top issue4296_force_concat_lhs.c issue4296_force_concat_lhs_2017.gold
+issue4296_force_concat_lhs_2023 normal,-g2023,-s,top issue4296_force_concat_lhs.c issue4296_force_concat_lhs_2023.gold
 issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold
 issue3092_source_range_2023 normal,-g2023 issue3092_source_range.c issue3092_source_range_2023.gold
 sva_vpi_kill_handoff_2017 normal,-g2017,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2017.gold
@@ -365,3 +367,16 @@ issue4329_assert_status_2017 normal,-g2017 issue4329_assert_status.c issue4329_a
 issue4329_assert_status_2023 normal,-g2023 issue4329_assert_status.c issue4329_assert_status_2023.gold
 issue4508_uwire_net_kind_2017 normal,-g2017,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2017.gold
 issue4508_uwire_net_kind_2023 normal,-g2023,-s,top issue4508_uwire_net_kind.c issue4508_uwire_net_kind_2023.gold
+issue3394_single_packed_var_bit normal,-g2012 issue3394_single_packed_var_bit.c issue3394_single_packed_var_bit.gold
+issue4080_static_vpi_select_2017 normal,-g2017,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2017.gold
+issue4080_static_vpi_select_2023 normal,-g2023,-s,top issue4080_static_vpi_select.c issue4080_static_vpi_select_2023.gold
+issue3885_delay_control_2017 normal,-g2017,-s,top issue3885_delay_control.c issue3885_delay_control_2017.gold
+issue3885_delay_control_2023 normal,-g2023,-s,top issue3885_delay_control.c issue3885_delay_control_2023.gold
+issue3886_event_control_2017 normal,-g2017,-s,top issue3886_event_control.c issue3886_event_control_2017.gold
+issue3886_event_control_2023 normal,-g2023,-s,top issue3886_event_control.c issue3886_event_control_2023.gold
+issue3884_for_loop_body_2017 normal,-g2017,-s,top issue3884_for_loop_body.c issue3884_for_loop_body_2017.gold
+issue3884_for_loop_body_2023 normal,-g2023,-s,top issue3884_for_loop_body.c issue3884_for_loop_body_2023.gold
+issue3887_event_control_wrapper_2017 normal,-g2017,-s,top issue3887_event_control_wrapper.c issue3887_event_control_wrapper_2017.gold
+issue3887_event_control_wrapper_2023 normal,-g2023,-s,top issue3887_event_control_wrapper.c issue3887_event_control_wrapper_2023.gold
+issue4297_force_array_word_rhs_2017 normal,-g2017,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2017.gold
+issue4297_force_array_word_rhs_2023 normal,-g2023,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2023.gold

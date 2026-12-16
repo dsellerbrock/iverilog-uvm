@@ -1087,6 +1087,20 @@ extern "C" ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net)
       return net->u_.select_.sel_type_;
 }
 
+extern "C" ivl_expr_t ivl_expr_select_source(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.src_;
+}
+
+extern "C" unsigned char ivl_expr_select_source_kind(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.src_kind_;
+}
+
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
 {
       assert(net);
@@ -1696,6 +1710,7 @@ extern "C" ivl_nexus_t ivl_lpm_data(ivl_lpm_t net, unsigned idx)
 	  case IVL_LPM_CAST_INT:
 	  case IVL_LPM_CAST_INT2:
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	    assert(idx == 0);
 	    return net->u_.arith.a;
 
@@ -1866,6 +1881,7 @@ extern "C" ivl_nexus_t ivl_lpm_q(ivl_lpm_t net)
 	  case IVL_LPM_CAST_INT:
 	  case IVL_LPM_CAST_INT2:
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	  case IVL_LPM_CMP_GE:
 	  case IVL_LPM_CMP_GT:
 	  case IVL_LPM_CMP_EQ:
@@ -2040,6 +2056,7 @@ extern "C" int ivl_lpm_signed(ivl_lpm_t net)
 	  case IVL_LPM_ABS:
 	  case IVL_LPM_ADD:
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	  case IVL_LPM_CMP_EEQ:
 	  case IVL_LPM_CMP_EQ:
 	  case IVL_LPM_CMP_EQX:
@@ -2111,6 +2128,7 @@ extern "C" unsigned ivl_lpm_size(ivl_lpm_t net)
 	  case IVL_LPM_CAST_INT:
 	  case IVL_LPM_CAST_INT2:
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	  case IVL_LPM_RE_AND:
 	  case IVL_LPM_RE_OR:
 	  case IVL_LPM_RE_XOR:
@@ -3032,6 +3050,27 @@ extern "C" const char* ivl_scope_property_decl_name(ivl_scope_t net,
       return net->net_->property_decl_name(idx);
 }
 
+extern "C" unsigned ivl_scope_property_decl_formal_count(
+      ivl_scope_t net, unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_count(idx);
+}
+
+extern "C" const char* ivl_scope_property_decl_formal_name(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_name(idx, formal_idx);
+}
+
+extern "C" int ivl_scope_property_decl_formal_direction(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_direction(idx, formal_idx);
+}
+
 extern "C" unsigned ivl_scope_clocking_decl_count(ivl_scope_t net)
 {
       assert(net && net->net_);
@@ -3049,6 +3088,68 @@ extern "C" int ivl_scope_clocking_decl_named(ivl_scope_t net, unsigned idx)
 {
       assert(net && net->net_);
       return net->net_->clocking_decl_named(idx) ? 1 : 0;
+}
+
+extern "C" unsigned ivl_scope_clocking_decl_io_count(ivl_scope_t net,
+						       unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_io_count(cb_idx);
+}
+
+extern "C" const char* ivl_scope_clocking_decl_io_name(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io ? io->name.str() : 0;
+}
+
+extern "C" int ivl_scope_clocking_decl_io_direction(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io ? io->direction : 0;
+}
+
+extern "C" const char* ivl_scope_clocking_decl_io_expr(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      assert(net && net->net_);
+      const clocking_io_decl_t*io =
+	    net->net_->clocking_decl_io(cb_idx, io_idx);
+      return io && !io->target.nil() ? io->target.str() : 0;
+}
+
+extern "C" int ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
+						    unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_input_edge(cb_idx);
+}
+
+extern "C" int ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
+						     unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_output_edge(cb_idx);
+}
+
+extern "C" unsigned ivl_scope_clocking_decl_property_count(
+      ivl_scope_t net, unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_property_count(cb_idx);
+}
+
+extern "C" const char* ivl_scope_clocking_decl_property_name(
+      ivl_scope_t net, unsigned cb_idx, unsigned prop_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_property_name(cb_idx, prop_idx);
 }
 
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
@@ -4373,6 +4474,16 @@ extern "C" unsigned ivl_stmt_block_count(ivl_statement_t net)
       }
 }
 
+extern "C" ivl_statement_t ivl_stmt_block_source_event_body(
+      ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK
+	  || !net->u_.block_.source_event_control)
+	    return 0;
+      return net->u_.block_.source_event_body;
+}
+
 extern "C" ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net,
 					       unsigned i)
 {
@@ -4879,6 +4990,34 @@ extern "C" unsigned ivl_stmt_lvals(ivl_statement_t net)
       return 0;
 }
 
+extern "C" ivl_force_lhs_t ivl_stmt_force_lhs(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORCE && net->type_ != IVL_ST_RELEASE)
+	    return 0;
+      return net->u_.assign_.force_lhs_;
+}
+
+extern "C" ivl_lval_t ivl_force_lhs_lval(ivl_force_lhs_t net)
+{
+      assert(net);
+      return net->lval;
+}
+
+extern "C" unsigned ivl_force_lhs_children(ivl_force_lhs_t net)
+{
+      assert(net);
+      return net->nchildren;
+}
+
+extern "C" ivl_force_lhs_t ivl_force_lhs_child(ivl_force_lhs_t net,
+					      unsigned idx)
+{
+      assert(net);
+      assert(idx < net->nchildren);
+      return net->children[idx];
+}
+
 extern "C" unsigned ivl_stmt_lwidth(ivl_statement_t net)
 {
       assert(net);
@@ -5087,6 +5226,50 @@ extern "C" int ivl_stmt_source_wait(ivl_statement_t net)
       assert(net);
       if (net->type_ != IVL_ST_WAIT) return 0;
       return net->u_.wait_.source_wait ? 1 : 0;
+}
+
+extern "C" int ivl_stmt_source_event_control(ivl_statement_t net)
+{
+      assert(net);
+      switch (net->type_) {
+	  case IVL_ST_WAIT:
+	    return net->u_.wait_.source_event_control ? 1 : 0;
+	  case IVL_ST_WAIT_OBJ:
+	    return net->u_.evobj_.source_event_control ? 1 : 0;
+	  case IVL_ST_WAIT_ARR:
+	    return net->u_.evarr_.source_event_control ? 1 : 0;
+	  case IVL_ST_BLOCK:
+	    return net->u_.block_.source_event_control ? 1 : 0;
+	  default:
+	    return 0;
+      }
+}
+
+extern "C" int ivl_stmt_source_delay(ivl_statement_t net)
+{
+      assert(net);
+      switch (net->type_) {
+	  case IVL_ST_DELAY:
+	    return net->u_.delay_.source_delay ? 1 : 0;
+	  case IVL_ST_DELAYX:
+	    return net->u_.delayx_.source_delay ? 1 : 0;
+	  default:
+	    return 0;
+      }
+}
+
+extern "C" int ivl_stmt_source_for(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORLOOP) return 0;
+      return net->u_.forloop_.source_for ? 1 : 0;
+}
+
+extern "C" ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_FORLOOP) return 0;
+      return net->u_.forloop_.for_scope;
 }
 
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)

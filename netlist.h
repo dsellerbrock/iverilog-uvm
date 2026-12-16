@@ -1452,11 +1452,25 @@ class NetScope : public Definitions, public Attrib {
       void add_imports(const std::map<perm_string,PPackage*>*imports);
 	/* Concurrent property declarations belong to the scope for VPI
 	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
-      void add_property_decls(const std::vector<perm_string>*names);
+      void add_property_decls(
+	    const std::vector<perm_string>*names,
+	    const std::vector<std::vector<perm_string> >*formals = nullptr);
       unsigned property_decl_count() const
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
 	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
+      unsigned property_decl_formal_count(unsigned idx) const
+	{ return idx < property_decl_formals_.size()
+		  ? property_decl_formals_[idx].size() : 0; }
+      const char*property_decl_formal_name(unsigned idx,
+						 unsigned formal_idx) const
+	{ return idx < property_decl_formals_.size()
+			&& formal_idx < property_decl_formals_[idx].size()
+		  ? property_decl_formals_[idx][formal_idx].str() : 0; }
+      int property_decl_formal_direction(unsigned idx,
+						 unsigned formal_idx) const
+	{ return idx < property_decl_formals_.size()
+			&& formal_idx < property_decl_formals_[idx].size() ? 1 : 0; }
 	/* Clocking block declarations belong to the scope for VPI
 	   (vpiClockingBlock; IEEE 1800-2017 37.46, 2023 37.48). An unnamed
 	   declaration has no public name but is still counted and iterable. */
@@ -1469,6 +1483,28 @@ class NetScope : public Definitions, public Attrib {
 		? clocking_decls_[idx].name.str() : 0; }
       bool clocking_decl_named(unsigned idx) const
 	{ return idx < clocking_decls_.size() && clocking_decls_[idx].named; }
+      int clocking_decl_input_edge(unsigned idx) const
+	{ return idx < clocking_decls_.size()
+		  ? clocking_decls_[idx].input_edge : 0; }
+      int clocking_decl_output_edge(unsigned idx) const
+	{ return idx < clocking_decls_.size()
+		  ? clocking_decls_[idx].output_edge : 0; }
+      unsigned clocking_decl_property_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].property_decls.size() : 0; }
+      const char*clocking_decl_property_name(unsigned cb_idx,
+						    unsigned prop_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& prop_idx < clocking_decls_[cb_idx].property_decls.size()
+		  ? clocking_decls_[cb_idx].property_decls[prop_idx].str() : 0; }
+      unsigned clocking_decl_io_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].io_decls.size() : 0; }
+      const clocking_io_decl_t*clocking_decl_io(unsigned cb_idx,
+						unsigned io_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
+		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -2171,6 +2207,7 @@ class NetScope : public Definitions, public Attrib {
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
       std::vector<perm_string> property_decls_;
+      std::vector<std::vector<perm_string> > property_decl_formals_;
       std::vector<clocking_decl_t> clocking_decls_;
 
       std::map<perm_string,typedef_t*>typedefs_;
@@ -2377,15 +2414,18 @@ class NetCastInt2  : public NetNode {
 class NetCastReal  : public NetNode {
 
     public:
-      NetCastReal(NetScope*s, perm_string n, bool signed_flag);
+      NetCastReal(NetScope*s, perm_string n, bool signed_flag,
+		  bool binary32 = false);
 
       bool signed_flag() const { return signed_flag_; }
+      bool binary32() const { return binary32_; }
 
       virtual void dump_node(std::ostream&, unsigned ind) const override;
       virtual bool emit_node(struct target_t*) const override;
 
     private:
       bool signed_flag_;
+      bool binary32_;
 };
 
 /*
@@ -2965,6 +3005,7 @@ class NetExpr  : public LineInfo {
 	// this single method. The default for this method returns
 	// nil.
       ivl_type_t net_type() const;
+      void set_result_net_type(ivl_type_t type) { set_net_type(type); }
 
 	// Expressions have type.
       virtual ivl_variable_type_t expr_type() const;
@@ -3232,6 +3273,8 @@ class NetECReal  : public NetExpr {
       ~NetECReal() override;
 
       const verireal&value() const;
+
+      void set_result_net_type(ivl_type_t type) { set_net_type(type); }
 
 	// The type of this expression is ET_REAL
       ivl_variable_type_t expr_type() const override;
@@ -4286,6 +4329,14 @@ class NetBlock  : public NetProc {
       void set_expect_stmt() { expect_stmt_ = true; }
       bool is_expect_stmt() const { return expect_stmt_; }
 
+	// IEEE 1800-2017/2023 37.63/37.65: this wrapper block is the
+	// lowered form of a source @ event control. Keep the original body
+	// so the target can expose the source vpiEventControl body relation.
+      void set_source_event_control(NetProc*body)
+      { source_event_control_ = true; source_event_body_ = body; }
+      bool is_source_event_control() const { return source_event_control_; }
+      NetProc* source_event_body() const { return source_event_body_; }
+
       void append(NetProc*);
       void prepend(NetProc*);
 
@@ -4330,6 +4381,8 @@ class NetBlock  : public NetProc {
       const NetScope*automatic_task_call_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
       bool expect_stmt_ = false;
+      bool source_event_control_ = false;
+      NetProc*source_event_body_ = nullptr;
 
       NetProc*last_;
 };
@@ -4952,6 +5005,9 @@ class NetEvWaitObj : public NetProc {
 
       const NetExpr*obj() const { return obj_; }
       unsigned slot() const { return slot_; }
+	/* True for an explicit procedural `@` event control. */
+      bool is_source_event_control() const { return source_event_control_; }
+      void set_source_event_control() { source_event_control_ = true; }
 
       NetProc*statement() { return statement_; }
       const NetProc*statement() const { return statement_; }
@@ -4966,6 +5022,7 @@ class NetEvWaitObj : public NetProc {
       NetExpr*obj_;
       unsigned slot_;
       bool event_handle_;
+      bool source_event_control_ = false;
       NetProc*statement_ = nullptr;
 };
 
@@ -5013,6 +5070,9 @@ class NetEvWaitArr : public NetProc {
 
       const NetEvent*event() const { return event_; }
       const NetExpr*index() const { return index_; }
+	/* True for an explicit procedural `@` event control. */
+      bool is_source_event_control() const { return source_event_control_; }
+      void set_source_event_control() { source_event_control_ = true; }
 
       NetProc*statement() { return statement_; }
       const NetProc*statement() const { return statement_; }
@@ -5026,6 +5086,7 @@ class NetEvWaitArr : public NetProc {
     private:
       NetEvent*event_;
       NetExpr*index_;
+      bool source_event_control_ = false;
       NetProc*statement_ = nullptr;
 };
 
@@ -5047,6 +5108,11 @@ class NetEvWait  : public NetProc {
 	   syntax, not of an `@` event control. */
       inline bool is_source_wait() const { return source_wait_; }
       inline void set_source_wait() { source_wait_ = true; }
+	/* True for an explicit procedural `@` event control. */
+      inline bool is_source_event_control() const
+      { return source_event_control_; }
+      inline void set_source_event_control()
+      { source_event_control_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
 
@@ -5101,6 +5167,7 @@ class NetEvWait  : public NetProc {
       std::vector<NetEvent*>events_;
       bool has_t0_trigger_;
       bool source_wait_ = false;
+      bool source_event_control_ = false;
       bool wait_order_ = false;
 };
 
@@ -5265,6 +5332,13 @@ class NetEvProbe  : public NetNode {
 class NetForce  : public NetAssignBase {
 
     public:
+      struct LhsNode {
+	    explicit LhsNode(NetAssign_*l) : lval(l), children() { }
+	    ~LhsNode();
+	    NetAssign_*lval; /* null for a concatenation operation */
+	    std::vector<LhsNode*>children;
+      };
+
       explicit NetForce(NetAssign_*l, NetExpr*r, NetExpr*link_r = 0);
       ~NetForce() override;
 
@@ -5273,12 +5347,18 @@ class NetForce  : public NetAssignBase {
 	 * the force first executes. */
       const NetExpr* force_link_rval() const;
 
+	/* Source-order concatenation grouping, when the force LHS is a
+	   concatenation. The flat lvalue chain is LSB-first and loses this. */
+      void set_lhs_tree(LhsNode*t) { lhs_tree_ = t; }
+      const LhsNode* lhs_tree() const { return lhs_tree_; }
+
       virtual void dump(std::ostream&, unsigned ind) const override;
       virtual bool emit_proc(struct target_t*) const override;
       virtual bool check_synth(ivl_process_type_t pr_type, const NetScope*scope) const override;
 
     private:
       NetExpr*force_link_rval_;
+      LhsNode*lhs_tree_ = nullptr;
 };
 
 /*
@@ -5331,6 +5411,14 @@ class NetForLoop : public NetProc {
       bool emit_recurse_step(struct target_t*) const;
       bool emit_recurse_condition(struct expr_scan_t*) const;
 
+	/* True for source `for' syntax, false for generated array-copy and
+	   foreach loops. */
+      bool is_source_for() const { return source_for_; }
+      void set_source_for() { source_for_ = true; }
+	/* Scope introduced by a declaring `for' initializer, if any. */
+      const NetScope*for_scope() const { return for_scope_; }
+      void set_for_scope(NetScope*scope) { for_scope_ = scope; }
+
 	// synthesize as asynchronous logic, and return true.
       bool synth_async(Design*des, NetScope*scope,
 		       NexusSet&nex_map, NetBus&nex_out,
@@ -5343,6 +5431,8 @@ class NetForLoop : public NetProc {
       NetExpr*condition_;
       NetProc*statement_;
       NetProc*step_statement_;
+      bool source_for_ = false;
+      NetScope*for_scope_ = nullptr;
 };
 
 class NetFree   : public NetProc {
@@ -5437,6 +5527,11 @@ class NetPDelay  : public NetProc {
       uint64_t delay() const;
       const NetExpr*expr() const;
 
+	/* True for a standalone source delay control, false for delays
+	   generated by an intra-assignment delay. */
+      bool is_source_delay() const { return source_delay_; }
+      void set_source_delay() { source_delay_ = true; }
+
       virtual NexusSet* nex_input(bool rem_out = true, bool always_sens = false,
                                   bool nested_func = false) const override;
       virtual void nex_output(NexusSet&) override;
@@ -5457,6 +5552,7 @@ class NetPDelay  : public NetProc {
       uint64_t delay_;
       NetExpr*expr_;
       NetProc*statement_;
+      bool source_delay_ = false;
 };
 
 /*
@@ -6227,6 +6323,10 @@ class NetESelect  : public NetExpr {
       const NetExpr*sub_expr() const;
       const NetExpr*select() const;
       void set_select(NetExpr*sel) { delete base_; base_ = sel; }
+      void set_source_select(NetExpr*sel, bool is_bit)
+      { delete source_select_; source_select_ = sel; source_select_is_bit_ = is_bit; }
+      const NetExpr* source_select() const { return source_select_; }
+      bool source_select_is_bit() const { return source_select_is_bit_; }
       ivl_select_type_t select_type() const;
 
 	// The type of a bit/part select is the base type of the
@@ -6247,6 +6347,8 @@ class NetESelect  : public NetExpr {
     private:
       NetExpr*expr_;
       NetExpr*base_;
+      NetExpr*source_select_;
+      bool source_select_is_bit_;
       ivl_select_type_t sel_type_;
 };
 

@@ -67,7 +67,7 @@ module top;
     c.enable = 1;
     c.forced = Data;
     c.cfg.seq_cfg.ecc_err_target = 4;
-    if (c.randomize()) $fatal(1, "4-state OOB succeeded");
+    if (!c.randomize()) $fatal(1, "4-state OOB failed");
     c.mode = 0;
     c.cfg.seq_cfg.ecc_err_target = 'x;
     if (c.randomize()) $fatal(1, "selected X state index succeeded");

@@ -682,8 +682,14 @@ NetForce::NetForce(NetAssign_*lv, NetExpr*rv, NetExpr*link_rv)
 {
 }
 
+NetForce::LhsNode::~LhsNode()
+{
+      for (LhsNode*c : children) delete c;
+}
+
 NetForce::~NetForce()
 {
+      delete lhs_tree_;
       delete force_link_rval_;
 }
 
@@ -697,6 +703,43 @@ NetRelease::NetRelease(NetAssign_*l)
 {
 }
 
+static std::map<const NetRelease*, const NetForce::LhsNode*>&release_lhs_trees_()
+{
+      static std::map<const NetRelease*, const NetForce::LhsNode*> trees;
+      return trees;
+}
+
+void net_release_set_lhs_tree(const NetRelease*rel, NetForce::LhsNode*tree)
+{
+      std::map<const NetRelease*, const NetForce::LhsNode*>&trees =
+	    release_lhs_trees_();
+      std::map<const NetRelease*, const NetForce::LhsNode*>::iterator found =
+	    trees.find(rel);
+      if (found != trees.end()) {
+	    delete found->second;
+	    found->second = tree;
+      } else if (tree) {
+	    trees[rel] = tree;
+      }
+}
+
+const NetForce::LhsNode* net_release_lhs_tree(const NetRelease*rel)
+{
+      std::map<const NetRelease*, const NetForce::LhsNode*>&trees =
+	    release_lhs_trees_();
+      std::map<const NetRelease*, const NetForce::LhsNode*>::iterator found =
+	    trees.find(rel);
+      return found == trees.end() ? 0 : found->second;
+}
+
 NetRelease::~NetRelease()
 {
+      std::map<const NetRelease*, const NetForce::LhsNode*>&trees =
+	    release_lhs_trees_();
+      std::map<const NetRelease*, const NetForce::LhsNode*>::iterator found =
+	    trees.find(this);
+      if (found != trees.end()) {
+	    delete found->second;
+	    trees.erase(found);
+      }
 }

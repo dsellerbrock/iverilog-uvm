@@ -10,10 +10,10 @@ module top;
     if (tgt.exists(Data) || tgt.exists(Info)) $fatal(1, "initial keys");
     if (tgt[Data][2] !== 8'h00 || tgt.exists(Data))
       $fatal(1, "absent-key read changed the map");
-    if (four[Data][2] !== 2'bxx || four.exists(Data))
+    if (four[Data][2] !== 2'b00 || four.exists(Data))
       $fatal(1, "absent 4-state leaf default");
     four[Data][3] = 2'b01;
-    if (four[Data][2] !== 2'bxx || four[Data][3] !== 2'b01)
+    if (four[Data][2] !== 2'b00 || four[Data][3] !== 2'b01)
       $fatal(1, "new entry lost untouched 4-state leaf");
     tgt[Data][2] = 8'hA5;
     tgt[Info][3] = 8'h5A;

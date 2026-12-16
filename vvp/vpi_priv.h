@@ -395,6 +395,9 @@ class __vpiScope : public __vpiHandle {
       std::vector<class __vpiHandle*> intern;
 	/* Source statement tree exposed by vpiStmt for tasks/functions. */
       vpiHandle statement_root;
+	/* Source loop body exposed by vpiStmt on a declaring for scope. */
+      class __vpiStmtNode*loop_body = nullptr;
+      bool attach_loop_body(class __vpiStmtNode*body);
       std::vector<vpiHandle> statement_nodes;
       std::map<uint64_t, vpiHandle> statement_node_by_id;
 	/* Set of types */
@@ -481,6 +484,10 @@ extern bool vpip_deferred_assert_scope_matches(__vpiScope*scope,
 extern void vpip_fire_assertion_sys_cb(PLI_INT32 reason);
 /* IEEE 1800-2023 39.5.1: vpi_control(vpiAssertionSys*, scope); a NULL
    scope means every assertion. Returns 1 when the operation was applied. */
+/* IEEE 1800-2017/2023 39.5.2 pass/fail action controls: 633/634 disable and
+   enable both pass actions, 635/636 disable and enable the fail action. */
+extern PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation,
+					       vpiHandle assertion);
 /* IEEE 1800-2017/2023 39.5.2 exact-statement pass controls: 637 disables the
    vacuous pass action, 638 enables the nonvacuous pass action, for one
    assertion statement. */
@@ -588,6 +595,8 @@ extern vpiPortInfo* vpip_find_scope_port(__vpiScope*scope, uint64_t index);
 extern vpiHandle vpip_conn_iterate(int code, vpiHandle ref);
 /* The array and canonical word a constant array word handle names. */
 extern bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word);
+/* The canonical VPI word object, for a constant addressed-word operand. */
+extern vpiHandle vpip_array_word_handle(vpiHandle ref);
 /* The operands of a lazily evaluated operation (.vpi_expr). */
 extern bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops,
 				    vpiHandle*&ops);
@@ -1326,6 +1335,7 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       void get_word_value(struct __vpiArrayWord*word, p_vpi_value vp) override;
       void put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags) override;
 
+      vpiHandle word_handle(unsigned idx);
       vpiHandle get_iter_index(struct __vpiArrayIterator*iter, int idx) override;
       int get_word_declared_index(unsigned idx) const override
 	{ return (int)idx + first_addr.get_value(); }
@@ -1725,6 +1735,14 @@ extern vpiHandle vpip_make_cobject_property_string_elem(char*label,
                                                          unsigned prop_cnt,
                                                          long*prop_idx,
                                                          char*index_label);
+/* L35: real class property handle (mirrors the string variant). */
+extern vpiHandle vpip_make_cobject_property_real_var(char*label,
+                                                      unsigned prop_cnt,
+                                                      long*prop_idx);
+extern vpiHandle vpip_make_cobject_property_real_elem(char*label,
+                                                        unsigned prop_cnt,
+                                                        long*prop_idx,
+                                                        char*index_label);
 /* L34: prop_idx is now a path of prop_cnt indices, same as the string
  * variant above (and for the same reason -- a nested integral class
  * property chain, e.g. obj.inner.n, needs the identical property-aware

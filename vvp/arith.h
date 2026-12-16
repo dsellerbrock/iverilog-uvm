@@ -83,9 +83,11 @@ class vvp_arith_cast_int : public vvp_net_fun_t {
 
 class vvp_arith_cast_real : public vvp_net_fun_t {
     public:
-      explicit vvp_arith_cast_real(bool signed_flag);
+      explicit vvp_arith_cast_real(bool signed_flag, bool binary32 = false);
       ~vvp_arith_cast_real() override;
 
+      void recv_real(vvp_net_ptr_t ptr, double bit,
+                     vvp_context_t) override;
       void recv_vec4(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
                      vvp_context_t) override;
 
@@ -94,6 +96,7 @@ class vvp_arith_cast_real : public vvp_net_fun_t {
 
     private:
       bool signed_;
+      bool binary32_;
 };
 
 class vvp_arith_cast_vec2 : public vvp_net_fun_t {

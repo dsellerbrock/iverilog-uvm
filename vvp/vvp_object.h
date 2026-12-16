@@ -53,7 +53,9 @@ enum vvp_container_layout_kind_t {
 enum vvp_fixed_leaf_kind_t {
       VVP_FIXED_BOOL,
       VVP_FIXED_LOGIC,
-      VVP_FIXED_OBJECT
+      VVP_FIXED_OBJECT,
+      VVP_FIXED_REAL,
+      VVP_FIXED_STRING
 };
 
 struct vvp_assoc_layout_t {
@@ -72,10 +74,12 @@ struct vvp_container_layout_s {
                              bool bound_known, uint64_t max_size,
                              const vvp_container_layout_t&child,
                              unsigned packed_width = 0,
-                             vvp_assoc_layout_t assoc_layout = {})
+                             vvp_assoc_layout_t assoc_layout = {},
+                             bool queue_signed = false)
       : kind(kind), queue_bound_known(bound_known),
         queue_max_size(max_size), element(child), fixed_left(0),
         fixed_right(0), fixed_leaf(VVP_FIXED_OBJECT), fixed_width(0),
+        queue_element_signed(queue_signed),
         packed_leaf_width(packed_width), assoc(assoc_layout) { }
 
       vvp_container_layout_s(int left, int right,
@@ -93,6 +97,8 @@ struct vvp_container_layout_s {
       int fixed_right;
       vvp_fixed_leaf_kind_t fixed_leaf;
       unsigned fixed_width;
+	// TRUE when this queue/darray layer's integral elements are signed.
+      bool queue_element_signed = false;
       unsigned packed_leaf_width;
       vvp_assoc_layout_t assoc;
 };

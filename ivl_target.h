@@ -179,6 +179,7 @@ typedef struct ivl_expr_s     *ivl_expr_t;
 typedef struct ivl_island_s   *ivl_island_t;
 typedef struct ivl_lpm_s      *ivl_lpm_t;
 typedef struct ivl_lval_s     *ivl_lval_t;
+typedef struct ivl_force_lhs_s*ivl_force_lhs_t;
 
 /* IEEE 1800 streaming `with [array_range_expression]' selector carried on
  * one assignment l-value.  NONE is the ordinary unbounded stream operand;
@@ -323,6 +324,7 @@ typedef enum ivl_lpm_type_e {
       IVL_LPM_CAST_INT  = 34,
       IVL_LPM_CAST_INT2 = 35,
       IVL_LPM_CAST_REAL = 33,
+      IVL_LPM_CAST_REAL32 = 44,
       IVL_LPM_CONCAT = 16,
       IVL_LPM_CONCATZ = 36, /* Transparent concat */
       IVL_LPM_CMP_EEQ= 18, /* Case EQ (===) */
@@ -1163,6 +1165,10 @@ extern int         ivl_expr_union_active_member(ivl_expr_t net);
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */
 extern ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net);
+  /* Source selector before canonical normalization, or nil. kind is 1 for
+     a bit-select index and 2 for an indexed part-select base. */
+extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
+extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
   /* IVL_EX_PROPERTY */
@@ -1851,6 +1857,14 @@ extern int ivl_lval_property_idx(ivl_lval_t net);
 extern ivl_signal_t ivl_lval_sig(ivl_lval_t net);
 extern ivl_lval_t  ivl_lval_nest(ivl_lval_t net);
 
+/* The source-order concatenation grouping of a force or release LHS.
+ * A concatenation node has no l-value and ordered children; a leaf has
+ * one l-value and no children. Returns null for a non-concatenation LHS. */
+extern ivl_force_lhs_t ivl_stmt_force_lhs(ivl_statement_t net);
+extern ivl_lval_t ivl_force_lhs_lval(ivl_force_lhs_t net);
+extern unsigned ivl_force_lhs_children(ivl_force_lhs_t net);
+extern ivl_force_lhs_t ivl_force_lhs_child(ivl_force_lhs_t net, unsigned idx);
+
 
 /* NEXUS
  * connections of signals and nodes is handled by single-bit
@@ -2179,7 +2193,16 @@ extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
  */
 extern unsigned        ivl_scope_property_decl_count(ivl_scope_t net);
 extern const char*     ivl_scope_property_decl_name(ivl_scope_t net,
-						     unsigned idx);
+						       unsigned idx);
+extern unsigned        ivl_scope_property_decl_formal_count(ivl_scope_t net,
+							  unsigned idx);
+extern const char*     ivl_scope_property_decl_formal_name(ivl_scope_t net,
+							 unsigned idx,
+							 unsigned formal_idx);
+extern int             ivl_scope_property_decl_formal_direction(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
 
 /*
  * ivl_scope_clocking_decl_count
@@ -2195,6 +2218,33 @@ extern const char*     ivl_scope_clocking_decl_name(ivl_scope_t net,
 						      unsigned idx);
 extern int             ivl_scope_clocking_decl_named(ivl_scope_t net,
 						     unsigned idx);
+
+/*
+ * Clocking input/output declarations owned by a clocking block, in
+ * declaration order. direction is 1 (input), 2 (output), or 3 (inout),
+ * matching the VPI vpiDirection values. expr is the referenced signal
+ * path when it is a simple identifier, or null for other expressions.
+ */
+extern unsigned        ivl_scope_clocking_decl_io_count(ivl_scope_t net,
+						       unsigned cb_idx);
+extern const char*     ivl_scope_clocking_decl_io_name(ivl_scope_t net,
+						      unsigned cb_idx,
+						      unsigned io_idx);
+extern int             ivl_scope_clocking_decl_io_direction(ivl_scope_t net,
+							 unsigned cb_idx,
+							 unsigned io_idx);
+extern const char*     ivl_scope_clocking_decl_io_expr(ivl_scope_t net,
+						      unsigned cb_idx,
+						      unsigned io_idx);
+extern int             ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
+							unsigned cb_idx);
+extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
+							 unsigned cb_idx);
+extern unsigned        ivl_scope_clocking_decl_property_count(ivl_scope_t net,
+							  unsigned cb_idx);
+extern const char*     ivl_scope_clocking_decl_property_name(ivl_scope_t net,
+							 unsigned cb_idx,
+							 unsigned prop_idx);
 
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
@@ -2870,6 +2920,9 @@ extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the exact child statement that is the source body of a
+     compound source @ event-control wrapper, or null. */
+extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
@@ -2905,6 +2958,10 @@ extern ivl_statement_t ivl_stmt_cond_false(ivl_statement_t net);
   /* IVL_ST_WAIT: true when the statement is source `wait (expr)` syntax
      rather than an `@` event control. */
 extern int ivl_stmt_source_wait(ivl_statement_t net);
+  /* IVL_ST_WAIT, IVL_ST_WAIT_OBJ, IVL_ST_WAIT_ARR, IVL_ST_BLOCK: true
+     when the statement is source `@` event-control lowering, not a wait
+     statement or internal wait. */
+extern int ivl_stmt_source_event_control(ivl_statement_t net);
   /* IVL_ST_CONDIT */
 extern ivl_statement_t ivl_stmt_cond_true(ivl_statement_t net);
   /* Source syntax for IVL_ST_CONDIT, independent of the lowered arms. */
@@ -2922,6 +2979,9 @@ extern unsigned ivl_stmt_is_immediate_assertion(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_delay_expr(ivl_statement_t net);
   /* IVL_ST_DELAY */
 extern uint64_t ivl_stmt_delay_val(ivl_statement_t net);
+  /* IVL_ST_DELAY, IVL_ST_DELAYX: true for a standalone source delay
+     control rather than an intra-assignment delay. */
+extern int ivl_stmt_source_delay(ivl_statement_t net);
   /* IVL_ST_WAIT IVL_ST_TRIGGER */
 extern unsigned    ivl_stmt_needs_t0_trigger(ivl_statement_t net);
 extern unsigned    ivl_stmt_nevent(ivl_statement_t net);
@@ -2990,6 +3050,11 @@ extern ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_init_stmt(ivl_statement_t net);
   /* IVL_ST_FORLOOP */
 extern ivl_statement_t ivl_stmt_step_stmt(ivl_statement_t net);
+  /* IVL_ST_FORLOOP: true for source `for' syntax, false for generated
+     array-copy and foreach loops. */
+extern int ivl_stmt_source_for(ivl_statement_t net);
+  /* IVL_ST_FORLOOP: scope introduced by a declaring `for' initializer. */
+extern ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net);
 
 
 /* SWITCHES

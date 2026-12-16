@@ -2240,6 +2240,62 @@ bool vector4_to_value(const vvp_vector4_t&vec, double&val, bool signed_flag)
       return flag;
 }
 
+/* IEEE 1800-2017 6.12.2 / 2023 6.12.1: convert an integral vector directly
+   to binary32, using the exact magnitude guard and sticky bits.  X/Z bits
+   count as zero. */
+double vector4_to_real_binary32(const vvp_vector4_t&a, bool is_signed)
+{
+      unsigned nbits = a.size();
+      if (nbits == 0) return 0.0;
+
+      bool negative = is_signed && a.value(nbits-1) == BIT4_1;
+      std::vector<unsigned char> mag(nbits, 0);
+      for (unsigned idx = 0 ; idx < nbits ; idx += 1)
+	    mag[idx] = (a.value(idx) == BIT4_1) ? 1 : 0;
+
+      if (negative) {
+	    unsigned carry = 1;
+	    for (unsigned idx = 0 ; idx < nbits ; idx += 1) {
+		  unsigned bit = (mag[idx] ? 0U : 1U) + carry;
+		  mag[idx] = bit & 1U;
+		  carry = bit >> 1;
+	    }
+      }
+
+      int hi = -1;
+      for (int idx = int(nbits) - 1 ; idx >= 0 ; idx -= 1)
+	    if (mag[idx]) { hi = idx; break; }
+      if (hi < 0) return 0.0;
+
+      double value;
+      if (hi < 24) {
+	    uint64_t q = 0;
+	    for (int idx = 0 ; idx <= hi ; idx += 1)
+		  if (mag[idx]) q |= (uint64_t(1) << idx);
+	    value = double(q);
+      } else {
+	    if (hi > 127)
+		  return negative ? -INFINITY : INFINITY;
+	    int exp = hi;
+	    uint64_t q = 0;
+	    for (int idx = 0 ; idx < 24 ; idx += 1)
+		  q = (q << 1) | (unsigned((exp - idx) >= 0
+					  && (exp - idx) < int(nbits))
+					 ? mag[exp - idx] : 0U);
+	    int guard_pos = exp - 24;
+	    unsigned guard = (guard_pos >= 0 && guard_pos < int(nbits))
+		  ? mag[guard_pos] : 0U;
+	    unsigned sticky = 0;
+	    for (int idx = guard_pos - 1 ; idx >= 0 ; idx -= 1)
+		  if (mag[idx]) { sticky = 1; break; }
+	    if (guard && (sticky || (q & 1U))) q += 1;
+	    if (q == (uint64_t(1) << 24) && exp >= 127)
+		  return negative ? -INFINITY : INFINITY;
+	    value = std::ldexp(double(q), exp - 23);
+      }
+      return negative ? -value : value;
+}
+
 bool vector2_to_value(const vvp_vector2_t&a, int32_t&val, bool is_signed)
 {
       val = 0;

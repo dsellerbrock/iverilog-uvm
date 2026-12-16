@@ -26,6 +26,7 @@
 # include  <cmath> // Needed to get pow for as_double().
 # include  <cstdio> // Needed to get snprintf for as_string().
 # include  <algorithm>
+# include  <vector>
 
 using namespace std;
 
@@ -562,6 +563,62 @@ double verinum::as_double() const
 	    }
       }
       return val;
+}
+
+/* IEEE 1800-2017 6.12.2 / 2023 6.12.1: rounding to shortreal from an
+   integral value must use the exact integer magnitude, with a guard bit
+   and a sticky bit, rather than first converting through binary64. X/Z
+   bits count as zero. */
+double verinum::as_shortreal() const
+{
+      if (nbits_ == 0) return 0.0;
+
+      bool negative = has_sign_ && bits_[nbits_-1] == V1;
+      std::vector<unsigned char> mag(nbits_, 0);
+      for (unsigned idx = 0 ; idx < nbits_ ; idx += 1)
+	    mag[idx] = (bits_[idx] == V1) ? 1 : 0;
+
+      if (negative) {
+	    unsigned carry = 1;
+	    for (unsigned idx = 0 ; idx < nbits_ ; idx += 1) {
+		  unsigned bit = (mag[idx] ? 0U : 1U) + carry;
+		  mag[idx] = bit & 1U;
+		  carry = bit >> 1;
+	    }
+      }
+
+      int hi = -1;
+      for (int idx = int(nbits_) - 1 ; idx >= 0 ; idx -= 1)
+	    if (mag[idx]) { hi = idx; break; }
+      if (hi < 0) return 0.0;
+
+      double value;
+      if (hi < 24) {
+	    uint64_t q = 0;
+	    for (int idx = 0 ; idx <= hi ; idx += 1)
+		  if (mag[idx]) q |= (uint64_t(1) << idx);
+	    value = double(q);
+      } else {
+	    if (hi > 127)
+		  return negative ? -INFINITY : INFINITY;
+	    int exp = hi;
+	    uint64_t q = 0;
+	    for (int idx = 0 ; idx < 24 ; idx += 1)
+		  q = (q << 1) | (unsigned((exp - idx) >= 0
+					  && (exp - idx) < int(nbits_))
+					 ? mag[exp - idx] : 0U);
+	    int guard_pos = exp - 24;
+	    unsigned guard = (guard_pos >= 0 && guard_pos < int(nbits_))
+		  ? mag[guard_pos] : 0U;
+	    unsigned sticky = 0;
+	    for (int idx = guard_pos - 1 ; idx >= 0 ; idx -= 1)
+		  if (mag[idx]) { sticky = 1; break; }
+	    if (guard && (sticky || (q & 1U))) q += 1;
+	    if (q == (uint64_t(1) << 24) && exp >= 127)
+		  return negative ? -INFINITY : INFINITY;
+	    value = std::ldexp(double(q), exp - 23);
+      }
+      return negative ? -value : value;
 }
 
 string verinum::as_string() const

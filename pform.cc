@@ -455,6 +455,7 @@ static bool pform_pending_modport_tf_is_function = false;
 static data_type_t*pform_pending_modport_tf_return_type = nullptr;
 static vector<pform_tf_port_t>*pform_pending_modport_tf_ports = nullptr;
 static Module::PClocking*pform_cur_clocking = 0;
+static LexicalScope*pform_cur_clocking_owner = nullptr;
 static const Module::PClocking*sva_active_clocking_scope_ = nullptr;
 static bool pform_cur_clocking_is_global = false;
 static const char* pform_cur_clocking_name = nullptr;
@@ -1417,6 +1418,27 @@ PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
 	    return new PEIdent(qualified, loc.lexical_pos);
       }
       PEIdent*id = new PEIdent(name, loc.lexical_pos);
+      FILE_NAME(id, loc);
+      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used in a
+         property declared inside that clocking block (unqualified name)
+         must have #1step sampling. */
+      if (pform_clocking_assertion_item_ && pform_cur_clocking
+	  && name.size() == 1 && name.front().index.empty()) {
+	    const perm_string&signal_name = name.front().name;
+	    if (std::find(pform_cur_clocking->signals.begin(),
+			  pform_cur_clocking->signals.end(),
+			  signal_name) != pform_cur_clocking->signals.end()
+		&& (pform_cur_clocking->signal_direction(signal_name) == NetNet::PINPUT
+		    || pform_cur_clocking->signal_direction(signal_name) == NetNet::PINOUT)
+		&& !pform_cur_clocking->input_skew_qualifies(signal_name)) {
+		  cerr << id->get_fileline() << ": error: clocking-block input `"
+		       << pform_cur_clocking->name << "." << signal_name
+		       << "' used in a concurrent assertion "
+		       << "must be sampled with #1step (IEEE 1800-2017/2023 "
+		       << "16.5.1)." << endl;
+		  error_count += 1;
+	    }
+      }
       pform_bind_clocking_let(loc, id);
       if (gn_system_verilog() && !id->is_clocking_value_ref())
 	    check_potential_imports(loc, name.front().name, false);
@@ -8890,6 +8912,7 @@ void pform_start_clocking_block(const struct vlltype&loc,
       ivl_assert(loc, scope);
       /* On parse error, a previous clocking block may not have been ended. Reset it. */
       if (pform_cur_clocking) pform_cur_clocking = 0;
+      pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
 
 	/* IEEE 1800-2017 14.14: global clocking declarations are not
@@ -8954,9 +8977,11 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    pform_cur_clocking_owner = gowner;
       }
 
       delete[] name;
@@ -10349,7 +10374,72 @@ Statement* pform_make_randsequence(const struct vlltype&loc, perm_string start,
 
 void pform_end_clocking_block(const struct vlltype&loc)
 {
+      (void)loc;
       /* May be 0 if the block body had a parse error and was skipped */
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
+	    Module::PClocking*cb = pform_cur_clocking;
+	    std::vector<clocking_io_decl_t> io_decls;
+	    for (perm_string sig : cb->signals) {
+		  int direction = 3; /* vpiInout */
+		  switch (cb->signal_direction(sig)) {
+		      case NetNet::PINPUT: direction = 1; break;
+		      case NetNet::POUTPUT: direction = 2; break;
+		      case NetNet::PINOUT: direction = 3; break;
+		      default: direction = 3; break;
+		  }
+		  perm_string target = sig;
+		  std::map<perm_string,PExpr*>::const_iterator alias =
+			cb->decl_assigns.find(sig);
+		  if (alias != cb->decl_assigns.end() && alias->second) {
+			PEIdent*id = dynamic_cast<PEIdent*>(alias->second);
+			std::string path;
+			bool simple = id && !id->path().package;
+			if (simple) {
+			      pform_name_t::const_iterator cur;
+			      for (cur = id->path().name.begin()
+				     ; cur != id->path().name.end() ; ++cur) {
+				    if (!cur->index.empty() || cur->local_scope
+					|| cur->name.nil()) {
+					  simple = false;
+					  break;
+				    }
+				    if (!path.empty()) path += ".";
+				    path += cur->name.str();
+			      }
+			}
+			if (simple && !path.empty())
+			      target = lex_strings.make(path.c_str());
+			else
+			      target = perm_string();
+		  }
+		  clocking_io_decl_t io;
+		  io.name = sig;
+		  io.direction = direction;
+		  io.target = target;
+		  io_decls.push_back(io);
+	    }
+	    std::vector<clocking_decl_t>&decls =
+		pform_cur_clocking_owner->clocking_decls;
+	    if (!decls.empty() && decls.back().name == cb->name) {
+		  decls.back().io_decls = io_decls;
+		  int in_edge = 0;
+		  int out_edge = 0;
+		  if (cb->default_in_set) {
+			if (cb->default_in.edge == 'p') in_edge = 1;
+			else if (cb->default_in.edge == 'n') in_edge = 2;
+			else if (cb->default_in.edge == 'e') in_edge = 3;
+		  }
+		  if (cb->default_out_set) {
+			if (cb->default_out.edge == 'p') out_edge = 1;
+			else if (cb->default_out.edge == 'n') out_edge = 2;
+			else if (cb->default_out.edge == 'e') out_edge = 3;
+		  }
+		  decls.back().input_edge = in_edge;
+		  decls.back().output_edge = out_edge;
+		  decls.back().property_decls = cb->property_decl_names;
+	    }
+      }
+      pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
       pform_cur_clocking = 0;
       pform_cur_clocking_is_global = false;
@@ -11685,10 +11775,12 @@ Statement* pform_sva_sequence_event(const struct vlltype&loc,
       body.push_back(activate);
       body.push_back(wait);
       body.push_back(new PAssign(sva_id_(loc, active_name), sva_bit_(loc, 0)));
-      body.push_back(ctl->statement());
+      Statement*source_body = ctl->statement();
+      body.push_back(source_body);
       PBlock*result = new PBlock(PBlock::BL_SEQ);
       FILE_NAME(result, loc);
       result->set_statement(body);
+      result->set_source_event_control(source_body);
       delete ctl;
       return result;
 }
@@ -13559,9 +13651,15 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
       sva_module_properties[key] = prop;
       sva_rec_note_decl_(loc, use_name, negs);
 	/* The declaration is scope-owned for VPI (37.49/37.51); the
-	   template does not survive to elaboration. */
-      if (lexical_scope)
+	   template does not survive to elaboration. A property declared
+	   inside a clocking block stays in that block's namespace. */
+      if (pform_cur_clocking && pform_cur_clocking_owner)
+	    pform_cur_clocking->property_decl_names.push_back(use_name);
+      else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
+	    lexical_scope->property_decl_formals.push_back(
+		  std::vector<perm_string>());
+      }
 }
 
 static void sva_declare_property_sequence_(const struct vlltype&loc,
@@ -13870,8 +13968,15 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       rec.body = prop;
       sva_param_properties[sva_decl_key_(use_name)] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
-      if (lexical_scope)
+      if (pform_cur_clocking && pform_cur_clocking_owner)
+	    pform_cur_clocking->property_decl_names.push_back(use_name);
+      else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
+	    std::vector<perm_string> formal_names;
+	    for (const sva_property_formal_t&formal : rec.formals)
+		  formal_names.push_back(formal.name);
+	    lexical_scope->property_decl_formals.push_back(formal_names);
+      }
       delete formals;
 }
 
@@ -17007,6 +17112,13 @@ static Statement* sva_hist_on_stmt_(const struct vlltype&loc,
 	    lex_strings.make("$ivl_clocking_hist_on"), args);
       FILE_NAME(t, loc);
       return t;
+}
+
+static Statement* sva_hist_on_reg_(const struct vlltype&loc, perm_string name)
+{
+      pform_name_t path;
+      path.push_back(name_component_t(name));
+      return sva_hist_on_stmt_(loc, pform_scoped_name_t(path));
 }
 
 static bool sva_expr_reads_lv_(PExpr*e,
@@ -22152,6 +22264,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				    }
 			      }
 			      init.push_back(sva_assign_(loc, hist[k], seed));
+			      if (sva_global_seed_active_)
+				init.push_back(sva_hist_on_reg_(loc, hist[k]));
 			}
 			std::vector<Statement*> shift;
 			for (long k = depth-1 ; k >= 1 ; k -= 1)
@@ -22177,13 +22291,26 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				    post.push_back(shift[k]);
 			}
 			perm_string old_reg = hist[depth-1];
+			auto prior_value = [&]() -> PExpr* {
+			      PExpr*old_value = sva_id_(loc, old_reg);
+			      if (!sva_global_seed_active_)
+				return old_value;
+			      std::list<named_pexpr_t>args;
+			      named_pexpr_t arg0;
+			      arg0.parm = old_value;
+			      args.push_back(arg0);
+			      PECallFunction*smp = new PECallFunction(
+				    lex_strings.make("$ivl_clocking_sample"), args);
+			      FILE_NAME(smp, loc);
+			      return smp;
+			};
 
 			  /* This call now has a clock; it is no longer
 			     waiting for one. */
 			sampled_pending_drop_(cf);
 
 			if (is_past) {
-			      PExpr*old_value = sva_id_(loc, old_reg);
+			      PExpr*old_value = prior_value();
 			      if (data_type_t*sample_type =
 					    sva_expr_sample_type_(arg)) {
 				    PECastType*typed = new PECastType(sample_type,
@@ -22204,7 +22331,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 							 sva_bit_(loc, 1));
 			      FILE_NAME(now1, loc);
 			      PEBComp*was1 = new PEBComp('N',
-							 sva_id_(loc, old_reg),
+							 prior_value(),
 							 sva_bit_(loc, 1));
 			      FILE_NAME(was1, loc);
 			      PEBLogic*r = new PEBLogic('a', now1, was1);
@@ -22219,7 +22346,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 							 sva_bit_(loc, 0));
 			      FILE_NAME(now0, loc);
 			      PEBComp*was0 = new PEBComp('N',
-							 sva_id_(loc, old_reg),
+							 prior_value(),
 							 sva_bit_(loc, 0));
 			      FILE_NAME(was0, loc);
 			      PEBLogic*r = new PEBLogic('a', now0, was0);
@@ -22230,7 +22357,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			     sampled pair. */
 			PEBComp*r = new PEBComp(is_stbl ? 'E' : 'N',
 						mk_cur(),
-						sva_id_(loc, old_reg));
+						prior_value());
 			FILE_NAME(r, loc);
 			return r;
 		  }

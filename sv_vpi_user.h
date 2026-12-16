@@ -109,11 +109,20 @@ EXTERN_C_START
  * Annex M code is also the existing signal query selector below, which
  * keeps its meaning for vpi_get() on signals. */
 #define vpiPropertyDecl     655
+/* A formal argument of a property declaration (IEEE 1800-2017 37.49,
+ * 1800-2023 37.51). */
+#define vpiPropFormalDecl   699
 /* IEEE 1800-2017 37.46 / 1800-2023 37.48: a clocking block declaration
  * owned by a module, interface, program, checker or generate scope. The
  * Annex M object code is also used for a callback constant below; the
  * code spaces are independent. */
 #define vpiClockingBlock    650
+#define vpiClockingIODecl   651
+#define vpiClockingEvent    690
+#define vpiInputSkew        706
+#define vpiOutputSkew       707
+#define vpiInputEdge        651
+#define vpiOutputEdge       652
 #define vpiPackedArrayMember 655
 #define vpiStructUnionMember 615
 /* Icarus extension: true when a vpiClassVar or member has a declared

@@ -128,9 +128,8 @@ module main;
           !cast_source.exists("local") &&
           cast_source["local"] == 56);
 
-    selected = assoc_int_map_t'{};
-    check("same-type typed empty", selected.size() == 0 &&
-          !selected.exists("missing") && selected["missing"] == 0);
+    // Same-type typed empty assignment pattern is now rejected in strict
+    // IEEE modes (issue #4414); see the CE tests for that diagnostic.
 
     accepts_task('{default:55}, 55);
     accepts_task('{default:55}, 55);

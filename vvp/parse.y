@@ -105,14 +105,14 @@ static bool is_force_release_opcode(const char* name)
       int      vpi_enum;
 };
 
-%token K_A K_APV K_CPS K_CPV K_PE K_PS K_PC
+%token K_A K_APV K_CPS K_CPV K_CPR K_PE K_PS K_PC
 %token K_PACKED_VARTYPE
 %token K_ARITH_ABS K_ARITH_DIV K_ARITH_DIV_R K_ARITH_DIV_S K_ARITH_MOD
 %token K_ARITH_MOD_R K_ARITH_MOD_S
 %token K_ARITH_MULT K_ARITH_MULT_R K_ARITH_SUB K_ARITH_SUB_R
 %token K_ARITH_SUM K_ARITH_SUM_R K_ARITH_POW K_ARITH_POW_R K_ARITH_POW_S K_ARITH_POW_SU
 %token K_ARRAY K_ARRAY_2U K_ARRAY_2S K_ARRAY_I K_ARRAY_OBJ K_ARRAY_VIF K_ARRAY_R K_ARRAY_S K_ARRAY_STR K_ARRAY_PORT
-%token K_CAST_INT K_CAST_REAL K_CAST_REAL_S K_CAST_2
+%token K_CAST_INT K_CAST_REAL K_CAST_REAL_S K_CAST_REAL32 K_CAST_REAL32_S K_CAST_2
 %token K_CLASS K_CLASS_STRUCT K_CLASS_UNION K_CLASS_UNION_TAGGED K_IMPLEMENTS K_STATIC_PROP K_CONSTRAINT_DEF K_CONSTRAINT_CALL K_CONSTRAINT_DEP K_COVGRP_BIN K_COVGRP_WIDE_RANGE K_COVGRP_DYN_BIN K_COVGRP_DYN_TRANS K_COVGRP_CROSS K_COVGRP_CROSS_TERM K_COVGRP_CROSS_BIN K_COVGRP_ITEM K_COVGRP_OPTIONS K_COVGRP_OPTION_VALUES K_COVGRP_PER_INSTANCE K_COVGRP_TYPE_WEIGHT K_COVGRP_ITEM_TYPE_WEIGHT K_COVGRP_ITEM_TYPE_WEIGHT_PROP K_COVGRP_ITEM_OPTIONS K_COVGRP_ITEM_OPTION_VALUES K_COVGRP_ITEM_OPTION_IRS K_COVGRP_ITEM_GUARD K_COVGRP_PARENT K_COVGRP_EVENT K_COVGRP_SRC K_COVGRP_SRC_EXPR K_MODPORT
 %token K_CMP_EEQ K_CMP_EQ K_CMP_EQX K_CMP_EQZ K_CMP_WEQ K_CMP_WNE
 %token K_CMP_EQ_R K_CMP_NEE K_CMP_NE K_CMP_NE_R
@@ -135,7 +135,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
 %token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
-%token K_VPI_FORCE_CONN
+%token K_VPI_FORCE_CONN K_VPI_FORCE_OPERAND
 %token K_VPI_PLA_OUTPUT
 %token K_VPI_PLA_INPUT
 %token K_PART_V K_PART_V_S K_PORT K_PORT_INFO K_PORT_INFO_EVCD K_PV K_REDUCE_AND K_REDUCE_OR K_REDUCE_XOR
@@ -143,6 +143,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_REDUCE_NAND K_REDUCE_NOR K_REDUCE_XNOR K_REPEAT
 %token K_RESOLV K_RTRAN K_RTRANIF0 K_RTRANIF1 K_TRIREG
 %token K_SCOPE K_STMT_AT K_STMT_BODY K_STMT_NODE K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
+%token K_VPI_STMT_FOR_SCOPE
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
@@ -167,7 +168,11 @@ static bool is_force_release_opcode(const char* name)
 %token K_vpi_module K_vpi_time_precision K_file_names K_file_line
 %token K_NETTYPE_DECL
 %token K_VPI_PROPERTY_DECL
+%token K_VPI_PROPERTY_FORMAL_DECL
 %token K_VPI_CLOCKING_DECL
+%token K_VPI_CLOCKING_PROPS
+%token K_VPI_CLOCKING_PROPERTY_DECL
+%token K_VPI_CLOCKING_IO_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
 %token K_VPI_SEQ_DECL
@@ -522,12 +527,22 @@ statement
 
   | T_LABEL K_CAST_REAL symbols ';'
       { struct symbv_s obj = $3;
-	compile_arith_cast_real($1, false, obj.cnt, obj.vect);
+	compile_arith_cast_real($1, false, false, obj.cnt, obj.vect);
       }
 
   | T_LABEL K_CAST_REAL_S symbols ';'
       { struct symbv_s obj = $3;
-	compile_arith_cast_real($1, true, obj.cnt, obj.vect);
+	compile_arith_cast_real($1, true, false, obj.cnt, obj.vect);
+      }
+
+  | T_LABEL K_CAST_REAL32 symbols ';'
+      { struct symbv_s obj = $3;
+	compile_arith_cast_real($1, false, true, obj.cnt, obj.vect);
+      }
+
+  | T_LABEL K_CAST_REAL32_S symbols ';'
+      { struct symbv_s obj = $3;
+	compile_arith_cast_real($1, true, true, obj.cnt, obj.vect);
       }
 
   | T_LABEL K_CAST_2 T_NUMBER ',' symbols ';'
@@ -976,6 +991,14 @@ statement
 	| K_VPI_FORCE_CONN T_SYMBOL ',' T_NUMBER ',' T_NUMBER argument_opt ';'
 		{ compile_vpi_force_conn($2, $4, $6, $7.argc, $7.argv); }
 
+	/* One node of a force/release LHS operand tree: node id, parent id
+	   (0 for root), statement node id, kind (0 concat, 1 leaf), statement
+	   identity label, then the leaf handle for a leaf node. */
+	| K_VPI_FORCE_OPERAND T_NUMBER ',' T_NUMBER ',' T_NUMBER ','
+	  T_NUMBER ',' T_SYMBOL argument_opt ';'
+		{ compile_vpi_force_operand($2, $4, $6, $8, $10,
+					     $11.argc, $11.argv); }
+
 	| T_LABEL K_EVENT K_DEBUG T_SYMBOL ',' symbols ';'
                 { compile_event($1, $4, $6.cnt, $6.vect); }
 
@@ -1213,6 +1236,9 @@ statement
 	| K_STMT_BODY T_NUMBER T_NUMBER ';'
 		{ compile_vpi_stmt_body($2, $3); }
 
+	| K_VPI_STMT_FOR_SCOPE T_SYMBOL ',' T_NUMBER ';'
+		{ compile_vpi_stmt_for_scope($2, $4); }
+
 	| K_VPI_3041_CONDITION T_NUMBER ',' T_SYMBOL ';'
 		{ compile_vpi_3041_condition($2, $4, nullptr); }
 
@@ -1264,8 +1290,16 @@ statement
 
 	|         K_VPI_PROPERTY_DECL T_STRING ';'
 		{ compile_property_decl($2); }
+	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'
+		{ compile_property_formal_decl($2, $3); }
 	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
 		{ compile_clocking_decl($2, $3); }
+	|         K_VPI_CLOCKING_PROPS T_NUMBER T_NUMBER ';'
+		{ compile_clocking_props($2, $3); }
+	|         K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
+		{ compile_clocking_property_decl($2); }
+	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
+		{ compile_clocking_io_decl($2, $3, $4); }
 
 	|         K_TYPEDEF T_STRING T_NUMBER T_STRING T_STRING ';'
 		{ compile_typedef($2, $3, $4, $5); }
@@ -2102,6 +2136,12 @@ symbol_access
       /* #2475: an element of a fixed-array property; the trailing handle
          (a vec4 stack reference) holds the element index. */
       { $$ = vpip_make_cobject_property_vec_elem($3, $5, $7, $9.cnt, $9.nvec, $11); }
+  | K_CPR '<' T_SYMBOL ',' numbers '>'
+      /* L35: real class property handle (mirrors K_CPS). */
+      { $$ = vpip_make_cobject_property_real_var($3, $5.cnt, $5.nvec); }
+  | K_CPR '<' T_SYMBOL ',' numbers ',' T_SYMBOL '>'
+      /* #2745-style element of a real-array property; trailing handle holds index. */
+      { $$ = vpip_make_cobject_property_real_elem($3, $5.cnt, $5.nvec, $7); }
   | K_PE '<' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER '>'
       /* Object and index stack depths, VPI scalar type and width, flags
          (signed, two-state, signed index, queue, bare queue), capacity. */

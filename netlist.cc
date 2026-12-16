@@ -1829,8 +1829,9 @@ NetCastInt4::NetCastInt4(NetScope*scope__, perm_string n, unsigned width__)
       pin(1).set_dir(Link::INPUT);
 }
 
-NetCastReal::NetCastReal(NetScope*scope__, perm_string n, bool signed_flag__)
-: NetNode(scope__, n, 2), signed_flag_(signed_flag__)
+NetCastReal::NetCastReal(NetScope*scope__, perm_string n, bool signed_flag__,
+			 bool binary32__)
+: NetNode(scope__, n, 2), signed_flag_(signed_flag__), binary32_(binary32__)
 {
       pin(0).set_dir(Link::OUTPUT);
       pin(1).set_dir(Link::INPUT);
@@ -3627,6 +3628,7 @@ ivl_variable_type_t NetECast::expr_type() const
 	    ret = IVL_VT_LOGIC;
 	    break;
 	  case 'r':
+	  case 'f':
 	    ret = IVL_VT_REAL;
 	    break;
 	  case '2':

@@ -2800,6 +2800,8 @@ static void put_real_to_lval(ivl_lval_t lval, struct real_lval_info*slice)
 	   value and should be handled differently. */
       if (signal_is_return_value(sig) && ivl_signal_dimensions(sig) == 0) {
 	    assert(slice->u_.simple_word.use_word == 0);
+	    if (ivl_type_is_shortreal(ivl_signal_net_type(sig)))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    fprintf(vvp_out, "    %%ret/real 0;\n");
 	    return;
       }
@@ -2846,6 +2848,8 @@ void draw_store_real_lval(ivl_lval_t lval)
       assert(var != 0);
 
       if (signal_is_return_value(var) && ivl_signal_dimensions(var) == 0) {
+	    if (ivl_type_is_shortreal(ivl_signal_net_type(var)))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    fprintf(vvp_out, "    %%ret/real 0; Assign to %s\n",
 		    ivl_signal_basename(var));
 	    return;
@@ -4039,9 +4043,8 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       if (!type_is_fixed_uarray_property_(element_type)
 	  || ivl_type_packed_dimensions(element_type) != 1)
 	    return 0;
-      /* The fixed-child layout can bind vector and object words. */
-      ivl_variable_type_t leaf = ivl_type_base(ivl_type_element(element_type));
-      return leaf == IVL_VT_REAL || leaf == IVL_VT_STRING ? 0 : element_type;
+      /* The fixed-child layout binds vector, object, real and string words. */
+      return element_type;
 }
 
 /* Build the replacement privately. Only a valid builder remains on the

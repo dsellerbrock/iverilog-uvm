@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4520_string_case_equality.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4520_string_case_equality"],
+  "output-contains": ["PASSED"]
+}

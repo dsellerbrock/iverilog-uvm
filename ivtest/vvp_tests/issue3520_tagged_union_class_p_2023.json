@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue3520_tagged_union_class_p_2023.v",
+    "iverilog-args": ["-g2023", "-s", "issue3520_tagged_union_class_p_2023"],
+    "gold": "issue3520_tagged_union_class_p"
+}

@@ -1,0 +1,3 @@
+# Transactional fixed real/string rows in class maps (issue #4372).
+issue4372_fixed_row_2017 normal,-g2017 ivltests gold=issue4372_fixed_row.gold
+issue4372_fixed_row_2023 normal,-g2023 ivltests gold=issue4372_fixed_row.gold

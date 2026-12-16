@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue2622_empty_string_vector.v",
+  "iverilog-args": ["-s", "tb"],
+  "gold": "issue2622_empty_string_vector"
+}

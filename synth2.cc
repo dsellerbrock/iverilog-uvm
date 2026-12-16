@@ -6213,6 +6213,7 @@ static bool process_outputs_are_unobservable(NetProc*statement)
  */
 void synth2_f::process(Design*des, NetProcTop*top)
 {
+
       if (top->is_generated_verification()) {
 	    des->delete_process(top);
 	    return;
@@ -6316,6 +6317,32 @@ void synth2_f::process(Design*des, NetProcTop*top)
 		  cerr << top->get_fileline() << ": warning: "
 		       << "Process not synthesized." << endl;
 
+	    NetEvWait*ew = dynamic_cast<NetEvWait*>(top->statement());
+	
+	    if (ew && ew->nevents() == 0)
+		    des->delete_process(top);
+	    return;
+      }
+
+      NetEvWait*evwait = dynamic_cast<NetEvWait*>(top->statement());
+      bool empty_implicit = false;
+      if (evwait && evwait->nevents() > 0) {
+	    empty_implicit = true;
+	    for (unsigned ei = 0; ei < evwait->nevents(); ei++) {
+		  if (evwait->event(ei)->nprobe() != 0) {
+			  empty_implicit = false;
+			  break;
+		  }
+	    }
+      }
+      if (empty_implicit) {
+	    if (top->attribute(perm_string::literal("ivl_synthesis_on")).as_ulong() != 0) {
+		  cerr << top->get_fileline() << ": error: "
+		       << "Process is marked for synthesis, but I can't do it."
+		       << endl;
+		  des->errors += 1;
+	    }
+	    des->delete_process(top);
 	    return;
       }
 

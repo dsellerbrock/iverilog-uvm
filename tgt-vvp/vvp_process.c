@@ -1466,29 +1466,91 @@ static char* force_obj_rval_handle_(ivl_expr_t rval)
 
 /* What a force, release, assign or deassign statement drives and reads,
    for vpiDriver and vpiLoad (IEEE 1800-2023 37.16, 37.21): its statement
-   tree node, then its l-value handles and its r-value. A statement with an
-   l-value that cannot be described gets no record. */
+   tree node, then its l-value handles and its r-value. A zero l-value
+   count attaches just the force RHS for vpiRhs (IEEE 1800-2017 37.77,
+   IEEE 1800-2023 37.79). */
+static bool force_lhs_tree_supported_(ivl_force_lhs_t node)
+{
+      ivl_lval_t lval;
+      unsigned idx, n;
+      if (!node) return false;
+      lval = ivl_force_lhs_lval(node);
+      n = ivl_force_lhs_children(node);
+      if (lval) {
+	    if (n != 0) return false;
+	    char*h = force_lval_handle_(lval);
+	    if (!h) return false;
+	    free(h);
+	    return true;
+      }
+      if (n == 0) return false;
+      for (idx = 0 ; idx < n ; idx += 1)
+	    if (!force_lhs_tree_supported_(ivl_force_lhs_child(node, idx)))
+		  return false;
+      return true;
+}
+
+static void emit_force_lhs_node_(ivl_force_lhs_t node, unsigned*next_id,
+				 unsigned parent_id, ivl_statement_t stmt)
+{
+      unsigned id = (*next_id)++;
+      ivl_lval_t lval = ivl_force_lhs_lval(node);
+      unsigned n = ivl_force_lhs_children(node);
+      if (lval) {
+	    char*handle = force_lval_handle_(lval);
+	    fprintf(vvp_out,
+		    "    .vpi_force_operand %u, %u, %" PRIu64
+		    ", 1, FR_%p, %s;\n",
+		    id, parent_id, vpi_stmt_id_(stmt), stmt, handle);
+	    free(handle);
+	    return;
+      }
+      fprintf(vvp_out,
+	      "    .vpi_force_operand %u, %u, %" PRIu64
+	      ", 0, FR_%p;\n",
+	      id, parent_id, vpi_stmt_id_(stmt), stmt);
+      for (unsigned idx = 0 ; idx < n ; idx += 1)
+	    emit_force_lhs_node_(ivl_force_lhs_child(node, idx), next_id,
+				 id, stmt);
+}
+
+/* The full LHS relation of a force or release (IEEE 1800-2017 37.77,
+   1800-2023 37.79), including the source grouping of concatenations.
+   The record is optional and generated only for a user VPI module, as
+   ruled for #3057; runtime-only modules see null relations. */
+static void emit_force_operand_(ivl_statement_t stmt)
+{
+      ivl_force_lhs_t root;
+      unsigned next_id = 1;
+      if (!vpi_stmt_conditions_flag) return;
+      root = ivl_stmt_force_lhs(stmt);
+      if (!root || !force_lhs_tree_supported_(root)) return;
+      emit_force_lhs_node_(root, &next_id, 0, stmt);
+}
+
 static void emit_force_conn_(ivl_statement_t stmt)
 {
       unsigned idx, nlval = ivl_stmt_lvals(stmt);
-      int has_rval = ivl_statement_type(stmt) == IVL_ST_FORCE
-	    || ivl_statement_type(stmt) == IVL_ST_CASSIGN;
+      ivl_statement_type_t type = ivl_statement_type(stmt);
+      int expose_force_rhs = type == IVL_ST_FORCE && vpi_stmt_conditions_flag;
+      int has_rval = type == IVL_ST_FORCE || type == IVL_ST_CASSIGN;
       char**lvals = calloc(nlval, sizeof(char*));
       char*rval = 0;
-      int ok = nlval > 0;
+      int lval_ok = nlval > 0;
 
-      for (idx = 0; ok && idx < nlval; idx += 1)
-	    ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
-      if (ok && has_rval) {
-	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+      for (idx = 0; lval_ok && idx < nlval; idx += 1)
+	    lval_ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
+      if (expose_force_rhs) {
+	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
 	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
-	    ok = rval != 0;
-      }
-      if (ok) {
+      } else if (lval_ok && has_rval)
+	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+      if ((lval_ok && (!has_rval || rval)) || (expose_force_rhs && rval)) {
 	    fprintf(vvp_out, "    .vpi_force_conn FR_%p, %" PRIu64 ", %u",
-		    stmt, vpi_stmt_id_(stmt), nlval);
-	    for (idx = 0; idx < nlval; idx += 1)
-		  fprintf(vvp_out, ", %s", lvals[idx]);
+		    stmt, vpi_stmt_id_(stmt), lval_ok ? nlval : 0);
+	    if (lval_ok)
+		  for (idx = 0; idx < nlval; idx += 1)
+			fprintf(vvp_out, ", %s", lvals[idx]);
 	    if (rval) fprintf(vvp_out, ", %s", rval);
 	    fprintf(vvp_out, ";\n");
       }
@@ -1503,6 +1565,7 @@ static void emit_force_release_identity(ivl_statement_t stmt, const char*kind)
               stmt, ivl_file_table_index(ivl_stmt_file(stmt)),
               ivl_stmt_lineno(stmt), kind);
       emit_force_conn_(stmt);
+      emit_force_operand_(stmt);
 }
 
 static void emit_force_release_identity_end(void)
@@ -9591,6 +9654,7 @@ static unsigned vpi_statement_type_(ivl_statement_t stmt)
 	      /* IEEE 1800-2017 37.73: the lowered form of a procedural
 		 `expect' statement is exposed as its own statement type. */
 	    if (ivl_stmt_is_expect(stmt)) return vpiExpectStmt;
+	    if (ivl_stmt_source_event_control(stmt)) return vpiEventControl;
 	    if (vpi_value_return_block_(stmt)) return vpiReturnStmt;
 	    return ivl_stmt_block_scope(stmt) ? vpiNamedBegin : vpiBegin;
           case IVL_ST_FORK:
@@ -9717,6 +9781,14 @@ static uint64_t emit_vpi_stmt_node_(ivl_statement_t stmt, uint64_t parent)
       return id;
 }
 
+static uint64_t emit_vpi_null_stmt_node_(uint64_t parent)
+{
+      uint64_t id = next_vpi_stmt_id_++;
+      fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+              id, parent, (unsigned)vpiNullStmt);
+      return id;
+}
+
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 				     ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9787,14 +9859,34 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             if (ivl_stmt_block_scope(stmt))
                   scope = ivl_stmt_block_scope(stmt);
             count = ivl_stmt_block_count(stmt);
-            for (idx = 0; idx < count; idx += 1)
-		  /* The implementation statements are not source children of
-		     expect. Keep their execution handles for callbacks without
-		     exposing the lowering as an expect statement's body. */
-                  emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, idx),
-			ivl_statement_type(stmt) == IVL_ST_BLOCK
-			&& ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
-			owner, scope);
+	  {
+	    ivl_statement_t source_body =
+		  ivl_statement_type(stmt) == IVL_ST_BLOCK
+		  ? ivl_stmt_block_source_event_body(stmt) : 0;
+	    uint64_t body_id = 0;
+            for (idx = 0; idx < count; idx += 1) {
+		  ivl_statement_t child = ivl_stmt_block_stmt(stmt, idx);
+		  uint64_t child_id;
+		  if (child == source_body && !vpi_statement_visible_(child)
+		      && ivl_statement_type(child) == IVL_ST_NOOP)
+			child_id = emit_vpi_null_stmt_node_(id);
+		  else
+			  /* The implementation statements are not source children of
+			     expect. Keep their execution handles for callbacks without
+			     exposing the lowering as an expect statement's body. */
+			child_id = emit_vpi_stmt_tree_(child,
+			      ivl_statement_type(stmt) == IVL_ST_BLOCK
+			      && ivl_stmt_is_expect(stmt) ? UINT64_MAX : id,
+			      owner, scope);
+		  if (child == source_body)
+			body_id = child_id;
+	    }
+	    if (body_id
+		&& ivl_statement_type(stmt) == IVL_ST_BLOCK
+		&& ivl_stmt_source_event_control(stmt))
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, body_id);
+	  }
             break;
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)
@@ -9829,10 +9921,29 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             break;
           case IVL_ST_DELAY:
           case IVL_ST_DELAYX:
+	  {
+	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
+						owner, scope);
+	    if (body && ivl_stmt_source_delay(stmt))
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, body);
+	  }
+            break;
           case IVL_ST_WAIT:
           case IVL_ST_WAIT_OBJ:
           case IVL_ST_WAIT_ARR:
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+	  {
+	    ivl_statement_t substmt = ivl_stmt_sub_stmt(stmt);
+	    uint64_t body = emit_vpi_stmt_tree_(substmt, id, owner, scope);
+	    if (ivl_stmt_source_event_control(stmt)) {
+		  if (!body && substmt
+		      && ivl_statement_type(substmt) == IVL_ST_NOOP)
+		body = emit_vpi_null_stmt_node_(id);
+		  if (body)
+		fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			id, body);
+	    }
+	  }
             break;
           case IVL_ST_FOREVER:
           case IVL_ST_REPEAT:
@@ -9849,9 +9960,18 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             emit_vpi_stmt_tree_(ivl_stmt_wait_order_fail_stmt(stmt), id, owner, scope);
             break;
           case IVL_ST_FORLOOP:
+	  {
+            uint64_t body;
             emit_vpi_stmt_tree_(ivl_stmt_init_stmt(stmt), id, owner, scope);
-            emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
+            body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_step_stmt(stmt), id, owner, scope);
+            if (body && ivl_stmt_source_for(stmt))
+                  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+                          id, body);
+            if (body && ivl_stmt_for_scope(stmt))
+                  fprintf(vvp_out, "    .vpi_stmt_for_scope S_%p, %" PRIu64 ";\n",
+                          ivl_stmt_for_scope(stmt), body);
+          }
             break;
           case IVL_ST_ASSIGN:
           case IVL_ST_ASSIGN_NB:

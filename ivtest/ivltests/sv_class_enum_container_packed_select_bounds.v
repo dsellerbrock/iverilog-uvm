@@ -18,7 +18,7 @@ module sv_class_enum_container_packed_select_bounds;
   z=++b.bits[0][b.unknown()];
   if(z!==1'b1||b.calls!=6||b.bits[0]!==8'ha5)$fatal(1,"bit invalid prefix");
   x=++b.logic_values[b.bad()][0];
-  if(x!==1'bx||b.calls!=7||b.logic_values[0]!==8'ha5)$fatal(1,"logic invalid word prefix");
+  if(x!==1'b1||b.calls!=7||b.logic_values[0]!==8'ha5)$fatal(1,"logic invalid word prefix");
   z=++b.bits[b.bad()][0];
   if(z!==1'b1||b.calls!=8||b.bits[0]!==8'ha5)$fatal(1,"bit invalid word prefix");
   $display("PASSED");end

@@ -1,0 +1,1 @@
+{"type":"normal","source":"issue3866_string_concat_integral.sv","iverilog-args":["-g2017","-s","t"],"gold":"issue3866_string_concat_integral"}

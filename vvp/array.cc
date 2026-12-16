@@ -332,7 +332,19 @@ vpiHandle vpip_array_word_packed_index(vpiHandle ref, int idx)
       __vpiArrayWord*word = array_var_word_from_handle(ref);
       if (!word) return 0;
       __vpiArray*array = dynamic_cast<__vpiArray*>(word->get_parent());
-      if (!array || array->packed_ranges.empty() || array->nets) return 0;
+      if (!array || array->nets) return 0;
+      /* A variable array whose element has a single packed dimension has no
+         packed dimension metadata of its own, so packed_ranges is empty.
+         Treat the whole word as one packed dimension [width-1:0] so that
+         individual bits (va[3][1]) get handles. */
+      if (array->packed_ranges.empty()) {
+            int width = array->get_word_size();
+            if (width <= 1) return 0;
+            __vpiSignal::packed_range_t range;
+            range.left = width - 1;
+            range.right = 0;
+            array->packed_ranges.push_back(range);
+      }
       vector<int>prefix;
       return array_packed_index_(array, ref, word->get_index(), 0, 0,
                                  prefix, idx);
@@ -681,9 +693,13 @@ vpiHandle __vpiArray::vpi_iterate(int code)
 
 vpiHandle __vpiArray::get_iter_index(struct __vpiArrayIterator*, int idx)
 {
-      if (nets) return nets[idx];
+      assert(nets || vals4 || vals);
+      return word_handle(idx);
+}
 
-      assert(vals4 || vals);
+vpiHandle __vpiArray::word_handle(unsigned idx)
+{
+      if (nets) return nets[idx];
 
       if (vals_words == 0) make_vals_words();
 
@@ -907,14 +923,7 @@ vpiHandle __vpiArray::vpi_index(int index)
       if (index < 0)
 	    return 0;
 
-      if (nets != 0) {
-	    return nets[index];
-      }
-
-      if (vals_words == 0)
-	    make_vals_words();
-
-      return &(vals_words[index].as_word);
+      return word_handle(index);
 }
 
 int __vpiArrayWord::as_word_t::vpi_get(int code)
@@ -3357,6 +3366,16 @@ bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word)
 		  return true;
 	    }
       return false;
+}
+
+/* Return the array's own word object for a constant &A operand. */
+vpiHandle vpip_array_word_handle(vpiHandle ref)
+{
+      __vpiArrayVthrA*obj = dynamic_cast<__vpiArrayVthrA*>(ref);
+      if (!obj || obj->address_handle || !obj->array
+	  || obj->address >= obj->array->get_size())
+	    return nullptr;
+      return obj->array->word_handle(obj->address);
 }
 
 /*

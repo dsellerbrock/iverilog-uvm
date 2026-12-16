@@ -708,6 +708,7 @@ struct pattern_subject_t {
       NetNet*net = nullptr;
       ivl_type_t type = nullptr;
       bool use_object_tag = false;
+      NetExpr*capture = nullptr;
 };
 
 static NetNet* pattern_temporary_(const LineInfo&loc, NetScope*scope,
@@ -758,15 +759,60 @@ static bool capture_pattern_subject_(const LineInfo*loc, PExpr*subject,
 
 static bool resolve_pattern_subject_(const LineInfo*loc, PExpr*subject,
                                      Design*des, NetScope*scope,
-                                     pattern_subject_t&result)
+                                     pattern_subject_t&result,
+                                     const PEMatches*matches = nullptr)
 {
       const PEIdent*ident = dynamic_cast<const PEIdent*>(subject);
       if (!ident || ident->leading_type_args()) {
-            cerr << loc->get_fileline() << ": sorry: pattern matching "
-                 << "currently requires an identifier-valued subject; "
-                 << "the expression was not evaluated or matched." << endl;
-            des->errors += 1;
-            return false;
+            if (!matches) {
+                  cerr << loc->get_fileline() << ": sorry: pattern matching "
+                       << "currently requires an identifier-valued subject; "
+                       << "the expression was not evaluated or matched." << endl;
+                  des->errors += 1;
+                  return false;
+            }
+
+            if (matches->expr_subject_net_) {
+                  result.net = matches->expr_subject_net_;
+                  result.type = matches->expr_subject_net_->net_type();
+                  result.use_object_tag = true;
+                  result.capture = matches->expr_subject_capture_;
+                  return result.type != nullptr;
+            }
+
+            PExpr::width_mode_t mode = PExpr::SIZED;
+            subject->test_width(des, scope, mode);
+            NetExpr*value = subject->elaborate_expr(
+                  des, scope, subject->expr_width(), PExpr::NO_FLAGS);
+            if (!value)
+                  return false;
+
+            ivl_type_t type = pattern_subject_type(*value);
+            if (!type) {
+                  cerr << loc->get_fileline()
+                       << ": error: Unable to determine the type of the "
+                          "pattern-matching subject expression." << endl;
+                  des->errors += 1;
+                  delete value;
+                  return false;
+            }
+
+            NetNet*net = pattern_temporary_(*loc, scope, type);
+            NetEAssignExpr*save = new NetEAssignExpr(
+                  "$ivl_assign_expr$=", net->data_type(),
+                  net->vector_width(), false);
+            save->set_line(*loc);
+            save->cast_signed(value->has_sign());
+            save->parm(0, new NetESignal(net));
+            save->parm(1, value);
+
+            matches->expr_subject_net_ = net;
+            matches->expr_subject_capture_ = save;
+            result.net = net;
+            result.type = type;
+            result.use_object_tag = true;
+            result.capture = save;
+            return true;
       }
 
       symbol_search_results search;
@@ -1145,16 +1191,23 @@ static NetExpr* elaborate_pattern_match_(const LineInfo*loc,
                                      des, scope);
 }
 
-static NetExpr* elaborate_pattern_match_(const LineInfo*loc, PExpr*subject_expr,
+static NetExpr* elaborate_pattern_match_(const LineInfo*loc,
+                                         const PEMatches*matches,
+                                         PExpr*subject_expr,
                                          const PMatchPattern*pattern,
                                          NetCase::TYPE case_type,
                                          Design*des, NetScope*scope)
 {
       pattern_subject_t subject;
-      if (!resolve_pattern_subject_(loc, subject_expr, des, scope, subject))
+      if (!resolve_pattern_subject_(loc, subject_expr, des, scope, subject,
+                                    matches))
             return nullptr;
-      return elaborate_pattern_match_(loc, subject, pattern, case_type,
-                                     des, scope);
+      NetExpr*match = elaborate_pattern_match_(loc, subject, pattern, case_type,
+                                             des, scope);
+      if (subject.capture && match)
+            match = condition_reduce(new NetEBLogic('a', subject.capture,
+                                                  match));
+      return match;
 }
 
 struct pattern_capture_t {
@@ -1244,7 +1297,7 @@ NetExpr* elaborate_pattern_expression_capture(const PEMatches*matches,
 
       pattern_subject_t subject;
       if (!resolve_pattern_subject_(matches, matches->subject(), des, scope,
-                                    subject))
+                                    subject, matches))
             return nullptr;
 
       NetExpr*result = nullptr;
@@ -10581,9 +10634,14 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 
 		  int context_width = -1;
 		  /* Leaf identifiers have no operands to size. Keep their declared
-		     width for port conversion diagnostics and implicit type checks. */
+		     width for port conversion diagnostics and implicit type checks.
+		     A shortreal destination uses a real conversion width, not the
+		     one-bit real port width, so integral actuals keep their value. */
 		  if (!pins_implicit[idx]
-		      && !dynamic_cast<const PEIdent*>(pins[idx])) {
+		      && !dynamic_cast<const PEIdent*>(pins[idx])
+		      && (prts.empty() ||
+			  prts[0]->net_type() != &netreal_t::type_shortreal)) {
+
 			if (check_array_width) {
 			      /* Keep an array actual's own width so the packed-actual
 			         mapper can distinguish broadcast from per-instance
@@ -10697,10 +10755,21 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 			                   prts_vector_width/instance.size());
 		  }
 		    // If we have a bit/vector signal driving a real port
-		    // then we convert the value to a real.
+		    // then we convert the value to a real. A shortreal
+		    // destination keeps its own binary32 conversion node.
 		  if ((sig->data_type() != IVL_VT_REAL ) &&
 		      !prts.empty() && (prts[0]->data_type() == IVL_VT_REAL )) {
-			sig = cast_to_real(des, scope, sig);
+			sig = (prts[0]->net_type() == &netreal_t::type_shortreal)
+			      ? cast_to_shortreal(des, scope, sig)
+			      : cast_to_real(des, scope, sig);
+		  }
+		    // A real actual driving a shortreal port is rounded at
+		    // the destination boundary, not on the shared actual net.
+		  if ((sig->data_type() == IVL_VT_REAL ) &&
+		      !prts.empty() &&
+		      (prts[0]->net_type() == &netreal_t::type_shortreal) &&
+		      (sig->net_type() != &netreal_t::type_shortreal)) {
+			sig = cast_to_shortreal(des, scope, sig);
 		  }
 		    // If we have a 4-state bit/vector signal driving a
 		    // 2-state port then we convert the value to 2-state.
@@ -18244,6 +18313,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
       if (is_expect_stmt())
 	    cur->set_expect_stmt();
       NetBlock*prefix = 0;
+      NetProc*source_event_body = nullptr;
 
       if (nscope) {
 	      /* Split declaration initializers by effective lifetime without
@@ -18400,6 +18470,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    }
 
 	    NetProc*tmp = list_[idx]->elaborate(des, nscope);
+	    if (source_event_control_ && list_[idx] == source_event_body_)
+	      source_event_body = tmp;
 	      // If the statement fails to elaborate, then simply
 	      // ignore it. Presumably, the elaborate for the
 	      // statement already generated an error message and
@@ -18408,6 +18480,10 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    if (tmp == 0) {
 		  continue;
 	    }
+
+	    if (is_vpi_for_scope() && nscope)
+		  if (NetForLoop*loop = dynamic_cast<NetForLoop*>(tmp))
+			loop->set_for_scope(nscope);
 
 	      // Empty parallel children still terminate a process and can
 	      // release join_any (IEEE 1800-2017/2023 9.3.2, Table 9-1).
@@ -18430,6 +18506,10 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    scope->calls_sys_task(true);
 
       cur->set_line(*this);
+      if (source_event_control_ && source_event_body) {
+	    if (NetBlock*block = dynamic_cast<NetBlock*>(cur))
+		  block->set_source_event_control(source_event_body);
+      }
       const bool needs_function_background_guard =
 	    type == NetBlock::PARA_JOIN_NONE
 	    && scope_is_within_function_(scope) && cur->proc_first();
@@ -18799,7 +18879,7 @@ NetExpr* PEMatches::elaborate_expr(Design*des, NetScope*scope,
             des->errors += 1;
             return nullptr;
       }
-      return elaborate_pattern_match_(this, subject_, pattern_, case_type_,
+      return elaborate_pattern_match_(this, this, subject_, pattern_, case_type_,
                                       des, scope);
 }
 
@@ -28529,6 +28609,7 @@ NetProc* PDelayStatement::elaborate(Design*des, NetScope*scope) const
 		  obj = new NetPDelay(dex, 0);
       }
       obj->set_line(*this);
+      obj->set_source_delay();
       return obj;
 }
 
@@ -30040,6 +30121,8 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
       result->append(qualified_wait);
       if (enet)
 	    result->append(enet);
+      if (source_event_control_)
+	    result->set_source_event_control(enet);
       return result;
 }
 
@@ -30378,6 +30461,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  update_previous->set_line(*this);
 		  result->append(update_previous);
 		  if (enet) result->append(enet);
+		  if (source_event_control_)
+		    result->set_source_event_control(enet);
 		  delete value;
 		  return result;
 	    }
@@ -30403,6 +30488,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             concat_event.set_line(*expr_.front());
             PEventStatement concat_wait(&concat_event);
             concat_wait.set_line(*this);
+            if (source_event_control_)
+                  concat_wait.set_source_event_control();
             return concat_wait.elaborate_st(des, scope, enet);
       }
 
@@ -30460,6 +30547,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    result->append(join_any_event_waiters_(*this, waiters));
 	    if (enet)
 		  result->append(enet);
+	    if (source_event_control_)
+		  result->set_source_event_control(enet);
 	    return result;
       }
 
@@ -30721,6 +30810,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				    PEventStatement tick_stmt(tick_events);
 				    tick_stmt.set_line(*this);
 				    tick_stmt.set_statement(statement_);
+				    if (source_event_control_)
+				          tick_stmt.set_source_event_control();
 				    return tick_stmt.elaborate_st(des, scope, enet);
 			      }
 			}
@@ -30759,6 +30850,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 
 			PEventStatement mapped_stmt(mapped_events);
 			mapped_stmt.set_statement(statement_);
+			if (source_event_control_)
+			      mapped_stmt.set_source_event_control();
 			return mapped_stmt.elaborate_st(des, scope, enet);
 		  }
 	    }
@@ -30871,13 +30964,9 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		       << endl;
 		    /* Add the currently unreferenced event to the scope. */
 		  scope->add_event(ev);
-		    /* Delete the current wait, create a new one with no
-		     * statement and add the event to it. This creates a
-		     * perpetual wait since nothing will ever trigger the
-		     * unreferenced event. */
-		  delete wa;
-		  wa = new NetEvWait(0);
-		  wa->set_line(*this);
+		    /* Keep the original wait and its source body for VPI
+		     * metadata. The event has no probes, so nothing can ever
+		     * trigger it and the body never executes. */
 		  wa->add_event(ev);
 		  return wa;
 	    }
@@ -31176,6 +31265,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			block->set_line(*this);
 			block->append(wait);
 			if (enet) block->append(enet);
+			if (source_event_control_)
+			      block->set_source_event_control(enet);
 			wa->set_statement(nullptr);
 			delete wa;
 			delete ev;
@@ -32111,6 +32202,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             if (body)
                   block->append(body);
             block->set_line(*this);
+            if (source_event_control_ && body)
+                  block->set_source_event_control(body);
             return block;
       }
 
@@ -32688,7 +32781,27 @@ NetProc* PEventStatement::elaborate_wait_fork(Design*des, const NetScope*scope) 
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope) const
 {
-      return elaborate(des, scope, /*nba_event_control=*/false);
+      NetProc*result = elaborate(des, scope, /*nba_event_control=*/false);
+      if (result && source_event_control_) {
+	    if (NetEvWait*wait = dynamic_cast<NetEvWait*>(result))
+		  wait->set_source_event_control();
+	    else if (NetEvWaitObj*wait = dynamic_cast<NetEvWaitObj*>(result))
+		  wait->set_source_event_control();
+	    else if (NetEvWaitArr*wait = dynamic_cast<NetEvWaitArr*>(result))
+		  wait->set_source_event_control();
+	    else if (NetBlock*block = dynamic_cast<NetBlock*>(result)) {
+		  if (!block->is_source_event_control()) {
+			const NetProc*last = nullptr;
+			for (const NetProc*p = block->proc_first(); p;
+			     p = block->proc_next(p))
+			      last = p;
+			if (last)
+			      block->set_source_event_control(
+				    const_cast<NetProc*>(last));
+		  }
+	    }
+      }
+      return result;
 }
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
@@ -32943,14 +33056,15 @@ static bool force_rhs_is_structural_(const NetExpr*expr)
 	    return true;
       }
 
-        /* A pure signal/select minus a constant has no procedural side
-	   effects or evaluation-order dependency, and NetEBAdd::synthesize()
-	   preserves the elaborated expression width and signedness. This covers
-	   live force values such as `random_key_size - 1` without admitting
-	   calls, division, shifts, or other binary forms whose force semantics
-	   need separate review. */
+        /* A pure signal/select plus or minus a constant has no procedural
+	   side effects or evaluation-order dependency, and
+	   NetEBAdd::synthesize() preserves the elaborated expression width and
+	   signedness. This covers live force values such as
+	   `random_key_size - 1` and `count + 1` without admitting calls,
+	   division, shifts, or other binary forms whose force semantics need
+	   separate review. */
       if (const NetEBAdd*sub = dynamic_cast<const NetEBAdd*>(expr)) {
-	    return sub->op() == '-'
+	    return (sub->op() == '-' || sub->op() == '+')
 		&& force_rhs_is_structural_(sub->left())
 		&& dynamic_cast<const NetEConst*>(sub->right());
       }
@@ -33081,6 +33195,39 @@ static NetExpr* elaborate_force_link_rval_(Design*des, NetScope*scope,
  * take, plus net signals. This is a little bit more lax than the
  * other procedural assignments.
  */
+static NetForce::LhsNode* elaborate_force_lhs_tree_(const PExpr*source,
+						    NetAssign_*lval)
+{
+      const PEConcat*cat = dynamic_cast<const PEConcat*>(source);
+      if (!cat || !lval) return 0;
+      std::vector<NetAssign_*>leaves;
+      for (NetAssign_*p = lval ; p ; p = p->more) leaves.push_back(p);
+      unsigned pos = leaves.size();
+      bool ok = true;
+      std::function<NetForce::LhsNode*(const PExpr*)> build =
+	    [&](const PExpr*expr) -> NetForce::LhsNode* {
+	    if (const PEConcat*sub = dynamic_cast<const PEConcat*>(expr)) {
+		  if (sub->has_repeat()) { ok = false; return 0; }
+		  NetForce::LhsNode*node = new NetForce::LhsNode(0);
+		  for (const PExpr*parm : sub->stream_parms()) {
+			if (!ok) break;
+			if (!parm) { ok = false; break; }
+			NetForce::LhsNode*child = build(parm);
+			if (!child) { ok = false; break; }
+			node->children.push_back(child);
+		  }
+		  if (!ok) { delete node; return 0; }
+		  return node;
+	    }
+	    if (pos == 0) { ok = false; return 0; }
+	    return new NetForce::LhsNode(leaves[--pos]);
+      };
+      NetForce::LhsNode*tree = build(cat);
+      if (tree && ok && pos == 0) return tree;
+      delete tree;
+      return 0;
+}
+
 NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 {
       NetForce*dev = 0;
@@ -33165,6 +33312,12 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
       NetExpr*force_link_rexp = elaborate_force_link_rval_(des, scope, rexp,
 							  lval, lwid, concat);
       dev = new NetForce(lval, rexp, force_link_rexp);
+
+	/* Preserve the source grouping of a concatenation force LHS. */
+      if (concat) {
+	    NetForce::LhsNode*tree = elaborate_force_lhs_tree_(lval_, lval);
+	    if (tree) dev->set_lhs_tree(tree);
+      }
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate force,"
@@ -34645,6 +34798,7 @@ NetProc* PForStatement::elaborate(Design*des, NetScope*scope) const
 
       NetForLoop*loop = new NetForLoop(sig, initial_expr, ce, sub, step);
       loop->set_line(*this);
+      loop->set_source_for();
       if (!initial_statement)
 	    return loop;
 
@@ -34836,6 +34990,11 @@ NetProc* PRelease::elaborate(Design*des, NetScope*scope) const
 
       NetRelease*dev = new NetRelease(lval);
       dev->set_line( *this );
+      if (NetForce::LhsNode*tree = elaborate_force_lhs_tree_(lval_, lval)) {
+	    extern void net_release_set_lhs_tree(const NetRelease*,
+						  NetForce::LhsNode*);
+	    net_release_set_lhs_tree(dev, tree);
+      }
       return dev;
 }
 

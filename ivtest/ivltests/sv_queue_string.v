@@ -182,7 +182,7 @@ module top;
     check_idx_value(0, "Hello", `__FILE__, `__LINE__);
     check_idx_value(1, "World", `__FILE__, `__LINE__);
 
-    q_tst = '{};
+    q_tst = {};
 
     check_size(0, `__FILE__, `__LINE__);
 

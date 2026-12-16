@@ -206,6 +206,7 @@ extern void draw_vpi_func_call(ivl_expr_t expr);
 /* A VPI argument handle for EXPR (a label, a constant or a lazily
    evaluated .vpi_expr record), or nil when it cannot be described. */
 extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
+extern char* draw_vpi_force_rhs(ivl_expr_t expr);
 extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
 extern int vpi_stmt_conditions_flag;
 extern void draw_vpi_rfunc_call(ivl_expr_t expr);
@@ -1100,8 +1101,9 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
 /* Emit the strict recursive container-layout suffix understood by new VVP.
  * Q0 means a known-unbounded queue; D and A carry no bound. An associative
  * array of one-dimensional fixed arrays ends in F<left>:<right>:<leaf>.
- * The leaf is b<width>, v<width>, or o for two-state, four-state, or object
- * elements. P<width> records the packed typespec's storage width.
+ * The leaf is b<width>, v<width>, or o, r, s for two-state, four-state,
+ * object, real, or string elements. P<width> records the packed typespec's
+ * storage width.
  * An A layer can append its integral index width and signedness, and
  * the element kind and signedness: a class property does so on the outer
  * layer, and a nested A layer (an associative element of a queue or
@@ -1118,10 +1120,12 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                   const int left = ivl_type_packed_msb(cur, 0);
                   const int right = ivl_type_packed_lsb(cur, 0);
                   const char kind = leaf_base == IVL_VT_BOOL ? 'b'
-                        : leaf_base == IVL_VT_LOGIC ? 'v' : 'o';
+                        : leaf_base == IVL_VT_LOGIC ? 'v'
+                        : leaf_base == IVL_VT_REAL ? 'r'
+                        : leaf_base == IVL_VT_STRING ? 's' : 'o';
                   fprintf(vvp_out, "%cF%d:%d:%c", emitted ? ',' : '!',
                           left, right, kind);
-                  if (kind != 'o')
+                  if (kind == 'b' || kind == 'v')
                         fprintf(vvp_out, "%u", ivl_type_packed_width(leaf));
                   break;
             }
@@ -1153,6 +1157,15 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             } else {
                   fprintf(vvp_out, "Q%" PRIu64,
                           ivl_type_queue_max_size(cur));
+                  /* Mark a signed integral element so a fixed array of
+                     signed queues renders its words like the scalar
+                     queue declaration does ('.var/queue ..., 32+'). */
+                  ivl_type_t elem = ivl_type_element(cur);
+                  if (elem && !ivl_type_element(elem)
+                      && (ivl_type_base(elem) == IVL_VT_BOOL
+                          || ivl_type_base(elem) == IVL_VT_LOGIC)
+                      && ivl_type_signed(elem))
+                        fputc('s', vvp_out);
             }
             emitted = 1;
             cur = ivl_type_element(cur);

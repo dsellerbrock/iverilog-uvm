@@ -794,6 +794,7 @@ static char* draw_net_input_drive(const ivl_nexus_t nex, ivl_nexus_ptr_t nptr)
 	  case IVL_LPM_CAST_INT2:
 	  case IVL_LPM_CAST_INT:
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	  case IVL_LPM_CONCAT:
 	  case IVL_LPM_CONCATZ:
 	  case IVL_LPM_CMP_EEQ:

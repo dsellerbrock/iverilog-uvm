@@ -193,6 +193,9 @@ static char lazy_value_kind_(ivl_expr_t expr)
 /* Growable text for decompilation. */
 struct lazy_text_ { char*buf; size_t len, cap; };
 
+enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
+			     LAZY_FORCE_RHS };
+
 static void lazy_puts_(struct lazy_text_*t, const char*s)
 {
       size_t n = strlen(s);
@@ -214,7 +217,49 @@ static int lazy_array_word_(ivl_expr_t expr, long*word)
 	    return 0;
       *word = get_number_immediate(idx);
       return *word >= 0
-	    && *word < (long)ivl_signal_array_count(ivl_expr_signal(expr));
+	    && (unsigned long)*word < ivl_signal_array_count(ivl_expr_signal(expr));
+}
+
+struct lazy_select_ {
+      ivl_expr_t base;
+      long word, left, right;
+};
+
+/* Convert a canonical packed offset to the parent's declared range. */
+static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
+			struct lazy_select_*sel)
+{
+      ivl_expr_t base = ivl_expr_oper1(expr);
+      ivl_expr_t off = ivl_expr_oper2(expr);
+      unsigned wid = ivl_expr_width(expr);
+      ivl_signal_t sig;
+      long msb, lsb, first;
+
+	/* The packed offset and array-word index are separate coordinates. */
+      if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL || !off || !wid
+	  || !number_is_immediate(off, 32, 0) || number_is_unknown(off))
+	    return 0;
+      sig = ivl_expr_signal(base);
+      if (ivl_signal_packed_dimensions(sig) != 1) return 0;
+      sel->word = -1;
+      if (ivl_expr_oper1(base)) {
+	    if (mode != LAZY_FORCE_RHS || ivl_expr_sel_type(expr) != IVL_SEL_OTHER
+		|| !lazy_array_word_(base, &sel->word))
+		  return 0;
+      } else if (ivl_signal_dimensions(sig)) {
+	    return 0;
+      }
+      first = get_number_immediate(off);
+      if (first < 0 || (unsigned long)first >= ivl_signal_width(sig)
+	  || wid > ivl_signal_width(sig) - (unsigned long)first)
+	    return 0;
+      msb = ivl_signal_packed_msb(sig, 0);
+      lsb = ivl_signal_packed_lsb(sig, 0);
+      sel->base = base;
+      sel->right = msb >= lsb ? lsb + first : lsb - first;
+      sel->left = msb >= lsb ? sel->right + (long)(wid - 1)
+	    : sel->right - (long)(wid - 1);
+      return 1;
 }
 
 /* A signed constant operand handle, as narrow as its value allows. */
@@ -234,9 +279,11 @@ static char* lazy_int_const_(long value)
 /* 37.59 detail 2: decompile with parentheses only where precedence needs
    them and a single space around each binary operator. Returns the
    precedence of EXPR's top operator, or 0 for a shape it cannot write. */
-static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
+static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
+			  enum lazy_expr_mode_ mode)
 {
       char buf[128];
+      int statement = mode == LAZY_STATEMENT;
       if (statement && !lazy_value_kind_(expr)) return 0;
       expr = lazy_strip_pad_(expr);
       switch (ivl_expr_type(expr)) {
@@ -288,41 +335,38 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	    return 100;
 	  }
 	  case IVL_EX_SELECT: {
-	      /* A constant bit- or part-select of a vector signal, written in
-		 the signal's declared range (the offset here is canonical:
-		 0 is the LSB). Anything else is left undescribed. */
+	    struct lazy_select_ sel;
 	    ivl_expr_t base = ivl_expr_oper1(expr);
-	    ivl_expr_t off = ivl_expr_oper2(expr);
+	    ivl_expr_t src = ivl_expr_select_source(expr);
 	    ivl_signal_t sig;
-	    long msb, lsb, lo, hi, first;
 	    unsigned wid = ivl_expr_width(expr);
-	    if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL
-		|| ivl_expr_oper1(base) || !off || !wid
-		|| !number_is_immediate(off, 32, 0))
-		  return 0;
-	    sig = ivl_expr_signal(base);
-	    if (ivl_signal_packed_dimensions(sig) != 1) return 0;
-	    if (statement && (ivl_signal_dimensions(sig) || number_is_unknown(off)))
-		  return 0;
-	    msb = ivl_signal_packed_msb(sig, 0);
-	    lsb = ivl_signal_packed_lsb(sig, 0);
-	    first = get_number_immediate(off);
-	    if (statement && first < 0) return 0;
-	    if (first + (long)wid > (long)ivl_signal_width(sig)) return 0;
-	    if (msb >= lsb) {
-		  lo = lsb + first;
-		  hi = lo + (long)wid - 1;
-	    } else {
-		  hi = lsb - first;
-		  lo = hi - (long)wid + 1;
+	    if (src) {
+		  struct lazy_text_ s = {0, 0, 0};
+		  int sp;
+		  unsigned char sk = ivl_expr_select_source_kind(expr);
+		  sig = ivl_expr_signal(base);
+		  if (ivl_signal_packed_dimensions(sig) != 1) return 0;
+		  sp = lazy_decompile_(src, &s, mode);
+		  if (!sp || !s.buf) { free(s.buf); return 0; }
+		  lazy_puts_(t, ivl_signal_basename(sig));
+		  lazy_puts_(t, "[");
+		  lazy_puts_(t, s.buf);
+		  if (sk == 2) {
+			lazy_puts_(t, ivl_expr_sel_type(expr) == IVL_SEL_IDX_DOWN
+				   ? " -: " : " +: ");
+			snprintf(buf, sizeof buf, "%u", wid);
+			lazy_puts_(t, buf);
+		  }
+		  lazy_puts_(t, "]");
+		  free(s.buf);
+		  return 100;
 	    }
-	    lazy_puts_(t, ivl_signal_basename(sig));
+	    if (!lazy_select_(expr, mode, &sel)) return 0;
+	    if (!lazy_decompile_(sel.base, t, mode)) return 0;
 	    if (wid == 1)
-		  snprintf(buf, sizeof buf, "[%ld]", lo);
-	    else if (msb >= lsb)
-		  snprintf(buf, sizeof buf, "[%ld:%ld]", hi, lo);
+		  snprintf(buf, sizeof buf, "[%ld]", sel.right);
 	    else
-		  snprintf(buf, sizeof buf, "[%ld:%ld]", lo, hi);
+		  snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
 	    lazy_puts_(t, buf);
 	    return 100;
 	  }
@@ -342,8 +386,8 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	    struct lazy_text_ l = {0, 0, 0}, r = {0, 0, 0};
 	    int lp, rp, ok;
 	    if (!op) return 0;
-	    lp = lazy_decompile_(ivl_expr_oper1(expr), &l, statement);
-	    rp = lazy_decompile_(ivl_expr_oper2(expr), &r, statement);
+	    lp = lazy_decompile_(ivl_expr_oper1(expr), &l, mode);
+	    rp = lazy_decompile_(ivl_expr_oper2(expr), &r, mode);
 	    ok = lp && rp;
 	    if (ok) {
 		    /* Left associative: a right operand of equal
@@ -368,7 +412,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	    struct lazy_text_ a = {0, 0, 0};
 	    int ap, post;
 	    if (!op) return 0;
-	    ap = lazy_decompile_(ivl_expr_oper1(expr), &a, statement);
+	    ap = lazy_decompile_(ivl_expr_oper1(expr), &a, mode);
 	    post = op->code == 'i' || op->code == 'd';
 	    if (ap) {
 		  if (!post) lazy_puts_(t, op->text);
@@ -382,9 +426,9 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	  }
 	  case IVL_EX_TERNARY: {
 	    struct lazy_text_ c = {0, 0, 0}, a = {0, 0, 0}, b = {0, 0, 0};
-	    int cp = lazy_decompile_(ivl_expr_oper1(expr), &c, statement);
-	    int ap = lazy_decompile_(ivl_expr_oper2(expr), &a, statement);
-	    int bp = lazy_decompile_(ivl_expr_oper3(expr), &b, statement);
+	    int cp = lazy_decompile_(ivl_expr_oper1(expr), &c, mode);
+	    int ap = lazy_decompile_(ivl_expr_oper2(expr), &a, mode);
+	    int bp = lazy_decompile_(ivl_expr_oper3(expr), &b, mode);
 	    int ok = cp && ap && bp;
 	    if (ok) {
 		  if (cp <= 10) lazy_puts_(t, "(");
@@ -410,7 +454,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 	    lazy_puts_(t, "{");
 	    for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
 		  if (idx) lazy_puts_(t, ", ");
-		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, statement) != 0;
+		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
 	    }
 	    lazy_puts_(t, rep != 1 ? "}}" : "}");
 	    return ok ? 100 : 0;
@@ -429,7 +473,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 		  lazy_puts_(t, "(");
 		  for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
 			if (idx) lazy_puts_(t, ", ");
-			ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, statement) != 0;
+			ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
 		  }
 		  lazy_puts_(t, ")");
 	    }
@@ -442,8 +486,6 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t, int statement)
 
 static unsigned lazy_expr_count_ = 0;
 
-enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT };
-
 /* Emit one .vpi_expr record (and the evaluation code it names) for each
    operation node of EXPR, and return the argument text: the root record's
    label, or a leaf's ordinary VPI argument. Returns nil when EXPR has a
@@ -454,7 +496,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       struct lazy_text_ text = {0, 0, 0};
       ivl_expr_type_t node_type = ivl_expr_type(node);
       int declaration = mode == LAZY_DECLARATION;
-      int statement = mode == LAZY_STATEMENT;
+      int argument = mode == LAZY_ARGUMENT || mode == LAZY_FORCE_RHS;
       if (declaration && node_type == IVL_EX_NULL)
 	    return strdup("null");
 	/* A pure variable reference is already an expression handle, even
@@ -483,7 +525,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
 
-      int described = kind && lazy_decompile_(expr, &text, statement);
+      int described = kind && lazy_decompile_(expr, &text, mode);
       if (!kind || (!described && !declaration)) {
 	    free(text.buf);
 	    free(ops);
@@ -503,7 +545,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       if (node_type == IVL_EX_NUMBER && ivl_expr_parameter(node))
 	    snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
       if (node_type == IVL_EX_NUMBER && !ivl_expr_parameter(node)
-	  && (mode != LAZY_ARGUMENT || ivl_expr_width(node) < sizeof buffer - 8)) {
+	  && (!argument || ivl_expr_width(node) < sizeof buffer - 8)) {
 	    unsigned bit, wid = ivl_expr_width(node);
 	    const char*bits = ivl_expr_bits(node);
 	    size_t len = (size_t)wid + 16;
@@ -523,7 +565,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       }
       switch (node_type) {
 	  case IVL_EX_REALNUM:
-	    if (mode != LAZY_ARGUMENT) {
+	    if (!argument) {
 		  ivl_parameter_t par = ivl_expr_parameter(node);
 		  free(text.buf);
 		  free(ops);
@@ -536,7 +578,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    type = 7; /* vpiConstant */
 	    break;
 	  case IVL_EX_STRING: {
-	    if (mode != LAZY_ARGUMENT && ivl_expr_parameter(node)) {
+	    if (!argument && ivl_expr_parameter(node)) {
 		  snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
 		  free(text.buf);
 		  free(ops);
@@ -591,32 +633,42 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    type = LAZY_vpiSysFuncCall;
 	    break;
 	  case IVL_EX_SELECT: {
-	    if (!described) {
-		  type = ivl_expr_width(node) == 1 ? LAZY_vpiBitSelect
+	    ivl_expr_t src = ivl_expr_select_source(node);
+	    if (src) {
+		  unsigned char sk = ivl_expr_select_source_kind(node);
+		  ivl_signal_t sig = ivl_expr_signal(ivl_expr_oper1(node));
+		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
+		  ops[nops++] = strdup(buffer);
+		  buffer[0] = 0;
+		  ops[nops++] = draw_lazy_expr_mode_(src, LAZY_ARGUMENT);
+		  if (sk == 2) {
+			type = LAZY_vpiIndexedPartSelect;
+			op_type = ivl_expr_sel_type(node) == IVL_SEL_IDX_DOWN
+			      ? 2 /* vpiNegIndexed */ : 1 /* vpiPosIndexed */;
+			ops[nops++] = lazy_int_const_(ivl_expr_width(node));
+		  } else {
+			type = LAZY_vpiBitSelect;
+		  }
+		  break;
+	    }
+	    struct lazy_select_ sel;
+	    unsigned wid = ivl_expr_width(node);
+	    if (!described || !lazy_select_(node, mode, &sel)) {
+		  type = wid == 1 ? LAZY_vpiBitSelect
 			: LAZY_vpiIndexedPartSelect;
 		  break;
 	    }
-	      /* The decompiler only describes a constant select of a whole
-		 vector signal: its operands are the signal (vpiParent) and
-		 the declared index (vpiIndex) or bounds (vpiLeftRange,
-		 vpiRightRange), as written. */
-	    ivl_signal_t sig = ivl_expr_signal(ivl_expr_oper1(node));
-	    long msb = ivl_signal_packed_msb(sig, 0);
-	    long lsb = ivl_signal_packed_lsb(sig, 0);
-	    long first = get_number_immediate(ivl_expr_oper2(node));
-	    long wid = ivl_expr_width(node);
-	    long lo = msb >= lsb ? lsb + first : lsb - first;
-	    long far = msb >= lsb ? lo + wid - 1 : lo - wid + 1;
+	    ivl_signal_t sig = ivl_expr_signal(sel.base);
 	    type = wid == 1 ? LAZY_vpiBitSelect : LAZY_vpiPartSelect;
-	    snprintf(buffer, sizeof buffer, "v%p_0", sig);
-	    ops[nops++] = strdup(buffer);
-	    buffer[0] = 0;
-	    if (wid == 1) {
-		  ops[nops++] = lazy_int_const_(lo);
+	    if (sel.word >= 0) {
+		  note_array_signal_use(sig);
+		  snprintf(buffer, sizeof buffer, "&A<v%p, %ld>", sig, sel.word);
 	    } else {
-		  ops[nops++] = lazy_int_const_(far);
-		  ops[nops++] = lazy_int_const_(lo);
+		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
 	    }
+	    ops[nops++] = strdup(buffer);
+	    if (wid != 1) ops[nops++] = lazy_int_const_(sel.left);
+	    ops[nops++] = lazy_int_const_(sel.right);
 	    break;
 	  }
 	  default:
@@ -680,6 +732,11 @@ static char* draw_lazy_expr_(ivl_expr_t expr)
 char* draw_vpi_lazy_expr(ivl_expr_t expr)
 {
       return draw_lazy_expr_(expr);
+}
+
+char* draw_vpi_force_rhs(ivl_expr_t expr)
+{
+      return draw_lazy_expr_mode_(expr, LAZY_FORCE_RHS);
 }
 
 /* The functor label whose output is the driver named NAME in SCOPE (a
@@ -1293,6 +1350,8 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
 
       if (ivl_expr_value(value) == IVL_VT_STRING)
             n = snprintf(buffer, sizeof buffer, "&CPS<v%p_0", (void*)root_sig);
+      else if (ivl_expr_value(value) == IVL_VT_REAL)
+            n = snprintf(buffer, sizeof buffer, "&CPR<v%p_0", (void*)root_sig);
       else
             n = snprintf(buffer, sizeof buffer, "&CPV<v%p_0, %u, %u",
                          (void*)root_sig, ivl_expr_width(value),
@@ -1372,7 +1431,19 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
 		    if (draw_cpv_arg_(result, expr, elem, expr))
 			  return 1;
 	      }
-	      sig = expr_signal_base_(expr);
+	  /* L35: real class properties need the same property-aware VPI lvalue
+	     treatment as integral/string siblings, so %p (and $value$plusargs)
+	     can reach every slot instead of only slot zero. */
+      if (ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && ivl_expr_value(expr) == IVL_VT_REAL) {
+            ivl_expr_t elem = (property_selects_fixed_uarray_slot_(expr)
+                               || property_is_indexed_darray_expr_(expr)
+                               || property_is_indexed_queue_expr_(expr))
+              ? ivl_expr_oper1(expr) : 0;
+            if (draw_cpv_arg_(result, expr, elem, expr))
+                  return 1;
+      }
+      sig = expr_signal_base_(expr);
 	      if (!sig)
 		    return 0;
 	      class_like = expr_is_class_like_(expr);

@@ -1744,11 +1744,19 @@ void NetScope::evaluate_parameter_real_(Design*des, param_ref_t cur)
       ivl_type_t param_type = cur->second.ivl_type;
 
       ivl_assert(*val_expr, param_type);
+      const bool shortreal_param =
+	    param_type == &netreal_t::type_shortreal;
+      unsigned extra_flags = shortreal_param ? PExpr::SHORTREAL_CAST : 0;
       NetExpr*expr = elab_and_eval(des, val_scope, val_expr, -1, true,
                                    cur->second.is_annotatable,
-                                   param_type->base_type());
+                                   param_type->base_type(), false,
+                                   extra_flags);
       if (! expr)
             return;
+      if (shortreal_param) {
+	    if (NetECReal*real_expr = dynamic_cast<NetECReal*>(expr))
+		  real_expr->set_result_net_type(param_type);
+      }
       if (cur->second.is_overridden)
             cur->second.assign_rhs = expr->dup_expr();
 

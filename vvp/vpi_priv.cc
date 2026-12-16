@@ -2305,6 +2305,36 @@ static vpiHandle class_member_descent_(const char*name, vpiHandle scope)
       return vpip_class_member_by_name(base, last_dot + 1);
 }
 
+static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name)
+{
+      vpiHandle iter = vpi_iterate(vpiClockingIODecl, cb);
+      vpiHandle item;
+      while (iter && (item = vpi_scan(iter))) {
+	    const char*ioname = vpi_get_str(vpiName, item);
+	    if (ioname && strcmp(ioname, name) == 0)
+		  return item;
+      }
+      iter = vpi_iterate(vpiPropertyDecl, cb);
+      while (iter && (item = vpi_scan(iter))) {
+	    const char*pname = vpi_get_str(vpiName, item);
+	    if (pname && strcmp(pname, name) == 0)
+		  return item;
+      }
+      return 0;
+}
+
+static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
+{
+      const char*last_dot = strrchr(name, '.');
+      if (!last_dot || last_dot == name)
+	    return 0;
+      std::string prefix(name, last_dot - name);
+      vpiHandle base = vpi_handle_by_name(prefix.c_str(), scope);
+      if (!base || vpi_get(vpiType, base) != vpiClockingBlock)
+	    return 0;
+      return clocking_child_by_name_(base, last_dot + 1);
+}
+
 vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 {
       vpiHandle hand;
@@ -2379,6 +2409,14 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
        * and try finding it there.
        */
       if (scope) {
+	    /* A clocking block owns atomic clockvars and property declarations.
+	       Resolve a simple leaf relative to that block. */
+	    if (vpi_get(vpiType, scope) == vpiClockingBlock) {
+	          if (nm_path)
+			return 0;
+	          vpiHandle item = clocking_child_by_name_(scope, nm_base);
+	          return vpip_wrap_refobj(item);
+	    }
 	    /* Some implementations support either a module or a scope. */
 	    switch (vpi_get(vpiType, scope)) {
 		case vpiScope:
@@ -2416,6 +2454,8 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	      // M12: the prefix may be a class variable, not a scope.
 	    if (vpiHandle member = class_member_descent_(name, scope))
 		  return member;
+	    if (vpiHandle io = clocking_io_descent_(name, scope))
+		  return io;
 
 	    if (vpi_trace) {
 		  fprintf(vpi_trace, "vpi_handle_by_name: "
@@ -3369,6 +3409,13 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  case vpiAssertionSysEnableNonvacuousAction:
 	  case vpiAssertionSysDisableVacuousAction:
 	    return vpip_assertion_sys_control(operation, va_arg(ap, vpiHandle));
+
+	/* 39.5.2 pass/fail action controls. */
+	  case vpiAssertionDisablePassAction:
+	  case vpiAssertionEnablePassAction:
+	  case vpiAssertionDisableFailAction:
+	  case vpiAssertionEnableFailAction:
+	    return vpip_assertion_action_control(operation, va_arg(ap, vpiHandle));
 
 	/* 39.5.2 exact-statement pass controls. */
 	  case vpiAssertionDisableVacuousAction:

@@ -1,0 +1,8 @@
+{
+    "type": "normal",
+    "source": "issue4372_fixed_row_2017.v",
+    "iverilog-args": [
+        "-g2017"
+    ],
+    "gold": "issue4372_fixed_row"
+}
