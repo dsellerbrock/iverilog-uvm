@@ -1,0 +1,1 @@
+issue3806_sformat_fold_leading_nul.sv

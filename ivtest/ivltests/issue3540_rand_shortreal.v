@@ -1,0 +1,1 @@
+issue3540_rand_shortreal.sv
