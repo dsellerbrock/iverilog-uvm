@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3401/issue3401_libmap_incdir_2017.v",
+  "iverilog-args": ["-g2017", "-s", "top", "--libmap=ivltests/issue3401/lib.map"],
+  "gold": "issue3401_libmap_incdir"
+}
