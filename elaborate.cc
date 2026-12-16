@@ -39626,8 +39626,9 @@ string pexpr_to_scope_constraint_ir(
       vector<NetNet*>*signal_slots,
       vector<NetExpr*>*object_slots,
       vector<NetExpr*>*prebuilt_value_slots,
-      Design*des, const NetScope*scope)
+      Design*des, const NetScope*scope, bool*strict_side_effect = nullptr)
 {
+      if (strict_side_effect) *strict_side_effect = false;
       Design*save_ir_design = constraint_ir_design_ctx_;
       const stateforeach_emit_ctx_t*save_foreach = stateforeach_emit_ctx_;
       stateforeach_emit_ctx_ = nullptr;
@@ -39644,14 +39645,25 @@ string pexpr_to_scope_constraint_ir(
       scope_randomize_prebuilt_value_slots_ = prebuilt_value_slots;
       scope_randomize_design_ctx_ = des;
       constraint_ir_design_ctx_ = des;
-	/* Diagnose forbidden randc constructs from the complete source tree
-	 * before IR lowering. Unsupported outer shapes must not suppress a
-	 * nested soft/dist/unique/solve-before diagnostic. The recursive walker
-	 * reports each nested construct through the Design-owned source latch. */
+	/* Diagnose forbidden randc constructs and side-effecting operators from
+	 * the complete source tree before IR lowering. Unsupported outer shapes
+	 * must not suppress a nested diagnostic. The recursive walker reports
+	 * each nested construct through the Design-owned source latch. */
+      bool mutation = false;
       constraint_diagnose_source_(
-	    expr, nullptr, value_slots, scope, nullptr);
-      string out = pexpr_to_constraint_ir(expr, nullptr, value_slots, scope);
-      out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+	    expr, nullptr, value_slots, scope, nullptr, false, true, &mutation);
+      string out;
+      if (mutation) {
+	    if (gn_commercial_unsafe_flag) {
+		  string site = constraint_unsupported_site_(expr->get_fileline());
+		  out = "(unsupported " + site + ")";
+	    } else if (strict_side_effect) {
+		  *strict_side_effect = true;
+	    }
+      } else {
+	    out = pexpr_to_constraint_ir(expr, nullptr, value_slots, scope);
+	    out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      }
       scope_randomize_emit_ctx_ = save;
       scope_randomize_type_ctx_ = save_types;
       scope_randomize_signal_slots_ = save_signals;
@@ -39695,12 +39707,14 @@ static string pexpr_to_class_constraint_ir_(
 	    expr, cls, value_slots, scope, nullptr, check_names,
 	    validate_mutations, &mutation);
       string out;
-      if (validate_mutations && mutation && gn_commercial_unsafe_flag) {
-	    /* Unsafe mode accepts the source with a warning, but the invalid
-	     * item must fail every solve transactionally before it can allocate
-	     * solver values or captures. */
-	    string site = constraint_unsupported_site_(expr->get_fileline());
-	    out = "(unsupported " + site + ")";
+      if (validate_mutations && mutation) {
+	    if (gn_commercial_unsafe_flag) {
+		  /* Unsafe mode accepts the source with a warning, but the invalid
+		   * item must fail every solve transactionally before it can allocate
+		   * solver values or captures. */
+		  string site = constraint_unsupported_site_(expr->get_fileline());
+		  out = "(unsupported " + site + ")";
+	    }
       } else {
 	    if (!check_names || des->errors == errors_before)
 		  out = pexpr_to_constraint_ir(expr, cls, value_slots, scope);
@@ -39721,11 +39735,13 @@ string pexpr_to_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       return pexpr_to_class_constraint_ir_(
 	    expr, cls, value_slots, des, scope, false, inline_member_names,
-	    object_slots, function_slot_flags, prebuilt_value_slots);
+	    object_slots, function_slot_flags, prebuilt_value_slots,
+	    validate_mutations);
 }
 
 static string pexpr_to_covergroup_constraint_ir(
@@ -39856,13 +39872,14 @@ string pexpr_to_rooted_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       perm_string save_root = constraint_class_object_root_;
       constraint_class_object_root_ = root;
       string out = pexpr_to_class_constraint_ir(
             expr, cls, value_slots, des, scope, inline_member_names, object_slots,
-            function_slot_flags, prebuilt_value_slots);
+            function_slot_flags, prebuilt_value_slots, validate_mutations);
       constraint_class_object_root_ = save_root;
       return out;
 }

@@ -337,7 +337,8 @@ extern string pexpr_to_scope_constraint_ir(
       vector<NetNet*>*signal_slots,
       vector<NetExpr*>*object_slots,
       vector<NetExpr*>*prebuilt_value_slots,
-      Design*des, const NetScope*scope);
+      Design*des, const NetScope*scope,
+      bool*strict_side_effect = nullptr);
 extern string pexpr_to_class_constraint_ir(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, Design*des,
@@ -345,7 +346,8 @@ extern string pexpr_to_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr);
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false);
 extern string pexpr_to_rooted_class_constraint_ir(
       const PExpr*expr, const netclass_t*cls, perm_string root,
       vector<const PExpr*>*value_slots, Design*des,
@@ -353,7 +355,8 @@ extern string pexpr_to_rooted_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr);
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false);
 
 /* In-line random variable control (IEEE 1800-2017 18.11). Turn the
  * ARGUMENT list of obj.randomize(...) into the selector the %rand/active
@@ -507,11 +510,11 @@ NetESFunc* make_randomize_with_expr(
 		  ? pexpr_to_class_constraint_ir(
 			wc, class_type, &value_slots, des, scope,
 			member_names, &object_slots, &function_slot_flags,
-			&prebuilt_value_slots)
+			&prebuilt_value_slots, true)
 		  : pexpr_to_rooted_class_constraint_ir(
 			wc, class_type, object_root,
 			&value_slots, des, scope, member_names, &object_slots,
-			&function_slot_flags, &prebuilt_value_slots);
+			&function_slot_flags, &prebuilt_value_slots, true);
 	    if (ir.empty()) {
                   value_slots.resize(saved_values);
                   function_slot_flags.resize(saved_function_slots);
@@ -1073,14 +1076,18 @@ NetESFunc* make_std_randomize_with_expr(
       vector<NetExpr*> prebuilt_value_slots;
       for (const PExpr*wc : with_constraints) {
 	    if (!wc) continue;
+	    bool strict_side_effect = false;
 	    string ir = pexpr_to_scope_constraint_ir(
 		  wc, random_tokens, random_types, &value_slots, &signal_slots,
-		  &object_slots, &prebuilt_value_slots, des, scope);
+		  &object_slots, &prebuilt_value_slots, des, scope,
+		  &strict_side_effect);
 	    if (ir.empty()) {
-		  cerr << loc->get_fileline() << ": sorry: constraint form in "
-		       << "std::randomize() with-clause is not representable by "
-		       << "the solver; the call was not weakened." << endl;
-		  des->errors += 1;
+		  if (!strict_side_effect) {
+			cerr << loc->get_fileline() << ": sorry: constraint form in "
+			     << "std::randomize() with-clause is not representable by "
+			     << "the solver; the call was not weakened." << endl;
+			des->errors += 1;
+		  }
 		  for (NetExpr*old : random_vars) delete old;
 		  delete queue_arg;
 		  return nullptr;
