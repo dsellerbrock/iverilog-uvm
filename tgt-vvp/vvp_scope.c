@@ -4568,9 +4568,20 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	/* Sequence declarations owned by this scope, for VPI. */
       for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
 	    const char*name = ivl_scope_sequence_decl_name(net, idx);
-	    if (name && *name)
+	    if (name && *name) {
 		  fprintf(vvp_out, " .vpi_seq_decl \"%s\";\n",
 			  vvp_mangle_name(name));
+		  for (unsigned formal = 0
+				; formal < ivl_scope_sequence_decl_formal_count(net, idx)
+				; formal += 1) {
+			const char*fname =
+			      ivl_scope_sequence_decl_formal_name(net, idx, formal);
+			if (fname && *fname)
+			      fprintf(vvp_out,
+				    " .vpi_seq_formal_decl \"%s\" %d;\n",
+				    vvp_mangle_name(fname), 1);
+		  }
+	    }
       }
 
 	/* M12: modport declarations of an interface, for VPI —

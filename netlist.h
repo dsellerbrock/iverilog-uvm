@@ -1706,9 +1706,23 @@ class NetScope : public Definitions, public Attrib {
 	// introspection (directions stay pform-side).
       void add_modport_name(perm_string nm) { modport_names_.push_back(nm); }
 	// Sequence declarations owned by this scope, in declaration order.
-      void add_sequence_decl(perm_string nm) { sequence_decls_.push_back(nm); }
+      void add_sequence_decl(perm_string nm,
+			     const std::vector<perm_string>&formals =
+				   std::vector<perm_string>())
+      {
+	    sequence_decls_.push_back(nm);
+	    sequence_decl_formals_.push_back(formals);
+      }
       const std::vector<perm_string>& sequence_decls() const
       { return sequence_decls_; }
+      unsigned sequence_decl_formal_count(unsigned idx) const
+      { return idx < sequence_decl_formals_.size()
+		  ? sequence_decl_formals_[idx].size() : 0; }
+      const char*sequence_decl_formal_name(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < sequence_decl_formals_.size()
+		  && formal_idx < sequence_decl_formals_[idx].size()
+		  ? sequence_decl_formals_[idx][formal_idx].str() : 0; }
       const std::vector<perm_string>& modport_names() const
       { return modport_names_; }
 	// M13: let declarations (IEEE 1800-2017 11.13) visible in this
@@ -2191,6 +2205,7 @@ class NetScope : public Definitions, public Attrib {
       bool is_interface_;
       std::vector<perm_string> modport_names_;
       std::vector<perm_string> sequence_decls_;
+      std::vector<std::vector<perm_string> > sequence_decl_formals_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit

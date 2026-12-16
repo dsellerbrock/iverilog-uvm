@@ -1827,6 +1827,46 @@ static vpiHandle module_port_iodecls_(__vpiScope*mod)
 
 /* A sequence declaration owned by this scope (IEEE 1800-2017 37.51 /
    2023 37.53). One scope-owned handle per emitted record. */
+class __vpiSequenceFormalDecl : public __vpiHandle {
+    public:
+      __vpiSequenceFormalDecl(vpiHandle parent, __vpiScope*scope,
+			      const char*name, int direction,
+			      const std::string&parent_full)
+      : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
+	 direction_(direction), parent_full_(parent_full) { }
+      int get_type_code(void) const override { return vpiSeqFormalDecl; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiDirection) return direction_;
+	    return __vpiHandle::vpi_get(code);
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = !parent_full_.empty()
+			? parent_full_
+			: (scope_ ? scope_->vpi_get_str(vpiFullName) : "");
+		  if (!path.empty()) path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+      const char*name_;
+      int direction_;
+      std::string parent_full_;
+};
+
 class __vpiSequenceDecl : public __vpiHandle {
     public:
       __vpiSequenceDecl(__vpiScope*parent, const char*name)
@@ -1847,9 +1887,21 @@ class __vpiSequenceDecl : public __vpiHandle {
 	    return 0;
       }
 
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiSeqFormalDecl || formal_decls_.empty()) return 0;
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(formal_decls_.size(), sizeof(vpiHandle)));
+	    for (size_t idx = 0 ; idx < formal_decls_.size() ; idx += 1)
+		  args[idx] = formal_decls_[idx];
+	    return vpip_make_iterator(formal_decls_.size(), args, true);
+      }
+      void add_formal(vpiHandle formal) { formal_decls_.push_back(formal); }
+
     private:
       __vpiScope*parent_;
       const char*name_;
+      std::vector<vpiHandle> formal_decls_;
 };
 
 void compile_seq_decl(char*name)
@@ -1862,6 +1914,23 @@ void compile_seq_decl(char*name)
 	    return;
       }
       vpip_attach_to_current_scope(new __vpiSequenceDecl(scope, name));
+      delete[] name;
+}
+
+void compile_seq_formal_decl(char*name, int direction)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      __vpiSequenceDecl*owner = nullptr;
+      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+	    owner = dynamic_cast<__vpiSequenceDecl*>(scope->intern[idx]);
+	    if (owner) break;
+      }
+      if (owner && name && *name) {
+	    const char*seq_full = owner->vpi_get_str(vpiFullName);
+	    owner->add_formal(new __vpiSequenceFormalDecl(
+		  owner, scope, name, direction, seq_full ? seq_full : ""));
+      }
       delete[] name;
 }
 

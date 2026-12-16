@@ -14017,8 +14017,13 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    pform_sva_destroy_sequence(steps);
 	    return;
       }
-      if (!pform_cur_clocking)
-		pform_peek_scope()->add_sva_sequence_decl(use_name);
+      if (!pform_cur_clocking) {
+	    std::vector<perm_string> formal_names;
+	    if (formals)
+		  for (const sva_sequence_formal_t&formal : *formals)
+			formal_names.push_back(formal.name);
+	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names);
+      }
       sva_param_seq_t rec;
       if (formals) {
 	    std::set<perm_string> sequence_formals;

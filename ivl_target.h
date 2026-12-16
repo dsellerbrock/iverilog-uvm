@@ -2330,6 +2330,13 @@ extern const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx);
      order (IEEE 1800-2017 37.51 / 2023 37.53 VPI identity). */
 extern unsigned ivl_scope_sequence_decls(ivl_scope_t net);
 extern const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned idx);
+  /* Sequence declaration formals in declaration order (VPI
+     vpiSeqFormalDecl; IEEE 1800-2017 37.51 / 2023 37.53). */
+extern unsigned ivl_scope_sequence_decl_formal_count(ivl_scope_t net,
+						     unsigned idx);
+extern const char* ivl_scope_sequence_decl_formal_name(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);

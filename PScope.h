@@ -95,8 +95,17 @@ class LexicalScope {
 	   order. Clocking-owned declarations stay out of this list (IEEE
 	   1800-2017 37.12/37.51, 1800-2023 37.12/37.53). */
       std::vector<perm_string> sva_sequence_decls;
-      void add_sva_sequence_decl(perm_string nm)
-      { sva_sequence_decls.push_back(nm); }
+	// Formal argument names for each sequence declaration above, in
+	// declaration order (VPI vpiSeqFormalDecl; IEEE 1800-2017 37.51 /
+	// 2023 37.53).
+      std::vector<std::vector<perm_string> > sva_sequence_decl_formals;
+      void add_sva_sequence_decl(perm_string nm,
+				 const std::vector<perm_string>&formals =
+				       std::vector<perm_string>())
+      {
+	    sva_sequence_decls.push_back(nm);
+	    sva_sequence_decl_formals.push_back(formals);
+      }
 
 	// Symbols that are defined or declared in this scope.
       std::map<perm_string,PNamedItem*>local_symbols;

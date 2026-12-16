@@ -102,6 +102,9 @@ EXTERN_C_START
 #define vpiPropertyInst     660
 #define vpiSequenceInst     664
 #define vpiSequenceDecl     661
+/* A formal argument of a sequence declaration (IEEE 1800-2017 37.51,
+ * 1800-2023 37.53). */
+#define vpiSeqFormalDecl    679
 #define vpiCoverCount       665
 #define vpiCoverTypeCount   666
 /* IEEE 1800-2017 37.49 / 1800-2023 37.51: a concurrent property

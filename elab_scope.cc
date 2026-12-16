@@ -5577,8 +5577,9 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
       scope->add_property_decls(&property_decl_names,
 				&property_decl_formals);
 
-      for (perm_string nm : sva_sequence_decls)
-	    scope->add_sequence_decl(nm);
+      for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
+	    scope->add_sequence_decl(sva_sequence_decls[idx],
+				     sva_sequence_decl_formals[idx]);
 
       for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 		 ; lt != lets.end() ; ++ lt)
@@ -5613,8 +5614,9 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
       scope->add_property_decls(&property_decl_names,
 				&property_decl_formals);
 
-	for (perm_string nm : sva_sequence_decls)
-	      scope->add_sequence_decl(nm);
+	for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
+	      scope->add_sequence_decl(sva_sequence_decls[idx],
+				       sva_sequence_decl_formals[idx]);
 	/* Clocking block declarations are scope-owned VPI objects
 	   (14.3, 37.46/37.48). */
       scope->add_clocking_decls(&clocking_decls);
@@ -6271,8 +6273,9 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
       scope->add_property_decls(&property_decl_names,
 				&property_decl_formals);
 
-      for (perm_string nm : sva_sequence_decls)
-	    scope->add_sequence_decl(nm);
+      for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
+	    scope->add_sequence_decl(sva_sequence_decls[idx],
+				     sva_sequence_decl_formals[idx]);
       scope->add_clocking_decls(&clocking_decls);
 
 	for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()

@@ -177,6 +177,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_TYPEDEF
 %token K_VPI_IMPORT
 %token K_VPI_SEQ_DECL
+%token K_VPI_SEQ_FORMAL_DECL
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_net_type
@@ -1317,6 +1318,8 @@ statement
 
 	|         K_VPI_SEQ_DECL T_STRING ';'
 		{ compile_seq_decl($2); }
+	|         K_VPI_SEQ_FORMAL_DECL T_STRING T_NUMBER ';'
+		{ compile_seq_formal_decl($2, $3); }
 
 	|         K_TIMESCALE T_NUMBER T_NUMBER';'
 		{ compile_timescale($2, $3); }

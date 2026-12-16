@@ -3291,6 +3291,21 @@ extern "C" const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned id
       return names[idx].str();
 }
 
+extern "C" unsigned ivl_scope_sequence_decl_formal_count(ivl_scope_t net,
+							unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_count(idx);
+}
+
+extern "C" const char* ivl_scope_sequence_decl_formal_name(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_name(idx, formal_idx);
+}
+
 extern "C" const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx)
 {
       assert(net);
