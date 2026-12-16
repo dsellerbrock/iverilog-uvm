@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **13 of 50 verified**.
+Progress: **14 of 50 verified**.
 
 ## Ledger
 
@@ -19,6 +19,7 @@ Progress: **13 of 50 verified**.
 | 11 | #3350 | `aebf2bc3f` | Accept zero clocking skews in IEEE 1800-2017 mode | verified; new #3350 zero-skew regression plus nearby #1414, #1535, #1536, and clocking skew legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49857999050` green on fix commit |
 | 12 | #3401 | `cc80d814c` | Support -incdir in library map declarations | verified; new #3401 two-directory map include regression plus nearby #4114 and c33 library-map/configuration legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49863661393` green on fix commit |
 | 13 | #3572 | `02e16eea1` | Return class typespec from class variable vpiTypespec | verified; new #3572 class-variable `vpiTypespec` regression plus nearby #1297, #3571, #2946, #2948, #3745, #4426 and #4427 VPI class/typespec JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49869761202` green on fix commit |
+| 14 | #3587 | `26f12ec52` | Expose sequence declaration formals through VPI | verified; new #3587 sequence-formal iterator regression plus nearby sequence/property VPI and legacy assertion tests pass (8/8 legacy, 10/10 JSON; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `49878087364` green on fix commit |
 
 ## Skipped
 
@@ -37,3 +38,4 @@ Fixes #3656
 Fixes #3350
 Fixes #3401
 Fixes #3572
+Fixes #3587
