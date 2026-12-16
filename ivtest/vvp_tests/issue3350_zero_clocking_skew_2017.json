@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3350_zero_clocking_skew_2017.v",
+  "iverilog-args": ["-g2017", "-s", "test"],
+  "gold": "issue3350_zero_clocking_skew"
+}
