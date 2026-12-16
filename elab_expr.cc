@@ -28974,6 +28974,19 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 			      dynamic_cast<const netuarray_t*>(ntype)) {
 			  const netdarray_t*have_da =
 				dynamic_cast<const netdarray_t*>(have_type);
+			      /* A checked fixed-array map item may be a whole positional
+				 source whose slowest-varying dimension differs in kind. Keep
+				 the signal so the strict source-type check in elab_and_eval()
+				 admits equivalent fixed suffixes and rejects every other shape. */
+			  if (have_da && (flags & ASSOC_FIXED_PATTERN_ITEM)) {
+				const netqueue_t*have_queue =
+				      dynamic_cast<const netqueue_t*>(have_da);
+				if (!(have_queue && have_queue->assoc_compat())) {
+				      NetESignal*tmp = new NetESignal(net);
+				      tmp->set_line(*this);
+				      return tmp;
+				}
+			  }
 			  if (have_da && want_ua->static_dimensions().size() == 1
 			      && uarray_element_matches_container_(want_ua, have_da)) {
 				NetESignal*tmp = new NetESignal(net);

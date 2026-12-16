@@ -1,0 +1,10 @@
+{
+    "type": "CE",
+    "source": "issue4374_fixed_map_dynamic_inner_fail.sv",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue4374_fixed_map_dynamic_inner_fail"
+    ],
+    "gold": "issue4374_fixed_map_dynamic_inner_fail"
+}
