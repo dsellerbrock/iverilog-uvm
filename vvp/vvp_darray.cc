@@ -790,8 +790,12 @@ void vvp_darray_vec4::get_word(unsigned adr, vvp_vector4_t&value)
 	 * Return an undefined value for an out of range address or if the
 	 * value has not been written yet (has a size of zero).
 	 */
-      if ((adr >= array_.size()) || (array_[adr].size() == 0)) {
+      if (adr >= array_.size()) {
 	    value = vvp_vector4_t(word_wid_, BIT4_0);
+	    return;
+      }
+      if (array_[adr].size() == 0) {
+	    value = vvp_vector4_t(word_wid_, BIT4_X);
 	    return;
       }
       value = array_[adr];
