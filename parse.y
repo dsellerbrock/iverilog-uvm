@@ -3789,7 +3789,8 @@ assignment_pattern /* IEEE1800-2005: A.6.7.1 */
 	$$ = tmp;
       }
   | K_LP '}'
-      { PEAssignPattern*tmp = new PEAssignPattern;
+      { pform_check_empty_assignment_pattern_(@1);
+	PEAssignPattern*tmp = new PEAssignPattern;
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
@@ -14444,6 +14445,15 @@ pattern_expr_head
 	FILE_NAME(condition, @1);
 	$$ = condition;
       }
+  | expression K_matches match_pattern %prec COND_TAND_PREC
+      { pform_requires_sv(@2, "pattern-matching conditional expression");
+	PBlock*block = pform_pattern_push_scope(@1, $1, $3, true);
+	current_pattern_blocks.push(block);
+	pattern_scope_owners.insert(block);
+	PEMatches*condition = new PEMatches($1, $3, NetCase::EQ);
+	FILE_NAME(condition, @2);
+	$$ = condition;
+      }
   ;
 
 expression_opt
@@ -20031,7 +20041,11 @@ parameter_value_byname_item
       { $$ = $1;
       }
   | '.' IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (!gn_commercial_unsafe_flag) {
+	  yyerror(@2, "error: Implicit named parameter assignment "
+			"without parentheses requires -gcommercial-unsafe.");
+	}
+	pform_requires_sv(@2, "Implicit named parameter assignments");
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2);
@@ -20042,7 +20056,11 @@ parameter_value_byname_item
       }
   /* Allow TYPE_IDENTIFIER as an implicit named parameter key. */
   | '.' TYPE_IDENTIFIER
-      { pform_requires_sv(@2, "Implicit named parameter assignments");
+      { if (!gn_commercial_unsafe_flag) {
+	  yyerror(@2, "error: Implicit named parameter assignment "
+			"without parentheses requires -gcommercial-unsafe.");
+	}
+	pform_requires_sv(@2, "Implicit named parameter assignments");
 	named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($2.text);
@@ -22409,6 +22427,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	      $$ = 0;
 	} else {
 	      tmp->set_statement($2);
+	      tmp->set_source_event_control();
 	      Statement*sequence_stmt =
 		pform_sva_sequence_event(@1, tmp);
 	      bool is_sequence_event = sequence_stmt != tmp;
@@ -22422,6 +22441,7 @@ statement_item /* This is roughly statement_item in the LRM */
       { PEventStatement*tmp = new PEventStatement;
 	FILE_NAME(tmp, @1);
 	tmp->set_statement($3);
+	tmp->set_source_event_control();
 	$$ = tmp;
       }
   | '@' '(' '*' ')' statement_or_null

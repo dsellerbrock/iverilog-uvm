@@ -2751,8 +2751,10 @@ static void draw_lpm_cast_real(ivl_lpm_t net)
 
       if (ivl_lpm_signed(net)) is_signed = ".s";
 
-      fprintf(vvp_out, "L_%p%s .cast/real%s %s;\n",
-	      net, dly, is_signed, src_table[0]);
+      const char*width = ivl_lpm_type(net) == IVL_LPM_CAST_REAL32
+	    ? "32" : "";
+      fprintf(vvp_out, "L_%p%s .cast/real%s%s %s;\n",
+	      net, dly, width, is_signed, src_table[0]);
 }
 
 static void draw_lpm_add(ivl_lpm_t net)
@@ -3647,6 +3649,7 @@ static void draw_lpm_in_scope(ivl_lpm_t net)
 	    return;
 
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	    draw_lpm_cast_real(net);
 	    return;
 
@@ -4470,9 +4473,22 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	   (IEEE 1800-2017 37.49, 1800-2023 37.51). */
       for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
 	    const char*pname = ivl_scope_property_decl_name(net, idx);
-	    if (pname && *pname)
+	    if (pname && *pname) {
 		  fprintf(vvp_out, " .vpi_property_decl \"%s\";\n",
 			  vvp_mangle_name(pname));
+		  for (unsigned formal = 0
+				; formal < ivl_scope_property_decl_formal_count(net, idx)
+				; formal += 1) {
+			const char*fname = ivl_scope_property_decl_formal_name(
+			      net, idx, formal);
+			int direction = ivl_scope_property_decl_formal_direction(
+			      net, idx, formal);
+			if (fname)
+			      fprintf(vvp_out,
+				    " .vpi_property_formal_decl \"%s\" %d;\n",
+				    vvp_mangle_name(fname), direction);
+		  }
+	    }
       }
 
 	/* Clocking block declarations are scope-owned VPI objects
@@ -4484,6 +4500,27 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    fprintf(vvp_out, " .vpi_clocking_decl %d \"%s\";\n",
 		    ivl_scope_clocking_decl_named(net, idx),
 		    cbname ? vvp_mangle_name(cbname) : "");
+	    fprintf(vvp_out, " .vpi_clocking_props %d %d;\n",
+		    ivl_scope_clocking_decl_input_edge(net, idx),
+		    ivl_scope_clocking_decl_output_edge(net, idx));
+	    for (unsigned prop = 0
+			 ; prop < ivl_scope_clocking_decl_property_count(net, idx)
+			 ; prop += 1) {
+		  const char*pname =
+			ivl_scope_clocking_decl_property_name(net, idx, prop);
+		  if (pname)
+			fprintf(vvp_out, " .vpi_clocking_property_decl \"%s\";\n",
+				vvp_mangle_name(pname));
+	    }
+	    for (unsigned io = 0
+			 ; io < ivl_scope_clocking_decl_io_count(net, idx) ; io += 1) {
+		  const char*ioname = ivl_scope_clocking_decl_io_name(net, idx, io);
+		  const char*ioexpr = ivl_scope_clocking_decl_io_expr(net, idx, io);
+		  fprintf(vvp_out, " .vpi_clocking_io_decl %d \"%s\" \"%s\";\n",
+			  ivl_scope_clocking_decl_io_direction(net, idx, io),
+			  ioname ? vvp_mangle_name(ioname) : "",
+			  ioexpr ? vvp_mangle_name(ioexpr) : "");
+	    }
       }
 
 	/* Nettype declarations are scope-owned VPI objects (IEEE 1800-2023

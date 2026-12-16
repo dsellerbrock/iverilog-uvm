@@ -1,0 +1,5 @@
+r1 [T--v=%0d!] 9
+r2 [T-hi] 4
+r3 [T-v=%0d!]
+r4 eq
+PASSED

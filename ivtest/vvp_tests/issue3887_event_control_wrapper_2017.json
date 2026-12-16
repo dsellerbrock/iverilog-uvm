@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue3887_event_control_wrapper.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue3887_event_control_wrapper_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue3887_event_control_wrapper.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

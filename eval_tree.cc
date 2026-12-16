@@ -75,6 +75,7 @@ static NetEConst* eval_signed_xz_binary_(const NetEBinary&expr,
 # include  "netmisc.h"
 # include  "netenum.h"
 # include  "netvector.h"
+# include  "netscalar.h"
 
 using namespace std;
 
@@ -138,6 +139,16 @@ static bool get_real_arguments(const NetExpr*le, const NetExpr*re,
       return true;
 }
 
+static NetECReal* make_real_eval_result_(const NetExpr*expr, double value)
+{
+      if (expr && expr->net_type() == &netreal_t::type_shortreal)
+	    value = static_cast<float>(value);
+      NetECReal*res = new NetECReal(verireal(value));
+      if (res && expr && expr->net_type())
+	    res->set_result_net_type(expr->net_type());
+      return res;
+}
+
 NetExpr* NetEBinary::eval_tree()
 {
       eval_expr(left_);
@@ -177,7 +188,7 @@ NetECReal* NetEBAdd::eval_tree_real_(const NetExpr*l, const NetExpr*r) const
 	    ivl_assert(*this, 0);
       }
 
-      NetECReal*res = new NetECReal( verireal(res_val) );
+      NetECReal*res = make_real_eval_result_(this, res_val);
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -888,7 +899,7 @@ NetExpr* NetEBDiv::eval_tree_real_(const NetExpr*l, const NetExpr*r) const
 	    res_val = fmod(lval, rval);
 	    break;
       }
-      NetECReal*res = new NetECReal( verireal(res_val) );
+      NetECReal*res = make_real_eval_result_(this, res_val);
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -1060,7 +1071,7 @@ NetExpr* NetEBMinMax::eval_tree_real_(const NetExpr*l, const NetExpr*r) const
 	    ivl_assert(*this, 0);
       }
 
-      NetECReal*res = new NetECReal( verireal(res_val) );
+      NetECReal*res = make_real_eval_result_(this, res_val);
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -1113,7 +1124,7 @@ NetExpr* NetEBMult::eval_tree_real_(const NetExpr*l, const NetExpr*r) const
       bool flag = get_real_arguments(l, r, lval, rval);
       if (! flag) return 0;
 
-      NetECReal*res = new NetECReal( verireal(lval * rval) );
+      NetECReal*res = make_real_eval_result_(this, lval * rval);
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -1151,7 +1162,7 @@ NetExpr* NetEBPow::eval_tree_real_(const NetExpr*l, const NetExpr*r) const
       bool flag = get_real_arguments(l, r, lval, rval);
       if (! flag) return 0;
 
-      NetECReal*res = new NetECReal( verireal( pow(lval,rval) ) );
+      NetECReal*res = make_real_eval_result_(this, pow(lval,rval));
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -1447,7 +1458,8 @@ NetExpr* NetETernary::eval_tree()
 	        false_val_->expr_type() != IVL_VT_REAL) {
 		  verireal f;
 		  if (get_real_arg_(false_val_, f)) {
-			NetECReal*rc = new NetECReal(f);
+			NetECReal*rc = make_real_eval_result_(this,
+							      f.as_double());
 			rc->set_line(*this);
 			return rc;
 		  }
@@ -1472,7 +1484,8 @@ NetExpr* NetETernary::eval_tree()
 	        true_val_->expr_type() != IVL_VT_REAL) {
 		  verireal t;
 		  if (get_real_arg_(true_val_, t)) {
-			NetECReal*rc = new NetECReal(t);
+			NetECReal*rc = make_real_eval_result_(this,
+							      t.as_double());
 			rc->set_line(*this);
 			return rc;
 		  }
@@ -1521,7 +1534,7 @@ NetExpr*NetETernary::blended_arguments_(const NetExpr*te, const NetExpr*fe) cons
 		       << ", to get " << val << endl;
 	    }
 
-	    NetECReal*rc = new NetECReal(val);
+	    NetECReal*rc = make_real_eval_result_(this, val.as_double());
 	    rc->set_line(*this);
 	    return rc;
       }
@@ -1595,7 +1608,7 @@ NetExpr* NetEUnary::eval_tree_real_(const NetExpr*ex) const
 	  default:
 	    return 0;
       }
-      NetECReal *res = new NetECReal( verireal(res_val) );
+      NetECReal *res = make_real_eval_result_(this, res_val);
       ivl_assert(*this, res);
       eval_debug(this, res, true);
       return res;
@@ -1776,11 +1789,35 @@ NetExpr* NetECast::eval_arguments_(const NetExpr*ex) const
       NetExpr*res = 0;
       switch (op_) {
 	  case 'r':
-	    if (const NetEConst*real_source = dynamic_cast<const NetEConst*>(ex)) {
-		  verireal res_val(real_source->value().as_double());
-		  res = new NetECReal(res_val);
+	    if (const NetECReal*real_source = dynamic_cast<const NetECReal*>(ex)) {
+		  NetECReal*tmp = new NetECReal(real_source->value());
+		  tmp->set_result_net_type(net_type());
+		  res = tmp;
+	    } else if (const NetEConst*int_source = dynamic_cast<const NetEConst*>(ex)) {
+		  verireal res_val(int_source->value().as_double());
+		  NetECReal*tmp = new NetECReal(res_val);
+		  tmp->set_result_net_type(net_type());
+		  res = tmp;
 	    }
 	    break;
+	  case 'f': {
+	    bool have = false;
+	    verireal res_val(0.0);
+	    if (const NetECReal*real_source = dynamic_cast<const NetECReal*>(ex)) {
+		  double val = static_cast<float>(real_source->value().as_double());
+		  res_val = verireal(val);
+		  have = true;
+	    } else if (const NetEConst*int_source = dynamic_cast<const NetEConst*>(ex)) {
+		  res_val = verireal(int_source->value().as_shortreal());
+		  have = true;
+	    }
+	    if (have) {
+		  NetECReal*tmp = new NetECReal(res_val);
+		  tmp->set_result_net_type(net_type());
+		  res = tmp;
+	    }
+	    break;
+	  }
 	  case '2':
 	    if (const NetEConst*int2_source = dynamic_cast<const NetEConst*>(ex)) {
 		  verinum res_val(int2_source->value());
@@ -1818,7 +1855,7 @@ NetExpr* NetECast::eval_arguments_(const NetExpr*ex) const
       if (res == 0) return 0;
 
       ivl_assert(*this, res);
-      eval_debug(this, res, op_ == 'r');
+      eval_debug(this, res, op_ == 'r' || op_ == 'f');
       return res;
 }
 

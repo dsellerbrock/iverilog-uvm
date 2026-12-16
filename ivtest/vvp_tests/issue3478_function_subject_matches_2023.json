@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue3478_function_subject_matches.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3478_function_subject_matches"
+  ],
+  "gold": "issue3478_function_subject_matches"
+}

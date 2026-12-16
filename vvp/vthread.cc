@@ -12635,7 +12635,7 @@ inline static void dq_default(string&value, unsigned)
 
 inline static void dq_default(vvp_vector4_t&value, unsigned wid)
 {
-      value = vvp_vector4_t(wid);
+      value = vvp_vector4_t(wid, BIT4_0);
 }
 
 inline static void dq_default(vvp_object_t&value, unsigned)
@@ -19779,6 +19779,35 @@ bool of_CVT_RV_S(vthread_t thr, vvp_code_t)
 }
 
 /*
+ * %cvt/r32
+ */
+bool of_CVT_R32(vthread_t thr, vvp_code_t)
+{
+      thr->push_real(vvp_round_real_binary32(thr->pop_real()));
+      return true;
+}
+
+/*
+ * %cvt/rv32
+ */
+bool of_CVT_RV32(vthread_t thr, vvp_code_t)
+{
+      vvp_vector4_t val4 = thr->pop_vec4();
+      thr->push_real(vector4_to_real_binary32(val4, false));
+      return true;
+}
+
+/*
+ * %cvt/rv32/s
+ */
+bool of_CVT_RV32_S(vthread_t thr, vvp_code_t)
+{
+      vvp_vector4_t val4 = thr->pop_vec4();
+      thr->push_real(vector4_to_real_binary32(val4, true));
+      return true;
+}
+
+/*
  * %cvt/sr <idx>
  * Pop the top value from the real stack, convert it to a 64bit signed
  * and save it to the indexed register.
@@ -26841,7 +26870,10 @@ static bool aa_load_keep_obj(vthread_t thr, unsigned wid=0)
       dq_default(value, wid);
 
       ASSOC*assoc = peek_assoc_receiver_<ASSOC>(thr, 1);
-	  aa_materialize_rmw_(thr, assoc, key, value, 1);
+      if (aa_index_has_xz_(key))
+            aa_read_(thr, assoc, key, value, true);
+      else
+            aa_materialize_rmw_(thr, assoc, key, value, 1);
 
       push_loaded_qo_value_(thr, value, wid);
       return true;
@@ -26949,6 +26981,7 @@ static bool aa_store_obj(vthread_t thr, unsigned wid=0)
 
       vvp_object_t recv = thr->peek_object(0);
       ASSOC*assoc = peek_assoc_receiver_<ASSOC>(thr);
+      if (aa_invalid_write_(thr, assoc, key)) return true;
       if (assoc && apply_declared_child_container_layout_(assoc, value)) {
 	    assoc->set(key, value);
 	    notify_mutated_object_root_(thr, recv,

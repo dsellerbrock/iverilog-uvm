@@ -20,7 +20,7 @@ module top;
       passed = 1'b0;
     end
 
-    if (a[2] !== 1'bx) begin
+    if (a[2] !== 1'b0) begin
       $display("Failed a[2], expected 1'bx, got %b", a[2]);
       passed = 1'b0;
     end

@@ -26,6 +26,7 @@
 # include  "t-dll.h"
 # include  "netlist.h"
 # include  "netclass.h"
+# include  "netscalar.h"
 # include  <cassert>
 # include  <cstdlib>
 # include  "ivl_alloc.h"
@@ -276,7 +277,8 @@ void dll_target::expr_binary(const NetEBinary*net)
 
       expr_->type_ = IVL_EX_BINARY;
       expr_->value_= get_expr_type(net);
-      expr_->net_type=0;
+      expr_->net_type = (net->net_type() == &netreal_t::type_shortreal)
+	    ? net->net_type() : 0;
       expr_->width_= net->expr_width();
       expr_->signed_ = net->has_sign()? 1 : 0;
       expr_->sized_= 1;
@@ -430,7 +432,7 @@ void dll_target::expr_creal(const NetECReal*net)
       expr_->type_ = IVL_EX_REALNUM;
       FILE_NAME(expr_, net);
       expr_->value_= IVL_VT_REAL;
-      expr_->net_type=0;
+      expr_->net_type=net->net_type();
       expr_->u_.real_.value = net->value().as_double();
 }
 
@@ -773,6 +775,13 @@ void dll_target::expr_select(const NetESelect*net)
 
       ivl_expr_t base = expr_;
 
+      ivl_expr_t src = 0;
+      if (net->source_select()) {
+	    expr_ = 0;
+	    net->source_select()->expr_scan(this);
+	    src = expr_;
+      }
+
       expr_ = new struct ivl_expr_s();
 
       expr_->type_ = IVL_EX_SELECT;
@@ -786,6 +795,8 @@ void dll_target::expr_select(const NetESelect*net)
       expr_->u_.select_.sel_type_ = net->select_type();
       expr_->u_.select_.expr_ = expr;
       expr_->u_.select_.base_ = base;
+      expr_->u_.select_.src_ = src;
+      expr_->u_.select_.src_kind_ = src ? (net->source_select_is_bit() ? 1 : 2) : 0;
 }
 
 void dll_target::expr_sfunc(const NetESFunc*net)
@@ -898,7 +909,8 @@ void dll_target::expr_ternary(const NetETernary*net)
 
       expr->type_  = IVL_EX_TERNARY;
       expr->value_= net->expr_type();
-      expr->net_type=0;
+      expr->net_type = (net->net_type() == &netreal_t::type_shortreal)
+	    ? net->net_type() : 0;
       expr->width_ = net->expr_width();
       expr->signed_ = net->has_sign()? 1 : 0;
       expr->sized_ = 1;
@@ -1035,7 +1047,7 @@ void dll_target::expr_unary(const NetEUnary*net)
       expr_ = new struct ivl_expr_s();
       expr_->type_ = IVL_EX_UNARY;
       expr_->value_= net->expr_type();
-      expr_->net_type=0;
+      expr_->net_type= net->net_type();
       expr_->width_ = net->expr_width();
       expr_->signed_ = net->has_sign()? 1 : 0;
       expr_->sized_ = 1;

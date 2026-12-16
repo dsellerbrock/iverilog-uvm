@@ -113,6 +113,8 @@ ivl_expr_ref_lval_at
 ivl_expr_ref_lval_count
 ivl_expr_scope
 ivl_expr_sel_type
+ivl_expr_select_source
+ivl_expr_select_source_kind
 ivl_expr_signal
 ivl_expr_signed
 ivl_expr_sized
@@ -211,6 +213,10 @@ ivl_lval_is_array_slice
 ivl_lval_is_queue_slice
 ivl_lval_mux
 ivl_lval_nest
+ivl_stmt_force_lhs
+ivl_force_lhs_lval
+ivl_force_lhs_children
+ivl_force_lhs_child
 ivl_lval_net_type
 ivl_lval_part_carrier_off
 ivl_lval_part_carrier_width
@@ -322,9 +328,20 @@ ivl_scope_nettype
 ivl_scope_nettypes
 ivl_scope_property_decl_count
 ivl_scope_property_decl_name
+ivl_scope_property_decl_formal_count
+ivl_scope_property_decl_formal_name
+ivl_scope_property_decl_formal_direction
 ivl_scope_clocking_decl_count
 ivl_scope_clocking_decl_name
 ivl_scope_clocking_decl_named
+ivl_scope_clocking_decl_io_count
+ivl_scope_clocking_decl_io_name
+ivl_scope_clocking_decl_io_direction
+ivl_scope_clocking_decl_io_expr
+ivl_scope_clocking_decl_input_edge
+ivl_scope_clocking_decl_output_edge
+ivl_scope_clocking_decl_property_count
+ivl_scope_clocking_decl_property_name
 ivl_nettype_name
 ivl_nettype_alias
 ivl_nettype_with
@@ -447,6 +464,7 @@ ivl_statement_type
 ivl_stmt_block_count
 ivl_stmt_block_randsequence
 ivl_stmt_block_scope
+ivl_stmt_block_source_event_body
 ivl_stmt_block_stmt
 ivl_stmt_break_kind
 ivl_stmt_call
@@ -471,6 +489,7 @@ ivl_stmt_evobj_is_handle
 ivl_stmt_evobj_slot
 ivl_stmt_file
 ivl_stmt_flow_control
+ivl_stmt_for_scope
 ivl_stmt_force_link_rval
 ivl_stmt_cassign_link_rval
 ivl_stmt_if_is_folded
@@ -497,6 +516,9 @@ ivl_stmt_ref_lval_arg
 ivl_stmt_pla_probe
 ivl_stmt_rval
 ivl_stmt_sfunc_as_task
+ivl_stmt_source_delay
+ivl_stmt_source_event_control
+ivl_stmt_source_for
 ivl_stmt_source_wait
 ivl_stmt_step_stmt
 ivl_stmt_sub_stmt

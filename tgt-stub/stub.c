@@ -1061,6 +1061,7 @@ static void show_lpm(ivl_lpm_t net)
 	    break;
 
 	  case IVL_LPM_CAST_REAL:
+	  case IVL_LPM_CAST_REAL32:
 	    show_lpm_cast_real(net);
 	    break;
 

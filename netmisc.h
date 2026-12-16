@@ -368,10 +368,12 @@ extern NetNet*pad_to_width_signed(Design*des, NetNet*n, unsigned w,
 extern NetNet*cast_to_int4(Design*des, NetScope*scope, NetNet*src, unsigned wid);
 extern NetNet*cast_to_int2(Design*des, NetScope*scope, NetNet*src, unsigned wid);
 extern NetNet*cast_to_real(Design*des, NetScope*scope, NetNet*src);
+extern NetNet*cast_to_shortreal(Design*des, NetScope*scope, NetNet*src);
 
 extern NetExpr*cast_to_int4(NetExpr*expr, unsigned width);
 extern NetExpr*cast_to_int2(NetExpr*expr, unsigned width);
 extern NetExpr*cast_to_real(NetExpr*expr);
+extern NetExpr*cast_to_shortreal(NetExpr*expr);
 
 /*
  * Take the input expression and return a variation that assures that

@@ -705,6 +705,7 @@ template <class T> inline bool vector4_to_value(const vvp_vector4_t&a, T&val)
 }
 
 extern bool vector4_to_value(const vvp_vector4_t&a, double&val, bool is_signed);
+extern double vector4_to_real_binary32(const vvp_vector4_t&a, bool is_signed);
 
 extern bool vector2_to_value(const vvp_vector2_t&a, int32_t&val, bool is_signed);
 

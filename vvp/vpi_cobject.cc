@@ -415,9 +415,14 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 		  || dynamic_cast<vvp_darray_string*>(da);
 	    bool is_obj = dynamic_cast<vvp_queue_object*>(da)
 		  || dynamic_cast<vvp_darray_object*>(da);
-	    const vvp_container_layout_s*element_layout = layout
+	        const vvp_container_layout_s*element_layout = layout
 		  ? layout->element.get() : da->declared_element_container_layout().get();
-	    std::string out = "'{";
+	// A fixed array of queues records the signedness of its integral
+	// elements in the element layout; the caller has no scalar type to
+	// pass, so honour the declaration here (IEEE 1800-2023 21.2.1.6).
+    const bool value_signed = element_signed
+		  || (layout && layout->queue_element_signed);
+    std::string out = "'{";
 	    size_t sz = da->get_size();
 	    for (size_t i = 0 ; i < sz ; i += 1) {
 		  if (i) out += ", ";
@@ -433,21 +438,21 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 			out += "\"";
 			out += s;
 			out += "\"";
-		  } else if (is_obj) {
+		            } else if (is_obj) {
 			vvp_object_t sub;
 			da->get_word(i, sub);
-			out += vvp_format_cobject_p(sub, depth+1, element_signed,
+			out += vvp_format_cobject_p(sub, depth+1, value_signed,
 				   element_layout, packed_leaf);
 		  } else {
 			vvp_vector4_t v;
 			da->get_word(i, v);
 			if (packed_leaf && layout && layout->packed_leaf_width) {
 			      out += vpip_format_packed_value(packed_leaf, std::move(v));
-			} else {
+			            } else {
 			      char b[256];
-			      vpip_vec4_to_dec_str(v, b, sizeof b, element_signed);
+			      vpip_vec4_to_dec_str(v, b, sizeof b, value_signed);
 			      out += b;
-			}
+			  }
 		  }
 	    }
 	    out += "}";
@@ -1492,8 +1497,17 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    children_defn_ = defn;
 	    if (!defn)
 		  return;
-	    for (size_t idx = 0 ; idx < defn->property_count() ; idx += 1)
-		  children_.push_back(new __vpiClassMember(this, defn, idx));
+	    /* A tagged union exposes only its active member through VPI, so
+       iterating or reading an inactive alternative (including a void one)
+       is not allowed (IEEE 1800-2023 7.3.1 / 21.2.1.7). */
+    if (defn->is_tagged_union_type() && mobj) {
+      int active = mobj->union_active_member();
+      if (active >= 0 && (size_t)active < defn->property_count())
+        children_.push_back(new __vpiClassMember(this, defn, (size_t)active));
+    } else {
+      for (size_t idx = 0 ; idx < defn->property_count() ; idx += 1)
+        children_.push_back(new __vpiClassMember(this, defn, idx));
+    }
       }
 
 	// Decode the property base-type string into (vpi type code,
@@ -1973,7 +1987,7 @@ static bool vinterface_property_element_index_(vpiHandle index, size_t&elem)
    type's default and writes are dropped. */
 static bool cobject_property_element_(vvp_cobject*cobj, size_t pid,
                                       vpiHandle index, size_t&elem,
-                                      vvp_darray*&dar)
+                                      vvp_darray*&dar, bool writing = false)
 {
       const std::string&kind = cobj->get_defn()->property_base_type(pid);
       uint64_t size;
@@ -1993,8 +2007,15 @@ static bool cobject_property_element_(vvp_cobject*cobj, size_t pid,
       s_vpi_value iv;
       iv.format = vpiIntVal;
       ::vpi_get_value(index, &iv);
-      if (iv.value.integer < 0 || (uint64_t)iv.value.integer >= size)
+      if (iv.value.integer < 0)
             return false;
+      if (writing && !kind.empty() && kind[0] == 'Q') {
+            if ((uint64_t)iv.value.integer > size)
+                  return false;
+      } else {
+            if ((uint64_t)iv.value.integer >= size)
+                  return false;
+      }
       elem = (size_t)iv.value.integer;
       return true;
 }
@@ -2152,10 +2173,17 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                   if (!index_)
                         cobj->set_string(prop_path_.back(), std::string(s));
                   else if (cobject_property_element_(cobj, prop_path_.back(),
-                                                     index_, elem, dar)) {
-                        if (dar)
-                              dar->set_word(elem, std::string(s));
-                        else
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, std::string(s), max_size);
+                              } else {
+                                    dar->set_word(elem, std::string(s));
+                              }
+                        } else
                               cobj->set_string(prop_path_.back(),
                                                std::string(s), elem);
                   }
@@ -2201,6 +2229,176 @@ vpiHandle vpip_make_cobject_property_string_elem(char*label, unsigned prop_cnt,
    property hop, walked at each access since the class handle stored there
    can change at runtime; the last entry is the leaf integral property on
    whatever object that walk lands on. */
+class __vpiClassPropertyRealVar : public __vpiHandle {
+    public:
+      __vpiClassPropertyRealVar(const std::vector<size_t>&prop_path)
+            : cobj_net_(nullptr), index_(nullptr), prop_path_(prop_path) {}
+
+      vvp_net_t*cobj_net_;
+	/* #2745: for an element of a fixed-array, dynamic-array or queue
+	   string property, the handle that yields its index (else nil). */
+      vpiHandle index_;
+
+      int get_type_code(void) const override { return vpiRealVar; }
+
+      int vpi_get(int code) override
+      {
+            switch (code) {
+		/* As for a string variable: the current length in
+		   characters, so an empty string displays as nothing. */
+                case vpiSize:        return 0;
+                case vpiAutomatic:   return 0;
+                case vpiSigned:      return 0;
+                case vpiConstType:   return vpiNullConst;
+                default: return 0;
+            }
+      }
+
+      char* vpi_get_str(int) override { return nullptr; }
+
+	/* #4516: `%p' of a fixed string array read as an expression keeps
+	   every declared slot, in declared order (IEEE 1800-2017 21.2.1.7,
+	   1800-2023 21.2.1.6). Without this entry point the value falls back
+	   to the scalar string read, which is slot zero. */
+      std::string format_packed_p()
+      {
+	    if (index_) return {};
+	    vvp_object_t obj = resolve_container_();
+	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
+	    if (!cobj) return {};
+	    const class_type*defn = cobj->get_defn();
+	    if (!defn) return {};
+	    const size_t prop = prop_path_.back();
+	    const std::vector<std::pair<int,int> >&dims =
+		  defn->property_dimensions(prop);
+	    if (dims.empty()) return {};
+	    return format_fixed_scalar_property_(cobj, defn, prop, dims, 0, 0, 0);
+      }
+
+      void vpi_get_value(p_vpi_value val) override
+      {
+            double current = read_property_real_();
+            if (val->format == vpiObjTypeVal)
+                  val->format = vpiRealVal;
+            if (val->format == vpiRealVal) {
+                  val->value.real = current;
+                  return;
+            }
+            vpip_real_get_value(current, val);
+      }
+
+      vpiHandle vpi_put_value(p_vpi_value val, int) override
+      {
+            if (val->format == vpiRealVal)
+                  write_property_real_(val->value.real);
+            else if (val->format == vpiIntVal)
+                  write_property_real_((double)val->value.integer);
+            return 0;
+      }
+
+      vpiHandle vpi_handle(int) override { return nullptr; }
+
+    private:
+      std::vector<size_t> prop_path_;
+
+      /* Walk every hop but the last as an intermediate object-typed
+         property, landing on whatever object owns the leaf string
+         property (prop_path_.back()). An empty result means either the
+         root signal has no object yet or a hop mid-chain is null. */
+      vvp_object_t resolve_container_()
+      {
+            vvp_object_t obj;
+            vvp_fun_signal_object*fun =
+                  cobj_net_ ? vvp_fun_as_signal_object(cobj_net_->fun) : nullptr;
+            if (!fun)
+                  fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
+            if (fun) obj = fun->get_object();
+            for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
+                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
+                  if (!cobj) return vvp_object_t();
+                  vvp_object_t next;
+                  cobj->get_object(prop_path_[i], next, 0);
+                  obj = next;
+            }
+            return obj;
+      }
+
+      double read_property_real_()
+      {
+            vvp_object_t obj = resolve_container_();
+            if (index_) {
+                  size_t elem;
+                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
+                  vvp_darray*dar = nullptr;
+                  if (cobj && cobject_property_element_(cobj,
+                                          prop_path_.back(), index_, elem, dar)) {
+                        if (dar) {
+                              double d = 0.0;
+                              dar->get_word(elem, d);
+                              return d;
+                        }
+                        return cobj->get_real(prop_path_.back(), elem);
+                  }
+                  return 0.0;
+            }
+            if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                  return cobj->get_real(prop_path_.back());
+            return 0.0;
+      }
+
+      void write_property_real_(double v)
+      {
+            vvp_object_t obj = resolve_container_();
+            size_t elem = 0;
+            vvp_darray*dar = nullptr;
+            if (vvp_cobject*cobj = obj.peek<vvp_cobject>()) {
+                  if (!index_)
+                        cobj->set_real(prop_path_.back(), v);
+                  else if (cobject_property_element_(cobj, prop_path_.back(),
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, v, max_size);
+                              } else {
+                                    dar->set_word(elem, v);
+                              }
+                        } else
+                              cobj->set_real(prop_path_.back(), v, elem);
+                  }
+            }
+            else if (obj.peek<vvp_vinterface>())
+                  report_vinterface_property_write_();
+            else
+                  report_null_property_container_write_();
+      }
+
+};
+
+vpiHandle vpip_make_cobject_property_real_var(char*label, unsigned prop_cnt,
+                                                long*prop_idx)
+{
+      std::vector<size_t> path(prop_idx, prop_idx + prop_cnt);
+      __vpiClassPropertyRealVar*obj = new __vpiClassPropertyRealVar(path);
+      functor_ref_lookup(&obj->cobj_net_, label);
+      return obj;
+}
+
+vpiHandle vpip_make_cobject_property_real_elem(char*label, unsigned prop_cnt,
+                                                long*prop_idx,
+                                                char*index_label)
+{
+      __vpiClassPropertyRealVar*obj = static_cast<__vpiClassPropertyRealVar*>(
+            vpip_make_cobject_property_real_var(label, prop_cnt, prop_idx));
+      compile_vpi_lookup(&obj->index_, index_label);
+      return obj;
+}
+
+
+
+
 class __vpiClassPropertyVecVar : public __vpiHandle {
     public:
       __vpiClassPropertyVecVar(unsigned width, unsigned flags,
@@ -2325,10 +2523,17 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   if (!index_)
                         cobj->set_vec4(prop_path_.back(), value, 0);
                   else if (cobject_property_element_(cobj, prop_path_.back(),
-                                                     index_, elem, dar)) {
-                        if (dar)
-                              dar->set_word(elem, value);
-                        else
+                                                     index_, elem, dar, true)) {
+                        if (dar) {
+                              if (vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+                                  q && elem == dar->get_size()) {
+                                    uint64_t max_size = dar->declared_queue_bound_known()
+                                          ? dar->declared_queue_max_size() : 0;
+                                    q->set_word_max(elem, value, max_size);
+                              } else {
+                                    dar->set_word(elem, value);
+                              }
+                        } else
                               cobj->set_vec4(prop_path_.back(), value, elem);
                   }
             }
@@ -2424,6 +2629,8 @@ extern "C" const char*vpip_format_packed_p(vpiHandle item)
 	    result = prop->format_packed_p();
       } else if (auto*sprop = dynamic_cast<__vpiClassPropertyStringVar*>(item)) {
 	    result = sprop->format_packed_p();
+      } else if (auto*rprop = dynamic_cast<__vpiClassPropertyRealVar*>(item)) {
+	    result = rprop->format_packed_p();
       } else {
 	    if (dynamic_cast<__vpiArrayBase*>(item)) return nullptr;
 	    vpiHandle spec = vpi_handle(vpiTypespec, item);

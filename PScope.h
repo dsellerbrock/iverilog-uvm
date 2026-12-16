@@ -57,9 +57,19 @@ class NetScope;
    when the source wrote a name; unnamed declarations keep their internal
    storage key private and only remain iterable through VPI (IEEE 1800-2017
    14.3, 37.46). */
+struct clocking_io_decl_t {
+      perm_string name;
+      int direction;
+      perm_string target;
+};
+
 struct clocking_decl_t {
       perm_string name;
       bool named;
+      std::vector<clocking_io_decl_t> io_decls;
+      std::vector<perm_string> property_decls;
+      int input_edge;
+      int output_edge;
 };
 
 class LexicalScope {
@@ -96,6 +106,9 @@ class LexicalScope {
 	// 1800-2023 37.51). The assertion templates themselves are destroyed
 	// at end of parse, so the names are retained on the scope for VPI.
       std::vector<perm_string> property_decl_names;
+	// Formal argument names for each property declaration above, in source
+	// order. Directions are input per IEEE 1800-2017/2023 16.12.19.
+      std::vector<std::vector<perm_string> > property_decl_formals;
 	// Clocking block declarations owned by this scope, in declaration
 	// order (VPI vpiClockingBlock, IEEE 1800-2017 37.46 / 2023 37.48).
       std::vector<clocking_decl_t> clocking_decls;

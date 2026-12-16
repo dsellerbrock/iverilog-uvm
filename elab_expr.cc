@@ -84,6 +84,51 @@ static bool bind_ref_seen_(const std::string&file,
 
 using namespace std;
 
+/* Return true for an expression whose real result has the binary32
+ * shortreal subtype. Integral expressions are not shortreal operands. */
+static bool elab_expr_is_shortreal_(const NetExpr*expr)
+{
+      return expr && expr->expr_type() == IVL_VT_REAL
+	    && expr->net_type() == &netreal_t::type_shortreal;
+}
+
+/* Common real type of two operands under IEEE 1800-2017/2023 11.8.1.
+ * Integral operands do not force a shortreal computation to real, but one
+ * real (binary64) operand does. Return null when neither operand is real. */
+static ivl_type_t elab_expr_common_real_type_(const NetExpr*left,
+					      const NetExpr*right)
+{
+      const bool left_real = left && left->expr_type() == IVL_VT_REAL;
+      const bool right_real = right && right->expr_type() == IVL_VT_REAL;
+      if (!left_real && !right_real)
+	    return nullptr;
+      if ((left_real && !elab_expr_is_shortreal_(left))
+	  || (right_real && !elab_expr_is_shortreal_(right)))
+	    return &netreal_t::type_real;
+      return &netreal_t::type_shortreal;
+}
+
+static ivl_type_t elab_expr_cast_real_pair_(NetExpr*&left, NetExpr*&right)
+{
+      ivl_type_t common = elab_expr_common_real_type_(left, right);
+      if (!common)
+	    return nullptr;
+      if (common == &netreal_t::type_shortreal) {
+	    if (!elab_expr_is_shortreal_(left))
+		  left = cast_to_shortreal(left);
+	    if (!elab_expr_is_shortreal_(right))
+		  right = cast_to_shortreal(right);
+      } else {
+	    if (left->expr_type() != IVL_VT_REAL
+		|| left->net_type() == &netreal_t::type_shortreal)
+		  left = cast_to_real(left);
+	    if (right->expr_type() != IVL_VT_REAL
+		|| right->net_type() == &netreal_t::type_shortreal)
+		  right = cast_to_real(right);
+      }
+      return common;
+}
+
 extern NetScope* elaborate_pattern_expression_scope(Design*des,
 						   NetScope*scope,
 						   const PBlock*block);
@@ -1111,6 +1156,7 @@ static inline bool is_plain_array_unique_element_type_(ivl_type_t type)
           case IVL_VT_REAL:
           case IVL_VT_STRING:
           case IVL_VT_CLASS:
+          case IVL_VT_NO_TYPE:
             return true;
           default:
             return false;
@@ -1166,6 +1212,7 @@ static bool is_assoc_unique_scalar_or_class_type_(ivl_type_t type)
           case IVL_VT_REAL:
           case IVL_VT_STRING:
           case IVL_VT_CLASS:
+          case IVL_VT_NO_TYPE:
             return true;
           default:
             return false;
@@ -1271,15 +1318,6 @@ static NetExpr* make_assoc_array_unique_expr_(
                  << "() supports associative index types that are integral, "
                     "enum, string, or class handles; this object-backed "
                     "index type requires value-key equality."
-                 << endl;
-            des->errors += 1;
-            delete array_expr;
-            return nullptr;
-      }
-      if (!is_assoc_unique_scalar_or_class_type_(element_type)) {
-            cerr << li->get_fileline() << ": sorry: " << method_name
-                 << "() on this associative array element type is not yet "
-                    "implemented."
                  << endl;
             des->errors += 1;
             delete array_expr;
@@ -4795,6 +4833,8 @@ NetExpr* elaborate_rval_expr(Design*des, NetScope*scope, ivl_type_t lv_net_type,
       int context_wid = -1;
       bool typed_elab = false;
       unsigned rval_errors_before = des->errors;
+      if (lv_net_type == &netreal_t::type_shortreal)
+            extra_flags |= PExpr::SHORTREAL_CAST;
 
       switch (lv_type) {
 	  case IVL_VT_DARRAY:
@@ -6764,6 +6804,16 @@ NetExpr* PEBinary::elaborate_expr(Design*des, NetScope*scope,
 	    return 0;
       }
 
+	/* Form typed operands for a shortreal result: all real operands are
+	 * shortreal, so any integral operand is converted to binary32 before
+	 * the operation. A mixed real operand promotes the result to real. */
+      if (elab_expr_common_real_type_(lp, rp) == &netreal_t::type_shortreal) {
+	    if (!elab_expr_is_shortreal_(lp))
+		  lp = cast_to_shortreal(lp);
+	    if (!elab_expr_is_shortreal_(rp))
+		  rp = cast_to_shortreal(rp);
+      }
+
 	/* IEEE 1800-2017 11.8.1: after a binary expression's result size and
 	 * signedness are determined, context-determined operands are converted
 	 * to that common type. Passing expr_wid into elaborate_expr normally
@@ -6888,6 +6938,11 @@ NetExpr* PEBinary::elaborate_expr_base_(Design*des,
 	    tmp->set_line(*this);
 	    break;
       }
+
+      if (tmp && tmp->expr_type() == IVL_VT_REAL
+	  && elab_expr_common_real_type_(lp, rp)
+	       == &netreal_t::type_shortreal)
+	    tmp->set_result_net_type(&netreal_t::type_shortreal);
 
       return tmp;
 }
@@ -8177,6 +8232,15 @@ NetExpr* PEBComp::elaborate_expr(Design*des, NetScope*scope,
       if (right_signed_unary_plus)
 	    rp = pad_to_width(rp, r_width_, common_signed, *this);
 
+	/* Comparison operands share the required precision, while the result
+	 * remains the one-bit integral comparison value. */
+      if (elab_expr_common_real_type_(lp, rp) == &netreal_t::type_shortreal) {
+	    if (!elab_expr_is_shortreal_(lp))
+		  lp = cast_to_shortreal(lp);
+	    if (!elab_expr_is_shortreal_(rp))
+		  rp = cast_to_shortreal(rp);
+      }
+
 	/* IEEE 1800-2017/2023 8.4 allows class-handle equality only when one
 	   operand's class type is assignment compatible with the other. The
 	   width check above can distinguish handles from scalar operands, but
@@ -8254,16 +8318,20 @@ NetExpr* PEBComp::elaborate_expr(Design*des, NetScope*scope,
 	  case 'E': /* === */
 	  case 'N': /* !== */
 	    if (lp->expr_type() == IVL_VT_REAL ||
-		lp->expr_type() == IVL_VT_STRING ||
-		rp->expr_type() == IVL_VT_REAL ||
-		rp->expr_type() == IVL_VT_STRING) {
+		rp->expr_type() == IVL_VT_REAL) {
 		  cerr << get_fileline() << ": error: "
 		       << human_readable_op(op_)
-		       << " operator may not have REAL or STRING operands."
+		       << " operator may not have REAL operands."
 		       << endl;
 		  des->errors += 1;
 		  return 0;
 	    }
+	    /* IEEE 1800-2009/2017/2023 Table 11-1 allows case equality on any
+	       type except real, so strings are legal. A string value never
+	       contains x or z, so case equality is the logical equality. */
+	    if (lp->expr_type() == IVL_VT_STRING ||
+		rp->expr_type() == IVL_VT_STRING)
+		  net_op = (op_ == 'E') ? 'e' : 'n';
 	    break;
 	  case 'w': /* ==? */
 	  case 'W': /* !=? */
@@ -14107,7 +14175,18 @@ static bool fold_constant_sformatf_(const std::string&fmt,
 			  || !(dynamic_cast<const NetECString*>(arg)
 			       || c->value().is_string()))
 			    return false;
-		      out += pad(c->value().as_string(), width, ljust);
+		      // as_string encodes each leading NUL as an octal escape.
+		      // Skip that prefix before padding the formatted text.
+		      const std::string text = c->value().as_string();
+		      size_t first = 0;
+		      while (text.compare(first, 4, "\\000") == 0)
+			    first += 4;
+		      // Count decoded bytes, including any escapes after the prefix.
+		      const int text_width = c->value().len() / 8 - first / 4;
+		      const int spaces = width > text_width ? width - text_width : 0;
+		      if (!ljust) out.append(spaces, ' ');
+		      out.append(text, first, std::string::npos);
+		      if (ljust) out.append(spaces, ' ');
 		      break;
 		}
 		case 'd': case 'D': {
@@ -21863,8 +21942,16 @@ NetExpr* PECallFunction::elaborate_receiver_method_(Design*des, NetScope*scope,
       width_mode_t receiver_mode = SIZED;
       receiver_->test_width(des, scope, receiver_mode);
       unsigned receiver_width = receiver_->expr_width();
-      NetExpr*sub_expr = receiver_->elaborate_expr(
-            des, scope, receiver_width, flags);
+	/* IEEE 1800-2017/2023 6.16.2: Str is any string expression, so the
+	   built-in string methods apply to a literal or any other string
+	   receiver. The width overload of PEString::elaborate_expr builds a
+	   padded vector and drops the string type, which would hide every
+	   string method from the dispatch below; keep the string type for a
+	   string-typed receiver. */
+      NetExpr*sub_expr = receiver_->expr_type() == IVL_VT_STRING
+	    ? receiver_->elaborate_expr(des, scope, &netstring_t::type_string,
+					flags)
+	    : receiver_->elaborate_expr(des, scope, receiver_width, flags);
       if (!sub_expr)
 	    return 0;
 
@@ -24933,12 +25020,15 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
 
       NetExpr*tmp = 0;
       if (dynamic_cast<const netreal_t*>(target_type_)) {
+	    const bool target_shortreal =
+		  target_type_ == &netreal_t::type_shortreal;
 	    switch (sub->expr_type()) {
 		case IVL_VT_REAL:
-		  return sub;
+		  return target_shortreal ? cast_to_shortreal(sub) : cast_to_real(sub);
 		case IVL_VT_LOGIC:
 		case IVL_VT_BOOL:
-		  return cast_to_real(sub);
+		  return target_shortreal ? cast_to_shortreal(sub)
+		                          : cast_to_real(sub);
 	        default:
 		  break;
 	    }
@@ -25187,16 +25277,22 @@ unsigned PEConcat::test_width_(Design*des, NetScope*scope, width_mode_t&,
 	 excluded from has_string_expr: literal-only concatenations retain their
 	 self-determined integral behavior. */
       bool has_string_expr = false;
+      for (size_t idx = 0; idx < parms_.size(); idx += 1)
+	    if (string_concat_contains_string_expr_(parms_[idx]))
+		  has_string_expr = true;
+
       const PExpr*bad_string_operand = nullptr;
       size_t bad_string_operand_idx = 0;
       for (size_t idx = 0; idx < parms_.size(); idx += 1) {
-	    if (string_concat_contains_string_expr_(parms_[idx]))
-		  has_string_expr = true;
-	    if (!bad_string_operand
-		&& !valid_string_concat_operand_(des, scope, parms_[idx])) {
-		  bad_string_operand = parms_[idx];
-		  bad_string_operand_idx = idx;
-	    }
+	    if (bad_string_operand)
+		  continue;
+	    bool is_integral = parms_[idx]->expr_type() == IVL_VT_BOOL
+			       || parms_[idx]->expr_type() == IVL_VT_LOGIC;
+	    if (valid_string_concat_operand_(des, scope, parms_[idx])
+		|| (has_string_expr && is_integral))
+	      continue;
+	    bad_string_operand = parms_[idx];
+	    bad_string_operand_idx = idx;
       }
       if (has_string_expr && bad_string_operand) {
 	    if (!string_operand_error_reported_) {
@@ -25228,10 +25324,13 @@ unsigned PEConcat::test_width_(Design*des, NetScope*scope, width_mode_t&,
 	    bool literal_only = true;
 	    bool has_string_literal = false;
 	    for (PExpr*operand : parms_) {
-		  if (valid_string_concat_operand_(des, scope, operand))
-			has_string_operand = true;
-		  else
-			all_valid = false;
+	      bool is_integral = operand->expr_type() == IVL_VT_BOOL
+				 || operand->expr_type() == IVL_VT_LOGIC;
+	      if (valid_string_concat_operand_(des, scope, operand)
+		  || (has_string_expr && is_integral))
+		has_string_operand = true;
+	      else
+		all_valid = false;
 		  if (!string_concat_literal_only_(operand,
 						   has_string_literal))
 			literal_only = false;
@@ -25880,8 +25979,11 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 
 	    for (size_t idx = 0; idx < parms_.size(); idx += 1) {
 		  PExpr*operand = parms_[idx];
+		  bool is_integral = operand->expr_type() == IVL_VT_BOOL
+				 || operand->expr_type() == IVL_VT_LOGIC;
 		  if (valid_string_concat_operand_(des, scope, operand)
-		      || (literal_only && has_string_literal))
+		      || (literal_only && has_string_literal)
+		      || (has_string_operand && is_integral))
 			continue;
 
 		  cerr << operand->get_fileline() << ": error: String "
@@ -32935,8 +33037,11 @@ NetExpr* PEIdent::elaborate_expr_param_(Design*des,
 
 	    const NetECReal*rtmp = dynamic_cast<const NetECReal*>(par);
 	    if (!tmp && rtmp) {
-		  tmp = new NetECRealParam(found_in, name, rtmp->value());
-		  tmp->set_line(*par);
+		  NetECRealParam*rparam =
+			new NetECRealParam(found_in, name, rtmp->value());
+		  rparam->set_line(*par);
+		  rparam->set_result_net_type(rtmp->net_type());
+		  tmp = rparam;
 
 		  if (debug_elaborate)
 			cerr << get_fileline() << ": debug: "
@@ -33212,10 +33317,10 @@ static NetESelect* make_four_state_packed_select_(const PEIdent&ident,
       return res;
 }
 
-static NetExpr* make_packed_bit_select_(const PEIdent&ident,
-						NetExpr*source,
-						NetExpr*base,
-						ivl_select_type_t sel_type = IVL_SEL_OTHER)
+static NetESelect* make_packed_bit_select_(const PEIdent&ident,
+						  NetExpr*source,
+						  NetExpr*base,
+						  ivl_select_type_t sel_type = IVL_SEL_OTHER)
 {
       if (source->expr_type() != IVL_VT_BOOL)
 	    return make_four_state_packed_select_(ident, source, base, 1,
@@ -33262,6 +33367,8 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
       if (!rc)
 	    return 0;
 
+      NetExpr*prefix_undef_cond = 0;
+
       long msv, lsv;
       bool parts_defined_flag;
       calculate_parts_(des, scope, msv, lsv, parts_defined_flag);
@@ -33295,6 +33402,24 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
 			? make_const_0(wid) : make_const_x(wid);
 		  tmp->set_line(*this);
 		  return tmp;
+	    }
+	    pos = 0;
+	    for (const index_component_t&index : indices) {
+	      if ((pos + 1) >= indices.size()) break;
+	      pos += 1;
+	      if (pos <= skip) continue;
+	      if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+	      NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, false);
+	      const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+	      if (!ic || !ic->value().is_defined()) {
+		NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		cmp->parm(0, ie ? ie->dup_expr() : 0);
+		cmp->set_line(*this);
+		prefix_undef_cond = prefix_undef_cond
+		  ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		  : (NetExpr*)cmp;
+	      }
+	      delete ie;
 	    }
       }
 
@@ -33440,6 +33565,14 @@ NetExpr* PEIdent::elaborate_expr_net_part_(Design*des, NetScope*scope,
 
       NetExpr*ex = new NetEConst(verinum(sb_lsb));
       NetESelect*ss = make_four_state_packed_select_(*this, net, ex, wid);
+      if (prefix_undef_cond) {
+	NetEConst*invalid = net->expr_type() == IVL_VT_BOOL
+	  ? make_const_0(wid) : make_const_x(wid);
+	invalid->set_line(*this);
+	NetETernary*tern = new NetETernary(prefix_undef_cond, invalid, ss, wid, false);
+	tern->set_line(*this);
+	return tern;
+      }
       return ss;
 }
 
@@ -33694,10 +33827,12 @@ NetExpr* PEIdent::elaborate_expr_net_idx_up_(Design*des, NetScope*scope,
 
 	// Convert the non-constant part select index expression into
 	// an expression that returns a canonical base.
+      NetExpr*src_base = base->dup_expr();
       base = normalize_variable_part_base(prefix_indices, base, net->sig(), wid, true);
 
       NetESelect*ss = make_four_state_packed_select_(*this, net, base, wid,
 							IVL_SEL_IDX_UP);
+      ss->set_source_select(src_base, false);
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate part "
@@ -33882,10 +34017,12 @@ NetExpr* PEIdent::elaborate_expr_net_idx_do_(Design*des, NetScope*scope,
 
 	// Convert the non-constant part select index expression into
 	// an expression that returns a canonical base.
+      NetExpr*src_base = base->dup_expr();
       base = normalize_variable_part_base(prefix_indices, base, net->sig(), wid, false);
 
       NetESelect*ss = make_four_state_packed_select_(*this, net, base, wid,
 							IVL_SEL_IDX_DOWN);
+      ss->set_source_select(src_base, false);
 
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": debug: Elaborate part "
@@ -33912,20 +34049,53 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	    unsigned long sel_wid = 0;
 	    NetExpr*base = collapse_packed_base(des, scope, this, net->sig(),
 						path_.back().index, sel_wid);
+	    NetExpr*prefix_undef_cond = 0;
+	    {
+	      const std::list<index_component_t>&indices = path_.back().index;
+	      size_t pos = 0;
+	      for (const index_component_t&index : indices) {
+		if ((pos + 1) >= indices.size()) break;
+		pos += 1;
+		if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, need_const);
+		const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+		if (!ic || !ic->value().is_defined()) {
+		  NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		  cmp->parm(0, ie ? ie->dup_expr() : 0);
+		  cmp->set_line(*this);
+		  prefix_undef_cond = prefix_undef_cond
+		    ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		    : (NetExpr*)cmp;
+		}
+		delete ie;
+	      }
+	    }
 	    if (base && sel_wid > 0) {
 		  base->set_line(*this);
 		  ivl_type_t selected = packed_select_type_(net->sig(),
 							 path_.back().index,
 							 sel_wid);
+		  NetExpr*result = 0;
 		  if (sel_wid == 1 && net->expr_type() == IVL_VT_BOOL
 		      && (!selected || dynamic_cast<const netvector_t*>(selected))) {
-			return make_packed_bit_select_(*this, net, base);
+			result = make_packed_bit_select_(*this, net, base);
+		  } else {
+			NetESelect*res = selected
+			  ? new NetESelect(net, base, sel_wid, selected)
+			  : new NetESelect(net, base, sel_wid);
+			res->set_line(*this);
+			result = res;
 		  }
-		  NetESelect*res = selected
-			? new NetESelect(net, base, sel_wid, selected)
-			: new NetESelect(net, base, sel_wid);
-		  res->set_line(*this);
-		  return res;
+		  if (prefix_undef_cond) {
+			NetEConst*invalid = net->expr_type() == IVL_VT_BOOL
+			  ? make_const_0(sel_wid) : make_const_x(sel_wid);
+			invalid->set_line(*this);
+			NetETernary*tern = new NetETernary(prefix_undef_cond, invalid,
+							  result, sel_wid, false);
+			tern->set_line(*this);
+			return tern;
+		  }
+		  return result;
 	    }
 	    delete base;
       }
@@ -34238,9 +34408,12 @@ NetExpr* PEIdent::elaborate_expr_net_bit_(Design*des, NetScope*scope,
 	// complicated task because we need to generate
 	// expressions to convert calculated bit select
 	// values to canonical values that are used internally.
+      NetExpr*src_index = mux->dup_expr();
       mux = normalize_variable_bit_base(prefix_indices, mux, net->sig());
 
-      return make_packed_bit_select_(*this, net, mux);
+      NetESelect*res = make_packed_bit_select_(*this, net, mux);
+      res->set_source_select(src_index, true);
+      return res;
 }
 
 NetExpr* PEIdent::elaborate_expr_net_bit_last_(Design*, NetScope*,
@@ -34616,6 +34789,27 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 	    unsigned long sel_wid = 0;
 	    NetExpr*pbase = collapse_packed_base(des, scope, this, node->sig(),
 						 path_.back().index, sel_wid);
+	    NetExpr*prefix_undef_cond = 0;
+	    {
+	      const std::list<index_component_t>&indices = path_.back().index;
+	      size_t pos = 0;
+	      for (const index_component_t&index : indices) {
+		if ((pos + 1) >= indices.size()) break;
+		pos += 1;
+		if (index.sel != index_component_t::SEL_BIT || !index.msb) continue;
+		NetExpr*ie = elab_and_eval(des, scope, index.msb, -1, need_const);
+		const NetEConst*ic = dynamic_cast<const NetEConst*>(ie);
+		if (!ic || !ic->value().is_defined()) {
+		  NetESFunc*cmp = new NetESFunc("$isunknown", IVL_VT_BOOL, 1, 1);
+		  cmp->parm(0, ie ? ie->dup_expr() : 0);
+		  cmp->set_line(*this);
+		  prefix_undef_cond = prefix_undef_cond
+		    ? new NetEBLogic('o', prefix_undef_cond, cmp)
+		    : (NetExpr*)cmp;
+		}
+		delete ie;
+	      }
+	    }
 	    if (pbase && sel_wid > 0) {
 		  pbase->set_line(*this);
 		  ivl_type_t selected = packed_select_type_(node->sig(),
@@ -34625,6 +34819,15 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			? new NetESelect(node, pbase, sel_wid, selected)
 			: new NetESelect(node, pbase, sel_wid);
 		  res->set_line(*this);
+		  if (prefix_undef_cond) {
+		    NetEConst*invalid = node->expr_type() == IVL_VT_BOOL
+		      ? make_const_0(sel_wid) : make_const_x(sel_wid);
+		    invalid->set_line(*this);
+		    NetETernary*tern = new NetETernary(prefix_undef_cond, invalid,
+						      res, sel_wid, false);
+		    tern->set_line(*this);
+		    return tern;
+		  }
 		  return res;
 	    }
 	    delete pbase;
@@ -36289,13 +36492,16 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 		   * Running the ordinary typed checker here does not evaluate the dead
 		   * arm at run time. */
 		  NetExpr*dead_expr = elab_and_eval(des, dead_scope, dead, type,
-					       (flags & NEED_CONST) != 0,
-					       flags & ~NEED_CONST);
+					    (flags & NEED_CONST) != 0,
+					    flags & ~NEED_CONST);
+		  NetExpr*live_expr = elab_and_eval(des, live_scope, live, type,
+					    (flags & NEED_CONST) != 0,
+					    flags & ~NEED_CONST);
+		  if (live_expr && dead_expr)
+			elab_expr_cast_real_pair_(live_expr, dead_expr);
 		  delete dead_expr;
 		  delete con;
-		  return elab_and_eval(des, live_scope, live, type,
-				       (flags & NEED_CONST) != 0,
-				       flags & ~NEED_CONST);
+		  return live_expr;
 	    }
 	      // An x/z condition has to blend both arms.
       }
@@ -36496,8 +36702,12 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 		 << "an initial assignment take their type's Table 7-1 default "
 		 << "instead (IEEE 1800-2023 11.4.11)." << endl;
 
+      ivl_type_t ternary_real = elab_expr_cast_real_pair_(tru, fal);
       NetETernary*res = new NetETernary(con, tru, fal, wid,
-					tru->has_sign() && fal->has_sign());
+						tru->has_sign() && fal->has_sign());
+      if (ternary_real == &netreal_t::type_shortreal
+	  || type == &netreal_t::type_shortreal)
+	    res->set_result_net_type(&netreal_t::type_shortreal);
       res->set_line(*this);
       return res;
 }
@@ -36595,13 +36805,16 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 
 		    // Evaluate the alternate expression to find any errors.
 		  NetExpr*dmy = elab_and_eval_alternative_(des, scope, fal_,
-		                                           expr_wid, flags,
-		                                           true);
+			                                   expr_wid, flags,
+			                                   true);
+		  NetExpr*live = elab_and_eval_alternative_(des, true_scope, tru_,
+		                                            expr_wid, flags, true);
+		  if (live && dmy)
+			elab_expr_cast_real_pair_(live, dmy);
 		  delete dmy;
 
 		  delete con;
-		  return elab_and_eval_alternative_(des, true_scope, tru_,
-                                                    expr_wid, flags, true);
+		  return live;
 	    }
 
 	      // Condition is constant FALSE, so we only need the
@@ -36614,13 +36827,16 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 
 		    // Evaluate the alternate expression to find any errors.
 		  NetExpr*dmy = elab_and_eval_alternative_(des, true_scope, tru_,
-		                                           expr_wid, flags,
-		                                           true);
+			                                   expr_wid, flags,
+			                                   true);
+		  NetExpr*live = elab_and_eval_alternative_(des, scope, fal_,
+		                                            expr_wid, flags, true);
+		  if (live && dmy)
+			elab_expr_cast_real_pair_(live, dmy);
 		  delete dmy;
 
 		  delete con;
-		  return elab_and_eval_alternative_(des, scope, fal_,
-                                                    expr_wid, flags, true);
+		  return live;
 	    }
 
 	      // X and Z conditions need to blend both results, so we
@@ -36722,7 +36938,10 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    return 0;
       }
 
+      ivl_type_t ternary_real = elab_expr_cast_real_pair_(tru, fal);
       NetETernary*res = new NetETernary(con, tru, fal, expr_wid, signed_flag_);
+      if (ternary_real == &netreal_t::type_shortreal)
+	    res->set_result_net_type(&netreal_t::type_shortreal);
       res->set_line(*this);
       return res;
 }
@@ -36737,6 +36956,7 @@ NetExpr* PETernary::elab_and_eval_alternative_(Design*des, NetScope*scope,
 					       PExpr*expr, unsigned expr_wid,
                                                unsigned flags, bool short_cct) const
 {
+      (void)short_cct;
       int context_wid = expr_wid;
       if (type_is_vectorable(expr->expr_type()) && !type_is_vectorable(expr_type_)) {
 	    expr_wid = expr->expr_width();
@@ -36746,10 +36966,6 @@ NetExpr* PETernary::elab_and_eval_alternative_(Design*des, NetScope*scope,
       }
       NetExpr*tmp = expr->elaborate_expr(des, scope, expr_wid, flags);
       if (tmp == 0) return 0;
-
-      if (short_cct && (expr_type_ == IVL_VT_REAL)
-          && (expr->expr_type() != IVL_VT_REAL))
-	    tmp = cast_to_real(tmp);
 
       eval_expr(tmp, context_wid);
 
@@ -37022,6 +37238,7 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 	    flags | (part_incdec ? PACKED_PART_INCDEC : NO_FLAGS));
       if (ip == 0)
 	    return 0;
+      const bool operand_shortreal = elab_expr_is_shortreal_(ip);
 
       if (op_ != '!' && netexpr_is_chandle_(ip)) {
 	    cerr << get_fileline() << ": error: chandle is not permitted with the '"
@@ -37290,6 +37507,12 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 	    tmp = elaborate_expr_bits_(ip, expr_wid);
 	    break;
       }
+
+      if (tmp && tmp->expr_type() == IVL_VT_REAL
+	  && operand_shortreal
+	  && (op_ == '+' || op_ == '-' || op_ == 'm'
+	      || op_ == 'i' || op_ == 'I' || op_ == 'd' || op_ == 'D'))
+	    tmp->set_result_net_type(&netreal_t::type_shortreal);
 
       return tmp;
 }

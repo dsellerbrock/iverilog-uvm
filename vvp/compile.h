@@ -249,7 +249,9 @@ extern void compile_arith_abs(char*label,
 extern void compile_arith_cast_int(char*label, long width,
 			           unsigned argc, struct symb_s*argv);
 extern void compile_arith_cast_real(char*label, bool signed_flag,
-			            unsigned argc, struct symb_s*argv);
+                                    bool binary32,
+                                    unsigned argc, struct symb_s*argv);
+
 extern void compile_arith_cast_vec2(char*label, long width,
 				    unsigned argc, struct symb_s*argv);
 extern void compile_arith_div(char*label, long width, bool signed_flag,
@@ -398,7 +400,11 @@ extern void compile_modport_decl(char*name);
 extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
+extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_clocking_decl(int named, char*name);
+extern void compile_clocking_props(int input_edge, int output_edge);
+extern void compile_clocking_property_decl(char*name);
+extern void compile_clocking_io_decl(int direction, char*name, char*target);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);
@@ -514,6 +520,10 @@ extern void compile_vpi_param_expr(char*param, unsigned argc,
 extern void compile_vpi_force_conn(char*label, uint64_t stmt_id,
 				   unsigned long nlval, unsigned argc,
 				   vpiHandle*argv);
+extern void compile_vpi_force_operand(unsigned node_id,
+				      unsigned parent_id, uint64_t stmt_id,
+				      long kind, char*label, unsigned argc,
+				      vpiHandle*argv);
 extern void compile_vpi_port_conn(long index, long flags, unsigned argc,
 				  vpiHandle*argv);
 extern void compile_vpi_defparam(char*param, long file_idx, long lineno,
@@ -729,6 +739,7 @@ extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
                               char*name, int blocking);
 extern void compile_stmt_at(uint64_t id);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
+extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
 				     vpiHandle expr);

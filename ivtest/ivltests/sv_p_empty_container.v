@@ -1,4 +1,4 @@
-// IEEE 1800-2023 21.2.1.6: %p prints an empty dynamic array or queue as '{};
+// IEEE 1800-2023 21.2.1.6: %p prints an empty dynamic array or queue as {};
 // null is printed only for a null class handle.
 class sv_p_empty_container_c;
 endclass

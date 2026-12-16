@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4110_shortreal_operators.sv",
+    "iverilog-args" : [ "-g2023" ],
+    "output-contains" : [ "PASSED" ]
+}

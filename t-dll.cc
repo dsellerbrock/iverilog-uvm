@@ -3047,7 +3047,9 @@ bool dll_target::lpm_cast_int4(const NetCastInt4*net)
 
 bool dll_target::lpm_cast_real(const NetCastReal*net)
 {
-      return lpm_arith1_(IVL_LPM_CAST_REAL, 0, net->signed_flag(), net);
+      return lpm_arith1_(net->binary32() ? IVL_LPM_CAST_REAL32
+					: IVL_LPM_CAST_REAL,
+			 0, net->signed_flag(), net);
 }
 
 /*

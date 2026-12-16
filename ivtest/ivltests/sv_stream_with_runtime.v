@@ -42,7 +42,7 @@ module test;
     check(got == 32'h0010_2000,
           "dynamic bit source OOB contributes zero default");
 
-    q = '{};
+    q = {};
     {>>{q with [1 : 2]}} = 16'h3344;
     check(q.size() == 3 && q[0] == 0 && q[1] == 8'h33
           && q[2] == 8'h44, "queue target grows to selected indexes");
@@ -60,8 +60,8 @@ module test;
     check(fa[2] == 8'h20 && fa[3] == 8'h99 && fa[4] == 8'haa
           && fa[5] == 8'h50, "ascending fixed target range");
 
-    d = '{};
-    q = '{};
+    d = {};
+    q = {};
     {>>{q with [0 +: 2], d}} = 32'h1020_3040;
     check(q.size() == 2 && q[0] == 8'h10 && q[1] == 8'h20
           && d.size() == 2 && d[0] == 8'h30 && d[1] == 8'h40,

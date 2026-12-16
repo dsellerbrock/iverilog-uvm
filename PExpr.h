@@ -139,6 +139,9 @@ class PExpr : public LineInfo {
       static const unsigned ASSOC_FIXED_PATTERN_ITEM = 0x8000;
       // Keep the member boundary when reading a packed part-select for ++/--.
       static const unsigned PACKED_PART_INCDEC = 0x10000;
+      // The real conversion target is shortreal: carry a binary32 cast
+      // through elaboration instead of the generic binary64 real cast.
+      static const unsigned SHORTREAL_CAST = 0x20000;
 
 	// Convert width mode to human-readable form.
       static const char*width_mode_name(width_mode_t mode);
@@ -393,7 +396,13 @@ class PEMatches : public PExpr {
        * predicate chain, e.g. the `y' of `y &&& v matches ... ? n : -1'.
        * It is evaluated before the match, in the enclosing scope. */
       void set_prefix(PExpr*prefix) { prefix_ = prefix; }
-      PExpr* prefix() const { return prefix_; }
+            PExpr*prefix() const { return prefix_; }
+
+      /* For a pattern subject that is an arbitrary expression, the subject
+         is evaluated once into this temporary net.  The assignment expression
+         that performs that evaluation must be evaluated before the match. */
+      mutable NetNet*expr_subject_net_ = nullptr;
+      mutable NetExpr*expr_subject_capture_ = nullptr;
 
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,

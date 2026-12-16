@@ -164,6 +164,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".cast/int"     { return K_CAST_INT; }
 ".cast/real"    { return K_CAST_REAL; }
 ".cast/real.s"  { return K_CAST_REAL_S; }
+".cast/real32"  { return K_CAST_REAL32; }
+".cast/real32.s" { return K_CAST_REAL32_S; }
 ".class"        { return K_CLASS; }
 ".class/defn"   { return K_CLASS_DEFN; }
 ".class/constraint" { return K_CLASS_CONSTRAINT; }
@@ -213,7 +215,11 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".modport"      { return K_MODPORT; }
 ".nettype_decl" { return K_NETTYPE_DECL; }
 ".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
+".vpi_property_formal_decl" { return K_VPI_PROPERTY_FORMAL_DECL; }
 ".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
+".vpi_clocking_props" { return K_VPI_CLOCKING_PROPS; }
+".vpi_clocking_property_decl" { return K_VPI_CLOCKING_PROPERTY_DECL; }
+".vpi_clocking_io_decl" { return K_VPI_CLOCKING_IO_DECL; }
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }
 ".vpi_seq_decl" { return K_VPI_SEQ_DECL; }
@@ -313,6 +319,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_defparam" { return K_VPI_DEFPARAM; }
 ".vpi_port_conn" { return K_VPI_PORT_CONN; }
 ".vpi_force_conn" { return K_VPI_FORCE_CONN; }
+".vpi_force_operand" { return K_VPI_FORCE_OPERAND; }
 ".reduce/and"   { return K_REDUCE_AND; }
 ".reduce/or"    { return K_REDUCE_OR; }
 ".reduce/xor"   { return K_REDUCE_XOR; }
@@ -332,6 +339,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_at"      { return K_STMT_AT; }
 ".stmt_body"    { return K_STMT_BODY; }
+".vpi_stmt_for_scope" { return K_VPI_STMT_FOR_SCOPE; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
 ".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
 ".sfunc"        { return K_SFUNC; }
@@ -398,6 +406,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 "&APV" { return K_APV; }
 "&CPS" { return K_CPS; }
 "&CPV" { return K_CPV; }
+"&CPR" { return K_CPR; }
 "&PS" { return K_PS; }
 "&PC" { return K_PC; }
 "&PE" { return K_PE; }

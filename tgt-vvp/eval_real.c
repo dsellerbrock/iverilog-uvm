@@ -29,6 +29,12 @@
 
 static unsigned long word_alloc_mask = 0x0f;
 
+static bool expr_is_shortreal_result_(ivl_expr_t expr)
+{
+      ivl_type_t type = ivl_expr_net_type(expr);
+      return type && ivl_type_is_shortreal(type);
+}
+
 int allocate_word(void)
 {
       int res = 4;
@@ -112,6 +118,9 @@ static void draw_binary_real(ivl_expr_t expr)
 		    ivl_expr_opcode(expr));
 	    assert(0);
       }
+
+      if (expr_is_shortreal_result_(expr))
+	    fprintf(vvp_out, "    %%cvt/r32;\n");
 }
 
 static void draw_number_real(ivl_expr_t expr)
@@ -256,6 +265,8 @@ static void draw_property_real(ivl_expr_t expr)
 static void draw_realnum_real(ivl_expr_t expr)
 {
       double value = ivl_expr_dvalue(expr);
+      if (expr_is_shortreal_result_(expr))
+	    value = (float)value;
 
       double fract;
       int expo, vexp;
@@ -367,6 +378,20 @@ static void draw_select_real(ivl_expr_t expr)
 		  fprintf(vvp_out, "    %%load/qo/r;\n");
 		  return;
 	    }
+      }
+
+	/* A map value selected from an associative fixed array of real rows
+	   (m[key][index]): load the row object, then read the typed word
+	   through the object-backed positional path. */
+      if (ivl_expr_type(sube) != IVL_EX_SIGNAL
+	  && fixed_uarray_expr_type_(sube)) {
+	    draw_eval_object(sube);
+	    if (shift)
+		  draw_eval_expr_into_integer(shift, 3);
+	    else
+		  fprintf(vvp_out, "    %%ix/load 3, 0, 0;\n");
+	    fprintf(vvp_out, "    %%load/qo/r; fixed real row element\n");
+	    return;
       }
 
 	/* Assume the sub-expression is a signal */
@@ -720,6 +745,8 @@ static void draw_ternary_real(ivl_expr_t expr)
 
 	/* This is the out label. */
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, lab_out);
+      if (expr_is_shortreal_result_(expr))
+	    fprintf(vvp_out, "    %%cvt/r32;\n");
 
       clr_flag(cond_flag);
 }
@@ -738,13 +765,25 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 	    ivl_type_t aa_type = ivl_signal_net_type(aa_sig);
 	    ivl_expr_t key = ivl_expr_oper2(e);
 	    if (aa_type && ivl_type_queue_assoc_compat(aa_type)) {
+		  ivl_type_t aa_elem = ivl_type_element(aa_type);
+		  bool aa_shortreal = aa_elem && ivl_type_is_shortreal(aa_elem);
 		  if (expr_is_object_assoc_key_(key)) {
-			fprintf(stderr, "%s:%u: vvp.tgt sorry: ++/-- expression "
-				"on an associative-array element with a class or "
-				"aggregate index is not supported.\n",
-				ivl_expr_file(e), ivl_expr_lineno(e));
-			vvp_errors += 1;
-			fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
+			/* Receiver first, then the key. %aa/loadk/r/obj
+			 * peeks the key at depth 0 and the receiver at depth 1;
+			 * %aa/store/r/obj pops the key and leaves the receiver
+			 * for the final pop. The real value stays on the real
+			 * stack, apart from the key. */
+			fprintf(vvp_out, "    %%load/obj v%p_0; associative ++/-- receiver\n",
+				aa_sig);
+			draw_eval_assoc_key_(key, 0);
+			fprintf(vvp_out, "    %%aa/loadk/r/obj;\n");
+			if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
+			fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
+			fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+			if (aa_shortreal) fprintf(vvp_out, "    %%cvt/r32;\n");
+			if (pre) fprintf(vvp_out, "    %%dup/real;\n");
+			fprintf(vvp_out, "    %%aa/store/r/obj;\n");
+			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 			return;
 		  }
 		  const char*kind = expr_is_string_assoc_key_(key) ? "str" : "v";
@@ -758,6 +797,7 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 		  if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
 		  fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
 		  fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+		  if (aa_shortreal) fprintf(vvp_out, "    %%cvt/r32;\n");
 		  if ( pre) fprintf(vvp_out, "    %%dup/real;\n");
 		  fprintf(vvp_out, "    %%aa/store/r/%s;\n", kind);
 		  fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
@@ -771,6 +811,13 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
       ivl_expr_t prop_base = is_property ? ivl_expr_oper2(e) : 0;
       ivl_expr_t prop_word = is_property ? ivl_expr_oper1(e) : 0;
       ivl_type_t prop_type = is_property ? property_expr_type_(e) : 0;
+      bool target_shortreal = false;
+      if (is_property) {
+	    target_shortreal = prop_type && ivl_type_is_shortreal(prop_type);
+      } else if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL) {
+	    target_shortreal =
+		  ivl_type_is_shortreal(ivl_signal_net_type(sig));
+      }
       int word_ix = -1;
       int index_flag = -1;
       int range_flag = -1;
@@ -835,6 +882,7 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
       if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
       fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
       fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+      if (target_shortreal) fprintf(vvp_out, "    %%cvt/r32;\n");
       if ( pre) fprintf(vvp_out, "    %%dup/real;\n");
       if (word_ix >= 0) {
             if (is_property) {
@@ -884,12 +932,30 @@ static void draw_unary_real(ivl_expr_t expr)
 
       sube = ivl_expr_oper1(expr);
 
-      if (ivl_expr_opcode(expr) == 'r') { /* Cast an integer value to a real. */
+      if (ivl_expr_opcode(expr) == 'r') { /* Cast to real. */
+	    if (ivl_expr_value(sube) == IVL_VT_REAL) {
+		  /* A shortreal value widened to real is already exact in
+		     binary64; only the expression subtype changes. */
+		  draw_eval_real(sube);
+		  return;
+	    }
 	    const char *suffix = "";
-	    assert(ivl_expr_value(sube) != IVL_VT_REAL);
 	    draw_eval_vec4(sube);
 	    if (ivl_expr_signed(sube)) suffix = "/s";
 	    fprintf(vvp_out, "    %%cvt/rv%s;\n", suffix);
+	    return;
+	      }
+
+      if (ivl_expr_opcode(expr) == 'f') { /* Cast to shortreal (binary32). */
+	    if (ivl_expr_value(sube) == IVL_VT_REAL) {
+		  draw_eval_real(sube);
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
+	    } else {
+		  const char *suffix = "";
+		  draw_eval_vec4(sube);
+		  if (ivl_expr_signed(sube)) suffix = "/s";
+		  fprintf(vvp_out, "    %%cvt/rv32%s;\n", suffix);
+	    }
 	    return;
       }
 
@@ -903,12 +969,16 @@ static void draw_unary_real(ivl_expr_t expr)
 	    fprintf(vvp_out, "    %%pushi/real 0, 0; load 0.0\n");
 	    draw_eval_real(sube);
 	    fprintf(vvp_out, "    %%sub/wr;\n");
+	    if (expr_is_shortreal_result_(expr))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    return;
       }
 
       if (ivl_expr_opcode(expr) == 'm') { /* abs() */
 	    draw_eval_real(sube);
 	    fprintf(vvp_out, "    %%abs/wr;\n");
+	    if (expr_is_shortreal_result_(expr))
+		  fprintf(vvp_out, "    %%cvt/r32;\n");
 	    return;
       }
 
