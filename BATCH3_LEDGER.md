@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **11 of 50 verified**.
+Progress: **12 of 50 verified**.
 
 ## Ledger
 
@@ -17,6 +17,7 @@ Progress: **11 of 50 verified**.
 | 9 | #4203 | `48b9bae41` | Support ##1 suffix after grouped multiclock antecedents | verified; new #4203 timed assert/cover and unsupported ##2 CE regressions plus nearby #4202, #3802, #1397, and single-group control legacy VPI and JSON tests (`-g2017`/`-g2023`) pass under both SVA engines; Fast Linux run `49840290227` green |
 | 10 | #3656 | `3bdce8762` | Trim left-stream unpack `with` targets to actual width | verified; new #3656 constant and variable-range `with` unpack regressions plus nearby #3679 and `sv_stream_with_*` legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49851685301` green on fix commit |
 | 11 | #3350 | `aebf2bc3f` | Accept zero clocking skews in IEEE 1800-2017 mode | verified; new #3350 zero-skew regression plus nearby #1414, #1535, #1536, and clocking skew legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49857999050` green on fix commit |
+| 12 | #3401 | `cc80d814c` | Support -incdir in library map declarations | verified; new #3401 two-directory map include regression plus nearby #4114 and c33 library-map/configuration legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49863661393` green on fix commit |
 
 ## Skipped
 
@@ -33,3 +34,4 @@ Fixes #4156
 Fixes #4203
 Fixes #3656
 Fixes #3350
+Fixes #3401
