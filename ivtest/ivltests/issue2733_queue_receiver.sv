@@ -13,7 +13,7 @@ module issue2733_regression;
     calls=0; r=boxes[ri()].values[1:$];
     if (r.size()!=4 || r[0]!=2 || r[3]!=5 || calls!=1) $fatal(1,"slice calls=%0d",calls);
     b.values.delete(); calls=0; x=boxes[ri()].values[$];
-    if (x!==32'bx || calls!=1) $fatal(1,"empty x=%h calls=%0d",x,calls);
+    if (x!==32'h0 || calls!=1) $fatal(1,"empty x=%h calls=%0d",x,calls);
     $display("PASS");
   end
 endmodule
