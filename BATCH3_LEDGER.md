@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **5 of 50 verified**.
+Progress: **6 of 50 verified**.
 
 ## Ledger
 
@@ -11,6 +11,7 @@ Progress: **5 of 50 verified**.
 | 3 | #4373 | `2027e9bec` / `19ba0e4ba` | Preserve every fixed dimension in associative map values | verified; new #4373 regression plus nearby #4372 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49790983850` green |
 | 4 | #4374 | `604b0ce39` | Validate variable-size fixed-matrix map sources | verified; new #4374 positive and rejection regressions plus nearby #4372/#4373 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49798143548` green |
 | 5 | #4370 | `999609b01` | Stage checked map literals inside positional container assignments | verified; new #4370 class-property and module fixed/dynamic/queue map regression plus nearby #3909/#3910/#4372/#4373/#4374 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49806053602` green |
+| 6 | #4371 | `2e1f9cbc2` | Stage checked nested associative map patterns | verified; new #4371 whole class/signal and selected store2 nested associative map regression plus nearby #3909/#3910/#4370/#4372/#4373/#4374 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49811843515` green |
 
 ## Skipped
 
@@ -21,3 +22,4 @@ Fixes #4354
 Fixes #4373
 Fixes #4374
 Fixes #4370
+Fixes #4371
