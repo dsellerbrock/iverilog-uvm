@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **7 of 50 verified**.
+Progress: **8 of 50 verified**.
 
 ## Ledger
 
@@ -13,6 +13,7 @@ Progress: **7 of 50 verified**.
 | 5 | #4370 | `999609b01` | Stage checked map literals inside positional container assignments | verified; new #4370 class-property and module fixed/dynamic/queue map regression plus nearby #3909/#3910/#4372/#4373/#4374 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49806053602` green |
 | 6 | #4371 | `2e1f9cbc2` | Stage checked nested associative map patterns | verified; new #4371 whole class/signal and selected store2 nested associative map regression plus nearby #3909/#3910/#4370/#4372/#4373/#4374 legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49811843515` green |
 | 7 | #4155 | `38f4b7fdf` | Reject declared constraint side effects before lowering | verified; new #4155 strict CE and unsafe runtime direct/nested regressions plus nearby #2952 and packed-member unsafe strict legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49821540181` green |
+| 8 | #4156 | `554fd3d65` | Validate side effects in inline randomize constraints | verified; new #4156 strict CE and unsafe runtime ordinary/rooted/scope regressions plus nearby #2952, #4155, packed-member unsafe strict, and existing scope-failure legacy VPI and JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49828585859` green |
 
 ## Skipped
 
@@ -25,3 +26,4 @@ Fixes #4374
 Fixes #4370
 Fixes #4371
 Fixes #4155
+Fixes #4156
