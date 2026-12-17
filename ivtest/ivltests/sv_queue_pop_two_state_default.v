@@ -13,8 +13,8 @@ module test;
     else
       $display("PASSED: two-state empty pop default");
 
-    if (four_state_q.pop_front() !== 8'h00 ||
-        four_state_q.pop_back() !== 8'h00 || four_state_q.size() != 0)
+    if (four_state_q.pop_front() !== 8'hxx ||
+        four_state_q.pop_back() !== 8'hxx || four_state_q.size() != 0)
       $display("FAILED: four-state empty pop default");
     else
       $display("PASSED: four-state empty pop default");

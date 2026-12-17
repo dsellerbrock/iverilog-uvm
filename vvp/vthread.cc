@@ -12635,7 +12635,7 @@ inline static void dq_default(string&value, unsigned)
 
 inline static void dq_default(vvp_vector4_t&value, unsigned wid)
 {
-      value = vvp_vector4_t(wid, BIT4_0);
+      value = vvp_vector4_t(wid);
 }
 
 inline static void dq_default(vvp_object_t&value, unsigned)

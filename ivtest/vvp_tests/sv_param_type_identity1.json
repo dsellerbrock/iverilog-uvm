@@ -1,6 +1,6 @@
 {
     "type"          : "normal",
     "source"        : "sv_param_type_identity1.v",
-    "iverilog-args" : [ "-g2012" ],
+    "iverilog-args" : [ "-g2012", "-gcommercial-unsafe" ],
     "gold"          : "sv_param_type_identity1"
 }

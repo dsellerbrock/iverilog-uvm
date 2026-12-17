@@ -229,7 +229,7 @@ module sv_class_fixed_array_deep_container;
     arm_index(-1);
     got_vec = holder.queue_queue_queue[0][next_index()][0][0];
     check("invalid first queue read",
-          got_vec === 16'h0 && index_calls == 1);
+          $isunknown(got_vec) && index_calls == 1);
     arm_index('x);
     holder.queue_queue_queue[0][0][next_index()].push_back(16'hdead);
     check("invalid second queue mutator",
