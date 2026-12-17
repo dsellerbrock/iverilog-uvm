@@ -27,7 +27,7 @@ static PLI_INT32 probe(p_cb_data cb)
             if (!name || strcmp(name, expected[count]) != 0 ||
                 vpi_get(vpiType, formal) != vpiSeqFormalDecl ||
                 vpi_handle(vpiParent, formal) != seq ||
-                vpi_get(vpiDirection, formal) != vpiInput) {
+                vpi_get(vpiDirection, formal) != vpiNoDirection) {
                 vpi_printf("FAIL formal %u name=%s type=%d dir=%d\n",
                            count, name ? name : "<null>",
                            vpi_get(vpiType, formal),

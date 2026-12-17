@@ -1940,7 +1940,10 @@ void compile_seq_formal_decl(char*name, int direction)
 	    owner = dynamic_cast<__vpiSequenceDecl*>(scope->intern[idx]);
 	    if (owner) break;
       }
-      if (owner && name && *name) {
+      if (direction != vpiInput && direction != vpiNoDirection) {
+	    yyerror("invalid .vpi_seq_formal_decl direction");
+	    compile_errors += 1;
+      } else if (owner && name && *name) {
 	    const char*seq_full = owner->vpi_get_str(vpiFullName);
 	    owner->add_formal(new __vpiSequenceFormalDecl(
 		  owner, scope, name, direction, seq_full ? seq_full : ""));

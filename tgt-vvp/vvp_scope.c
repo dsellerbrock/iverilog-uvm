@@ -4583,9 +4583,11 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			int kind = ivl_scope_sequence_decl_formal_kind(net, idx, formal);
 			ivl_type_t ftype = ivl_scope_sequence_decl_formal_type(net, idx, formal);
 			if (!fname || !*fname) continue;
+			int fdir = ivl_scope_sequence_decl_formal_local_input(
+			      net, idx, formal) ? vpiInput : vpiNoDirection;
 			fprintf(vvp_out,
 				  " .vpi_seq_formal_decl \"%s\" %d;\n",
-				  vvp_mangle_name(fname), 1);
+				  vvp_mangle_name(fname), fdir);
 			if (kind == 1 && ftype) {
 			      seq_type_buf.len = 0;
 			      vartype_put_(&seq_type_buf, "");

@@ -465,17 +465,19 @@ static void elaborate_sequence_formal_types_(Design*des, NetScope*scope,
       const std::vector<std::vector<sva_sequence_formal_type_t> >&decls)
 {
       for (size_t idx = 0; idx < decls.size(); idx += 1) {
-	    std::vector<int> kinds;
+	    std::vector<int> kinds, local_inputs;
 	    std::vector<ivl_type_t> types;
 	    for (const sva_sequence_formal_type_t&ft : decls[idx]) {
 		  kinds.push_back(ft.kind);
+		  local_inputs.push_back(ft.local_input ? 1 : 0);
 		  ivl_type_t type = 0;
 		  if (ft.kind == 1 && ft.type)
 			type = const_cast<data_type_t*>(ft.type)
 				     ->elaborate_type(des, scope);
 		  types.push_back(type);
 	    }
-	    scope->set_sequence_decl_formal_types(idx, kinds, types);
+	    scope->set_sequence_decl_formal_types(idx, kinds, types,
+						 local_inputs);
       }
 }
 

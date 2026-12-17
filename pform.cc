@@ -14027,6 +14027,7 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 			ft.type = formal.type;
 			ft.kind = formal.sequence_type ? 2
 				: formal.event_type ? 3 : formal.type ? 1 : 0;
+			ft.local_input = formal.local_input;
 			formal_types.push_back(ft);
 		  }
 	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names,
