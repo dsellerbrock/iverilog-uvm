@@ -1420,6 +1420,11 @@ static void configure_uvm_frontend(void)
 	    generation = "2012";
       }
 
+	/* Stock UVM uses compatibility forms such as the memberless '{} pattern;
+	   compile the UVM front end in commercial-unsafe mode so strict IEEE
+	   editions accept them with a warning instead of failing. */
+      gen_commercial_unsafe = "commercial-unsafe";
+
 	/* Add the UVM include directory. */
       process_include_dir(uvm_src);
 

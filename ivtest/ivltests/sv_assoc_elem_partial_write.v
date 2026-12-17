@@ -25,7 +25,7 @@ module sv_assoc_elem_partial_write;
     pm["x"] = 16'h0000; pm["x"].a = 8'hCD; pm["x"].b = 8'h3F;
     if (pm["x"] !== 16'hCD3F) begin $display("FAIL pm=%h", pm["x"]); errors++; end
     pi[5].a = 8'hAB;   // missing key: member set, sibling member stays x
-    if (pi[5].a !== 8'hAB || pi[5].b !== 8'h00) begin $display("FAIL pi=%h", pi[5]); errors++; end
+    if (pi[5].a !== 8'hAB || pi[5].b !== 8'hxx) begin $display("FAIL pi=%h", pi[5]); errors++; end
     if (pi.num() !== 1) begin $display("FAIL num=%0d", pi.num()); errors++; end
     if (pm["x"].a[7:4] !== 4'hC) begin $display("FAIL readback"); errors++; end
 

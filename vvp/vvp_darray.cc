@@ -791,7 +791,7 @@ void vvp_darray_vec4::get_word(unsigned adr, vvp_vector4_t&value)
 	 * value has not been written yet (has a size of zero).
 	 */
       if (adr >= array_.size()) {
-	    value = vvp_vector4_t(word_wid_, BIT4_0);
+	    value = vvp_vector4_t(word_wid_, BIT4_X);
 	    return;
       }
       if (array_[adr].size() == 0) {
@@ -1746,7 +1746,7 @@ void vvp_queue_vec4::set_word(unsigned adr, const vvp_vector4_t&value)
 void vvp_queue_vec4::get_word(unsigned adr, vvp_vector4_t&value)
 {
       if (adr >= queue.size())
-	    value = vvp_vector4_t(queue[0].size(), BIT4_0);
+	    value = vvp_vector4_t(queue[0].size(), BIT4_X);
       else
 	    value = queue[adr];
 }

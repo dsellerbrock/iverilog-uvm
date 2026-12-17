@@ -34,14 +34,14 @@ module top;
     check_idx_value(0, 0, `__FILE__, `__LINE__);
 
     elem = q_tst.pop_front(); // Warning: cannot pop_front() an empty queue
-    if (elem !== 0) begin
-      $display("Failed: pop_front() != 0 (%0d)", elem);
+    if (elem !== 'X) begin
+      $display("Failed: pop_front() != 'X (%0d)", elem);
       passed = 1'b0;
     end
 
     elem = q_tst.pop_back(); // Warning: cannot pop_back() an empty queue
-    if (elem !== 0) begin
-      $display("Failed: pop_back() != 0 (%0d)", elem);
+    if (elem !== 'X) begin
+      $display("Failed: pop_back() != 'X (%0d)", elem);
       passed = 1'b0;
     end
 
@@ -71,18 +71,18 @@ module top;
       passed = 1'b0;
     end
 
-    if (q_tst[3] !== 0) begin
-      $display("Failed: element [3] != 0 (%0d)", q_tst[3]);
+    if (q_tst[3] !== 'X) begin
+      $display("Failed: element [3] != 'X (%0d)", q_tst[3]);
       passed = 1'b0;
     end
 
-    if (q_tst[-1] !== 0) begin
-      $display("Failed: element [-1] != 0 (%0d)", q_tst[-1]);
+    if (q_tst[-1] !== 'X) begin
+      $display("Failed: element [-1] != 'X (%0d)", q_tst[-1]);
       passed = 1'b0;
     end
 
-    if (q_tst['X] !== 0) begin
-      $display("Failed: element ['X] != 0 (%0d)", q_tst['X]);
+    if (q_tst['X] !== 'X) begin
+      $display("Failed: element ['X] != 'X (%0d)", q_tst['X]);
       passed = 1'b0;
     end
 

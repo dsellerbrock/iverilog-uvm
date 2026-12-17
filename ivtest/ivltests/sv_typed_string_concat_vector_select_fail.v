@@ -1,9 +1,8 @@
-// OpenTitan compatibility accepts a selected byte only when its underlying
-// object is string. A byte-sized select from an ordinary packed vector is
-// still integral and requires an explicit string cast (IEEE 1800-2017/2023
-// 6.16 and Table 6-9). An int-returning zero-argument static function
-// remains integral when its call parentheses are omitted as well. A selected
-// string character has byte type and therefore has no string methods.
+// IEEE 1800-2017/2023 11.4.12.2 converts integral concatenation operands
+// to string, including a byte-sized select from a packed vector and an
+// int-returning zero-argument static function called without parentheses.
+// A selected string character has byte type and therefore has no string
+// methods.
 class sv_typed_string_integral_source;
   static function int value();
     return 65;

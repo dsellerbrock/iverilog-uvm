@@ -116,7 +116,7 @@ module sv_class_fixed_array_container_packed_select_oob;
     invalid_value =
         holder.cancel_queue[next_first_index()][next_second_index()][0];
     check("cancelling invalid queue element read cannot alias",
-          invalid_value === 16'h0 &&
+          $isunknown(invalid_value) &&
           first_index_calls == 1 && second_index_calls == 1);
     arm_index_probe(-1, 2);
     holder.cancel_queue[next_first_index()][next_second_index()] = source;
@@ -140,7 +140,7 @@ module sv_class_fixed_array_container_packed_select_oob;
     invalid_value = holder.cancel_assoc[next_first_index()]
                                        [next_second_index()]["live"];
     check("cancelling invalid map element read cannot alias",
-          invalid_value === 16'h0 &&
+          $isunknown(invalid_value) &&
           first_index_calls == 1 && second_index_calls == 1);
     arm_index_probe(-1, 2);
     holder.cancel_assoc[next_first_index()][next_second_index()]["live"] =
@@ -198,7 +198,7 @@ module sv_class_fixed_array_container_packed_select_oob;
     invalid_value = holder.mixed_assoc[next_first_index()]
                                       [next_second_index()]["live"];
     check("mixed-range cancelling map element read cannot alias",
-          invalid_value === 16'h0 &&
+          $isunknown(invalid_value) &&
           first_index_calls == 1 && second_index_calls == 1);
     arm_index_probe(0, 4);
     holder.mixed_assoc[next_first_index()][next_second_index()]["live"] =
@@ -228,10 +228,10 @@ module sv_class_fixed_array_container_packed_select_oob;
           holder.assoc_words[9].num() == 0 &&
           holder.assoc_words[32'hxxxx_xxxx].num() == 0);
     check("literal invalid fixed-prefix element reads return defaults",
-          holder.queue_words[9][0] === 16'h0 &&
-          holder.queue_words[32'hxxxx_xxxx][0] === 16'h0 &&
-          holder.assoc_words[9]["missing"] === 16'h0 &&
-          holder.assoc_words[32'hxxxx_xxxx]["missing"] === 16'h0);
+          $isunknown(holder.queue_words[9][0]) &&
+          $isunknown(holder.queue_words[32'hxxxx_xxxx][0]) &&
+          $isunknown(holder.assoc_words[9]["missing"]) &&
+          $isunknown(holder.assoc_words[32'hxxxx_xxxx]["missing"]));
 
     holder.queue_words[9] = source;
     holder.queue_words[32'hxxxx_xxxx] = source;

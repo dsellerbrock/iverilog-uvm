@@ -85,7 +85,7 @@ module test;
     logic_data[1] = 8'ha5;
     logic_selected = logic_data[1:2];
     if (logic_selected.size() != 2 || logic_selected[0] != 8'ha5
-        || logic_selected[1] != 8'h00) begin
+        || !$isunknown(logic_selected[1])) begin
       $display("FAILED: four-state OOB default slice");
       $finish(1);
     end
