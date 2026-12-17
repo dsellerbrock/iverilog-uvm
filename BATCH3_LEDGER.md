@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **15 of 50 verified**.
+Progress: **16 of 50 verified**.
 
 ## Ledger
 
@@ -21,6 +21,7 @@ Progress: **15 of 50 verified**.
 | 13 | #3572 | `02e16eea1` | Return class typespec from class variable vpiTypespec | verified; new #3572 class-variable `vpiTypespec` regression plus nearby #1297, #3571, #2946, #2948, #3745, #4426 and #4427 VPI class/typespec JSON tests (`-g2017`/`-g2023`) pass; Fast Linux run `49869761202` green on fix commit |
 | 14 | #3587 | `26f12ec52` | Expose sequence declaration formals through VPI | verified; new #3587 sequence-formal iterator regression plus nearby sequence/property VPI and legacy assertion tests pass (8/8 legacy, 10/10 JSON; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `49878087364` green on fix commit |
 | 15 | #3570 | `ec12f17cd` / `5df814dae` | Expose value parameter vpiTypespec | verified; new #3570 value-parameter `vpiTypespec` regression plus nearby parameter and VPI typespec tests pass (6/6 legacy, 10/10 JSON; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50129731435` green on fix commit |
+| 16 | #3574 | `4e8c55b19` | Expose element typespec for packed arrays | verified; new #3574 packed-array `vpiElemTypespec` regression plus nearby VPI typespec tests pass (8/8 legacy VPI, 26/26 JSON; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50136583413` green on fix commit |
 
 ## Skipped
 
@@ -41,3 +42,4 @@ Fixes #3401
 Fixes #3572
 Fixes #3587
 Fixes #3570
+Fixes #3574
