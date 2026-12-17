@@ -1712,7 +1712,29 @@ class NetScope : public Definitions, public Attrib {
       {
 	    sequence_decls_.push_back(nm);
 	    sequence_decl_formals_.push_back(formals);
+	    sequence_decl_formal_types_.push_back(
+		  std::vector<ivl_type_t>(formals.size(), 0));
+	    sequence_decl_formal_kinds_.push_back(
+		  std::vector<int>(formals.size(), 0));
       }
+      void set_sequence_decl_formal_types(unsigned idx,
+					  const std::vector<int>&kinds,
+					  const std::vector<ivl_type_t>&types)
+      {
+	    if (idx >= sequence_decl_formals_.size()) return;
+	    sequence_decl_formal_kinds_[idx] = kinds;
+	    sequence_decl_formal_types_[idx] = types;
+      }
+      ivl_type_t sequence_decl_formal_type(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < sequence_decl_formal_types_.size()
+		  && formal_idx < sequence_decl_formal_types_[idx].size()
+		  ? sequence_decl_formal_types_[idx][formal_idx] : 0; }
+      int sequence_decl_formal_kind(unsigned idx,
+				    unsigned formal_idx) const
+      { return idx < sequence_decl_formal_kinds_.size()
+		  && formal_idx < sequence_decl_formal_kinds_[idx].size()
+		  ? sequence_decl_formal_kinds_[idx][formal_idx] : 0; }
       const std::vector<perm_string>& sequence_decls() const
       { return sequence_decls_; }
       unsigned sequence_decl_formal_count(unsigned idx) const
@@ -2206,6 +2228,8 @@ class NetScope : public Definitions, public Attrib {
       std::vector<perm_string> modport_names_;
       std::vector<perm_string> sequence_decls_;
       std::vector<std::vector<perm_string> > sequence_decl_formals_;
+      std::vector<std::vector<ivl_type_t> > sequence_decl_formal_types_;
+      std::vector<std::vector<int> > sequence_decl_formal_kinds_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit

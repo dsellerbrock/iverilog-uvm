@@ -63,6 +63,11 @@ struct clocking_io_decl_t {
       perm_string target;
 };
 
+struct sva_sequence_formal_type_t {
+      const data_type_t *type = nullptr;
+      int kind = 0; // 0=untyped, 1=data, 2=sequence, 3=event
+};
+
 struct clocking_decl_t {
       perm_string name;
       bool named;
@@ -99,12 +104,17 @@ class LexicalScope {
 	// declaration order (VPI vpiSeqFormalDecl; IEEE 1800-2017 37.51 /
 	// 2023 37.53).
       std::vector<std::vector<perm_string> > sva_sequence_decl_formals;
+      std::vector<std::vector<sva_sequence_formal_type_t> >
+	    sva_sequence_decl_formal_types;
       void add_sva_sequence_decl(perm_string nm,
 				 const std::vector<perm_string>&formals =
-				       std::vector<perm_string>())
+				       std::vector<perm_string>(),
+				 const std::vector<sva_sequence_formal_type_t>&types =
+				       std::vector<sva_sequence_formal_type_t>())
       {
 	    sva_sequence_decls.push_back(nm);
 	    sva_sequence_decl_formals.push_back(formals);
+	    sva_sequence_decl_formal_types.push_back(types);
       }
 
 	// Symbols that are defined or declared in this scope.

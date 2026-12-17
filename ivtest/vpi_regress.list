@@ -382,3 +382,5 @@ issue4297_force_array_word_rhs_2017 normal,-g2017,-s,top issue4297_force_array_w
 issue4297_force_array_word_rhs_2023 normal,-g2023,-s,top issue4297_force_array_word_rhs.c issue4297_force_array_word_rhs_2023.gold
 issue3903_source_delay_2017 normal,-g2017 issue3903_source_delay.c issue3903_source_delay_2017.gold
 issue3903_source_delay_2023 normal,-g2023 issue3903_source_delay.c issue3903_source_delay_2023.gold
+issue4102_seq_formal_typespec_2017 normal,-g2017,-gassertions issue4102_seq_formal_typespec.c issue4102_seq_formal_typespec_2017.gold
+issue4102_seq_formal_typespec_2023 normal,-g2023,-gassertions issue4102_seq_formal_typespec.c issue4102_seq_formal_typespec_2023.gold

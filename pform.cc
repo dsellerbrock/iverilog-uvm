@@ -14019,10 +14019,18 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
       }
       if (!pform_cur_clocking) {
 	    std::vector<perm_string> formal_names;
+	    std::vector<sva_sequence_formal_type_t> formal_types;
 	    if (formals)
-		  for (const sva_sequence_formal_t&formal : *formals)
+		  for (const sva_sequence_formal_t&formal : *formals) {
 			formal_names.push_back(formal.name);
-	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names);
+			sva_sequence_formal_type_t ft;
+			ft.type = formal.type;
+			ft.kind = formal.sequence_type ? 2
+				: formal.event_type ? 3 : formal.type ? 1 : 0;
+			formal_types.push_back(ft);
+		  }
+	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names,
+						      formal_types);
       }
       sva_param_seq_t rec;
       if (formals) {

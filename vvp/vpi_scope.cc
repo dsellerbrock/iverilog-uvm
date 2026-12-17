@@ -1825,6 +1825,14 @@ static vpiHandle module_port_iodecls_(__vpiScope*mod)
       return vpip_make_iterator(decls.size(), args, true);
 }
 
+class __vpiSequenceKindTypespec : public __vpiHandle {
+    public:
+      explicit __vpiSequenceKindTypespec(int code) : code_(code) { }
+      int get_type_code(void) const override { return code_; }
+    private:
+      int code_;
+};
+
 /* A sequence declaration owned by this scope (IEEE 1800-2017 37.51 /
    2023 37.53). One scope-owned handle per emitted record. */
 class __vpiSequenceFormalDecl : public __vpiHandle {
@@ -1833,7 +1841,7 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
 			      const char*name, int direction,
 			      const std::string&parent_full)
       : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
-	 direction_(direction), parent_full_(parent_full) { }
+	 direction_(direction), parent_full_(parent_full), typespec_(0) { }
       int get_type_code(void) const override { return vpiSeqFormalDecl; }
       int vpi_get(int code) override
       {
@@ -1857,14 +1865,17 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
       {
 	    if (code == vpiParent) return parent_;
 	    if (code == vpiScope) return scope_;
+	    if (code == vpiTypespec) return typespec_;
 	    return __vpiHandle::vpi_handle(code);
       }
+      void set_typespec(vpiHandle spec) { typespec_ = spec; }
     private:
       vpiHandle parent_;
       __vpiScope*scope_;
       const char*name_;
       int direction_;
       std::string parent_full_;
+      vpiHandle typespec_;
 };
 
 class __vpiSequenceDecl : public __vpiHandle {
@@ -1897,6 +1908,9 @@ class __vpiSequenceDecl : public __vpiHandle {
 	    return vpip_make_iterator(formal_decls_.size(), args, true);
       }
       void add_formal(vpiHandle formal) { formal_decls_.push_back(formal); }
+      __vpiSequenceFormalDecl* last_formal() const
+      { return formal_decls_.empty() ? 0
+		: dynamic_cast<__vpiSequenceFormalDecl*>(formal_decls_.back()); }
 
     private:
       __vpiScope*parent_;
@@ -1932,6 +1946,65 @@ void compile_seq_formal_decl(char*name, int direction)
 		  owner, scope, name, direction, seq_full ? seq_full : ""));
       }
       delete[] name;
+}
+
+class seq_formal_type_resolv_t : public resolv_list_s {
+    public:
+      seq_formal_type_resolv_t(__vpiSequenceFormalDecl*formal, char*text)
+      : resolv_list_s(strdup("")), formal_(formal), text_(text) { }
+      ~seq_formal_type_resolv_t() override { delete[] text_; }
+
+      bool resolve(bool message_flag) override
+      {
+	    unsigned width = 0;
+	    bool missing = false;
+	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
+	    if (missing && !message_flag) return false;
+	    if (!spec) {
+		  yyerror("invalid .vpi_seq_formal_type metadata");
+		  compile_errors += 1;
+		  return true;
+	    }
+	    formal_->set_typespec(spec);
+	    return true;
+      }
+
+    private:
+      __vpiSequenceFormalDecl*formal_;
+      char*text_;
+};
+
+void compile_seq_formal_type(int kind, char*text)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      __vpiSequenceDecl*owner = nullptr;
+      if (scope) {
+	    for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+		  owner = dynamic_cast<__vpiSequenceDecl*>(scope->intern[idx]);
+		  if (owner) break;
+	    }
+      }
+      __vpiSequenceFormalDecl*formal = owner ? owner->last_formal() : nullptr;
+      if (!formal || (kind != 1 && kind != 2 && kind != 3)) {
+	    yyerror("invalid .vpi_seq_formal_type metadata");
+	    compile_errors += 1;
+	    delete[] text;
+	    return;
+      }
+      if (kind == 1) {
+	    if (!text || !*text) {
+		  yyerror("invalid .vpi_seq_formal_type metadata");
+		  compile_errors += 1;
+		  delete[] text;
+		  return;
+	    }
+	    resolv_submit(new seq_formal_type_resolv_t(formal, text));
+	    return;
+      }
+      static __vpiSequenceKindTypespec seq_spec(vpiSequenceTypespec);
+      static __vpiSequenceKindTypespec event_spec(vpiEventTypespec);
+      formal->set_typespec(kind == 2 ? &seq_spec : &event_spec);
+      delete[] text;
 }
 
 void compile_io_decl(long direction, char*name, char*formal)

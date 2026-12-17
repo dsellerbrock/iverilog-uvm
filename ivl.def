@@ -370,6 +370,8 @@ ivl_scope_sequence_decls
 ivl_scope_sequence_decl_name
 ivl_scope_sequence_decl_formal_count
 ivl_scope_sequence_decl_formal_name
+ivl_scope_sequence_decl_formal_kind
+ivl_scope_sequence_decl_formal_type
 ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn

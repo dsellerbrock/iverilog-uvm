@@ -170,6 +170,8 @@ EXTERN_C_START
 /* IEEE 1800 Annex M: package objects imported into the current scope. */
 #define vpiImport           726
 #define vpiDerivedClasses   727
+#define vpiSequenceTypespec 696
+#define vpiEventTypespec    698
 #define vpiIntegerTypespec  635
 #define vpiLongIntTypespec  625
 #define vpiByteTypespec     627

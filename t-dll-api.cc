@@ -3312,6 +3312,22 @@ extern "C" const char* ivl_scope_sequence_decl_formal_name(ivl_scope_t net,
       return net->net_->sequence_decl_formal_name(idx, formal_idx);
 }
 
+extern "C" int ivl_scope_sequence_decl_formal_kind(ivl_scope_t net,
+						  unsigned idx,
+						  unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_kind(idx, formal_idx);
+}
+
+extern "C" ivl_type_t ivl_scope_sequence_decl_formal_type(ivl_scope_t net,
+							  unsigned idx,
+							  unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_type(idx, formal_idx);
+}
+
 extern "C" const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx)
 {
       assert(net);

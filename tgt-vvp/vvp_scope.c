@@ -4569,6 +4569,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       }
 
 	/* Sequence declarations owned by this scope, for VPI. */
+      { struct vartype_buf_s seq_type_buf = { 0, 0, 0 };
       for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
 	    const char*name = ivl_scope_sequence_decl_name(net, idx);
 	    if (name && *name) {
@@ -4579,13 +4580,27 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 				; formal += 1) {
 			const char*fname =
 			      ivl_scope_sequence_decl_formal_name(net, idx, formal);
-			if (fname && *fname)
+			int kind = ivl_scope_sequence_decl_formal_kind(net, idx, formal);
+			ivl_type_t ftype = ivl_scope_sequence_decl_formal_type(net, idx, formal);
+			if (!fname || !*fname) continue;
+			fprintf(vvp_out,
+				  " .vpi_seq_formal_decl \"%s\" %d;\n",
+				  vvp_mangle_name(fname), 1);
+			if (kind == 1 && ftype) {
+			      seq_type_buf.len = 0;
+			      vartype_put_(&seq_type_buf, "");
+			      if (vartype_spec_(&seq_type_buf, ftype, true))
+				    fprintf(vvp_out,
+					      " .vpi_seq_formal_type 1 \"%s\";\n",
+					      seq_type_buf.text);
+			} else if (kind == 2 || kind == 3) {
 			      fprintf(vvp_out,
-				    " .vpi_seq_formal_decl \"%s\" %d;\n",
-				    vvp_mangle_name(fname), 1);
+				    " .vpi_seq_formal_type %d \"\";\n", kind);
+			}
 		  }
 	    }
       }
+      free(seq_type_buf.text); }
 
 	/* M12: modport declarations of an interface, for VPI —
 	   M12-6 appends each port as "name" direction pairs. */

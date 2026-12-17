@@ -461,6 +461,24 @@ void collect_module_parameter_declarations(Design*des, NetScope*scope,
       collect_scope_parameters(des, scope, module->parameters);
 }
 
+static void elaborate_sequence_formal_types_(Design*des, NetScope*scope,
+      const std::vector<std::vector<sva_sequence_formal_type_t> >&decls)
+{
+      for (size_t idx = 0; idx < decls.size(); idx += 1) {
+	    std::vector<int> kinds;
+	    std::vector<ivl_type_t> types;
+	    for (const sva_sequence_formal_type_t&ft : decls[idx]) {
+		  kinds.push_back(ft.kind);
+		  ivl_type_t type = 0;
+		  if (ft.kind == 1 && ft.type)
+			type = const_cast<data_type_t*>(ft.type)
+				     ->elaborate_type(des, scope);
+		  types.push_back(type);
+	    }
+	    scope->set_sequence_decl_formal_types(idx, kinds, types);
+      }
+}
+
 static void collect_scope_specparams(Design*des, NetScope*scope,
       const map<perm_string,LexicalScope::param_expr_t*>&specparams)
 {
@@ -5580,6 +5598,8 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
       for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
 	    scope->add_sequence_decl(sva_sequence_decls[idx],
 				     sva_sequence_decl_formals[idx]);
+      elaborate_sequence_formal_types_(des, scope,
+				       sva_sequence_decl_formal_types);
 
       for (std::map<perm_string,PLet*>::const_iterator lt = lets.begin()
 		 ; lt != lets.end() ; ++ lt)
@@ -5689,6 +5709,8 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 	// Type parameter overrides are now installed. Check restricted types
 	// before elaborating declarations that use those parameters.
       validate_module_type_parameter_restrictions_(des, this, scope);
+      elaborate_sequence_formal_types_(des, scope,
+				       sva_sequence_decl_formal_types);
 
       elaborate_scope_enumerations(des, scope, enum_sets);
 
