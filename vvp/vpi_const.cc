@@ -875,8 +875,7 @@ class param_vartype_resolv_t : public resolv_list_s {
 	    bool missing = false;
 	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
 	    if (missing && !message_flag) return false;
-	    if (!param || !spec || param->typespec
-		|| width != param->bits.size()) {
+	    if (!param || !spec || param->typespec) {
 		  yyerror("invalid .vpi_param_vartype metadata");
 		  compile_errors += 1;
 		  return true;
