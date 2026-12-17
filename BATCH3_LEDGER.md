@@ -1,6 +1,6 @@
 # Batch 3: Freebuff compiler fixes
 
-Progress: **18 of 50 verified**.
+Progress: **19 of 50 verified**.
 
 ## Ledger
 
@@ -24,6 +24,7 @@ Progress: **18 of 50 verified**.
 | 16 | #3574 | `4e8c55b19` | Expose element typespec for packed arrays | verified; new #3574 packed-array `vpiElemTypespec` regression plus nearby VPI typespec tests pass (8/8 legacy VPI, 26/26 JSON; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50136583413` green on fix commit |
 | 17 | #3593 | `698f7a16a` | Support vpiAssertionLock and vpiAssertionUnlock | verified; new #3593 lock/unlock behavioral regression plus nearby assertion-control tests pass (16/16 JSON, 4/4 legacy VPI; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50141208545` green on fix commit |
 | 18 | #4102 | `83270a02d` | Expose declared typespecs on sequence formals | verified; new #4102 sequence-formal typespec regression plus nearby sequence/property/typedef tests pass (22/22 JSON, 10/10 legacy VPI; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50148788692` green on fix commit |
+| 19 | #4101 | `ba89367c5` | Report sequence formal directions | verified; new #4101 sequence-formal direction/identity regression plus nearby sequence/property/typedef tests pass (24/24 JSON, 12/12 legacy VPI; `-g2017`/`-g2023`); `ci/check-def-exports.py` passes; Fast Linux run `50153947345` green on fix commit |
 
 ## Skipped
 
@@ -47,3 +48,4 @@ Fixes #3570
 Fixes #3574
 Fixes #3593
 Fixes #4102
+Fixes #4101
