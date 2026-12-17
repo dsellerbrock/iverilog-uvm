@@ -5525,6 +5525,21 @@ PLI_INT32 vpip_assertion_control(PLI_INT32 ctl, PLI_INT32 atype,
       return assert_ctl_rules.size() > first;
 }
 
+/* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionLock, assertion) and
+   vpi_control(vpiAssertionUnlock, assertion) lock or unlock one assertion
+   statement. While locked, every other control except reset/end is ignored. */
+PLI_INT32 vpip_assertion_lock_control(PLI_INT32 operation, vpiHandle handle)
+{
+      __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
+      if (!obj) {
+	    vpi_printf("VPI error: vpi_control(%d) needs an assertion handle.\n",
+		       (int)operation);
+	    return 0;
+      }
+      obj->apply_control(operation == vpiAssertionLock ? 1 : 2, true);
+      return 1;
+}
+
 /* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisablePassAction,
    assertion), vpiAssertionEnablePassAction, vpiAssertionDisableFailAction,
    and vpiAssertionEnableFailAction apply to one exact assertion statement

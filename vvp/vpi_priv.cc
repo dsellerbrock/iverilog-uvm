@@ -3410,6 +3410,11 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  case vpiAssertionSysDisableVacuousAction:
 	    return vpip_assertion_sys_control(operation, va_arg(ap, vpiHandle));
 
+	/* 39.5.2 lock/unlock controls. */
+	  case vpiAssertionLock:
+	  case vpiAssertionUnlock:
+	    return vpip_assertion_lock_control(operation, va_arg(ap, vpiHandle));
+
 	/* 39.5.2 pass/fail action controls. */
 	  case vpiAssertionDisablePassAction:
 	  case vpiAssertionEnablePassAction:

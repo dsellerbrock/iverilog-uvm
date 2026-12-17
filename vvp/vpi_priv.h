@@ -498,6 +498,8 @@ extern PLI_INT32 vpip_assertion_exact_control(PLI_INT32 operation,
 extern PLI_INT32 vpip_assertion_sys_control(PLI_INT32 operation,
 					    vpiHandle scope);
 extern PLI_INT32 vpip_assertion_enable_control(vpiHandle assertion, bool enable);
+extern PLI_INT32 vpip_assertion_lock_control(PLI_INT32 operation,
+					     vpiHandle assertion);
 /* IEEE 1800-2023 16.14.6 procedural concurrent assertions: a pending
    instance sits on the deferred assertion queue with this bit in its source
    id; the rest is the front end's procedural assertion id. The bit sits
