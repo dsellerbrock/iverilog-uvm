@@ -1,7 +1,7 @@
 {
     "type"   : "normal",
     "source" : "sv_implicit_named_parameter.v",
-    "iverilog-args" : [ "-g2012" ],
+    "iverilog-args" : [ "-g2012", "-gcommercial-unsafe" ],
     "vlog95" : {
         "type" : "NI"
     }
