@@ -1543,8 +1543,11 @@ static void emit_force_conn_(ivl_statement_t stmt)
       if (expose_force_rhs) {
 	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
 	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
-      } else if (lval_ok && has_rval)
+      } else if (lval_ok && has_rval) {
 	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
+	    if (!rval && type == IVL_ST_FORCE)
+		  rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
+      }
       if ((lval_ok && (!has_rval || rval)) || (expose_force_rhs && rval)) {
 	    fprintf(vvp_out, "    .vpi_force_conn FR_%p, %" PRIu64 ", %u",
 		    stmt, vpi_stmt_id_(stmt), lval_ok ? nlval : 0);
