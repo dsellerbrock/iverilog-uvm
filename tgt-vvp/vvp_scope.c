@@ -4859,6 +4859,13 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			break;
 		  }
 	    }
+
+	    ivl_type_t decl_type = ivl_parameter_declared_type(par);
+	    param_type_buf.len = 0;
+	    vartype_put_(&param_type_buf, "");
+	    if (decl_type && vartype_spec_(&param_type_buf, decl_type, true))
+		  fprintf(vvp_out, " .vpi_param_vartype P_%p, \"%s\";\n",
+			  par, param_type_buf.text);
       }
       free(param_type_buf.text);
 

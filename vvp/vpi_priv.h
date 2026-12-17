@@ -272,6 +272,8 @@ extern vpiHandle vpip_iterate_interconnect_indices(vpiHandle obj);
 
 /* Build runtime handles for built-in scalar and packed vector typespecs. */
 extern vpiHandle vpip_make_builtin_typespec(int type_code);
+extern vpiHandle vpip_parse_vartype_text(const char* text, unsigned* width,
+						 bool* missing);
 extern vpiHandle vpip_make_vector_typespec(int type_code, int left, int right,
                                            bool signed_flag);
 

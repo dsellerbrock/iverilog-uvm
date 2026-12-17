@@ -719,6 +719,17 @@ class vartype_resolv_t : public resolv_list_s {
       char*text_;
 };
 
+vpiHandle vpip_parse_vartype_text(const char* text, unsigned* width,
+						 bool* missing)
+{
+      const char* cp = text;
+      *width = 0;
+      *missing = false;
+      vpiHandle spec = parse_vartype(cp, *width, *missing);
+      if (!spec || *cp) return 0;
+      return spec;
+}
+
 void compile_vartype(char*label, char*text)
 {
       resolv_submit(new vartype_resolv_t(label, text));

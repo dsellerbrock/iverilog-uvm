@@ -248,6 +248,7 @@ ivl_nexus_ptr_sig
 ivl_nexus_ptr_switch
 
 ivl_parameter_assign_expr
+ivl_parameter_declared_type
 ivl_parameter_default_expr
 ivl_parameter_basename
 ivl_parameter_expr

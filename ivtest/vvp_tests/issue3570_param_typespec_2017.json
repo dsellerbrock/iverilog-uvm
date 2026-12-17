@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3570_param_typespec.sv",
+  "iverilog-args": ["-g2017"],
+  "vpi-modules": ["issue3570_param_typespec_2017"],
+  "vpi-sources": ["vpi/issue3570_param_typespec.c"],
+  "output-contains": ["PASSED"]
+}

@@ -418,6 +418,7 @@ extern void compile_vpi_lookup(vpiHandle *objref, char*label);
    its reference and data terms in that order, its limits, and its
    notifier. A null sig is the absent data term of a one-signal check. */
 extern void compile_param_storage(char*label, char*var);
+extern void compile_param_vartype(char*label, char*text);
   /* .pathexpr: the delay expressions of source idx of a .modpath. */
 extern void compile_pathexpr(char*label, unsigned idx,
 			     std::vector<char*>&exprs);
