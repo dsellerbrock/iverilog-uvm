@@ -1231,7 +1231,7 @@ static void draw_property_vec4(ivl_expr_t expr)
 			  draw_eval_expr_into_integer(idx_expr, 3);
 		    fprintf(vvp_out, "    %%prop/obj %u, 0; eval_queue_property\n", pidx);
 		    fprintf(vvp_out, "    %%load/qo/v %u;\n", ivl_expr_width(expr));
-		    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+		    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			  fprintf(vvp_out, "    %%cast2;\n");
 		    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 	      } else if (darray_indexed && idx_word) {
@@ -1461,7 +1461,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 	    unsigned load_wid = fixed_type
 		  ? ivl_type_packed_width(ivl_type_element(fixed_type)) : wid;
 	    fprintf(vvp_out, "    %%load/qo/v %u;\n", load_wid);
-	    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+	    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 		  fprintf(vvp_out, "    %%cast2;\n");
 	    return;
       }
@@ -1502,7 +1502,7 @@ static void draw_select_vec4(ivl_expr_t expr)
 		  draw_eval_expr_into_integer(base, 3);
 		  fprintf(vvp_out, "    %%load/qo/v %u; fixed container slot element\n",
 		          wid);
-		  if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+		  if (ivl_expr_value(expr) == IVL_VT_BOOL)
 			fprintf(vvp_out, "    %%cast2;\n");
 		  return;
 	    }
@@ -1545,7 +1545,7 @@ static void draw_select_vec4(ivl_expr_t expr)
             }
 	    draw_eval_expr_into_integer(base, 3);
 	    fprintf(vvp_out, "    %%load/dar/vec4 v%p_0;\n", sig);
-	    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+	    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 		  fprintf(vvp_out, "    %%cast2;\n");
 
 	    return;
@@ -1985,7 +1985,7 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
       if (strcmp(ivl_expr_name(expr), "$ivl_queue$captured_select") == 0) {
 	    draw_captured_queue_index_(expr);
 	    fprintf(vvp_out, "    %%load/qo/v %u;\n", ivl_expr_width(expr));
-	    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+	    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 		  fprintf(vvp_out, "    %%cast2;\n");
 	    return;
       }
@@ -1998,7 +1998,7 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 	    fprintf(vvp_out, "    %%sub;\n");
 	    fprintf(vvp_out, "    %%ix/vec4 3;\n");
 	    fprintf(vvp_out, "    %%load/qo/v %u;\n", ivl_expr_width(expr));
-	    if (ivl_expr_value(expr) == IVL_VT_BOOL && !ivl_expr_signed(expr))
+	    if (ivl_expr_value(expr) == IVL_VT_BOOL)
 		  fprintf(vvp_out, "    %%cast2;\n");
 	    return;
       }

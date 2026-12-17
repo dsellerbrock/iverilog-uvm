@@ -8,10 +8,10 @@ module test;
 
   initial begin
     x = d[1];
-    if (x === 8'h00) begin
+    if (x === 8'hxx) begin
       $display("PASSED");
     end else begin
-      $display("FAILED. Expected 00000000, got %b", x);
+      $display("FAILED. Expected xxxxxxxx, got %b", x);
     end
   end
 
