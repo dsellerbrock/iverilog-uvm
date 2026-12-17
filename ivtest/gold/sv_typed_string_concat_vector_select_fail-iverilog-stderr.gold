@@ -1,5 +1,5 @@
-ivltests/sv_typed_string_concat_vector_select_fail.v:33: error: A selected string character has byte type and cannot be the receiver of string method `len'.
-ivltests/sv_typed_string_concat_vector_select_fail.v:34: error: A selected string character has byte type and cannot be the receiver of a string method.
-ivltests/sv_typed_string_concat_vector_select_fail.v:35: error: A selected string character has byte type and cannot be the receiver of string method `len'.
-ivltests/sv_typed_string_concat_vector_select_fail.v:37: error: A selected string character has byte type and cannot be the receiver of string method `len'.
+ivltests/sv_typed_string_concat_vector_select_fail.v:32: error: A selected string character has byte type and cannot be the receiver of string method `len'.
+ivltests/sv_typed_string_concat_vector_select_fail.v:33: error: A selected string character has byte type and cannot be the receiver of a string method.
+ivltests/sv_typed_string_concat_vector_select_fail.v:34: error: A selected string character has byte type and cannot be the receiver of string method `len'.
+ivltests/sv_typed_string_concat_vector_select_fail.v:36: error: A selected string character has byte type and cannot be the receiver of string method `len'.
 4 error(s) during elaboration.
