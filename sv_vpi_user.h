@@ -164,6 +164,7 @@ EXTERN_C_START
 /********* One-to-One ***********/
 #define vpiExtends          677
 #define vpiBaseTypespec     703
+#define vpiElemTypespec     704
 /* IEEE 1800 Annex M: VPI iteration over explicitly declared typedefs. */
 #define vpiTypedef          725
 /* IEEE 1800 Annex M: package objects imported into the current scope. */

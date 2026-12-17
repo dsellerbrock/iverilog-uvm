@@ -268,8 +268,10 @@ void enum_delete(vpiHandle item)
  * types. A plain vector member has a vpiLogicTypespec or vpiBitTypespec.
  */
 struct __vpiVectorTypespec : public __vpiHandle {
-      __vpiVectorTypespec(int code, int left, int right, bool signed_flag)
-      : code_(code), left_(left), right_(right), signed_(signed_flag) { }
+      __vpiVectorTypespec(int code, int left, int right, bool signed_flag,
+			  vpiHandle element = 0)
+      : code_(code), left_(left), right_(right), signed_(signed_flag),
+	element_(element) { }
       int get_type_code(void) const override { return code_; }
       char* vpi_get_str(int code) override
       { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
@@ -278,6 +280,7 @@ struct __vpiVectorTypespec : public __vpiHandle {
 	    switch (code) {
 		case vpiLeftRange: return new __vpiDecConst(left_);
 		case vpiRightRange: return new __vpiDecConst(right_);
+		case vpiElemTypespec: return element_;
 		default: return 0;
 	    }
       }
@@ -302,6 +305,7 @@ struct __vpiVectorTypespec : public __vpiHandle {
     private:
       int code_, left_, right_;
       bool signed_;
+      vpiHandle element_;
 };
 
 class __vpiBuiltinTypespec : public __vpiHandle {
@@ -562,18 +566,63 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		++cp;
 		bool signed_flag = *cp == 's';
 		if (signed_flag) ++cp;
-		long long left = strtoll(cp, &end, 10);
-		if (end == cp || *end != ':' || left < INT_MIN || left > INT_MAX)
-		      return 0;
-		cp = end + 1;
-		long long right = strtoll(cp, &end, 10);
-		if (end == cp || right < INT_MIN || right > INT_MAX)
-		      return 0;
-		long long size = llabs(left - right) + 1;
-		if (size > INT_MAX) return 0;
-		cp = end;
-		width = size;
-		return new __vpiVectorTypespec(code, left, right, signed_flag);
+		std::vector<std::pair<int, int> > ranges;
+		do {
+		      long long left = strtoll(cp, &end, 10);
+		      if (end == cp || *end != ':' || left < INT_MIN || left > INT_MAX)
+			return 0;
+		      cp = end + 1;
+		      long long right = strtoll(cp, &end, 10);
+		      if (end == cp || right < INT_MIN || right > INT_MAX)
+			return 0;
+		      cp = end;
+		      ranges.push_back(std::make_pair(static_cast<int>(left),
+					      static_cast<int>(right)));
+		} while (*cp == '|' && ++cp);
+		if (ranges.size() == 1) {
+		      long long size = llabs(static_cast<long long>(ranges[0].first)
+				     - ranges[0].second) + 1;
+		      if (size > INT_MAX) return 0;
+		      width = size;
+		      return new __vpiVectorTypespec(code, ranges[0].first,
+					     ranges[0].second, signed_flag);
+		}
+		unsigned long long total = 1;
+		for (const auto& range : ranges) {
+		      unsigned long long size = llabs(
+			    static_cast<long long>(range.first) - range.second) + 1;
+		      if (total > static_cast<unsigned long long>(INT_MAX) / size)
+			return 0;
+		      total *= size;
+		}
+		width = total;
+		struct build_s {
+		      static vpiHandle make(int code,
+				    const std::vector<std::pair<int, int> >& ranges,
+				    size_t start, bool signed_flag)
+		      {
+			    unsigned long long size = llabs(
+				  static_cast<long long>(ranges[start].first)
+				  - ranges[start].second) + 1;
+			    if (start + 1 == ranges.size())
+				  return new __vpiVectorTypespec(code,
+						ranges[start].first,
+						ranges[start].second,
+						signed_flag);
+			    for (size_t idx = start + 1; idx < ranges.size(); idx += 1) {
+				  unsigned long long dim = llabs(
+						static_cast<long long>(ranges[idx].first)
+						- ranges[idx].second) + 1;
+				  size *= dim;
+			    }
+			    vpiHandle elem = make(code, ranges, start + 1,
+						  signed_flag);
+			    return new __vpiVectorTypespec(code,
+						  static_cast<int>(size) - 1, 0,
+						  signed_flag, elem);
+		      }
+		};
+		return build_s::make(code, ranges, 0, signed_flag);
 	  }
 	  case 'E': {
 		unsigned long size = strtoul(cp+1, &end, 10);

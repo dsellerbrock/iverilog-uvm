@@ -781,7 +781,10 @@ static int type_has_vartype_(ivl_type_t type)
          struct/union typespec for an array of class handles. */
       return type && ivl_type_base(type) != IVL_VT_CLASS
           && (ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
-              ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
+              ivl_type_typedef_vpi_type(type) == vpiTimeTypespec ||
+              (ivl_type_packed_dimensions(type) > 1
+               && (ivl_type_base(type) == IVL_VT_LOGIC
+                   || ivl_type_base(type) == IVL_VT_BOOL)));
 }
 
 static void note_signal_vartype_rec_(ivl_signal_t sig, ivl_type_t type,
@@ -987,23 +990,23 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 	    return width;
       }
 
-	/* Any other packed type is a vector; several packed dimensions
-	   collapse to one (IEEE 1800-2023 21.7.5). */
-      switch (ivl_type_packed_dimensions(type)) {
-	  case 0:
-	    snprintf(tmp, sizeof tmp, "0:0");
-	    break;
-	  case 1:
-	    snprintf(tmp, sizeof tmp, "%d:%d", ivl_type_packed_msb(type, 0),
-	             ivl_type_packed_lsb(type, 0));
-	    break;
-	  default:
-	    snprintf(tmp, sizeof tmp, "%u:0", ivl_type_packed_width(type) - 1);
-	    break;
-      }
+	/* Any other packed type is a vector. Preserve each declared packed
+	   dimension so vpiElemTypespec can remove the leftmost range. */
       vartype_put_(buf, ivl_type_base(type) == IVL_VT_BOOL ? "B" : "V");
       if (ivl_type_signed(type)) vartype_put_(buf, "s");
-      vartype_put_(buf, tmp);
+      { unsigned dims = ivl_type_packed_dimensions(type);
+	if (dims == 0) {
+	      vartype_put_(buf, "0:0");
+	} else {
+	      for (unsigned idx = 0; idx < dims; idx += 1) {
+		    if (idx) vartype_put_(buf, "|");
+		    snprintf(tmp, sizeof tmp, "%d:%d",
+			     ivl_type_packed_msb(type, idx),
+			     ivl_type_packed_lsb(type, idx));
+		    vartype_put_(buf, tmp);
+	      }
+	}
+      }
       return ivl_type_packed_width(type);
 }
 
