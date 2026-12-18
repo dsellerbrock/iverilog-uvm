@@ -3519,7 +3519,8 @@ struct trireg_feedback_resolv_s : public resolv_list_s {
 };
 
 void compile_trireg(char*label, unsigned wid, unsigned charge, unsigned mode,
-		    vvp_time64_t decay, unsigned argc, struct symb_s*argv)
+		    vvp_time64_t decay, vvp_time64_t rise, vvp_time64_t fall,
+		    unsigned argc, struct symb_s*argv)
 {
       unsigned need = 1 + ((mode & 2) ? 1 : 0) + ((mode & 4) ? 1 : 0);
       if (argc != need || wid == 0 || mode > 7 || (mode & 3) == 3
@@ -3533,7 +3534,7 @@ void compile_trireg(char*label, unsigned wid, unsigned charge, unsigned mode,
 
       vvp_net_t*net = new vvp_net_t;
       net->fun = new vvp_fun_trireg(net, wid, charge, (mode & 3) != 0, decay,
-				    (mode & 4) != 0);
+				    rise, fall, (mode & 4) != 0);
       define_functor_symbol(label, net);
 
       unsigned arg = 0;

@@ -1060,14 +1060,14 @@ void EOC_cleanup_drivers(void)
  * Draw the charge storage between the resolved drivers INPUT and the net,
  * or the tran island port of the net when ISLAND_PORT is not nil:
  *
- *    L_<cap>  .delay <wid> (rise,fall,min) <input>;    with rise/fall delays
- *    TR_<nex> .trireg <wid>, <charge>, <mode>, <decay>, <input>
- *                     [, <decay net>] [, <island port>];
+ *    L_<cap>  .delay <wid> (rise,fall,min) <input>;    with dynamic delays
+ *    TR_<nex> .trireg <wid>, <charge>, <mode>, <decay>, <rise>, <fall>,
+ *                     <input> [, <decay net>] [, <island port>];
  *
- * The rise and fall delays apply to what the drivers put on the net. The
- * delay to x, and for the drivers going off, is the smaller of the two,
- * as for any net with two delays. The third declaration delay is not a
- * turn-off delay but the charge decay time (IEEE 1800-2023 28.16.2).
+ * Constant rise and fall delays live in the charge storage functor so a
+ * driver turning off becomes capacitive at once, without a delayed
+ * transition to HiZ (IEEE 1800-2023 28.16.2). A dynamic delay still uses
+ * the .delay functor. The third declaration delay is the charge decay time.
  */
 static char* draw_trireg(ivl_nexus_t nex, ivl_net_logic_t cap,
 			 const char*input, const char*island_port)
@@ -1080,21 +1080,14 @@ static char* draw_trireg(ivl_nexus_t nex, ivl_net_logic_t cap,
       char result[64];
       unsigned mode = 0;
       uint64_t decay_val = 0;
+      uint64_t rise_val = 0, fall_val = 0;
       const char*decay_net = 0;
 
       snprintf(dly_label, sizeof dly_label, "L_%p", cap);
       if (rise && number_is_immediate(rise, 64, 0)
-	  && number_is_immediate(fall, 64, 0)) {
-	    uint64_t rise_val = get_number_immediate64(rise);
-	    uint64_t fall_val = get_number_immediate64(fall);
-	    if (rise_val != 0 || fall_val != 0) {
-		  fprintf(vvp_out, "%s .delay%s %u "
-			  "(%" PRIu64 ",%" PRIu64 ",%" PRIu64 ") %s;\n",
-			  dly_label, wid > 1 ? "/v" : "", wid,
-			  rise_val, fall_val,
-			  rise_val < fall_val ? rise_val : fall_val, input);
-		  input = dly_label;
-	    }
+	  && fall && number_is_immediate(fall, 64, 0)) {
+	    rise_val = get_number_immediate64(rise);
+	    fall_val = get_number_immediate64(fall);
       } else if (rise) {
 	      /* Without a decay expression draw_delay makes a two-delay
 		 .delay, which takes the smaller one at run time. */
@@ -1114,8 +1107,10 @@ static char* draw_trireg(ivl_nexus_t nex, ivl_net_logic_t cap,
       if (island_port)
 	    mode |= 4;
 
-      fprintf(vvp_out, "TR_%p .trireg %u, %u, %u, %" PRIu64 ", %s",
-	      nex, wid, (unsigned)ivl_logic_drive0(cap), mode, decay_val, input);
+      fprintf(vvp_out, "TR_%p .trireg %u, %u, %u, %" PRIu64 ", %" PRIu64
+	      ", %" PRIu64 ", %s",
+	      nex, wid, (unsigned)ivl_logic_drive0(cap), mode, decay_val,
+	      rise_val, fall_val, input);
       if (decay_net)
 	    fprintf(vvp_out, ", %s", decay_net);
       if (island_port)

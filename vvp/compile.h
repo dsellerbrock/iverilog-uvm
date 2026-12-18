@@ -184,6 +184,7 @@ extern void compile_resolver(char*label, char*type,
  */
 extern void compile_trireg(char*label, unsigned wid, unsigned charge,
 			   unsigned mode, vvp_time64_t decay,
+			   vvp_time64_t rise, vvp_time64_t fall,
 			   unsigned argc, struct symb_s*argv);
 
 extern void compile_concat(char*label, unsigned w0, unsigned w1,

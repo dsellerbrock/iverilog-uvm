@@ -469,16 +469,18 @@ statement
 		}
 
   /* The charge storage of a trireg net:
-       <label> .trireg <width>, <charge>, <mode>, <decay>, <symbols> ;
+       <label> .trireg <width>, <charge>, <mode>, <decay>, <rise>, <fall>,
+               <symbols> ;
      <charge> is the strength (1 small, 2 medium, 4 large). <mode> bit 0:
      <decay> is the charge decay time; bit 1: the decay time comes from
      a net, the symbol after the input; bit 2: the last symbol is the
-     tran island port of the net. The first symbol is the resolved
+     tran island port of the net. Constant <rise> and <fall> delays are
+     applied inside the charge storage. The first symbol is the resolved
      drivers of the net. */
 
-	| T_LABEL K_TRIREG T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' symbols ';'
-		{ struct symbv_s obj = $11;
-		  compile_trireg($1, $3, $5, $7, $9, obj.cnt, obj.vect);
+	| T_LABEL K_TRIREG T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' symbols ';'
+		{ struct symbv_s obj = $15;
+		  compile_trireg($1, $3, $5, $7, $9, $11, $13, obj.cnt, obj.vect);
 		}
 
   /* Part select statements take a single netlist input, and numbers

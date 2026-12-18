@@ -531,10 +531,13 @@ resolv_trior::~resolv_trior()
  */
 vvp_fun_trireg::vvp_fun_trireg(vvp_net_t*net, unsigned wid, unsigned charge,
 			       bool has_decay, vvp_time64_t decay,
+			       vvp_time64_t rise, vvp_time64_t fall,
 			       bool has_feedback)
 : net_(net), wid_(wid), charge_(charge), has_decay_(has_decay), decay_(decay),
-  has_feedback_(has_feedback), store_(wid, BIT4_X), hold_(wid, false),
-  gen_(wid, 0)
+  rise_(rise), fall_(fall), has_delays_(rise != 0 || fall != 0),
+  has_feedback_(has_feedback), drv_(wid), store_(wid, BIT4_X),
+  hold_(wid, false), gen_(wid, 0), drive_gen_(wid, 0),
+  drive_pending_(wid, false), drive_target_(wid)
 {
 	// A decay time from a net is in the time units of the scope, as
 	// for a .delay with net inputs.
@@ -560,6 +563,14 @@ struct trireg_decay_event : public vvp_gen_event_s {
       vvp_fun_trireg*fun;
       std::vector<std::pair<unsigned,unsigned> > bits;
       void run_run() override { fun->decay(bits); }
+};
+
+struct trireg_drive_event : public vvp_gen_event_s {
+      vvp_fun_trireg*fun;
+      unsigned bit;
+      unsigned gen;
+      vvp_scalar_t target;
+      void run_run() override { fun->drive(bit, gen, target); }
 };
 }
 
@@ -589,11 +600,82 @@ void vvp_fun_trireg::recv_real(vvp_net_ptr_t port, double bit, vvp_context_t)
       decay_ = (vvp_time64_t) (bit * round_ + 0.5) * scale_;
 }
 
+vvp_time64_t vvp_fun_trireg::drive_delay_(const vvp_scalar_t&from,
+					    const vvp_scalar_t&to) const
+{
+      vvp_bit4_t a = from.value();
+      vvp_bit4_t b = to.value();
+      if (a == b)
+	    return 0;
+      if ((a == BIT4_Z || a == BIT4_0) && b == BIT4_1)
+	    return rise_;
+      if ((a == BIT4_Z || a == BIT4_1) && b == BIT4_0)
+	    return fall_;
+      return rise_ < fall_ ? rise_ : fall_;
+}
+
+void vvp_fun_trireg::drive_(unsigned idx, const vvp_scalar_t&to)
+{
+      drive_pending_[idx] = false;
+      drive_gen_[idx] += 1;
+      if (drv_.value(idx).eeq(to))
+	    return;
+      drv_.set_bit(idx, to);
+      if (!to.is_hiz())
+	    store_.set_bit(idx, to.value());
+      update_();
+}
+
+void vvp_fun_trireg::drive(unsigned bit, unsigned gen,
+			   const vvp_scalar_t&val)
+{
+      if (bit >= wid_ || !drive_pending_[bit] || drive_gen_[bit] != gen)
+	    return;
+      drive_(bit, val);
+}
+
 void vvp_fun_trireg::recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit)
 {
       if (port.port() > 1)
 	    return;
       assert(bit.size() == wid_);
+
+      if (port.port() == 0 && has_delays_) {
+	    for (unsigned idx = 0 ; idx < wid_ ; idx += 1) {
+		  vvp_scalar_t from = drv_.value(idx);
+		  vvp_scalar_t to = bit.value(idx);
+		  if (to.is_hiz()) {
+			  // A driver turning off leaves a capacitive value at once;
+			  // the value itself does not change (28.16.2).
+			  drive_(idx, to);
+			  continue;
+		  }
+		  if (from.eeq(to)) {
+			  // Returned to the driven value before a pending change.
+			  drive_pending_[idx] = false;
+			  drive_gen_[idx] += 1;
+			  continue;
+		  }
+		  if (drive_pending_[idx] && drive_target_[idx].eeq(to)) {
+			  continue;
+		  }
+		  vvp_time64_t delay = drive_delay_(from, to);
+		  if (delay == 0) {
+			  drive_(idx, to);
+			  continue;
+		  }
+		  drive_pending_[idx] = true;
+		  drive_target_[idx] = to;
+		  drive_gen_[idx] += 1;
+		  trireg_drive_event*ev = new trireg_drive_event;
+		  ev->fun = this;
+		  ev->bit = idx;
+		  ev->gen = drive_gen_[idx];
+		  ev->target = to;
+		  schedule_generic(ev, delay, false, true, true);
+	    }
+	    return;
+      }
 
       (port.port() == 0 ? drv_ : fb_) = bit;
 
