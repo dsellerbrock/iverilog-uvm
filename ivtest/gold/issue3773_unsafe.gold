@@ -1,0 +1,6 @@
+ivltests/issue3773_checks.v:14: warning: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:18: warning: Package `p' refers to compilation-unit value `clk' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:18: warning: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:22: warning: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:10: warning: Package `p' instantiates compilation-unit checker `UnitChecker' (IEEE 1800-2017/2023 26.2).
+PASSED

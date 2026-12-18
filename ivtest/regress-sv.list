@@ -7500,3 +7500,7 @@ issue3401_libmap_incdir_2023 normal,-g2023,-s,top,--libmap=ivltests/issue3401/li
 
 issue3620_block_events_2017 normal,-g2017,-s,issue3620_block_events ivltests
 issue3620_block_events_2023 normal,-g2023,-s,issue3620_block_events ivltests
+issue3773_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3773_ce-iverilog-stderr.gold
+issue3773_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold
+issue3773_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3773_ce-iverilog-stderr.gold
+issue3773_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold

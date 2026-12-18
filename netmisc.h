@@ -176,6 +176,12 @@ extern bool symbol_search(const LineInfo *li, Design *des, NetScope *scope,
 			  const pform_scoped_name_t &path, unsigned lexical_pos,
 			  struct symbol_search_results*res);
 
+// Report one package reference to a compilation-unit value. Returns true
+// only for the first report of the same source reference. Both parser
+// declaration checks and elaboration use this entry point.
+extern bool report_package_unit_value(const LineInfo&loc,
+				      perm_string package, perm_string name);
+
 // Call when consuming a value binding. Keep the original use scope even
 // when a qualifier changes the lookup scope.
 extern void check_package_unit_value(Design*des, const LineInfo&loc,
