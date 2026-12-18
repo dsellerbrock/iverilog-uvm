@@ -14691,6 +14691,7 @@ struct sva_capture_ctx_t {
       bool action = false;      // cloning an action block: name `src'
       bool modified = false;    // an action block assigns a saved value
       bool call_reads = false;  // a match-item call reads a saved value
+      bool rewrote = false;     // a static block variable was qualified
       std::vector<sva_proc_capture_t> caps;
       std::map<perm_string,unsigned> by_var;
 };
@@ -14768,6 +14769,64 @@ static unsigned sva_capture_add_(sva_capture_ctx_t&ctx, PExpr*source)
       return j;
 }
 
+/* A static variable declared in a procedure block belongs to that block
+   scope. The synthesized checker lives in the enclosing module, so qualify
+   the reference with the block's hierarchical path. */
+static PExpr* sva_capture_static_block_ident_(sva_capture_ctx_t&ctx,
+					      PEIdent*id)
+{
+      if (id->path().package || id->path().name.size() != 1)
+	    return nullptr;
+      const name_component_t&base = id->path().name.front();
+      LexicalScope*decl_scope = nullptr;
+      for (LexicalScope*sc = ctx.scope ; sc ; sc = sc->parent_scope()) {
+	    if (dynamic_cast<const Module*>(sc))
+		  break;
+	    if (!dynamic_cast<PBlock*>(sc)
+		&& !dynamic_cast<PTaskFunc*>(sc))
+		  continue;
+	    if (sc->wires.find(base.name) != sc->wires.end()) {
+		  decl_scope = sc;
+		  break;
+	    }
+      }
+      if (!decl_scope)
+	    return nullptr;
+
+      std::vector<perm_string> parts;
+      for (LexicalScope*sc = decl_scope ; sc ; sc = sc->parent_scope()) {
+	    if (dynamic_cast<const Module*>(sc))
+		  break;
+	    perm_string name;
+	    if (PBlock*block = dynamic_cast<PBlock*>(sc))
+		  name = block->pscope_name();
+	    else if (PTaskFunc*subroutine = dynamic_cast<PTaskFunc*>(sc))
+		  name = subroutine->pscope_name();
+	    if (!name.nil())
+		  parts.push_back(name);
+      }
+      if (parts.empty())
+	    return nullptr;
+
+      pform_name_t path;
+      for (std::vector<perm_string>::reverse_iterator cur = parts.rbegin();
+	   cur != parts.rend(); ++cur)
+	    path.push_back(name_component_t(*cur));
+      name_component_t comp(base.name);
+      for (const index_component_t&ix : base.index) {
+	    index_component_t copy;
+	    copy.sel = ix.sel;
+	    copy.msb = ix.msb;
+	    copy.lsb = ix.lsb;
+	    comp.index.push_back(copy);
+      }
+      path.push_back(comp);
+      ctx.rewrote = true;
+      PEIdent*out = new PEIdent(path, id->lexical_pos());
+      out->set_line(*id);
+      return out;
+}
+
 /* Replace a saved expression, or return null to clone e normally. */
 static PExpr* sva_capture_intercept_(PExpr*e,
 				     const std::map<perm_string,PExpr*>*subst)
@@ -14778,7 +14837,12 @@ static PExpr* sva_capture_intercept_(PExpr*e,
 		  return nullptr;
 	    const name_component_t&base = id->path().name.front();
 	    const PWire*wire = sva_capture_auto_wire_(ctx.scope, base.name);
-	    if (!wire || !wire->data_type()) return nullptr;
+	    if (!wire || !wire->data_type()) {
+		  if (PExpr*qualified =
+			sva_capture_static_block_ident_(ctx, id))
+			return qualified;
+		  return nullptr;
+	    }
 	    unsigned j;
 	    std::map<perm_string,unsigned>::iterator it = ctx.by_var.find(base.name);
 	    if (it == ctx.by_var.end()) {
@@ -46150,7 +46214,7 @@ Statement* pform_sva_release_assertion(bool procedural)
 	    actions_ok &= (cpass = sva_clone_stmt_(pass_stmt)) != nullptr;
       sva_capture_ctx_ = nullptr;
       bool action_caps = ctx.caps.size() > prop_caps || ctx.call_reads;
-      if (prop_caps == 0 && !action_caps) {
+      if (prop_caps == 0 && !action_caps && !ctx.rewrote) {
 	      /* Nothing saved: lower the assertion as written. */
 	    pform_sva_destroy_property(cprop);
 	    delete cfail;
