@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue3591_assertion_reset.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue3591_assertion_reset_2023"],
+  "vpi-sources": ["vpi/issue3591_assertion_reset.c"],
+  "output-contains": [
+    "rc=1",
+    "FAIL_ACTION t=35",
+    "cb_fail=1 cb_succ=0",
+    "fail_action=1",
+    "PASSED"
+  ]
+}

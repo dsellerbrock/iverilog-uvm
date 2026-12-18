@@ -390,3 +390,5 @@ issue3578_struct_net_2017 normal,-g2017,-s,top issue3578_struct_net.c issue3578_
 issue3578_struct_net_2023 normal,-g2023,-s,top issue3578_struct_net.c issue3578_struct_net_2023.gold
 issue3565_interconnect_elements_2017 normal,-g2017,-s,top issue3565_interconnect_elements.c issue3565_interconnect_elements_2017.gold
 issue3565_interconnect_elements_2023 normal,-g2023,-s,top issue3565_interconnect_elements.c issue3565_interconnect_elements_2023.gold
+issue3591_assertion_reset_2017 normal,-g2017,-gassertions issue3591_assertion_reset.c issue3591_assertion_reset_2017.gold
+issue3591_assertion_reset_2023 normal,-g2023,-gassertions issue3591_assertion_reset.c issue3591_assertion_reset_2023.gold

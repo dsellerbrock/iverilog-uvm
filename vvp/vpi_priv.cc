@@ -3451,8 +3451,8 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  }
 
 	  case vpiAssertionReset:
-	    if (!vpip_reset_deferred_assertion(va_arg(ap, vpiHandle))) {
-		  vpi_printf("vpiAssertionReset currently supports deferred immediate assertions only.\n");
+	    if (!vpip_reset_assertion(va_arg(ap, vpiHandle))) {
+		  vpi_printf("VPI error: vpiAssertionReset needs a supported assertion handle.\n");
 		  return 0;
 	    }
 	    break;

@@ -4249,6 +4249,17 @@ class __vpiAssertion : public __vpiHandle {
 	    return true;
 	}
 
+      bool reset_assertion(void)
+	{
+	    if (reset_deferred()) return true;
+	    if (!is_concurrent()) return false;
+	    /* IEEE 1800-2023 39.5.2: discard current attempts and restore the
+	       initial assertion state. Control 12 is the same all-attempt kill
+	       and state restore that system assertion reset applies. */
+	    apply_control(12, true);
+	    return true;
+	}
+
       bool is_deferred(void) const { return deferred_source_id_ != 0; }
       bool is_concurrent(void) const { return idx_ >= 0; }
 	/* 20.11: an expect statement's action controls still apply, but the
@@ -5866,10 +5877,10 @@ bool vpip_deferred_action_enabled(unsigned long source_id, __vpiScope*scope,
 					    : vpipAssertStatePassAction) != 0;
 }
 
-PLI_INT32 vpip_reset_deferred_assertion(vpiHandle assertion)
+PLI_INT32 vpip_reset_assertion(vpiHandle assertion)
 {
       __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(assertion);
-      return obj && obj->reset_deferred();
+      return obj && obj->reset_assertion();
 }
 
 void vpip_deferred_assertion_report(unsigned long source_id,

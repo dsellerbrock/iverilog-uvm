@@ -640,7 +640,7 @@ extern void vpip_cancel_deferred_assertion(unsigned long source_id,
 extern void vpip_deferred_assertion_report(unsigned long source_id,
 					   PLI_INT32 reason,
 					   vpiHandle scope);
-extern PLI_INT32 vpip_reset_deferred_assertion(vpiHandle assertion);
+extern PLI_INT32 vpip_reset_assertion(vpiHandle assertion);
 /* IEEE 1800-2023 39.5.2 vpiAssertionEnableStep/DisableStep for the attempt
    of `assertion' that starts at *start. Returns 1 when the call applies. */
 extern PLI_INT32 vpip_assertion_step_control(vpiHandle assertion,
