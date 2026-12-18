@@ -7538,3 +7538,5 @@ issue3445_cross_set_function_constant_2017 normal,-g2017,-s,tb ivltests gold=iss
 issue3445_cross_set_function_constant_2023 normal,-g2023,-s,tb ivltests gold=issue3445_cross_set_function_constant.gold
 issue2994_nested_within_throughout_2017 normal,-g2017,-s,top ivltests gold=issue2994_nested_within_throughout.gold
 issue2994_nested_within_throughout_2023 normal,-g2023,-s,top ivltests gold=issue2994_nested_within_throughout.gold
+# Derived covergroup coverpoints and iff guards over 4-state or wide sample() arguments (#3408).
+issue3408_covergroup_extends_sample_arg_2023 normal,-g2023,-s,top ivltests gold=issue3408_covergroup_extends_sample_arg.gold

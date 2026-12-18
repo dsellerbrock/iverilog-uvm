@@ -11452,9 +11452,9 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 					  dynamic_vals[ci], &dynamic_wide[ci]))
 			 source_error = true;
 	     } else if (!actual_defn->covgrp_sample_ir(ci).empty()) {
-		   if (!actual_defn->covgrp_eval_sample_ir(
+		   if (!actual_defn->covgrp_eval_sample_wide_ir(
 			     cobj, actual_defn->covgrp_sample_ir(ci),
-			     dynamic_vals[ci])) {
+			     dynamic_vals[ci], dynamic_wide[ci])) {
 		     fprintf(stderr, "vvp: covergroup extension coverpoint %u source expression could not be evaluated for base-handle sample()\n",
 			     ci);
 		     source_error = true;
@@ -11469,6 +11469,15 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 		   uint64_t guard_value = 0;
 		   if (read_parent_value(guardprop, false, guard_value, nullptr))
 			 dynamic_guards[ci] = (guard_value & 1) ? 1 : 0;
+	     } else if (!actual_defn->covgrp_guard_ir(ci).empty()) {
+		   uint64_t guard_value = 0;
+		   vvp_vector4_t guard_wide;
+		   if (actual_defn->covgrp_eval_sample_wide_ir(
+			 cobj, actual_defn->covgrp_guard_ir(ci),
+			 guard_value, guard_wide))
+		     dynamic_guards[ci] = (guard_value & 1) ? 1 : 0;
+		   else
+		     dynamic_guards[ci] = 0;
 	     } else if (ci < ncp) {
 		   dynamic_guards[ci] = guards[ci];
 	     }

@@ -39869,16 +39869,82 @@ static string pexpr_to_covergroup_sample_ir(
       return out;
 }
 
-static bool covergroup_sample_ir_supported_(const string&ir,
-					   const netclass_t*covergroup_cls,
-					   const netclass_t*parent_cls)
+static bool covergroup_sample_direct_prop_ir_(const string&token,
+					      const netclass_t*cls,
+					      ivl_type_t*type_out = nullptr)
 {
+      if (!cls || token.compare(0, 2, "p:") != 0) return false;
+      const char*first = token.c_str() + 2;
+      if (!isdigit(static_cast<unsigned char>(*first))) return false;
+      char*end = nullptr;
+      errno = 0;
+      uint64_t index = strtoull(first, &end, 10);
+      if (end == first || errno == ERANGE || *end != ':'
+	  || !isdigit(static_cast<unsigned char>(end[1]))) return false;
+      char*wend = nullptr;
+      errno = 0;
+      unsigned long width = strtoul(end + 1, &wend, 10);
+      bool is_signed = false;
+      bool valid = errno != ERANGE && width != 0;
+      if (valid && *wend == ':' && wend[1] == 's' && wend[2] == 0) {
+	  is_signed = true;
+	  wend += 2;
+      }
+      if (!valid || *wend != 0 || index >= cls->get_properties()) return false;
+      ivl_type_t type = cls->get_prop_type((size_t)index);
+      long packed_width = type ? type->packed_width() : 0;
+      if (!type || !type->packed()
+	  || (type->base_type() != IVL_VT_BOOL
+	      && type->base_type() != IVL_VT_LOGIC)
+	  || packed_width <= 0
+	  || static_cast<unsigned long>(packed_width) != width
+	  || type->get_signed() != is_signed)
+	return false;
+      if (type_out) *type_out = type;
+      return true;
+}
+
+static bool covergroup_sample_ir_supported_(const string&ir,
+						   const netclass_t*covergroup_cls,
+						   const netclass_t*parent_cls)
+{
+      bool direct = !ir.empty();
+      for (char c : ir)
+	    if (isspace(static_cast<unsigned char>(c)) || c == '('
+		|| c == ')') {
+		  direct = false;
+		  break;
+	    }
+      if (direct
+	  && covergroup_sample_direct_prop_ir_(ir, covergroup_cls))
+	return true;
+      if ((ir.compare(0, 6, "(bit4 ") == 0
+	  || ir.compare(0, 5, "(bit ") == 0) && ir.back() == ')') {
+	size_t op_end = ir.find(' ');
+	string body = op_end == string::npos ? string()
+	      : ir.substr(op_end + 1, ir.size() - op_end - 2);
+	size_t split = body.find(' ');
+	if (split != string::npos) {
+	    string base = body.substr(0, split);
+	    string index = body.substr(split + 1);
+	    while (!index.empty()
+		   && isspace(static_cast<unsigned char>(index.front())))
+		index.erase(index.begin());
+	    ivl_type_t type = nullptr;
+	    if (!index.empty()
+		&& covergroup_sample_direct_prop_ir_(base,
+							covergroup_cls, &type)
+		&& covergroup_sample_ir_supported_(index,
+							covergroup_cls, parent_cls))
+		return true;
+	}
+      }
       static const char*ops[] = {
 	    "not", "bnot", "redand", "redor", "redxor", "neg",
 	    "ite", "cast", "eq", "ne", "lt", "le", "gt", "ge",
 	    "and", "or", "impl", "iff", "shl", "lshr", "ashr",
 	    "add", "sub", "mul", "div", "mod", "band", "bor",
-	    "bxor", "pow", nullptr };
+	    "bxor", "pow", "bit", "bit4", "part", nullptr };
       for (size_t pos = 0; pos < ir.size();) {
 	    if (isspace(static_cast<unsigned char>(ir[pos]))
 		|| ir[pos] == '(' || ir[pos] == ')') {
@@ -39922,7 +39988,9 @@ static bool covergroup_sample_ir_supported_(const string&ir,
 	    if (!owner || index >= owner->get_properties()) return false;
 	    ivl_type_t type = owner->get_prop_type((size_t)index);
 	    long packed_width = type ? type->packed_width() : 0;
-	    if (!type || !type->packed() || type->base_type() != IVL_VT_BOOL
+	    if (!type || !type->packed()
+		|| (type->base_type() != IVL_VT_BOOL
+		    && type->base_type() != IVL_VT_LOGIC)
 		|| packed_width <= 0
 		|| static_cast<unsigned long>(packed_width) != width
 		|| type->get_signed() != is_signed)
@@ -48812,7 +48880,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				  || dynamic_cast<const netenum_t*>(ptype));
 			if (constraint_covergroup_sample_source_)
 			      integral = ptype && ptype->packed()
-				    && base == IVL_VT_BOOL;
+				    && (base == IVL_VT_BOOL || base == IVL_VT_LOGIC);
 			unsigned wid = integral ? ptype->packed_width() : 0;
 			if ((qual.test_const() || constraint_covergroup_sample_source_)
 			    && wid > 0 && wid <= 64) {
@@ -53970,8 +54038,9 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				}
 				long width = formal_type->packed()
 				      ? formal_type->packed_width() : 0;
-				if (formal_type->base_type() != IVL_VT_BOOL
-				    || width <= 0 || width > 64)
+				if ((formal_type->base_type() != IVL_VT_BOOL
+				      && formal_type->base_type() != IVL_VT_LOGIC)
+				    || width <= 0)
 				      continue;
 				string mirror_name = "__covgrp_sample_"
 				      + string(cgdef->sample_formals[fi].str());
@@ -56621,17 +56690,27 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      reject_shadowed_nonbare_covgrp_expr(
 					    cp.iff_expr, cp_decl_class, item);
 				}
+				string guard_ir;
 				if (!cg_standalone && cgdef->is_extension
 				    && cp.declared_by_extension && cp.iff_expr && gsrc < 0) {
-				      cerr << pclass->get_fileline() << ": sorry: covergroup '"
-					   << cgdef->name << "' extension coverpoint '"
-					   << cp.label << "': its iff guard has no supported one-bit "
-					   << "parent-property "
-					   << "source for base-class-handle sample() (IEEE 1800-2023 "
-					   << "19.4.1)." << endl;
-				      des->errors += 1;
+				      guard_ir = pexpr_to_covergroup_sample_ir(
+					    cp.iff_expr, cg_class, this, des, class_scope_);
+				      if (!guard_ir.empty()
+					  && !covergroup_sample_ir_supported_(guard_ir,
+								cg_class, this))
+					guard_ir.clear();
+				      if (guard_ir.empty()) {
+					cerr << pclass->get_fileline() << ": sorry: covergroup '"
+					     << cgdef->name << "' extension coverpoint '"
+					     << cp.label << "': its iff guard has no supported one-bit "
+					     << "parent-property or sample-argument "
+					     << "source for base-class-handle sample() (IEEE 1800-2023 "
+					     << "19.4.1)." << endl;
+					des->errors += 1;
+				      }
 				}
 				cg_class->add_covgrp_cp_guardsrc(gsrc);
+				cg_class->add_covgrp_cp_guard_ir(guard_ir);
 			  }
 			  string sample_ir;
 			  PExpr*cp_sample_expr = cp.type && cp.expr

@@ -2864,8 +2864,10 @@ static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out)
 	    if (!isdigit(static_cast<unsigned char>(*width_begin))) return false;
 	    errno = 0;
 	    unsigned long parsed = strtoul(width_begin, &end, 10);
+	    unsigned long max_width = out.kind == COVGRP_IR_ATOM_CONSTANT
+		  ? 64 : (1ul << 20);
 	    if (end == width_begin || errno == ERANGE
-		|| parsed == 0 || parsed > 64)
+		|| parsed == 0 || parsed > max_width)
 		  return false;
 	    width = (unsigned)parsed;
 	    if (*end == ':' && end[1] == 's') {
@@ -2958,8 +2960,10 @@ class covgrp_ir_syntax_t {
 	    if (op == "not" || op == "bnot" || op == "redand"
 		|| op == "redor" || op == "redxor" || op == "neg") {
 		  arity = 1;
-	    } else if (op == "ite" || op == "cast") {
+	    } else if (op == "ite" || op == "cast" || op == "part") {
 		  arity = 3;
+	    } else if (op == "bit" || op == "bit4") {
+		  arity = 2;
 	    } else if (op == "eq" || op == "ne" || op == "lt"
 		       || op == "le" || op == "gt" || op == "ge"
 		       || op == "and" || op == "or" || op == "impl"
@@ -3683,7 +3687,7 @@ void compile_class_covgrp_sample_ir(uint64_t cp, char*ir)
 {
       assert(compile_class);
       bool uses_parent = false;
-      bool valid = ir && cp <= std::numeric_limits<size_t>::max()
+      bool valid = ir && cp <= 1048575
 	    && covgrp_ir_syntax_t(ir).validate(uses_parent)
 	    && compile_class->set_covgrp_sample_ir((size_t)cp, ir);
       if (!valid)
@@ -3793,6 +3797,7 @@ class covgrp_ir_eval_t {
 		     out.bits = atom.first & mask_(atom.width);
 		     return true;
 	       }
+	       if (atom.width > 64) return false;
 
 	       vvp_cobject*owner = obj_;
 	       if (parent_property) {
@@ -3885,7 +3890,8 @@ class covgrp_ir_eval_t {
 	    bool unary = op == "not" || op == "bnot" || op == "redand"
 		       || op == "redor" || op == "redxor" || op == "neg";
 	    if (!unary && !expr_(b, depth + 1)) return false;
-	    if ((op == "ite" || op == "cast") && !expr_(c, depth + 1)) return false;
+	    if ((op == "ite" || op == "cast" || op == "part")
+		&& !expr_(c, depth + 1)) return false;
 	    skip_();
 	    if (pos_ >= text_.size() || text_[pos_] != ')') return false;
 	    pos_ += 1;
@@ -3908,6 +3914,23 @@ class covgrp_ir_eval_t {
 		  out.is_signed = b.is_signed && c.is_signed;
 		  out.bits = resize_(truth(a) ? b : c, out.width,
 				     out.is_signed);
+		  return true;
+	    }
+	    if (op == "bit" || op == "bit4") {
+		  uint64_t index = b.bits & mask_(b.width);
+		  if (index >= a.width) return false;
+		  out.bits = (a.bits >> index) & 1;
+		  out.width = 1;
+		  out.is_signed = false;
+		  return true;
+	    }
+	    if (op == "part") {
+		  uint64_t hi = b.bits & mask_(b.width);
+		  uint64_t lo = c.bits & mask_(c.width);
+		  if (lo > hi || hi >= a.width || hi >= 64) return false;
+		  out.width = (unsigned)(hi - lo + 1);
+		  out.is_signed = false;
+		  out.bits = (a.bits >> lo) & mask_(out.width);
 		  return true;
 	    }
 
@@ -4358,6 +4381,84 @@ bool class_type::covgrp_eval_ir(vvp_cobject*obj, const string&ir,
 bool class_type::covgrp_eval_sample_ir(vvp_cobject*obj, const string&ir,
 				       uint64_t&value) const
 {
+      return covgrp_ir_eval_t(ir, obj, true).eval(value);
+}
+
+bool class_type::covgrp_eval_sample_wide_ir(vvp_cobject*obj,
+				      const string&ir, uint64_t&value,
+				      vvp_vector4_t&wide) const
+{
+      wide = vvp_vector4_t();
+      string tok = ir;
+      while (!tok.empty() && isspace(static_cast<unsigned char>(tok.front())))
+	    tok.erase(tok.begin());
+      while (!tok.empty() && isspace(static_cast<unsigned char>(tok.back())))
+	    tok.pop_back();
+      bool simple = !tok.empty() && tok.compare(0, 2, "p:") == 0;
+      for (char c : tok)
+	    if (isspace(static_cast<unsigned char>(c)) || c == '('
+		|| c == ')') {
+		  simple = false;
+		  break;
+	    }
+      auto fetch_prop = [&](const string&token, vvp_vector4_t&vec) -> bool {
+	    covgrp_ir_atom_t atom;
+	    if (!obj || !covgrp_ir_parse_atom_(token, atom)
+		|| atom.kind != COVGRP_IR_ATOM_PROPERTY)
+	      return false;
+	    const class_type*defn = obj->get_defn();
+	    if (!defn || atom.first >= defn->property_count()
+		|| defn->property_array_size((size_t)atom.first) != 1)
+	      return false;
+	    unsigned actual_width = 0;
+	    bool actual_signed = false;
+	    if (!static_property_integral_shape_(
+		  defn->property_base_type((size_t)atom.first),
+		  actual_width, actual_signed)
+		|| actual_width != atom.width || actual_signed != atom.is_signed)
+	      return false;
+	    obj->get_vec4((size_t)atom.first, vec);
+	    return vec.size() == atom.width;
+      };
+      if ((tok.compare(0, 6, "(bit4 ") == 0
+	   || tok.compare(0, 5, "(bit ") == 0) && tok.back() == ')') {
+	    size_t op_end = tok.find(' ');
+	    string body = op_end == string::npos ? string()
+		  : tok.substr(op_end + 1, tok.size() - op_end - 2);
+	    size_t split = body.find(' ');
+	    if (split != string::npos) {
+		string base = body.substr(0, split);
+		string index = body.substr(split + 1);
+		while (!index.empty()
+		       && isspace(static_cast<unsigned char>(index.front())))
+		  index.erase(index.begin());
+		vvp_vector4_t vec;
+		uint64_t idx = 0;
+		if (!index.empty() && fetch_prop(base, vec)
+		    && covgrp_ir_eval_t(index, obj, true).eval(idx)
+		    && idx < vec.size()) {
+		  vvp_bit4_t bit = vec.value((unsigned)idx);
+		  if (tok.compare(0, 6, "(bit ") == 0
+		      && (bit == BIT4_X || bit == BIT4_Z))
+		    bit = BIT4_0;
+		  value = bit == BIT4_1 ? 1 : 0;
+		  if (bit == BIT4_X || bit == BIT4_Z)
+		    wide = vvp_vector4_t(1, bit);
+		  return true;
+		}
+	    }
+	    return false;
+      }
+      if (simple) {
+	    vvp_vector4_t vec;
+	    if (fetch_prop(tok, vec)) {
+	      value = 0;
+	      for (unsigned bit = 0; bit < vec.size() && bit < 64; bit += 1)
+		if (vec.value(bit) == BIT4_1) value |= UINT64_C(1) << bit;
+	      if (vec.size() > 64 || vec.has_xz()) wide = vec;
+	      return true;
+	    }
+      }
       return covgrp_ir_eval_t(ir, obj, true).eval(value);
 }
 
