@@ -4536,10 +4536,14 @@ class __vpiAssertion : public __vpiHandle {
 	    return key;
       }
 
-      void report_immediate_assertion(bool success)
+      void report_immediate_assertion(bool success,
+				      vpiHandle fail_expr = nullptr)
       {
 	    attempts_ += 1;
-	    fire(success ? cbAssertionSuccess : cbAssertionFailure);
+	    if (success)
+		  fire(cbAssertionSuccess);
+	    else
+		  fire_(cbAssertionFailure, -1, fail_expr);
       }
 
       bool report_deferred_cover_failure(void)
@@ -5520,7 +5524,7 @@ void vpip_register_immediate_assertion(PLI_INT32 source_id, const char*name,
 }
 
 void vpip_report_immediate_assertion(PLI_INT32 source_id, PLI_INT32 success,
-				     vpiHandle scope)
+				     vpiHandle scope, vpiHandle fail_expr)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       if (!sc) return;
@@ -5529,7 +5533,7 @@ void vpip_report_immediate_assertion(PLI_INT32 source_id, PLI_INT32 success,
 		  immediate_assertion_by_key.find(
 			std::make_pair(sc, (int)source_id));
 	    if (it != immediate_assertion_by_key.end()) {
-		  it->second->report_immediate_assertion(success != 0);
+		  it->second->report_immediate_assertion(success != 0, fail_expr);
 		  return;
 	    }
 	    sc = sc->scope;

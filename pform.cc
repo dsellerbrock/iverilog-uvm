@@ -20038,7 +20038,7 @@ Statement* pform_make_immediate_assertion(const struct vlltype&loc,
 
       pform_register_immediate_assertion_(loc, id, assertion_kind, assertion_name);
 
-      auto report = [loc,id](bool success) -> Statement* {
+      auto report = [loc,id,expr](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
 	    named_pexpr_t x;
 	    x.parm = new PENumber(new verinum((uint64_t)id, 32));
@@ -20046,6 +20046,11 @@ Statement* pform_make_immediate_assertion(const struct vlltype&loc,
 	    named_pexpr_t y;
 	    y.parm = new PENumber(new verinum((uint64_t)success, 32));
 	    args.push_back(y);
+	    if (!success && expr) {
+		  named_pexpr_t fe;
+		  fe.parm = sva_clone_expr_(expr);
+		  args.push_back(fe);
+	    }
 	    PCallTask*t = new PCallTask(
 		  lex_strings.make("$ivl_report_immediate_assertion"), args);
 	    FILE_NAME(t, loc);

@@ -392,3 +392,5 @@ issue3565_interconnect_elements_2017 normal,-g2017,-s,top issue3565_interconnect
 issue3565_interconnect_elements_2023 normal,-g2023,-s,top issue3565_interconnect_elements.c issue3565_interconnect_elements_2023.gold
 issue3591_assertion_reset_2017 normal,-g2017,-gassertions issue3591_assertion_reset.c issue3591_assertion_reset_2017.gold
 issue3591_assertion_reset_2023 normal,-g2023,-gassertions issue3591_assertion_reset.c issue3591_assertion_reset_2023.gold
+issue1591_failexpr_2017 normal,-g2017 issue1591_failexpr.c issue1591_failexpr_2017.gold
+issue1591_failexpr_2023 normal,-g2023 issue1591_failexpr.c issue1591_failexpr_2023.gold

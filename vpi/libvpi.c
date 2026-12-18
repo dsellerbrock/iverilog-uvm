@@ -563,10 +563,11 @@ void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
       vpip_routines->report_immediate_cover(source_id, success, scope);
 }
 void vpip_report_immediate_assertion(PLI_INT32 source_id, PLI_INT32 success,
-                                     vpiHandle scope)
+                                     vpiHandle scope, vpiHandle fail_expr)
 {
       assert(vpip_routines);
-      vpip_routines->report_immediate_assertion(source_id, success, scope);
+      vpip_routines->report_immediate_assertion(source_id, success, scope,
+                                               fail_expr);
 }
 PLI_INT32 vpip_assertion_control(PLI_INT32 ctl, PLI_INT32 atype,
                                  PLI_INT32 dtype, PLI_INT32 levels,

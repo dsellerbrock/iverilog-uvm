@@ -1,0 +1,8 @@
+Compiling vpi/issue1591_failexpr.c...
+Making issue1591_failexpr_2017.vpi from  issue1591_failexpr.o...
+REGISTERED=2
+FAILURE immediate_signal time=25 type=48 op=-1 name=a operands=0 list=
+FAILURE immediate_and time=25 type=39 op=26 name= operands=2 list=a,b
+ERRORS=0
+PASSED: immediate failExpr identifies the failed predicate
+PASSED

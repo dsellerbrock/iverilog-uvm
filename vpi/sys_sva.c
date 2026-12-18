@@ -492,6 +492,7 @@ static PLI_INT32 sva_immediate_assertion_report_calltf(
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv = vpi_iterate(vpiArgument, callh);
       PLI_INT32 id = 0, success = 0;
+      vpiHandle fail_expr = 0;
       (void)name;
       if (argv) {
 	    vpiHandle a;
@@ -506,10 +507,12 @@ static PLI_INT32 sva_immediate_assertion_report_calltf(
 		  vpi_get_value(a, &v);
 		  success = v.value.integer;
 	    }
+	    if (!success) fail_expr = vpi_scan(argv);
 	    vpi_free_object(argv);
       }
       vpip_report_immediate_assertion(id, success,
-				      vpi_handle(vpiScope, callh));
+				      vpi_handle(vpiScope, callh),
+				      fail_expr);
       return 0;
 }
 

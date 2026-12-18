@@ -2244,6 +2244,11 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 	   has_expr, expr} x n): the expression of each row is a handle too. */
       int lazy_row_expr = !force_value_capture && !deferred && tf_name
 	    && strcmp(tf_name, "$ivl_assert_step_row") == 0;
+	/* A failing immediate assertion's optional third argument is the
+	   predicate expression handle for detail.failExpr. */
+      int lazy_fail_expr = !force_value_capture && !deferred && tf_name
+	    && strcmp(tf_name, "$ivl_report_immediate_assertion") == 0
+	    && parm_count == 3;
 
       char buffer[4096];
 
@@ -2276,6 +2281,10 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		  && tf_name && vpi_arg_is_positional_output_(tf_name, idx);
 
 	    if (lazy_last_arg && idx == parm_count - 1
+		&& !expr_is_class_like_(expr)
+		&& (args[idx].text = draw_lazy_expr_(expr)))
+	      continue;
+    if (lazy_fail_expr && idx == parm_count - 1
 		&& !expr_is_class_like_(expr)
 		&& (args[idx].text = draw_lazy_expr_(expr)))
 	      continue;
