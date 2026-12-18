@@ -13789,7 +13789,10 @@ void vthread_mark_program_init(vthread_t thr)
 
 static inline bool schedule_assign_is_reactive_(vthread_t thr)
 {
-      return thr && thr->is_reactive_process;
+      if (!thr) return false;
+      const bool reactive = thr->is_reactive_process || thr->synchronous_drive;
+      thr->synchronous_drive = false;
+      return reactive;
 }
 
 void vthread_mark_final(vthread_t thr)
@@ -15996,12 +15999,12 @@ bool of_ASSIGN_AR(vthread_t thr, vvp_code_t cp)
       long adr = thr->words[3].w_int;
       unsigned delay = cp->bit_idx[0];
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar");
 	    if (array)
-		  schedule_assign_array_word(array, adr, value, delay,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, delay, reactive);
       }
 
       return true;
@@ -16016,13 +16019,13 @@ bool of_ASSIGN_ARD(vthread_t thr, vvp_code_t cp)
 {
       long adr = thr->words[3].w_int;
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar/d");
 	    if (array)
-		  schedule_assign_array_word(array, adr, value, delay,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, delay, reactive);
       }
 
       return true;
@@ -16039,17 +16042,17 @@ bool of_ASSIGN_ARE(vthread_t thr, vvp_code_t cp)
 {
       long adr = thr->words[3].w_int;
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar/e");
 	    if (!array)
 		  return true;
 	    if (thr->ecount == 0) {
-		  schedule_assign_array_word(array, adr, value, 0,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, 0, reactive);
 	    } else {
 		  schedule_evctl(array, adr, value, thr->event,
-		                 thr->ecount, thr->is_reactive_process);
+		                 thr->ecount, reactive);
 	    }
       }
 
@@ -16064,9 +16067,9 @@ bool of_ASSIGN_VEC4(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned delay = cp->bit_idx[0];
       const vvp_vector4_t&val = thr->peek_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
-      schedule_assign_vector(ptr, 0, 0, val, delay,
-			     thr->is_reactive_process);
+      schedule_assign_vector(ptr, 0, 0, val, delay, reactive);
       thr->pop_vec4(1);
       return true;
 }
@@ -16131,6 +16134,7 @@ bool of_ASSIGN_VEC4_A_D(vthread_t thr, vvp_code_t cp)
       int off_idx = cp->bit_idx[0];
       int del_idx = cp->bit_idx[1];
       int adr_idx = 3;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t  off = off_idx ? thr->words[off_idx].w_int : 0;
       vvp_time64_t del = del_idx? thr->words[del_idx].w_uint : 0;
@@ -16152,7 +16156,7 @@ bool of_ASSIGN_VEC4_A_D(vthread_t thr, vvp_code_t cp)
 	    return true;
 
 	  schedule_assign_array_word(array, (unsigned)adr, off, val, del,
-				 schedule_assign_is_reactive_(thr));
+				 reactive);
 
       return true;
 }
@@ -16164,6 +16168,7 @@ bool of_ASSIGN_VEC4_A_E(vthread_t thr, vvp_code_t cp)
 {
       int off_idx = cp->bit_idx[0];
       int adr_idx = 3;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t  off = off_idx ? thr->words[off_idx].w_int : 0;
       int64_t  adr = thr->words[adr_idx].w_int;
@@ -16185,10 +16190,10 @@ bool of_ASSIGN_VEC4_A_E(vthread_t thr, vvp_code_t cp)
 
       if (thr->ecount == 0) {
 	    schedule_assign_array_word(array, (unsigned)adr, off, val, 0,
-				       schedule_assign_is_reactive_(thr));
+				       reactive);
       } else {
 	    schedule_evctl(array, (unsigned)adr, val, off,
-			   thr->event, thr->ecount, schedule_assign_is_reactive_(thr));
+			   thr->event, thr->ecount, reactive);
       }
 
       return true;
@@ -16203,6 +16208,7 @@ bool of_ASSIGN_VEC4_OFF_D(vthread_t thr, vvp_code_t cp)
       unsigned off_index = cp->bit_idx[0];
       unsigned del_index = cp->bit_idx[1];
       vvp_vector4_t val = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t off = thr->words[off_index].w_int;
       vvp_time64_t del = thr->words[del_index].w_uint;
@@ -16218,7 +16224,7 @@ bool of_ASSIGN_VEC4_OFF_D(vthread_t thr, vvp_code_t cp)
 	    return true;
 
       schedule_assign_vector(ptr, off, sig->value_size(), val, del,
-			     schedule_assign_is_reactive_(thr));
+			     reactive);
       return true;
 }
 
@@ -16230,6 +16236,7 @@ bool of_ASSIGN_VEC4_OFF_E(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned off_index = cp->bit_idx[0];
       vvp_vector4_t val = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t off = thr->words[off_index].w_int;
 
@@ -16245,10 +16252,10 @@ bool of_ASSIGN_VEC4_OFF_E(vthread_t thr, vvp_code_t cp)
 
       if (thr->ecount == 0) {
 	    schedule_assign_vector(ptr, off, sig->value_size(), val, 0,
-				   schedule_assign_is_reactive_(thr));
+				   reactive);
       } else {
 	    schedule_evctl(ptr, val, off, sig->value_size(), thr->event, thr->ecount,
-			   schedule_assign_is_reactive_(thr));
+			   reactive);
       }
 
       return true;
@@ -16262,6 +16269,7 @@ bool of_ASSIGN_VEC4D(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned del_index = cp->bit_idx[0];
       vvp_time64_t del = thr->words[del_index].w_int;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       vvp_vector4_t value = thr->pop_vec4();
 
@@ -16269,7 +16277,7 @@ bool of_ASSIGN_VEC4D(vthread_t thr, vvp_code_t cp)
       assert(sig);
 
       schedule_assign_vector(ptr, 0, sig->value_size(), value, del,
-			     schedule_assign_is_reactive_(thr));
+			     reactive);
 
       return true;
 }
@@ -16281,16 +16289,17 @@ bool of_ASSIGN_VEC4E(vthread_t thr, vvp_code_t cp)
 {
       vvp_net_ptr_t ptr (cp->net, 0);
       vvp_vector4_t value = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       vvp_signal_value*sig = vvp_fil_signal_value(cp->net->fil);
       assert(sig);
 
       if (thr->ecount == 0) {
 	    schedule_assign_vector(ptr, 0, sig->value_size(), value, 0,
-				   schedule_assign_is_reactive_(thr));
+				   reactive);
       } else {
 	    schedule_evctl(ptr, value, 0, sig->value_size(), thr->event, thr->ecount,
-			   schedule_assign_is_reactive_(thr));
+			   reactive);
       }
 
       return true;
@@ -16306,7 +16315,7 @@ bool of_ASSIGN_WR(vthread_t thr, vvp_code_t cp)
       unsigned delay = cp->bit_idx[0];
       double value = thr->pop_real();
       schedule_assign_real_handle(cp->handle, value, delay,
-                                  thr->is_reactive_process);
+                                  schedule_assign_is_reactive_(thr));
 
       return true;
 }
@@ -16316,7 +16325,7 @@ bool of_ASSIGN_WRD(vthread_t thr, vvp_code_t cp)
       vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
       double value = thr->pop_real();
       schedule_assign_real_handle(cp->handle, value, delay,
-                                  thr->is_reactive_process);
+                                  schedule_assign_is_reactive_(thr));
 
       return true;
 }
@@ -16326,13 +16335,13 @@ bool of_ASSIGN_WRE(vthread_t thr, vvp_code_t cp)
       assert(thr->event != 0);
       double value = thr->pop_real();
       __vpiHandle*tmp = cp->handle;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
 	// If the count is zero then just put the value.
       if (thr->ecount == 0) {
-	    schedule_assign_real_handle(tmp, value, 0, thr->is_reactive_process);
+	    schedule_assign_real_handle(tmp, value, 0, reactive);
       } else {
-	    schedule_evctl(tmp, value, thr->event, thr->ecount,
-	                   thr->is_reactive_process);
+	    schedule_evctl(tmp, value, thr->event, thr->ecount, reactive);
       }
 
       thr->event = 0;

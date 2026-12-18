@@ -37737,6 +37737,32 @@ bool PPackage::elaborate(Design*des, NetScope*scope) const
    - numeric-skew samples update after the Observed wait;
    - the public tick and trigger update last, so static and virtual-interface
      @(cb) waiters see settled design state and this edge's samples. */
+/* IEEE 1800-2017/2023 14.16: a clocking output drive changes the
+   target in the Re-NBA region. The synthesized apply process has
+   Reactive affinity, so its blocking writes schedule in Re-NBA after
+   program action blocks have observed the pre-drive value. */
+static NetProcTop* clocking_output_process_(NetScope*scope,
+					    const LineInfo&loc, NetProc*loop)
+{
+      vector<NetExpr*> no_parms;
+      NetSTask*reactive = new NetSTask("$ivl_reactive_process",
+					IVL_SFUNC_AS_TASK_IGNORE,
+					no_parms);
+      reactive->set_line(loc);
+      NetBlock*body = new NetBlock(NetBlock::SEQU, 0);
+      body->set_line(loc);
+      body->append(reactive);
+      body->append(loop);
+      NetProcTop*top = new NetProcTop(scope, IVL_PR_INITIAL, body);
+      top->set_line(loc);
+      /* Background forever loop — see the sampler above; must not
+	 gate program-completion end-of-simulation. */
+      if (gn_system_verilog())
+	    top->attribute(perm_string::literal("_ivl_clocking_bg"),
+			   verinum(1));
+      return top;
+}
+
 static NetExpr* select_clocking_input_(Design*des, NetScope*scope,
 				       const Module::PClocking*cb,
 				       perm_string sig_name, NetNet*raw,
@@ -38435,14 +38461,8 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 			      cycle->append(edge_wait);
 			      NetForever*edge_loop = new NetForever(cycle);
 			      edge_loop->set_line(*cb);
-			      NetProcTop*edge_top = new NetProcTop(scope, IVL_PR_INITIAL,
-				    edge_loop);
-			      edge_top->set_line(*cb);
-			      if (gn_system_verilog())
-				    edge_top->attribute(
-					  perm_string::literal("_ivl_clocking_bg"),
-					  verinum(1));
-			      des->add_process(edge_top);
+			      des->add_process(clocking_output_process_(scope, *cb,
+								edge_loop));
 		      } else {
 			      apply_blk->append(cond);
 			      ++plain_outputs;
@@ -38456,16 +38476,8 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 			      await->add_event(kick_event);
 			NetForever*apply_loop = new NetForever(await);
 			apply_loop->set_line(*cb);
-			NetProcTop*apply_top = new NetProcTop(scope, IVL_PR_INITIAL,
-							  apply_loop);
-			apply_top->set_line(*cb);
-			  /* Background forever loop — see the sampler above; must not
-			     gate program-completion end-of-simulation. */
-			if (gn_system_verilog())
-			      apply_top->attribute(
-				    perm_string::literal("_ivl_clocking_bg"),
-				    verinum(1));
-			des->add_process(apply_top);
+			des->add_process(clocking_output_process_(scope, *cb,
+								  apply_loop));
 		  } else {
 			delete apply_blk;
 		  }

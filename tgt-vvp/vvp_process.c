@@ -1624,10 +1624,13 @@ static int show_stmt_assign_nb_real(ivl_statement_t net)
 
 	/* Evaluate the r-value */
       draw_eval_real(rval);
+      const int sync_drive = nevents && ivl_stmt_is_clocking_drive(net);
 
       if (ivl_signal_dimensions(sig) > 0) {
 	    ivl_expr_t word_ix = ivl_lval_idx(lval);
 	    assert(word_ix);
+	    if (sync_drive)
+		  fprintf(vvp_out, "    %%evctl/sync;\n");
 	    assign_to_array_r_word(sig, word_ix, delay, del, nevents);
 	    return 0;
       }
@@ -1641,6 +1644,8 @@ static int show_stmt_assign_nb_real(ivl_statement_t net)
 	            sig, use_word, delay_index);
 	    clr_word(delay_index);
       } else if (nevents) {
+	    if (sync_drive)
+		  fprintf(vvp_out, "    %%evctl/sync;\n");
 	    fprintf(vvp_out, "    %%assign/wr/e v%p_%lu;\n",
 	            sig, use_word);
       } else {
@@ -1937,6 +1942,8 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		   we need for the current lval. */
 	      if (lidx+1 < ivl_stmt_lvals(net))
 		    fprintf(vvp_out, "    %%split/vec4 %u;\n", bit_limit);
+	      if (nevents && ivl_stmt_is_clocking_drive(net))
+		    fprintf(vvp_out, "    %%evctl/sync;\n");
 	      assign_to_lvector(lval, delay, del, nevents);
 
 	      cur_rbit += bit_limit;
