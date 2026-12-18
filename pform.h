@@ -885,11 +885,14 @@ extern PBlock*pform_push_block_scope(const struct vlltype&loc, const char*name,
 /* One `&&&' clause of an if statement's cond_predicate (IEEE 1800-2017/2023
  * 12.4, 12.6.2): an expression, or a PEMatches whose pattern scope BLOCK is
  * still open while later clauses and the true arm are parsed. */
+struct parser_block_scope_t;
 struct cond_clause_t {
       PExpr* cond = nullptr;
       class PBlock* block = nullptr;
+      struct parser_block_scope_t* scope = nullptr;
 };
 
+extern void pform_release_pattern_scope(struct parser_block_scope_t*scope);
 extern Statement*pform_make_tand_if(const struct vlltype&loc,
 				     std::vector<cond_clause_t*>*clauses,
 				     Statement*if_true);

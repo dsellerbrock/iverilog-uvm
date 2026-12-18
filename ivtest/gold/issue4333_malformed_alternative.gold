@@ -1,0 +1,3 @@
+./ivltests/issue4333_malformed_alternative.sv:9: syntax error
+./ivltests/issue4333_malformed_alternative.sv:9: syntax error
+./ivltests/issue4333_malformed_alternative.sv:9: error: Malformed statement

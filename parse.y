@@ -898,23 +898,6 @@ static stack<PBlock*> current_block_stack;
 static std::set<PBlock*> procedural_block_scopes;
 static std::set<PBlock*> procedural_blocks_with_statements;
 static stack<const PExpr*> current_case_match_subjects;
-static stack<PBlock*> current_pattern_blocks;
-/* Pattern scopes that are open because a pattern head reduced. Error recovery
-   can discard that head before any rule closes its scope; the set lets the
-   enclosing block close a leftover scope instead of aborting. */
-static std::set<PBlock*> pattern_scope_owners;
-
-static PEMatches* pform_statement_match(const struct vlltype&loc,
-                                        PExpr*subject, PMatchPattern*pattern)
-{
-      pform_requires_sv(loc, "pattern-matching conditional");
-      PEMatches*condition = new PEMatches(subject, pattern, NetCase::EQ);
-      FILE_NAME(condition, loc);
-      current_pattern_blocks.push(
-            pform_pattern_push_scope(loc, subject, pattern, true));
-      pattern_scope_owners.insert(current_pattern_blocks.top());
-      return condition;
-}
 
 /* Some declarations are routed through statement_item because the existing
    block-item/statement grammar conflict resolves in that direction. Keep
@@ -2076,6 +2059,27 @@ struct parser_block_scope_t {
       bool active;
 };
 
+void pform_release_pattern_scope(parser_block_scope_t*scope)
+{
+      if (!scope) return;
+      scope->active = false;
+      scope->block = nullptr;
+      delete scope;
+}
+
+static parser_block_scope_t* pform_start_pattern_scope(
+      const struct vlltype&loc, const PExpr*subject,
+      const PMatchPattern*pattern, bool expression_subject)
+{
+      parser_block_scope_t*scope = new parser_block_scope_t;
+      scope->parent_scope = pform_peek_scope();
+      scope->block_stack_depth = current_block_stack.size();
+      scope->block = pform_pattern_push_scope(
+            loc, subject, pattern, expression_subject);
+      scope->active = true;
+      return scope;
+}
+
 struct for_variable_scope_t : parser_block_scope_t {
       struct vlltype loc;
       PExpr*lvalue;
@@ -2129,6 +2133,44 @@ static void pform_delete_abandoned_parser_block(parser_block_scope_t*scope)
 
       delete scope->block;
       scope->block = nullptr;
+}
+
+static void pform_destroy_pattern_clause(cond_clause_t*clause)
+{
+      if (!clause) return;
+      if (clause->scope) {
+	    if (clause->scope->active)
+		  pform_unwind_parser_block_scope(clause->scope);
+	    pform_delete_abandoned_parser_block(clause->scope);
+	    delete clause->scope;
+	    clause->scope = nullptr;
+      }
+      delete clause->cond;
+      delete clause;
+}
+
+static void pform_destroy_pattern_clauses(
+      std::vector<cond_clause_t*>*clauses)
+{
+      if (!clauses) return;
+      for (size_t idx = clauses->size() ; idx > 0 ; idx -= 1)
+	    pform_destroy_pattern_clause((*clauses)[idx - 1]);
+      delete clauses;
+}
+
+static cond_clause_t* pform_statement_match(const struct vlltype&loc,
+                                            PExpr*subject,
+                                            PMatchPattern*pattern)
+{
+      pform_requires_sv(loc, "pattern-matching conditional");
+      PEMatches*condition = new PEMatches(subject, pattern, NetCase::EQ);
+      FILE_NAME(condition, loc);
+      cond_clause_t*clause = new cond_clause_t;
+      clause->cond = condition;
+      clause->scope = pform_start_pattern_scope(
+            loc, subject, pattern, true);
+      clause->block = clause->scope->block;
+      return clause;
 }
 
 /* IEEE 1800-2017/2023 12.6.1: a case-matches item's pattern scope opens
@@ -2197,39 +2239,9 @@ static void pform_destroy_procedural_block(procedural_block_scope_t*scope)
       delete scope;
 }
 
-/* A pattern head opens its lexical scope as soon as the subject and pattern
-   reduce. If a later syntax error makes Bison discard that head or its
-   &&& clause chain, no rule closes the scope, and the enclosing procedural
-   block then fails its own scope invariant. Pattern scopes are always
-   synthesized unnamed blocks, so close those here and report the syntax
-   error instead of aborting (IEEE 1800-2017/2023 12.4, 12.6.2, 12.6.3). */
-static void pform_unwind_stale_pattern_scopes(PBlock*stop)
-{
-      while (pform_peek_scope() != stop) {
-	    PBlock*stale = dynamic_cast<PBlock*>(pform_peek_scope());
-	    if (!stale || strncmp(stale->pscope_name().str(),
-				  "$unm_blk_", 9) != 0)
-		  break;
-
-	    std::vector<PBlock*> kept;
-	    while (!current_pattern_blocks.empty()) {
-		  PBlock*block = current_pattern_blocks.top();
-		  current_pattern_blocks.pop();
-		  if (block != stale)
-			kept.push_back(block);
-	    }
-	    for (std::vector<PBlock*>::reverse_iterator it = kept.rbegin();
-		 it != kept.rend(); ++it)
-		  current_pattern_blocks.push(*it);
-
-	    pform_pop_scope();
-      }
-}
-
 static PBlock* pform_finish_procedural_block(procedural_block_scope_t*scope)
 {
       assert(scope && scope->active);
-      pform_unwind_stale_pattern_scopes(scope->block);
       assert(pform_peek_scope() == scope->block);
       assert(current_block_stack.size() == scope->block_stack_depth + 1);
       assert(current_block_stack.top() == scope->block);
@@ -3513,11 +3525,14 @@ static Module::port_t *module_declare_explicit_port(
 %type <match_pattern> match_pattern
 %type <match_pattern> match_pattern_item
 %type <match_patterns> match_pattern_list
-%type <expr> pattern_subject pattern_condition
+%type <expr> pattern_subject
 %type <statement> pattern_if_prefix tand_if_prefix
-%type <cond_clause> tand_clause
+%type <cond_clause> pattern_condition tand_clause
 %type <cond_clauses> tand_chain
-%type <expr> pattern_expr_head pattern_expr_predicate conditional_tand_tail
+%type <cond_clause> pattern_expr_head pattern_expr_predicate
+%type <expr> conditional_tand_tail
+%destructor { pform_destroy_pattern_clause($$); } <cond_clause>
+%destructor { pform_destroy_pattern_clauses($$); } <cond_clauses>
 %destructor { delete $$; } match_pattern match_pattern_item
 %destructor {
       if ($$) {
@@ -13378,10 +13393,7 @@ tand_clause
   : expression %prec COND_TAND_PREC
       { $$ = new cond_clause_t; $$->cond = $1; }
   | pattern_condition %prec COND_TAND_PREC
-      { $$ = new cond_clause_t; $$->cond = $1;
-	$$->block = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase($$->block); }
+      { $$ = $1; }
   ;
 
 tand_chain
@@ -13400,14 +13412,18 @@ tand_if_prefix
 
 pattern_if_prefix
   : K_if '(' pattern_condition ')' statement_or_null
-      { assert(!current_pattern_blocks.empty());
-	PEMatches*condition = dynamic_cast<PEMatches*>($3);
+      { cond_clause_t*clause = $3;
+	assert(clause && clause->scope && clause->block);
+	PEMatches*condition = dynamic_cast<PEMatches*>(clause->cond);
 	assert(condition);
-	PBlock*block = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(block);
+	PBlock*block = clause->block;
 	Statement*if_true = pform_pattern_finish_scope(
 	      @1, block, $5, condition->subject(), condition->pattern(), true);
+	pform_release_pattern_scope(clause->scope);
+	clause->scope = nullptr;
+	clause->block = nullptr;
+	clause->cond = nullptr;
+	delete clause;
 	PCondit*tmp = new PCondit(condition, if_true, nullptr);
 	tmp->parsed_if_statement();
 	FILE_NAME(tmp, @1);
@@ -14324,15 +14340,18 @@ expression
   | expression K_TAND pattern_condition '?' attribute_list_opt expression
       { pform_pop_scope(); }
     ':' expression
-      { assert(!current_pattern_blocks.empty());
-	PBlock*block = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(block);
-	PEMatches*matches = dynamic_cast<PEMatches*>($3);
+      { cond_clause_t*clause = $3;
+	PBlock*block = clause->block;
+	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
 	assert(matches);
 	matches->set_prefix($1);
 	PETernary*tmp = new PETernary(matches, $6, $9);
 	tmp->set_pattern_scope(block);
+	pform_release_pattern_scope(clause->scope);
+	clause->scope = nullptr;
+	clause->block = nullptr;
+	clause->cond = nullptr;
+	delete clause;
 	FILE_NAME(tmp, @4);
 	$$ = tmp;
       }
@@ -14340,16 +14359,19 @@ expression
     '?' attribute_list_opt expression
       { pform_pop_scope(); }
     ':' expression
-      { assert(!current_pattern_blocks.empty());
-	PBlock*block = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(block);
-	PEMatches*matches = dynamic_cast<PEMatches*>($3);
+      { cond_clause_t*clause = $3;
+	PBlock*block = clause->block;
+	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
 	assert(matches);
 	matches->set_prefix($1);
 	matches->set_conditional_tail($5);
 	PETernary*tmp = new PETernary(matches, $8, $11);
 	tmp->set_pattern_scope(block);
+	pform_release_pattern_scope(clause->scope);
+	clause->scope = nullptr;
+	clause->block = nullptr;
+	clause->cond = nullptr;
+	delete clause;
 	FILE_NAME(tmp, @6);
 	$$ = tmp;
       }
@@ -14358,50 +14380,54 @@ expression
       { pform_pop_scope();
 	pform_pop_scope(); }
     ':' expression
-      { assert(current_pattern_blocks.size() >= 2);
-	PBlock*inner = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(inner);
-	PBlock*outer = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(outer);
-	PEMatches*first = dynamic_cast<PEMatches*>($3);
+      { cond_clause_t*outer_clause = $3;
+	cond_clause_t*inner_clause = $5;
+	PBlock*inner = inner_clause->block;
+	PBlock*outer = outer_clause->block;
+	PEMatches*first = dynamic_cast<PEMatches*>(outer_clause->cond);
 	assert(first);
-	PEMatches*second = dynamic_cast<PEMatches*>($5);
+	PEMatches*second = dynamic_cast<PEMatches*>(inner_clause->cond);
 	assert(second);
 	first->set_prefix($1);
 	first->set_conditional_tail(second);
 	PETernary*tmp = new PETernary(first, $8, $11);
 	tmp->set_pattern_scope(inner);
 	tmp->set_outer_pattern_scope(outer);
+	pform_release_pattern_scope(outer_clause->scope);
+	outer_clause->scope = nullptr;
+	outer_clause->block = nullptr;
+	outer_clause->cond = nullptr;
+	delete outer_clause;
+	pform_release_pattern_scope(inner_clause->scope);
+	inner_clause->scope = nullptr;
+	inner_clause->block = nullptr;
+	inner_clause->cond = nullptr;
+	delete inner_clause;
 	FILE_NAME(tmp, @6);
 	$$ = tmp;
       }
   | pattern_expr_predicate '?' attribute_list_opt expression
       { pform_pop_scope(); }
     ':' expression
-      { assert(!current_pattern_blocks.empty());
-	PBlock*block = current_pattern_blocks.top();
-	current_pattern_blocks.pop();
-	pattern_scope_owners.erase(block);
-	PETernary*tmp = new PETernary($1, $4, $7);
+      { cond_clause_t*clause = $1;
+	PBlock*block = clause->block;
+	PExpr*condition = clause->cond;
+	PETernary*tmp = new PETernary(condition, $4, $7);
 	tmp->set_pattern_scope(block);
+	pform_release_pattern_scope(clause->scope);
+	clause->scope = nullptr;
+	clause->block = nullptr;
+	clause->cond = nullptr;
+	delete clause;
 	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
-    /* Close the pattern scope opened by the head, so a malformed or
-       unsupported predicate is a diagnostic rather than a parser abort. */
   | pattern_expr_head error
-      { /* The &&& clause form is supported (see the K_TAND rule above), so a
-	   failure after the head is a malformed predicate, not an
-	   unimplemented feature. Report it as an ordinary syntax error. */
-	yyerror(@1, "error: malformed pattern predicate in a conditional "
-		"expression (IEEE 1800-2017/2023 12.4, 12.6.3).");
-	assert(!current_pattern_blocks.empty());
-	pattern_scope_owners.erase(current_pattern_blocks.top());
-	current_pattern_blocks.pop();
-	pform_pop_scope();
-	$$ = $1;
+      { cond_clause_t*clause = $1;
+	PExpr*result = clause->cond;
+	clause->cond = nullptr;
+	pform_destroy_pattern_clause(clause);
+	$$ = result;
       }
   ;
 
@@ -14409,10 +14435,11 @@ pattern_expr_predicate
   : pattern_expr_head %prec COND_TAND_PREC
       { $$ = $1; }
   | pattern_expr_head K_TAND conditional_tand_tail %prec COND_TAND_PREC
-      { PEMatches*matches = dynamic_cast<PEMatches*>($1);
+      { cond_clause_t*clause = $1;
+	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
 	assert(matches);
 	matches->set_conditional_tail($3);
-	$$ = $1;
+	$$ = clause;
       }
   ;
 
@@ -14431,21 +14458,23 @@ conditional_tand_tail
 pattern_expr_head
   : pattern_subject match_pattern
       { pform_requires_sv(@1, "pattern-matching conditional expression");
-	PBlock*block = pform_pattern_push_scope(@1, $1, $2);
-	current_pattern_blocks.push(block);
-	pattern_scope_owners.insert(block);
 	PEMatches*condition = new PEMatches($1, $2, NetCase::EQ);
 	FILE_NAME(condition, @1);
-	$$ = condition;
+	cond_clause_t*clause = new cond_clause_t;
+	clause->cond = condition;
+	clause->scope = pform_start_pattern_scope(@1, $1, $2, false);
+	clause->block = clause->scope->block;
+	$$ = clause;
       }
   | expression K_matches match_pattern %prec COND_TAND_PREC
       { pform_requires_sv(@2, "pattern-matching conditional expression");
-	PBlock*block = pform_pattern_push_scope(@1, $1, $3, true);
-	current_pattern_blocks.push(block);
-	pattern_scope_owners.insert(block);
 	PEMatches*condition = new PEMatches($1, $3, NetCase::EQ);
 	FILE_NAME(condition, @2);
-	$$ = condition;
+	cond_clause_t*clause = new cond_clause_t;
+	clause->cond = condition;
+	clause->scope = pform_start_pattern_scope(@1, $1, $3, true);
+	clause->block = clause->scope->block;
+	$$ = clause;
       }
   ;
 

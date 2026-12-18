@@ -19146,6 +19146,9 @@ Statement* pform_make_tand_if(const struct vlltype&loc,
 		  inner = pform_pattern_finish_scope(loc, clause->block, inner,
 						     match->subject(),
 						     match->pattern(), true);
+		  pform_release_pattern_scope(clause->scope);
+		  clause->scope = nullptr;
+		  clause->block = nullptr;
 	    }
 	    PCondit*test = new PCondit(clause->cond, inner, nullptr);
 	    FILE_NAME(test, loc);
