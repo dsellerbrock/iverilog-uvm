@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3493_force_rhs_function.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue3493_force_rhs_function"
+}

@@ -33097,22 +33097,28 @@ static bool force_rhs_is_structural_(const NetExpr*expr)
 	    return true;
       }
 
-        /* A pure signal/select plus or minus a constant has no procedural
-	   side effects or evaluation-order dependency, and
+        /* A structural addition or subtraction follows both operands, and
 	   NetEBAdd::synthesize() preserves the elaborated expression width and
 	   signedness. This covers live force values such as
-	   `random_key_size - 1` and `count + 1` without admitting calls,
-	   division, shifts, or other binary forms whose force semantics need
-	   separate review. */
+	   `random_key_size - 1`, `count + 1`, and `b + f(c)`. */
       if (const NetEBAdd*sub = dynamic_cast<const NetEBAdd*>(expr)) {
 	    return (sub->op() == '-' || sub->op() == '+')
 		&& force_rhs_is_structural_(sub->left())
-		&& dynamic_cast<const NetEConst*>(sub->right());
+		&& force_rhs_is_structural_(sub->right());
       }
 
       if (const NetEBBits*bits = dynamic_cast<const NetEBBits*>(expr))
 	    return force_rhs_is_structural_(bits->left())
 		&& force_rhs_is_structural_(bits->right());
+
+	/* A user function call whose arguments are structural reevaluates when
+	   an argument changes, through the synthesized continuous function. */
+      if (const NetEUFunc*call = dynamic_cast<const NetEUFunc*>(expr)) {
+	    for (unsigned idx = 0 ; idx < call->parm_count() ; idx += 1)
+		  if (!force_rhs_is_structural_(call->parm(idx)))
+			return false;
+	    return true;
+      }
 
       return false;
 }
