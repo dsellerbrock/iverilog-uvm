@@ -18202,6 +18202,7 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
       std::map<perm_string,const PEventStatement*> event_subst;
       std::list<PEventStatement> event_controls;
       std::vector<sva_seq_step_t> initializers;
+      std::map<perm_string,data_type_t*> local_input_types;
       for (size_t k = 0 ; k < decl.formals.size() ; k += 1) {
 	    const sva_sequence_formal_t&formal = decl.formals[k];
 	    /* A default actual is resolved in the declaration's scope, like
@@ -18393,6 +18394,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    subst[formal.name] = sva_id_(loc, local_name);
 	    subst[formal.name]->sva_actual_scope(true);
 	    owned_subst.push_back(subst[formal.name]);
+	    lv_subst[formal.name] = local_name;
+	    local_input_types[local_name] = formal.type;
 
 	    PExpr*actual = sva_clone_subst_(parm, nullptr);
 	    if (!actual) {
@@ -18497,6 +18500,19 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		? sva_clone_subst_((*decl.body)[k].rep_hi_expr, &subst) : nullptr;
 	    bool items_ok = sva_clone_match_items_(
 	  (*decl.body)[k].items, st.items, &subst, &lv_subst);
+	    if (items_ok) {
+		  for (sva_match_item_t&item : st.items) {
+			if (item.kind != sva_match_item_t::LOCAL_ASSIGNMENT
+			    || item.lv_selected || !item.lv_rhs) continue;
+			std::map<perm_string,data_type_t*>::const_iterator type =
+			      local_input_types.find(item.lv_name);
+			if (type == local_input_types.end() || !type->second)
+			      continue;
+			PECastType*typed = new PECastType(type->second, item.lv_rhs);
+			typed->set_line(*item.lv_rhs);
+			item.lv_rhs = typed;
+		  }
+	    }
 	    bool delay_range_resolved = false;
 	    /* IEEE 1800-2017/2023 16.8 permits `$` as an untyped actual when its
 	       substituted reference is a delay upper bound. Resolve formal-backed
