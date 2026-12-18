@@ -979,6 +979,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%wait/vif/multi",of_WAIT_VIF_MULTI,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/negedge",of_WAIT_VIF_NEGEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/negedge/i",of_WAIT_VIF_NEGEDGE_I,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
+      { "%wait/vif/path/clear",of_WAIT_VIF_PATH_CLEAR,0,{OA_NONE,OA_NONE, OA_NONE} },
+      { "%wait/vif/path/prop",of_WAIT_VIF_PATH_PROP,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/posedge",of_WAIT_VIF_POSEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/posedge/i",of_WAIT_VIF_POSEDGE_I,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
       { "%weak/deref",of_WEAK_DEREF,0,{OA_NONE,  OA_NONE,     OA_NONE} },

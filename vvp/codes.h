@@ -804,6 +804,8 @@ extern bool of_WAIT_OBSERVED(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_OBSERVED_DISABLE(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_OBSERVED_ENDPOINT(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_REACTIVE(vthread_t thr, vvp_code_t code);
+extern bool of_WAIT_VIF_PATH_CLEAR(vthread_t thr, vvp_code_t code);
+extern bool of_WAIT_VIF_PATH_PROP(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_VIF_POSEDGE(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_VIF_POSEDGE_I(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_VIF_NEGEDGE(vthread_t thr, vvp_code_t code);

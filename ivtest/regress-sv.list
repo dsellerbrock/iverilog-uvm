@@ -7504,3 +7504,5 @@ issue3773_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3773_ce-iveril
 issue3773_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold
 issue3773_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3773_ce-iverilog-stderr.gold
 issue3773_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold
+issue3733_vif_event_reassign_2017 normal,-g2017,-s,issue3733_vif_event_reassign ivltests gold=issue3733_vif_event_reassign.gold
+issue3733_vif_event_reassign_2023 normal,-g2023,-s,issue3733_vif_event_reassign ivltests gold=issue3733_vif_event_reassign.gold

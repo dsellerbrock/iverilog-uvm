@@ -4785,6 +4785,18 @@ static int show_stmt_wait(ivl_statement_t net, ivl_scope_t sscope)
 			      ivl_event_npos(ev), ivl_event_nneg(ev), root_pin);
 			return 1;
 		  }
+		  fprintf(vvp_out, "    %%wait/vif/path/clear;\n");
+		  if (path_count > 0) {
+			for (unsigned idx = 0 ; idx < path_count ; idx += 1)
+			      fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n",
+				      ivl_event_vif_path_index(ev, idx));
+		  } else if (ivl_event_vif_N(ev) != UINT_MAX) {
+			unsigned pre_N = ivl_event_vif_pre_N(ev);
+			if (pre_N != UINT_MAX)
+			      fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n", pre_N);
+			fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n",
+				ivl_event_vif_N(ev));
+		  }
 		  if (vif_object_expr) {
 			if (draw_eval_object(vif_object_expr)) return 1;
 		  } else {

@@ -121,6 +121,8 @@ static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const ch
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
                                         const char*where);
+static void vif_wait_notify_net_(vvp_net_t*net);
+static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid);
 static bool container_opcode_runtime_fatal_();
 static bool stream_class_error_(vthread_t thr, const char*message);
 	/* R3 (IEEE 1800-2017 18.13.1) hierarchical RNG seeding -- defined in
@@ -141,6 +143,22 @@ static bool event_expr_runtime_error_(vthread_t thr, const char*message);
 static bool do_disable(vthread_t thr, vthread_t match);
 static bool disable_fork_detached_descendants_(vthread_t thr, vthread_t match);
 static set<vthread_t> live_threads_registry_;
+
+struct vif_wait_watch_s {
+      vthread_t thr;
+      vvp_net_t*root_net;
+      vvp_object_t root_obj;
+      std::vector<unsigned> path;
+      std::vector<std::pair<vvp_object_t,unsigned> > prop_deps;
+      vvp_object_t current_vif_obj;
+      vvp_fun_edge_sa*edge;
+      vvp_fun_anyedge_sa*anyedge;
+      unsigned member;
+      unsigned word;
+      int mode;
+};
+static std::map<vthread_t, vif_wait_watch_s> vif_wait_watchers_;
+static void vif_wait_unregister_(vthread_t thr);
 
 static bool sched_dump_threads_enabled_(const char*reason)
 {
@@ -1084,6 +1102,7 @@ struct vthread_s {
       vvp_net_t*event;
       waitable_hooks_s*event_hooks;
       vvp_object_t event_vif;
+      std::vector<unsigned> vif_wait_path;
       bool synchronous_drive;
       uint64_t ecount;
 	/* A selected class-property event keeps its source subscriptions on the
@@ -13523,6 +13542,8 @@ void vthread_cancel_event_wait(vthread_t thr)
       if (!thr)
             return;
 
+      vif_wait_unregister_(thr);
+
       if (thr->event_expr_observer) {
             cancel_event_expr_observer_(thr);
             return;
@@ -14423,6 +14444,7 @@ void vthread_schedule_list(vthread_t thr)
       for (std::vector<vthread_t>::iterator item = claimed.begin();
            item != claimed.end(); ++item) {
             vthread_t cur = *item;
+            vif_wait_unregister_(cur);
             vvp_object::cancel_mutation_waiter(cur);
             cur->event_wait_link = 0;
             cur->wait_next = 0;
@@ -38016,6 +38038,7 @@ bool of_STORE_OBJ(vthread_t thr, vvp_code_t cp)
                                      ensure_write_context_(thr, "store-obj-root"));
       }
 
+      vif_wait_notify_net_(cp->net);
       return true;
 }
 
@@ -38297,6 +38320,7 @@ bool of_STORE_PROP_OBJ(vthread_t thr, vvp_code_t cp)
       }
       else
 	    vif_base->set_object(pid, val, idx);
+      vif_wait_notify_prop_(obj.peek<vvp_object>(), (unsigned)pid);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
                                   thr->peek_object_root(0), "store-prop-obj");
 
@@ -41090,6 +41114,162 @@ bool of_WAIT_FORK(vthread_t thr, vvp_code_t)
       return false;
 }
 
+static void vif_wait_unregister_(vthread_t thr)
+{
+      if (!thr) return;
+      vif_wait_watchers_.erase(thr);
+}
+
+static vvp_object_t vif_wait_resolve_(vif_wait_watch_s&w)
+{
+      vvp_object_t root = w.root_obj;
+      if (w.root_net) {
+            vvp_fun_signal_object*fun = signal_object_fun_(w.root_net);
+            if (fun) root = fun->get_object();
+      }
+      if (w.path.empty()) return root;
+      std::vector<std::pair<vvp_object_t,unsigned> >deps;
+      vvp_object_t cur = root;
+      for (size_t idx = 0 ; idx < w.path.size() ; idx += 1) {
+            if (cur.test_nil() || !cur.peek<vvp_object>())
+                  return vvp_object_t();
+            unsigned pid = w.path[idx];
+            deps.push_back(std::make_pair(cur, pid));
+            vvp_object_t next;
+            if (vvp_cobject*cobj = cur.peek<vvp_cobject>())
+                  cobj->get_object(pid, next, 0);
+            else if (vvp_vinterface*vif = cur.peek<vvp_vinterface>())
+                  vif->get_object(pid, next, 0);
+            else
+                  return vvp_object_t();
+            cur = next;
+      }
+      w.prop_deps.swap(deps);
+      return cur;
+}
+
+static void vif_wait_retarget_(vif_wait_watch_s&w)
+{
+      vthread_t thr = w.thr;
+      if (!thr || !thr->waiting_for_event) return;
+      vvp_object_t target = vif_wait_resolve_(w);
+      vvp_vinterface*vif = target.peek<vvp_vinterface>();
+      if (!vif) return;
+      if (w.mode == 0) {
+            vvp_fun_anyedge_sa*edge = w.word == UINT_MAX
+                  ? vif->get_anyedge_functor(w.member)
+                  : vif->get_anyedge_functor(w.member, w.word);
+            if (!edge || edge == w.anyedge) {
+                  w.current_vif_obj = target;
+                  return;
+            }
+            unlink_event_wait_only_(thr);
+            thr->waiting_for_event = 1;
+            thr->wait_next = edge->add_waiting_thread(thr);
+            w.anyedge = edge;
+            w.edge = 0;
+      } else {
+            vvp_fun_edge_sa*edge = 0;
+            if (w.mode == 1)
+                  edge = w.word == UINT_MAX
+                        ? vif->get_posedge_functor(w.member)
+                        : vif->get_posedge_functor(w.member, w.word);
+            else
+                  edge = w.word == UINT_MAX
+                        ? vif->get_negedge_functor(w.member)
+                        : vif->get_negedge_functor(w.member, w.word);
+            if (!edge || edge == w.edge) {
+                  w.current_vif_obj = target;
+                  return;
+            }
+            unlink_event_wait_only_(thr);
+            thr->waiting_for_event = 1;
+            thr->wait_next = edge->add_waiting_thread(thr);
+            w.edge = edge;
+            w.anyedge = 0;
+      }
+      w.current_vif_obj = target;
+}
+
+static void vif_wait_notify_net_(vvp_net_t*net)
+{
+      for (std::map<vthread_t, vif_wait_watch_s>::iterator cur =
+                 vif_wait_watchers_.begin();
+           cur != vif_wait_watchers_.end(); ++cur) {
+            if (cur->second.root_net == net)
+                  vif_wait_retarget_(cur->second);
+      }
+}
+
+static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid)
+{
+      if (!receiver) return;
+      for (std::map<vthread_t, vif_wait_watch_s>::iterator cur =
+                 vif_wait_watchers_.begin();
+           cur != vif_wait_watchers_.end(); ++cur) {
+            vif_wait_watch_s&w = cur->second;
+            bool match = false;
+            for (size_t idx = 0 ; idx < w.prop_deps.size() ; idx += 1) {
+                  if (w.prop_deps[idx].first.peek<vvp_object>() == receiver
+                      && w.prop_deps[idx].second == pid) {
+                        match = true;
+                        break;
+                  }
+            }
+            if (match) vif_wait_retarget_(w);
+      }
+}
+
+static void vif_wait_track_(vthread_t thr, const vvp_object_t&obj,
+                            vvp_net_t*root_net, const vvp_object_t&root_obj,
+                            int mode, unsigned member, unsigned word)
+{
+      std::vector<unsigned> path;
+      path.swap(thr->vif_wait_path);
+      if (!root_net && path.empty()) return;
+      if (!path.empty() && root_obj.test_nil()) return;
+      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+      if (!vif) return;
+
+      vif_wait_watch_s w;
+      w.thr = thr;
+      w.root_net = root_net;
+      w.root_obj = root_obj;
+      w.path.swap(path);
+      w.current_vif_obj = obj;
+      w.member = member;
+      w.word = word;
+      w.mode = mode;
+      w.edge = 0;
+      w.anyedge = 0;
+      if (mode == 0)
+            w.anyedge = word == UINT_MAX
+                  ? vif->get_anyedge_functor(member)
+                  : vif->get_anyedge_functor(member, word);
+      else if (mode == 1)
+            w.edge = word == UINT_MAX
+                  ? vif->get_posedge_functor(member)
+                  : vif->get_posedge_functor(member, word);
+      else
+            w.edge = word == UINT_MAX
+                  ? vif->get_negedge_functor(member)
+                  : vif->get_negedge_functor(member, word);
+      if (!w.path.empty()) (void)vif_wait_resolve_(w);
+      vif_wait_watchers_[thr] = w;
+}
+
+bool of_WAIT_VIF_PATH_CLEAR(vthread_t thr, vvp_code_t)
+{
+      thr->vif_wait_path.clear();
+      return true;
+}
+
+bool of_WAIT_VIF_PATH_PROP(vthread_t thr, vvp_code_t cp)
+{
+      thr->vif_wait_path.push_back((unsigned)cp->number);
+      return true;
+}
+
 /*
  * %wait/vif/posedge <M>
  * Pop a vvp_vinterface object from the object stack (loaded by
@@ -41117,115 +41297,78 @@ static bool wait_vif_runtime_fatal_(const char*opcode)
       return false;
 }
 
-bool of_WAIT_VIF_POSEDGE(vthread_t thr, vvp_code_t cp)
+static bool wait_vif_single_(vthread_t thr, vvp_code_t cp, int mode,
+                             bool array_word, const char*opcode)
 {
+      if (thr->object_stack_size() < 1) {
+            fprintf(stderr, "vvp: malformed %s object stack underflow; "
+                    "wait ignored.\n", opcode);
+            return true;
+      }
+      vvp_net_t*root_net = thr->peek_object_source_net(0);
+      vvp_object_t root_obj = thr->peek_object_root(0);
       vvp_object_t obj;
       thr->pop_object(obj);
       vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/posedge");
-
-      vvp_fun_edge_sa*edge = vif->get_posedge_functor(cp->number);
+      unsigned member = (unsigned)cp->number;
+      unsigned word = array_word ? cp->bit_idx[0] : UINT_MAX;
+      if (!vif || (array_word && !vif->has_array_word(member, word))) {
+            if (!array_word)
+                  return wait_vif_runtime_fatal_(opcode);
+            fprintf(stderr, "vvp: malformed %s virtual-interface member "
+                    "or word; wait ignored.\n", opcode);
+            return true;
+      }
 
       thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
+      if (mode == 0) {
+            vvp_fun_anyedge_sa*edge = array_word
+                  ? vif->get_anyedge_functor(member, word)
+                  : vif->get_anyedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      } else if (mode == 1) {
+            vvp_fun_edge_sa*edge = array_word
+                  ? vif->get_posedge_functor(member, word)
+                  : vif->get_posedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      } else {
+            vvp_fun_edge_sa*edge = array_word
+                  ? vif->get_negedge_functor(member, word)
+                  : vif->get_negedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      }
+      vif_wait_track_(thr, obj, root_net, root_obj, mode, member, word);
       return false;
+}
+
+bool of_WAIT_VIF_POSEDGE(vthread_t thr, vvp_code_t cp)
+{
+      return wait_vif_single_(thr, cp, 1, false, "%wait/vif/posedge");
 }
 
 bool of_WAIT_VIF_POSEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/posedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/posedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_edge_sa*edge = vif->get_posedge_functor(cp->number,
-						       cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 1, true, "%wait/vif/posedge/i");
 }
 
 bool of_WAIT_VIF_NEGEDGE(vthread_t thr, vvp_code_t cp)
 {
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/negedge");
-
-      vvp_fun_edge_sa*edge = vif->get_negedge_functor(cp->number);
-
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 2, false, "%wait/vif/negedge");
 }
 
 bool of_WAIT_VIF_NEGEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/negedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/negedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_edge_sa*edge = vif->get_negedge_functor(cp->number,
-						       cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 2, true, "%wait/vif/negedge/i");
 }
 
 bool of_WAIT_VIF_ANYEDGE(vthread_t thr, vvp_code_t cp)
 {
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/anyedge");
-
-      vvp_fun_anyedge_sa*edge = vif->get_anyedge_functor(cp->number);
-
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 0, false, "%wait/vif/anyedge");
 }
 
 bool of_WAIT_VIF_ANYEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/anyedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/anyedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_anyedge_sa*edge = vif->get_anyedge_functor(cp->number,
-							 cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 0, true, "%wait/vif/anyedge/i");
 }
 
 /* %wait/vif/anyedge/multi <count>
