@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3105_random_dist_weight_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue3105_random_dist_weight"],
+  "gold": "issue3105_random_dist_weight"
+}

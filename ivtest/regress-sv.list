@@ -7531,3 +7531,5 @@ issue3475_clocking_drive_re_nba_2023 normal,-g2023,-s,issue3475_clocking_drive_r
 issue3537_one_sided_real_bounds_2023 normal,-g2023,-s,issue3537_one_sided_real_bounds ivltests gold=issue3537_one_sided_real_bounds.gold
 issue3538_real_arithmetic_constraint_2023 normal,-g2023,-s,issue3538_real_arithmetic_constraint ivltests gold=issue3538_real_arithmetic_constraint.gold
 issue3539_real_dist_ranges_2023 normal,-g2023,-s,issue3539_real_dist_ranges ivltests gold=issue3539_real_dist_ranges.gold
+issue3105_random_dist_weight_2017 normal,-g2017,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold
+issue3105_random_dist_weight_2023 normal,-g2023,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold

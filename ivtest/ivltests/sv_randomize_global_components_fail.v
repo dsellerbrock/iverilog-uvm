@@ -74,9 +74,11 @@ module main;
   initial begin
     if (!c.randomize() || !(c.value==0 || c.child.value==0) || c.posts != 1)
       $fatal(1,"coupled OR over the enumeration limit was not solved validly");
-    if (b.randomize() || b.value!=1 || b.posts) $fatal(1,"active weight admitted");
+    if (!b.randomize() || b.posts != 1)
+      $fatal(1,"unfixed random-dependent weight rejected");
+    old_value = b.value;
     b.value.rand_mode(0);
-    if (!b.randomize() || b.value!=1 || b.posts!=1)
+    if (!b.randomize() || b.value != old_value || b.posts != 2)
       $fatal(1,"inactive subject blocked other active random variables");
     x.value.rand_mode(0);
     if (x.randomize() || x.value!=1 || x.posts) $fatal(1,"inactive subject hid X weight");

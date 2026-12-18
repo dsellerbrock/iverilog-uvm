@@ -1,1 +1,1 @@
-ERROR: global constraint sampling failed: a random-dependent dist weight is outside its supported solve-before component.
+ERROR: global constraint sampling failed: a joint distribution has an unresolved random guard.

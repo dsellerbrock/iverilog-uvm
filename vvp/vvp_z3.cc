@@ -16030,15 +16030,23 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 						    branch.weight_expression, weight);
 		  Z3_model_dec_ref(ctx, model);
 		  if (!have_weight || weight > UINT_MAX) return false;
-		  Z3_ast value = Z3_mk_unsigned_int64(ctx, weight,
-				Z3_get_sort(ctx, branch.weight_expression));
-		  Z3_ast differs = Z3_mk_not(ctx,
-				Z3_mk_eq(ctx, branch.weight_expression, value));
-		  if (Z3_solver_check_assumptions(ctx, base, 1, &differs)
-			!= Z3_L_FALSE) return false;
+		  /* IEEE 1800 18.5.3: a weight expression may read a random
+		     variable. If the current solve-before prefix does not fix it,
+		     use the value from a feasible model instead of failing. */
 		  branch.weight = (unsigned)weight;
 	    }
 	    return source.state_weights || dynamic;
+      };
+      auto materialize_dist_for = [&](const Z3Builder::DistSpec&source,
+				      Z3Builder::DistSpec&storage)
+		    -> const Z3Builder::DistSpec* {
+	    for (const auto&branch : source.branches)
+		  if (branch.weight_expression) {
+			if (!materialize_dist_weights(source, storage))
+			      return nullptr;
+			return &storage;
+		  }
+	    return &source;
       };
       auto install_dist_fallback = [&](Z3_optimize target,
 					 size_t spec_index) {
@@ -17088,54 +17096,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                   if (!found)
                         return fail_joint("joint dist requires a direct canonical scalar or element subject");
                   const auto&component = components[component_index];
-                  if (!spec.state_weights) {
-                        if (distributions[component_index].size() > 1)
-                              return fail_joint("a random-dependent dist weight requires a single distribution in its component");
-                        unsigned subject_stage = final_stage;
-                        auto subject_stage_it = stages.find(spec.subject);
-                        if (subject_stage_it != stages.end())
-                              subject_stage = subject_stage_it->second;
-                        bool has_dynamic_weight = false;
-                        for (const auto&branch : spec.branches) {
-                              if (!branch.weight_expression) continue;
-                              has_dynamic_weight = true;
-                              set<Z3_ast> dependencies;
-                              if (!z3_collect_constants_(ctx,
-                                        branch.weight_expression,
-                                        dependencies))
-                                    return fail_joint("a random-dependent dist weight has an unsupported expression");
-                              for (Z3_ast dependency : dependencies) {
-                                    if (find(component.begin(), component.end(),
-                                             dependency) == component.end()
-                                        || active_randc_var(dependency))
-                                          return fail_joint("a random-dependent dist weight is outside its supported solve-before component");
-                                    unsigned dependency_stage = final_stage;
-                                    auto dependency_stage_it = stages.find(dependency);
-                                    if (dependency_stage_it != stages.end())
-                                          dependency_stage = dependency_stage_it->second;
-                                    if (dependency_stage >= subject_stage) {
-                                          Z3Builder::DistSpec fixed_weight;
-                                          if (!materialize_dist_weights(spec,
-                                                        fixed_weight))
-                                                return fail_joint("a random-dependent dist weight is not fixed before its subject is sampled");
-                                    }
-                              }
-                        }
-                        if (!has_dynamic_weight)
-                              return fail_joint("joint dist weight expression could not be retained exactly");
-                  }
             }
-            for (const auto&bindings : distributions)
-                  if (bindings.size() > 1
-                      && any_of(bindings.begin(), bindings.end(),
-                            [](const JointDistBinding&binding) {
-                                  return any_of(binding.spec->branches.begin(),
-                                        binding.spec->branches.end(),
-                                        [](const Z3Builder::DistBranch&branch) {
-                                              return branch.weight_expression != nullptr;
-                                        });
-                            }))
-                        return fail_joint("a random-dependent dist weight requires a single distribution in its component");
             auto covered_by_binary_bit_dists = [&](Z3_ast variable,
                   unsigned through_stage,
                   const vector<JointDistBinding>&bindings) {
@@ -17438,9 +17399,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                     }
                                     if (!active) continue;
                                     weighted.insert(binding.spec->subject);
+                                    Z3Builder::DistSpec materialized;
+                                    const Z3Builder::DistSpec* resolved_spec =
+                                          materialize_dist_for(*binding.spec, materialized);
                                     uint64_t ignored = 0;
-                                    if (!z3_resolve_dist_exact(ctx, base, opt,
-                                          *binding.spec,
+                                    if (!resolved_spec
+                                          || !z3_resolve_dist_exact(ctx, base, opt,
+                                          *resolved_spec,
                                           owner_rng(binding.spec->rng_owner),
                                           ignored, false, true)) {
                                           failure = "an active conditional joint distribution cannot be validated exactly";
@@ -17536,9 +17501,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                   for (const auto&binding : bindings) {
                         weighted.insert(binding.spec->subject);
                         if (binding.conditional) continue;
+                        Z3Builder::DistSpec materialized;
+                        const Z3Builder::DistSpec* resolved_spec =
+                              materialize_dist_for(*binding.spec, materialized);
                         uint64_t ignored = 0;
-                        if (!z3_resolve_dist_exact(ctx, base, opt,
-                              *binding.spec,
+                        if (!resolved_spec
+                              || !z3_resolve_dist_exact(ctx, base, opt,
+                              *resolved_spec,
                               owner_rng(binding.spec->rng_owner), ignored,
                               false, true))
                               return fail_joint("a coupled distribution cannot be sampled exactly");
@@ -17721,10 +17690,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                                 Z3_solver_assert(ctx, base,
                                                       Z3_mk_eq(ctx, component[
                                                             binding.subject_column], subject));
+                                                Z3Builder::DistSpec materialized;
+                                                const Z3Builder::DistSpec* resolved_spec =
+                                                      materialize_dist_for(*binding.spec,
+                                                            materialized);
                                                 uint64_t ignored = 0;
                                                 bool indeterminate = false;
-                                                bool valid = z3_resolve_dist_exact(ctx,
-                                                      base, opt, *binding.spec,
+                                                bool valid = resolved_spec
+                                                      && z3_resolve_dist_exact(ctx,
+                                                      base, opt, *resolved_spec,
                                                       owner_rng(binding.spec->rng_owner),
                                                       ignored, false, true,
                                                       &indeterminate);
@@ -18039,9 +18013,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                           return fail_joint("a joint distribution guard changed after its proved prefix");
                                     if (!active) continue;
                                     weighted.insert(binding.spec->subject);
+                                    Z3Builder::DistSpec materialized;
+                                    const Z3Builder::DistSpec* resolved_spec =
+                                          materialize_dist_for(*binding.spec, materialized);
                                     uint64_t subject = 0;
-                                    if (!z3_resolve_dist_exact(ctx, base, opt,
-                                          *binding.spec,
+                                    if (!resolved_spec
+                                          || !z3_resolve_dist_exact(ctx, base, opt,
+                                          *resolved_spec,
                                           owner_rng(binding.spec->rng_owner),
                                           subject, false))
                                           return fail_joint("a coupled distribution could not be sampled exactly in its staged fiber");
