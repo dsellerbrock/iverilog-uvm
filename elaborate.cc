@@ -61940,16 +61940,6 @@ static void elaborate_extern_forkjoin_tasks_(Design*des, NetScope*scope)
 			continue;
 		  }
 
-		  if (definition->port_count() != 0) {
-			cerr << prototype->get_fileline()
-			     << ": sorry: extern forkjoin task argument dispatch is not yet supported; `"
-			     << task_scope->basename()
-			     << "' has " << definition->port_count()
-			     << " argument(s) (IEEE 1800-2017/2023 25.7.4)." << endl;
-			des->errors += 1;
-			continue;
-		  }
-
 		  vector<NetScope*>providers;
 		  for (NetScope*root : des->find_root_scopes())
 			find_extern_forkjoin_providers_(
@@ -61983,18 +61973,38 @@ static void elaborate_extern_forkjoin_tasks_(Design*des, NetScope*scope)
 		  fork->set_line(*prototype);
 		  for (NetScope*provider : providers) {
 			const NetTaskDef*provider_def = provider->task_def();
-			if (!provider_def || provider_def->port_count() != 0) {
+			if (!provider_def
+			    || provider_def->port_count() != definition->port_count()) {
 			      cerr << provider->get_fileline()
-				   << ": sorry: extern forkjoin provider task `"
+				   << ": error: extern forkjoin provider task `"
 				   << task_scope->basename()
-				   << "' must have no arguments in the currently supported form."
+				   << "' has an incompatible number of arguments "
+				   << "(IEEE 1800-2017/2023 25.7.4)."
 				   << endl;
 			      des->errors += 1;
 			      continue;
 			}
-			NetUTask*call = new NetUTask(provider);
-			call->set_line(*prototype);
-			fork->append(call);
+			std::list<named_pexpr_t>actuals;
+			for (unsigned idx = 0; idx < definition->port_count();
+			     idx += 1) {
+			      NetNet*port = definition->port(idx);
+			      if (!port) {
+				    des->errors += 1;
+				    break;
+			      }
+			      named_pexpr_t actual;
+			      actual.name = perm_string();
+			      actual.parm = new PEIdent(port->name(), UINT_MAX, true);
+			      actual.parm->set_line(*prototype);
+			      actual.set_line(*prototype);
+			      actuals.push_back(actual);
+			}
+			PCallTask provider_call(provider->basename(), actuals);
+			provider_call.set_line(*prototype);
+			NetProc*call = provider_call.elaborate_bound_subroutine_call_(
+			      des, task_scope, provider);
+			if (call)
+			      fork->append(call);
 		  }
 		  if (fork->proc_first())
 			body->append(fork);

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3138_extern_forkjoin_args.sv",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue3138_extern_forkjoin_args"
+}

@@ -7516,3 +7516,5 @@ issue3354_initialization_rng_default_2017 normal,-g2017,-s,issue3354_initializat
 issue3354_initialization_rng_default_2023 normal,-g2023,-s,issue3354_initialization_rng_default ivltests gold=issue3354_initialization_rng_default.gold
 issue3490_trireg_delays_2017 normal,-g2017,-s,issue3490_trireg_delays ivltests gold=issue3490_trireg_delays.gold
 issue3490_trireg_delays_2023 normal,-g2023,-s,issue3490_trireg_delays ivltests gold=issue3490_trireg_delays.gold
+issue3138_extern_forkjoin_args_2017 normal,-g2017,-s,issue3138_extern_forkjoin_args ivltests gold=issue3138_extern_forkjoin_args.gold
+issue3138_extern_forkjoin_args_2023 normal,-g2023,-s,issue3138_extern_forkjoin_args ivltests gold=issue3138_extern_forkjoin_args.gold
