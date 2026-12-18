@@ -2834,7 +2834,8 @@ struct covgrp_ir_atom_t {
  * while both property forms require an explicit 1..64-bit type. Keeping this
  * parser in one place prevents malformed pp: metadata from being accepted by
  * the loader but interpreted differently at runtime. */
-static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out)
+static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out,
+				  bool allow_wide_property = false)
 {
       size_t prefix = 0;
       if (tok.compare(0, 3, "pp:") == 0) {
@@ -2865,7 +2866,7 @@ static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out)
 	    errno = 0;
 	    unsigned long parsed = strtoul(width_begin, &end, 10);
 	    unsigned long max_width = out.kind == COVGRP_IR_ATOM_CONSTANT
-		  ? 64 : (1ul << 20);
+		  ? 64 : (allow_wide_property ? (1ul << 20) : 64);
 	    if (end == width_begin || errno == ERANGE
 		|| parsed == 0 || parsed > max_width)
 		  return false;
@@ -2912,8 +2913,10 @@ static bool covgrp_ir_mentions_parent_(const string&text)
  * compatibility. */
 class covgrp_ir_syntax_t {
     public:
-      explicit covgrp_ir_syntax_t(const string&text)
-      : text_(text), pos_(0), nodes_(0), uses_parent_(false) { }
+      explicit covgrp_ir_syntax_t(const string&text,
+				  bool allow_wide_property = false)
+      : text_(text), pos_(0), nodes_(0), uses_parent_(false),
+	allow_wide_property_(allow_wide_property) { }
 
       bool validate(bool&uses_parent)
       {
@@ -2948,7 +2951,8 @@ class covgrp_ir_syntax_t {
 	    if (pos_ >= text_.size()) return false;
 	    if (text_[pos_] != '(') {
 		  covgrp_ir_atom_t atom;
-		  if (!covgrp_ir_parse_atom_(atom_(), atom)) return false;
+		  if (!covgrp_ir_parse_atom_(atom_(), atom,
+					     allow_wide_property_)) return false;
 		  if (atom.kind == COVGRP_IR_ATOM_PARENT_PROPERTY)
 			uses_parent_ = true;
 		  return true;
@@ -2988,6 +2992,7 @@ class covgrp_ir_syntax_t {
       size_t pos_;
       unsigned nodes_;
       bool uses_parent_;
+      bool allow_wide_property_;
 };
 
 void compile_class_start(char*lab, char*nam, char*dispatch_prefix,
@@ -3688,7 +3693,7 @@ void compile_class_covgrp_sample_ir(uint64_t cp, char*ir)
       assert(compile_class);
       bool uses_parent = false;
       bool valid = ir && cp <= 1048575
-	    && covgrp_ir_syntax_t(ir).validate(uses_parent)
+	    && covgrp_ir_syntax_t(ir, true).validate(uses_parent)
 	    && compile_class->set_covgrp_sample_ir((size_t)cp, ir);
       if (!valid)
 	    yyerror("invalid .covgrp_src_expr metadata value");
@@ -4403,7 +4408,7 @@ bool class_type::covgrp_eval_sample_wide_ir(vvp_cobject*obj,
 	    }
       auto fetch_prop = [&](const string&token, vvp_vector4_t&vec) -> bool {
 	    covgrp_ir_atom_t atom;
-	    if (!obj || !covgrp_ir_parse_atom_(token, atom)
+	    if (!obj || !covgrp_ir_parse_atom_(token, atom, true)
 		|| atom.kind != COVGRP_IR_ATOM_PROPERTY)
 	      return false;
 	    const class_type*defn = obj->get_defn();
