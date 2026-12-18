@@ -62638,6 +62638,10 @@ Design* elaborate(list<perm_string>roots, const map<string,const char*>&flags)
 	    }
       }
 
+	// Let declarations need no expansion site to be checked. Validate free
+	// references in package/unit lets after all package and unit signals exist.
+      check_package_let_declarations(des);
+
       if (debug_elaborate) {
 	    cerr << "<toplevel>: elaborate: "
 		 << "Start calling $root elaborate_sig methods." << endl;

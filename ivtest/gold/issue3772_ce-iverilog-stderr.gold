@@ -1,0 +1,5 @@
+ivltests/issue3772_lets.v:8: error: Package `package_lets' refers to compilation-unit value `unit_value' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3772_lets.v:9: error: Package `package_lets' refers to compilation-unit let `UnitLet' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3772_lets.v:7: error: Package `package_lets' refers to compilation-unit value `unit_value' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3772_lets.v:26: error: Package `call_unit_let' refers to compilation-unit let `UnitLet' (IEEE 1800-2017/2023 26.2).
+4 error(s) during elaboration.

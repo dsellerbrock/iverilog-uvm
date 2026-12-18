@@ -12870,8 +12870,9 @@ static PExpr* let_clone_expr_(const PExpr*e,
 		  cp->set_borrowed_leading_type_args(act->leading_type_args());
 		  cp->set_scoped_type_prefix(act->has_scoped_type_prefix());
                   cp->set_dotted_suffix(act->has_dotted_suffix() || path.name.size() > 1);
-		  cp->set_clocking_access(act->clocking_access());
+		            cp->set_clocking_access(act->clocking_access());
 		  cp->set_let_body_scope(act->let_body_scope());
+		  cp->set_lookup_scope(act->path().lookup_scope);
 		  cp->set_bound_let(act->bound_let());
 		  cp->set_line(*act);
 		  return cp;
@@ -12888,14 +12889,20 @@ static PExpr* let_clone_expr_(const PExpr*e,
 			return 0;
 		  new_name.push_back(comp);
 	    }
-	    PEIdent*cp = path.package
+	            const NetScope*decl_scope = id->let_body_scope()
+		  ? id->let_body_scope() : body_scope;
+    PEIdent*cp = path.package
 		  ? new PEIdent(path.package, new_name, id->lexical_pos())
 		  : new PEIdent(new_name, id->lexical_pos());
-	    cp->set_borrowed_leading_type_args(id->leading_type_args());
-	    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
+    cp->set_borrowed_leading_type_args(id->leading_type_args());
+    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
             cp->set_dotted_suffix(id->has_dotted_suffix());
 	    cp->set_clocking_access(id->clocking_access());
-	    cp->set_let_body_scope(id->let_body_scope() ? id->let_body_scope() : body_scope);
+	    cp->set_let_body_scope(decl_scope);
+	    if (decl_scope)
+		  cp->set_lookup_scope(const_cast<NetScope*>(decl_scope));
+	    else if (id->path().lookup_scope)
+		  cp->set_lookup_scope(id->path().lookup_scope);
 	    cp->set_bound_let(id->bound_let());
 	    cp->set_line(*e);
 	    return cp;
@@ -13058,7 +13065,13 @@ static PExpr* let_clone_expr_(const PExpr*e,
 			call->leading_type_args());
 	    cp->set_scoped_type_prefix(call->has_scoped_type_prefix());
 	    cp->set_lexical_pos(call->lexical_pos());
-	    cp->set_let_body_scope(call->let_body_scope() ? call->let_body_scope() : body_scope);
+	    const NetScope*decl_scope = call->let_body_scope()
+			  ? call->let_body_scope() : body_scope;
+	    cp->set_let_body_scope(decl_scope);
+	    if (decl_scope)
+			  cp->set_lookup_scope(const_cast<NetScope*>(decl_scope));
+	    else if (path.lookup_scope)
+			  cp->set_lookup_scope(path.lookup_scope);
 	    cp->set_bound_let(call->bound_let());
 	    cp->set_line(*e);
 	    return cp;
@@ -13205,6 +13218,222 @@ static const NetScope* bound_let_owner_(Design*des, const NetScope*scope,
       return nullptr;
 }
 
+static bool let_is_compilation_unit_(const PLet*let)
+{
+      const PPackage*pkg = let
+	    ? dynamic_cast<const PPackage*>(let->parent_scope()) : nullptr;
+      return pkg && pkg->parent_scope() == nullptr;
+}
+
+static void check_let_unit_use_(Design*des, const LineInfo&loc,
+				const NetScope*use_scope, const PLet*let)
+{
+      if (!let_is_compilation_unit_(let))
+	    return;
+      check_package_unit_let(des, loc, use_scope, let->pscope_name());
+}
+
+/* Validate free references written in package let bodies and default
+   arguments in their declaration context. The same checks run again when
+   a let is expanded, but declaration-only lets have no expansion site.
+   Bound formal names are excluded; caller-supplied actuals are validated
+   by their own ordinary elaboration. */
+struct package_let_validator_t {
+      Design*des;
+      NetScope*scope;
+      const PLet*let;
+      std::set<perm_string> formals;
+
+      package_let_validator_t(Design*d, NetScope*s, const PLet*l)
+      : des(d), scope(s), let(l)
+      {
+	    if (const std::list<PLet::let_port_t*>*ports = let->let_ports())
+		  for (const PLet::let_port_t*port : *ports)
+			if (port) formals.insert(port->name_);
+      }
+
+      void run()
+      {
+	    if (const std::list<PLet::let_port_t*>*ports = let->let_ports())
+		  for (const PLet::let_port_t*port : *ports)
+			if (port && port->def_) visit_(port->def_);
+	    visit_(let->let_expr());
+      }
+
+      void visit_index_(const index_component_t&idx)
+      {
+	    visit_(idx.msb);
+	    visit_(idx.lsb);
+      }
+
+      void visit_path_indexes_(const pform_scoped_name_t&path)
+      {
+	    for (const name_component_t&component : path.name)
+		  for (const index_component_t&idx : component.index)
+			visit_index_(idx);
+      }
+
+      void visit_pattern_(const PMatchPattern*pattern)
+      {
+	    if (!pattern) return;
+	    visit_(pattern->expression());
+	    for (const PMatchPattern*child : pattern->children())
+		  visit_pattern_(child);
+      }
+
+      void check_free_path_(const LineInfo&loc,
+			    const pform_scoped_name_t&path,
+			    unsigned lexical_pos, bool is_call)
+      {
+	    if (path.name.empty()) return;
+	    perm_string head = path.name.front().name;
+	    if (head.str()[0] == '$') return;
+	    if (!path.package && formals.count(head)) return;
+
+	    const NetScope*lookup = scope;
+	    if (path.package)
+		  lookup = des->find_package(path.package->pscope_name());
+	    const NetScope*owner = nullptr;
+	    PLet*selected = lookup
+		  ? lookup->find_let(des, head, lexical_pos, &owner) : nullptr;
+	    if (selected && path.name.size() == 1
+		&& path.name.front().index.empty()) {
+		  check_let_unit_use_(des, loc, scope, selected);
+		  return;
+	    }
+
+	    symbol_search_results sr;
+	    if (!symbol_search(&loc, des, scope, path, lexical_pos, &sr))
+		  return;
+	    if (is_call) {
+		  if (sr.scope && (sr.scope->type() == NetScope::FUNC
+				   || sr.scope->type() == NetScope::TASK)) {
+			bool reported = false;
+			check_package_unit_subroutine_call(des, loc, scope,
+						   sr.scope, reported);
+		  }
+	    } else if (sr.net || sr.par_val || sr.eve) {
+		  check_package_unit_value(des, loc, scope, sr);
+	    }
+      }
+
+      void visit_(PExpr*expr)
+      {
+	    if (!expr) return;
+
+	    if (PEIdent*id = dynamic_cast<PEIdent*>(expr)) {
+		  visit_path_indexes_(id->path());
+		  check_free_path_(*id, id->path(), id->lexical_pos(), false);
+		  return;
+	    }
+
+	    if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+		  if (call->receiver_expr()) {
+			visit_(call->receiver_expr());
+		  } else {
+			visit_path_indexes_(call->path());
+			check_free_path_(*call, call->path(), call->lexical_pos(), true);
+		  }
+		  for (const named_pexpr_t&arg : call->get_parms())
+			visit_(arg.parm);
+		  for (PExpr*constraint : call->with_constraints())
+			visit_(constraint);
+		  return;
+	    }
+
+	    if (PEUnary*unary = dynamic_cast<PEUnary*>(expr)) {
+		  visit_(unary->get_expr());
+		  return;
+	    }
+	    if (PEBinary*binary = dynamic_cast<PEBinary*>(expr)) {
+		  visit_(binary->get_left());
+		  visit_(binary->get_right());
+		  return;
+	    }
+	    if (PETernary*ternary = dynamic_cast<PETernary*>(expr)) {
+		  visit_(ternary->get_cond());
+		  visit_(ternary->get_true());
+		  visit_(ternary->get_false());
+		  return;
+	    }
+	    if (PEConcat*concat = dynamic_cast<PEConcat*>(expr)) {
+		  visit_(concat->repeat_expr());
+		  for (PExpr*part : concat->stream_parms())
+			visit_(part);
+		  return;
+	    }
+	    if (PEAssignPattern*pattern = dynamic_cast<PEAssignPattern*>(expr)) {
+		  visit_(pattern->replication());
+		  for (PExpr*part : pattern->parms())
+			visit_(part);
+		  for (const auto&key : pattern->keys())
+			visit_(key.expr);
+		  return;
+	    }
+	    if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(expr)) {
+		  visit_(member->base());
+		  return;
+	    }
+	    if (PEPostSelect*select = dynamic_cast<PEPostSelect*>(expr)) {
+		  visit_(select->base());
+		  visit_index_(select->index());
+		  return;
+	    }
+	    if (PECastSize*cast = dynamic_cast<PECastSize*>(expr)) {
+		  visit_(cast->cast_size());
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PECastType*cast = dynamic_cast<PECastType*>(expr)) {
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PECastSign*cast = dynamic_cast<PECastSign*>(expr)) {
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PEStreaming*stream = dynamic_cast<PEStreaming*>(expr)) {
+		  visit_(stream->get_slice_expr());
+		  visit_(stream->get_inner());
+		  return;
+	    }
+	    if (PEStreamWith*with = dynamic_cast<PEStreamWith*>(expr)) {
+		  visit_(with->base());
+		  visit_(with->range_first());
+		  visit_(with->range_second());
+		  return;
+	    }
+	    if (PEInside*inside = dynamic_cast<PEInside*>(expr)) {
+		  visit_(inside->get_expr());
+		  for (const auto&range : inside->get_ranges()) {
+			visit_(range.lo);
+			visit_(range.hi);
+		  }
+		  return;
+	    }
+	    if (PEMatches*matches = dynamic_cast<PEMatches*>(expr)) {
+		  visit_(matches->prefix());
+		  visit_(matches->subject());
+		  visit_pattern_(matches->pattern());
+		  visit_(matches->conditional_tail());
+		  return;
+	    }
+      }
+};
+
+void check_package_let_declarations(Design*des)
+{
+      for (NetScope*scope : des->find_package_scopes()) {
+	    if (!scope || scope->type() != NetScope::PACKAGE)
+		  continue;
+	    for (const auto&item : scope->lets()) {
+		  if (!item.second) continue;
+		  package_let_validator_t validator(des, scope, item.second);
+		  validator.run();
+	    }
+      }
+}
+
 PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
 {
       PExpr**config_subst = pform_configs.empty()
@@ -13231,6 +13460,8 @@ PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
       else if (lookup)
 	    let = lookup->find_let(des, comp.name, lexical_pos_, &owner);
       if (!let || !owner) return nullptr;
+      const NetScope*use_scope = let_body_scope_ ? let_body_scope_ : scope;
+      check_let_unit_use_(des, *this, use_scope, let);
 
       if (config_subst)
 	    return *config_subst = let_expand_(des, *this, let, parms_, owner);
@@ -20639,7 +20870,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 			&& search_results.scope != scoped_static_func))) {
 		  trace_static_typecall_override_(
 			*this, path_, scope, scoped_static_func);
-		  check_package_unit_class_qualifier(des, *this, scope,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
 			qualifier_owner, path_.name.front().name, package_unit_call_reported_);
 		  return elaborate_base_(des, scope, scoped_static_func, flags);
 	    }
@@ -20669,9 +20901,12 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 	  && (search_results.net || search_results.par_val || search_results.type)) {
 	    unsigned errors_before = des->errors;
 	    if (NetExpr*tmp = elaborate_expr_method_(des, scope, search_results)) {
-		  check_package_unit_class_qualifier(des, *this, scope, search_results,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 			package_unit_call_reported_);
-		  check_package_unit_value(des, *this, scope, search_results);
+		  check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			search_results);
 		  if (debug_elaborate) {
 			cerr << get_fileline() << ": PECallFunction::elaborate_expr: "
 			     << "Elaborated method (preferred pre-scope path): "
@@ -20686,7 +20921,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
       // If the symbol is not found at all...
       if (!search_flag) {
 	    if (scoped_static_func) {
-		  check_package_unit_class_qualifier(des, *this, scope,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
 			qualifier_owner, path_.name.front().name, package_unit_call_reported_);
 		  return elaborate_base_(des, scope, scoped_static_func, flags);
 	    }
@@ -20871,9 +21107,12 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 		  NetExpr*method_expr = elaborate_expr_method_(des, scope,
 						       search_results);
 		  if (method_expr) {
-		check_package_unit_class_qualifier(des, *this, scope, search_results,
+		check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 		      package_unit_call_reported_);
-		check_package_unit_value(des, *this, scope, search_results);
+		check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			search_results);
 			if (debug_elaborate) {
 			      cerr << get_fileline() << ": PECallFunction::elaborate_expr: "
 				   << "Elaborated method: " << *method_expr << endl;
@@ -21033,7 +21272,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 	    return 0;
       }
       NetScope*dscope = search_results.scope;
-      check_package_unit_class_qualifier(des, *this, scope, search_results,
+      check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 	    package_unit_call_reported_);
 
       // In SystemVerilog, a method calling another method in the current
@@ -21246,7 +21486,9 @@ NetExpr* PECallFunction::elaborate_base_(Design*des, NetScope*scope, NetScope*ds
 					 unsigned flags,
 					 const netclass_t*interface_type) const
 {
-      check_package_unit_subroutine_call(des, *this, scope, dscope,
+      check_package_unit_subroutine_call(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			dscope,
 					 package_unit_call_reported_);
       if (!validate_program_subroutine_call(des, *this, scope, dscope))
 	    return nullptr;
@@ -28200,9 +28442,11 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 
       if (!quiet_bind_) {
 	    if (sr.net || sr.par_val || sr.eve)
-		  check_package_unit_class_qualifier(des, *this, scope, sr,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr,
 			package_unit_qualifier_reported_);
-	    check_package_unit_value(des, *this, scope, sr);
+	    check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr);
       }
       if (sr.par_val != 0) {
 	    if (!sr.path_tail.empty()) {
@@ -29502,9 +29746,11 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 
       if (!quiet_bind_) {
 	    if (sr.net || sr.par_val || sr.eve)
-		  check_package_unit_class_qualifier(des, *this, scope, sr,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr,
 			package_unit_qualifier_reported_);
-	    check_package_unit_value(des, *this, scope, sr);
+	    check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr);
       }
       if (path_.size() > 1 && !scoped_class_parameter) {
 	      // Package parameters accessed via a self-package-scope reference

@@ -190,6 +190,11 @@ extern void check_package_unit_subroutine_call(Design*des, const LineInfo&loc,
 					       const NetScope*callee,
 					       bool&reported);
 
+extern void check_package_unit_let(Design*des, const LineInfo&loc,
+				   const NetScope*use_scope,
+				   perm_string name);
+extern void check_package_let_declarations(Design*des);
+
 extern void check_package_unit_class_qualifier(Design*des, const LineInfo&loc,
 					       const NetScope*use_scope,
 					       const NetScope*owner,

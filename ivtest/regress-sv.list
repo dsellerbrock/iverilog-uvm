@@ -7085,6 +7085,11 @@ issue3771_legal_2017 normal,-g2017,-Iivltests,-s,top ivltests gold=issue3771_leg
 issue3771_ce_2023 CE,-g2023,-Iivltests,-s,top ivltests gold=issue3771_ce-iverilog-stderr.gold
 issue3771_unsafe_2023 normal,-g2023,-Iivltests,-s,top,-gcommercial-unsafe ivltests gold=issue3771_unsafe.gold
 issue3771_legal_2023 normal,-g2023,-Iivltests,-s,top ivltests gold=issue3771_legal-vvp-stdout.gold
+# IEEE 1800-2017/2023 11.12 and 26.2: compilation-unit references in package lets.
+issue3772_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3772_ce-iverilog-stderr.gold
+issue3772_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3772_unsafe.gold
+issue3772_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3772_ce-iverilog-stderr.gold
+issue3772_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3772_unsafe.gold
 # IEEE 1800-2017/2023 10.3.2 and 13.4.4 continuous-assignment NBA contexts
 issue432_struct_nba_2017 RE,-g2017 ivltests gold=sv_function_deferred_nba_context_fail.gold
 issue432_struct_nba_2023 RE,-g2023,-I./ivltests ivltests gold=sv_function_deferred_nba_context_fail.gold

@@ -157,12 +157,46 @@ void check_package_unit_subroutine_call(Design*des, const LineInfo&loc,
 	    return;
 
       // IEEE 1800-2017/2023 26.2. Report once even if the source call is
-      // elaborated in several specializations. Keep the selected binding.
+      // elaborated in several specializations or let expansions. Keep the
+      // selected binding.
+      static set<string> reported_sources;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << callee->basename()
+          << '\x1f' << package;
+      if (!reported_sources.insert(key.str()).second) {
+            reported = true;
+            return;
+      }
       reported = true;
+
       cerr << loc.get_fileline()
 	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
 	   << "Package `" << package << "' calls compilation-unit subroutine `"
 	   << callee->basename() << "' (IEEE 1800-2017/2023 26.2)." << endl;
+      if (!gn_commercial_unsafe_flag)
+	    des->errors += 1;
+}
+
+void check_package_unit_let(Design*des, const LineInfo&loc,
+				   const NetScope*use_scope,
+				   perm_string name)
+{
+      perm_string package = enclosing_package_name_(use_scope);
+      if (package.nil())
+	    return;
+
+      // Report once per source reference even when a let is declared once
+      // and expanded at several use sites.
+      static set<string> reported;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << name << '\x1f' << package;
+      if (!reported.insert(key.str()).second)
+	    return;
+
+      cerr << loc.get_fileline()
+	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	   << "Package `" << package << "' refers to compilation-unit let `"
+	   << name << "' (IEEE 1800-2017/2023 26.2)." << endl;
       if (!gn_commercial_unsafe_flag)
 	    des->errors += 1;
 }
