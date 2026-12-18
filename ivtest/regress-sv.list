@@ -7492,3 +7492,6 @@ issue3350_zero_clocking_skew_2017 normal,-g2017,-s,test ivltests gold=issue3350_
 issue3350_zero_clocking_skew_2023 normal,-g2023,-s,test ivltests gold=issue3350_zero_clocking_skew.gold
 issue3401_libmap_incdir_2017 normal,-g2017,-s,top,--libmap=ivltests/issue3401/lib.map ivltests/issue3401 gold=issue3401_libmap_incdir.gold
 issue3401_libmap_incdir_2023 normal,-g2023,-s,top,--libmap=ivltests/issue3401/lib.map ivltests/issue3401 gold=issue3401_libmap_incdir.gold
+
+issue3620_block_events_2017 normal,-g2017,-s,issue3620_block_events ivltests
+issue3620_block_events_2023 normal,-g2023,-s,issue3620_block_events ivltests

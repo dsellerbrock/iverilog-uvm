@@ -18228,6 +18228,9 @@ static void note_decl_init_signal_(const Statement*stmt, NetScope*scope)
             sig->decl_init(true);
 }
 
+static std::vector<NetProc*> elaborate_block_samples_for_scope_(
+	Design*des, NetScope*sub, const LineInfo&line, bool begin_edge);
+
 NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18463,6 +18466,23 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    return tmp;
       }
 
+	/* IEEE 1800-2017/2023 19.3: a named begin/end block can be a
+	   covergroup block event. Its begin sample runs after any block
+	   initialization and before the first statement; its end sample
+	   belongs on the normal completion path like a task's end event. */
+      std::vector<NetProc*> named_begin_samples;
+      std::vector<NetProc*> named_end_samples;
+      if (pscope_name() != 0 && nscope
+	  && (nscope->type() == NetScope::BEGIN_END
+	      || nscope->type() == NetScope::FORK_JOIN)) {
+		named_begin_samples =
+		      elaborate_block_samples_for_scope_(des, nscope, *this, true);
+		named_end_samples =
+		      elaborate_block_samples_for_scope_(des, nscope, *this, false);
+		for (NetProc*sample : named_begin_samples)
+		      cur->append(sample);
+      }
+
       if (type != NetBlock::SEQU)
 	    des->fork_enter();
 
@@ -18513,6 +18533,9 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 
 	    cur->append(tmp);
       }
+
+      for (NetProc*sample : named_end_samples)
+	    cur->append(sample);
 
       if (type != NetBlock::SEQU)
 	    des->fork_exit();
@@ -35255,8 +35278,8 @@ static void covergroup_subroutine_edges_(
    `return` that unwinds the task skips it, as required by 19.3. A begin
    block event samples after the activation initializers, so the callee's
    initial state is visible to the coverpoints. */
-static std::vector<NetProc*> elaborate_subroutine_block_samples_(
-	const PTaskFunc*psub, Design*des, NetScope*sub, bool begin_edge)
+static std::vector<NetProc*> elaborate_block_samples_for_scope_(
+	Design*des, NetScope*sub, const LineInfo&line, bool begin_edge)
 {
 	std::vector<NetProc*> result;
 	if (!sub || !sub->parent()) return result;
@@ -35278,7 +35301,7 @@ static std::vector<NetProc*> elaborate_subroutine_block_samples_(
 		const class_type_t::pform_covergroup_t*cgdef =
 			pcl->type->covergroups.front();
 		bool has_begin = false, has_end = false;
-		covergroup_subroutine_edges_(cgdef, psub->pscope_name(),
+		covergroup_subroutine_edges_(cgdef, sub->basename(),
 					     has_begin, has_end);
 		if (begin_edge ? !has_begin : !has_end) continue;
 
@@ -35287,19 +35310,25 @@ static std::vector<NetProc*> elaborate_subroutine_block_samples_(
 		path.push_back(name_component_t(perm_string::literal("sample")));
 		std::list<named_pexpr_t> no_parms;
 		PCallTask call(path, no_parms);
-		call.set_line(*psub);
+		call.set_line(line);
 		PExprProceduralContextGuard procedural_context(true);
 		NetProc*sample = call.elaborate(des, sub);
 		if (sample)
 			result.push_back(sample);
 		else {
-		std::cerr << psub->get_fileline() << ": error: Unable to elaborate "
+		std::cerr << line.get_fileline() << ": error: Unable to elaborate "
 			  << "block-event sampling call for covergroup instance `"
 			  << sig->name() << "`." << std::endl;
 		++des->errors;
 		}
 	}
 	return result;
+}
+
+static std::vector<NetProc*> elaborate_subroutine_block_samples_(
+	const PTaskFunc*psub, Design*des, NetScope*sub, bool begin_edge)
+{
+	return elaborate_block_samples_for_scope_(des, sub, *psub, begin_edge);
 }
 
 void PTask::elaborate(Design*des, NetScope*task) const
@@ -37199,7 +37228,10 @@ static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
 		}
 		if (id->path().name.size() != 1) return false;
 		NetScope*sub = scope->child(hname_t(id->path().name.front().name));
-		if (!sub || !sub->task_pform()) return false;
+		if (!sub || !(sub->task_pform() || sub->func_pform()
+			      || sub->type() == NetScope::BEGIN_END
+			      || sub->type() == NetScope::FORK_JOIN))
+			return false;
 	}
 	return true;
 }
@@ -37244,8 +37276,16 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
 			const PEIdent*id =
 				dynamic_cast<const PEIdent*>(event->expr());
 			if (!id) continue;
-			NetScope*method = resolve_block_event_method_target_(
-				des, *event, scope, id, false);
+			NetScope*method = nullptr;
+			if (id->path().name.size() == 1) {
+				NetScope*sub = scope->child(hname_t(
+					id->path().name.front().name));
+				if (sub && sub->func_pform())
+					method = sub;
+			} else {
+				method = resolve_block_event_method_target_(
+					des, *event, scope, id, false);
+			}
 			if (!method) continue;
 
 			pform_name_t call_path;
