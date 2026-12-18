@@ -9509,12 +9509,24 @@ static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 				      const constraint_real_bounds_t&bounds,
 				      z3_rng_stream_t&rng, uint64_t&bits)
 {
-      double lower, upper;
-      if (!bounds.has_lower || !bounds.has_upper
-	  || !z3_real_interval_endpoints_(bounds, lower, upper)) return false;
+      double lower = bounds.has_lower ? bounds.lower
+		    : -numeric_limits<double>::max();
+      double upper = bounds.has_upper ? bounds.upper
+		    : numeric_limits<double>::max();
+      if (bounds.has_lower && bounds.lower_open)
+	    lower = nextafter(lower, numeric_limits<double>::infinity());
+      if (bounds.has_upper && bounds.upper_open)
+	    upper = nextafter(upper, -numeric_limits<double>::infinity());
+      if (!isfinite(lower) || !isfinite(upper) || lower > upper)
+	    return false;
       if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
 
-      for (unsigned attempt = 0; attempt < 65536; ++attempt) {
+      /* A half-open or unbounded real constraint has no finite uniform
+	 distribution; sample its finite range, then use a feasible solver
+	 model when rejection would be impractical (for example `b > a`). */
+      const bool bounded = bounds.has_lower && bounds.has_upper;
+      const unsigned max_attempts = bounded ? 65536 : 32;
+      for (unsigned attempt = 0; attempt < max_attempts; ++attempt) {
 	    double candidate = z3_draw_real_interval_(lower, upper, rng);
 	    if (!isfinite(candidate)) continue;
 	    uint64_t candidate_bits = z3_real_bits_(candidate);
@@ -9530,7 +9542,28 @@ static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 	    }
 	    if (feasible == Z3_L_UNDEF) return false;
       }
-      return false;
+      if (bounded) return false;
+      if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
+
+      Z3_model model = Z3_solver_get_model(ctx, solver);
+      if (!model) return false;
+      Z3_model_inc_ref(ctx, model);
+      Z3_ast value = nullptr;
+      bool ok = Z3_model_eval(ctx, model, variable, true, &value) && value;
+      if (ok) value = Z3_simplify(ctx, value);
+      uint64_t model_bits = 0;
+      if (ok && z3_ground_uint64(ctx, value, model_bits)) {
+	    double candidate = 0.0;
+	    memcpy(&candidate, &model_bits, sizeof candidate);
+	    if (isfinite(candidate))
+		  bits = model_bits;
+	    else
+		  ok = false;
+      } else {
+	    ok = false;
+      }
+      Z3_model_dec_ref(ctx, model);
+      return ok;
 }
 
 /* One solve pass. dyn_sizes null: dynamic-foreach templates are
