@@ -59389,6 +59389,61 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      if (!out.empty()) out += ";";
 				      out += token;
 				};
+				auto compile_constant_set = [&](const PExpr*expr,
+							std::string&out) -> bool {
+				      unique_ptr<NetExpr> value(elab_and_eval(des,
+						    class_scope_, const_cast<PExpr*>(expr), -1,
+						    true, false));
+				      const NetEArrayPattern*queue =
+						dynamic_cast<const NetEArrayPattern*>(value.get());
+				      if (!queue) return false;
+				      std::vector<std::string> tuple_irs;
+				      for (size_t qi = 0; qi < queue->item_size(); qi++) {
+					    const NetEArrayPattern*tuple =
+						  dynamic_cast<const NetEArrayPattern*>(
+							queue->item(qi));
+					    if (!tuple
+						|| tuple->item_size() != cp_indexes.size())
+						  return false;
+					    std::string one;
+					    for (size_t dim = 0; dim < cp_indexes.size();
+						 dim++) {
+						  const NetEConst*field =
+							dynamic_cast<const NetEConst*>(
+							      tuple->item(dim));
+						  unsigned width =
+							cp_value_widths[cp_indexes[dim]];
+						  if (!field
+						      || !field->value().is_defined()
+						      || width == 0 || width > 64)
+							return false;
+						  verinum bits = cast_to_width(
+							field->value(), width);
+						  uint64_t raw = bits.as_ulong64();
+						  if (width < 64)
+							raw &= (UINT64_C(1) << width) - 1;
+						  std::string leaf = "K,"
+							+ std::to_string(dim) + ","
+							+ std::to_string(raw);
+						  if (one.empty()) one = leaf;
+						  else {
+							one += ";" + leaf;
+							append_select_token(one, "A");
+						  }
+					    }
+					    tuple_irs.push_back(one);
+				      }
+				      if (tuple_irs.empty()) {
+					    append_select_token(out, "F");
+					    return true;
+				      }
+				      out = tuple_irs[0];
+				      for (size_t ti = 1; ti < tuple_irs.size(); ti++) {
+					    append_select_token(out, tuple_irs[ti]);
+					    append_select_token(out, "O");
+				      }
+				      return true;
+				};
 				std::function<bool(sel_t*,std::string&)> compile_select;
 				compile_select = [&](sel_t*s, std::string&out) -> bool {
 				      if (!s) return false;
@@ -59487,7 +59542,9 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					  }
 					  case sel_t::SEL_SET: {
 						int prop = cross_set_prop(s->set_expr);
-						if (prop < 0) return false;
+						if (prop < 0)
+							return compile_constant_set(s->set_expr,
+										   out);
 						out = cross_set_select_ir((unsigned)prop, 1, false);
 						if (out.empty()) return false;
 						return true;
@@ -59503,7 +59560,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      bool select_ok = false;
 				      if (cb.set_expr) {
 					int prop = cross_set_prop(cb.set_expr);
-					if (prop >= 0 && !cb.matches_expr && !cb.matches_all) {
+					if (prop < 0 && !cb.matches_expr
+					    && !cb.matches_all) {
+					      select_ok = compile_constant_set(
+						    cb.set_expr, select_irs[ub]);
+					} else if (prop >= 0 && !cb.matches_expr && !cb.matches_all) {
 					      select_irs[ub] = cross_set_select_ir(
 						    (unsigned)prop, 1, false);
 					      select_ok = !select_irs[ub].empty();

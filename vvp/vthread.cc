@@ -9676,7 +9676,18 @@ static bool covgrp_cross_parse_select_(const std::string&ir,
 		  std::stringstream leaf(token);
 		  std::string field;
 		  while (std::getline(leaf, field, ',')) fields.push_back(field);
-	  if (fields[0] == "Q") {
+	  if (fields[0] == "K") {
+		uint64_t dim = 0, value = 0;
+		if (fields.size() != 3
+		    || !covgrp_cross_parse_u64_(fields[1], dim)
+		    || !covgrp_cross_parse_u64_(fields[2], value)
+		    || dim >= n_dims)
+		      return false;
+		op.op = 'K';
+		op.dim = (unsigned)dim;
+		op.required = value;
+		depth += 1;
+	  } else if (fields[0] == "Q") {
 		uint64_t prop = 0, required = 0, all = 0;
 		if (fields.size() != 4 + (size_t)n_dims
 		    || !covgrp_cross_parse_u64_(fields[1], prop)
@@ -9987,6 +9998,17 @@ static bool covgrp_cross_eval_select_(
 		  stack.push_back(choice.term_idx == op.term
 			&& covgrp_cross_choice_overlap_(choice, dyn_states,
 							 op.ranges));
+	    } else if (op.op == 'K') {
+		  if (op.dim >= state.dimensions.size()
+		      || op.dim >= tuple.size()
+		      || tuple[op.dim] >= state.dimensions[op.dim].size())
+			return false;
+		  const covgrp_cross_choice_t& choice =
+			state.dimensions[op.dim][tuple[op.dim]];
+		  std::vector<std::pair<uint64_t,uint64_t>> singleton(1,
+				std::make_pair(op.required, op.required));
+		  stack.push_back(covgrp_cross_choice_overlap_(choice,
+				dyn_states, singleton));
 	    } else if (op.op == 'Q') {
 		  auto prop = set_values.find(op.prop);
 		  auto count = prop == set_values.end()
@@ -10207,7 +10229,8 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 	    std::vector<const covgrp_cross_select_op_t*> ops;
 	    for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins)
 		  for (const covgrp_cross_select_op_t&op : bin.select)
-			if (op.op == 'L' && op.dim == dim) ops.push_back(&op);
+			if ((op.op == 'L' || op.op == 'K') && op.dim == dim)
+			      ops.push_back(&op);
 	    for (unsigned ci = 0; ci < state.dimensions[dim].size(); ci += 1) {
 		  const covgrp_cross_choice_t&choice = state.dimensions[dim][ci];
 		  if (choice.spans.empty()) {
@@ -10216,7 +10239,8 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  }
 		  bool referenced = false;
 		  for (const covgrp_cross_select_op_t*op : ops)
-			if (op->term == choice.term_idx) referenced = true;
+			if (op->op == 'K'
+			    || op->term == choice.term_idx) referenced = true;
 		  if (!referenced) {
 			classes[dim].push_back({ci, choice.spans[0].first,
 			      (uint64_t)covgrp_cross_span_count_(choice.spans)});
@@ -10229,6 +10253,12 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			  // constant between the ranges' endpoints.
 			std::set<uint64_t> cuts;
 			for (const covgrp_cross_select_op_t*op : ops) {
+			      if (op->op == 'K') {
+				    cuts.insert(op->required);
+				    if (op->required != UINT64_MAX)
+					  cuts.insert(op->required + 1);
+				    continue;
+			      }
 			      if (op->term != choice.term_idx) continue;
 			      for (const auto&range : op->ranges) {
 				    cuts.insert(range.first);
@@ -10264,10 +10294,19 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			      }
 			      probe.logical_idx = id;
 			      std::vector<bool> mask;
-			      for (const covgrp_cross_select_op_t*op : ops)
-				    mask.push_back(op->term == choice.term_idx
-					  && covgrp_cross_choice_overlap_(probe,
-						dyn_states, op->ranges));
+			      for (const covgrp_cross_select_op_t*op : ops) {
+				    if (op->op == 'K') {
+					  std::vector<std::pair<uint64_t,uint64_t>> one(
+						1, std::make_pair(op->required,
+								  op->required));
+					  mask.push_back(covgrp_cross_choice_overlap_(
+						probe, dyn_states, one));
+				    } else {
+					  mask.push_back(op->term == choice.term_idx
+						&& covgrp_cross_choice_overlap_(probe,
+							dyn_states, op->ranges));
+				    }
+			      }
 			      if (!classes[dim].empty() && mask == prev_mask
 				  && classes[dim].back().choice == ci
 				  && classes[dim].back().rep

@@ -7533,3 +7533,6 @@ issue3538_real_arithmetic_constraint_2023 normal,-g2023,-s,issue3538_real_arithm
 issue3539_real_dist_ranges_2023 normal,-g2023,-s,issue3539_real_dist_ranges ivltests gold=issue3539_real_dist_ranges.gold
 issue3105_random_dist_weight_2017 normal,-g2017,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold
 issue3105_random_dist_weight_2023 normal,-g2023,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold
+# Constant CrossQueueType set bin over a run-time bin family (#3445).
+issue3445_cross_set_function_constant_2017 normal,-g2017,-s,tb ivltests gold=issue3445_cross_set_function_constant.gold
+issue3445_cross_set_function_constant_2023 normal,-g2023,-s,tb ivltests gold=issue3445_cross_set_function_constant.gold
