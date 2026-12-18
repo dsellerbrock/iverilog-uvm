@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3539_real_dist_ranges.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3539_real_dist_ranges"],
+  "gold": "issue3539_real_dist_ranges"
+}

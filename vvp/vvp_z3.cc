@@ -1211,6 +1211,11 @@ struct Z3Builder {
 	    Z3_ast value;
 	    unsigned weight;
       };
+      struct RealDistRange {
+	    double lower;
+	    double upper;
+	    unsigned weight;
+      };
       struct DistSpec {
             vvp_cobject*rng_owner = nullptr;
             size_t priority = 0;
@@ -1231,6 +1236,7 @@ struct Z3Builder {
 	    bool real_subject = false;
 	    bool real_points_supported = false;
 	    std::vector<RealDistPoint> real_points;
+	    std::vector<RealDistRange> real_ranges;
       };
       std::vector<DistSpec> dist_specs;
 
@@ -7383,7 +7389,6 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  }
 		  par.skip_ws();
 		  if (par.peek() == '[') {
-			if (real_subject) real_points_supported = false;
 			par.consume();
 			par.skip_ws();
 			bool lo_open = par.peek() == '*';
@@ -7451,7 +7456,25 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			      clause = b.mk_true();
 			}
 
-			if (rw > 64) {
+			if (real_subject) {
+			      if (!lo_valid || !hi_valid || lo_open || hi_open
+				  || dynamic_weight || range_weight_per_value
+				  || weight == 0) {
+					real_points_supported = false;
+			      } else {
+					double lo_value = 0.0, hi_value = 0.0;
+					bool values_ok = lo_raw && hi_raw
+					      && b.real_constant(lo_raw, lo_value)
+					      && b.real_constant(hi_raw, hi_value)
+					      && isfinite(lo_value) && isfinite(hi_value)
+					      && lo_value <= hi_value;
+					if (!values_ok)
+					      real_points_supported = false;
+					else
+					      dspec.real_ranges.push_back(
+						    {lo_value, hi_value, weight});
+				      }
+			} else if (rw > 64) {
 			      Z3_ast lo_wide = 0, hi_wide = 0;
 			      bool wide_ok = lo_order_signed == hi_order_signed
 				    && lo_valid && hi_valid
@@ -7713,7 +7736,8 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 	    // solve context; inactive and unresolved guards must not be sampled.
 	    dspec.exact_supported_without_guard = exact_supported
 		  && (!dspec.branches.empty()
-		      || (real_subject && !dspec.real_points.empty()));
+		      || (real_subject && (!dspec.real_points.empty()
+					   || !dspec.real_ranges.empty())));
 	    dspec.exact_supported = dspec.exact_supported_without_guard
 		  && b.soft_guards.empty();
 	      // Scope std::randomize keeps its weighted soft group as the
@@ -12752,16 +12776,27 @@ static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
 					 z3_rng_stream_t&rng)
 {
       if (!spec.real_subject || !spec.real_points_supported
-	  || spec.real_points.empty()) return false;
+	  || (spec.real_points.empty() && spec.real_ranges.empty()))
+	return false;
 
       struct candidate_t {
+	    bool is_range;
 	    const Z3Builder::RealDistPoint*point;
+	    const Z3Builder::RealDistRange*range;
 	    Z3_ast pin;
+	    unsigned weight;
       };
       vector<candidate_t> feasible;
       uint64_t total_weight = 0;
       Z3_sort real_sort = Z3_mk_fpa_sort_double(ctx);
       Z3_ast subject = Z3_mk_fpa_to_fp_bv(ctx, spec.subject, real_sort);
+      auto add_candidate = [&](const candidate_t&candidate) -> bool {
+	    if (UINT64_MAX - total_weight < candidate.weight)
+		  return false;
+	    feasible.push_back(candidate);
+	    total_weight += candidate.weight;
+	    return true;
+      };
       for (const auto&point : spec.real_points) {
 	    if (!point.weight) continue;
 	    // Real equality treats +0 and -0 as equal, unlike their bit patterns.
@@ -12771,22 +12806,110 @@ static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
 	    Z3_solver_assert(ctx, base, pin);
 	    Z3_lbool result = Z3_solver_check(ctx, base);
 	    Z3_solver_pop(ctx, base, 1);
-	    if (result == Z3_L_UNDEF
-		|| UINT64_MAX - total_weight < point.weight) return false;
+	    if (result == Z3_L_UNDEF) return false;
 	    if (result != Z3_L_TRUE) continue;
-	    feasible.push_back({&point, pin});
-	    total_weight += point.weight;
+	    candidate_t candidate = {false, &point, nullptr, pin, point.weight};
+	    if (!add_candidate(candidate)) return false;
+      }
+      for (const auto&range : spec.real_ranges) {
+	    if (!range.weight) continue;
+	    Z3_ast lower = Z3_mk_fpa_numeral_double(ctx, range.lower, real_sort);
+	    Z3_ast upper = Z3_mk_fpa_numeral_double(ctx, range.upper, real_sort);
+	    Z3_ast bounds[2] = {
+		  Z3_mk_fpa_geq(ctx, subject, lower),
+		  Z3_mk_fpa_leq(ctx, subject, upper)
+	    };
+	    Z3_ast in_range = Z3_mk_and(ctx, 2, bounds);
+	    Z3_solver_push(ctx, base);
+	    Z3_solver_assert(ctx, base, in_range);
+	    Z3_lbool result = Z3_solver_check(ctx, base);
+	    Z3_solver_pop(ctx, base, 1);
+	    if (result == Z3_L_UNDEF) return false;
+	    if (result != Z3_L_TRUE) continue;
+	    candidate_t candidate = {true, nullptr, &range, nullptr, range.weight};
+	    if (!add_candidate(candidate)) return false;
       }
       if (feasible.empty() || !total_weight) return false;
 
       uint64_t ticket = rng.uniform_u64(total_weight);
       for (const auto&candidate : feasible) {
-	    if (ticket < candidate.point->weight) {
+	    if (ticket >= candidate.weight) {
+		  ticket -= candidate.weight;
+		  continue;
+	    }
+	    if (!candidate.is_range) {
 		  Z3_solver_assert(ctx, base, candidate.pin);
 		  Z3_optimize_assert(ctx, opt, candidate.pin);
 		  return true;
 	    }
-	    ticket -= candidate.point->weight;
+	    const Z3Builder::RealDistRange&range = *candidate.range;
+	    uint64_t bits = 0;
+	    bool found = false;
+	    for (unsigned attempt = 0; attempt < 64 && !found; ++attempt) {
+		  double value = z3_draw_real_interval_(
+			      range.lower, range.upper, rng);
+		  if (!isfinite(value)) continue;
+		  uint64_t candidate_bits = z3_real_bits_(value);
+		  Z3_ast value_ast = Z3_mk_unsigned_int64(
+			      ctx, candidate_bits, Z3_get_sort(ctx, spec.subject));
+		  Z3_ast pin = Z3_mk_eq(ctx, spec.subject, value_ast);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, pin);
+		  Z3_lbool feasible_value = Z3_solver_check(ctx, base);
+		  Z3_solver_pop(ctx, base, 1);
+		  if (feasible_value == Z3_L_UNDEF) return false;
+		  if (feasible_value == Z3_L_TRUE) {
+			bits = candidate_bits;
+			found = true;
+		  }
+	    }
+	    if (!found) {
+		  // A range narrowed by another constraint (for example an
+		  // equality) can have a feasible point that rejection sampling
+		  // will not hit. Take a feasible model inside the range.
+		  Z3_ast lower = Z3_mk_fpa_numeral_double(
+			      ctx, range.lower, real_sort);
+		  Z3_ast upper = Z3_mk_fpa_numeral_double(
+			      ctx, range.upper, real_sort);
+		  Z3_ast bounds[2] = {
+			Z3_mk_fpa_geq(ctx, subject, lower),
+			Z3_mk_fpa_leq(ctx, subject, upper)
+		  };
+		  Z3_ast in_range = Z3_mk_and(ctx, 2, bounds);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, in_range);
+		  Z3_lbool result = Z3_solver_check(ctx, base);
+		  if (result == Z3_L_TRUE) {
+			Z3_model model = Z3_solver_get_model(ctx, base);
+			if (model) {
+			      Z3_model_inc_ref(ctx, model);
+			      Z3_ast value = nullptr;
+			      bool ok = Z3_model_eval(ctx, model, spec.subject,
+						      true, &value) && value;
+			      if (ok) value = Z3_simplify(ctx, value);
+			      uint64_t model_bits = 0;
+			      if (ok && z3_ground_uint64(ctx, value, model_bits)) {
+				    double model_value = 0.0;
+				    memcpy(&model_value, &model_bits,
+					   sizeof model_value);
+				    if (isfinite(model_value)) {
+					  bits = model_bits;
+					  found = true;
+				    }
+			      }
+			      Z3_model_dec_ref(ctx, model);
+			}
+		  }
+		  Z3_solver_pop(ctx, base, 1);
+		  if (result == Z3_L_UNDEF) return false;
+	    }
+	    if (!found) return false;
+	    Z3_ast value_ast = Z3_mk_unsigned_int64(
+			ctx, bits, Z3_get_sort(ctx, spec.subject));
+	    Z3_ast pin = Z3_mk_eq(ctx, spec.subject, value_ast);
+	    Z3_solver_assert(ctx, base, pin);
+	    Z3_optimize_assert(ctx, opt, pin);
+	    return true;
       }
       return false;
 }
@@ -15993,8 +16116,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  }
 	    }
 	    exact_spec.exact_supported = exact_supported;
-	    if (spec.real_subject && !exact_supported
-		&& dist_resolved_vars.count(spec.subject)) {
+	    if (spec.real_subject && dist_resolved_vars.count(spec.subject)) {
 		  fprintf(stderr, "ERROR: additional real-valued dist sampling "
 			  "is not supported for this property.\n");
 		  return false;

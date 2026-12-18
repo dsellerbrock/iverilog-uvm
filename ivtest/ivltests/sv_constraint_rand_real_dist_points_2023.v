@@ -98,11 +98,14 @@ module test;
       $fatal(1, "mixed real/integral dist item was never sampled");
 
     range_boundary = new;
-    range_boundary.value = 0.5;
-    if (range_boundary.randomize())
-      $fatal(1, "unsupported real dist range unexpectedly randomized");
-    if (range_boundary.value != 0.5)
-      $fatal(1, "unsupported real dist range changed the property");
+    range_boundary.srandom(1802);
+    repeat (32) begin
+      if (!range_boundary.randomize())
+        $fatal(1, "real dist range randomize failed");
+      if (!(range_boundary.value >= 0.25 && range_boundary.value <= 0.75))
+        $fatal(1, "real dist range value out of bounds %0.17g",
+               range_boundary.value);
+    end
 
     additional_range = new;
     additional_range.value = 0.75;
@@ -111,6 +114,6 @@ module test;
     if (additional_range.value != 0.75)
       $fatal(1, "unsupported additional real dist range changed the property");
 
-    $display("PASSED: finite real dist points and failure boundaries");
+    $display("PASSED: finite real dist points and range boundaries");
   end
 endmodule
