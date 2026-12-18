@@ -1010,6 +1010,12 @@ struct Z3Builder {
 
       set<unsigned> real_ast_ids;
       map<unsigned, double> real_constants;
+      struct RealAffineExpr {
+	    Z3_ast variable;
+	    double scale;
+	    double offset;
+      };
+      map<unsigned, RealAffineExpr> real_affine;
       map<Z3_ast, constraint_real_bounds_t> real_bounds;
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
@@ -6156,7 +6162,42 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			: op == "sub" ? Z3_mk_fpa_sub(b.ctx, rounded, lhs, rhs)
 			: op == "mul" ? Z3_mk_fpa_mul(b.ctx, rounded, lhs, rhs)
 			: Z3_mk_fpa_div(b.ctx, rounded, lhs, rhs);
-		  return z3_from_real_(b, result);
+		  Z3_ast converted = z3_from_real_(b, result);
+		  auto find_affine = [&](Z3_ast expr,
+				Z3Builder::RealAffineExpr&out)->bool {
+			if (b.real_property(expr) != UINT_MAX) {
+			      out = {expr, 1.0, 0.0};
+			      return true;
+			}
+			auto it = b.real_affine.find(Z3_get_ast_id(b.ctx, expr));
+			if (it == b.real_affine.end()) return false;
+			out = it->second;
+			return true;
+		  };
+		  double left_const = 0.0, right_const = 0.0;
+		  bool left_is_const = b.real_constant(left, left_const);
+		  bool right_is_const = b.real_constant(right, right_const);
+		  Z3Builder::RealAffineExpr source, affine;
+		  bool have_affine = false;
+		  if (op == "mul") {
+			if (left_is_const && !right_is_const
+			    && find_affine(right, source)) {
+			      affine = {source.variable,
+					source.scale * left_const,
+					source.offset * left_const};
+			      have_affine = true;
+			} else if (!left_is_const && right_is_const
+			    && find_affine(left, source)) {
+			      affine = {source.variable,
+					source.scale * right_const,
+					source.offset * right_const};
+			      have_affine = true;
+			}
+		  }
+		  if (have_affine && isfinite(affine.scale)
+		      && isfinite(affine.offset))
+		    b.real_affine[Z3_get_ast_id(b.ctx, converted)] = affine;
+		  return converted;
 	    }
 	    // IEEE 1800-2017 11.8.1: a binary arithmetic result is signed
 	    // only when both operands are signed. This common context also
@@ -6560,6 +6601,15 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 	    bool real_subject = b.is_real(subject);
 	    bool scalar_real = real_subject && b.real_property(subject) != UINT_MAX;
 	    bool array_real = real_subject && b.is_real_elem(subject);
+	    Z3Builder::RealAffineExpr affine_subject;
+	    bool affine_real = false;
+	    if (real_subject && !scalar_real && !array_real) {
+		  auto affine = b.real_affine.find(Z3_get_ast_id(b.ctx, subject));
+		  if (affine != b.real_affine.end()) {
+			affine_subject = affine->second;
+			affine_real = true;
+		  }
+	    }
 	    unsigned real_range_count = 0;
 	    Z3_ast real_range_lower = nullptr;
 	    Z3_ast real_range_upper = nullptr;
@@ -6874,7 +6924,34 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  par.skip_ws();
 	    }
 	    par.expect(')');
-	    if (real_range_count == 1
+	    if (real_range_count == 1 && affine_real && clauses.size() == 1) {
+		  if (real_bounds_parent) {
+			double lower_value = 0.0, upper_value = 0.0;
+			bool has_lower = real_range_lower
+			      && b.real_constant(real_range_lower, lower_value);
+			bool has_upper = real_range_upper
+			      && b.real_constant(real_range_upper, upper_value);
+			if (has_lower || has_upper) {
+			      auto&bounds = b.real_bounds[affine_subject.variable];
+			      if (has_lower) {
+					double value = (lower_value - affine_subject.offset)
+					      / affine_subject.scale;
+					if (isfinite(value))
+					      restrict_real_interval_(bounds,
+						    affine_subject.scale > 0.0 ? "ge" : "le",
+						    value);
+			      }
+			      if (has_upper) {
+					double value = (upper_value - affine_subject.offset)
+					      / affine_subject.scale;
+					if (isfinite(value))
+					      restrict_real_interval_(bounds,
+						    affine_subject.scale > 0.0 ? "le" : "ge",
+						    value);
+			      }
+			}
+		  }
+	    } else if (real_range_count == 1
 		&& (scalar_real || (array_real && clauses.size() == 1))) {
 		  if (real_range_lower)
 			record_real_bound_(b, real_bounds_parent, "ge",
