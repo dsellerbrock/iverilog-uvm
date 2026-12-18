@@ -825,8 +825,10 @@ static vpiHandle signal_iterate(int code, vpiHandle ref)
       if (vpiHandle conn = vpip_conn_iterate(code, ref)) return conn;
 
       if (code == vpiElement) {
-	    if (rfp->get_vpi_type_code() != vpiPackedArrayVar ||
-	        rfp->packed_depth >= rfp->packed_ranges.size())
+	    if (rfp->interconnect_vpi_type() != vpiInterconnectArray &&
+	        rfp->get_vpi_type_code() != vpiPackedArrayVar)
+	      return 0;
+	    if (rfp->packed_depth >= rfp->packed_ranges.size())
 	      return 0;
 	    const __vpiSignal::packed_range_t&range =
 		  rfp->packed_ranges[rfp->packed_depth];

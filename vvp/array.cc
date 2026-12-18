@@ -672,6 +672,21 @@ void __vpiArray::put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int 
 vpiHandle __vpiArray::vpi_iterate(int code)
 {
       if (vpiHandle conn = vpip_conn_iterate(code, this)) return conn;
+      if (code == vpiElement && is_interconnect_) {
+	    if (unpacked_ranges.empty()) return 0;
+	    const __vpiSignal::packed_range_t&range = unpacked_ranges.front();
+	    int64_t left = range.left;
+	    int64_t right = range.right;
+	    uint64_t count = static_cast<uint64_t>(
+		  left >= right ? left - right : right - left) + 1;
+	    if (count > UINT_MAX) return 0;
+	    vpiHandle*args = new vpiHandle[static_cast<size_t>(count)];
+	    int64_t step = left <= right ? 1 : -1;
+	    for (uint64_t idx = 0; idx < count; idx += 1)
+		  args[idx] = interconnect_index(this, 0, 0, get_size(),
+						 static_cast<int>(left + step * idx));
+	    return vpip_make_iterator(static_cast<unsigned>(count), args, true);
+      }
       if (code == vpiRange) {
 	    unsigned count = unpacked_ranges.empty() ? 1 : unpacked_ranges.size();
 	    vpiHandle*args = new vpiHandle[count];
@@ -819,6 +834,19 @@ class interconnect_array_view : public __vpiHandle {
       vpiHandle vpi_iterate(int code) override
       {
             if (code == vpiIndex) return vpip_iterate_interconnect_indices(this);
+            if (code == vpiElement) {
+                  int64_t left = left_.get_value();
+                  int64_t right = right_.get_value();
+                  uint64_t count = static_cast<uint64_t>(
+                        left >= right ? left - right : right - left) + 1;
+                  if (count > UINT_MAX) return nullptr;
+                  vpiHandle*args = new vpiHandle[static_cast<size_t>(count)];
+                  int64_t step = left <= right ? 1 : -1;
+                  for (uint64_t idx = 0; idx < count; idx += 1)
+                        args[idx] = root_.interconnect_index(this, depth_,
+                                    base_, count_, static_cast<int>(left + step * idx));
+                  return vpip_make_iterator(static_cast<unsigned>(count), args, true);
+            }
             return nullptr;
       }
 
