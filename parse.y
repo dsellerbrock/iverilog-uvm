@@ -10603,6 +10603,8 @@ sva_property_sequence
      Lowered to a $past-sampled combinational match indicator. */
   | sva_seq_expr K_within sva_seq_expr
       { $$ = pform_sva_seq_within(@2, $1, $3); }
+  | sva_property_sequence K_within sva_seq_expr
+      { $$ = pform_sva_tree_within(@2, $1, $3); }
   | sva_seq_comb %prec sva_seq_comb_done
       { $$ = $1; }
   /* IEEE 1800-2017 16.9.9: `guard throughout seq` â€” guard must hold at

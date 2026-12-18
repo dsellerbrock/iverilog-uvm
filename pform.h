@@ -709,6 +709,10 @@ pform_sva_seq_within(const struct vlltype&loc,
 		     std::vector<sva_seq_step_t>*s1,
 		     std::vector<sva_seq_step_t>*s2);
 
+extern sva_property_t*
+pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
+		      std::vector<sva_seq_step_t>*s2);
+
 /* M9-NFA stage B.5: `throughout`. A fixed-length sequence keeps the
    legacy source-level lowering; a variable-length sequence builds a
    SEQ_THROUGHOUT tree for the automaton engine. Consumes guard and

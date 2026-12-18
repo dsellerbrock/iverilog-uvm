@@ -30134,6 +30134,58 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       return p;
 }
 
+/* Tree form of `within' when the left operand is a composite sequence
+   property (for example `a throughout (...)' with lower precedence than
+   `within'). A plain chain keeps the exact legacy lowering above. */
+sva_property_t* pform_sva_tree_within(const struct vlltype&loc,
+				      sva_property_t*left,
+				      std::vector<sva_seq_step_t>*s2)
+{
+      if (!left || !s2 || s2->empty()) {
+	    pform_sva_destroy_property(left);
+	    delete s2;
+	    return nullptr;
+      }
+      if ((left->seq && !left->tree)
+	  || (left->tree && left->tree->kind == sva_stree_t::LEAF
+	      && left->tree->chain && !left->seq)) {
+	    std::vector<sva_seq_step_t>*s1 = nullptr;
+	    if (left->seq) {
+		  s1 = left->seq;
+		  left->seq = nullptr;
+		  delete left;
+	    } else {
+		  s1 = left->tree->chain;
+		  left->tree->chain = nullptr;
+		  sva_tree_delete_(left->tree, true);
+		  left->tree = nullptr;
+		  delete left;
+	    }
+	    return pform_sva_seq_within(loc, s1, s2);
+      }
+      int tree_sorry = left->tree_sorry ? left->tree_sorry : 2;
+      std::vector<perm_string> caller_locals =
+	    sva_current_local_decl_names_();
+      sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
+			    &caller_locals);
+      sva_stree_t*la = sva_prop_take_tree_(loc, left);
+      if (!la) {
+	    delete s2;
+	    return nullptr;
+      }
+      sva_stree_t*lb = new sva_stree_t;
+      lb->chain = s2;
+      sva_stree_t*t = new sva_stree_t;
+      t->kind = sva_stree_t::SEQ_WITHIN;
+      t->a = la;
+      t->b = lb;
+      sva_property_t*p = new sva_property_t;
+      p->tree = t;
+      p->tree_sorry = tree_sorry;
+      p->op_type = 0;
+      return p;
+}
+
 static sva_property_t* sva_make_throughout_tree_(PExpr*guard,
 				 std::vector<sva_seq_step_t>*seq,
 				 PEventStatement*clk = nullptr)
