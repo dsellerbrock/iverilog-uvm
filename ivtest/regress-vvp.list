@@ -8560,3 +8560,5 @@ issue3773_ce_2017 vvp_tests/issue3773_ce_2017.json
 issue3773_unsafe_2017 vvp_tests/issue3773_unsafe_2017.json
 issue3773_ce_2023 vvp_tests/issue3773_ce_2023.json
 issue3773_unsafe_2023 vvp_tests/issue3773_unsafe_2023.json
+issue3578_struct_net_2017 vvp_tests/issue3578_struct_net_2017.json
+issue3578_struct_net_2023 vvp_tests/issue3578_struct_net_2023.json

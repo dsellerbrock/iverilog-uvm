@@ -386,3 +386,5 @@ issue4102_seq_formal_typespec_2017 normal,-g2017,-gassertions issue4102_seq_form
 issue4102_seq_formal_typespec_2023 normal,-g2023,-gassertions issue4102_seq_formal_typespec.c issue4102_seq_formal_typespec_2023.gold
 issue4101_seq_formal_direction_2017 normal,-g2017,-gassertions issue4101_seq_formal_direction.c issue4101_seq_formal_direction_2017.gold
 issue4101_seq_formal_direction_2023 normal,-g2023,-gassertions issue4101_seq_formal_direction.c issue4101_seq_formal_direction_2023.gold
+issue3578_struct_net_2017 normal,-g2017,-s,top issue3578_struct_net.c issue3578_struct_net_2017.gold
+issue3578_struct_net_2023 normal,-g2023,-s,top issue3578_struct_net.c issue3578_struct_net_2023.gold

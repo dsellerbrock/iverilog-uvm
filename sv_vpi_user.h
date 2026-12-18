@@ -71,6 +71,8 @@ EXTERN_C_START
 #define vpiEnumVar          617
 #define vpiStructVar        618
 #define vpiUnionVar         619
+#define vpiStructNet        683
+#define vpiUnionNet         525
 #define vpiBitVar           620
 #define vpiPackedArrayVar   623
 #define vpiArrayVar         vpiRegArray

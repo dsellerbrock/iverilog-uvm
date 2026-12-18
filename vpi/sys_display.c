@@ -1625,6 +1625,8 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 	      case vpiPackedArrayVar:
 	      case vpiStructVar:
 	      case vpiUnionVar:
+	      case vpiStructNet:
+	      case vpiUnionNet:
 	      case vpiEnumVar:
 	      case vpiBitVar:
 	      case vpiByteVar:
@@ -2121,6 +2123,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		  break;
 
 		case vpiUnionVar:
+		case vpiUnionNet:
 		    /* A whole unpacked tagged-union value changes on any tag or
 		       active-payload update (IEEE 1800 21.2.3). Untagged and
 		       packed unions keep their display-only path. */

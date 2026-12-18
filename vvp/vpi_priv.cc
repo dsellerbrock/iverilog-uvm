@@ -551,6 +551,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiStructVar";
 	  case vpiUnionVar:
 	    return "vpiUnionVar";
+	  case vpiStructNet:
+	    return "vpiStructNet";
+	  case vpiUnionNet:
+	    return "vpiUnionNet";
 	  case vpiPackedArrayVar:
 	    return "vpiPackedArrayVar";
 	  case vpiByteVar:

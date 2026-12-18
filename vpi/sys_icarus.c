@@ -331,6 +331,8 @@ static const char*fo_type_name_(PLI_INT32 type)
       case vpiRealVar:   return "RealVar";
       case vpiReg:       return "Reg";
       case vpiStructVar: return "StructVar";
+      case vpiStructNet: return "StructNet";
+      case vpiUnionNet:  return "UnionNet";
       default:           return 0;
       }
 }
