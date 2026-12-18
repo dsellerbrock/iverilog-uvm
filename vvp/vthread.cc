@@ -7959,13 +7959,13 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  * CREATION, from the next value of its creator's own generator, forming a
  * tree rooted at the design itself:
  *
- *   - A root/static thread (a module-level initial/always/final process,
- *     created directly by the compiled .vvp's fixed sequence of `.thread'
- *     directives -- see compile_thread()) is seeded from the next value of
- *     design_root_rng_next_() below, in that same fixed, deterministic
- *     order -- so re-running the same compiled design always reproduces
- *     the same root seeds (the ROADMAP's "keep init order deterministic"
- *     constraint).
+ *   - A static thread (an initial/always/final process in a module,
+ *     interface, program, or package instance) is seeded from the next
+ *     value of that instance's initialization RNG. Each initialization RNG
+ *     starts at the shared default seed (IEEE 1800-2017/2023 18.14.1), so
+ *     corresponding static processes in two instances of the same module
+ *     get the same seed. Static threads in one instance draw in the fixed
+ *     order of the compiled `.thread' directives.
  *   - A thread created by a real `fork ... join/join_any/join_none' branch
  *     (do_fork_() with child_is_process true, i.e. %fork/p) is seeded from
  *     the next value of its parent's *logical process* generator.
@@ -7995,7 +7995,9 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  * draws are unaffected by one another; an unrelated object/thread created
  * by a DIFFERENT creator never touches that sequence at all.
  */
-static uint64_t design_root_rng_state_ = 0x9E3779B97F4A7C15ull;
+static const uint64_t design_root_rng_default_ = 0x9E3779B97F4A7C15ull;
+static uint64_t design_root_rng_seed_state_ = design_root_rng_default_;
+static std::map<__vpiScope*, uint64_t> initialization_rng_states_;
 
 bool vthread_init_design_root_seed()
 {
@@ -8046,19 +8048,42 @@ bool vthread_init_design_root_seed()
 	    z = (z ^ (z >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
 	    z = (z ^ (z >> 27)) * UINT64_C(0x94D049BB133111EB);
 	    z ^= z >> 31;
-	    design_root_rng_state_ = z ? z : UINT64_C(0x9E3779B97F4A7C15);
+	    design_root_rng_seed_state_ = z ? z : design_root_rng_default_;
       }
+      initialization_rng_states_.clear();
       status = SEED_READY;
       return true;
 }
 
-static uint32_t design_root_rng_next_()
+static __vpiScope* initialization_rng_scope_(__vpiScope* scope)
 {
-      uint64_t x = design_root_rng_state_;
+      for (__vpiScope* cur = scope ; cur ; cur = cur->scope) {
+	    switch (cur->get_type_code()) {
+		case vpiModule:
+		case vpiInterface:
+		case vpiProgram:
+		case vpiPackage:
+		  return cur;
+		default:
+		  break;
+	    }
+      }
+      return scope;
+}
+
+static uint32_t design_root_rng_next_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      std::map<__vpiScope*, uint64_t>::iterator it =
+	    initialization_rng_states_.find(owner);
+      if (it == initialization_rng_states_.end())
+	    it = initialization_rng_states_.emplace(
+		  owner, design_root_rng_seed_state_).first;
+      uint64_t x = it->second;
       x ^= x >> 12;
       x ^= x << 25;
       x ^= x >> 27;
-      design_root_rng_state_ = x;
+      it->second = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
 }
 
@@ -13017,8 +13042,8 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->wt_context = 0;
       thr->rd_context = 0;
 	// R3 (IEEE 1800-2017 18.13.1): every thread is seeded from the moment
-	// it exists. This is the ROOT default -- the design-root RNG, drawn
-	// in the same fixed order .thread directives always execute in (see
+	// it exists. A static process draws this seed from the initialization
+	// RNG of its module/interface/program/package instance (see
 	// design_root_rng_next_() for the full rationale). A real forked
 	// process (do_fork_ with child_is_process true) overwrites this
 	// right after with a seed derived from its parent instead; every
@@ -13029,7 +13054,7 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->rng_state = 0;
       thr->rng_seeded = false;
       if (seed_process_rng)
-            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_());
+            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
 
       thr->i_am_joining  = 0;
       thr->i_am_detached = 0;

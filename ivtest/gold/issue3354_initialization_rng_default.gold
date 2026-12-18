@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3354_initialization_rng_default.sv:52: $finish called at 1 (1s)
