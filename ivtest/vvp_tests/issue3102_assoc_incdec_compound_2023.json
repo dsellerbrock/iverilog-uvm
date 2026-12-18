@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3102_assoc_incdec_compound.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue3102_assoc_incdec_compound"
+}

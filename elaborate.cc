@@ -16060,11 +16060,6 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
 
-	/* If this is a compressed assignment, then handle the
-	   elaboration in a specialized function. */
-      if (op_ != 0)
-	    return elaborate_compressed_(des, scope);
-
 	// Chained dynamic-container element store:
 	//   container_of_container[k1][k2] = value
 	// (assoc/queue outer x assoc/queue inner).  The NetAssign_
@@ -16221,9 +16216,61 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			unsigned val_wid = 0;
 			long pw = val_type->packed_width();
 			val_wid = (pw > 0) ? (unsigned)pw : 1;
-			NetExpr*val = elaborate_rval_expr(des, scope, val_type,
-							  val_type->base_type(),
-							  val_wid, rval());
+			NetExpr*val = 0;
+			if (op_ == 0) {
+			      val = elaborate_rval_expr(des, scope, val_type,
+							val_type->base_type(),
+							val_wid, rval());
+			} else if (type_is_vectorable(val_type->base_type())) {
+			      ivl_variable_type_t operand_type = val_type->base_type();
+			      if (operand_type == IVL_VT_BOOL)
+				    operand_type = IVL_VT_LOGIC;
+			      unsigned operand_width = val_wid;
+			      if (operand_type == IVL_VT_LOGIC) {
+				    NetScope*operand_scope =
+					  elaborate_rval_scope_(des, scope);
+				    if (!operand_scope) {
+					  shape_ok = false;
+				    } else {
+					  PExpr::width_mode_t mode = PExpr::SIZED;
+					  rval()->test_width(des, operand_scope, mode);
+					  if (type_is_vectorable(rval()->expr_type())) {
+						unsigned natural_width = rval()->expr_width();
+						if (op_ == 'l' || op_ == 'r' || op_ == 'R')
+						      operand_width = natural_width;
+						else
+						      operand_width = max(operand_width, natural_width);
+					  }
+				    }
+			      }
+			      if (shape_ok) {
+				    bool lval_signed = val_type->get_signed();
+				    NetExpr*rv = elaborate_rval_(des, scope, 0,
+						  operand_type, operand_width,
+						  !lval_signed);
+				    if (rv) {
+					  char op = op_;
+					  if (op == 'R' && !lval_signed) op = 'r';
+					  bool shift = op == 'l' || op == 'r' || op == 'R';
+					  bool integral = type_is_vectorable(rv->expr_type());
+					  bool sign = integral ? lval_signed
+						&& (shift || rv->has_sign())
+						: lval_signed;
+					  unsigned op_width = integral && !shift
+						? max(val_wid, rv->expr_width())
+						: val_wid;
+					  NetExpr*rd = id_lval->elaborate_expr(
+						des, scope, op_width, PExpr::NO_FLAGS);
+					  if (rd && integral) {
+						rd->cast_signed(sign);
+						rd = pad_to_width(rd, op_width, sign, *this);
+					  }
+					  if (rd)
+						val = build_compound_binary_(op, rd, rv,
+									     op_width, sign);
+				    }
+			      }
+			}
 			if (val) {
 			      vector<NetExpr*> argv;
 			      check_package_unit_value(des, *id_lval, scope, sr);
@@ -16248,6 +16295,11 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		  }
 	    }
       }
+
+	/* If this is a compressed assignment, then handle the
+	   elaboration in a specialized function. */
+      if (op_ != 0)
+	    return elaborate_compressed_(des, scope);
 
         // SV/UVM compile-progress fallback: class members declared as named
         // events ("event m_event;") resolve as NetEvent objects, but there is

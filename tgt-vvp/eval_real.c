@@ -805,6 +805,47 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 	    }
       }
 
+	/* ++/-- on a real element of a class-property associative array. */
+      if (ivl_expr_type(e) == IVL_EX_PROPERTY && property_is_assoc_indexed_expr_(e)) {
+	    ivl_type_t aa_type = property_expr_type_(e);
+	    ivl_type_t aa_elem = aa_type ? ivl_type_element(aa_type) : 0;
+	    ivl_expr_t key = ivl_expr_oper1(e);
+	    ivl_signal_t rsig = ivl_expr_signal(e);
+	    ivl_expr_t rbase = ivl_expr_oper2(e);
+	    unsigned pidx = ivl_expr_property_idx(e);
+	    if (aa_elem && key && pidx != (unsigned)-1 && (rsig || rbase)) {
+		  bool aa_shortreal = ivl_type_is_shortreal(aa_elem);
+		  bool obj_key = expr_is_object_assoc_key_(key);
+		  const char*kind = obj_key ? "obj"
+			: (expr_is_string_assoc_key_(key) ? "str" : "v");
+		  unsigned lab_null = local_count++;
+		  unsigned lab_out = local_count++;
+		  if (rsig)
+			fprintf(vvp_out, "    %%load/obj v%p_0; property assoc real ++/-- receiver\n",
+				rsig);
+		  else
+			draw_eval_object(rbase);
+		  fprintf(vvp_out, "    %%test_nul/obj;\n");
+		  fprintf(vvp_out, "    %%jmp/1 T_%u.%u, 4;\n", thread_count, lab_null);
+		  fprintf(vvp_out, "    %%prop/obj %u, 0; associative property ++/--\n", pidx);
+		  draw_eval_assoc_key_(key, 0);
+		  fprintf(vvp_out, "    %%aa/loadk/r/%s;\n", kind);
+		  if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
+		  fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
+		  fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+		  if (aa_shortreal) fprintf(vvp_out, "    %%cvt/r32;\n");
+		  if (pre) fprintf(vvp_out, "    %%dup/real;\n");
+		  fprintf(vvp_out, "    %%aa/store/r/%s;\n", kind);
+		  fprintf(vvp_out, "    %%pop/obj 2, 0; pop the associative property\n");
+		  fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+		  fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_null);
+		  fprintf(vvp_out, "    %%pop/obj 1, 0; pop the null receiver\n");
+		  fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
+		  fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+		  return;
+	    }
+      }
+
       ivl_signal_t sig = ivl_expr_signal(e);
       bool is_property = ivl_expr_type(e) == IVL_EX_PROPERTY;
       unsigned pidx = is_property ? ivl_expr_property_idx(e) : 0;
