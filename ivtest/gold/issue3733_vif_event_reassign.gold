@@ -1,2 +1,2 @@
 PASSED
-ivltests/issue3733_vif_event_reassign.sv:52: $finish called at 10000 (1ps)
+./ivltests/issue3733_vif_event_reassign.sv:52: $finish called at 10000 (1ps)
