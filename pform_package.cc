@@ -413,8 +413,6 @@ PPackage* pform_test_package_identifier(const char*pkg_name)
       perm_string use_name = lex_strings.make(pkg_name);
       if (use_name == perm_string::literal("std"))
 	    return pform_builtin_std_package();
-      if (pform_cur_package && pform_cur_package->pscope_name() == use_name)
-	    return pform_cur_package;
 
       map<perm_string,PPackage*>::const_iterator pcur = packages_by_name.find(use_name);
       if (pcur == packages_by_name.end())
