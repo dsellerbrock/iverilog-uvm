@@ -7375,6 +7375,22 @@ bool of_STD_RANDOMIZE_LOAD(vthread_t thr, vvp_code_t code)
       return true;
 }
 
+/* Push one real model value as a binary64 real for %store/real. */
+bool of_STD_RANDOMIZE_LOAD_REAL(vthread_t thr, vvp_code_t code)
+{
+      unsigned idx = code->number;
+      uint64_t bits = 0;
+      if (idx < thr->std_randomize_results.size()) {
+	    const vvp_vector4_t&v = thr->std_randomize_results[idx];
+	    for (unsigned b = 0 ; b < 64 && b < v.size() ; b += 1)
+		  if (v.value(b) == BIT4_1) bits |= UINT64_C(1) << b;
+      }
+      double value = 0.0;
+      memcpy(&value, &bits, sizeof(value));
+      thr->push_real(value);
+      return true;
+}
+
 /*
  * %constraint_mode N
  *

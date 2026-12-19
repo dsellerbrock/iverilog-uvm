@@ -1017,12 +1017,14 @@ NetESFunc* make_std_randomize_with_expr(
 			continue;
 		  }
 	    }
+	    bool real_dest = se && se->expr_type() == IVL_VT_REAL;
 	    if (!se || se->word_index()
-		|| (se->expr_type() != IVL_VT_BOOL
+		|| (!real_dest && se->expr_type() != IVL_VT_BOOL
 		    && se->expr_type() != IVL_VT_LOGIC)) {
 		  cerr << loc->get_fileline() << ": sorry: "
 		       << "std::randomize() with constraints requires integral "
-		       << "scalar or packed-vector variables." << endl;
+		       << "scalar or packed-vector variables or a real variable."
+		       << endl;
 		  des->errors += 1;
 		  delete ne;
 		  for (NetExpr*old : random_vars) delete old;
@@ -1030,7 +1032,7 @@ NetESFunc* make_std_randomize_with_expr(
 		  return nullptr;
 	    }
 
-	    unsigned wid = se->vector_width();
+	    unsigned wid = real_dest ? 64 : se->vector_width();
 	    if (wid == 0 || wid > 65536) {
 		  cerr << loc->get_fileline() << ": sorry: "
 		       << "solver-backed std::randomize() currently supports "
@@ -1045,13 +1047,17 @@ NetESFunc* make_std_randomize_with_expr(
 
 	    string token = "p:" + to_string(random_vars.size()) + ":"
 		  + to_string(wid);
-	    if (se->sig()->get_signed()) token += ":s";
+	    if (real_dest) token += ":r";
+	    else if (se->sig()->get_signed()) token += ":s";
 	    random_tokens[id->path().back().name] = token;
 	    random_types[id->path().back().name] = se->sig()->net_type();
 	    random_vars.push_back(ne);
-	    if (const netenum_t*etype =
-		      dynamic_cast<const netenum_t*>(se->sig()->net_type()))
-		  enum_domains.push_back(constraint_enum_domain_ir(etype, token));
+	    if (!real_dest) {
+		  const netenum_t*etype =
+			dynamic_cast<const netenum_t*>(se->sig()->net_type());
+		  if (etype)
+			enum_domains.push_back(constraint_enum_domain_ir(etype, token));
+	    }
       }
 
       string combined_ir;

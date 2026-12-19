@@ -7255,10 +7255,16 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    ivl_type_t elem_type = queue_dest
 		? ivl_type_element(dest_type) : 0;
 
-	    for (unsigned i = 0 ; i < n_rand ; i++)
-		  if (queue_dest && (int)i == queue_index)
-			draw_eval_object(ivl_stmt_parm(net, i));
-		  else draw_eval_vec4(ivl_stmt_parm(net, i));
+	    for (unsigned i = 0 ; i < n_rand ; i++) {
+		ivl_expr_t var = ivl_stmt_parm(net, i);
+		ivl_signal_t sig = var ? ivl_expr_signal(var) : 0;
+		if (queue_dest && (int)i == queue_index)
+			draw_eval_object(var);
+		else if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL)
+			fprintf(vvp_out, "    %%pushi/vec4 0, 0, 64;\n");
+		else
+			draw_eval_vec4(var);
+	    }
 	    for (unsigned i = 0 ; i < n_vals ; i++)
 		  draw_eval_vec4(ivl_stmt_parm(net, n_rand + i));
 	    for (unsigned i = 0 ; i < n_objs ; i++)
@@ -7295,6 +7301,9 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  if (queue_dest && (int)i == queue_index) {
 			fprintf(vvp_out, "    %%std/randomize/load/obj 0;\n");
 		    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
+		  } else if (ivl_signal_data_type(sig) == IVL_VT_REAL) {
+			fprintf(vvp_out, "    %%std/randomize/load/real %u;\n", i);
+			fprintf(vvp_out, "    %%store/real v%p_0;\n", sig);
 		  } else {
 			fprintf(vvp_out, "    %%std/randomize/load %u;\n", i);
 		  if (signal_is_return_value(sig))

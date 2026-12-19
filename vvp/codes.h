@@ -659,6 +659,7 @@ extern bool of_SHIFTR_S(vthread_t thr, vvp_code_t code);
 extern bool of_SPLIT_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_STD_RANDOMIZE_LOAD(vthread_t thr, vvp_code_t code);
 extern bool of_STD_RANDOMIZE_LOAD_OBJ(vthread_t thr, vvp_code_t code);
+extern bool of_STD_RANDOMIZE_LOAD_REAL(vthread_t thr, vvp_code_t code);
 extern bool of_STD_RANDOMIZE_QUEUE_WITH(vthread_t thr, vvp_code_t code);
 extern bool of_STD_RANDOMIZE_WITH(vthread_t thr, vvp_code_t code);
 extern bool of_STORE_ARR_DAR(vthread_t thr, vvp_code_t code);

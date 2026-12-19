@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3541_real_randomize_with.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3541_real_randomize_with"],
+  "output-contains": ["PASSED"]
+}
