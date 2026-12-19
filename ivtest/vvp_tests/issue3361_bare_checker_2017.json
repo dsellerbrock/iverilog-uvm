@@ -1,0 +1,7 @@
+{
+  "type": "CE",
+  "source": "issue3361/bare_checker.sv",
+  "iverilog-args": [
+    "-g2017"
+  ]
+}

@@ -484,7 +484,9 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      return module == pform_modules.end()? 0 : module->second;
+      if (module != pform_modules.end())
+	    return module->second;
+      return pform_find_package_checker_by_type(type);
 }
 
 /* In-line random variable control (IEEE 1800-2017 18.11). Defined in

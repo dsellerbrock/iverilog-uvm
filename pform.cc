@@ -3521,6 +3521,9 @@ static void checker_free_finish_(Module*m)
 
 /* The checkers each package declares (IEEE 1800 17.3, #941). */
 static map<PPackage*, set<perm_string> > pform_package_checkers_;
+static map<PPackage*, map<perm_string, Module*> > pform_package_checker_modules_;
+static map<Module*, perm_string> pform_package_checker_keys_;
+static map<perm_string, Module*> pform_package_checker_types_;
 
 static void sva_flush_pending_static_assertions_();
 
@@ -3643,7 +3646,13 @@ void pform_endmodule(const char*name, bool inside_celldefine,
 	  // and we put it into its lexical parent to be elaborated if
 	  // needed. A checker declared in a generate block belongs to that
 	  // block's scope instead of the enclosing module's scope.
-	map<perm_string,Module*>&use_module_map =
+	      PPackage*package_checker_scope = cur_module->is_checker
+	    ? dynamic_cast<PPackage*>(lexical_scope->parent_scope()) : nullptr;
+      if (package_checker_scope
+	  && find(pform_units.begin(), pform_units.end(), package_checker_scope)
+	       != pform_units.end())
+	package_checker_scope = nullptr;
+      map<perm_string,Module*>&use_module_map =
 	      cur_module->is_checker && pform_cur_generate
 	      ? pform_cur_generate->nested_modules
 	      : pform_cur_module.empty()
@@ -3651,20 +3660,26 @@ void pform_endmodule(const char*name, bool inside_celldefine,
 	      : pform_cur_module.front()->nested_modules;
 
       mod_name = cur_module->mod_name();
-      map<perm_string,Module*>::const_iterator test =
-	    use_module_map.find(mod_name);
+	/* A checker declared directly in a package already lives in that
+	   package's symbol table (pform_startmodule). Do not publish it in
+	   the global module map: packages may each declare the same checker
+	   name, and the checker is visible only by p::c or an import. */
+      if (!package_checker_scope) {
+	    map<perm_string,Module*>::const_iterator test =
+		  use_module_map.find(mod_name);
 
-      if (test != use_module_map.end()) {
-	    ostringstream msg;
-	    msg << "error: Module " << name << " was already declared here: "
-		<< test->second->get_fileline() << endl;
-	    VLerror(msg.str().c_str());
-      } else {
-	    use_module_map[mod_name] = cur_module;
-	    if (cur_module->is_interface)
-		  pform_interfaces.push_back(cur_module);
-	    if (&use_module_map == &pform_modules)
-		  config_add_cell(cur_module);
+	    if (test != use_module_map.end()) {
+		  ostringstream msg;
+		  msg << "error: Module " << name << " was already declared here: "
+		      << test->second->get_fileline() << endl;
+		  VLerror(msg.str().c_str());
+	    } else {
+		  use_module_map[mod_name] = cur_module;
+		  if (cur_module->is_interface)
+			pform_interfaces.push_back(cur_module);
+		  if (&use_module_map == &pform_modules)
+			config_add_cell(cur_module);
+	    }
       }
 
 	// The current lexical scope should be this module by now.
@@ -3672,17 +3687,52 @@ void pform_endmodule(const char*name, bool inside_celldefine,
       pform_pop_scope();
 
 	/* Remember which package declared a checker, for p::c instances. */
-      if (cur_module->is_checker)
-	    if (PPackage*pkg = dynamic_cast<PPackage*>(lexical_scope))
-		  pform_package_checkers_[pkg].insert(mod_name);
+      if (package_checker_scope) {
+	    PPackage*pkg = package_checker_scope;
+	    pform_package_checkers_[pkg].insert(mod_name);
+	    pform_package_checker_modules_[pkg][mod_name] = cur_module;
+	    std::string key_text = std::string(pkg->pscope_name().str())
+		  + "::" + std::string(mod_name.str());
+	    unsigned suffix = 0;
+	    perm_string key;
+	    do {
+		  std::string candidate = key_text;
+		  if (suffix)
+			candidate += ":" + std::to_string(suffix);
+		  key = lex_strings.make(candidate);
+		  suffix += 1;
+	    } while (pform_package_checker_types_.count(key));
+	    pform_package_checker_keys_[cur_module] = key;
+	    pform_package_checker_types_[key] = cur_module;
+      }
+}
+
+Module* pform_find_package_checker(PPackage*pkg, perm_string name)
+{
+      auto pkg_it = pform_package_checker_modules_.find(pkg);
+      if (pkg_it == pform_package_checker_modules_.end())
+	    return nullptr;
+      auto mod_it = pkg_it->second.find(name);
+      return mod_it == pkg_it->second.end() ? nullptr : mod_it->second;
+}
+
+Module* pform_find_package_checker_by_type(perm_string type)
+{
+      auto it = pform_package_checker_types_.find(type);
+      return it == pform_package_checker_types_.end() ? nullptr : it->second;
+}
+
+perm_string pform_package_checker_type_key(Module*module)
+{
+      auto it = pform_package_checker_keys_.find(module);
+      return it == pform_package_checker_keys_.end() ? perm_string()
+	    : it->second;
 }
 
 bool pform_package_declares_checker(const struct vlltype&loc, PPackage*pkg,
 				    perm_string name)
 {
-      map<PPackage*, set<perm_string> >::const_iterator cur
-	    = pform_package_checkers_.find(pkg);
-      if (cur != pform_package_checkers_.end() && cur->second.count(name))
+      if (pform_find_package_checker(pkg, name))
 	    return true;
       cerr << loc << ": error: Package " << pkg->pscope_name()
 	   << " has no checker " << name << "; only a checker can be "
@@ -3706,7 +3756,10 @@ void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
 	    delete gates;
 	    return;
       }
-      pform_make_modgates(loc, name, nullptr, gates, nullptr);
+      Module*checker = pform_find_package_checker(pkg, name);
+      perm_string type = pform_package_checker_type_key(checker);
+      pform_make_modgates(loc, type.nil()? name : type,
+			  nullptr, gates, nullptr);
 }
 
 void pform_genvars(const struct vlltype&li, list<pform_ident_t>*names)
@@ -4949,11 +5002,30 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 			return nested->second;
 		  }
       }
+
+	  // A package checker is visible by its bare name only when the
+	  // package is imported into this lexical scope.
+	  auto explicit_it = cur->explicit_imports.find(type);
+	  if (explicit_it != cur->explicit_imports.end()) {
+		PPackage*decl = pform_package_importable(explicit_it->second, type);
+		if (decl)
+		  if (Module*checker = pform_find_package_checker(decl, type))
+			return checker;
+	  }
+	  for (PPackage*import_pkg : cur->potential_imports) {
+		PPackage*decl = pform_package_importable(import_pkg, type);
+		if (!decl)
+		  continue;
+		if (Module*checker = pform_find_package_checker(decl, type))
+		  return checker;
+	  }
       }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      return module == pform_modules.end()? nullptr : module->second;
+      if (module != pform_modules.end())
+	    return module->second;
+      return pform_find_package_checker_by_type(type);
 }
 
 void pform_make_modgates(const struct vlltype&loc,
@@ -5068,6 +5140,11 @@ void pform_make_modgates(const struct vlltype&loc,
 	  Module*instance_type = pform_find_visible_module_type_(lexical_scope,
 								  type);
 	  bool checker_instance = instance_type && instance_type->is_checker;
+	  if (instance_type && instance_type->is_checker) {
+		perm_string key = pform_package_checker_type_key(instance_type);
+		if (!key.nil())
+		  type = key;
+	  }
       if (pform_cur_module.front()->program_block && !checker_instance) {
 	    cerr << loc << ": error: Module instantiations are not allowed in "
 		 << "program blocks." << endl;

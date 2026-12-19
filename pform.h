@@ -1412,6 +1412,12 @@ extern void pform_makegates(const struct vlltype&loc,
 extern bool pform_package_declares_checker(const struct vlltype&loc,
 					   PPackage*pkg, perm_string name);
 
+/* Find the checker NAME declared in package PKG, and resolve the internal
+   type key used to elaborate a package-scoped checker instance. */
+extern Module* pform_find_package_checker(PPackage*pkg, perm_string name);
+extern Module* pform_find_package_checker_by_type(perm_string type);
+extern perm_string pform_package_checker_type_key(Module*module);
+
 /* Instantiate checker NAME of package PKG (p::c u(...);) as a module or
    generate item. Takes GATES. */
 extern void pform_make_pkg_checker_instance(const struct vlltype&loc,
