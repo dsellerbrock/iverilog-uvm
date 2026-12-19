@@ -5003,6 +5003,12 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 		  }
       }
 
+	  if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
+		if (Module*checker = pform_find_package_checker(
+			  const_cast<PPackage*>(pkg), type))
+		      return checker;
+	  }
+
 	  // A package checker is visible by its bare name only when the
 	  // package is imported into this lexical scope.
 	  auto explicit_it = cur->explicit_imports.find(type);
