@@ -376,7 +376,7 @@ ivl_type_t NetAssign_::lval_type() const
 		  ntype = darray->element_type();
 	    else if (const netuarray_t *uarray = dynamic_cast<const netuarray_t*>(ntype)) {
 		  const netranges_t&dims = uarray->static_dimensions();
-		  if (nest_ && dims.size() > 1) {
+		  if (nest_ && member_.nil() && dims.size() > 1) {
 			netranges_t remaining(dims.begin() + 1, dims.end());
 			ntype = new netuarray_t(remaining, uarray->element_type());
 		  } else
