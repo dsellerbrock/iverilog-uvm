@@ -29993,6 +29993,82 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       return out;
 }
 
+sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
+					   sva_property_t*prefix,
+					   PExpr*delay,
+					   sva_property_t*suffix)
+{
+      if (!prefix || !suffix) {
+	    delete delay;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      long cycles = 0;
+      if (!pform_sva_const_long(delay, cycles) || cycles < 0) {
+	    cerr << loc << ": error: the cycle delay after a composite "
+		 << "sequence must be a known nonnegative constant "
+		 << "(IEEE 1800-2017/2023 16.9.1)." << endl;
+	    error_count += 1;
+	    delete delay;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      delete delay;
+      if (prefix->clk_evt || suffix->clk_evt
+	  || prefix->disable_iff_expr || suffix->disable_iff_expr) {
+	    cerr << loc << ": sorry: a clock or disable condition on a composite "
+		 << "sequence operand of `##' is not supported yet." << endl;
+	    error_count += 1;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      int tree_sorry = prefix->tree_sorry ? prefix->tree_sorry
+					: suffix->tree_sorry;
+      sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
+      sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
+      if (!left || !right) {
+	    sva_tree_delete_(left, true);
+	    sva_tree_delete_(right, true);
+	    return nullptr;
+      }
+      sva_stree_t*out = new sva_stree_t;
+      out->kind = sva_stree_t::SEQ_CONCAT;
+      if (cycles == 0) {
+	    out->a = left;
+	    out->b = right;
+	    out->concat_overlap = true;
+      } else {
+	    /* `prefix ##N suffix' is `prefix ##1 (true ##0 suffix)' with a
+	       leading pure-delay tick count of N-1 on the true atom.  This
+	       keeps the suffix's own first tick and any empty-match rule
+	       intact while reusing the existing tree concatenation lowering. */
+	    sva_seq_step_t wait;
+	    wait.delay_lo = cycles - 1;
+	    wait.delay_hi = cycles - 1;
+	    wait.expr = new PENumber(new verinum(verinum::V1, 1));
+	    FILE_NAME(wait.expr, loc);
+	    sva_stree_t*wait_leaf = new sva_stree_t;
+	    wait_leaf->chain = new std::vector<sva_seq_step_t>;
+	    wait_leaf->chain->push_back(wait);
+	    sva_stree_t*wrapper = new sva_stree_t;
+	    wrapper->kind = sva_stree_t::SEQ_CONCAT;
+	    wrapper->a = wait_leaf;
+	    wrapper->b = right;
+	    wrapper->concat_overlap = true;
+	    out->a = left;
+	    out->b = wrapper;
+	    out->concat_overlap = false;
+      }
+      sva_property_t*p = new sva_property_t;
+      p->tree = out;
+      p->tree_sorry = tree_sorry;
+      p->op_type = 0;
+      return p;
+}
+
 /* IEEE 1800-2017/2023 16.12.9: for sequence consequents, followed-by is
    the sequence composition that requires an antecedent match and then a
    consequent match at that endpoint (or the following tick). This keeps

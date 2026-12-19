@@ -3435,7 +3435,7 @@ static Module::port_t *module_declare_explicit_port(
   sva_comb_actual sva_iff_actual sva_property_term sva_property_term_operator
   sva_property_sequence_operator
 %type <sva_prop> sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
-  sva_grouped_seq_concat
+  sva_grouped_seq_concat sva_seq_prefix_comb
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
@@ -3456,7 +3456,7 @@ static Module::port_t *module_declare_explicit_port(
   sva_comb_actual sva_iff_actual sva_property_term sva_property_term_operator
   sva_property_sequence_operator
   sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
-  sva_grouped_seq_concat
+  sva_grouped_seq_concat sva_seq_prefix_comb
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
 %destructor { pform_sva_destroy_sequence($$); }
   sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
@@ -8786,6 +8786,12 @@ sequence_declaration /* IEEE 1800-2017/2023 16.8 */
 	pform_sva_declare_sequence_spec(@2, $2, $4);
 	delete[] $2;
       }
+  | K_sequence IDENTIFIER ';' sva_seq_prefix_comb ';'
+      K_endsequence sva_sequence_end_label_opt
+      { check_end_label(@7, "sequence", $2, $7);
+	pform_sva_declare_sequence_spec(@2, $2, $4);
+	delete[] $2;
+      }
   /* A sequence_expr can carry a leading clocking_event and can itself be a
      multiclocked/combinator sequence.  Preserve the property-shaped IR. */
   | K_sequence IDENTIFIER ';' event_control property_expr ';' K_endsequence
@@ -8852,6 +8858,12 @@ sequence_declaration /* IEEE 1800-2017/2023 16.8 */
 	delete[] $2;
       }
   | K_sequence IDENTIFIER ';' sva_int_local_declarations sva_grouped_seq_concat ';'
+      K_endsequence sva_sequence_end_label_opt
+      { check_end_label(@8, "sequence", $2, $8);
+	pform_sva_declare_sequence_spec(@2, $2, $5);
+	delete[] $2;
+      }
+  | K_sequence IDENTIFIER ';' sva_int_local_declarations sva_seq_prefix_comb ';'
       K_endsequence sva_sequence_end_label_opt
       { check_end_label(@8, "sequence", $2, $8);
 	pform_sva_declare_sequence_spec(@2, $2, $5);
@@ -10607,6 +10619,8 @@ sva_property_sequence
       { $$ = pform_sva_tree_within(@2, $1, $3); }
   | sva_seq_comb %prec sva_seq_comb_done
       { $$ = $1; }
+  | sva_seq_prefix_comb
+      { $$ = $1; }
   /* IEEE 1800-2017 16.9.9: `guard throughout seq` â€” guard must hold at
      every cycle of the sequence. Fixed-length seq keeps the legacy
      source-level lowering; a variable-length seq (##[m:n]/##[m:$]/
@@ -10978,6 +10992,8 @@ sva_grouped_seq_comb
       { $$ = $2; }
   | '(' sva_grouped_seq_comb ')'
       { $$ = $2; }
+  | '(' sva_seq_prefix_comb ')'
+      { $$ = $2; }
   ;
 
 sva_and_has_op
@@ -11029,6 +11045,21 @@ sva_seq_comb_concat
 sva_grouped_seq_concat
   : sva_grouped_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  ;
+
+/* A linear sequence prefix followed by a grouped sequence combinator, and
+   any fixed-delay continuations after it.  Kept separate from the linear
+   chain grammar so ordinary `sva_seq_expr ## ...' productions stay free of
+   combinator-tree ambiguities. */
+sva_seq_prefix_comb
+  : sva_seq_expr K_CYCLE_DELAY sva_cycle_delay_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_spec(@2, pform_sva_leaf_prop($1),
+					$3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_cycle_delay_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_spec(@2, $1, $3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
+      { $$ = pform_sva_tree_concat_spec(@2, $1, $3,
+					pform_sva_leaf_prop($4)); }
   ;
 
 /* IEEE 1800-2017 16.11 sequence_match_item subroutine calls. This bounded

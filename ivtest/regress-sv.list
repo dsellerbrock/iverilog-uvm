@@ -7540,3 +7540,6 @@ issue2994_nested_within_throughout_2017 normal,-g2017,-s,top ivltests gold=issue
 issue2994_nested_within_throughout_2023 normal,-g2023,-s,top ivltests gold=issue2994_nested_within_throughout.gold
 # Derived covergroup coverpoints and iff guards over 4-state or wide sample() arguments (#3408).
 issue3408_covergroup_extends_sample_arg_2023 normal,-g2023,-s,top ivltests gold=issue3408_covergroup_extends_sample_arg.gold
+# Parenthesized sequence and/or/intersect combinations inside ## concatenation (#3200).
+issue3200_sequence_comb_in_concat_2017 normal,-g2017,-s,top ivltests gold=issue3200_sequence_comb_in_concat.gold
+issue3200_sequence_comb_in_concat_2023 normal,-g2023,-s,top ivltests gold=issue3200_sequence_comb_in_concat.gold

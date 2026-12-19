@@ -694,6 +694,12 @@ pform_sva_tree_first_match(const struct vlltype&loc, sva_property_t*operand);
 extern sva_property_t*
 pform_sva_tree_concat(const struct vlltype&loc, sva_property_t*prefix,
 		      PExpr*delay, std::vector<sva_seq_step_t>*suffix);
+/* Concatenate two arbitrary sequence-tree operands with a fixed cycle delay,
+   e.g. `(a ##1 (b and c)) ##1 d` or a linear prefix before a grouped
+   combinator.  Consumes both operands and the delay expression. */
+extern sva_property_t*
+pform_sva_tree_concat_spec(const struct vlltype&loc, sva_property_t*prefix,
+			   PExpr*delay, sva_property_t*suffix);
 /* IEEE 1800-2017/2023 16.12.9: followed-by is an existential sequence
    concatenation for sequence consequents, not an implication (a missing
    antecedent match is false, not vacuously true). Consumes both operands. */
