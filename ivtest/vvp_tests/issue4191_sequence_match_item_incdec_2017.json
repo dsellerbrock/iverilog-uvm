@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4191_sequence_match_item_incdec.sv",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue4191_sequence_match_item_incdec"
+}

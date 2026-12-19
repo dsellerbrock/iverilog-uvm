@@ -299,6 +299,22 @@ static void sva_destroy_parser_match_items_(
 	delete items;
 }
 
+/* IEEE 1800-2017/2023 16.10: increment and decrement match items read
+ * their destination and store the updated local value in source order. */
+static void sva_set_match_item_incdec_(
+	sva_match_item_t&item, const struct vlltype&loc,
+	const char*name, char op, bool require_declared)
+{
+	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
+	item.lv_name = lex_strings.make(name);
+	PExpr*lval = new PEIdent(item.lv_name, loc.lexical_pos);
+	PExpr*one = new PENumber(new verinum(1));
+	FILE_NAME(lval, loc);
+	FILE_NAME(one, loc);
+	item.lv_rhs = pform_sva_coerce_local_assignment(
+	      loc, name, new PEBinary(op, lval, one), require_declared);
+}
+
 static std::vector<sva_seq_step_t>* sva_boolean_sequence_(PExpr*expr)
 {
       auto*steps = new std::vector<sva_seq_step_t>(1);
@@ -11128,6 +11144,22 @@ sva_match_item
 	FILE_NAME(updated, @2);
 	$$->lv_rhs = pform_sva_coerce_local_assignment(@1, $1, updated, true);
 	delete[] $1; }
+  | IDENTIFIER K_INCR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '+', true);
+	delete[] $1; }
+  | K_INCR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '+', true);
+	delete[] $2; }
+  | IDENTIFIER K_DECR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '-', true);
+	delete[] $1; }
+  | K_DECR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '-', true);
+	delete[] $2; }
   ;
 
 sva_match_item_list
@@ -11255,14 +11287,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '+', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11272,14 +11297,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '+', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
@@ -11289,14 +11307,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '-', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11306,14 +11317,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '-', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
