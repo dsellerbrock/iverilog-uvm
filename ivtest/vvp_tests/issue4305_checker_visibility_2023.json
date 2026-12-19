@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4305_checker_visibility.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4305_package_checkers_fail"
+  ],
+  "gold": "issue4305_checker_visibility"
+}

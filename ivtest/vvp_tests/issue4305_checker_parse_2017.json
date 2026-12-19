@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4305_checker_parse.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4305_package_checkers_parse_fail"
+  ],
+  "gold": "issue4305_checker_parse"
+}

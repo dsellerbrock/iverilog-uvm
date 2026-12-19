@@ -3011,11 +3011,20 @@ void pform_startmodule(const struct vlltype&loc, const char*name,
       perm_string cell_name = lex_name;
       perm_string library = libmap_file_library(loc.text);
 
+	/* A checker declared directly in a named package is owned by its
+	   package (IEEE 1800 17.2-17.3). It keeps its source identifier and is
+	   not a library cell or a global module. */
+      PPackage*package_lex = dynamic_cast<PPackage*>(lexical_scope);
+      bool named_package_checker = is_checker && package_lex
+	    && find(pform_units.begin(), pform_units.end(), package_lex)
+		 == pform_units.end();
+
 	/* IEEE 1800 33.3: cells of different libraries may share a name. The
 	   cell of the library that is searched first keeps the plain name in
 	   pform_modules, so that every lookup by name binds as 33.6.1
 	   requires. The other cells are kept under a library-qualified key. */
-      map<perm_string,Module*>::iterator same_name = pform_cur_module.empty()
+      map<perm_string,Module*>::iterator same_name = (!named_package_checker
+	    && pform_cur_module.empty())
 	    ? pform_modules.find(lex_name) : pform_modules.end();
       if (same_name != pform_modules.end()
 	  && same_name->second->library != library) {
@@ -3730,16 +3739,122 @@ perm_string pform_package_checker_type_key(Module*module)
 	    : it->second;
 }
 
+struct pform_pkg_checker_candidate_t {
+      Module*module;
+      PPackage*owner;
+};
+
+static bool pform_package_reexports_name_(PPackage*pkg, PPackage*imported,
+					  perm_string name)
+{
+      for (const PPackage::export_t&exp : pkg->exports) {
+	    if ((!exp.pkg || exp.pkg == imported)
+		&& (exp.name.nil() || exp.name == name))
+		  return true;
+      }
+      return false;
+}
+
+/* Collect the distinct checker declarations a package exports under NAME.
+   Follow package imports only when the package's export list re-exports the
+   name, and deduplicate paths that reach the same declaration. */
+static void pform_collect_package_checkers_(PPackage*pkg, perm_string name,
+					    std::vector<pform_pkg_checker_candidate_t>&out,
+					    std::set<PPackage*>&visiting)
+{
+      if (!pkg || !visiting.insert(pkg).second)
+	    return;
+
+      auto add = [&out](Module*module, PPackage*owner) {
+	    for (const pform_pkg_checker_candidate_t&cur : out)
+		  if (cur.module == module)
+			return;
+	    out.push_back(pform_pkg_checker_candidate_t{module, owner});
+      };
+
+      if (Module*direct = pform_find_package_checker(pkg, name)) {
+	    add(direct, pkg);
+	    visiting.erase(pkg);
+	    return;
+      }
+
+	/* A non-checker local declaration shadows imported names. */
+      auto local = pkg->local_symbols.find(name);
+      if (local != pkg->local_symbols.end()) {
+	    if (Module*local_mod = dynamic_cast<Module*>(local->second))
+		  if (local_mod->is_checker)
+			add(local_mod, pkg);
+	    visiting.erase(pkg);
+	    return;
+      }
+
+      if (PPackage*decl = pform_package_importable(pkg, name)) {
+	    if (decl != pkg)
+		  pform_collect_package_checkers_(decl, name, out, visiting);
+      }
+
+      for (PPackage*imported : pkg->potential_imports) {
+	    if (!imported || imported == pkg)
+		  continue;
+	    if (!pform_package_reexports_name_(pkg, imported, name))
+		  continue;
+	    pform_collect_package_checkers_(imported, name, out, visiting);
+      }
+
+      visiting.erase(pkg);
+}
+
+size_t pform_package_checker_candidates(PPackage*pkg, perm_string name,
+					std::vector<Module*>&modules,
+					std::vector<PPackage*>&owners)
+{
+      std::vector<pform_pkg_checker_candidate_t>found;
+      std::set<PPackage*>visiting;
+      pform_collect_package_checkers_(pkg, name, found, visiting);
+      for (const pform_pkg_checker_candidate_t&cur : found) {
+	    modules.push_back(cur.module);
+	    owners.push_back(cur.owner);
+      }
+      return found.size();
+}
+
+static bool pform_select_package_checker_(const struct vlltype* loc,
+					  PPackage*pkg, perm_string name,
+					  Module*&checker)
+{
+      checker = nullptr;
+      std::vector<Module*>modules;
+      std::vector<PPackage*>owners;
+      size_t count = pform_package_checker_candidates(pkg, name, modules,
+						      owners);
+      if (count == 1) {
+	    checker = modules.front();
+	    return true;
+      }
+      if (!loc)
+	    return false;
+      if (count == 0) {
+	    cerr << *loc << ": error: Package " << pkg->pscope_name()
+		 << " has no checker " << name << "; only a checker can be "
+		 << "instantiated through a package scope (IEEE 1800 17.3)."
+		 << endl;
+	    error_count += 1;
+	    return false;
+      }
+      cerr << loc->get_fileline() << ": error: Ambiguous use of '"
+	   << name << "'. It is exported by both '"
+	   << owners.front()->pscope_name() << "' and by '"
+	   << owners.back()->pscope_name() << "'." << endl;
+      error_count += 1;
+      checker = modules.front();
+      return false;
+}
+
 bool pform_package_declares_checker(const struct vlltype&loc, PPackage*pkg,
 				    perm_string name)
 {
-      if (pform_find_package_checker(pkg, name))
-	    return true;
-      cerr << loc << ": error: Package " << pkg->pscope_name()
-	   << " has no checker " << name << "; only a checker can be "
-	   << "instantiated through a package scope (IEEE 1800 17.3)." << endl;
-      error_count += 1;
-      return false;
+      Module*checker = nullptr;
+      return pform_select_package_checker_(&loc, pkg, name, checker);
 }
 
 void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
@@ -3753,14 +3868,13 @@ void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
 	    delete gates;
 	    return;
       }
-      if (!pform_package_declares_checker(loc, pkg, name)) {
+      Module*checker = nullptr;
+      if (!pform_select_package_checker_(&loc, pkg, name, checker)) {
 	    delete gates;
 	    return;
       }
-      Module*checker = pform_find_package_checker(pkg, name);
-      perm_string type = pform_package_checker_type_key(checker);
-      pform_make_modgates(loc, type.nil()? name : type,
-			  nullptr, gates, nullptr);
+      pform_make_modgates(loc, name, nullptr, gates, nullptr, nullptr,
+			  checker);
 }
 
 void pform_genvars(const struct vlltype&li, list<pform_ident_t>*names)
@@ -4885,7 +4999,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       for (list<PExpr*>::iterator idx = wires->begin()
 		 ; idx != wires->end() ; ++idx) {
@@ -4894,6 +5009,7 @@ static void pform_make_modgate(perm_string type,
       }
 
       PGModule*cur = new PGModule(type, name, wires);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4935,7 +5051,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       unsigned npins = bind->size();
       named_pexpr_t *pins = new named_pexpr_t[npins];
@@ -4946,6 +5063,7 @@ static void pform_make_modgate(perm_string type,
       std::copy(bind->begin(), bind->end(), pins);
 
       PGModule*cur = new PGModule(type, name, pins, npins);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4980,11 +5098,35 @@ static void pform_make_modgate(perm_string type,
       cur->set_instantiation_attributes(attr);
 }
 
+/* True when SCOPE owns an import of NAME that may be used as a declaration
+   lookup: an explicit import, or a wildcard import that a genuine reference
+   already realized and marked in wildcard_pin_used. */
+static bool pform_scope_import_is_realized_(const LexicalScope*scope,
+						perm_string name)
+{
+      if (scope->explicit_imports.find(name) == scope->explicit_imports.end())
+	    return false;
+      auto from = scope->explicit_imports_from.find(name);
+      if (from == scope->explicit_imports_from.end())
+	    return scope->wildcard_pin_used.count(name) != 0;
+      for (PPackage*source_pkg : from->second) {
+	    if (std::find(scope->potential_imports.begin(),
+			  scope->potential_imports.end(), source_pkg)
+		== scope->potential_imports.end())
+		  return true;
+      }
+      return scope->wildcard_pin_used.count(name) != 0;
+}
+
 /* Find a design element using the lexical declaration scopes available
  * during parsing. Local checker definitions are supported for the 2017 and
- * 2023 editions; older modes retain their existing nested-checker behavior. */
-Module* pform_find_visible_module_type_(const LexicalScope*scope,
-						       perm_string type)
+ * 2023 editions; older modes retain their existing nested-checker behavior.
+ * Package checkers are visible through explicit imports and wildcard imports
+ * (which are realized and pinned in the scope that owns the import). */
+static Module* pform_find_visible_module_type_(const struct vlltype* loc,
+						const LexicalScope*scope,
+						perm_string type,
+						bool realize)
 {
       for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
 	    const std::map<perm_string,Module*>*nested_modules = nullptr;
@@ -5004,28 +5146,94 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 		  }
       }
 
-	  if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
-		if (Module*checker = pform_find_package_checker(
-			  const_cast<PPackage*>(pkg), type))
-		      return checker;
-	  }
-
-	  // A package checker is visible by its bare name only when the
-	  // package is imported into this lexical scope.
-	  auto explicit_it = cur->explicit_imports.find(type);
-	  if (explicit_it != cur->explicit_imports.end()) {
-		PPackage*decl = pform_package_importable(explicit_it->second, type);
-		if (decl)
-		  if (Module*checker = pform_find_package_checker(decl, type))
+	    if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
+		  if (Module*checker = pform_find_package_checker(
+				const_cast<PPackage*>(pkg), type)) {
+			if (generation_flag < GN_VER2017)
+			      return nullptr;
 			return checker;
-	  }
-	  for (PPackage*import_pkg : cur->potential_imports) {
-		PPackage*decl = pform_package_importable(import_pkg, type);
-		if (!decl)
-		  continue;
-		if (Module*checker = pform_find_package_checker(decl, type))
-		  return checker;
-	  }
+		  }
+	    }
+
+	    bool local_blocks_imports = false;
+	    auto local_it = cur->local_symbols.find(type);
+	    if (local_it != cur->local_symbols.end()) {
+		  if (Module*local_mod = dynamic_cast<Module*>(local_it->second)) {
+			if (local_mod->is_checker && generation_flag < GN_VER2017)
+			      return nullptr;
+			return local_mod;
+		  }
+		  local_blocks_imports = true;
+	    }
+
+	    if (!local_blocks_imports) {
+		  bool explicit_handles_scope = false;
+		  auto explicit_it = cur->explicit_imports.find(type);
+		  if (explicit_it != cur->explicit_imports.end()
+		      && pform_scope_import_is_realized_(cur, type)) {
+			PPackage*decl = explicit_it->second;
+			Module*checker = pform_find_package_checker(decl, type);
+			if (!checker) {
+			      std::vector<Module*>mods;
+			      std::vector<PPackage*>owners;
+			      if (pform_package_checker_candidates(decl, type,
+							   mods, owners))
+				checker = mods.front();
+			}
+			if (checker) {
+			      if (checker->is_checker && generation_flag < GN_VER2017)
+				return nullptr;
+			      return checker;
+			}
+			explicit_handles_scope = true;
+		  }
+
+		  if (!explicit_handles_scope) {
+			std::vector<Module*>mods;
+			std::vector<PPackage*>owners;
+			std::vector<PPackage*>sources;
+			for (PPackage*import_pkg : cur->potential_imports) {
+			      if (!import_pkg)
+				continue;
+			      std::vector<pform_pkg_checker_candidate_t>found;
+			      std::set<PPackage*>visiting;
+			      pform_collect_package_checkers_(import_pkg, type,
+							      found, visiting);
+			      for (const pform_pkg_checker_candidate_t&cand : found) {
+				    bool exists = false;
+				    for (Module*found_mod : mods)
+					  if (found_mod == cand.module) {
+						exists = true;
+						break;
+					  }
+				    if (!exists) {
+					  mods.push_back(cand.module);
+					  owners.push_back(cand.owner);
+					  sources.push_back(import_pkg);
+				    }
+			      }
+			}
+			if (mods.size() > 1 && loc && realize) {
+			      cerr << loc->get_fileline() << ": error: Ambiguous use of '"
+				   << type << "'. It is exported by both '"
+				   << owners.front()->pscope_name() << "' and by '"
+				   << owners.back()->pscope_name() << "'." << endl;
+			      error_count += 1;
+			}
+			if (!mods.empty()) {
+			      if (mods.front()->is_checker
+				  && generation_flag < GN_VER2017)
+				return nullptr;
+			      if (realize && mods.size() == 1) {
+				LexicalScope*mut = const_cast<LexicalScope*>(cur);
+				mut->explicit_imports[type] = owners.front();
+				mut->explicit_imports_from[type].insert(sources.front());
+				mut->wildcard_pin_used.insert(type);
+			      }
+			      return mods.front();
+			}
+		  }
+	    }
       }
 
       std::map<perm_string,Module*>::const_iterator module
@@ -5035,12 +5243,19 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
       return pform_find_package_checker_by_type(type);
 }
 
+Module* pform_find_visible_module_type_(const LexicalScope*scope,
+						       perm_string type)
+{
+      return pform_find_visible_module_type_(nullptr, scope, type, false);
+}
+
 void pform_make_modgates(const struct vlltype&loc,
 			 perm_string type,
 			 struct parmvalue_t*overrides,
 			 std::vector<lgate>*gates,
 			 std::list<named_pexpr_t>*attr,
-			 const struct str_pair_t*strength)
+			 const struct str_pair_t*strength,
+			 Module*checker_decl)
 {
 	// SystemVerilog user-type declarations at module scope (e.g. `foo_t x;`)
 	// parse through the same no-port shape as degenerate module instances.
@@ -5144,14 +5359,13 @@ void pform_make_modgates(const struct vlltype&loc,
 
 	// Detect some more realistic errors.
 
-	  Module*instance_type = pform_find_visible_module_type_(lexical_scope,
-								  type);
+	  Module*instance_type = checker_decl;
+	  if (!instance_type)
+	    instance_type = pform_find_visible_module_type_(&loc, lexical_scope,
+								    type, true);
 	  bool checker_instance = instance_type && instance_type->is_checker;
-	  if (instance_type && instance_type->is_checker) {
-		perm_string key = pform_package_checker_type_key(instance_type);
-		if (!key.nil())
-		  type = key;
-	  }
+	  if (checker_instance)
+	    checker_decl = instance_type;
       if (pform_cur_module.front()->program_block && !checker_instance) {
 	    cerr << loc << ": error: Module instantiations are not allowed in "
 		 << "program blocks." << endl;
@@ -5169,7 +5383,8 @@ void pform_make_modgates(const struct vlltype&loc,
 	    if (cur.parms_by_name) {
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms_by_name, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else if (cur.parms) {
 
@@ -5182,13 +5397,15 @@ void pform_make_modgates(const struct vlltype&loc,
 		  }
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else {
 		  list<PExpr*>*wires = new list<PExpr*>;
 		  pform_make_modgate(type, cur_name, overrides,
 				     wires, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 	    }
       }
 
@@ -5221,6 +5438,11 @@ struct pending_bind_t {
       Module*origin;
       PGenerate*origin_generate;
       bool applied;
+	// True when at least one resolved target uses the bind type as an
+	// ordinary module (so automatic root discovery must treat it as
+	// mentioned). A bind resolved to a package checker does not hide a
+	// same-named real module from automatic root selection.
+      bool uses_module_type;
 };
 /* Library loading can parse more bind directives while an existing batch is
  * being resolved. Keep node addresses stable across those appends. */
@@ -5278,6 +5500,7 @@ void pform_bind_directive(const struct vlltype&loc,
       cur.origin = origin;
       cur.origin_generate = pform_cur_generate;
       cur.applied = false;
+      cur.uses_module_type = false;
       pending_binds.push_back(cur);
 }
 
@@ -5411,8 +5634,9 @@ static void bind_walk_instance_path_from_(
 					  diagnose))
 		  return;
 
-	    Module*child_module
-		  = bind_find_or_load_module_(modgate->get_type());
+	    Module*child_module = modgate->bound_type()
+		  ? modgate->bound_type()
+		  : bind_find_or_load_module_(modgate->get_type());
 	    if (!child_module) {
 		  if (diagnose) {
 			cerr << li.get_fileline() << ": error: bind target instance "
@@ -5645,7 +5869,8 @@ static bind_instance_filter_t* bind_make_filter_(
 
 static vector<PGModule*> bind_apply_one(
 		Module*scope, pending_bind_t&bind,
-		const std::vector<bind_instance_filter_t*>&inst_filter)
+		const std::vector<bind_instance_filter_t*>&inst_filter,
+		Module*checker_decl)
 {
       vector<PGModule*> created;
       for (unsigned idx = 0 ; idx < bind.gates->size() ; idx += 1) {
@@ -5684,6 +5909,7 @@ static vector<PGModule*> bind_apply_one(
 		  }
 		  gate = new PGModule(bind.type, cur_name, wires);
 	    }
+	    if (checker_decl) gate->set_bound_type(checker_decl);
 	    if (cur.no_port_list) gate->mark_no_port_list();
 	    gate->set_line(bind.li);
 	    gate->set_ranges(cur.ranges);
@@ -5736,9 +5962,14 @@ static vector<PGModule*> bind_apply_one(
       return created;
 }
 
+struct resolved_bind_target_t {
+      Module*target;
+      Module*checker;
+};
+
 struct resolved_bind_t {
       pending_bind_t*source;
-      vector<Module*>targets;
+      vector<resolved_bind_target_t>targets;
       vector<bind_instance_filter_t*>filters;
 };
 
@@ -5845,6 +6076,62 @@ static void bind_collect_introduced_child_names_(
 			bind_introduced_child_names[*target].insert(name);
 	    }
       }
+}
+
+/* Find a package checker visible in the completed target scope. Only a
+   local declaration, an explicit import, or a wildcard import already
+   realized by a genuine reference is eligible. Unrealized wildcard
+   candidates are never promoted and compilation-unit ($unit) imports are
+   excluded. */
+static Module* bind_find_target_checker_(Module*target, perm_string name)
+{
+      if (!target)
+	    return nullptr;
+      for (LexicalScope*scope = target; scope;
+	   scope = scope->parent_scope()) {
+	    if (scope != target && dynamic_cast<const PPackage*>(scope))
+		  break;
+
+	    if (const Module*owner = dynamic_cast<const Module*>(scope)) {
+		  auto nested = owner->nested_modules.find(name);
+		  if (nested != owner->nested_modules.end()) {
+			if (nested->second->is_checker)
+			      return nested->second;
+			return nullptr;
+		  }
+	    }
+	    if (const PGenerate*generate = dynamic_cast<const PGenerate*>(scope)) {
+		  auto nested = generate->nested_modules.find(name);
+		  if (nested != generate->nested_modules.end()) {
+			if (nested->second->is_checker)
+			      return nested->second;
+			return nullptr;
+		  }
+	    }
+
+	    auto local = scope->local_symbols.find(name);
+	    if (local != scope->local_symbols.end()) {
+		  if (Module*local_mod = dynamic_cast<Module*>(local->second))
+			if (local_mod->is_checker)
+			      return local_mod;
+		  return nullptr;
+	    }
+
+	    auto explicit_it = scope->explicit_imports.find(name);
+	    if (explicit_it != scope->explicit_imports.end()) {
+		  if (!pform_scope_import_is_realized_(scope, name))
+			continue;
+		  PPackage*decl = explicit_it->second;
+		  if (Module*checker = pform_find_package_checker(decl, name))
+			return checker;
+		  std::vector<Module*>mods;
+		  std::vector<PPackage*>owners;
+		  if (pform_package_checker_candidates(decl, name, mods, owners))
+			return mods.front();
+		  return nullptr;
+	    }
+      }
+      return nullptr;
 }
 
 static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
@@ -5983,8 +6270,9 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 	    }
 
 	    bool bad_target = false;
-	    map<perm_string,Module*>::iterator bound_definition
-		  = pform_modules.find(bind->type);
+	    auto bound_it = pform_modules.find(bind->type);
+	    Module*bound_definition = bound_it == pform_modules.end()
+		  ? nullptr : bound_it->second;
 	    bool bound_primitive
 		  = pform_primitives.find(bind->type) != pform_primitives.end();
 	    if (bound_primitive) {
@@ -5996,11 +6284,18 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 		  bind_discard_filters_(inst_filter);
 		  continue;
 	    }
+	    vector<resolved_bind_target_t> target_entries;
 	    for (bind_target_set_t::iterator target = target_mods.begin()
-		 ; target_scope_form && target != target_mods.end() ; ++target) {
+		 ; target != target_mods.end() ; ++target) {
 		  Module*target_mod = *target;
-		  if (definition_target
-		      && bind->type == target_mod->mod_name()) {
+		  Module*target_checker
+			= bind_find_target_checker_(target_mod, bind->type);
+		  Module*selected_definition = target_checker
+			? target_checker : bound_definition;
+		  if (target_scope_form && definition_target
+		      && ((selected_definition && selected_definition == target_mod)
+			  || (!selected_definition
+			      && bind->type == target_mod->mod_name()))) {
 			cerr << bind->li.get_fileline() << ": error: "
 			     << "bind of module '" << bind->type
 			     << "' into itself would recurse forever." << endl;
@@ -6008,12 +6303,11 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			bad_target = true;
 			continue;
 		  }
-		  if (target_mod->is_interface
-		      && bound_definition != pform_modules.end()
-		      && !bound_definition->second->is_interface
-		      && !bound_definition->second->is_checker) {
+		  if (target_scope_form && target_mod->is_interface && selected_definition
+		      && !selected_definition->is_interface
+		      && !selected_definition->is_checker) {
 			cerr << bind->li.get_fileline() << ": error: "
-			     << (bound_definition->second->program_block
+			     << (selected_definition->program_block
 				   ? "program '" : "module '")
 			     << bind->type << "' cannot be bound into interface '"
 			     << target_mod->mod_name() << "'; an interface target "
@@ -6021,7 +6315,12 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			     << endl;
 			error_count += 1;
 			bad_target = true;
+			continue;
 		  }
+		  target_entries.push_back(
+			resolved_bind_target_t{target_mod, target_checker});
+		  if (!target_checker && bound_definition)
+			bind->uses_module_type = true;
 	    }
 	    if (bad_target) {
 		  bind_discard_filters_(inst_filter);
@@ -6047,7 +6346,7 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 
 	    resolved_bind_t item;
 	    item.source = bind;
-	    item.targets.assign(target_mods.begin(), target_mods.end());
+	    item.targets.swap(target_entries);
 	    item.filters.swap(inst_filter);
 	    resolved.push_back(item);
       }
@@ -6074,12 +6373,14 @@ static void bind_apply_resolved_(vector<resolved_bind_t>&resolved)
 		  deferred.definition_duplicate_reported = false;
 	    }
 
-	    for (vector<Module*>::iterator target = cur->targets.begin()
-		       ; target != cur->targets.end() ; ++target) {
+	    for (vector<resolved_bind_target_t>::iterator target
+		       = cur->targets.begin() ; target != cur->targets.end()
+		       ; ++target) {
 		  bind_application_t application;
-		  application.target = *target;
-		  application.gates
-			= bind_apply_one(*target, *cur->source, cur->filters);
+		  application.target = target->target;
+		  application.gates = bind_apply_one(target->target,
+						     *cur->source, cur->filters,
+						     target->checker);
 		  bind_applications.push_back(application);
 		  if (cur->source->origin)
 			deferred.applications.push_back(application);
@@ -6135,7 +6436,8 @@ void pform_find_bind_module_mentions(map<perm_string,bool>&mentions)
 	// unrelated extra root before owner activation runs.
       for (list<pending_bind_t>::const_iterator bind = pending_binds.begin()
 		 ; bind != pending_binds.end() ; ++bind) {
-	    if (pform_modules.find(bind->type) != pform_modules.end())
+	    if (bind->uses_module_type
+		&& pform_modules.find(bind->type) != pform_modules.end())
 		  mentions[bind->type] = true;
       }
 }
@@ -47012,7 +47314,8 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
       gate->parms_by_name = nullptr;
       std::unique_ptr<std::list<named_pexpr_t>> own_by_name(by_name);
 
-      Module*checker = pform_find_visible_module_type_(lexical_scope, type);
+      Module*checker = pform_find_visible_module_type_(&loc, lexical_scope,
+							type, true);
       if (!checker || !checker->is_checker) {
 	    if (checker)
 		  cerr << loc << ": error: `" << type << "' is not a checker; "
@@ -47077,9 +47380,11 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
       }
       for (PGate*g : checker->get_gates()) {
 	    PGModule*sub = dynamic_cast<PGModule*>(g);
-	    Module*target = sub ? pform_find_visible_module_type_(checker,
-							  sub->get_type())
-		  : nullptr;
+	    Module*target = nullptr;
+	    if (sub)
+	      target = sub->bound_type() ? sub->bound_type()
+		    : pform_find_visible_module_type_(nullptr, checker,
+						      sub->get_type(), false);
 	    if (!refused && target && target->is_checker) {
 		  refused = "a nested checker instance";
 		  refused_at = sub->get_fileline();
@@ -50328,8 +50633,10 @@ static void pform_check_checker_instantiations_(const std::list<PGate*>&gates,
 	    PGModule*instance = dynamic_cast<PGModule*>(gate);
 	    if (!instance) continue;
 
-	    Module*target = pform_find_visible_module_type_(
-		  scope, instance->get_type());
+	    Module*target = instance->bound_type()
+		  ? instance->bound_type()
+		  : pform_find_visible_module_type_(nullptr, scope,
+						    instance->get_type(), false);
 	    if (target && !target->is_checker) {
 		  cerr << instance->get_fileline() << ": error: Module, interface, "
 		       << "and program instantiations are not allowed in checkers."
@@ -50357,8 +50664,10 @@ static void pform_check_checker_wildcard_connections_(
 	    if (!instance || !instance->has_duplicate_wildcard_port_connections())
 		  continue;
 
-	    Module*target = pform_find_visible_module_type_(
-		  scope, instance->get_type());
+	    Module*target = instance->bound_type()
+		  ? instance->bound_type()
+		  : pform_find_visible_module_type_(nullptr, scope,
+						    instance->get_type(), false);
 	    if (target && target->is_checker) {
 		  cerr << instance->get_fileline() << ": error: Checker instantiation `"
 		       << instance->get_name()
@@ -50393,11 +50702,33 @@ static void pform_check_checker_wildcard_module_(Module*module)
 static void pform_check_checker_module_instantiations_(
       Module*module, set<const Module*>&seen);
 
+/* A checker body may refer to a sibling checker declared later in its
+   package or enclosing module. Resolve those deferred gates only from the
+   checker's own declaration scopes, never from the caller's hierarchy. */
+static void pform_resolve_deferred_checker_gates_(
+      const std::list<PGate*>&gates, const LexicalScope*scope)
+{
+      for (PGate*gate : gates) {
+	    PGModule*instance = dynamic_cast<PGModule*>(gate);
+	    if (!instance || instance->bound_type())
+		  continue;
+	    perm_string type = instance->get_type();
+	    if (pform_find_package_checker_by_type(type))
+		  continue;
+	    Module*target = pform_find_visible_module_type_(nullptr, scope,
+								type, true);
+	    if (target && target->is_checker)
+		  instance->set_bound_type(target);
+      }
+}
+
 static void pform_check_checker_generate_instantiations_(
       PGenerate*generate, bool checker_scope, set<const Module*>&seen)
 {
-	  if (checker_scope)
+	  if (checker_scope) {
+		pform_resolve_deferred_checker_gates_(generate->gates, generate);
 		pform_check_checker_instantiations_(generate->gates, generate);
+	  }
 	  for (map<perm_string,Module*>::value_type&nested
 	       : generate->nested_modules)
 		pform_check_checker_module_instantiations_(nested.second, seen);
@@ -50411,8 +50742,9 @@ static void pform_check_checker_module_instantiations_(
 {
       if (!module || !seen.insert(module).second) return;
       if (module->is_checker) {
+	    pform_resolve_deferred_checker_gates_(module->get_gates(), module);
 	    pform_check_checker_instantiations_(module->get_gates(), module);
-      }
+	  }
 
 	  for (PGenerate*generate : module->generate_schemes)
 		pform_check_checker_generate_instantiations_(generate,
@@ -50519,16 +50851,12 @@ int pform_finish()
       for (const pair<const perm_string,Module*>&module : pform_modules)
 	    pform_check_checker_module_instantiations_(module.second,
 						       checker_modules_seen);
-      for (const auto&entry : pform_package_checkers_) {
+      for (const auto&entry : pform_package_checker_modules_) {
 	    PPackage*pkg = entry.first;
 	    if (!pkg || !pkg->parent_scope()) continue;
-	    for (perm_string name : entry.second) {
-		  map<perm_string,PNamedItem*>::const_iterator sym
-			= pkg->local_symbols.find(name);
-		  Module*mod = sym == pkg->local_symbols.end() ? nullptr
-			: dynamic_cast<Module*>(sym->second);
-		  if (mod)
-			pform_check_checker_module_instantiations_(mod,
+	    for (const auto&item : entry.second) {
+		  if (item.second)
+			pform_check_checker_module_instantiations_(item.second,
 							   checker_modules_seen);
 	    }
       }
@@ -50537,6 +50865,13 @@ int pform_finish()
       // instance's port-connection list.
       for (const pair<const perm_string,Module*>&module : pform_modules)
 	    pform_check_checker_wildcard_module_(module.second);
+      for (const auto&entry : pform_package_checker_modules_) {
+	    PPackage*pkg = entry.first;
+	    if (!pkg || !pkg->parent_scope()) continue;
+	    for (const auto&item : entry.second)
+		  if (item.second)
+			pform_check_checker_wildcard_module_(item.second);
+      }
 
       // Apply collected SystemVerilog bind directives now that every
       // target module has been parsed.
@@ -50642,4 +50977,17 @@ void pform_release_elaboration_memory()
 	    pform_release_scope_memory_(package, seen);
       for (map<perm_string,Module*>::value_type&item : pform_modules)
 	    pform_release_scope_memory_(item.second, seen);
+      for (const auto&entry : pform_package_checker_modules_)
+	    for (const auto&item : entry.second)
+	      if (item.second)
+		pform_release_scope_memory_(item.second, seen);
+}
+
+void pform_dump_package_checkers(std::ostream&out)
+{
+      for (const auto&entry : pform_package_checker_modules_) {
+	    for (const auto&item : entry.second)
+		  if (item.second)
+			pform_dump(out, item.second);
+      }
 }

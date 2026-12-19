@@ -1,0 +1,2 @@
+ivltests/issue4305_checker_parse.sv:14: error: Ambiguous use of 'c'. It is exported by both 'p1' and by 'p2'.
+ivltests/issue4305_checker_parse.sv:20: error: 'c' has already been imported into this scope from package 'p1'.
