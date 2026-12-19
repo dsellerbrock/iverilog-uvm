@@ -1023,6 +1023,15 @@ static void append_cache_netexpr_value_key_(std::ostringstream&out,
 	      out << item_key.size() << ":";
 	      out.write(item_key.data(), item_key.size());
 	}
+	if (pattern->condition()) {
+	      std::ostringstream extra;
+	      append_cache_netexpr_value_key_(extra, pattern->condition());
+	      append_cache_netexpr_value_key_(extra, pattern->true_pattern());
+	      append_cache_netexpr_value_key_(extra, pattern->false_pattern());
+	      const std::string extra_key = extra.str();
+	      out << "cond:" << extra_key.size() << ":";
+	      out.write(extra_key.data(), extra_key.size());
+	}
 	out << ">";
 	return;
       }

@@ -3177,6 +3177,12 @@ class NetEArrayPattern  : public NetExpr {
       inline void union_active_member(int idx) { union_active_member_ = idx; }
       inline int union_active_member() const { return union_active_member_; }
 
+      void set_conditional(NetExpr*cond, NetEArrayPattern*true_pattern,
+			   NetEArrayPattern*false_pattern);
+      inline const NetExpr* condition() const { return condition_; }
+      inline const NetEArrayPattern* true_pattern() const { return true_pattern_; }
+      inline const NetEArrayPattern* false_pattern() const { return false_pattern_; }
+
       void expr_scan(struct expr_scan_t*) const override;
       void dump(std::ostream&) const override;
 
@@ -3190,6 +3196,9 @@ class NetEArrayPattern  : public NetExpr {
     private:
       std::vector<NetExpr*> items_;
       int union_active_member_ = -1;
+      NetExpr* condition_ = nullptr;
+      NetEArrayPattern* true_pattern_ = nullptr;
+      NetEArrayPattern* false_pattern_ = nullptr;
 };
 
 /*

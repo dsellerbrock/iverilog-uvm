@@ -2052,9 +2052,23 @@ static unsigned int draw_array_pattern_stores_(ivl_signal_t var,
       return next_idx;
 }
 
-static void draw_array_pattern_snapshot(ivl_signal_t var, ivl_expr_t rval,
-					unsigned int array_idx,
-					ivl_type_t elem_type)
+static int draw_array_pattern_condition_flag_(ivl_expr_t rval)
+{
+      int use_flag = draw_eval_condition(ivl_expr_condition(rval));
+      if (use_flag < 8) {
+	    int tmp_flag = allocate_flag();
+	    assert(tmp_flag >= 8);
+	    fprintf(vvp_out, "    %%flag_mov %d, %d; preserve array pattern condition\n",
+		    tmp_flag, use_flag);
+	    use_flag = tmp_flag;
+      }
+      return use_flag;
+}
+
+static void draw_array_pattern_snapshot_plain_(ivl_signal_t var,
+					       ivl_expr_t rval,
+					       unsigned int array_idx,
+					       ivl_type_t elem_type)
 {
       ivl_variable_type_t elem_kind = ivl_type_base(elem_type);
       unsigned int count = draw_array_pattern_values_(rval, elem_kind);
@@ -2062,6 +2076,37 @@ static void draw_array_pattern_snapshot(ivl_signal_t var, ivl_expr_t rval,
 								     array_idx + count,
 								     elem_kind);
       assert(store_idx == array_idx);
+}
+
+static void draw_array_pattern_snapshot(ivl_signal_t var, ivl_expr_t rval,
+					unsigned int array_idx,
+					ivl_type_t elem_type)
+{
+      if (ivl_expr_condition(rval) == 0) {
+	    draw_array_pattern_snapshot_plain_(var, rval, array_idx, elem_type);
+	    return;
+      }
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_array_pattern_condition_flag_(rval);
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; array pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; array pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      draw_array_pattern_snapshot_plain_(var, rval, array_idx, elem_type);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      draw_array_pattern_snapshot_plain_(var, ivl_expr_false_pattern(rval),
+					 array_idx, elem_type);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      draw_array_pattern_snapshot_plain_(var, ivl_expr_true_pattern(rval),
+					 array_idx, elem_type);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
 }
 
 static int array_pattern_has_scalar_leaves_(ivl_expr_t pattern)
@@ -2080,7 +2125,11 @@ static int array_pattern_has_scalar_leaves_(ivl_expr_t pattern)
 }
 
 static unsigned int draw_array_pattern(ivl_signal_t var, ivl_expr_t rval,
-					   unsigned int array_idx)
+					   unsigned int array_idx);
+
+static unsigned int draw_array_pattern_plain_(ivl_signal_t var,
+					      ivl_expr_t rval,
+					      unsigned int array_idx)
 {
       ivl_type_t var_type = ivl_signal_net_type(var);
       ivl_type_t elem_type = var_type;
@@ -2178,6 +2227,36 @@ static unsigned int draw_array_pattern(ivl_signal_t var, ivl_expr_t rval,
       return array_idx;
 }
 
+static unsigned int draw_array_pattern(ivl_signal_t var, ivl_expr_t rval,
+					   unsigned int array_idx)
+{
+      if (ivl_expr_condition(rval) == 0)
+	    return draw_array_pattern_plain_(var, rval, array_idx);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_array_pattern_condition_flag_(rval);
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; array pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; array pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      unsigned next_idx = draw_array_pattern_plain_(var, rval, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      unsigned false_idx = draw_array_pattern_plain_(
+	    var, ivl_expr_false_pattern(rval), array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      unsigned true_idx = draw_array_pattern_plain_(
+	    var, ivl_expr_true_pattern(rval), array_idx);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      assert(false_idx == next_idx && true_idx == next_idx);
+      return next_idx;
+}
+
 /* Store an unpacked-array assignment pattern into a logic-array class
  * property, element by element (`obj.arr = '{...}` where arr is an
  * unpacked array of packed values).  The receiver object must already be
@@ -2227,7 +2306,13 @@ static unsigned int draw_prop_array_pattern_stores_(
 
 static unsigned int draw_prop_array_pattern(int prop_idx, const char*prop_name,
 					    ivl_expr_t rval, int word_reg,
-					    unsigned int array_idx)
+					    unsigned int array_idx);
+
+static unsigned int draw_prop_array_pattern_plain_(int prop_idx,
+						   const char*prop_name,
+						   ivl_expr_t rval,
+						   int word_reg,
+						   unsigned int array_idx)
 {
       unsigned int count = draw_prop_array_pattern_values_(rval);
       unsigned int next_idx = array_idx + count;
@@ -2235,6 +2320,39 @@ static unsigned int draw_prop_array_pattern(int prop_idx, const char*prop_name,
       unsigned int first_idx = draw_prop_array_pattern_stores_(
 	    prop_idx, prop_name, rval, word_reg, next_idx);
       assert(first_idx == array_idx);
+      return next_idx;
+}
+
+static unsigned int draw_prop_array_pattern(int prop_idx, const char*prop_name,
+					    ivl_expr_t rval, int word_reg,
+					    unsigned int array_idx)
+{
+      if (ivl_expr_condition(rval) == 0)
+	    return draw_prop_array_pattern_plain_(prop_idx, prop_name, rval,
+						  word_reg, array_idx);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_array_pattern_condition_flag_(rval);
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; property pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; property pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      unsigned next_idx = draw_prop_array_pattern_plain_(
+	    prop_idx, prop_name, rval, word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      unsigned false_idx = draw_prop_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_false_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      unsigned true_idx = draw_prop_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_true_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      assert(false_idx == next_idx && true_idx == next_idx);
       return next_idx;
 }
 
@@ -2281,7 +2399,13 @@ static unsigned int draw_prop_real_array_pattern_stores_(
 static unsigned int draw_prop_real_array_pattern(int prop_idx,
 						 const char*prop_name,
 						 ivl_expr_t rval, int word_reg,
-						 unsigned int array_idx)
+						 unsigned int array_idx);
+
+static unsigned int draw_prop_real_array_pattern_plain_(int prop_idx,
+							const char*prop_name,
+							ivl_expr_t rval,
+							int word_reg,
+							unsigned int array_idx)
 {
       unsigned int count = draw_prop_real_array_pattern_values_(rval);
       unsigned int next_idx = array_idx + count;
@@ -2289,6 +2413,40 @@ static unsigned int draw_prop_real_array_pattern(int prop_idx,
       unsigned int first_idx = draw_prop_real_array_pattern_stores_(
 	    prop_idx, prop_name, rval, word_reg, next_idx);
       assert(first_idx == array_idx);
+      return next_idx;
+}
+
+static unsigned int draw_prop_real_array_pattern(int prop_idx,
+						 const char*prop_name,
+						 ivl_expr_t rval, int word_reg,
+						 unsigned int array_idx)
+{
+      if (ivl_expr_condition(rval) == 0)
+	    return draw_prop_real_array_pattern_plain_(
+		prop_idx, prop_name, rval, word_reg, array_idx);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_array_pattern_condition_flag_(rval);
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; real property pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; real property pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      unsigned next_idx = draw_prop_real_array_pattern_plain_(
+	    prop_idx, prop_name, rval, word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      unsigned false_idx = draw_prop_real_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_false_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      unsigned true_idx = draw_prop_real_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_true_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      assert(false_idx == next_idx && true_idx == next_idx);
       return next_idx;
 }
 
@@ -2335,7 +2493,13 @@ static unsigned int draw_prop_str_array_pattern_stores_(
 static unsigned int draw_prop_str_array_pattern(int prop_idx,
 						const char*prop_name,
 						ivl_expr_t rval, int word_reg,
-						unsigned int array_idx)
+						unsigned int array_idx);
+
+static unsigned int draw_prop_str_array_pattern_plain_(int prop_idx,
+						       const char*prop_name,
+						       ivl_expr_t rval,
+						       int word_reg,
+						       unsigned int array_idx)
 {
       unsigned int count = draw_prop_str_array_pattern_values_(rval);
       unsigned int next_idx = array_idx + count;
@@ -2343,6 +2507,40 @@ static unsigned int draw_prop_str_array_pattern(int prop_idx,
       unsigned int first_idx = draw_prop_str_array_pattern_stores_(
 	    prop_idx, prop_name, rval, word_reg, next_idx);
       assert(first_idx == array_idx);
+      return next_idx;
+}
+
+static unsigned int draw_prop_str_array_pattern(int prop_idx,
+						const char*prop_name,
+						ivl_expr_t rval, int word_reg,
+						unsigned int array_idx)
+{
+      if (ivl_expr_condition(rval) == 0)
+	    return draw_prop_str_array_pattern_plain_(prop_idx, prop_name, rval,
+						      word_reg, array_idx);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_array_pattern_condition_flag_(rval);
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; string property pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; string property pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      unsigned next_idx = draw_prop_str_array_pattern_plain_(
+	    prop_idx, prop_name, rval, word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      unsigned false_idx = draw_prop_str_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_false_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      unsigned true_idx = draw_prop_str_array_pattern_plain_(
+	    prop_idx, prop_name, ivl_expr_true_pattern(rval), word_reg, array_idx);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      assert(false_idx == next_idx && true_idx == next_idx);
       return next_idx;
 }
 

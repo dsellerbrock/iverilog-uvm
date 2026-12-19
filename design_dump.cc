@@ -1768,6 +1768,11 @@ void NetEAccess::dump(ostream&o) const
 
 void NetEArrayPattern::dump(ostream&fd) const
 {
+      if (condition_) {
+	    fd << "(" << *condition_ << " ? " << *true_pattern_
+	       << " : " << *false_pattern_ << ")/*merge=" << items_ << "*/";
+	    return;
+      }
       fd << "'{" << items_ << "}";
 }
 

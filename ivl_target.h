@@ -1161,6 +1161,13 @@ extern int         ivl_expr_vif_parm_is_default(ivl_expr_t net,
                                                 unsigned idx);
   /* IVL_EX_ARRAY_PATTERN: selected unpacked-union member, or -1. */
 extern int         ivl_expr_union_active_member(ivl_expr_t net);
+  /* IVL_EX_ARRAY_PATTERN: optional conditional dispatch.  The condition is
+     null for an ordinary pattern; when present, true_pattern and
+     false_pattern are plain patterns for known conditions and the pattern's
+     own items are the ambiguous X/Z merge. */
+extern ivl_expr_t  ivl_expr_condition(ivl_expr_t net);
+extern ivl_expr_t  ivl_expr_true_pattern(ivl_expr_t net);
+extern ivl_expr_t  ivl_expr_false_pattern(ivl_expr_t net);
   /* IVL_EX_CONCAT */
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */

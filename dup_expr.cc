@@ -42,6 +42,12 @@ NetEArrayPattern*NetEArrayPattern::dup_expr() const
 
       NetEArrayPattern*res = new NetEArrayPattern(net_type(), tmp);
       res->union_active_member(union_active_member());
+      if (condition_) {
+	    NetExpr*cond = condition_->dup_expr();
+	    NetEArrayPattern*true_pattern = true_pattern_->dup_expr();
+	    NetEArrayPattern*false_pattern = false_pattern_->dup_expr();
+	    res->set_conditional(cond, true_pattern, false_pattern);
+      }
       res->set_line(*this);
       return res;
 }

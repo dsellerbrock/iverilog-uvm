@@ -974,6 +974,27 @@ extern "C" unsigned ivl_expr_parms(ivl_expr_t net)
       }
 }
 
+extern "C" ivl_expr_t ivl_expr_condition(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.condition;
+}
+
+extern "C" ivl_expr_t ivl_expr_true_pattern(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.true_pattern;
+}
+
+extern "C" ivl_expr_t ivl_expr_false_pattern(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.false_pattern;
+}
+
 extern "C" ivl_lval_t ivl_expr_ref_lval(ivl_expr_t net)
 {
       assert(net);

@@ -2791,6 +2791,11 @@ static bool is_const_function_argument_(const NetExpr*expr)
       if (!pat)
 	    return false;
 
+      if (pat->condition()
+	  && (!is_const_function_argument_(pat->condition())
+	      || !is_const_function_argument_(pat->true_pattern())
+	      || !is_const_function_argument_(pat->false_pattern())))
+	    return false;
       for (size_t idx = 0 ; idx < pat->item_size() ; idx += 1) {
 	    const NetExpr*item = pat->item(idx);
 	    if (!item || !is_const_function_argument_(item))

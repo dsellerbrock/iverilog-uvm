@@ -405,6 +405,9 @@ struct ivl_expr_s {
 		  size_t parms;
 		  ivl_expr_t*parm;
 		  int union_active_member;
+		  ivl_expr_t condition;
+		  ivl_expr_t true_pattern;
+		  ivl_expr_t false_pattern;
 	    } array_pattern_;
 
 	    struct {

@@ -37012,62 +37012,76 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 		    }
 		    count *= width;
 	      }
-	      std::vector<NetExpr*>leaves;
-	      if (valid) {
-		    leaves.resize(count, nullptr);
-		    ivl_type_t leaf_type = array_type->element_type();
-		    /* IEEE 1800-2023 11.4.11: under an ambiguous condition the
-		       arrays "shall be combined element by element. If the
-		       elements match, the element shall be returned. If they do
-		       not match, then the value specified in Table 7-1 for that
-		       element's type shall be returned." Walk the shared
-		       left-to-right declared ordinals, normalize each arm and
-		       the destination independently, and place each leaf in the
-		       destination's canonical storage slot. */
-		    for (unsigned long ordinal = 0; ordinal < count;
+	            std::vector<NetExpr*>merge_leaves;
+      std::vector<NetExpr*>true_leaves;
+      std::vector<NetExpr*>false_leaves;
+      if (valid) {
+	    merge_leaves.resize(count, nullptr);
+	    true_leaves.resize(count, nullptr);
+	    false_leaves.resize(count, nullptr);
+	    ivl_type_t leaf_type = array_type->element_type();
+	    /* IEEE 1800-2023 11.4.11: under an ambiguous condition the
+	       arrays "shall be combined element by element. If the
+	       elements match, the element shall be returned. If they do
+	       not match, then the value specified in Table 7-1 for that
+	       element's type shall be returned." Walk the shared
+	       left-to-right declared ordinals, normalize each arm and
+	       the destination independently, and place each leaf in the
+	       destination's canonical storage slot.  Keep the one reduced
+	       predicate at the pattern root; the known-branch patterns hold
+	       plain positional reads and the root items hold the ambiguous
+	       merge built with a constant unknown selector. */
+	    for (unsigned long ordinal = 0; ordinal < count;
 			 ordinal += 1) {
-			  NetExpr*dest_word = ternary_uarray_declared_word_(
-				array_type, ordinal);
-			  const NetEConst*dest_const =
-				dynamic_cast<const NetEConst*>(dest_word);
-			  bool dest_defined = dest_const
-				&& dest_const->value().is_defined();
-			  long offset = dest_defined ? dest_const->value().as_long() : -1;
-			  delete dest_word;
-			  if (!dest_defined || offset < 0
-			      || (unsigned long)offset >= count
-			      || leaves[offset] != nullptr) {
-				valid = false;
-				break;
-			  }
-			  NetExpr*true_index = ternary_uarray_declared_word_(
-				true_type, ordinal);
-			  NetExpr*false_index = ternary_uarray_declared_word_(
-				false_type, ordinal);
-			  if (!true_index || !false_index) {
-				delete true_index;
-				delete false_index;
-				valid = false;
-				break;
-			  }
-			  NetESignal*true_value = new NetESignal(
-				const_cast<NetNet*>(true_array->sig()), true_index);
-			  true_value->set_line(*this);
-			  NetESignal*false_value = new NetESignal(
-				const_cast<NetNet*>(false_array->sig()), false_index);
-			  false_value->set_line(*this);
-			  leaves[offset] = unpacked_conditional_word(
-				*this, leaf_type, con, true_value, false_value);
-			  if (!leaves[offset]) {
-				valid = false;
-				break;
-			  }
+		  NetExpr*dest_word = ternary_uarray_declared_word_(
+			array_type, ordinal);
+		  const NetEConst*dest_const =
+			dynamic_cast<const NetEConst*>(dest_word);
+		  bool dest_defined = dest_const
+			&& dest_const->value().is_defined();
+		  long offset = dest_defined ? dest_const->value().as_long() : -1;
+		  delete dest_word;
+		  if (!dest_defined || offset < 0
+		      || (unsigned long)offset >= count
+		      || merge_leaves[offset] != nullptr) {
+			valid = false;
+			break;
+		  }
+		  NetExpr*true_index = ternary_uarray_declared_word_(
+			true_type, ordinal);
+		  NetExpr*false_index = ternary_uarray_declared_word_(
+			false_type, ordinal);
+		  if (!true_index || !false_index) {
+			delete true_index;
+			delete false_index;
+			valid = false;
+			break;
+		  }
+		  NetESignal*true_value = new NetESignal(
+			const_cast<NetNet*>(true_array->sig()), true_index);
+		  true_value->set_line(*this);
+		  NetESignal*false_value = new NetESignal(
+			const_cast<NetNet*>(false_array->sig()), false_index);
+		  false_value->set_line(*this);
+		  NetExpr*true_plain = true_value->dup_expr();
+		  NetExpr*false_plain = false_value->dup_expr();
+		  NetEConst*ambiguous = make_const_x(1);
+		  ambiguous->set_line(*this);
+		  merge_leaves[offset] = unpacked_conditional_word(
+			*this, leaf_type, ambiguous, true_value, false_value);
+		  delete ambiguous;
+		  true_leaves[offset] = true_plain;
+		  false_leaves[offset] = false_plain;
+		  if (!merge_leaves[offset]) {
+			valid = false;
+			break;
+		  }
 		    }
 	      }
 	      if (valid) {
-		    size_t cursor = 0;
-		    function<NetExpr*(size_t)>build_pattern =
-			  [&](size_t dimension) -> NetExpr* {
+		    function<NetExpr*(size_t, vector<NetExpr*>&, size_t&)>build_pattern =
+			  [&](size_t dimension, vector<NetExpr*>& leaves,
+			      size_t& cursor) -> NetExpr* {
 		      unsigned long width = dims[dimension].width();
 		      vector<NetExpr*>items;
 		      items.reserve(width);
@@ -37075,7 +37089,8 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 			if (dimension + 1 == dims.size())
 			      items.push_back(leaves[cursor++]);
 			else
-			      items.push_back(build_pattern(dimension + 1));
+			      items.push_back(build_pattern(
+				    dimension + 1, leaves, cursor));
 		      }
 		      ivl_type_t pattern_type = array_type;
 		      if (dimension != 0) {
@@ -37089,15 +37104,35 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 		      pattern->set_line(*this);
 		      return pattern;
 		};
-		    NetExpr*result = build_pattern(0);
-		    if (result) {
-			delete con;
+		    size_t merge_cursor = 0;
+		    size_t true_cursor = 0;
+		    size_t false_cursor = 0;
+		    NetEArrayPattern*merge_pattern = dynamic_cast<NetEArrayPattern*>(
+			  build_pattern(0, merge_leaves, merge_cursor));
+		    NetEArrayPattern*true_pattern = dynamic_cast<NetEArrayPattern*>(
+			  build_pattern(0, true_leaves, true_cursor));
+		    NetEArrayPattern*false_pattern = dynamic_cast<NetEArrayPattern*>(
+			  build_pattern(0, false_leaves, false_cursor));
+		    if (merge_pattern && true_pattern && false_pattern) {
+			merge_pattern->set_conditional(con, true_pattern, false_pattern);
 			delete tru;
 			delete fal;
-			return result;
+			return merge_pattern;
 		    }
+		    delete merge_pattern;
+		    delete true_pattern;
+		    delete false_pattern;
+		    delete con;
+		    delete tru;
+		    delete fal;
+		    des->errors += 1;
+		    return nullptr;
 	      }
-	      for (NetExpr*item : leaves)
+      for (NetExpr*item : merge_leaves)
+		if (item) delete item;
+      for (NetExpr*item : true_leaves)
+		if (item) delete item;
+      for (NetExpr*item : false_leaves)
 		if (item) delete item;
 	    }
 	cerr << get_fileline() << ": sorry: a whole unpacked-array "

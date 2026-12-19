@@ -4883,7 +4883,7 @@ static int eval_object_container_pattern_(ivl_expr_t expr,
 }
 
 /* Handle IVL_EX_ARRAY_PATTERN in object context. */
-static int eval_object_array_pattern(ivl_expr_t expr)
+static int eval_object_array_pattern_plain_(ivl_expr_t expr)
 {
       static int warned_pattern_fallback = 0;
       unsigned nparm = ivl_expr_parms(expr);
@@ -4915,6 +4915,42 @@ static int eval_object_array_pattern(ivl_expr_t expr)
 	    warned_pattern_fallback = 1;
       }
       return draw_eval_object(ivl_expr_parm(expr, 0));
+}
+
+static int eval_object_array_pattern(ivl_expr_t expr)
+{
+      if (!expr || ivl_expr_type(expr) != IVL_EX_ARRAY_PATTERN
+	  || ivl_expr_condition(expr) == 0)
+	    return eval_object_array_pattern_plain_(expr);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_eval_condition(ivl_expr_condition(expr));
+      if (use_flag < 8) {
+	    int tmp_flag = allocate_flag();
+	    assert(tmp_flag >= 8);
+	    fprintf(vvp_out, "    %%flag_mov %d, %d; preserve object pattern condition\n",
+		    tmp_flag, use_flag);
+	    use_flag = tmp_flag;
+      }
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; object pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; object pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      int errors = eval_object_array_pattern_plain_(expr);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      errors += eval_object_array_pattern_plain_(
+	    ivl_expr_false_pattern(expr));
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      errors += eval_object_array_pattern_plain_(
+	    ivl_expr_true_pattern(expr));
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      return errors;
 }
 
 static int eval_object_unary(ivl_expr_t ex)

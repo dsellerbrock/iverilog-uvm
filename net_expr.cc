@@ -148,6 +148,20 @@ NetEArrayPattern::~NetEArrayPattern()
 {
       for (size_t idx = 0 ; idx < items_.size() ; idx += 1)
 	    delete items_[idx];
+      delete condition_;
+      delete true_pattern_;
+      delete false_pattern_;
+}
+
+void NetEArrayPattern::set_conditional(NetExpr*cond,
+				       NetEArrayPattern*true_pattern,
+				       NetEArrayPattern*false_pattern)
+{
+      ivl_assert(*this, cond && true_pattern && false_pattern);
+      ivl_assert(*this, !condition_ && !true_pattern_ && !false_pattern_);
+      condition_ = cond;
+      true_pattern_ = true_pattern;
+      false_pattern_ = false_pattern;
 }
 
 NetEArraySlice::NetEArraySlice(NetNet*signal,

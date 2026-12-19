@@ -6120,6 +6120,11 @@ static bool synthesis_expr_is_side_effect_free_(const NetExpr*expr)
 
       if (const NetEArrayPattern*pattern =
 		    dynamic_cast<const NetEArrayPattern*>(expr)) {
+	    if (pattern->condition()
+		&& (!synthesis_expr_is_side_effect_free_(pattern->condition())
+		    || !synthesis_expr_is_side_effect_free_(pattern->true_pattern())
+		    || !synthesis_expr_is_side_effect_free_(pattern->false_pattern())))
+		  return false;
 	    for (size_t idx = 0; idx < pattern->item_size(); idx += 1)
 		  if (!synthesis_expr_is_side_effect_free_(pattern->item(idx)))
 			return false;

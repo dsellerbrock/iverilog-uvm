@@ -13847,11 +13847,64 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 					      bool runtime_indexed_slice,
 					      bool nonblocking);
 
-static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
-					NetAssign_*lv,
-					const NetEArrayPattern*pat,
-					const NetExpr*delay,
-					bool runtime_indexed_slice)
+/* Evaluate a conditional pattern's predicate once and run the selected plain
+ * pattern lowering.  NetCase::EQ is exact, so an X/Z selector takes the
+ * default branch, whose plain pattern carries the ambiguous element merge.
+ * The caller can capture a destination selector before calling this helper. */
+static NetProc* make_uarray_pattern_dispatch_(
+      NetScope*scope, const LineInfo&loc, const NetEArrayPattern*pat,
+      const function<NetProc*(const NetEArrayPattern*)>&lower)
+{
+      if (!pat || !pat->condition())
+	    return lower(pat);
+      if (!pat->true_pattern() || !pat->false_pattern())
+	    return nullptr;
+
+      NetProc*true_proc = lower(pat->true_pattern());
+      NetProc*false_proc = lower(pat->false_pattern());
+      NetProc*merge_proc = lower(pat);
+      if (!true_proc || !false_proc || !merge_proc) {
+	    delete true_proc;
+	    delete false_proc;
+	    delete merge_proc;
+	    return nullptr;
+      }
+
+      NetNet*condition = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				    new netvector_t(IVL_VT_LOGIC, 0, 0));
+      condition->local_flag(true);
+      condition->set_line(loc);
+      if (scope->is_auto())
+	    condition->lifetime_override(IVL_VLT_AUTOMATIC);
+      NetAssign*save_condition = new NetAssign(new NetAssign_(condition),
+					       pat->condition()->dup_expr());
+      save_condition->set_line(loc);
+      save_condition->synth_generated_snapshot();
+
+      NetCase*dispatch = new NetCase(IVL_CASE_QUALITY_BASIC, NetCase::EQ,
+				     new NetESignal(condition), 3);
+      dispatch->set_line(loc);
+      NetEConst*one = new NetEConst(verinum(verinum::V1));
+      one->set_line(loc);
+      NetEConst*zero = new NetEConst(verinum(verinum::V0));
+      zero->set_line(loc);
+      dispatch->set_case(0, one, true_proc, 0);
+      dispatch->set_case(1, zero, false_proc, 1);
+      dispatch->set_case(2, nullptr, merge_proc, 2);
+
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      block->append(save_condition);
+      block->append(dispatch);
+      return block;
+}
+
+static NetProc* make_uarray_pattern_nb_plain_(NetScope*scope,
+					      const LineInfo&loc, NetAssign_*lv,
+					      const NetEArrayPattern*pat,
+					      const NetExpr*delay,
+					      bool runtime_indexed_slice,
+					      NetNet*captured_base)
 {
       if (runtime_indexed_slice)
 	    return make_uarray_pattern_snapshot_(scope, loc, lv, pat, true, true);
@@ -13892,8 +13945,8 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
 
       NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
       blk->set_line(loc);
-	NetNet*base_snapshot = 0;
-	if (dynamic_base) {
+	NetNet*base_snapshot = captured_base;
+	if (dynamic_base && !base_snapshot) {
 	    base_snapshot = new NetNet(scope, scope->local_symbol(),
 				       NetNet::REG,
 				       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
@@ -13935,6 +13988,56 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
       }
 
       return blk;
+}
+
+static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
+					NetAssign_*lv,
+					const NetEArrayPattern*pat,
+					const NetExpr*delay,
+					bool runtime_indexed_slice)
+{
+      if (runtime_indexed_slice || !pat || !pat->condition())
+	    return make_uarray_pattern_nb_plain_(scope, loc, lv, pat, delay,
+						 runtime_indexed_slice, nullptr);
+
+      NetNet*sig = lv ? lv->sig() : 0;
+      if (sig == 0) return 0;
+      const netuarray_t*ua = dynamic_cast<const netuarray_t*>(lv->net_type());
+      if (ua == 0) return 0;
+
+      const NetExpr*wrd = lv->word();
+      const NetEConst*wcon = wrd ? dynamic_cast<const NetEConst*>(wrd) : 0;
+      bool dynamic_base = wrd && (!wcon || !wcon->value().is_defined());
+      NetBlock*outer = 0;
+      NetNet*base_snapshot = 0;
+      if (dynamic_base) {
+	    outer = new NetBlock(NetBlock::SEQU, 0);
+	    outer->set_line(loc);
+	    base_snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+	    base_snapshot->local_flag(true);
+	    base_snapshot->set_line(loc);
+	    NetAssign*save_base = new NetAssign(new NetAssign_(base_snapshot),
+					       wrd->dup_expr());
+	    save_base->set_line(loc);
+	    save_base->synth_generated_snapshot();
+	    outer->append(save_base);
+      }
+
+      NetProc*dispatch = make_uarray_pattern_dispatch_(scope, loc, pat,
+	    [&](const NetEArrayPattern*chosen) -> NetProc* {
+		  return make_uarray_pattern_nb_plain_(scope, loc, lv, chosen, delay,
+						       false, base_snapshot);
+	    });
+      if (!dispatch) {
+	    delete outer;
+	    return 0;
+      }
+      if (outer) {
+	    outer->append(dispatch);
+	    return outer;
+      }
+      return dispatch;
 }
 
 /* Capture a slice base before evaluating an aggregate RHS. The checked
@@ -14111,11 +14214,13 @@ static NetProc* make_uarray_function_copy_(NetScope*scope, const LineInfo&loc,
  * the destination. This preserves overlapping RHS reads and evaluates the
  * pattern even if every destination word is invalid. For indexed NBA slices,
  * also finish evaluating the pattern before scheduling any updates. */
-static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
-					      const LineInfo&loc, NetAssign_*lv,
+static NetProc* make_uarray_pattern_snapshot_plain_(
+					      NetScope*scope, const LineInfo&loc,
+					      NetAssign_*lv,
 					      const NetEArrayPattern*pat,
 					      bool runtime_indexed_slice,
-					      bool nonblocking)
+					      bool nonblocking,
+					      NetNet*captured_base)
 {
 	NetNet*sig = lv->sig();
 	if (!sig || !lv->is_array_slice()) return 0;
@@ -14136,14 +14241,18 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 
 	NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
 	block->set_line(loc);
-	NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
-				    new netvector_t(IVL_VT_LOGIC, 63, 0, true));
-	base->local_flag(true);
-	base->set_line(loc);
-	NetAssign*save_base = new NetAssign(new NetAssign_(base), wrd->dup_expr());
-	save_base->set_line(loc);
-	save_base->synth_generated_snapshot();
-	block->append(save_base);
+	NetNet*base = captured_base;
+	if (!base) {
+	    base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+			      new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+	    base->local_flag(true);
+	    base->set_line(loc);
+	    NetAssign*save_base = new NetAssign(new NetAssign_(base),
+						wrd->dup_expr());
+	    save_base->set_line(loc);
+	    save_base->synth_generated_snapshot();
+	    block->append(save_base);
+	}
 
 	netranges_t dims;
 	dims.push_back(netrange_t((long)want - 1, 0));
@@ -14187,6 +14296,49 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 	    block->append(store);
 	}
 	return block;
+}
+
+static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
+					      const LineInfo&loc, NetAssign_*lv,
+					      const NetEArrayPattern*pat,
+					      bool runtime_indexed_slice,
+					      bool nonblocking)
+{
+      if (!pat || !pat->condition())
+	    return make_uarray_pattern_snapshot_plain_(scope, loc, lv, pat,
+						       runtime_indexed_slice,
+						       nonblocking, nullptr);
+
+      NetNet*sig = lv ? lv->sig() : 0;
+      if (!sig || !lv->is_array_slice()) return 0;
+      const NetExpr*wrd = lv->word();
+      const NetEConst*wcon = wrd ? dynamic_cast<const NetEConst*>(wrd) : 0;
+      if (!wrd || (wcon && wcon->value().is_defined())) return 0;
+
+      NetBlock*outer = new NetBlock(NetBlock::SEQU, 0);
+      outer->set_line(loc);
+      NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+			       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+      base->local_flag(true);
+      base->set_line(loc);
+      NetAssign*save_base = new NetAssign(new NetAssign_(base),
+					  wrd->dup_expr());
+      save_base->set_line(loc);
+      save_base->synth_generated_snapshot();
+      outer->append(save_base);
+
+      NetProc*dispatch = make_uarray_pattern_dispatch_(scope, loc, pat,
+	    [&](const NetEArrayPattern*chosen) -> NetProc* {
+		  return make_uarray_pattern_snapshot_plain_(
+			      scope, loc, lv, chosen, runtime_indexed_slice,
+			      nonblocking, base);
+	    });
+      if (!dispatch) {
+	    delete outer;
+	    return 0;
+      }
+      outer->append(dispatch);
+      return outer;
 }
 
 /*

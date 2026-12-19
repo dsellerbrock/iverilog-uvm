@@ -105,6 +105,9 @@ ivl_expr_parameter
 ivl_expr_parm
 ivl_expr_parms
 ivl_expr_union_active_member
+ivl_expr_condition
+ivl_expr_true_pattern
+ivl_expr_false_pattern
 ivl_expr_property_idx
 ivl_expr_repeat
 ivl_expr_ref_lval

@@ -397,6 +397,29 @@ NetExpr* NetExpr::evaluate_function(const LineInfo&,
 NetExpr* NetEArrayPattern::evaluate_function(
 		const LineInfo&loc, map<perm_string,LocalVar>&context_map) const
 {
+      if (condition_) {
+	    NetExpr*cond = condition_->evaluate_function(loc, context_map);
+	    if (!cond)
+		  return nullptr;
+	    const NetEConst*cond_const = dynamic_cast<const NetEConst*>(cond);
+	    if (!cond_const) {
+		  delete cond;
+		  return nullptr;
+	    }
+	    const verinum&value = cond_const->value();
+	    if (value.is_defined()) {
+		  bool take_true = !value.is_zero();
+		  delete cond;
+		  const NetEArrayPattern*chosen =
+			take_true ? true_pattern_ : false_pattern_;
+		  if (!chosen)
+			return nullptr;
+		  return chosen->evaluate_function(loc, context_map);
+	    }
+	    delete cond;
+	      /* X/Z evaluates the root items, which carry the ambiguous merge. */
+      }
+
       vector<NetExpr*>items(item_size(), nullptr);
       for (size_t idx = 0 ; idx < item_size() ; idx += 1) {
 	    const NetExpr*src = item(idx);
@@ -411,6 +434,14 @@ NetExpr* NetEArrayPattern::evaluate_function(
       }
       NetEArrayPattern*res = new NetEArrayPattern(net_type(), items);
       res->set_line(*this);
+      if (condition_) {
+	      /* A conditional constant-function pattern with an unknown condition
+		 reduces to its ambiguous merge only after the condition was proven
+		 constant. */
+	    res->union_active_member(union_active_member());
+	    return res;
+      }
+      res->union_active_member(union_active_member());
       return res;
 }
 

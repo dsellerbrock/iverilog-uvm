@@ -229,11 +229,26 @@ void dll_target::expr_array_pattern(const NetEArrayPattern*net)
 	    dll_procedure_new_array<ivl_expr_t>(net->item_size());
       expr_tmp->u_.array_pattern_.union_active_member =
 	    net->union_active_member();
+      expr_tmp->u_.array_pattern_.condition = nullptr;
+      expr_tmp->u_.array_pattern_.true_pattern = nullptr;
+      expr_tmp->u_.array_pattern_.false_pattern = nullptr;
 
       for (size_t idx = 0 ; idx < net->item_size() ; idx += 1) {
 	    const NetExpr*tmp = net->item(idx);
 	    tmp->expr_scan(this);
 	    expr_tmp->u_.array_pattern_.parm[idx] = expr_;
+	    expr_ = 0;
+      }
+
+      if (net->condition()) {
+	    net->condition()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.condition = expr_;
+	    expr_ = 0;
+	    net->true_pattern()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.true_pattern = expr_;
+	    expr_ = 0;
+	    net->false_pattern()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.false_pattern = expr_;
 	    expr_ = 0;
       }
 
