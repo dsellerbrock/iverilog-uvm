@@ -1,0 +1,6 @@
+Compiling vpi/issue3903_source_delay.c...
+Making issue3903_source_delay_2017.vpi from  issue3903_source_delay.o...
+VPI DELAY GRAPH PASS
+ALL DONE
+PASSED
+vpi/issue3903_source_delay_2017.v:29: $finish called at 61 (1s)

@@ -1,0 +1,3 @@
+./ivltests/issue4155_nested_unsafe.sv:4: warning: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4155_nested_unsafe.sv:4 is not supported by the constraint solver; randomize() fails rather than ignore it.
+PASSED

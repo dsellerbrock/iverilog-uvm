@@ -1,0 +1,2 @@
+PASS
+./ivltests/issue2994_nested_within_throughout.sv:21: $finish called at 16 (1s)

@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue3200_sequence_comb_in_concat_2023.v",
+    "iverilog-args": [
+        "-g2023",
+        "-s",
+        "top"
+    ],
+    "gold": "issue3200_sequence_comb_in_concat"
+}

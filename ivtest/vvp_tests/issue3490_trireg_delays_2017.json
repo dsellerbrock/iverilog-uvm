@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3490_trireg_delays.sv",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue3490_trireg_delays"
+}

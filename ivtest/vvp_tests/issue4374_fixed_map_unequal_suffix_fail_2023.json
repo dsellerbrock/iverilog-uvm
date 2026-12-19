@@ -1,0 +1,10 @@
+{
+    "type": "CE",
+    "source": "issue4374_fixed_map_unequal_suffix_fail.sv",
+    "iverilog-args": [
+        "-g2023",
+        "-s",
+        "issue4374_fixed_map_unequal_suffix_fail"
+    ],
+    "gold": "issue4374_fixed_map_unequal_suffix_fail"
+}

@@ -1,0 +1,5 @@
+ivltests/issue3773_checks.v:14: error: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:18: error: Package `p' refers to compilation-unit value `clk' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:18: error: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:22: error: Package `p' refers to compilation-unit value `P' (IEEE 1800-2017/2023 26.2).
+ivltests/issue3773_checks.v:10: error: Package `p' instantiates compilation-unit checker `UnitChecker' (IEEE 1800-2017/2023 26.2).

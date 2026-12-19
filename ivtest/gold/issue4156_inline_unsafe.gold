@@ -1,0 +1,13 @@
+./ivltests/issue4156_inline_unsafe.sv:17: warning: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+./ivltests/issue4156_inline_unsafe.sv:22: warning: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+./ivltests/issue4156_inline_unsafe.sv:34: warning: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+./ivltests/issue4156_inline_unsafe.sv:39: warning: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+./ivltests/issue4156_inline_unsafe.sv:51: warning: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+./ivltests/issue4156_inline_unsafe.sv:56: warning: Operator '+=' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:17 is not supported by the constraint solver; randomize() fails rather than ignore it.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:22 is not supported by the constraint solver; randomize() fails rather than ignore it.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:34 is not supported by the constraint solver; randomize() fails rather than ignore it.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:39 is not supported by the constraint solver; randomize() fails rather than ignore it.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:51 is not supported by the constraint solver; randomize() fails rather than ignore it.
+ERROR: constraint state read: the constraint item at ./ivltests/issue4156_inline_unsafe.sv:56 is not supported by the constraint solver; randomize() fails rather than ignore it.
+PASSED

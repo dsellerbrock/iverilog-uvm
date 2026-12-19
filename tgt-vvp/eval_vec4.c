@@ -2281,7 +2281,10 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 
 	    for (unsigned i = 0 ; i < n_rand ; i++) {
 		  ivl_expr_t var = ivl_expr_parm(expr, i);
+		  ivl_signal_t sig = var ? ivl_expr_signal(var) : 0;
 		  if (queue_dest && (int)i == queue_index) draw_eval_object(var);
+		  else if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL)
+			fprintf(vvp_out, "    %%pushi/vec4 0, 0, 64;\n");
 		  else draw_eval_vec4(var);
 	    }
 	    for (unsigned i = 0 ; i < n_vals ; i++) {
@@ -2328,6 +2331,9 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 		  if (queue_dest && (int)i == queue_index) {
 			fprintf(vvp_out, "    %%std/randomize/load/obj 0;\n");
 		    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
+		  } else if (ivl_signal_data_type(sig) == IVL_VT_REAL) {
+			fprintf(vvp_out, "    %%std/randomize/load/real %u;\n", i);
+			fprintf(vvp_out, "    %%store/real v%p_0;\n", sig);
 		  } else {
 			fprintf(vvp_out, "    %%std/randomize/load %u;\n", i);
 		  if (signal_is_return_value(sig))
@@ -2844,6 +2850,66 @@ static void draw_inc_dec_select_part_(ivl_expr_t select_base, int select_index,
  */
 static bool draw_assoc_elem_inc_dec_(ivl_expr_t sub, bool incr, bool pre)
 {
+      if (ivl_expr_type(sub) == IVL_EX_PROPERTY) {
+	  if (!property_is_assoc_indexed_expr_(sub))
+		return false;
+	  ivl_type_t aa_type = property_expr_type_(sub);
+	  ivl_type_t elem = aa_type ? ivl_type_element(aa_type) : 0;
+	  if (!elem || (ivl_type_base(elem) != IVL_VT_LOGIC
+			&& ivl_type_base(elem) != IVL_VT_BOOL))
+		return false;
+	  ivl_expr_t key = ivl_expr_oper1(sub);
+	  ivl_signal_t rsig = ivl_expr_signal(sub);
+	  ivl_expr_t rbase = ivl_expr_oper2(sub);
+	  unsigned pidx = ivl_expr_property_idx(sub);
+	  if (pidx == (unsigned)-1 || (!rsig && !rbase) || !key)
+		return false;
+	  unsigned wid = ivl_type_packed_width(elem);
+	  const char*cmd = incr ? "%addi" : "%subi";
+	  bool two_state = ivl_type_base(elem) == IVL_VT_BOOL;
+	  bool obj_key = expr_is_object_assoc_key_(key);
+	  bool str_key = !obj_key && expr_is_string_assoc_key_(key);
+	  const char*kind = obj_key ? "obj" : (str_key ? "str" : "v");
+	  unsigned lab_null = local_count++;
+	  unsigned lab_out = local_count++;
+
+	  if (rsig)
+		fprintf(vvp_out, "    %%load/obj v%p_0; property assoc ++/-- receiver\n",
+			rsig);
+	  else
+		draw_eval_object(rbase);
+	  fprintf(vvp_out, "    %%test_nul/obj;\n");
+	  fprintf(vvp_out, "    %%jmp/1 T_%u.%u, 4;\n", thread_count, lab_null);
+	  fprintf(vvp_out, "    %%prop/obj %u, 0; associative property ++/--\n", pidx);
+	  draw_eval_assoc_key_(key, 0);
+	  fprintf(vvp_out, "    %%aa/loadk/v/%s %u;\n", kind, wid);
+	  if (two_state) fprintf(vvp_out, "    %%cast2; 2-state element value\n");
+	  if (pre)
+		fprintf(vvp_out, "    %s 1, 0, %u;\n", cmd, wid);
+	  if (!obj_key && !str_key) {
+		fprintf(vvp_out, "    %%concat/vec4; park {key,result}\n");
+		fprintf(vvp_out, "    %%dup/vec4;\n");
+		fprintf(vvp_out, "    %%split/vec4 %u; key and value for the store\n", wid);
+	  } else {
+		fprintf(vvp_out, "    %%dup/vec4; keep the yielded value\n");
+	  }
+	  if (!pre)
+		fprintf(vvp_out, "    %s 1, 0, %u;\n", cmd, wid);
+	  fprintf(vvp_out, "    %%aa/store/v/%s %u;\n", kind, wid);
+	  fprintf(vvp_out, "    %%pop/obj 2, 0; pop the associative property\n");
+	  if (!obj_key && !str_key)
+		fprintf(vvp_out, "    %%pad/u %u; drop the parked key\n", wid);
+	  fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+	  fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_null);
+	  fprintf(vvp_out, "    %%pop/obj 1, 0; pop the null receiver\n");
+	  if (ivl_expr_value(sub) == IVL_VT_LOGIC)
+		draw_pushi_all_x(wid);
+	  else
+		fprintf(vvp_out, "    %%pushi/vec4 0, 0, %u;\n", wid);
+	  fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+	  return true;
+      }
+
       if (ivl_expr_type(sub) != IVL_EX_SELECT)
 	    return false;
       ivl_expr_t arr = ivl_expr_oper1(sub);

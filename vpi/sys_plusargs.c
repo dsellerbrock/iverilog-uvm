@@ -128,7 +128,9 @@ static PLI_INT32 sys_value_plusargs_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
 	    break;
 
 	  case vpiStructVar:
-	    /* Typed nets can also report vpiStructVar. */
+	  case vpiStructNet:
+	  case vpiUnionNet:
+	    /* Only packed variables can be targets of $value$plusargs. */
 	    if (vpi_get(vpiPacked, arg) == 1 &&
 	        vpi_get(vpiNetType, arg) == vpiUndefined)
 		  break;

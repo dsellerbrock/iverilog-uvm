@@ -1706,15 +1706,61 @@ class NetScope : public Definitions, public Attrib {
 	// introspection (directions stay pform-side).
       void add_modport_name(perm_string nm) { modport_names_.push_back(nm); }
 	// Sequence declarations owned by this scope, in declaration order.
-      void add_sequence_decl(perm_string nm) { sequence_decls_.push_back(nm); }
+      void add_sequence_decl(perm_string nm,
+			     const std::vector<perm_string>&formals =
+				   std::vector<perm_string>())
+      {
+	    sequence_decls_.push_back(nm);
+	    sequence_decl_formals_.push_back(formals);
+	        sequence_decl_formal_types_.push_back(
+		  std::vector<ivl_type_t>(formals.size(), 0));
+    sequence_decl_formal_kinds_.push_back(
+		  std::vector<int>(formals.size(), 0));
+    sequence_decl_formal_local_inputs_.push_back(
+		  std::vector<int>(formals.size(), 0));
+      }
+      void set_sequence_decl_formal_types(unsigned idx,
+					  const std::vector<int>&kinds,
+					  const std::vector<ivl_type_t>&types,
+					  const std::vector<int>&local_inputs)
+      {
+    if (idx >= sequence_decl_formals_.size()) return;
+    sequence_decl_formal_kinds_[idx] = kinds;
+    sequence_decl_formal_types_[idx] = types;
+    sequence_decl_formal_local_inputs_[idx] = local_inputs;
+      }
+      unsigned sequence_decl_formal_local_input(unsigned idx,
+						unsigned formal_idx) const
+      { return idx < sequence_decl_formal_local_inputs_.size()
+		  && formal_idx < sequence_decl_formal_local_inputs_[idx].size()
+		  ? sequence_decl_formal_local_inputs_[idx][formal_idx] : 0; }
+      ivl_type_t sequence_decl_formal_type(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < sequence_decl_formal_types_.size()
+		  && formal_idx < sequence_decl_formal_types_[idx].size()
+		  ? sequence_decl_formal_types_[idx][formal_idx] : 0; }
+      int sequence_decl_formal_kind(unsigned idx,
+				    unsigned formal_idx) const
+      { return idx < sequence_decl_formal_kinds_.size()
+		  && formal_idx < sequence_decl_formal_kinds_[idx].size()
+		  ? sequence_decl_formal_kinds_[idx][formal_idx] : 0; }
       const std::vector<perm_string>& sequence_decls() const
       { return sequence_decls_; }
+      unsigned sequence_decl_formal_count(unsigned idx) const
+      { return idx < sequence_decl_formals_.size()
+		  ? sequence_decl_formals_[idx].size() : 0; }
+      const char*sequence_decl_formal_name(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < sequence_decl_formals_.size()
+		  && formal_idx < sequence_decl_formals_[idx].size()
+		  ? sequence_decl_formals_[idx][formal_idx].str() : 0; }
       const std::vector<perm_string>& modport_names() const
       { return modport_names_; }
 	// M13: let declarations (IEEE 1800-2017 11.13) visible in this
 	// scope, copied from the pform Module at scope elaboration.
 	// find_let walks up lexically through the compilation-unit boundary.
       void add_let(perm_string nm, PLet*let) { lets_[nm] = let; }
+      const std::map<perm_string,PLet*>& lets() const { return lets_; }
       PLet* find_let(const Design*des, perm_string nm,
 		     unsigned lexical_pos, const NetScope**owner) const;
       inline TYPE type() const { return type_; }
@@ -2191,6 +2237,10 @@ class NetScope : public Definitions, public Attrib {
       bool is_interface_;
       std::vector<perm_string> modport_names_;
       std::vector<perm_string> sequence_decls_;
+      std::vector<std::vector<perm_string> > sequence_decl_formals_;
+      std::vector<std::vector<ivl_type_t> > sequence_decl_formal_types_;
+      std::vector<std::vector<int> > sequence_decl_formal_kinds_;
+      std::vector<std::vector<int> > sequence_decl_formal_local_inputs_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit
@@ -3487,10 +3537,19 @@ class NetBUFZ  : public NetNode {
       void whole_vector_delay(bool flag) { whole_vector_delay_ = flag; }
       bool whole_vector_delay() const { return whole_vector_delay_; }
 	/* IEEE 1800-2017/2023 4.9.1/9.4.2: an undelayed explicit
-	   assignment from a whole packed two-state variable stages its
-	   preload value and delivers it in the time-zero Active region. */
+	   assignment from a whole packed variable stages its preload value
+	   and delivers it in the time-zero Active region. A four-state
+	   assignment only needs that staged event when its destination is
+	   probed by an event control; otherwise its value stays directly
+	   visible to time-zero readers. */
       void active_preload(bool flag) { active_preload_ = flag; }
       bool active_preload() const { return active_preload_; }
+      void active_preload_probe_gated(bool flag) {
+            active_preload_probe_gated_ = flag;
+      }
+      bool active_preload_probe_gated() const {
+            return active_preload_probe_gated_;
+      }
 
       virtual void dump_node(std::ostream&, unsigned ind) const override;
       virtual bool emit_node(struct target_t*) const override;
@@ -3502,6 +3561,7 @@ class NetBUFZ  : public NetNode {
       bool per_bit_delay_ = false;
       bool whole_vector_delay_ = false;
       bool active_preload_ = false;
+      bool active_preload_probe_gated_ = false;
       int port_info_index_;
 };
 

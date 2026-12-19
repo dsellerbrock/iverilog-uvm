@@ -582,7 +582,8 @@ void put_scalar_value(vpiHandle callh, PLI_INT32 result)
 PLI_INT32 sys_object_vpi_type(vpiHandle item)
 {
       PLI_INT32 type = vpi_get(vpiType, item);
-      if ((type == vpiStructVar || type == vpiUnionVar)
+      if ((type == vpiStructVar || type == vpiUnionVar ||
+	   type == vpiStructNet || type == vpiUnionNet)
 	  && vpi_get(vpiPacked, item) == 0)
 	    return vpiClassVar;
       return type;

@@ -1,0 +1,2 @@
+// IEEE 1800-2017/2023 33.3.1: library declarations accept -incdir paths.
+library a issue3401_libmap_incdir_2017.v, issue3401_libmap_incdir_2023.v -incdir inc, alt;

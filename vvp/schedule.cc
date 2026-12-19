@@ -1679,6 +1679,7 @@ void schedule_post_final(vvp_gen_event_t obj)
 
 static bool sim_started;
 static bool init_events_running;
+static bool startup_done;
 /* True while the design is being loaded and the pre-simulation
    initialization events run. A time-zero continuous-assignment driver
    that stages its preload delivery must stay staged through this window
@@ -1689,6 +1690,11 @@ static bool time_zero_preload_window = false;
 bool schedule_simulation_started(void)
 {
       return sim_started;
+}
+
+bool schedule_in_startup(void)
+{
+      return !startup_done;
 }
 
 bool schedule_time_zero_preload_window(void)
@@ -2048,6 +2054,7 @@ void schedule_simulate(void)
 {
       bool run_finals;
       sim_started = false;
+      startup_done = false;
 
       schedule_time = 0;
 
@@ -2118,6 +2125,7 @@ void schedule_simulate(void)
       sched_in_start_of_sim_callbacks = false;
 
       signals_capture();
+      startup_done = true;
 
       if (verbose_flag) {
 	    vpi_mcd_printf(1, " ...run scheduler\n");

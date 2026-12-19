@@ -184,6 +184,7 @@ extern void compile_resolver(char*label, char*type,
  */
 extern void compile_trireg(char*label, unsigned wid, unsigned charge,
 			   unsigned mode, vvp_time64_t decay,
+			   vvp_time64_t rise, vvp_time64_t fall,
 			   unsigned argc, struct symb_s*argv);
 
 extern void compile_concat(char*label, unsigned w0, unsigned w1,
@@ -221,6 +222,9 @@ extern void compile_delay(char*label, unsigned width,
 
 extern void compile_member_delay(char*label, uint64_t width, uint64_t whole,
 				 char*input, struct delay_operand_s*operands);
+extern void compile_delay_expr(char*label, uint64_t width, uint64_t whole_vector,
+			       struct symb_s input,
+			       struct delay_expr_operand_s*operands);
 
 /*
  * This is called by the parser to create a part select node.
@@ -401,6 +405,8 @@ extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
 extern void compile_property_formal_decl(char*name, int direction);
+extern void compile_seq_formal_decl(char*name, int direction);
+extern void compile_seq_formal_type(int kind, char*text);
 extern void compile_clocking_decl(int named, char*name);
 extern void compile_clocking_props(int input_edge, int output_edge);
 extern void compile_clocking_property_decl(char*name);
@@ -414,6 +420,7 @@ extern void compile_vpi_lookup(vpiHandle *objref, char*label);
    its reference and data terms in that order, its limits, and its
    notifier. A null sig is the absent data term of a one-signal check. */
 extern void compile_param_storage(char*label, char*var);
+extern void compile_param_vartype(char*label, char*text);
   /* .pathexpr: the delay expressions of source idx of a .modpath. */
 extern void compile_pathexpr(char*label, unsigned idx,
 			     std::vector<char*>&exprs);

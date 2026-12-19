@@ -1,0 +1,6 @@
+5 program: plain=00 cyc=00
+15 program: plain=11 cyc=00
+25 design @(cb): cyc=00
+26 design later: cyc=22
+28 program at 25: plain=11 cyc=00
+./ivltests/issue3475_clocking_drive_re_nba.sv:39: $finish called at 30 (1ns)

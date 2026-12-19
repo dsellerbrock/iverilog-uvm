@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue2994_nested_within_throughout_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "top"
+    ],
+    "gold": "issue2994_nested_within_throughout"
+}

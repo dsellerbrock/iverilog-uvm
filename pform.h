@@ -609,6 +609,27 @@ extern void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&step
    sequence chain or combinator tree), for the assertion registration
    channel; empty when nothing was captured. */
 extern std::string pform_sva_property_graph(const sva_property_t*prop);
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): capture a plain cycle
+   delay as written, before pform_sva_single_delay/pform_sva_range_delay
+   (or parse.y's inline unbounded actions) fold its bounds into the
+   execution chain. `unary' selects the leading-delay form `##d s';
+   otherwise the binary form `s1 ##d[:e] s2' with `left' and `right' the
+   operand chains. A null `hi' is the single-count `##d' form;
+   `unbounded_hi' marks a `$' upper. The bound expressions are read, not
+   consumed. The result is an s-expression over the `(L ...)' / `(U ...)'
+   / `(B ...)' vocabulary documented in pform.cc. */
+extern void pform_sva_capture_delay(const std::vector<sva_seq_step_t>&left,
+				    std::string&out, bool unary,
+				    PExpr*lo, PExpr*hi, bool unbounded_hi,
+				    const std::vector<sva_seq_step_t>&right);
+/* Attach a captured delay operator to the first step of the chain it
+   covers. */
+extern void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
+				   const std::string&graph);
+/* The preserved source property expression graph text of a property's
+   sequence, for the assertion registration channel; empty when the
+   property carries no captured cycle delay. */
+extern std::string pform_sva_source_graph(const sva_property_t*prop);
 
 /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
    ordinary unit-delay sequence with `guard` AND-ed into every cycle.
@@ -673,6 +694,12 @@ pform_sva_tree_first_match(const struct vlltype&loc, sva_property_t*operand);
 extern sva_property_t*
 pform_sva_tree_concat(const struct vlltype&loc, sva_property_t*prefix,
 		      PExpr*delay, std::vector<sva_seq_step_t>*suffix);
+/* Concatenate two arbitrary sequence-tree operands with a fixed cycle delay,
+   e.g. `(a ##1 (b and c)) ##1 d` or a linear prefix before a grouped
+   combinator.  Consumes both operands and the delay expression. */
+extern sva_property_t*
+pform_sva_tree_concat_spec(const struct vlltype&loc, sva_property_t*prefix,
+			   PExpr*delay, sva_property_t*suffix);
 /* IEEE 1800-2017/2023 16.12.9: followed-by is an existential sequence
    concatenation for sequence consequents, not an implication (a missing
    antecedent match is false, not vacuously true). Consumes both operands. */
@@ -687,6 +714,10 @@ extern sva_property_t*
 pform_sva_seq_within(const struct vlltype&loc,
 		     std::vector<sva_seq_step_t>*s1,
 		     std::vector<sva_seq_step_t>*s2);
+
+extern sva_property_t*
+pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
+		      std::vector<sva_seq_step_t>*s2);
 
 /* M9-NFA stage B.5: `throughout`. A fixed-length sequence keeps the
    legacy source-level lowering; a variable-length sequence builds a
@@ -759,7 +790,9 @@ pform_sva_multiclock_grouped_sequence_implication(
 			   const struct vlltype&loc, int op_type,
 			   std::vector<sva_seq_step_t>*prefix,
 			   PExpr*prefix_delay, sva_property_t*grouped,
-			   std::vector<sva_seq_step_t>*conseq);
+			   std::vector<sva_seq_step_t>*conseq,
+			   PExpr*suffix_delay = nullptr,
+			   std::vector<sva_seq_step_t>*suffix = nullptr);
 extern sva_property_t*
 pform_sva_clocked_leaf_prop(const struct vlltype&loc, PEventStatement*clk,
 			    std::vector<sva_seq_step_t>*chain);
@@ -862,11 +895,14 @@ extern PBlock*pform_push_block_scope(const struct vlltype&loc, const char*name,
 /* One `&&&' clause of an if statement's cond_predicate (IEEE 1800-2017/2023
  * 12.4, 12.6.2): an expression, or a PEMatches whose pattern scope BLOCK is
  * still open while later clauses and the true arm are parsed. */
+struct parser_block_scope_t;
 struct cond_clause_t {
       PExpr* cond = nullptr;
       class PBlock* block = nullptr;
+      struct parser_block_scope_t* scope = nullptr;
 };
 
+extern void pform_release_pattern_scope(struct parser_block_scope_t*scope);
 extern Statement*pform_make_tand_if(const struct vlltype&loc,
 				     std::vector<cond_clause_t*>*clauses,
 				     Statement*if_true);
@@ -1375,6 +1411,12 @@ extern void pform_makegates(const struct vlltype&loc,
    checker named NAME; otherwise reports an error at LOC. */
 extern bool pform_package_declares_checker(const struct vlltype&loc,
 					   PPackage*pkg, perm_string name);
+
+/* Find the checker NAME declared in package PKG, and resolve the internal
+   type key used to elaborate a package-scoped checker instance. */
+extern Module* pform_find_package_checker(PPackage*pkg, perm_string name);
+extern Module* pform_find_package_checker_by_type(perm_string type);
+extern perm_string pform_package_checker_type_key(Module*module);
 
 /* Instantiate checker NAME of package PKG (p::c u(...);) as a module or
    generate item. Takes GATES. */

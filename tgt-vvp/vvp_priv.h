@@ -405,6 +405,8 @@ extern int draw_eval_assoc_default(ivl_expr_t marker,
                                    ivl_type_t element_type);
 extern int draw_eval_assoc_pattern(ivl_expr_t marker,
                                    ivl_type_t element_type);
+extern int draw_eval_checked_assoc_pattern(ivl_expr_t marker, int flag);
+extern int draw_eval_container_pattern_checked(ivl_expr_t expr, int flag);
 extern int draw_stage_checked_assoc_pattern(ivl_expr_t marker, unsigned*done);
 extern const char*draw_assoc_object_store_key(ivl_expr_t idx, int*errors,
                                              int staged_pattern);
@@ -1113,20 +1115,29 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
 {
       ivl_type_t cur = type;
       int emitted = 0;
+      int after_darray = 0;
       while (cur) {
             if (type_is_fixed_uarray_property_(cur)) {
                   ivl_type_t leaf = ivl_type_element(cur);
                   const ivl_variable_type_t leaf_base = ivl_type_base(leaf);
-                  const int left = ivl_type_packed_msb(cur, 0);
-                  const int right = ivl_type_packed_lsb(cur, 0);
-                  const char kind = leaf_base == IVL_VT_BOOL ? 'b'
-                        : leaf_base == IVL_VT_LOGIC ? 'v'
-                        : leaf_base == IVL_VT_REAL ? 'r'
-                        : leaf_base == IVL_VT_STRING ? 's' : 'o';
-                  fprintf(vvp_out, "%cF%d:%d:%c", emitted ? ',' : '!',
-                          left, right, kind);
-                  if (kind == 'b' || kind == 'v')
-                        fprintf(vvp_out, "%u", ivl_type_packed_width(leaf));
+                  const unsigned dims = after_darray
+                        ? 1 : ivl_type_packed_dimensions(cur);
+                  for (unsigned dim = 0; dim < dims; dim += 1) {
+                        const int left = ivl_type_packed_msb(cur, dim);
+                        const int right = ivl_type_packed_lsb(cur, dim);
+                        const bool last = dim + 1 == dims;
+                        const char kind = !last ? 'o'
+                              : leaf_base == IVL_VT_BOOL ? 'b'
+                              : leaf_base == IVL_VT_LOGIC ? 'v'
+                              : leaf_base == IVL_VT_REAL ? 'r'
+                              : leaf_base == IVL_VT_STRING ? 's' : 'o';
+                        fprintf(vvp_out, "%cF%d:%d:%c",
+                                (emitted || dim) ? ',' : '!',
+                                left, right, kind);
+                        if (kind == 'b' || kind == 'v')
+                              fprintf(vvp_out, "%u",
+                                      ivl_type_packed_width(leaf));
+                  }
                   break;
             }
             const ivl_variable_type_t base = ivl_type_base(cur);
@@ -1168,6 +1179,7 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                         fputc('s', vvp_out);
             }
             emitted = 1;
+            after_darray = base == IVL_VT_DARRAY;
             cur = ivl_type_element(cur);
       }
       ivl_type_t packed_leaf = class_property ? assoc_property_packed_leaf_(type) : 0;
@@ -1513,6 +1525,8 @@ extern void draw_delay(const void*ptr, unsigned wid, const char*input,
 		       ivl_expr_t rise_exp, ivl_expr_t fall_exp,
 		       ivl_expr_t decay_exp, unsigned per_bit,
 		       unsigned whole_vector);
+extern void draw_sampled_delay(ivl_net_logic_t lptr, unsigned wid,
+			       const char*output_suffix);
 
 /*
  * These functions manage word register allocation.
@@ -1544,6 +1558,7 @@ extern void darray_new(ivl_type_t element_type, unsigned size_reg);
  * not a stream-pack function.
  */
 extern int draw_stream_pack_pieces(ivl_expr_t expr, unsigned tw);
+extern int draw_stream_pack_pieces_defer_unpack(ivl_expr_t expr);
 /* Leave the raw unpack source on the stack. A zero slice denotes >>. */
 extern int draw_stream_unpack_source(ivl_expr_t expr, unsigned*slice,
 				    ivl_type_t*access_class);

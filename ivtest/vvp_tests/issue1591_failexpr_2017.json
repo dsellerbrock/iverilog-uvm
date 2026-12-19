@@ -1,0 +1,14 @@
+{
+  "type": "normal",
+  "source": "issue1591_failexpr.sv",
+  "iverilog-args": ["-g2017"],
+  "vpi-modules": ["issue1591_failexpr_2017"],
+  "vpi-sources": ["vpi/issue1591_failexpr.c"],
+  "output-contains": [
+    "REGISTERED=2",
+    "FAILURE immediate_signal time=25 type=48 op=-1 name=a operands=0",
+    "FAILURE immediate_and time=25 type=39 op=26 name= operands=2 list=a,b",
+    "ERRORS=0",
+    "PASSED: immediate failExpr identifies the failed predicate"
+  ]
+}

@@ -83,6 +83,12 @@ struct delay_operand_s {
       bool omitted;
 };
 
+struct delay_expr_operand_s {
+      char*label;
+      uint64_t ticks;
+      char kind;
+};
+
 struct enum_name_s {
       char*text;
       uint64_t val2;

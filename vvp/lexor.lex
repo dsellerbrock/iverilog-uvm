@@ -223,6 +223,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".typedef" { return K_TYPEDEF; }
 ".vpi_import" { return K_VPI_IMPORT; }
 ".vpi_seq_decl" { return K_VPI_SEQ_DECL; }
+".vpi_seq_formal_decl" { return K_VPI_SEQ_FORMAL_DECL; }
+".vpi_seq_formal_type" { return K_VPI_SEQ_FORMAL_TYPE; }
 ".cmp/eeq"      { return K_CMP_EEQ; }
 ".cmp/eqx"      { return K_CMP_EQX; }
 ".cmp/eqz"      { return K_CMP_EQZ; }
@@ -243,6 +245,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".concat8"      { return K_CONCAT8; }
 ".delay/w"      { return K_DELAY_WHOLE; }
 ".delay/v"      { return K_DELAY_VECTOR; }
+".delay/e"      { return K_DELAY_EXPR; }
 ".delay/member" { return K_DELAY_MEMBER; }
 ".delay"        { return K_DELAY; }
 ".dff/n"        { return K_DFF_N; }
@@ -302,6 +305,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".packed_dims"  { return K_PACKED_DIMS; }
 ".vartype"  { return K_VARTYPE; }
 ".vartype/packed" { return K_PACKED_VARTYPE; }
+".vpi_param_vartype" { return K_PARAM_VARTYPE; }
 ".part/v"       { return K_PART_V; }
 ".part/v.s"     { return K_PART_V_S; }
 ".port"         { return K_PORT; }

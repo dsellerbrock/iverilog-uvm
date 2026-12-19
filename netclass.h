@@ -1030,10 +1030,15 @@ class netclass_t : public ivl_type_s {
       }
       void add_covgrp_cp_sample_ir(const std::string&ir)
       { covgrp_cp_sample_irs_.push_back(ir); }
+      void add_covgrp_cp_guard_ir(const std::string&ir)
+      { covgrp_cp_guard_irs_.push_back(ir); }
       const std::string& covgrp_cp_sample_ir(unsigned cp_idx) const {
 	    static const std::string empty;
-	    return cp_idx < covgrp_cp_sample_irs_.size()
-		  ? covgrp_cp_sample_irs_[cp_idx] : empty;
+	    if (cp_idx < covgrp_cp_sample_irs_.size())
+		  return covgrp_cp_sample_irs_[cp_idx];
+	    unsigned guard_idx = cp_idx - covgrp_cp_sample_irs_.size();
+	    return guard_idx < covgrp_cp_guard_irs_.size()
+		  ? covgrp_cp_guard_irs_[guard_idx] : empty;
       }
       void set_covgrp_parent_prop(int p) { covgrp_parent_prop_ = p; }
       int covgrp_parent_prop() const { return covgrp_parent_prop_; }
@@ -1077,6 +1082,7 @@ class netclass_t : public ivl_type_s {
       std::vector<int> covgrp_cp_srcprops_;
       std::vector<int> covgrp_cp_guardsrcs_;
       std::vector<std::string> covgrp_cp_sample_irs_;
+      std::vector<std::string> covgrp_cp_guard_irs_;
       int covgrp_parent_prop_ = -1;
       int covgrp_event_prop_ = -1;
       int covgrp_owner_prop_ = -1;

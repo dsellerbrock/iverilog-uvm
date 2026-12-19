@@ -48,7 +48,7 @@ class PDelays {
 	/* The delay expression IDX as written (rise, fall, decay), or nil. */
       PExpr* delay_expr(unsigned idx) const { return idx < 3 ? delay_[idx] : 0; }
 
-      enum mode_t { EXPRESSIONS, NETS, CONTINUOUS_ASSIGN };
+      enum mode_t { EXPRESSIONS, NETS, CONTINUOUS_ASSIGN, CONTINUOUS_ASSIGN_SAMPLED };
 
       void eval_delays(Design*des, NetScope*scope,
 		       NetExpr*&rise_time,

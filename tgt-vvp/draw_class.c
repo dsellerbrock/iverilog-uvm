@@ -834,10 +834,18 @@ void draw_class_in_scope(ivl_type_t classtype)
 			fprintf(vvp_out, " .covgrp_src %d %d\n",
 				ivl_type_covgrp_srcprop(classtype, idx) + 1,
 				ivl_type_covgrp_guardsrc(classtype, idx) + 1);
+		  }
+		  for (idx = 0 ; idx < ncp ; idx += 1) {
 		  const char*sample_ir = ivl_type_covgrp_sample_ir(classtype, idx);
 		  if (sample_ir && *sample_ir)
 			fprintf(vvp_out, " .covgrp_src_expr %u \"%s\"\n",
 				idx, sample_ir);
+		  }
+		  for (idx = 0 ; idx < ncp ; idx += 1) {
+		  const char*guard_ir = ivl_type_covgrp_sample_ir(classtype, ncp + idx);
+		  if (guard_ir && *guard_ir)
+			fprintf(vvp_out, " .covgrp_src_expr %u \"%s\"\n",
+				(unsigned)(ncp + idx), guard_ir);
 		  }
 	    }
       }

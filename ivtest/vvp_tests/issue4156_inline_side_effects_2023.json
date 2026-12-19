@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4156_inline_side_effects_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4156_inline_side_effects"],
+  "gold": "issue4156_inline_side_effects"
+}

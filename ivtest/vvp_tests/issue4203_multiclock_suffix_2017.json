@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4203_multiclock_suffix_2017.v",
+  "iverilog-args": ["-g2017", "-gassertions"],
+  "gold": "issue4203_multiclock_suffix"
+}

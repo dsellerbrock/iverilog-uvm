@@ -1624,10 +1624,13 @@ static int show_stmt_assign_nb_real(ivl_statement_t net)
 
 	/* Evaluate the r-value */
       draw_eval_real(rval);
+      const int sync_drive = nevents && ivl_stmt_is_clocking_drive(net);
 
       if (ivl_signal_dimensions(sig) > 0) {
 	    ivl_expr_t word_ix = ivl_lval_idx(lval);
 	    assert(word_ix);
+	    if (sync_drive)
+		  fprintf(vvp_out, "    %%evctl/sync;\n");
 	    assign_to_array_r_word(sig, word_ix, delay, del, nevents);
 	    return 0;
       }
@@ -1641,6 +1644,8 @@ static int show_stmt_assign_nb_real(ivl_statement_t net)
 	            sig, use_word, delay_index);
 	    clr_word(delay_index);
       } else if (nevents) {
+	    if (sync_drive)
+		  fprintf(vvp_out, "    %%evctl/sync;\n");
 	    fprintf(vvp_out, "    %%assign/wr/e v%p_%lu;\n",
 	            sig, use_word);
       } else {
@@ -1937,6 +1942,8 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		   we need for the current lval. */
 	      if (lidx+1 < ivl_stmt_lvals(net))
 		    fprintf(vvp_out, "    %%split/vec4 %u;\n", bit_limit);
+	      if (nevents && ivl_stmt_is_clocking_drive(net))
+		    fprintf(vvp_out, "    %%evctl/sync;\n");
 	      assign_to_lvector(lval, delay, del, nevents);
 
 	      cur_rbit += bit_limit;
@@ -4785,6 +4792,18 @@ static int show_stmt_wait(ivl_statement_t net, ivl_scope_t sscope)
 			      ivl_event_npos(ev), ivl_event_nneg(ev), root_pin);
 			return 1;
 		  }
+		  fprintf(vvp_out, "    %%wait/vif/path/clear;\n");
+		  if (path_count > 0) {
+			for (unsigned idx = 0 ; idx < path_count ; idx += 1)
+			      fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n",
+				      ivl_event_vif_path_index(ev, idx));
+		  } else if (ivl_event_vif_N(ev) != UINT_MAX) {
+			unsigned pre_N = ivl_event_vif_pre_N(ev);
+			if (pre_N != UINT_MAX)
+			      fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n", pre_N);
+			fprintf(vvp_out, "    %%wait/vif/path/prop %u;\n",
+				ivl_event_vif_N(ev));
+		  }
 		  if (vif_object_expr) {
 			if (draw_eval_object(vif_object_expr)) return 1;
 		  } else {
@@ -7236,10 +7255,16 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    ivl_type_t elem_type = queue_dest
 		? ivl_type_element(dest_type) : 0;
 
-	    for (unsigned i = 0 ; i < n_rand ; i++)
-		  if (queue_dest && (int)i == queue_index)
-			draw_eval_object(ivl_stmt_parm(net, i));
-		  else draw_eval_vec4(ivl_stmt_parm(net, i));
+	    for (unsigned i = 0 ; i < n_rand ; i++) {
+		ivl_expr_t var = ivl_stmt_parm(net, i);
+		ivl_signal_t sig = var ? ivl_expr_signal(var) : 0;
+		if (queue_dest && (int)i == queue_index)
+			draw_eval_object(var);
+		else if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL)
+			fprintf(vvp_out, "    %%pushi/vec4 0, 0, 64;\n");
+		else
+			draw_eval_vec4(var);
+	    }
 	    for (unsigned i = 0 ; i < n_vals ; i++)
 		  draw_eval_vec4(ivl_stmt_parm(net, n_rand + i));
 	    for (unsigned i = 0 ; i < n_objs ; i++)
@@ -7276,6 +7301,9 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  if (queue_dest && (int)i == queue_index) {
 			fprintf(vvp_out, "    %%std/randomize/load/obj 0;\n");
 		    fprintf(vvp_out, "    %%store/obj v%p_0;\n", sig);
+		  } else if (ivl_signal_data_type(sig) == IVL_VT_REAL) {
+			fprintf(vvp_out, "    %%std/randomize/load/real %u;\n", i);
+			fprintf(vvp_out, "    %%store/real v%p_0;\n", sig);
 		  } else {
 			fprintf(vvp_out, "    %%std/randomize/load %u;\n", i);
 		  if (signal_is_return_value(sig))

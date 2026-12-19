@@ -1,0 +1,1 @@
+./ivltests/issue4155_direct_unsafe.sv:4: warning: Operator '++' with side effects is not allowed in a constraint expression (IEEE 1800-2017/2023 18.5); nonstandard compatibility behavior, the constraint item is unsupported and randomize() will fail.

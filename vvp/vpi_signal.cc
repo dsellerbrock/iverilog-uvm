@@ -576,7 +576,9 @@ static int signal_get(int code, vpiHandle ref)
 	    if (rfp->get_type_code() == vpiNetBit) return vpiUndefined;
 	    return rfp->packed_parent &&
 	           (rfp->packed_parent->get_vpi_type_code() == vpiStructVar ||
-	            rfp->packed_parent->get_vpi_type_code() == vpiUnionVar);
+	            rfp->packed_parent->get_vpi_type_code() == vpiUnionVar ||
+	            rfp->packed_parent->get_vpi_type_code() == vpiStructNet ||
+	            rfp->packed_parent->get_vpi_type_code() == vpiUnionNet);
 
 	  case vpiPackedArrayMember:
 	    if (rfp->packed_parent &&
@@ -584,6 +586,8 @@ static int signal_get(int code, vpiHandle ref)
 	        (rfp->get_vpi_type_code() == vpiPackedArrayVar ||
 	         rfp->get_vpi_type_code() == vpiStructVar ||
 	         rfp->get_vpi_type_code() == vpiUnionVar ||
+	         rfp->get_vpi_type_code() == vpiStructNet ||
+	         rfp->get_vpi_type_code() == vpiUnionNet ||
 	         rfp->get_vpi_type_code() == vpiEnumVar))
 	      return 1;
 	    if (rfp->get_type_code() != vpiNet &&
@@ -602,7 +606,9 @@ static int signal_get(int code, vpiHandle ref)
 	  case vpiPacked:
 	    if (rfp->interconnect_vpi_type() == vpiInterconnectArray) return 1;
 	    if (rfp->get_vpi_type_code() == vpiStructVar ||
-	        rfp->get_vpi_type_code() == vpiUnionVar)
+	        rfp->get_vpi_type_code() == vpiUnionVar ||
+	        rfp->get_vpi_type_code() == vpiStructNet ||
+	        rfp->get_vpi_type_code() == vpiUnionNet)
 	      return vpi_get(vpiPacked, rfp->typespec);
 	    return rfp->get_vpi_type_code() == vpiPackedArrayVar;
 
@@ -659,6 +665,8 @@ static int signal_get(int code, vpiHandle ref)
 	    if (rfp->get_vpi_type_code() == vpiPackedArrayVar ||
 	        rfp->get_vpi_type_code() == vpiStructVar ||
 	        rfp->get_vpi_type_code() == vpiUnionVar ||
+	        rfp->get_vpi_type_code() == vpiStructNet ||
+	        rfp->get_vpi_type_code() == vpiUnionNet ||
 	        rfp->get_vpi_type_code() == vpiEnumVar)
 	      return 0;
 	    return (rfp->msb.get_value() == 0 && rfp->lsb.get_value() == 0);
@@ -666,6 +674,8 @@ static int signal_get(int code, vpiHandle ref)
 	    if (rfp->get_vpi_type_code() == vpiPackedArrayVar ||
 	        rfp->get_vpi_type_code() == vpiStructVar ||
 	        rfp->get_vpi_type_code() == vpiUnionVar ||
+	        rfp->get_vpi_type_code() == vpiStructNet ||
+	        rfp->get_vpi_type_code() == vpiUnionNet ||
 	        rfp->get_vpi_type_code() == vpiEnumVar)
 	      return 1;
 	    return (rfp->msb.get_value() != rfp->lsb.get_value());
@@ -815,8 +825,10 @@ static vpiHandle signal_iterate(int code, vpiHandle ref)
       if (vpiHandle conn = vpip_conn_iterate(code, ref)) return conn;
 
       if (code == vpiElement) {
-	    if (rfp->get_vpi_type_code() != vpiPackedArrayVar ||
-	        rfp->packed_depth >= rfp->packed_ranges.size())
+	    if (rfp->interconnect_vpi_type() != vpiInterconnectArray &&
+	        rfp->get_vpi_type_code() != vpiPackedArrayVar)
+	      return 0;
+	    if (rfp->packed_depth >= rfp->packed_ranges.size())
 	      return 0;
 	    const __vpiSignal::packed_range_t&range =
 		  rfp->packed_ranges[rfp->packed_depth];
@@ -1309,7 +1321,8 @@ static vpiHandle signal_put_value(vpiHandle ref, s_vpi_value*vp, int flags)
       if ((storage_type == vpiBitVar || storage_type == vpiByteVar ||
            storage_type == vpiShortIntVar || storage_type == vpiIntVar ||
            storage_type == vpiLongIntVar) &&
-          rfp->get_vpi_type_code() == vpiStructVar)
+          (rfp->get_vpi_type_code() == vpiStructVar ||
+           rfp->get_vpi_type_code() == vpiStructNet))
             val.cast2();
 
       if (flags == vpiForceFlag) {
@@ -1418,10 +1431,15 @@ int __vpiSignal::get_vpi_type_code(void) const
 {
       if (!typespec) return get_type_code();
       int type = typespec->get_type_code();
+      bool net = get_type_code() == vpiNet || get_type_code() == vpiNetBit;
       int object_type;
       switch (type) {
-	  case vpiStructTypespec: object_type = vpiStructVar; break;
-	  case vpiUnionTypespec: object_type = vpiUnionVar; break;
+	  case vpiStructTypespec:
+	    object_type = net ? vpiStructNet : vpiStructVar;
+	    break;
+	  case vpiUnionTypespec:
+	    object_type = net ? vpiUnionNet : vpiUnionVar;
+	    break;
 	  case vpiEnumTypespec: object_type = vpiEnumVar; break;
 	  default: return get_type_code();
       }
@@ -1691,7 +1709,8 @@ template <int CODE> struct signal_packed_member : public __vpiSignal {
 static bool packed_struct_members_(__vpiSignal*rfp)
 {
       int type = rfp->get_vpi_type_code();
-      if (type != vpiStructVar && type != vpiUnionVar) return false;
+      if (type != vpiStructVar && type != vpiUnionVar
+	  && type != vpiStructNet && type != vpiUnionNet) return false;
       if (!rfp->packed_children.empty()) return true;
 
       vpiHandle it = vpi_iterate(vpiTypespecMember, rfp->typespec);
@@ -1700,7 +1719,7 @@ static bool packed_struct_members_(__vpiSignal*rfp)
 	    members.push_back(m);
       if (members.empty()) return false;
 
-      bool is_union = type == vpiUnionVar;
+      bool is_union = type == vpiUnionVar || type == vpiUnionNet;
 	// Only lay members out over a value whose width the typespec covers.
       unsigned total = 0;
       for (vpiHandle m : members) {

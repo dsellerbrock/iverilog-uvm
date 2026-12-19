@@ -438,8 +438,11 @@ static const Module* find_default_clocking_module_(const Module*module)
 }
 
 static Module* find_module_type_(Design*des, const PGModule*inst,
-				 perm_string type, const NetScope*scope)
+				 perm_string type, const NetScope*scope,
+				 PUdp*&bound_udp, bool&config_handled)
 {
+      bound_udp = nullptr;
+      config_handled = false;
       for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
 	    const PGenerate*selected_generate = nullptr;
 	    auto select_generate = [&] (const PGenerate*generate) {
@@ -472,12 +475,18 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 
 	// A config binds the instance to a library cell (IEEE 1800 33.4).
       Module*bound = 0;
-      if (config_bind(des, inst, scope, type, bound))
+      PUdp*udp = 0;
+      if (config_bind(des, inst, scope, type, bound, udp)) {
+	    bound_udp = udp;
+	    config_handled = true;
 	    return bound;
+      }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      return module == pform_modules.end()? 0 : module->second;
+      if (module != pform_modules.end())
+	    return module->second;
+      return pform_find_package_checker_by_type(type);
 }
 
 /* In-line random variable control (IEEE 1800-2017 18.11). Defined in
@@ -3808,6 +3817,7 @@ static NetNet* make_vif_member_continuous_proxy_(
 		Design*des, NetScope*scope, const LineInfo&loc, NetNet*lval,
 		ivl_drive_t drive0, ivl_drive_t drive1,
 		NetExpr*rise_time, NetExpr*fall_time, NetExpr*decay_time,
+		bool sample_delay,
 		NetNet**driver_carrier = 0, perm_string*driver_name = nullptr)
 {
       ivl_assert(loc, lval);
@@ -3828,6 +3838,8 @@ static NetNet* make_vif_member_continuous_proxy_(
 	    driver->set_line(loc);
 	    driver->whole_vector_delay(
 		  (rise_time || fall_time || decay_time) && lval->vector_width() > 1);
+	    if (sample_delay)
+		  mark_sampled_contassign_delay(*driver);
 	    des->add_node(driver);
 	    if (driver_name && word == 0)
 		  *driver_name = driver->name();
@@ -5805,12 +5817,33 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
       ivl_assert(*this, scope);
       InterfaceContinuousContext context(interface_continuous_context_t::SOURCE);
 
+      const bool keep_delay_exprs = strcmp(des->get_flag("DLL"), "vvp.tgt") == 0
+	    && gn_system_verilog();
+
       NetExpr* rise_time, *fall_time, *decay_time;
       eval_delays(des, scope, rise_time, fall_time, decay_time,
-		  PDelays::CONTINUOUS_ASSIGN);
+		  keep_delay_exprs ? PDelays::CONTINUOUS_ASSIGN_SAMPLED
+				   : PDelays::CONTINUOUS_ASSIGN);
       bool member_delay = dynamic_cast<const NetEProperty*>(rise_time)
 	    || dynamic_cast<const NetEProperty*>(fall_time)
 	    || dynamic_cast<const NetEProperty*>(decay_time);
+
+      bool sample_delay = false;
+      if (keep_delay_exprs && !member_delay) {
+	    for (const NetExpr*expr : {rise_time, fall_time, decay_time}) {
+		  if (!expr || dynamic_cast<const NetEConst*>(expr))
+			continue;
+		  if (expr->expr_type() != IVL_VT_REAL
+		      && !type_is_vectorable(expr->expr_type())) {
+			cerr << expr->get_fileline() << ": error: Expression " << *expr
+			     << " is not suitable as a delay expression." << endl;
+			des->errors += 1;
+			delete_unique_delays_(rise_time, fall_time, decay_time);
+			return;
+		  }
+		  sample_delay = true;
+	    }
+      }
 
       ivl_drive_t drive0 = strength0();
       ivl_drive_t drive1 = strength1();
@@ -5984,6 +6017,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			      NetNet*proxy = make_vif_member_continuous_proxy_(
 				    des, scope, *this, placeholder, drive0, drive1,
 				    rise_time, fall_time, decay_time,
+				    sample_delay,
 				    &driver_carrier);
 			      bool ok = elaborate_interface_rhs(proxy, false);
 			      if (ok) {
@@ -6114,7 +6148,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 	    NetNet*proxy = make_vif_member_continuous_proxy_(
 		  des, scope, *this, lval, drive0, drive1,
-		  rise_time, fall_time, decay_time);
+		  rise_time, fall_time, decay_time, sample_delay);
 	    elaborate_vif_member_assign_(
 		  des, scope, this, const_cast<PExpr*>(pin(0)),
 		  const_cast<PExpr*>(pin(1)), proxy, false,
@@ -6214,7 +6248,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    auto record = vpi_contassign(nullptr, perm_string());
 	    NetNet*proxy = make_vif_member_continuous_proxy_(
 		  des, scope, *this, lval, drive0, drive1,
-		  rise_time, fall_time, decay_time, nullptr, &record.driver);
+		  rise_time, fall_time, decay_time, sample_delay,
+		  nullptr, &record.driver);
 	    pending_bound_interface_rhs_.push_back({
 		  this, scope, proxy, false, scope->contassigns.size()
 	    });
@@ -6251,7 +6286,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    elaborate_unpacked_array_(des, scope, lval,
 			      lval->user_nettype() ? rise_time : 0,
 			      lval->user_nettype() ? fall_time : 0,
-			      lval->user_nettype() ? decay_time : 0);
+			      lval->user_nettype() ? decay_time : 0,
+			      lval->user_nettype() && sample_delay);
 	    return;
       }
 
@@ -6383,7 +6419,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 	    need_driver_flag = false;
       }
 
-      if (whole_vector_delay || member_delay)
+      if (whole_vector_delay || member_delay || sample_delay)
 	    need_driver_flag = true;
 
       /* A select can carry the strength of a net into a switch. A
@@ -6411,13 +6447,13 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
-		 * packed two-state variable must deliver its value in the
-		 * time-zero Active region. Mark the driver so the target
-		 * keeps it and stages the preload delivery; width, part
-		 * offsets and drive strengths are unchanged. A four-state
-		 * source keeps the ordinary driver path: its value must be
-		 * visible to a time-zero reader, and a staged Active
-		 * delivery would run after the first initial block (#3469). */
+		 * packed variable must deliver its value as a time-zero Active
+		 * event when the destination has an event waiter. Mark the
+		 * driver so the target keeps it and stages the preload delivery;
+		 * width, part offsets and drive strengths are unchanged. For a
+		 * four-state source, staging is limited to destinations probed
+		 * by an event control, so other time-zero readers still see the
+		 * directly driven value. */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
 		&& !whole_vector_delay
 		&& lval->vector_width() == rval->vector_width()) {
@@ -6441,11 +6477,17 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			const NetNet*sig = esig->sig();
 			if (sig && !esig->word_index()
 			    && sig->type() == NetNet::REG
-			    && sig->data_type() == IVL_VT_BOOL
-			    && sig->vector_width() <= rval->vector_width())
+			    && (sig->data_type() == IVL_VT_BOOL
+				|| sig->data_type() == IVL_VT_LOGIC)
+			    && sig->vector_width() <= rval->vector_width()) {
 			      driver->active_preload(true);
+			      if (sig->data_type() == IVL_VT_LOGIC)
+				driver->active_preload_probe_gated(true);
+			}
 		  }
 	    }
+	    if (sample_delay)
+		  mark_sampled_contassign_delay(*driver);
 
 	    des->add_node(driver);
 
@@ -6719,14 +6761,15 @@ NetNet* elaborate_unpacked_array(Design*des, NetScope*scope, const LineInfo&loc,
 void PGAssign::elaborate_unpacked_array_(Design*des, NetScope*scope, NetNet*lval,
 					NetExpr*rise_time,
 					NetExpr*fall_time,
-					NetExpr*decay_time) const
+					NetExpr*decay_time, bool sample_delay) const
 {
       NetNet*rval_net = elaborate_unpacked_array(
 	    des, scope, *this, lval, pin(1), use_contassign_rhs_evaluator_(des, lval));
       if (rval_net) {
 	    assign_unpacked_with_bufz(des, scope, lval, lval, rval_net,
 			      rise_time, fall_time, decay_time,
-			      lval->user_nettype() && delay_count() > 0);
+			      lval->user_nettype() && delay_count() > 0,
+			      sample_delay);
 
 	    /* Keep the source-level assignment for VPI (IEEE 1800-2023 37.47).
 	       The structural driver for each array word is emitted above; the
@@ -11789,9 +11832,14 @@ bool PGModule::elaborate_sig(Design*des, NetScope*scope) const
       }
 
 	// Look for the module type
-	    Module*mod = find_module_type_(des, this, type_, scope);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, scope,
+				     bound_udp, config_handled);
       if (mod)
 	    return elaborate_sig_mod_(des, scope, mod);
+      if (bound_udp)
+	    return true;
 
 	// elaborate_sig_udp_ currently always returns true so skip all this
 	// for now.
@@ -11818,8 +11866,10 @@ void PGModule::elaborate(Design*des, NetScope*scope) const
       }
 
 	// Look for the module type
-
-      Module*mod = find_module_type_(des, this, type_, scope);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, scope,
+				     bound_udp, config_handled);
       if (mod) {
 	    if (drive_strength_specified_) {
 		  cerr << get_fileline() << ": error: Drive strength is not allowed on a module instance." << endl;
@@ -11831,11 +11881,17 @@ void PGModule::elaborate(Design*des, NetScope*scope) const
       }
 
 	// Try a primitive type
-      map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
-      if (udp != pform_primitives.end()) {
-	    ivl_assert(*this, (*udp).second);
-	    elaborate_udp_(des, (*udp).second, scope);
+      if (bound_udp) {
+	    elaborate_udp_(des, bound_udp, scope);
 	    return;
+      }
+      if (!config_handled) {
+	map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	if (udp != pform_primitives.end()) {
+	  ivl_assert(*this, (*udp).second);
+	  elaborate_udp_(des, (*udp).second, scope);
+	  return;
+	}
       }
 
       if (!ignore_missing_modules) {
@@ -11974,17 +12030,23 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
       }
 
 	// Look for the module type
-
-      Module*mod = find_module_type_(des, this, type_, sc);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, sc,
+				     bound_udp, config_handled);
       if (mod) {
 	    elaborate_scope_mod_(des, mod, sc);
 	    return;
       }
 
 	// Try a primitive type
-      map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
-      if (udp != pform_primitives.end())
+      if (bound_udp)
 	    return;
+      if (!config_handled) {
+	map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	if (udp != pform_primitives.end())
+	  return;
+      }
 
 	// Not a module or primitive that I know about yet, so try to
 	// load a library module file (which parses some new Verilog
@@ -11993,16 +12055,23 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
       if (load_module(type_, parser_errors)) {
 
 	      // Try again to find the module type
-	    mod = find_module_type_(des, this, type_, sc);
-	    if (mod) {
-		  elaborate_scope_mod_(des, mod, sc);
-		  return;
-	    }
+	bound_udp = nullptr;
+	config_handled = false;
+	mod = find_module_type_(des, this, type_, sc,
+				      bound_udp, config_handled);
+	if (mod) {
+	  elaborate_scope_mod_(des, mod, sc);
+	  return;
+	}
+	if (bound_udp)
+	  return;
 
 	      // Try again to find a primitive type
-	    udp = pform_primitives.find(type_);
-	    if (udp != pform_primitives.end())
-		  return;
+	if (!config_handled) {
+	  map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	  if (udp != pform_primitives.end())
+	    return;
+	}
       }
 
       if (parser_errors) {
@@ -12456,18 +12525,6 @@ static NetExpr* elaborate_delay_expr_(PExpr*expr, Design*des, NetScope*scope,
 	    if (clocking_skew && fn.is_negative()) {
 		  cerr << expr->get_fileline() << ": error: A clocking skew must be "
 		       << "a non-negative value." << endl;
-		  des->errors += 1;
-		  delete tmp;
-		  return 0;
-	    }
-	    /* IEEE 1800-2017 14.3 requires an integer constant skew to be
-	       positive. Keep this on the integer-constant path so a zero time
-	       literal (handled as a real constant above) remains legal. */
-	    if (clocking_skew && generation_flag == GN_VER2017
-		&& fn.is_defined() && fn.is_zero()) {
-		  cerr << expr->get_fileline() << ": error: A clocking skew must "
-		       << "evaluate to a positive integer value in IEEE 1800-2017."
-		       << endl;
 		  des->errors += 1;
 		  delete tmp;
 		  return 0;
@@ -16042,11 +16099,6 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
 
-	/* If this is a compressed assignment, then handle the
-	   elaboration in a specialized function. */
-      if (op_ != 0)
-	    return elaborate_compressed_(des, scope);
-
 	// Chained dynamic-container element store:
 	//   container_of_container[k1][k2] = value
 	// (assoc/queue outer x assoc/queue inner).  The NetAssign_
@@ -16203,9 +16255,61 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			unsigned val_wid = 0;
 			long pw = val_type->packed_width();
 			val_wid = (pw > 0) ? (unsigned)pw : 1;
-			NetExpr*val = elaborate_rval_expr(des, scope, val_type,
-							  val_type->base_type(),
-							  val_wid, rval());
+			NetExpr*val = 0;
+			if (op_ == 0) {
+			      val = elaborate_rval_expr(des, scope, val_type,
+							val_type->base_type(),
+							val_wid, rval());
+			} else if (type_is_vectorable(val_type->base_type())) {
+			      ivl_variable_type_t operand_type = val_type->base_type();
+			      if (operand_type == IVL_VT_BOOL)
+				    operand_type = IVL_VT_LOGIC;
+			      unsigned operand_width = val_wid;
+			      if (operand_type == IVL_VT_LOGIC) {
+				    NetScope*operand_scope =
+					  elaborate_rval_scope_(des, scope);
+				    if (!operand_scope) {
+					  shape_ok = false;
+				    } else {
+					  PExpr::width_mode_t mode = PExpr::SIZED;
+					  rval()->test_width(des, operand_scope, mode);
+					  if (type_is_vectorable(rval()->expr_type())) {
+						unsigned natural_width = rval()->expr_width();
+						if (op_ == 'l' || op_ == 'r' || op_ == 'R')
+						      operand_width = natural_width;
+						else
+						      operand_width = max(operand_width, natural_width);
+					  }
+				    }
+			      }
+			      if (shape_ok) {
+				    bool lval_signed = val_type->get_signed();
+				    NetExpr*rv = elaborate_rval_(des, scope, 0,
+						  operand_type, operand_width,
+						  !lval_signed);
+				    if (rv) {
+					  char op = op_;
+					  if (op == 'R' && !lval_signed) op = 'r';
+					  bool shift = op == 'l' || op == 'r' || op == 'R';
+					  bool integral = type_is_vectorable(rv->expr_type());
+					  bool sign = integral ? lval_signed
+						&& (shift || rv->has_sign())
+						: lval_signed;
+					  unsigned op_width = integral && !shift
+						? max(val_wid, rv->expr_width())
+						: val_wid;
+					  NetExpr*rd = id_lval->elaborate_expr(
+						des, scope, op_width, PExpr::NO_FLAGS);
+					  if (rd && integral) {
+						rd->cast_signed(sign);
+						rd = pad_to_width(rd, op_width, sign, *this);
+					  }
+					  if (rd)
+						val = build_compound_binary_(op, rd, rv,
+									     op_width, sign);
+				    }
+			      }
+			}
 			if (val) {
 			      vector<NetExpr*> argv;
 			      check_package_unit_value(des, *id_lval, scope, sr);
@@ -16230,6 +16334,11 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		  }
 	    }
       }
+
+	/* If this is a compressed assignment, then handle the
+	   elaboration in a specialized function. */
+      if (op_ != 0)
+	    return elaborate_compressed_(des, scope);
 
         // SV/UVM compile-progress fallback: class members declared as named
         // events ("event m_event;") resolve as NetEvent objects, but there is
@@ -18210,6 +18319,9 @@ static void note_decl_init_signal_(const Statement*stmt, NetScope*scope)
             sig->decl_init(true);
 }
 
+static std::vector<NetProc*> elaborate_block_samples_for_scope_(
+	Design*des, NetScope*sub, const LineInfo&line, bool begin_edge);
+
 NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18445,6 +18557,23 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    return tmp;
       }
 
+	/* IEEE 1800-2017/2023 19.3: a named begin/end block can be a
+	   covergroup block event. Its begin sample runs after any block
+	   initialization and before the first statement; its end sample
+	   belongs on the normal completion path like a task's end event. */
+      std::vector<NetProc*> named_begin_samples;
+      std::vector<NetProc*> named_end_samples;
+      if (pscope_name() != 0 && nscope
+	  && (nscope->type() == NetScope::BEGIN_END
+	      || nscope->type() == NetScope::FORK_JOIN)) {
+		named_begin_samples =
+		      elaborate_block_samples_for_scope_(des, nscope, *this, true);
+		named_end_samples =
+		      elaborate_block_samples_for_scope_(des, nscope, *this, false);
+		for (NetProc*sample : named_begin_samples)
+		      cur->append(sample);
+      }
+
       if (type != NetBlock::SEQU)
 	    des->fork_enter();
 
@@ -18495,6 +18624,9 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 
 	    cur->append(tmp);
       }
+
+      for (NetProc*sample : named_end_samples)
+	    cur->append(sample);
 
       if (type != NetBlock::SEQU)
 	    des->fork_exit();
@@ -33056,22 +33188,28 @@ static bool force_rhs_is_structural_(const NetExpr*expr)
 	    return true;
       }
 
-        /* A pure signal/select plus or minus a constant has no procedural
-	   side effects or evaluation-order dependency, and
+        /* A structural addition or subtraction follows both operands, and
 	   NetEBAdd::synthesize() preserves the elaborated expression width and
 	   signedness. This covers live force values such as
-	   `random_key_size - 1` and `count + 1` without admitting calls,
-	   division, shifts, or other binary forms whose force semantics need
-	   separate review. */
+	   `random_key_size - 1`, `count + 1`, and `b + f(c)`. */
       if (const NetEBAdd*sub = dynamic_cast<const NetEBAdd*>(expr)) {
 	    return (sub->op() == '-' || sub->op() == '+')
 		&& force_rhs_is_structural_(sub->left())
-		&& dynamic_cast<const NetEConst*>(sub->right());
+		&& force_rhs_is_structural_(sub->right());
       }
 
       if (const NetEBBits*bits = dynamic_cast<const NetEBBits*>(expr))
 	    return force_rhs_is_structural_(bits->left())
 		&& force_rhs_is_structural_(bits->right());
+
+	/* A user function call whose arguments are structural reevaluates when
+	   an argument changes, through the synthesized continuous function. */
+      if (const NetEUFunc*call = dynamic_cast<const NetEUFunc*>(expr)) {
+	    for (unsigned idx = 0 ; idx < call->parm_count() ; idx += 1)
+		  if (!force_rhs_is_structural_(call->parm(idx)))
+			return false;
+	    return true;
+      }
 
       return false;
 }
@@ -35237,8 +35375,8 @@ static void covergroup_subroutine_edges_(
    `return` that unwinds the task skips it, as required by 19.3. A begin
    block event samples after the activation initializers, so the callee's
    initial state is visible to the coverpoints. */
-static std::vector<NetProc*> elaborate_subroutine_block_samples_(
-	const PTaskFunc*psub, Design*des, NetScope*sub, bool begin_edge)
+static std::vector<NetProc*> elaborate_block_samples_for_scope_(
+	Design*des, NetScope*sub, const LineInfo&line, bool begin_edge)
 {
 	std::vector<NetProc*> result;
 	if (!sub || !sub->parent()) return result;
@@ -35260,7 +35398,7 @@ static std::vector<NetProc*> elaborate_subroutine_block_samples_(
 		const class_type_t::pform_covergroup_t*cgdef =
 			pcl->type->covergroups.front();
 		bool has_begin = false, has_end = false;
-		covergroup_subroutine_edges_(cgdef, psub->pscope_name(),
+		covergroup_subroutine_edges_(cgdef, sub->basename(),
 					     has_begin, has_end);
 		if (begin_edge ? !has_begin : !has_end) continue;
 
@@ -35269,19 +35407,25 @@ static std::vector<NetProc*> elaborate_subroutine_block_samples_(
 		path.push_back(name_component_t(perm_string::literal("sample")));
 		std::list<named_pexpr_t> no_parms;
 		PCallTask call(path, no_parms);
-		call.set_line(*psub);
+		call.set_line(line);
 		PExprProceduralContextGuard procedural_context(true);
 		NetProc*sample = call.elaborate(des, sub);
 		if (sample)
 			result.push_back(sample);
 		else {
-		std::cerr << psub->get_fileline() << ": error: Unable to elaborate "
+		std::cerr << line.get_fileline() << ": error: Unable to elaborate "
 			  << "block-event sampling call for covergroup instance `"
 			  << sig->name() << "`." << std::endl;
 		++des->errors;
 		}
 	}
 	return result;
+}
+
+static std::vector<NetProc*> elaborate_subroutine_block_samples_(
+	const PTaskFunc*psub, Design*des, NetScope*sub, bool begin_edge)
+{
+	return elaborate_block_samples_for_scope_(des, sub, *psub, begin_edge);
 }
 
 void PTask::elaborate(Design*des, NetScope*task) const
@@ -37181,7 +37325,10 @@ static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
 		}
 		if (id->path().name.size() != 1) return false;
 		NetScope*sub = scope->child(hname_t(id->path().name.front().name));
-		if (!sub || !sub->task_pform()) return false;
+		if (!sub || !(sub->task_pform() || sub->func_pform()
+			      || sub->type() == NetScope::BEGIN_END
+			      || sub->type() == NetScope::FORK_JOIN))
+			return false;
 	}
 	return true;
 }
@@ -37226,8 +37373,16 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
 			const PEIdent*id =
 				dynamic_cast<const PEIdent*>(event->expr());
 			if (!id) continue;
-			NetScope*method = resolve_block_event_method_target_(
-				des, *event, scope, id, false);
+			NetScope*method = nullptr;
+			if (id->path().name.size() == 1) {
+				NetScope*sub = scope->child(hname_t(
+					id->path().name.front().name));
+				if (sub && sub->func_pform())
+					method = sub;
+			} else {
+				method = resolve_block_event_method_target_(
+					des, *event, scope, id, false);
+			}
 			if (!method) continue;
 
 			pform_name_t call_path;
@@ -37621,6 +37776,32 @@ bool PPackage::elaborate(Design*des, NetScope*scope) const
    - numeric-skew samples update after the Observed wait;
    - the public tick and trigger update last, so static and virtual-interface
      @(cb) waiters see settled design state and this edge's samples. */
+/* IEEE 1800-2017/2023 14.16: a clocking output drive changes the
+   target in the Re-NBA region. The synthesized apply process has
+   Reactive affinity, so its blocking writes schedule in Re-NBA after
+   program action blocks have observed the pre-drive value. */
+static NetProcTop* clocking_output_process_(NetScope*scope,
+					    const LineInfo&loc, NetProc*loop)
+{
+      vector<NetExpr*> no_parms;
+      NetSTask*reactive = new NetSTask("$ivl_reactive_process",
+					IVL_SFUNC_AS_TASK_IGNORE,
+					no_parms);
+      reactive->set_line(loc);
+      NetBlock*body = new NetBlock(NetBlock::SEQU, 0);
+      body->set_line(loc);
+      body->append(reactive);
+      body->append(loop);
+      NetProcTop*top = new NetProcTop(scope, IVL_PR_INITIAL, body);
+      top->set_line(loc);
+      /* Background forever loop — see the sampler above; must not
+	 gate program-completion end-of-simulation. */
+      if (gn_system_verilog())
+	    top->attribute(perm_string::literal("_ivl_clocking_bg"),
+			   verinum(1));
+      return top;
+}
+
 static NetExpr* select_clocking_input_(Design*des, NetScope*scope,
 				       const Module::PClocking*cb,
 				       perm_string sig_name, NetNet*raw,
@@ -38319,14 +38500,8 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 			      cycle->append(edge_wait);
 			      NetForever*edge_loop = new NetForever(cycle);
 			      edge_loop->set_line(*cb);
-			      NetProcTop*edge_top = new NetProcTop(scope, IVL_PR_INITIAL,
-				    edge_loop);
-			      edge_top->set_line(*cb);
-			      if (gn_system_verilog())
-				    edge_top->attribute(
-					  perm_string::literal("_ivl_clocking_bg"),
-					  verinum(1));
-			      des->add_process(edge_top);
+			      des->add_process(clocking_output_process_(scope, *cb,
+								edge_loop));
 		      } else {
 			      apply_blk->append(cond);
 			      ++plain_outputs;
@@ -38340,16 +38515,8 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 			      await->add_event(kick_event);
 			NetForever*apply_loop = new NetForever(await);
 			apply_loop->set_line(*cb);
-			NetProcTop*apply_top = new NetProcTop(scope, IVL_PR_INITIAL,
-							  apply_loop);
-			apply_top->set_line(*cb);
-			  /* Background forever loop — see the sampler above; must not
-			     gate program-completion end-of-simulation. */
-			if (gn_system_verilog())
-			      apply_top->attribute(
-				    perm_string::literal("_ivl_clocking_bg"),
-				    verinum(1));
-			des->add_process(apply_top);
+			des->add_process(clocking_output_process_(scope, *cb,
+								  apply_loop));
 		  } else {
 			delete apply_blk;
 		  }
@@ -39560,10 +39727,33 @@ static bool constraint_source_references_randc_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
       const map<perm_string,uint64_t>*loop_env);
+static string constraint_unsupported_site_(const string&where)
+{
+      string trimmed = where;
+      while (!trimmed.empty()
+	    && (trimmed.back() == ' ' || trimmed.back() == ':'))
+	trimmed.pop_back();
+      static const char hex[] = "0123456789ABCDEF";
+      string site;
+      for (unsigned char ch : trimmed) {
+	    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		|| (ch >= '0' && ch <= '9') || ch == '/' || ch == '.'
+		|| ch == '_' || ch == '-')
+		site += (char)ch;
+	    else {
+		site += '%';
+		site += hex[ch >> 4];
+		site += hex[ch & 0x0f];
+	    }
+      }
+      return site;
+}
+
 static void constraint_diagnose_source_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
-      const map<perm_string,uint64_t>*loop_env, bool check_names = false);
+      const map<perm_string,uint64_t>*loop_env, bool check_names = false,
+      bool validate_mutations = false, bool*mutation = nullptr);
 
 string pexpr_to_scope_constraint_ir(
       const PExpr*expr,
@@ -39573,8 +39763,9 @@ string pexpr_to_scope_constraint_ir(
       vector<NetNet*>*signal_slots,
       vector<NetExpr*>*object_slots,
       vector<NetExpr*>*prebuilt_value_slots,
-      Design*des, const NetScope*scope)
+      Design*des, const NetScope*scope, bool*strict_side_effect = nullptr)
 {
+      if (strict_side_effect) *strict_side_effect = false;
       Design*save_ir_design = constraint_ir_design_ctx_;
       const stateforeach_emit_ctx_t*save_foreach = stateforeach_emit_ctx_;
       stateforeach_emit_ctx_ = nullptr;
@@ -39591,14 +39782,25 @@ string pexpr_to_scope_constraint_ir(
       scope_randomize_prebuilt_value_slots_ = prebuilt_value_slots;
       scope_randomize_design_ctx_ = des;
       constraint_ir_design_ctx_ = des;
-	/* Diagnose forbidden randc constructs from the complete source tree
-	 * before IR lowering. Unsupported outer shapes must not suppress a
-	 * nested soft/dist/unique/solve-before diagnostic. The recursive walker
-	 * reports each nested construct through the Design-owned source latch. */
+	/* Diagnose forbidden randc constructs and side-effecting operators from
+	 * the complete source tree before IR lowering. Unsupported outer shapes
+	 * must not suppress a nested diagnostic. The recursive walker reports
+	 * each nested construct through the Design-owned source latch. */
+      bool mutation = false;
       constraint_diagnose_source_(
-	    expr, nullptr, value_slots, scope, nullptr);
-      string out = pexpr_to_constraint_ir(expr, nullptr, value_slots, scope);
-      out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+	    expr, nullptr, value_slots, scope, nullptr, false, true, &mutation);
+      string out;
+      if (mutation) {
+	    if (gn_commercial_unsafe_flag) {
+		  string site = constraint_unsupported_site_(expr->get_fileline());
+		  out = "(unsupported " + site + ")";
+	    } else if (strict_side_effect) {
+		  *strict_side_effect = true;
+	    }
+      } else {
+	    out = pexpr_to_constraint_ir(expr, nullptr, value_slots, scope);
+	    out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      }
       scope_randomize_emit_ctx_ = save;
       scope_randomize_type_ctx_ = save_types;
       scope_randomize_signal_slots_ = save_signals;
@@ -39617,7 +39819,8 @@ static string pexpr_to_class_constraint_ir_(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       Design*save = constraint_ir_design_ctx_;
       vector<NetExpr*>*save_objects = scope_randomize_object_slots_;
@@ -39636,12 +39839,24 @@ static string pexpr_to_class_constraint_ir_(
 	 * intentionally independent of whether the backend can represent the
 	 * enclosing constraint node. */
       unsigned errors_before = des->errors;
+      bool mutation = false;
       constraint_diagnose_source_(
-	    expr, cls, value_slots, scope, nullptr, check_names);
+	    expr, cls, value_slots, scope, nullptr, check_names,
+	    validate_mutations, &mutation);
       string out;
-      if (!check_names || des->errors == errors_before)
-	    out = pexpr_to_constraint_ir(expr, cls, value_slots, scope);
-      out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      if (validate_mutations && mutation) {
+	    if (gn_commercial_unsafe_flag) {
+		  /* Unsafe mode accepts the source with a warning, but the invalid
+		   * item must fail every solve transactionally before it can allocate
+		   * solver values or captures. */
+		  string site = constraint_unsupported_site_(expr->get_fileline());
+		  out = "(unsupported " + site + ")";
+	    }
+      } else {
+	    if (!check_names || des->errors == errors_before)
+		  out = pexpr_to_constraint_ir(expr, cls, value_slots, scope);
+	    out = constraint_ir_shape_value_slots_(out, value_slots, des, scope);
+      }
       constraint_inline_member_names_ = save_inline;
       constraint_inline_function_slots_ = save_function_slots;
       constraint_inline_prebuilt_value_slots_ = save_prebuilt_slots;
@@ -39657,11 +39872,13 @@ string pexpr_to_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       return pexpr_to_class_constraint_ir_(
 	    expr, cls, value_slots, des, scope, false, inline_member_names,
-	    object_slots, function_slot_flags, prebuilt_value_slots);
+	    object_slots, function_slot_flags, prebuilt_value_slots,
+	    validate_mutations);
 }
 
 static string pexpr_to_covergroup_constraint_ir(
@@ -39691,16 +39908,82 @@ static string pexpr_to_covergroup_sample_ir(
       return out;
 }
 
-static bool covergroup_sample_ir_supported_(const string&ir,
-					   const netclass_t*covergroup_cls,
-					   const netclass_t*parent_cls)
+static bool covergroup_sample_direct_prop_ir_(const string&token,
+					      const netclass_t*cls,
+					      ivl_type_t*type_out = nullptr)
 {
+      if (!cls || token.compare(0, 2, "p:") != 0) return false;
+      const char*first = token.c_str() + 2;
+      if (!isdigit(static_cast<unsigned char>(*first))) return false;
+      char*end = nullptr;
+      errno = 0;
+      uint64_t index = strtoull(first, &end, 10);
+      if (end == first || errno == ERANGE || *end != ':'
+	  || !isdigit(static_cast<unsigned char>(end[1]))) return false;
+      char*wend = nullptr;
+      errno = 0;
+      unsigned long width = strtoul(end + 1, &wend, 10);
+      bool is_signed = false;
+      bool valid = errno != ERANGE && width != 0;
+      if (valid && *wend == ':' && wend[1] == 's' && wend[2] == 0) {
+	  is_signed = true;
+	  wend += 2;
+      }
+      if (!valid || *wend != 0 || index >= cls->get_properties()) return false;
+      ivl_type_t type = cls->get_prop_type((size_t)index);
+      long packed_width = type ? type->packed_width() : 0;
+      if (!type || !type->packed()
+	  || (type->base_type() != IVL_VT_BOOL
+	      && type->base_type() != IVL_VT_LOGIC)
+	  || packed_width <= 0
+	  || static_cast<unsigned long>(packed_width) != width
+	  || type->get_signed() != is_signed)
+	return false;
+      if (type_out) *type_out = type;
+      return true;
+}
+
+static bool covergroup_sample_ir_supported_(const string&ir,
+						   const netclass_t*covergroup_cls,
+						   const netclass_t*parent_cls)
+{
+      bool direct = !ir.empty();
+      for (char c : ir)
+	    if (isspace(static_cast<unsigned char>(c)) || c == '('
+		|| c == ')') {
+		  direct = false;
+		  break;
+	    }
+      if (direct
+	  && covergroup_sample_direct_prop_ir_(ir, covergroup_cls))
+	return true;
+      if ((ir.compare(0, 6, "(bit4 ") == 0
+	  || ir.compare(0, 5, "(bit ") == 0) && ir.back() == ')') {
+	size_t op_end = ir.find(' ');
+	string body = op_end == string::npos ? string()
+	      : ir.substr(op_end + 1, ir.size() - op_end - 2);
+	size_t split = body.find(' ');
+	if (split != string::npos) {
+	    string base = body.substr(0, split);
+	    string index = body.substr(split + 1);
+	    while (!index.empty()
+		   && isspace(static_cast<unsigned char>(index.front())))
+		index.erase(index.begin());
+	    ivl_type_t type = nullptr;
+	    if (!index.empty()
+		&& covergroup_sample_direct_prop_ir_(base,
+							covergroup_cls, &type)
+		&& covergroup_sample_ir_supported_(index,
+							covergroup_cls, parent_cls))
+		return true;
+	}
+      }
       static const char*ops[] = {
 	    "not", "bnot", "redand", "redor", "redxor", "neg",
 	    "ite", "cast", "eq", "ne", "lt", "le", "gt", "ge",
 	    "and", "or", "impl", "iff", "shl", "lshr", "ashr",
 	    "add", "sub", "mul", "div", "mod", "band", "bor",
-	    "bxor", "pow", nullptr };
+	    "bxor", "pow", "bit", "bit4", "part", nullptr };
       for (size_t pos = 0; pos < ir.size();) {
 	    if (isspace(static_cast<unsigned char>(ir[pos]))
 		|| ir[pos] == '(' || ir[pos] == ')') {
@@ -39744,7 +40027,9 @@ static bool covergroup_sample_ir_supported_(const string&ir,
 	    if (!owner || index >= owner->get_properties()) return false;
 	    ivl_type_t type = owner->get_prop_type((size_t)index);
 	    long packed_width = type ? type->packed_width() : 0;
-	    if (!type || !type->packed() || type->base_type() != IVL_VT_BOOL
+	    if (!type || !type->packed()
+		|| (type->base_type() != IVL_VT_BOOL
+		    && type->base_type() != IVL_VT_LOGIC)
 		|| packed_width <= 0
 		|| static_cast<unsigned long>(packed_width) != width
 		|| type->get_signed() != is_signed)
@@ -39792,13 +40077,14 @@ string pexpr_to_rooted_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr)
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false)
 {
       perm_string save_root = constraint_class_object_root_;
       constraint_class_object_root_ = root;
       string out = pexpr_to_class_constraint_ir(
             expr, cls, value_slots, des, scope, inline_member_names, object_slots,
-            function_slot_flags, prebuilt_value_slots);
+            function_slot_flags, prebuilt_value_slots, validate_mutations);
       constraint_class_object_root_ = save_root;
       return out;
 }
@@ -42520,18 +42806,120 @@ static bool constraint_source_name_declared_(
 static void constraint_diagnose_source_(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, const NetScope*scope,
-      const map<perm_string,uint64_t>*loop_env, bool check_names)
+      const map<perm_string,uint64_t>*loop_env, bool check_names,
+      bool validate_mutations, bool*mutation)
 {
       if (!expr)
 	    return;
 
       auto visit = [&](const PExpr*child) {
 	    constraint_diagnose_source_(
-		  child, cls, value_slots, scope, loop_env, check_names);
+		  child, cls, value_slots, scope, loop_env, check_names,
+		  validate_mutations, mutation);
       };
       auto visit_indices = [&](const index_component_t&index) {
 	    visit(index.msb);
 	    visit(index.lsb);
+      };
+      std::set<const data_type_t*> visited_types;
+      std::function<void(const data_type_t*)> visit_type;
+      auto visit_parmvalue = [&](const parmvalue_t*parms) {
+	    if (!parms) return;
+	    bool saved_names = check_names;
+	    check_names = false;
+	    if (parms->by_order)
+		  for (const PExpr*item : *parms->by_order) visit(item);
+	    if (parms->by_name)
+		  for (const named_pexpr_t&item : *parms->by_name)
+			visit(item.parm);
+	    check_names = saved_names;
+      };
+      visit_type = [&](const data_type_t*type) {
+	    if (!type || !visited_types.insert(type).second) return;
+	    bool saved_names = check_names;
+	    check_names = false;
+	    if (const typeref_t*ref = dynamic_cast<const typeref_t*>(type)) {
+		  if (const class_scoped_typeref_t*scoped =
+			dynamic_cast<const class_scoped_typeref_t*>(type))
+			visit_type(scoped->qualifier());
+		  visit_parmvalue(ref->parameter_values());
+		  if (ref->typedef_ref())
+			visit_type(ref->typedef_ref()->get_data_type());
+	    }
+	    if (const type_reference_t*ref =
+		dynamic_cast<const type_reference_t*>(type)) {
+		  visit(ref->expr);
+		  visit_type(ref->named_type);
+	    }
+	    if (const enum_type_t*en = dynamic_cast<const enum_type_t*>(type)) {
+		  visit_type(en->base_type.get());
+		  if (en->names)
+			for (const named_pexpr_t&item : *en->names)
+			      visit(item.parm);
+	    }
+	    if (const struct_type_t*st = dynamic_cast<const struct_type_t*>(type)) {
+		  if (st->members) for (const struct_member_t*member : *st->members) {
+			    if (!member) continue;
+			    visit_type(member->type.get());
+			    if (member->names)
+				  for (const decl_assignment_t*decl : *member->names) {
+					if (!decl) continue;
+					for (const pform_range_t&range : decl->index) {
+					      visit(range.first);
+					      visit(range.second);
+					}
+					visit(decl->expr.get());
+				  }
+		  }
+	    }
+	    if (const vector_type_t*vec = dynamic_cast<const vector_type_t*>(type)) {
+		  if (vec->pdims)
+			for (const pform_range_t&range : *vec->pdims) {
+			      visit(range.first);
+			      visit(range.second);
+			}
+	    }
+	    if (const array_base_t*arr = dynamic_cast<const array_base_t*>(type)) {
+		  visit_type(arr->base_type.get());
+		  if (arr->dims)
+			for (const pform_range_t&range : *arr->dims) {
+			      visit(range.first);
+			      visit(range.second);
+			}
+	    }
+	    if (const interface_type_t*iface =
+		dynamic_cast<const interface_type_t*>(type))
+		  visit_parmvalue(iface->parameter_values());
+	    if (const class_type_t*cls_type =
+		dynamic_cast<const class_type_t*>(type)) {
+		  visit_type(cls_type->base_type.get());
+		  for (const named_pexpr_t&item : cls_type->base_args)
+			visit(item.parm);
+		  for (const auto&iface_type : cls_type->interface_types)
+			visit_type(iface_type.get());
+	    }
+	    check_names = saved_names;
+      };
+      auto visit_type_no_names = [&](const data_type_t*type) {
+	    visit_type(type);
+      };
+      auto report_mutation = [&](const PExpr*site, const string&op) {
+	    if (!validate_mutations) return;
+	    if (mutation) *mutation = true;
+	    if (gn_commercial_unsafe_flag) {
+		  cerr << site->get_fileline() << ": warning: Operator '"
+		       << op << "' with side effects is not allowed in a "
+		       << "constraint expression (IEEE 1800-2017/2023 18.5); "
+		       << "nonstandard compatibility behavior, the constraint item "
+		       << "is unsupported and randomize() will fail." << endl;
+	    } else {
+		  cerr << site->get_fileline() << ": error: Operator '"
+		       << op << "' with side effects is not allowed in a "
+		       << "constraint expression (IEEE 1800-2017/2023 18.5)."
+		       << endl;
+		  if (constraint_ir_design_ctx_)
+			constraint_ir_design_ctx_->errors += 1;
+	    }
       };
       auto check_name = [&](const LineInfo*site, const pform_scoped_name_t&path,
 			    unsigned lexical_pos, bool scoped_type_prefix,
@@ -42682,7 +43070,8 @@ static void constraint_diagnose_source_(
 	    constraint_reduction_iter_ctx_ = parent;
 	    for (const PExpr*item : foreach->items())
 		  constraint_diagnose_source_(
-			item, cls, value_slots, scope, &nested, check_names);
+			item, cls, value_slots, scope, &nested, check_names,
+			validate_mutations, mutation);
 	    constraint_reduction_iter_ctx_ = saved_iter_ctx;
 	    return;
       }
@@ -42691,6 +43080,7 @@ static void constraint_diagnose_source_(
 	    for (const name_component_t&component : id->path().name)
 		  for (const index_component_t&index : component.index)
 			visit_indices(index);
+	    visit_parmvalue(id->leading_type_args());
 	    check_name(id, id->path(), id->lexical_pos(),
 		  id->has_scoped_type_prefix(), id->let_body_scope());
 	    return;
@@ -42698,6 +43088,7 @@ static void constraint_diagnose_source_(
       if (const PECallFunction*call =
 	  dynamic_cast<const PECallFunction*>(expr)) {
 	    visit(call->receiver_expr());
+	    visit_parmvalue(call->leading_type_args());
 	    const pform_scoped_name_t&path = call->path();
 	    for (const name_component_t&component : path.name)
 		  for (const index_component_t&index : component.index)
@@ -42735,21 +43126,44 @@ static void constraint_diagnose_source_(
 	    visit(member->base());
 	    return;
       }
-      if (check_names) {
-	    if (const PEPostSelect*select = dynamic_cast<const PEPostSelect*>(expr)) {
-		  visit(select->base());
-		  visit_indices(select->index());
-		  return;
-	    }
-	    if (const PEStreamWith*with = dynamic_cast<const PEStreamWith*>(expr)) {
-		  visit(with->base());
-		  visit(with->range_first());
-		  visit(with->range_second());
-		  return;
-	    }
+      if (const PEPostSelect*select = dynamic_cast<const PEPostSelect*>(expr)) {
+	    visit(select->base());
+	    visit_indices(select->index());
+	    return;
+      }
+      if (const PEStreamWith*with = dynamic_cast<const PEStreamWith*>(expr)) {
+	    visit(with->base());
+	    visit(with->range_first());
+	    visit(with->range_second());
+	    return;
       }
       if (const PEUnary*unary = dynamic_cast<const PEUnary*>(expr)) {
+	    switch (unary->get_op()) {
+		  case 'I': case 'i': report_mutation(unary, "++"); break;
+		  case 'D': case 'd': report_mutation(unary, "--"); break;
+	    }
 	    visit(unary->get_expr());
+	    return;
+      }
+      if (const PEAssignExpr*assign = dynamic_cast<const PEAssignExpr*>(expr)) {
+	    string op;
+	    switch (assign->get_op()) {
+		  case '=': op = "="; break;
+		  case '+': op = "+="; break;
+		  case '-': op = "-="; break;
+		  case '*': op = "*="; break;
+		  case '/': op = "/="; break;
+		  case '%': op = "%="; break;
+		  case '&': op = "&="; break;
+		  case '|': op = "|="; break;
+		  case '^': op = "^="; break;
+		  case 'l': op = "<<="; break;
+		  case 'r': op = ">>="; break;
+		  case 'R': op = ">>>="; break;
+	    }
+	    if (!op.empty()) report_mutation(assign, op);
+	    visit(assign->get_left());
+	    visit(assign->get_right());
 	    return;
       }
       if (const PEBinary*binary = dynamic_cast<const PEBinary*>(expr)) {
@@ -42763,6 +43177,23 @@ static void constraint_diagnose_source_(
 	    visit(ternary->get_false());
 	    return;
       }
+      if (const PEMatches*matches = dynamic_cast<const PEMatches*>(expr)) {
+	    visit(matches->subject());
+	    visit(matches->prefix());
+	    visit(matches->conditional_tail());
+	    std::function<void(const PMatchPattern*)> visit_pattern;
+	    visit_pattern = [&](const PMatchPattern*pat) {
+		  if (!pat) return;
+		  bool saved_names = check_names;
+		  check_names = false;
+		  visit(pat->expression());
+		  check_names = saved_names;
+		  for (const PMatchPattern*child : pat->children())
+			visit_pattern(child);
+	    };
+	    visit_pattern(matches->pattern());
+	    return;
+      }
       if (const PEConcat*concat = dynamic_cast<const PEConcat*>(expr)) {
 	    visit(concat->repeat_expr());
 	    for (const PExpr*part : concat->stream_parms())
@@ -42774,11 +43205,18 @@ static void constraint_diagnose_source_(
 	    visit(pattern->replication());
 	    for (const PExpr*part : pattern->parms())
 		  visit(part);
+	    for (const assignment_pattern_key_t&key : pattern->keys()) {
+		  bool saved_names = check_names;
+		  check_names = false;
+		  visit(key.expr);
+		  check_names = saved_names;
+		  visit_type_no_names(key.type);
+	    }
 	    return;
       }
       if (const PEStreaming*stream = dynamic_cast<const PEStreaming*>(expr)) {
-	    if (check_names)
-		  visit(stream->get_slice_expr());
+	    visit(stream->get_slice_expr());
+	    visit_type_no_names(stream->get_slice_type());
 	    visit(stream->get_inner());
 	    return;
       }
@@ -42788,11 +43226,22 @@ static void constraint_diagnose_source_(
 	    return;
       }
       if (const PECastType*cast = dynamic_cast<const PECastType*>(expr)) {
+	    visit_type_no_names(cast->cast_target());
 	    visit(cast->cast_base());
 	    return;
       }
-      if (const PECastSign*cast = dynamic_cast<const PECastSign*>(expr))
+      if (const PECastSign*cast = dynamic_cast<const PECastSign*>(expr)) {
 	    visit(cast->cast_base());
+	    return;
+      }
+      if (const PEAssocType*assoc = dynamic_cast<const PEAssocType*>(expr)) {
+	    visit_type_no_names(assoc->index_type());
+	    return;
+      }
+      if (const PETypename*name = dynamic_cast<const PETypename*>(expr)) {
+	    visit_type_no_names(name->get_type());
+	    return;
+      }
 }
 
 /* Add a scalar caller-value slot while keeping the optional direct-signal
@@ -48470,7 +48919,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				  || dynamic_cast<const netenum_t*>(ptype));
 			if (constraint_covergroup_sample_source_)
 			      integral = ptype && ptype->packed()
-				    && base == IVL_VT_BOOL;
+				    && (base == IVL_VT_BOOL || base == IVL_VT_LOGIC);
 			unsigned wid = integral ? ptype->packed_width() : 0;
 			if ((qual.test_const() || constraint_covergroup_sample_source_)
 			    && wid > 0 && wid <= 64) {
@@ -53253,8 +53702,9 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 		  if (!item) continue;
 		  unsigned errors_before = des->errors;
 		  size_t calls_before = state_calls.size();
-		  string s = pexpr_to_class_constraint_ir_(
-			item, this, nullptr, des, class_scope_, true);
+		            string s = pexpr_to_class_constraint_ir_(
+			item, this, nullptr, des, class_scope_, true,
+			nullptr, nullptr, nullptr, nullptr, true);
 		  if (s.empty()) state_calls.resize(calls_before);
 		  if (!s.empty()) {
 			if (!ir.empty()) ir += " ";
@@ -53627,8 +54077,9 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				}
 				long width = formal_type->packed()
 				      ? formal_type->packed_width() : 0;
-				if (formal_type->base_type() != IVL_VT_BOOL
-				    || width <= 0 || width > 64)
+				if ((formal_type->base_type() != IVL_VT_BOOL
+				      && formal_type->base_type() != IVL_VT_LOGIC)
+				    || width <= 0)
 				      continue;
 				string mirror_name = "__covgrp_sample_"
 				      + string(cgdef->sample_formals[fi].str());
@@ -56278,17 +56729,27 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      reject_shadowed_nonbare_covgrp_expr(
 					    cp.iff_expr, cp_decl_class, item);
 				}
+				string guard_ir;
 				if (!cg_standalone && cgdef->is_extension
 				    && cp.declared_by_extension && cp.iff_expr && gsrc < 0) {
-				      cerr << pclass->get_fileline() << ": sorry: covergroup '"
-					   << cgdef->name << "' extension coverpoint '"
-					   << cp.label << "': its iff guard has no supported one-bit "
-					   << "parent-property "
-					   << "source for base-class-handle sample() (IEEE 1800-2023 "
-					   << "19.4.1)." << endl;
-				      des->errors += 1;
+				      guard_ir = pexpr_to_covergroup_sample_ir(
+					    cp.iff_expr, cg_class, this, des, class_scope_);
+				      if (!guard_ir.empty()
+					  && !covergroup_sample_ir_supported_(guard_ir,
+								cg_class, this))
+					guard_ir.clear();
+				      if (guard_ir.empty()) {
+					cerr << pclass->get_fileline() << ": sorry: covergroup '"
+					     << cgdef->name << "' extension coverpoint '"
+					     << cp.label << "': its iff guard has no supported one-bit "
+					     << "parent-property or sample-argument "
+					     << "source for base-class-handle sample() (IEEE 1800-2023 "
+					     << "19.4.1)." << endl;
+					des->errors += 1;
+				      }
 				}
 				cg_class->add_covgrp_cp_guardsrc(gsrc);
+				cg_class->add_covgrp_cp_guard_ir(guard_ir);
 			  }
 			  string sample_ir;
 			  PExpr*cp_sample_expr = cp.type && cp.expr
@@ -59046,6 +59507,61 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      if (!out.empty()) out += ";";
 				      out += token;
 				};
+				auto compile_constant_set = [&](const PExpr*expr,
+							std::string&out) -> bool {
+				      unique_ptr<NetExpr> value(elab_and_eval(des,
+						    class_scope_, const_cast<PExpr*>(expr), -1,
+						    true, false));
+				      const NetEArrayPattern*queue =
+						dynamic_cast<const NetEArrayPattern*>(value.get());
+				      if (!queue) return false;
+				      std::vector<std::string> tuple_irs;
+				      for (size_t qi = 0; qi < queue->item_size(); qi++) {
+					    const NetEArrayPattern*tuple =
+						  dynamic_cast<const NetEArrayPattern*>(
+							queue->item(qi));
+					    if (!tuple
+						|| tuple->item_size() != cp_indexes.size())
+						  return false;
+					    std::string one;
+					    for (size_t dim = 0; dim < cp_indexes.size();
+						 dim++) {
+						  const NetEConst*field =
+							dynamic_cast<const NetEConst*>(
+							      tuple->item(dim));
+						  unsigned width =
+							cp_value_widths[cp_indexes[dim]];
+						  if (!field
+						      || !field->value().is_defined()
+						      || width == 0 || width > 64)
+							return false;
+						  verinum bits = cast_to_width(
+							field->value(), width);
+						  uint64_t raw = bits.as_ulong64();
+						  if (width < 64)
+							raw &= (UINT64_C(1) << width) - 1;
+						  std::string leaf = "K,"
+							+ std::to_string(dim) + ","
+							+ std::to_string(raw);
+						  if (one.empty()) one = leaf;
+						  else {
+							one += ";" + leaf;
+							append_select_token(one, "A");
+						  }
+					    }
+					    tuple_irs.push_back(one);
+				      }
+				      if (tuple_irs.empty()) {
+					    append_select_token(out, "F");
+					    return true;
+				      }
+				      out = tuple_irs[0];
+				      for (size_t ti = 1; ti < tuple_irs.size(); ti++) {
+					    append_select_token(out, tuple_irs[ti]);
+					    append_select_token(out, "O");
+				      }
+				      return true;
+				};
 				std::function<bool(sel_t*,std::string&)> compile_select;
 				compile_select = [&](sel_t*s, std::string&out) -> bool {
 				      if (!s) return false;
@@ -59144,7 +59660,9 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					  }
 					  case sel_t::SEL_SET: {
 						int prop = cross_set_prop(s->set_expr);
-						if (prop < 0) return false;
+						if (prop < 0)
+							return compile_constant_set(s->set_expr,
+										   out);
 						out = cross_set_select_ir((unsigned)prop, 1, false);
 						if (out.empty()) return false;
 						return true;
@@ -59160,7 +59678,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      bool select_ok = false;
 				      if (cb.set_expr) {
 					int prop = cross_set_prop(cb.set_expr);
-					if (prop >= 0 && !cb.matches_expr && !cb.matches_all) {
+					if (prop < 0 && !cb.matches_expr
+					    && !cb.matches_all) {
+					      select_ok = compile_constant_set(
+						    cb.set_expr, select_irs[ub]);
+					} else if (prop >= 0 && !cb.matches_expr && !cb.matches_all) {
 					      select_irs[ub] = cross_set_select_ir(
 						    (unsigned)prop, 1, false);
 					      select_ok = !select_irs[ub].empty();
@@ -61667,16 +62189,6 @@ static void elaborate_extern_forkjoin_tasks_(Design*des, NetScope*scope)
 			continue;
 		  }
 
-		  if (definition->port_count() != 0) {
-			cerr << prototype->get_fileline()
-			     << ": sorry: extern forkjoin task argument dispatch is not yet supported; `"
-			     << task_scope->basename()
-			     << "' has " << definition->port_count()
-			     << " argument(s) (IEEE 1800-2017/2023 25.7.4)." << endl;
-			des->errors += 1;
-			continue;
-		  }
-
 		  vector<NetScope*>providers;
 		  for (NetScope*root : des->find_root_scopes())
 			find_extern_forkjoin_providers_(
@@ -61710,18 +62222,38 @@ static void elaborate_extern_forkjoin_tasks_(Design*des, NetScope*scope)
 		  fork->set_line(*prototype);
 		  for (NetScope*provider : providers) {
 			const NetTaskDef*provider_def = provider->task_def();
-			if (!provider_def || provider_def->port_count() != 0) {
+			if (!provider_def
+			    || provider_def->port_count() != definition->port_count()) {
 			      cerr << provider->get_fileline()
-				   << ": sorry: extern forkjoin provider task `"
+				   << ": error: extern forkjoin provider task `"
 				   << task_scope->basename()
-				   << "' must have no arguments in the currently supported form."
+				   << "' has an incompatible number of arguments "
+				   << "(IEEE 1800-2017/2023 25.7.4)."
 				   << endl;
 			      des->errors += 1;
 			      continue;
 			}
-			NetUTask*call = new NetUTask(provider);
-			call->set_line(*prototype);
-			fork->append(call);
+			std::list<named_pexpr_t>actuals;
+			for (unsigned idx = 0; idx < definition->port_count();
+			     idx += 1) {
+			      NetNet*port = definition->port(idx);
+			      if (!port) {
+				    des->errors += 1;
+				    break;
+			      }
+			      named_pexpr_t actual;
+			      actual.name = perm_string();
+			      actual.parm = new PEIdent(port->name(), UINT_MAX, true);
+			      actual.parm->set_line(*prototype);
+			      actual.set_line(*prototype);
+			      actuals.push_back(actual);
+			}
+			PCallTask provider_call(provider->basename(), actuals);
+			provider_call.set_line(*prototype);
+			NetProc*call = provider_call.elaborate_bound_subroutine_call_(
+			      des, task_scope, provider);
+			if (call)
+			      fork->append(call);
 		  }
 		  if (fork->proc_first())
 			body->append(fork);
@@ -62364,6 +62896,10 @@ Design* elaborate(list<perm_string>roots, const map<string,const char*>&flags)
 		  return 0;
 	    }
       }
+
+	// Let declarations need no expansion site to be checked. Validate free
+	// references in package/unit lets after all package and unit signals exist.
+      check_package_let_declarations(des);
 
       if (debug_elaborate) {
 	    cerr << "<toplevel>: elaborate: "

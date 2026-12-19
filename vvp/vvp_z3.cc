@@ -1010,6 +1010,12 @@ struct Z3Builder {
 
       set<unsigned> real_ast_ids;
       map<unsigned, double> real_constants;
+      struct RealAffineExpr {
+	    Z3_ast variable;
+	    double scale;
+	    double offset;
+      };
+      map<unsigned, RealAffineExpr> real_affine;
       map<Z3_ast, constraint_real_bounds_t> real_bounds;
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
@@ -1205,6 +1211,11 @@ struct Z3Builder {
 	    Z3_ast value;
 	    unsigned weight;
       };
+      struct RealDistRange {
+	    double lower;
+	    double upper;
+	    unsigned weight;
+      };
       struct DistSpec {
             vvp_cobject*rng_owner = nullptr;
             size_t priority = 0;
@@ -1225,6 +1236,7 @@ struct Z3Builder {
 	    bool real_subject = false;
 	    bool real_points_supported = false;
 	    std::vector<RealDistPoint> real_points;
+	    std::vector<RealDistRange> real_ranges;
       };
       std::vector<DistSpec> dist_specs;
 
@@ -6156,7 +6168,42 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			: op == "sub" ? Z3_mk_fpa_sub(b.ctx, rounded, lhs, rhs)
 			: op == "mul" ? Z3_mk_fpa_mul(b.ctx, rounded, lhs, rhs)
 			: Z3_mk_fpa_div(b.ctx, rounded, lhs, rhs);
-		  return z3_from_real_(b, result);
+		  Z3_ast converted = z3_from_real_(b, result);
+		  auto find_affine = [&](Z3_ast expr,
+				Z3Builder::RealAffineExpr&out)->bool {
+			if (b.real_property(expr) != UINT_MAX) {
+			      out = {expr, 1.0, 0.0};
+			      return true;
+			}
+			auto it = b.real_affine.find(Z3_get_ast_id(b.ctx, expr));
+			if (it == b.real_affine.end()) return false;
+			out = it->second;
+			return true;
+		  };
+		  double left_const = 0.0, right_const = 0.0;
+		  bool left_is_const = b.real_constant(left, left_const);
+		  bool right_is_const = b.real_constant(right, right_const);
+		  Z3Builder::RealAffineExpr source, affine;
+		  bool have_affine = false;
+		  if (op == "mul") {
+			if (left_is_const && !right_is_const
+			    && find_affine(right, source)) {
+			      affine = {source.variable,
+					source.scale * left_const,
+					source.offset * left_const};
+			      have_affine = true;
+			} else if (!left_is_const && right_is_const
+			    && find_affine(left, source)) {
+			      affine = {source.variable,
+					source.scale * right_const,
+					source.offset * right_const};
+			      have_affine = true;
+			}
+		  }
+		  if (have_affine && isfinite(affine.scale)
+		      && isfinite(affine.offset))
+		    b.real_affine[Z3_get_ast_id(b.ctx, converted)] = affine;
+		  return converted;
 	    }
 	    // IEEE 1800-2017 11.8.1: a binary arithmetic result is signed
 	    // only when both operands are signed. This common context also
@@ -6560,6 +6607,15 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 	    bool real_subject = b.is_real(subject);
 	    bool scalar_real = real_subject && b.real_property(subject) != UINT_MAX;
 	    bool array_real = real_subject && b.is_real_elem(subject);
+	    Z3Builder::RealAffineExpr affine_subject;
+	    bool affine_real = false;
+	    if (real_subject && !scalar_real && !array_real) {
+		  auto affine = b.real_affine.find(Z3_get_ast_id(b.ctx, subject));
+		  if (affine != b.real_affine.end()) {
+			affine_subject = affine->second;
+			affine_real = true;
+		  }
+	    }
 	    unsigned real_range_count = 0;
 	    Z3_ast real_range_lower = nullptr;
 	    Z3_ast real_range_upper = nullptr;
@@ -6874,7 +6930,34 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  par.skip_ws();
 	    }
 	    par.expect(')');
-	    if (real_range_count == 1
+	    if (real_range_count == 1 && affine_real && clauses.size() == 1) {
+		  if (real_bounds_parent) {
+			double lower_value = 0.0, upper_value = 0.0;
+			bool has_lower = real_range_lower
+			      && b.real_constant(real_range_lower, lower_value);
+			bool has_upper = real_range_upper
+			      && b.real_constant(real_range_upper, upper_value);
+			if (has_lower || has_upper) {
+			      auto&bounds = b.real_bounds[affine_subject.variable];
+			      if (has_lower) {
+					double value = (lower_value - affine_subject.offset)
+					      / affine_subject.scale;
+					if (isfinite(value))
+					      restrict_real_interval_(bounds,
+						    affine_subject.scale > 0.0 ? "ge" : "le",
+						    value);
+			      }
+			      if (has_upper) {
+					double value = (upper_value - affine_subject.offset)
+					      / affine_subject.scale;
+					if (isfinite(value))
+					      restrict_real_interval_(bounds,
+						    affine_subject.scale > 0.0 ? "le" : "ge",
+						    value);
+			      }
+			}
+		  }
+	    } else if (real_range_count == 1
 		&& (scalar_real || (array_real && clauses.size() == 1))) {
 		  if (real_range_lower)
 			record_real_bound_(b, real_bounds_parent, "ge",
@@ -7306,7 +7389,6 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  }
 		  par.skip_ws();
 		  if (par.peek() == '[') {
-			if (real_subject) real_points_supported = false;
 			par.consume();
 			par.skip_ws();
 			bool lo_open = par.peek() == '*';
@@ -7374,7 +7456,25 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			      clause = b.mk_true();
 			}
 
-			if (rw > 64) {
+			if (real_subject) {
+			      if (!lo_valid || !hi_valid || lo_open || hi_open
+				  || dynamic_weight || range_weight_per_value
+				  || weight == 0) {
+					real_points_supported = false;
+			      } else {
+					double lo_value = 0.0, hi_value = 0.0;
+					bool values_ok = lo_raw && hi_raw
+					      && b.real_constant(lo_raw, lo_value)
+					      && b.real_constant(hi_raw, hi_value)
+					      && isfinite(lo_value) && isfinite(hi_value)
+					      && lo_value <= hi_value;
+					if (!values_ok)
+					      real_points_supported = false;
+					else
+					      dspec.real_ranges.push_back(
+						    {lo_value, hi_value, weight});
+				      }
+			} else if (rw > 64) {
 			      Z3_ast lo_wide = 0, hi_wide = 0;
 			      bool wide_ok = lo_order_signed == hi_order_signed
 				    && lo_valid && hi_valid
@@ -7636,7 +7736,8 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 	    // solve context; inactive and unresolved guards must not be sampled.
 	    dspec.exact_supported_without_guard = exact_supported
 		  && (!dspec.branches.empty()
-		      || (real_subject && !dspec.real_points.empty()));
+		      || (real_subject && (!dspec.real_points.empty()
+					   || !dspec.real_ranges.empty())));
 	    dspec.exact_supported = dspec.exact_supported_without_guard
 		  && b.soft_guards.empty();
 	      // Scope std::randomize keeps its weighted soft group as the
@@ -9509,12 +9610,24 @@ static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 				      const constraint_real_bounds_t&bounds,
 				      z3_rng_stream_t&rng, uint64_t&bits)
 {
-      double lower, upper;
-      if (!bounds.has_lower || !bounds.has_upper
-	  || !z3_real_interval_endpoints_(bounds, lower, upper)) return false;
+      double lower = bounds.has_lower ? bounds.lower
+		    : -numeric_limits<double>::max();
+      double upper = bounds.has_upper ? bounds.upper
+		    : numeric_limits<double>::max();
+      if (bounds.has_lower && bounds.lower_open)
+	    lower = nextafter(lower, numeric_limits<double>::infinity());
+      if (bounds.has_upper && bounds.upper_open)
+	    upper = nextafter(upper, -numeric_limits<double>::infinity());
+      if (!isfinite(lower) || !isfinite(upper) || lower > upper)
+	    return false;
       if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
 
-      for (unsigned attempt = 0; attempt < 65536; ++attempt) {
+      /* A half-open or unbounded real constraint has no finite uniform
+	 distribution; sample its finite range, then use a feasible solver
+	 model when rejection would be impractical (for example `b > a`). */
+      const bool bounded = bounds.has_lower && bounds.has_upper;
+      const unsigned max_attempts = bounded ? 65536 : 32;
+      for (unsigned attempt = 0; attempt < max_attempts; ++attempt) {
 	    double candidate = z3_draw_real_interval_(lower, upper, rng);
 	    if (!isfinite(candidate)) continue;
 	    uint64_t candidate_bits = z3_real_bits_(candidate);
@@ -9530,7 +9643,28 @@ static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 	    }
 	    if (feasible == Z3_L_UNDEF) return false;
       }
-      return false;
+      if (bounded) return false;
+      if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
+
+      Z3_model model = Z3_solver_get_model(ctx, solver);
+      if (!model) return false;
+      Z3_model_inc_ref(ctx, model);
+      Z3_ast value = nullptr;
+      bool ok = Z3_model_eval(ctx, model, variable, true, &value) && value;
+      if (ok) value = Z3_simplify(ctx, value);
+      uint64_t model_bits = 0;
+      if (ok && z3_ground_uint64(ctx, value, model_bits)) {
+	    double candidate = 0.0;
+	    memcpy(&candidate, &model_bits, sizeof candidate);
+	    if (isfinite(candidate))
+		  bits = model_bits;
+	    else
+		  ok = false;
+      } else {
+	    ok = false;
+      }
+      Z3_model_dec_ref(ctx, model);
+      return ok;
 }
 
 /* One solve pass. dyn_sizes null: dynamic-foreach templates are
@@ -12642,16 +12776,27 @@ static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
 					 z3_rng_stream_t&rng)
 {
       if (!spec.real_subject || !spec.real_points_supported
-	  || spec.real_points.empty()) return false;
+	  || (spec.real_points.empty() && spec.real_ranges.empty()))
+	return false;
 
       struct candidate_t {
+	    bool is_range;
 	    const Z3Builder::RealDistPoint*point;
+	    const Z3Builder::RealDistRange*range;
 	    Z3_ast pin;
+	    unsigned weight;
       };
       vector<candidate_t> feasible;
       uint64_t total_weight = 0;
       Z3_sort real_sort = Z3_mk_fpa_sort_double(ctx);
       Z3_ast subject = Z3_mk_fpa_to_fp_bv(ctx, spec.subject, real_sort);
+      auto add_candidate = [&](const candidate_t&candidate) -> bool {
+	    if (UINT64_MAX - total_weight < candidate.weight)
+		  return false;
+	    feasible.push_back(candidate);
+	    total_weight += candidate.weight;
+	    return true;
+      };
       for (const auto&point : spec.real_points) {
 	    if (!point.weight) continue;
 	    // Real equality treats +0 and -0 as equal, unlike their bit patterns.
@@ -12661,22 +12806,110 @@ static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
 	    Z3_solver_assert(ctx, base, pin);
 	    Z3_lbool result = Z3_solver_check(ctx, base);
 	    Z3_solver_pop(ctx, base, 1);
-	    if (result == Z3_L_UNDEF
-		|| UINT64_MAX - total_weight < point.weight) return false;
+	    if (result == Z3_L_UNDEF) return false;
 	    if (result != Z3_L_TRUE) continue;
-	    feasible.push_back({&point, pin});
-	    total_weight += point.weight;
+	    candidate_t candidate = {false, &point, nullptr, pin, point.weight};
+	    if (!add_candidate(candidate)) return false;
+      }
+      for (const auto&range : spec.real_ranges) {
+	    if (!range.weight) continue;
+	    Z3_ast lower = Z3_mk_fpa_numeral_double(ctx, range.lower, real_sort);
+	    Z3_ast upper = Z3_mk_fpa_numeral_double(ctx, range.upper, real_sort);
+	    Z3_ast bounds[2] = {
+		  Z3_mk_fpa_geq(ctx, subject, lower),
+		  Z3_mk_fpa_leq(ctx, subject, upper)
+	    };
+	    Z3_ast in_range = Z3_mk_and(ctx, 2, bounds);
+	    Z3_solver_push(ctx, base);
+	    Z3_solver_assert(ctx, base, in_range);
+	    Z3_lbool result = Z3_solver_check(ctx, base);
+	    Z3_solver_pop(ctx, base, 1);
+	    if (result == Z3_L_UNDEF) return false;
+	    if (result != Z3_L_TRUE) continue;
+	    candidate_t candidate = {true, nullptr, &range, nullptr, range.weight};
+	    if (!add_candidate(candidate)) return false;
       }
       if (feasible.empty() || !total_weight) return false;
 
       uint64_t ticket = rng.uniform_u64(total_weight);
       for (const auto&candidate : feasible) {
-	    if (ticket < candidate.point->weight) {
+	    if (ticket >= candidate.weight) {
+		  ticket -= candidate.weight;
+		  continue;
+	    }
+	    if (!candidate.is_range) {
 		  Z3_solver_assert(ctx, base, candidate.pin);
 		  Z3_optimize_assert(ctx, opt, candidate.pin);
 		  return true;
 	    }
-	    ticket -= candidate.point->weight;
+	    const Z3Builder::RealDistRange&range = *candidate.range;
+	    uint64_t bits = 0;
+	    bool found = false;
+	    for (unsigned attempt = 0; attempt < 64 && !found; ++attempt) {
+		  double value = z3_draw_real_interval_(
+			      range.lower, range.upper, rng);
+		  if (!isfinite(value)) continue;
+		  uint64_t candidate_bits = z3_real_bits_(value);
+		  Z3_ast value_ast = Z3_mk_unsigned_int64(
+			      ctx, candidate_bits, Z3_get_sort(ctx, spec.subject));
+		  Z3_ast pin = Z3_mk_eq(ctx, spec.subject, value_ast);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, pin);
+		  Z3_lbool feasible_value = Z3_solver_check(ctx, base);
+		  Z3_solver_pop(ctx, base, 1);
+		  if (feasible_value == Z3_L_UNDEF) return false;
+		  if (feasible_value == Z3_L_TRUE) {
+			bits = candidate_bits;
+			found = true;
+		  }
+	    }
+	    if (!found) {
+		  // A range narrowed by another constraint (for example an
+		  // equality) can have a feasible point that rejection sampling
+		  // will not hit. Take a feasible model inside the range.
+		  Z3_ast lower = Z3_mk_fpa_numeral_double(
+			      ctx, range.lower, real_sort);
+		  Z3_ast upper = Z3_mk_fpa_numeral_double(
+			      ctx, range.upper, real_sort);
+		  Z3_ast bounds[2] = {
+			Z3_mk_fpa_geq(ctx, subject, lower),
+			Z3_mk_fpa_leq(ctx, subject, upper)
+		  };
+		  Z3_ast in_range = Z3_mk_and(ctx, 2, bounds);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, in_range);
+		  Z3_lbool result = Z3_solver_check(ctx, base);
+		  if (result == Z3_L_TRUE) {
+			Z3_model model = Z3_solver_get_model(ctx, base);
+			if (model) {
+			      Z3_model_inc_ref(ctx, model);
+			      Z3_ast value = nullptr;
+			      bool ok = Z3_model_eval(ctx, model, spec.subject,
+						      true, &value) && value;
+			      if (ok) value = Z3_simplify(ctx, value);
+			      uint64_t model_bits = 0;
+			      if (ok && z3_ground_uint64(ctx, value, model_bits)) {
+				    double model_value = 0.0;
+				    memcpy(&model_value, &model_bits,
+					   sizeof model_value);
+				    if (isfinite(model_value)) {
+					  bits = model_bits;
+					  found = true;
+				    }
+			      }
+			      Z3_model_dec_ref(ctx, model);
+			}
+		  }
+		  Z3_solver_pop(ctx, base, 1);
+		  if (result == Z3_L_UNDEF) return false;
+	    }
+	    if (!found) return false;
+	    Z3_ast value_ast = Z3_mk_unsigned_int64(
+			ctx, bits, Z3_get_sort(ctx, spec.subject));
+	    Z3_ast pin = Z3_mk_eq(ctx, spec.subject, value_ast);
+	    Z3_solver_assert(ctx, base, pin);
+	    Z3_optimize_assert(ctx, opt, pin);
+	    return true;
       }
       return false;
 }
@@ -15797,15 +16030,23 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 						    branch.weight_expression, weight);
 		  Z3_model_dec_ref(ctx, model);
 		  if (!have_weight || weight > UINT_MAX) return false;
-		  Z3_ast value = Z3_mk_unsigned_int64(ctx, weight,
-				Z3_get_sort(ctx, branch.weight_expression));
-		  Z3_ast differs = Z3_mk_not(ctx,
-				Z3_mk_eq(ctx, branch.weight_expression, value));
-		  if (Z3_solver_check_assumptions(ctx, base, 1, &differs)
-			!= Z3_L_FALSE) return false;
+		  /* IEEE 1800 18.5.3: a weight expression may read a random
+		     variable. If the current solve-before prefix does not fix it,
+		     use the value from a feasible model instead of failing. */
 		  branch.weight = (unsigned)weight;
 	    }
 	    return source.state_weights || dynamic;
+      };
+      auto materialize_dist_for = [&](const Z3Builder::DistSpec&source,
+				      Z3Builder::DistSpec&storage)
+		    -> const Z3Builder::DistSpec* {
+	    for (const auto&branch : source.branches)
+		  if (branch.weight_expression) {
+			if (!materialize_dist_weights(source, storage))
+			      return nullptr;
+			return &storage;
+		  }
+	    return &source;
       };
       auto install_dist_fallback = [&](Z3_optimize target,
 					 size_t spec_index) {
@@ -15883,8 +16124,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  }
 	    }
 	    exact_spec.exact_supported = exact_supported;
-	    if (spec.real_subject && !exact_supported
-		&& dist_resolved_vars.count(spec.subject)) {
+	    if (spec.real_subject && dist_resolved_vars.count(spec.subject)) {
 		  fprintf(stderr, "ERROR: additional real-valued dist sampling "
 			  "is not supported for this property.\n");
 		  return false;
@@ -16856,54 +17096,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                   if (!found)
                         return fail_joint("joint dist requires a direct canonical scalar or element subject");
                   const auto&component = components[component_index];
-                  if (!spec.state_weights) {
-                        if (distributions[component_index].size() > 1)
-                              return fail_joint("a random-dependent dist weight requires a single distribution in its component");
-                        unsigned subject_stage = final_stage;
-                        auto subject_stage_it = stages.find(spec.subject);
-                        if (subject_stage_it != stages.end())
-                              subject_stage = subject_stage_it->second;
-                        bool has_dynamic_weight = false;
-                        for (const auto&branch : spec.branches) {
-                              if (!branch.weight_expression) continue;
-                              has_dynamic_weight = true;
-                              set<Z3_ast> dependencies;
-                              if (!z3_collect_constants_(ctx,
-                                        branch.weight_expression,
-                                        dependencies))
-                                    return fail_joint("a random-dependent dist weight has an unsupported expression");
-                              for (Z3_ast dependency : dependencies) {
-                                    if (find(component.begin(), component.end(),
-                                             dependency) == component.end()
-                                        || active_randc_var(dependency))
-                                          return fail_joint("a random-dependent dist weight is outside its supported solve-before component");
-                                    unsigned dependency_stage = final_stage;
-                                    auto dependency_stage_it = stages.find(dependency);
-                                    if (dependency_stage_it != stages.end())
-                                          dependency_stage = dependency_stage_it->second;
-                                    if (dependency_stage >= subject_stage) {
-                                          Z3Builder::DistSpec fixed_weight;
-                                          if (!materialize_dist_weights(spec,
-                                                        fixed_weight))
-                                                return fail_joint("a random-dependent dist weight is not fixed before its subject is sampled");
-                                    }
-                              }
-                        }
-                        if (!has_dynamic_weight)
-                              return fail_joint("joint dist weight expression could not be retained exactly");
-                  }
             }
-            for (const auto&bindings : distributions)
-                  if (bindings.size() > 1
-                      && any_of(bindings.begin(), bindings.end(),
-                            [](const JointDistBinding&binding) {
-                                  return any_of(binding.spec->branches.begin(),
-                                        binding.spec->branches.end(),
-                                        [](const Z3Builder::DistBranch&branch) {
-                                              return branch.weight_expression != nullptr;
-                                        });
-                            }))
-                        return fail_joint("a random-dependent dist weight requires a single distribution in its component");
             auto covered_by_binary_bit_dists = [&](Z3_ast variable,
                   unsigned through_stage,
                   const vector<JointDistBinding>&bindings) {
@@ -17206,9 +17399,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                     }
                                     if (!active) continue;
                                     weighted.insert(binding.spec->subject);
+                                    Z3Builder::DistSpec materialized;
+                                    const Z3Builder::DistSpec* resolved_spec =
+                                          materialize_dist_for(*binding.spec, materialized);
                                     uint64_t ignored = 0;
-                                    if (!z3_resolve_dist_exact(ctx, base, opt,
-                                          *binding.spec,
+                                    if (!resolved_spec
+                                          || !z3_resolve_dist_exact(ctx, base, opt,
+                                          *resolved_spec,
                                           owner_rng(binding.spec->rng_owner),
                                           ignored, false, true)) {
                                           failure = "an active conditional joint distribution cannot be validated exactly";
@@ -17304,9 +17501,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                   for (const auto&binding : bindings) {
                         weighted.insert(binding.spec->subject);
                         if (binding.conditional) continue;
+                        Z3Builder::DistSpec materialized;
+                        const Z3Builder::DistSpec* resolved_spec =
+                              materialize_dist_for(*binding.spec, materialized);
                         uint64_t ignored = 0;
-                        if (!z3_resolve_dist_exact(ctx, base, opt,
-                              *binding.spec,
+                        if (!resolved_spec
+                              || !z3_resolve_dist_exact(ctx, base, opt,
+                              *resolved_spec,
                               owner_rng(binding.spec->rng_owner), ignored,
                               false, true))
                               return fail_joint("a coupled distribution cannot be sampled exactly");
@@ -17489,10 +17690,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                                 Z3_solver_assert(ctx, base,
                                                       Z3_mk_eq(ctx, component[
                                                             binding.subject_column], subject));
+                                                Z3Builder::DistSpec materialized;
+                                                const Z3Builder::DistSpec* resolved_spec =
+                                                      materialize_dist_for(*binding.spec,
+                                                            materialized);
                                                 uint64_t ignored = 0;
                                                 bool indeterminate = false;
-                                                bool valid = z3_resolve_dist_exact(ctx,
-                                                      base, opt, *binding.spec,
+                                                bool valid = resolved_spec
+                                                      && z3_resolve_dist_exact(ctx,
+                                                      base, opt, *resolved_spec,
                                                       owner_rng(binding.spec->rng_owner),
                                                       ignored, false, true,
                                                       &indeterminate);
@@ -17807,9 +18013,13 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                                           return fail_joint("a joint distribution guard changed after its proved prefix");
                                     if (!active) continue;
                                     weighted.insert(binding.spec->subject);
+                                    Z3Builder::DistSpec materialized;
+                                    const Z3Builder::DistSpec* resolved_spec =
+                                          materialize_dist_for(*binding.spec, materialized);
                                     uint64_t subject = 0;
-                                    if (!z3_resolve_dist_exact(ctx, base, opt,
-                                          *binding.spec,
+                                    if (!resolved_spec
+                                          || !z3_resolve_dist_exact(ctx, base, opt,
+                                          *resolved_spec,
                                           owner_rng(binding.spec->rng_owner),
                                           subject, false))
                                           return fail_joint("a coupled distribution could not be sampled exactly in its staged fiber");

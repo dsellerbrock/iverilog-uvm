@@ -401,13 +401,15 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
                              PLI_INT32 line, vpiHandle scope,
                              PLI_INT32 depth_arg, PLI_INT32 flags,
                              PLI_INT32 assertion_kind, PLI_INT32 inst_kind,
-const char*inst_name, PLI_INT32 control_type, const char*property_graph)
+                             const char*inst_name, PLI_INT32 control_type,
+                             const char*property_graph,
+                             const char*source_graph)
 {
       assert(vpip_routines);
       vpip_routines->register_assertion(idx, name, file, line, scope,
                                         depth_arg, flags, assertion_kind,
                                         inst_kind, inst_name, control_type,
-                                        property_graph);
+                                        property_graph, source_graph);
 }
 
 void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
@@ -561,10 +563,11 @@ void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
       vpip_routines->report_immediate_cover(source_id, success, scope);
 }
 void vpip_report_immediate_assertion(PLI_INT32 source_id, PLI_INT32 success,
-                                     vpiHandle scope)
+                                     vpiHandle scope, vpiHandle fail_expr)
 {
       assert(vpip_routines);
-      vpip_routines->report_immediate_assertion(source_id, success, scope);
+      vpip_routines->report_immediate_assertion(source_id, success, scope,
+                                               fail_expr);
 }
 PLI_INT32 vpip_assertion_control(PLI_INT32 ctl, PLI_INT32 atype,
                                  PLI_INT32 dtype, PLI_INT32 levels,

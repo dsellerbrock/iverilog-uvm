@@ -121,6 +121,8 @@ static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const ch
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
                                         const char*where);
+static void vif_wait_notify_net_(vvp_net_t*net);
+static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid);
 static bool container_opcode_runtime_fatal_();
 static bool stream_class_error_(vthread_t thr, const char*message);
 	/* R3 (IEEE 1800-2017 18.13.1) hierarchical RNG seeding -- defined in
@@ -141,6 +143,22 @@ static bool event_expr_runtime_error_(vthread_t thr, const char*message);
 static bool do_disable(vthread_t thr, vthread_t match);
 static bool disable_fork_detached_descendants_(vthread_t thr, vthread_t match);
 static set<vthread_t> live_threads_registry_;
+
+struct vif_wait_watch_s {
+      vthread_t thr;
+      vvp_net_t*root_net;
+      vvp_object_t root_obj;
+      std::vector<unsigned> path;
+      std::vector<std::pair<vvp_object_t,unsigned> > prop_deps;
+      vvp_object_t current_vif_obj;
+      vvp_fun_edge_sa*edge;
+      vvp_fun_anyedge_sa*anyedge;
+      unsigned member;
+      unsigned word;
+      int mode;
+};
+static std::map<vthread_t, vif_wait_watch_s> vif_wait_watchers_;
+static void vif_wait_unregister_(vthread_t thr);
 
 static bool sched_dump_threads_enabled_(const char*reason)
 {
@@ -1084,6 +1102,7 @@ struct vthread_s {
       vvp_net_t*event;
       waitable_hooks_s*event_hooks;
       vvp_object_t event_vif;
+      std::vector<unsigned> vif_wait_path;
       bool synchronous_drive;
       uint64_t ecount;
 	/* A selected class-property event keeps its source subscriptions on the
@@ -7356,6 +7375,22 @@ bool of_STD_RANDOMIZE_LOAD(vthread_t thr, vvp_code_t code)
       return true;
 }
 
+/* Push one real model value as a binary64 real for %store/real. */
+bool of_STD_RANDOMIZE_LOAD_REAL(vthread_t thr, vvp_code_t code)
+{
+      unsigned idx = code->number;
+      uint64_t bits = 0;
+      if (idx < thr->std_randomize_results.size()) {
+	    const vvp_vector4_t&v = thr->std_randomize_results[idx];
+	    for (unsigned b = 0 ; b < 64 && b < v.size() ; b += 1)
+		  if (v.value(b) == BIT4_1) bits |= UINT64_C(1) << b;
+      }
+      double value = 0.0;
+      memcpy(&value, &bits, sizeof(value));
+      thr->push_real(value);
+      return true;
+}
+
 /*
  * %constraint_mode N
  *
@@ -7940,13 +7975,13 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  * CREATION, from the next value of its creator's own generator, forming a
  * tree rooted at the design itself:
  *
- *   - A root/static thread (a module-level initial/always/final process,
- *     created directly by the compiled .vvp's fixed sequence of `.thread'
- *     directives -- see compile_thread()) is seeded from the next value of
- *     design_root_rng_next_() below, in that same fixed, deterministic
- *     order -- so re-running the same compiled design always reproduces
- *     the same root seeds (the ROADMAP's "keep init order deterministic"
- *     constraint).
+ *   - A static thread (an initial/always/final process in a module,
+ *     interface, program, or package instance) is seeded from the next
+ *     value of that instance's initialization RNG. Each initialization RNG
+ *     starts at the shared default seed (IEEE 1800-2017/2023 18.14.1), so
+ *     corresponding static processes in two instances of the same module
+ *     get the same seed. Static threads in one instance draw in the fixed
+ *     order of the compiled `.thread' directives.
  *   - A thread created by a real `fork ... join/join_any/join_none' branch
  *     (do_fork_() with child_is_process true, i.e. %fork/p) is seeded from
  *     the next value of its parent's *logical process* generator.
@@ -7976,7 +8011,9 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  * draws are unaffected by one another; an unrelated object/thread created
  * by a DIFFERENT creator never touches that sequence at all.
  */
-static uint64_t design_root_rng_state_ = 0x9E3779B97F4A7C15ull;
+static const uint64_t design_root_rng_default_ = 0x9E3779B97F4A7C15ull;
+static uint64_t design_root_rng_seed_state_ = design_root_rng_default_;
+static std::map<__vpiScope*, uint64_t> initialization_rng_states_;
 
 bool vthread_init_design_root_seed()
 {
@@ -8027,19 +8064,42 @@ bool vthread_init_design_root_seed()
 	    z = (z ^ (z >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
 	    z = (z ^ (z >> 27)) * UINT64_C(0x94D049BB133111EB);
 	    z ^= z >> 31;
-	    design_root_rng_state_ = z ? z : UINT64_C(0x9E3779B97F4A7C15);
+	    design_root_rng_seed_state_ = z ? z : design_root_rng_default_;
       }
+      initialization_rng_states_.clear();
       status = SEED_READY;
       return true;
 }
 
-static uint32_t design_root_rng_next_()
+static __vpiScope* initialization_rng_scope_(__vpiScope* scope)
 {
-      uint64_t x = design_root_rng_state_;
+      for (__vpiScope* cur = scope ; cur ; cur = cur->scope) {
+	    switch (cur->get_type_code()) {
+		case vpiModule:
+		case vpiInterface:
+		case vpiProgram:
+		case vpiPackage:
+		  return cur;
+		default:
+		  break;
+	    }
+      }
+      return scope;
+}
+
+static uint32_t design_root_rng_next_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      std::map<__vpiScope*, uint64_t>::iterator it =
+	    initialization_rng_states_.find(owner);
+      if (it == initialization_rng_states_.end())
+	    it = initialization_rng_states_.emplace(
+		  owner, design_root_rng_seed_state_).first;
+      uint64_t x = it->second;
       x ^= x >> 12;
       x ^= x << 25;
       x ^= x >> 27;
-      design_root_rng_state_ = x;
+      it->second = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
 }
 
@@ -9632,7 +9692,18 @@ static bool covgrp_cross_parse_select_(const std::string&ir,
 		  std::stringstream leaf(token);
 		  std::string field;
 		  while (std::getline(leaf, field, ',')) fields.push_back(field);
-	  if (fields[0] == "Q") {
+	  if (fields[0] == "K") {
+		uint64_t dim = 0, value = 0;
+		if (fields.size() != 3
+		    || !covgrp_cross_parse_u64_(fields[1], dim)
+		    || !covgrp_cross_parse_u64_(fields[2], value)
+		    || dim >= n_dims)
+		      return false;
+		op.op = 'K';
+		op.dim = (unsigned)dim;
+		op.required = value;
+		depth += 1;
+	  } else if (fields[0] == "Q") {
 		uint64_t prop = 0, required = 0, all = 0;
 		if (fields.size() != 4 + (size_t)n_dims
 		    || !covgrp_cross_parse_u64_(fields[1], prop)
@@ -9943,6 +10014,17 @@ static bool covgrp_cross_eval_select_(
 		  stack.push_back(choice.term_idx == op.term
 			&& covgrp_cross_choice_overlap_(choice, dyn_states,
 							 op.ranges));
+	    } else if (op.op == 'K') {
+		  if (op.dim >= state.dimensions.size()
+		      || op.dim >= tuple.size()
+		      || tuple[op.dim] >= state.dimensions[op.dim].size())
+			return false;
+		  const covgrp_cross_choice_t& choice =
+			state.dimensions[op.dim][tuple[op.dim]];
+		  std::vector<std::pair<uint64_t,uint64_t>> singleton(1,
+				std::make_pair(op.required, op.required));
+		  stack.push_back(covgrp_cross_choice_overlap_(choice,
+				dyn_states, singleton));
 	    } else if (op.op == 'Q') {
 		  auto prop = set_values.find(op.prop);
 		  auto count = prop == set_values.end()
@@ -10163,7 +10245,8 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 	    std::vector<const covgrp_cross_select_op_t*> ops;
 	    for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins)
 		  for (const covgrp_cross_select_op_t&op : bin.select)
-			if (op.op == 'L' && op.dim == dim) ops.push_back(&op);
+			if ((op.op == 'L' || op.op == 'K') && op.dim == dim)
+			      ops.push_back(&op);
 	    for (unsigned ci = 0; ci < state.dimensions[dim].size(); ci += 1) {
 		  const covgrp_cross_choice_t&choice = state.dimensions[dim][ci];
 		  if (choice.spans.empty()) {
@@ -10172,7 +10255,8 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  }
 		  bool referenced = false;
 		  for (const covgrp_cross_select_op_t*op : ops)
-			if (op->term == choice.term_idx) referenced = true;
+			if (op->op == 'K'
+			    || op->term == choice.term_idx) referenced = true;
 		  if (!referenced) {
 			classes[dim].push_back({ci, choice.spans[0].first,
 			      (uint64_t)covgrp_cross_span_count_(choice.spans)});
@@ -10185,6 +10269,12 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			  // constant between the ranges' endpoints.
 			std::set<uint64_t> cuts;
 			for (const covgrp_cross_select_op_t*op : ops) {
+			      if (op->op == 'K') {
+				    cuts.insert(op->required);
+				    if (op->required != UINT64_MAX)
+					  cuts.insert(op->required + 1);
+				    continue;
+			      }
 			      if (op->term != choice.term_idx) continue;
 			      for (const auto&range : op->ranges) {
 				    cuts.insert(range.first);
@@ -10220,10 +10310,19 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			      }
 			      probe.logical_idx = id;
 			      std::vector<bool> mask;
-			      for (const covgrp_cross_select_op_t*op : ops)
-				    mask.push_back(op->term == choice.term_idx
-					  && covgrp_cross_choice_overlap_(probe,
-						dyn_states, op->ranges));
+			      for (const covgrp_cross_select_op_t*op : ops) {
+				    if (op->op == 'K') {
+					  std::vector<std::pair<uint64_t,uint64_t>> one(
+						1, std::make_pair(op->required,
+								  op->required));
+					  mask.push_back(covgrp_cross_choice_overlap_(
+						probe, dyn_states, one));
+				    } else {
+					  mask.push_back(op->term == choice.term_idx
+						&& covgrp_cross_choice_overlap_(probe,
+							dyn_states, op->ranges));
+				    }
+			      }
 			      if (!classes[dim].empty() && mask == prev_mask
 				  && classes[dim].back().choice == ci
 				  && classes[dim].back().rep
@@ -11369,9 +11468,9 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 					  dynamic_vals[ci], &dynamic_wide[ci]))
 			 source_error = true;
 	     } else if (!actual_defn->covgrp_sample_ir(ci).empty()) {
-		   if (!actual_defn->covgrp_eval_sample_ir(
+		   if (!actual_defn->covgrp_eval_sample_wide_ir(
 			     cobj, actual_defn->covgrp_sample_ir(ci),
-			     dynamic_vals[ci])) {
+			     dynamic_vals[ci], dynamic_wide[ci])) {
 		     fprintf(stderr, "vvp: covergroup extension coverpoint %u source expression could not be evaluated for base-handle sample()\n",
 			     ci);
 		     source_error = true;
@@ -11386,6 +11485,15 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 		   uint64_t guard_value = 0;
 		   if (read_parent_value(guardprop, false, guard_value, nullptr))
 			 dynamic_guards[ci] = (guard_value & 1) ? 1 : 0;
+	     } else if (!actual_defn->covgrp_guard_ir(ci).empty()) {
+		   uint64_t guard_value = 0;
+		   vvp_vector4_t guard_wide;
+		   if (actual_defn->covgrp_eval_sample_wide_ir(
+			 cobj, actual_defn->covgrp_guard_ir(ci),
+			 guard_value, guard_wide))
+		     dynamic_guards[ci] = (guard_value & 1) ? 1 : 0;
+		   else
+		     dynamic_guards[ci] = 0;
 	     } else if (ci < ncp) {
 		   dynamic_guards[ci] = guards[ci];
 	     }
@@ -12998,8 +13106,8 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->wt_context = 0;
       thr->rd_context = 0;
 	// R3 (IEEE 1800-2017 18.13.1): every thread is seeded from the moment
-	// it exists. This is the ROOT default -- the design-root RNG, drawn
-	// in the same fixed order .thread directives always execute in (see
+	// it exists. A static process draws this seed from the initialization
+	// RNG of its module/interface/program/package instance (see
 	// design_root_rng_next_() for the full rationale). A real forked
 	// process (do_fork_ with child_is_process true) overwrites this
 	// right after with a seed derived from its parent instead; every
@@ -13010,7 +13118,7 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->rng_state = 0;
       thr->rng_seeded = false;
       if (seed_process_rng)
-            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_());
+            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
 
       thr->i_am_joining  = 0;
       thr->i_am_detached = 0;
@@ -13523,6 +13631,8 @@ void vthread_cancel_event_wait(vthread_t thr)
       if (!thr)
             return;
 
+      vif_wait_unregister_(thr);
+
       if (thr->event_expr_observer) {
             cancel_event_expr_observer_(thr);
             return;
@@ -13743,7 +13853,10 @@ void vthread_mark_program_init(vthread_t thr)
 
 static inline bool schedule_assign_is_reactive_(vthread_t thr)
 {
-      return thr && thr->is_reactive_process;
+      if (!thr) return false;
+      const bool reactive = thr->is_reactive_process || thr->synchronous_drive;
+      thr->synchronous_drive = false;
+      return reactive;
 }
 
 void vthread_mark_final(vthread_t thr)
@@ -14423,6 +14536,7 @@ void vthread_schedule_list(vthread_t thr)
       for (std::vector<vthread_t>::iterator item = claimed.begin();
            item != claimed.end(); ++item) {
             vthread_t cur = *item;
+            vif_wait_unregister_(cur);
             vvp_object::cancel_mutation_waiter(cur);
             cur->event_wait_link = 0;
             cur->wait_next = 0;
@@ -15949,12 +16063,12 @@ bool of_ASSIGN_AR(vthread_t thr, vvp_code_t cp)
       long adr = thr->words[3].w_int;
       unsigned delay = cp->bit_idx[0];
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar");
 	    if (array)
-		  schedule_assign_array_word(array, adr, value, delay,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, delay, reactive);
       }
 
       return true;
@@ -15969,13 +16083,13 @@ bool of_ASSIGN_ARD(vthread_t thr, vvp_code_t cp)
 {
       long adr = thr->words[3].w_int;
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar/d");
 	    if (array)
-		  schedule_assign_array_word(array, adr, value, delay,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, delay, reactive);
       }
 
       return true;
@@ -15992,17 +16106,17 @@ bool of_ASSIGN_ARE(vthread_t thr, vvp_code_t cp)
 {
       long adr = thr->words[3].w_int;
       double value = thr->pop_real();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       if (adr >= 0) {
 	    vvp_array_t array = resolve_runtime_array_(cp, "%assign/ar/e");
 	    if (!array)
 		  return true;
 	    if (thr->ecount == 0) {
-		  schedule_assign_array_word(array, adr, value, 0,
-					     thr->is_reactive_process);
+		  schedule_assign_array_word(array, adr, value, 0, reactive);
 	    } else {
 		  schedule_evctl(array, adr, value, thr->event,
-		                 thr->ecount, thr->is_reactive_process);
+		                 thr->ecount, reactive);
 	    }
       }
 
@@ -16017,9 +16131,9 @@ bool of_ASSIGN_VEC4(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned delay = cp->bit_idx[0];
       const vvp_vector4_t&val = thr->peek_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
-      schedule_assign_vector(ptr, 0, 0, val, delay,
-			     thr->is_reactive_process);
+      schedule_assign_vector(ptr, 0, 0, val, delay, reactive);
       thr->pop_vec4(1);
       return true;
 }
@@ -16084,6 +16198,7 @@ bool of_ASSIGN_VEC4_A_D(vthread_t thr, vvp_code_t cp)
       int off_idx = cp->bit_idx[0];
       int del_idx = cp->bit_idx[1];
       int adr_idx = 3;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t  off = off_idx ? thr->words[off_idx].w_int : 0;
       vvp_time64_t del = del_idx? thr->words[del_idx].w_uint : 0;
@@ -16105,7 +16220,7 @@ bool of_ASSIGN_VEC4_A_D(vthread_t thr, vvp_code_t cp)
 	    return true;
 
 	  schedule_assign_array_word(array, (unsigned)adr, off, val, del,
-				 schedule_assign_is_reactive_(thr));
+				 reactive);
 
       return true;
 }
@@ -16117,6 +16232,7 @@ bool of_ASSIGN_VEC4_A_E(vthread_t thr, vvp_code_t cp)
 {
       int off_idx = cp->bit_idx[0];
       int adr_idx = 3;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t  off = off_idx ? thr->words[off_idx].w_int : 0;
       int64_t  adr = thr->words[adr_idx].w_int;
@@ -16138,10 +16254,10 @@ bool of_ASSIGN_VEC4_A_E(vthread_t thr, vvp_code_t cp)
 
       if (thr->ecount == 0) {
 	    schedule_assign_array_word(array, (unsigned)adr, off, val, 0,
-				       schedule_assign_is_reactive_(thr));
+				       reactive);
       } else {
 	    schedule_evctl(array, (unsigned)adr, val, off,
-			   thr->event, thr->ecount, schedule_assign_is_reactive_(thr));
+			   thr->event, thr->ecount, reactive);
       }
 
       return true;
@@ -16156,6 +16272,7 @@ bool of_ASSIGN_VEC4_OFF_D(vthread_t thr, vvp_code_t cp)
       unsigned off_index = cp->bit_idx[0];
       unsigned del_index = cp->bit_idx[1];
       vvp_vector4_t val = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t off = thr->words[off_index].w_int;
       vvp_time64_t del = thr->words[del_index].w_uint;
@@ -16171,7 +16288,7 @@ bool of_ASSIGN_VEC4_OFF_D(vthread_t thr, vvp_code_t cp)
 	    return true;
 
       schedule_assign_vector(ptr, off, sig->value_size(), val, del,
-			     schedule_assign_is_reactive_(thr));
+			     reactive);
       return true;
 }
 
@@ -16183,6 +16300,7 @@ bool of_ASSIGN_VEC4_OFF_E(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned off_index = cp->bit_idx[0];
       vvp_vector4_t val = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       int64_t off = thr->words[off_index].w_int;
 
@@ -16198,10 +16316,10 @@ bool of_ASSIGN_VEC4_OFF_E(vthread_t thr, vvp_code_t cp)
 
       if (thr->ecount == 0) {
 	    schedule_assign_vector(ptr, off, sig->value_size(), val, 0,
-				   schedule_assign_is_reactive_(thr));
+				   reactive);
       } else {
 	    schedule_evctl(ptr, val, off, sig->value_size(), thr->event, thr->ecount,
-			   schedule_assign_is_reactive_(thr));
+			   reactive);
       }
 
       return true;
@@ -16215,6 +16333,7 @@ bool of_ASSIGN_VEC4D(vthread_t thr, vvp_code_t cp)
       vvp_net_ptr_t ptr (cp->net, 0);
       unsigned del_index = cp->bit_idx[0];
       vvp_time64_t del = thr->words[del_index].w_int;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       vvp_vector4_t value = thr->pop_vec4();
 
@@ -16222,7 +16341,7 @@ bool of_ASSIGN_VEC4D(vthread_t thr, vvp_code_t cp)
       assert(sig);
 
       schedule_assign_vector(ptr, 0, sig->value_size(), value, del,
-			     schedule_assign_is_reactive_(thr));
+			     reactive);
 
       return true;
 }
@@ -16234,16 +16353,17 @@ bool of_ASSIGN_VEC4E(vthread_t thr, vvp_code_t cp)
 {
       vvp_net_ptr_t ptr (cp->net, 0);
       vvp_vector4_t value = thr->pop_vec4();
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
       vvp_signal_value*sig = vvp_fil_signal_value(cp->net->fil);
       assert(sig);
 
       if (thr->ecount == 0) {
 	    schedule_assign_vector(ptr, 0, sig->value_size(), value, 0,
-				   schedule_assign_is_reactive_(thr));
+				   reactive);
       } else {
 	    schedule_evctl(ptr, value, 0, sig->value_size(), thr->event, thr->ecount,
-			   schedule_assign_is_reactive_(thr));
+			   reactive);
       }
 
       return true;
@@ -16259,7 +16379,7 @@ bool of_ASSIGN_WR(vthread_t thr, vvp_code_t cp)
       unsigned delay = cp->bit_idx[0];
       double value = thr->pop_real();
       schedule_assign_real_handle(cp->handle, value, delay,
-                                  thr->is_reactive_process);
+                                  schedule_assign_is_reactive_(thr));
 
       return true;
 }
@@ -16269,7 +16389,7 @@ bool of_ASSIGN_WRD(vthread_t thr, vvp_code_t cp)
       vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
       double value = thr->pop_real();
       schedule_assign_real_handle(cp->handle, value, delay,
-                                  thr->is_reactive_process);
+                                  schedule_assign_is_reactive_(thr));
 
       return true;
 }
@@ -16279,13 +16399,13 @@ bool of_ASSIGN_WRE(vthread_t thr, vvp_code_t cp)
       assert(thr->event != 0);
       double value = thr->pop_real();
       __vpiHandle*tmp = cp->handle;
+      const bool reactive = schedule_assign_is_reactive_(thr);
 
 	// If the count is zero then just put the value.
       if (thr->ecount == 0) {
-	    schedule_assign_real_handle(tmp, value, 0, thr->is_reactive_process);
+	    schedule_assign_real_handle(tmp, value, 0, reactive);
       } else {
-	    schedule_evctl(tmp, value, thr->event, thr->ecount,
-	                   thr->is_reactive_process);
+	    schedule_evctl(tmp, value, thr->event, thr->ecount, reactive);
       }
 
       thr->event = 0;
@@ -30889,6 +31009,22 @@ bool of_STREAM_RANGE_MARK(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+bool of_STREAM_RANGE_ADD(vthread_t thr, vvp_code_t cp)
+{
+      stream_with_desc_t desc;
+      stream_with_plan_t plan;
+      if (!parse_stream_with_desc_(thr, cp->text, desc))
+	    return true;
+      if (!make_stream_with_plan_(thr, cp, desc, plan, false))
+	    return true;
+      unsigned total_reg = (unsigned)desc.aux1;
+      if (total_reg >= vthread_s::WORDS_COUNT)
+	    return true;
+      thr->words[total_reg].w_int +=
+	    (int64_t)(plan.count * desc.elem_width);
+      return true;
+}
+
 bool of_STREAM_FLATTEN_VEC_WITH(vthread_t thr, vvp_code_t cp)
 {
       stream_with_desc_t desc;
@@ -31384,6 +31520,7 @@ static vvp_vector4_t inverse_stream_blocks_(const vvp_vector4_t&value,
 /*
  * %stream/unpack/l <slice>, <tw>   (stream operator <<)
  * %stream/unpack/r <slice>, <tw>   (stream operator >>)
+ * %stream/unpack/l/reg <slice>, <total-reg>
  *
  * Unpack side (11.4.14.3): pop the source stream; when <tw> is
  * nonzero the target consumes the left-most <tw> bits (a source with
@@ -31391,14 +31528,12 @@ static vvp_vector4_t inverse_stream_blocks_(const vvp_vector4_t&value,
  * the pack block re-ordering ("the streaming operators perform the
  * reverse operation").  Push the result.
  */
-static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
+static vvp_vector4_t stream_unpack_adjust_(vthread_t thr, vvp_vector4_t val,
+					   unsigned slice, unsigned tw,
+					   bool reverse)
 {
       static bool warned_stream_too_small = false;
 
-      unsigned slice = cp->bit_idx[0];
-      unsigned tw    = cp->bit_idx[1];
-
-      vvp_vector4_t val = thr->pop_vec4();
       unsigned w = val.size();
 
       if (tw > 0 && w != tw) {
@@ -31421,16 +31556,35 @@ static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
 		  // Consume from the left (most significant) end.
 		  val = val.subvalue(w - tw, tw);
 	    }
-	    w = val.size();
       }
 
-      thr->push_vec4(reverse ? inverse_stream_blocks_(val, slice) : val);
+      return reverse ? inverse_stream_blocks_(val, slice) : val;
+}
+
+static bool do_stream_unpack(vthread_t thr, vvp_code_t cp, bool reverse)
+{
+      unsigned slice = cp->bit_idx[0];
+      unsigned tw    = cp->bit_idx[1];
+      vvp_vector4_t val = thr->pop_vec4();
+      thr->push_vec4(stream_unpack_adjust_(thr, val, slice, tw, reverse));
       return true;
 }
 
 bool of_STREAM_UNPACK_L(vthread_t thr, vvp_code_t cp)
 {
       return do_stream_unpack(thr, cp, true);
+}
+
+bool of_STREAM_UNPACK_L_REG(vthread_t thr, vvp_code_t cp)
+{
+      unsigned slice = cp->bit_idx[0];
+      unsigned reg = cp->bit_idx[1];
+      int64_t total = reg < vthread_s::WORDS_COUNT ? thr->words[reg].w_int : 0;
+      unsigned tw = total <= 0 ? 0
+	    : total > UINT_MAX ? UINT_MAX : (unsigned)total;
+      vvp_vector4_t val = thr->pop_vec4();
+      thr->push_vec4(stream_unpack_adjust_(thr, val, slice, tw, true));
+      return true;
 }
 
 bool of_STREAM_UNPACK_R(vthread_t thr, vvp_code_t cp)
@@ -37982,6 +38136,7 @@ bool of_STORE_OBJ(vthread_t thr, vvp_code_t cp)
                                      ensure_write_context_(thr, "store-obj-root"));
       }
 
+      vif_wait_notify_net_(cp->net);
       return true;
 }
 
@@ -38263,6 +38418,7 @@ bool of_STORE_PROP_OBJ(vthread_t thr, vvp_code_t cp)
       }
       else
 	    vif_base->set_object(pid, val, idx);
+      vif_wait_notify_prop_(obj.peek<vvp_object>(), (unsigned)pid);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
                                   thr->peek_object_root(0), "store-prop-obj");
 
@@ -39270,10 +39426,21 @@ bool of_STORE_QDAR_V(vthread_t thr, vvp_code_t cp)
 /* The call owns two captured operands: the immediate container and the
  * full-width index. The handle itself is shared by executions of the call,
  * so type queries use only declaration metadata. */
+template <class ASSOC, class T>
+static bool assoc_positional_get_(vvp_assoc_base*base, bool string_key,
+                                  const std::string&skey,
+                                  const vvp_vector4_t&vkey, T&value)
+{
+      ASSOC*assoc = dynamic_cast<ASSOC*>(base);
+      if (!assoc) return false;
+      return string_key ? assoc->get(skey, value) : assoc->get(vkey, value);
+}
+
 class vpi_positional_element : public __vpiHandle {
     public:
       enum flag_t { SIGNED = 1, TWO_STATE = 2, INDEX_SIGNED = 4,
-		    QUEUE = 8, BARE_QUEUE = 16 };
+		    QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32,
+		    KEY_STRING = 64 };
 
       vpi_positional_element(unsigned object_depth, unsigned index_depth,
 			     int type, unsigned width, unsigned flags,
@@ -39298,8 +39465,15 @@ class vpi_positional_element : public __vpiHandle {
 
     private:
       bool resolve_(vvp_object_t&recv, unsigned&index, bool writing) const;
+      bool resolve_assoc_(vvp_object_t&recv, vvp_vector4_t&vec_key,
+			  std::string&str_key, bool writing) const;
       template <typename T, typename Q>
       void store_(vvp_object_t recv, unsigned index, const T&value) const;
+      template <typename T>
+      void store_assoc_(vvp_object_t recv, const vvp_vector4_t&vec_key,
+			const std::string&str_key,
+			vvp_assoc_element_ref::kind_t kind,
+			const T&value) const;
 
       const unsigned object_depth_, index_depth_;
       const int type_;
@@ -39353,8 +39527,87 @@ bool vpi_positional_element::resolve_(vvp_object_t&recv, unsigned&index,
       return true;
 }
 
+bool vpi_positional_element::resolve_assoc_(vvp_object_t&recv,
+					    vvp_vector4_t&vec_key,
+					    std::string&str_key,
+					    bool) const
+{
+      vthread_t thr = vpip_current_vthread;
+      if (vpi_mode_flag != VPI_MODE_CALLTF || !thr || !vpip_cur_task)
+	    return false;
+      if (object_depth_ >= vpip_cur_task->object_stack
+	  || object_depth_ >= thr->object_stack_size()) {
+	    cerr << thr->get_fileline()
+		 << "Error: malformed positional VPI element stack operands." << endl;
+	    vpip_set_error(vpiError, "malformed positional VPI element stack operands");
+	    vpip_set_return_value(1);
+	    return false;
+      }
+      if (flags_ & KEY_STRING) {
+	    if (index_depth_ >= vpip_cur_task->string_stack
+		|| index_depth_ >= thr->str_stack_size()) {
+		  cerr << thr->get_fileline()
+		       << "Error: malformed positional VPI element stack operands."
+		       << endl;
+		  vpip_set_error(vpiError,
+				 "malformed positional VPI element stack operands");
+		  vpip_set_return_value(1);
+		  return false;
+	    }
+	    str_key = thr->peek_str(index_depth_);
+      } else {
+	    if (index_depth_ >= vpip_cur_task->vec4_stack
+		|| index_depth_ >= thr->vec4_stack_size()
+		|| !thr->peek_vec4(index_depth_).size()) {
+		  cerr << thr->get_fileline()
+		       << "Error: malformed positional VPI element stack operands."
+		       << endl;
+		  vpip_set_error(vpiError,
+				 "malformed positional VPI element stack operands");
+		  vpip_set_return_value(1);
+		  return false;
+	    }
+	    vec_key = thr->peek_vec4(index_depth_);
+      }
+      recv = thr->peek_object(object_depth_);
+      return true;
+}
+
 void vpi_positional_element::vpi_get_value(p_vpi_value val)
 {
+      if (flags_ & ASSOC) {
+	    vvp_object_t recv;
+	    vvp_vector4_t vec_key;
+	    std::string str_key;
+	    vvp_assoc_base*assoc = resolve_assoc_(recv, vec_key, str_key, false)
+		  ? recv.peek<vvp_assoc_base>() : 0;
+	    const bool string_key = (flags_ & KEY_STRING) != 0;
+	    if (type_ == vpiRealVar) {
+		  double value = 0.0;
+		  if (assoc)
+			assoc_positional_get_<vvp_assoc_real>(
+			      assoc, string_key, str_key, vec_key, value);
+		  vpip_real_get_value(value, val);
+	    } else if (type_ == vpiStringVar) {
+		  string value;
+		  if (assoc)
+			assoc_positional_get_<vvp_assoc_string>(
+			      assoc, string_key, str_key, vec_key, value);
+		  vpip_string_get_value(value, val);
+	    } else {
+		  vvp_vector4_t value(width_, (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
+		  bool found = assoc
+			&& assoc_positional_get_<vvp_assoc_vec4>(
+			      assoc, string_key, str_key, vec_key, value);
+		  if (!found || value.size() != width_)
+			value = vvp_vector4_t(width_,
+					      (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
+		  else if (flags_ & TWO_STATE)
+			value.cast2();
+		  vpip_vec4_get_value(value, width_, flags_ & SIGNED, val);
+	    }
+	    return;
+      }
       vvp_object_t recv;
       unsigned index;
       vvp_darray*array = resolve_(recv, index, false) ? recv.peek<vvp_darray>() : 0;
@@ -39434,11 +39687,54 @@ void vpi_positional_element::store_(vvp_object_t recv, unsigned index,
       }
 }
 
+template <typename T>
+void vpi_positional_element::store_assoc_(vvp_object_t recv,
+					   const vvp_vector4_t&vec_key,
+					   const std::string&str_key,
+					   vvp_assoc_element_ref::kind_t kind,
+					   const T&value) const
+{
+      vvp_assoc_base*assoc = recv.peek<vvp_assoc_base>();
+      if (!assoc) return;
+      vvp_object_t ref = (flags_ & KEY_STRING)
+	    ? assoc->capture_element_ref(str_key, kind, width_)
+	    : assoc->capture_element_ref(vec_key, kind, width_);
+      if (vvp_assoc_element_ref*cell = ref.peek<vvp_assoc_element_ref>())
+	    cell->set_value(value);
+}
+
 vpiHandle vpi_positional_element::vpi_put_value(p_vpi_value val, int flags)
 {
+      if (flags != vpiNoDelay)
+	    return 0;
+      if (flags_ & ASSOC) {
+	    vvp_object_t recv;
+	    vvp_vector4_t vec_key;
+	    std::string str_key;
+	    if (!resolve_assoc_(recv, vec_key, str_key, true))
+		  return 0;
+	    if (type_ == vpiRealVar) {
+		  if (vpip_real_put_format_ok(val))
+			store_assoc_(recv, vec_key, str_key,
+				     vvp_assoc_element_ref::ELEM_REAL,
+				     real_from_vpi_value(val));
+	    } else if (type_ == vpiStringVar) {
+		  if (val->format == vpiStringVal && val->value.str)
+			store_assoc_(recv, vec_key, str_key,
+				     vvp_assoc_element_ref::ELEM_STRING,
+				     string(val->value.str));
+	    } else {
+		  vvp_vector4_t value = vec4_from_vpi_value(val, width_);
+		  if (flags_ & TWO_STATE)
+			value.cast2();
+		  store_assoc_(recv, vec_key, str_key,
+			       vvp_assoc_element_ref::ELEM_VEC4, value);
+	    }
+	    return 0;
+      }
       vvp_object_t recv;
       unsigned index;
-      if (flags != vpiNoDelay || !resolve_(recv, index, true))
+      if (!resolve_(recv, index, true))
 	    return 0;
       if (type_ == vpiRealVar) {
 	    if (vpip_real_put_format_ok(val))
@@ -39460,8 +39756,13 @@ vpiHandle vpip_make_positional_element(uint64_t object_depth, uint64_t index_dep
 				       uint64_t flags, uint64_t capacity)
 {
       if (object_depth > UINT_MAX || index_depth > UINT_MAX || width > INT_MAX
-	  || flags > 31 || (!(flags & vpi_positional_element::QUEUE)
-			    && (capacity || (flags & vpi_positional_element::BARE_QUEUE))))
+	  || flags > 127
+	  || ((flags & vpi_positional_element::ASSOC)
+	      && (flags & vpi_positional_element::QUEUE))
+	  || ((flags & vpi_positional_element::KEY_STRING)
+	      && !(flags & vpi_positional_element::ASSOC))
+	  || (!(flags & vpi_positional_element::QUEUE)
+	      && (capacity || (flags & vpi_positional_element::BARE_QUEUE))))
 	    return 0;
       switch (type) {
 	  case vpiRealVar:
@@ -41056,6 +41357,162 @@ bool of_WAIT_FORK(vthread_t thr, vvp_code_t)
       return false;
 }
 
+static void vif_wait_unregister_(vthread_t thr)
+{
+      if (!thr) return;
+      vif_wait_watchers_.erase(thr);
+}
+
+static vvp_object_t vif_wait_resolve_(vif_wait_watch_s&w)
+{
+      vvp_object_t root = w.root_obj;
+      if (w.root_net) {
+            vvp_fun_signal_object*fun = signal_object_fun_(w.root_net);
+            if (fun) root = fun->get_object();
+      }
+      if (w.path.empty()) return root;
+      std::vector<std::pair<vvp_object_t,unsigned> >deps;
+      vvp_object_t cur = root;
+      for (size_t idx = 0 ; idx < w.path.size() ; idx += 1) {
+            if (cur.test_nil() || !cur.peek<vvp_object>())
+                  return vvp_object_t();
+            unsigned pid = w.path[idx];
+            deps.push_back(std::make_pair(cur, pid));
+            vvp_object_t next;
+            if (vvp_cobject*cobj = cur.peek<vvp_cobject>())
+                  cobj->get_object(pid, next, 0);
+            else if (vvp_vinterface*vif = cur.peek<vvp_vinterface>())
+                  vif->get_object(pid, next, 0);
+            else
+                  return vvp_object_t();
+            cur = next;
+      }
+      w.prop_deps.swap(deps);
+      return cur;
+}
+
+static void vif_wait_retarget_(vif_wait_watch_s&w)
+{
+      vthread_t thr = w.thr;
+      if (!thr || !thr->waiting_for_event) return;
+      vvp_object_t target = vif_wait_resolve_(w);
+      vvp_vinterface*vif = target.peek<vvp_vinterface>();
+      if (!vif) return;
+      if (w.mode == 0) {
+            vvp_fun_anyedge_sa*edge = w.word == UINT_MAX
+                  ? vif->get_anyedge_functor(w.member)
+                  : vif->get_anyedge_functor(w.member, w.word);
+            if (!edge || edge == w.anyedge) {
+                  w.current_vif_obj = target;
+                  return;
+            }
+            unlink_event_wait_only_(thr);
+            thr->waiting_for_event = 1;
+            thr->wait_next = edge->add_waiting_thread(thr);
+            w.anyedge = edge;
+            w.edge = 0;
+      } else {
+            vvp_fun_edge_sa*edge = 0;
+            if (w.mode == 1)
+                  edge = w.word == UINT_MAX
+                        ? vif->get_posedge_functor(w.member)
+                        : vif->get_posedge_functor(w.member, w.word);
+            else
+                  edge = w.word == UINT_MAX
+                        ? vif->get_negedge_functor(w.member)
+                        : vif->get_negedge_functor(w.member, w.word);
+            if (!edge || edge == w.edge) {
+                  w.current_vif_obj = target;
+                  return;
+            }
+            unlink_event_wait_only_(thr);
+            thr->waiting_for_event = 1;
+            thr->wait_next = edge->add_waiting_thread(thr);
+            w.edge = edge;
+            w.anyedge = 0;
+      }
+      w.current_vif_obj = target;
+}
+
+static void vif_wait_notify_net_(vvp_net_t*net)
+{
+      for (std::map<vthread_t, vif_wait_watch_s>::iterator cur =
+                 vif_wait_watchers_.begin();
+           cur != vif_wait_watchers_.end(); ++cur) {
+            if (cur->second.root_net == net)
+                  vif_wait_retarget_(cur->second);
+      }
+}
+
+static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid)
+{
+      if (!receiver) return;
+      for (std::map<vthread_t, vif_wait_watch_s>::iterator cur =
+                 vif_wait_watchers_.begin();
+           cur != vif_wait_watchers_.end(); ++cur) {
+            vif_wait_watch_s&w = cur->second;
+            bool match = false;
+            for (size_t idx = 0 ; idx < w.prop_deps.size() ; idx += 1) {
+                  if (w.prop_deps[idx].first.peek<vvp_object>() == receiver
+                      && w.prop_deps[idx].second == pid) {
+                        match = true;
+                        break;
+                  }
+            }
+            if (match) vif_wait_retarget_(w);
+      }
+}
+
+static void vif_wait_track_(vthread_t thr, const vvp_object_t&obj,
+                            vvp_net_t*root_net, const vvp_object_t&root_obj,
+                            int mode, unsigned member, unsigned word)
+{
+      std::vector<unsigned> path;
+      path.swap(thr->vif_wait_path);
+      if (!root_net && path.empty()) return;
+      if (!path.empty() && root_obj.test_nil()) return;
+      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+      if (!vif) return;
+
+      vif_wait_watch_s w;
+      w.thr = thr;
+      w.root_net = root_net;
+      w.root_obj = root_obj;
+      w.path.swap(path);
+      w.current_vif_obj = obj;
+      w.member = member;
+      w.word = word;
+      w.mode = mode;
+      w.edge = 0;
+      w.anyedge = 0;
+      if (mode == 0)
+            w.anyedge = word == UINT_MAX
+                  ? vif->get_anyedge_functor(member)
+                  : vif->get_anyedge_functor(member, word);
+      else if (mode == 1)
+            w.edge = word == UINT_MAX
+                  ? vif->get_posedge_functor(member)
+                  : vif->get_posedge_functor(member, word);
+      else
+            w.edge = word == UINT_MAX
+                  ? vif->get_negedge_functor(member)
+                  : vif->get_negedge_functor(member, word);
+      if (!w.path.empty()) (void)vif_wait_resolve_(w);
+      vif_wait_watchers_[thr] = w;
+}
+
+bool of_WAIT_VIF_PATH_CLEAR(vthread_t thr, vvp_code_t)
+{
+      thr->vif_wait_path.clear();
+      return true;
+}
+
+bool of_WAIT_VIF_PATH_PROP(vthread_t thr, vvp_code_t cp)
+{
+      thr->vif_wait_path.push_back((unsigned)cp->number);
+      return true;
+}
+
 /*
  * %wait/vif/posedge <M>
  * Pop a vvp_vinterface object from the object stack (loaded by
@@ -41083,115 +41540,78 @@ static bool wait_vif_runtime_fatal_(const char*opcode)
       return false;
 }
 
-bool of_WAIT_VIF_POSEDGE(vthread_t thr, vvp_code_t cp)
+static bool wait_vif_single_(vthread_t thr, vvp_code_t cp, int mode,
+                             bool array_word, const char*opcode)
 {
+      if (thr->object_stack_size() < 1) {
+            fprintf(stderr, "vvp: malformed %s object stack underflow; "
+                    "wait ignored.\n", opcode);
+            return true;
+      }
+      vvp_net_t*root_net = thr->peek_object_source_net(0);
+      vvp_object_t root_obj = thr->peek_object_root(0);
       vvp_object_t obj;
       thr->pop_object(obj);
       vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/posedge");
-
-      vvp_fun_edge_sa*edge = vif->get_posedge_functor(cp->number);
+      unsigned member = (unsigned)cp->number;
+      unsigned word = array_word ? cp->bit_idx[0] : UINT_MAX;
+      if (!vif || (array_word && !vif->has_array_word(member, word))) {
+            if (!array_word)
+                  return wait_vif_runtime_fatal_(opcode);
+            fprintf(stderr, "vvp: malformed %s virtual-interface member "
+                    "or word; wait ignored.\n", opcode);
+            return true;
+      }
 
       thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
+      if (mode == 0) {
+            vvp_fun_anyedge_sa*edge = array_word
+                  ? vif->get_anyedge_functor(member, word)
+                  : vif->get_anyedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      } else if (mode == 1) {
+            vvp_fun_edge_sa*edge = array_word
+                  ? vif->get_posedge_functor(member, word)
+                  : vif->get_posedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      } else {
+            vvp_fun_edge_sa*edge = array_word
+                  ? vif->get_negedge_functor(member, word)
+                  : vif->get_negedge_functor(member);
+            thr->wait_next = edge->add_waiting_thread(thr);
+      }
+      vif_wait_track_(thr, obj, root_net, root_obj, mode, member, word);
       return false;
+}
+
+bool of_WAIT_VIF_POSEDGE(vthread_t thr, vvp_code_t cp)
+{
+      return wait_vif_single_(thr, cp, 1, false, "%wait/vif/posedge");
 }
 
 bool of_WAIT_VIF_POSEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/posedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/posedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_edge_sa*edge = vif->get_posedge_functor(cp->number,
-						       cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 1, true, "%wait/vif/posedge/i");
 }
 
 bool of_WAIT_VIF_NEGEDGE(vthread_t thr, vvp_code_t cp)
 {
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/negedge");
-
-      vvp_fun_edge_sa*edge = vif->get_negedge_functor(cp->number);
-
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 2, false, "%wait/vif/negedge");
 }
 
 bool of_WAIT_VIF_NEGEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/negedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/negedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_edge_sa*edge = vif->get_negedge_functor(cp->number,
-						       cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 2, true, "%wait/vif/negedge/i");
 }
 
 bool of_WAIT_VIF_ANYEDGE(vthread_t thr, vvp_code_t cp)
 {
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif)
-            return wait_vif_runtime_fatal_("%wait/vif/anyedge");
-
-      vvp_fun_anyedge_sa*edge = vif->get_anyedge_functor(cp->number);
-
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 0, false, "%wait/vif/anyedge");
 }
 
 bool of_WAIT_VIF_ANYEDGE_I(vthread_t thr, vvp_code_t cp)
 {
-      if (thr->object_stack_size() < 1) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/anyedge/i object stack "
-		    "underflow; wait ignored.\n");
-	    return true;
-      }
-      vvp_object_t obj;
-      thr->pop_object(obj);
-      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
-      if (!vif || !vif->has_array_word(cp->number, cp->bit_idx[0])) {
-	    fprintf(stderr, "vvp: malformed %%wait/vif/anyedge/i virtual-interface "
-		    "member or word; wait ignored.\n");
-	    return true;
-      }
-      vvp_fun_anyedge_sa*edge = vif->get_anyedge_functor(cp->number,
-							 cp->bit_idx[0]);
-      thr->waiting_for_event = 1;
-      thr->wait_next = edge->add_waiting_thread(thr);
-      return false;
+      return wait_vif_single_(thr, cp, 0, true, "%wait/vif/anyedge/i");
 }
 
 /* %wait/vif/anyedge/multi <count>

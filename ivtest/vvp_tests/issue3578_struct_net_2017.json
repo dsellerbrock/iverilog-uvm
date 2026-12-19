@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3578_struct_net.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue3578_struct_net_2017"],
+  "vpi-sources": ["vpi/issue3578_struct_net.c"],
+  "output-contains": ["VPI STRUCT NET PASS", "PASSED"]
+}

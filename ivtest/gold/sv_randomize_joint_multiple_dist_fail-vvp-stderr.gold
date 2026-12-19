@@ -1,4 +1,3 @@
-ERROR: global constraint sampling failed: a random-dependent dist weight requires a single distribution in its component.
 Warning: dist weight exceeds the exact-sampling UINT_MAX boundary; using the weighted-soft fallback (further similar warnings suppressed).
 ERROR: global constraint sampling failed: joint dist requires an unconditional hard distribution with ground items.
 ERROR: global constraint sampling failed: a coupled distribution cannot be sampled exactly.

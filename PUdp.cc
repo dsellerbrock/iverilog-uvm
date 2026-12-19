@@ -20,7 +20,8 @@
 # include  "PUdp.h"
 
 PUdp::PUdp(perm_string n, unsigned nports)
-: ports(nports), sequential(false), initial(verinum::Vx), name_(n)
+: ports(nports), sequential(false), initial(verinum::Vx), name_(n),
+  library(), cell(n)
 {
 }
 

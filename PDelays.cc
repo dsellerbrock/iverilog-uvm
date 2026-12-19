@@ -206,17 +206,17 @@ void PDelays::eval_delays(Design*des, NetScope*scope,
 
       if (delay_[0]) {
 	    rise_time = calculate_val(des, scope, delay_[0]);
-	    if (mode != EXPRESSIONS)
+	    if (mode != EXPRESSIONS && mode != CONTINUOUS_ASSIGN_SAMPLED)
 		  rise_time = make_delay_nets(des, scope, rise_time, mode);
 
 	    if (delay_[1]) {
 		  fall_time = calculate_val(des, scope, delay_[1]);
-		  if (mode != EXPRESSIONS)
+		  if (mode != EXPRESSIONS && mode != CONTINUOUS_ASSIGN_SAMPLED)
 			fall_time = make_delay_nets(des, scope, fall_time, mode);
 
 		  if (delay_[2]) {
 			decay_time = calculate_val(des, scope, delay_[2]);
-			if (mode != EXPRESSIONS)
+			if (mode != EXPRESSIONS && mode != CONTINUOUS_ASSIGN_SAMPLED)
 			      decay_time = make_delay_nets(des, scope,
 			                                   decay_time, mode);
 
@@ -234,5 +234,26 @@ void PDelays::eval_delays(Design*des, NetScope*scope,
 	    rise_time = 0;
 	    fall_time = 0;
 	    decay_time = 0;
+      }
+
+      if (mode == CONTINUOUS_ASSIGN_SAMPLED) {
+	    bool member = is_struct_delay_member(
+		  dynamic_cast<const NetEProperty*>(rise_time))
+	      || is_struct_delay_member(dynamic_cast<const NetEProperty*>(fall_time))
+	      || is_struct_delay_member(dynamic_cast<const NetEProperty*>(decay_time));
+	    if (member) {
+		  NetExpr*new_rise = rise_time
+			? make_delay_nets(des, scope, rise_time, CONTINUOUS_ASSIGN) : 0;
+		  NetExpr*new_fall = fall_time == rise_time ? new_rise
+			: fall_time ? make_delay_nets(des, scope, fall_time,
+					      CONTINUOUS_ASSIGN) : 0;
+		  NetExpr*new_decay = decay_time == rise_time ? new_rise
+			: decay_time == fall_time ? new_fall
+			: decay_time ? make_delay_nets(des, scope, decay_time,
+					      CONTINUOUS_ASSIGN) : 0;
+		  rise_time = new_rise;
+		  fall_time = new_fall;
+		  decay_time = new_decay;
+	    }
       }
 }

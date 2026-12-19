@@ -71,6 +71,8 @@ EXTERN_C_START
 #define vpiEnumVar          617
 #define vpiStructVar        618
 #define vpiUnionVar         619
+#define vpiStructNet        683
+#define vpiUnionNet         525
 #define vpiBitVar           620
 #define vpiPackedArrayVar   623
 #define vpiArrayVar         vpiRegArray
@@ -102,6 +104,9 @@ EXTERN_C_START
 #define vpiPropertyInst     660
 #define vpiSequenceInst     664
 #define vpiSequenceDecl     661
+/* A formal argument of a sequence declaration (IEEE 1800-2017 37.51,
+ * 1800-2023 37.53). */
+#define vpiSeqFormalDecl    679
 #define vpiCoverCount       665
 #define vpiCoverTypeCount   666
 /* IEEE 1800-2017 37.49 / 1800-2023 37.51: a concurrent property
@@ -161,11 +166,14 @@ EXTERN_C_START
 /********* One-to-One ***********/
 #define vpiExtends          677
 #define vpiBaseTypespec     703
+#define vpiElemTypespec     704
 /* IEEE 1800 Annex M: VPI iteration over explicitly declared typedefs. */
 #define vpiTypedef          725
 /* IEEE 1800 Annex M: package objects imported into the current scope. */
 #define vpiImport           726
 #define vpiDerivedClasses   727
+#define vpiSequenceTypespec 696
+#define vpiEventTypespec    698
 #define vpiIntegerTypespec  635
 #define vpiLongIntTypespec  625
 #define vpiByteTypespec     627

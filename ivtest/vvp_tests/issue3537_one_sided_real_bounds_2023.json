@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3537_one_sided_real_bounds.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3537_one_sided_real_bounds"],
+  "gold": "issue3537_one_sided_real_bounds"
+}

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4156_inline_unsafe_2017.v",
+  "iverilog-args": ["-g2017", "-gcommercial-unsafe", "-s", "issue4156_inline_unsafe"],
+  "gold": "issue4156_inline_unsafe"
+}

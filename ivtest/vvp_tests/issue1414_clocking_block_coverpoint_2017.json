@@ -1,6 +1,6 @@
 {
-  "type": "CE",
+  "type": "normal",
   "source": "issue1414_clocking_block_coverpoint.v",
   "iverilog-args": ["-g2017", "-s", "test"],
-  "gold": "issue1414_clocking_block_coverpoint_2017"
+  "output-contains": ["ISSUE1414_CLOCKING_BLOCK_COVERPOINT_PASS"]
 }

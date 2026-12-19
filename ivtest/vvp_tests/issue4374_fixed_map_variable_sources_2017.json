@@ -1,0 +1,8 @@
+{
+    "type": "normal",
+    "source": "issue4374_fixed_map_variable_sources_2017.v",
+    "iverilog-args": [
+        "-g2017"
+    ],
+    "gold": "issue4374_fixed_map_variable_sources"
+}

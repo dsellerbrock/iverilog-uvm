@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3502_assign_time0_event.sv",
+  "iverilog-args": ["-g2023", "-s", "tb"],
+  "output-contains": ["PASSED"]
+}

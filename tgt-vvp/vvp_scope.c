@@ -781,7 +781,10 @@ static int type_has_vartype_(ivl_type_t type)
          struct/union typespec for an array of class handles. */
       return type && ivl_type_base(type) != IVL_VT_CLASS
           && (ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
-              ivl_type_typedef_vpi_type(type) == vpiTimeTypespec);
+              ivl_type_typedef_vpi_type(type) == vpiTimeTypespec ||
+              (ivl_type_packed_dimensions(type) > 1
+               && (ivl_type_base(type) == IVL_VT_LOGIC
+                   || ivl_type_base(type) == IVL_VT_BOOL)));
 }
 
 static void note_signal_vartype_rec_(ivl_signal_t sig, ivl_type_t type,
@@ -987,23 +990,23 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 	    return width;
       }
 
-	/* Any other packed type is a vector; several packed dimensions
-	   collapse to one (IEEE 1800-2023 21.7.5). */
-      switch (ivl_type_packed_dimensions(type)) {
-	  case 0:
-	    snprintf(tmp, sizeof tmp, "0:0");
-	    break;
-	  case 1:
-	    snprintf(tmp, sizeof tmp, "%d:%d", ivl_type_packed_msb(type, 0),
-	             ivl_type_packed_lsb(type, 0));
-	    break;
-	  default:
-	    snprintf(tmp, sizeof tmp, "%u:0", ivl_type_packed_width(type) - 1);
-	    break;
-      }
+	/* Any other packed type is a vector. Preserve each declared packed
+	   dimension so vpiElemTypespec can remove the leftmost range. */
       vartype_put_(buf, ivl_type_base(type) == IVL_VT_BOOL ? "B" : "V");
       if (ivl_type_signed(type)) vartype_put_(buf, "s");
-      vartype_put_(buf, tmp);
+      { unsigned dims = ivl_type_packed_dimensions(type);
+	if (dims == 0) {
+	      vartype_put_(buf, "0:0");
+	} else {
+	      for (unsigned idx = 0; idx < dims; idx += 1) {
+		    if (idx) vartype_put_(buf, "|");
+		    snprintf(tmp, sizeof tmp, "%d:%d",
+			     ivl_type_packed_msb(type, idx),
+			     ivl_type_packed_lsb(type, idx));
+		    vartype_put_(buf, tmp);
+	      }
+	}
+      }
       return ivl_type_packed_width(type);
 }
 
@@ -1975,10 +1978,15 @@ static void draw_logic_delay(ivl_net_logic_t lptr)
       ivl_drive_t str0 = ivl_logic_drive0(lptr);
       ivl_drive_t str1 = ivl_logic_drive1(lptr);
       int strength = str0 != IVL_DR_STRONG || str1 != IVL_DR_STRONG;
-      draw_delay_with_suffix(lptr, delay_wid, 0, rise_exp, fall_exp, decay_exp,
-                             ivl_logic_delay_is_per_bit(lptr),
-                             ivl_logic_delay_is_whole_vector(lptr),
-                             strength ? "/delay" : "");
+      const char*output_suffix = strength ? "/delay" : "";
+      if (ivl_logic_type(lptr) == IVL_LO_BUFZ
+	  && ivl_logic_attr(lptr, "_ivl_sample_contassign_delay"))
+	    draw_sampled_delay(lptr, delay_wid, output_suffix);
+      else
+	    draw_delay_with_suffix(lptr, delay_wid, 0, rise_exp, fall_exp, decay_exp,
+				   ivl_logic_delay_is_per_bit(lptr),
+				   ivl_logic_delay_is_whole_vector(lptr),
+				   output_suffix);
       if (strength)
             fprintf(vvp_out, "L_%p .functor DRIVE_INIT %u [%d %d], L_%p/delay;\n",
                     lptr, delay_wid, str0, str1, lptr);
@@ -4561,12 +4569,40 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       }
 
 	/* Sequence declarations owned by this scope, for VPI. */
+      { struct vartype_buf_s seq_type_buf = { 0, 0, 0 };
       for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
 	    const char*name = ivl_scope_sequence_decl_name(net, idx);
-	    if (name && *name)
+	    if (name && *name) {
 		  fprintf(vvp_out, " .vpi_seq_decl \"%s\";\n",
 			  vvp_mangle_name(name));
+		  for (unsigned formal = 0
+				; formal < ivl_scope_sequence_decl_formal_count(net, idx)
+				; formal += 1) {
+			const char*fname =
+			      ivl_scope_sequence_decl_formal_name(net, idx, formal);
+			int kind = ivl_scope_sequence_decl_formal_kind(net, idx, formal);
+			ivl_type_t ftype = ivl_scope_sequence_decl_formal_type(net, idx, formal);
+			if (!fname || !*fname) continue;
+			int fdir = ivl_scope_sequence_decl_formal_local_input(
+			      net, idx, formal) ? vpiInput : vpiNoDirection;
+			fprintf(vvp_out,
+				  " .vpi_seq_formal_decl \"%s\" %d;\n",
+				  vvp_mangle_name(fname), fdir);
+			if (kind == 1 && ftype) {
+			      seq_type_buf.len = 0;
+			      vartype_put_(&seq_type_buf, "");
+			      if (vartype_spec_(&seq_type_buf, ftype, true))
+				    fprintf(vvp_out,
+					      " .vpi_seq_formal_type 1 \"%s\";\n",
+					      seq_type_buf.text);
+			} else if (kind == 2 || kind == 3) {
+			      fprintf(vvp_out,
+				    " .vpi_seq_formal_type %d \"\";\n", kind);
+			}
+		  }
+	    }
       }
+      free(seq_type_buf.text); }
 
 	/* M12: modport declarations of an interface, for VPI —
 	   M12-6 appends each port as "name" direction pairs. */
@@ -4843,6 +4879,13 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			break;
 		  }
 	    }
+
+	    ivl_type_t decl_type = ivl_parameter_declared_type(par);
+	    param_type_buf.len = 0;
+	    vartype_put_(&param_type_buf, "");
+	    if (decl_type && vartype_spec_(&param_type_buf, decl_type, true))
+		  fprintf(vvp_out, " .vpi_param_vartype P_%p, \"%s\";\n",
+			  par, param_type_buf.text);
       }
       free(param_type_buf.text);
 

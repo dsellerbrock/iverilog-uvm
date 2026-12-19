@@ -811,6 +811,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%static/save/vec4", of_STATIC_SAVE_VEC4, 1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%std/randomize/load",of_STD_RANDOMIZE_LOAD,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%std/randomize/load/obj",of_STD_RANDOMIZE_LOAD_OBJ,1,{OA_NUMBER,OA_NONE,OA_NONE} },
+      { "%std/randomize/load/real",of_STD_RANDOMIZE_LOAD_REAL,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%std/randomize/queue/with",of_STD_RANDOMIZE_QUEUE_WITH,3,{OA_STRING,OA_BIT1,OA_BIT2} },
       { "%std/randomize/with",of_STD_RANDOMIZE_WITH,3,{OA_STRING,OA_BIT1,OA_BIT2} },
       { "%store/arr/dar", of_STORE_ARR_DAR, 2,{OA_ARR_PTR, OA_BIT1, OA_NONE} },
@@ -906,6 +907,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%stream/flatten/str", of_STREAM_FLATTEN_STR, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%stream/flatten/vec/with", of_STREAM_FLATTEN_VEC_WITH, 3, {OA_STRING, OA_BIT1, OA_BIT2} },
       { "%stream/pad/min",  of_STREAM_PAD_MIN,  1, {OA_NUMBER, OA_NONE, OA_NONE} },
+      { "%stream/range/add", of_STREAM_RANGE_ADD, 3, {OA_STRING, OA_BIT1, OA_BIT2} },
       { "%stream/range/mark",of_STREAM_RANGE_MARK,2,{OA_BIT1, OA_BIT2, OA_NONE} },
       { "%stream/split/rem",of_STREAM_SPLIT_REM,1, {OA_NUMBER, OA_NONE, OA_NONE} },
       { "%stream/store/fixed/down",of_STREAM_STORE_FIXED_DOWN,3,{OA_ARR_PTR,OA_BIT1,OA_BIT2} },
@@ -925,6 +927,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%stream/to/queue/with",of_STREAM_TO_QUEUE_WITH,3,{OA_STRING, OA_BIT1, OA_BIT2} },
       { "%stream/to/struct", of_STREAM_TO_STRUCT, 2, {OA_STREAM_STRUCT_STRING, OA_VPI_PTR2, OA_NONE} },
       { "%stream/unpack/l", of_STREAM_UNPACK_L, 2, {OA_BIT1,   OA_BIT2,  OA_NONE} },
+      { "%stream/unpack/l/reg", of_STREAM_UNPACK_L_REG, 2, {OA_BIT1, OA_BIT2, OA_NONE} },
       { "%stream/unpack/r", of_STREAM_UNPACK_R, 2, {OA_BIT1,   OA_BIT2,  OA_NONE} },
       { "%sub",    of_SUB,    0,  {OA_NONE,     OA_NONE,     OA_NONE} },
       { "%sub/wr", of_SUB_WR, 0,  {OA_NONE,     OA_NONE,     OA_NONE} },
@@ -977,6 +980,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%wait/vif/multi",of_WAIT_VIF_MULTI,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/negedge",of_WAIT_VIF_NEGEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/negedge/i",of_WAIT_VIF_NEGEDGE_I,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
+      { "%wait/vif/path/clear",of_WAIT_VIF_PATH_CLEAR,0,{OA_NONE,OA_NONE, OA_NONE} },
+      { "%wait/vif/path/prop",of_WAIT_VIF_PATH_PROP,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/posedge",of_WAIT_VIF_POSEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/vif/posedge/i",of_WAIT_VIF_POSEDGE_I,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
       { "%weak/deref",of_WEAK_DEREF,0,{OA_NONE,  OA_NONE,     OA_NONE} },
@@ -3016,9 +3021,10 @@ void compile_delay(char*label, unsigned width,
 		   bool whole_vector)
 {
       vvp_net_t*net = new vvp_net_t;
-      vvp_fun_delay*obj = new vvp_fun_delay(net, width, *delay, per_bit,
-					   whole_vector);
+            vvp_fun_delay*obj = new vvp_fun_delay(net, width, *delay, per_bit,
+						   whole_vector);
       net->fun = obj;
+      vpip_attach_contassign_delay(obj);
 
       delete delay;
 
@@ -3035,9 +3041,10 @@ void compile_delay(char*label, unsigned width,
       vvp_delay_t stub (0, 0, 0);
       if (ignore_decay) stub.set_ignore_decay();
       vvp_net_t*net = new vvp_net_t;
-      vvp_fun_delay*obj = new vvp_fun_delay(net, width, stub, per_bit,
-					   whole_vector, true);
+            vvp_fun_delay*obj = new vvp_fun_delay(net, width, stub, per_bit,
+						   whole_vector, true);
       net->fun = obj;
+      vpip_attach_contassign_delay(obj);
 
       inputs_connect(net, argc, argv);
       free(argv);
@@ -3113,6 +3120,7 @@ void compile_member_delay(char*label, uint64_t width, uint64_t whole,
       vvp_net_t*net = new vvp_net_t;
       auto*fun = new vvp_fun_delay(net, width, delay, false, whole, true);
       net->fun = fun;
+      vpip_attach_contassign_delay(fun);
       input_connect(net, 0, input);
       for (unsigned idx = 0; idx < 3; idx += 1) {
 	    const auto&arg = operands[idx];
@@ -3125,6 +3133,55 @@ void compile_member_delay(char*label, uint64_t width, uint64_t whole,
 	    }
       }
       define_functor_symbol(label, net);
+      free(label);
+}
+
+void compile_delay_expr(char*label, uint64_t width, uint64_t whole_vector,
+			struct symb_s input, struct delay_expr_operand_s*operands)
+{
+      const unsigned count = operands[2].kind ? 3 : 2;
+      __vpiScope*scope = vpip_peek_current_scope();
+      bool valid = scope && width <= UINT_MAX && whole_vector <= 1;
+      bool dynamic = false;
+      vvp_delay_expr_t exprs[3] = {};
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    const delay_expr_operand_s&op = operands[idx];
+	    if (!op.label) {
+		  exprs[idx].ticks = op.ticks;
+		  continue;
+	    }
+	    __vpiScope*expr_scope = 0;
+	    if ((op.kind != 'v' && op.kind != 'r')
+		|| !compile_lookup_code_scope(op.label, &exprs[idx].code,
+					      &expr_scope, true)
+		|| expr_scope != scope) {
+		  fprintf(stderr, "%s:%u: invalid .delay/e operand %s\n",
+			  yypath, yyline, op.label);
+		  valid = false;
+	    }
+	    exprs[idx].real = op.kind == 'r';
+	    for (unsigned prev = 0; prev < idx; prev += 1)
+		  if (exprs[prev].code == exprs[idx].code
+		      && exprs[prev].real != exprs[idx].real)
+			valid = false;
+	    free(op.label);
+	    dynamic = true;
+      }
+
+      if (valid && dynamic) {
+	    vvp_net_t*net = new vvp_net_t;
+	        vvp_fun_delay*fun = new vvp_fun_delay(net, width, vvp_delay_t(0, 0),
+						 false, whole_vector);
+    net->fun = fun;
+    vpip_attach_contassign_delay(fun);
+    fun->set_delay_exprs(scope, exprs, count);
+	    input_connect(net, 0, input.text);
+	    define_functor_symbol(label, net);
+      } else {
+	    fprintf(stderr, "%s:%u: invalid .delay/e record\n", yypath, yyline);
+	    compile_errors += 1;
+	    free(input.text);
+      }
       free(label);
 }
 
@@ -3467,7 +3524,8 @@ struct trireg_feedback_resolv_s : public resolv_list_s {
 };
 
 void compile_trireg(char*label, unsigned wid, unsigned charge, unsigned mode,
-		    vvp_time64_t decay, unsigned argc, struct symb_s*argv)
+		    vvp_time64_t decay, vvp_time64_t rise, vvp_time64_t fall,
+		    unsigned argc, struct symb_s*argv)
 {
       unsigned need = 1 + ((mode & 2) ? 1 : 0) + ((mode & 4) ? 1 : 0);
       if (argc != need || wid == 0 || mode > 7 || (mode & 3) == 3
@@ -3481,7 +3539,7 @@ void compile_trireg(char*label, unsigned wid, unsigned charge, unsigned mode,
 
       vvp_net_t*net = new vvp_net_t;
       net->fun = new vvp_fun_trireg(net, wid, charge, (mode & 3) != 0, decay,
-				    (mode & 4) != 0);
+				    rise, fall, (mode & 4) != 0);
       define_functor_symbol(label, net);
 
       unsigned arg = 0;

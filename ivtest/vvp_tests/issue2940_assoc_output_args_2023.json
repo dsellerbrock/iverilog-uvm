@@ -1,0 +1,7 @@
+{
+  "type": "normal",
+  "source": "issue2940_assoc_output_args.sv",
+  "iverilog-args": ["-g2023", "-s", "issue2940_assoc_output_args"],
+  "vvp-args-extended": ["+A=66", "+N=67", "+S=2", "+CA=66", "+CN=68", "+CS=3"],
+  "output-contains": ["PASSED"]
+}

@@ -120,15 +120,9 @@ module main;
   initial begin
     item.srandom(32'h4241444d);
     item.child.srandom(32'h42414443);
-    root_state = item.get_randstate();
-    child_state = item.child.get_randstate();
-    if (item.randomize()) $fatal(1, "rand-dependent weight admitted");
-    if (item.value != 1 || item.child.value != 1 || item.weight != 0
-        || item.posts != 0)
-      $fatal(1, "failed multiple dist changed object state");
-    if (item.get_randstate() != root_state
-        || item.child.get_randstate() != child_state)
-      $fatal(1, "failed multiple dist changed RNG state");
+    if (!item.randomize() || item.value != item.child.value
+        || item.posts != 1)
+      $fatal(1, "rand-dependent weight in coupled distributions rejected");
 
     cap.srandom(32'h43415052);
     cap.child.srandom(32'h43415043);

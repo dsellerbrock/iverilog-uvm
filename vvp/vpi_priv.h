@@ -272,6 +272,8 @@ extern vpiHandle vpip_iterate_interconnect_indices(vpiHandle obj);
 
 /* Build runtime handles for built-in scalar and packed vector typespecs. */
 extern vpiHandle vpip_make_builtin_typespec(int type_code);
+extern vpiHandle vpip_parse_vartype_text(const char* text, unsigned* width,
+						 bool* missing);
 extern vpiHandle vpip_make_vector_typespec(int type_code, int left, int right,
                                            bool signed_flag);
 
@@ -496,6 +498,8 @@ extern PLI_INT32 vpip_assertion_exact_control(PLI_INT32 operation,
 extern PLI_INT32 vpip_assertion_sys_control(PLI_INT32 operation,
 					    vpiHandle scope);
 extern PLI_INT32 vpip_assertion_enable_control(vpiHandle assertion, bool enable);
+extern PLI_INT32 vpip_assertion_lock_control(PLI_INT32 operation,
+					     vpiHandle assertion);
 /* IEEE 1800-2023 16.14.6 procedural concurrent assertions: a pending
    instance sits on the deferred assertion queue with this bit in its source
    id; the rest is the front end's procedural assertion id. The bit sits
@@ -636,7 +640,7 @@ extern void vpip_cancel_deferred_assertion(unsigned long source_id,
 extern void vpip_deferred_assertion_report(unsigned long source_id,
 					   PLI_INT32 reason,
 					   vpiHandle scope);
-extern PLI_INT32 vpip_reset_deferred_assertion(vpiHandle assertion);
+extern PLI_INT32 vpip_reset_assertion(vpiHandle assertion);
 /* IEEE 1800-2023 39.5.2 vpiAssertionEnableStep/DisableStep for the attempt
    of `assertion' that starts at *start. Returns 1 when the call applies. */
 extern PLI_INT32 vpip_assertion_step_control(vpiHandle assertion,
@@ -1076,6 +1080,7 @@ struct __vpiInterModPathDelay : public __vpiDelayDevice {
 };
 
 extern void vpip_index_intermodpath(__vpiInterModPathDelay*device);
+extern void vpip_attach_contassign_delay(class vvp_fun_delay*fun);
 
 /*
  * The Function is used to create the vpiHandle

@@ -31,6 +31,7 @@ class Module;
 class NetScope;
 class PExpr;
 class PGModule;
+class PUdp;
 
 /*
  * A config declaration (IEEE 1800 33.4): the rules that select the library
@@ -101,6 +102,7 @@ extern PExpr* pform_config_localparam_value(const pform_name_t&name);
 
 /* The cells that can be bound, by library and cell name. */
 extern void config_add_cell(Module*mod);
+extern void config_add_primitive(PUdp*udp);
 
 /*
  * 33.5.4: turn the configs that are selected (by -s, or by being in the
@@ -118,7 +120,7 @@ extern int config_select_roots(std::list<perm_string>&roots);
 extern void config_root_scope(Design*des, NetScope*scope, const Module*mod,
 			      std::map<perm_string,PExpr*>&replace);
 extern bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
-			perm_string type, Module*&mod);
+			perm_string type, Module*&mod, PUdp*&udp);
   /* Says where a config looked for the cell of an instance left unbound. */
 extern void config_explain_unbound(const PGModule*inst, const NetScope*sc);
 extern void config_instance_scope(Design*des, const PGModule*inst,

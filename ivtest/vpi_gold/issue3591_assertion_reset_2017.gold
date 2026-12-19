@@ -1,0 +1,8 @@
+Compiling vpi/issue3591_assertion_reset.c...
+Making issue3591_assertion_reset_2017.vpi from  issue3591_assertion_reset.o...
+rc=1
+FAIL_ACTION t=35
+cb_fail=1 cb_succ=0
+fail_action=1
+PASSED
+./ivltests/issue3591_assertion_reset.sv:22: $finish called at 40 (1ns)

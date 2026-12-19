@@ -113,6 +113,28 @@ void check_package_unit_value(Design*des, const LineInfo&loc,
 			       binding.path_head.back().name);
 }
 
+bool report_package_unit_value(const LineInfo&loc,
+				      perm_string package, perm_string name)
+{
+      /* A checker body or a property expression can be elaborated more
+	 than once for one source reference. Report each reference once,
+	 like check_package_unit_subroutine_call() does, so the diagnostic
+	 count follows the source and not the elaboration count. */
+      static set<string> reported;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << name << '\x1f' << package;
+      if (!reported.insert(key.str()).second)
+	    return false;
+
+      // IEEE 1800-2017/2023 26.2. The binding survives in both modes so
+      // callers can continue elaborating with the actual value.
+      cerr << loc.get_fileline()
+	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	   << "Package `" << package << "' refers to compilation-unit value `"
+	   << name << "' (IEEE 1800-2017/2023 26.2)." << endl;
+      return true;
+}
+
 void check_package_unit_value(Design*des, const LineInfo&loc,
 			      const NetScope*use_scope,
 			      const NetScope*def_scope, perm_string name)
@@ -124,23 +146,8 @@ void check_package_unit_value(Design*des, const LineInfo&loc,
       if (package.nil())
 	    return;
 
-      /* A checker body or a property expression can be elaborated more
-	 than once for one source reference. Report each reference once,
-	 like check_package_unit_subroutine_call() does, so the diagnostic
-	 count follows the source and not the elaboration count. */
-      static set<string> reported;
-      ostringstream key;
-      key << loc.get_fileline() << '\x1f' << name << '\x1f' << package;
-      if (!reported.insert(key.str()).second)
-	    return;
-
-      // IEEE 1800-2017/2023 26.2. The binding survives in both modes so
-      // callers can continue elaborating with the actual value.
-      cerr << loc.get_fileline()
-	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
-	   << "Package `" << package << "' refers to compilation-unit value `"
-	   << name << "' (IEEE 1800-2017/2023 26.2)." << endl;
-      if (!gn_commercial_unsafe_flag)
+      if (report_package_unit_value(loc, package, name)
+	  && !gn_commercial_unsafe_flag)
 	    des->errors += 1;
 }
 
@@ -157,12 +164,46 @@ void check_package_unit_subroutine_call(Design*des, const LineInfo&loc,
 	    return;
 
       // IEEE 1800-2017/2023 26.2. Report once even if the source call is
-      // elaborated in several specializations. Keep the selected binding.
+      // elaborated in several specializations or let expansions. Keep the
+      // selected binding.
+      static set<string> reported_sources;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << callee->basename()
+          << '\x1f' << package;
+      if (!reported_sources.insert(key.str()).second) {
+            reported = true;
+            return;
+      }
       reported = true;
+
       cerr << loc.get_fileline()
 	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
 	   << "Package `" << package << "' calls compilation-unit subroutine `"
 	   << callee->basename() << "' (IEEE 1800-2017/2023 26.2)." << endl;
+      if (!gn_commercial_unsafe_flag)
+	    des->errors += 1;
+}
+
+void check_package_unit_let(Design*des, const LineInfo&loc,
+				   const NetScope*use_scope,
+				   perm_string name)
+{
+      perm_string package = enclosing_package_name_(use_scope);
+      if (package.nil())
+	    return;
+
+      // Report once per source reference even when a let is declared once
+      // and expanded at several use sites.
+      static set<string> reported;
+      ostringstream key;
+      key << loc.get_fileline() << '\x1f' << name << '\x1f' << package;
+      if (!reported.insert(key.str()).second)
+	    return;
+
+      cerr << loc.get_fileline()
+	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	   << "Package `" << package << "' refers to compilation-unit let `"
+	   << name << "' (IEEE 1800-2017/2023 26.2)." << endl;
       if (!gn_commercial_unsafe_flag)
 	    des->errors += 1;
 }

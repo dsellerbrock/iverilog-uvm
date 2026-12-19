@@ -252,7 +252,8 @@ class vvp_fun_trireg : public vvp_net_fun_t {
 
     public:
       vvp_fun_trireg(vvp_net_t*net, unsigned wid, unsigned charge,
-		     bool has_decay, vvp_time64_t decay, bool has_feedback);
+		     bool has_decay, vvp_time64_t decay,
+		     vvp_time64_t rise, vvp_time64_t fall, bool has_feedback);
       ~vvp_fun_trireg() override;
 
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
@@ -263,15 +264,22 @@ class vvp_fun_trireg : public vvp_net_fun_t {
 
 	// Called by the decay event: BITS are (bit, generation) pairs.
       void decay(const std::vector<std::pair<unsigned,unsigned> >&bits);
+	// Called by a delayed driver transition event.
+      void drive(unsigned bit, unsigned gen, const vvp_scalar_t&val);
 
     private:
       void update_();
+      vvp_time64_t drive_delay_(const vvp_scalar_t&from,
+				const vvp_scalar_t&to) const;
+      void drive_(unsigned idx, const vvp_scalar_t&to);
 
       vvp_net_t*net_;
       unsigned wid_;
       unsigned charge_;
       bool has_decay_;
       vvp_time64_t decay_;
+      vvp_time64_t rise_, fall_;
+      bool has_delays_;
       bool has_feedback_;
 	// Scale factors for a decay time that arrives on port 2.
       vvp_time64_t round_, scale_;
@@ -284,6 +292,11 @@ class vvp_fun_trireg : public vvp_net_fun_t {
 	// changes whenever that stops, so a pending decay can tell.
       std::vector<bool> hold_;
       std::vector<unsigned> gen_;
+	// Per bit delayed driver state. The generation and pending flag cancel
+	// an older transition when a newer raw driver value arrives.
+      std::vector<unsigned> drive_gen_;
+      std::vector<bool> drive_pending_;
+      std::vector<vvp_scalar_t> drive_target_;
 };
 
 #endif /* IVL_resolv_H */

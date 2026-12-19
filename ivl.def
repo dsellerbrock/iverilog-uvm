@@ -248,6 +248,7 @@ ivl_nexus_ptr_sig
 ivl_nexus_ptr_switch
 
 ivl_parameter_assign_expr
+ivl_parameter_declared_type
 ivl_parameter_default_expr
 ivl_parameter_basename
 ivl_parameter_expr
@@ -367,6 +368,11 @@ ivl_scope_modport_port_name
 ivl_scope_modport_port_dir
 ivl_scope_sequence_decls
 ivl_scope_sequence_decl_name
+ivl_scope_sequence_decl_formal_count
+ivl_scope_sequence_decl_formal_name
+ivl_scope_sequence_decl_formal_kind
+ivl_scope_sequence_decl_formal_type
+ivl_scope_sequence_decl_formal_local_input
 ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn

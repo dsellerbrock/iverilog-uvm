@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3565_interconnect_elements.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue3565_interconnect_elements_2017"],
+  "vpi-sources": ["vpi/issue3565_interconnect_elements.c"],
+  "output-contains": ["VPI INTERCONNECT ELEMENT PASS", "PASSED"]
+}

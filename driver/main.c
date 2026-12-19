@@ -69,6 +69,7 @@ const char HELP[] =
 #include <errno.h>
 #include <dirent.h>
 #include <assert.h>
+#include <ctype.h>
 
 #include <sys/types.h>
 #ifdef HAVE_SYS_WAIT_H
@@ -1235,6 +1236,158 @@ static int valid_uvm_release(const char*name)
 static const char**libmap_list = 0;
 static unsigned libmap_count = 0;
 
+/* IEEE 1800-2017/2023 33.3.1: a library declaration may name include
+   directories after -incdir. Source files are preprocessed before the
+   compiler reads the map, so pass those directories to ivlpp here. */
+static char*libmap_join_path(const char*dir, const char*name)
+{
+      if (!name || !*name) return strdup("");
+      if (name[0] == '/' || name[0] == '\\'
+	  || (isalpha((unsigned char)name[0]) && name[1] == ':'))
+	    return strdup(name);
+      if (!dir || !*dir)
+	    return strdup(name);
+      size_t n = strlen(dir) + 1 + strlen(name) + 1;
+      char*res = malloc(n);
+      snprintf(res, n, "%s%c%s", dir, sep, name);
+      return res;
+}
+
+static char*libmap_directory(const char*path)
+{
+      const char*slash = strrchr(path, '/');
+#ifdef __MINGW32__
+      const char*bslash = strrchr(path, '\\');
+      if (!slash || (bslash && bslash > slash)) slash = bslash;
+#endif
+      if (!slash)
+	    return strdup("");
+      size_t len = slash - path;
+      if (len == 0) len = 1;
+      char*res = malloc(len + 1);
+      memcpy(res, path, len);
+      res[len] = 0;
+      return res;
+}
+
+static void scan_libmap_file(const char*path, unsigned depth);
+
+static void scan_libmap_statement(char**words, unsigned count,
+				  const char*dir, unsigned depth)
+{
+      if (!count || strcmp(words[0], "library") != 0)
+	    return;
+      for (unsigned idx = 1 ; idx < count ; idx += 1) {
+	    if (strcmp(words[idx], "-incdir") != 0)
+		  continue;
+	    for (unsigned sub = idx + 1 ; sub < count ; sub += 1) {
+		  char*inc = libmap_join_path(dir, words[sub]);
+		  if (*inc) process_include_dir(inc);
+		  free(inc);
+	    }
+	    return;
+      }
+      (void)depth;
+}
+
+static void scan_libmap_file(const char*path, unsigned depth)
+{
+      if (!path || depth > 32) return;
+      FILE*fp = fopen(path, "rb");
+      if (!fp) return;
+      if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return; }
+      long size = ftell(fp);
+      if (size < 0) { fclose(fp); return; }
+      rewind(fp);
+      char*raw = malloc((size_t)size + 1);
+      if (!raw) { fclose(fp); return; }
+      size_t got = fread(raw, 1, (size_t)size, fp);
+      fclose(fp);
+      raw[got] = 0;
+
+      size_t cap = got * 2 + 16;
+      char*clean = malloc(cap);
+      size_t out = 0;
+      int quote = 0;
+      for (size_t i = 0 ; i < got ; ) {
+	    char ch = raw[i];
+	    if (quote) {
+		  clean[out++] = ch;
+		  if (ch == '"') quote = 0;
+		  i += 1;
+		  continue;
+	    }
+	    if (ch == '"') { quote = 1; clean[out++] = ch; i += 1; continue; }
+	    if (ch == '/' && i + 1 < got && raw[i+1] == '/') {
+		  i += 2;
+		  while (i < got && raw[i] != '\n') i += 1;
+		  continue;
+	    }
+	    if (ch == '/' && i + 1 < got && raw[i+1] == '*') {
+		  i += 2;
+		  while (i + 1 < got && !(raw[i] == '*' && raw[i+1] == '/')) i += 1;
+		  if (i + 1 < got) i += 2;
+		  clean[out++] = ' ';
+		  continue;
+	    }
+	    clean[out++] = ch;
+	    i += 1;
+      }
+      clean[out] = 0;
+      free(raw);
+
+      char*dir = libmap_directory(path);
+      char**words = 0;
+      unsigned wcount = 0, wcap = 0;
+      size_t pos = 0;
+      while (pos <= out) {
+	    char ch = pos < out ? clean[pos] : ';';
+	    if (ch == 0 || ch == ';' || isspace((unsigned char)ch) || ch == ',') {
+		  pos += 1;
+		  if (ch != ';') continue;
+		  if (wcount && strcmp(words[0], "include") == 0 && wcount >= 2) {
+			char*inc = libmap_join_path(dir, words[1]);
+			scan_libmap_file(inc, depth + 1);
+			free(inc);
+		  } else {
+			scan_libmap_statement(words, wcount, dir, depth);
+		  }
+		  for (unsigned idx = 0 ; idx < wcount ; idx += 1) free(words[idx]);
+		  wcount = 0;
+		  continue;
+	    }
+	    if (wcap == wcount) {
+		  wcap = wcap ? wcap * 2 : 8;
+		  words = realloc(words, wcap * sizeof(char*));
+	    }
+	    if (ch == '"') {
+		  pos += 1;
+		  size_t begin = pos;
+		  while (pos < out && clean[pos] != '"') pos += 1;
+		  size_t len = pos - begin;
+		  words[wcount] = malloc(len + 1);
+		  memcpy(words[wcount], clean + begin, len);
+		  words[wcount][len] = 0;
+		  wcount += 1;
+		  if (pos < out) pos += 1;
+	    } else {
+		  size_t begin = pos;
+		  while (pos < out && !isspace((unsigned char)clean[pos])
+			 && clean[pos] != ';' && clean[pos] != ','
+			 && clean[pos] != '"') pos += 1;
+		  size_t len = pos - begin;
+		  words[wcount] = malloc(len + 1);
+		  memcpy(words[wcount], clean + begin, len);
+		  words[wcount][len] = 0;
+		  wcount += 1;
+	    }
+      }
+      for (unsigned idx = 0 ; idx < wcount ; idx += 1) free(words[idx]);
+      free(words);
+      free(dir);
+      free(clean);
+}
+
 static void preparse_uvm_args(int*argc, char**argv)
 {
       int rd, wr = 1;               /* argv[0] stays in place */
@@ -1865,6 +2018,10 @@ int main(int argc, char **argv)
       free(defparm_base);
       defparm_base = 0;
       defparm_size = 0;
+
+	/* A library map may add include directories for its source files. */
+      for (unsigned idx = 0 ; idx < libmap_count ; idx += 1)
+	    scan_libmap_file(libmap_list[idx], 0);
 
 	/* Finally, process all the remaining words on the command
 	   line as file names. Also accept the +incdir+ and +define+

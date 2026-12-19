@@ -213,11 +213,14 @@ void libmap_statement(const struct vlltype&loc, bool is_include,
       for (size_t idx = 1 ; idx < words.size() ; idx += 1) {
 	    const string&word = words[idx];
 	    if (word == "-incdir") {
-		    /* Syntax 33-2 allows -incdir, but the source files are
-		       preprocessed before the map is read. */
-		  map_error(where, "sorry: -incdir in a library declaration "
-			    "is not supported; use the -I command line flag.");
-		  return;
+		  /* Syntax 33-2: remaining words are include directories for
+		     this library's source files. The driver passed them to the
+		     preprocessor before the map was read. */
+		  if (idx + 1 >= words.size()) {
+			map_error(where, "a library -incdir needs a directory path.");
+			return;
+		  }
+		  break;
 	    }
 	    path_spec_t spec;
 	    spec.library = library;

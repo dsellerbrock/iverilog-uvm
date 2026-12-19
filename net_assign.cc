@@ -374,9 +374,14 @@ ivl_type_t NetAssign_::lval_type() const
 	     * index and still unwraps to the container element type. */
 	    if (const netdarray_t *darray = dynamic_cast<const netdarray_t*>(ntype))
 		  ntype = darray->element_type();
-	    else if (const netuarray_t *uarray = dynamic_cast<const netuarray_t*>(ntype))
-		  ntype = uarray->element_type();
-	    else if (const netqueue_t *queue = dynamic_cast<const netqueue_t*>(ntype))
+	    else if (const netuarray_t *uarray = dynamic_cast<const netuarray_t*>(ntype)) {
+		  const netranges_t&dims = uarray->static_dimensions();
+		  if (nest_ && member_.nil() && dims.size() > 1) {
+			netranges_t remaining(dims.begin() + 1, dims.end());
+			ntype = new netuarray_t(remaining, uarray->element_type());
+		  } else
+			ntype = uarray->element_type();
+	    } else if (const netqueue_t *queue = dynamic_cast<const netqueue_t*>(ntype))
 		  ntype = queue->element_type();
       }
 

@@ -89,6 +89,7 @@ static bool is_force_release_opcode(const char* name)
 
       struct numbv_s numbv;
       struct delay_operand_s delay_operand;
+      struct delay_expr_operand_s delay_expr_operand;
 
       struct enum_name_s enum_name;
       std::list<struct enum_name_s>*enum_namev;
@@ -117,7 +118,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_CMP_EEQ K_CMP_EQ K_CMP_EQX K_CMP_EQZ K_CMP_WEQ K_CMP_WNE
 %token K_CMP_EQ_R K_CMP_NEE K_CMP_NE K_CMP_NE_R
 %token K_CMP_GE K_CMP_GE_R K_CMP_GE_S K_CMP_GT K_CMP_GT_R K_CMP_GT_S
-%token K_CONCAT K_CONCAT8 K_DEBUG K_DELAY K_DELAY_VECTOR K_DELAY_WHOLE K_DELAY_MEMBER
+%token K_CONCAT K_CONCAT8 K_DEBUG K_DELAY K_DELAY_VECTOR K_DELAY_WHOLE K_DELAY_MEMBER K_DELAY_EXPR
 %token K_DFF_N K_DFF_N_ACLR
 %token K_DFF_N_ACLR_ASET K_DFF_N_ASET K_DFF_N_ASET_ACLR
 %token K_DFF_P K_DFF_P_ACLR K_DFF_P_ACLR_ASET K_DFF_P_ASET K_DFF_P_ASET_ACLR
@@ -128,6 +129,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_ATTRIBUTE
 %token K_VPI_ATTRIBUTE
 %token K_PARAM_TYPE
+%token K_PARAM_VARTYPE
 %token K_VIF_PROXY K_STRUCT_LEAF K_EVENT_VALID
 %token K_NET K_NET_S K_NET_R K_NET_2S K_NET_2U
 %token K_NET8 K_NET8_2S K_NET8_2U K_NET8_S
@@ -176,6 +178,8 @@ static bool is_force_release_opcode(const char* name)
 %token K_TYPEDEF
 %token K_VPI_IMPORT
 %token K_VPI_SEQ_DECL
+%token K_VPI_SEQ_FORMAL_DECL
+%token K_VPI_SEQ_FORMAL_TYPE
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_net_type
@@ -205,6 +209,7 @@ static bool is_force_release_opcode(const char* name)
 %type <numbv> numbers
 %type <numvec> delay_member_path
 %type <delay_operand> delay_operand
+%type <delay_expr_operand> delay_expr_operand delay_expr_decay_opt
 %type <text> label_opt
 %type <text> tran_desc_opt
 %type <flag> switch_user_opt
@@ -221,6 +226,7 @@ static bool is_force_release_opcode(const char* name)
 
 %destructor { delete $$; } covgrp_bin_tail delay_member_path
 %destructor { free($$.signal); delete $$.path; } delay_operand
+%destructor { free($$.label); } delay_expr_operand delay_expr_decay_opt
 
 %%
 
@@ -303,6 +309,8 @@ statement
 		{ compile_property_vartype($2, $4, $6); }
 	| K_PACKED_VARTYPE T_SYMBOL ',' T_STRING ';'
 		{ compile_packed_vartype($2, $4); }
+	| K_PARAM_VARTYPE T_SYMBOL ',' T_STRING ';'
+		{ compile_param_vartype($2, $4); }
 
 	| K_export_dpi T_STRING T_STRING T_STRING T_STRING T_STRING T_STRING ';'
 		{ compile_export_dpi($2, $3, $4, $5, $6, $7); }
@@ -461,16 +469,18 @@ statement
 		}
 
   /* The charge storage of a trireg net:
-       <label> .trireg <width>, <charge>, <mode>, <decay>, <symbols> ;
+       <label> .trireg <width>, <charge>, <mode>, <decay>, <rise>, <fall>,
+               <symbols> ;
      <charge> is the strength (1 small, 2 medium, 4 large). <mode> bit 0:
      <decay> is the charge decay time; bit 1: the decay time comes from
      a net, the symbol after the input; bit 2: the last symbol is the
-     tran island port of the net. The first symbol is the resolved
+     tran island port of the net. Constant <rise> and <fall> delays are
+     applied inside the charge storage. The first symbol is the resolved
      drivers of the net. */
 
-	| T_LABEL K_TRIREG T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' symbols ';'
-		{ struct symbv_s obj = $11;
-		  compile_trireg($1, $3, $5, $7, $9, obj.cnt, obj.vect);
+	| T_LABEL K_TRIREG T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' symbols ';'
+		{ struct symbv_s obj = $15;
+		  compile_trireg($1, $3, $5, $7, $9, $11, $13, obj.cnt, obj.vect);
 		}
 
   /* Part select statements take a single netlist input, and numbers
@@ -763,6 +773,11 @@ statement
 			   delay_operand ',' delay_operand ',' delay_operand ';'
     { struct delay_operand_s operands[] = {$9, $11, $13};
       compile_member_delay($1, $3, $5, $7.text, operands);
+    }
+ | T_LABEL K_DELAY_EXPR T_NUMBER T_NUMBER symbol ',' delay_expr_operand ','
+     delay_expr_operand delay_expr_decay_opt ';'
+    { struct delay_expr_operand_s operands[] = {$7, $9, $10};
+      compile_delay_expr($1, $3, $4, $5, operands);
     }
 
  | T_LABEL K_MODPATH T_NUMBER symbol symbol ','
@@ -1309,6 +1324,10 @@ statement
 
 	|         K_VPI_SEQ_DECL T_STRING ';'
 		{ compile_seq_decl($2); }
+	|         K_VPI_SEQ_FORMAL_DECL T_STRING T_NUMBER ';'
+		{ compile_seq_formal_decl($2, $3); }
+	|         K_VPI_SEQ_FORMAL_TYPE T_NUMBER T_STRING ';'
+		{ compile_seq_formal_type($2, $3); }
 
 	|         K_TIMESCALE T_NUMBER T_NUMBER';'
 		{ compile_timescale($2, $3); }
@@ -2187,6 +2206,22 @@ delay_member_path
 		{ $$ = new std::vector<uint64_t>{$1}; }
 	| delay_member_path ',' T_NUMBER
 		{ $$ = $1; $$->push_back($3); }
+	;
+
+delay_expr_operand
+	: T_NUMBER
+		{ $$ = {nullptr, $1, 't'}; }
+	| T_STRING symbol
+		{ $$ = {$2.text, 0, $1[0] && !$1[1] ? $1[0] : '?'};
+		  free($1);
+		}
+	;
+
+delay_expr_decay_opt
+	: %empty
+		{ $$ = {nullptr, 0, 0}; }
+	| ',' delay_expr_operand
+		{ $$ = $2; }
 	;
 
 numbers

@@ -280,6 +280,10 @@ class __vpiStringParam  : public __vpiStringConst {
       char*vpi_get_str(int code) override;
       vpiHandle vpi_handle(int code) override;
 
+	// Declared packed type of a parameter whose value is a string
+	// literal, or nil; see compile_param_vartype.
+      vpiHandle typespec = 0;
+
     private:
       __vpiScope* scope_;
       const char*basename_;
@@ -345,6 +349,10 @@ vpiHandle __vpiStringParam::vpi_handle(int code)
 
 	  case vpiModule:
 	    return vpip_module(scope_);
+
+	  case vpiTypespec:
+	    return typespec ? typespec
+		    : vpip_make_builtin_typespec(vpiStringTypespec);
 
 	  default:
 	    return 0;
@@ -496,6 +504,7 @@ struct __vpiBinaryParam  : public __vpiBinaryConst {
 	// The run-time value of a specparam that SDF LABEL can annotate
 	// (IEEE 1800 32.4.3), or nil; see compile_param_storage.
       vpiHandle storage = 0;
+      vpiHandle typespec = 0;
 
     private:
       __vpiScope*scope_;
@@ -563,6 +572,9 @@ vpiHandle __vpiBinaryParam::vpi_handle(int code)
 
 	  case vpiModule:
 	    return vpip_module(scope_);
+
+	  case vpiTypespec:
+	    return typespec;
 
 	  default:
 	    return 0;
@@ -816,6 +828,9 @@ vpiHandle __vpiRealParam::vpi_handle(int code)
 	  case vpiModule:
 	    return vpip_module(scope_);
 
+	  case vpiTypespec:
+	    return vpip_make_builtin_typespec(vpiRealTypespec);
+
           default:
             return 0;
       }
@@ -850,6 +865,43 @@ vpiHandle vpip_make_real_param(const char*name, double value,
  * variable var (IEEE 1800 32.4.3). The variable is seeded with the
  * declared value when the design loads, like any initial value.
  */
+class param_vartype_resolv_t : public resolv_list_s {
+    public:
+      param_vartype_resolv_t(char*label, char*text)
+      : resolv_list_s(label), text_(text) { }
+      ~param_vartype_resolv_t() override { delete[] text_; }
+
+      bool resolve(bool message_flag) override
+      {
+	    vpiHandle handle = vvp_lookup_handle(label());
+	    __vpiBinaryParam* param = dynamic_cast<__vpiBinaryParam*>(handle);
+	    __vpiStringParam* sparam = param ? nullptr
+		  : dynamic_cast<__vpiStringParam*>(handle);
+	    if (!param && !sparam && !message_flag) return false;
+	    unsigned width = 0;
+	    bool missing = false;
+	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
+	    if (missing && !message_flag) return false;
+	    if (!spec || (param && param->typespec)
+		|| (sparam && sparam->typespec)) {
+		  yyerror("invalid .vpi_param_vartype metadata");
+		  compile_errors += 1;
+		  return true;
+	    }
+	    if (param) param->typespec = spec;
+	    else sparam->typespec = spec;
+	    return true;
+      }
+
+    private:
+      char* text_;
+};
+
+void compile_param_vartype(char*label, char*text)
+{
+      resolv_submit(new param_vartype_resolv_t(label, text));
+}
+
 void compile_param_storage(char*label, char*var)
 {
       vpiHandle par = vvp_lookup_handle(label);

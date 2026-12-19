@@ -66,6 +66,7 @@ using namespace std;
 
 static void sva_destroy_match_items_(std::vector<sva_match_item_t>&items);
 static void sva_resolve_late_disable_slots_(const Module*module);
+static bool pform_checker_is_unit_(const Module*target);
 static std::vector<const Statement*> sva_checker_deferred_actions_(const Module*);
 
 static bool sva_step_has_assignment_(const sva_seq_step_t&step)
@@ -582,6 +583,15 @@ LexicalScope* pform_peek_scope(void)
 bool pform_in_compilation_unit_scope(void)
 {
       return lexical_scope && lexical_scope->parent_scope() == nullptr;
+}
+
+static PPackage* pform_enclosing_named_package_(const LexicalScope*scope)
+{
+      for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
+	    if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur))
+		  return pkg->parent_scope() ? const_cast<PPackage*>(pkg) : nullptr;
+      }
+      return nullptr;
 }
 
 bool pform_in_task_function_scope(void)
@@ -3511,6 +3521,9 @@ static void checker_free_finish_(Module*m)
 
 /* The checkers each package declares (IEEE 1800 17.3, #941). */
 static map<PPackage*, set<perm_string> > pform_package_checkers_;
+static map<PPackage*, map<perm_string, Module*> > pform_package_checker_modules_;
+static map<Module*, perm_string> pform_package_checker_keys_;
+static map<perm_string, Module*> pform_package_checker_types_;
 
 static void sva_flush_pending_static_assertions_();
 
@@ -3633,7 +3646,13 @@ void pform_endmodule(const char*name, bool inside_celldefine,
 	  // and we put it into its lexical parent to be elaborated if
 	  // needed. A checker declared in a generate block belongs to that
 	  // block's scope instead of the enclosing module's scope.
-	map<perm_string,Module*>&use_module_map =
+	      PPackage*package_checker_scope = cur_module->is_checker
+	    ? dynamic_cast<PPackage*>(lexical_scope->parent_scope()) : nullptr;
+      if (package_checker_scope
+	  && find(pform_units.begin(), pform_units.end(), package_checker_scope)
+	       != pform_units.end())
+	package_checker_scope = nullptr;
+      map<perm_string,Module*>&use_module_map =
 	      cur_module->is_checker && pform_cur_generate
 	      ? pform_cur_generate->nested_modules
 	      : pform_cur_module.empty()
@@ -3641,20 +3660,26 @@ void pform_endmodule(const char*name, bool inside_celldefine,
 	      : pform_cur_module.front()->nested_modules;
 
       mod_name = cur_module->mod_name();
-      map<perm_string,Module*>::const_iterator test =
-	    use_module_map.find(mod_name);
+	/* A checker declared directly in a package already lives in that
+	   package's symbol table (pform_startmodule). Do not publish it in
+	   the global module map: packages may each declare the same checker
+	   name, and the checker is visible only by p::c or an import. */
+      if (!package_checker_scope) {
+	    map<perm_string,Module*>::const_iterator test =
+		  use_module_map.find(mod_name);
 
-      if (test != use_module_map.end()) {
-	    ostringstream msg;
-	    msg << "error: Module " << name << " was already declared here: "
-		<< test->second->get_fileline() << endl;
-	    VLerror(msg.str().c_str());
-      } else {
-	    use_module_map[mod_name] = cur_module;
-	    if (cur_module->is_interface)
-		  pform_interfaces.push_back(cur_module);
-	    if (&use_module_map == &pform_modules)
-		  config_add_cell(cur_module);
+	    if (test != use_module_map.end()) {
+		  ostringstream msg;
+		  msg << "error: Module " << name << " was already declared here: "
+		      << test->second->get_fileline() << endl;
+		  VLerror(msg.str().c_str());
+	    } else {
+		  use_module_map[mod_name] = cur_module;
+		  if (cur_module->is_interface)
+			pform_interfaces.push_back(cur_module);
+		  if (&use_module_map == &pform_modules)
+			config_add_cell(cur_module);
+	    }
       }
 
 	// The current lexical scope should be this module by now.
@@ -3662,17 +3687,52 @@ void pform_endmodule(const char*name, bool inside_celldefine,
       pform_pop_scope();
 
 	/* Remember which package declared a checker, for p::c instances. */
-      if (cur_module->is_checker)
-	    if (PPackage*pkg = dynamic_cast<PPackage*>(lexical_scope))
-		  pform_package_checkers_[pkg].insert(mod_name);
+      if (package_checker_scope) {
+	    PPackage*pkg = package_checker_scope;
+	    pform_package_checkers_[pkg].insert(mod_name);
+	    pform_package_checker_modules_[pkg][mod_name] = cur_module;
+	    std::string key_text = std::string(pkg->pscope_name().str())
+		  + "::" + std::string(mod_name.str());
+	    unsigned suffix = 0;
+	    perm_string key;
+	    do {
+		  std::string candidate = key_text;
+		  if (suffix)
+			candidate += ":" + std::to_string(suffix);
+		  key = lex_strings.make(candidate);
+		  suffix += 1;
+	    } while (pform_package_checker_types_.count(key));
+	    pform_package_checker_keys_[cur_module] = key;
+	    pform_package_checker_types_[key] = cur_module;
+      }
+}
+
+Module* pform_find_package_checker(PPackage*pkg, perm_string name)
+{
+      auto pkg_it = pform_package_checker_modules_.find(pkg);
+      if (pkg_it == pform_package_checker_modules_.end())
+	    return nullptr;
+      auto mod_it = pkg_it->second.find(name);
+      return mod_it == pkg_it->second.end() ? nullptr : mod_it->second;
+}
+
+Module* pform_find_package_checker_by_type(perm_string type)
+{
+      auto it = pform_package_checker_types_.find(type);
+      return it == pform_package_checker_types_.end() ? nullptr : it->second;
+}
+
+perm_string pform_package_checker_type_key(Module*module)
+{
+      auto it = pform_package_checker_keys_.find(module);
+      return it == pform_package_checker_keys_.end() ? perm_string()
+	    : it->second;
 }
 
 bool pform_package_declares_checker(const struct vlltype&loc, PPackage*pkg,
 				    perm_string name)
 {
-      map<PPackage*, set<perm_string> >::const_iterator cur
-	    = pform_package_checkers_.find(pkg);
-      if (cur != pform_package_checkers_.end() && cur->second.count(name))
+      if (pform_find_package_checker(pkg, name))
 	    return true;
       cerr << loc << ": error: Package " << pkg->pscope_name()
 	   << " has no checker " << name << "; only a checker can be "
@@ -3696,7 +3756,10 @@ void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
 	    delete gates;
 	    return;
       }
-      pform_make_modgates(loc, name, nullptr, gates, nullptr);
+      Module*checker = pform_find_package_checker(pkg, name);
+      perm_string type = pform_package_checker_type_key(checker);
+      pform_make_modgates(loc, type.nil()? name : type,
+			  nullptr, gates, nullptr);
 }
 
 void pform_genvars(const struct vlltype&li, list<pform_ident_t>*names)
@@ -4264,6 +4327,31 @@ static void pform_check_extern_udp_(const struct vlltype&loc, perm_string name,
       pform_extern_udps.erase(cur);
 }
 
+/* IEEE 1800 33.3: primitives of different libraries may share a name.
+   The cell of the first library keeps the plain name in pform_primitives;
+   the other libraries' cells use a library-qualified key. */
+static perm_string pform_udp_lex_name_(const struct vlltype&loc,
+				       perm_string name, perm_string library)
+{
+      perm_string lex_name = name;
+      map<perm_string,PUdp*>::iterator same = pform_primitives.find(name);
+      if (same != pform_primitives.end()
+	  && !same->second->library.nil()
+	  && same->second->library != library) {
+	    PUdp*other = same->second;
+	    perm_string other_key = libmap_cell_key(other->library, name);
+	    if (!libmap_sources_parsed && libmap_before(library, other->library)
+		&& pform_primitives.find(other_key) == pform_primitives.end()) {
+		  pform_primitives.erase(same);
+		  other->name_ = other_key;
+		  pform_primitives[other_key] = other;
+	    } else {
+		  lex_name = libmap_cell_key(library, name);
+	    }
+      }
+      return lex_name;
+}
+
 void pform_make_udp(const struct vlltype&loc, perm_string name,
 		    list<pform_ident_t>*parms, vector<PWire*>*decl,
 		    list<string>*table, Statement*init_expr)
@@ -4433,12 +4521,16 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
       }
 
 	// Put the primitive into the primitives table
-      if (pform_primitives[name]) {
+      perm_string library = libmap_file_library(loc.text);
+      perm_string lex_name = pform_udp_lex_name_(loc, name, library);
+      if (pform_primitives[lex_name]) {
 	    VLwarn("warning: UDP primitive already exists.");
 
       } else {
-	    PUdp*udp = new PUdp(name, parms->size());
+	    PUdp*udp = new PUdp(lex_name, parms->size());
 	    FILE_NAME(udp, loc);
+	    udp->library = library;
+	    udp->cell = name;
 
 	      // Detect sequential udp.
 	    if (pins[0]->get_wire_type() == NetNet::REG)
@@ -4451,7 +4543,8 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
 	    process_udp_table(udp, table, loc);
 	    udp->initial  = init;
 
-	    pform_primitives[name] = udp;
+	    pform_primitives[lex_name] = udp;
+	    config_add_primitive(udp);
       }
 
 
@@ -4520,16 +4613,20 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
       }
 
 	// Put the primitive into the primitives table
-      if (pform_primitives[name]) {
+      perm_string library = libmap_file_library(loc.text);
+      perm_string lex_name = pform_udp_lex_name_(loc, name, library);
+      if (pform_primitives[lex_name]) {
 	    ostringstream msg;
 	    msg << "error: Primitive " << name << " was already declared here: "
-		<< pform_primitives[name]->get_fileline() << endl;
+		<< pform_primitives[lex_name]->get_fileline() << endl;
 	      // Some compilers warn if there is just a single C string.
 	    VLerror(loc, msg.str().c_str(), "");
 
       } else {
-	    PUdp*udp = new PUdp(name, pins.size());
+	    PUdp*udp = new PUdp(lex_name, pins.size());
 	    FILE_NAME(udp, loc);
+	    udp->library = library;
+	    udp->cell = name;
 
 	      // Detect sequential udp.
 	    udp->sequential = synchronous_flag;
@@ -4543,7 +4640,8 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
 		  process_udp_table(udp, table, loc);
 		  udp->initial  = init;
 
-		  pform_primitives[name] = udp;
+		  pform_primitives[lex_name] = udp;
+		  config_add_primitive(udp);
 	    } else {
 		  ostringstream msg;
 		  msg << "error: Invalid table for UDP primitive " << name
@@ -4904,11 +5002,36 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 			return nested->second;
 		  }
       }
+
+	  if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
+		if (Module*checker = pform_find_package_checker(
+			  const_cast<PPackage*>(pkg), type))
+		      return checker;
+	  }
+
+	  // A package checker is visible by its bare name only when the
+	  // package is imported into this lexical scope.
+	  auto explicit_it = cur->explicit_imports.find(type);
+	  if (explicit_it != cur->explicit_imports.end()) {
+		PPackage*decl = pform_package_importable(explicit_it->second, type);
+		if (decl)
+		  if (Module*checker = pform_find_package_checker(decl, type))
+			return checker;
+	  }
+	  for (PPackage*import_pkg : cur->potential_imports) {
+		PPackage*decl = pform_package_importable(import_pkg, type);
+		if (!decl)
+		  continue;
+		if (Module*checker = pform_find_package_checker(decl, type))
+		  return checker;
+	  }
       }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      return module == pform_modules.end()? nullptr : module->second;
+      if (module != pform_modules.end())
+	    return module->second;
+      return pform_find_package_checker_by_type(type);
 }
 
 void pform_make_modgates(const struct vlltype&loc,
@@ -5023,6 +5146,11 @@ void pform_make_modgates(const struct vlltype&loc,
 	  Module*instance_type = pform_find_visible_module_type_(lexical_scope,
 								  type);
 	  bool checker_instance = instance_type && instance_type->is_checker;
+	  if (instance_type && instance_type->is_checker) {
+		perm_string key = pform_package_checker_type_key(instance_type);
+		if (!key.nil())
+		  type = key;
+	  }
       if (pform_cur_module.front()->program_block && !checker_instance) {
 	    cerr << loc << ": error: Module instantiations are not allowed in "
 		 << "program blocks." << endl;
@@ -13621,6 +13749,371 @@ static bool sva_check_local_flow_(const struct vlltype&loc,
       return true;
 }
 
+/* IEEE 1800-2017/2023 26.2: a package declaration shall not refer to a
+   compilation-unit item. Declaration templates can be consumed at a module
+   use site, so validate their source references here while the declaration's
+   own lexical scope is current. */
+static const PPackage* pform_unit_scope_of_(const LexicalScope*scope)
+{
+      while (scope && scope->parent_scope())
+	    scope = scope->parent_scope();
+      return dynamic_cast<const PPackage*>(scope);
+}
+
+static bool pform_scope_has_direct_decl_(const LexicalScope*scope,
+					 perm_string name)
+{
+      if (!scope) return false;
+      if (scope->local_symbols.count(name)
+	  || scope->wires.count(name)
+	  || scope->parameters.count(name)
+	  || scope->lets.count(name)
+	  || scope->events.count(name)
+	  || scope->typedefs.count(name)
+	  || scope->nettypes.count(name)
+	  || scope->genvars.count(name)
+	  || scope->explicit_imports.count(name))
+	    return true;
+      if (std::find(scope->property_decl_names.begin(),
+		    scope->property_decl_names.end(), name)
+	  != scope->property_decl_names.end())
+	    return true;
+      if (std::find(scope->sva_sequence_decls.begin(),
+		    scope->sva_sequence_decls.end(), name)
+	  != scope->sva_sequence_decls.end())
+	    return true;
+      if (const PScopeExtra*extra = dynamic_cast<const PScopeExtra*>(scope))
+	    if (extra->funcs.count(name) || extra->tasks.count(name)
+		|| extra->classes.count(name))
+		  return true;
+      return false;
+}
+
+static bool pform_package_declares_name_(const PPackage*pkg, perm_string name,
+					 set<const LexicalScope*>&seen)
+{
+      if (!pkg || !seen.insert(pkg).second) return false;
+      if (pform_scope_has_direct_decl_(pkg, name)) return true;
+      for (const PPackage*import : pkg->potential_imports)
+	    if (pform_package_declares_name_(import, name, seen)) return true;
+      return false;
+}
+
+static bool pform_scope_resolves_name_(const LexicalScope*scope,
+				       perm_string name,
+				       set<const LexicalScope*>&seen)
+{
+      if (!scope || !seen.insert(scope).second) return false;
+      if (pform_scope_has_direct_decl_(scope, name)) return true;
+      map<perm_string,PPackage*>::const_iterator possible
+	    = scope->possible_imports.find(name);
+      if (possible != scope->possible_imports.end()
+	  && pform_package_declares_name_(possible->second, name, seen))
+	    return true;
+      for (const PPackage*import : scope->potential_imports)
+	    if (pform_package_declares_name_(import, name, seen)) return true;
+      return false;
+}
+
+static bool pform_unit_value_declares_(const PPackage*unit, perm_string name)
+{
+      if (!unit) return false;
+      if (unit->wires.count(name) || unit->parameters.count(name)
+	  || unit->events.count(name) || unit->genvars.count(name))
+	    return true;
+      map<perm_string,PNamedItem*>::const_iterator sym
+	    = unit->local_symbols.find(name);
+      if (sym == unit->local_symbols.end()) return false;
+      return dynamic_cast<PWire*>(sym->second)
+	    || dynamic_cast<LexicalScope::param_expr_t*>(sym->second);
+}
+
+struct sva_pkg_ref_check_t {
+      const PPackage*package = nullptr;
+      const PPackage*unit = nullptr;
+      const std::set<perm_string>*shadows = nullptr;
+};
+
+static void sva_check_pkg_expr_(const PExpr*expr, sva_pkg_ref_check_t&ctx);
+static void sva_check_pkg_property_(const sva_property_t*prop,
+				    sva_pkg_ref_check_t&ctx);
+
+static void sva_report_pkg_unit_value_(const LineInfo&loc,
+				       sva_pkg_ref_check_t&ctx,
+				       perm_string name)
+{
+      if (!ctx.package || !ctx.unit) return;
+      if (report_package_unit_value(loc, ctx.package->pscope_name(), name)
+	  && !gn_commercial_unsafe_flag)
+	    error_count += 1;
+}
+
+static void sva_check_pkg_path_indices_(const pform_name_t&path,
+					sva_pkg_ref_check_t&ctx)
+{
+      for (const name_component_t&component : path) {
+	    for (const index_component_t&index : component.index) {
+		  if (index.msb) sva_check_pkg_expr_(index.msb, ctx);
+		  if (index.lsb && index.lsb != index.msb)
+			sva_check_pkg_expr_(index.lsb, ctx);
+	    }
+      }
+}
+
+static void sva_check_pkg_ident_ref_(const LineInfo&loc,
+				     const pform_scoped_name_t&path,
+				     sva_pkg_ref_check_t&ctx)
+{
+      if (path.name.empty()) return;
+      if (path.package) {
+	    if (ctx.unit && path.package == ctx.unit) {
+		  perm_string name = path.name.front().name;
+		  if (pform_unit_value_declares_(ctx.unit, name))
+			sva_report_pkg_unit_value_(loc, ctx, name);
+	    }
+	    return;
+      }
+      if (path.lookup_scope || path.sva_lookup_scope) return;
+      perm_string name = path.name.front().name;
+      if (name.nil() || name.str()[0] == '$') return;
+      if (ctx.shadows && ctx.shadows->count(name)) return;
+      set<const LexicalScope*>seen;
+      if (ctx.package && pform_scope_resolves_name_(ctx.package, name, seen))
+	    return;
+      if (pform_unit_value_declares_(ctx.unit, name))
+	    sva_report_pkg_unit_value_(loc, ctx, name);
+}
+
+static void sva_check_pkg_event_(const PEventStatement*ev,
+				 sva_pkg_ref_check_t&ctx)
+{
+      if (!ev) return;
+      for (const PEEvent*event : ev->event_expressions()) {
+	    if (!event) continue;
+	    sva_check_pkg_expr_(event->expr(), ctx);
+	    sva_check_pkg_expr_(event->condition(), ctx);
+      }
+}
+
+static void sva_check_pkg_sequence_(const std::vector<sva_seq_step_t>*steps,
+				    sva_pkg_ref_check_t&ctx)
+{
+      if (!steps) return;
+      for (const sva_seq_step_t&step : *steps) {
+	    sva_check_pkg_expr_(step.expr, ctx);
+	    sva_check_pkg_expr_(step.delay_lo_expr, ctx);
+	    sva_check_pkg_expr_(step.delay_hi_expr, ctx);
+	    sva_check_pkg_expr_(step.rep_lo_expr, ctx);
+	    sva_check_pkg_expr_(step.rep_hi_expr, ctx);
+	    for (const sva_match_item_t&item : step.items) {
+		  sva_check_pkg_expr_(item.lv_rhs, ctx);
+		  if (item.call) {
+			const std::vector<named_pexpr_t>&parms = item.call->parms();
+			for (const named_pexpr_t&parm : parms)
+			      sva_check_pkg_expr_(parm.parm, ctx);
+		  }
+	    }
+      }
+}
+
+static void sva_check_pkg_tree_(const sva_stree_t*tree,
+				sva_pkg_ref_check_t&ctx)
+{
+      if (!tree) return;
+      sva_check_pkg_sequence_(tree->chain, ctx);
+      sva_check_pkg_expr_(tree->gexpr, ctx);
+      sva_check_pkg_tree_(tree->a, ctx);
+      sva_check_pkg_tree_(tree->b, ctx);
+}
+
+static void sva_check_pkg_property_(const sva_property_t*prop,
+				    sva_pkg_ref_check_t&ctx)
+{
+      if (!prop) return;
+      sva_check_pkg_event_(prop->clk_evt, ctx);
+      sva_check_pkg_event_(prop->seq_clk_evt, ctx);
+      sva_check_pkg_expr_(prop->disable_iff_expr, ctx);
+      sva_check_pkg_expr_(prop->abort_cond, ctx);
+      sva_check_pkg_expr_(prop->pcond, ctx);
+      sva_check_pkg_sequence_(prop->seq, ctx);
+      sva_check_pkg_sequence_(prop->antecedent, ctx);
+      sva_check_pkg_sequence_(prop->mc_prefix, ctx);
+      sva_check_pkg_tree_(prop->tree, ctx);
+      sva_check_pkg_tree_(prop->ante_tree, ctx);
+      sva_check_pkg_expr_(prop->always_lo.get(), ctx);
+      sva_check_pkg_expr_(prop->always_hi.get(), ctx);
+      if (prop->mc_more)
+	    for (const sva_mc_seg_t&segment : *prop->mc_more) {
+		  sva_check_pkg_event_(segment.clk_evt, ctx);
+		  sva_check_pkg_sequence_(segment.chain, ctx);
+	    }
+      sva_check_pkg_property_(prop->pa, ctx);
+      sva_check_pkg_property_(prop->pb, ctx);
+}
+
+static void sva_check_pkg_expr_(const PExpr*expr, sva_pkg_ref_check_t&ctx)
+{
+      if (!expr) return;
+      if (const PEEventList*events = dynamic_cast<const PEEventList*>(expr)) {
+	    for (const PEEvent*event : events->events()) {
+		  if (!event) continue;
+		  sva_check_pkg_expr_(event->expr(), ctx);
+		  sva_check_pkg_expr_(event->condition(), ctx);
+	    }
+	    return;
+      }
+      if (const PEEvent*event = dynamic_cast<const PEEvent*>(expr)) {
+	    sva_check_pkg_expr_(event->expr(), ctx);
+	    sva_check_pkg_expr_(event->condition(), ctx);
+	    return;
+      }
+      if (const PESvaActual*actual = dynamic_cast<const PESvaActual*>(expr)) {
+	    sva_check_pkg_property_(actual->payload(), ctx);
+	    return;
+      }
+      if (const PEIdent*id = dynamic_cast<const PEIdent*>(expr)) {
+	    sva_check_pkg_ident_ref_(*id, id->path(), ctx);
+	    sva_check_pkg_path_indices_(id->path().name, ctx);
+	    return;
+      }
+      if (const PECallFunction*call = dynamic_cast<const PECallFunction*>(expr)) {
+	    if (!call->receiver_expr())
+		  sva_check_pkg_ident_ref_(*call, call->path(), ctx);
+	    sva_check_pkg_expr_(call->receiver_expr(), ctx);
+	    sva_check_pkg_path_indices_(call->path().name, ctx);
+	    for (const named_pexpr_t&parm : call->get_parms())
+		  sva_check_pkg_expr_(parm.parm, ctx);
+	    for (const PExpr*with : call->with_constraints())
+		  sva_check_pkg_expr_(with, ctx);
+	    return;
+      }
+      if (const PEBinary*binary = dynamic_cast<const PEBinary*>(expr)) {
+	    sva_check_pkg_expr_(binary->get_left(), ctx);
+	    sva_check_pkg_expr_(binary->get_right(), ctx);
+	    return;
+      }
+      if (const PEUnary*unary = dynamic_cast<const PEUnary*>(expr)) {
+	    sva_check_pkg_expr_(unary->get_expr(), ctx);
+	    return;
+      }
+      if (const PETernary*ternary = dynamic_cast<const PETernary*>(expr)) {
+	    sva_check_pkg_expr_(ternary->get_cond(), ctx);
+	    sva_check_pkg_expr_(ternary->get_true(), ctx);
+	    sva_check_pkg_expr_(ternary->get_false(), ctx);
+	    return;
+      }
+      if (const PEConcat*concat = dynamic_cast<const PEConcat*>(expr)) {
+	    for (const PExpr*parm : concat->stream_parms())
+		  sva_check_pkg_expr_(parm, ctx);
+	    sva_check_pkg_expr_(concat->repeat_expr(), ctx);
+	    return;
+      }
+      if (const PEMemberAccess*member = dynamic_cast<const PEMemberAccess*>(expr)) {
+	    sva_check_pkg_expr_(member->base(), ctx);
+	    return;
+      }
+      if (const PEPostSelect*select = dynamic_cast<const PEPostSelect*>(expr)) {
+	    sva_check_pkg_expr_(select->base(), ctx);
+	    const index_component_t&index = select->index();
+	    sva_check_pkg_expr_(index.msb, ctx);
+	    if (index.lsb && index.lsb != index.msb)
+		  sva_check_pkg_expr_(index.lsb, ctx);
+	    return;
+      }
+      if (const PECastSize*cast = dynamic_cast<const PECastSize*>(expr)) {
+	    sva_check_pkg_expr_(cast->cast_size(), ctx);
+	    sva_check_pkg_expr_(cast->cast_base(), ctx);
+	    return;
+      }
+      if (const PECastType*cast = dynamic_cast<const PECastType*>(expr)) {
+	    sva_check_pkg_expr_(cast->cast_base(), ctx);
+	    return;
+      }
+      if (const PECastSign*cast = dynamic_cast<const PECastSign*>(expr)) {
+	    sva_check_pkg_expr_(cast->cast_base(), ctx);
+	    return;
+      }
+      if (const PEStreaming*stream = dynamic_cast<const PEStreaming*>(expr)) {
+	    sva_check_pkg_expr_(stream->get_slice_expr(), ctx);
+	    sva_check_pkg_expr_(stream->get_inner(), ctx);
+	    return;
+      }
+      if (const PEStreamWith*stream = dynamic_cast<const PEStreamWith*>(expr)) {
+	    sva_check_pkg_expr_(stream->base(), ctx);
+	    sva_check_pkg_expr_(stream->range_first(), ctx);
+	    sva_check_pkg_expr_(stream->range_second(), ctx);
+	    return;
+      }
+      if (const PEInside*inside = dynamic_cast<const PEInside*>(expr)) {
+	    sva_check_pkg_expr_(inside->get_expr(), ctx);
+	    for (const inside_range_t&range : inside->get_ranges()) {
+		  sva_check_pkg_expr_(range.lo, ctx);
+		  sva_check_pkg_expr_(range.hi, ctx);
+		  sva_check_pkg_expr_(range.weight, ctx);
+	    }
+	    return;
+      }
+      if (const PEAssignPattern*pattern =
+		  dynamic_cast<const PEAssignPattern*>(expr)) {
+	    for (const PExpr*parm : pattern->parms())
+		  sva_check_pkg_expr_(parm, ctx);
+	    sva_check_pkg_expr_(pattern->replication(), ctx);
+	    for (const assignment_pattern_key_t&key : pattern->keys())
+		  sva_check_pkg_expr_(key.expr, ctx);
+	    return;
+      }
+      if (const PEMatches*matches = dynamic_cast<const PEMatches*>(expr)) {
+	    sva_check_pkg_expr_(matches->subject(), ctx);
+	    sva_check_pkg_expr_(matches->conditional_tail(), ctx);
+	    sva_check_pkg_expr_(matches->prefix(), ctx);
+	    return;
+      }
+      if (const PEUnique*unique = dynamic_cast<const PEUnique*>(expr)) {
+	    for (const PExpr*item : unique->items())
+		  sva_check_pkg_expr_(item, ctx);
+	    return;
+      }
+      if (const PESoft*soft = dynamic_cast<const PESoft*>(expr))
+	    sva_check_pkg_expr_(soft->get_inner(), ctx);
+}
+
+static sva_pkg_ref_check_t sva_pkg_ref_context_(const sva_scoped_name_t&key,
+						const std::set<perm_string>&shadows)
+{
+      sva_pkg_ref_check_t ctx;
+      if (!key.package || !key.package->parent_scope()) return ctx;
+      ctx.package = key.package;
+      ctx.unit = pform_unit_scope_of_(key.package);
+      ctx.shadows = &shadows;
+      return ctx;
+}
+
+static void sva_check_pkg_property_decl_(const sva_scoped_name_t&key,
+					  const sva_property_t*prop,
+					  const std::vector<perm_string>&locals)
+{
+      std::set<perm_string>shadows(locals.begin(), locals.end());
+      sva_pkg_ref_check_t ctx = sva_pkg_ref_context_(key, shadows);
+      if (!ctx.package) return;
+      sva_check_pkg_property_(prop, ctx);
+}
+
+static void sva_check_pkg_sequence_decl_(const sva_scoped_name_t&key,
+					  const std::vector<sva_seq_step_t>*steps,
+					  const PEventStatement*clk_evt,
+					  const std::vector<perm_string>&locals)
+{
+      std::set<perm_string>shadows(locals.begin(), locals.end());
+      if (steps)
+	    for (const sva_seq_step_t&step : *steps)
+		  for (const sva_match_item_t&item : step.items)
+			if (!item.lv_name.nil()) shadows.insert(item.lv_name);
+      sva_pkg_ref_check_t ctx = sva_pkg_ref_context_(key, shadows);
+      if (!ctx.package) return;
+      sva_check_pkg_event_(clk_evt, ctx);
+      sva_check_pkg_sequence_(steps, ctx);
+}
+
 void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 				sva_property_t*prop)
 {
@@ -13647,6 +14140,7 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 	    pform_sva_destroy_property(prop);
 	    return;
       }
+      sva_check_pkg_property_decl_(key, prop, prop->local_names);
       sva_decl_property_forget_sampled_(prop);
       sva_module_properties[key] = prop;
       sva_rec_note_decl_(loc, use_name, negs);
@@ -13710,7 +14204,7 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 	    return;
       }
 
-      if (steps) {
+            if (steps) {
 	    for (const sva_seq_step_t&step : *steps)
 		  for (size_t m = 0; m < step.items.size(); m += 1)
 			if (step.items[m].kind == sva_match_item_t::LOCAL_ASSIGNMENT
@@ -13721,7 +14215,8 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 		  pform_sva_destroy_sequence(steps);
 		  return;
 	    }
-      }
+	  }
+      sva_check_pkg_sequence_decl_(key, steps, nullptr, declared_locals);
 	  if (pform_cur_clocking) {
 		sva_property_t*body = new sva_property_t;
 		body->op_type = 0;
@@ -13789,6 +14284,7 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
 	    return;
       }
 
+	  sva_check_pkg_property_decl_(key, body, body->local_names);
 	/* Preserve the legacy splice representation whenever no property-shaped
 	   context exists.  This keeps every old unclocked named sequence on the
 	   exact same lowering path. */
@@ -13946,19 +14442,20 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
 		pform_sva_destroy_property(prop);
 		return;
 	  }
-      if (sva_param_properties.count(sva_decl_key_(use_name))
-	  || sva_module_properties.count(sva_decl_key_(use_name))) {
-	    cerr << loc << ": error: duplicate property declaration `"
-		 << use_name << "'." << endl;
-	    error_count += 1;
-	    if (formals) {
+            sva_scoped_name_t key = sva_decl_key_(use_name);
+      if (sva_param_properties.count(key)
+	  || sva_module_properties.count(key)) {
+    cerr << loc << ": error: duplicate property declaration `"
+	 << use_name << "'." << endl;
+    error_count += 1;
+    if (formals) {
 		  for (sva_property_formal_t&formal : *formals)
 			delete formal.default_expr;
 		  delete formals;
 	    }
-	    pform_sva_destroy_property(prop);
-	    return;
-      }
+    pform_sva_destroy_property(prop);
+    return;
+  }
       sva_param_prop_t rec;
       if (formals) {
 	    for (sva_property_formal_t f : *formals) rec.formals.push_back(f);
@@ -13966,7 +14463,19 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       }
       sva_decl_property_forget_sampled_(prop);
       rec.body = prop;
-      sva_param_properties[sva_decl_key_(use_name)] = rec;
+      if (key.package && key.package->parent_scope()) {
+	    std::set<perm_string> shadows(prop->local_names.begin(),
+					  prop->local_names.end());
+	    for (const sva_property_formal_t&formal : rec.formals)
+		  shadows.insert(formal.name);
+	    sva_pkg_ref_check_t ctx = sva_pkg_ref_context_(key, shadows);
+	    if (ctx.package) {
+		  for (const sva_property_formal_t&formal : rec.formals)
+			sva_check_pkg_expr_(formal.default_expr, ctx);
+		  sva_check_pkg_property_(prop, ctx);
+	    }
+      }
+      sva_param_properties[key] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
       if (pform_cur_clocking && pform_cur_clocking_owner)
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
@@ -14006,19 +14515,34 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 		  return;
 	    }
       }
-      perm_string use_name = lex_strings.make(name);
-      if (sva_param_sequences.count(sva_decl_key_(use_name))
-	  || sva_module_sequences.count(sva_decl_key_(use_name))) {
-	    cerr << loc << ": error: duplicate sequence declaration `"
-		 << use_name << "'." << endl;
-	    error_count += 1;
-	    sva_destroy_sequence_clock_(clk_evt);
-	    delete formals;
-	    pform_sva_destroy_sequence(steps);
-	    return;
+            perm_string use_name = lex_strings.make(name);
+      sva_scoped_name_t key = sva_decl_key_(use_name);
+      if (sva_param_sequences.count(key)
+	  || sva_module_sequences.count(key)) {
+    cerr << loc << ": error: duplicate sequence declaration `"
+	 << use_name << "'." << endl;
+    error_count += 1;
+    sva_destroy_sequence_clock_(clk_evt);
+    delete formals;
+    pform_sva_destroy_sequence(steps);
+    return;
+  }
+      if (!pform_cur_clocking) {
+	    std::vector<perm_string> formal_names;
+	    std::vector<sva_sequence_formal_type_t> formal_types;
+	    if (formals)
+		  for (const sva_sequence_formal_t&formal : *formals) {
+			formal_names.push_back(formal.name);
+			sva_sequence_formal_type_t ft;
+			ft.type = formal.type;
+			ft.kind = formal.sequence_type ? 2
+				: formal.event_type ? 3 : formal.type ? 1 : 0;
+			ft.local_input = formal.local_input;
+			formal_types.push_back(ft);
+		  }
+	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names,
+						      formal_types);
       }
-      if (!pform_cur_clocking)
-		pform_peek_scope()->add_sva_sequence_decl(use_name);
       sva_param_seq_t rec;
       if (formals) {
 	    std::set<perm_string> sequence_formals;
@@ -14051,7 +14575,23 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    }
       rec.body = steps;
       rec.clk_evt = clk_evt;
-      sva_param_sequences[sva_decl_key_(use_name)] = rec;
+      if (key.package && key.package->parent_scope()) {
+	    std::set<perm_string> shadows;
+	    for (const sva_sequence_formal_t&formal : rec.formals)
+		  shadows.insert(formal.name);
+	    if (steps)
+		  for (const sva_seq_step_t&step : *steps)
+		    for (const sva_match_item_t&item : step.items)
+			  if (!item.lv_name.nil()) shadows.insert(item.lv_name);
+	    sva_pkg_ref_check_t ctx = sva_pkg_ref_context_(key, shadows);
+	    if (ctx.package) {
+		  for (const sva_sequence_formal_t&formal : rec.formals)
+			sva_check_pkg_expr_(formal.default_expr, ctx);
+		  sva_check_pkg_event_(clk_evt, ctx);
+		  sva_check_pkg_sequence_(steps, ctx);
+	    }
+      }
+      sva_param_sequences[key] = rec;
       delete formals;
 }
 
@@ -14269,6 +14809,7 @@ struct sva_capture_ctx_t {
       bool action = false;      // cloning an action block: name `src'
       bool modified = false;    // an action block assigns a saved value
       bool call_reads = false;  // a match-item call reads a saved value
+      bool rewrote = false;     // a static block variable was qualified
       std::vector<sva_proc_capture_t> caps;
       std::map<perm_string,unsigned> by_var;
 };
@@ -14346,6 +14887,64 @@ static unsigned sva_capture_add_(sva_capture_ctx_t&ctx, PExpr*source)
       return j;
 }
 
+/* A static variable declared in a procedure block belongs to that block
+   scope. The synthesized checker lives in the enclosing module, so qualify
+   the reference with the block's hierarchical path. */
+static PExpr* sva_capture_static_block_ident_(sva_capture_ctx_t&ctx,
+					      PEIdent*id)
+{
+      if (id->path().package || id->path().name.size() != 1)
+	    return nullptr;
+      const name_component_t&base = id->path().name.front();
+      LexicalScope*decl_scope = nullptr;
+      for (LexicalScope*sc = ctx.scope ; sc ; sc = sc->parent_scope()) {
+	    if (dynamic_cast<const Module*>(sc))
+		  break;
+	    if (!dynamic_cast<PBlock*>(sc)
+		&& !dynamic_cast<PTaskFunc*>(sc))
+		  continue;
+	    if (sc->wires.find(base.name) != sc->wires.end()) {
+		  decl_scope = sc;
+		  break;
+	    }
+      }
+      if (!decl_scope)
+	    return nullptr;
+
+      std::vector<perm_string> parts;
+      for (LexicalScope*sc = decl_scope ; sc ; sc = sc->parent_scope()) {
+	    if (dynamic_cast<const Module*>(sc))
+		  break;
+	    perm_string name;
+	    if (PBlock*block = dynamic_cast<PBlock*>(sc))
+		  name = block->pscope_name();
+	    else if (PTaskFunc*subroutine = dynamic_cast<PTaskFunc*>(sc))
+		  name = subroutine->pscope_name();
+	    if (!name.nil())
+		  parts.push_back(name);
+      }
+      if (parts.empty())
+	    return nullptr;
+
+      pform_name_t path;
+      for (std::vector<perm_string>::reverse_iterator cur = parts.rbegin();
+	   cur != parts.rend(); ++cur)
+	    path.push_back(name_component_t(*cur));
+      name_component_t comp(base.name);
+      for (const index_component_t&ix : base.index) {
+	    index_component_t copy;
+	    copy.sel = ix.sel;
+	    copy.msb = ix.msb;
+	    copy.lsb = ix.lsb;
+	    comp.index.push_back(copy);
+      }
+      path.push_back(comp);
+      ctx.rewrote = true;
+      PEIdent*out = new PEIdent(path, id->lexical_pos());
+      out->set_line(*id);
+      return out;
+}
+
 /* Replace a saved expression, or return null to clone e normally. */
 static PExpr* sva_capture_intercept_(PExpr*e,
 				     const std::map<perm_string,PExpr*>*subst)
@@ -14356,7 +14955,12 @@ static PExpr* sva_capture_intercept_(PExpr*e,
 		  return nullptr;
 	    const name_component_t&base = id->path().name.front();
 	    const PWire*wire = sva_capture_auto_wire_(ctx.scope, base.name);
-	    if (!wire || !wire->data_type()) return nullptr;
+	    if (!wire || !wire->data_type()) {
+		  if (PExpr*qualified =
+			sva_capture_static_block_ident_(ctx, id))
+			return qualified;
+		  return nullptr;
+	    }
 	    unsigned j;
 	    std::map<perm_string,unsigned>::iterator it = ctx.by_var.find(base.name);
 	    if (it == ctx.by_var.end()) {
@@ -17716,6 +18320,7 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
       std::map<perm_string,const PEventStatement*> event_subst;
       std::list<PEventStatement> event_controls;
       std::vector<sva_seq_step_t> initializers;
+      std::map<perm_string,data_type_t*> local_input_types;
       for (size_t k = 0 ; k < decl.formals.size() ; k += 1) {
 	    const sva_sequence_formal_t&formal = decl.formals[k];
 	    /* A default actual is resolved in the declaration's scope, like
@@ -17907,6 +18512,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    subst[formal.name] = sva_id_(loc, local_name);
 	    subst[formal.name]->sva_actual_scope(true);
 	    owned_subst.push_back(subst[formal.name]);
+	    lv_subst[formal.name] = local_name;
+	    local_input_types[local_name] = formal.type;
 
 	    PExpr*actual = sva_clone_subst_(parm, nullptr);
 	    if (!actual) {
@@ -18011,6 +18618,19 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		? sva_clone_subst_((*decl.body)[k].rep_hi_expr, &subst) : nullptr;
 	    bool items_ok = sva_clone_match_items_(
 	  (*decl.body)[k].items, st.items, &subst, &lv_subst);
+	    if (items_ok) {
+		  for (sva_match_item_t&item : st.items) {
+			if (item.kind != sva_match_item_t::LOCAL_ASSIGNMENT
+			    || item.lv_selected || !item.lv_rhs) continue;
+			std::map<perm_string,data_type_t*>::const_iterator type =
+			      local_input_types.find(item.lv_name);
+			if (type == local_input_types.end() || !type->second)
+			      continue;
+			PECastType*typed = new PECastType(type->second, item.lv_rhs);
+			typed->set_line(*item.lv_rhs);
+			item.lv_rhs = typed;
+		  }
+	    }
 	    bool delay_range_resolved = false;
 	    /* IEEE 1800-2017/2023 16.8 permits `$` as an untyped actual when its
 	       substituted reference is a delay upper bound. Resolve formal-backed
@@ -18724,6 +19344,9 @@ Statement* pform_make_tand_if(const struct vlltype&loc,
 		  inner = pform_pattern_finish_scope(loc, clause->block, inner,
 						     match->subject(),
 						     match->pattern(), true);
+		  pform_release_pattern_scope(clause->scope);
+		  clause->scope = nullptr;
+		  clause->block = nullptr;
 	    }
 	    PCondit*test = new PCondit(clause->cond, inner, nullptr);
 	    FILE_NAME(test, loc);
@@ -19336,6 +19959,9 @@ static perm_string sva_active_instance_name_;
 /* #3904: preserved property graph text of the assertion being
    synthesized; the capture helpers below install/reset it. */
 static const char* sva_active_property_graph_ = nullptr;
+/* #3903: preserved source graph text of the property being lowered
+   (defined next to sva_source_graph_scope_t below). */
+static const char* sva_active_source_graph_;
 
 static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 				     long edges = -1,
@@ -19401,21 +20027,28 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       a10.parm = new PEString(strdup(sva_active_property_graph_
 				     ? sva_active_property_graph_ : ""));
       args.push_back(a10);
+	/* 37.52/37.54 (#3903): the preserved source property expression
+	   graph text, empty when the property carries no cycle-delay
+	   operator. */
+      named_pexpr_t a11;
+      a11.parm = new PEString(strdup(sva_active_source_graph_
+				     ? sva_active_source_graph_ : ""));
+      args.push_back(a11);
 	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
 	   keyword and the end of the assertion item. 0 is unknown, and the
 	   VPI properties then keep reporting vpiUndefined. */
-      named_pexpr_t a11;
-      a11.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
-      args.push_back(a11);
       named_pexpr_t a12;
       a12.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
+	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
       args.push_back(a12);
       named_pexpr_t a13;
       a13.parm = new PENumber(new verinum(
-	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+	    (uint64_t)(loc.last_line > 0 ? loc.last_line : 0), 32));
       args.push_back(a13);
+      named_pexpr_t a14;
+      a14.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
+      args.push_back(a14);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -19606,7 +20239,7 @@ Statement* pform_make_immediate_assertion(const struct vlltype&loc,
 
       pform_register_immediate_assertion_(loc, id, assertion_kind, assertion_name);
 
-      auto report = [loc,id](bool success) -> Statement* {
+      auto report = [loc,id,expr](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
 	    named_pexpr_t x;
 	    x.parm = new PENumber(new verinum((uint64_t)id, 32));
@@ -19614,6 +20247,11 @@ Statement* pform_make_immediate_assertion(const struct vlltype&loc,
 	    named_pexpr_t y;
 	    y.parm = new PENumber(new verinum((uint64_t)success, 32));
 	    args.push_back(y);
+	    if (!success && expr) {
+		  named_pexpr_t fe;
+		  fe.parm = sva_clone_expr_(expr);
+		  args.push_back(fe);
+	    }
 	    PCallTask*t = new PCallTask(
 		  lex_strings.make("$ivl_report_immediate_assertion"), args);
 	    FILE_NAME(t, loc);
@@ -19860,6 +20498,23 @@ static sva_step_expr_t sva_step_expr_(const PExpr*e,
 
    Operators nest inside (Q ...); the chain graph is the ordered list of
    top-level items. Captured text is owned by the step's std::string. */
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54 (#3903): the preserved source
+   property expression graph for cycle-delay operators.  parse.y captures
+   a delay at its grammar reduction -- BEFORE `pform_sva_single_delay' or
+   `pform_sva_range_delay' fold the bounds into the execution chain -- and
+   serializes it to a small s-expression vocabulary that the assertion
+   registration channel carries to the VPI runtime:
+
+     (L "text")             one source boolean operand, as written
+     (U lo [hi] item)       a leading cycle delay `##lo[:hi] item'
+     (B lo [hi] left right) a binary cycle delay `left ##lo[:hi] right';
+                            `hi' is omitted when it equals `lo'
+     -1 as a bound is the `$' upper (unbounded), -2 a bound that is not
+   constant-foldable at parse time.
+
+   Only plain cycle delays are captured here: repetition (`[*n]', `[->n]',
+   `[=n]') and the sequence combinators are different operators and never
+   reach these productions, so they cannot be reported as delays. */
 static void sva_graph_escape_(std::string&out, const std::string&text)
 {
       out += '"';
@@ -19888,6 +20543,19 @@ static std::string sva_step_frag_(const sva_seq_step_t&step)
       return out;
 }
 
+static std::string sva_step_leaf_(const sva_seq_step_t&step)
+{
+      std::string out = "(L ";
+      if (step.expr) {
+	    std::ostringstream buf;
+	    sva_src_text_(buf, step.expr);
+	    sva_graph_escape_(out, buf.str());
+      } else
+	    sva_graph_escape_(out, "");
+      out += ")";
+      return out;
+}
+
 /* The graph text of a step chain: each captured operator replaces the
    steps its span covers; other steps contribute their source fragment. */
 static std::string sva_chain_graph_(const std::vector<sva_seq_step_t>&steps)
@@ -19903,6 +20571,28 @@ static std::string sva_chain_graph_(const std::vector<sva_seq_step_t>&steps)
 		  i += step.vpi_graph_span >= 1 ? step.vpi_graph_span : 1;
 	    } else {
 		  out += sva_step_frag_(step);
+		  i += 1;
+	    }
+      }
+      return out;
+}
+
+/* The graph text of a step chain for the source cycle-delay graph: a
+   captured delay operator replaces the steps its span covers, every other
+   step contributes its operand leaf. */
+static std::string sva_source_chain_graph_(const std::vector<sva_seq_step_t>&steps)
+{
+      std::string out;
+      size_t i = 0;
+      while (i < steps.size()) {
+	    const sva_seq_step_t&step = steps[i];
+	    if (!out.empty())
+		  out += ' ';
+	    if (!step.sva_delay_op.empty()) {
+		  out += step.sva_delay_op;
+		  i += step.sva_delay_span >= 1 ? step.sva_delay_span : 1;
+	    } else {
+		  out += sva_step_leaf_(step);
 		  i += 1;
 	    }
       }
@@ -20005,6 +20695,79 @@ struct sva_property_graph_scope_t {
 	    sva_active_property_graph_ = graph_.empty() ? nullptr : graph_.c_str();
       }
       ~sva_property_graph_scope_t() { sva_active_property_graph_ = prev; }
+};
+
+static long sva_delay_graph_bound_(PExpr*expr, bool unbounded)
+{
+      if (unbounded)
+	    return -1;
+      long value = 0;
+      if (expr && pform_sva_const_long(expr, value))
+	    return value;
+      return -2;
+}
+
+void pform_sva_capture_delay(const std::vector<sva_seq_step_t>&left,
+			     std::string&out, bool unary,
+			     PExpr*lo, PExpr*hi, bool unbounded_hi,
+			     const std::vector<sva_seq_step_t>&right)
+{
+      out.clear();
+      std::ostringstream buf;
+      long lov = sva_delay_graph_bound_(lo, false);
+      if (unary) {
+	    buf << "(U " << lov;
+	    long hiv = unbounded_hi ? -1 : hi ? sva_delay_graph_bound_(hi, false) : lov;
+	    if (hiv != lov)
+		  buf << ' ' << hiv;
+	    buf << ' ' << sva_source_chain_graph_(right) << ")";
+	    out = buf.str();
+	    return;
+      }
+      buf << "(B " << lov;
+      long hiv = lov;
+      if (unbounded_hi)
+	    hiv = -1;
+      else if (hi)
+	    hiv = sva_delay_graph_bound_(hi, false);
+      if (hiv != lov)
+	    buf << ' ' << hiv;
+      buf << ' ' << sva_source_chain_graph_(left)
+	  << ' ' << sva_source_chain_graph_(right) << ")";
+      out = buf.str();
+}
+
+/* Attach a captured delay operator to the first step of the chain it
+   covers, so the chain's graph text nests it in source order. */
+void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
+			    const std::string&graph)
+{
+      if (graph.empty() || steps.empty())
+	    return;
+      steps[0].sva_delay_op = graph;
+      steps[0].sva_delay_span = (unsigned)steps.size();
+}
+
+/* #3903: the scope guard below installs the preserved source property
+   graph text (forward-declared above sva_register_stmt_) and
+   sva_register_stmt_ carries it to the VPI runtime. */
+
+std::string pform_sva_source_graph(const sva_property_t*prop)
+{
+      if (!prop || !prop->seq || prop->seq->empty())
+	    return "";
+      return sva_source_chain_graph_(*prop->seq);
+}
+
+struct sva_source_graph_scope_t {
+      const char*prev;
+      std::string graph_;
+      explicit sva_source_graph_scope_t(const std::string&graph)
+	: prev(sva_active_source_graph_), graph_(graph)
+      {
+	    sva_active_source_graph_ = graph_.empty() ? nullptr : graph_.c_str();
+      }
+      ~sva_source_graph_scope_t() { sva_active_source_graph_ = prev; }
 };
 
 /* IEEE 1800-2023 39.4.2: a checker's distinct steps (reason, state ids,
@@ -28097,22 +28860,52 @@ sva_property_t* pform_sva_multiclock_grouped_sequence_implication(
 					std::vector<sva_seq_step_t>*prefix,
 					PExpr*prefix_delay,
 					sva_property_t*grouped,
-					std::vector<sva_seq_step_t>*conseq)
+					std::vector<sva_seq_step_t>*conseq,
+					PExpr*suffix_delay,
+					std::vector<sva_seq_step_t>*suffix)
 {
-	if (!grouped || !grouped->mc_prefix || grouped->mc_prefix->empty()) {
+	auto cleanup = [&]() {
 	      pform_sva_destroy_sequence(prefix);
 	      delete prefix_delay;
 	      pform_sva_destroy_property(grouped);
 	      pform_sva_destroy_sequence(conseq);
+	      delete suffix_delay;
+	      pform_sva_destroy_sequence(suffix);
+	};
+	if (!grouped || !grouped->mc_prefix || grouped->mc_prefix->empty()
+	    || (suffix && !suffix_delay) || (!suffix && suffix_delay)) {
+	      cleanup();
 	      return nullptr;
+	}
+
+	if (suffix) {
+	      PENumber*num = dynamic_cast<PENumber*>(suffix_delay);
+	      if (!num || !num->value().is_defined() || num->value().is_negative()
+		  || num->value().as_long() != 1) {
+		    cerr << loc << ": sorry: a multiclocked antecedent suffix after "
+			 << "parentheses supports only a fixed ##1 boundary "
+			 << "(IEEE 1800-2017/2023 16.13.3); the assertion is dropped."
+			 << endl;
+		    error_count += 1;
+		    cleanup();
+		    return nullptr;
+	      }
+	      delete suffix_delay;
+	      suffix_delay = nullptr;
+	      if (!grouped->mc_more)
+		    grouped->mc_more = new std::vector<sva_mc_seg_t>;
+	      sva_mc_seg_t seg;
+	      seg.boundary = 1;
+	      seg.clk_evt = nullptr;
+	      seg.chain = suffix;
+	      seg.inherit_property_clock = true;
+	      grouped->mc_more->push_back(seg);
+	      suffix = nullptr;
 	}
 
 	if (prefix) {
 	      if (prefix->empty()) {
-		    pform_sva_destroy_sequence(prefix);
-		    delete prefix_delay;
-		    pform_sva_destroy_property(grouped);
-		    pform_sva_destroy_sequence(conseq);
+		    cleanup();
 		    return nullptr;
 	      }
 	      pform_sva_single_delay(loc, grouped->mc_prefix->front(), prefix_delay);
@@ -29318,6 +30111,82 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       return out;
 }
 
+sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
+					   sva_property_t*prefix,
+					   PExpr*delay,
+					   sva_property_t*suffix)
+{
+      if (!prefix || !suffix) {
+	    delete delay;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      long cycles = 0;
+      if (!pform_sva_const_long(delay, cycles) || cycles < 0) {
+	    cerr << loc << ": error: the cycle delay after a composite "
+		 << "sequence must be a known nonnegative constant "
+		 << "(IEEE 1800-2017/2023 16.9.1)." << endl;
+	    error_count += 1;
+	    delete delay;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      delete delay;
+      if (prefix->clk_evt || suffix->clk_evt
+	  || prefix->disable_iff_expr || suffix->disable_iff_expr) {
+	    cerr << loc << ": sorry: a clock or disable condition on a composite "
+		 << "sequence operand of `##' is not supported yet." << endl;
+	    error_count += 1;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      int tree_sorry = prefix->tree_sorry ? prefix->tree_sorry
+					: suffix->tree_sorry;
+      sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
+      sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
+      if (!left || !right) {
+	    sva_tree_delete_(left, true);
+	    sva_tree_delete_(right, true);
+	    return nullptr;
+      }
+      sva_stree_t*out = new sva_stree_t;
+      out->kind = sva_stree_t::SEQ_CONCAT;
+      if (cycles == 0) {
+	    out->a = left;
+	    out->b = right;
+	    out->concat_overlap = true;
+      } else {
+	    /* `prefix ##N suffix' is `prefix ##1 (true ##0 suffix)' with a
+	       leading pure-delay tick count of N-1 on the true atom.  This
+	       keeps the suffix's own first tick and any empty-match rule
+	       intact while reusing the existing tree concatenation lowering. */
+	    sva_seq_step_t wait;
+	    wait.delay_lo = cycles - 1;
+	    wait.delay_hi = cycles - 1;
+	    wait.expr = new PENumber(new verinum(verinum::V1, 1));
+	    FILE_NAME(wait.expr, loc);
+	    sva_stree_t*wait_leaf = new sva_stree_t;
+	    wait_leaf->chain = new std::vector<sva_seq_step_t>;
+	    wait_leaf->chain->push_back(wait);
+	    sva_stree_t*wrapper = new sva_stree_t;
+	    wrapper->kind = sva_stree_t::SEQ_CONCAT;
+	    wrapper->a = wait_leaf;
+	    wrapper->b = right;
+	    wrapper->concat_overlap = true;
+	    out->a = left;
+	    out->b = wrapper;
+	    out->concat_overlap = false;
+      }
+      sva_property_t*p = new sva_property_t;
+      p->tree = out;
+      p->tree_sorry = tree_sorry;
+      p->op_type = 0;
+      return p;
+}
+
 /* IEEE 1800-2017/2023 16.12.9: for sequence consequents, followed-by is
    the sequence composition that requires an antecedent match and then a
    consequent match at that endpoint (or the following tick). This keeps
@@ -29455,6 +30324,58 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->tree_sorry = 2;
+      p->op_type = 0;
+      return p;
+}
+
+/* Tree form of `within' when the left operand is a composite sequence
+   property (for example `a throughout (...)' with lower precedence than
+   `within'). A plain chain keeps the exact legacy lowering above. */
+sva_property_t* pform_sva_tree_within(const struct vlltype&loc,
+				      sva_property_t*left,
+				      std::vector<sva_seq_step_t>*s2)
+{
+      if (!left || !s2 || s2->empty()) {
+	    pform_sva_destroy_property(left);
+	    delete s2;
+	    return nullptr;
+      }
+      if ((left->seq && !left->tree)
+	  || (left->tree && left->tree->kind == sva_stree_t::LEAF
+	      && left->tree->chain && !left->seq)) {
+	    std::vector<sva_seq_step_t>*s1 = nullptr;
+	    if (left->seq) {
+		  s1 = left->seq;
+		  left->seq = nullptr;
+		  delete left;
+	    } else {
+		  s1 = left->tree->chain;
+		  left->tree->chain = nullptr;
+		  sva_tree_delete_(left->tree, true);
+		  left->tree = nullptr;
+		  delete left;
+	    }
+	    return pform_sva_seq_within(loc, s1, s2);
+      }
+      int tree_sorry = left->tree_sorry ? left->tree_sorry : 2;
+      std::vector<perm_string> caller_locals =
+	    sva_current_local_decl_names_();
+      sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
+			    &caller_locals);
+      sva_stree_t*la = sva_prop_take_tree_(loc, left);
+      if (!la) {
+	    delete s2;
+	    return nullptr;
+      }
+      sva_stree_t*lb = new sva_stree_t;
+      lb->chain = s2;
+      sva_stree_t*t = new sva_stree_t;
+      t->kind = sva_stree_t::SEQ_WITHIN;
+      t->a = la;
+      t->b = lb;
+      sva_property_t*p = new sva_property_t;
+      p->tree = t;
+      p->tree_sorry = tree_sorry;
       p->op_type = 0;
       return p;
 }
@@ -38045,6 +38966,11 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 {
       /* Capture before sequence splicing or the fast path consumes operands. */
       sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
+	/* 37.52/37.54 (#3903): capture the property's preserved source
+	   cycle-delay graph before either lowering path (the fixed chain or
+	   the automaton) folds the bounds away; sva_register_stmt_ carries
+	   the text to the VPI runtime. */
+      sva_source_graph_scope_t source_graph_scope(pform_sva_source_graph(prop));
       const char*why = nullptr;
       bool have_tree = prop && prop->tree;
       if (!prop || (!have_tree && (!prop->seq || prop->seq->empty())))
@@ -38151,12 +39077,18 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
       PEventStatement*clk = prop->clk_evt;
       unsigned inst = sva_gensym_counter++;
 	/* Register expect independently of the statement's execution so
-	   assertion-control rules can select it before the process reaches it. */
-      PProcess*reg = pform_make_behavior(IVL_PR_INITIAL,
-						 sva_register_stmt_(loc, inst, -1,
-								    false, nullptr,
-								    -1, 16),
-						 nullptr);
+	   assertion-control rules can select it before the process reaches it.
+	   The process must live in the nearest real (non-block, non-subroutine)
+	   scope: PBlock never elaborates its `behaviors' list, so a marker
+	   parked in a procedural block scope -- as pform_make_behavior does
+	   inside begin/end -- would silently never run (IEEE 1800-2017/2023
+	   16.17 expects must register before procedural execution). */
+      Statement*reg_stmt = sva_register_stmt_(loc, inst, -1, false,
+					      nullptr, -1, 16);
+      PProcess*reg = new PProcess(IVL_PR_INITIAL, reg_stmt);
+      pform_mark_generated_verification_process_(reg);
+      immediate_assertion_registration_scope_(lexical_scope)
+	->behaviors.push_back(reg);
       struct vlltype initloc = loc;
       initloc.first_line = 0;
       FILE_NAME(reg, initloc);
@@ -45544,7 +46476,7 @@ Statement* pform_sva_release_assertion(bool procedural)
 	    actions_ok &= (cpass = sva_clone_stmt_(pass_stmt)) != nullptr;
       sva_capture_ctx_ = nullptr;
       bool action_caps = ctx.caps.size() > prop_caps || ctx.call_reads;
-      if (prop_caps == 0 && !action_caps) {
+      if (prop_caps == 0 && !action_caps && !ctx.rewrote) {
 	      /* Nothing saved: lower the assertion as written. */
 	    pform_sva_destroy_property(cprop);
 	    delete cfail;
@@ -45703,6 +46635,18 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 	    error_count += 1;
 	    drop_actuals();
 	    return result;
+      }
+      const PPackage*referring_pkg =
+	    pform_enclosing_named_package_(lexical_scope);
+      if (referring_pkg && pform_checker_is_unit_(checker)) {
+	    cerr << loc
+		 << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		 << "Package `" << referring_pkg->pscope_name()
+		 << "' instantiates compilation-unit checker `"
+		 << checker->mod_name()
+		 << "' (IEEE 1800-2017/2023 26.2)." << endl;
+	    if (!gn_commercial_unsafe_flag)
+		  error_count += 1;
       }
       for (LexicalScope*s = lexical_scope ; s ; s = s->parent_scope()) {
 	    PBlock*block = dynamic_cast<PBlock*>(s);
@@ -46004,6 +46948,10 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       pform_generated_verification_scope_t verification_scope;
       sva_assertion_label_scope_t assertion_label_scope(label, kind, proc_id);
       sva_const_reads_scope_t const_reads_scope;
+	/* 37.52/37.54 (#3903): keep the preserved source ##-delay graph
+	   text active for the whole lowering so every registration
+	   statement it emits carries the graph to the VPI runtime. */
+      sva_source_graph_scope_t source_graph_scope(pform_sva_source_graph(prop));
       if (!endpoint && sva_assertion_label_depth_ == 1)
 	    sva_note_top_instance_(prop);
       sva_clocking_scope_guard_t clocking_scope(prop);
@@ -48965,9 +49913,19 @@ static void pform_validate_nettype_resolvers_(LexicalScope*scope,
 
 }
 
+static bool pform_checker_is_unit_(const Module*target)
+{
+      if (!target || !target->is_checker) return false;
+      const LexicalScope*parent = target->parent_scope();
+      return parent && dynamic_cast<const PPackage*>(parent)
+	    && parent->parent_scope() == nullptr;
+}
+
 static void pform_check_checker_instantiations_(const std::list<PGate*>&gates,
 							const LexicalScope*scope)
 {
+      const PPackage*referring_pkg =
+	    pform_enclosing_named_package_(scope);
       for (PGate*gate : gates) {
 	    PGModule*instance = dynamic_cast<PGModule*>(gate);
 	    if (!instance) continue;
@@ -48979,6 +49937,16 @@ static void pform_check_checker_instantiations_(const std::list<PGate*>&gates,
 		       << "and program instantiations are not allowed in checkers."
 		       << endl;
 		  error_count += 1;
+	    } else if (target && referring_pkg
+		       && pform_checker_is_unit_(target)) {
+		  cerr << instance->get_fileline()
+		       << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		       << "Package `" << referring_pkg->pscope_name()
+		       << "' instantiates compilation-unit checker `"
+		       << target->mod_name()
+		       << "' (IEEE 1800-2017/2023 26.2)." << endl;
+		  if (!gn_commercial_unsafe_flag)
+			error_count += 1;
 	    }
       }
 }
@@ -49024,32 +49992,36 @@ static void pform_check_checker_wildcard_module_(Module*module)
 	    pform_check_checker_wildcard_module_(nested.second);
 }
 
-static void pform_check_checker_module_instantiations_(Module*module);
+static void pform_check_checker_module_instantiations_(
+      Module*module, set<const Module*>&seen);
 
-static void pform_check_checker_generate_instantiations_(PGenerate*generate,
-							  bool checker_scope)
+static void pform_check_checker_generate_instantiations_(
+      PGenerate*generate, bool checker_scope, set<const Module*>&seen)
 {
 	  if (checker_scope)
 		pform_check_checker_instantiations_(generate->gates, generate);
 	  for (map<perm_string,Module*>::value_type&nested
 	       : generate->nested_modules)
-		pform_check_checker_module_instantiations_(nested.second);
+		pform_check_checker_module_instantiations_(nested.second, seen);
       for (PGenerate*child : generate->generate_schemes)
-		pform_check_checker_generate_instantiations_(child, checker_scope);
+		pform_check_checker_generate_instantiations_(child, checker_scope,
+							      seen);
 }
 
-static void pform_check_checker_module_instantiations_(Module*module)
+static void pform_check_checker_module_instantiations_(
+      Module*module, set<const Module*>&seen)
 {
+      if (!module || !seen.insert(module).second) return;
       if (module->is_checker) {
 	    pform_check_checker_instantiations_(module->get_gates(), module);
       }
 
 	  for (PGenerate*generate : module->generate_schemes)
 		pform_check_checker_generate_instantiations_(generate,
-							     module->is_checker);
+							     module->is_checker, seen);
 
       for (map<perm_string,Module*>::value_type&nested : module->nested_modules)
-	    pform_check_checker_module_instantiations_(nested.second);
+	    pform_check_checker_module_instantiations_(nested.second, seen);
 }
 
 static void sva_flush_pending_hier_assertions_()
@@ -49145,8 +50117,23 @@ int pform_finish()
       // Checker bodies permit other checker instantiations, but not module,
       // interface, or program instances. Defer this check until all design
       // elements have been parsed so forward references are classified too.
+      set<const Module*>checker_modules_seen;
       for (const pair<const perm_string,Module*>&module : pform_modules)
-	    pform_check_checker_module_instantiations_(module.second);
+	    pform_check_checker_module_instantiations_(module.second,
+						       checker_modules_seen);
+      for (const auto&entry : pform_package_checkers_) {
+	    PPackage*pkg = entry.first;
+	    if (!pkg || !pkg->parent_scope()) continue;
+	    for (perm_string name : entry.second) {
+		  map<perm_string,PNamedItem*>::const_iterator sym
+			= pkg->local_symbols.find(name);
+		  Module*mod = sym == pkg->local_symbols.end() ? nullptr
+			: dynamic_cast<Module*>(sym->second);
+		  if (mod)
+			pform_check_checker_module_instantiations_(mod,
+							   checker_modules_seen);
+	    }
+      }
 
       // Syntax 17-2 permits at most one wildcard connection in any checker
       // instance's port-connection list.

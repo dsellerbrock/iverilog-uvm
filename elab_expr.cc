@@ -337,7 +337,8 @@ extern string pexpr_to_scope_constraint_ir(
       vector<NetNet*>*signal_slots,
       vector<NetExpr*>*object_slots,
       vector<NetExpr*>*prebuilt_value_slots,
-      Design*des, const NetScope*scope);
+      Design*des, const NetScope*scope,
+      bool*strict_side_effect = nullptr);
 extern string pexpr_to_class_constraint_ir(
       const PExpr*expr, const netclass_t*cls,
       vector<const PExpr*>*value_slots, Design*des,
@@ -345,7 +346,8 @@ extern string pexpr_to_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr);
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false);
 extern string pexpr_to_rooted_class_constraint_ir(
       const PExpr*expr, const netclass_t*cls, perm_string root,
       vector<const PExpr*>*value_slots, Design*des,
@@ -353,7 +355,8 @@ extern string pexpr_to_rooted_class_constraint_ir(
       const vector<perm_string>*inline_member_names = nullptr,
       vector<NetExpr*>*object_slots = nullptr,
       vector<bool>*function_slot_flags = nullptr,
-      vector<NetExpr*>*prebuilt_value_slots = nullptr);
+      vector<NetExpr*>*prebuilt_value_slots = nullptr,
+      bool validate_mutations = false);
 
 /* In-line random variable control (IEEE 1800-2017 18.11). Turn the
  * ARGUMENT list of obj.randomize(...) into the selector the %rand/active
@@ -507,11 +510,11 @@ NetESFunc* make_randomize_with_expr(
 		  ? pexpr_to_class_constraint_ir(
 			wc, class_type, &value_slots, des, scope,
 			member_names, &object_slots, &function_slot_flags,
-			&prebuilt_value_slots)
+			&prebuilt_value_slots, true)
 		  : pexpr_to_rooted_class_constraint_ir(
 			wc, class_type, object_root,
 			&value_slots, des, scope, member_names, &object_slots,
-			&function_slot_flags, &prebuilt_value_slots);
+			&function_slot_flags, &prebuilt_value_slots, true);
 	    if (ir.empty()) {
                   value_slots.resize(saved_values);
                   function_slot_flags.resize(saved_function_slots);
@@ -1014,12 +1017,14 @@ NetESFunc* make_std_randomize_with_expr(
 			continue;
 		  }
 	    }
+	    bool real_dest = se && se->expr_type() == IVL_VT_REAL;
 	    if (!se || se->word_index()
-		|| (se->expr_type() != IVL_VT_BOOL
+		|| (!real_dest && se->expr_type() != IVL_VT_BOOL
 		    && se->expr_type() != IVL_VT_LOGIC)) {
 		  cerr << loc->get_fileline() << ": sorry: "
 		       << "std::randomize() with constraints requires integral "
-		       << "scalar or packed-vector variables." << endl;
+		       << "scalar or packed-vector variables or a real variable."
+		       << endl;
 		  des->errors += 1;
 		  delete ne;
 		  for (NetExpr*old : random_vars) delete old;
@@ -1027,7 +1032,7 @@ NetESFunc* make_std_randomize_with_expr(
 		  return nullptr;
 	    }
 
-	    unsigned wid = se->vector_width();
+	    unsigned wid = real_dest ? 64 : se->vector_width();
 	    if (wid == 0 || wid > 65536) {
 		  cerr << loc->get_fileline() << ": sorry: "
 		       << "solver-backed std::randomize() currently supports "
@@ -1042,13 +1047,17 @@ NetESFunc* make_std_randomize_with_expr(
 
 	    string token = "p:" + to_string(random_vars.size()) + ":"
 		  + to_string(wid);
-	    if (se->sig()->get_signed()) token += ":s";
+	    if (real_dest) token += ":r";
+	    else if (se->sig()->get_signed()) token += ":s";
 	    random_tokens[id->path().back().name] = token;
 	    random_types[id->path().back().name] = se->sig()->net_type();
 	    random_vars.push_back(ne);
-	    if (const netenum_t*etype =
-		      dynamic_cast<const netenum_t*>(se->sig()->net_type()))
-		  enum_domains.push_back(constraint_enum_domain_ir(etype, token));
+	    if (!real_dest) {
+		  const netenum_t*etype =
+			dynamic_cast<const netenum_t*>(se->sig()->net_type());
+		  if (etype)
+			enum_domains.push_back(constraint_enum_domain_ir(etype, token));
+	    }
       }
 
       string combined_ir;
@@ -1073,14 +1082,18 @@ NetESFunc* make_std_randomize_with_expr(
       vector<NetExpr*> prebuilt_value_slots;
       for (const PExpr*wc : with_constraints) {
 	    if (!wc) continue;
+	    bool strict_side_effect = false;
 	    string ir = pexpr_to_scope_constraint_ir(
 		  wc, random_tokens, random_types, &value_slots, &signal_slots,
-		  &object_slots, &prebuilt_value_slots, des, scope);
+		  &object_slots, &prebuilt_value_slots, des, scope,
+		  &strict_side_effect);
 	    if (ir.empty()) {
-		  cerr << loc->get_fileline() << ": sorry: constraint form in "
-		       << "std::randomize() with-clause is not representable by "
-		       << "the solver; the call was not weakened." << endl;
-		  des->errors += 1;
+		  if (!strict_side_effect) {
+			cerr << loc->get_fileline() << ": sorry: constraint form in "
+			     << "std::randomize() with-clause is not representable by "
+			     << "the solver; the call was not weakened." << endl;
+			des->errors += 1;
+		  }
 		  for (NetExpr*old : random_vars) delete old;
 		  delete queue_arg;
 		  return nullptr;
@@ -3907,21 +3920,28 @@ static NetExpr* apply_trailing_container_indices_(
 	    }
 
 	    NetExpr*index_expr = nullptr;
+	    const netuarray_t*fixed_current = nullptr;
 	    if (idx_comp.sel == index_component_t::SEL_BIT
 		       && idx_comp.msb && !idx_comp.lsb) {
-		  if (const netuarray_t*fixed =
-			dynamic_cast<const netuarray_t*>(cur_type)) {
-			if (fixed->static_dimensions().size() != 1) {
-			      cerr << loc.get_fileline() << ": sorry: an associative-array"
-				   << " value with more than one fixed dimension is not"
-				   << " yet supported." << endl;
+		  fixed_current = dynamic_cast<const netuarray_t*>(cur_type);
+		  if (fixed_current) {
+			const netranges_t&fixed_dims =
+			      fixed_current->static_dimensions();
+			if (fixed_dims.empty()) {
+			      cerr << loc.get_fileline() << ": internal error: fixed"
+				   << " array value has no declared dimensions." << endl;
 			      des->errors += 1;
 			      delete cur_expr;
 			      return nullptr;
 			}
+			/* Canonicalize one declared dimension at a time. The
+			 * remaining dimensions stay the selected value's type. */
+			netranges_t one_dim(1, fixed_dims.front());
+			netuarray_t first_type(one_dim,
+					       fixed_current->element_type());
 			list<index_component_t>fixed_index(1, idx_comp);
 			index_expr = make_checked_canonical_property_index(
-			      des, scope, &loc, fixed_index, fixed, false);
+			      des, scope, &loc, fixed_index, &first_type, false);
 		  } else {
 			index_expr = elab_assoc_index(des, scope, idx_comp.msb,
 					      cur_type, false);
@@ -3942,6 +3962,20 @@ static NetExpr* apply_trailing_container_indices_(
 
 	    ivl_type_t elem_type = array_type->element_type();
 	    unsigned elem_width = elem_type ? elem_type->packed_width() : 1;
+	    if (fixed_current) {
+		  const netranges_t&fixed_dims =
+			fixed_current->static_dimensions();
+		  if (fixed_dims.size() > 1) {
+			netranges_t remaining(fixed_dims.begin() + 1,
+					      fixed_dims.end());
+			elem_type = new netuarray_t(remaining,
+						    fixed_current->element_type());
+			elem_width = elem_type->packed_width();
+		  } else {
+			elem_type = fixed_current->element_type();
+			elem_width = elem_type ? elem_type->packed_width() : 1;
+		  }
+	    }
 	    if (const netdarray_t*darray_type =
 		  dynamic_cast<const netdarray_t*>(cur_type))
 		  elem_width = darray_type->element_width();
@@ -12842,8 +12876,9 @@ static PExpr* let_clone_expr_(const PExpr*e,
 		  cp->set_borrowed_leading_type_args(act->leading_type_args());
 		  cp->set_scoped_type_prefix(act->has_scoped_type_prefix());
                   cp->set_dotted_suffix(act->has_dotted_suffix() || path.name.size() > 1);
-		  cp->set_clocking_access(act->clocking_access());
+		            cp->set_clocking_access(act->clocking_access());
 		  cp->set_let_body_scope(act->let_body_scope());
+		  cp->set_lookup_scope(act->path().lookup_scope);
 		  cp->set_bound_let(act->bound_let());
 		  cp->set_line(*act);
 		  return cp;
@@ -12860,14 +12895,20 @@ static PExpr* let_clone_expr_(const PExpr*e,
 			return 0;
 		  new_name.push_back(comp);
 	    }
-	    PEIdent*cp = path.package
+	            const NetScope*decl_scope = id->let_body_scope()
+		  ? id->let_body_scope() : body_scope;
+    PEIdent*cp = path.package
 		  ? new PEIdent(path.package, new_name, id->lexical_pos())
 		  : new PEIdent(new_name, id->lexical_pos());
-	    cp->set_borrowed_leading_type_args(id->leading_type_args());
-	    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
+    cp->set_borrowed_leading_type_args(id->leading_type_args());
+    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
             cp->set_dotted_suffix(id->has_dotted_suffix());
 	    cp->set_clocking_access(id->clocking_access());
-	    cp->set_let_body_scope(id->let_body_scope() ? id->let_body_scope() : body_scope);
+	    cp->set_let_body_scope(decl_scope);
+	    if (decl_scope)
+		  cp->set_lookup_scope(const_cast<NetScope*>(decl_scope));
+	    else if (id->path().lookup_scope)
+		  cp->set_lookup_scope(id->path().lookup_scope);
 	    cp->set_bound_let(id->bound_let());
 	    cp->set_line(*e);
 	    return cp;
@@ -12916,7 +12957,9 @@ static PExpr* let_clone_expr_(const PExpr*e,
 	    PExpr*r = let_clone_expr_(bin->get_right(), subst, body_scope);
 	    if (l == 0 || r == 0) { delete l; delete r; return 0; }
 	    PEBinary*cp;
-	    if (dynamic_cast<const PEBComp*>(e))
+	    if (dynamic_cast<const PEAssignExpr*>(e))
+		  cp = new PEAssignExpr(bin->get_op(), l, r);
+	    else if (dynamic_cast<const PEBComp*>(e))
 		  cp = new PEBComp(bin->get_op(), l, r);
 	    else if (dynamic_cast<const PEBLogic*>(e))
 		  cp = new PEBLogic(bin->get_op(), l, r);
@@ -13028,7 +13071,13 @@ static PExpr* let_clone_expr_(const PExpr*e,
 			call->leading_type_args());
 	    cp->set_scoped_type_prefix(call->has_scoped_type_prefix());
 	    cp->set_lexical_pos(call->lexical_pos());
-	    cp->set_let_body_scope(call->let_body_scope() ? call->let_body_scope() : body_scope);
+	    const NetScope*decl_scope = call->let_body_scope()
+			  ? call->let_body_scope() : body_scope;
+	    cp->set_let_body_scope(decl_scope);
+	    if (decl_scope)
+			  cp->set_lookup_scope(const_cast<NetScope*>(decl_scope));
+	    else if (path.lookup_scope)
+			  cp->set_lookup_scope(path.lookup_scope);
 	    cp->set_bound_let(call->bound_let());
 	    cp->set_line(*e);
 	    return cp;
@@ -13175,6 +13224,222 @@ static const NetScope* bound_let_owner_(Design*des, const NetScope*scope,
       return nullptr;
 }
 
+static bool let_is_compilation_unit_(const PLet*let)
+{
+      const PPackage*pkg = let
+	    ? dynamic_cast<const PPackage*>(let->parent_scope()) : nullptr;
+      return pkg && pkg->parent_scope() == nullptr;
+}
+
+static void check_let_unit_use_(Design*des, const LineInfo&loc,
+				const NetScope*use_scope, const PLet*let)
+{
+      if (!let_is_compilation_unit_(let))
+	    return;
+      check_package_unit_let(des, loc, use_scope, let->pscope_name());
+}
+
+/* Validate free references written in package let bodies and default
+   arguments in their declaration context. The same checks run again when
+   a let is expanded, but declaration-only lets have no expansion site.
+   Bound formal names are excluded; caller-supplied actuals are validated
+   by their own ordinary elaboration. */
+struct package_let_validator_t {
+      Design*des;
+      NetScope*scope;
+      const PLet*let;
+      std::set<perm_string> formals;
+
+      package_let_validator_t(Design*d, NetScope*s, const PLet*l)
+      : des(d), scope(s), let(l)
+      {
+	    if (const std::list<PLet::let_port_t*>*ports = let->let_ports())
+		  for (const PLet::let_port_t*port : *ports)
+			if (port) formals.insert(port->name_);
+      }
+
+      void run()
+      {
+	    if (const std::list<PLet::let_port_t*>*ports = let->let_ports())
+		  for (const PLet::let_port_t*port : *ports)
+			if (port && port->def_) visit_(port->def_);
+	    visit_(let->let_expr());
+      }
+
+      void visit_index_(const index_component_t&idx)
+      {
+	    visit_(idx.msb);
+	    visit_(idx.lsb);
+      }
+
+      void visit_path_indexes_(const pform_scoped_name_t&path)
+      {
+	    for (const name_component_t&component : path.name)
+		  for (const index_component_t&idx : component.index)
+			visit_index_(idx);
+      }
+
+      void visit_pattern_(const PMatchPattern*pattern)
+      {
+	    if (!pattern) return;
+	    visit_(pattern->expression());
+	    for (const PMatchPattern*child : pattern->children())
+		  visit_pattern_(child);
+      }
+
+      void check_free_path_(const LineInfo&loc,
+			    const pform_scoped_name_t&path,
+			    unsigned lexical_pos, bool is_call)
+      {
+	    if (path.name.empty()) return;
+	    perm_string head = path.name.front().name;
+	    if (head.str()[0] == '$') return;
+	    if (!path.package && formals.count(head)) return;
+
+	    const NetScope*lookup = scope;
+	    if (path.package)
+		  lookup = des->find_package(path.package->pscope_name());
+	    const NetScope*owner = nullptr;
+	    PLet*selected = lookup
+		  ? lookup->find_let(des, head, lexical_pos, &owner) : nullptr;
+	    if (selected && path.name.size() == 1
+		&& path.name.front().index.empty()) {
+		  check_let_unit_use_(des, loc, scope, selected);
+		  return;
+	    }
+
+	    symbol_search_results sr;
+	    if (!symbol_search(&loc, des, scope, path, lexical_pos, &sr))
+		  return;
+	    if (is_call) {
+		  if (sr.scope && (sr.scope->type() == NetScope::FUNC
+				   || sr.scope->type() == NetScope::TASK)) {
+			bool reported = false;
+			check_package_unit_subroutine_call(des, loc, scope,
+						   sr.scope, reported);
+		  }
+	    } else if (sr.net || sr.par_val || sr.eve) {
+		  check_package_unit_value(des, loc, scope, sr);
+	    }
+      }
+
+      void visit_(PExpr*expr)
+      {
+	    if (!expr) return;
+
+	    if (PEIdent*id = dynamic_cast<PEIdent*>(expr)) {
+		  visit_path_indexes_(id->path());
+		  check_free_path_(*id, id->path(), id->lexical_pos(), false);
+		  return;
+	    }
+
+	    if (PECallFunction*call = dynamic_cast<PECallFunction*>(expr)) {
+		  if (call->receiver_expr()) {
+			visit_(call->receiver_expr());
+		  } else {
+			visit_path_indexes_(call->path());
+			check_free_path_(*call, call->path(), call->lexical_pos(), true);
+		  }
+		  for (const named_pexpr_t&arg : call->get_parms())
+			visit_(arg.parm);
+		  for (PExpr*constraint : call->with_constraints())
+			visit_(constraint);
+		  return;
+	    }
+
+	    if (PEUnary*unary = dynamic_cast<PEUnary*>(expr)) {
+		  visit_(unary->get_expr());
+		  return;
+	    }
+	    if (PEBinary*binary = dynamic_cast<PEBinary*>(expr)) {
+		  visit_(binary->get_left());
+		  visit_(binary->get_right());
+		  return;
+	    }
+	    if (PETernary*ternary = dynamic_cast<PETernary*>(expr)) {
+		  visit_(ternary->get_cond());
+		  visit_(ternary->get_true());
+		  visit_(ternary->get_false());
+		  return;
+	    }
+	    if (PEConcat*concat = dynamic_cast<PEConcat*>(expr)) {
+		  visit_(concat->repeat_expr());
+		  for (PExpr*part : concat->stream_parms())
+			visit_(part);
+		  return;
+	    }
+	    if (PEAssignPattern*pattern = dynamic_cast<PEAssignPattern*>(expr)) {
+		  visit_(pattern->replication());
+		  for (PExpr*part : pattern->parms())
+			visit_(part);
+		  for (const auto&key : pattern->keys())
+			visit_(key.expr);
+		  return;
+	    }
+	    if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(expr)) {
+		  visit_(member->base());
+		  return;
+	    }
+	    if (PEPostSelect*select = dynamic_cast<PEPostSelect*>(expr)) {
+		  visit_(select->base());
+		  visit_index_(select->index());
+		  return;
+	    }
+	    if (PECastSize*cast = dynamic_cast<PECastSize*>(expr)) {
+		  visit_(cast->cast_size());
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PECastType*cast = dynamic_cast<PECastType*>(expr)) {
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PECastSign*cast = dynamic_cast<PECastSign*>(expr)) {
+		  visit_(cast->cast_base());
+		  return;
+	    }
+	    if (PEStreaming*stream = dynamic_cast<PEStreaming*>(expr)) {
+		  visit_(stream->get_slice_expr());
+		  visit_(stream->get_inner());
+		  return;
+	    }
+	    if (PEStreamWith*with = dynamic_cast<PEStreamWith*>(expr)) {
+		  visit_(with->base());
+		  visit_(with->range_first());
+		  visit_(with->range_second());
+		  return;
+	    }
+	    if (PEInside*inside = dynamic_cast<PEInside*>(expr)) {
+		  visit_(inside->get_expr());
+		  for (const auto&range : inside->get_ranges()) {
+			visit_(range.lo);
+			visit_(range.hi);
+		  }
+		  return;
+	    }
+	    if (PEMatches*matches = dynamic_cast<PEMatches*>(expr)) {
+		  visit_(matches->prefix());
+		  visit_(matches->subject());
+		  visit_pattern_(matches->pattern());
+		  visit_(matches->conditional_tail());
+		  return;
+	    }
+      }
+};
+
+void check_package_let_declarations(Design*des)
+{
+      for (NetScope*scope : des->find_package_scopes()) {
+	    if (!scope || scope->type() != NetScope::PACKAGE)
+		  continue;
+	    for (const auto&item : scope->lets()) {
+		  if (!item.second) continue;
+		  package_let_validator_t validator(des, scope, item.second);
+		  validator.run();
+	    }
+      }
+}
+
 PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
 {
       PExpr**config_subst = pform_configs.empty()
@@ -13201,6 +13466,8 @@ PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
       else if (lookup)
 	    let = lookup->find_let(des, comp.name, lexical_pos_, &owner);
       if (!let || !owner) return nullptr;
+      const NetScope*use_scope = let_body_scope_ ? let_body_scope_ : scope;
+      check_let_unit_use_(des, *this, use_scope, let);
 
       if (config_subst)
 	    return *config_subst = let_expand_(des, *this, let, parms_, owner);
@@ -20609,7 +20876,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 			&& search_results.scope != scoped_static_func))) {
 		  trace_static_typecall_override_(
 			*this, path_, scope, scoped_static_func);
-		  check_package_unit_class_qualifier(des, *this, scope,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
 			qualifier_owner, path_.name.front().name, package_unit_call_reported_);
 		  return elaborate_base_(des, scope, scoped_static_func, flags);
 	    }
@@ -20639,9 +20907,12 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 	  && (search_results.net || search_results.par_val || search_results.type)) {
 	    unsigned errors_before = des->errors;
 	    if (NetExpr*tmp = elaborate_expr_method_(des, scope, search_results)) {
-		  check_package_unit_class_qualifier(des, *this, scope, search_results,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 			package_unit_call_reported_);
-		  check_package_unit_value(des, *this, scope, search_results);
+		  check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			search_results);
 		  if (debug_elaborate) {
 			cerr << get_fileline() << ": PECallFunction::elaborate_expr: "
 			     << "Elaborated method (preferred pre-scope path): "
@@ -20656,7 +20927,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
       // If the symbol is not found at all...
       if (!search_flag) {
 	    if (scoped_static_func) {
-		  check_package_unit_class_qualifier(des, *this, scope,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
 			qualifier_owner, path_.name.front().name, package_unit_call_reported_);
 		  return elaborate_base_(des, scope, scoped_static_func, flags);
 	    }
@@ -20841,9 +21113,12 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 		  NetExpr*method_expr = elaborate_expr_method_(des, scope,
 						       search_results);
 		  if (method_expr) {
-		check_package_unit_class_qualifier(des, *this, scope, search_results,
+		check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 		      package_unit_call_reported_);
-		check_package_unit_value(des, *this, scope, search_results);
+		check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			search_results);
 			if (debug_elaborate) {
 			      cerr << get_fileline() << ": PECallFunction::elaborate_expr: "
 				   << "Elaborated method: " << *method_expr << endl;
@@ -21003,7 +21278,8 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 	    return 0;
       }
       NetScope*dscope = search_results.scope;
-      check_package_unit_class_qualifier(des, *this, scope, search_results,
+      check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, search_results,
 	    package_unit_call_reported_);
 
       // In SystemVerilog, a method calling another method in the current
@@ -21216,7 +21492,9 @@ NetExpr* PECallFunction::elaborate_base_(Design*des, NetScope*scope, NetScope*ds
 					 unsigned flags,
 					 const netclass_t*interface_type) const
 {
-      check_package_unit_subroutine_call(des, *this, scope, dscope,
+      check_package_unit_subroutine_call(des, *this,
+			let_body_scope() ? let_body_scope() : scope,
+			dscope,
 					 package_unit_call_reported_);
       if (!validate_program_subroutine_call(des, *this, scope, dscope))
 	    return nullptr;
@@ -28170,9 +28448,11 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 
       if (!quiet_bind_) {
 	    if (sr.net || sr.par_val || sr.eve)
-		  check_package_unit_class_qualifier(des, *this, scope, sr,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr,
 			package_unit_qualifier_reported_);
-	    check_package_unit_value(des, *this, scope, sr);
+	    check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr);
       }
       if (sr.par_val != 0) {
 	    if (!sr.path_tail.empty()) {
@@ -28612,10 +28892,10 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 	 * unpacked ranks.  Build the selected outer map first, then consume any
 	 * trailing map key.  The generic typed-container path below sees only
 	 * net_type() and otherwise mistakes the fixed index for that key. */
-      if (sr.path_tail.empty() && net->unpacked_dimensions() > 0
+            if (sr.path_tail.empty() && net->unpacked_dimensions() > 0
 	  && net->queue_type() && net->queue_type()->assoc_compat()
 	  && use_comp.index.size() >= net->unpacked_dimensions()) {
-	    ivl_type_t selected_type = nullptr;
+    ivl_type_t selected_type = nullptr;
 	    NetExpr*selected = elaborate_fixed_assoc_signal_select_(
 		  *this, des, scope, net, use_comp.index, need_const,
 		  selected_type);
@@ -28953,6 +29233,19 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 			      dynamic_cast<const netuarray_t*>(ntype)) {
 			  const netdarray_t*have_da =
 				dynamic_cast<const netdarray_t*>(have_type);
+			      /* A checked fixed-array map item may be a whole positional
+				 source whose slowest-varying dimension differs in kind. Keep
+				 the signal so the strict source-type check in elab_and_eval()
+				 admits equivalent fixed suffixes and rejects every other shape. */
+			  if (have_da && (flags & ASSOC_FIXED_PATTERN_ITEM)) {
+				const netqueue_t*have_queue =
+				      dynamic_cast<const netqueue_t*>(have_da);
+				if (!(have_queue && have_queue->assoc_compat())) {
+				      NetESignal*tmp = new NetESignal(net);
+				      tmp->set_line(*this);
+				      return tmp;
+				}
+			  }
 			  if (have_da && want_ua->static_dimensions().size() == 1
 			      && uarray_element_matches_container_(want_ua, have_da)) {
 				NetESignal*tmp = new NetESignal(net);
@@ -29459,9 +29752,11 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 
       if (!quiet_bind_) {
 	    if (sr.net || sr.par_val || sr.eve)
-		  check_package_unit_class_qualifier(des, *this, scope, sr,
+		  check_package_unit_class_qualifier(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr,
 			package_unit_qualifier_reported_);
-	    check_package_unit_value(des, *this, scope, sr);
+	    check_package_unit_value(des, *this,
+			let_body_scope() ? let_body_scope() : scope, sr);
       }
       if (path_.size() > 1 && !scoped_class_parameter) {
 	      // Package parameters accessed via a self-package-scope reference
@@ -34547,6 +34842,7 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 	    NetExpr*cur_sel = node;
 	    ivl_type_t cur_type = elem_type;
 	    auto idx_it = path_.back().index.begin();
+	    bool flat_fixed_level = false;
 	    {
 		  const netarray_t*level = darray
 			? (const netarray_t*)darray : (const netarray_t*)queue;
@@ -34618,7 +34914,7 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			      return 0;
 			}
 
-			ivl_type_t et = level->element_type();
+						ivl_type_t et = level->element_type();
 			unsigned ew = 1;
 			if (level_darray)
 			      ew = level_darray->element_width();
@@ -34628,14 +34924,15 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			      ew = 1;
 
 			NetExpr*mux = nullptr;
-			if (level_fixed) {
-				/* A fixed level takes one index per dimension, all
-				   at once: the element is stored flat and addressed
-				   by canonical index (int d[][2][3]: d[i][j][k]). */
+			if (level_fixed && flat_fixed_level) {
+				/* Elements of a dynamic array are stored flat and
+				 * addressed by one canonical index across all fixed
+				 * dimensions. */
 			      size_t ndims = level_fixed->static_dimensions().size();
 			      list<index_component_t>fixed_index;
-			      for (auto it = idx_it ; it != path_.back().index.end()
-					 && fixed_index.size() < ndims ; ++it) {
+			      for (auto it = idx_it;
+				   it != path_.back().index.end()
+				   && fixed_index.size() < ndims; ++it) {
 				    if (it->sel != index_component_t::SEL_BIT
 					|| !it->msb || it->lsb)
 					  break;
@@ -34650,12 +34947,53 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 				    return 0;
 			      }
 			      mux = make_checked_canonical_property_index(
-				    des, scope, this, fixed_index, level_fixed, need_const);
+				    des, scope, this, fixed_index, level_fixed,
+				    need_const);
+			      et = level_fixed->element_type();
+			      ew = et ? et->packed_width() : 1;
+			      if (ew == 0)
+				    ew = 1;
 			      std::advance(idx_it, ndims - 1);
+			} else if (level_fixed) {
+				/* Canonicalize one declared fixed dimension and leave
+				 * the remaining dimensions as the selected row type.
+				 * Flattening all dimensions at once loses the nested
+				 * fixed object layout carried by map values. */
+			      const netranges_t&fdims =
+				    level_fixed->static_dimensions();
+			      if (fdims.empty()) {
+				    cerr << get_fileline() << ": internal error: fixed "
+					 << "container element has no dimensions." << endl;
+				    des->errors += 1;
+				    delete cur_sel;
+				    return 0;
+			      }
+			      netranges_t one_dim(1, fdims.front());
+			      netuarray_t first_type(one_dim,
+						     level_fixed->element_type());
+			      list<index_component_t>fixed_index(1, level_index);
+			      mux = make_checked_canonical_property_index(
+				    des, scope, this, fixed_index, &first_type,
+				    need_const);
+			      if (fdims.size() > 1) {
+				    netranges_t remaining(fdims.begin() + 1,
+							  fdims.end());
+				    et = new netuarray_t(remaining,
+							 level_fixed->element_type());
+				    ew = et->packed_width();
+				    if (ew == 0)
+					  ew = 1;
+			      } else {
+				    et = level_fixed->element_type();
+				    ew = et ? et->packed_width() : 1;
+				    if (ew == 0)
+					  ew = 1;
+			      }
 			} else {
 			      mux = elab_assoc_index(des, scope, level_index.msb,
 						     level, need_const);
 			}
+
 			if (!mux) {
 			      delete cur_sel;
 			      return 0;
@@ -34668,6 +35006,8 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			cur_sel = sel;
 			cur_type = et;
 			++idx_it;
+			flat_fixed_level = level_darray && !level_queue
+			      && dynamic_cast<const netuarray_t*>(et) != nullptr;
 
 			  // Only a further CONTAINER level consumes another
 			  // index; anything else leaves the remaining

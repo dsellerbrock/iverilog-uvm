@@ -576,6 +576,9 @@ class class_type : public __vpiHandle {
 			  bool&is_signed) const;
       bool covgrp_eval_sample_ir(class vvp_cobject*obj, const std::string&ir,
 				 uint64_t&value) const;
+      bool covgrp_eval_sample_wide_ir(class vvp_cobject*obj,
+				      const std::string&ir, uint64_t&value,
+				      vvp_vector4_t&wide) const;
       bool is_covergroup() const
       { return covgrp_options_present_ || !covgrp_items_.empty() || !covgrp_bins_.empty()
 	    || !covgrp_dyn_bins_.empty() || !covgrp_crosses_.empty()
@@ -680,7 +683,8 @@ class class_type : public __vpiHandle {
 	covgrp_guardsrcs_.push_back(guardsrc);
 	covgrp_sample_irs_.push_back(std::string()); }
       bool set_covgrp_sample_ir(size_t cp, const std::string&ir)
-      { if (cp >= covgrp_sample_irs_.size()) return false;
+      { if (cp >= (size_t)1048576) return false;
+	if (cp >= covgrp_sample_irs_.size()) covgrp_sample_irs_.resize(cp + 1);
 	covgrp_sample_irs_[cp] = ir;
 	return true; }
       int covgrp_srcprop(size_t cp) const
@@ -690,6 +694,10 @@ class class_type : public __vpiHandle {
       const std::string& covgrp_sample_ir(size_t cp) const
       { static const std::string empty;
 	return cp < covgrp_sample_irs_.size() ? covgrp_sample_irs_[cp] : empty; }
+      const std::string& covgrp_guard_ir(size_t cp) const
+      { static const std::string empty;
+	size_t idx = covgrp_src_count() + cp;
+	return idx < covgrp_sample_irs_.size() ? covgrp_sample_irs_[idx] : empty; }
       size_t covgrp_src_count() const { return covgrp_srcprops_.size(); }
       void covgrp_live_add(class vvp_cobject*obj) const;
       void covgrp_live_remove(class vvp_cobject*obj) const;

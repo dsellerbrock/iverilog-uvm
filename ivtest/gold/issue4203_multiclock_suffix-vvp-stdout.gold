@@ -1,0 +1,10 @@
+explicit pass at 45
+assert pass at 55
+double pass at 55
+cover pass at 55
+explicit pass at 115
+assert fail at 125
+double fail at 125
+explicit fail at 185
+done
+./ivltests/issue4203_multiclock_suffix.sv:46: $finish called at 210 (1s)

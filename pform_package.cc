@@ -122,6 +122,8 @@ void pform_start_package_declaration(const struct vlltype&loc, const char*name,
 	    pform_builtin_std_package();
       PPackage*pkg_scope = pform_push_package_scope(loc, use_name, lifetime);
       FILE_NAME(pkg_scope, loc);
+      pkg_scope->library = libmap_file_library(loc.text);
+      pkg_scope->cell = use_name;
       pform_cur_package = pkg_scope;
 }
 
@@ -129,9 +131,30 @@ void pform_end_package_declaration(const struct vlltype&loc)
 {
       ivl_assert(loc, pform_cur_package);
       perm_string use_name = pform_cur_package->pscope_name();
+      perm_string library = pform_cur_package->library;
+      perm_string lex_name = use_name;
 
-      map<perm_string,PPackage*>::const_iterator test = packages_by_name.find(use_name);
+      map<perm_string,PPackage*>::iterator test = packages_by_name.find(use_name);
+      bool duplicate = false;
       if (test != packages_by_name.end()) {
+	    PPackage*other = test->second;
+	    if (!other->library.nil() && !library.nil()
+		&& other->library != library) {
+		  perm_string other_key = libmap_cell_key(other->library, use_name);
+		  if (!libmap_sources_parsed && libmap_before(library, other->library)
+		      && packages_by_name.find(other_key) == packages_by_name.end()) {
+			packages_by_name.erase(test);
+			other->pscope_rename(other_key);
+			packages_by_name[other_key] = other;
+		  } else {
+			lex_name = libmap_cell_key(library, use_name);
+			pform_cur_package->pscope_rename(lex_name);
+		  }
+	    } else {
+		  duplicate = true;
+	    }
+      }
+      if (duplicate) {
 	    ostringstream msg;
 	    msg << "error: Package " << use_name << " was already declared here: "
 		<< test->second->get_fileline() << ends;
@@ -139,7 +162,7 @@ void pform_end_package_declaration(const struct vlltype&loc)
       }
 
 
-      packages_by_name[use_name] = pform_cur_package;
+      packages_by_name[lex_name] = pform_cur_package;
       pform_packages.push_back(pform_cur_package);
       pform_cur_package = 0;
       pform_pop_scope();

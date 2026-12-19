@@ -551,6 +551,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiStructVar";
 	  case vpiUnionVar:
 	    return "vpiUnionVar";
+	  case vpiStructNet:
+	    return "vpiStructNet";
+	  case vpiUnionNet:
+	    return "vpiUnionNet";
 	  case vpiPackedArrayVar:
 	    return "vpiPackedArrayVar";
 	  case vpiByteVar:
@@ -3410,6 +3414,11 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  case vpiAssertionSysDisableVacuousAction:
 	    return vpip_assertion_sys_control(operation, va_arg(ap, vpiHandle));
 
+	/* 39.5.2 lock/unlock controls. */
+	  case vpiAssertionLock:
+	  case vpiAssertionUnlock:
+	    return vpip_assertion_lock_control(operation, va_arg(ap, vpiHandle));
+
 	/* 39.5.2 pass/fail action controls. */
 	  case vpiAssertionDisablePassAction:
 	  case vpiAssertionEnablePassAction:
@@ -3442,8 +3451,8 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	  }
 
 	  case vpiAssertionReset:
-	    if (!vpip_reset_deferred_assertion(va_arg(ap, vpiHandle))) {
-		  vpi_printf("vpiAssertionReset currently supports deferred immediate assertions only.\n");
+	    if (!vpip_reset_assertion(va_arg(ap, vpiHandle))) {
+		  vpi_printf("VPI error: vpiAssertionReset needs a supported assertion handle.\n");
 		  return 0;
 	    }
 	    break;

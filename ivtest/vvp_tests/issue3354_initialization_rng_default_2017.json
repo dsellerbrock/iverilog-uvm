@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3354_initialization_rng_default_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3354_initialization_rng_default"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

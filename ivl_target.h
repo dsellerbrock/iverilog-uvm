@@ -2032,6 +2032,9 @@ extern int         ivl_parameter_is_type(ivl_parameter_t net);
 /* Return the effective data type of a type parameter, or NULL for a value
  * parameter. */
 extern ivl_type_t  ivl_parameter_type(ivl_parameter_t net);
+/* Return the declared data type of a parameter, or NULL for an associative
+ * parameter. */
+extern ivl_type_t  ivl_parameter_declared_type(ivl_parameter_t net);
 extern const char* ivl_parameter_file(ivl_parameter_t net);
 extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
 
@@ -2330,6 +2333,24 @@ extern const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx);
      order (IEEE 1800-2017 37.51 / 2023 37.53 VPI identity). */
 extern unsigned ivl_scope_sequence_decls(ivl_scope_t net);
 extern const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned idx);
+  /* Sequence declaration formals in declaration order (VPI
+     vpiSeqFormalDecl; IEEE 1800-2017 37.51 / 2023 37.53). */
+extern unsigned ivl_scope_sequence_decl_formal_count(ivl_scope_t net,
+						     unsigned idx);
+extern const char* ivl_scope_sequence_decl_formal_name(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx);
+  /* Formal kind: 0 untyped, 1 data type, 2 sequence, 3 event. */
+extern int ivl_scope_sequence_decl_formal_kind(ivl_scope_t net,
+						unsigned idx,
+						unsigned formal_idx);
+extern ivl_type_t ivl_scope_sequence_decl_formal_type(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx);
+  /* True for local input formals; ordinary formals have no direction. */
+extern unsigned ivl_scope_sequence_decl_formal_local_input(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);

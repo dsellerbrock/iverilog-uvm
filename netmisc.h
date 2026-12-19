@@ -176,6 +176,12 @@ extern bool symbol_search(const LineInfo *li, Design *des, NetScope *scope,
 			  const pform_scoped_name_t &path, unsigned lexical_pos,
 			  struct symbol_search_results*res);
 
+// Report one package reference to a compilation-unit value. Returns true
+// only for the first report of the same source reference. Both parser
+// declaration checks and elaboration use this entry point.
+extern bool report_package_unit_value(const LineInfo&loc,
+				      perm_string package, perm_string name);
+
 // Call when consuming a value binding. Keep the original use scope even
 // when a qualifier changes the lookup scope.
 extern void check_package_unit_value(Design*des, const LineInfo&loc,
@@ -189,6 +195,11 @@ extern void check_package_unit_subroutine_call(Design*des, const LineInfo&loc,
 					       const NetScope*caller,
 					       const NetScope*callee,
 					       bool&reported);
+
+extern void check_package_unit_let(Design*des, const LineInfo&loc,
+				   const NetScope*use_scope,
+				   perm_string name);
+extern void check_package_let_declarations(Design*des);
 
 extern void check_package_unit_class_qualifier(Design*des, const LineInfo&loc,
 					       const NetScope*use_scope,
@@ -969,13 +980,22 @@ extern bool collapse_checked_packed_property_indices(
       unsigned long packed_width, NetExpr*&off_expr,
       unsigned long&sel_wid);
 
+/* Mark a synthesized continuous-assignment driver whose delay operands
+ * still contain expressions to evaluate at runtime. */
+inline void mark_sampled_contassign_delay(NetBUFZ&driver)
+{
+      driver.attribute(perm_string::literal("_ivl_sample_contassign_delay"),
+		       verinum("1"));
+}
+
 extern void assign_unpacked_with_bufz(Design*des, NetScope*scope,
 				      const LineInfo*loc,
 				       NetNet*lval, NetNet*rval,
 				       const NetExpr*rise_time = 0,
 				       const NetExpr*fall_time = 0,
 				       const NetExpr*decay_time = 0,
-				       bool whole_value_delay = false);
+				       bool whole_value_delay = false,
+				       bool sample_delay = false);
 
 /* Validate a driver on an unresolved net without reserving it yet. */
 extern bool check_unresolved_net_driver(Design*des, const LineInfo&loc,

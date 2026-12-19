@@ -2519,6 +2519,12 @@ extern "C" ivl_type_t ivl_parameter_type(ivl_parameter_t net)
       return net->is_type ? net->type : 0;
 }
 
+extern "C" ivl_type_t ivl_parameter_declared_type(ivl_parameter_t net)
+{
+      assert(net);
+      return net->type;
+}
+
 extern "C" int ivl_parameter_signed(ivl_parameter_t net)
 {
       assert(net);
@@ -3289,6 +3295,45 @@ extern "C" const char* ivl_scope_sequence_decl_name(ivl_scope_t net, unsigned id
       if (idx >= names.size())
 	    return 0;
       return names[idx].str();
+}
+
+extern "C" unsigned ivl_scope_sequence_decl_formal_count(ivl_scope_t net,
+							unsigned idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_count(idx);
+}
+
+extern "C" const char* ivl_scope_sequence_decl_formal_name(ivl_scope_t net,
+							unsigned idx,
+							unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_name(idx, formal_idx);
+}
+
+extern "C" int ivl_scope_sequence_decl_formal_kind(ivl_scope_t net,
+						  unsigned idx,
+						  unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_kind(idx, formal_idx);
+}
+
+extern "C" ivl_type_t ivl_scope_sequence_decl_formal_type(ivl_scope_t net,
+							  unsigned idx,
+							  unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_type(idx, formal_idx);
+}
+
+extern "C" unsigned ivl_scope_sequence_decl_formal_local_input(
+							ivl_scope_t net, unsigned idx,
+							unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->sequence_decl_formal_local_input(idx, formal_idx);
 }
 
 extern "C" const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx)

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3656_stream_with_unpack_2023.v",
+  "iverilog-args": ["-g2023", "-s", "test"],
+  "gold": "issue3656_stream_with_unpack"
+}

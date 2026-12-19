@@ -219,7 +219,7 @@ issue1367_unclocked_assertion_clock_2017 CE,-g2017,-s,top ivltests
 issue1367_unclocked_assertion_clock_2023 CE,-g2023,-s,top ivltests
 issue1410_covergroup_strobe_2017 normal,-g2017,-s,test ivltests gold=issue1410_covergroup_strobe.gold
 issue1410_covergroup_strobe_2023 normal,-g2023,-s,test ivltests gold=issue1410_covergroup_strobe.gold
-issue1414_clocking_block_coverpoint CE,-g2017,-s,test ivltests
+issue1414_clocking_block_coverpoint normal,-g2017,-s,test ivltests gold=issue1414_clocking_block_coverpoint.gold
 issue1430_illegal_value_transition_2017 normal,-g2017,-s,test ivltests gold=issue1430_illegal_value_transition.gold
 issue1430_illegal_value_transition_2023 normal,-g2023,-s,test ivltests gold=issue1430_illegal_value_transition.gold
 issue1383_sequence_method_match_items_2017 normal,-g2017,-gassertions,-s,issue1383_sequence_method_match_items ivltests gold=issue1383_sequence_method_match_items.gold
@@ -1839,7 +1839,7 @@ sv_clocking_unpacked_net_output_fail normal,-g2017,-ssv_clocking_unpacked_net_ou
 sv_clocking_unpacked_net_output_fail_2023 normal,-g2023,-ssv_clocking_unpacked_net_output_fail ivltests gold=sv_clocking_unpacked_net_output_fail.gold
 sv_clocking_unpacked_net_output normal,-g2017,-ssv_clocking_unpacked_net_output ivltests gold=sv_clocking_unpacked_net_output.gold
 sv_clocking_unpacked_net_output_2023 normal,-g2023,-ssv_clocking_unpacked_net_output ivltests gold=sv_clocking_unpacked_net_output.gold
-sv_clocking_selected_input_alias CE,-g2017,-ssv_clocking_selected_input_alias ivltests
+sv_clocking_selected_input_alias normal,-g2017,-ssv_clocking_selected_input_alias ivltests gold=sv_clocking_selected_input_alias.gold
 sv_clocking_vif_input_sys_task_arg normal,-g2012,-ssv_clocking_vif_input_sys_task_arg ivltests gold=sv_clocking_vif_input_sys_task_arg.gold
 sv_clocking_vif_vpi_write_fail RE,-g2012,-ssv_clocking_vif_vpi_write_fail,+CBIN=1,+CBOUT=1,+MPIN=1 ivltests gold=sv_clocking_vif_vpi_write_fail.gold
 sv_clocking_nonconstant_output_skew_fail CE,-g2012,-ssv_clocking_nonconstant_output_skew_fail ivltests gold=sv_clocking_nonconstant_output_skew_fail.gold
@@ -7085,6 +7085,11 @@ issue3771_legal_2017 normal,-g2017,-Iivltests,-s,top ivltests gold=issue3771_leg
 issue3771_ce_2023 CE,-g2023,-Iivltests,-s,top ivltests gold=issue3771_ce-iverilog-stderr.gold
 issue3771_unsafe_2023 normal,-g2023,-Iivltests,-s,top,-gcommercial-unsafe ivltests gold=issue3771_unsafe.gold
 issue3771_legal_2023 normal,-g2023,-Iivltests,-s,top ivltests gold=issue3771_legal-vvp-stdout.gold
+# IEEE 1800-2017/2023 11.12 and 26.2: compilation-unit references in package lets.
+issue3772_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3772_ce-iverilog-stderr.gold
+issue3772_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3772_unsafe.gold
+issue3772_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3772_ce-iverilog-stderr.gold
+issue3772_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3772_unsafe.gold
 # IEEE 1800-2017/2023 10.3.2 and 13.4.4 continuous-assignment NBA contexts
 issue432_struct_nba_2017 RE,-g2017 ivltests gold=sv_function_deferred_nba_context_fail.gold
 issue432_struct_nba_2023 RE,-g2023,-I./ivltests ivltests gold=sv_function_deferred_nba_context_fail.gold
@@ -7328,6 +7333,12 @@ issue4333_malformed_pattern_tand_2017 CE,-g2017 ivltests gold=issue4333_malforme
 issue4333_malformed_pattern_tand_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_tand.gold
 issue4333_malformed_pattern_tail_2017 CE,-g2017 ivltests gold=issue4333_malformed_pattern_tail.gold
 issue4333_malformed_pattern_tail_2023 CE,-g2023 ivltests gold=issue4333_malformed_pattern_tail.gold
+issue4333_top_ternary_2017 CE,-g2017 ivltests gold=issue4333_top_ternary.gold
+issue4333_top_ternary_2023 CE,-g2023 ivltests gold=issue4333_top_ternary.gold
+issue4333_top_tand_2017 CE,-g2017 ivltests gold=issue4333_top_tand.gold
+issue4333_top_tand_2023 CE,-g2023 ivltests gold=issue4333_top_tand.gold
+issue4333_malformed_alternative_2017 CE,-g2017 ivltests gold=issue4333_malformed_alternative.gold
+issue4333_malformed_alternative_2023 CE,-g2023 ivltests gold=issue4333_malformed_alternative.gold
 issue4202_multiclock_grouping_2017 normal,-g2017 ivltests gold=issue4202_multiclock_grouping.gold
 issue4202_multiclock_grouping_2023 normal,-g2023 ivltests gold=issue4202_multiclock_grouping.gold
 issue4129_null_vif_read_2017 RE,-g2017 ivltests gold=issue4129_null_vif_read.gold
@@ -7446,6 +7457,8 @@ issue3729_nested_signed_queue_2017 normal,-g2017,-s,issue3729_nested_signed_queu
 issue3729_nested_signed_queue_2023 normal,-g2023,-s,issue3729_nested_signed_queue ivltests
 issue4520_string_case_equality_2017 normal,-g2017,-s,issue4520_string_case_equality ivltests
 issue4520_string_case_equality_2023 normal,-g2023,-s,issue4520_string_case_equality ivltests
+issue4354_computed_contassign_delay_2017 normal,-g2017,-s,issue4354 ivltests gold=issue4354_computed_contassign_delay.gold
+issue4354_computed_contassign_delay_2023 normal,-g2023,-s,issue4354 ivltests gold=issue4354_computed_contassign_delay.gold
 issue3649_force_rhs_operator_2017 normal,-g2017,-s,issue3649_force_rhs_operator ivltests
 issue3649_force_rhs_operator_2023 normal,-g2023,-s,issue3649_force_rhs_operator ivltests
 issue3428_sformat_byte_array_2017 normal,-g2017,-s,issue3428_sformat_byte_array ivltests gold=issue3428_sformat_byte_array.gold
@@ -7458,3 +7471,75 @@ issue4110_shortreal_operators_2017 normal,-g2017,-s,shortreal_operators_test ivl
 issue4110_shortreal_operators_2023 normal,-g2023,-s,shortreal_operators_test ivltests
 issue4372_fixed_row_2017 normal,-g2017 ivltests gold=issue4372_fixed_row.gold
 issue4372_fixed_row_2023 normal,-g2023 ivltests gold=issue4372_fixed_row.gold
+issue4373_fixed_matrix_2017 normal,-g2017 ivltests gold=issue4373_fixed_matrix.gold
+issue4373_fixed_matrix_2023 normal,-g2023 ivltests gold=issue4373_fixed_matrix.gold
+issue4374_fixed_map_variable_sources_2017 normal,-g2017 ivltests gold=issue4374_fixed_map_variable_sources.gold
+issue4374_fixed_map_variable_sources_2023 normal,-g2023 ivltests gold=issue4374_fixed_map_variable_sources.gold
+issue4374_fixed_map_dynamic_inner_fail_2017 CE,-g2017,-s,issue4374_fixed_map_dynamic_inner_fail ivltests gold=issue4374_fixed_map_dynamic_inner_fail.gold
+issue4374_fixed_map_dynamic_inner_fail_2023 CE,-g2023,-s,issue4374_fixed_map_dynamic_inner_fail ivltests gold=issue4374_fixed_map_dynamic_inner_fail.gold
+issue4374_fixed_map_unequal_suffix_fail_2017 CE,-g2017,-s,issue4374_fixed_map_unequal_suffix_fail ivltests gold=issue4374_fixed_map_unequal_suffix_fail.gold
+issue4374_fixed_map_unequal_suffix_fail_2023 CE,-g2023,-s,issue4374_fixed_map_unequal_suffix_fail ivltests gold=issue4374_fixed_map_unequal_suffix_fail.gold
+issue4370_checked_positional_maps_2017 normal,-g2017 ivltests gold=issue4370_checked_positional_maps.gold
+issue4370_checked_positional_maps_2023 normal,-g2023 ivltests gold=issue4370_checked_positional_maps.gold
+issue4371_checked_nested_assoc_maps_2017 normal,-g2017 ivltests gold=issue4371_checked_nested_assoc_maps.gold
+issue4371_checked_nested_assoc_maps_2023 normal,-g2023 ivltests gold=issue4371_checked_nested_assoc_maps.gold
+issue4155_declared_side_effects_2017 CE,-g2017,-s,issue4155_declared_side_effects ivltests gold=issue4155_declared_side_effects.gold
+issue4155_declared_side_effects_2023 CE,-g2023,-s,issue4155_declared_side_effects ivltests gold=issue4155_declared_side_effects.gold
+issue4155_direct_unsafe_2017 normal,-g2017,-gcommercial-unsafe,-s,issue4155_direct_unsafe ivltests gold=issue4155_direct_unsafe.gold
+issue4155_direct_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-s,issue4155_direct_unsafe ivltests gold=issue4155_direct_unsafe.gold
+issue4155_nested_unsafe_2017 normal,-g2017,-gcommercial-unsafe,-s,issue4155_nested_unsafe ivltests gold=issue4155_nested_unsafe.gold
+issue4155_nested_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-s,issue4155_nested_unsafe ivltests gold=issue4155_nested_unsafe.gold
+issue4156_inline_side_effects_2017 CE,-g2017,-s,issue4156_inline_side_effects ivltests gold=issue4156_inline_side_effects.gold
+issue4156_inline_side_effects_2023 CE,-g2023,-s,issue4156_inline_side_effects ivltests gold=issue4156_inline_side_effects.gold
+issue4156_inline_unsafe_2017 normal,-g2017,-gcommercial-unsafe,-s,issue4156_inline_unsafe ivltests gold=issue4156_inline_unsafe.gold
+issue4156_inline_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-s,issue4156_inline_unsafe ivltests gold=issue4156_inline_unsafe.gold
+issue4203_multiclock_suffix_2017 normal,-g2017,-gassertions ivltests gold=issue4203_multiclock_suffix.gold
+issue4203_multiclock_suffix_2023 normal,-g2023,-gassertions ivltests gold=issue4203_multiclock_suffix.gold
+issue4203_multiclock_suffix_unsupported_2017 CE,-g2017,-gassertions ivltests gold=issue4203_multiclock_suffix_unsupported.gold
+issue4203_multiclock_suffix_unsupported_2023 CE,-g2023,-gassertions ivltests gold=issue4203_multiclock_suffix_unsupported.gold
+issue3656_stream_with_unpack_2017 normal,-g2017,-s,test ivltests gold=issue3656_stream_with_unpack.gold
+issue3656_stream_with_unpack_2023 normal,-g2023,-s,test ivltests gold=issue3656_stream_with_unpack.gold
+issue3350_zero_clocking_skew_2017 normal,-g2017,-s,test ivltests gold=issue3350_zero_clocking_skew.gold
+issue3350_zero_clocking_skew_2023 normal,-g2023,-s,test ivltests gold=issue3350_zero_clocking_skew.gold
+issue3401_libmap_incdir_2017 normal,-g2017,-s,top,--libmap=ivltests/issue3401/lib.map ivltests/issue3401 gold=issue3401_libmap_incdir.gold
+issue3401_libmap_incdir_2023 normal,-g2023,-s,top,--libmap=ivltests/issue3401/lib.map ivltests/issue3401 gold=issue3401_libmap_incdir.gold
+
+issue3620_block_events_2017 normal,-g2017,-s,issue3620_block_events ivltests
+issue3620_block_events_2023 normal,-g2023,-s,issue3620_block_events ivltests
+issue3773_ce_2017 CE,-g2017,-Iivltests,-s,test ivltests gold=issue3773_ce-iverilog-stderr.gold
+issue3773_unsafe_2017 normal,-g2017,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold
+issue3773_ce_2023 CE,-g2023,-Iivltests,-s,test ivltests gold=issue3773_ce-iverilog-stderr.gold
+issue3773_unsafe_2023 normal,-g2023,-Iivltests,-s,test,-gcommercial-unsafe ivltests gold=issue3773_unsafe.gold
+issue3733_vif_event_reassign_2017 normal,-g2017,-s,issue3733_vif_event_reassign ivltests gold=issue3733_vif_event_reassign.gold
+issue3733_vif_event_reassign_2023 normal,-g2023,-s,issue3733_vif_event_reassign ivltests gold=issue3733_vif_event_reassign.gold
+issue3354_initialization_rng_default_2017 normal,-g2017,-s,issue3354_initialization_rng_default ivltests gold=issue3354_initialization_rng_default.gold
+issue3354_initialization_rng_default_2023 normal,-g2023,-s,issue3354_initialization_rng_default ivltests gold=issue3354_initialization_rng_default.gold
+issue3490_trireg_delays_2017 normal,-g2017,-s,issue3490_trireg_delays ivltests gold=issue3490_trireg_delays.gold
+issue3490_trireg_delays_2023 normal,-g2023,-s,issue3490_trireg_delays ivltests gold=issue3490_trireg_delays.gold
+issue3138_extern_forkjoin_args_2017 normal,-g2017,-s,issue3138_extern_forkjoin_args ivltests gold=issue3138_extern_forkjoin_args.gold
+issue3138_extern_forkjoin_args_2023 normal,-g2023,-s,issue3138_extern_forkjoin_args ivltests gold=issue3138_extern_forkjoin_args.gold
+issue2874_procedural_assertion_block_static_2017 normal,-g2017,-s,issue2874_procedural_assertion_block_static ivltests gold=issue2874_procedural_assertion_block_static.gold
+issue2874_procedural_assertion_block_static_2023 normal,-g2023,-s,issue2874_procedural_assertion_block_static ivltests gold=issue2874_procedural_assertion_block_static.gold
+issue3493_force_rhs_function_2017 normal,-g2017,-s,issue3493_force_rhs_function ivltests gold=issue3493_force_rhs_function.gold
+issue3493_force_rhs_function_2023 normal,-g2023,-s,issue3493_force_rhs_function ivltests gold=issue3493_force_rhs_function.gold
+issue3102_assoc_incdec_compound_2017 normal,-g2017,-s,issue3102_assoc_incdec_compound ivltests gold=issue3102_assoc_incdec_compound.gold
+issue3102_assoc_incdec_compound_2023 normal,-g2023,-s,issue3102_assoc_incdec_compound ivltests gold=issue3102_assoc_incdec_compound.gold
+issue4190_sequence_local_input_write_2017 normal,-g2017,-s,issue4190_sequence_local_input_write ivltests gold=issue4190_sequence_local_input_write.gold
+issue4190_sequence_local_input_write_2023 normal,-g2023,-s,issue4190_sequence_local_input_write ivltests gold=issue4190_sequence_local_input_write.gold
+issue3475_clocking_drive_re_nba_2017 normal,-g2017,-s,issue3475_clocking_drive_re_nba ivltests gold=issue3475_clocking_drive_re_nba.gold
+issue3475_clocking_drive_re_nba_2023 normal,-g2023,-s,issue3475_clocking_drive_re_nba ivltests gold=issue3475_clocking_drive_re_nba.gold
+issue3537_one_sided_real_bounds_2023 normal,-g2023,-s,issue3537_one_sided_real_bounds ivltests gold=issue3537_one_sided_real_bounds.gold
+issue3538_real_arithmetic_constraint_2023 normal,-g2023,-s,issue3538_real_arithmetic_constraint ivltests gold=issue3538_real_arithmetic_constraint.gold
+issue3539_real_dist_ranges_2023 normal,-g2023,-s,issue3539_real_dist_ranges ivltests gold=issue3539_real_dist_ranges.gold
+issue3105_random_dist_weight_2017 normal,-g2017,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold
+issue3105_random_dist_weight_2023 normal,-g2023,-s,issue3105_random_dist_weight ivltests gold=issue3105_random_dist_weight.gold
+# Constant CrossQueueType set bin over a run-time bin family (#3445).
+issue3445_cross_set_function_constant_2017 normal,-g2017,-s,tb ivltests gold=issue3445_cross_set_function_constant.gold
+issue3445_cross_set_function_constant_2023 normal,-g2023,-s,tb ivltests gold=issue3445_cross_set_function_constant.gold
+issue2994_nested_within_throughout_2017 normal,-g2017,-s,top ivltests gold=issue2994_nested_within_throughout.gold
+issue2994_nested_within_throughout_2023 normal,-g2023,-s,top ivltests gold=issue2994_nested_within_throughout.gold
+# Derived covergroup coverpoints and iff guards over 4-state or wide sample() arguments (#3408).
+issue3408_covergroup_extends_sample_arg_2023 normal,-g2023,-s,top ivltests gold=issue3408_covergroup_extends_sample_arg.gold
+# Parenthesized sequence and/or/intersect combinations inside ## concatenation (#3200).
+issue3200_sequence_comb_in_concat_2017 normal,-g2017,-s,top ivltests gold=issue3200_sequence_comb_in_concat.gold
+issue3200_sequence_comb_in_concat_2023 normal,-g2023,-s,top ivltests gold=issue3200_sequence_comb_in_concat.gold

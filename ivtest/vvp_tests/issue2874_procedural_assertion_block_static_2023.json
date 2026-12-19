@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue2874_procedural_assertion_block_static.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue2874_procedural_assertion_block_static"
+}

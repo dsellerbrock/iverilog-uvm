@@ -343,7 +343,8 @@ static int parse_fixed_array_cast_suffix_(const char*text)
  * on the vec4 stack.
  */
 static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
-				    unsigned*unpack_slice, ivl_type_t*access_class)
+				    unsigned*unpack_slice, ivl_type_t*access_class,
+				    bool defer_unpack)
 {
       const char*name = ivl_expr_name(expr);
       if (strncmp(name, "$ivl_stream$", 12) != 0)
@@ -599,7 +600,7 @@ static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
 	    /* Unpack (11.4.14.3): consume tw bits from the left (error
 	       when the source is narrower), then the /l form applies
 	       the inverse block re-ordering. */
-	    if (dir == 'l' || tw > 0)
+	    if (!defer_unpack && (dir == 'l' || tw > 0))
 		  fprintf(vvp_out, "    %%stream/unpack/%c %lu, %u;\n",
 			  (dir == 'l') ? 'l' : 'r', slice, tw);
       } else {
@@ -613,13 +614,18 @@ static int draw_stream_pack_pieces_(ivl_expr_t expr, unsigned tw,
 
 int draw_stream_pack_pieces(ivl_expr_t expr, unsigned tw)
 {
-      return draw_stream_pack_pieces_(expr, tw, 0, 0);
+      return draw_stream_pack_pieces_(expr, tw, 0, 0, false);
+}
+
+int draw_stream_pack_pieces_defer_unpack(ivl_expr_t expr)
+{
+      return draw_stream_pack_pieces_(expr, 0, 0, 0, true);
 }
 
 int draw_stream_unpack_source(ivl_expr_t expr, unsigned*slice, ivl_type_t*access_class)
 {
       *access_class = 0;
-      return draw_stream_pack_pieces_(expr, 0, slice, access_class);
+      return draw_stream_pack_pieces_(expr, 0, slice, access_class, false);
 }
 
 static int eval_darray_new(ivl_expr_t ex)
@@ -4645,7 +4651,8 @@ static int queue_pattern_operand_is_fixed_array_(ivl_expr_t expr,
 
 static int eval_object_container_pattern_(ivl_expr_t expr,
 					  ivl_type_t agg_type,
-					  unsigned dimension)
+					  unsigned dimension,
+					  int check_flag)
 {
       unsigned nparm = ivl_expr_parms(expr);
       ivl_type_t etype = ivl_type_element(agg_type);
@@ -4675,10 +4682,16 @@ static int eval_object_container_pattern_(ivl_expr_t expr,
 		  if (parm && ivl_expr_type(parm) == IVL_EX_ARRAY_PATTERN
 		      && type_is_fixed_uarray_property_(ivl_expr_net_type(parm)))
 			errors += eval_object_container_pattern_(
-			      parm, agg_type, dimension + 1);
-		  else
-			errors += draw_eval_object_value_copy(
-			      parm, parm ? ivl_expr_net_type(parm) : etype);
+			      parm, agg_type, dimension + 1, check_flag);
+		  else {
+			int checked = check_flag >= 0
+			      ? draw_eval_checked_assoc_pattern(parm, check_flag) : -1;
+			if (checked >= 0)
+			      errors += checked;
+			else
+			      errors += draw_eval_object_value_copy(
+				    parm, parm ? ivl_expr_net_type(parm) : etype);
+		  }
 		  fprintf(vvp_out, "    %%ix/load 3, %u, 0;\n", idx);
 		  fprintf(vvp_out, "    %%flag_set/imm 4, 0;\n");
 		  emit_object_queue_store_('i', "obj",
@@ -4803,9 +4816,16 @@ static int eval_object_container_pattern_(ivl_expr_t expr,
 		  break;
 		case IVL_VT_DARRAY:
 		case IVL_VT_QUEUE: {
-		  int converted = draw_eval_container_value_for_target(parm,
-		                                                        etype);
-		  errors += converted >= 0 ? converted : draw_eval_object(parm);
+		  int checked = check_flag >= 0
+			? draw_eval_checked_assoc_pattern(parm, check_flag) : -1;
+		  if (checked >= 0) {
+			errors += checked;
+		  } else {
+		    int converted = draw_eval_container_value_for_target(parm,
+								  etype);
+		    errors += converted >= 0 ? converted
+			  : draw_eval_object(parm);
+		  }
 		  if (is_darray) {
 			fprintf(vvp_out, "    %%ix/load 3, %u, 0;\n", idx);
 			fprintf(vvp_out, "    %%flag_set/imm 4, 0;\n");
@@ -4878,7 +4898,7 @@ static int eval_object_array_pattern(ivl_expr_t expr)
       if (agg_type && (ivl_type_base(agg_type) == IVL_VT_QUEUE
 		       || ivl_type_base(agg_type) == IVL_VT_DARRAY
 		       || type_is_fixed_uarray_property_(agg_type)))
-	    return eval_object_container_pattern_(expr, agg_type, 0);
+	    return eval_object_container_pattern_(expr, agg_type, 0, -1);
 
       if (nparm == 0) {
 	    fprintf(vvp_out, "    %%null; ; empty object array-pattern fallback\n");
@@ -5073,6 +5093,14 @@ int draw_eval_assoc_queue_lvalue(ivl_expr_t expr)
  * (array pattern, `new`, concat) is already independent — both fall through to
  * a plain draw_eval_object. Leaves exactly one object on the object stack.
  */
+int draw_eval_container_pattern_checked(ivl_expr_t expr, int flag)
+{
+      ivl_type_t agg_type = expr ? ivl_expr_net_type(expr) : 0;
+      if (!expr || ivl_expr_type(expr) != IVL_EX_ARRAY_PATTERN || !agg_type)
+	    return -1;
+      return eval_object_container_pattern_(expr, agg_type, 0, flag);
+}
+
 int draw_eval_object_value_copy(ivl_expr_t ex, ivl_type_t element_type)
 {
       if (deferred_preload_take(ex, 'c', element_type)) return 0;
@@ -5106,7 +5134,7 @@ int draw_eval_object_value_copy(ivl_expr_t ex, ivl_type_t element_type)
 	  && (ivl_type_base(element_type) == IVL_VT_DARRAY
 	      || ivl_type_base(element_type) == IVL_VT_QUEUE
 	      || type_is_fixed_uarray_property_(element_type)))
-	    return eval_object_container_pattern_(ex, element_type, 0);
+	    return eval_object_container_pattern_(ex, element_type, 0, -1);
 
       if (is_value_container && rval_aliases) {
 	    int errors = draw_eval_object(ex);

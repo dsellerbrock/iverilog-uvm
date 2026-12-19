@@ -56,6 +56,7 @@ struct args_info {
       /* A scalar output in a captured positional container. */
       int positional_type;
       unsigned positional_flags;
+      int positional_key_string;
       uint64_t queue_capacity;
       struct args_info *child; /* Arguments can be nested. */
 	/* An element of a fixed-array class property (#2475): text holds the
@@ -2041,11 +2042,12 @@ static int draw_positional_output_arg_(struct args_info*arg, ivl_expr_t expr)
 {
       /* Match the flags on &PE in the VVP argument grammar. */
       enum { SIGNED = 1, TWO_STATE = 2, INDEX_SIGNED = 4,
-	     QUEUE = 8, BARE_QUEUE = 16 };
+	     QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32, KEY_STRING = 64 };
       ivl_expr_t receiver = 0, index = 0;
       ivl_type_t container, element;
       unsigned flags = 0;
       int last = 0;
+      int assoc = 0;
 
       if (ivl_expr_type(expr) == IVL_EX_SELECT
 	  && ivl_expr_sel_type(expr) == IVL_SEL_OTHER) {
@@ -2054,7 +2056,8 @@ static int draw_positional_output_arg_(struct args_info*arg, ivl_expr_t expr)
 	    container = receiver_container_type_(receiver);
       } else if (ivl_expr_type(expr) == IVL_EX_PROPERTY
 		 && (property_is_indexed_darray_expr_(expr)
-		     || property_is_indexed_queue_expr_(expr))) {
+		     || property_is_indexed_queue_expr_(expr)
+		     || property_is_assoc_indexed_expr_(expr))) {
 	    index = ivl_expr_oper1(expr);
 	    container = property_expr_type_(expr);
 	    last = property_uses_synthesized_last_index_(expr);
@@ -2075,6 +2078,18 @@ static int draw_positional_output_arg_(struct args_info*arg, ivl_expr_t expr)
 		&& !ivl_expr_oper1(receiver)
 		&& ivl_signal_dimensions(ivl_expr_signal(receiver)) == 0)
 		  flags |= BARE_QUEUE;
+      } else if (ivl_type_base(container) == IVL_VT_QUEUE
+		 && ivl_type_queue_assoc_compat(container)) {
+	    ivl_type_t key_type = ivl_type_assoc_index(container);
+	    assoc = 1;
+	    flags |= ASSOC;
+	    if (!key_type)
+		  return 0;
+	    if (ivl_type_base(key_type) == IVL_VT_STRING)
+		  flags |= KEY_STRING;
+	    else if (ivl_type_base(key_type) != IVL_VT_LOGIC
+		     && ivl_type_base(key_type) != IVL_VT_BOOL)
+		  return 0;
       } else if (ivl_type_base(container) != IVL_VT_DARRAY) {
 	    return 0;
       }
@@ -2128,11 +2143,16 @@ static int draw_positional_output_arg_(struct args_info*arg, ivl_expr_t expr)
 	    fprintf(vvp_out, "    %%dup/obj/ref;\n");
 	    fprintf(vvp_out, "    %%qsize/o;\n");
 	    fprintf(vvp_out, "    %%subi 1, 0, 32;\n");
+      } else if (assoc && (flags & KEY_STRING)) {
+	    draw_eval_string(index);
+	    arg->positional_key_string = 1;
       } else {
 	    draw_eval_vec4(index);
       }
       arg->positional_flags = flags | (ivl_type_signed(element) ? SIGNED : 0)
-	    | ((last || ivl_expr_signed(index)) ? INDEX_SIGNED : 0);
+	    | ((!assoc && (last || ivl_expr_signed(index))) ? INDEX_SIGNED : 0)
+	    | ((assoc && !(flags & KEY_STRING) && ivl_expr_signed(index))
+	       ? INDEX_SIGNED : 0);
       arg->queue_capacity = queue_type_max_count_(container);
       return 1;
 }
@@ -2244,6 +2264,11 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 	   has_expr, expr} x n): the expression of each row is a handle too. */
       int lazy_row_expr = !force_value_capture && !deferred && tf_name
 	    && strcmp(tf_name, "$ivl_assert_step_row") == 0;
+	/* A failing immediate assertion's optional third argument is the
+	   predicate expression handle for detail.failExpr. */
+      int lazy_fail_expr = !force_value_capture && !deferred && tf_name
+	    && strcmp(tf_name, "$ivl_report_immediate_assertion") == 0
+	    && parm_count == 3;
 
       char buffer[4096];
 
@@ -2276,6 +2301,10 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		  && tf_name && vpi_arg_is_positional_output_(tf_name, idx);
 
 	    if (lazy_last_arg && idx == parm_count - 1
+		&& !expr_is_class_like_(expr)
+		&& (args[idx].text = draw_lazy_expr_(expr)))
+	      continue;
+    if (lazy_fail_expr && idx == parm_count - 1
 		&& !expr_is_class_like_(expr)
 		&& (args[idx].text = draw_lazy_expr_(expr)))
 	      continue;
@@ -2412,7 +2441,8 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		case IVL_EX_SFUNC:
 		  if (positional_output && draw_positional_output_arg_(&args[idx], expr)) {
 			args[idx].stack = obj_stack_need++;
-			args[idx].index_stack = vec4_stack_need++;
+			args[idx].index_stack = args[idx].positional_key_string
+			      ? str_stack_need++ : vec4_stack_need++;
 			continue;
 		  }
 		  if (!force_value_capture
@@ -2516,7 +2546,8 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		if (positional_output
 		    && draw_positional_output_arg_(&args[idx], expr)) {
 		      args[idx].stack = obj_stack_need++;
-		      args[idx].index_stack = vec4_stack_need++;
+		      args[idx].index_stack = args[idx].positional_key_string
+			    ? str_stack_need++ : vec4_stack_need++;
 		      continue;
 		}
 	  }
@@ -2694,7 +2725,9 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		          args[idx].vec_flag, args[idx].vec_wid);
 	    } else if (args[idx].positional_type) {
 		  unsigned object = obj_stack_need - args[idx].stack - 1;
-		  unsigned index = vec4_stack_need - args[idx].index_stack - 1;
+		  unsigned index = args[idx].positional_key_string
+			? str_stack_need - args[idx].index_stack - 1
+			: vec4_stack_need - args[idx].index_stack - 1;
 		  fprintf(vvp_out, ", &PE<%u, %u, %d, %u, %u, %" PRIu64 ">",
 			  object, index, args[idx].positional_type,
 			  args[idx].vec_wid, args[idx].positional_flags,

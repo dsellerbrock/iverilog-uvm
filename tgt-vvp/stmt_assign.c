@@ -1315,7 +1315,7 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 	    discard_nested_container_index_(container_idx, sub_type);
 	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 	    fprintf(vvp_out, "    %%null;\n");
-	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+		    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
 	    return selected_type;
       }
 
@@ -1345,7 +1345,7 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 
       /* Keep a module associative array's fixed child alive for the
 	 fixed-slot store in its enclosing l-value. */
-      if (lval && prop_idx < 0 && ivl_lval_idx(lval) && sub_type
+      if (lval && prop_idx < 0 && ivl_lval_idx(lval_nest) && sub_type
 	  && type_is_fixed_uarray_property_(sub_type)) {
 	    ivl_signal_t assoc_sig = ivl_lval_sig(lval_nest);
 	    ivl_type_t assoc_type = assoc_sig
@@ -1353,6 +1353,17 @@ static ivl_type_t draw_lval_object_member_(ivl_lval_t lval, ivl_lval_t lval_nest
 	    if (assoc_type && ivl_type_base(assoc_type) == IVL_VT_QUEUE
 		&& ivl_type_queue_assoc_compat(assoc_type))
 		  return sub_type;
+	    /* Select one declared fixed dimension and leave the remaining
+	     * nested row object on the stack. A one-dimensional fixed value
+	     * leaves its final leaf index to the enclosing store helper. */
+	    if (ivl_type_packed_dimensions(sub_type) > 1) {
+		  draw_eval_expr_into_integer(ivl_lval_idx(lval_nest), 3);
+		  fprintf(vvp_out, "    %%load/qo/obj; fixed subarray row\n");
+		  ivl_type_t remaining = ivl_lval_net_type(lval_nest);
+		  if (remaining && type_is_fixed_uarray_property_(remaining))
+			return remaining;
+	    }
+	    return sub_type;
       }
 
       if (capture && prop_idx < 0)
@@ -3775,16 +3786,22 @@ static int draw_eval_assoc_default_checked_(ivl_expr_t marker, ivl_type_t elemen
 	  case IVL_VT_QUEUE:
 	  case IVL_VT_NO_TYPE:
 	    {
-	      int converted = draw_eval_container_value_for_target(
-		    value, element_type);
-	      if (converted >= 0)
-		    errors += converted;
-	      else if (ivl_expr_type(value) == IVL_EX_ARRAY_PATTERN
-		&& (ivl_type_base(element_type) == IVL_VT_DARRAY
-		    || ivl_type_base(element_type) == IVL_VT_QUEUE))
-		    errors += draw_eval_object_value_copy(value, element_type);
-	      else
-		    errors += draw_eval_object(value);
+	      int checked = flag >= 0
+		    ? draw_eval_checked_assoc_pattern(value, flag) : -1;
+	      if (checked >= 0) {
+		    errors += checked;
+	      } else {
+		    int converted = draw_eval_container_value_for_target(
+			  value, element_type);
+		    if (converted >= 0)
+			  errors += converted;
+		    else if (ivl_expr_type(value) == IVL_EX_ARRAY_PATTERN
+			  && (ivl_type_base(element_type) == IVL_VT_DARRAY
+			      || ivl_type_base(element_type) == IVL_VT_QUEUE))
+			  errors += draw_eval_object_value_copy(value, element_type);
+		    else
+			  errors += draw_eval_object(value);
+		  }
 	    }
 	    fprintf(vvp_out, "    %%aa/new/default/obj;\n");
 	    break;
@@ -3928,13 +3945,17 @@ static int draw_assoc_pattern_value_(ivl_expr_t marker, ivl_expr_t value,
 	  case IVL_VT_CLASS:
 	  case IVL_VT_DARRAY:
 	  case IVL_VT_QUEUE:
-	  case IVL_VT_NO_TYPE:
-	    errors += assoc_pattern_object_value_(value, element_type);
+	  case IVL_VT_NO_TYPE: {
+	    int checked = flag >= 0
+		  ? draw_eval_checked_assoc_pattern(value, flag) : -1;
+	    errors += checked >= 0 ? checked
+		  : assoc_pattern_object_value_(value, element_type);
 	    if (is_default)
 		  fprintf(vvp_out, "    %%aa/%s/obj;\n", operation);
 	    else
 		  fprintf(vvp_out, "    %%aa/%s/obj/%s;\n", operation, key_kind);
 	    break;
+	  }
 
 	  default:
 	    fprintf(stderr, "%s:%u: internal error: unsupported associative "
@@ -4040,11 +4061,89 @@ static ivl_type_t checked_assoc_pattern_element_(ivl_expr_t marker)
       if (!ivl_type_queue_assoc_compat(map_type))
 	    return 0;
       ivl_type_t element_type = ivl_type_element(map_type);
-      if (!type_is_fixed_uarray_property_(element_type)
-	  || ivl_type_packed_dimensions(element_type) != 1)
+      if (!element_type)
 	    return 0;
-      /* The fixed-child layout binds vector, object, real and string words. */
-      return element_type;
+      if (type_is_fixed_uarray_property_(element_type))
+	    return element_type;
+
+	/* Follow typed associative-map values so a parent map pattern can
+	 * share one transaction flag with every nested checked map marker.
+	 * Each nested marker supplies its own fixed-row count when drawn. */
+      if (!ivl_type_queue_assoc_compat(element_type))
+	    return 0;
+      unsigned parm_count = ivl_expr_parms(marker);
+      if (expr_is_assoc_default_(marker)) {
+	    if (parm_count != 1)
+		  return 0;
+	    ivl_expr_t value = ivl_expr_parm(marker, 0);
+	    return value && checked_assoc_pattern_element_(value)
+		  ? element_type : 0;
+      }
+      if (parm_count == 0 || (parm_count % 3) != 0)
+	    return 0;
+      for (unsigned parm = 0; parm < parm_count; parm += 3) {
+	    ivl_expr_t value = ivl_expr_parm(marker, parm + 2);
+	    if (value && checked_assoc_pattern_element_(value))
+		  return element_type;
+      }
+      return 0;
+}
+
+static unsigned fixed_uarray_pattern_size_(ivl_type_t element_type)
+{
+      int64_t left = ivl_type_packed_msb(element_type, 0);
+      int64_t right = ivl_type_packed_lsb(element_type, 0);
+      return (unsigned)((left >= right ? left - right : right - left) + 1);
+}
+
+/* Emit a checked fixed-row map item with a caller-owned sticky failure flag.
+ * Returns -1 when MARKER is not a checked map marker so generic evaluation can
+ * proceed unchanged. */
+int draw_eval_checked_assoc_pattern(ivl_expr_t marker, int flag)
+{
+      ivl_type_t element_type = checked_assoc_pattern_element_(marker);
+      if (!element_type)
+	    return -1;
+      unsigned size = type_is_fixed_uarray_property_(element_type)
+	    ? fixed_uarray_pattern_size_(element_type) : 0;
+      return expr_is_assoc_default_(marker)
+	    ? draw_eval_assoc_default_checked_(marker, element_type, flag, size)
+	    : draw_eval_assoc_pattern_checked_(marker, element_type, flag, size);
+}
+
+static int checked_positional_pattern_contains_maps_(ivl_expr_t expr)
+{
+      if (!expr)
+	    return 0;
+      if (checked_assoc_pattern_element_(expr))
+	    return 1;
+      if (ivl_expr_type(expr) != IVL_EX_ARRAY_PATTERN)
+	    return 0;
+      for (unsigned idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+	    if (checked_positional_pattern_contains_maps_(
+			 ivl_expr_parm(expr, idx)))
+		  return 1;
+      return 0;
+}
+
+/* Build a complete positional container candidate with one shared sticky
+ * failure flag. Nested fixed-row map items remain candidates until the
+ * caller's commit label; every item still evaluates on failure. */
+static int stage_checked_positional_pattern_(ivl_expr_t rval,
+					     unsigned*commit, unsigned done)
+{
+      int flag = allocate_flag();
+      *commit = local_count++;
+      fprintf(vvp_out, "    %%flag_set/imm %d, 0; positional pattern transaction\n",
+	      flag);
+      int errors = draw_eval_container_pattern_checked(rval, flag);
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; valid positional pattern\n",
+	      thread_count, *commit, flag);
+      fprintf(vvp_out, "    %%pop/obj 1, 0; discard invalid positional pattern\n");
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, *commit);
+      clr_flag(flag);
+      return errors;
 }
 
 /* Build the replacement privately. Only a valid builder remains on the
@@ -4054,9 +4153,8 @@ static int stage_checked_assoc_pattern_(ivl_expr_t marker,
 {
       int flag = allocate_flag();
       unsigned commit = local_count++;
-      int64_t left = ivl_type_packed_msb(element_type, 0);
-      int64_t right = ivl_type_packed_lsb(element_type, 0);
-      unsigned size = (unsigned)((left >= right ? left - right : right - left) + 1);
+      unsigned size = type_is_fixed_uarray_property_(element_type)
+	    ? fixed_uarray_pattern_size_(element_type) : 0;
 
       fprintf(vvp_out, "    %%flag_set/imm %d, 0; pattern transaction\n", flag);
       int errors = expr_is_assoc_default_(marker)
@@ -6969,6 +7067,167 @@ static int eval_stream_range_(ivl_lval_t lval, int*first_reg,
       return 1;
 }
 
+static int stream_expr_mentions_signals_(ivl_expr_t expr, ivl_signal_t*sigs,
+					 unsigned count)
+{
+      if (!expr)
+	    return 0;
+      ivl_expr_type_t type = ivl_expr_type(expr);
+      if (type == IVL_EX_SIGNAL || type == IVL_EX_ARRAY
+	  || type == IVL_EX_ARRAY_SLICE || type == IVL_EX_PROPERTY) {
+	    ivl_signal_t sig = ivl_expr_signal(expr);
+	    if (sig) {
+		  for (unsigned idx = 0 ; idx < count ; idx += 1)
+			if (sigs[idx] == sig)
+			      return 1;
+	    }
+      }
+      switch (type) {
+	case IVL_EX_SIGNAL:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count);
+	case IVL_EX_BINARY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_UNARY:
+	case IVL_EX_UNION_TAG:
+	case IVL_EX_MEMORY:
+	case IVL_EX_SHALLOWCOPY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count);
+	case IVL_EX_SELECT:
+	case IVL_EX_NEW:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_PROPERTY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count);
+	case IVL_EX_TERNARY:
+	  return stream_expr_mentions_signals_(ivl_expr_oper1(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper2(expr),
+					       sigs, count)
+	      || stream_expr_mentions_signals_(ivl_expr_oper3(expr),
+					       sigs, count);
+	case IVL_EX_CONCAT:
+	case IVL_EX_ARRAY_PATTERN:
+	case IVL_EX_SFUNC:
+	case IVL_EX_UFUNC: {
+	      unsigned parms = ivl_expr_parms(expr);
+	      for (unsigned idx = 0 ; idx < parms ; idx += 1)
+		if (stream_expr_mentions_signals_(ivl_expr_parm(expr, idx),
+						  sigs, count))
+		      return 1;
+	      return 0;
+	}
+	default:
+	  return 0;
+      }
+}
+
+static int stream_const_expr_uvalue_(ivl_expr_t expr, uint64_t*value)
+{
+      if (!expr)
+	    return 0;
+      ivl_expr_type_t type = ivl_expr_type(expr);
+      if (type != IVL_EX_NUMBER && type != IVL_EX_ULONG)
+	    return 0;
+      if (type == IVL_EX_NUMBER && ivl_expr_signed(expr)
+	  && ivl_expr_width(expr) > 0) {
+	    unsigned top = ivl_expr_width(expr) - 1;
+	    if (top < sizeof(unsigned long) * 8
+		&& ((ivl_expr_uvalue(expr) >> top) & 1UL))
+		  return 0;
+      }
+      *value = (uint64_t)ivl_expr_uvalue(expr);
+      return 1;
+}
+
+/* Return the fixed element count of a constant streaming-with range. */
+static int stream_const_range_count_(ivl_lval_t lval, uint64_t*count)
+{
+      ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+      if (kind == IVL_STREAM_RANGE_INDEX) {
+	    *count = 1;
+	    return 1;
+      }
+      ivl_expr_t first = ivl_lval_stream_range_first(lval);
+      ivl_expr_t second = ivl_lval_stream_range_second(lval);
+      if (kind == IVL_STREAM_RANGE_UP || kind == IVL_STREAM_RANGE_DOWN) {
+	    uint64_t width;
+	    if (!stream_const_expr_uvalue_(second, &width) || width == 0)
+		  return 0;
+	    *count = width;
+	    return 1;
+      }
+      if (kind == IVL_STREAM_RANGE_RANGE) {
+	    uint64_t a, b;
+	    if (!stream_const_expr_uvalue_(first, &a)
+		|| !stream_const_expr_uvalue_(second, &b))
+		  return 0;
+	    *count = a > b ? a - b + 1 : b - a + 1;
+	    return 1;
+      }
+      return 0;
+}
+
+/* The left-stream unpack needs the total target width before it applies the
+ * inverse block order.  When every target field has a constant width, return
+ * that width so the source can be trimmed to it first (IEEE 1800-2023
+ * 11.4.14.3/11.4.14.4). */
+static int stream_dynamic_unpack_left_total_(ivl_statement_t net,
+					     uint64_t fixed_width,
+					     uint64_t*total)
+{
+      unsigned lvals = ivl_stmt_lvals(net);
+      uint64_t width = fixed_width;
+      for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(net, idx);
+	    ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+	    if (kind == IVL_STREAM_RANGE_NONE) {
+		  if (stream_lval_is_dynamic_(lval))
+			return 0;
+		  continue;
+	    }
+	    if (ivl_lval_property_idx(lval) >= 0)
+		  return 0;
+	    ivl_type_t type = ivl_lval_net_type(lval);
+	    ivl_type_t elem = type ? ivl_type_element(type) : 0;
+	    unsigned elem_width = elem ? ivl_type_packed_width(elem) : 0;
+	    uint64_t count;
+	    if (!elem_width || !stream_const_range_count_(lval, &count))
+		  return 0;
+	    if (count > UINT_MAX / elem_width
+		|| width > UINT_MAX - count * elem_width)
+		  return 0;
+	    width += count * elem_width;
+      }
+      *total = width;
+      return width > 0;
+}
+
+static int stream_unpack_left_slice_(ivl_expr_t rval, unsigned long*slice)
+{
+      const char*name = ivl_expr_name(rval);
+      if (!name || strncmp(name, "$ivl_stream$unpack$", 19) != 0)
+	    return 0;
+      const char*tail = name + 19;
+      if (tail[0] != 'l' || tail[1] != '$')
+	    return 0;
+      char*end = 0;
+      unsigned long value = strtoul(tail + 2, &end, 10);
+      if (*end || value == 0 || value > UINT_MAX)
+	    return 0;
+      *slice = value;
+      return 1;
+}
+
 static int validate_dynamic_stream_lval_(ivl_statement_t net,
 					  ivl_lval_t lval)
 {
@@ -7448,12 +7707,108 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 	    }
       }
 
-      int errors = draw_stream_pack_pieces(rval, 0);
-      if (errors < 0) {
-	    fprintf(stderr, "%s:%u: internal error: malformed dynamic "
-		    "streaming-target carrier.\n",
-		    ivl_stmt_file(net), ivl_stmt_lineno(net));
-	    return 1;
+      unsigned unpack_tw = 0;
+      unsigned long unpack_slice = 0;
+      int runtime_left = 0;
+      unsigned range_lvals = 0;
+      if (have_range && !saw_unbounded
+	  && stream_unpack_left_slice_(rval, &unpack_slice)) {
+	    int runtime_ok = 1;
+	    ivl_signal_t*target_sigs = (ivl_signal_t*)
+		  calloc(lvals ? lvals : 1, sizeof(ivl_signal_t));
+	    unsigned target_sig_count = 0;
+	    for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+		  ivl_signal_t sig = ivl_lval_sig(ivl_stmt_lval(net, idx));
+		  if (sig)
+			target_sigs[target_sig_count++] = sig;
+	    }
+	    for (unsigned idx = 0 ; idx < lvals ; idx += 1) {
+		  ivl_lval_t lval = ivl_stmt_lval(net, idx);
+		  ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+		  if (kind == IVL_STREAM_RANGE_NONE) {
+			if (stream_lval_is_dynamic_(lval))
+			      runtime_ok = 0;
+			continue;
+		  }
+		  range_lvals += 1;
+		  if (ivl_lval_property_idx(lval) >= 0) {
+			runtime_ok = 0;
+			continue;
+		  }
+		  ivl_type_t type = ivl_lval_net_type(lval);
+		  ivl_type_t elem = type ? ivl_type_element(type) : 0;
+		  if (!elem || (ivl_type_base(elem) != IVL_VT_BOOL
+				&& ivl_type_base(elem) != IVL_VT_LOGIC))
+			runtime_ok = 0;
+		  if (runtime_ok
+			&& (stream_expr_mentions_signals_(
+				ivl_lval_stream_range_first(lval),
+				target_sigs, target_sig_count)
+			    || stream_expr_mentions_signals_(
+				ivl_lval_stream_range_second(lval),
+				target_sigs, target_sig_count)))
+			runtime_ok = 0;
+	    }
+	    free(target_sigs);
+	    if (runtime_ok && range_lvals > 0 && range_lvals <= 5)
+		  runtime_left = 1;
+	    else {
+		  uint64_t total = 0;
+		  if (stream_dynamic_unpack_left_total_(net, fixed_width, &total))
+			unpack_tw = (unsigned)total;
+	    }
+      }
+
+      int *saved_first = 0;
+      int *saved_second = 0;
+      int total_reg = 0;
+      int errors;
+      if (runtime_left) {
+	    errors = draw_stream_pack_pieces_defer_unpack(rval);
+	    if (errors < 0) {
+		  fprintf(stderr, "%s:%u: internal error: malformed dynamic "
+			  "streaming-target carrier.\n",
+			  ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    saved_first = (int*)calloc(lvals, sizeof(int));
+	    saved_second = (int*)calloc(lvals, sizeof(int));
+	    total_reg = allocate_word();
+	    fprintf(vvp_out, "    %%ix/load %d, %" PRIu32 ", %" PRIu32 ";\n",
+		    total_reg, (uint32_t)fixed_width,
+		    (uint32_t)(fixed_width >> 32));
+	    for (unsigned pos = lvals ; pos > 0 ; pos -= 1) {
+		  ivl_lval_t lval = ivl_stmt_lval(net, pos - 1);
+		  ivl_stream_range_t kind = ivl_lval_stream_range(lval);
+		  if (kind == IVL_STREAM_RANGE_NONE)
+			continue;
+		  int first_reg = 0, second_reg = 0;
+		  if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
+			fprintf(stderr, "%s:%u: internal error: streaming "
+				"range metadata has no first expression.\n",
+				ivl_stmt_file(net), ivl_stmt_lineno(net));
+			return errors + 1;
+		  }
+		  saved_first[pos - 1] = first_reg;
+		  saved_second[pos - 1] = second_reg;
+		  ivl_type_t elem = ivl_type_element(ivl_lval_net_type(lval));
+		  char elem_text[32];
+		  stream_elem_type_text(elem, elem_text, sizeof elem_text);
+		  fprintf(vvp_out,
+			  "    %%stream/range/add \"%s:%s:%d\", %d, %d;\n",
+			  stream_range_name_(kind), elem_text, total_reg,
+			  first_reg, second_reg);
+	    }
+	    fprintf(vvp_out, "    %%stream/unpack/l/reg %lu, %d;\n",
+		    unpack_slice, total_reg);
+      } else {
+	    errors = draw_stream_pack_pieces(rval, unpack_tw);
+	    if (errors < 0) {
+		  fprintf(stderr, "%s:%u: internal error: malformed dynamic "
+			  "streaming-target carrier.\n",
+			  ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
       }
 
       if (have_range) {
@@ -7484,7 +7839,10 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 			      }
 			}
 			int first_reg = 0, second_reg = 0;
-			if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
+			if (runtime_left) {
+			      first_reg = saved_first[pos - 1];
+			      second_reg = saved_second[pos - 1];
+			} else if (!eval_stream_range_(lval, &first_reg, &second_reg)) {
 			      fprintf(stderr, "%s:%u: internal error: streaming "
 				      "range metadata has no first expression.\n",
 				      ivl_stmt_file(net), ivl_stmt_lineno(net));
@@ -7576,6 +7934,11 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
 	    }
 	    /* Every take leaves the unconsumed suffix below its selected piece. */
 	    fprintf(vvp_out, "    %%pop/vec4 1;\n");
+	    if (runtime_left) {
+		  clr_word(total_reg);
+		  free(saved_first);
+		  free(saved_second);
+	    }
 	    return errors;
       }
 
@@ -7610,6 +7973,130 @@ static int show_stmt_assign_dynamic_stream_(ivl_statement_t net)
       }
 
       return errors;
+}
+
+static int queue_of_fixed_row_map_type_(ivl_type_t type)
+{
+      if (!type || ivl_type_base(type) != IVL_VT_QUEUE
+	  || !ivl_type_queue_assoc_compat(type))
+	    return 0;
+      ivl_type_t row = ivl_type_element(type);
+      return row && type_is_fixed_uarray_property_(row);
+}
+
+static int checked_positional_target_type_(ivl_type_t type)
+{
+      if (!type)
+	    return 0;
+      ivl_type_t elem = ivl_type_element(type);
+      if (type_is_fixed_uarray_property_(type)) {
+	    if (queue_of_fixed_row_map_type_(elem))
+		  return 1;
+	    return checked_positional_target_type_(elem);
+      }
+      if (ivl_type_base(type) == IVL_VT_DARRAY)
+	    return queue_of_fixed_row_map_type_(elem);
+      if (ivl_type_base(type) == IVL_VT_QUEUE
+	  && !ivl_type_queue_assoc_compat(type))
+	    return queue_of_fixed_row_map_type_(elem);
+      return 0;
+}
+
+/* Stage a whole positional fixed/dynamic/queue container pattern whose map
+ * items carry fixed rows. Return -1 for every other assignment form. */
+static int show_stmt_assign_checked_positional_pattern_(ivl_statement_t net)
+{
+      if (ivl_statement_type(net) != IVL_ST_ASSIGN
+	  || ivl_stmt_delay_expr(net) || ivl_stmt_opcode(net) != 0
+	  || ivl_stmt_lvals(net) != 1)
+	    return -1;
+
+      ivl_lval_t lval = ivl_stmt_lval(net, 0);
+      ivl_expr_t rval = ivl_stmt_rval(net);
+      ivl_signal_t sig = ivl_lval_sig(lval);
+      int prop_idx = ivl_lval_property_idx(lval);
+
+      if (!rval || ivl_expr_type(rval) != IVL_EX_ARRAY_PATTERN
+	  || ivl_lval_idx(lval) || ivl_lval_nest(lval)
+	  || ivl_lval_part_off(lval) || ivl_lval_is_array_slice(lval)
+	  || !checked_positional_pattern_contains_maps_(rval))
+	    return -1;
+
+      if (prop_idx >= 0) {
+	    ivl_type_t pre_type = ivl_lval_net_type(lval);
+	    if (!checked_positional_target_type_(pre_type))
+		  return -1;
+
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    unsigned lab_out = local_count++;
+	    ivl_type_t sig_type = draw_lval_expr(lval);
+	    ivl_type_t prop_type = ivl_type_prop_type(sig_type, prop_idx);
+
+	    fprintf(vvp_out, "    %%test_nul/obj;\n");
+	    fprintf(vvp_out, "    %%jmp/1 T_%u.%u, 4;\n", thread_count, done);
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    if (type_is_fixed_uarray_property_(prop_type))
+		  fprintf(vvp_out, "    %%store/prop/arr/dar %d;\n", prop_idx);
+	    else
+		  fprintf(vvp_out, "    %%store/prop/obj %d, 0;\n", prop_idx);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+	    fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+	    return errors;
+      }
+
+      if (!sig)
+	    return -1;
+
+      if (lval_is_whole_uarray_(lval, sig)) {
+	    ivl_type_t target_type = ivl_signal_net_type(sig);
+	    if (!checked_positional_target_type_(target_type)
+		&& !queue_of_fixed_row_map_type_(target_type))
+		  return -1;
+	    unsigned kind;
+	    if (!uarray_container_kind_(sig, &kind, ivl_stmt_file(net),
+					ivl_stmt_lineno(net)))
+		  return 1;
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    note_array_signal_use(sig);
+	    emit_store_arr_dar_(sig, kind);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+
+      ivl_variable_type_t sig_kind = ivl_signal_data_type(sig);
+      ivl_type_t var_type = ivl_signal_net_type(sig);
+      if (sig_kind == IVL_VT_DARRAY
+	  && checked_positional_target_type_(var_type)) {
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    fprintf(vvp_out, "    %%store/obj v%p_0; complete checked darray pattern\n",
+		    sig);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+      if (sig_kind == IVL_VT_QUEUE
+	  && !ivl_type_queue_assoc_compat(var_type)
+	  && checked_positional_target_type_(var_type)) {
+	    int idx = allocate_word();
+	    unsigned done = local_count++;
+	    unsigned commit = 0;
+	    int errors = stage_checked_positional_pattern_(rval, &commit, done);
+	    fprintf(vvp_out, "    %%ix/load %d, %u, 0;\n", idx,
+		    ivl_signal_array_count(sig));
+	    fprintf(vvp_out, "    %%store/qobj/obj v%p_0, %d;"
+		    " complete checked queue pattern\n", sig, idx);
+	    clr_word(idx);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, done);
+	    return errors;
+      }
+      return -1;
 }
 
 int show_stmt_assign(ivl_statement_t net)
@@ -7652,6 +8139,15 @@ int show_stmt_assign(ivl_statement_t net)
             int concat_array_errors = show_stmt_assign_concat_darray_(net);
             if (concat_array_errors >= 0)
                   return concat_array_errors;
+      }
+
+	/* Stage checked fixed-row map items inside a whole positional
+	   container assignment behind one shared failure flag. */
+      {
+	    int checked_positional =
+		  show_stmt_assign_checked_positional_pattern_(net);
+	    if (checked_positional >= 0)
+		  return checked_positional;
       }
 
 	/* Assignment of a function returning an unpacked array into an

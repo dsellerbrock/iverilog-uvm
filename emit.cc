@@ -624,6 +624,35 @@ int Design::emit(struct target_t*tgt)
 {
       int rc = 0;
 
+	/* A four-state continuous-assignment driver stages its preload
+	   value and delivers a time-zero Active event only when its
+	   destination is probed by an event control. Other destinations
+	   keep the ordinary direct drive so time-zero readers observe the
+	   driven value immediately. Resolve that decision on the complete
+	   netlist, before the target locks nexus connectivity. */
+      if (nodes_) {
+	    NetNode*start = nodes_->node_next_;
+	    NetNode*cur = start;
+	    do {
+		  NetBUFZ*driver = dynamic_cast<NetBUFZ*>(cur);
+		  if (driver && driver->active_preload()
+		      && driver->active_preload_probe_gated()) {
+			bool probed = false;
+			const Nexus*nex = driver->pin(0).nexus();
+			for (const Link*link = nex ? nex->first_nlink() : 0
+			     ; link ; link = link->next_nlink()) {
+			      if (dynamic_cast<const NetEvProbe*>(link->get_obj())) {
+				    probed = true;
+				    break;
+			      }
+			}
+			if (!probed)
+			      driver->active_preload(false);
+		  }
+		  cur = cur->node_next_;
+	    } while (cur != start);
+      }
+
       if (tgt->start_design(this) == false)
 	    return -2;
 
