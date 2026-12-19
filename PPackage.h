@@ -58,6 +58,9 @@ class PPackage : public PScopeExtra, public LineInfo {
 	// package or compilation unit, which only program blocks may
 	// reference (IEEE 1800-2017/2023 24.6).
       std::set<perm_string> programwide_symbols;
+
+      perm_string library;
+      perm_string cell;
 };
 
 #endif /* IVL_PPackage_H */

@@ -29,6 +29,7 @@
 # include  "PExpr.h"
 # include  "PGate.h"
 # include  "PPackage.h"
+# include  "PUdp.h"
 # include  "netlist.h"
 # include  "netmisc.h"
 # include  "parse_api.h"
@@ -45,10 +46,16 @@ typedef PConfig::cell_ref_t cell_ref_t;
 map<perm_string, map<perm_string,PConfig*> > pform_configs;
 
 static map<perm_string, map<perm_string,Module*> > cells;
+static map<perm_string, map<perm_string,PUdp*> > primitive_cells;
 
 void config_add_cell(Module*mod)
 {
       cells[mod->library][mod->cell] = mod;
+}
+
+void config_add_primitive(PUdp*udp)
+{
+      primitive_cells[udp->library][udp->cell] = udp;
 }
 
 static Module* find_cell(perm_string library, perm_string cell)
@@ -59,6 +66,21 @@ static Module* find_cell(perm_string library, perm_string cell)
 	    return 0;
       map<perm_string,Module*>::const_iterator cur = lib->second.find(cell);
       return cur == lib->second.end()? 0 : cur->second;
+}
+
+static PUdp* find_primitive_cell(perm_string library, perm_string cell)
+{
+      map<perm_string, map<perm_string,PUdp*> >::const_iterator lib
+	    = primitive_cells.find(library);
+      if (lib == primitive_cells.end())
+	    return 0;
+      map<perm_string,PUdp*>::const_iterator cur = lib->second.find(cell);
+      return cur == lib->second.end()? 0 : cur->second;
+}
+
+static bool cell_exists_in_library(perm_string library, perm_string cell)
+{
+      return find_cell(library, cell) || find_primitive_cell(library, cell);
 }
 
 static PConfig* find_config(perm_string library, perm_string name)
@@ -85,6 +107,9 @@ static PConfig* find_config(perm_string name)
 static bool cell_exists(perm_string name)
 {
       for (const auto&lib : cells)
+	    if (lib.second.find(name) != lib.second.end())
+		  return true;
+      for (const auto&lib : primitive_cells)
 	    if (lib.second.find(name) != lib.second.end())
 		  return true;
       return false;
@@ -712,7 +737,7 @@ static const PConfig* used_config(const rule_t&rule)
       if (!rule.has_use || rule.use.cell.nil())
 	    return 0;
       if (!rule.use.library.nil()) {
-	    if (!rule.use_config && find_cell(rule.use.library, rule.use.cell))
+	    if (!rule.use_config && cell_exists_in_library(rule.use.library, rule.use.cell))
 		  return 0;
 	    return find_config(rule.use.library, rule.use.cell);
       }
@@ -805,6 +830,7 @@ struct context_t {
 
 struct binding_t {
       Module*mod = 0;
+      PUdp*udp = 0;
       context_t context;
       const rule_t*params = 0;
 };
@@ -934,8 +960,10 @@ static const context_t* enclosing_context(const NetScope*sc,
 }
 
 bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
-		 perm_string type, Module*&mod)
+		 perm_string type, Module*&mod, PUdp*&udp)
 {
+      mod = 0;
+      udp = 0;
       if (scope_context.empty())
 	    return false;
 
@@ -949,6 +977,7 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
 	    known = bindings.find(key);
       if (known != bindings.end()) {
 	    mod = known->second.mod;
+	    udp = known->second.udp;
 	    return true;
       }
 
@@ -988,15 +1017,18 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
       for (perm_string library : search) {
 	    res.mod = find_cell(library, type);
 	    if (res.mod) break;
+	    res.udp = find_primitive_cell(library, type);
+	    if (res.udp) break;
       }
 
 	/* 33.4.1.4: a cell clause with a library selects an instance that
 	   is about to be bound to that library and cell. */
-      if (!use_rule && res.mod) {
+      if (!use_rule && (res.mod || res.udp)) {
+	    perm_string bound_library = res.mod ? res.mod->library : res.udp->library;
 	    for (const rule_t&rule : cfg->rules)
 		  if (rule.select == rule_t::CELL && rule.has_use
 		      && rule.cell.cell == type
-		      && rule.cell.library == res.mod->library) {
+		      && rule.cell.library == bound_library) {
 			use_rule = &rule;
 			break;
 		  }
@@ -1015,7 +1047,9 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
 		  if (use.library.nil())
 			use.library = parent_library;
 		  res.mod = use_rule->use_config? 0 : find_cell(use.library, use.cell);
-		  const PConfig*sub = res.mod? 0 : find_config(use.library, use.cell);
+		  res.udp = (res.mod || use_rule->use_config)? 0
+			: find_primitive_cell(use.library, use.cell);
+		  const PConfig*sub = (res.mod || res.udp)? 0 : find_config(use.library, use.cell);
 		  if (sub) {
 			  /* 33.4.2: the design statement of the config
 			     binds the instance and its rules bind what
@@ -1047,7 +1081,7 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
 			      res.context = top_context(sub, top.cell);
 			}
 		  }
-		  if (res.mod == 0 && !error) {
+		        if (res.mod == 0 && res.udp == 0 && !error) {
 			cerr << use_rule->get_fileline() << ": error: the use "
 			     << "clause names " << use
 			     << (use_rule->use_config? ":config" : "")
@@ -1061,11 +1095,12 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
 	    des->errors += 1;
 
 	/* An unbound instance is looked up again after a -y search. */
-      if (res.mod)
+      if (res.mod || res.udp)
 	    bindings[key] = res;
       else if (!error)
 	    unbound[key] = make_pair(cfg, search);
       mod = res.mod;
+      udp = res.udp;
       return true;
 }
 

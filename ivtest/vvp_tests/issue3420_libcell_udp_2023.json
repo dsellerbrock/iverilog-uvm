@@ -1,0 +1,11 @@
+{
+  "type": "normal",
+  "source": "issue3420/top.v",
+  "iverilog-args": [
+    "-g2023",
+    "--libmap=ivltests/issue3420/lib.map",
+    "ivltests/issue3420/a.v",
+    "ivltests/issue3420/b.v"
+  ],
+  "output-contains": ["PASSED"]
+}

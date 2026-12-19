@@ -438,8 +438,11 @@ static const Module* find_default_clocking_module_(const Module*module)
 }
 
 static Module* find_module_type_(Design*des, const PGModule*inst,
-				 perm_string type, const NetScope*scope)
+				 perm_string type, const NetScope*scope,
+				 PUdp*&bound_udp, bool&config_handled)
 {
+      bound_udp = nullptr;
+      config_handled = false;
       for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
 	    const PGenerate*selected_generate = nullptr;
 	    auto select_generate = [&] (const PGenerate*generate) {
@@ -472,8 +475,12 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 
 	// A config binds the instance to a library cell (IEEE 1800 33.4).
       Module*bound = 0;
-      if (config_bind(des, inst, scope, type, bound))
+      PUdp*udp = 0;
+      if (config_bind(des, inst, scope, type, bound, udp)) {
+	    bound_udp = udp;
+	    config_handled = true;
 	    return bound;
+      }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
@@ -11823,9 +11830,14 @@ bool PGModule::elaborate_sig(Design*des, NetScope*scope) const
       }
 
 	// Look for the module type
-	    Module*mod = find_module_type_(des, this, type_, scope);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, scope,
+				     bound_udp, config_handled);
       if (mod)
 	    return elaborate_sig_mod_(des, scope, mod);
+      if (bound_udp)
+	    return true;
 
 	// elaborate_sig_udp_ currently always returns true so skip all this
 	// for now.
@@ -11852,8 +11864,10 @@ void PGModule::elaborate(Design*des, NetScope*scope) const
       }
 
 	// Look for the module type
-
-      Module*mod = find_module_type_(des, this, type_, scope);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, scope,
+				     bound_udp, config_handled);
       if (mod) {
 	    if (drive_strength_specified_) {
 		  cerr << get_fileline() << ": error: Drive strength is not allowed on a module instance." << endl;
@@ -11865,11 +11879,17 @@ void PGModule::elaborate(Design*des, NetScope*scope) const
       }
 
 	// Try a primitive type
-      map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
-      if (udp != pform_primitives.end()) {
-	    ivl_assert(*this, (*udp).second);
-	    elaborate_udp_(des, (*udp).second, scope);
+      if (bound_udp) {
+	    elaborate_udp_(des, bound_udp, scope);
 	    return;
+      }
+      if (!config_handled) {
+	map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	if (udp != pform_primitives.end()) {
+	  ivl_assert(*this, (*udp).second);
+	  elaborate_udp_(des, (*udp).second, scope);
+	  return;
+	}
       }
 
       if (!ignore_missing_modules) {
@@ -12008,17 +12028,23 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
       }
 
 	// Look for the module type
-
-      Module*mod = find_module_type_(des, this, type_, sc);
+      PUdp*bound_udp = nullptr;
+      bool config_handled = false;
+      Module*mod = find_module_type_(des, this, type_, sc,
+				     bound_udp, config_handled);
       if (mod) {
 	    elaborate_scope_mod_(des, mod, sc);
 	    return;
       }
 
 	// Try a primitive type
-      map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
-      if (udp != pform_primitives.end())
+      if (bound_udp)
 	    return;
+      if (!config_handled) {
+	map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	if (udp != pform_primitives.end())
+	  return;
+      }
 
 	// Not a module or primitive that I know about yet, so try to
 	// load a library module file (which parses some new Verilog
@@ -12027,16 +12053,23 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
       if (load_module(type_, parser_errors)) {
 
 	      // Try again to find the module type
-	    mod = find_module_type_(des, this, type_, sc);
-	    if (mod) {
-		  elaborate_scope_mod_(des, mod, sc);
-		  return;
-	    }
+	bound_udp = nullptr;
+	config_handled = false;
+	mod = find_module_type_(des, this, type_, sc,
+				      bound_udp, config_handled);
+	if (mod) {
+	  elaborate_scope_mod_(des, mod, sc);
+	  return;
+	}
+	if (bound_udp)
+	  return;
 
 	      // Try again to find a primitive type
-	    udp = pform_primitives.find(type_);
-	    if (udp != pform_primitives.end())
-		  return;
+	if (!config_handled) {
+	  map<perm_string,PUdp*>::const_iterator udp = pform_primitives.find(type_);
+	  if (udp != pform_primitives.end())
+	    return;
+	}
       }
 
       if (parser_errors) {

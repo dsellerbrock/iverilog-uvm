@@ -4274,6 +4274,31 @@ static void pform_check_extern_udp_(const struct vlltype&loc, perm_string name,
       pform_extern_udps.erase(cur);
 }
 
+/* IEEE 1800 33.3: primitives of different libraries may share a name.
+   The cell of the first library keeps the plain name in pform_primitives;
+   the other libraries' cells use a library-qualified key. */
+static perm_string pform_udp_lex_name_(const struct vlltype&loc,
+				       perm_string name, perm_string library)
+{
+      perm_string lex_name = name;
+      map<perm_string,PUdp*>::iterator same = pform_primitives.find(name);
+      if (same != pform_primitives.end()
+	  && !same->second->library.nil()
+	  && same->second->library != library) {
+	    PUdp*other = same->second;
+	    perm_string other_key = libmap_cell_key(other->library, name);
+	    if (!libmap_sources_parsed && libmap_before(library, other->library)
+		&& pform_primitives.find(other_key) == pform_primitives.end()) {
+		  pform_primitives.erase(same);
+		  other->name_ = other_key;
+		  pform_primitives[other_key] = other;
+	    } else {
+		  lex_name = libmap_cell_key(library, name);
+	    }
+      }
+      return lex_name;
+}
+
 void pform_make_udp(const struct vlltype&loc, perm_string name,
 		    list<pform_ident_t>*parms, vector<PWire*>*decl,
 		    list<string>*table, Statement*init_expr)
@@ -4443,12 +4468,16 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
       }
 
 	// Put the primitive into the primitives table
-      if (pform_primitives[name]) {
+      perm_string library = libmap_file_library(loc.text);
+      perm_string lex_name = pform_udp_lex_name_(loc, name, library);
+      if (pform_primitives[lex_name]) {
 	    VLwarn("warning: UDP primitive already exists.");
 
       } else {
-	    PUdp*udp = new PUdp(name, parms->size());
+	    PUdp*udp = new PUdp(lex_name, parms->size());
 	    FILE_NAME(udp, loc);
+	    udp->library = library;
+	    udp->cell = name;
 
 	      // Detect sequential udp.
 	    if (pins[0]->get_wire_type() == NetNet::REG)
@@ -4461,7 +4490,8 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
 	    process_udp_table(udp, table, loc);
 	    udp->initial  = init;
 
-	    pform_primitives[name] = udp;
+	    pform_primitives[lex_name] = udp;
+	    config_add_primitive(udp);
       }
 
 
@@ -4530,16 +4560,20 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
       }
 
 	// Put the primitive into the primitives table
-      if (pform_primitives[name]) {
+      perm_string library = libmap_file_library(loc.text);
+      perm_string lex_name = pform_udp_lex_name_(loc, name, library);
+      if (pform_primitives[lex_name]) {
 	    ostringstream msg;
 	    msg << "error: Primitive " << name << " was already declared here: "
-		<< pform_primitives[name]->get_fileline() << endl;
+		<< pform_primitives[lex_name]->get_fileline() << endl;
 	      // Some compilers warn if there is just a single C string.
 	    VLerror(loc, msg.str().c_str(), "");
 
       } else {
-	    PUdp*udp = new PUdp(name, pins.size());
+	    PUdp*udp = new PUdp(lex_name, pins.size());
 	    FILE_NAME(udp, loc);
+	    udp->library = library;
+	    udp->cell = name;
 
 	      // Detect sequential udp.
 	    udp->sequential = synchronous_flag;
@@ -4553,7 +4587,8 @@ void pform_make_udp(const struct vlltype&loc, perm_string name,
 		  process_udp_table(udp, table, loc);
 		  udp->initial  = init;
 
-		  pform_primitives[name] = udp;
+		  pform_primitives[lex_name] = udp;
+		  config_add_primitive(udp);
 	    } else {
 		  ostringstream msg;
 		  msg << "error: Invalid table for UDP primitive " << name

@@ -69,6 +69,8 @@ class PUdp : public LineInfo {
       void dump(std::ostream&out) const;
 
       perm_string name_;
+      perm_string library;
+      perm_string cell;
     private:
 
     private: // Not implemented
