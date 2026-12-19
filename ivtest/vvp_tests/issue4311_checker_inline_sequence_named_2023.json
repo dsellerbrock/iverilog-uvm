@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4311_checker_inline_sequence_named.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4311_checker_inline_sequence_named"],
+  "gold": "issue4311_checker_inline_sequence_named"
+}

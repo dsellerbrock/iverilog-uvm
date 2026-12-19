@@ -3456,8 +3456,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual
+%type <expr> assertion_actual property_actual_arg
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -10584,6 +10584,23 @@ sva_mc_tail
 	delete $2;
 	l->insert(l->begin(), seg);
 	$$ = l; }
+  ;
+
+/* Port connections accept the property_actual_arg syntax of IEEE
+   1800-2017/2023 Annex A.2.10: ordinary expressions and event expressions
+   keep their original PExpr, while temporal actuals carry their property IR
+   with the caller scope and syntax kind. Keep this rule before the SVA
+   expression atom so ordinary value syntax stays on the expression path. */
+property_actual_arg
+  : expression
+      { $$ = $1; }
+  | checker_event_expression
+      { $$ = $1; }
+  | event_control property_expr
+      { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
+        $$ = pform_sva_property_actual_arg(@$, p); }
+  | property_expr
+      { $$ = pform_sva_property_actual_arg(@$, $1); }
   ;
 
 /* An ungrouped implication or followed-by has lower precedence than
@@ -20206,16 +20223,39 @@ port_opt
      looking for the ports of a module declaration. */
 
 port_name
-  : attribute_list_opt named_expression_opt
-      { delete $1;
-	$$ = $2;
-      }
-  | attribute_list_opt '.' IDENTIFIER '(' checker_event_expression ')'
+  : attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
       { named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($3);
 	tmp->parm = $5;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' property_actual_arg ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = $5;
+	delete[]$3.text;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3);
+	tmp->parm = 0;
+	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20226,6 +20266,16 @@ port_name
 	tmp->name = lex_strings.make($3);
 	tmp->parm = 0;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' error ')'
+      { yyerror(@3, "error: Invalid port connection expression.");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20265,25 +20315,13 @@ port_name_list
   ;
 
 port_conn_expression_list_with_nuls
-  : port_conn_expression_list_with_nuls ',' attribute_list_opt expression
+  : port_conn_expression_list_with_nuls ',' attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = $1;
 	tmp->push_back($4);
 	delete $3;
 	$$ = tmp;
       }
-  | port_conn_expression_list_with_nuls ',' attribute_list_opt checker_event_expression
-      { std::list<PExpr*>*tmp = $1;
-	tmp->push_back($4);
-	delete $3;
-	$$ = tmp;
-      }
-  | attribute_list_opt expression
-      { std::list<PExpr*>*tmp = new std::list<PExpr*>;
-	tmp->push_back($2);
-	delete $1;
-	$$ = tmp;
-      }
-  | attribute_list_opt checker_event_expression
+  | attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = new std::list<PExpr*>;
 	tmp->push_back($2);
 	delete $1;
