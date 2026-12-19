@@ -6438,12 +6438,13 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 
 		/* IEEE 1800-2017/2023 4.9.1, 6.8 Table 6-7 and 9.4.2: an
 		 * undelayed explicit continuous assignment from a whole
-		 * packed variable (two-state or four-state) must deliver its
-		 * value in the time-zero Active region. Mark the driver so the
-		 * target keeps it and stages the preload delivery; width, part
-		 * offsets and drive strengths are unchanged. A four-state
-		 * source still reads as z to static initializers until time 0
-		 * starts, then settles through the staged Active delivery. */
+		 * packed variable must deliver its value as a time-zero Active
+		 * event when the destination has an event waiter. Mark the
+		 * driver so the target keeps it and stages the preload delivery;
+		 * width, part offsets and drive strengths are unchanged. For a
+		 * four-state source, staging is limited to destinations probed
+		 * by an event control, so other time-zero readers still see the
+		 * directly driven value. */
 	    if (!rise_time && !fall_time && !decay_time && !member_delay
 		&& !whole_vector_delay
 		&& lval->vector_width() == rval->vector_width()) {
@@ -6469,8 +6470,11 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 			    && sig->type() == NetNet::REG
 			    && (sig->data_type() == IVL_VT_BOOL
 				|| sig->data_type() == IVL_VT_LOGIC)
-			    && sig->vector_width() <= rval->vector_width())
+			    && sig->vector_width() <= rval->vector_width()) {
 			      driver->active_preload(true);
+			      if (sig->data_type() == IVL_VT_LOGIC)
+				driver->active_preload_probe_gated(true);
+			}
 		  }
 	    }
 	    if (sample_delay)
