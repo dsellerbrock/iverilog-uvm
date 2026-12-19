@@ -55,7 +55,8 @@ class PProcess : public LineInfo {
 
     public:
       PProcess(ivl_process_type_t t, Statement*st)
-      : type_(t), statement_(st), generated_verification_(false) { }
+      : type_(t), statement_(st), generated_verification_(false),
+        source_static_process_(false) { }
 
       virtual ~PProcess() override;
 
@@ -73,6 +74,11 @@ class PProcess : public LineInfo {
       bool is_generated_verification() const
       { return generated_verification_; }
 
+      void source_static_process(bool flag = true)
+      { source_static_process_ = flag; }
+      bool is_source_static_process() const
+      { return source_static_process_; }
+
       std::map<perm_string,PExpr*> attributes;
 
       virtual void dump(std::ostream&out, unsigned ind) const;
@@ -81,6 +87,7 @@ class PProcess : public LineInfo {
       ivl_process_type_t type_;
       Statement*statement_;
       bool generated_verification_;
+      bool source_static_process_;
 };
 
 /*

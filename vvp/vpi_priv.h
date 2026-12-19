@@ -413,6 +413,10 @@ class __vpiScope : public __vpiHandle {
       vvp_context_t free_contexts;
 	/* Keep a list of threads in the scope. */
       std::set<vthread_t> threads;
+	/* Lazily initialized RNG stream for source static procedures
+	   owned by this instance. */
+      uint64_t source_static_rng_state = 0;
+      bool source_static_rng_initialized = false;
       signed int time_units :8;
       signed int time_precision :8;
       int join_type = vpiUndefined;

@@ -8013,6 +8013,7 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  */
 static const uint64_t design_root_rng_default_ = 0x9E3779B97F4A7C15ull;
 static uint64_t design_root_rng_seed_state_ = design_root_rng_default_;
+static uint64_t source_static_rng_seed_state_ = design_root_rng_default_;
 static std::map<__vpiScope*, uint64_t> initialization_rng_states_;
 
 bool vthread_init_design_root_seed()
@@ -8066,6 +8067,7 @@ bool vthread_init_design_root_seed()
 	    z ^= z >> 31;
 	    design_root_rng_seed_state_ = z ? z : design_root_rng_default_;
       }
+      source_static_rng_seed_state_ = design_root_rng_seed_state_;
       initialization_rng_states_.clear();
       status = SEED_READY;
       return true;
@@ -8100,6 +8102,23 @@ static uint32_t design_root_rng_next_(__vpiScope* scope)
       x ^= x << 25;
       x ^= x >> 27;
       it->second = x;
+      return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
+}
+
+static uint32_t source_static_process_rng_next_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return design_root_rng_next_(scope);
+      if (!owner->source_static_rng_initialized) {
+	    owner->source_static_rng_state = source_static_rng_seed_state_;
+	    owner->source_static_rng_initialized = true;
+      }
+      uint64_t x = owner->source_static_rng_state;
+      x ^= x >> 12;
+      x ^= x << 25;
+      x ^= x >> 27;
+      owner->source_static_rng_state = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
 }
 
@@ -13088,7 +13107,8 @@ void contexts_delete(class __vpiScope*scope)
  * Create a new thread with the given start address.
  */
 static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
-                              bool seed_process_rng)
+                              bool seed_process_rng,
+                              bool source_static_process = false)
 {
       vthread_t thr = new struct vthread_s;
 #ifdef VVP_PERF_STATS
@@ -13117,8 +13137,13 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 	// ancestor first.
       thr->rng_state = 0;
       thr->rng_seeded = false;
-      if (seed_process_rng)
-            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
+      if (seed_process_rng) {
+            if (source_static_process)
+                  thread_rng_srandom_(thr,
+                        (int32_t)source_static_process_rng_next_(scope));
+            else
+                  thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
+      }
 
       thr->i_am_joining  = 0;
       thr->i_am_detached = 0;
@@ -13193,7 +13218,12 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 
 vthread_t vthread_new(vvp_code_t pc, __vpiScope*scope)
 {
-      return vthread_new_(pc, scope, true);
+      return vthread_new_(pc, scope, true, false);
+}
+
+vthread_t vthread_new_source_process(vvp_code_t pc, __vpiScope*scope)
+{
+      return vthread_new_(pc, scope, true, true);
 }
 
 #ifdef CHECK_WITH_VALGRIND

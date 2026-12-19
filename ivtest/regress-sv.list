@@ -7565,3 +7565,6 @@ issue4305_checker_visibility_2017 CE,-g2017,-s,issue4305_package_checkers_fail i
 issue4305_checker_visibility_2023 CE,-g2023,-s,issue4305_package_checkers_fail ivltests gold=issue4305_checker_visibility_legacy.gold
 issue4305_checker_parse_2017 CE,-g2017,-s,issue4305_package_checkers_parse_fail ivltests gold=issue4305_checker_parse_legacy.gold
 issue4305_checker_parse_2023 CE,-g2023,-s,issue4305_package_checkers_parse_fail ivltests gold=issue4305_checker_parse_legacy.gold
+# Source static procedures are seeded from their owning instance RNG (#3855).
+issue3855_source_static_process_seed_2017 normal,-g2017,-s,issue3855_source_static_process_seed ivltests gold=issue3855_source_static_process_seed.gold
+issue3855_source_static_process_seed_2023 normal,-g2023,-s,issue3855_source_static_process_seed ivltests gold=issue3855_source_static_process_seed.gold

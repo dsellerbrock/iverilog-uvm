@@ -9491,6 +9491,7 @@ int draw_process(ivl_process_t net, void*x)
       int clocking_sync_flag = 0;
       int sva_finish_flag = 0;
       int function_background_ok = 0;
+      int source_static_process = 0;
 
       (void)x; /* Parameter is not used. */
 
@@ -9501,6 +9502,8 @@ int draw_process(ivl_process_t net, void*x)
 		  contassign_top_wait_ = stmt;
 	    if (strcmp(attr->key, "_ivl_function_background_ok") == 0)
 		  function_background_ok = 1;
+	    if (strcmp(attr->key, "_ivl_source_static_process") == 0)
+		  source_static_process = 1;
 	    if (strcmp(attr->key, "_ivl_sva_finish") == 0)
 		  sva_finish_flag = 1;
 
@@ -9621,19 +9624,14 @@ int draw_process(ivl_process_t net, void*x)
 		  if (ivl_scope_program(owner))
 			thread_flag = "$prog";
 	    }
-	    if (function_background_ok) {
-		  if (thread_flag)
-			fprintf(vvp_out, "    .thread T_%u, %s, $function_background_ok;\n",
-				thread_count, thread_flag);
-		  else
-			fprintf(vvp_out, "    .thread T_%u, $function_background_ok;\n",
-				thread_count);
-	    } else if (thread_flag) {
-		  fprintf(vvp_out, "    .thread T_%u, %s;\n",
-			  thread_count, thread_flag);
-	    } else {
-		  fprintf(vvp_out, "    .thread T_%u;\n", thread_count);
-	    }
+	    fprintf(vvp_out, "    .thread T_%u", thread_count);
+	    if (thread_flag)
+		  fprintf(vvp_out, ", %s", thread_flag);
+	    if (function_background_ok)
+		  fprintf(vvp_out, ", $function_background_ok");
+	    if (source_static_process)
+		  fprintf(vvp_out, ", $source_static_process");
+	    fprintf(vvp_out, ";\n");
 	    }
 	    break;
 

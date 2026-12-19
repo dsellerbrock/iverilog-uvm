@@ -4101,15 +4101,17 @@ void compile_vpi_func_call(char*label, char*name,
  * with the start address referenced by the program symbol passed to
  * me.
  */
-void compile_thread(char*start_sym, char*flag, char*flag2)
+void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 {
       bool push_flag = false;
       bool function_background_ok = false;
+      bool source_static_process = false;
 
       if (!vthread_init_design_root_seed()) {
 	    free(start_sym);
 	    free(flag);
 	    free(flag2);
+	    free(flag3);
 	    return;
       }
 
@@ -4120,16 +4122,23 @@ void compile_thread(char*start_sym, char*flag, char*flag2)
 	    free(start_sym);
 	    free(flag);
 	    free(flag2);
+	    free(flag3);
 	    return;
       }
 
       if (flag && (strcmp(flag,"$push") == 0))
 	    push_flag = true;
-	if ((flag && strcmp(flag,"$function_background_ok") == 0)
-	    || (flag2 && strcmp(flag2,"$function_background_ok") == 0))
-		function_background_ok = true;
+	const char*flags[4] = { flag, flag2, flag3, 0 };
+      for (unsigned idx = 0 ; flags[idx] ; idx += 1) {
+	    if (strcmp(flags[idx],"$function_background_ok") == 0)
+		  function_background_ok = true;
+	    if (strcmp(flags[idx],"$source_static_process") == 0)
+		  source_static_process = true;
+      }
 
-      vthread_t thr = vthread_new(pc, vpip_peek_current_scope());
+      vthread_t thr = source_static_process
+	    ? vthread_new_source_process(pc, vpip_peek_current_scope())
+	    : vthread_new(pc, vpip_peek_current_scope());
 	if (function_background_ok)
 	      vthread_mark_function_background_ok(thr);
 	/* A synthesized clocking sampler belongs to the design-region
@@ -4154,6 +4163,7 @@ void compile_thread(char*start_sym, char*flag, char*flag2)
       free(start_sym);
       free(flag);
       free(flag2);
+      free(flag3);
 }
 
 void compile_param_logic(char*label, const char*name, char*value, bool signed_flag,

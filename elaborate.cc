@@ -35837,6 +35837,12 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 	    }
       }
 
+	// Mark source static procedures so the runtime seeds only them
+	// from the owning instance RNG, not generated helper threads.
+      if (is_source_static_process())
+	    top->attribute(perm_string::literal("_ivl_source_static_process"),
+			   verinum(1));
+
 	// Evaluate the attributes for this process, if there
 	// are any. These attributes are to be attached to the
 	// NetProcTop object.
@@ -35845,7 +35851,8 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
       attrib_list = evaluate_attributes(attributes, attrib_list_n, des, scope);
 
       for (unsigned adx = 0 ;  adx < attrib_list_n ;  adx += 1)
-	    if (attrib_list[adx].key == "_ivl_function_background_ok") {
+	    if (attrib_list[adx].key == "_ivl_function_background_ok"
+		|| attrib_list[adx].key == "_ivl_source_static_process") {
 		  /* This marker grants language semantics and must not be forgeable. */
 		  cerr << get_fileline() << ": error: attribute `"
 		       << attrib_list[adx].key
