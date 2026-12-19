@@ -280,6 +280,10 @@ class __vpiStringParam  : public __vpiStringConst {
       char*vpi_get_str(int code) override;
       vpiHandle vpi_handle(int code) override;
 
+	// Declared packed type of a parameter whose value is a string
+	// literal, or nil; see compile_param_vartype.
+      vpiHandle typespec = 0;
+
     private:
       __vpiScope* scope_;
       const char*basename_;
@@ -347,7 +351,8 @@ vpiHandle __vpiStringParam::vpi_handle(int code)
 	    return vpip_module(scope_);
 
 	  case vpiTypespec:
-	    return vpip_make_builtin_typespec(vpiStringTypespec);
+	    return typespec ? typespec
+		    : vpip_make_builtin_typespec(vpiStringTypespec);
 
 	  default:
 	    return 0;
@@ -868,19 +873,23 @@ class param_vartype_resolv_t : public resolv_list_s {
 
       bool resolve(bool message_flag) override
       {
-	    __vpiBinaryParam* param = dynamic_cast<__vpiBinaryParam*>
-		  (vvp_lookup_handle(label()));
-	    if (!param && !message_flag) return false;
+	    vpiHandle handle = vvp_lookup_handle(label());
+	    __vpiBinaryParam* param = dynamic_cast<__vpiBinaryParam*>(handle);
+	    __vpiStringParam* sparam = param ? nullptr
+		  : dynamic_cast<__vpiStringParam*>(handle);
+	    if (!param && !sparam && !message_flag) return false;
 	    unsigned width = 0;
 	    bool missing = false;
 	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
 	    if (missing && !message_flag) return false;
-	    if (!param || !spec || param->typespec) {
+	    if (!spec || (param && param->typespec)
+		|| (sparam && sparam->typespec)) {
 		  yyerror("invalid .vpi_param_vartype metadata");
 		  compile_errors += 1;
 		  return true;
 	    }
-	    param->typespec = spec;
+	    if (param) param->typespec = spec;
+	    else sparam->typespec = spec;
 	    return true;
       }
 
