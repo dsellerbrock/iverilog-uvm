@@ -34842,6 +34842,7 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 	    NetExpr*cur_sel = node;
 	    ivl_type_t cur_type = elem_type;
 	    auto idx_it = path_.back().index.begin();
+	    bool flat_fixed_level = false;
 	    {
 		  const netarray_t*level = darray
 			? (const netarray_t*)darray : (const netarray_t*)queue;
@@ -34923,7 +34924,37 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			      ew = 1;
 
 			NetExpr*mux = nullptr;
-			if (level_fixed) {
+			if (level_fixed && flat_fixed_level) {
+				/* Elements of a dynamic array are stored flat and
+				 * addressed by one canonical index across all fixed
+				 * dimensions. */
+			      size_t ndims = level_fixed->static_dimensions().size();
+			      list<index_component_t>fixed_index;
+			      for (auto it = idx_it;
+				   it != path_.back().index.end()
+				   && fixed_index.size() < ndims; ++it) {
+				    if (it->sel != index_component_t::SEL_BIT
+					|| !it->msb || it->lsb)
+					  break;
+				    fixed_index.push_back(*it);
+			      }
+			      if (fixed_index.size() != ndims) {
+				    cerr << get_fileline() << ": sorry: selecting part "
+					 << "of a multi-dimensional unpacked element "
+					 << "of a container is not yet supported." << endl;
+				    des->errors += 1;
+				    delete cur_sel;
+				    return 0;
+			      }
+			      mux = make_checked_canonical_property_index(
+				    des, scope, this, fixed_index, level_fixed,
+				    need_const);
+			      et = level_fixed->element_type();
+			      ew = et ? et->packed_width() : 1;
+			      if (ew == 0)
+				    ew = 1;
+			      std::advance(idx_it, ndims - 1);
+			} else if (level_fixed) {
 				/* Canonicalize one declared fixed dimension and leave
 				 * the remaining dimensions as the selected row type.
 				 * Flattening all dimensions at once loses the nested
@@ -34975,6 +35006,8 @@ NetExpr* PEIdent::elaborate_expr_net(Design*des, NetScope*scope,
 			cur_sel = sel;
 			cur_type = et;
 			++idx_it;
+			flat_fixed_level = level_darray && !level_queue
+			      && dynamic_cast<const netuarray_t*>(et) != nullptr;
 
 			  // Only a further CONTAINER level consumes another
 			  // index; anything else leaves the remaining

@@ -1115,11 +1115,13 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
 {
       ivl_type_t cur = type;
       int emitted = 0;
+      int after_darray = 0;
       while (cur) {
             if (type_is_fixed_uarray_property_(cur)) {
                   ivl_type_t leaf = ivl_type_element(cur);
                   const ivl_variable_type_t leaf_base = ivl_type_base(leaf);
-                  const unsigned dims = ivl_type_packed_dimensions(cur);
+                  const unsigned dims = after_darray
+                        ? 1 : ivl_type_packed_dimensions(cur);
                   for (unsigned dim = 0; dim < dims; dim += 1) {
                         const int left = ivl_type_packed_msb(cur, dim);
                         const int right = ivl_type_packed_lsb(cur, dim);
@@ -1177,6 +1179,7 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                         fputc('s', vvp_out);
             }
             emitted = 1;
+            after_darray = base == IVL_VT_DARRAY;
             cur = ivl_type_element(cur);
       }
       ivl_type_t packed_leaf = class_property ? assoc_property_packed_leaf_(type) : 0;
