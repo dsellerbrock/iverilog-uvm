@@ -492,6 +492,13 @@ extern void indices_to_expressions(Design*des, NetScope*scope,
 extern NetExpr*normalize_variable_unpacked(const NetNet*net, const std::list<long>&indices);
 extern NetExpr*normalize_variable_unpacked(const netsarray_t*net, const std::list<long>&indices);
 
+/* Convert one left-to-right declared ordinal into the array's declared index
+ * tuple. The tuple can then be normalized independently against any array
+ * whose bounds or directions differ. */
+extern bool uarray_declared_indices_(const netuarray_t*type,
+				     unsigned long ordinal,
+				     std::list<long>&indices);
+
 extern NetExpr*normalize_variable_unpacked(const NetNet*net, const std::list<NetExpr*>&indices);
 extern NetExpr*normalize_variable_unpacked(const LineInfo&loc, const netsarray_t*net, const std::list<NetExpr*>&indices);
 

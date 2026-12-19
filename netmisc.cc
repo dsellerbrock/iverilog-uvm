@@ -1388,6 +1388,29 @@ NetExpr* normalize_variable_unpacked(const netsarray_t*stype, const list<long>&i
       return normalize_variable_unpacked(dims, indices);
 }
 
+bool uarray_declared_indices_(const netuarray_t*type,
+			      unsigned long ordinal,
+			      std::list<long>&indices)
+{
+      if (!type) return false;
+      const netranges_t&dims = type->static_dimensions();
+      std::vector<long>declared(dims.size());
+      unsigned long remaining = ordinal;
+      for (size_t dim = dims.size(); dim > 0; dim -= 1) {
+	    const netrange_t&range = dims[dim-1];
+	    unsigned long width = range.width();
+	    if (width == 0) return false;
+	    unsigned long digit = remaining % width;
+	    remaining /= width;
+	    long left = range.get_msb();
+	    declared[dim-1] = range.get_msb() <= range.get_lsb()
+		  ? left + (long)digit : left - (long)digit;
+      }
+      if (remaining != 0) return false;
+      indices.assign(declared.begin(), declared.end());
+      return true;
+}
+
 NetExpr* normalize_variable_unpacked(const LineInfo&loc, const netranges_t&dims, const list<NetExpr*>&indices)
 {
 	// Make strides for each index. The stride is the distance (in

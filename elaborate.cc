@@ -6690,10 +6690,6 @@ static NetExpr* elaborate_unpacked_array_rhs_(Design*des, NetScope*scope,
       return nullptr;
 }
 
-static bool uarray_declared_indices_(const netuarray_t*type,
-				     unsigned long ordinal,
-				     std::list<long>&indices);
-
 static bool uarray_canonical_pin_(const NetNet*net, unsigned long ordinal,
 				  unsigned long&pin)
 {
@@ -13941,32 +13937,6 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
       return blk;
 }
 
-/* Convert one left-to-right ordinal into its declared index tuple. The
- * resulting indices can then be normalized independently for arrays whose
- * outer bounds or directions differ. */
-static bool uarray_declared_indices_(const netuarray_t*type,
-				     unsigned long ordinal,
-				     std::list<long>&indices)
-{
-      if (!type) return false;
-      const netranges_t&dims = type->static_dimensions();
-      std::vector<long>declared(dims.size());
-      unsigned long remaining = ordinal;
-      for (size_t dim = dims.size(); dim > 0; dim -= 1) {
-	    const netrange_t&range = dims[dim-1];
-	    unsigned long width = range.width();
-	    if (width == 0) return false;
-	    unsigned long digit = remaining % width;
-	    remaining /= width;
-	    long left = range.get_msb();
-	    declared[dim-1] = range.get_msb() <= range.get_lsb()
-		  ? left + (long)digit : left - (long)digit;
-      }
-      if (remaining != 0) return false;
-      indices.assign(declared.begin(), declared.end());
-      return true;
-}
-
 /* Capture a slice base before evaluating an aggregate RHS. The checked
  * run-time base retains enough information for partially in-bounds slices. */
 static NetNet* snapshot_uarray_slice_base_(NetScope*scope, const LineInfo&loc,
@@ -14248,6 +14218,26 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
  * The condition is elaborated WITHOUT need_const so a non-constant one
  * is not an error -- it simply is not folded.
  */
+static const netuarray_t* direct_const_ternary_uarray_type_(
+      Design*des, NetScope*scope, const PExpr*pe)
+{
+      const PEIdent*id = dynamic_cast<const PEIdent*>(pe);
+      if (!id || id->path().name.empty()
+	  || !id->path().back().index.empty())
+	    return nullptr;
+      symbol_search_results sr;
+      if (!symbol_search(pe, des, scope, id->path(), id->lexical_pos(), &sr)
+	  || !sr.net || !sr.path_tail.empty())
+	    return nullptr;
+      return dynamic_cast<const netuarray_t*>(sr.net->array_type());
+}
+
+static bool uarray_types_equivalent_(const netuarray_t*a,
+				     const netuarray_t*b)
+{
+      return a && b && a->type_equivalent(b) && b->type_equivalent(a);
+}
+
 static const PExpr* see_through_const_ternary_(Design*des, NetScope*scope,
 					       const PExpr*pe)
 {
@@ -14258,6 +14248,15 @@ static const PExpr* see_through_const_ternary_(Design*des, NetScope*scope,
 	    NetExpr*c = elab_and_eval(des, scope, ter->get_cond(), -1, false);
 	    const NetEConst*cc = dynamic_cast<NetEConst*>(c);
 	    if (!cc || !cc->value().is_defined()) {
+		  delete c;
+		  break;
+	    }
+	    const netuarray_t*true_type = direct_const_ternary_uarray_type_(
+		  des, scope, ter->get_true());
+	    const netuarray_t*false_type = direct_const_ternary_uarray_type_(
+		  des, scope, ter->get_false());
+	    if (true_type && false_type
+		&& !uarray_types_equivalent_(true_type, false_type)) {
 		  delete c;
 		  break;
 	    }
