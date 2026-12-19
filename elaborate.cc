@@ -6690,6 +6690,30 @@ static NetExpr* elaborate_unpacked_array_rhs_(Design*des, NetScope*scope,
       return nullptr;
 }
 
+static bool uarray_declared_indices_(const netuarray_t*type,
+				     unsigned long ordinal,
+				     std::list<long>&indices);
+
+static bool uarray_canonical_pin_(const NetNet*net, unsigned long ordinal,
+				  unsigned long&pin)
+{
+      const netuarray_t*type =
+	    dynamic_cast<const netuarray_t*>(net->array_type());
+      std::list<long>indices;
+      if (!uarray_declared_indices_(type, ordinal, indices))
+	    return false;
+      NetExpr*canon = normalize_variable_unpacked(type, indices);
+      const NetEConst*value = dynamic_cast<const NetEConst*>(canon);
+      bool ok = value && value->value().is_defined();
+      if (ok) {
+	    long index = value->value().as_long();
+	    ok = index >= 0 && (unsigned long)index < net->pin_count();
+	    if (ok) pin = (unsigned long)index;
+      }
+      delete canon;
+      return ok;
+}
+
 static NetNet* synthesize_unpacked_array_rhs_(Design*des, NetScope*scope,
 					      const LineInfo&loc,
 					      const NetNet*lval, NetExpr*rhs)
@@ -6719,15 +6743,93 @@ static NetNet* synthesize_unpacked_array_rhs_(Design*des, NetScope*scope,
 				  lval->net_type());
       result->set_line(loc);
       result->local_flag(true);
-      for (unsigned idx = 0; idx < result->pin_count(); ++idx) {
-	    NetMux*mux = new NetMux(scope, scope->local_symbol(),
-				 lval->vector_width(), 2, 1);
-	    mux->set_line(loc);
-	    connect(true_net->pin(idx), mux->pin_Data(1));
-	    connect(false_net->pin(idx), mux->pin_Data(0));
-	    connect(cond_net->pin(0), mux->pin_Sel());
-	    connect(result->pin(idx), mux->pin_Result());
-	    des->add_node(mux);
+
+      const ivl_type_t element_type = lval->net_type();
+      const bool has_ambiguous_default = element_type && element_type->packed()
+	    && type_is_vectorable(element_type->base_type());
+      NetNet*default_net = nullptr;
+      NetNet*ambiguous_net = nullptr;
+      if (has_ambiguous_default) {
+	    default_net = element_type->base_type() == IVL_VT_BOOL
+		  ? make_const_0(des, scope, lval->vector_width())
+		  : make_const_x(des, scope, lval->vector_width());
+	    unique_ptr<NetExpr> ambiguous_expr(new NetEBComp('E',
+		  new NetEBComp('n', new NetESignal(cond_net),
+				make_const_0(cond_net->vector_width())),
+		  make_const_x(1)));
+	    ambiguous_net = ambiguous_expr->synthesize(
+		  des, scope, ambiguous_expr.get());
+	    if (!default_net || !ambiguous_net)
+		  return nullptr;
+      }
+
+      for (unsigned long idx = 0; idx < lval->pin_count(); ++idx) {
+	    unsigned long dest_pin, true_pin, false_pin;
+	    if (!uarray_canonical_pin_(result, idx, dest_pin)
+		|| !uarray_canonical_pin_(true_net, idx, true_pin)
+		|| !uarray_canonical_pin_(false_net, idx, false_pin))
+		  return nullptr;
+
+	    if (!has_ambiguous_default) {
+		  NetMux*mux = new NetMux(scope, scope->local_symbol(),
+					  lval->vector_width(), 2, 1);
+		  mux->set_line(loc);
+		  connect(true_net->pin(true_pin), mux->pin_Data(1));
+		  connect(false_net->pin(false_pin), mux->pin_Data(0));
+		  connect(cond_net->pin(0), mux->pin_Sel());
+		  connect(result->pin(dest_pin), mux->pin_Result());
+		  des->add_node(mux);
+		  continue;
+	    }
+
+	    NetNet*selected = new NetNet(scope, scope->local_symbol(),
+					  NetNet::IMPLICIT, element_type);
+	    selected->set_line(loc);
+	    selected->local_flag(true);
+	    NetMux*selected_mux = new NetMux(scope, scope->local_symbol(),
+					     lval->vector_width(), 2, 1);
+	    selected_mux->set_line(loc);
+	    connect(true_net->pin(true_pin), selected_mux->pin_Data(1));
+	    connect(false_net->pin(false_pin), selected_mux->pin_Data(0));
+	    connect(cond_net->pin(0), selected_mux->pin_Sel());
+	    connect(selected->pin(0), selected_mux->pin_Result());
+	    des->add_node(selected_mux);
+
+	    const netvector_t*bit_vec = new netvector_t(IVL_VT_LOGIC, 0, 0);
+	    NetNet*match_net = new NetNet(scope, scope->local_symbol(),
+					  NetNet::IMPLICIT, bit_vec);
+	    match_net->set_line(loc);
+	    match_net->local_flag(true);
+	    NetCaseCmp*match = new NetCaseCmp(scope, scope->local_symbol(),
+					      lval->vector_width(),
+					      NetCaseCmp::EEQ);
+	    match->set_line(loc);
+	    connect(match_net->pin(0), match->pin(0));
+	    connect(match->pin(1), true_net->pin(true_pin));
+	    connect(match->pin(2), false_net->pin(false_pin));
+	    des->add_node(match);
+
+	    NetNet*chosen = new NetNet(scope, scope->local_symbol(),
+				       NetNet::IMPLICIT, element_type);
+	    chosen->set_line(loc);
+	    chosen->local_flag(true);
+	    NetMux*choose_mux = new NetMux(scope, scope->local_symbol(),
+					   lval->vector_width(), 2, 1);
+	    choose_mux->set_line(loc);
+	    connect(true_net->pin(true_pin), choose_mux->pin_Data(1));
+	    connect(default_net->pin(0), choose_mux->pin_Data(0));
+	    connect(match_net->pin(0), choose_mux->pin_Sel());
+	    connect(chosen->pin(0), choose_mux->pin_Result());
+	    des->add_node(choose_mux);
+
+	    NetMux*final_mux = new NetMux(scope, scope->local_symbol(),
+					  lval->vector_width(), 2, 1);
+	    final_mux->set_line(loc);
+	    connect(chosen->pin(0), final_mux->pin_Data(1));
+	    connect(selected->pin(0), final_mux->pin_Data(0));
+	    connect(ambiguous_net->pin(0), final_mux->pin_Sel());
+	    connect(result->pin(dest_pin), final_mux->pin_Result());
+	    des->add_node(final_mux);
       }
       return result;
 }
