@@ -1080,6 +1080,7 @@ struct __vpiInterModPathDelay : public __vpiDelayDevice {
 };
 
 extern void vpip_index_intermodpath(__vpiInterModPathDelay*device);
+extern void vpip_attach_contassign_delay(class vvp_fun_delay*fun);
 
 /*
  * The Function is used to create the vpiHandle

@@ -394,3 +394,5 @@ issue3591_assertion_reset_2017 normal,-g2017,-gassertions issue3591_assertion_re
 issue3591_assertion_reset_2023 normal,-g2023,-gassertions issue3591_assertion_reset.c issue3591_assertion_reset_2023.gold
 issue1591_failexpr_2017 normal,-g2017 issue1591_failexpr.c issue1591_failexpr_2017.gold
 issue1591_failexpr_2023 normal,-g2023 issue1591_failexpr.c issue1591_failexpr_2023.gold
+issue1309_delay_device_2017 normal,-g2017,-gspecify,-s,top issue1309_delay_device.c issue1309_delay_device_2017.gold
+issue1309_delay_device_2023 normal,-g2023,-gspecify,-s,top issue1309_delay_device.c issue1309_delay_device_2023.gold

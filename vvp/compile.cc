@@ -3020,9 +3020,10 @@ void compile_delay(char*label, unsigned width,
 		   bool whole_vector)
 {
       vvp_net_t*net = new vvp_net_t;
-      vvp_fun_delay*obj = new vvp_fun_delay(net, width, *delay, per_bit,
-					   whole_vector);
+            vvp_fun_delay*obj = new vvp_fun_delay(net, width, *delay, per_bit,
+						   whole_vector);
       net->fun = obj;
+      vpip_attach_contassign_delay(obj);
 
       delete delay;
 
@@ -3039,9 +3040,10 @@ void compile_delay(char*label, unsigned width,
       vvp_delay_t stub (0, 0, 0);
       if (ignore_decay) stub.set_ignore_decay();
       vvp_net_t*net = new vvp_net_t;
-      vvp_fun_delay*obj = new vvp_fun_delay(net, width, stub, per_bit,
-					   whole_vector, true);
+            vvp_fun_delay*obj = new vvp_fun_delay(net, width, stub, per_bit,
+						   whole_vector, true);
       net->fun = obj;
+      vpip_attach_contassign_delay(obj);
 
       inputs_connect(net, argc, argv);
       free(argv);
@@ -3117,6 +3119,7 @@ void compile_member_delay(char*label, uint64_t width, uint64_t whole,
       vvp_net_t*net = new vvp_net_t;
       auto*fun = new vvp_fun_delay(net, width, delay, false, whole, true);
       net->fun = fun;
+      vpip_attach_contassign_delay(fun);
       input_connect(net, 0, input);
       for (unsigned idx = 0; idx < 3; idx += 1) {
 	    const auto&arg = operands[idx];
@@ -3166,10 +3169,11 @@ void compile_delay_expr(char*label, uint64_t width, uint64_t whole_vector,
 
       if (valid && dynamic) {
 	    vvp_net_t*net = new vvp_net_t;
-	    vvp_fun_delay*fun = new vvp_fun_delay(net, width, vvp_delay_t(0, 0),
+	        vvp_fun_delay*fun = new vvp_fun_delay(net, width, vvp_delay_t(0, 0),
 						 false, whole_vector);
-	    net->fun = fun;
-	    fun->set_delay_exprs(scope, exprs, count);
+    net->fun = fun;
+    vpip_attach_contassign_delay(fun);
+    fun->set_delay_exprs(scope, exprs, count);
 	    input_connect(net, 0, input.text);
 	    define_functor_symbol(label, net);
       } else {

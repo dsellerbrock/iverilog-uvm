@@ -136,6 +136,10 @@ class vvp_fun_delay  : public vvp_net_fun_t, private vvp_gen_event_s {
       vvp_time64_t get_delay(vvp_bit4_t from, vvp_bit4_t to) const;
       bool get_delays(vvp_time64_t (&values)[3]) const;
 
+	// Values at the input and output terminals of a delay device.
+      const vvp_vector4_t& vpi_input_value() const { return vpi_input_vec4_; }
+      const vvp_vector4_t& vpi_output_value() const { return vpi_output_vec4_; }
+
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
                      vvp_context_t) override;
       void recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit) override;
@@ -194,6 +198,8 @@ class vvp_fun_delay  : public vvp_net_fun_t, private vvp_gen_event_s {
       vvp_vector4_t cur_vec4_;
       vvp_vector8_t cur_vec8_;
       double cur_real_;
+      vvp_vector4_t vpi_input_vec4_;
+      vvp_vector4_t vpi_output_vec4_;
       vvp_time64_t round_, scale_; // Needed to scale variable time values.
       bit_event_map_t bit_events_;
       std::vector<struct bit_event_*> pending_bits_;

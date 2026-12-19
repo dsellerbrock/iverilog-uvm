@@ -220,8 +220,12 @@ vvp_fun_delay::vvp_fun_delay(vvp_net_t*n, unsigned width, const vvp_delay_t&d,
       if (width > 0) {
             cur_vec4_ = vvp_vector4_t(width, BIT4_X);
             cur_vec8_ = vvp_vector8_t(cur_vec4_, 6, 6);
+            vpi_input_vec4_ = cur_vec4_;
+            vpi_output_vec4_ = cur_vec4_;
             schedule_init_propagate(net_, cur_vec4_);
       } else {
+            vpi_input_vec4_ = vvp_vector4_t(64, BIT4_X);
+            vpi_output_vec4_ = vpi_input_vec4_;
             schedule_init_propagate(net_, cur_real_);
       }
       list_ = 0;
@@ -516,6 +520,7 @@ void vvp_fun_delay::initialize_udp_output(const vvp_vector4_t&bit)
       assert(initial_ && list_ == 0 && !per_bit_ && !whole_vector_);
       type_ = VEC4_DELAY;
       cur_vec4_ = bit;
+      vpi_output_vec4_ = bit;
       cur_vec8_ = vvp_vector8_t(vvp_vector4_t(0, BIT4_X), 6, 6);
       initial_ = false;
       net_->send_vec4(bit, 0);
@@ -677,6 +682,7 @@ void vvp_fun_delay::recv_vec4_per_bit_(const vvp_vector4_t&bit)
 
       if (changed_now) {
 	    initial_ = false;
+	    vpi_output_vec4_ = cur_vec4_;
 	    net_->send_vec4(cur_vec4_, 0);
       }
 }
@@ -725,6 +731,7 @@ void vvp_fun_delay::recv_vec8_per_bit_(const vvp_vector8_t&bit)
 
       if (changed_now) {
 	    initial_ = false;
+	    vpi_output_vec4_ = reduce4(cur_vec8_);
 	    net_->send_vec8(cur_vec8_);
       }
 }
@@ -768,6 +775,8 @@ vvp_time64_t vvp_fun_delay::whole_vector_delay_(const vvp_vector8_t&bit) const
 void vvp_fun_delay::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
                               vvp_context_t)
 {
+      if (port.port() == 0)
+	    vpi_input_vec4_ = bit;
       if (!eval_ && port.port() > 0) {
 	    // Only .delay/member records encode the delay signal's signedness.
 	    bool is_signed = member_delays_
@@ -891,6 +900,7 @@ void vvp_fun_delay::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
 	/* And propagate it. */
       if (use_delay == 0 && list_ == 0) {
 	    cur_vec4_ = bit;
+	    vpi_output_vec4_ = bit;
 	    initial_ = false;
 	    net_->send_vec4(cur_vec4_, 0);
       } else {
@@ -911,6 +921,8 @@ void vvp_fun_delay::recv_vec4_pv(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
 /* See the recv_vec4 comment above. */
 void vvp_fun_delay::recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit)
 {
+      if (port.port() == 0)
+	    vpi_input_vec4_ = reduce4(bit);
       if (eval_) {
 	    if (buffer_sampled_input_(port, VEC8_DELAY, bit, &eval_state_::vec8))
 		  return;
@@ -1002,6 +1014,7 @@ void vvp_fun_delay::recv_vec8(vvp_net_ptr_t port, const vvp_vector8_t&bit)
 	/* And propagate it. */
       if (use_delay == 0 && list_ == 0) {
 	    cur_vec8_ = bit;
+	    vpi_output_vec4_ = reduce4(bit);
 	    initial_ = false;
 	    net_->send_vec8(cur_vec8_);
       } else {
@@ -1022,6 +1035,8 @@ void vvp_fun_delay::recv_vec8_pv(vvp_net_ptr_t ptr, const vvp_vector8_t&bit,
 void vvp_fun_delay::recv_real(vvp_net_ptr_t port, double bit,
                               vvp_context_t)
 {
+      if (port.port() == 0)
+	    vpi_input_vec4_ = vvp_vector4_t(64, bit);
       if (!eval_ && port.port() > 0) {
 	    /* If the port is not 0, then this is a delay value that
 	    should be rounded and converted to an integer delay. */
@@ -1108,6 +1123,7 @@ void vvp_fun_delay::recv_real(vvp_net_ptr_t port, double bit,
 
       if (use_delay == 0 && list_ == 0) {
 	    cur_real_ = bit;
+	    vpi_output_vec4_ = vvp_vector4_t(64, bit);
 	    initial_ = false;
 	    net_->send_real(cur_real_, 0);
       } else {
@@ -1185,10 +1201,13 @@ void vvp_fun_delay::run_run()
 	    }
 
 	    if (changed) {
-		  if (type_ == VEC4_DELAY)
+		  if (type_ == VEC4_DELAY) {
+			vpi_output_vec4_ = cur_vec4_;
 			net_->send_vec4(cur_vec4_, 0);
-		  else
+		  } else {
+			vpi_output_vec4_ = reduce4(cur_vec8_);
 			net_->send_vec8(cur_vec8_);
+		  }
 		  initial_ = false;
 	    }
 	    arm_wakeup_();
@@ -1210,18 +1229,21 @@ void vvp_fun_delay::run_run()
 void vvp_fun_delay::run_run_vec4_(const struct event_*cur)
 {
       cur_vec4_ = cur->ptr_vec4;
+      vpi_output_vec4_ = cur_vec4_;
       net_->send_vec4(cur_vec4_, 0);
 }
 
 void vvp_fun_delay::run_run_vec8_(const struct vvp_fun_delay::event_*cur)
 {
       cur_vec8_ = cur->ptr_vec8;
+      vpi_output_vec4_ = reduce4(cur_vec8_);
       net_->send_vec8(cur_vec8_);
 }
 
 void vvp_fun_delay::run_run_real_(const struct vvp_fun_delay::event_*cur)
 {
       cur_real_ = cur->ptr_real;
+      vpi_output_vec4_ = vvp_vector4_t(64, cur_real_);
       net_->send_real(cur_real_, 0);
 }
 
@@ -2161,6 +2183,23 @@ vpiHandle __vpiDelayDevice::vpi_handle(int code)
 	    break;
       }
       return 0;
+}
+
+struct __vpiContAssignDelay : public __vpiDelayDevice {
+      __vpiContAssignDelay(__vpiScope*scope, vvp_fun_delay*fun)
+      : __vpiDelayDevice(scope, vpiUndefined), fun_(fun) { }
+      const vvp_vector4_t& term_value(bool input) const override
+      { return input ? fun_->vpi_input_value() : fun_->vpi_output_value(); }
+      vpiHandle term_iterate(bool, int) override { return 0; }
+    private:
+      vvp_fun_delay*fun_;
+};
+
+void vpip_attach_contassign_delay(vvp_fun_delay*fun)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || !fun) return;
+      vpip_attach_to_current_scope(new __vpiContAssignDelay(scope, fun));
 }
 
 __vpiModPath::__vpiModPath(__vpiScope*scope, vvp_fun_modpath*modpath)
