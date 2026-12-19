@@ -17740,6 +17740,27 @@ PExpr* pform_sva_sequence_actual(const struct vlltype&loc,
       return actual;
 }
 
+/* IEEE 1800-2017/2023 A.2.10 property_actual_arg in a port connection.
+   Keep plain value expressions on their original PExpr path; temporal
+   syntax carries its property IR plus the caller scope and syntax kind.
+   An explicit strong/weak operator is property-only even when it lowers to
+   the same single-step chain as a sequence (16.12.2). */
+PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
+				     sva_property_t*prop)
+{
+      if (!prop) return nullptr;
+      const bool sequence_syntax = prop->op_type == 0
+	    && !prop->pa && !prop->pb && !prop->antecedent && !prop->ante_tree
+	    && !prop->forbidden_consequent
+	    && prop->strength == 0 && !prop->explicit_sequence_strength
+	    && !prop->grouped_property_operator;
+      auto*actual = new PESvaActual(sequence_syntax ? PESvaActual::SEQUENCE
+						     : PESvaActual::PROPERTY,
+				    prop, lexical_scope);
+      FILE_NAME(actual, loc);
+      return actual;
+}
+
 static bool sva_actual_event_leaf_(const std::vector<sva_seq_step_t>*chain)
 {
       if (!chain || chain->size() != 1) return false;
@@ -46118,38 +46139,86 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		  sva_clone_scope_guard_t context(declaration);
 		  body = sva_clone_expr_(actual);
 	    }
-	    bool ok = prop && body && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
-	    if (ok) {
-		  delete prop->seq->front().expr;
-		  prop->seq->front().expr = body;
-		  body = nullptr;
-		  if (!prop->clk_evt && !sva_default_clocking_owner_(item.scope)) {
-			if (const auto*clock = sva_checker_caller_clock_(caller)) {
-			      sva_clone_scope_t declaration;
-			      declaration.concrete_scope = caller;
-			      sva_clone_scope_guard_t context(declaration);
-			      prop->clk_evt = sva_clone_event_control_(clock, item.loc);
-			      ok = prop->clk_evt != nullptr;
-			}
-		  }
-	    }
-	    if (ok) {
-		  pform_make_assertion(item.loc, prop, fail, pass, item.kind, item.label);
-		  if (sva_checker_sampling_failed_ && error_count == parse_before) {
-			cerr << item.loc << ": sorry: cannot preserve Preponed sampling "
-			     << "for this static checker assertion." << endl;
+	        bool ok = prop && body && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
+    bool reported = false;
+    if (ok) {
+	  if (PESvaActual*temporal = dynamic_cast<PESvaActual*>(body)) {
+		if (temporal->syntax() != PESvaActual::SEQUENCE) {
+		      // Diagnosed on the checker port binding.
+		      reported = true;
+		      ok = false;
+		} else {
+		      sva_property_t*inline_prop = temporal->take_property();
+		      delete temporal;
+		      body = nullptr;
+		      if (!inline_prop) {
+			cerr << item.loc << ": sorry: cannot copy the inline "
+			     << "sequence actual of this static checker assertion."
+			     << endl;
 			error_count += 1;
-		  }
-	    } else {
-		  cerr << item.loc << ": sorry: cannot copy static checker assertion in `"
-		       << scope_path(scope) << "' with its sequence actual and action blocks."
-		       << endl;
-		  error_count += 1;
-		  delete body;
-		  pform_sva_destroy_property(prop);
-		  delete fail;
-		  delete pass;
-	    }
+			ok = false;
+		      } else {
+			if (!inline_prop->clk_evt && !prop->clk_evt
+			    && !sva_default_clocking_owner_(item.scope)) {
+			      if (const auto*clock = sva_checker_caller_clock_(caller)) {
+				sva_clone_scope_t declaration;
+				declaration.concrete_scope = caller;
+				sva_clone_scope_guard_t context(declaration);
+				inline_prop->clk_evt = sva_clone_event_control_(clock,
+									   item.loc);
+				if (!inline_prop->clk_evt) ok = false;
+			      }
+			}
+			if (!inline_prop->clk_evt)
+			      std::swap(inline_prop->clk_evt, prop->clk_evt);
+			std::swap(inline_prop->disable_iff_expr,
+				  prop->disable_iff_expr);
+			inline_prop->strength = prop->strength;
+			inline_prop->sequence_cover = prop->sequence_cover;
+			inline_prop->endpoint_event = prop->endpoint_event;
+			inline_prop->clocking_scope = prop->clocking_scope;
+			sva_destroy_sequence_clock_(prop->clk_evt);
+			prop->clk_evt = nullptr;
+			pform_sva_destroy_property(prop);
+			prop = inline_prop;
+		      }
+		}
+	  } else {
+		delete prop->seq->front().expr;
+		prop->seq->front().expr = body;
+		body = nullptr;
+		if (!prop->clk_evt && !sva_default_clocking_owner_(item.scope)) {
+		      if (const auto*clock = sva_checker_caller_clock_(caller)) {
+			    sva_clone_scope_t declaration;
+			    declaration.concrete_scope = caller;
+			    sva_clone_scope_guard_t context(declaration);
+			    prop->clk_evt = sva_clone_event_control_(clock, item.loc);
+			    ok = prop->clk_evt != nullptr;
+		      }
+		}
+	  }
+    }
+    if (ok) {
+	  pform_make_assertion(item.loc, prop, fail, pass, item.kind, item.label);
+	  if (sva_checker_sampling_failed_ && error_count == parse_before) {
+		cerr << item.loc << ": sorry: cannot preserve Preponed sampling "
+		     << "for this static checker assertion." << endl;
+		error_count += 1;
+	  }
+    } else {
+	  if (!reported) {
+		cerr << item.loc << ": sorry: cannot copy static checker assertion in `"
+		     << scope_path(scope) << "' with its sequence actual and action blocks."
+		     << endl;
+		error_count += 1;
+	  } else {
+		des->errors += 1;
+	  }
+	  delete body;
+	  pform_sva_destroy_property(prop);
+	  delete fail;
+	  delete pass;
+    }
       }
       des->errors += error_count - parse_before;
       error_count = parse_before;
@@ -46171,14 +46240,32 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 {
       using Kind = Module::port_t::AssertionKind;
       for (unsigned port = 0; port < pins.size(); ++port) {
-	    if (checker->is_event_port(port)) continue;
 	    PExpr*actual = pins[port] ? pins[port] : checker->get_port_default_value(port);
+	    perm_string formal = checker->get_port_name(port);
+	    if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual)) {
+		  temporal[port] = true;
+		  if (checker->is_event_port(port)
+		      || checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
+			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
+			     << "supply checker port `" << formal << "'; it requires a "
+			     << "sequence-typed input (IEEE 1800-2017/2023 17.2)." << endl;
+			des->errors += 1;
+		  } else if (temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+			cerr << actual->get_fileline() << ": error: a property actual cannot "
+			     << "supply sequence-typed checker input `" << formal << "' "
+			     << "(IEEE 1800-2017/2023 17.2, 17.3)." << endl;
+			des->errors += 1;
+		  }
+		  if (!checker->is_event_port(port))
+			instance->add_checker_temporal_formal(formal);
+		  continue;
+	    }
+	    if (checker->is_event_port(port)) continue;
 	    const auto*path = sva_sequence_ref_path_(actual);
 	    sva_checker_sequence_actual_t sequence;
 	    if (!path || !sva_checker_find_sequence_(*actual, des,
 			pins[port] ? caller : instance, *path, sequence))
 		  continue;
-	    perm_string formal = checker->get_port_name(port);
 	    if (checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
 		  cerr << actual->get_fileline() << ": sorry: named sequence `"
 		       << sequence.key.name << "' as an actual of checker formal `"
@@ -46206,10 +46293,13 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 		  if (item.scope != sva_net_lexical_scope_(scope)
 		      && !(scope->has_active_generate(dynamic_cast<PGenerate*>(item.scope))))
 			continue;
-		  PExpr*actual = pins[item.port];
+		  const bool explicit_actual = pins[item.port] != nullptr;
+		  PExpr*actual = explicit_actual ? pins[item.port]
+						: checker->get_port_default_value(item.port);
+		  if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual))
+			if (temporal_actual->syntax() != PESvaActual::SEQUENCE) continue;
 		  sva_elaborate_checker_assertion_(des, checker, scope, caller,
-			actual ? caller : instance,
-			actual ? actual : checker->get_port_default_value(item.port), item);
+			explicit_actual ? caller : instance, actual, item);
 	    }
       }
 }

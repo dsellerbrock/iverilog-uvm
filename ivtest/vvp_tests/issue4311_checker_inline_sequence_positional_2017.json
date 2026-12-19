@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4311_checker_inline_sequence_positional.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4311_checker_inline_sequence_positional"],
+  "gold": "issue4311_checker_inline_sequence_positional"
+}

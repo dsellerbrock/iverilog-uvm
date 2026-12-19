@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4191_sva_local_incdec_unassigned.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4191_sva_local_incdec_unassigned"],
+  "gold": "issue4191_sva_local_incdec_unassigned"
+}

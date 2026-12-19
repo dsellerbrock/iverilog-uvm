@@ -299,6 +299,22 @@ static void sva_destroy_parser_match_items_(
 	delete items;
 }
 
+/* IEEE 1800-2017/2023 16.10: increment and decrement match items read
+ * their destination and store the updated local value in source order. */
+static void sva_set_match_item_incdec_(
+	sva_match_item_t&item, const struct vlltype&loc,
+	const char*name, char op, bool require_declared)
+{
+	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
+	item.lv_name = lex_strings.make(name);
+	PExpr*lval = new PEIdent(item.lv_name, loc.lexical_pos);
+	PExpr*one = new PENumber(new verinum(1));
+	FILE_NAME(lval, loc);
+	FILE_NAME(one, loc);
+	item.lv_rhs = pform_sva_coerce_local_assignment(
+	      loc, name, new PEBinary(op, lval, one), require_declared);
+}
+
 static std::vector<sva_seq_step_t>* sva_boolean_sequence_(PExpr*expr)
 {
       auto*steps = new std::vector<sva_seq_step_t>(1);
@@ -3440,8 +3456,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual
+%type <expr> assertion_actual property_actual_arg
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -10570,6 +10586,23 @@ sva_mc_tail
 	$$ = l; }
   ;
 
+/* Port connections accept the property_actual_arg syntax of IEEE
+   1800-2017/2023 Annex A.2.10: ordinary expressions and event expressions
+   keep their original PExpr, while temporal actuals carry their property IR
+   with the caller scope and syntax kind. Keep this rule before the SVA
+   expression atom so ordinary value syntax stays on the expression path. */
+property_actual_arg
+  : expression
+      { $$ = $1; }
+  | checker_event_expression
+      { $$ = $1; }
+  | event_control property_expr
+      { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
+        $$ = pform_sva_property_actual_arg(@$, p); }
+  | property_expr
+      { $$ = pform_sva_property_actual_arg(@$, $1); }
+  ;
+
 /* An ungrouped implication or followed-by has lower precedence than
    iff and implies. Its left operand must still be a sequence. */
 property_expr
@@ -11128,6 +11161,22 @@ sva_match_item
 	FILE_NAME(updated, @2);
 	$$->lv_rhs = pform_sva_coerce_local_assignment(@1, $1, updated, true);
 	delete[] $1; }
+  | IDENTIFIER K_INCR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '+', true);
+	delete[] $1; }
+  | K_INCR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '+', true);
+	delete[] $2; }
+  | IDENTIFIER K_DECR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '-', true);
+	delete[] $1; }
+  | K_DECR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '-', true);
+	delete[] $2; }
   ;
 
 sva_match_item_list
@@ -11255,14 +11304,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '+', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11272,14 +11314,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '+', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
@@ -11289,14 +11324,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '-', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11306,14 +11334,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '-', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
@@ -20202,16 +20223,39 @@ port_opt
      looking for the ports of a module declaration. */
 
 port_name
-  : attribute_list_opt named_expression_opt
-      { delete $1;
-	$$ = $2;
-      }
-  | attribute_list_opt '.' IDENTIFIER '(' checker_event_expression ')'
+  : attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
       { named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($3);
 	tmp->parm = $5;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' property_actual_arg ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = $5;
+	delete[]$3.text;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3);
+	tmp->parm = 0;
+	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20222,6 +20266,16 @@ port_name
 	tmp->name = lex_strings.make($3);
 	tmp->parm = 0;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' error ')'
+      { yyerror(@3, "error: Invalid port connection expression.");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20261,25 +20315,13 @@ port_name_list
   ;
 
 port_conn_expression_list_with_nuls
-  : port_conn_expression_list_with_nuls ',' attribute_list_opt expression
+  : port_conn_expression_list_with_nuls ',' attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = $1;
 	tmp->push_back($4);
 	delete $3;
 	$$ = tmp;
       }
-  | port_conn_expression_list_with_nuls ',' attribute_list_opt checker_event_expression
-      { std::list<PExpr*>*tmp = $1;
-	tmp->push_back($4);
-	delete $3;
-	$$ = tmp;
-      }
-  | attribute_list_opt expression
-      { std::list<PExpr*>*tmp = new std::list<PExpr*>;
-	tmp->push_back($2);
-	delete $1;
-	$$ = tmp;
-      }
-  | attribute_list_opt checker_event_expression
+  | attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = new std::list<PExpr*>;
 	tmp->push_back($2);
 	delete $1;
