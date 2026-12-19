@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4312_checker_inline_sequence_concatenation.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4312_checker_inline_sequence_concatenation"],
+  "gold": "issue4312_checker_inline_sequence_concatenation"
+}
