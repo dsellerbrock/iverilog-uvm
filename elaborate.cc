@@ -33696,13 +33696,24 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 	// better way to get a reasonable lv_net_type value, and that
 	// probably will involve NetAssign_ having a method for
 	// synthesizing one as needed.
-      NetExpr*rexp = elaborate_rval_expr(des, scope, lval->net_type(), ltype, lwid, expr_);
-      if (rexp == 0)
+      const bool capture_vpi_rhs =
+	    strcmp(des->get_flag("ivl-user-vpi"), "1") == 0;
+      NetExpr*force_vpi_rhs = 0;
+      unsigned rval_flags = capture_vpi_rhs ? PExpr::VPI_FORCE_RHS : 0;
+      NetExpr*rexp = elaborate_rval_expr(des, scope, lval->net_type(),
+					 ltype, lwid, expr_, false, false,
+					 rval_flags,
+					 capture_vpi_rhs ? &force_vpi_rhs : 0);
+      if (rexp == 0) {
+	    delete force_vpi_rhs;
 	    return 0;
+      }
 
       NetExpr*force_link_rexp = elaborate_force_link_rval_(des, scope, rexp,
 							  lval, lwid, concat);
       dev = new NetForce(lval, rexp, force_link_rexp);
+      if (force_vpi_rhs)
+	    dev->set_force_vpi_rhs(force_vpi_rhs);
 
 	/* Preserve the source grouping of a concatenation force LHS. */
       if (concat) {

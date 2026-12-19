@@ -5416,6 +5416,10 @@ class NetForce  : public NetAssignBase {
 	 * the force first executes. */
       const NetExpr* force_link_rval() const;
 
+	/* Unfolded source RHS operation tree for user VPI traversal. */
+      void set_force_vpi_rhs(NetExpr*e) { force_vpi_rhs_ = e; }
+      const NetExpr* force_vpi_rhs() const { return force_vpi_rhs_; }
+
 	/* Source-order concatenation grouping, when the force LHS is a
 	   concatenation. The flat lvalue chain is LSB-first and loses this. */
       void set_lhs_tree(LhsNode*t) { lhs_tree_ = t; }
@@ -5427,6 +5431,7 @@ class NetForce  : public NetAssignBase {
 
     private:
       NetExpr*force_link_rval_;
+      NetExpr*force_vpi_rhs_ = nullptr;
       LhsNode*lhs_tree_ = nullptr;
 };
 

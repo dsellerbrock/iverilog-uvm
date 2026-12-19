@@ -1541,7 +1541,9 @@ static void emit_force_conn_(ivl_statement_t stmt)
       for (idx = 0; lval_ok && idx < nlval; idx += 1)
 	    lval_ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
       if (expose_force_rhs) {
-	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
+	    ivl_expr_t source = ivl_stmt_force_vpi_rhs(stmt);
+	    rval = source ? draw_vpi_force_rhs(source) : 0;
+	    if (!rval) rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
 	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
       } else if (lval_ok && has_rval) {
 	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));

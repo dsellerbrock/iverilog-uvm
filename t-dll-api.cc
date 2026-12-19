@@ -5253,6 +5253,13 @@ extern "C" ivl_expr_t ivl_stmt_force_link_rval(ivl_statement_t net)
 	   : net->u_.assign_.rval_;
 }
 
+extern "C" ivl_expr_t ivl_stmt_force_vpi_rhs(ivl_statement_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_FORCE);
+      return net->u_.assign_.force_vpi_rhs_;
+}
+
 extern "C" ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net)
 {
       assert(net);

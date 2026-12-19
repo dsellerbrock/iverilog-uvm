@@ -142,6 +142,8 @@ class PExpr : public LineInfo {
       // The real conversion target is shortreal: carry a binary32 cast
       // through elaboration instead of the generic binary64 real cast.
       static const unsigned SHORTREAL_CAST = 0x20000;
+      // Keep source operations in a force RHS for VPI operand traversal.
+      static const unsigned VPI_FORCE_RHS = 0x40000;
 
 	// Convert width mode to human-readable form.
       static const char*width_mode_name(width_mode_t mode);

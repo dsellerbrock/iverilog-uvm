@@ -3066,6 +3066,8 @@ extern unsigned    ivl_stmt_vif_methods(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_rval(ivl_statement_t net);
   /* IVL_ST_FORCE */
 extern ivl_expr_t ivl_stmt_force_link_rval(ivl_statement_t net);
+  /* IVL_ST_FORCE: unfolded source RHS for user VPI traversal, or null. */
+extern ivl_expr_t ivl_stmt_force_vpi_rhs(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net);
   /* IVL_ST_STASK */
 extern ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net);

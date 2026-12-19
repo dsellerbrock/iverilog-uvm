@@ -4757,12 +4757,13 @@ static NetBranch* find_existing_implicit_branch(NetNet*sig, NetNet*gnd)
 
 NetExpr* elaborate_rval_expr(Design *des, NetScope *scope, ivl_type_t lv_net_type,
 			     PExpr *expr, bool need_const, bool force_unsigned,
-			     unsigned extra_flags)
+			     unsigned extra_flags, NetExpr **vpi_source)
 {
       return elaborate_rval_expr(des, scope, lv_net_type,
 				 lv_net_type->base_type(),
 				 lv_net_type->packed_width(),
-				 expr, need_const, force_unsigned, extra_flags);
+				 expr, need_const, force_unsigned, extra_flags,
+				 vpi_source);
 }
 
 /*
@@ -4848,7 +4849,7 @@ static bool expr_has_string_cast_(Design*des, NetScope*scope, const PExpr*expr)
 NetExpr* elaborate_rval_expr(Design*des, NetScope*scope, ivl_type_t lv_net_type,
 			     ivl_variable_type_t lv_type, unsigned lv_width,
 			     PExpr*expr, bool need_const, bool force_unsigned,
-			     unsigned extra_flags)
+			     unsigned extra_flags, NetExpr**vpi_source)
 {
       if (debug_elaborate) {
 	    cerr << expr->get_fileline() << ": elaborate_rval_expr: "
@@ -4931,10 +4932,12 @@ NetExpr* elaborate_rval_expr(Design*des, NetScope*scope, ivl_type_t lv_net_type,
 
 	if (lv_net_type && typed_elab) {
 	    rval = elab_and_eval(
-		  des, scope, expr, lv_net_type, need_const, extra_flags);
+		  des, scope, expr, lv_net_type, need_const, extra_flags,
+		  vpi_source);
       } else {
 	    rval = elab_and_eval(des, scope, expr, context_wid, need_const,
-				 false, lv_type, force_unsigned, extra_flags);
+				 false, lv_type, force_unsigned, extra_flags,
+				 vpi_source);
       }
       if (rval == 0) {
 	    if (des->errors == rval_errors_before
@@ -6873,6 +6876,12 @@ NetExpr* PEBinary::elaborate_expr(Design*des, NetScope*scope,
 		  rp = cast_to_width(rp, expr_wid, signed_flag_, *this);
       }
 
+      if ((flags & VPI_FORCE_RHS) && op_ == '*') {
+	    NetEBMult*tmp = new NetEBMult(op_, lp, rp, expr_wid, signed_flag_);
+	    tmp->set_line(*this);
+	    return tmp;
+      }
+
       return elaborate_expr_base_(des, lp, rp, expr_wid);
 }
 
@@ -8342,8 +8351,10 @@ NetExpr* PEBComp::elaborate_expr(Design*des, NetScope*scope,
 	    }
 	}
 
-      eval_expr(lp, l_width_);
-      eval_expr(rp, r_width_);
+      if (!(flags & PExpr::VPI_FORCE_RHS)) {
+	    eval_expr(lp, l_width_);
+	    eval_expr(rp, r_width_);
+      }
 
       char net_op = op_;
 
@@ -8437,8 +8448,11 @@ NetExpr*PEBLogic::elaborate_expr(Design*des, NetScope*scope,
       ivl_assert(*this, right_);
 
       bool need_const = NEED_CONST & flags;
-      NetExpr*lp = elab_and_eval(des, scope,  left_, -1, need_const);
-      NetExpr*rp = elab_and_eval(des, scope, right_, -1, need_const);
+      unsigned operand_flags = flags & PExpr::VPI_FORCE_RHS;
+      NetExpr*lp = elab_and_eval(des, scope, left_, -1, need_const,
+				 false, IVL_VT_NO_TYPE, false, operand_flags);
+      NetExpr*rp = elab_and_eval(des, scope, right_, -1, need_const,
+				 false, IVL_VT_NO_TYPE, false, operand_flags);
       if ((lp == 0) || (rp == 0)) {
 	    delete lp;
 	    delete rp;
@@ -10521,6 +10535,26 @@ NetExpr*PEBLeftWidth::elaborate_expr(Design*des, NetScope*scope,
             rp = new NetESelect(rp, 0, rp->expr_width());
             rp->cast_signed(false);
             rp->set_line(*this);
+      }
+
+      if (flags & PExpr::VPI_FORCE_RHS) {
+	    if (op_ == 'l' || op_ == 'r' || op_ == 'R') {
+		  if (lp->expr_type() == IVL_VT_REAL
+		      || rp->expr_type() == IVL_VT_REAL) {
+			cerr << get_fileline() << ": error: "
+			     << human_readable_op(op_)
+			     << " operator may not have REAL operands." << endl;
+			des->errors += 1;
+			delete lp;
+			delete rp;
+			return 0;
+		  }
+		  NetEBShift*tmp = new NetEBShift(op_, lp, rp, expr_wid,
+						  signed_flag_);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
+	    return elaborate_expr_leaf(des, lp, rp, expr_wid);
       }
 
       eval_expr(lp, expr_wid);
@@ -26677,7 +26711,8 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 
 	    ex->set_line(*parms_[idx]);
 
-            eval_expr(ex, -1);
+            if (!(flags & PExpr::VPI_FORCE_RHS))
+		  eval_expr(ex, -1);
 
 	    if (ex->expr_type() == IVL_VT_REAL) {
 		  cerr << ex->get_fileline() << ": error: "
@@ -37261,6 +37296,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 
 	// Verilog doesn't say that we must do short circuit evaluation
 	// of ternary expressions, but it doesn't disallow it.
+      if (!(flags & PExpr::VPI_FORCE_RHS))
       if (const NetEConst*tmp = dynamic_cast<NetEConst*> (con)) {
 	    verinum cval = tmp->value();
 	    ivl_assert(*this, cval.len()==1);
@@ -37436,7 +37472,8 @@ NetExpr* PETernary::elab_and_eval_alternative_(Design*des, NetScope*scope,
       NetExpr*tmp = expr->elaborate_expr(des, scope, expr_wid, flags);
       if (tmp == 0) return 0;
 
-      eval_expr(tmp, context_wid);
+      if (!(flags & PExpr::VPI_FORCE_RHS))
+	    eval_expr(tmp, context_wid);
 
       return tmp;
 }
@@ -37855,7 +37892,10 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 	    break;
 
 	  case '-':
-	    if (const NetEConst*ipc = dynamic_cast<NetEConst*>(ip)) {
+	    if (flags & PExpr::VPI_FORCE_RHS) {
+		  tmp = new NetEUnary(op_, ip, expr_wid, signed_flag_);
+		  tmp->set_line(*this);
+	    } else if (const NetEConst*ipc = dynamic_cast<NetEConst*>(ip)) {
 
 		  verinum val = ipc->value();
 		  if (val.has_sign() && !val.is_defined())
@@ -37886,7 +37926,8 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 	      /* Unary plus is a no-op, except that 11.8.4 makes it all X
 	       * for a signed 4-state operand with an X/Z bit. Keep the
 	       * operator only where that can matter. */
-	    if (ip->has_sign() && ip->expr_type() == IVL_VT_LOGIC) {
+	    if ((flags & PExpr::VPI_FORCE_RHS)
+		|| (ip->has_sign() && ip->expr_type() == IVL_VT_LOGIC)) {
 		  tmp = new NetEUnary(op_, ip, expr_wid, signed_flag_);
 		  tmp->set_line(*this);
 	    } else {
@@ -37898,6 +37939,15 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 	      /* If the operand to unary ! is a constant, then I can
 		 evaluate this expression here and return a logical
 		 constant in its place. */
+	    if (flags & PExpr::VPI_FORCE_RHS) {
+		  if (ip->expr_type() == IVL_VT_REAL)
+			tmp = new NetEBComp('e', ip, new NetECReal(verireal(0.0)));
+		  else
+			tmp = new NetEUReduce(op_, ip);
+		  tmp->set_line(*this);
+		  tmp = pad_to_width(tmp, expr_wid, signed_flag_, *this);
+		  break;
+	    }
 	    if (const NetEConst*ipc = dynamic_cast<NetEConst*>(ip)) {
 		  verinum val = ipc->value();
 		  unsigned v1 = 0;
@@ -37973,7 +38023,12 @@ NetExpr* PEUnary::elaborate_expr(Design*des, NetScope*scope,
 		  delete ip;
 		  return 0;
 	    }
-	    tmp = elaborate_expr_bits_(ip, expr_wid);
+	    if (flags & PExpr::VPI_FORCE_RHS) {
+		  tmp = new NetEUBits(op_, ip, expr_wid, signed_flag_);
+		  tmp->set_line(*this);
+	    } else {
+		  tmp = elaborate_expr_bits_(ip, expr_wid);
+	    }
 	    break;
       }
 

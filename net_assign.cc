@@ -695,6 +695,7 @@ NetForce::LhsNode::~LhsNode()
 NetForce::~NetForce()
 {
       delete lhs_tree_;
+      delete force_vpi_rhs_;
       delete force_link_rval_;
 }
 

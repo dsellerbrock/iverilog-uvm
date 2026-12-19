@@ -2078,10 +2078,20 @@ NetExpr* condition_reduce(NetExpr*expr, std::unique_ptr<NetExpr>*replaced)
       return cmp;
 }
 
+static NetExpr*force_rhs_vpi_source_dup_(const NetExpr*expr)
+{
+      if (!expr) return nullptr;
+      if (dynamic_cast<const NetENetenum*>(expr)
+	  || dynamic_cast<const NetENew*>(expr)
+	  || dynamic_cast<const NetEShallowCopy*>(expr))
+	    return nullptr;
+      return expr->dup_expr();
+}
+
 NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 		       int context_width, bool need_const, bool annotatable,
 		       ivl_variable_type_t cast_type, bool force_unsigned,
-		       unsigned extra_flags)
+		       unsigned extra_flags, NetExpr**vpi_source)
 {
       PExpr::width_mode_t mode = PExpr::SIZED;
       if ((context_width == -2) && !gn_strict_expr_width_flag)
@@ -2523,6 +2533,12 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
       }
 cast_done:
 
+      if (flags & PExpr::VPI_FORCE_RHS) {
+	    if (!vpi_source)
+		  return tmp;
+	    *vpi_source = force_rhs_vpi_source_dup_(tmp);
+      }
+
       eval_expr(tmp, context_width);
 
       if (NetEConst*ce = dynamic_cast<NetEConst*>(tmp)) {
@@ -2535,7 +2551,7 @@ cast_done:
 
 NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 		       ivl_type_t lv_net_type, bool need_const,
-		       unsigned extra_flags)
+		       unsigned extra_flags, NetExpr**vpi_source)
 {
       if (debug_elaborate) {
 	    cerr << pe->get_fileline() << ": " << __func__ << ": "
@@ -2988,6 +3004,12 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 	    des->errors += 1;
 	    delete tmp;
 	    return 0;
+      }
+
+      if (flags & PExpr::VPI_FORCE_RHS) {
+	    if (!vpi_source)
+		  return tmp;
+	    *vpi_source = force_rhs_vpi_source_dup_(tmp);
       }
 
       if (lv_net_type->packed())

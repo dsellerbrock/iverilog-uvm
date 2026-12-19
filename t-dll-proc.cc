@@ -179,6 +179,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 	    dll_procedure_new_array<struct ivl_lval_s>(cnt);
       stmt_cur_->u_.assign_.rval_  = 0;
       stmt_cur_->u_.assign_.force_link_rval_ = 0;
+      stmt_cur_->u_.assign_.force_vpi_rhs_ = 0;
       stmt_cur_->u_.assign_.aux_   = 0;
       stmt_cur_->u_.assign_.force_lhs_ = 0;
       stmt_cur_->u_.assign_.oper   = 0;
@@ -874,6 +875,13 @@ bool dll_target::proc_force(const NetForce*net)
       } else {
 	    link_rval->expr_scan(this);
 	    stmt_cur_->u_.assign_.force_link_rval_ = expr_;
+	    expr_ = 0;
+      }
+
+      if (const NetExpr*vpi_rval = net->force_vpi_rhs()) {
+	    assert(expr_ == 0);
+	    vpi_rval->expr_scan(this);
+	    stmt_cur_->u_.assign_.force_vpi_rhs_ = expr_;
 	    expr_ = 0;
       }
 
