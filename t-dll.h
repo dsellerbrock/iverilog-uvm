@@ -267,6 +267,7 @@ struct dll_target  : public target_t, public expr_scan_t {
 
       bool make_assign_lvals_(const NetAssignBase*net);
       bool make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, const NetAssign_*asn);
+      bool attach_vpi_source_assign_(const NetProc*net);
       void sub_off_from_expr_(long);
       void mul_expr_by_const_(long);
 
@@ -1131,6 +1132,10 @@ struct ivl_statement_s {
       perm_string file;
       const void*origin_ = nullptr;
       unsigned vpi_source_begin_wrappers_ = 0;
+      bool vpi_source_assign_ = false;
+      unsigned vpi_source_lvals_ = 0;
+      struct ivl_lval_s*vpi_source_lval_ = nullptr;
+      ivl_expr_t vpi_source_rval_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */

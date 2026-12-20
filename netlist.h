@@ -3913,6 +3913,16 @@ class NetProc : public virtual LineInfo {
       unsigned vpi_source_begin_wrappers() const
       { return vpi_source_begin_wrappers_; }
 
+	/* Source assignment operands kept when lowering splits or rewrites
+	   the statement (IEEE 1800-2017 37.62, 2023 37.64). */
+      void set_vpi_source_assign(NetAssign_*lval, NetExpr*rval);
+      bool has_vpi_source_assign() const
+      { return vpi_source_assign_lval_ && vpi_source_assign_rval_; }
+      const NetAssign_*vpi_source_assign_lval() const
+      { return vpi_source_assign_lval_; }
+      const NetExpr*vpi_source_assign_rval() const
+      { return vpi_source_assign_rval_; }
+
 	// This method is used by the NetFuncDef object to evaluate a
 	// constant function at compile time. The loc is the location
 	// of the function call, and is used for error messages. The
@@ -3998,6 +4008,8 @@ class NetProc : public virtual LineInfo {
       NetProc*next_;
       bool vpi_source_block_ = false;
       unsigned vpi_source_begin_wrappers_ = 0;
+      NetAssign_*vpi_source_assign_lval_ = nullptr;
+      NetExpr*vpi_source_assign_rval_ = nullptr;
 
     private: // not implemented
       NetProc(const NetProc&);

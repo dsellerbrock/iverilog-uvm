@@ -365,6 +365,30 @@ void dll_target::proc_alloc(const NetAlloc*net)
 
 /*
  */
+bool dll_target::attach_vpi_source_assign_(const NetProc*net)
+{
+      const NetAssign_*lval = net ? net->vpi_source_assign_lval() : 0;
+      const NetExpr*rval = net ? net->vpi_source_assign_rval() : 0;
+      if (!lval || !rval) return true;
+
+      stmt_cur_->vpi_source_assign_ = true;
+      unsigned count = 0;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+	    count += 1;
+      stmt_cur_->vpi_source_lvals_ = count;
+      stmt_cur_->vpi_source_lval_ =
+	    dll_procedure_new_array<struct ivl_lval_s>(count);
+      struct ivl_lval_s*out = stmt_cur_->vpi_source_lval_;
+      bool flag = true;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+	    flag &= make_single_lval_(net, out++, cur);
+      assert(expr_ == 0);
+      rval->expr_scan(this);
+      stmt_cur_->vpi_source_rval_ = expr_;
+      expr_ = 0;
+      return flag;
+}
+
 bool dll_target::proc_assign(const NetAssign*net)
 {
       bool flag = true;
@@ -396,6 +420,7 @@ bool dll_target::proc_assign(const NetAssign*net)
 	    ensure_assign_aux_(stmt_cur_)->delay = expr_;
 	    expr_ = 0;
       }
+      flag &= attach_vpi_source_assign_(net);
 
       return flag;
 }
@@ -539,6 +564,7 @@ void dll_target::proc_assign_nb(const NetAssignNB*net)
 		  }
 	    }
       }
+      (void)attach_vpi_source_assign_(net);
 }
 
 bool dll_target::proc_block(const NetBlock*net)
@@ -553,8 +579,9 @@ bool dll_target::proc_block(const NetBlock*net)
 		 ;  cur ;  cur = net->proc_next(cur))
 	    count += 1;
 
-	/* If the block has no statements, then turn it into a no-op */
-      if (count == 0) {
+	/* If the block has no statements, then turn it into a no-op. A block
+	   carrying source assignment provenance keeps its identity. */
+      if (count == 0 && !net->has_vpi_source_assign()) {
 	    stmt_cur_->type_ = IVL_ST_NOOP;
 	    return true;
       }
@@ -564,6 +591,7 @@ bool dll_target::proc_block(const NetBlock*net)
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
 	  !net->is_expect_stmt() && !net->is_source_event_control() &&
+	  !net->has_vpi_source_assign() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -619,7 +647,8 @@ bool dll_target::proc_block(const NetBlock*net)
       }
       assert(idx == count);
 
-      stmt_cur_ = save_cur_;
+	stmt_cur_ = save_cur_;
+      flag &= attach_vpi_source_assign_(net);
 
       return flag;
 }

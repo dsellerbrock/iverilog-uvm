@@ -3095,6 +3095,13 @@ extern int ivl_stmt_source_for(ivl_statement_t net);
 extern ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net);
   /* Collapsed source begin/end wrappers that surround this statement. */
 extern unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net);
+  /* Source assignment operands preserved when lowering splits or rewrites
+     an assignment. When ivl_stmt_vpi_source_assign is true, these give the
+     resolved source left-hand side and typed source right-hand side. */
+extern int ivl_stmt_vpi_source_assign(ivl_statement_t net);
+extern unsigned ivl_stmt_vpi_source_lvals(ivl_statement_t net);
+extern ivl_lval_t ivl_stmt_vpi_source_lval(ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net);
 
 
 /* SWITCHES

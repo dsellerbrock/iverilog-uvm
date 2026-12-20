@@ -536,6 +536,10 @@ ivl_stmt_source_wait
 ivl_stmt_step_stmt
 ivl_stmt_sub_stmt
 ivl_stmt_vpi_begin_wrappers
+ivl_stmt_vpi_source_assign
+ivl_stmt_vpi_source_lval
+ivl_stmt_vpi_source_lvals
+ivl_stmt_vpi_source_rval
 ivl_stmt_wait_order_fail_stmt
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion

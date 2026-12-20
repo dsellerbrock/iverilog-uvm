@@ -12800,6 +12800,14 @@ static bool streaming_lval_has_class_(const NetAssign_*lv)
       return false;
 }
 
+static bool keep_vpi_source_assignment_(Design*des)
+{
+      extern bool synthesis;
+      if (!des || synthesis) return false;
+      const char*flag = des->get_flag("ivl-user-vpi");
+      return flag && strcmp(flag, "1") == 0;
+}
+
 NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, ! delay_);
@@ -12913,6 +12921,12 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
       if ((op == 'R') && !lval_signed)
 	    op = 'r';
 
+	// Preserve the source assignment before compound lowering rewrites
+	// the l-value key or expands the read-modify-write result.
+      const bool keep_source = keep_vpi_source_assignment_(des);
+      std::unique_ptr<NetAssign_> source_lval;
+      if (keep_source) source_lval.reset(lv->dup_lval());
+
 	// Associative-array element compound assignment (a[k]++, a[k]+=x).
 	// The compressed-store code generator has no l-value *read* path
 	// for an associative element (get_vec_from_lval handles only fixed
@@ -13002,11 +13016,17 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 			NetAssign*asn = new NetAssign(lv, comb);
 			asn->set_assoc_rmw();
 			asn->set_line(*this);
-			if (!key_init) return asn;
+			if (!key_init) {
+			      if (keep_source && source_lval)
+				    asn->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
+			      return asn;
+			}
 			NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
 			blk->set_line(*this);
 			blk->append(key_init);
 			blk->append(asn);
+			if (keep_source && source_lval)
+			      blk->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 			return blk;
 		  }
 	    }
@@ -13019,8 +13039,12 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 	    blk->set_line(*this);
 	    blk->append(key_init);
 	    blk->append(cur);
+	    if (keep_source && source_lval)
+		  blk->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 	    return blk;
       }
+      if (keep_source && source_lval)
+	    cur->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 
       return cur;
 }
@@ -17216,6 +17240,13 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	   netlist. The compound statement is exactly equivalent. */
 
       if (delay || event_) {
+	    const bool keep_source = keep_vpi_source_assignment_(des);
+	    std::unique_ptr<NetAssign_> source_lval;
+	    std::unique_ptr<NetExpr> source_rval;
+	    if (keep_source) {
+		  source_lval.reset(lv->dup_lval());
+		  source_rval.reset(rv->dup_expr());
+	    }
 	    unsigned wid = count_lval_width(lv);
 
 	    const netvector_t*tmp2_vec = new netvector_t(rv->expr_type(),wid-1,0);
@@ -17307,6 +17338,9 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    if (st) bl->append(st);
 	    if (count_) bl->append(a2);
 	    bl->set_line(*this);
+	    if (keep_source && source_lval && source_rval)
+		  bl->set_vpi_source_assign(source_lval.release(),
+					    source_rval.release());
 
 	    return bl;
       }
@@ -18512,6 +18546,9 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
       cur->set_clocking_drive(clocking_drive_);
       cur->set_delay(delay);
       cur->set_line(*this);
+      if (keep_vpi_source_assignment_(des)
+	  && (delay_ || event_ || count_))
+	    cur->set_vpi_source_assign(lv->dup_lval(), rv->dup_expr());
       return guard_function_background_event_(scope, *this, cur);
 }
 

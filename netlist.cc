@@ -1746,6 +1746,16 @@ NetProc::NetProc()
 
 NetProc::~NetProc()
 {
+      delete vpi_source_assign_lval_;
+      delete vpi_source_assign_rval_;
+}
+
+void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
+{
+      delete vpi_source_assign_lval_;
+      delete vpi_source_assign_rval_;
+      vpi_source_assign_lval_ = lval;
+      vpi_source_assign_rval_ = rval;
 }
 
 NetProcTop::NetProcTop(NetScope*s, ivl_process_type_t t, NetProc*st)

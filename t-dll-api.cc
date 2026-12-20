@@ -5370,6 +5370,32 @@ extern "C" unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net)
       return net->vpi_source_begin_wrappers_;
 }
 
+extern "C" int ivl_stmt_vpi_source_assign(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? 1 : 0;
+}
+
+extern "C" unsigned ivl_stmt_vpi_source_lvals(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_lvals_ : 0;
+}
+
+extern "C" ivl_lval_t ivl_stmt_vpi_source_lval(ivl_statement_t net,
+						 unsigned idx)
+{
+      assert(net && net->vpi_source_assign_);
+      assert(idx < net->vpi_source_lvals_);
+      return net->vpi_source_lval_ + idx;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net)
+{
+      assert(net && net->vpi_source_assign_);
+      return net->vpi_source_rval_;
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);

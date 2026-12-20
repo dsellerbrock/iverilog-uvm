@@ -9742,6 +9742,7 @@ static int vpi_value_return_block_(ivl_statement_t stmt)
  * addresses associated with these nodes are separate side metadata. */
 static unsigned vpi_statement_type_(ivl_statement_t stmt)
 {
+      if (ivl_stmt_vpi_source_assign(stmt)) return vpiAssignment;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_NOOP: return vpiNullStmt;
           case IVL_ST_BLOCK:
@@ -9917,12 +9918,17 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
                                     ivl_scope_t owner, ivl_scope_t scope)
 {
       char*lhs = 0, *rhs = 0;
-      ivl_expr_t rval = ivl_stmt_rval(stmt);
+      const int source = ivl_stmt_vpi_source_assign(stmt);
+      ivl_expr_t rval = source ? ivl_stmt_vpi_source_rval(stmt)
+			       : ivl_stmt_rval(stmt);
+      unsigned nlvals = source ? ivl_stmt_vpi_source_lvals(stmt)
+			       : ivl_stmt_lvals(stmt);
 
 	/* An l-value with no VPI object of its own (a call-stack function
 	   result, an elided automatic net) cannot be named in a relation. */
-      if (ivl_stmt_lvals(stmt) == 1) {
-	    ivl_lval_t lval = ivl_stmt_lval(stmt, 0);
+      if (nlvals == 1) {
+	    ivl_lval_t lval = source ? ivl_stmt_vpi_source_lval(stmt, 0)
+				     : ivl_stmt_lval(stmt, 0);
 	    if (signal_has_vpi_handle(ivl_lval_sig(lval)))
 		  lhs = force_lval_handle_(lval);
       }
@@ -9972,6 +9978,13 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       id = emit_vpi_stmt_node_(stmt, node_parent);
       if (stmt == vpi_source_root_stmt_)
 	vpi_source_root_id_ = outer_id ? outer_id : id;
+	/* A rewritten source assignment is one leaf node carrying the
+	   original operands; its lowered implementation stays executable. */
+      if (ivl_stmt_vpi_source_assign(stmt)) {
+	    if (vpi_stmt_conditions_flag)
+		  emit_vpi_3042_operands_(stmt, id, owner, scope);
+	    return outer_id ? outer_id : id;
+      }
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
 	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt))
