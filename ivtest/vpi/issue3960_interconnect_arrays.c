@@ -204,9 +204,12 @@ static PLI_INT32 probe(PLI_BYTE8 *user_data)
         check_properties(port_net, vpiNetArray, "vpiNetArray", 6, port_name);
         for (int word = 0; word < 6; ++word) {
             char word_name[64], link_name[64];
-            snprintf(word_name, sizeof word_name, "%s[%d]", port_name, word);
+            int dim0 = word / 3 - 2;
+            int dim1 = word % 3 + 3;
+            snprintf(word_name, sizeof word_name, "%s[%d][%d]",
+                     port_name, dim0, dim1);
             snprintf(link_name, sizeof link_name, "top.mixed_link[%d][%d]",
-                     word / 3 - 2, word % 3 + 3);
+                     dim0, dim1);
             char bits[5] = {0};
             memcpy(bits, mixed_values + word * 4, 4);
             vpiHandle alias = check_wire(word_name, 4, bits);

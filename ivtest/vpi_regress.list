@@ -432,3 +432,5 @@ issue4108_vpi_shortreal_array_2017 normal,-g2017,-s,top issue4108_vpi_shortreal_
 issue4108_vpi_shortreal_array_2023 normal,-g2023,-s,top issue4108_vpi_shortreal_array.c issue4108_vpi_shortreal_array_2023.gold
 issue4109_vpi_shortreal_containers_2017 normal,-g2017,-s,top issue4109_vpi_shortreal_containers.c issue4109_vpi_shortreal_containers_2017.gold
 issue4109_vpi_shortreal_containers_2023 normal,-g2023,-s,top issue4109_vpi_shortreal_containers.c issue4109_vpi_shortreal_containers_2023.gold
+issue3337_vpi_multidim_array_2017 normal,-g2017,-s,top issue3337_vpi_multidim_array.c issue3337_vpi_multidim_array_2017.gold
+issue3337_vpi_multidim_array_2023 normal,-g2023,-s,top issue3337_vpi_multidim_array.c issue3337_vpi_multidim_array_2023.gold

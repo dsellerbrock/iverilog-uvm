@@ -1026,7 +1026,9 @@ vpiHandle link_alias_subarray_(const alias_access_t&access, vpiHandle parent)
             const auto&range = array->unpacked_ranges[idx];
             if (range.left != range.right) return nullptr;
       }
-      vpiHandle word = array->vpi_index(access.index);
+      int64_t flat = access.index - array->first_addr.get_value();
+      if (flat < 0 || flat >= (int64_t)array->get_size()) return nullptr;
+      vpiHandle word = array->get_iter_index(nullptr, (int)flat);
       if (!word) return nullptr;
       alias_subarrays.emplace_back(
             new alias_subarray_t(array, access.prefix, access.spelling, word));

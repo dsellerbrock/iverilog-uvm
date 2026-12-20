@@ -2144,7 +2144,23 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
                   const int64_t first_high = std::max(first.left, first.right);
                   if (indices[0] >= first_low && indices[0] <= first_high) {
                         multidim_owner = true;
-                        return 0;
+                        vpiHandle out = obj;
+                        for (size_t dim = 0; dim < indices.size(); dim += 1) {
+                              out = vpi_handle_by_index(out, indices[dim]);
+                              if (!out) return 0;
+                        }
+                        return out;
+                  }
+                  /* Keep the legacy flat canonical word lookup for a
+                     leading index outside the first declared axis. */
+                  int64_t flat = indices[0] - array->first_addr.get_value();
+                  if (flat >= 0 && flat < (int64_t)array->get_size()) {
+                        vpiHandle out = array->get_iter_index(nullptr,
+                                                              (int)flat);
+                        for (size_t dim = 1; out && dim < indices.size();
+                             dim += 1)
+                              out = vpi_handle_by_index(out, indices[dim]);
+                        if (out) return out;
                   }
             } else {
                   multidim_owner = true;
