@@ -32892,6 +32892,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
       pe->test_width(des, scope, mode);
       NetExpr*expr = pe->elaborate_expr(des, scope, pe->expr_width(),
                                         PExpr::NO_FLAGS);
+      bool wait_condition_fallback = false;
       if (expr == 0) {
 	    if (gn_system_verilog()) {
 		  // Compile-progress fallback: wait on a constant-true expression
@@ -32899,6 +32900,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  // property access). The runtime will never wait.
 		  cerr << get_fileline() << ": warning: Unable to elaborate"
 			" wait condition expression (compile-progress fallback)." << endl;
+		  wait_condition_fallback = true;
 		  expr = make_const_val(1);
 	    } else {
 		  cerr << get_fileline() << ": error: Unable to elaborate"
@@ -32921,6 +32923,13 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    return 0;
       }
 
+	/* Preserve the original typed condition before reduction, folding,
+	   and inversion for VPI. Do not keep the fabricated fallback true
+	   predicate as VPI metadata. */
+      std::unique_ptr<NetExpr> source_wait_condition;
+      if (!wait_condition_fallback)
+	    source_wait_condition.reset(expr->dup_expr());
+
       if (expr->expr_width() > 1) {
 	    ivl_assert(*this, expr->expr_width() > 1);
 	    NetEUReduce*cmp = new NetEUReduce('|', expr);
@@ -32941,11 +32950,19 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    verinum val = ce->value();
 	    ivl_assert(*this, val.len() == 1);
 
-	      /* Constant true -- wait(1) <s1> reduces to <s1>. */
+	      /* Constant true -- wait(1) <s1> reduces to <s1>, exposed as one
+		 source wait statement when the condition is representable. */
 	    if (val[0] == verinum::V1) {
 		  delete expr;
 		  ivl_assert(*this, enet);
-		  return enet;
+		  if (!source_wait_condition)
+			return enet;
+		  NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+		  block->append(enet);
+		  block->set_line(*this);
+		  block->set_vpi_source_wait(source_wait_condition.release(),
+					     enet);
+		  return block;
 	    }
 
 	      /* Otherwise, false. wait(0) blocks permanently. */
@@ -32973,14 +32990,17 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    wait->set_source_wait();
 
 	    delete expr;
-	    delete enet;
-	    return wait;
+	      /* The body is unreachable at runtime, but keep it in the wrapper
+		 so VPI can expose the source wait's condition and statement. */
+	    NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+	    block->append(wait);
+	    if (enet)
+		  block->append(enet);
+	    block->set_line(*this);
+	    if (source_wait_condition)
+		  block->set_vpi_source_wait(source_wait_condition.release(), enet);
+	    return block;
       }
-
-	/* Preserve the source wait condition before the loop condition is
-	   inverted and rewritten for execution. */
-      std::unique_ptr<NetExpr> source_wait_condition(expr->dup_expr());
-
 	/* Invert the sense of the test with an exclusive NOR. In
 	   other words, if this adjusted expression returns TRUE, then
 	   wait. */

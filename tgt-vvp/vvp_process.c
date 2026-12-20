@@ -10224,7 +10224,8 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       ivl_statement_t only_stmt = 0;
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
-      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)) {
+      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)
+	  && !ivl_stmt_vpi_source_wait_condition(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;
