@@ -863,6 +863,16 @@ class vartype_resolv_t : public resolv_list_s {
 			return true;
 		  }
 		  array->array_typespec = spec;
+		  vpiHandle leaf = spec;
+		  while (__vpiArrayTypespec*node =
+			 dynamic_cast<__vpiArrayTypespec*>(leaf))
+			leaf = node->element_handle();
+		  if (leaf && (leaf->get_type_code() == vpiTimeTypespec ||
+			       leaf->get_type_code() == vpiEnumTypespec ||
+			       leaf->get_type_code() == vpiStructTypespec ||
+			       leaf->get_type_code() == vpiUnionTypespec ||
+			       leaf->vpi_get_str(vpiName) != 0))
+			array->typespec = leaf;
 		  return true;
 	    }
 	    if ((!sig && !array && !darray) || !spec || *cp ||

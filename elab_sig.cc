@@ -4806,6 +4806,7 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	// Preserve the resolved direct fixed-array declaration for VPI
 	// typespec metadata before the storage dimensions are flattened.
       ivl_type_t declared_fixed_array = nullptr;
+      if (!is_interconnect()) {
       if (const netuarray_t* fixed_root = dynamic_cast<const netuarray_t*>(type)) {
 	    ivl_type_t leaf = fixed_root;
 	    while (const netuarray_t* inner =
@@ -4817,6 +4818,7 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 		      && atom->packed_width() > 0)
 			declared_fixed_array = fixed_root;
 	    }
+      }
       }
 
       netranges_t unpacked_dimensions;
