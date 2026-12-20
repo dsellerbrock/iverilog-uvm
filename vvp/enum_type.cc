@@ -817,11 +817,20 @@ class vartype_resolv_t : public resolv_list_s {
 	    __vpiSignal*sig = dynamic_cast<__vpiSignal*>(vvp_lookup_handle(label()));
 	    __vpiArray*array = dynamic_cast<__vpiArray*>(vvp_lookup_handle(label()));
 	    __vpiDarrayVar*darray = dynamic_cast<__vpiDarrayVar*>(vvp_lookup_handle(label()));
-	    const char*cp = text_;
-	    unsigned width = 0;
-	    bool missing = false;
-	    vpiHandle spec = (sig || array || darray)
+	        const char*cp = text_;
+    unsigned width = 0;
+    bool missing = false;
+    vpiHandle spec = (sig || array || darray)
 		  ? parse_vartype(cp, width, missing) : 0;
+    /* A net array can be declared before the drivers of its word nets.
+     * Those words attach during link cleanup, so defer width checks until
+     * the first word exists instead of calling get_word_size() on an
+     * incomplete array. */
+    bool array_net_words_pending = array && array->nets
+	  && (array->get_size() == 0 || array->nets[0] == nullptr);
+    if (array_net_words_pending && !message_flag)
+	  return false;
+    bool array_width_available = array && !array_net_words_pending;
 	    bool aggregate_type = spec &&
 	          (spec->get_type_code() == vpiStructTypespec ||
 	           spec->get_type_code() == vpiUnionTypespec ||
@@ -854,7 +863,7 @@ class vartype_resolv_t : public resolv_list_s {
 	    if (spec && spec->get_type_code() == vpiArrayTypespec) {
 		  unsigned long long product = 0;
 		  unsigned dims = 0;
-		  if (!array || *cp ||
+		  if (!array || !array_width_available || *cp ||
 		      !array_typespec_dimensions_(spec, &product, &dims) ||
 		      product != array->get_size() ||
 		      width != static_cast<unsigned>(array->get_word_size())) {
@@ -877,7 +886,8 @@ class vartype_resolv_t : public resolv_list_s {
 	    }
 	    if ((!sig && !array && !darray) || !spec || *cp ||
 	        !(signal_width_matches || packed_aggregate_width_matches ||
-	          (array && width == static_cast<unsigned>(array->get_word_size())) ||
+	          (array_width_available &&
+	           width == static_cast<unsigned>(array->get_word_size())) ||
 	          darray_type_matches)) {
 		  yyerror("invalid .vartype metadata");
 		  compile_errors += 1;

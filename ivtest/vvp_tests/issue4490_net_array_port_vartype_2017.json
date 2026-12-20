@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4490_net_array_port_vartype_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}
