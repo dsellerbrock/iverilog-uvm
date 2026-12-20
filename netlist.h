@@ -1821,6 +1821,16 @@ class NetScope : public Definitions, public Attrib {
       {
 	    return checker_temporal_formals_ && checker_temporal_formals_->erase(name);
       }
+      void add_checker_live_formal(perm_string name)
+      {
+	    checker_live_formals_.insert(name);
+      }
+      bool checker_live_formal(perm_string name) const
+      {
+	    for (const NetScope*scope = this; scope; scope = scope->parent())
+	          if (scope->checker_live_formals_.count(name)) return true;
+	    return false;
+      }
       void add_active_generate(const PGenerate*def)
             { active_generate_definitions_.insert(def); }
       bool has_active_generate(const PGenerate*def) const
@@ -2317,6 +2327,7 @@ class NetScope : public Definitions, public Attrib {
       std::string type_owner_identity_;
       const PGenerate*generate_definition_;
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
+      std::set<perm_string> checker_live_formals_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;

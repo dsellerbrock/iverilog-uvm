@@ -639,6 +639,68 @@ bool PEEventList::has_aa_term(Design*des, NetScope*scope, bool event_context) co
       return false;
 }
 
+PECheckerLiveSelect::PECheckerLiveSelect(perm_string name, PExpr*live,
+					 PExpr*sampled)
+: name_(name), live_(live), sampled_(sampled)
+{
+}
+
+PECheckerLiveSelect::~PECheckerLiveSelect()
+{
+      delete live_;
+      delete sampled_;
+}
+
+PExpr* PECheckerLiveSelect::selected_(NetScope*scope) const
+{
+      return scope && scope->checker_live_formal(name_) ? live_ : sampled_;
+}
+
+bool PECheckerLiveSelect::refs_name(perm_string name) const
+{
+      return (live_ && live_->refs_name(name))
+	  || (sampled_ && sampled_->refs_name(name));
+}
+
+bool PECheckerLiveSelect::has_aa_term(Design*des, NetScope*scope,
+				      bool event_context) const
+{
+      return (live_ && live_->has_aa_term(des, scope, event_context))
+	  || (sampled_ && sampled_->has_aa_term(des, scope, event_context));
+}
+
+void PECheckerLiveSelect::dump(std::ostream&out) const
+{
+      if (live_) live_->dump(out);
+}
+
+unsigned PECheckerLiveSelect::test_width(Design*des, NetScope*scope,
+					 width_mode_t&mode)
+{
+      PExpr*child = selected_(scope);
+      if (!child) return 0;
+      unsigned width = child->test_width(des, scope, mode);
+      expr_type_ = child->expr_type();
+      expr_width_ = child->expr_width();
+      min_width_ = child->min_width();
+      signed_flag_ = child->has_sign();
+      return width;
+}
+
+NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
+					     ivl_type_t type, unsigned flags) const
+{
+      PExpr*child = selected_(scope);
+      return child ? child->elaborate_expr(des, scope, type, flags) : nullptr;
+}
+
+NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
+					     unsigned expr_wid, unsigned flags) const
+{
+      PExpr*child = selected_(scope);
+      return child ? child->elaborate_expr(des, scope, expr_wid, flags) : nullptr;
+}
+
 PENull::PENull(void)
 {
 }

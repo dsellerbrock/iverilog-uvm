@@ -9373,25 +9373,45 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 {
 	  *lifetime_wait = nullptr;
       const PEEvent*event_expr = dynamic_cast<const PEEvent*>(actual);
+      const PEEventList*event_list = dynamic_cast<const PEEventList*>(actual);
       unique_ptr<PEEvent> implicit_event_expr;
-      if (!event_expr) {
+      if (!event_expr && !event_list) {
 	    implicit_event_expr.reset(new PEEvent(
 		  PEEvent::ANYEDGE, const_cast<PExpr*>(actual)));
 	    implicit_event_expr->set_line(*actual);
 	    event_expr = implicit_event_expr.get();
       }
 
-	// Conditional event expressions require a persistent waiter that
-	// triggers one named event each time the guard admits an edge.
-      if (event_expr->condition()) {
+      std::vector<PEEvent*> single;
+      const std::vector<PEEvent*>*terms = nullptr;
+      if (event_list) {
+	    terms = &event_list->events();
+	    if (terms->empty()) {
+		cerr << actual->get_fileline() << ": error: Empty checker event "
+		        "actual expression." << endl;
+		des->errors += 1;
+		return nullptr;
+	    }
+      } else {
+	    single.push_back(const_cast<PEEvent*>(event_expr));
+	    terms = &single;
+      }
+
+	// Conditional event expressions and OR lists need a persistent
+	// waiter that triggers one named event on each qualifying occurrence.
+      bool needs_bridge = terms->size() > 1;
+      for (const PEEvent*term : *terms)
+	    if (term && term->condition()) needs_bridge = true;
+      if (needs_bridge) {
+	    const PEEvent*ruler = terms->front();
 	    NetEvent*bridged_event = new NetEvent(scope->local_symbol());
-	    bridged_event->set_line(*event_expr);
+	    bridged_event->set_line(*ruler);
 	    bridged_event->local_flag(true);
 
 	    NetEvTrig*trigger = new NetEvTrig(bridged_event);
-	    trigger->set_line(*event_expr);
-	    PEventStatement waiter(const_cast<PEEvent*>(event_expr));
-	    waiter.set_line(*event_expr);
+	    trigger->set_line(*ruler);
+	    PEventStatement waiter(*terms);
+	    waiter.set_line(*ruler);
 	    NetProc*body = waiter.elaborate_st(des, scope, trigger);
 	    if (!body) {
 		  delete trigger;
@@ -9404,7 +9424,7 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 
 	    scope->add_event(bridged_event);
 	    NetProcTop*watcher = new NetProcTop(scope, IVL_PR_ALWAYS, body);
-	    watcher->set_line(*event_expr);
+	    watcher->set_line(*ruler);
 	    des->add_process(watcher);
 	    return bridged_event;
       }
@@ -9777,6 +9797,46 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		  formal_event->set_alias(actual_event);
 	    }
 	    delete checker_event_lifetime_wait;
+      }
+
+	// IEEE 1800-2017/2023 17.5: a checker always_ff reads live the
+	// variables used in its event control. When the event control is a
+	// formal event, map the actual event terms back to the formal data
+	// ports of this instance so the deferred always_ff reads can select
+	// live values for exactly those formals.
+      if (rmod->is_checker && !instance.empty()) {
+	    std::vector<const PEEvent*> event_terms;
+	    for (unsigned idx = 0; idx < pins.size(); idx += 1) {
+		  if (!rmod->is_event_port(idx) || !pins[idx]) continue;
+		  if (const PEEvent*term = dynamic_cast<const PEEvent*>(pins[idx]))
+			event_terms.push_back(term);
+		  else if (const PEEventList*list =
+			     dynamic_cast<const PEEventList*>(pins[idx]))
+			for (const PEEvent*term : list->events())
+			      if (term) event_terms.push_back(term);
+	    }
+	    if (!event_terms.empty()) {
+		  for (unsigned idx = 0; idx < pins.size(); idx += 1) {
+			if (rmod->is_event_port(idx) || !pins[idx]) continue;
+			const PEIdent*actual = dynamic_cast<const PEIdent*>(pins[idx]);
+			if (!actual || actual->path().package
+			    || actual->path().name.empty()) continue;
+			perm_string actual_name = peek_tail_name(actual->path().name);
+			bool used = false;
+			for (const PEEvent*term : event_terms) {
+			      if ((term->expr() && term->expr()->refs_name(actual_name))
+				  || (term->condition()
+				      && term->condition()->refs_name(actual_name))) {
+				    used = true;
+				    break;
+			      }
+			}
+			if (!used) continue;
+			perm_string formal = rmod->get_port_name(idx);
+			for (NetScope*inst_scope : instance)
+			      inst_scope->add_checker_live_formal(formal);
+		  }
+	    }
       }
 
       vector<bool> temporal_actuals(pins.size(), false);

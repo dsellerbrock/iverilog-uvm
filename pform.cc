@@ -16999,6 +16999,9 @@ static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ =
 /* The variables used in the event control of the checker always_ff
    procedure being lowered (17.5): they are read live, not sampled. */
 static const std::set<perm_string>* checker_ff_event_names_ = nullptr;
+/* Checker input formals whose event-control actual is not known until
+   instance elaboration. Their reads retain a live/sampled selection. */
+static const std::set<perm_string>* checker_ff_deferred_formals_ = nullptr;
 
 class pform_procedural_sampling_context_guard_t {
     public:
@@ -17450,6 +17453,30 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 corresponding slot register after the rest of the expression has
 		 been Preponed-wrapped. Sampling the local itself would read the
 		 register's value from before a same-tick sequence match assignment. */
+	      /* A checker always_ff event control that names a formal event
+		 has unknown actual event variables until instance elaboration.
+		 Keep both a live and a sampled read of each checker input formal
+		 so elaboration can select the 17.5 semantics for the instance. */
+	    if (checker_ff_deferred_formals_ && !id->path().package
+		&& id->path().name.size() == 1
+		&& id->path().name.front().index.empty()
+		&& checker_ff_deferred_formals_->count(id->path().name.front().name)) {
+		  PExpr*live = sva_clone_expr_(id);
+		  if (!live) return nullptr;
+		  const std::set<perm_string>*saved = checker_ff_deferred_formals_;
+		  checker_ff_deferred_formals_ = nullptr;
+		  PExpr*sampled_expr = sva_wrap_preponed_(e, sampled,
+							 live_operands, unsampled_locals);
+		  checker_ff_deferred_formals_ = saved;
+		  if (!sampled_expr) {
+			delete live;
+			return nullptr;
+		  }
+		  PECheckerLiveSelect*sel = new PECheckerLiveSelect(
+				id->path().name.front().name, live, sampled_expr);
+		  sel->set_line(*e);
+		  return sel;
+	    }
 	      /* IEEE 1800-2017/2023 17.5: "Except for the variables used in
 		 the event control, all other expressions in always_ff
 		 procedures are sampled." A variable of the checker always_ff
@@ -24928,13 +24955,37 @@ static void pform_bind_checker_ff_sampled_(ivl_process_type_t type,
 		      && events[idx]->expr()->refs_name(wire.first))
 			event_names.insert(wire.first);
 
-      sva_sampled_names_t sampled;
-      std::vector<Statement*> init;
-      unsigned live_operands = 0;
-      checker_ff_event_names_ = &event_names;
-      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
+	      sva_sampled_names_t sampled;
+	      std::vector<Statement*> init;
+	      unsigned live_operands = 0;
+	      std::set<perm_string> deferred_formals;
+	      const Module*checker = pform_module_is_checker()
+		? pform_cur_module.front() : nullptr;
+	      bool formal_event_control = false;
+	      if (checker) {
+		for (const Module::port_t*port : checker->ports) {
+		      if (!port || !port->event_port) continue;
+		      for (const PEEvent*event : events)
+			if (event && event->expr()
+			    && event->expr()->refs_name(port->name)) {
+			      formal_event_control = true;
+			      break;
+			}
+		      if (formal_event_control) break;
+		}
+		if (formal_event_control) {
+		      for (const Module::port_t*port : checker->ports)
+			if (port && !port->event_port)
+			      deferred_formals.insert(port->name);
+		}
+	      }
+	      checker_ff_event_names_ = &event_names;
+	      checker_ff_deferred_formals_ = formal_event_control
+		    ? &deferred_formals : nullptr;
+	      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
 						      live_operands);
-      checker_ff_event_names_ = nullptr;
+	      checker_ff_deferred_formals_ = nullptr;
+	      checker_ff_event_names_ = nullptr;
       if (!ok || live_operands != 0) {
 	    cerr << st->get_fileline() << ": error: checker always_ff "
 		 << "expression could not be lowered with IEEE 1800-2017 "

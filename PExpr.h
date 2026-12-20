@@ -665,6 +665,29 @@ class PEEventList final : public PExpr {
       std::vector<PEEvent*> events_;
 };
 
+/* A checker always_ff input formal read whose event-control actual is not
+   known until instance elaboration. Keep both the live reference and the
+   Preponed-sampled form; elaboration selects the one required by 17.5. */
+class PECheckerLiveSelect final : public PExpr {
+
+    public:
+      PECheckerLiveSelect(perm_string name, PExpr*live, PExpr*sampled);
+      ~PECheckerLiveSelect() override;
+
+      bool refs_name(perm_string name) const override;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
+      void dump(std::ostream&) const override;
+      unsigned test_width(Design*, NetScope*, width_mode_t&) override;
+      NetExpr* elaborate_expr(Design*, NetScope*, ivl_type_t, unsigned) const override;
+      NetExpr* elaborate_expr(Design*, NetScope*, unsigned, unsigned) const override;
+
+    private:
+      PExpr* selected_(NetScope*scope) const;
+      perm_string name_;
+      PExpr*live_;
+      PExpr*sampled_;
+};
+
 /* Temporal syntax in an assertion actual or formal default. */
 struct sva_property_t;
 class PESvaActual final : public PExpr {

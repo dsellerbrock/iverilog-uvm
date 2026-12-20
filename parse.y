@@ -3456,8 +3456,10 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual property_actual_arg
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg
+%type <expr> assertion_actual property_actual_arg checker_event_expression
+%type <event_expr> checker_event_term checker_event_edge_atom checker_event_operand
+%type <event_exprs> checker_event_edge_list
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_expression checker_event_term
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -3700,12 +3702,11 @@ static Module::port_t *module_declare_explicit_port(
 %type <event_exprs> block_event_expression_list
 %type <event_expr> event_expression block_event_expression
 %type <event_expr> explicit_event_expression
-%type <event_expr> checker_event_expression
 %type <expr> event_actual
 %type <event_exprs> event_actual_list event_actual_operand event_actual_atom
 %destructor { delete $$; } event_actual
 %destructor { if ($$) { PEEventList events(std::move(*$$)); delete $$; } }
-  event_actual_list event_actual_operand event_actual_atom
+  event_actual_list event_actual_operand event_actual_atom checker_event_edge_list
 %type <event_statement> event_control
 %type <statement> statement statement_item statement_or_null
 %type <statement> compressed_statement
@@ -20361,8 +20362,29 @@ port_conn_expression_list_with_nuls
 
 /* Checker event formals use property_actual_arg syntax, which admits an
    event_expression. Keep the expression-only case on the existing value
-   path; these alternatives cover the event forms that have distinct syntax. */
+   path; these alternatives cover the event forms that have distinct syntax.
+   An explicit edge term may be followed by an `or' list of event terms. */
 checker_event_expression
+  : checker_event_term
+      { $$ = $1; }
+  | checker_event_edge_list
+      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
+	FILE_NAME($$, @1);
+	delete $1; }
+  ;
+
+checker_event_term
+  : checker_event_edge_atom
+      { $$ = $1; }
+  | expression K_iff expression
+      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
+	FILE_NAME(tmp, @2);
+	pform_requires_sv(@2, "Conditional event expression");
+	$$ = tmp;
+      }
+  ;
+
+checker_event_edge_atom
   : K_posedge expression
       { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2);
 	FILE_NAME(tmp, @1);
@@ -20398,10 +20420,25 @@ checker_event_expression
 	pform_requires_sv(@3, "Conditional event expression");
 	$$ = tmp;
       }
-  | expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
-	FILE_NAME(tmp, @2);
-	pform_requires_sv(@2, "Conditional event expression");
+  ;
+
+checker_event_edge_list
+  : checker_event_edge_atom K_or checker_event_operand
+      { $$ = new std::vector<PEEvent*>(1, $1);
+	$$->push_back($3);
+      }
+  | checker_event_edge_list K_or checker_event_operand
+      { $1->push_back($3);
+	$$ = $1;
+      }
+  ;
+
+checker_event_operand
+  : checker_event_edge_atom
+      { $$ = $1; }
+  | expression
+      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   ;
