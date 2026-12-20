@@ -541,6 +541,7 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	  case vpiForever: return "vpiForever";
 	  case vpiIf: return "vpiIf";
 	  case vpiRepeat: return "vpiRepeat";
+	  case vpiRepeatControl: return "vpiRepeatControl";
 	  case vpiTaskCall: return "vpiTaskCall";
 	  case vpiWait: return "vpiWait";
 	  case vpiWhile: return "vpiWhile";

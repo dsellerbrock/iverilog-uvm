@@ -3202,6 +3202,9 @@ extern ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net);
  * tree for a concatenation. */
 extern ivl_expr_t ivl_stmt_vpi_lhs_expr(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
+/* Source repeat count of a repeat(expr) @event intra-assignment control,
+   or null when the source assignment had no repeat control. */
+extern ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net);
 
 
 /* SWITCHES

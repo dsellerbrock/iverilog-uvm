@@ -1157,6 +1157,7 @@ struct ivl_statement_s {
       ivl_expr_t vpi_source_rval_ = nullptr;
       ivl_expr_t vpi_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_lhs_expr_ = nullptr;
+      ivl_expr_t vpi_source_repeat_count_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */

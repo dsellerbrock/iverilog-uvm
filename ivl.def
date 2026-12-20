@@ -563,6 +563,7 @@ ivl_stmt_vpi_source_lvals
 ivl_stmt_vpi_lhs_expr
 ivl_stmt_vpi_source_rval
 ivl_stmt_vpi_source_lhs_expr
+ivl_stmt_vpi_source_repeat_count
 ivl_stmt_wait_order_fail_stmt
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion

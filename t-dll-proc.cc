@@ -466,6 +466,13 @@ bool dll_target::attach_vpi_source_assign_(const NetProc*net)
       rval->expr_scan(this);
       stmt_cur_->vpi_source_rval_ = expr_;
       expr_ = 0;
+      const NetExpr*repeat_count = net->vpi_source_repeat_count();
+      if (repeat_count) {
+	    assert(expr_ == 0);
+	    repeat_count->expr_scan(this);
+	    stmt_cur_->vpi_source_repeat_count_ = expr_;
+	    expr_ = 0;
+      }
       return flag;
 }
 

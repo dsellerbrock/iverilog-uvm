@@ -1201,6 +1201,48 @@ void compile_link_vpi_aliases()
       alias_stmts.clear();
 }
 
+/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the repeat control of
+   an assignment and its event-control child. */
+class __vpiRepeatEventControl : public __vpiHandle {
+    public:
+      __vpiRepeatEventControl(vpiHandle parent, __vpiScope*scope)
+      : parent_(parent), scope_(scope) { }
+      int get_type_code(void) const override { return vpiEventControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+};
+
+class __vpiRepeatControl : public __vpiHandle {
+    public:
+      __vpiRepeatControl(vpiHandle parent, __vpiScope*scope, vpiHandle count)
+      : parent_(parent), scope_(scope), count_(count) { }
+      int get_type_code(void) const override { return vpiRepeatControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    if (code == vpiExpr) return count_;
+	    if (code == vpiEventControl) {
+		  if (!event_)
+			event_ = new __vpiRepeatEventControl(this, scope_);
+		  return event_;
+	    }
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+      vpiHandle count_;
+      vpiHandle event_ = nullptr;
+};
+
 __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)
 : scope_(scope), type_(type), blocking_(blocking), name_(vpip_name_string(name)), parent_(0)
 { }
@@ -1241,6 +1283,13 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
 	/* An assignment keeps its driven and read handles persistent. */
       if (code == vpiLhs) return lhs_;
       if (code == vpiRhs) return rhs_;
+      if (code == vpiRepeatControl) {
+	    if (!has_repeat_) return 0;
+	    if (!repeat_control_)
+		  repeat_control_ = new __vpiRepeatControl(this, scope_,
+							  repeat_count_);
+	    return repeat_control_;
+      }
       return __vpiHandle::vpi_handle(code);
 }
 
@@ -1309,6 +1358,19 @@ bool __vpiStmtNode::attach_operand(uint64_t code, char*symbol, vpiHandle expr)
 	    lhs_ = expr;
       else
 	    rhs_ = expr;
+      return true;
+}
+
+bool __vpiStmtNode::attach_repeat(char*symbol, vpiHandle expr)
+{
+      if (type_ != vpiAssignment || has_repeat_ || (!symbol && !expr))
+	    return false;
+      has_repeat_ = true;
+	/* A forward reference writes into this node's persistent slot. */
+      if (symbol)
+	    compile_vpi_operand_lookup(&repeat_count_, symbol);
+      else
+	    repeat_count_ = expr;
       return true;
 }
 
@@ -6826,6 +6888,15 @@ void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
       if (node && node->attach_operand(code, symbol, expr)) return;
       free(symbol);
       yyerror("invalid .vpi_3042_operand metadata");
+      compile_errors += 1;
+}
+
+void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (node && node->attach_repeat(symbol, expr)) return;
+      free(symbol);
+      yyerror("invalid .vpi_3047_repeat metadata");
       compile_errors += 1;
 }
 

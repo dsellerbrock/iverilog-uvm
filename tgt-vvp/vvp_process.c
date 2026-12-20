@@ -10008,6 +10008,26 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       free(rhs);
 }
 
+/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the source count of a
+   repeat(expr) @event intra-assignment control. */
+static void emit_vpi_source_repeat_(ivl_statement_t stmt, uint64_t id,
+                                    ivl_scope_t owner, ivl_scope_t scope)
+{
+      ivl_expr_t count = ivl_stmt_vpi_source_repeat_count(stmt);
+      char*text;
+      if (!count) return;
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
+      text = draw_vpi_stmt_condition(count);
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
+      if (text) {
+	    fprintf(vvp_out, "    .vpi_3047_repeat %" PRIu64 ", %s;\n",
+		    id, text);
+	    free(text);
+      }
+}
+
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 				    ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -10039,8 +10059,10 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	vpi_source_root_id_ = outer_id ? outer_id : id;
 	/* A rewritten source assignment is one node carrying the original
 	   operands; its lowered children keep delay and event controls visible. */
-      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag)
+      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
 	    emit_vpi_3042_operands_(stmt, id, owner, scope);
+	    emit_vpi_source_repeat_(stmt, id, owner, scope);
+      }
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
 	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt))

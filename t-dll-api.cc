@@ -5546,6 +5546,12 @@ extern "C" ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net)
       return net->vpi_source_assign_ ? net->vpi_source_lhs_expr_ : 0;
 }
 
+extern "C" ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_repeat_count_ : 0;
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);

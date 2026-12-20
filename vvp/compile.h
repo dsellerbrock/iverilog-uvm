@@ -778,6 +778,7 @@ extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
 				     vpiHandle expr);
+extern void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*

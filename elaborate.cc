@@ -17367,6 +17367,7 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    const bool keep_source = keep_vpi_source_assignment_(des);
 	    std::unique_ptr<NetAssign_> source_lval;
 	    std::unique_ptr<NetExpr> source_rval;
+	    std::unique_ptr<NetExpr> source_repeat_count;
 	    if (keep_source) {
 		  source_lval.reset(lv->dup_lval());
 		  source_rval.reset(rv->dup_expr());
@@ -17406,6 +17407,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      des->errors += 1;
 			      return 0;
 			}
+			if (keep_source)
+			      source_repeat_count.reset(count->dup_expr());
 			st = event_->elaborate(des, scope);
 			if (st == 0) {
 			      cerr << event_->get_fileline() << ": error: "
@@ -17465,6 +17468,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    if (keep_source && source_lval && source_rval)
 		  bl->set_vpi_source_assign(source_lval.release(),
 					    source_rval.release());
+	    if (source_repeat_count)
+		  bl->set_vpi_source_repeat_count(source_repeat_count.release());
 
 	    return bl;
       }
@@ -18580,6 +18585,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
       NetExpr*count = 0;
       NetEvWait*event = 0;
+      std::unique_ptr<NetExpr> source_repeat_count;
       if (count_ != 0 || event_ != 0) {
 	    if (count_ != 0) {
 		  if (count_->has_aa_term(des, scope)) {
@@ -18599,7 +18605,9 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 			des->errors += 1;
 			return 0;
 		  }
-	    }
+		  if (keep_vpi_source_assignment_(des))
+			source_repeat_count.reset(count->dup_expr());
+		}
 
             if (event_->has_aa_term(des, scope, /*event_context=*/true)) {
                   cerr << get_fileline() << ": error: automatically "
@@ -18748,8 +18756,11 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
       cur->set_delay(delay);
       cur->set_line(*this);
       if (keep_vpi_source_assignment_(des)
-	  && (delay_ || event_ || count_))
+	  && (delay_ || event_ || count_)) {
 	    cur->set_vpi_source_assign(lv->dup_lval(), rv->dup_expr());
+	    if (source_repeat_count)
+		  cur->set_vpi_source_repeat_count(source_repeat_count.release());
+      }
       return guard_function_background_event_(scope, *this, cur);
 }
 

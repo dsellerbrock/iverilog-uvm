@@ -151,6 +151,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
 %token K_VPI_3042_OPERAND
+%token K_VPI_3047_REPEAT
 %token K_CLASS_DEFN K_CLASS_TYPESPEC K_CLASS_RUNTIME
 %token K_CLASS_CONSTRAINT K_CLASS_METHOD
 %token K_CLASS_EXTENDS K_CLASS_BASE K_CLASS_CTOR K_CLASS_PARAM
@@ -1302,6 +1303,12 @@ statement
 
 	| K_VPI_3042_OPERAND T_NUMBER ',' T_NUMBER ',' argument ';'
 		{ compile_vpi_3042_operand($2, $4, nullptr, $6); }
+
+	| K_VPI_3047_REPEAT T_NUMBER ',' T_SYMBOL ';'
+		{ compile_vpi_3047_repeat($2, $4, nullptr); }
+
+	| K_VPI_3047_REPEAT T_NUMBER ',' argument ';'
+		{ compile_vpi_3047_repeat($2, nullptr, $4); }
 
 
   /* Port information for scopes... currently this is just meta-data for VPI queries */

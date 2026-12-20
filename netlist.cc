@@ -1785,6 +1785,7 @@ NetProc::~NetProc()
 {
       delete vpi_source_assign_lval_;
       delete vpi_source_assign_rval_;
+      delete vpi_source_repeat_count_;
 }
 
 void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
@@ -1793,6 +1794,12 @@ void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
       delete vpi_source_assign_rval_;
       vpi_source_assign_lval_ = lval;
       vpi_source_assign_rval_ = rval;
+}
+
+void NetProc::set_vpi_source_repeat_count(NetExpr*count)
+{
+      delete vpi_source_repeat_count_;
+      vpi_source_repeat_count_ = count;
 }
 
 NetProcTop::NetProcTop(NetScope*s, ivl_process_type_t t, NetProc*st)
