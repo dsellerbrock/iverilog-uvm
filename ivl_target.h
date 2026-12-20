@@ -1853,6 +1853,11 @@ extern ivl_expr_t  ivl_lval_idx(ivl_lval_t net);
 extern int         ivl_lval_is_array_slice(ivl_lval_t net);
 extern int         ivl_lval_is_queue_slice(ivl_lval_t net);
 extern ivl_expr_t  ivl_lval_part_off(ivl_lval_t net);
+/* Source-facing selector expression for the assignment operand: the
+ * resolved variable, array element or bit/part select at source
+ * coordinates. Target code uses it to describe LHS operands with the
+ * same selector construction as RHS expressions. */
+extern ivl_expr_t  ivl_lval_source_expr(ivl_lval_t net);
 /* A nonzero carrier width bounds an indexed packed part select to one
  * statically selected packed element. part_off remains an absolute canonical
  * bit offset in the complete signal; carrier_off is absolute as well. */
@@ -3102,6 +3107,10 @@ extern int ivl_stmt_vpi_source_assign(ivl_statement_t net);
 extern unsigned ivl_stmt_vpi_source_lvals(ivl_statement_t net);
 extern ivl_lval_t ivl_stmt_vpi_source_lval(ivl_statement_t net, unsigned idx);
 extern ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net);
+/* Source-order LHS expression for the assignment, including a vpiConcatOp
+ * tree for a concatenation. */
+extern ivl_expr_t ivl_stmt_vpi_lhs_expr(ivl_statement_t net);
+extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
 
 
 /* SWITCHES

@@ -1036,8 +1036,11 @@ int __vpiArrayVthrA::vpi_get(int code)
 	  case vpiRightRange:
 	    return array->lsb.get_value();
 
-	  case vpiIndex:
-	    return (int)get_address() + array->first_addr.get_value();
+	  case vpiIndex: {
+	    unsigned addr = get_address();
+	    if (addr == UINT_MAX) return vpiUndefined;
+	    return (int)addr + array->first_addr.get_value();
+	  }
 
 	  case vpiSigned:
 	    return array->signed_flag ? 1 : 0;
@@ -1067,7 +1070,11 @@ char* __vpiArrayVthrA::vpi_get_str(int code)
       }
 
       char sidx [64];
-      snprintf(sidx, 63, "%d", (int)get_address() + array->first_addr.get_value());
+      unsigned addr = get_address();
+      if (addr == UINT_MAX)
+	    strcpy(sidx, "x");
+      else
+	    snprintf(sidx, 63, "%d", (int)addr + array->first_addr.get_value());
       return generic_get_str(code, array->get_scope(), array->name, sidx);
 }
 
@@ -3396,12 +3403,17 @@ bool vpip_array_word_of(vpiHandle ref, vpiHandle&array, unsigned&word)
       return false;
 }
 
-/* Return the array's own word object for a constant &A operand. */
+/* Return the parent word object for an &A operand. A constant address
+   resolves to the array's own word object; a variable address remains
+   the live &A handle, which already answers vpiParent/vpiIndex/value. */
 vpiHandle vpip_array_word_handle(vpiHandle ref)
 {
       __vpiArrayVthrA*obj = dynamic_cast<__vpiArrayVthrA*>(ref);
-      if (!obj || obj->address_handle || !obj->array
-	  || obj->address >= obj->array->get_size())
+      if (!obj || !obj->array)
+	    return nullptr;
+      if (obj->address_handle)
+	    return obj;
+      if (obj->address >= obj->array->get_size())
 	    return nullptr;
       return obj->array->word_handle(obj->address);
 }

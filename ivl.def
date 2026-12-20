@@ -225,6 +225,7 @@ ivl_lval_net_type
 ivl_lval_part_carrier_off
 ivl_lval_part_carrier_width
 ivl_lval_part_off
+ivl_lval_source_expr
 ivl_lval_property_idx
 ivl_lval_sel_type
 ivl_lval_sig
@@ -539,7 +540,9 @@ ivl_stmt_vpi_begin_wrappers
 ivl_stmt_vpi_source_assign
 ivl_stmt_vpi_source_lval
 ivl_stmt_vpi_source_lvals
+ivl_stmt_vpi_lhs_expr
 ivl_stmt_vpi_source_rval
+ivl_stmt_vpi_source_lhs_expr
 ivl_stmt_wait_order_fail_stmt
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion

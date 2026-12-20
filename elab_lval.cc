@@ -1829,8 +1829,10 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
                         delete lv;
                         return nullptr;
                   }
-            } else
-		  elaborate_lval_net_part_(des, scope, lv, is_force);
+            } else if (!elaborate_lval_net_part_(des, scope, lv, is_force)) {
+		  delete lv;
+		  return nullptr;
+	    }
 	    return lv;
       }
 
@@ -2868,8 +2870,11 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 		  des->errors += 1;
 		  return false;
 	    }
-	    if (!exact_constant_mux)
+	    NetExpr*source_index = 0;
+	    if (!exact_constant_mux) {
+		  source_index = mux->dup_expr();
 		  mux = normalize_variable_bit_base(prefix_indices, mux, reg);
+	    }
 
 	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
 		  ivl_assert(*this, reg->coerced_to_uwire());
@@ -2914,6 +2919,8 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 	    }
 
 	    lv->set_part(mux, 1);
+	    if (source_index)
+		  lv->set_source_select(source_index, true);
 
       } else {
 	      // Keep an explicitly written bit select even when it happens
@@ -3292,6 +3299,7 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
       calculate_up_do_width_(des, scope, wid);
 
       NetExpr*base = elab_and_eval(des, scope, index_tail.msb, -1);
+      NetExpr*source_base = base ? base->dup_expr() : 0;
 
       if (base && base->expr_type() == IVL_VT_REAL) {
 	    cerr << get_fileline() << ": error: Indexed part select base "
@@ -3624,6 +3632,10 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
 		 << wid << ", base=" << *base << endl;
 
       lv->set_part(base, wid, sel_type);
+      if (source_base)
+	    lv->set_source_select(source_base, false,
+				  use_sel == index_component_t::SEL_IDX_UP
+				  ? IVL_SEL_IDX_UP : IVL_SEL_IDX_DOWN);
 
       if (valid_constant_prefix) {
 		  const NetEConst*constant_base = dynamic_cast<const NetEConst*>(base);

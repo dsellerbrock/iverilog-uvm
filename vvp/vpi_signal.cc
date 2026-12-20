@@ -2058,13 +2058,24 @@ static int PV_get(int code, vpiHandle ref)
 
 	case vpiLeftRange:
 	case vpiRightRange: {
-	    int64_t delta = vpi_get(vpiRightRange, rfp->parent);
-	    if (code == vpiLeftRange) delta += int64_t(rfp->width) - 1;
+	    int64_t msb = vpi_get(vpiLeftRange, rfp->parent);
+	    int64_t lsb = vpi_get(vpiRightRange, rfp->parent);
 	    int64_t base = PV_get_base(rfp);
-	    if (base > int64_t(INT_MAX) - delta) return INT_MAX;
-	    if (base < int64_t(INT_MIN) - delta) return INT_MIN;
-	    return static_cast<int>(base + delta);
+	    int64_t value;
+	    if (msb >= lsb) {
+		  value = lsb + base;
+		  if (code == vpiLeftRange) value += int64_t(rfp->width) - 1;
+	    } else {
+		  value = lsb - base;
+		  if (code == vpiLeftRange) value -= int64_t(rfp->width) - 1;
+	    }
+	    if (value > INT_MAX) return INT_MAX;
+	    if (value < INT_MIN) return INT_MIN;
+	    return static_cast<int>(value);
 	}
+	case vpiIndex:
+	    if (rfp->width != 1 || rfp->indexed) return 0;
+	    return PV_get(vpiRightRange, ref);
 
         case vpiAutomatic:
             return vpi_get(vpiAutomatic, rfp->parent);
@@ -2326,7 +2337,10 @@ inline __vpiPV::__vpiPV()
 { }
 
 int __vpiPV::get_type_code(void) const
-{ return indexed ? vpiIndexedPartSelect : vpiPartSelect; }
+{
+      if (indexed) return vpiIndexedPartSelect;
+      return width == 1 ? vpiBitSelect : vpiPartSelect;
+}
 
 int __vpiPV::vpi_get(int code)
 { return PV_get(code, this); }

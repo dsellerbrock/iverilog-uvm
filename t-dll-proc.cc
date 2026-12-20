@@ -247,6 +247,72 @@ static ivl_statement_assign_aux_s*ensure_assign_aux_(ivl_statement_t stmt)
       return stmt->u_.assign_.aux_;
 }
 
+NetExpr* dll_target::make_lval_source_expr_(const NetAssign_*asn)
+{
+      if (!asn || !asn->sig() || asn->nest()
+          || asn->get_property_idx() >= 0
+          || asn->is_array_slice())
+            return 0;
+
+      NetNet*sig = asn->sig();
+      NetExpr*base = 0;
+      if (asn->word())
+            base = new NetESignal(sig, asn->word()->dup_expr());
+      else
+            base = new NetESignal(sig);
+
+      if (const NetExpr*canon = asn->get_base()) {
+            ivl_select_type_t st = asn->source_select()
+                  ? asn->source_select_type() : asn->select_type();
+            NetESelect*sel = new NetESelect(base, canon->dup_expr(),
+                                            asn->lwidth(), st);
+            if (asn->source_select())
+                  sel->set_source_select(asn->source_select()->dup_expr(),
+                                         asn->source_select_is_bit());
+            base = sel;
+      }
+      return base;
+}
+
+ivl_expr_t dll_target::make_lval_list_expr_(const NetAssign_*lval)
+{
+      unsigned count = 0;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+            count += 1;
+      if (count == 0)
+            return 0;
+
+      if (count == 1) {
+            NetExpr*expr = make_lval_source_expr_(lval);
+            if (!expr)
+                  return 0;
+            expr->expr_scan(this);
+            ivl_expr_t res = expr_;
+            expr_ = 0;
+            delete expr;
+            return res;
+      }
+
+      NetEConcat*concat = new NetEConcat(count, 1, IVL_VT_LOGIC);
+      std::vector<NetExpr*> parts;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more) {
+            NetExpr*part = make_lval_source_expr_(cur);
+            if (!part) {
+                  for (NetExpr*e : parts) delete e;
+                  delete concat;
+                  return 0;
+            }
+            parts.push_back(part);
+      }
+      for (unsigned idx = 0; idx < count; idx += 1)
+            concat->set(idx, parts[count - 1 - idx]);
+      concat->expr_scan(this);
+      ivl_expr_t res = expr_;
+      expr_ = 0;
+      delete concat;
+      return res;
+}
+
 bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 {
       bool flag = true;
@@ -269,6 +335,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 	    const NetAssign_*asn = net->l_val(idx);
 	    flag &= make_single_lval_(net, cur, asn);
       }
+      stmt_cur_->vpi_lhs_expr_ = cnt ? make_lval_list_expr_(net->l_val(0)) : 0;
 
       return flag;
 }
@@ -281,6 +348,7 @@ bool dll_target::make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, con
 
       cur->sig = 0;
       cur->nest = 0;
+      cur->source_expr_ = 0;
       cur->array_slice_ = asn->is_array_slice();
       cur->queue_slice_ = asn->is_array_slice()
 	    && asn->expr_type() == IVL_VT_QUEUE;
@@ -349,6 +417,17 @@ bool dll_target::make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, con
 
       cur->property_idx = asn->get_property_idx();
 
+      if (asn->sig() && !asn->nest()) {
+	    NetExpr*source = make_lval_source_expr_(asn);
+	    if (source) {
+		  assert(expr_ == 0);
+		  source->expr_scan(this);
+		  cur->source_expr_ = expr_;
+		  expr_ = 0;
+		  delete source;
+	    }
+      }
+
       return flag;
 }
 
@@ -382,6 +461,7 @@ bool dll_target::attach_vpi_source_assign_(const NetProc*net)
       bool flag = true;
       for (const NetAssign_*cur = lval; cur; cur = cur->more)
 	    flag &= make_single_lval_(net, out++, cur);
+      stmt_cur_->vpi_source_lhs_expr_ = make_lval_list_expr_(lval);
       assert(expr_ == 0);
       rval->expr_scan(this);
       stmt_cur_->vpi_source_rval_ = expr_;

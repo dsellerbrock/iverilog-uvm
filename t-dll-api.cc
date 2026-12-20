@@ -2309,6 +2309,12 @@ extern "C" int ivl_lval_is_queue_slice(ivl_lval_t net)
       return net->queue_slice_ ? 1 : 0;
 }
 
+extern "C" ivl_expr_t ivl_lval_source_expr(ivl_lval_t net)
+{
+      assert(net);
+      return net->source_expr_;
+}
+
 extern "C" ivl_expr_t ivl_lval_part_off(ivl_lval_t net)
 {
       assert(net);
@@ -5394,6 +5400,18 @@ extern "C" ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net)
 {
       assert(net && net->vpi_source_assign_);
       return net->vpi_source_rval_;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_lhs_expr(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_lhs_expr_;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_lhs_expr_ : 0;
 }
 
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)

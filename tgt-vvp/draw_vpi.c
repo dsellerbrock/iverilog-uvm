@@ -221,6 +221,35 @@ static int lazy_array_word_(ivl_expr_t expr, long*word)
 	    && (unsigned long)*word < ivl_signal_array_count(ivl_expr_signal(expr));
 }
 
+static char* draw_lazy_expr_mode_(ivl_expr_t expr,
+				  enum lazy_expr_mode_ mode);
+
+/* The ordinary handle or &A<array,word> operand for a signal access.
+   Word expressions are evaluated on demand, just like other selector
+   expressions. */
+static char* lazy_signal_arg_(ivl_expr_t node, enum lazy_expr_mode_ mode)
+{
+      ivl_signal_t sig = ivl_expr_signal(node);
+      long word;
+      char buf[128];
+      if (!ivl_expr_oper1(node)) {
+	    if (ivl_signal_dimensions(sig)) return 0;
+	    snprintf(buf, sizeof buf, "v%p_0", sig);
+	    return strdup(buf);
+      }
+      if (ivl_signal_dimensions(sig) != 1) return 0;
+      if (lazy_array_word_(node, &word)) {
+	    snprintf(buf, sizeof buf, "&A<v%p, %ld>", sig, word);
+	    return strdup(buf);
+      }
+      char*word_arg = draw_lazy_expr_mode_(ivl_expr_oper1(node),
+					   LAZY_ARGUMENT);
+      if (!word_arg) return 0;
+      snprintf(buf, sizeof buf, "&A<v%p, %s>", sig, word_arg);
+      free(word_arg);
+      return strdup(buf);
+}
+
 struct lazy_select_ {
       ivl_expr_t base;
       long word, left, right;
@@ -244,9 +273,10 @@ static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
       if (ivl_signal_packed_dimensions(sig) != 1) return 0;
       sel->word = -1;
       if (ivl_expr_oper1(base)) {
-	    if (mode != LAZY_FORCE_RHS || ivl_expr_sel_type(expr) != IVL_SEL_OTHER
-		|| !lazy_array_word_(base, &sel->word))
+	    if (ivl_signal_dimensions(sig) != 1)
 		  return 0;
+	    if (!lazy_array_word_(base, &sel->word))
+		  sel->word = -1;
       } else if (ivl_signal_dimensions(sig)) {
 	    return 0;
       }
@@ -296,7 +326,21 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 		  return !statement || !ivl_signal_dimensions(sig) ? 100 : 0;
 	      /* A constant word of a one-dimensional array, by its declared
 		 address. */
-	    if (!lazy_array_word_(expr, &word)) return 0;
+	    if (!lazy_array_word_(expr, &word)) {
+		  struct lazy_text_ s = {0, 0, 0};
+		  if (ivl_signal_dimensions(sig) != 1
+		      || !lazy_decompile_(ivl_expr_oper1(expr), &s,
+					 LAZY_ARGUMENT)
+		      || !s.buf) {
+			free(s.buf);
+			return 0;
+		  }
+		  lazy_puts_(t, "[");
+		  lazy_puts_(t, s.buf);
+		  lazy_puts_(t, "]");
+		  free(s.buf);
+		  return 100;
+	    }
 	    snprintf(buf, sizeof buf, "[%ld]",
 		     ivl_signal_array_base(sig) + word);
 	    lazy_puts_(t, buf);
@@ -349,7 +393,10 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 		  if (ivl_signal_packed_dimensions(sig) != 1) return 0;
 		  sp = lazy_decompile_(src, &s, mode);
 		  if (!sp || !s.buf) { free(s.buf); return 0; }
-		  lazy_puts_(t, ivl_signal_basename(sig));
+		  if (!lazy_decompile_(base, t, LAZY_ARGUMENT)) {
+			free(s.buf);
+			return 0;
+		  }
 		  lazy_puts_(t, "[");
 		  lazy_puts_(t, s.buf);
 		  if (sk == 2) {
@@ -586,6 +633,14 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    if (lazy_array_word_(node, &word))
 		  snprintf(buffer, sizeof buffer, "&A<v%p, %ld>",
 			   ivl_expr_signal(node), word);
+	    else {
+		  char*arg = lazy_signal_arg_(node, mode);
+		  if (arg) {
+			free(text.buf);
+			free(ops);
+			return arg;
+		  }
+	    }
       }
       if (node_type == IVL_EX_NUMBER && ivl_expr_parameter(node))
 	    snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
@@ -681,9 +736,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    ivl_expr_t src = ivl_expr_select_source(node);
 	    if (src) {
 		  unsigned char sk = ivl_expr_select_source_kind(node);
-		  ivl_signal_t sig = ivl_expr_signal(ivl_expr_oper1(node));
-		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
-		  ops[nops++] = strdup(buffer);
+		  ops[nops++] = lazy_signal_arg_(ivl_expr_oper1(node), mode);
 		  buffer[0] = 0;
 		  ops[nops++] = draw_lazy_expr_mode_(src, LAZY_ARGUMENT);
 		  if (sk == 2) {
@@ -705,13 +758,9 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    }
 	    ivl_signal_t sig = ivl_expr_signal(sel.base);
 	    type = wid == 1 ? LAZY_vpiBitSelect : LAZY_vpiPartSelect;
-	    if (sel.word >= 0) {
+	    if (ivl_signal_dimensions(sig))
 		  note_array_signal_use(sig);
-		  snprintf(buffer, sizeof buffer, "&A<v%p, %ld>", sig, sel.word);
-	    } else {
-		  snprintf(buffer, sizeof buffer, "v%p_0", sig);
-	    }
-	    ops[nops++] = strdup(buffer);
+	    ops[nops++] = lazy_signal_arg_(sel.base, mode);
 	    if (wid != 1) ops[nops++] = lazy_int_const_(sel.left);
 	    ops[nops++] = lazy_int_const_(sel.right);
 	    break;

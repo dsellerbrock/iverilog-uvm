@@ -9911,9 +9911,10 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 }
 
 /* IEEE 1800-2017 37.62: the relation records of an assignment statement.
-   The LHS is the whole target signal; the RHS is drawn as a lazy thunk in
-   the statement's own lexical scope, with the owner scope restored after.
-   A relation that cannot be described gets no record. */
+   Both operands are drawn with the shared lazy selector/concatenation
+   construction in the statement's own lexical scope, with the owner
+   scope restored after. A relation that cannot be described gets no
+   record. */
 static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
                                     ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9926,11 +9927,20 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
 
 	/* An l-value with no VPI object of its own (a call-stack function
 	   result, an elided automatic net) cannot be named in a relation. */
+      bool lhs_ok = nlvals != 0;
       if (nlvals == 1) {
 	    ivl_lval_t lval = source ? ivl_stmt_vpi_source_lval(stmt, 0)
 				     : ivl_stmt_lval(stmt, 0);
-	    if (signal_has_vpi_handle(ivl_lval_sig(lval)))
-		  lhs = force_lval_handle_(lval);
+	    lhs_ok = signal_has_vpi_handle(ivl_lval_sig(lval));
+      }
+      ivl_expr_t lhs_expr = source ? ivl_stmt_vpi_source_lhs_expr(stmt)
+				   : ivl_stmt_vpi_lhs_expr(stmt);
+      if (lhs_ok && lhs_expr) {
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	    lhs = draw_vpi_stmt_condition(lhs_expr);
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
       }
       if (lhs)
 	    fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",

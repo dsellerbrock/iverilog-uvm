@@ -4128,6 +4128,11 @@ class NetAssign_ {
 	// that the expression calculates a CANONICAL bit address.
       void set_part(NetExpr* loff, unsigned wid,
                     ivl_select_type_t = IVL_SEL_OTHER);
+      void set_source_select(NetExpr*sel, bool is_bit,
+                             ivl_select_type_t sel_type = IVL_SEL_OTHER);
+      const NetExpr* source_select() const { return source_select_; }
+      bool source_select_is_bit() const { return source_select_is_bit_; }
+      ivl_select_type_t source_select_type() const { return source_select_type_; }
 	// Set a part select expression for the l-value vector. Note
 	// that the expression calculates a CANONICAL bit address.
 	// The part select has a specific type and the width of the select will
@@ -4253,6 +4258,9 @@ class NetAssign_ {
       NetArrayDq*synth_array_write_port_ = nullptr;
 	// indexed part select base
       NetExpr*base_;
+      NetExpr*source_select_ = nullptr;
+      bool source_select_is_bit_ = false;
+      ivl_select_type_t source_select_type_ = IVL_SEL_OTHER;
       unsigned lwid_;
       ivl_select_type_t sel_type_;
       ivl_type_t part_data_type_ = nullptr;

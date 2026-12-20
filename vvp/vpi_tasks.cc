@@ -1085,8 +1085,27 @@ class __vpiLazyExpr : public __vpiHandle {
       struct vvp_code_s thunk_;
 };
 
+static int lazy_int_value_(vpiHandle h)
+{
+      s_vpi_value val;
+      if (!h) return vpiUndefined;
+      val.format = vpiVectorVal;
+      h->vpi_get_value(&val);
+      if (val.format == vpiVectorVal) {
+	    int words = (h->vpi_get(vpiSize) - 1) / 32 + 1;
+	    for (int idx = 0; idx < words; idx += 1)
+		  if (val.value.vector[idx].bval != 0) return vpiUndefined;
+      }
+      val.format = vpiIntVal;
+      h->vpi_get_value(&val);
+      if (val.format != vpiIntVal) return vpiUndefined;
+      return val.value.integer;
+}
+
 int __vpiLazyExpr::vpi_get(int code)
 {
+      bool bit = type_ == vpiBitSelect && nops_ == 2;
+      bool part = type_ == vpiPartSelect && nops_ == 3;
       switch (code) {
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
@@ -1096,6 +1115,14 @@ int __vpiLazyExpr::vpi_get(int code)
 	    return (int)width_;
 	  case vpiSigned:
 	    return signed_;
+	  case vpiIndex:
+	    return bit ? lazy_int_value_(ops_[1]) : vpiUndefined;
+	  case vpiLeftRange:
+	    return part ? lazy_int_value_(ops_[1]) : vpiUndefined;
+	  case vpiRightRange:
+	    return part ? lazy_int_value_(ops_[2]) : vpiUndefined;
+	  case vpiConstantSelect:
+	    return (bit || part) && !dynamic_cast<__vpiLazyExpr*>(ops_[1]);
 	  default:
 	    return vpiUndefined;
       }
