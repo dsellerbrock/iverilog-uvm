@@ -180,7 +180,14 @@ NetNet* PExpr::elaborate_lnet(Design*, NetScope*, bool) const
 
 NetNet* PExpr::elaborate_bi_net(Design*, NetScope*, bool, net_alias_operand_t*alias) const
 {
-      if (alias) { alias->net = nullptr; alias->value.reset(); alias->selects.clear(); }
+      if (alias) {
+            alias->net = nullptr;
+            alias->value.reset();
+            alias->selects.clear();
+            alias->unpacked_parent.clear();
+            alias->children.clear();
+            alias->is_pattern = false;
+      }
       cerr << get_fileline() << ": error: "
            << "expression not valid as argument to inout port: "
            << *this << endl;

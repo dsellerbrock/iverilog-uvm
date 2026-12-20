@@ -608,6 +608,7 @@ extern vpiHandle vpip_array_word_handle(vpiHandle ref);
 /* The operands of a lazily evaluated operation (.vpi_expr). */
 extern bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops,
 				    vpiHandle*&ops);
+extern bool vpip_lazy_expr_ready(vpiHandle ref);
 extern bool vpip_contassign_add_callback(vpiHandle ref,
 					 class value_callback*cb);
 extern vpiHandle vpip_make_param_assign(__vpiScope*scope,

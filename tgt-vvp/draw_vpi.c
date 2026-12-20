@@ -957,24 +957,42 @@ static void draw_inst_array_(ivl_scope_t scope, unsigned idx)
       free(conns);
 }
 
+/* Annex M, SystemVerilog operation codes. */
+enum { ALIAS_vpiAssignmentPatternOp = 75 };
+
 /* Check that an alias operand can be emitted without leaving an invalid
    .vpi_alias_access or .vpi_alias_expr record behind. */
-static int alias_operand_supported_(ivl_alias_stmt_t stmt, unsigned idx)
+static int alias_operand_supported_(ivl_alias_operand_t operand)
 {
-      ivl_signal_t sig = ivl_alias_stmt_operand(stmt, idx);
-      ivl_expr_t value = ivl_alias_stmt_operand_expr(stmt, idx);
-      const char*parent = ivl_alias_stmt_operand_parent(stmt, idx);
-      if (!sig || !value) return 0;
+      ivl_signal_t sig = ivl_alias_operand_signal(operand);
+      ivl_expr_t value = ivl_alias_operand_expr(operand);
+      const char*parent = ivl_alias_operand_parent(operand);
+      if (!value) return 0;
+      unsigned children = ivl_alias_operand_children(operand);
+      if (children) {
+            if (sig || ivl_alias_operand_selects(operand)
+                || (parent && *parent) || children == 0
+                || ivl_expr_type(value) != IVL_EX_CONCAT
+                || ivl_expr_parms(value) != children
+                || ivl_expr_repeat(value) != 1)
+                  return 0;
+            for (unsigned i = 0; i < children; ++i)
+                  if (!alias_operand_supported_(
+                        ivl_alias_operand_child(operand, i)))
+                        return 0;
+            return 1;
+      }
+      if (!sig || !signal_has_vpi_handle(sig)) return 0;
       ivl_expr_t ref = ivl_expr_type(value) == IVL_EX_SELECT
             ? ivl_expr_oper1(value) : value;
       if (!ref || ivl_expr_signal(ref) != sig) return 0;
-      unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
+      unsigned count = ivl_alias_operand_selects(operand);
       unsigned unpacked = ivl_signal_dimensions(sig);
       int seen_unpacked = 0;
       if (unpacked == 0 && count == 0 && !(parent && *parent)) return 1;
       if (count == 0) return 0;
       for (unsigned i = 0; i < count; ++i) {
-            ivl_alias_select_t sel = ivl_alias_stmt_operand_select(stmt, idx, i);
+            ivl_alias_select_t sel = ivl_alias_operand_select(operand, i);
             if (sel.type == IVL_ALIAS_UNPACKED_MEMBER) {
                   if (!parent || !*parent || !sel.member || !*sel.member
                       || !sel.member_type || seen_unpacked != (int)i)
@@ -1021,18 +1039,44 @@ static void draw_alias_member_dims_(ivl_type_t type)
                     ivl_type_packed_lsb(type, dim));
 }
 
-static char* draw_alias_operand_(ivl_alias_stmt_t stmt, unsigned idx,
+static char* draw_alias_operand_(ivl_alias_operand_t operand,
                                  struct lazy_text_*text)
 {
-      ivl_signal_t sig = ivl_alias_stmt_operand(stmt, idx);
-      ivl_expr_t value = ivl_alias_stmt_operand_expr(stmt, idx);
+      ivl_expr_t value = ivl_alias_operand_expr(operand);
+      size_t start = text->len;
+      unsigned children = ivl_alias_operand_children(operand);
+      if (children) {
+            int pattern = ivl_alias_operand_is_pattern(operand);
+            char**ops = calloc(children, sizeof(char*));
+            int ok = 1;
+            lazy_puts_(text, pattern ? "'{" : "{");
+            for (unsigned i = 0; i < children; ++i) {
+                  if (i) lazy_puts_(text, ", ");
+                  ops[i] = draw_alias_operand_(
+                        ivl_alias_operand_child(operand, i), text);
+                  if (!ops[i]) ok = 0;
+            }
+            lazy_puts_(text, "}");
+            if (!ok) {
+                  for (unsigned i = 0; i < children; ++i) free(ops[i]);
+                  free(ops);
+                  return 0;
+            }
+            char*label = draw_lazy_expr_record_(value, vpiOperation,
+                  pattern ? ALIAS_vpiAssignmentPatternOp : vpiConcatOp,
+                  lazy_value_kind_(value), text->buf + start,
+                  text->len - start, children, ops, 1);
+            for (unsigned i = 0; i < children; ++i) free(ops[i]);
+            free(ops);
+            return label;
+      }
+      ivl_signal_t sig = ivl_alias_operand_signal(operand);
       ivl_expr_t ref = ivl_expr_type(value) == IVL_EX_SELECT
             ? ivl_expr_oper1(value) : value;
-      unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
+      unsigned count = ivl_alias_operand_selects(operand);
       unsigned unpacked = ivl_signal_dimensions(sig);
       unsigned leaf_width = ivl_signal_width(sig);
-      const char*parent_name = ivl_alias_stmt_operand_parent(stmt, idx);
-      size_t start = text->len;
+      const char*parent_name = ivl_alias_operand_parent(operand);
       char label[64], next[64], buffer[160];
       snprintf(label, sizeof label, unpacked ? "v%p" : "v%p_0", sig);
       if (parent_name && *parent_name) {
@@ -1047,8 +1091,7 @@ static char* draw_alias_operand_(ivl_alias_stmt_t stmt, unsigned idx,
             lazy_puts_(text, ivl_signal_basename(sig));
       }
       for (unsigned i = 0; i < count; ++i) {
-            ivl_alias_select_t sel =
-                  ivl_alias_stmt_operand_select(stmt, idx, i);
+            ivl_alias_select_t sel = ivl_alias_operand_select(operand, i);
             if (sel.type == IVL_ALIAS_UNPACKED_MEMBER) {
                   lazy_puts_(text, ".");
                   lazy_puts_(text, sel.member);
@@ -1119,11 +1162,14 @@ static void draw_alias_stmt_(ivl_alias_stmt_t stmt)
       unsigned line = ivl_alias_stmt_lineno(stmt);
       if (count < 2 || !file || !*file || line == 0) return;
       for (idx = 0; idx < count; ++idx)
-            if (!alias_operand_supported_(stmt, idx)) return;
+            if (!alias_operand_supported_(
+                  ivl_alias_stmt_operand_handle(stmt, idx)))
+                  return;
       char**refs = calloc(count, sizeof(char*));
       for (idx = 0; idx < count; ++idx) {
             struct lazy_text_ text = {0, 0, 0};
-            refs[idx] = draw_alias_operand_(stmt, idx, &text);
+            refs[idx] = draw_alias_operand_(
+                  ivl_alias_stmt_operand_handle(stmt, idx), &text);
             free(text.buf);
             if (!refs[idx]) {
                   for (unsigned j = 0; j < count; ++j) free(refs[j]);
@@ -1286,14 +1332,7 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       }
       for (idx = 0; idx < ivl_scope_alias_stmts(scope); idx += 1) {
 	    ivl_alias_stmt_t as = ivl_scope_alias_stmt(scope, idx);
-	    unsigned nops = ivl_alias_stmt_operands(as);
-	    int valid = nops >= 2;
-	    for (pdx = 0; valid && pdx < nops; pdx += 1) {
-		  ivl_signal_t sig = ivl_alias_stmt_operand(as, pdx);
-		  if (!sig || !signal_has_vpi_handle(sig))
-			valid = 0;
-	    }
-	    if (valid) draw_alias_stmt_(as);
+	    if (ivl_alias_stmt_operands(as) >= 2) draw_alias_stmt_(as);
       }
       thread_count = save_thread;
       local_count = save_local;

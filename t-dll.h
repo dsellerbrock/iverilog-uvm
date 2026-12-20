@@ -1005,10 +1005,12 @@ struct ivl_defparam_s {
 };
 
 struct ivl_alias_operand_s {
-      ivl_signal_t signal;
-      ivl_expr_t value;
+      ivl_signal_t signal = nullptr;
+      ivl_expr_t value = nullptr;
+      std::vector<ivl_alias_operand_s> children;
       std::vector<ivl_alias_select_t> selects;
       std::string unpacked_parent;
+      bool is_pattern = false;
 };
 
 struct ivl_alias_stmt_s {

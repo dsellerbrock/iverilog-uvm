@@ -775,8 +775,10 @@ static vpiHandle lookup_alias_operand_(const std::string&label)
                 case vpiBitSelect:
                 case vpiPartSelect:
                 case vpiIndexedPartSelect:
-                case vpiOperation:
                   return handle;
+                case vpiOperation:
+                  if (vpip_lazy_expr_ready(handle)) return handle;
+                  break;
                 case vpiMemory:
                   if (auto*array = dynamic_cast<__vpiArray*>(handle))
                         if (array->nets) return handle;

@@ -46,11 +46,13 @@ using namespace std;
 NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 					 bool bidirectional_flag,
 					 bool var_allowed_in_sv,
-					 bool pass_switch_flag) const
+					 bool pass_switch_flag,
+                                         net_alias_operand_t*alias) const
 {
       ivl_assert(*this, scope);
 
       std::vector<NetNet*> nets(parms_.size());
+      unsigned source_errors = des->errors;
       unsigned width = 0;
       unsigned errors = 0;
 
@@ -63,6 +65,7 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
       }
 
 	/* Elaborate the operands of the concatenation. */
+      if (alias) alias->children.resize(nets.size());
       for (unsigned idx = 0 ;  idx < nets.size() ;  idx += 1) {
 
 	    if (debug_elaborate) {
@@ -82,6 +85,9 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 		  if (pass_switch_flag)
 			nets[idx] = parms_[idx]->elaborate_pass_net(des, scope,
 			                                            var_allowed_in_sv);
+		  else if (alias)
+			nets[idx] = parms_[idx]->elaborate_bi_net(des, scope,
+					  var_allowed_in_sv, &alias->children[idx]);
 		  else
 			nets[idx] = parms_[idx]->elaborate_bi_net(des, scope,
 			                                          var_allowed_in_sv);
@@ -111,6 +117,24 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 	   operands, and connect it up. Scan the operands of the
 	   concat operator from most significant to least significant,
 	   which is the order they are given in the concat list. */
+
+      if (alias && source_errors == des->errors && !nets.empty()) {
+	    bool described = true;
+	    for (const auto& child : alias->children)
+		  if (!child.value) { described = false; break; }
+	    if (described) {
+		  std::unique_ptr<NetEConcat> value(new NetEConcat(
+				nets.size(), 1, nets[0]->data_type()));
+		  value->set_line(*this);
+		  for (unsigned idx = 0; idx < nets.size(); ++idx)
+			value->set(idx, alias->children[idx].value.release());
+		  alias->value = std::move(value);
+		  alias->net = nullptr;
+		  alias->selects.clear();
+		  alias->unpacked_parent.clear();
+		  alias->is_pattern = lvalue_pattern_;
+	    }
+      }
 
       const netvector_t*tmp2_vec = new netvector_t(nets[0]->data_type(),width-1,0);
       NetNet*osig = new NetNet(scope, scope->local_symbol(),
@@ -185,8 +209,12 @@ NetNet* PEConcat::elaborate_bi_net(Design*des, NetScope*scope,
 	    alias->net = nullptr;
 	    alias->value.reset();
 	    alias->selects.clear();
+	    alias->unpacked_parent.clear();
+	    alias->children.clear();
+	    alias->is_pattern = false;
       }
-      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv);
+      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv,
+                                    false, alias);
 }
 
 NetNet* PEConcat::elaborate_pass_net(Design*des, NetScope*scope,
@@ -629,6 +657,8 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    alias->value.reset();
 	    alias->selects.clear();
 	    alias->unpacked_parent.clear();
+	    alias->children.clear();
+	    alias->is_pattern = false;
       }
       unsigned source_errors = des->errors;
       std::vector<ivl_alias_select_t> alias_members;

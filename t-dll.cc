@@ -36,6 +36,7 @@
 # include  "pform_types.h"
 # include  "discipline.h"
 # include  <cstdlib>
+# include  <functional>
 # include  "ivl_assert.h"
 # include  "ivl_alloc.h"
 
@@ -1359,22 +1360,52 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
       }
       if (net && !net->alias_stmts.empty()) {
 	    auto*list = new std::vector<ivl_alias_stmt_s>;
+	    std::function<bool(const net_alias_operand_t&, ivl_expr_t,
+			       ivl_alias_operand_s&)> build_operand;
+	    build_operand = [&](const net_alias_operand_t&src, ivl_expr_t value,
+				ivl_alias_operand_s&out) -> bool {
+		  if (!value) return false;
+		  if (src.children.empty()) {
+			if (!src.net) return false;
+			ivl_signal_t sig = src.net->target_signal();
+			if (!sig) return false;
+			out.signal = sig;
+			out.value = value;
+			out.selects = src.selects;
+			out.unpacked_parent = src.unpacked_parent;
+			out.is_pattern = src.is_pattern;
+			return true;
+		  }
+		  if (ivl_expr_type(value) != IVL_EX_CONCAT
+		      || ivl_expr_parms(value) != src.children.size())
+			return false;
+		  out.signal = nullptr;
+		  out.value = value;
+		  out.selects = src.selects;
+		  out.unpacked_parent = src.unpacked_parent;
+		  out.is_pattern = src.is_pattern;
+		  out.children.resize(src.children.size());
+		  for (unsigned idx = 0; idx < src.children.size(); ++idx)
+			if (!build_operand(src.children[idx],
+					   ivl_expr_parm(value, idx),
+					   out.children[idx]))
+				  return false;
+		  return true;
+	    };
 	    for (const NetScope::alias_stmt_t&cur : net->alias_stmts) {
 		  ivl_alias_stmt_s obj;
 		  bool valid = cur.operands.size() >= 2;
 		  for (const net_alias_operand_t&op : cur.operands) {
-			if (!op.net || !op.value) { valid = false; break; }
-			ivl_signal_t sig = op.net->target_signal();
-			if (!sig) { valid = false; break; }
-			ivl_alias_operand_s operand;
-			operand.signal = sig;
-			operand.selects = op.selects;
-			operand.unpacked_parent = op.unpacked_parent;
+			if (!op.value) { valid = false; break; }
 			assert(expr_ == 0);
 			op.value->expr_scan(this);
-			operand.value = expr_;
+			ivl_expr_t value = expr_;
 			expr_ = 0;
-			if (!operand.value) { valid = false; break; }
+			ivl_alias_operand_s operand;
+			if (!build_operand(op, value, operand)) {
+			      valid = false;
+			      break;
+			}
 			obj.operands.push_back(std::move(operand));
 		  }
 		  if (!valid) continue;

@@ -414,3 +414,5 @@ issue4299_force_rhs_vpi_funcs_2017 normal,-g2017,-s,top issue4299_force_rhs_vpi_
 issue4299_force_rhs_vpi_funcs_2023 normal,-g2023,-s,top issue4299_force_rhs_vpi_funcs.c issue4299_force_rhs_vpi_funcs_2023.gold
 issue4357_vpi_alias_members_2017 normal,-g2017,-s,top issue4357_vpi_alias_members.c issue4357_vpi_alias_members_2017.gold
 issue4357_vpi_alias_members_2023 normal,-g2023,-s,top issue4357_vpi_alias_members.c issue4357_vpi_alias_members_2023.gold
+issue4358_vpi_alias_composites_2017 normal,-g2017,-s,top issue4358_vpi_alias_composites.c issue4358_vpi_alias_composites_2017.gold
+issue4358_vpi_alias_composites_2023 normal,-g2023,-s,top issue4358_vpi_alias_composites.c issue4358_vpi_alias_composites_2023.gold

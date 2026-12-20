@@ -3950,6 +3950,67 @@ extern "C" const char* ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
 	    ? nullptr : net->operands[idx].unpacked_parent.c_str();
 }
 
+extern "C" ivl_alias_operand_t ivl_alias_stmt_operand_handle(
+      ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return &net->operands[idx];
+}
+
+extern "C" ivl_expr_t ivl_alias_operand_expr(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->value;
+}
+
+extern "C" ivl_signal_t ivl_alias_operand_signal(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->signal;
+}
+
+extern "C" int ivl_alias_operand_is_pattern(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->is_pattern ? 1 : 0;
+}
+
+extern "C" unsigned ivl_alias_operand_selects(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->selects.size();
+}
+
+extern "C" ivl_alias_select_t ivl_alias_operand_select(
+      ivl_alias_operand_t operand, unsigned sel)
+{
+      assert(operand);
+      assert(sel < operand->selects.size());
+      return operand->selects[sel];
+}
+
+extern "C" const char* ivl_alias_operand_parent(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->unpacked_parent.empty()
+	    ? nullptr : operand->unpacked_parent.c_str();
+}
+
+extern "C" unsigned ivl_alias_operand_children(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->children.size();
+}
+
+extern "C" ivl_alias_operand_t ivl_alias_operand_child(
+      ivl_alias_operand_t operand, unsigned idx)
+{
+      assert(operand);
+      assert(idx < operand->children.size());
+      return &operand->children[idx];
+}
+
 extern "C" const char* ivl_alias_stmt_file(ivl_alias_stmt_t net)
 {
       assert(net);

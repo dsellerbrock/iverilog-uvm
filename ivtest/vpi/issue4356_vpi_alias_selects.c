@@ -203,6 +203,24 @@ static PLI_INT32 inspect(PLI_BYTE8 *unused)
                   bits_equal(parent, two_bits);
                   seen |= 4096u;
                   continue;
+                case 54:
+                  expect(vpi_get(vpiType, lhs) == vpiOperation &&
+                         vpi_get(vpiOpType, lhs) == vpiConcatOp,
+                         "concat alias operand");
+                  expect(rhs == lookup(top, "cat_rhs"), "concat RHS");
+                  bits_equal(lhs, two_bits);
+                  bits_equal(rhs, two_bits);
+                  seen |= 16384u;
+                  continue;
+                case 59:
+                  expect(vpi_get(vpiType, lhs) == vpiOperation &&
+                         vpi_get(vpiOpType, lhs) == 75,
+                         "pattern alias operand");
+                  expect(rhs == lookup(top, "pat_rhs"), "pattern RHS");
+                  bits_equal(lhs, two_bits);
+                  bits_equal(rhs, two_bits);
+                  seen |= 32768u;
+                  continue;
                 case 65:
                   expect(rhs == lookup(top, "member_rhs"), "member RHS");
                   bits_equal(lhs, two_bits);
@@ -216,7 +234,7 @@ static PLI_INT32 inspect(PLI_BYTE8 *unused)
             bits_equal(lhs, two_bits);
             bits_equal(rhs, two_bits);
       }
-      expect(count == 14 && seen == 16383, "exact selected alias objects");
+      expect(count == 16 && seen == 65535, "exact selected alias objects");
 
       for (unsigned i = 0; i < 2; ++i) {
             char path[64];

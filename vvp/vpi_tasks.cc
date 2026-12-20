@@ -1186,6 +1186,23 @@ bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops, vpiHandle*&ops)
       return true;
 }
 
+bool vpip_lazy_expr_ready(vpiHandle ref)
+{
+      __vpiLazyExpr*obj = dynamic_cast<__vpiLazyExpr*>(ref);
+      if (!obj || !obj->thunk_.cptr || obj->thunk_.cptr == codespace_null())
+            return false;
+      if (obj->type_ != vpiOperation) return true;
+      if (obj->nops_ && !obj->ops_) return false;
+      for (unsigned idx = 0; idx < obj->nops_; ++idx) {
+            vpiHandle child = obj->ops_[idx];
+            if (!child) return false;
+            if (dynamic_cast<__vpiLazyExpr*>(child)
+                && !vpip_lazy_expr_ready(child))
+                  return false;
+      }
+      return true;
+}
+
 vpiHandle __vpiLazyExpr::vpi_iterate(int code)
 {
       if (code != IEEE_vpiOperand || type_ != vpiOperation || nops_ == 0)

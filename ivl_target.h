@@ -207,6 +207,7 @@ typedef struct ivl_port_info_s*ivl_port_info_t;
 typedef struct ivl_switch_s   *ivl_switch_t;
 typedef struct ivl_contassign_s*ivl_contassign_t;
 typedef struct ivl_alias_stmt_s*ivl_alias_stmt_t;
+typedef const struct ivl_alias_operand_s*ivl_alias_operand_t;
 
 /* Selectors of a source-level net alias operand. FIRST is the declared
    index, the declared left bound/base for a range, or the packed offset for
@@ -2551,6 +2552,20 @@ extern unsigned         ivl_contassign_lineno(ivl_contassign_t net);
  *    For a built-in unpacked struct member leaf, the declared aggregate
  *    name that owns the source-facing member handle; null otherwise.
  *
+ * ivl_alias_stmt_operand_handle
+ * ivl_alias_operand_expr
+ * ivl_alias_operand_signal
+ * ivl_alias_operand_is_pattern
+ * ivl_alias_operand_selects
+ * ivl_alias_operand_select
+ * ivl_alias_operand_parent
+ * ivl_alias_operand_children
+ * ivl_alias_operand_child
+ *    The recursive source operand tree. A concatenation or positional
+ *    assignment pattern owns its ordered child operands and exposes its
+ *    value expression as a concat; leaves carry their declared base net,
+ *    selectors and optional unpacked aggregate name.
+ *
  * ivl_alias_stmt_file
  * ivl_alias_stmt_lineno
  *    The source location of the alias statement.
@@ -2565,6 +2580,18 @@ extern ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net,
 						       unsigned idx, unsigned sel);
 extern const char*       ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
 						       unsigned idx);
+extern ivl_alias_operand_t ivl_alias_stmt_operand_handle(ivl_alias_stmt_t net,
+							 unsigned idx);
+extern ivl_expr_t        ivl_alias_operand_expr(ivl_alias_operand_t operand);
+extern ivl_signal_t      ivl_alias_operand_signal(ivl_alias_operand_t operand);
+extern int               ivl_alias_operand_is_pattern(ivl_alias_operand_t operand);
+extern unsigned          ivl_alias_operand_selects(ivl_alias_operand_t operand);
+extern ivl_alias_select_t ivl_alias_operand_select(ivl_alias_operand_t operand,
+						   unsigned sel);
+extern const char*       ivl_alias_operand_parent(ivl_alias_operand_t operand);
+extern unsigned          ivl_alias_operand_children(ivl_alias_operand_t operand);
+extern ivl_alias_operand_t ivl_alias_operand_child(ivl_alias_operand_t operand,
+						   unsigned idx);
 extern const char*       ivl_alias_stmt_file(ivl_alias_stmt_t net);
 extern unsigned          ivl_alias_stmt_lineno(ivl_alias_stmt_t net);
 

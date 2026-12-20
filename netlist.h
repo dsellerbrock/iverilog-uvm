@@ -1434,8 +1434,10 @@ class Definitions {
 struct net_alias_operand_t {
       NetNet*net = nullptr;
       std::unique_ptr<NetExpr> value;
+      std::vector<net_alias_operand_t> children;
       std::vector<ivl_alias_select_t> selects;
       std::string unpacked_parent;
+      bool is_pattern = false;
 };
 
 class NetScope : public Definitions, public Attrib {
