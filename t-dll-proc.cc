@@ -476,6 +476,17 @@ bool dll_target::attach_vpi_source_assign_(const NetProc*net)
       return flag;
 }
 
+bool dll_target::attach_vpi_source_wait_(const NetProc*net)
+{
+      const NetExpr*condition = net ? net->vpi_source_wait_condition() : 0;
+      if (!condition) return true;
+      assert(expr_ == 0);
+      condition->expr_scan(this);
+      stmt_cur_->vpi_source_wait_condition_ = expr_;
+      expr_ = 0;
+      return true;
+}
+
 bool dll_target::proc_assign(const NetAssign*net)
 {
       bool flag = true;
@@ -678,7 +689,7 @@ bool dll_target::proc_block(const NetBlock*net)
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
 	  !net->is_expect_stmt() && !net->is_source_event_control() &&
-	  !net->has_vpi_source_assign() &&
+	  !net->has_vpi_source_assign() && !net->has_vpi_source_wait() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -715,9 +726,11 @@ bool dll_target::proc_block(const NetBlock*net)
       stmt_cur_->u_.block_.source_event_control =
 	    net->is_source_event_control();
       stmt_cur_->u_.block_.source_event_body = 0;
+      stmt_cur_->u_.block_.source_wait_body = 0;
 
       struct ivl_statement_s*save_cur_ = stmt_cur_;
       const NetProc* source_body = net->source_event_body();
+      const NetProc* source_wait_body = net->vpi_source_wait_body();
       unsigned idx = 0;
       bool flag = true;
 
@@ -730,12 +743,15 @@ bool dll_target::proc_block(const NetBlock*net)
 	    bool rc = cur->emit_proc(this);
 	    if (cur == source_body)
 		  save_cur_->u_.block_.source_event_body = child_stmt;
+	    if (cur == source_wait_body)
+		  save_cur_->u_.block_.source_wait_body = child_stmt;
 	    flag = flag && rc;
       }
       assert(idx == count);
 
 	stmt_cur_ = save_cur_;
       flag &= attach_vpi_source_assign_(net);
+      flag &= attach_vpi_source_wait_(net);
 
       return flag;
 }

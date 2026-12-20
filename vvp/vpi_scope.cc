@@ -1316,6 +1316,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 	  case vpiDoWhile:
 	  case vpiDelayControl:
 	  case vpiEventControl:
+	  case vpiWait:
 	  case vpiFor:
 	    break;
 	  default:
@@ -1328,7 +1329,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 {
       if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse
-	   && type_ != vpiCase)
+	   && type_ != vpiCase && type_ != vpiWait)
 	  || has_condition_ || (!symbol && !expr))
 	    return false;
       has_condition_ = true;

@@ -270,6 +270,7 @@ struct dll_target  : public target_t, public expr_scan_t {
       NetExpr* make_lval_source_expr_(const NetAssign_*asn);
       ivl_expr_t make_lval_list_expr_(const NetAssign_*lval);
       bool attach_vpi_source_assign_(const NetProc*net);
+      bool attach_vpi_source_wait_(const NetProc*net);
       void sub_off_from_expr_(long);
       void mul_expr_by_const_(long);
 
@@ -1158,6 +1159,7 @@ struct ivl_statement_s {
       ivl_expr_t vpi_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
+      ivl_expr_t vpi_source_wait_condition_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1186,6 +1188,7 @@ struct ivl_statement_s {
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
 		  bool source_event_control; /* source @ wrapper (37.63/37.65) */
 		  struct ivl_statement_s*source_event_body;
+		  struct ivl_statement_s*source_wait_body;
 	    } block_;
 
 	    struct { /* IVL_ST_BREAK */

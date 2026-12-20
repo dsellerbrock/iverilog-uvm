@@ -1786,6 +1786,7 @@ NetProc::~NetProc()
       delete vpi_source_assign_lval_;
       delete vpi_source_assign_rval_;
       delete vpi_source_repeat_count_;
+      delete vpi_source_wait_condition_;
 }
 
 void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
@@ -1800,6 +1801,13 @@ void NetProc::set_vpi_source_repeat_count(NetExpr*count)
 {
       delete vpi_source_repeat_count_;
       vpi_source_repeat_count_ = count;
+}
+
+void NetProc::set_vpi_source_wait(NetExpr*condition, NetProc*body)
+{
+      delete vpi_source_wait_condition_;
+      vpi_source_wait_condition_ = condition;
+      vpi_source_wait_body_ = body;
 }
 
 NetProcTop::NetProcTop(NetScope*s, ivl_process_type_t t, NetProc*st)

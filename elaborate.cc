@@ -32977,6 +32977,10 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    return wait;
       }
 
+	/* Preserve the source wait condition before the loop condition is
+	   inverted and rewritten for execution. */
+      std::unique_ptr<NetExpr> source_wait_condition(expr->dup_expr());
+
 	/* Invert the sense of the test with an exclusive NOR. In
 	   other words, if this adjusted expression returns TRUE, then
 	   wait. */
@@ -33357,17 +33361,16 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	      NetWhile*loop = new NetWhile(expr, wait_proc);
       loop->set_line(*this);
 
-	/* If there is no real substatement (i.e., "wait (foo) ;") then
-	   we are done. */
-      if (enet == 0)
-	    return loop;
-
 	/* Create a sequential block to combine the wait loop and the
-	   delayed statement. */
+	   delayed statement. Keep the source wait metadata on this wrapper
+	   so VPI exposes one source wait statement with its condition and
+	   body instead of the lower-level retry loop. */
       NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
       block->append(loop);
-      block->append(enet);
+      if (enet)
+	    block->append(enet);
       block->set_line(*this);
+      block->set_vpi_source_wait(source_wait_condition.release(), enet);
 
       return block;
 }

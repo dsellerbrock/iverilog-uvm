@@ -3055,6 +3055,9 @@ extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net)
   /* IVL_ST_BLOCK: the exact child statement that is the source body of a
      compound source @ event-control wrapper, or null. */
 extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the exact child statement that is the source body of a
+     source `wait (expr)` statement, or null. */
+extern ivl_statement_t ivl_stmt_block_source_wait_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
@@ -3205,6 +3208,9 @@ extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
 /* Source repeat count of a repeat(expr) @event intra-assignment control,
    or null when the source assignment had no repeat control. */
 extern ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net);
+/* Source condition expression of a lowered `wait (expr)` statement block,
+   or null when the statement is not a source wait. */
+extern ivl_expr_t ivl_stmt_vpi_source_wait_condition(ivl_statement_t net);
 
 
 /* SWITCHES

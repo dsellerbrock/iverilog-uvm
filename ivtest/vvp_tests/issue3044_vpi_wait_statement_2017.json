@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue3044_vpi_wait_statement.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top",
+    "-L",
+    "work",
+    "-m",
+    "issue3044_vpi_wait_statement_2017"
+  ],
+  "vpi-modules": [
+    "issue3044_vpi_wait_statement_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue3044_vpi_wait_statement.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

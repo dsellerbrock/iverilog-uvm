@@ -3967,6 +3967,13 @@ class NetProc : public virtual LineInfo {
       void set_vpi_source_repeat_count(NetExpr*count);
       const NetExpr*vpi_source_repeat_count() const
       { return vpi_source_repeat_count_; }
+      void set_vpi_source_wait(NetExpr*condition, NetProc*body);
+      bool has_vpi_source_wait() const
+      { return vpi_source_wait_condition_ != nullptr; }
+      const NetExpr*vpi_source_wait_condition() const
+      { return vpi_source_wait_condition_; }
+      const NetProc*vpi_source_wait_body() const
+      { return vpi_source_wait_body_; }
 
 	// This method is used by the NetFuncDef object to evaluate a
 	// constant function at compile time. The loc is the location
@@ -4056,6 +4063,8 @@ class NetProc : public virtual LineInfo {
       NetAssign_*vpi_source_assign_lval_ = nullptr;
       NetExpr*vpi_source_assign_rval_ = nullptr;
       NetExpr*vpi_source_repeat_count_ = nullptr;
+      NetExpr*vpi_source_wait_condition_ = nullptr;
+      NetProc*vpi_source_wait_body_ = nullptr;
 
     private: // not implemented
       NetProc(const NetProc&);

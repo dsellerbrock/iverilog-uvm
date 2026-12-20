@@ -9791,6 +9791,7 @@ static int vpi_value_return_block_(ivl_statement_t stmt)
  * addresses associated with these nodes are separate side metadata. */
 static unsigned vpi_statement_type_(ivl_statement_t stmt)
 {
+      if (ivl_stmt_vpi_source_wait_condition(stmt)) return vpiWait;
       if (ivl_stmt_vpi_source_assign(stmt)) return vpiAssignment;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_NOOP: return vpiNullStmt;
@@ -10036,6 +10037,9 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       uint64_t node_parent = parent;
       unsigned idx, count = 0;
       unsigned wrappers = 0;
+      ivl_expr_t source_wait_condition;
+      ivl_statement_t source_wait_body;
+      uint64_t source_wait_body_id;
       if (!stmt) return 0;
       if (!vpi_statement_visible_(stmt)) {
 	    if (stmt == vpi_source_root_stmt_
@@ -10062,6 +10066,20 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
 	    emit_vpi_3042_operands_(stmt, id, owner, scope);
 	    emit_vpi_source_repeat_(stmt, id, owner, scope);
+      }
+	/* A source wait is exposed as one vpiWait node with its condition and
+	   body, not as the lowered retry loop. */
+      source_wait_condition = ivl_stmt_vpi_source_wait_condition(stmt);
+      if (source_wait_condition) {
+	    if (vpi_stmt_conditions_flag)
+		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope);
+	    source_wait_body = ivl_stmt_block_source_wait_body(stmt);
+	    source_wait_body_id = emit_vpi_stmt_tree_(source_wait_body, id,
+						      owner, scope);
+	    if (source_wait_body_id)
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, source_wait_body_id);
+	    return outer_id ? outer_id : id;
       }
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
