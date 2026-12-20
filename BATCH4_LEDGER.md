@@ -1,6 +1,6 @@
 # Batch 4: Freebuff compiler fixes
 
-Progress: **46 of 50 verified**.
+Progress: **47 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -64,6 +64,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 44 | #4530 | `0aa92daa7` | Honor event controls on nonblocking event triggers | verified; new #4530 paired `-g2017`/`-g2023` legacy and JSON regressions cover plain and repeat event controls on `->>`; baseline warned and triggered at time 0 without waiting; focused legacy 12/12 and JSON 12/12 pass including #4530, #3682, #4314 and #4315 event-NBA controls; parser conflicts unchanged at 690 shift/reduce and 1195 reduce/reduce; `ivl_target.h` unchanged; Fast Linux job `156361895198` in run `50673247628` green on fix head `0aa92daa7` |
 | 45 | #4531 | `c44602846` | Honor nonblocking event triggers through event formals | verified; new #4531 paired `-g2017`/`-g2023` legacy and JSON regressions cover immediate, delayed, repeated event-control, and automatic-event formal nonblocking triggers; baseline rejected the formal with a `sorry`; focused legacy 16/16 and JSON 16/16 pass including #4531, #829, #4074, #4314, #4315, and #4530; `ivl_target.h` unchanged; Fast Linux job `156374850644` in run `50677338101` green on fix head `c44602846` |
 | 46 | #4532 | `b89b4c082` | Support `.triggered` on event task formals | verified; new #4532 paired `-g2017`/`-g2023` legacy and JSON regressions cover plain `.triggered` reads, `wait (x.triggered)` wake and immediate paths, next-time-step reset, and overlapping automatic event activations through event formals; baseline failed both editions with `Class __ivl_event_handle has no property triggered`; focused legacy 27/27 and JSON 24/24 pass including #4532, #4531, #829, #4074, #4314, #4315, and `wait_order`; `ivl_target.h` unchanged; Fast Linux job `156386848448` in run `50681163943` green on fix head `b89b4c082` |
+| 47 | #4533 | `a8f1ff257` | Support `wait_order` through event task formals | verified; new #4533 paired `-g2017`/`-g2023` legacy and JSON regressions cover formal ordering success, out-of-order failure, mixed static and formal operands, immediate single-event state, and overlapping automatic event activations; baseline failed both editions with `wait_order currently requires scalar named-event identifiers`; focused legacy 29/29 and JSON 26/26 pass including #4533, #4532, #4531, #829, #4074, #4314, #4315, and `wait_order`; `ivl_target.h` changed and `ci/check-def-exports.py` passes with 777 exports; Fast Linux job `156398330903` in run `50684804366` green on fix head `a8f1ff257` |
 
 ## Skipped
 - None yet.
@@ -125,3 +126,5 @@ Fixes #4530
 Fixes #4531
 
 Fixes #4532
+
+Fixes #4533
