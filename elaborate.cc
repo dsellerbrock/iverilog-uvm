@@ -16546,6 +16546,49 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			unsigned val_wid = 0;
 			long pw = val_type->packed_width();
 			val_wid = (pw > 0) ? (unsigned)pw : 1;
+			// IEEE 1800-2017/2023 11.4.1: each left-hand index expression
+			// is evaluated only once. The compound read below re-elaborates
+			// the l-value, and the store uses the already elaborated keys;
+			// snapshot non-constant keys into locals and use those locals
+			// for both so key functions run once in left-to-right order.
+			vector<NetProc*> key_inits;
+			PEIdent*read_id = 0;
+			if (op_ != 0 && keys.size() == tail.index.size()
+			    && !keys.empty()) {
+			      read_id = id_lval->clone_for_reference();
+			      read_id->set_line(*this);
+			      for (size_t ki = 0 ; ki < keys.size() ; ki += 1) {
+				NetExpr*key = keys[ki];
+				if (dynamic_cast<NetEConst*>(key))
+				      continue;
+				ivl_type_t key_type = key->net_type();
+				if (!key_type)
+				      key_type = new netvector_t(key->expr_type(),
+						key->expr_width() - 1, 0,
+						key->has_sign());
+				NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+						NetNet::REG, key_type);
+				tmp->set_line(*this);
+				tmp->local_flag(true);
+				if (scope->is_auto())
+				      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+				NetAssign*init = new NetAssign(
+						new NetAssign_(tmp), key);
+				init->set_line(*this);
+				key_inits.push_back(init);
+				NetESignal*store_key = new NetESignal(tmp);
+				store_key->set_line(*this);
+				keys[ki] = store_key;
+				PEIdent*read_key = new PEIdent(tmp->name(),
+						id_lval->lexical_pos());
+				read_key->set_line(*this);
+				if (!read_id->replace_last_index_msb(ki, read_key)) {
+				      delete read_key;
+				      shape_ok = false;
+				      break;
+				}
+			      }
+			}
 			NetExpr*val = 0;
 			if (op_ == 0) {
 			      val = elaborate_rval_expr(des, scope, val_type,
@@ -16589,7 +16632,7 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 					  unsigned op_width = integral && !shift
 						? max(val_wid, rv->expr_width())
 						: val_wid;
-					  NetExpr*rd = id_lval->elaborate_expr(
+					  NetExpr*rd = (read_id ? read_id : id_lval)->elaborate_expr(
 						des, scope, op_width, PExpr::NO_FLAGS);
 					  if (rd && integral) {
 						rd->cast_signed(sign);
@@ -16612,7 +16655,14 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 				    "$ivl_assoc$store2",
 				    IVL_SFUNC_AS_TASK_IGNORE, argv);
 			      sys->set_line(*this);
-			      return sys;
+			      if (key_inits.empty())
+				    return sys;
+			      NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
+			      blk->set_line(*this);
+			      for (size_t ki = 0 ; ki < key_inits.size() ; ki += 1)
+				    blk->append(key_inits[ki]);
+			      blk->append(sys);
+			      return blk;
 			}
 			shape_ok = false;
 		  }

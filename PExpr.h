@@ -777,6 +777,12 @@ class PEIdent : public PExpr {
       // specialization provenance while accepting ordinary l-value suffixes.
       void append_index(const index_component_t&);
 
+      // Replace the msb expression of one index in the final component.
+      // Used by elaboration-time rewrites that need a clone of a parsed
+      // l-value to reference a snapshot temporary instead of re-evaluating
+      // the original index expression.
+      bool replace_last_index_msb(size_t pos, PExpr*expr);
+
       // Make a second reference to the same parsed path for a synthetic
       // receiver expression. The clone borrows specialization arguments;
       // the original identifier remains their owner.

@@ -715,6 +715,23 @@ void PEIdent::append_index(const index_component_t&index)
       path_.name.back().index.push_back(index);
 }
 
+bool PEIdent::replace_last_index_msb(size_t pos, PExpr*expr)
+{
+      if (path_.name.empty())
+            return false;
+      name_component_t&comp = path_.name.back();
+      if (pos >= comp.index.size())
+            return false;
+      size_t cur = 0;
+      for (index_component_t&idx : comp.index) {
+            if (cur++ == pos) {
+                  idx.msb = expr;
+                  return true;
+            }
+      }
+      return false;
+}
+
 PEIdent* PEIdent::clone_for_reference() const
 {
       PEIdent*res = path_.package
