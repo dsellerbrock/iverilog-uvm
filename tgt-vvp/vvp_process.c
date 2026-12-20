@@ -51,6 +51,8 @@ typedef struct vpi_stmt_id_entry_s {
 
 static vpi_stmt_id_entry_t*active_vpi_stmt_ids_ = 0;
 static uint64_t next_vpi_stmt_id_ = 1;
+static ivl_statement_t vpi_source_root_stmt_ = 0;
+static uint64_t vpi_source_root_id_ = 0;
 
 static void reset_vpi_stmt_ids_(void)
 {
@@ -9551,38 +9553,70 @@ int draw_process(ivl_process_t net, void*x)
       local_count = 0;
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
 
-	/* Source process declarations are scope-owned VPI objects. Generated
-	   helper and declaration initializer threads have no source kind. */
-      switch (ivl_process_source_type(net)) {
-	  case IVL_PR_INITIAL:
-	    fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiInitial);
-	    break;
-	  case IVL_PR_FINAL:
-	    fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiFinal);
-	    break;
-	  case IVL_PR_ALWAYS:
-	    fprintf(vvp_out, "    .vpi_process %d, %d;\n", vpiAlways, 1);
-	    break;
-	  case IVL_PR_ALWAYS_COMB:
-	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
-		    vpiAlways, vpiAlwaysComb);
-	    break;
-	  case IVL_PR_ALWAYS_FF:
-	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
-		    vpiAlways, vpiAlwaysFF);
-	    break;
-	  case IVL_PR_ALWAYS_LATCH:
-	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
-		    vpiAlways, vpiAlwaysLatch);
-	    break;
-	  default:
-	    break;
-      }
-
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */
 	  reset_vpi_stmt_ids_();
+      vpi_source_root_stmt_ = ivl_process_vpi_stmt(net);
+      vpi_source_root_id_ = 0;
       emit_vpi_stmt_tree_(stmt, 0, scope, scope);
+
+	/* Source process declarations are scope-owned VPI objects. Generated
+	   helper and declaration initializer threads have no source kind.
+	   Emit the body root ID after its statement node exists. */
+      {
+	    const uint64_t root_id = vpi_source_root_id_;
+	    switch (ivl_process_source_type(net)) {
+	      case IVL_PR_INITIAL:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, 0, %" PRIu64 ";\n",
+			  vpiInitial, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiInitial);
+		break;
+	      case IVL_PR_FINAL:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, 0, %" PRIu64 ";\n",
+			  vpiFinal, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiFinal);
+		break;
+	      case IVL_PR_ALWAYS:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, 1, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n", vpiAlways, 1);
+		break;
+	      case IVL_PR_ALWAYS_COMB:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysComb, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysComb);
+		break;
+	      case IVL_PR_ALWAYS_FF:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysFF, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysFF);
+		break;
+	      case IVL_PR_ALWAYS_LATCH:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysLatch, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysLatch);
+		break;
+	      default:
+		break;
+	    }
+      }
+      vpi_source_root_stmt_ = 0;
+      vpi_source_root_id_ = 0;
 
       if (ivl_process_type(net) == IVL_PR_ALWAYS_COMB
 	  && !ivl_scope_is_auto(scope)
@@ -9849,6 +9883,14 @@ static uint64_t emit_vpi_null_stmt_node_(uint64_t parent)
       return id;
 }
 
+static uint64_t emit_vpi_synthetic_begin_node_(uint64_t parent)
+{
+      uint64_t id = next_vpi_stmt_id_++;
+      fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+              id, parent, (unsigned)vpiBegin);
+      return id;
+}
+
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 				     ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9905,12 +9947,35 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 				    ivl_scope_t owner, ivl_scope_t scope)
 {
       uint64_t id;
+      uint64_t outer_id = 0;
+      uint64_t node_parent = parent;
       unsigned idx, count = 0;
-      if (!vpi_statement_visible_(stmt)) return 0;
-      id = emit_vpi_stmt_node_(stmt, parent);
+      unsigned wrappers = 0;
+      if (!stmt) return 0;
+      if (!vpi_statement_visible_(stmt)) {
+	    if (stmt == vpi_source_root_stmt_
+		&& ivl_statement_type(stmt) == IVL_ST_NOOP) {
+		  /* An empty source begin/end block. */
+		  id = emit_vpi_synthetic_begin_node_(parent);
+		  vpi_source_root_id_ = id;
+		  return id;
+	    }
+	    return 0;
+      }
+      wrappers = ivl_stmt_vpi_begin_wrappers(stmt);
+      while (wrappers > 0) {
+	    uint64_t wid = emit_vpi_synthetic_begin_node_(node_parent);
+	    if (!outer_id) outer_id = wid;
+	    node_parent = wid;
+	    wrappers -= 1;
+      }
+      id = emit_vpi_stmt_node_(stmt, node_parent);
+      if (stmt == vpi_source_root_stmt_)
+	vpi_source_root_id_ = outer_id ? outer_id : id;
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
-	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt)) return id;
+	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt))
+	return outer_id ? outer_id : id;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_BLOCK:
           case IVL_ST_FORK:
@@ -10041,7 +10106,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           default:
             break;
       }
-      return id;
+      return outer_id ? outer_id : id;
 }
 
 static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)

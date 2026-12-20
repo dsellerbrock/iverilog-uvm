@@ -18801,13 +18801,15 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	// only one statement. There is no need to keep the block node.
 	// Also, don't elide named blocks, because they might be
 	// referenced elsewhere.
-      if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
+            if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
           (pscope_name() == 0)
 	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
 	  && !is_expect_stmt()) {
-	    ivl_assert(*this, list_[0]);
-	    NetProc*tmp = list_[0]->elaborate(des, nscope);
-	    return tmp;
+    ivl_assert(*this, list_[0]);
+    NetProc*tmp = list_[0]->elaborate(des, nscope);
+    if (tmp && vpi_source_body_)
+      tmp->add_vpi_source_begin_wrapper();
+    return tmp;
       }
 
 	/* IEEE 1800-2017/2023 19.3: a named begin/end block can be a
@@ -18891,6 +18893,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    scope->calls_sys_task(true);
 
       cur->set_line(*this);
+      if (vpi_source_body_)
+	cur->vpi_source_block(true);
       if (source_event_control_ && source_event_body) {
 	    if (NetBlock*block = dynamic_cast<NetBlock*>(cur))
 		  block->set_source_event_control(source_event_body);
@@ -36064,11 +36068,32 @@ static void set_combinational_schedule_push_(NetProcTop*top)
       top->attribute(perm_string::literal("_ivl_schedule_push"), verinum(1));
 }
 
+static NetProc* find_vpi_source_block_(NetProc*cur)
+{
+      if (!cur)
+	return nullptr;
+      if (cur->is_vpi_source_block())
+	return cur;
+      if (NetBlock*block = dynamic_cast<NetBlock*>(cur)) {
+	    for (const NetProc*child = block->proc_first()
+			 ; child ; child = block->proc_next(child))
+		  if (NetProc*found = find_vpi_source_block_(
+			const_cast<NetProc*>(child)))
+			return found;
+      }
+      return nullptr;
+}
+
 bool PProcess::elaborate(Design*des, NetScope*scope) const
 {
 	  if (const PBlock*block = dynamic_cast<const PBlock*>(statement_))
 	    if (block->is_concurrent_assertion_only())
 		  return true;
+
+	/* Mark the explicit outer source block before elaboration may
+	   collapse it or wrap it in generated allocation statements. */
+      if (PBlock*block = dynamic_cast<PBlock*>(source_body_))
+	block->vpi_source_body();
 
       scope->in_final(type() == IVL_PR_FINAL);
       NetProc*cur;
@@ -36082,9 +36107,29 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 	    return false;
       }
 
+      NetProc*vpi_source_root = nullptr;
+      if (source_body_) {
+	    if (source_body_ != statement_) {
+		  /* always_comb/always_latch: expose the source body below
+		     the generated implicit sensitivity control. */
+		  NetEvWait*wait = dynamic_cast<NetEvWait*>(cur);
+		  vpi_source_root = wait ? wait->statement() : cur;
+		  if (NetProc*block = find_vpi_source_block_(vpi_source_root))
+			vpi_source_root = block;
+	    } else if (dynamic_cast<PBlock*>(source_body_)) {
+		  vpi_source_root = find_vpi_source_block_(cur);
+		  if (!vpi_source_root)
+			vpi_source_root = cur;
+	    } else {
+		  vpi_source_root = cur;
+	    }
+      }
+
       NetProcTop*top=new NetProcTop(scope, type(), cur);
       ivl_assert(*this, top);
       top->source_type(source_type());
+      if (source_type() != IVL_PR_NONE)
+	top->vpi_source_root(vpi_source_root);
       top->generated_verification(is_generated_verification());
       if (!is_generated_verification()) {
 	    switch (type()) {

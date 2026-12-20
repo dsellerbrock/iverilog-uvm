@@ -1055,8 +1055,9 @@ static vpiHandle make_subset_iterator_(int type_code, const vector<vpiHandle>&ta
 
 class __vpiSourceProcess : public __vpiHandle {
     public:
-      __vpiSourceProcess(__vpiScope*scope, int type, int subtype)
-      : scope_(scope), type_(type), subtype_(subtype) { }
+      __vpiSourceProcess(__vpiScope*scope, int type, int subtype,
+			 __vpiStmtNode*stmt = nullptr)
+      : scope_(scope), type_(type), subtype_(subtype), stmt_(stmt) { }
       int get_type_code(void) const override { return type_; }
 
       int vpi_get(int code) override
@@ -1091,6 +1092,8 @@ class __vpiSourceProcess : public __vpiHandle {
       {
 	    if (code == vpiScope || code == vpiParent)
 		  return scope_;
+	    if (code == vpiStmt)
+		  return stmt_;
 	    return __vpiHandle::vpi_handle(code);
       }
 
@@ -1098,6 +1101,7 @@ class __vpiSourceProcess : public __vpiHandle {
       __vpiScope*scope_;
       int type_;
       int subtype_;
+      __vpiStmtNode*stmt_;
 };
 
 class __vpiProcess : public __vpiHandle {
@@ -6609,7 +6613,8 @@ void compile_scope_defkey(char*key)
       delete[] key;
 }
 
-void compile_vpi_process(long type, long subtype)
+void compile_vpi_process(long type, long subtype, uint64_t root,
+			 bool has_root)
 {
       __vpiScope*scope = current_scope;
       bool valid_scope = false;
@@ -6635,8 +6640,25 @@ void compile_vpi_process(long type, long subtype)
 	    compile_errors += 1;
 	    return;
       }
+      __vpiStmtNode*stmt = nullptr;
+      if (has_root) {
+	    if (root == 0) {
+		  yyerror("invalid .vpi_process root");
+		  compile_errors += 1;
+		  return;
+	    }
+	    std::map<uint64_t, vpiHandle>::iterator found =
+		  scope->statement_node_by_id.find(root);
+	    stmt = found == scope->statement_node_by_id.end()
+		  ? nullptr : dynamic_cast<__vpiStmtNode*>(found->second);
+	    if (!stmt || stmt->scope_ != scope) {
+		  yyerror("invalid .vpi_process root");
+		  compile_errors += 1;
+		  return;
+	    }
+      }
       scope->intern.push_back(new __vpiSourceProcess(scope, (int)type,
-						      (int)subtype));
+						      (int)subtype, stmt));
 }
 
 /*

@@ -2772,6 +2772,10 @@ extern ivl_scope_t ivl_process_scope(ivl_process_t net);
 
 extern ivl_statement_t ivl_process_stmt(ivl_process_t net);
 
+  /* The source body root of a VPI process declaration, or null when the
+     process has no source declaration. */
+extern ivl_statement_t ivl_process_vpi_stmt(ivl_process_t net);
+
 extern unsigned        ivl_process_attr_cnt(ivl_process_t net);
 extern ivl_attribute_t ivl_process_attr_val(ivl_process_t net, unsigned idx);
 
@@ -3087,6 +3091,8 @@ extern ivl_statement_t ivl_stmt_step_stmt(ivl_statement_t net);
 extern int ivl_stmt_source_for(ivl_statement_t net);
   /* IVL_ST_FORLOOP: scope introduced by a declaring `for' initializer. */
 extern ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net);
+  /* Collapsed source begin/end wrappers that surround this statement. */
+extern unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net);
 
 
 /* SWITCHES

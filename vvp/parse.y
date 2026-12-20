@@ -1305,7 +1305,9 @@ statement
 		{ compile_nettype_decl($2, $3, $4); }
 
 	|         K_VPI_PROCESS T_NUMBER ',' T_NUMBER ';'
-		{ compile_vpi_process($2, $4); }
+		{ compile_vpi_process($2, $4, 0, false); }
+	|         K_VPI_PROCESS T_NUMBER ',' T_NUMBER ',' T_NUMBER ';'
+		{ compile_vpi_process($2, $4, $6, true); }
 	|         K_VPI_PROPERTY_DECL T_STRING ';'
 		{ compile_property_decl($2); }
 	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'

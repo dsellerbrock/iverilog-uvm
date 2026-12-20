@@ -32,6 +32,76 @@
 # include  "ivl_alloc.h"
 # include  "ivl_assert.h"
 
+static ivl_statement_t find_stmt_by_origin_(ivl_statement_t stmt,
+					    const void*origin)
+{
+      if (!stmt || !origin)
+	return 0;
+      if (stmt->origin_ == origin)
+	return stmt;
+      ivl_statement_t found = 0;
+      switch (stmt->type_) {
+	  case IVL_ST_BLOCK:
+	  case IVL_ST_FORK:
+	  case IVL_ST_FORK_JOIN_ANY:
+	  case IVL_ST_FORK_JOIN_NONE:
+	    for (unsigned idx = 0 ; idx < stmt->u_.block_.nstmt_ ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.block_.stmt_ + idx, origin))) return found;
+	    break;
+	  case IVL_ST_CONDIT:
+	    for (unsigned idx = 0 ; idx < 2 ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.condit_.stmt_ + idx, origin))) return found;
+	    break;
+	  case IVL_ST_CASE:
+	  case IVL_ST_CASER:
+	  case IVL_ST_CASEX:
+	  case IVL_ST_CASEZ:
+	    for (unsigned idx = 0 ; idx < stmt->u_.case_.ncase ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.case_.case_st + idx, origin))) return found;
+	    break;
+	  case IVL_ST_DELAY:
+	    return find_stmt_by_origin_(stmt->u_.delay_.stmt_, origin);
+	  case IVL_ST_DELAYX:
+	    return find_stmt_by_origin_(stmt->u_.delayx_.stmt_, origin);
+	  case IVL_ST_FOREVER:
+	    return find_stmt_by_origin_(stmt->u_.forever_.stmt_, origin);
+	  case IVL_ST_FORLOOP:
+	    if ((found = find_stmt_by_origin_(stmt->u_.forloop_.init_stmt,
+					      origin))) return found;
+	    if ((found = find_stmt_by_origin_(stmt->u_.forloop_.stmt,
+					      origin))) return found;
+	    return find_stmt_by_origin_(stmt->u_.forloop_.step, origin);
+	  case IVL_ST_WHILE:
+	  case IVL_ST_REPEAT:
+	  case IVL_ST_DO_WHILE:
+	    return find_stmt_by_origin_(stmt->u_.while_.stmt_, origin);
+	  case IVL_ST_WAIT:
+	    if (stmt->u_.wait_.source_wait || stmt->u_.wait_.source_event_control) {
+		  if ((found = find_stmt_by_origin_(stmt->u_.wait_.stmt_,
+						 origin))) return found;
+		  return find_stmt_by_origin_(stmt->u_.wait_.failure_stmt_,
+					      origin);
+	    }
+	    if ((found = find_stmt_by_origin_(stmt->u_.wait_.stmt_, origin)))
+		  return found;
+	    return find_stmt_by_origin_(stmt->u_.wait_.failure_stmt_, origin);
+	  case IVL_ST_TRIGGER_OBJ:
+	  case IVL_ST_NB_TRIGGER_OBJ:
+	  case IVL_ST_WAIT_OBJ:
+	    return find_stmt_by_origin_(stmt->u_.evobj_.stmt_, origin);
+	  case IVL_ST_TRIGGER_ARR:
+	  case IVL_ST_NB_TRIGGER_ARR:
+	  case IVL_ST_WAIT_ARR:
+	    return find_stmt_by_origin_(stmt->u_.evarr_.stmt_, origin);
+	  default:
+	    break;
+      }
+      return 0;
+}
+
 bool dll_target::process(const NetProcTop*net)
 {
       bool rc_flag = true;
@@ -69,6 +139,15 @@ bool dll_target::process(const NetProcTop*net)
 
       assert(stmt_cur_);
       obj->stmt_ = stmt_cur_;
+      if (const NetProc*source = net->vpi_source_root()) {
+	    const void*origin = dynamic_cast<const LineInfo*>(source);
+	    ivl_statement_t root = find_stmt_by_origin_(obj->stmt_, origin);
+	    if (root) {
+		  obj->vpi_source_stmt_ = root;
+		  root->vpi_source_begin_wrappers_ =
+			source->vpi_source_begin_wrappers();
+	    }
+      }
       stmt_cur_ = 0;
 
 	/* Incremental targets consume the graph synchronously while its arena is

@@ -3904,6 +3904,15 @@ class NetProc : public virtual LineInfo {
 	// target. The target returns true if OK, false for errors.
       virtual bool emit_proc(struct target_t*) const;
 
+	/* VPI source-statement metadata. A source block may be collapsed
+	   away by elaboration; remember it so the target can preserve it. */
+      void vpi_source_block(bool flag = true) { vpi_source_block_ = flag; }
+      bool is_vpi_source_block() const { return vpi_source_block_; }
+      void add_vpi_source_begin_wrapper()
+      { vpi_source_begin_wrappers_ += 1; }
+      unsigned vpi_source_begin_wrappers() const
+      { return vpi_source_begin_wrappers_; }
+
 	// This method is used by the NetFuncDef object to evaluate a
 	// constant function at compile time. The loc is the location
 	// of the function call, and is used for error messages. The
@@ -3987,6 +3996,8 @@ class NetProc : public virtual LineInfo {
     private:
       friend class NetBlock;
       NetProc*next_;
+      bool vpi_source_block_ = false;
+      unsigned vpi_source_begin_wrappers_ = 0;
 
     private: // not implemented
       NetProc(const NetProc&);
@@ -5975,6 +5986,10 @@ class NetProcTop  : public LineInfo, public Attrib {
       void source_type(ivl_process_type_t t) { source_type_ = t; }
       ivl_process_type_t source_type() const { return source_type_; }
 
+	/* The elaborated statement that is the process's source body root. */
+      void vpi_source_root(NetProc*root) { vpi_source_root_ = root; }
+      NetProc*vpi_source_root() const { return vpi_source_root_; }
+
 	/* Return true if this process represents combinational logic. */
       bool is_asynchronous() const;
 
@@ -6006,6 +6021,7 @@ class NetProcTop  : public LineInfo, public Attrib {
       Design*synthesized_design_;
       bool generated_verification_ = false;
       ivl_process_type_t source_type_ = IVL_PR_NONE;
+      NetProc*vpi_source_root_ = nullptr;
 
       NetScope*scope_;
       friend class Design;

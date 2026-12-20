@@ -8799,7 +8799,9 @@ PProcess* pform_make_behavior(ivl_process_type_t type, Statement*st,
 		  block->deferred_assertion_process_scope();
 
 	// Add an implicit @* around the statement for the always_comb and
-	// always_latch statements.
+	// always_latch statements. Keep the original source body so the VPI
+	// process root can expose it beneath the generated wrapper.
+      Statement*source_body = st;
       if ((type == IVL_PR_ALWAYS_COMB) || (type == IVL_PR_ALWAYS_LATCH)) {
 	    PEventStatement *tmp = new PEventStatement(true);
 	    tmp->set_line(*st);
@@ -8808,6 +8810,7 @@ PProcess* pform_make_behavior(ivl_process_type_t type, Statement*st,
       }
 
       PProcess*pp = new PProcess(type, st);
+      pp->source_body(source_body);
       pform_mark_generated_verification_process_(pp);
 
 	// If we are in a part of the code where the meta-comment

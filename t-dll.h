@@ -899,6 +899,7 @@ struct ivl_process_s {
       unsigned int analog_flag : 1;
       ivl_scope_t scope_;
       ivl_statement_t stmt_;
+      ivl_statement_t vpi_source_stmt_ = nullptr;
       perm_string file;
       unsigned lineno;
 
@@ -1127,6 +1128,8 @@ struct ivl_statement_s {
       enum ivl_statement_type_e type_;
       unsigned lineno;
       perm_string file;
+      const void*origin_ = nullptr;
+      unsigned vpi_source_begin_wrappers_ = 0;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1336,6 +1339,7 @@ static inline void FILE_NAME(ivl_statement_t stmt, const LineInfo*info)
 {
       stmt->file = info->get_file();
       stmt->lineno = info->get_lineno();
+      stmt->origin_ = info;
 }
 
 static inline void FILE_NAME(ivl_switch_t net, const LineInfo*info)

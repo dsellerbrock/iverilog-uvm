@@ -2727,6 +2727,12 @@ extern "C" ivl_process_type_t ivl_process_source_type(ivl_process_t net)
       return net->source_type_;
 }
 
+extern "C" ivl_statement_t ivl_process_vpi_stmt(ivl_process_t net)
+{
+      assert(net);
+      return net->vpi_source_stmt_;
+}
+
 extern "C" int ivl_process_analog(ivl_process_t net)
 {
       assert(net);
@@ -5349,6 +5355,12 @@ extern "C" ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net)
       assert(net);
       if (net->type_ != IVL_ST_FORLOOP) return 0;
       return net->u_.forloop_.for_scope;
+}
+
+extern "C" unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_begin_wrappers_;
 }
 
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)

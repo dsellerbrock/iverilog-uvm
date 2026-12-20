@@ -55,8 +55,9 @@ class PProcess : public LineInfo {
 
     public:
       PProcess(ivl_process_type_t t, Statement*st)
-      : type_(t), statement_(st), generated_verification_(false),
-        source_static_process_(false), source_type_(IVL_PR_NONE) { }
+      : type_(t), statement_(st), source_body_(nullptr),
+        generated_verification_(false), source_static_process_(false),
+        source_type_(IVL_PR_NONE) { }
 
       virtual ~PProcess() override;
 
@@ -82,6 +83,11 @@ class PProcess : public LineInfo {
       void source_type(ivl_process_type_t t) { source_type_ = t; }
       ivl_process_type_t source_type() const { return source_type_; }
 
+	/* The source statement before generated wrappers such as the
+	   implicit sensitivity control of always_comb/always_latch. */
+      void source_body(Statement*s) { source_body_ = s; }
+      Statement*source_body() const { return source_body_; }
+
       std::map<perm_string,PExpr*> attributes;
 
       virtual void dump(std::ostream&out, unsigned ind) const;
@@ -89,6 +95,7 @@ class PProcess : public LineInfo {
     private:
       ivl_process_type_t type_;
       Statement*statement_;
+      Statement*source_body_;
       bool generated_verification_;
       bool source_static_process_;
       ivl_process_type_t source_type_;
@@ -353,6 +360,10 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       virtual void elaborate_sig(Design*des, NetScope*scope) const override;
       bool contains_detached_fork() const override;
 
+	/* Mark this block as the source body root of a process. */
+      void vpi_source_body(bool flag = true) { vpi_source_body_ = flag; }
+      bool is_vpi_source_body() const { return vpi_source_body_; }
+
       SymbolType symbol_type() const override;
 
     private:
@@ -364,6 +375,7 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool vpi_foreach_scope_ = false;
       bool deferred_assertion_process_scope_ = false;
       bool concurrent_assertion_only_ = false;
+      bool vpi_source_body_ = false;
       ivl_randsequence_block_t randsequence_block_ = IVL_RANDSEQ_BLOCK_NONE;
       bool randsequence_lane_storage_ = false;
       std::vector<PTask*> randsequence_productions_;
