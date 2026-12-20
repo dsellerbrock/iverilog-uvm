@@ -6496,6 +6496,8 @@ class NetESelect  : public NetExpr {
       { delete source_select_; source_select_ = sel; source_select_is_bit_ = is_bit; }
       const NetExpr* source_select() const { return source_select_; }
       bool source_select_is_bit() const { return source_select_is_bit_; }
+      void set_explicit_cast() { explicit_cast_ = true; }
+      bool explicit_cast() const { return explicit_cast_; }
       ivl_select_type_t select_type() const;
 
 	// The type of a bit/part select is the base type of the
@@ -6518,6 +6520,7 @@ class NetESelect  : public NetExpr {
       NetExpr*base_;
       NetExpr*source_select_;
       bool source_select_is_bit_;
+      bool explicit_cast_;
       ivl_select_type_t sel_type_;
 };
 

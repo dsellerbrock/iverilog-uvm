@@ -129,6 +129,7 @@ extern void note_signal_vartype(ivl_signal_t sig, const char*suffix);
 extern void note_net_signal_vartype(ivl_signal_t sig, const char*suffix);
 extern void note_property_vartype(ivl_type_t classtype, unsigned idx);
 extern ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width);
+extern ivl_type_t note_cast_expr_vartype(ivl_type_t type, unsigned width);
 extern void emit_vartypes(void);
 extern int enumeration_is_drawn(ivl_enumtype_t enumtype);
 

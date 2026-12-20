@@ -301,6 +301,8 @@ NetESelect* NetESelect::dup_expr() const
       if (source_select_)
 	    tmp->set_source_select(source_select_->dup_expr(),
 				   source_select_is_bit_);
+      if (explicit_cast_)
+	    tmp->set_explicit_cast();
       tmp->cast_signed(has_sign());
       tmp->set_line(*this);
       tmp->inherit_deferred_type_parameter_stub(*this);

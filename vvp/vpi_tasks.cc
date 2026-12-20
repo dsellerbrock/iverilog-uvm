@@ -1062,7 +1062,8 @@ class __vpiLazyExpr : public __vpiHandle {
 		    vpiHandle*ops, bool alias_operand)
       : type_(type), op_type_(op_type), width_(width), kind_(kind),
 	signed_(signed_flag), decompile_(decompile), nops_(nops), ops_(ops),
-	scope_(vpip_peek_current_scope()), alias_operand_(alias_operand)
+	scope_(vpip_peek_current_scope()), alias_operand_(alias_operand),
+	typespec_slot_(nullptr)
       { thunk_.cptr = 0; }
 
       int get_type_code(void) const override { return type_; }
@@ -1082,6 +1083,8 @@ class __vpiLazyExpr : public __vpiHandle {
       vpiHandle*ops_;
       __vpiScope*scope_;
       bool alias_operand_;
+	/* Resolved in place after parameter labels are bound. */
+      vpiHandle*typespec_slot_;
 	/* The evaluation code; thunk_.cptr is resolved like a jump target. */
       struct vvp_code_s thunk_;
 };
@@ -1172,6 +1175,9 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	    return indexed ? ops_[1] : 0;
 	  case vpiWidthExpr:
 	    return indexed ? ops_[2] : 0;
+	  case vpiTypespec:
+	    return type_ == vpiOperation && op_type_ == vpiCastOp
+		  && typespec_slot_ ? *typespec_slot_ : 0;
 	  default:
 	    return 0;
       }
@@ -1409,9 +1415,16 @@ static void compile_vpi_expr_(char*label, long type, long op_type, long width,
 {
       char k = kind[0] == 'r' || kind[0] == 'o' ? kind[0]
 	    : kind[0] == 'S' ? 's' : 'v';
+      vpiHandle*typespec_slot = nullptr;
+      if ((int)type == vpiOperation && (int)op_type == vpiCastOp
+	  && argc >= 2) {
+	    typespec_slot = &argv[argc - 1];
+	    argc -= 1;
+      }
       __vpiLazyExpr*obj = new __vpiLazyExpr((int)type, (int)op_type,
 					    (unsigned)width, k, kind[0] == 's',
 					    decompile, argc, argv, alias_operand);
+      obj->typespec_slot_ = typespec_slot;
       code_label_lookup(&obj->thunk_, thunk, false, alias_operand);
       compile_vpi_symbol(label, obj);
       free(label);

@@ -513,6 +513,7 @@ typedef struct t_vpi_delay  {
 #define vpiArithLShiftOp  41
 #define vpiArithRShiftOp  42
 #define vpiPowerOp        43
+#define vpiCastOp         67 /* type'() operator */
 /* IEEE 1800-2017 37.52 / 1800-2023 37.54: sequence repetition and
    first_match operators in the property expression graph (#3904). */
 #define vpiConsecutiveRepeatOp 44 /* e[*m:n] */

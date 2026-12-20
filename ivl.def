@@ -92,6 +92,7 @@ ivl_expr_delay_val
 ivl_expr_dvalue
 ivl_expr_enumtype
 ivl_expr_event
+ivl_expr_explicit_cast
 ivl_expr_file
 ivl_expr_lineno
 ivl_expr_name

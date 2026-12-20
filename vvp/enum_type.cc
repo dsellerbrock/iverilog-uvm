@@ -938,8 +938,7 @@ class packed_vartype_resolv_t : public resolv_list_s {
 	    bool missing = false;
 	    vpiHandle spec = parse_vartype(cp, width, missing);
 	    if (missing && !message_flag) return false;
-	    if (spec && !*cp && spec->get_type_code() == vpiStructTypespec
-	        && !vvp_lookup_handle(label())) {
+	    if (spec && !*cp && !vvp_lookup_handle(label())) {
 		  compile_vpi_symbol(label(), spec);
 	    } else {
 		  yyerror("invalid .vartype/packed metadata");

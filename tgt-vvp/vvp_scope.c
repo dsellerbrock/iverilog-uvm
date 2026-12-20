@@ -1058,6 +1058,25 @@ ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
       return type;
 }
 
+/* The declared target type of an explicit cast, for vpiTypespec. */
+ivl_type_t note_cast_expr_vartype(ivl_type_t type, unsigned width)
+{
+      if (!type || !width) return 0;
+      for (unsigned idx = 0; idx < nexpr_vartype_notes; idx += 1)
+	    if (expr_vartype_notes[idx].type == type) return type;
+
+      struct vartype_buf_s buf = {0, 0, 0};
+      if (vartype_spec_(&buf, type, true) != width) {
+	    free(buf.text);
+	    return 0;
+      }
+      expr_vartype_notes = realloc(expr_vartype_notes,
+            (nexpr_vartype_notes + 1) * sizeof(*expr_vartype_notes));
+      expr_vartype_notes[nexpr_vartype_notes++] =
+            (struct expr_vartype_note_s){type, buf.text};
+      return type;
+}
+
 void emit_vartypes(void)
 {
       unsigned idx;

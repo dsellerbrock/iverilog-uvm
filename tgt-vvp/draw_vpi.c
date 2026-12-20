@@ -127,7 +127,7 @@ static int vpi_args_are_lazy_(const char*name)
 /* Annex K object and operator codes used by the lazy argument records. */
 enum {
       LAZY_vpiFuncCall = 19, LAZY_vpiOperation = 39, LAZY_vpiPartSelect = 42,
-      LAZY_vpiSysFuncCall = 56, LAZY_vpiBitSelect = 106,
+      LAZY_vpiSysFuncCall = 56, LAZY_vpiCastOp = 67, LAZY_vpiBitSelect = 106,
       LAZY_vpiIndexedPartSelect = 130
 };
 
@@ -167,12 +167,26 @@ static const struct lazy_op_*lazy_find_op_(const struct lazy_op_*tab, char code)
       return 0;
 }
 
-/* A one-operand select without a base offset only pads or re-signs. */
+/* A one-operand select without a base offset only pads or re-signs.
+   Implicit conversion unary nodes are likewise transparent to source
+   decompilation; neither changes the operand's declared identity. */
 static ivl_expr_t lazy_strip_pad_(ivl_expr_t expr)
 {
-      while (ivl_expr_type(expr) == IVL_EX_SELECT && !ivl_expr_oper2(expr)
-	     && ivl_expr_oper1(expr))
-	    expr = ivl_expr_oper1(expr);
+      for (;;) {
+	    if (ivl_expr_type(expr) == IVL_EX_SELECT && !ivl_expr_oper2(expr)
+		&& ivl_expr_oper1(expr) && !ivl_expr_explicit_cast(expr)) {
+		  expr = ivl_expr_oper1(expr);
+		  continue;
+	    }
+	    if (ivl_expr_type(expr) == IVL_EX_UNARY && ivl_expr_oper1(expr)) {
+		  char op = ivl_expr_opcode(expr);
+		  if (op == '2' || op == 'v' || op == 'r' || op == 'f') {
+			expr = ivl_expr_oper1(expr);
+			continue;
+		  }
+	    }
+	    break;
+      }
       return expr;
 }
 
@@ -307,6 +321,36 @@ static char* lazy_int_const_(long value)
       return strdup(buf);
 }
 
+static const char*lazy_cast_type_name_(ivl_type_t type, char*buf, size_t len)
+{
+      const char*name = type ? ivl_type_typedef_name(type) : 0;
+      int code;
+      if (name && *name) return name;
+      code = type ? ivl_type_typedef_vpi_type(type) : 0;
+      switch (code) {
+	  case vpiByteTypespec: return "byte";
+	  case vpiShortIntTypespec: return "shortint";
+	  case vpiIntTypespec: return "int";
+	  case vpiLongIntTypespec: return "longint";
+	  case vpiIntegerTypespec: return "integer";
+	  case vpiTimeTypespec: return "time";
+	  case vpiRealTypespec: return "real";
+	  case vpiStringTypespec: return "string";
+	  case vpiLogicTypespec:
+	  case vpiBitTypespec:
+	    if (type && ivl_type_packed_dimensions(type) == 1) {
+		  snprintf(buf, len, "%s [%d:%d]",
+			   code == vpiBitTypespec ? "bit" : "logic",
+			   ivl_type_packed_msb(type, 0),
+			   ivl_type_packed_lsb(type, 0));
+		  return buf;
+	    }
+	    return code == vpiBitTypespec ? "bit" : "logic";
+	  default:
+	    return 0;
+      }
+}
+
 /* 37.59 detail 2: decompile with parentheses only where precedence needs
    them and a single space around each binary operator. Returns the
    precedence of EXPR's top operator, or 0 for a shape it cannot write. */
@@ -385,6 +429,22 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    ivl_expr_t src = ivl_expr_select_source(expr);
 	    ivl_signal_t sig;
 	    unsigned wid = ivl_expr_width(expr);
+	    if (ivl_expr_explicit_cast(expr)) {
+		  const char*tname = lazy_cast_type_name_(ivl_expr_net_type(expr),
+							 buf, sizeof buf);
+		  struct lazy_text_ a = {0, 0, 0};
+		  int ap;
+		  if (!tname) return 0;
+		  ap = lazy_decompile_(base, &a, mode);
+		  if (ap) {
+			lazy_puts_(t, tname);
+			lazy_puts_(t, "'(");
+			lazy_puts_(t, a.buf);
+			lazy_puts_(t, ")");
+		  }
+		  free(a.buf);
+		  return ap ? 100 : 0;
+	    }
 	    if (src) {
 		  struct lazy_text_ s = {0, 0, 0};
 		  int sp;
@@ -778,6 +838,18 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    break;
 	  case IVL_EX_SELECT: {
 	    ivl_expr_t src = ivl_expr_select_source(node);
+	    if (ivl_expr_explicit_cast(node)) {
+		  ivl_type_t cast_type = ivl_expr_net_type(node);
+		  type = LAZY_vpiOperation;
+		  op_type = LAZY_vpiCastOp;
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_oper1(node), mode);
+		  if (cast_type
+		      && note_cast_expr_vartype(cast_type, ivl_expr_width(node))) {
+			snprintf(buffer, sizeof buffer, "PT_%p", cast_type);
+			ops[nops++] = strdup(buffer);
+		  }
+		  break;
+	    }
 	    if (src) {
 		  unsigned char sk = ivl_expr_select_source_kind(node);
 		  ops[nops++] = lazy_signal_arg_(ivl_expr_oper1(node), mode);

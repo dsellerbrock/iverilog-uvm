@@ -1204,6 +1204,8 @@ extern ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net);
      a bit-select index and 2 for an indexed part-select base. */
 extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
 extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
+  /* True when this padding select is an explicit source cast. */
+extern int ivl_expr_explicit_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
   /* IVL_EX_PROPERTY */

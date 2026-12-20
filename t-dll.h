@@ -428,6 +428,7 @@ struct ivl_expr_s {
 		  ivl_expr_t base_;
 		  ivl_expr_t src_;
 		  unsigned char src_kind_;
+		  unsigned char explicit_cast_;
 	    } select_;
 
 	    struct {

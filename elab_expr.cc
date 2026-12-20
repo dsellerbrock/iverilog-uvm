@@ -25462,8 +25462,16 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
                     // the signedness pushed down from the main expression.
 		  tmp = cast_to_width(sub, expr_width_, sub->has_sign(), *this);
 	    }
-	    return pad_to_width(tmp, expr_wid, signed_flag_, *this, target_type_);
-      }
+	    NetExpr*cast_result = pad_to_width(tmp, expr_wid, signed_flag_,
+				       *this, target_type_);
+	    if (target_type_ && target_type_->packed()
+		&& (target_type_->base_type() == IVL_VT_BOOL
+		    || target_type_->base_type() == IVL_VT_LOGIC)) {
+		  if (NetESelect*cast_sel = dynamic_cast<NetESelect*>(cast_result))
+			cast_sel->set_explicit_cast();
+	    }
+	    return cast_result;
+	  }
 
       // compile-progress: packed struct and other unhandled cast targets.
       // For packed types, reinterpret the bits directly (no-op at VVP level) --

@@ -1175,7 +1175,10 @@ vpiHandle __vpiArrayVthrA::vpi_handle(int code)
 	          ? array->typespec : nullptr;
 
 	  case vpiIndex:
-	    break;  // Not implemented!
+	    if (address_handle) return address_handle;
+	    if (array && address < array->get_size())
+		  return array->word_handle(address)->vpi_handle(vpiIndex);
+	    break;
 
 	  case vpiLeftRange:
 	    return &array->msb;

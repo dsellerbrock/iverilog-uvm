@@ -812,6 +812,7 @@ void dll_target::expr_select(const NetESelect*net)
       expr_->u_.select_.base_ = base;
       expr_->u_.select_.src_ = src;
       expr_->u_.select_.src_kind_ = src ? (net->source_select_is_bit() ? 1 : 2) : 0;
+      expr_->u_.select_.explicit_cast_ = net->explicit_cast() ? 1 : 0;
 }
 
 void dll_target::expr_sfunc(const NetESFunc*net)

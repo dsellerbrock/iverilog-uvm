@@ -1129,6 +1129,13 @@ extern "C" unsigned char ivl_expr_select_source_kind(ivl_expr_t net)
       return net->u_.select_.src_kind_;
 }
 
+extern "C" int ivl_expr_explicit_cast(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.explicit_cast_ ? 1 : 0;
+}
+
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
 {
       assert(net);
