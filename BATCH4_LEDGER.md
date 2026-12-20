@@ -1,6 +1,6 @@
 # Batch 4: Freebuff compiler fixes
 
-Progress: **48 of 50 verified**.
+Progress: **49 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -66,6 +66,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 46 | #4532 | `b89b4c082` | Support `.triggered` on event task formals | verified; new #4532 paired `-g2017`/`-g2023` legacy and JSON regressions cover plain `.triggered` reads, `wait (x.triggered)` wake and immediate paths, next-time-step reset, and overlapping automatic event activations through event formals; baseline failed both editions with `Class __ivl_event_handle has no property triggered`; focused legacy 27/27 and JSON 24/24 pass including #4532, #4531, #829, #4074, #4314, #4315, and `wait_order`; `ivl_target.h` unchanged; Fast Linux job `156386848448` in run `50681163943` green on fix head `b89b4c082` |
 | 47 | #4533 | `a8f1ff257` | Support `wait_order` through event task formals | verified; new #4533 paired `-g2017`/`-g2023` legacy and JSON regressions cover formal ordering success, out-of-order failure, mixed static and formal operands, immediate single-event state, and overlapping automatic event activations; baseline failed both editions with `wait_order currently requires scalar named-event identifiers`; focused legacy 29/29 and JSON 26/26 pass including #4533, #4532, #4531, #829, #4074, #4314, #4315, and `wait_order`; `ivl_target.h` changed and `ci/check-def-exports.py` passes with 777 exports; Fast Linux job `156398330903` in run `50684804366` green on fix head `a8f1ff257` |
 | 48 | #4535 | `8a171d226` | Support `wait_order` with named-event array elements | verified; new #4535 paired `-g2017`/`-g2023` legacy and JSON regressions cover static event-array ordering success, out-of-order failure, nonzero declared low bounds with dynamic indices, and overlapping automatic event-array activations with failure isolation; baseline failed with `wait_order currently requires scalar named-event identifiers`; focused legacy 21/21 and JSON 18/18 pass including #4535, #4533, #4532, #4531, #4074, and `wait_order`; `ivl_target.h` changed and `ci/check-def-exports.py` passes with 780 exports; Fast Linux job `156411142621` in run `50688854231` green on fix head `8a171d226` |
+| 49 | #4536 | `5f7b86c40` | Support `wait_order` with per-instance class event handles | verified; new #4536 paired `-g2017`/`-g2023` legacy and JSON regressions cover ordered success, out-of-order failure, object-event independence, and mixed class/static operands; baseline failed with `wait_order currently requires scalar named-event identifiers`; focused legacy 23/23 and JSON 20/20 pass including #4536, #4535, #4533, #4532, #4531, #4074, and `wait_order`; `ivl_target.h` changed and `ci/check-def-exports.py` passes with 783 exports; Fast Linux job `156424501211` in run `50693053928` green on fix head `5f7b86c40` |
 
 ## Skipped
 - None yet.
@@ -131,3 +132,5 @@ Fixes #4532
 Fixes #4533
 
 Fixes #4535
+
+Fixes #4536
