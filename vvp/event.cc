@@ -468,8 +468,21 @@ static vvp_context_t recover_automatic_event_context_(vvp_context_t context,
       return resolved;
 }
 
+void waitable_hooks_s::add_event_bridge(vvp_net_t*target,
+					vvp_code_t recipe,
+					__vpiScope*scope)
+{
+      for (event_bridge_s*cur : event_bridges_)
+            if (cur->target == target && cur->recipe == recipe
+		&& cur->scope == scope)
+                  return;
+      event_bridges_.push_back(new event_bridge_s(target, recipe, scope));
+}
+
 void waitable_hooks_s::run_waiting_threads_(vthread_t&threads)
 {
+      vvp_run_event_bridges(this);
+
 	// Run the non-blocking event controls.
       last = &event_ctls;
       for (evctl*cur = event_ctls; cur != 0;) {
@@ -2285,6 +2298,11 @@ vvp_named_event_sa::vvp_named_event_sa(__vpiHandle*h)
 
 vvp_named_event_sa::~vvp_named_event_sa()
 {
+      if (vvp_named_event_sa*owner = queue_owner_(alias_))
+            owner->alias_watchers_.erase(this);
+      for (vvp_named_event_sa*watcher : alias_watchers_)
+            if (watcher->alias_ == nullptr || queue_owner_(watcher->alias_) != this)
+                  watcher->alias_watchers_.erase(this);
       triggered_in_slot.erase(this);
       while (triggered_change_threads_)
             vthread_cancel_event_wait(triggered_change_threads_);
@@ -2311,8 +2329,12 @@ void vvp_named_event_sa::assign(vvp_net_t*dst, vvp_net_t*src)
 	    queue = src;
       if (dfun->queue(dst) == queue)
 	    return;
+      if (vvp_named_event_sa*old_owner = queue_owner_(dfun->alias_))
+            old_owner->alias_watchers_.erase(dfun);
       dfun->detached_ = queue == nullptr;
       dfun->alias_ = queue == dst ? nullptr : queue;
+      if (vvp_named_event_sa*new_owner = queue_owner_(dfun->alias_))
+            new_owner->alias_watchers_.insert(dfun);
       if (dfun->triggered_binding_source_)
 	    dfun->triggered_binding_source_->send_vec4(vvp_vector4_t(), nullptr);
 }
@@ -2450,6 +2472,10 @@ void vvp_named_event_sa::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&bit)
             vthread_schedule_event_waiters(triggered_change_threads_);
             notify_triggered_observers();
       }
+      std::vector<vvp_named_event_sa*> watchers(alias_watchers_.begin(),
+						 alias_watchers_.end());
+      for (vvp_named_event_sa*watcher : watchers)
+	    vvp_run_event_bridges(watcher);
       run_waiting_threads_(threads_);
       vvp_net_t*net = port.ptr();
       net->send_vec4(bit, 0);

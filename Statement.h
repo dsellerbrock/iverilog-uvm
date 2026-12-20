@@ -966,7 +966,8 @@ class PEventStatement  : public Statement {
 
     private:
       NetProc* elaborate_conditional_(Design*des, NetScope*scope,
-				      NetProc*st) const;
+				      NetProc*st,
+				      NetScope*event_owner = nullptr) const;
       NetProc* elaborate_wait_order_(Design*des, NetScope*scope) const;
       bool has_conditional_event_() const;
 

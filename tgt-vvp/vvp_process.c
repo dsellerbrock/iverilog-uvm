@@ -7224,6 +7224,39 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
+      if (strcmp(stmt_name, "$ivl_event_bridge") == 0) {
+	    unsigned nparms = ivl_stmt_parm_count(net);
+	    if (nparms != 3) {
+		  fprintf(stderr, "%s:%u: internal error: malformed "
+		          "conditional-event bridge.\n", ivl_stmt_file(net),
+		          ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    ivl_expr_t raw = ivl_stmt_parm(net, 0);
+	    ivl_expr_t target = ivl_stmt_parm(net, 1);
+	    if (ivl_expr_type(raw) != IVL_EX_EVENT
+		|| ivl_expr_type(target) != IVL_EX_EVENT) {
+		  fprintf(stderr, "%s:%u: internal error: malformed "
+		          "conditional-event bridge event reference.\n",
+		          ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    show_stmt_file_line(net, "Qualified event bridge.");
+	    {
+		  static unsigned int bridge_counter = 0;
+		  unsigned label = bridge_counter++;
+		  fprintf(vvp_out, "    %%event/bridge/recipe Tbridge_%u;\n", label);
+		  fprintf(vvp_out, "    %%event/bridge E_%p, E_%p;\n",
+			  ivl_expr_event(raw), ivl_expr_event(target));
+		  fprintf(vvp_out, "    %%jmp Tbridge_after_%u;\n", label);
+		  fprintf(vvp_out, "Tbridge_%u ;\n", label);
+		  draw_eval_vec4(ivl_stmt_parm(net, 2));
+		  fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  fprintf(vvp_out, "Tbridge_after_%u ;\n", label);
+	    }
+	    return 0;
+      }
+
       if (strcmp(stmt_name, "$ivl_deferred_enqueue") == 0
           || strcmp(stmt_name, "$ivl_deferred_final_enqueue") == 0)
             return show_deferred_assert_enqueue_(net, sscope);

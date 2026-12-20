@@ -22918,6 +22918,35 @@ bool of_EVENT_ISNULL(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+static vvp_code_t pending_event_bridge_recipe = 0;
+static __vpiScope*pending_event_bridge_scope = 0;
+
+bool of_EVENT_BRIDGE_RECIPE(vthread_t thr, vvp_code_t cp)
+{
+      pending_event_bridge_recipe = cp->cptr;
+      pending_event_bridge_scope = thr ? thr->parent_scope : 0;
+      return true;
+}
+
+bool of_EVENT_BRIDGE(vthread_t thr, vvp_code_t cp)
+{
+      vvp_code_t recipe = pending_event_bridge_recipe;
+      __vpiScope*scope = pending_event_bridge_scope;
+      pending_event_bridge_recipe = 0;
+      pending_event_bridge_scope = 0;
+      vvp_net_t*raw = cp->net;
+      if (!raw || !cp->net2 || !recipe)
+            return event_expr_runtime_error_(thr,
+		  "%event/bridge has an invalid event reference");
+
+      waitable_hooks_s*hooks = raw->fun ? raw->fun->as_waitable() : 0;
+      if (!hooks)
+            return event_expr_runtime_error_(thr,
+		  "%event/bridge source is not waitable");
+      hooks->add_event_bridge(cp->net2, recipe, scope);
+      return true;
+}
+
 bool of_EVENT(vthread_t thr, vvp_code_t cp)
 {
       vvp_net_ptr_t ptr (cp->net, 0);
@@ -42243,6 +42272,71 @@ static bool run_event_expr_recipe_(event_expr_observer_s*observer,
       vthread_run_unpin_(waiter);
       release_event_expr_observer_(observer);
       return complete && attached;
+}
+
+static bool run_event_bridge_recipe_(event_bridge_s*bridge,
+                                     vvp_vector4_t&result)
+{
+      event_expr_observer_s observer((vthread_t)0, (vvp_net_t*)0,
+                                     bridge->recipe, vvp_edge_none);
+      observer.refs = 2;
+      vthread_t eval = vthread_new_(bridge->recipe, bridge->scope, false);
+      eval->event_expr_recipe_observer = &observer;
+
+      vthread_t saved_running = running_thread;
+      std::vector<vthread_t> saved_trampoline_stack;
+      saved_trampoline_stack.swap(trampoline_call_stack);
+      vthread_t saved_trampoline_switch = trampoline_switch_to;
+      trampoline_switch_to = 0;
+      int saved_callf_depth = callf_depth;
+      callf_depth = 0;
+      std::vector<__vpiScope*>saved_callf_scopes;
+      saved_callf_scopes.swap(callf_scope_stack);
+
+      vthread_run_pin_(eval);
+      eval->is_scheduled = 1;
+      vthread_run(eval);
+
+      bool complete = eval->event_expr_recipe_complete
+                   && !eval->event_expr_recipe_failed
+                   && !observer.recipe_failed;
+      if (complete)
+            result = eval->event_expr_result;
+
+      running_thread = saved_running;
+      assert(trampoline_switch_to == 0);
+      assert(trampoline_call_stack.empty());
+      trampoline_switch_to = saved_trampoline_switch;
+      trampoline_call_stack.swap(saved_trampoline_stack);
+      callf_depth = saved_callf_depth;
+      callf_scope_stack.swap(saved_callf_scopes);
+
+      bool eval_reaped = eval->reap_pending;
+      eval->event_expr_recipe_observer = 0;
+      release_owned_context_(eval);
+      eval->parent = 0;
+      vthread_run_unpin_(eval);
+      if (!eval_reaped)
+            vthread_reap(eval);
+      return complete;
+}
+
+void vvp_run_event_bridges(waitable_hooks_s*hooks)
+{
+      if (!hooks || hooks->event_bridges_.empty())
+            return;
+      std::vector<event_bridge_s*>bridges = hooks->event_bridges_;
+      for (event_bridge_s*bridge : bridges) {
+            if (!bridge->target || !bridge->target->fun)
+                  continue;
+            vvp_vector4_t value;
+            if (!run_event_bridge_recipe_(bridge, value))
+                  continue;
+            if (value.size() < 1 || value.value(0) != BIT4_1)
+                  continue;
+            vvp_send_vec4(vvp_net_ptr_t(bridge->target, 0),
+                          vvp_vector4_t(1, BIT4_X), 0);
+      }
 }
 
 static bool event_expr_source_occurrence_(vthread_t thr)

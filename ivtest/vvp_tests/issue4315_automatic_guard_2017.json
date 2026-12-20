@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "issue4315_automatic_guard_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4315_automatic_guard"]
+}

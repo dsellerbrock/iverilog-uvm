@@ -7585,3 +7585,7 @@ issue4314_automatic_event_nba_2017 normal,-g2017,-s,top ivltests gold=issue4314_
 issue4314_automatic_event_nba_2023 normal,-g2023,-s,top ivltests gold=issue4314_automatic_event_nba.gold
 issue4314_auto_event_selector_2017 CE,-g2017,-s,issue4314_auto_event_selector ivltests
 issue4314_auto_event_selector_2023 CE,-g2023,-s,issue4314_auto_event_selector ivltests
+issue4315_automatic_qualified_event_nba_2017 normal,-g2017,-s,top ivltests gold=issue4315_automatic_qualified_event_nba.gold
+issue4315_automatic_qualified_event_nba_2023 normal,-g2023,-s,top ivltests gold=issue4315_automatic_qualified_event_nba.gold
+issue4315_automatic_guard_2017 CE,-g2017,-s,issue4315_automatic_guard ivltests
+issue4315_automatic_guard_2023 CE,-g2023,-s,issue4315_automatic_guard ivltests

@@ -34,6 +34,7 @@ class scalar_event_history;
 class vvp_fun_wait_order;
 class vvp_object_t;
 struct waitable_hooks_s;
+struct event_bridge_s;
 
 /* A source update is one signal/object publication and all combinational
    fanout caused by it. Event-cone functors settle once at the boundary;
@@ -50,6 +51,14 @@ extern void vvp_event_enqueue_valid(void*, vvp_context_t,
 extern void vvp_event_enqueue_edge(void*, vvp_context_t, unsigned,
                                   const std::function<void()>&);
 extern bool vvp_event_cone_dispatch_active();
+
+struct event_bridge_s {
+      event_bridge_s(vvp_net_t*t, vvp_code_t r, __vpiScope*s)
+      : target(t), recipe(r), scope(s) { }
+      vvp_net_t*target;
+      vvp_code_t recipe;
+      __vpiScope*scope;
+};
 
 class evctl {
 
@@ -185,12 +194,15 @@ struct waitable_hooks_s {
 
       virtual vthread_t add_waiting_thread(vthread_t thread) = 0;
 
+      void add_event_bridge(vvp_net_t*target, vvp_code_t recipe,
+			    __vpiScope*scope);
       void attach_vif_validity();
       void recv_vif_validity(const vvp_vector4_t&value,
                              vvp_context_t context);
 
       evctl*event_ctls;
       evctl**last;
+      std::vector<event_bridge_s*>event_bridges_;
 
     protected:
       void run_waiting_threads_(vthread_t&threads);
@@ -628,6 +640,7 @@ class vvp_named_event_sa : public vvp_named_event {
       vthread_t threads_;
       vthread_t triggered_change_threads_;
       vthread_t triggered_parked_threads_ = 0;
+      std::set<vvp_named_event_sa*> alias_watchers_;
       vvp_net_t*triggered_binding_source_ = nullptr;
       vvp_net_t*alias_ = nullptr;
       bool detached_ = false;

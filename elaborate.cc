@@ -18512,30 +18512,92 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	    if (conditional_event) {
 		    /* NetAssignNB's event-control representation deliberately
 		     * captures its r-value and l-value addressing when the NBA
-		     * statement executes. Preserve that machinery by feeding it
-		     * a private named event. An always process waits for the full
-		     * conditional event (including false-guard re-wait) and
-		     * triggers the private event only when a leaf qualifies. */
-		  NetEvent*qualified = new NetEvent(scope->local_symbol());
+		     * statement executes. Feed that private named event from a
+		     * persistent synchronous bridge for each qualified leaf. The
+		     * bridge stays subscribed across occurrences, so a second
+		     * qualifying occurrence in the same slot cannot be missed
+		     * while a procedural waiter rearms. */
+		  NetEvent*qualified = new NetEvent(event_owner->local_symbol());
 		  qualified->set_line(*event_);
 		  qualified->local_flag(true);
+		  event_owner->add_event(qualified);
 
-		  NetEvTrig*trigger = new NetEvTrig(qualified);
-		  trigger->set_line(*event_);
-		  NetProc*watch = event_->elaborate_st(des, scope, trigger);
-		  if (!watch) {
-			delete trigger;
-			delete qualified;
-			cerr << get_fileline() << ": unable to elaborate "
-			        "conditional event expression." << endl;
-			des->errors += 1;
-			return 0;
+		  NetBlock*bridges = new NetBlock(NetBlock::SEQU, nullptr);
+		  bridges->set_line(*event_);
+		  for (PEEvent*leaf : event_->event_expressions()) {
+			if (!leaf)
+			      continue;
+			PEEvent raw_event(leaf->type(), leaf->expr());
+			raw_event.set_line(*leaf);
+			PEventStatement raw_wait(&raw_event);
+			raw_wait.set_line(*event_);
+			NetProc*raw_proc = raw_wait.elaborate(des, scope, false,
+							      event_owner);
+			NetEvWait*raw_wait_proc =
+			      dynamic_cast<NetEvWait*>(raw_proc);
+			if (!raw_wait_proc || raw_wait_proc->nevents() == 0) {
+			      cerr << get_fileline() << ": sorry: qualified "
+				   << "intra-assignment event control in an "
+				   << "automatic task is not supported for this "
+				   << "event expression." << endl;
+			      des->errors += 1;
+			      return 0;
+			}
+
+			NetExpr*guard = nullptr;
+			if (PExpr*condition = leaf->condition()) {
+			      unsigned errors_before = des->errors;
+			      guard = elab_and_eval(des, scope, condition, -1);
+			      if (!guard) {
+				    if (des->errors == errors_before) {
+					  cerr << condition->get_fileline()
+					       << ": error: Unable to elaborate "
+					       << "conditional event guard expression."
+					       << endl;
+					  des->errors += 1;
+				    }
+				    return 0;
+			      }
+			      if (guard->expr_width() < 1) {
+				    cerr << condition->get_fileline() << ": error: "
+					 << "Conditional event guard expression has "
+					 << "zero width." << endl;
+				    des->errors += 1;
+				    return 0;
+			      }
+			      guard = condition_reduce(guard);
+			} else {
+			      guard = new NetEConst(verinum(verinum::V1, 1));
+			      guard->set_line(*leaf);
+			}
+
+			for (unsigned idx = 0; idx < raw_wait_proc->nevents();
+			     idx += 1) {
+			      NetEvent*raw_named = raw_wait_proc->event(idx);
+			      vector<NetExpr*> argv;
+			      argv.push_back(new NetEEvent(raw_named));
+			      argv.back()->set_line(*event_);
+			      argv.push_back(new NetEEvent(qualified));
+			      argv.back()->set_line(*event_);
+			      argv.push_back(guard->dup_expr());
+			      argv.back()->set_line(*leaf);
+			      NetSTask*attach = new NetSTask("$ivl_event_bridge",
+						     IVL_SFUNC_AS_TASK_IGNORE,
+						     argv);
+			      attach->set_line(*leaf);
+			      bridges->append(attach);
+			}
+			delete guard;
+			    /* Keep raw_wait_proc alive: it holds the waitref that
+			       protects the generated raw event and probes. */
 		  }
-
-		  scope->add_event(qualified);
-		  NetProcTop*watcher = new NetProcTop(scope, IVL_PR_ALWAYS, watch);
-		  watcher->set_line(*event_);
-		  des->add_process(watcher);
+		  NetProcTop*bridge_init =
+			new NetProcTop(event_owner, IVL_PR_INITIAL, bridges);
+		  bridge_init->set_line(*event_);
+		  bridge_init->attribute(
+			perm_string::literal("_ivl_schedule_init"),
+			verinum(1));
+		  des->add_process(bridge_init);
 
 		  event = new NetEvWait(nullptr);
 		  event->set_line(*event_);
@@ -30509,7 +30571,8 @@ static unique_ptr<NetExpr> prepare_class_property_event_list_concat_(
  * explicit case-inequality test.
  */
 NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
-						 NetProc*enet) const
+						 NetProc*enet,
+						 NetScope*event_owner) const
 {
       std::vector<NetProc*>waiters;
 
@@ -30523,7 +30586,7 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
 	    raw_event.set_line(*event);
 	    PEventStatement raw_wait(&raw_event);
 	    raw_wait.set_line(*this);
-	    NetProc*wait = raw_wait.elaborate(des, scope);
+	    NetProc*wait = raw_wait.elaborate(des, scope, false, event_owner);
 	    if (!wait) {
 		  for (NetProc*item : waiters) delete item;
 		  return nullptr;
@@ -30852,7 +30915,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       }
 
       if (has_conditional_event_())
-	    return elaborate_conditional_(des, scope, enet);
+	    return elaborate_conditional_(des, scope, enet, event_owner);
 
 	/* A sampled call's value changes only at its inferred clock. Keep that
 	   clocked evaluation in a process; synthesizing it as a combinational event

@@ -462,6 +462,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/assign",of_EVENT_ASSIGN,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%event/assign/arr",of_EVENT_ASSIGN_ARR,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%event/assign/null",of_EVENT_ASSIGN_NULL,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
+      { "%event/bridge",of_EVENT_BRIDGE,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%event/bridge/recipe",of_EVENT_BRIDGE_RECIPE,1,{OA_CODE_PTR,OA_NONE,OA_NONE} },
       { "%event/cmp",of_EVENT_CMP,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%event/expr/freeze/v",of_EVENT_EXPR_FREEZE_VEC4,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/o",of_EVENT_EXPR_LOAD_OBJECT,1,{OA_NUMBER,OA_NONE,OA_NONE} },

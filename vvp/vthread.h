@@ -40,6 +40,9 @@
 typedef struct vthread_s* vthread_t;
 typedef struct vvp_code_s*vvp_code_t;
 class __vpiScope;
+struct waitable_hooks_s;
+struct event_bridge_s;
+extern void vvp_run_event_bridges(waitable_hooks_s*hooks);
 
 /* Static virtual-interface function argument staging. Object signal functors
  * use these hooks because queue/darray mutation opcodes can reach the functor
