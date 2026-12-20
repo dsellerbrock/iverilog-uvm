@@ -2167,8 +2167,99 @@ NetAssign_*PEIdent::elaborate_lval_array_(Design *des, NetScope *scope,
 }
 
 static void set_packed_slice_part_(NetAssign_*lv, NetExpr*base,
-				   const NetNet*reg, size_t dims_used,
-				   unsigned long lwid);
+					   const NetNet*reg, size_t dims_used,
+					   unsigned long lwid);
+
+/* The packed suffix of an array-word l-value restricts which bits of the
+ * canonical word are written. A constant suffix contributes its clipped
+ * interval; a run-time selector contributes its enclosing static carrier,
+ * or the whole word when it has no static prefix. */
+static void array_word_lval_footprint_(const NetAssign_*lv, const NetNet*reg,
+				       bool& known, unsigned& msb,
+				       unsigned& lsb, bool& empty)
+{
+      known = true;
+      empty = false;
+      msb = reg->vector_width() - 1;
+      lsb = 0;
+      const NetExpr*base = lv->get_base();
+      if (!base)
+	    return;
+      if (lv->has_part_carrier()) {
+	    uint64_t off = lv->part_carrier_off();
+	    unsigned wid = lv->part_carrier_width();
+	    if (wid == 0 || off >= reg->vector_width()) {
+		  empty = true;
+		  return;
+	    }
+	    uint64_t hi = off + wid - 1;
+	    lsb = static_cast<unsigned>(off);
+	    msb = hi >= reg->vector_width()
+		  ? reg->vector_width() - 1 : static_cast<unsigned>(hi);
+	    return;
+      }
+      if (lv->has_dynamic_part_carrier()) {
+	    known = false;
+	    return;
+      }
+      const NetEConst*bc = dynamic_cast<const NetEConst*>(base);
+      if (!bc || !bc->value().is_defined()) {
+	    known = false;
+	    return;
+      }
+      unsigned long wid = lv->lwidth();
+      if (wid == 0) {
+	    known = false;
+	    return;
+      }
+      verinum_part_select_t overlap = verinum_part_select_overlap(
+		bc->value(), wid, reg->vector_width());
+      if (overlap.width == 0) {
+	    empty = true;
+	    return;
+      }
+      lsb = static_cast<unsigned>(overlap.destination_base);
+      msb = lsb + static_cast<unsigned>(overlap.width) - 1;
+}
+
+static bool array_word_conflicts_(const NetNet*reg, const NetAssign_*lv,
+				  const NetExpr*canon_index,
+				  bool have_prefix,
+				  unsigned prefix_first,
+				  unsigned prefix_count)
+{
+      long wfirst = 0;
+      unsigned long wcount = reg->pin_count();
+      bool word_known = false;
+      const NetEConst*wc = dynamic_cast<const NetEConst*>(canon_index);
+      if (wc && wc->value().is_defined()) {
+	    wfirst = wc->value().as_long();
+	    if (wfirst < 0 || static_cast<unsigned long>(wfirst) >= reg->pin_count())
+		  return false;
+	    wcount = 1;
+	    word_known = true;
+      } else if (have_prefix) {
+	    wfirst = prefix_first;
+	    wcount = prefix_count;
+	    if (wcount == 0)
+		  return false;
+      }
+      if (!word_known)
+	    // A run-time word selector leaves the exact word open inside its
+	    // longest static prefix; conservatively claim every bit there.
+	    return reg->test_part_driven_range(reg->vector_width() - 1, 0,
+					      wfirst, wcount);
+      bool known, empty;
+      unsigned msb, lsb;
+      array_word_lval_footprint_(lv, reg, known, msb, lsb, empty);
+      if (empty)
+	    return false;
+      if (!known) {
+	    msb = reg->vector_width() - 1;
+	    lsb = 0;
+      }
+      return reg->test_part_driven_range(msb, lsb, wfirst, wcount);
+}
 
 NetAssign_* PEIdent::elaborate_lval_net_word_(Design*des,
 					      NetScope*scope,
@@ -2361,44 +2452,6 @@ NetAssign_* PEIdent::elaborate_lval_net_word_(Design*des,
 		 << "canon_index=" << *canon_index << endl;
       }
 
-      if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
-	    ivl_assert(*this, reg->coerced_to_uwire());
-	    const NetEConst*canon_const = dynamic_cast<NetEConst*>(canon_index);
-	    bool overlap = !canon_const;
-	    if (canon_const) {
-		  unsigned hi = reg->vector_width() - 1, lo = 0;
-		  bool empty = false;
-		  if (reg->packed_dims().size() == 1
-		      && name_tail.index.size() == reg->unpacked_dimensions()+1
-		      && name_tail.index.back().sel == index_component_t::SEL_BIT) {
-			NetExpr*bit = elab_and_eval(des, scope,
-						   name_tail.index.back().msb, -1);
-			const NetEConst*bit_const = dynamic_cast<NetEConst*>(bit);
-			if (bit_const && bit_const->value().is_defined()) {
-			      list<long> prefix;
-			      bit = normalize_variable_bit_base(prefix, bit, reg);
-			      eval_expr(bit, -1);
-			      const NetEConst*constant = dynamic_cast<NetEConst*>(bit);
-			      if (constant) {
-				    verinum_part_select_t selected =
-					  verinum_part_select_overlap(constant->value(), 1,
-								      reg->vector_width());
-				    empty = selected.width == 0;
-				    if (!empty) hi = lo = selected.destination_base;
-			      }
-			}
-			delete bit;
-		  }
-		  overlap = !empty && reg->test_part_driven(hi, lo,
-						    canon_const->value().as_long());
-	    }
-	    if (overlap) {
-		  report_mixed_assignment_conflict_("array word");
-		  des->errors += 1;
-		  return 0;
-	     }
-      }
-
       NetAssign_*lv = new NetAssign_(reg);
       lv->set_word(canon_index);
       if (have_array_word_prefix)
@@ -2538,16 +2591,33 @@ NetAssign_* PEIdent::elaborate_lval_net_word_(Design*des,
 	    return 0;
       }
 
+            unsigned suffix_errors = des->errors;
+      bool suffix_ok = true;
       if (use_sel == index_component_t::SEL_BIT)
-	    elaborate_lval_net_bit_(des, scope, lv, need_const_idx, is_force);
+	    suffix_ok = elaborate_lval_net_bit_(des, scope, lv, need_const_idx,
+						is_force, true);
 
       if (use_sel == index_component_t::SEL_PART)
-	    elaborate_lval_net_part_(des, scope, lv, is_force);
+	    suffix_ok = elaborate_lval_net_part_(des, scope, lv, is_force, true);
 
       if (use_sel == index_component_t::SEL_IDX_UP ||
           use_sel == index_component_t::SEL_IDX_DO)
-	    elaborate_lval_net_idx_(des, scope, lv, use_sel,
-				    need_const_idx, is_force);
+	    suffix_ok = elaborate_lval_net_idx_(des, scope, lv, use_sel,
+						need_const_idx, is_force, true);
+
+      if (suffix_ok && des->errors == suffix_errors
+	  && (reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+	    ivl_assert(*this, reg->coerced_to_uwire());
+	    if (array_word_conflicts_(reg, lv, canon_index,
+				      have_array_word_prefix,
+				      array_word_prefix_first,
+				      array_word_prefix_count)) {
+		  report_mixed_assignment_conflict_("array word");
+		  des->errors += 1;
+		  delete lv;
+		  return 0;
+	    }
+      }
 
       return lv;
 }
@@ -2618,7 +2688,8 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 				      NetScope*scope,
 				      NetAssign_*lv,
 				      bool need_const_idx,
-				      bool is_force) const
+				      bool is_force,
+				      bool defer_mixed_check) const
 {
 	// IEEE 1800-2017 11.5.2: a run-time index is legal in ANY packed
 	// dimension, so `t[i][j] = ...' with a variable i is a valid
@@ -2676,7 +2747,7 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 					       all_indices, sel_wid);
 	    if (pbase && sel_wid > 0) {
 		  pbase->set_line(*this);
-		  if ((preg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+		  if ((preg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 			ivl_assert(*this, preg->coerced_to_uwire());
 			report_mixed_assignment_conflict_("bit select");
 			des->errors += 1;
@@ -2810,7 +2881,7 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 			return true;
 		  }
 
-		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 			ivl_assert(*this, reg->coerced_to_uwire());
 			if (reg->test_part_driven(loff+lwid-1, loff)) {
 			      report_mixed_assignment_conflict_("slice");
@@ -2827,7 +2898,7 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 		  mux = normalize_variable_slice_base(prefix_indices, mux,
 						      reg, lwid);
 
-		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 			ivl_assert(*this, reg->coerced_to_uwire());
 			report_mixed_assignment_conflict_("slice");
 			des->errors += 1;
@@ -2876,7 +2947,7 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 		  mux = normalize_variable_bit_base(prefix_indices, mux, reg);
 	    }
 
-	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 		  ivl_assert(*this, reg->coerced_to_uwire());
 		  if (exact_constant_mux) {
 			const NetEConst*canonical =
@@ -2935,7 +3006,7 @@ bool PEIdent::elaborate_lval_net_bit_(Design*des,
 		       << " is out of range." << endl;
 	    }
 
-	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 		  ivl_assert(*this, reg->coerced_to_uwire());
 		  if (reg->test_part_driven(loff, loff)) {
 			report_mixed_assignment_conflict_("bit select");
@@ -3149,7 +3220,8 @@ bool PEIdent::elaborate_lval_darray_part_(Design*des,
 bool PEIdent::elaborate_lval_net_part_(Design*des,
 				       NetScope*scope,
 				       NetAssign_*lv,
-				       bool is_force) const
+				       bool is_force,
+				       bool defer_mixed_check) const
 {
       if (lv->sig()->data_type() == IVL_VT_STRING) {
            cerr << get_fileline() << ": error: Cannot part select assign to a string ('"
@@ -3228,7 +3300,7 @@ bool PEIdent::elaborate_lval_net_part_(Design*des,
 	   comparable with that mask. Check only after sb_to_slice/sb_to_idx
 	   has produced canonical loff/moff. Clip an out-of-range select to
 	   the physical bits it can actually drive. */
-      if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+      if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 	    ivl_assert(*this, reg->coerced_to_uwire());
 	    long driven_lo = std::max<long>(loff, 0);
 	    long driven_hi = std::min<long>(moff,
@@ -3272,7 +3344,8 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
 				      NetAssign_*lv,
 				      index_component_t::ctype_t use_sel,
 				      bool need_const_idx,
-				      bool is_force) const
+				      bool is_force,
+				      bool defer_mixed_check) const
 {
       if (lv->sig()->data_type() == IVL_VT_STRING) {
            cerr << get_fileline() << ": error: Cannot index part select assign to a string ('"
@@ -3420,7 +3493,7 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
 
 	    verinum_part_select_t overlap = verinum_part_select_overlap(
 		  canonical_base->value(), wid, reg->vector_width());
-	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 		  ivl_assert(*this, reg->coerced_to_uwire());
 		  if (overlap.width > 0
 		      && reg->test_part_driven(
@@ -3538,7 +3611,7 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
 			rel_base = reg->sb_to_idx(prefix_indices,lsv) + offset;
 		  }
 		  delete base;
-		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+		  if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 			ivl_assert(*this, reg->coerced_to_uwire());
 			if (reg->test_part_driven(rel_base+wid-1, rel_base)) {
 			      report_mixed_assignment_conflict_("part select");
@@ -3589,7 +3662,7 @@ bool PEIdent::elaborate_lval_net_idx_(Design*des,
 		  des->errors += 1;
 		  return false;
 	    }
-	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force) {
+	    if ((reg->type()==NetNet::UNRESOLVED_WIRE) && !is_force && !defer_mixed_check) {
 		  ivl_assert(*this, reg->coerced_to_uwire());
 		  bool conflict = true;
 		  if (valid_constant_prefix) {

@@ -1146,6 +1146,8 @@ class NetNet  : public NetObj, public PortType {
 	// are the part select of the signal, and the widx is the word
 	// index if this is an unpacked array.
       bool test_part_driven(unsigned msb, unsigned lsb, int widx =0);
+      bool test_part_driven_range(unsigned msb, unsigned lsb,
+				  long wfirst, unsigned long wcount) const;
 
 	// True when this unresolved wire was a variable that became one
 	// because continuous assignments drive it (6.5). Its undriven bits

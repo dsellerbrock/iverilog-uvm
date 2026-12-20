@@ -1382,6 +1382,36 @@ bool NetNet::test_part_driven(unsigned pmsb, unsigned plsb, int widx)
       return false;
 }
 
+bool NetNet::test_part_driven_range(unsigned msb, unsigned lsb,
+				    long wfirst, unsigned long wcount) const
+{
+      if (lref_mask_.empty() || lsb > msb || wcount == 0)
+	    return false;
+      unsigned width = vector_width();
+      if (lsb >= width)
+	    return false;
+      unsigned hi = msb < width - 1 ? msb : width - 1;
+      if (wfirst < 0)
+	    wfirst = 0;
+      unsigned long first = static_cast<unsigned long>(wfirst);
+      unsigned long total = pin_count();
+      if (first >= total)
+	    return false;
+      unsigned long last = first + wcount;
+      if (last < first || last > total)
+	    last = total;
+      for (unsigned long w = first; w < last; ++w) {
+	    unsigned long base = static_cast<unsigned long>(width) * w;
+	    unsigned long end = base + hi;
+	    if (end >= lref_mask_.size())
+		  end = lref_mask_.size() - 1;
+	    for (unsigned long idx = base + lsb; idx <= end; ++idx)
+		  if (lref_mask_[idx])
+			return true;
+      }
+      return false;
+}
+
 /*
  * Test each of the bits in the range, and set them. If any bits are
  * already set then return true.
@@ -1470,15 +1500,15 @@ bool NetNet::test_part_procedurally_driven(unsigned msb, unsigned lsb,
 	    if (lv->is_force_lval()) continue;
 
 	      // A run-time index following a static prefix can only
-	      // claim words in that prefix.
-	    if (lv->has_array_word_prefix()) {
+	      // claim words in that prefix. The packed suffix still limits
+	      // which bits of those words are actually written.
+	    bool have_word_prefix = lv->has_array_word_prefix();
+	    if (have_word_prefix) {
 		  unsigned first = lv->array_word_first();
-		  if (widx >= 0 && (unsigned)widx >= first
-		      && (unsigned)widx - first < lv->array_word_count())
-			return true;
-		  continue;
-	    }
-	    if (const NetExpr*w = lv->word()) {
+		  if (widx < 0 || (unsigned)widx < first
+		      || (unsigned)widx - first >= lv->array_word_count())
+			continue;
+	    } else if (const NetExpr*w = lv->word()) {
 		  const NetEConst*wc = dynamic_cast<const NetEConst*>(w);
 		  if (!wc)
 			return true;
@@ -1504,6 +1534,13 @@ bool NetNet::test_part_procedurally_driven(unsigned msb, unsigned lsb,
 	    }
 
 	    const NetExpr*base = lv->get_base();
+	    if (lv->has_part_carrier()) {
+		  uint64_t cfirst = lv->part_carrier_off();
+		  uint64_t clast = cfirst + lv->part_carrier_width() - 1;
+		  if (clast >= lsb && cfirst <= msb)
+			return true;
+		  continue;
+	    }
 	    if (lv->has_dynamic_part_carrier())
 		  // The selected packed carrier can occupy any signal region.
 		  return true;

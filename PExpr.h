@@ -995,13 +995,16 @@ class PEIdent : public PExpr {
 				      bool*runtime_indexed_slice) const;
       NetAssign_*elaborate_lval_net_word_(Design*, NetScope*, NetNet*,
 					  bool need_const_idx, bool is_force) const;
-      bool elaborate_lval_net_bit_(Design*, NetScope*, NetAssign_*,
-				   bool need_const_idx, bool is_force) const;
+            bool elaborate_lval_net_bit_(Design*, NetScope*, NetAssign_*,
+					   bool need_const_idx, bool is_force,
+					   bool defer_mixed_check = false) const;
       bool elaborate_lval_net_part_(Design*, NetScope*, NetAssign_*,
-				    bool is_force) const;
+					    bool is_force,
+					    bool defer_mixed_check = false) const;
       bool elaborate_lval_net_idx_(Design*, NetScope*, NetAssign_*,
                                    index_component_t::ctype_t,
-				   bool need_const_idx, bool is_force) const;
+					   bool need_const_idx, bool is_force,
+					   bool defer_mixed_check = false) const;
       NetAssign_*elaborate_lval_net_class_member_(Design*, NetScope*,
 						   ivl_type_t root_type,
 						   NetNet*,
