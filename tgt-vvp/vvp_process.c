@@ -4053,18 +4053,16 @@ static int show_stmt_trigger_obj(ivl_statement_t net)
       draw_eval_object(ivl_stmt_evobj_expr(net));
 
       if (is_nb) {
-	    if (ivl_stmt_evobj_is_handle(net)) {
-		  fprintf(stderr,
-			  "%%vvp error: nonblocking trigger through an event formal is unsupported\n");
-		  return 1;
-	    }
 	    ivl_expr_t expr = ivl_stmt_delay_expr(net);
 	    int use_idx = allocate_word();
 	    if (expr)
 		  draw_expr_into_idx(expr, use_idx);
 	    else
 		  fprintf(vvp_out, "    %%ix/load %d, 0, 0;\n", use_idx);
-	    fprintf(vvp_out, "    %%evt/obj/nb %u, %d;\n", slot, use_idx);
+	    if (ivl_stmt_evobj_is_handle(net))
+		  fprintf(vvp_out, "    %%evt/handle/nb %d;\n", use_idx);
+	    else
+		  fprintf(vvp_out, "    %%evt/obj/nb %u, %d;\n", slot, use_idx);
 	    clr_word(use_idx);
       } else {
 	    if (ivl_stmt_evobj_is_handle(net))

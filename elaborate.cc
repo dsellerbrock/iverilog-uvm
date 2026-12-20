@@ -36389,11 +36389,14 @@ NetProc* PNBTrigger::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 	if (sr.net && sr.net->is_event_formal() && sr.path_tail.empty()) {
-	      cerr << get_fileline()
-		   << ": sorry: Nonblocking trigger through an event task formal is not yet supported."
-		   << endl;
-	      des->errors += 1;
-	      return nullptr;
+	      check_package_unit_value(des, *this, scope, sr);
+	      NetESignal*handle = new NetESignal(sr.net);
+	      handle->set_line(*this);
+	      NetExpr*dly = 0;
+	      if (dly_) dly = elab_and_eval(des, scope, dly_, -1);
+	      NetEvTrigObj*trig = new NetEvTrigObj(handle, 0, true, dly, true);
+	      trig->set_line(*this);
+	      return guard_function_background_event_(scope, *this, trig);
 	}
 
       NetEvent*eve = resolve_named_event_member_from_search_(sr);

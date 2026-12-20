@@ -479,6 +479,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%evt/arr",   of_EVT_ARR,    2, {OA_NUMBER, OA_BIT1, OA_NONE} },
       { "%evt/arr/nb",of_EVT_ARR_NB, 3, {OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%evt/handle",of_EVT_HANDLE,0,{OA_NONE,OA_NONE,OA_NONE} },
+      { "%evt/handle/nb",of_EVT_HANDLE_NB,1,{OA_BIT1,OA_NONE,OA_NONE} },
       { "%evt/obj",   of_EVT_OBJ,    1, {OA_NUMBER, OA_NONE, OA_NONE} },
       { "%evt/obj/nb",of_EVT_OBJ_NB, 2, {OA_NUMBER, OA_BIT1, OA_NONE} },
       { "%evtest",   of_EVTEST,   1, {OA_FUNC_PTR, OA_NONE, OA_NONE} },

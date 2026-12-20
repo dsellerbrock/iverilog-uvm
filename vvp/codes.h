@@ -301,6 +301,7 @@ extern bool of_EVENT_CMP(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_ISNULL(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_HANDLE_LOAD(vthread_t thr, vvp_code_t code);
 extern bool of_EVT_HANDLE(vthread_t thr, vvp_code_t code);
+extern bool of_EVT_HANDLE_NB(vthread_t thr, vvp_code_t code);
 extern bool of_EVTEST(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_NB(vthread_t thr, vvp_code_t code);
 extern bool of_FUNCTION_DEFERRED_CHECK(vthread_t thr, vvp_code_t code);

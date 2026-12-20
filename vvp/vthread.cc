@@ -23007,6 +23007,36 @@ bool of_EVT_HANDLE(vthread_t thr, vvp_code_t)
       return true;
 }
 
+/* %evt/handle/nb <delay-word> -- nonblocking trigger of the event value
+ * passed through a task formal. Preserve the activation context of an
+ * automatic named event and schedule port-0 delivery in NBA/Re-NBA. */
+bool of_EVT_HANDLE_NB(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t value;
+      thr->pop_object(value);
+      vvp_event_handle*handle = value.peek<vvp_event_handle>();
+      vvp_net_t*net = handle ? handle->net() : nullptr;
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event)
+	    return event_expr_runtime_error_(thr,
+		  "nonblocking trigger through a null or invalid event task formal");
+
+      vvp_context_t context = nullptr;
+      if (dynamic_cast<vvp_named_event_aa*>(event)) {
+	    if (!handle->context())
+		  return event_expr_runtime_error_(thr,
+			"automatic event task formal has no live activation");
+	    context = handle->context();
+      }
+
+      vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
+      vvp_vector4_t tmp (1, BIT4_X);
+      schedule_assign_vector(vvp_net_ptr_t(net, 0), 0, 0, tmp, delay,
+			     thr->is_reactive_process, 0, context);
+      return true;
+}
+
 /*
  * %evt/obj <slot>
  * Per-instance class event trigger (IEEE 1800-2017 15.5.1: `->obj.ev`).
