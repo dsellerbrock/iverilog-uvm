@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4530_nb_trigger_event_control_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4530_nb_trigger_event_control"
+  ],
+  "output-contains": [
+    "issued e t=5",
+    "e t=5",
+    "issued f t=15",
+    "f t=15",
+    "PASSED"
+  ]
+}

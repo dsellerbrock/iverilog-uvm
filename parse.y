@@ -22370,14 +22370,35 @@ statement_item /* This is roughly statement_item in the LRM */
   | K_NB_TRIGGER event_control hierarchy_identifier ';'
       { PNBTrigger*tmp = pform_new_nb_trigger(@3, 0, *$3, @3.lexical_pos);
 	delete $3;
-	$$ = tmp;
-        yywarn(@1, "sorry: ->> with event control is not currently supported.");
+	if ($2) {
+	      $2->set_statement(tmp);
+	      $2->set_source_event_control();
+	      $$ = $2;
+	} else {
+	      delete tmp;
+	      $$ = 0;
+	}
       }
   | K_NB_TRIGGER K_repeat '(' expression ')' event_control hierarchy_identifier ';'
       { PNBTrigger*tmp = pform_new_nb_trigger(@7, 0, *$7, @7.lexical_pos);
 	delete $7;
-	$$ = tmp;
-        yywarn(@1, "sorry: ->> with repeat event control is not currently supported.");
+	if ($6) {
+	      $6->set_statement(nullptr);
+	      $6->set_source_event_control();
+	      PRepeat*rep = new PRepeat($4, $6);
+	      FILE_NAME(rep, @1);
+	      PBlock*blk = new PBlock(PBlock::BL_SEQ);
+	      FILE_NAME(blk, @1);
+	      std::vector<Statement*> body;
+	      body.push_back(rep);
+	      body.push_back(tmp);
+	      blk->set_statement(body);
+	      $$ = blk;
+	} else {
+	      delete $4;
+	      delete tmp;
+	      $$ = 0;
+	}
       }
 
   | procedural_assertion_statement
