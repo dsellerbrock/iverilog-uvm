@@ -2047,6 +2047,16 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 		    (uint64_t)ivl_expr_uvalue(slot_arg));
 	    return;
       }
+      if (strcmp(ivl_expr_name(expr),
+		 "$ivl_event_method$handle_triggered")==0) {
+	      /* IEEE 1800-2017/2023 15.5.3: read the triggered state of the
+	         named event carried by an event task formal handle. */
+	    ivl_expr_t harg = ivl_expr_parm(expr, 0);
+	    assert(harg);
+	    draw_eval_object(harg);
+	    fprintf(vvp_out, "    %%evtest/handle;\n");
+	    return;
+      }
       if (strcmp(ivl_expr_name(expr),"$ivl_event_method$triggered_arr")==0) {
 	      /* IEEE 1800-2017 15.5.3 / 6.20: read one named-event array
 	         element's triggered-this-time-step state. parm(0) carries

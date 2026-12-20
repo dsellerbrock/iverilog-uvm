@@ -22855,6 +22855,31 @@ bool of_EVTEST(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+/* %evtest/handle -- read the triggered state of the named event carried
+ * by an event task formal handle, including its automatic activation. */
+bool of_EVTEST_HANDLE(vthread_t thr, vvp_code_t)
+{
+      vvp_object_t value;
+      thr->pop_object(value);
+      vvp_event_handle*handle = value.peek<vvp_event_handle>();
+      vvp_net_t*net = handle ? handle->net() : nullptr;
+      vvp_named_event*fun = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      bool trig = false;
+      if (fun) {
+	    if (vvp_named_event_aa*automatic_event =
+			dynamic_cast<vvp_named_event_aa*>(fun))
+		  trig = handle->context()
+			? automatic_event->triggered_now_at_context(handle->context())
+			: automatic_event->triggered_now();
+	    else
+		  trig = fun->triggered_now();
+      }
+      vvp_vector4_t val(1, trig ? BIT4_1 : BIT4_0);
+      thr->push_vec4(val);
+      return true;
+}
+
 /*
  * %event/assign <dst>, <src>  and  %event/assign/null <dst>
  * IEEE 1800-2017/2023 15.5.5: point the destination event variable at the

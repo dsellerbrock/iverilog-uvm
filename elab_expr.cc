@@ -27823,6 +27823,18 @@ unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
 	    return expr_width_;
       }
 
+	    // IEEE 1800-2017/2023 15.5.3: an event task formal carries a named
+	    // event value, so its .triggered property has the one-bit type.
+	    if (gn_system_verilog() && sr.net && sr.net->is_event_formal()
+		&& sr.path_tail.size() == 1
+		&& peek_head_name(sr.path_tail) == perm_string::literal("triggered")
+		&& sr.path_tail.front().index.empty()) {
+		  expr_type_ = IVL_VT_BOOL;
+		  expr_width_ = min_width_ = 1;
+		  signed_flag_ = false;
+		  return expr_width_;
+	    }
+
 	    // IEEE 1800-2017/2023 15.5.3: only a resolved class event's
 	    // .triggered property has the one-bit type. Resolve the event target
 	    // itself so an ordinary class property named "triggered" keeps its
@@ -29918,6 +29930,23 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 	          des->errors += 1;
                   return 0;
             }
+
+	    // IEEE 1800-2017/2023 15.5.3: read the triggered property of the
+	    // named event carried by an event task formal. The runtime handle
+	    // selects the event and its automatic activation.
+	    if (gn_system_verilog() && sr.net->is_event_formal()
+		&& sr.path_tail.size() == 1
+		&& peek_head_name(sr.path_tail) == perm_string::literal("triggered")
+		&& sr.path_tail.front().index.empty()) {
+		  NetESFunc*tmp = new NetESFunc(
+			"$ivl_event_method$handle_triggered",
+			IVL_VT_BOOL, 1, 1);
+		  NetESignal*handle = new NetESignal(sr.net);
+		  handle->set_line(*this);
+		  tmp->parm(0, handle);
+		  tmp->set_line(*this);
+		  return tmp;
+	    }
 
 	    // IEEE 1800-2017/2023 15.5.3: a class event's triggered property
 	    // is queried on the selected object and its event slot. Keep this

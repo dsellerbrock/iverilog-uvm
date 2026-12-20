@@ -33179,6 +33179,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  unsigned slot;
 	      };
 	      std::vector<class_event_wait_target_t> trig_obj_targets;
+	    std::vector<const NetExpr*> trig_handle_targets;
 	    {
 		  std::function<void(const NetExpr*)> collect_trig_events;
 		  collect_trig_events = [&](const NetExpr*e) -> void {
@@ -33213,6 +33214,12 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 					  return;
 				    }
 			      }
+			  if (strcmp(sf->name(),
+				     "$ivl_event_method$handle_triggered") == 0
+			      && sf->nparms() == 1) {
+				    trig_handle_targets.push_back(sf->parm(0));
+				    return;
+			      }
 			      for (unsigned i = 0; i < sf->nparms(); ++i)
 				    collect_trig_events(sf->parm(i));
 			      return;
@@ -33239,7 +33246,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  wait->add_event(tev);
 
 	      if (wait_set == 0 && trig_events.empty()
-		  && trig_obj_targets.empty()) {
+		  && trig_obj_targets.empty() && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_no_event_sources) {
 				cerr << get_fileline() << ": warning: wait expression has no event "
@@ -33257,7 +33264,8 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
       }
 
 	      if (wait_set != 0 && wait_set->size() == 0
-		  && trig_events.empty() && trig_obj_targets.empty()) {
+		  && trig_events.empty() && trig_obj_targets.empty()
+		  && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_empty_event_set) {
 				cerr << get_fileline() << ": warning: wait expression has empty event "
@@ -33490,6 +33498,13 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 			  nonnull, obj_wait, null_wait);
 		    guarded_wait->set_line(*this);
 		    wait_families.push_back(guarded_wait);
+	      }
+
+	      for (const NetExpr*target : trig_handle_targets) {
+		    NetEvWaitObj*handle_wait = new NetEvWaitObj(
+			  target->dup_expr(), 0, true);
+		    handle_wait->set_line(*this);
+		    wait_families.push_back(handle_wait);
 	      }
 
 	      ivl_assert(*this, !wait_families.empty());

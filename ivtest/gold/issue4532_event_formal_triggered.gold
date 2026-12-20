@@ -1,0 +1,13 @@
+read_static 0 t=0
+trig_static t=5
+read_static 1 t=5
+wait_static 1 t=5
+read_static 0 t=6
+trig_auto 2 t=9
+wait_auto 2 t=9
+wait_auto 2 t=9
+trig_auto 1 t=10
+wait_auto 1 t=10
+wait_auto 1 t=10
+PASSED
+./ivltests/issue4532_event_formal_triggered.sv:66: $finish called at 10 (1s)

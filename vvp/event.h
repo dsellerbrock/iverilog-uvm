@@ -671,6 +671,7 @@ class vvp_named_event_aa : public vvp_named_event, public automatic_hooks_s {
 						 vvp_context_t context,
 						 vthread_t&next);
       bool triggered_now(void) const override;
+      bool triggered_now_at_context(vvp_context_t context) const;
       void collect_waiting_threads(std::vector<vthread_t>&threads) const override;
 
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,

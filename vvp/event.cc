@@ -2568,6 +2568,14 @@ bool vvp_named_event_aa::triggered_now(void) const
             && state->last_trigger_time == schedule_simtime();
 }
 
+bool vvp_named_event_aa::triggered_now_at_context(vvp_context_t context) const
+{
+      const named_event_aa_state_s*state = static_cast<const named_event_aa_state_s*>
+            (vvp_get_context_item(context, context_idx_));
+      return state && state->ever_triggered
+            && state->last_trigger_time == schedule_simtime();
+}
+
 vvp_context_t vvp_named_event_aa::capture_context(
       vvp_context_t candidate) const
 {
