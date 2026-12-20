@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4529_explicit_automatic_event_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4529_explicit_automatic_event"
+  ],
+  "output-contains": [
+    "wake 2 at 10",
+    "wake 1 at 20",
+    "nested 4 at 70",
+    "nested 3 at 80",
+    "PASSED"
+  ]
+}

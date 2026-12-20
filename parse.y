@@ -1019,23 +1019,26 @@ static inside_range_t* pform_tolerance_range_(const struct vlltype&loc,
    specified. */
 static LexicalScope::lifetime_t var_lifetime;
 
-/* M4C-10: `automatic event' is a loud, tracked "sorry", not a silent
-   degrade to static behavior and not a bare syntax error. Shared by the
-   block_item_decl and statement_item alternatives that accept an
-   explicit event lifetime, so the diagnostic can't drift between them. */
+/* Explicit automatic named events are supported where the enclosing
+   procedural scope is automatic and therefore owns a per-activation
+   frame. Static scopes cannot provide that frame for event storage yet. */
 static void pform_check_event_lifetime(const struct vlltype&loc,
                                         LexicalScope::lifetime_t lifetime)
 {
       if (lifetime != LexicalScope::AUTOMATIC)
 	    return;
 
-      yyerror(loc, "sorry: automatic named events are not supported. "
-	      "Icarus elaborates a named event once per lexical scope "
-	      "instance (a single compile-time event functor), so it "
-	      "cannot give an automatic event a fresh synchronization "
-	      "identity on every activation as IEEE 1800-2017 6.17/6.21 "
-	      "imply. Use the default lifetime, or spell it out as "
-	      "`static event'.");
+      for (LexicalScope*scope = pform_peek_scope() ; scope ;
+	   scope = scope->parent_scope()) {
+	    if (scope->default_lifetime == LexicalScope::AUTOMATIC)
+		  return;
+	    if (scope->default_lifetime == LexicalScope::STATIC)
+		  break;
+      }
+
+      yyerror(loc, "sorry: automatic named events are not supported "
+	      "inside a static scope. Use an automatic task or block, or "
+	      "the default lifetime.");
 }
 
 /* Array method attributes are syntactically significant (IEEE 1800-2017
@@ -12504,14 +12507,10 @@ block_item_decl
      (+43 shift/reduce conflicts); this shape adds none (measured with
      bison -v: 495/1161 before and after).
 
-     `static' is just an explicit spelling of the (module-inherited)
-     default, so it is accepted unconditionally. `automatic' asks for a
-     new synchronization identity on every activation (IEEE 1800-2017
-     6.17, 6.21): Icarus elaborates a named event exactly once per
-     lexical scope instance -- a single compile-time NetEvent/vvp event
-     functor (see PEvent::elaborate_scope) -- with no per-call storage,
-     so it cannot honor that. Rather than silently degrade to static
-     behavior, say so loudly and fail the compile. */
+     `static' is an explicit spelling of the default lifetime, and
+     `automatic' asks for a fresh synchronization identity on every
+     activation (IEEE 1800-2017 6.17, 6.21). Automatic scopes carry that
+     through to per-activation event storage. */
   | K_const_opt lifetime K_event event_variable_list ';'
       { pform_requires_sv(@2, "Overriding default event lifetime");
 	pform_check_event_lifetime(@2, $2);
