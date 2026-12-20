@@ -5972,6 +5972,9 @@ class NetProcTop  : public LineInfo, public Attrib {
       bool is_generated_verification() const
       { return generated_verification_; }
 
+      void source_type(ivl_process_type_t t) { source_type_ = t; }
+      ivl_process_type_t source_type() const { return source_type_; }
+
 	/* Return true if this process represents combinational logic. */
       bool is_asynchronous() const;
 
@@ -6002,6 +6005,7 @@ class NetProcTop  : public LineInfo, public Attrib {
       NetProc*const statement_;
       Design*synthesized_design_;
       bool generated_verification_ = false;
+      ivl_process_type_t source_type_ = IVL_PR_NONE;
 
       NetScope*scope_;
       friend class Design;

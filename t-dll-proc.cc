@@ -42,6 +42,7 @@ bool dll_target::process(const NetProcTop*net)
       ivl_process_t obj = new struct ivl_process_s();
 
       obj->type_ = net->type();
+      obj->source_type_ = net->source_type();
       obj->analog_flag = 0;
 
       FILE_NAME(obj, net);

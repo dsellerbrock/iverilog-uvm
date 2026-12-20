@@ -729,6 +729,7 @@ extern void compile_seq_decl(char*name);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);
+extern void compile_vpi_process(long type, long subtype);
 extern void compile_vpi_class_defn(char*label, uint64_t is_virtual);
 extern void compile_vpi_class_method(char*name, uint64_t is_task,
 				     uint64_t is_static);

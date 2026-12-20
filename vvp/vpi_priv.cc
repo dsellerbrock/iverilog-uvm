@@ -505,6 +505,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
       static char buf[32];
       switch (code) {
 	  case VPI_IODECL_TYPE: return "vpiIODecl";
+	  case vpiAlways: return "vpiAlways";
+	  case vpiInitial: return "vpiInitial";
+	  case vpiFinal: return "vpiFinal";
+	  case vpiProcess: return "vpiProcess";
 	  case vpiSequenceDecl: return "vpiSequenceDecl";
 	  case VPI_REF_OBJ_TYPE: return "vpiRefObj";
 	  case vpiBegin: return "vpiBegin";

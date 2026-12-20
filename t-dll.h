@@ -895,6 +895,7 @@ struct ivl_parameter_s {
  */
 struct ivl_process_s {
       ivl_process_type_t type_ : 3;
+      ivl_process_type_t source_type_ : 3;
       unsigned int analog_flag : 1;
       ivl_scope_t scope_;
       ivl_statement_t stmt_;

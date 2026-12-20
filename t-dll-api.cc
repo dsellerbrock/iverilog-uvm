@@ -2721,6 +2721,12 @@ extern "C" ivl_process_type_t ivl_process_type(ivl_process_t net)
       return net->type_;
 }
 
+extern "C" ivl_process_type_t ivl_process_source_type(ivl_process_t net)
+{
+      assert(net);
+      return net->source_type_;
+}
+
 extern "C" int ivl_process_analog(ivl_process_t net)
 {
       assert(net);

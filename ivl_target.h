@@ -383,7 +383,8 @@ typedef enum ivl_process_type_e ENUM_UNSIGNED_INT {
       IVL_PR_ALWAYS_COMB  = 3,
       IVL_PR_ALWAYS_FF    = 4,
       IVL_PR_ALWAYS_LATCH = 5,
-      IVL_PR_FINAL        = 2
+      IVL_PR_FINAL        = 2,
+      IVL_PR_NONE         = 6
 } ivl_process_type_t;
 
 /* These are the sorts of reasons a scope may come to be. These types
@@ -2764,6 +2765,7 @@ extern const struct ivl_decl_attr_s* ivl_signal_decl_attr(ivl_signal_t net,
  * attr_val methods return those attributes.
  */
 extern ivl_process_type_t ivl_process_type(ivl_process_t net);
+extern ivl_process_type_t ivl_process_source_type(ivl_process_t net);
 extern int ivl_process_analog(ivl_process_t net);
 
 extern ivl_scope_t ivl_process_scope(ivl_process_t net);

@@ -19,6 +19,7 @@
 
 # include  "vvp_priv.h"
 # include  "vpi_user.h"
+# include  "sv_vpi_user.h"
 # include  <string.h>
 # include  <assert.h>
 # include  <stdlib.h>
@@ -9549,6 +9550,34 @@ int draw_process(ivl_process_t net, void*x)
 
       local_count = 0;
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
+
+	/* Source process declarations are scope-owned VPI objects. Generated
+	   helper and declaration initializer threads have no source kind. */
+      switch (ivl_process_source_type(net)) {
+	  case IVL_PR_INITIAL:
+	    fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiInitial);
+	    break;
+	  case IVL_PR_FINAL:
+	    fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiFinal);
+	    break;
+	  case IVL_PR_ALWAYS:
+	    fprintf(vvp_out, "    .vpi_process %d, %d;\n", vpiAlways, 1);
+	    break;
+	  case IVL_PR_ALWAYS_COMB:
+	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+		    vpiAlways, vpiAlwaysComb);
+	    break;
+	  case IVL_PR_ALWAYS_FF:
+	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+		    vpiAlways, vpiAlwaysFF);
+	    break;
+	  case IVL_PR_ALWAYS_LATCH:
+	    fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+		    vpiAlways, vpiAlwaysLatch);
+	    break;
+	  default:
+	    break;
+      }
 
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */

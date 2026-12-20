@@ -107,6 +107,9 @@ static void delete_sub_scopes(__vpiScope *scope)
 	    }
 	    __vpiScope*lscope = static_cast<__vpiScope*>(item);
 	    switch(item->get_type_code()) {
+		case vpiInitial:
+		case vpiAlways:
+		case vpiFinal:
 		case vpiFunction:
 		case vpiTask:
 		  contexts_delete(lscope);
@@ -1050,6 +1053,53 @@ static vpiHandle make_subset_iterator_(int type_code, const vector<vpiHandle>&ta
       return vpip_make_iterator(mcnt, args, true);
 }
 
+class __vpiSourceProcess : public __vpiHandle {
+    public:
+      __vpiSourceProcess(__vpiScope*scope, int type, int subtype)
+      : scope_(scope), type_(type), subtype_(subtype) { }
+      int get_type_code(void) const override { return type_; }
+
+      int vpi_get(int code) override
+      {
+	    if (code == vpiAutomatic)
+		  return 0;
+	    if (code == vpiAlwaysType)
+		  return type_ == vpiAlways ? subtype_ : vpiUndefined;
+	    return __vpiHandle::vpi_get(code);
+      }
+
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiFullName)
+		  return scope_->vpi_get_str(vpiFullName);
+	    if (code == vpiAlwaysType && type_ == vpiAlways) {
+		  switch (subtype_) {
+		      case 1:
+			return simple_set_rbuf_str("vpiAlways");
+		      case vpiAlwaysComb:
+			return simple_set_rbuf_str("vpiAlwaysComb");
+		      case vpiAlwaysFF:
+			return simple_set_rbuf_str("vpiAlwaysFF");
+		      case vpiAlwaysLatch:
+			return simple_set_rbuf_str("vpiAlwaysLatch");
+		  }
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent)
+		  return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+
+    private:
+      __vpiScope*scope_;
+      int type_;
+      int subtype_;
+};
+
 class __vpiProcess : public __vpiHandle {
     public:
       explicit __vpiProcess(__vpiScope*scope) : scope_(scope) { }
@@ -1144,16 +1194,18 @@ static vpiHandle module_iter(int code, vpiHandle obj)
       }
 
       if (code == vpiProcess) {
-            if (ref->threads.empty()) return 0;
-
+            vector<vpiHandle> items;
+            for (vpiHandle item : ref->intern) {
+                  int type = item->get_type_code();
+                  if (type == vpiInitial || type == vpiAlways || type == vpiFinal)
+                        items.push_back(item);
+            }
+            if (items.empty()) return 0;
             vpiHandle*args = static_cast<vpiHandle*>(
-                  calloc(ref->threads.size(), sizeof(vpiHandle)));
-            unsigned idx = 0;
-            for (set<vthread_t>::const_iterator cur = ref->threads.begin();
-                 cur != ref->threads.end(); ++cur)
-                  args[idx++] = new __vpiProcess(ref);
-
-            return vpip_make_iterator(idx, args, true);
+                  calloc(items.size(), sizeof(vpiHandle)));
+            for (unsigned idx = 0; idx < items.size(); idx += 1)
+                  args[idx] = items[idx];
+            return vpip_make_iterator(items.size(), args, true);
       }
 
       if ((code == VPI_IODECL_TYPE || code == VPI_IODECL_LEGACY)
@@ -6555,6 +6607,36 @@ void compile_scope_defkey(char*key)
 	    compile_errors += 1;
       }
       delete[] key;
+}
+
+void compile_vpi_process(long type, long subtype)
+{
+      __vpiScope*scope = current_scope;
+      bool valid_scope = false;
+      if (scope) {
+	    switch (scope->get_type_code()) {
+		case vpiModule:
+		case vpiInterface:
+		case vpiProgram:
+		case vpiGenScope:
+		  valid_scope = true;
+		  break;
+		default:
+		  break;
+	    }
+      }
+      bool valid_pair = false;
+      if (type == vpiInitial || type == vpiFinal)
+	    valid_pair = subtype == 0;
+      else if (type == vpiAlways)
+	    valid_pair = subtype >= 1 && subtype <= 4;
+      if (!valid_scope || !valid_pair) {
+	    yyerror("invalid .vpi_process record");
+	    compile_errors += 1;
+	    return;
+      }
+      scope->intern.push_back(new __vpiSourceProcess(scope, (int)type,
+						      (int)subtype));
 }
 
 /*

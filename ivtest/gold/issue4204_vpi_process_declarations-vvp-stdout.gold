@@ -1,0 +1,3 @@
+PASS issue4204 VPI process declarations
+ivltests/issue4204_vpi_process_declarations.sv:21: $finish called at 1 (1s)
+FINAL_RAN

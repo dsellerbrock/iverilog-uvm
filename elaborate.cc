@@ -36084,6 +36084,7 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 
       NetProcTop*top=new NetProcTop(scope, type(), cur);
       ivl_assert(*this, top);
+      top->source_type(source_type());
       top->generated_verification(is_generated_verification());
       if (!is_generated_verification()) {
 	    switch (type()) {
