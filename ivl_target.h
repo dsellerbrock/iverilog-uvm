@@ -3185,6 +3185,14 @@ extern ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net);
 /* IVL_ST_WAIT_ORDER only: failure continuation for wait_order's optional else. */
 extern ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net);
+  /* IVL_ST_WAIT_ORDER: ordered operand list. Each item is either a static
+     named event or a dynamic event-formal handle expression. */
+extern unsigned ivl_stmt_wait_order_item_count(ivl_statement_t net);
+extern int ivl_stmt_wait_order_item_is_expr(ivl_statement_t net, unsigned idx);
+extern ivl_event_t ivl_stmt_wait_order_item_event(ivl_statement_t net,
+						  unsigned idx);
+extern ivl_expr_t ivl_stmt_wait_order_item_expr(ivl_statement_t net,
+						 unsigned idx);
   /* IVL_ST_FORLOOP */
 extern ivl_statement_t ivl_stmt_init_stmt(ivl_statement_t net);
   /* IVL_ST_FORLOOP */

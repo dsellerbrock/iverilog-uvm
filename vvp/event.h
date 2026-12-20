@@ -32,6 +32,7 @@
 
 class scalar_event_history;
 class vvp_fun_wait_order;
+class vvp_named_event;
 class vvp_object_t;
 struct waitable_hooks_s;
 struct event_bridge_s;
@@ -484,17 +485,30 @@ class vvp_fun_event_or : public vvp_net_fun_t, public waitable_hooks_s {
 /* Ordered named-event observer used by SystemVerilog wait_order. */
 class vvp_fun_wait_order : public vvp_net_fun_t {
     public:
+      struct dynamic_event_s {
+	    vvp_named_event*event;
+	    vvp_context_t context;
+      };
       explicit vvp_fun_wait_order(unsigned nevents);
       ~vvp_fun_wait_order() override;
       vvp_net_t*&event_ref(unsigned idx) { return events_[idx]; }
+      void set_dynamic_count(unsigned count) { dynamic_count_ = count; }
+      unsigned dynamic_count() const { return dynamic_count_; }
       bool arm(vthread_t thread, vvp_code_t success, vvp_code_t failure,
 	       vvp_code_t&immediate);
+      bool arm_dynamic(vthread_t thread, vvp_code_t success,
+		       vvp_code_t failure,
+		       const std::vector<dynamic_event_s>&events,
+		       vvp_code_t&immediate);
       void trigger(class vvp_named_event*source, vvp_context_t context);
       void cancel_context(vvp_context_t context);
 
     private:
       struct waiter_s {
 	    vthread_t thread;
+	    std::vector<vvp_named_event*> events;
+	    std::vector<vvp_context_t> event_contexts;
+	    std::vector<uint64_t> event_generations;
 	    size_t next;
 	    vvp_context_t context;
 	    uint64_t context_generation;
@@ -510,6 +524,7 @@ class vvp_fun_wait_order : public vvp_net_fun_t {
       std::set<class vvp_named_event*> sources_;
       bool sources_bound_ = false;
       bool registered_ = false;
+      unsigned dynamic_count_ = 0;
       std::vector<waiter_s> waiters_;
 };
 

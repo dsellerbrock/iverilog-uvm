@@ -805,6 +805,7 @@ extern bool of_VIF_NULLCHECK(vthread_t thr, vvp_code_t code);
 extern bool of_VIF_TICKCHG(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_ORDER(vthread_t thr, vvp_code_t code);
+extern bool of_WAIT_ORDER_HANDLE(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_FORK(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_OBSERVED(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_OBSERVED_DISABLE(vthread_t thr, vvp_code_t code);

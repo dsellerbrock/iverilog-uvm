@@ -897,6 +897,9 @@ NetEvWait::~NetEvWait()
 	    }
 	    events_.clear();
       }
+      for (wait_order_item_s&item : wait_order_items_)
+	    delete item.expr;
+      wait_order_items_.clear();
       delete statement_;
       delete failure_statement_;
 }
@@ -920,6 +923,17 @@ void NetEvWait::add_event(NetEvent*tgt)
       tmp->obj = this;
       tmp->next = tgt->wlist_;
       tgt->wlist_ = tmp;
+}
+
+void NetEvWait::add_wait_order_event(NetEvent*tgt)
+{
+      add_event(tgt);
+      wait_order_items_.push_back({tgt, nullptr});
+}
+
+void NetEvWait::add_wait_order_expr(NetExpr*expr)
+{
+      wait_order_items_.push_back({nullptr, expr});
 }
 
 void NetEvWait::replace_event(NetEvent*src, NetEvent*repl)

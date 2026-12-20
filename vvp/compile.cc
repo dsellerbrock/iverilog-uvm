@@ -977,6 +977,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%wait/observed/disable",of_WAIT_OBSERVED_DISABLE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/observed/endpoint",of_WAIT_OBSERVED_ENDPOINT,0,{OA_NONE,OA_NONE, OA_NONE} },
       { "%wait/order",of_WAIT_ORDER,3,{OA_WAIT_ORDER_NET,OA_WAIT_ORDER_CODE,OA_WAIT_ORDER_CODE2} },
+      { "%wait/order/handle",of_WAIT_ORDER_HANDLE,3,{OA_WAIT_ORDER_NET,OA_WAIT_ORDER_CODE,OA_WAIT_ORDER_CODE2} },
       { "%wait/reactive",of_WAIT_REACTIVE,0,{OA_NONE,OA_NONE, OA_NONE} },
       { "%wait/triggered",of_WAIT_TRIGGERED,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%wait/vif/anyedge",of_WAIT_VIF_ANYEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
@@ -3719,7 +3720,7 @@ void compile_code(char*label, char*mnem, comp_operands_t opa)
       vvp_code_t code = codespace_allocate();
       code->opcode = op->opcode;
 
-      if (op->opcode == of_WAIT_ORDER) {
+      if (op->opcode == of_WAIT_ORDER || op->opcode == of_WAIT_ORDER_HANDLE) {
 	    code->wait_order_data = new vvp_wait_order_opcode_data_s;
 	    code->wait_order_data->observer = 0;
 	    code->wait_order_data->branches.opcode = 0;

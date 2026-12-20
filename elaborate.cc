@@ -33774,10 +33774,30 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 	    return nullptr;
       }
 
-      std::vector<NetEvent*>events;
+      struct wait_order_source_t {
+	    NetEvent*event;
+	    NetExpr*expr;
+      };
+      std::vector<wait_order_source_t> sources;
       for (PEEvent*event : expr_) {
 	    const PEIdent*id = event && event->expr()
 		  ? dynamic_cast<const PEIdent*>(event->expr()) : nullptr;
+	    NetExpr*handle = nullptr;
+	    if (id && event->type() == PEEvent::ANYEDGE) {
+		  symbol_search_results sr;
+		  if (symbol_search(id, des, scope, id->path(),
+				    id->lexical_pos(), &sr)
+		      && sr.net && sr.net->is_event_formal()
+		      && sr.path_tail.empty()) {
+			check_package_unit_value(des, *this, scope, sr);
+			handle = new NetESignal(sr.net);
+			handle->set_line(*this);
+		  }
+	    }
+	    if (handle) {
+		  sources.push_back({nullptr, handle});
+		  continue;
+	    }
 	    prepared_event_leaf_t prepared;
 	    unsigned errors_before = des->errors;
 	    if (id)
@@ -33791,7 +33811,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 		  des->errors += 1;
 		  return nullptr;
 	    }
-	    events.push_back(prepared.named_event);
+	    sources.push_back({prepared.named_event, nullptr});
       }
 
       NetProc*success = statement_
@@ -33821,8 +33841,12 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       wait->set_line(*this);
       wait->set_wait_order();
       wait->set_failure_statement(failure);
-      for (NetEvent*event : events)
-	    wait->add_event(event);
+      for (const wait_order_source_t&source : sources) {
+	    if (source.expr)
+		  wait->add_wait_order_expr(source.expr);
+	    else
+		  wait->add_wait_order_event(source.event);
+      }
       return wait;
 }
 

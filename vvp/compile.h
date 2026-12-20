@@ -678,6 +678,7 @@ extern void compile_event(char*label, char*type,
 			  unsigned argc, struct symb_s*argv);
 extern void compile_event_order(char*label, unsigned argc,
 				struct symb_s*argv);
+extern void compile_event_order_dynamic(char*label, unsigned nevents);
 extern void compile_named_event(char*label, char*type, int lifetime_flag=0,
 				bool local_flag=false);
 extern void compile_named_event_array(char*label, char*name,

@@ -5605,6 +5605,42 @@ extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
       return 0;
 }
 
+extern "C" unsigned ivl_stmt_wait_order_item_count(ivl_statement_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      return net->u_.wait_.order_count;
+}
+
+extern "C" int ivl_stmt_wait_order_item_is_expr(ivl_statement_t net,
+					       unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      return net->u_.wait_.order_is_expr[idx];
+}
+
+extern "C" ivl_event_t ivl_stmt_wait_order_item_event(ivl_statement_t net,
+						    unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(! net->u_.wait_.order_is_expr[idx]);
+      return net->u_.wait_.order_events[idx];
+}
+
+extern "C" ivl_expr_t ivl_stmt_wait_order_item_expr(ivl_statement_t net,
+						   unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_expr[idx]);
+      return net->u_.wait_.order_exprs[idx];
+}
+
 extern "C" ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net)
 {
       assert(net);

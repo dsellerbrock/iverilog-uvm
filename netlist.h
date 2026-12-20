@@ -5252,6 +5252,8 @@ class NetEvWait  : public NetProc {
       ~NetEvWait() override;
 
       void add_event(NetEvent*tgt);
+      void add_wait_order_event(NetEvent*tgt);
+      void add_wait_order_expr(NetExpr*expr);
       void replace_event(NetEvent*orig, NetEvent*repl);
       inline void set_t0_trigger() { has_t0_trigger_ = true; };
 
@@ -5270,6 +5272,17 @@ class NetEvWait  : public NetProc {
       { source_event_control_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
+      struct wait_order_item_s {
+	    NetEvent*event;
+	    NetExpr*expr;
+      };
+      unsigned wait_order_item_count() const { return wait_order_items_.size(); }
+      bool wait_order_item_is_expr(unsigned idx) const
+      { return wait_order_items_[idx].expr != nullptr; }
+      const NetEvent*wait_order_item_event(unsigned idx) const
+      { return wait_order_items_[idx].event; }
+      const NetExpr*wait_order_item_expr(unsigned idx) const
+      { return wait_order_items_[idx].expr; }
 
       NetProc*statement();
       const NetProc*statement() const;
@@ -5320,6 +5333,8 @@ class NetEvWait  : public NetProc {
       NetProc*failure_statement_ = nullptr;
 	// Events that I might wait for.
       std::vector<NetEvent*>events_;
+	// Ordered wait_order operands: static events or dynamic handle expressions.
+      std::vector<wait_order_item_s>wait_order_items_;
       bool has_t0_trigger_;
       bool source_wait_ = false;
       bool source_event_control_ = false;

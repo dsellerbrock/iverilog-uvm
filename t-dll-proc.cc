@@ -1583,6 +1583,40 @@ bool dll_target::proc_wait(const NetEvWait*net)
 	    }
       }
 
+	/* Preserve the ordered wait_order operand list, including dynamic
+	   event-formal handle expressions. */
+      if (net->is_wait_order()) {
+	    unsigned order_count = net->wait_order_item_count();
+	    stmt_cur_->u_.wait_.order_count = order_count;
+	    if (order_count > 0) {
+		  stmt_cur_->u_.wait_.order_is_expr = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_events = static_cast<ivl_event_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
+		  stmt_cur_->u_.wait_.order_exprs = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  unsigned static_idx = 0;
+		  for (unsigned idx = 0; idx < order_count; idx += 1) {
+			if (net->wait_order_item_is_expr(idx)) {
+			      stmt_cur_->u_.wait_.order_is_expr[idx] = 1;
+			      const NetExpr*item = net->wait_order_item_expr(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_exprs[idx] = expr_;
+			      expr_ = 0;
+			} else {
+			      if (net->nevents() == 1)
+					stmt_cur_->u_.wait_.order_events[idx] =
+					      stmt_cur_->u_.wait_.event;
+			      else
+					stmt_cur_->u_.wait_.order_events[idx] =
+					      stmt_cur_->u_.wait_.events[static_idx];
+			      static_idx += 1;
+			}
+		  }
+	    }
+      }
+
 	/* The ivl_statement_t for the wait statement is not complete
 	   until we calculate the sub-statement. */
 

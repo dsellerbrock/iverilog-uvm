@@ -1061,6 +1061,9 @@ statement
 	| T_LABEL K_EVENT_ORDER symbols ';'
 		{ compile_event_order($1, $3.cnt, $3.vect); }
 
+	| T_LABEL K_EVENT_ORDER T_NUMBER ';'
+		{ compile_event_order_dynamic($1, $3); }
+
 
   /* Instructions may have a label, and have zero or more
      operands. The meaning of and restrictions on the operands depends

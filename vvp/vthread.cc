@@ -41443,6 +41443,45 @@ bool of_WAIT_ORDER(vthread_t thr, vvp_code_t cp)
       return false;
 }
 
+/* %wait/order/handle <observer>, <success>, <failure>. The operand handles
+ * were pushed in listed order before this instruction. */
+bool of_WAIT_ORDER_HANDLE(vthread_t thr, vvp_code_t cp)
+{
+	  const vvp_wait_order_opcode_data_s*data = cp->wait_order_data;
+	  vvp_fun_wait_order*observer = data && data->observer
+	    ? dynamic_cast<vvp_fun_wait_order*>(data->observer->fun) : nullptr;
+      assert(observer);
+      unsigned count = observer->dynamic_count();
+      if (count == 0)
+	    return event_expr_runtime_error_(thr,
+		  "%wait/order/handle has no operands");
+      std::vector<vvp_object_t> values(count);
+      for (unsigned idx = count; idx > 0; idx -= 1)
+	    thr->pop_object(values[idx - 1]);
+      std::vector<vvp_fun_wait_order::dynamic_event_s> events(count);
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    vvp_event_handle*handle = values[idx].peek<vvp_event_handle>();
+	    vvp_net_t*net = handle ? handle->net() : nullptr;
+	    vvp_named_event*event = net && net->fun
+		  ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+	    if (!event) {
+		  fprintf(stderr,
+			  "runtime error: wait_order operand is not a named event\n");
+		  thr->pc = data->branches.cptr2;
+		  return true;
+	    }
+	    events[idx] = {event, handle->context()};
+      }
+      vvp_code_t immediate = nullptr;
+      if (observer->arm_dynamic(thr, data->branches.cptr,
+				data->branches.cptr2, events, immediate)) {
+	    thr->pc = immediate;
+	    return true;
+      }
+      thr->in_region_drain = 0;
+      return false;
+}
+
 bool of_WAIT_TRIGGERED(vthread_t thr, vvp_code_t cp)
 {
       assert(!thr->waiting_for_event);

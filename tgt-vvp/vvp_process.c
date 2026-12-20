@@ -4972,23 +4972,52 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
       unsigned done_label = local_count++;
       unsigned monitor = monitor_count++;
       unsigned count = ivl_stmt_nevent(net);
+      unsigned item_count = ivl_stmt_wait_order_item_count(net);
       int rc = 0;
 
-      if (count == 0) {
+      int has_dynamic = 0;
+      for (unsigned idx = 0; idx < item_count; idx += 1)
+	    if (ivl_stmt_wait_order_item_is_expr(net, idx))
+	      has_dynamic = 1;
+
+      if (!has_dynamic && count == 0) {
 	    fprintf(stderr, "%s:%u: internal error: wait_order has no events.\n",
+		    ivl_stmt_file(net), ivl_stmt_lineno(net));
+	    return 1;
+      }
+      if (has_dynamic && item_count == 0) {
+	    fprintf(stderr, "%s:%u: internal error: wait_order has no operands.\n",
 		    ivl_stmt_file(net), ivl_stmt_lineno(net));
 	    return 1;
       }
 
       show_stmt_file_line(net, "wait_order statement.");
-      fprintf(vvp_out, "Ewaitorder_%u .event/order", monitor);
-      for (unsigned idx = 0; idx < count; idx += 1)
-	    fprintf(vvp_out, " E_%p%s", ivl_stmt_events(net, idx),
-		    idx + 1 == count ? ";\n" : ",");
+      if (has_dynamic) {
+	    fprintf(vvp_out, "Ewaitorder_%u .event/order %u;\n",
+		    monitor, item_count);
+	    for (unsigned idx = 0; idx < item_count; idx += 1) {
+		  if (ivl_stmt_wait_order_item_is_expr(net, idx)) {
+			draw_eval_object(ivl_stmt_wait_order_item_expr(net, idx));
+		  } else {
+			fprintf(vvp_out, "    %%event/handle/load E_%p;\n",
+				ivl_stmt_wait_order_item_event(net, idx));
+		  }
+	    }
+	    fprintf(vvp_out,
+		    "    %%wait/order/handle Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
+		    monitor, thread_count, success_label,
+		    thread_count, failure_label);
+      } else {
+	    fprintf(vvp_out, "Ewaitorder_%u .event/order", monitor);
+	    for (unsigned idx = 0; idx < count; idx += 1)
+		  fprintf(vvp_out, " E_%p%s", ivl_stmt_events(net, idx),
+			  idx + 1 == count ? ";\n" : ",");
 
-      fprintf(vvp_out, "    %%wait/order Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
-	      monitor, thread_count, success_label,
-	      thread_count, failure_label);
+	    fprintf(vvp_out,
+		    "    %%wait/order Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
+		    monitor, thread_count, success_label,
+		    thread_count, failure_label);
+      }
       fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done_label);
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, success_label);
       rc += show_statement(ivl_stmt_sub_stmt(net), sscope);
