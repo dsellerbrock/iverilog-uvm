@@ -950,6 +950,11 @@ class NetNet  : public NetObj, public PortType {
 
       inline const ivl_type_s* net_type(void) const { return net_type_; }
       void set_net_type(ivl_type_t type);
+	/* Resolved fixed-array declaration type, retained separately from the
+	 * flattened storage type for VPI typespec metadata. */
+      ivl_type_t declared_array_type() const { return declared_array_type_; }
+      void set_declared_array_type(ivl_type_t type)
+      { declared_array_type_ = type; }
 
       /* Interface ports are represented as class-typed handle variables for
        * simulation.  Elaboration nevertheless knows the concrete interface
@@ -1243,6 +1248,7 @@ class NetNet  : public NetObj, public PortType {
       bool interconnect_value_referenced_ = false;
       bool interconnect_reference_diagnosed_ = false;
       netuarray_t *array_type_ = nullptr;
+      ivl_type_t declared_array_type_ = nullptr;
       ivl_discipline_t discipline_;
 
         // Whether the net is variable declared with the const keyword.

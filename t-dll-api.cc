@@ -5696,6 +5696,33 @@ extern "C" ivl_type_t ivl_type_element(ivl_type_t net)
       return 0;
 }
 
+extern "C" ivl_type_t ivl_signal_declared_array_type(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->declared_array_type();
+}
+
+extern "C" unsigned ivl_type_static_array_dimensions(ivl_type_t net)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      return array ? array->static_dimensions().size() : 0;
+}
+
+extern "C" int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_msb();
+}
+
+extern "C" int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_lsb();
+}
+
 extern "C" ivl_type_t ivl_type_assoc_index(ivl_type_t net)
 {
       const netqueue_t*queue_type = dynamic_cast<const netqueue_t*>(net);

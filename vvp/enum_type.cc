@@ -269,9 +269,9 @@ void enum_delete(vpiHandle item)
  */
 struct __vpiVectorTypespec : public __vpiHandle {
       __vpiVectorTypespec(int code, int left, int right, bool signed_flag,
-			  vpiHandle element = 0)
+			  vpiHandle element = 0, bool scalar = false)
       : code_(code), left_(left), right_(right), signed_(signed_flag),
-	element_(element) { }
+	element_(element), scalar_(scalar) { }
       int get_type_code(void) const override { return code_; }
       char* vpi_get_str(int code) override
       { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
@@ -298,6 +298,8 @@ struct __vpiVectorTypespec : public __vpiHandle {
 		case vpiLeftRange: return left_;
 		case vpiRightRange: return right_;
 		case vpiSigned: return signed_;
+		case vpiScalar: return scalar_ ? 1 : 0;
+		case vpiVector: return scalar_ ? 0 : 1;
 		default: return 0;
 	    }
       }
@@ -306,6 +308,7 @@ struct __vpiVectorTypespec : public __vpiHandle {
       int code_, left_, right_;
       bool signed_;
       vpiHandle element_;
+      bool scalar_;
 };
 
 class __vpiBuiltinTypespec : public __vpiHandle {
@@ -356,6 +359,71 @@ struct __vpiTypespecMember : public __vpiHandle {
       unsigned width = 0;
       vpiHandle typespec = 0;
 };
+
+class __vpiArrayTypespec : public __vpiHandle {
+    public:
+      __vpiArrayTypespec(int left, int right, vpiHandle element)
+      : left_(left), right_(right), element_(element) { }
+      int get_type_code(void) const override { return vpiArrayTypespec; }
+      int vpi_get(int code) override
+      {
+	    switch (code) {
+		case vpiArrayType: return vpiStaticArray;
+		case vpiLeftRange: return left_;
+		case vpiRightRange: return right_;
+		case vpiSize: return abs(left_ - right_) + 1;
+		default: return 0;
+	    }
+      }
+      char* vpi_get_str(int code) override
+      { (void)code; return 0; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiLeftRange) return new __vpiDecConst(left_);
+	    if (code == vpiRightRange) return new __vpiDecConst(right_);
+	    if (code == vpiElemTypespec) return element_;
+	    return 0;
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code != vpiRange) return 0;
+	    std::vector<vpiHandle> ranges;
+	    const __vpiArrayTypespec*node = this;
+	    while (node) {
+		  ranges.push_back(vpip_make_range(node->left_, node->right_));
+		  node = dynamic_cast<const __vpiArrayTypespec*>(node->element_);
+	    }
+	    vpiHandle*args = static_cast<vpiHandle*>(
+		  calloc(ranges.size(), sizeof(vpiHandle)));
+	    for (size_t idx = 0; idx < ranges.size(); idx += 1)
+		  args[idx] = ranges[idx];
+	    return vpip_make_iterator(ranges.size(), args, true);
+      }
+      vpiHandle element_handle() const { return element_; }
+      unsigned long long dimension_size() const
+      { return static_cast<unsigned long long>(llabs(
+	      static_cast<long long>(left_) - right_)) + 1; }
+    private:
+      int left_, right_;
+      vpiHandle element_;
+};
+
+static bool array_typespec_dimensions_(vpiHandle spec,
+				       unsigned long long*product,
+				       unsigned*dims)
+{
+      *product = 1;
+      *dims = 0;
+      __vpiArrayTypespec*node = dynamic_cast<__vpiArrayTypespec*>(spec);
+      while (node) {
+	    unsigned long long size = node->dimension_size();
+	    if (!size || *product > ~0ULL / size) return false;
+	    *product *= size;
+	    *dims += 1;
+	    node = dynamic_cast<__vpiArrayTypespec*>(node->element_handle());
+      }
+      return *dims > 0;
+}
 
 struct __vpiStructTypespec : public __vpiHandle {
       explicit __vpiStructTypespec(int code) : code_(code) { }
@@ -566,6 +634,11 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		++cp;
 		bool signed_flag = *cp == 's';
 		if (signed_flag) ++cp;
+		if (*cp == '*') {
+		      ++cp;
+		      width = 1;
+		      return new __vpiVectorTypespec(code, 0, 0, signed_flag, 0, true);
+		}
 		std::vector<std::pair<int, int> > ranges;
 		do {
 		      long long left = strtoll(cp, &end, 10);
@@ -639,6 +712,40 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		if (!enum_type || enum_type->width != size) return 0;
 		width = size;
 		return enum_type;
+	  }
+	  case 'R': {
+		++cp;
+		std::vector<std::pair<int, int> > dims;
+		do {
+		      long long left = strtoll(cp, &end, 10);
+		      if (end == cp || *end != ':' || left < INT_MIN || left > INT_MAX)
+			    return 0;
+		      cp = end + 1;
+		      long long right = strtoll(cp, &end, 10);
+		      if (end == cp || right < INT_MIN || right > INT_MAX)
+			    return 0;
+		      cp = end;
+		      dims.push_back(std::make_pair(static_cast<int>(left),
+						    static_cast<int>(right)));
+		} while (*cp == '|' && ++cp);
+		if (dims.empty() || *cp != ';') return 0;
+		++cp;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		unsigned long long total = 1;
+		for (const auto& dim : dims) {
+		      unsigned long long size = static_cast<unsigned long long>(llabs(
+			    static_cast<long long>(dim.first) - dim.second)) + 1;
+		      if (total > ~0ULL / size) return 0;
+		      total *= size;
+		}
+		vpiHandle node = elem;
+		for (size_t idx = dims.size(); idx-- > 0; )
+		      node = new __vpiArrayTypespec(dims[idx].first, dims[idx].second,
+						    node);
+		width = elem_width;
+		return node;
 	  }
 	  case 'S':
 	  case 'U': {
@@ -744,6 +851,20 @@ class vartype_resolv_t : public resolv_list_s {
 		      (spec->get_type_code() == vpiEnumTypespec ||
 		       spec->get_type_code() == vpiStructTypespec));
 	    if (((!sig && !array && !darray) || missing) && !message_flag) return false;
+	    if (spec && spec->get_type_code() == vpiArrayTypespec) {
+		  unsigned long long product = 0;
+		  unsigned dims = 0;
+		  if (!array || *cp ||
+		      !array_typespec_dimensions_(spec, &product, &dims) ||
+		      product != array->get_size() ||
+		      width != static_cast<unsigned>(array->get_word_size())) {
+			yyerror("invalid .vartype metadata");
+			compile_errors += 1;
+			return true;
+		  }
+		  array->array_typespec = spec;
+		  return true;
+	    }
 	    if ((!sig && !array && !darray) || !spec || *cp ||
 	        !(signal_width_matches || packed_aggregate_width_matches ||
 	          (array && width == static_cast<unsigned>(array->get_word_size())) ||

@@ -4803,6 +4803,22 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	// unpacked_dimensions are empty this will just return the base type.
       type = elaborate_array_type(des, scope, *this, type, unpacked_);
 
+	// Preserve the resolved direct fixed-array declaration for VPI
+	// typespec metadata before the storage dimensions are flattened.
+      ivl_type_t declared_fixed_array = nullptr;
+      if (const netuarray_t* fixed_root = dynamic_cast<const netuarray_t*>(type)) {
+	    ivl_type_t leaf = fixed_root;
+	    while (const netuarray_t* inner =
+		 dynamic_cast<const netuarray_t*>(leaf))
+		  leaf = inner->element_type();
+	    if (const netvector_t* atom = dynamic_cast<const netvector_t*>(leaf)) {
+		  if ((atom->base_type() == IVL_VT_LOGIC
+		       || atom->base_type() == IVL_VT_BOOL)
+		      && atom->packed_width() > 0)
+			declared_fixed_array = fixed_root;
+	    }
+      }
+
       netranges_t unpacked_dimensions;
 	// If this is an unpacked array extract the base type and unpacked
 	// dimensions as these are separate properties of the NetNet.
@@ -4844,6 +4860,8 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	    sig->lexical_pos(lexical_pos_);
       }
       sig->set_event_formal(is_event_formal_);
+      if (declared_fixed_array)
+	    sig->set_declared_array_type(declared_fixed_array);
 	/* The typedef aliases of the declared type (37.25 detail 1). */
       sig->set_typedef_aliases(typedef_alias_names(data_type(),
             type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));

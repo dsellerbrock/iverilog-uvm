@@ -820,6 +820,11 @@ static int vartype_atom_kind_(ivl_type_t type)
 
 void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
+      ivl_type_t declared_array = ivl_signal_declared_array_type(sig);
+      if (declared_array) {
+	    note_signal_vartype_rec_(sig, declared_array, suffix);
+	    return;
+      }
       ivl_type_t type = ivl_signal_net_type(sig);
       if (ivl_signal_dimensions(sig) == 0 && type &&
           (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
@@ -908,6 +913,26 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 				 bool allow_atom)
 {
       char tmp[64];
+      unsigned array_dims = ivl_type_static_array_dimensions(type);
+      if (array_dims > 0) {
+	    vartype_put_(buf, "R");
+	    ivl_type_t cur = type;
+	    bool first = true;
+	    while ((array_dims = ivl_type_static_array_dimensions(cur)) > 0) {
+		  for (unsigned idx = 0; idx < array_dims; idx += 1) {
+			if (!first) vartype_put_(buf, "|");
+			snprintf(tmp, sizeof tmp, "%d:%d",
+				 ivl_type_static_array_dim_msb(cur, idx),
+				 ivl_type_static_array_dim_lsb(cur, idx));
+			vartype_put_(buf, tmp);
+			first = false;
+		  }
+		  cur = ivl_type_element(cur);
+		  if (!cur) return 0;
+	    }
+	    vartype_put_(buf, ";");
+	    return vartype_spec_(buf, cur, true);
+      }
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
 
@@ -996,7 +1021,7 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
       if (ivl_type_signed(type)) vartype_put_(buf, "s");
       { unsigned dims = ivl_type_packed_dimensions(type);
 	if (dims == 0) {
-	      vartype_put_(buf, "0:0");
+	      vartype_put_(buf, "*");
 	} else {
 	      for (unsigned idx = 0; idx < dims; idx += 1) {
 		    if (idx) vartype_put_(buf, "|");
@@ -1702,6 +1727,8 @@ static void draw_net_in_scope(ivl_signal_t sig)
 
       if (ivl_signal_dimensions(sig) > 0)
 	    note_array_signal_emitted_(sig);
+      if (ivl_signal_dimensions(sig) > 0 && ivl_signal_declared_array_type(sig))
+	    note_signal_vartype(sig, "");
 
       switch (ivl_signal_data_type(sig)) {
 	  case IVL_VT_BOOL:

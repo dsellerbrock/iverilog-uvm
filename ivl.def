@@ -473,6 +473,7 @@ ivl_signal_declared_net_type
 ivl_signal_lsb
 ivl_signal_msb
 ivl_signal_name
+ivl_signal_declared_array_type
 ivl_signal_net_type
 ivl_signal_nex
 ivl_signal_npath
@@ -610,6 +611,9 @@ ivl_type_is_tagged_union
 ivl_type_is_union
 ivl_type_name
 ivl_type_packed_dimensions
+ivl_type_static_array_dim_msb
+ivl_type_static_array_dim_lsb
+ivl_type_static_array_dimensions
 ivl_type_packed_lsb
 ivl_type_packed_msb
 ivl_type_packed_width

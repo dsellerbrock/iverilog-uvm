@@ -3300,6 +3300,14 @@ extern unsigned ivl_switch_lineno(ivl_switch_t net);
  */
 extern ivl_variable_type_t ivl_type_base(ivl_type_t net);
 extern ivl_type_t ivl_type_element(ivl_type_t net);
+/* Saved fixed-array declaration type of a signal, or NULL when the signal
+ * has no direct fixed unpacked-array declaration metadata. */
+extern ivl_type_t ivl_signal_declared_array_type(ivl_signal_t net);
+/* Ranges of one static unpacked-array type node (IEEE 1800-2017 37.17,
+ * 1800-2023 37.17). ivl_type_element() returns the next node or leaf. */
+extern unsigned ivl_type_static_array_dimensions(ivl_type_t net);
+extern int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim);
+extern int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim);
 extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);

@@ -767,6 +767,9 @@ char* __vpiArray::vpi_get_str(int code)
 vpiHandle __vpiArray::vpi_handle(int code)
 {
       switch (code) {
+          case vpiTypespec:
+            return array_typespec;
+
           case vpiLeftRange:
             if (is_interconnect_) return &interconnect_left_;
             if (swap_addr) return &last_addr;
