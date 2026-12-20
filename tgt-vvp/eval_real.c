@@ -798,14 +798,29 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 	    }
       }
 
-	/* ++/-- on a real element of a class-property associative array. */
-      if (ivl_expr_type(e) == IVL_EX_PROPERTY && property_is_assoc_indexed_expr_(e)) {
-	    ivl_type_t aa_type = property_expr_type_(e);
+	/* ++/-- on a real element of a class-property associative array.
+	   A direct property carries its key in oper1; a chained owner
+	   such as a.next.rm[k] arrives as SELECT(PROPERTY(a.next.rm), k). */
+      ivl_expr_t prop = 0;
+      ivl_expr_t key = 0;
+      if (ivl_expr_type(e) == IVL_EX_PROPERTY
+          && property_is_assoc_indexed_expr_(e)) {
+	    prop = e;
+	    key = ivl_expr_oper1(e);
+      } else if (ivl_expr_type(e) == IVL_EX_SELECT
+                 && ivl_expr_oper1(e) && ivl_expr_oper2(e)
+                 && ivl_expr_type(ivl_expr_oper1(e)) == IVL_EX_PROPERTY
+                 && !property_is_assoc_indexed_expr_(ivl_expr_oper1(e))
+                 && property_assoc_container_type_(ivl_expr_oper1(e)) != 0) {
+	    prop = ivl_expr_oper1(e);
+	    key = ivl_expr_oper2(e);
+      }
+      if (prop) {
+	    ivl_type_t aa_type = property_expr_type_(prop);
 	    ivl_type_t aa_elem = aa_type ? ivl_type_element(aa_type) : 0;
-	    ivl_expr_t key = ivl_expr_oper1(e);
-	    ivl_signal_t rsig = ivl_expr_signal(e);
-	    ivl_expr_t rbase = ivl_expr_oper2(e);
-	    unsigned pidx = ivl_expr_property_idx(e);
+	    ivl_signal_t rsig = ivl_expr_signal(prop);
+	    ivl_expr_t rbase = ivl_expr_oper2(prop);
+	    unsigned pidx = ivl_expr_property_idx(prop);
 	    if (aa_elem && key && pidx != (unsigned)-1 && (rsig || rbase)) {
 		  bool aa_shortreal = ivl_type_is_shortreal(aa_elem);
 		  bool obj_key = expr_is_object_assoc_key_(key);

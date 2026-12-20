@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3996_class_property_assoc_incdec.sv:71: $finish called at 0 (1ps)
