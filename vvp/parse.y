@@ -136,7 +136,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_INST_ARRAY
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
-%token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
+%token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_ALIAS_STMT K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
 %token K_VPI_FORCE_CONN K_VPI_FORCE_OPERAND
 %token K_VPI_PLA_OUTPUT
 %token K_VPI_PLA_INPUT
@@ -978,6 +978,12 @@ statement
 	  T_NUMBER ',' T_NUMBER ',' T_STRING argument_opt ';'
 		{ compile_vpi_contassign($1, $3, $5, $7, $9, $11, $13,
 					 $14.argc, $14.argv); }
+
+  /* A net alias statement (IEEE 1800-2017 37.74, 2023 37.76): file index,
+     vpiLineNo, then the ordered whole-net operand labels; the final
+     operand is the common RHS for each preceding LHS. */
+	| T_LABEL K_VPI_ALIAS_STMT T_NUMBER ',' T_NUMBER ',' symbols ';'
+		{ compile_vpi_alias_stmt($1, $3, $5, $7.cnt, $7.vect); }
 
   /* The default expression of a value parameter (IEEE 1800-2023 37.28
      detail 3), when it is not simply the parameter's value. */

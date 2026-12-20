@@ -206,6 +206,7 @@ typedef struct ivl_signal_s   *ivl_signal_t;
 typedef struct ivl_port_info_s*ivl_port_info_t;
 typedef struct ivl_switch_s   *ivl_switch_t;
 typedef struct ivl_contassign_s*ivl_contassign_t;
+typedef struct ivl_alias_stmt_s*ivl_alias_stmt_t;
 typedef struct ivl_defparam_s*ivl_defparam_t;
 typedef struct ivl_tchk_s     *ivl_tchk_t;
 typedef struct ivl_memory_s   *ivl_memory_t; //XXXX __attribute__((deprecated));
@@ -2503,6 +2504,28 @@ extern unsigned         ivl_contassign_delays(ivl_contassign_t net);
 extern ivl_expr_t       ivl_contassign_delay(ivl_contassign_t net, unsigned idx);
 extern const char*      ivl_contassign_file(ivl_contassign_t net);
 extern unsigned         ivl_contassign_lineno(ivl_contassign_t net);
+
+/* NET ALIAS STATEMENTS (IEEE 1800-2017 37.74, 2023 37.76)
+ *
+ * ivl_scope_alias_stmts
+ * ivl_scope_alias_stmt
+ *    Whole-net alias statements of a scope, with the ordered declared
+ *    operands as written; the final operand is the common RHS.
+ *
+ * ivl_alias_stmt_operands
+ * ivl_alias_stmt_operand
+ *    The ordered whole-net operands.
+ *
+ * ivl_alias_stmt_file
+ * ivl_alias_stmt_lineno
+ *    The source location of the alias statement.
+ */
+extern unsigned          ivl_scope_alias_stmts(ivl_scope_t net);
+extern ivl_alias_stmt_t  ivl_scope_alias_stmt(ivl_scope_t net, unsigned idx);
+extern unsigned          ivl_alias_stmt_operands(ivl_alias_stmt_t net);
+extern ivl_signal_t      ivl_alias_stmt_operand(ivl_alias_stmt_t net, unsigned idx);
+extern const char*       ivl_alias_stmt_file(ivl_alias_stmt_t net);
+extern unsigned          ivl_alias_stmt_lineno(ivl_alias_stmt_t net);
 
 /* DEFPARAMS (IEEE 1800-2023 37.28)
  *

@@ -4158,14 +4158,16 @@ int vpi_logic_has_primitive(ivl_net_logic_t logic)
 
 static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 {
-      int emitted_scope = 0;
+      ivl_scope_t emitted_scope = 0;
       unsigned idx;
       for (idx = 0; idx < ivl_scope_logs(scope); idx += 1) {
 	    ivl_net_logic_t logic = ivl_scope_log(scope, idx);
 	    if (!vpi_logic_has_primitive(logic)) continue;
-	    if (!emitted_scope) {
-		  fprintf(vvp_out, "  .scope S_%p;\n", scope);
-		  emitted_scope = 1;
+	    ivl_scope_t owner = ivl_logic_scope(logic);
+	    if (!owner) owner = scope;
+	    if (emitted_scope != owner) {
+		  fprintf(vvp_out, "  .scope S_%p;\n", owner);
+		  emitted_scope = owner;
 	    }
 	    int prim_type = vpi_primitive_type(ivl_logic_type(logic));
 	    unsigned pins = ivl_logic_pins(logic);
@@ -4193,12 +4195,13 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 		  emit_vpi_primitive_term(primitive_label, direction, pin,
 					  ivl_logic_pin(logic, pin),
 					  ivl_logic_width(logic),
-					  ivl_logic_scope(logic));
+					  owner);
 	    }
       }
 
       for (idx = 0; idx < ivl_scope_switches(scope); idx += 1) {
 	    ivl_switch_t sw = ivl_scope_switch(scope, idx);
+	    if (!ivl_switch_is_primitive(sw)) continue;
 	    int prim_type = vpi_switch_primitive_type(ivl_switch_type(sw));
 	    if (!prim_type) continue;
 
@@ -4206,9 +4209,11 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 	    ivl_nexus_t b = ivl_switch_b(sw);
 	    ivl_nexus_t enable = ivl_switch_enable(sw);
 	    if (!a || !b) continue;
-	    if (!emitted_scope) {
-		  fprintf(vvp_out, "  .scope S_%p;\n", scope);
-		  emitted_scope = 1;
+	    ivl_scope_t owner = ivl_switch_scope(sw);
+	    if (!owner) owner = scope;
+	    if (emitted_scope != owner) {
+		  fprintf(vvp_out, "  .scope S_%p;\n", owner);
+		  emitted_scope = owner;
 	    }
 	    unsigned input_count = enable ? 1 : 0;
 	    char primitive_label[80];
@@ -4218,12 +4223,12 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 		    primitive_label, vpi_primitive_name(ivl_switch_basename(sw)),
 		    prim_type, input_count);
 	    emit_vpi_primitive_term(primitive_label, vpiInout, 0, a,
-				    width_of_nexus(a), scope);
+				    width_of_nexus(a), owner);
 	    emit_vpi_primitive_term(primitive_label, vpiInout, 1, b,
-				    width_of_nexus(b), scope);
+				    width_of_nexus(b), owner);
 	    if (enable)
 		  emit_vpi_primitive_term(primitive_label, vpiInput, 2, enable,
-					  width_of_nexus(enable), ivl_switch_scope(sw));
+					  width_of_nexus(enable), owner);
       }
 }
 

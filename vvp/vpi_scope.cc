@@ -171,6 +171,7 @@ static void delete_sub_scopes(__vpiScope *scope)
 		case vpiParamAssign:
 		case vpiContAssign:
 		case vpiDefParam:
+		case vpiAliasStmt:
 		  delete item;
 		  break;
 		case vpiClassVar:
@@ -684,6 +685,160 @@ void compile_vpi_primitive_term(char *primitive_label, long direction,
       free(primitive_label);
       delete[] expression_label;
       free(net_label);
+}
+
+class __vpiAliasStmt : public __vpiHandle {
+    public:
+      __vpiAliasStmt(__vpiScope*scope, unsigned file_idx, unsigned lineno)
+      : scope_(scope), file_idx_(file_idx), lineno_(lineno),
+	lhs_(0), rhs_(0) { }
+      int get_type_code(void) const override { return vpiAliasStmt; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiLineNo) return (int)lineno_;
+	    return __vpiHandle::vpi_get(code);
+      }
+      char*vpi_get_str(int code) override
+      {
+	    if (code == vpiFile && file_idx_ < file_names.size())
+		  return simple_set_rbuf_str(file_names[file_idx_]);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiLhs: return lhs_;
+		case vpiRhs: return rhs_;
+		case vpiParent:
+		case vpiScope: return scope_;
+		case vpiModule: return vpip_module(scope_);
+		default: return __vpiHandle::vpi_handle(code);
+	    }
+      }
+      void set_lhs(vpiHandle handle) { lhs_ = handle; }
+      void set_rhs(vpiHandle handle) { rhs_ = handle; }
+      bool location_valid() const { return file_idx_ < file_names.size(); }
+    private:
+      __vpiScope*scope_;
+      unsigned file_idx_, lineno_;
+      vpiHandle lhs_, rhs_;
+};
+
+static bool resolve_alias_operand_(const char*label, bool mes,
+				   vpiHandle&handle)
+{
+      handle = 0;
+      if (!label || !*label) {
+	    if (!mes) return false;
+	    fprintf(stderr, "vvp: invalid .vpi_alias_stmt operand\n");
+	    compile_errors += 1;
+	    return true;
+      }
+      vpiHandle found = vvp_lookup_handle(label);
+      if (!found) {
+	    if (!mes) return false;
+	    fprintf(stderr, "vvp: unresolved .vpi_alias_stmt operand %s\n", label);
+	    compile_errors += 1;
+	    return true;
+      }
+      __vpiSignal*sig = dynamic_cast<__vpiSignal*>(found);
+      if (!sig || (sig->get_type_code() != vpiNet
+		   && sig->get_type_code() != vpiReg)) {
+	    if (!mes) return false;
+	    fprintf(stderr, "vvp: .vpi_alias_stmt operand %s is not a net or variable\n",
+		    label);
+	    compile_errors += 1;
+	    return true;
+      }
+      handle = sig;
+      return true;
+}
+
+class __vpiAliasLhsResolve : public resolv_list_s {
+    public:
+      __vpiAliasLhsResolve(char*label, __vpiAliasStmt*obj)
+      : resolv_list_s(label), obj_(obj) { }
+      bool resolve(bool mes) override
+      {
+	    vpiHandle handle;
+	    if (!resolve_alias_operand_(label(), mes, handle)) return false;
+	    if (handle) obj_->set_lhs(handle);
+	    return true;
+      }
+    private:
+      __vpiAliasStmt*obj_;
+};
+
+class __vpiAliasRhsResolve : public resolv_list_s {
+    public:
+      __vpiAliasRhsResolve(char*label,
+			   const std::vector<__vpiAliasStmt*>&objs)
+      : resolv_list_s(label), objs_(objs) { }
+      bool resolve(bool mes) override
+      {
+	    if (!objs_.empty() && !objs_[0]->location_valid()) {
+		  if (!mes) return false;
+		  fprintf(stderr, "vvp: invalid .vpi_alias_stmt file index\n");
+		  compile_errors += 1;
+		  return true;
+	    }
+	    vpiHandle handle;
+	    if (!resolve_alias_operand_(label(), mes, handle)) return false;
+	    if (handle)
+		  for (__vpiAliasStmt*obj : objs_) obj->set_rhs(handle);
+	    return true;
+      }
+    private:
+      std::vector<__vpiAliasStmt*> objs_;
+};
+
+void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
+			    unsigned argc, struct symb_s*argv)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      int scope_type = scope ? scope->get_type_code() : 0;
+      bool valid_scope = scope_type == vpiModule || scope_type == vpiGenScope
+	    || scope_type == vpiInterface || scope_type == vpiProgram;
+      bool valid = label && *label && valid_scope && file_idx >= 0
+	    && lineno > 0 && lineno <= INT_MAX
+	    && argc >= 2 && argc <= 1024U*1024U;
+      if (!valid) {
+	    yyerror("invalid .vpi_alias_stmt metadata");
+	    compile_errors += 1;
+	    free(label);
+	    for (unsigned idx = 0; idx < argc; idx += 1) free(argv[idx].text);
+	    free(argv);
+	    return;
+      }
+
+      std::vector<__vpiAliasStmt*> objs;
+      objs.reserve(argc - 1);
+      for (unsigned idx = 0; idx + 1 < argc; idx += 1) {
+	    __vpiAliasStmt*obj = new __vpiAliasStmt(scope,
+					    (unsigned)file_idx, (unsigned)lineno);
+	    objs.push_back(obj);
+	    vpip_attach_to_scope(scope, obj);
+      }
+      for (unsigned idx = 0; idx + 1 < argc; idx += 1) {
+	    char*operand = argv[idx].text;
+	    if (!operand || !*operand) {
+		  yyerror("invalid .vpi_alias_stmt operand");
+		  compile_errors += 1;
+		  free(operand);
+	    } else {
+		  resolv_submit(new __vpiAliasLhsResolve(operand, objs[idx]));
+	    }
+      }
+      char*rhs = argv[argc - 1].text;
+      if (!rhs || !*rhs) {
+	    yyerror("invalid .vpi_alias_stmt operand");
+	    compile_errors += 1;
+	    free(rhs);
+      } else {
+	    resolv_submit(new __vpiAliasRhsResolve(rhs, objs));
+      }
+      free(label);
+      free(argv);
 }
 
 __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)

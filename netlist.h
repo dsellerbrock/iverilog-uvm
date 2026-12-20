@@ -2114,6 +2114,14 @@ class NetScope : public Definitions, public Attrib {
       };
       std::map<perm_string,param_expr_t>parameters;
 
+	/* Whole-net alias statements of this scope, kept for VPI (IEEE
+	   1800-2017 37.74, 2023 37.76). The final operand is the common RHS
+	   and each preceding operand is an LHS. */
+      struct alias_stmt_t : public LineInfo {
+	    std::vector<NetNet*> operands;
+      };
+      std::vector<alias_stmt_t> alias_stmts;
+
 	/* Continuous assignments of this scope, kept for VPI (IEEE 1800-2023
 	   37.47). The structural driver is identified by its device name,
 	   which survives optimization replacing the device (cprop keeps

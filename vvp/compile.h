@@ -538,6 +538,8 @@ extern void compile_vpi_defparam(char*param, long file_idx, long lineno,
 extern void compile_vpi_contassign(char*label, long flags, long str0,
 				   long str1, long file_idx, long lineno,
 				   char*driver, unsigned argc, vpiHandle*argv);
+extern void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
+				   unsigned argc, struct symb_s*argv);
 extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 				   unsigned argc, vpiHandle*argv);
 

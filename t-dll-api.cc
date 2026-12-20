@@ -3891,6 +3891,45 @@ extern "C" ivl_signal_t ivl_tchk_notifier(ivl_tchk_t net)
       return net->notifier;
 }
 
+extern "C" unsigned ivl_scope_alias_stmts(ivl_scope_t net)
+{
+      assert(net);
+      return net->aux_ && net->aux_->alias_stmts
+	   ? net->aux_->alias_stmts->size() : 0;
+}
+
+extern "C" ivl_alias_stmt_t ivl_scope_alias_stmt(ivl_scope_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < ivl_scope_alias_stmts(net));
+      return &(*net->aux_->alias_stmts)[idx];
+}
+
+extern "C" unsigned ivl_alias_stmt_operands(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->operands.size();
+}
+
+extern "C" ivl_signal_t ivl_alias_stmt_operand(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx];
+}
+
+extern "C" const char* ivl_alias_stmt_file(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->file.str();
+}
+
+extern "C" unsigned ivl_alias_stmt_lineno(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->lineno;
+}
+
 extern "C" unsigned ivl_scope_defparams(ivl_scope_t net)
 {
       assert(net);

@@ -178,8 +178,10 @@ NetNet* PEConcat::elaborate_lnet(Design*des, NetScope*scope,
 }
 
 NetNet* PEConcat::elaborate_bi_net(Design*des, NetScope*scope,
-                                   bool var_allowed_in_sv) const
+                                   bool var_allowed_in_sv,
+                                   NetNet**alias_decl) const
 {
+      if (alias_decl) *alias_decl = nullptr;
       return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv);
 }
 
@@ -570,9 +572,11 @@ bool check_unresolved_net_driver(Design*des, const LineInfo&loc,
 NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 					bool bidirectional_flag,
 					bool var_allowed_in_sv,
-					bool pass_switch_flag) const
+					bool pass_switch_flag,
+					NetNet**alias_decl) const
 {
       ivl_assert(*this, scope);
+      if (alias_decl) *alias_decl = nullptr;
 
       symbol_search_results sr;
       symbol_search(this, des, scope, path_, lexical_pos_, &sr);
@@ -1491,7 +1495,14 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    }
       }
 
-      /* A net declaration delay is a boundary after the declared net's
+      /* Keep the declared whole net for alias statement metadata before the
+	   delayed-net substitution below replaces it with the raw driver. */
+      if (alias_decl) {
+	    if (!explicit_vector_select && sig->unpacked_dimensions() == 0)
+		  *alias_decl = sig;
+      }
+
+	/* A net declaration delay is a boundary after the declared net's
        * drivers resolve. All structural l-values therefore drive the hidden
        * raw net, while expression reads continue to find the declared,
        * delayed NetNet through the scope symbol table. */
@@ -1603,9 +1614,11 @@ NetNet* PEIdent::elaborate_lnet(Design*des, NetScope*scope,
 }
 
 NetNet* PEIdent::elaborate_bi_net(Design*des, NetScope*scope,
-                                  bool var_allowed_in_sv) const
+                                  bool var_allowed_in_sv,
+                                  NetNet**alias_decl) const
 {
-      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv);
+      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv,
+				    false, alias_decl);
 }
 
 NetNet* PEIdent::elaborate_pass_net(Design*des, NetScope*scope,

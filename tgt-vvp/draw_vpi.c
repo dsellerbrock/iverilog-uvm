@@ -879,6 +879,7 @@ static char* contassign_driver_label_(ivl_scope_t scope, const char*name)
 }
 
 static unsigned contassign_count_ = 0;
+static unsigned alias_count_ = 0;
 
 /* Pseudo-thread numbers for evaluation code that no thread runs. They
    start far above any real thread, so the real threads keep their labels. */
@@ -947,13 +948,13 @@ static void draw_inst_array_(ivl_scope_t scope, unsigned idx)
 
 void draw_vpi_objects_in_scope(ivl_scope_t scope)
 {
-      unsigned idx, save_local = local_count, save_thread = thread_count;
+      unsigned idx, pdx, save_local = local_count, save_thread = thread_count;
       unsigned chain_argc = ivl_scope_class_chain_argc(scope);
       unsigned base_params = ivl_scope_class_base_params(scope);
       unsigned nports = ivl_scope_type(scope) == IVL_SCT_MODULE
 	    ? ivl_scope_mod_module_ports(scope) : 0;
       int any = chain_argc || base_params || ivl_scope_contassigns(scope)
-	    || ivl_scope_defparams(scope);
+	    || ivl_scope_alias_stmts(scope) || ivl_scope_defparams(scope);
 
       for (idx = 0; !any && idx < ivl_scope_params(scope); idx += 1)
 	    any = ivl_parameter_default_expr(ivl_scope_param(scope, idx)) != 0;
@@ -1087,6 +1088,25 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	    free(lhs);
 	    free(rhs);
 	    free(drv);
+      }
+      for (idx = 0; idx < ivl_scope_alias_stmts(scope); idx += 1) {
+	    ivl_alias_stmt_t as = ivl_scope_alias_stmt(scope, idx);
+	    unsigned nops = ivl_alias_stmt_operands(as);
+	    const char*file = ivl_alias_stmt_file(as);
+	    unsigned line = ivl_alias_stmt_lineno(as);
+	    int valid = nops >= 2 && file && *file && line > 0;
+	    for (pdx = 0; valid && pdx < nops; pdx += 1) {
+		  ivl_signal_t sig = ivl_alias_stmt_operand(as, pdx);
+		  if (!sig || ivl_signal_dimensions(sig) != 0
+		      || !signal_has_vpi_handle(sig))
+			valid = 0;
+	    }
+	    if (!valid) continue;
+	    fprintf(vvp_out, "AL_%u .vpi_alias_stmt %d, %u", alias_count_++,
+		    ivl_file_table_index(file), line);
+	    for (pdx = 0; pdx < nops; pdx += 1)
+		  fprintf(vvp_out, ", v%p_0", ivl_alias_stmt_operand(as, pdx));
+	    fprintf(vvp_out, ";\n");
       }
       thread_count = save_thread;
       local_count = save_local;

@@ -1357,6 +1357,24 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    }
 	    scope->ensure_aux_()->contassigns = list;
       }
+      if (net && !net->alias_stmts.empty()) {
+	    auto*list = new std::vector<ivl_alias_stmt_s>;
+	    for (const NetScope::alias_stmt_t&cur : net->alias_stmts) {
+		  ivl_alias_stmt_s obj;
+		  bool valid = cur.operands.size() >= 2;
+		  for (const NetNet*op : cur.operands) {
+			ivl_signal_t sig = op ? op->target_signal() : 0;
+			if (!sig) { valid = false; break; }
+			obj.operands.push_back(sig);
+		  }
+		  if (!valid) continue;
+		  obj.file = cur.get_file();
+		  obj.lineno = cur.get_lineno();
+		  list->push_back(std::move(obj));
+	    }
+	    if (!list->empty()) scope->ensure_aux_()->alias_stmts = list;
+	    else delete list;
+      }
 	/* Parameter defaults and defparam r-values (37.28). */
       if (scope->aux_ && scope->aux_->param)
 	    for (ivl_parameter_s&par : *scope->aux_->param) {
