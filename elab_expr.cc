@@ -20242,6 +20242,23 @@ NetExpr* PECallFunction::elaborate_expr(Design*des, NetScope*scope,
       return pad_to_width(result, expr_wid, signed_flag_, *this);
 }
 
+/* IEEE 1800-2017/2023 6.20: event-array elements are numbered from zero
+   at run time, relative to the declared low bound. */
+static NetExpr* elab_event_array_triggered_index_(
+      const NetEvent*event, NetExpr*idx, const LineInfo&loc)
+{
+      if (!event || !idx)
+	    return idx;
+      long low = event->array_msb() >= event->array_lsb()
+	    ? event->array_lsb() : event->array_msb();
+      if (low == 0)
+	    return idx;
+      NetExpr*adj = new NetEBAdd('-', pad_to_width(idx, 32, loc),
+				 make_const_val_s(low), 32, true);
+      adj->set_line(loc);
+      return adj;
+}
+
 NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
 					 unsigned flags) const
 {
@@ -22408,6 +22425,8 @@ NetExpr* PECallFunction::elaborate_expr_method_(Design*des, NetScope*scope,
 			des->errors += 1;
 			return nullptr;
 		  }
+		  idx = elab_event_array_triggered_index_(search_results.eve, idx,
+							  *this);
 		  NetESFunc*tmp = new NetESFunc(
 			"$ivl_event_method$triggered_arr", IVL_VT_BOOL, 1, 2);
 		  NetEEvent*ev = new NetEEvent(search_results.eve);
@@ -30966,6 +30985,7 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 			      des->errors += 1;
 			      return 0;
 			}
+			idx = elab_event_array_triggered_index_(sr.eve, idx, *this);
 			NetESFunc*tmp = new NetESFunc(
 			      "$ivl_event_method$triggered_arr",
 			      IVL_VT_BOOL, 1, 2);

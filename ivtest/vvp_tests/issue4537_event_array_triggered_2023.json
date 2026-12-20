@@ -1,0 +1,19 @@
+{
+  "type": "normal",
+  "source": "issue4537_event_array_triggered_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4537_event_array_triggered"
+  ],
+  "output-contains": [
+    "w1 t=2",
+    "imm t=3",
+    "dyn i=1 t=6",
+    "low t=8",
+    "mix t=10",
+    "auto id=0 t=12",
+    "auto id=1 t=13",
+    "PASSED"
+  ]
+}

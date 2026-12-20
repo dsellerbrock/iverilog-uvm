@@ -33179,6 +33179,11 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  unsigned slot;
 	      };
 	      std::vector<class_event_wait_target_t> trig_obj_targets;
+	    struct event_array_wait_target_t {
+		  const NetEvent*event;
+		  const NetExpr*index;
+	      };
+	    std::vector<event_array_wait_target_t> trig_arr_targets;
 	    std::vector<const NetExpr*> trig_handle_targets;
 	    {
 		  std::function<void(const NetExpr*)> collect_trig_events;
@@ -33215,6 +33220,15 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 				    }
 			      }
 			  if (strcmp(sf->name(),
+				     "$ivl_event_method$triggered_arr") == 0
+			      && sf->nparms() == 2) {
+				    if (const NetEEvent*ee =
+					dynamic_cast<const NetEEvent*>(sf->parm(0))) {
+					  trig_arr_targets.push_back({ee->event(), sf->parm(1)});
+					  return;
+				    }
+			      }
+			  if (strcmp(sf->name(),
 				     "$ivl_event_method$handle_triggered") == 0
 			      && sf->nparms() == 1) {
 				    trig_handle_targets.push_back(sf->parm(0));
@@ -33246,7 +33260,8 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  wait->add_event(tev);
 
 	      if (wait_set == 0 && trig_events.empty()
-		  && trig_obj_targets.empty() && trig_handle_targets.empty()) {
+		  && trig_obj_targets.empty() && trig_arr_targets.empty()
+		  && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_no_event_sources) {
 				cerr << get_fileline() << ": warning: wait expression has no event "
@@ -33265,7 +33280,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 
 	      if (wait_set != 0 && wait_set->size() == 0
 		  && trig_events.empty() && trig_obj_targets.empty()
-		  && trig_handle_targets.empty()) {
+		  && trig_arr_targets.empty() && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_empty_event_set) {
 				cerr << get_fileline() << ": warning: wait expression has empty event "
@@ -33498,6 +33513,14 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 			  nonnull, obj_wait, null_wait);
 		    guarded_wait->set_line(*this);
 		    wait_families.push_back(guarded_wait);
+	      }
+
+	      for (const event_array_wait_target_t&target : trig_arr_targets) {
+		    NetEvWaitArr*arr_wait = new NetEvWaitArr(
+			  const_cast<NetEvent*>(target.event),
+			  target.index ? target.index->dup_expr() : nullptr);
+		    arr_wait->set_line(*this);
+		    wait_families.push_back(arr_wait);
 	      }
 
 	      for (const NetExpr*target : trig_handle_targets) {
