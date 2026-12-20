@@ -15529,8 +15529,12 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		|| !sva_clone_scope_.local_names->count(path.front().name)))
 		  lookup = sva_clone_scope_.concrete_scope;
 	    cp->set_lookup_scope(lookup);
-	    cp->set_sva_lookup_scope(id->path().sva_lookup_scope
-		  ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope);
+	    bool local_scope_name = sva_clone_scope_.local_names
+	  && sva_clone_scope_.local_names->count(path.front().name);
+    cp->set_sva_lookup_scope(local_scope_name
+		  ? id->path().sva_lookup_scope
+		  : (id->path().sva_lookup_scope
+		     ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope));
 	    cp->set_bound_let(let);
 	    cp->set_clocking_assertion_local(id->clocking_assertion_local());
 	    cp->set_sva_let_free_name(let_free_name
@@ -18530,6 +18534,9 @@ static bool sva_prepend_property_formal_inits_(
       return false;
 }
 
+static const LexicalScope* sva_sequence_decl_scope_(
+      const sva_scoped_name_t&key, const Module*module);
+
 /* Clone the body and its leading clock with one binding of the formals.
    On success the caller owns both the returned steps and clock. */
 static std::vector<sva_seq_step_t>*
@@ -18732,12 +18739,14 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 			}
 			}
 		  } else if (PEEvent*event = dynamic_cast<PEEvent*>(parm)) {
-			if (has_actual) {
+			if (has_actual && !caller.module && !caller.concrete_scope) {
 			      borrowed_terms.push_back(event);
 			      borrowed = &borrowed_terms;
 			} else {
-			      /* A default is written in the declaration scope, so copy
-				 its terms while that scope is current. */
+			      /* Copy the event terms while the actual or declaration
+				 scope is current. A caller-scope actual keeps that
+				 scope through later body cloning instead of binding to a
+				 same-named object in the sequence declaration. */
 			      PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
 			      PExpr*condition = event->condition()
 				    ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
@@ -18746,34 +18755,44 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 				    delete condition;
 				    ok = false;
 			      } else {
+				    if (has_actual) {
+					  sva_mark_actual_scope_(expr, caller);
+					  if (condition)
+						sva_mark_actual_scope_(condition, caller);
+				    }
 				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
 				    FILE_NAME(copy, loc);
 				    owned_events = new PEEventList({copy});
 			      }
 			}
 		  } else if (PEEventList*list = dynamic_cast<PEEventList*>(parm)) {
-			if (has_actual) {
+			if (has_actual && !caller.module && !caller.concrete_scope) {
 			      borrowed = &list->events();
 			} else {
 			      std::vector<PEEvent*>terms;
-			      for (PEEvent*event : list->events()) {
-				    if (!event) continue;
-				    PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
-				    PExpr*condition = event->condition()
-					  ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
-				    if (!expr || (event->condition() && !condition)) {
+			      for (PEEvent*term_event : list->events()) {
+				    if (!term_event) continue;
+				    PExpr*expr = sva_clone_subst_(term_event->expr(), nullptr);
+				    PExpr*condition = term_event->condition()
+					  ? sva_clone_subst_(term_event->condition(), nullptr) : nullptr;
+				    if (!expr || (term_event->condition() && !condition)) {
 					  delete expr;
 					  delete condition;
 					  ok = false;
 					  break;
 				    }
-				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
+				    if (has_actual) {
+					  sva_mark_actual_scope_(expr, caller);
+					  if (condition)
+						sva_mark_actual_scope_(condition, caller);
+				    }
+				    PEEvent*copy = new PEEvent(term_event->type(), expr, condition);
 				    FILE_NAME(copy, loc);
 				    terms.push_back(copy);
 			      }
 			      if (ok) owned_events = new PEEventList(terms);
 			      else
-				    for (PEEvent*event : terms) delete event;
+				    for (PEEvent*term_event : terms) delete term_event;
 			}
 		  } else {
 			PExpr*expr = sva_clone_subst_(parm, nullptr);
@@ -25782,28 +25801,35 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			      if (!enter(pit->first)) { --splice_depth; return; }
 			      std::vector<sva_seq_step_t>*inst = nullptr;
 			      PEventStatement*clock = nullptr;
+			      sva_clone_scope_t declaration_context;
+			      std::set<perm_string>local_names;
+			      for (const sva_seq_step_t&step : *pit->second.body)
+				    for (const sva_match_item_t&item : step.items)
+					  if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
+					      && !item.lv_name.nil())
+						local_names.insert(item.lv_name);
+			      declaration_context.module = decl_module;
+			      declaration_context.generate = pit->first.gen;
+			      declaration_context.module_prefix = decl_prefix;
+			      declaration_context.generate_components = decl_components;
+			      declaration_context.local_names = &local_names;
+			      if (!hierarchical_call)
+				    declaration_context.temporal_scope = const_cast<LexicalScope*>(
+					  sva_sequence_decl_scope_(pit->first, decl_module));
 			      if (hierarchical_call) {
-				    std::set<perm_string>local_names;
-				    for (const sva_seq_step_t&step : *pit->second.body)
-					  for (const sva_match_item_t&item : step.items)
-						if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
-						    && !item.lv_name.nil())
-						      local_names.insert(item.lv_name);
 			    pform_name_t empty_caller_prefix;
 				  const pform_name_t*caller_prefix = expr_hier_prefix
 					  ? expr_hier_prefix : &empty_caller_prefix;
 			    pform_name_t caller_qualifier =
 					  sva_qualifier_for_scope_(caller_prefix,
 								  expr_module, expr_scope);
-				    sva_clone_scope_t declaration_context;
-				    declaration_context.module = decl_module;
-				    declaration_context.generate = pit->first.gen;
-				    declaration_context.module_prefix = decl_prefix;
-				    declaration_context.generate_components = decl_components;
-				    declaration_context.local_names = &local_names;
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    call_context.prefix = caller_qualifier.empty()
 					  ? nullptr : &caller_qualifier;
 				    call_context.qualify_sequence_refs = true;
@@ -25815,13 +25841,24 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  nullptr, &call_context, caller_locals);
+					  &declaration_context, &call_context, caller_locals);
 			      } else {
+				    sva_clone_scope_t call_context;
+				    call_context.module = expr_module;
+				    call_context.generate = expr_scope;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  nullptr, nullptr, caller_locals);
+					  &declaration_context, &call_context, caller_locals);
 			      }
 			  if (inst) {
 				    if (clock) {
