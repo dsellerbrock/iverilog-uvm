@@ -963,16 +963,32 @@ static int alias_operand_supported_(ivl_alias_stmt_t stmt, unsigned idx)
 {
       ivl_signal_t sig = ivl_alias_stmt_operand(stmt, idx);
       ivl_expr_t value = ivl_alias_stmt_operand_expr(stmt, idx);
+      const char*parent = ivl_alias_stmt_operand_parent(stmt, idx);
       if (!sig || !value) return 0;
       ivl_expr_t ref = ivl_expr_type(value) == IVL_EX_SELECT
             ? ivl_expr_oper1(value) : value;
       if (!ref || ivl_expr_signal(ref) != sig) return 0;
       unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
       unsigned unpacked = ivl_signal_dimensions(sig);
-      if (unpacked == 0 && count == 0) return 1;
+      int seen_unpacked = 0;
+      if (unpacked == 0 && count == 0 && !(parent && *parent)) return 1;
       if (count == 0) return 0;
       for (unsigned i = 0; i < count; ++i) {
             ivl_alias_select_t sel = ivl_alias_stmt_operand_select(stmt, idx, i);
+            if (sel.type == IVL_ALIAS_UNPACKED_MEMBER) {
+                  if (!parent || !*parent || !sel.member || !*sel.member
+                      || !sel.member_type || seen_unpacked != (int)i)
+                        return 0;
+                  seen_unpacked = 1;
+                  continue;
+            }
+            if (parent && *parent && !seen_unpacked) return 0;
+            if (sel.type == IVL_ALIAS_MEMBER) {
+                  if (!sel.member || !*sel.member || sel.second <= 0
+                      || sel.first < 0 || !sel.member_type)
+                        return 0;
+                  continue;
+            }
             if (sel.type == IVL_ALIAS_INDEX) {
                   if (i < unpacked) {
                         ivl_expr_t word = ivl_expr_oper1(ref);
@@ -990,7 +1006,19 @@ static int alias_operand_supported_(ivl_alias_stmt_t stmt, unsigned idx)
                   return 0;
             }
       }
+      if (parent && *parent && !seen_unpacked) return 0;
       return 1;
+}
+
+static void draw_alias_member_dims_(ivl_type_t type)
+{
+      unsigned dim, dims;
+      if (!type) return;
+      dims = ivl_type_packed_dimensions(type);
+      for (dim = 0; dim < dims; ++dim)
+            fprintf(vvp_out, " [%d:%d]",
+                    ivl_type_packed_msb(type, dim),
+                    ivl_type_packed_lsb(type, dim));
 }
 
 static char* draw_alias_operand_(ivl_alias_stmt_t stmt, unsigned idx,
@@ -1002,14 +1030,47 @@ static char* draw_alias_operand_(ivl_alias_stmt_t stmt, unsigned idx,
             ? ivl_expr_oper1(value) : value;
       unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
       unsigned unpacked = ivl_signal_dimensions(sig);
+      unsigned leaf_width = ivl_signal_width(sig);
+      const char*parent_name = ivl_alias_stmt_operand_parent(stmt, idx);
       size_t start = text->len;
       char label[64], next[64], buffer[160];
       snprintf(label, sizeof label, unpacked ? "v%p" : "v%p_0", sig);
-      lazy_puts_(text, ivl_signal_basename(sig));
+      if (parent_name && *parent_name) {
+            char source[64];
+            snprintf(source, sizeof source, "XA_%u", lazy_expr_count_++);
+            fprintf(vvp_out, "%s .vpi_alias_source %s, \"%s\", %u, %d;\n",
+                    source, label, vvp_mangle_name(parent_name),
+                    leaf_width, ivl_signal_signed(sig) ? 1 : 0);
+            strcpy(label, source);
+            lazy_puts_(text, parent_name);
+      } else {
+            lazy_puts_(text, ivl_signal_basename(sig));
+      }
       for (unsigned i = 0; i < count; ++i) {
             ivl_alias_select_t sel =
                   ivl_alias_stmt_operand_select(stmt, idx, i);
-            if (sel.type == IVL_ALIAS_INDEX) {
+            if (sel.type == IVL_ALIAS_UNPACKED_MEMBER) {
+                  lazy_puts_(text, ".");
+                  lazy_puts_(text, sel.member);
+                  snprintf(next, sizeof next, "XA_%u", lazy_expr_count_++);
+                  fprintf(vvp_out, "%s .vpi_alias_access %s, \"%s\", 0, %u, %d",
+                          next, label, vvp_mangle_name(sel.member),
+                          leaf_width,
+                          sel.member_type && ivl_type_signed(sel.member_type)
+                                ? 1 : (ivl_signal_signed(sig) ? 1 : 0));
+                  draw_alias_member_dims_(sel.member_type);
+                  fprintf(vvp_out, ";\n");
+            } else if (sel.type == IVL_ALIAS_MEMBER) {
+                  lazy_puts_(text, ".");
+                  lazy_puts_(text, sel.member);
+                  snprintf(next, sizeof next, "XA_%u", lazy_expr_count_++);
+                  fprintf(vvp_out, "%s .vpi_alias_access %s, \"%s\", %ld, %ld, %d",
+                          next, label, vvp_mangle_name(sel.member),
+                          sel.first, sel.second,
+                          ivl_type_signed(sel.member_type) ? 1 : 0);
+                  draw_alias_member_dims_(sel.member_type);
+                  fprintf(vvp_out, ";\n");
+            } else if (sel.type == IVL_ALIAS_INDEX) {
                   snprintf(buffer, sizeof buffer, "[%ld]", sel.first);
                   lazy_puts_(text, buffer);
                   long index = sel.first;

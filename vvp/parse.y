@@ -137,7 +137,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
 %token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_ALIAS_STMT K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
-%token K_VPI_ALIAS_EXPR K_VPI_ALIAS_ACCESS
+%token K_VPI_ALIAS_EXPR K_VPI_ALIAS_ACCESS K_VPI_ALIAS_SOURCE
 %token K_VPI_FORCE_CONN K_VPI_FORCE_OPERAND
 %token K_VPI_PLA_OUTPUT
 %token K_VPI_PLA_INPUT
@@ -996,6 +996,14 @@ statement
 	| T_LABEL K_VPI_ALIAS_ACCESS T_SYMBOL ',' signed_t_number ','
 	  T_NUMBER ',' T_STRING ';'
 		{ compile_vpi_alias_index($1, $3, $5, $7, $9); }
+
+	| T_LABEL K_VPI_ALIAS_ACCESS T_SYMBOL ',' T_STRING ',' T_NUMBER ','
+	  T_NUMBER ',' T_NUMBER dimensions_opt ';'
+		{ compile_vpi_alias_member($1, $3, $5, $7, $9, $11, $12); }
+
+	| T_LABEL K_VPI_ALIAS_SOURCE T_SYMBOL ',' T_STRING ',' T_NUMBER ','
+	  T_NUMBER ';'
+		{ compile_vpi_alias_source($1, $3, $5, $7, $9); }
 
   /* The default expression of a value parameter (IEEE 1800-2023 37.28
      detail 3), when it is not simply the parameter's value. */

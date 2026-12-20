@@ -208,27 +208,33 @@ typedef struct ivl_switch_s   *ivl_switch_t;
 typedef struct ivl_contassign_s*ivl_contassign_t;
 typedef struct ivl_alias_stmt_s*ivl_alias_stmt_t;
 
-/* Constant selectors of a source-level net alias operand. FIRST is the
-   declared index, or the declared left bound/base for a range. SECOND is
-   the declared right bound for a part select, or the width for an indexed
-   part select. */
+/* Selectors of a source-level net alias operand. FIRST is the declared
+   index, the declared left bound/base for a range, or the packed offset for
+   a member. SECOND is the declared right bound for a part select, the width
+   for an indexed part select, or the declared width for a member. MEMBER and
+   MEMBER_TYPE describe member selectors. */
 typedef enum ivl_alias_select_type_e {
       IVL_ALIAS_INDEX = 0,
       IVL_ALIAS_PART = 1,
       IVL_ALIAS_INDEXED_UP = 2,
-      IVL_ALIAS_INDEXED_DOWN = 3
+      IVL_ALIAS_INDEXED_DOWN = 3,
+      IVL_ALIAS_MEMBER = 4,
+      IVL_ALIAS_UNPACKED_MEMBER = 5
 } ivl_alias_select_type_t;
+
+typedef const _CLASS ivl_type_s*ivl_type_t;
 
 typedef struct ivl_alias_select_s {
       ivl_alias_select_type_t type;
       long first;
       long second;
+      const char* member;
+      ivl_type_t member_type;
 } ivl_alias_select_t;
 typedef struct ivl_defparam_s*ivl_defparam_t;
 typedef struct ivl_tchk_s     *ivl_tchk_t;
 typedef struct ivl_memory_s   *ivl_memory_t; //XXXX __attribute__((deprecated));
 typedef struct ivl_statement_s*ivl_statement_t;
-typedef const _CLASS ivl_type_s*ivl_type_t;
 
 /*
  * These are types that are defined as enumerations. These have
@@ -2539,7 +2545,11 @@ extern unsigned         ivl_contassign_lineno(ivl_contassign_t net);
  *
  * ivl_alias_stmt_operand_selects
  * ivl_alias_stmt_operand_select
- *    The constant index and range selectors in declared coordinates.
+ *    The member, constant index and range selectors in source order.
+ *
+ * ivl_alias_stmt_operand_parent
+ *    For a built-in unpacked struct member leaf, the declared aggregate
+ *    name that owns the source-facing member handle; null otherwise.
  *
  * ivl_alias_stmt_file
  * ivl_alias_stmt_lineno
@@ -2553,6 +2563,8 @@ extern ivl_expr_t        ivl_alias_stmt_operand_expr(ivl_alias_stmt_t net, unsig
 extern unsigned          ivl_alias_stmt_operand_selects(ivl_alias_stmt_t net, unsigned idx);
 extern ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net,
 						       unsigned idx, unsigned sel);
+extern const char*       ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
+						       unsigned idx);
 extern const char*       ivl_alias_stmt_file(ivl_alias_stmt_t net);
 extern unsigned          ivl_alias_stmt_lineno(ivl_alias_stmt_t net);
 

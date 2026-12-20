@@ -628,8 +628,12 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    alias->net = nullptr;
 	    alias->value.reset();
 	    alias->selects.clear();
+	    alias->unpacked_parent.clear();
       }
       unsigned source_errors = des->errors;
+      std::vector<ivl_alias_select_t> alias_members;
+      std::vector<ivl_alias_select_t> alias_unpacked_members;
+      std::string alias_unpacked_parent;
 
       symbol_search_results sr;
       symbol_search(this, des, scope, path_, lexical_pos_, &sr);
@@ -663,6 +667,7 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    NetNet*member_parent = sig;
 	    NetNet*selected_member = nullptr;
 	    bool supported_path = true;
+	    std::vector<ivl_alias_select_t> unpacked_members;
 	    size_t idx = 0;
 	    for (pform_name_t::iterator cur = member_path.begin();
 		 cur != member_path.end(); ++cur, ++idx) {
@@ -683,6 +688,13 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 			supported_path = false;
 			break;
 		  }
+		  const netstruct_t::member_t&member_desc =
+			parent_type->members()[member_idx];
+		  ivl_alias_select_t unpacked_member = {};
+		  unpacked_member.type = IVL_ALIAS_UNPACKED_MEMBER;
+		  unpacked_member.member = member_desc.name.str();
+		  unpacked_member.member_type = member_desc.net_type;
+		  unpacked_members.push_back(unpacked_member);
 		  bool last = idx + 1 == member_path.size();
 		  if (!last) {
 			if (!component.index.empty()
@@ -706,6 +718,10 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 		       << "built-in unpacked-struct net is not yet supported." << endl;
 		  des->errors += 1;
 		  return nullptr;
+	    }
+	    if (alias) {
+		  alias_unpacked_parent = sig->name().str();
+		  alias_unpacked_members = std::move(unpacked_members);
 	    }
 	    sig = selected_member;
 	    member_path.clear();
@@ -963,6 +979,15 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 
 		  member_off += tmp_off;
 		  member_width = member->net_type->packed_width();
+		  if (alias) {
+			ivl_alias_select_t alias_member = {};
+			alias_member.type = IVL_ALIAS_MEMBER;
+			alias_member.first = static_cast<long>(tmp_off);
+			alias_member.second = static_cast<long>(member_width);
+			alias_member.member = member_name.str();
+			alias_member.member_type = member->net_type;
+			alias_members.push_back(alias_member);
+		  }
 		    // Remember what was selected. The branches below may
 		    // narrow this further (an index into a packed-array
 		    // member, a nested struct); the width guard at the
@@ -1555,7 +1580,11 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    bool selectors_ok = true;
 	    std::vector<ivl_alias_select_t> selects;
 	    const name_component_t&sel_tail = path_tail;
-	    if (member_path.empty() && sel_tail.index.empty()) {
+	    if (!alias_unpacked_members.empty()) {
+		  selects = alias_unpacked_members;
+		  selectors_ok = alias_selects_(des, scope, sel_tail.index, selects);
+		  if (selectors_ok) have = true;
+	    } else if (member_path.empty() && sel_tail.index.empty()) {
 		  if (sig->unpacked_dimensions() == 0 && !explicit_vector_select)
 			have = true;
 	    } else if (member_path.empty()) {
@@ -1571,6 +1600,22 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 			      have = true;
 			}
 		  }
+	    } else {
+		  if (!base_path.empty())
+			selectors_ok = alias_selects_(des, scope,
+						  base_path.back().index, selects);
+		  size_t member_idx = 0;
+		  for (const auto& member : member_path) {
+			if (!selectors_ok || member_idx >= alias_members.size()) {
+			      selectors_ok = false;
+			      break;
+			}
+			selects.push_back(alias_members[member_idx++]);
+			if (!alias_selects_(des, scope, member.index, selects))
+			      selectors_ok = false;
+		  }
+		  if (member_idx != alias_members.size()) selectors_ok = false;
+		  if (selectors_ok) have = true;
 	    }
 	    if (have && selectors_ok && source_errors == des->errors) {
 		  NetExpr*value = sig->unpacked_dimensions()
@@ -1583,6 +1628,7 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 		  alias->net = sig;
 		  alias->value.reset(value);
 		  alias->selects = std::move(selects);
+		  alias->unpacked_parent = std::move(alias_unpacked_parent);
 	    }
       }
 

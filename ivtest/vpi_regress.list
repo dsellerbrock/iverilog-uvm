@@ -412,3 +412,5 @@ issue1309_delay_device_2017 normal,-g2017,-gspecify,-s,top issue1309_delay_devic
 issue1309_delay_device_2023 normal,-g2023,-gspecify,-s,top issue1309_delay_device.c issue1309_delay_device_2023.gold
 issue4299_force_rhs_vpi_funcs_2017 normal,-g2017,-s,top issue4299_force_rhs_vpi_funcs.c issue4299_force_rhs_vpi_funcs_2017.gold
 issue4299_force_rhs_vpi_funcs_2023 normal,-g2023,-s,top issue4299_force_rhs_vpi_funcs.c issue4299_force_rhs_vpi_funcs_2023.gold
+issue4357_vpi_alias_members_2017 normal,-g2017,-s,top issue4357_vpi_alias_members.c issue4357_vpi_alias_members_2017.gold
+issue4357_vpi_alias_members_2023 normal,-g2023,-s,top issue4357_vpi_alias_members.c issue4357_vpi_alias_members_2023.gold

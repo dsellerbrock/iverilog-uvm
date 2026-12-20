@@ -3941,6 +3941,15 @@ extern "C" ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net
       return net->operands[idx].selects[sel];
 }
 
+extern "C" const char* ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
+						     unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].unpacked_parent.empty()
+	    ? nullptr : net->operands[idx].unpacked_parent.c_str();
+}
+
 extern "C" const char* ivl_alias_stmt_file(ivl_alias_stmt_t net)
 {
       assert(net);

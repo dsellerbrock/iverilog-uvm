@@ -1369,6 +1369,7 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 			ivl_alias_operand_s operand;
 			operand.signal = sig;
 			operand.selects = op.selects;
+			operand.unpacked_parent = op.unpacked_parent;
 			assert(expr_ == 0);
 			op.value->expr_scan(this);
 			operand.value = expr_;

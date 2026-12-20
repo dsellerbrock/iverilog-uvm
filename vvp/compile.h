@@ -543,6 +543,12 @@ extern void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
 				   unsigned argc, struct symb_s*argv);
 extern void compile_vpi_alias_index(char*label, char*parent, int64_t index,
                                     uint64_t prefix = 0, char*spelling = nullptr);
+extern void compile_vpi_alias_member(char*label, char*parent, char*member,
+                                     uint64_t offset, uint64_t width,
+                                     uint64_t is_signed,
+                                     std::vector<std::pair<int,int> >*dims);
+extern void compile_vpi_alias_source(char*label, char*leaf, char*parent,
+                                     uint64_t width, uint64_t is_signed);
 extern void compile_vpi_alias_expr(char*label, uint64_t type, uint64_t op_type,
                                    uint64_t width, char*kind, char*thunk,
                                    char*decompile, const struct argv_s&args);

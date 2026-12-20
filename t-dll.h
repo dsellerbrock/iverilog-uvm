@@ -1008,6 +1008,7 @@ struct ivl_alias_operand_s {
       ivl_signal_t signal;
       ivl_expr_t value;
       std::vector<ivl_alias_select_t> selects;
+      std::string unpacked_parent;
 };
 
 struct ivl_alias_stmt_s {

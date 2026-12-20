@@ -203,6 +203,12 @@ static PLI_INT32 inspect(PLI_BYTE8 *unused)
                   bits_equal(parent, two_bits);
                   seen |= 4096u;
                   continue;
+                case 65:
+                  expect(rhs == lookup(top, "member_rhs"), "member RHS");
+                  bits_equal(lhs, two_bits);
+                  bits_equal(rhs, two_bits);
+                  seen |= 8192u;
+                  continue;
                 default:
                   expect(0, "unexpected alias source line");
                   continue;
@@ -210,7 +216,7 @@ static PLI_INT32 inspect(PLI_BYTE8 *unused)
             bits_equal(lhs, two_bits);
             bits_equal(rhs, two_bits);
       }
-      expect(count == 13 && seen == 8191, "exact selected alias objects");
+      expect(count == 14 && seen == 16383, "exact selected alias objects");
 
       for (unsigned i = 0; i < 2; ++i) {
             char path[64];

@@ -728,9 +728,19 @@ class __vpiAliasStmt : public __vpiHandle {
 
 namespace {
 struct alias_access_t {
-      std::string label, parent, spelling;
+      std::string label, parent, member, spelling;
       int index = 0;
       unsigned prefix = 0;
+      unsigned offset = 0;
+      unsigned width = 0;
+      bool is_signed = false;
+      std::vector<std::pair<int,int> > dims;
+};
+
+struct alias_source_t {
+      std::string label, leaf, name;
+      unsigned width = 0;
+      bool is_signed = false;
 };
 
 struct alias_arg_t {
@@ -746,6 +756,7 @@ struct alias_stmt_t {
 };
 
 std::vector<alias_access_t> alias_accesses;
+std::vector<alias_source_t> alias_sources;
 std::vector<alias_arg_t> alias_args;
 std::vector<alias_stmt_t> alias_stmts;
 }
@@ -798,6 +809,52 @@ void compile_vpi_alias_index(char*label, char*parent, int64_t index,
       free(label);
       free(parent);
       free(spelling);
+}
+
+void compile_vpi_alias_member(char*label, char*parent, char*member,
+                              uint64_t offset, uint64_t width, uint64_t is_signed,
+                              std::vector<std::pair<int,int> >*dims)
+{
+      if (!label || !*label || !parent || !*parent || !member || !*member
+          || !width || width > INT_MAX || offset > INT_MAX || is_signed > 1) {
+            yyerror("invalid .vpi_alias_access member");
+            compile_errors += 1;
+      } else {
+            alias_access_t access;
+            access.label = label;
+            access.parent = parent;
+            access.member = member;
+            access.offset = static_cast<unsigned>(offset);
+            access.width = static_cast<unsigned>(width);
+            access.is_signed = is_signed != 0;
+            if (dims) access.dims.swap(*dims);
+            alias_accesses.push_back(std::move(access));
+      }
+      free(label);
+      free(parent);
+      free(member);
+      delete dims;
+}
+
+void compile_vpi_alias_source(char*label, char*leaf, char*parent,
+                              uint64_t width, uint64_t is_signed)
+{
+      if (!label || !*label || !leaf || !*leaf || !parent || !*parent
+          || !width || width > INT_MAX || is_signed > 1) {
+            yyerror("invalid .vpi_alias_source");
+            compile_errors += 1;
+      } else {
+            alias_source_t source;
+            source.label = label;
+            source.leaf = leaf;
+            source.name = parent;
+            source.width = static_cast<unsigned>(width);
+            source.is_signed = is_signed != 0;
+            alias_sources.push_back(std::move(source));
+      }
+      free(label);
+      free(leaf);
+      free(parent);
 }
 
 void compile_vpi_alias_arguments(const struct argv_s&args)
@@ -973,6 +1030,109 @@ vpiHandle link_alias_subarray_(const alias_access_t&access, vpiHandle parent)
             new alias_subarray_t(array, access.prefix, access.spelling, word));
       return alias_subarrays.back().get();
 }
+
+/* A selected member shares the original resolver. Fall back to a view
+   only when the declaration's VPI typespec could not expose the member
+   (for example, a packed structure with an escaped member name, or a
+   built-in unpacked struct leaf whose aggregate is a type anchor). */
+class alias_member_t : public __vpiSignal {
+    public:
+      alias_member_t(__vpiSignal*parent, const std::string&name,
+                     unsigned offset, unsigned width, bool is_signed)
+      {
+            id.name = vpip_name_string(name.c_str());
+            within.scope = vpip_scope(parent);
+            node = parent->node;
+            value_base = parent->value_base + offset;
+            value_width = width;
+            msb.set_value(static_cast<int>(width) - 1);
+            signed_flag = is_signed;
+            is_netarray = 0;
+            automatic_storage = 0;
+            packed_parent = parent;
+            packed_view_parent = parent;
+            bits = nullptr;
+      }
+      int get_type_code() const override { return vpiNet; }
+      char* vpi_get_str(int code) override
+      {
+            if (code != vpiFullName)
+                  return __vpiSignal::vpi_get_str(code);
+            std::string name = packed_parent->vpi_get_str(vpiFullName);
+            name += ".";
+            name += id.name;
+            return simple_set_rbuf_str(name.c_str());
+      }
+};
+
+class alias_root_t : public __vpiSignal {
+    public:
+      alias_root_t(__vpiSignal*leaf, const std::string&name,
+                   unsigned width, bool is_signed)
+      {
+            id.name = vpip_name_string(name.c_str());
+            within.scope = vpip_scope(leaf);
+            node = leaf->node;
+            value_base = leaf->value_base;
+            value_width = width;
+            msb.set_value(static_cast<int>(width) - 1);
+            signed_flag = is_signed;
+            is_netarray = 0;
+            automatic_storage = 0;
+            packed_parent = nullptr;
+            packed_view_parent = nullptr;
+            bits = nullptr;
+      }
+      int get_type_code() const override { return vpiNet; }
+};
+
+std::map<vpiHandle, std::map<std::string, vpiHandle> > alias_member_views;
+std::vector<alias_root_t*> alias_roots;
+
+vpiHandle link_alias_source_(const alias_source_t&source)
+{
+      auto*leaf = dynamic_cast<__vpiSignal*>(
+            vvp_lookup_handle(source.leaf.c_str()));
+      if (!leaf || leaf->width() != source.width)
+            return nullptr;
+      alias_roots.push_back(new alias_root_t(
+            leaf, source.name, source.width, source.is_signed));
+      return alias_roots.back();
+}
+
+vpiHandle link_alias_member_(const alias_access_t&access, vpiHandle parent)
+{
+      auto*signal = dynamic_cast<__vpiSignal*>(parent);
+      if (!signal || !access.width || access.offset > signal->width() ||
+          access.width > signal->width() - access.offset)
+            return nullptr;
+      uint64_t width = 1;
+      for (const auto&dim : access.dims) {
+            uint64_t count = llabs(int64_t(dim.first) - dim.second) + 1;
+            if (width > access.width / count) return nullptr;
+            width *= count;
+      }
+      if (!access.dims.empty() && width != access.width) return nullptr;
+      auto*member = dynamic_cast<__vpiSignal*>(
+            vpip_packed_member_by_name(parent, access.member.c_str()));
+      if (!member) {
+            vpiHandle&view = alias_member_views[parent][access.member];
+            if (!view) view = new alias_member_t(
+                  signal, access.member, access.offset, access.width,
+                  access.is_signed);
+            member = static_cast<__vpiSignal*>(view);
+      }
+      if (!access.dims.empty() && member->declared_packed_ranges.empty()) {
+            for (const auto&dim : access.dims)
+                  member->declared_packed_ranges.push_back({dim.first, dim.second});
+            member->msb.set_value(access.dims.front().first);
+            member->lsb.set_value(access.dims.front().second);
+            if (access.dims.size() > 1)
+                  member->packed_ranges = member->declared_packed_ranges;
+            vpip_trim_packed_base_dimension(member);
+      }
+      return member;
+}
 }
 
 void compile_link_vpi_aliases()
@@ -982,11 +1142,24 @@ void compile_link_vpi_aliases()
          emits the components of each path from parent to child. */
       vpi_mode_t saved_mode = vpi_mode_flag;
       vpi_mode_flag = VPI_MODE_COMPILETF;
+      for (const auto&source : alias_sources) {
+            vpiHandle root = link_alias_source_(source);
+            if (root && !vvp_lookup_handle(source.label.c_str())) {
+                  compile_vpi_symbol(source.label.c_str(), root);
+            } else {
+                  fprintf(stderr, "vvp: invalid .vpi_alias_source %s\n",
+                          source.label.c_str());
+                  compile_errors += 1;
+            }
+      }
+      alias_sources.clear();
       for (const auto&access : alias_accesses) {
             vpiHandle parent = lookup_alias_operand_(access.parent);
             if (!parent) continue;
             vpiHandle child;
-            if (access.prefix)
+            if (!access.member.empty())
+                  child = link_alias_member_(access, parent);
+            else if (access.prefix)
                   child = link_alias_subarray_(access, parent);
             else
                   child = parent->vpi_index(access.index);

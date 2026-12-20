@@ -417,6 +417,7 @@ ivl_alias_stmt_operand
 ivl_alias_stmt_operand_expr
 ivl_alias_stmt_operand_selects
 ivl_alias_stmt_operand_select
+ivl_alias_stmt_operand_parent
 ivl_alias_stmt_file
 ivl_alias_stmt_lineno
 ivl_scope_defparam
