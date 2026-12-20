@@ -29418,6 +29418,155 @@ sva_property_t* pform_sva_comb_consequent_sorry(
  * such assertion (otbn.sv:1328, a `within') accounts for 30 of that
  * file's 43 errors, all of them attributed to unrelated, correct code.
  */
+/* A bare name of a property-shaped sequence with its own clock flow.
+   The implication operator must materialize that clock flow in its own
+   property IR instead of treating the name as an ordinary chain atom. */
+static const sva_property_t* sva_named_clocked_sequence_body_(
+      const std::vector<sva_seq_step_t>*chain)
+{
+      if (!chain || chain->size() != 1) return nullptr;
+      const sva_seq_step_t&step = chain->front();
+      if (!sva_step_is_single_boolean_(step) || step.explicit_sequence
+	  || !step.items.empty())
+	return nullptr;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(step.expr);
+      if (!id || id->is_clocking_value_ref() || id->path().package
+	  || id->path().name.size() != 1
+	  || !id->path().name.front().index.empty()
+	  || sva_names_decl_formal_(id))
+	return nullptr;
+      perm_string name = id->path().name.front().name;
+      std::map<sva_scoped_name_t,sva_property_t*>::iterator found =
+	    sva_resolve_(sva_module_properties, name);
+      if (found == sva_module_properties.end() || !found->second
+	  || !sva_property_shaped_sequences.count(found->first))
+	return nullptr;
+      const sva_property_t*body = found->second;
+      if (!body->clk_evt || body->op_type != 0 || body->tree
+	  || body->antecedent || body->ante_tree || body->pa || body->pb
+	  || body->disable_iff_expr || body->strength != 0
+	  || body->forbidden_consequent || body->grouped_property_operator
+	  || !body->local_names.empty())
+	return nullptr;
+      return body;
+}
+
+static bool sva_named_sequence_is_multiclock_(const sva_property_t*body)
+{
+      return body && (body->seq_clk_evt || body->mc_prefix
+	  || body->mc_boundary != -1
+	  || (body->mc_more && !body->mc_more->empty()));
+}
+
+/* Expand an implication whose two operands are named clocked sequences.
+   The antecedent supplies the first-clock prefix and every internal clock
+   boundary; the consequent's leading clock and tail follow as additional
+   clock-flow domains. Returns nullptr only if the bodies lack a shape the
+   multiclock lowering can represent, leaving the ordinary path intact. */
+static sva_property_t* sva_named_clocks_implication_(
+      const struct vlltype&loc, int op_type,
+      sva_property_t*&conseq,
+      const sva_property_t*ante_body,
+      const sva_property_t*conseq_body,
+      std::vector<sva_seq_step_t>*&ante)
+{
+      bool ante_mc = sva_named_sequence_is_multiclock_(ante_body);
+      bool conseq_mc = sva_named_sequence_is_multiclock_(conseq_body);
+      if (ante_mc && (!ante_body->mc_prefix || ante_body->mc_prefix->empty()
+		  || !ante_body->seq_clk_evt || !ante_body->seq
+		  || ante_body->seq->empty()))
+	return nullptr;
+      if (conseq_mc && (!conseq_body->seq_clk_evt || !conseq_body->seq
+		    || conseq_body->seq->empty()
+		    || !conseq_body->mc_prefix
+		    || conseq_body->mc_prefix->empty()))
+	return nullptr;
+      if (!ante_mc && (!ante_body->seq || ante_body->seq->empty()))
+	return nullptr;
+      if (!conseq_mc && (!conseq_body->seq || conseq_body->seq->empty()))
+	return nullptr;
+
+      std::map<perm_string,PExpr*> no_subst;
+      auto clone_steps = [&](const std::vector<sva_seq_step_t>*steps) {
+	    return steps ? sva_clone_steps_subst_(loc, steps, no_subst) : nullptr;
+      };
+      auto clone_clock = [&](const PEventStatement*clock) {
+	    return clock ? sva_clone_event_control_(clock, loc) : nullptr;
+      };
+      auto clone_segment = [&](const sva_mc_seg_t&src, int boundary,
+			       PEventStatement*clock,
+			       std::vector<sva_seq_step_t>*chain) {
+	    sva_mc_seg_t seg;
+	    seg.boundary = boundary;
+	    seg.clk_evt = clock;
+	    seg.chain = chain;
+	    seg.inherit_property_clock = src.inherit_property_clock;
+	    return seg;
+      };
+
+      sva_property_t*p = new sva_property_t;
+      p->op_type = op_type;
+      p->clk_evt = clone_clock(ante_body->clk_evt);
+      if (ante_mc) {
+	    p->antecedent = clone_steps(ante_body->mc_prefix);
+	    p->seq_clk_evt = clone_clock(ante_body->seq_clk_evt);
+	    p->seq = clone_steps(ante_body->seq);
+	    p->mc_boundary = ante_body->mc_boundary;
+	    p->mc_antecedent_domains =
+		  1 + (ante_body->mc_more ? ante_body->mc_more->size() : 0);
+	    if (ante_body->mc_more) {
+		  p->mc_more = new std::vector<sva_mc_seg_t>;
+		  for (const sva_mc_seg_t&src : *ante_body->mc_more)
+			p->mc_more->push_back(clone_segment(src, src.boundary,
+			      clone_clock(src.clk_evt), clone_steps(src.chain)));
+	    }
+      } else {
+	    p->antecedent = clone_steps(ante_body->seq);
+	    p->mc_antecedent_domains = 0;
+      }
+
+      auto append_domain = [&](PEventStatement*clock,
+			       std::vector<sva_seq_step_t>*chain, int boundary) {
+	    if (!p->seq_clk_evt) {
+		  p->seq_clk_evt = clock;
+		  p->seq = chain;
+		  p->mc_boundary = boundary;
+		  return;
+	    }
+	    if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+	    sva_mc_seg_t seg;
+	    seg.boundary = boundary;
+	    seg.clk_evt = clock;
+	    seg.chain = chain;
+	    p->mc_more->push_back(seg);
+      };
+
+      int first_boundary = (op_type == 1) ? 0 : 1;
+      if (conseq_mc) {
+	    append_domain(clone_clock(conseq_body->clk_evt),
+		  clone_steps(conseq_body->mc_prefix), first_boundary);
+	    append_domain(clone_clock(conseq_body->seq_clk_evt),
+		  clone_steps(conseq_body->seq), conseq_body->mc_boundary);
+	    if (conseq_body->mc_more)
+		  for (const sva_mc_seg_t&src : *conseq_body->mc_more)
+			append_domain(clone_clock(src.clk_evt),
+			      clone_steps(src.chain), src.boundary);
+      } else {
+	    append_domain(clone_clock(conseq_body->clk_evt),
+		  clone_steps(conseq_body->seq), first_boundary);
+      }
+
+      if (!p->clk_evt || !p->antecedent || !p->seq_clk_evt || !p->seq) {
+	    pform_sva_destroy_property(p);
+	    return nullptr;
+      }
+      pform_sva_destroy_sequence(ante);
+      ante = nullptr;
+      pform_sva_destroy_property(conseq);
+      conseq = nullptr;
+      return p;
+}
+
 extern sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 					      int op_type,
 					      std::vector<sva_seq_step_t>*ante,
@@ -29468,6 +29617,17 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 	/* A named property instance as the consequent (#918). */
       if (sva_seq_names_property_(conseq))
 	    return sva_composite_impl_(op_type, sva_seq_prop_(ante), conseq);
+	/* Named clocked sequences on both sides of an implication supply their
+	   own clock-flow IR (#2876). Materialize it before clock inference. */
+      const sva_property_t*named_ante =
+	    sva_named_clocked_sequence_body_(ante);
+      const sva_property_t*named_conseq =
+	    sva_named_clocked_sequence_body_(conseq->seq);
+      if (named_ante && named_conseq) {
+	    if (sva_property_t*named = sva_named_clocks_implication_(loc,
+				op_type, conseq, named_ante, named_conseq, ante))
+		  return named;
+      }
       if (sva_prop_is_plain_seq_(conseq)) {
 	    std::vector<sva_seq_step_t>*chain = conseq->seq;
 	    conseq->seq = nullptr;

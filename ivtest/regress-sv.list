@@ -7613,3 +7613,5 @@ issue3792_bad_2017 CE,-g2017,-s,issue3792_bad ivltests gold=issue3792_bad.gold
 issue3792_bad_2023 CE,-g2023,-s,issue3792_bad ivltests gold=issue3792_bad.gold
 issue3552_sequence_formal_type_2017 normal,-g2017,-s,issue3552_sequence_formal_type ivltests gold=issue3552_sequence_formal_type.gold
 issue3552_sequence_formal_type_2023 normal,-g2023,-s,issue3552_sequence_formal_type ivltests gold=issue3552_sequence_formal_type.gold
+issue2876_named_multiclock_implication_2017 normal,-g2017,-s,issue2876_named_multiclock_implication ivltests gold=issue2876_named_multiclock_implication.gold
+issue2876_named_multiclock_implication_2023 normal,-g2023,-s,issue2876_named_multiclock_implication ivltests gold=issue2876_named_multiclock_implication.gold
