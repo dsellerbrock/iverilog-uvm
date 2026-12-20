@@ -1591,9 +1591,15 @@ bool dll_target::proc_wait(const NetEvWait*net)
 	    if (order_count > 0) {
 		  stmt_cur_->u_.wait_.order_is_expr = static_cast<unsigned char*>(
 			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_is_array = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
 		  stmt_cur_->u_.wait_.order_events = static_cast<ivl_event_t*>(
 			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
 		  stmt_cur_->u_.wait_.order_exprs = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_array_events = static_cast<ivl_event_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
+		  stmt_cur_->u_.wait_.order_array_indices = static_cast<ivl_expr_t*>(
 			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
 		  unsigned static_idx = 0;
 		  for (unsigned idx = 0; idx < order_count; idx += 1) {
@@ -1603,6 +1609,32 @@ bool dll_target::proc_wait(const NetEvWait*net)
 			      assert(expr_ == 0);
 			      item->expr_scan(this);
 			      stmt_cur_->u_.wait_.order_exprs[idx] = expr_;
+			      expr_ = 0;
+			} else if (net->wait_order_item_is_array(idx)) {
+			      stmt_cur_->u_.wait_.order_is_array[idx] = 1;
+			      const NetEvent*array_ev =
+				    net->wait_order_item_array_event(idx);
+			      ivl_scope_t ev_scope = lookup_scope_(array_ev->scope());
+			      assert(ev_scope);
+			      ivl_scope_objects_s*objects = ev_scope->objects_();
+			      ivl_event_t ev_tmp = 0;
+			      if (objects) {
+				for (unsigned eidx = 0; eidx < objects->nevent_;
+				     eidx += 1) {
+				      const char*ename =
+					    ivl_event_basename(objects->event_[eidx]);
+				      if (ename && strcmp(array_ev->name(), ename) == 0) {
+					ev_tmp = objects->event_[eidx];
+					break;
+				      }
+				}
+			      }
+			      stmt_cur_->u_.wait_.order_array_events[idx] = ev_tmp;
+			      const NetExpr*item =
+				    net->wait_order_item_array_index(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_array_indices[idx] = expr_;
 			      expr_ = 0;
 			} else {
 			      if (net->nevents() == 1)

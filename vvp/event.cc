@@ -2240,6 +2240,10 @@ void vvp_fun_wait_order::trigger(vvp_named_event*source,
 			return cur->event_contexts[idx] == context
 			      && cur->event_generations[idx] == generation;
 		  }
+		  /* Per-object and per-activation element nets are unique, so
+		     their identity already separates contexts. */
+		  if (dynamic_cast<vvp_named_event_dyn*>(source))
+			return true;
 		  if (context) {
 			return cur->context == context
 			      && cur->context_generation == generation;

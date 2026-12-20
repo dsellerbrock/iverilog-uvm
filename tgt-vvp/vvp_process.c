@@ -4977,7 +4977,8 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
 
       int has_dynamic = 0;
       for (unsigned idx = 0; idx < item_count; idx += 1)
-	    if (ivl_stmt_wait_order_item_is_expr(net, idx))
+	    if (ivl_stmt_wait_order_item_is_expr(net, idx)
+		|| ivl_stmt_wait_order_item_is_array(net, idx))
 	      has_dynamic = 1;
 
       if (!has_dynamic && count == 0) {
@@ -4998,6 +4999,17 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
 	    for (unsigned idx = 0; idx < item_count; idx += 1) {
 		  if (ivl_stmt_wait_order_item_is_expr(net, idx)) {
 			draw_eval_object(ivl_stmt_wait_order_item_expr(net, idx));
+		  } else if (ivl_stmt_wait_order_item_is_array(net, idx)) {
+			ivl_event_t array_ev =
+			      ivl_stmt_wait_order_item_array_event(net, idx);
+			uint64_t packed = ((uint64_t)ivl_event_array_base(array_ev) << 32)
+			      | (uint64_t)ivl_event_array_count(array_ev);
+			int use_idx = allocate_word();
+			draw_expr_into_idx(
+			      ivl_stmt_wait_order_item_array_index(net, idx), use_idx);
+			fprintf(vvp_out, "    %%event/handle/load/arr %" PRIu64
+			      ", %d;\n", packed, use_idx);
+			clr_word(use_idx);
 		  } else {
 			fprintf(vvp_out, "    %%event/handle/load E_%p;\n",
 				ivl_stmt_wait_order_item_event(net, idx));

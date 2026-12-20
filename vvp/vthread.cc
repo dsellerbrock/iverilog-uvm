@@ -23230,6 +23230,33 @@ bool of_EVTEST_ARR(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+/* %event/handle/load/arr <base|count>, <idx-reg>
+ * Push a handle object for a named-event array element, for ordered waits.
+ * An out-of-range index pushes a null handle so wait_order takes its failure
+ * branch instead of aliasing another slot. */
+bool of_EVENT_HANDLE_LOAD_ARR(vthread_t thr, vvp_code_t cp)
+{
+      uint32_t base = evarr_base_(cp->number);
+      uint32_t count = evarr_count_(cp->number);
+      int32_t index = thr->words[cp->bit_idx[0]].w_int;
+      if (index < 0 || (uint32_t)index >= count) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+
+      vvp_net_t*net = event_array_element_net(
+	    ensure_write_context_(thr, "event-handle-load-arr"),
+	    base, (uint32_t)index);
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+      thr->push_object(vvp_object_t(new vvp_event_handle(net, nullptr)));
+      return true;
+}
+
 /*
  * %event/nb <var-label>, <delay>
  *

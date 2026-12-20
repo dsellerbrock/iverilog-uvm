@@ -33777,12 +33777,16 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       struct wait_order_source_t {
 	    NetEvent*event;
 	    NetExpr*expr;
+	    NetEvent*array_event;
+	    NetExpr*array_index;
       };
       std::vector<wait_order_source_t> sources;
       for (PEEvent*event : expr_) {
 	    const PEIdent*id = event && event->expr()
 		  ? dynamic_cast<const PEIdent*>(event->expr()) : nullptr;
 	    NetExpr*handle = nullptr;
+	    NetEvent*array_event = nullptr;
+	    NetExpr*array_index = nullptr;
 	    if (id && event->type() == PEEvent::ANYEDGE) {
 		  symbol_search_results sr;
 		  if (symbol_search(id, des, scope, id->path(),
@@ -33793,9 +33797,23 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 			handle = new NetESignal(sr.net);
 			handle->set_line(*this);
 		  }
+		  if (!handle) {
+			unsigned errors_before_array = des->errors;
+			array_event = elaborate_event_array_target_(
+			      des, scope, *this, id->path(), id->lexical_pos(),
+			      array_index);
+			if (des->errors != errors_before_array) {
+			      delete array_index;
+			      return nullptr;
+			}
+		  }
 	    }
 	    if (handle) {
-		  sources.push_back({nullptr, handle});
+		  sources.push_back({nullptr, handle, nullptr, nullptr});
+		  continue;
+	    }
+	    if (array_event) {
+		  sources.push_back({nullptr, nullptr, array_event, array_index});
 		  continue;
 	    }
 	    prepared_event_leaf_t prepared;
@@ -33811,7 +33829,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 		  des->errors += 1;
 		  return nullptr;
 	    }
-	    sources.push_back({prepared.named_event, nullptr});
+	    sources.push_back({prepared.named_event, nullptr, nullptr, nullptr});
       }
 
       NetProc*success = statement_
@@ -33844,6 +33862,8 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       for (const wait_order_source_t&source : sources) {
 	    if (source.expr)
 		  wait->add_wait_order_expr(source.expr);
+	    else if (source.array_event)
+		  wait->add_wait_order_array(source.array_event, source.array_index);
 	    else
 		  wait->add_wait_order_event(source.event);
       }

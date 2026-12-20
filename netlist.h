@@ -5254,6 +5254,7 @@ class NetEvWait  : public NetProc {
       void add_event(NetEvent*tgt);
       void add_wait_order_event(NetEvent*tgt);
       void add_wait_order_expr(NetExpr*expr);
+      void add_wait_order_array(NetEvent*tgt, NetExpr*index);
       void replace_event(NetEvent*orig, NetEvent*repl);
       inline void set_t0_trigger() { has_t0_trigger_ = true; };
 
@@ -5275,14 +5276,22 @@ class NetEvWait  : public NetProc {
       struct wait_order_item_s {
 	    NetEvent*event;
 	    NetExpr*expr;
+	    NetEvent*array_event;
+	    NetExpr*array_index;
       };
       unsigned wait_order_item_count() const { return wait_order_items_.size(); }
       bool wait_order_item_is_expr(unsigned idx) const
       { return wait_order_items_[idx].expr != nullptr; }
+      bool wait_order_item_is_array(unsigned idx) const
+      { return wait_order_items_[idx].array_event != nullptr; }
       const NetEvent*wait_order_item_event(unsigned idx) const
       { return wait_order_items_[idx].event; }
       const NetExpr*wait_order_item_expr(unsigned idx) const
       { return wait_order_items_[idx].expr; }
+      const NetEvent*wait_order_item_array_event(unsigned idx) const
+      { return wait_order_items_[idx].array_event; }
+      const NetExpr*wait_order_item_array_index(unsigned idx) const
+      { return wait_order_items_[idx].array_index; }
 
       NetProc*statement();
       const NetProc*statement() const;

@@ -1291,8 +1291,11 @@ struct ivl_statement_s {
 		  ivl_statement_t failure_stmt_;
 		  unsigned order_count;
 		  unsigned char*order_is_expr;
+		  unsigned char*order_is_array;
 		  ivl_event_t*order_events;
 		  ivl_expr_t*order_exprs;
+		  ivl_event_t*order_array_events;
+		  ivl_expr_t*order_array_indices;
 	    } wait_;
 
 	    struct { /* IVL_ST_TRIGGER_OBJ IVL_ST_NB_TRIGGER_OBJ

@@ -300,6 +300,7 @@ extern bool of_EVENT_ASSIGN_NULL(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_CMP(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_ISNULL(vthread_t thr, vvp_code_t code);
 extern bool of_EVENT_HANDLE_LOAD(vthread_t thr, vvp_code_t code);
+extern bool of_EVENT_HANDLE_LOAD_ARR(vthread_t thr, vvp_code_t code);
 extern bool of_EVT_HANDLE(vthread_t thr, vvp_code_t code);
 extern bool of_EVT_HANDLE_NB(vthread_t thr, vvp_code_t code);
 extern bool of_EVTEST(vthread_t thr, vvp_code_t code);

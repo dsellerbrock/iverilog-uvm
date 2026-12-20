@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4535_wait_order_event_array_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4535_wait_order_event_array"
+  ],
+  "output-contains": [
+    "ok1 t=2",
+    "fail2 t=4",
+    "dyn ok t=8",
+    "auto fail 3 t=10",
+    "auto ok 1 t=12",
+    "auto ok 2 t=14",
+    "PASSED"
+  ]
+}
