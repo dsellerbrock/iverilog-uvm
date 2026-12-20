@@ -1,6 +1,6 @@
 # Batch 4: Freebuff compiler fixes
 
-Progress: **44 of 50 verified**.
+Progress: **45 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -62,6 +62,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 42 | #2876 | `bd2de8aca` | Materialize named multiclock sequence implication clocks | verified; new #2876 paired `-g2017`/`-g2023` legacy and JSON regressions cover a named multiclocked sequence on both sides of `\|=>`; baseline failed both editions with `concurrent assertion has no clocking event`; focused legacy 24/24 and JSON 24/24 pass including #2876, #3552, #3801, #3799, #3767, #4202, #4203, named property consequent and multiclock controls; `ivl_target.h` unchanged; Fast Linux job `156335742427` in run `50664901775` green on fix head `bd2de8aca` |
 | 43 | #4529 | `eec3a206b` | Allow explicit automatic events in automatic scopes | verified; new #4529 paired `-g2017`/`-g2023` legacy and JSON regressions cover an explicit `automatic event` in an automatic task and nested automatic block; baseline failed both editions with stale `automatic named events are not supported` sorry; focused legacy 10/10 and JSON 10/10 pass including #4529, #4314 and #4315 automatic-event controls; `ivl_target.h` unchanged; Fast Linux job `156350853643` in run `50669739667` green on fix head `eec3a206b` |
 | 44 | #4530 | `0aa92daa7` | Honor event controls on nonblocking event triggers | verified; new #4530 paired `-g2017`/`-g2023` legacy and JSON regressions cover plain and repeat event controls on `->>`; baseline warned and triggered at time 0 without waiting; focused legacy 12/12 and JSON 12/12 pass including #4530, #3682, #4314 and #4315 event-NBA controls; parser conflicts unchanged at 690 shift/reduce and 1195 reduce/reduce; `ivl_target.h` unchanged; Fast Linux job `156361895198` in run `50673247628` green on fix head `0aa92daa7` |
+| 45 | #4531 | `c44602846` | Honor nonblocking event triggers through event formals | verified; new #4531 paired `-g2017`/`-g2023` legacy and JSON regressions cover immediate, delayed, repeated event-control, and automatic-event formal nonblocking triggers; baseline rejected the formal with a `sorry`; focused legacy 16/16 and JSON 16/16 pass including #4531, #829, #4074, #4314, #4315, and #4530; `ivl_target.h` unchanged; Fast Linux job `156374850644` in run `50677338101` green on fix head `c44602846` |
 
 ## Skipped
 - None yet.
@@ -119,3 +120,5 @@ Fixes #2876
 Fixes #4529
 
 Fixes #4530
+
+Fixes #4531
