@@ -9978,13 +9978,10 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       id = emit_vpi_stmt_node_(stmt, node_parent);
       if (stmt == vpi_source_root_stmt_)
 	vpi_source_root_id_ = outer_id ? outer_id : id;
-	/* A rewritten source assignment is one leaf node carrying the
-	   original operands; its lowered implementation stays executable. */
-      if (ivl_stmt_vpi_source_assign(stmt)) {
-	    if (vpi_stmt_conditions_flag)
-		  emit_vpi_3042_operands_(stmt, id, owner, scope);
-	    return outer_id ? outer_id : id;
-      }
+	/* A rewritten source assignment is one node carrying the original
+	   operands; its lowered children keep delay and event controls visible. */
+      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag)
+	    emit_vpi_3042_operands_(stmt, id, owner, scope);
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
 	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt))
@@ -10113,7 +10110,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             break;
           case IVL_ST_ASSIGN:
           case IVL_ST_ASSIGN_NB:
-            if (vpi_stmt_conditions_flag)
+            if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
           default:
