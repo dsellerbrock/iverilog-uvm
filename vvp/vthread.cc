@@ -120,7 +120,7 @@ static void resume_joining_parent_(vthread_t parent, vthread_t child);
 static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const char*where);
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where);
+                                        const char*where, bool receiver_touched = false);
 static void vif_wait_notify_net_(vvp_net_t*net);
 static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid);
 static bool container_opcode_runtime_fatal_();
@@ -26544,7 +26544,7 @@ static vvp_context_t store_target_context_(vthread_t thr, vvp_net_t*net)
 
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where)
+                                        const char*where, bool receiver_touched)
 {
       static int trace_mut = -1;
       if (trace_mut < 0) {
@@ -26601,14 +26601,14 @@ static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
 
       if (!root_net || root_obj.test_nil()) {
             if (!recv.test_nil()) {
-                  recv.touch();
+                  if (!receiver_touched) recv.touch();
                   recv.notify_signal_aliases();
             }
             return;
       }
 
       if (!recv.test_nil()) {
-            recv.touch();
+            if (!receiver_touched) recv.touch();
             recv.notify_signal_aliases();
       }
       if (root_obj != recv) {
@@ -26933,6 +26933,23 @@ static bool aa_index_has_xz_(const vvp_object_t&key)
 template <class KEY>
 static bool aa_index_has_xz_(const KEY&)
 { return false; }
+
+/* Snapshot value keys before evaluating later arguments. Handle keys
+ * already carry the identity used by associative lookup. */
+bool of_AA_COPY_KEY_OBJ(vthread_t thr, vvp_code_t)
+{
+      if (!thr->object_stack_size()) {
+	    cerr << thr->get_fileline()
+		 << "Error: %aa/copy/key/obj requires an object stack operand." << endl;
+	    vpip_set_return_value(1);
+	    schedule_finish(0);
+	    return false;
+      }
+      vvp_object_t&key = thr->peek_object();
+      if (vvp_assoc_value_key(key.peek<vvp_object>()))
+	    key = key.value_copy_element();
+      return true;
+}
 
 template <typename ELEM, class ASSOC, class KEY>
 static void aa_materialize_rmw_(vthread_t thr, ASSOC*assoc,
@@ -39532,8 +39549,8 @@ static bool assoc_positional_get_(vvp_assoc_base*base, bool string_key,
 class vpi_positional_element : public __vpiHandle {
     public:
       enum flag_t { SIGNED = 1, TWO_STATE = 2, INDEX_SIGNED = 4,
-		    QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32,
-		    KEY_STRING = 64 };
+		    QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32, KEY_VEC4 = 32,
+		    KEY_STRING = 64, KEY_OBJECT = 96, KEY_MASK = 96 };
 
       vpi_positional_element(unsigned object_depth, unsigned index_depth,
 			     int type, unsigned width, unsigned flags,
@@ -39557,16 +39574,17 @@ class vpi_positional_element : public __vpiHandle {
       vpiHandle vpi_put_value(p_vpi_value val, int flags) override;
 
     private:
+      bool valid_stack_() const;
       bool resolve_(vvp_object_t&recv, unsigned&index, bool writing) const;
-      bool resolve_assoc_(vvp_object_t&recv, vvp_vector4_t&vec_key,
-			  std::string&str_key, bool writing) const;
+      vvp_object_t assoc_receiver_(vthread_t thr) const;
+      bool invalid_key_(vthread_t thr) const;
+      vvp_object_t capture_assoc_ref_(vthread_t thr, vvp_assoc_base*assoc) const;
+      template <typename T>
+      void get_assoc_(T&value) const;
+      template <typename T>
+      void store_assoc_(const T&value) const;
       template <typename T, typename Q>
       void store_(vvp_object_t recv, unsigned index, const T&value) const;
-      template <typename T>
-      void store_assoc_(vvp_object_t recv, const vvp_vector4_t&vec_key,
-			const std::string&str_key,
-			vvp_assoc_element_ref::kind_t kind,
-			const T&value) const;
 
       const unsigned object_depth_, index_depth_;
       const int type_;
@@ -39620,79 +39638,113 @@ bool vpi_positional_element::resolve_(vvp_object_t&recv, unsigned&index,
       return true;
 }
 
-bool vpi_positional_element::resolve_assoc_(vvp_object_t&recv,
-					    vvp_vector4_t&vec_key,
-					    std::string&str_key,
-					    bool) const
+bool vpi_positional_element::valid_stack_() const
 {
       vthread_t thr = vpip_current_vthread;
       if (vpi_mode_flag != VPI_MODE_CALLTF || !thr || !vpip_cur_task)
 	    return false;
-      if (object_depth_ >= vpip_cur_task->object_stack
+      bool valid_key;
+      switch (flags_ & KEY_MASK) {
+	  case KEY_OBJECT:
+	    valid_key = index_depth_ < vpip_cur_task->object_stack
+		  && index_depth_ < thr->object_stack_size();
+	    break;
+	  case KEY_STRING:
+	    valid_key = index_depth_ < vpip_cur_task->string_stack
+		  && index_depth_ < thr->str_stack_size();
+	    break;
+	  default:
+	    valid_key = index_depth_ < vpip_cur_task->vec4_stack
+		  && index_depth_ < thr->vec4_stack_size()
+		  && thr->peek_vec4(index_depth_).size();
+	    break;
+      }
+      if (!valid_key || object_depth_ >= vpip_cur_task->object_stack
 	  || object_depth_ >= thr->object_stack_size()) {
-	    cerr << thr->get_fileline()
-		 << "Error: malformed positional VPI element stack operands." << endl;
-	    vpip_set_error(vpiError, "malformed positional VPI element stack operands");
+	    const char*msg = (flags_ & KEY_MASK)
+		  ? "malformed keyed VPI element stack operands"
+		  : "malformed positional VPI element stack operands";
+	    cerr << thr->get_fileline() << "Error: " << msg << "." << endl;
+	    vpip_set_error(vpiError, msg);
 	    vpip_set_return_value(1);
 	    return false;
       }
-      if (flags_ & KEY_STRING) {
-	    if (index_depth_ >= vpip_cur_task->string_stack
-		|| index_depth_ >= thr->str_stack_size()) {
-		  cerr << thr->get_fileline()
-		       << "Error: malformed positional VPI element stack operands."
-		       << endl;
-		  vpip_set_error(vpiError,
-				 "malformed positional VPI element stack operands");
-		  vpip_set_return_value(1);
-		  return false;
-	    }
-	    str_key = thr->peek_str(index_depth_);
-      } else {
-	    if (index_depth_ >= vpip_cur_task->vec4_stack
-		|| index_depth_ >= thr->vec4_stack_size()
-		|| !thr->peek_vec4(index_depth_).size()) {
-		  cerr << thr->get_fileline()
-		       << "Error: malformed positional VPI element stack operands."
-		       << endl;
-		  vpip_set_error(vpiError,
-				 "malformed positional VPI element stack operands");
-		  vpip_set_return_value(1);
-		  return false;
-	    }
-	    vec_key = thr->peek_vec4(index_depth_);
-      }
-      recv = thr->peek_object(object_depth_);
       return true;
+}
+
+vvp_object_t vpi_positional_element::assoc_receiver_(vthread_t thr) const
+{
+      vvp_object_t recv = thr->peek_object(object_depth_);
+      if (recv.test_nil() && (flags_ & BARE_QUEUE)) {
+	    vvp_net_t*net = thr->peek_object_source_net(object_depth_);
+	    if (vvp_fun_signal_object*fun = signal_object_fun_(net))
+		  recv = fun->peek_object();
+      }
+      return recv;
+}
+
+bool vpi_positional_element::invalid_key_(vthread_t thr) const
+{
+      switch (flags_ & KEY_MASK) {
+	  case KEY_OBJECT: return aa_index_has_xz_(thr->peek_object(index_depth_));
+	  case KEY_VEC4:   return aa_index_has_xz_(thr->peek_vec4(index_depth_));
+	  default:         return false;
+      }
+}
+
+vvp_object_t vpi_positional_element::capture_assoc_ref_(vthread_t thr,
+							vvp_assoc_base*assoc) const
+{
+      using ref = vvp_assoc_element_ref;
+      ref::kind_t kind = type_ == vpiRealVar ? ref::ELEM_REAL
+		      : type_ == vpiStringVar ? ref::ELEM_STRING : ref::ELEM_VEC4;
+      switch (flags_ & KEY_MASK) {
+	  case KEY_STRING:
+	    return assoc->capture_element_ref(thr->peek_str(index_depth_), kind, width_);
+	  case KEY_OBJECT:
+	    return assoc->capture_element_ref(thr->peek_object(index_depth_), kind, width_);
+	  default:
+	    return assoc->capture_element_ref(thr->peek_vec4(index_depth_), kind, width_);
+      }
+}
+
+template <typename T>
+void vpi_positional_element::get_assoc_(T&value) const
+{
+      if (!valid_stack_())
+	    return;
+      vthread_t thr = vpip_current_vthread;
+      vvp_object_t recv = assoc_receiver_(thr);
+      auto*assoc = recv.peek<vvp_assoc_map<T>>();
+      bool invalid = invalid_key_(thr);
+      switch (flags_ & KEY_MASK) {
+	  case KEY_STRING:
+	    aa_read_(thr, assoc, thr->peek_str(index_depth_), value, false, false);
+	    break;
+	  case KEY_OBJECT:
+	    aa_read_(thr, assoc, thr->peek_object(index_depth_), value, invalid, false);
+	    break;
+	  case KEY_VEC4:
+	    aa_read_(thr, assoc, thr->peek_vec4(index_depth_), value, invalid, false);
+	    break;
+      }
 }
 
 void vpi_positional_element::vpi_get_value(p_vpi_value val)
 {
-      if (flags_ & ASSOC) {
-	    vvp_object_t recv;
-	    vvp_vector4_t vec_key;
-	    std::string str_key;
-	    vvp_assoc_base*assoc = resolve_assoc_(recv, vec_key, str_key, false)
-		  ? recv.peek<vvp_assoc_base>() : 0;
-	    const bool string_key = (flags_ & KEY_STRING) != 0;
+      if (flags_ & KEY_MASK) {
 	    if (type_ == vpiRealVar) {
 		  double value = 0.0;
-		  if (assoc)
-			assoc_positional_get_<vvp_assoc_real>(
-			      assoc, string_key, str_key, vec_key, value);
+		  get_assoc_(value);
 		  vpip_real_get_value(value, val);
 	    } else if (type_ == vpiStringVar) {
 		  string value;
-		  if (assoc)
-			assoc_positional_get_<vvp_assoc_string>(
-			      assoc, string_key, str_key, vec_key, value);
+		  get_assoc_(value);
 		  vpip_string_get_value(value, val);
 	    } else {
 		  vvp_vector4_t value(width_, (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
-		  bool found = assoc
-			&& assoc_positional_get_<vvp_assoc_vec4>(
-			      assoc, string_key, str_key, vec_key, value);
-		  if (!found || value.size() != width_)
+		  get_assoc_(value);
+		  if (value.size() != width_)
 			value = vvp_vector4_t(width_,
 					      (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
 		  else if (flags_ & TWO_STATE)
@@ -39781,47 +39833,85 @@ void vpi_positional_element::store_(vvp_object_t recv, unsigned index,
 }
 
 template <typename T>
-void vpi_positional_element::store_assoc_(vvp_object_t recv,
-					   const vvp_vector4_t&vec_key,
-					   const std::string&str_key,
-					   vvp_assoc_element_ref::kind_t kind,
-					   const T&value) const
+void vpi_positional_element::store_assoc_(const T&value) const
 {
-      vvp_assoc_base*assoc = recv.peek<vvp_assoc_base>();
-      if (!assoc) return;
-      vvp_object_t ref = (flags_ & KEY_STRING)
-	    ? assoc->capture_element_ref(str_key, kind, width_)
-	    : assoc->capture_element_ref(vec_key, kind, width_);
+      if (!valid_stack_())
+	    return;
+      vthread_t thr = vpip_current_vthread;
+      if (invalid_key_(thr)) {
+	    aa_warn_invalid_write_(thr);
+	    return;
+      }
+
+      vvp_object_t recv = assoc_receiver_(thr);
+      vvp_net_t*root_net = thr->peek_object_source_net(object_depth_);
+      vvp_object_t root_obj = thr->peek_object_root(object_depth_);
+      vvp_fun_signal_object*root = signal_object_fun_(root_net);
+      bool fresh = recv.test_nil() && (flags_ & BARE_QUEUE) && root;
+      if (fresh) {
+	    recv = vvp_object_t(new vvp_assoc_map<T>);
+	    recv.peek<vvp_assoc_map<T>>()->set_declared_container_layout(
+		  root->default_container_layout());
+      } else if ((flags_ & BARE_QUEUE) && root_obj.test_nil()) {
+	    root_obj = recv;
+      }
+
+      auto*assoc = recv.peek<vvp_assoc_map<T>>();
+      if (!assoc)
+	    return;
+      vvp_object_t ref = capture_assoc_ref_(thr, assoc);
       if (vvp_assoc_element_ref*cell = ref.peek<vvp_assoc_element_ref>())
-	    cell->set_value(value);
+	    cell->set_value(value, false);
+
+      if (fresh) {
+	    vvp_send_object(vvp_net_ptr_t(root_net, 0), recv,
+			    ensure_write_context_(thr, "vpi-assoc-init"));
+      } else {
+	    if (root && root->peek_object() != root_obj)
+		  root_net = 0;
+	    notify_mutated_object_root_(thr, recv, root_net, root_obj,
+					"vpi-assoc-store", true);
+      }
+}
+
+static bool vpi_element_vec4_format_ok_(const s_vpi_value*val)
+{
+      switch (val->format) {
+	  case vpiIntVal:
+	  case vpiScalarVal:
+	  case vpiRealVal:
+	    return true;
+	  case vpiVectorVal:
+	    return val->value.vector != nullptr;
+	  case vpiBinStrVal:
+	  case vpiOctStrVal:
+	  case vpiDecStrVal:
+	  case vpiHexStrVal:
+	  case vpiStringVal:
+	    return val->value.str != nullptr;
+	  default:
+	    return false;
+      }
 }
 
 vpiHandle vpi_positional_element::vpi_put_value(p_vpi_value val, int flags)
 {
       if (flags != vpiNoDelay)
 	    return 0;
-      if (flags_ & ASSOC) {
-	    vvp_object_t recv;
-	    vvp_vector4_t vec_key;
-	    std::string str_key;
-	    if (!resolve_assoc_(recv, vec_key, str_key, true))
-		  return 0;
+      if (flags_ & KEY_MASK) {
 	    if (type_ == vpiRealVar) {
-		  if (vpip_real_put_format_ok(val))
-			store_assoc_(recv, vec_key, str_key,
-				     vvp_assoc_element_ref::ELEM_REAL,
-				     real_from_vpi_value(val));
+		  if (vpip_real_put_format_ok(val) && vpi_element_vec4_format_ok_(val))
+			store_assoc_(real_from_vpi_value(val));
 	    } else if (type_ == vpiStringVar) {
 		  if (val->format == vpiStringVal && val->value.str)
-			store_assoc_(recv, vec_key, str_key,
-				     vvp_assoc_element_ref::ELEM_STRING,
-				     string(val->value.str));
+			store_assoc_(string(val->value.str));
 	    } else {
+		  if (!vpi_element_vec4_format_ok_(val))
+			return 0;
 		  vvp_vector4_t value = vec4_from_vpi_value(val, width_);
 		  if (flags_ & TWO_STATE)
 			value.cast2();
-		  store_assoc_(recv, vec_key, str_key,
-			       vvp_assoc_element_ref::ELEM_VEC4, value);
+		  store_assoc_(value);
 	    }
 	    return 0;
       }
@@ -39848,13 +39938,12 @@ vpiHandle vpip_make_positional_element(uint64_t object_depth, uint64_t index_dep
 				       uint64_t type, uint64_t width,
 				       uint64_t flags, uint64_t capacity)
 {
+      bool keyed = (flags & vpi_positional_element::KEY_MASK) != 0;
       if (object_depth > UINT_MAX || index_depth > UINT_MAX || width > INT_MAX
 	  || flags > 127
-	  || ((flags & vpi_positional_element::ASSOC)
-	      && (flags & vpi_positional_element::QUEUE))
-	  || ((flags & vpi_positional_element::KEY_STRING)
-	      && !(flags & vpi_positional_element::ASSOC))
-	  || (!(flags & vpi_positional_element::QUEUE)
+	  || (keyed && (flags & vpi_positional_element::QUEUE))
+	  || (keyed && capacity)
+	  || (!keyed && !(flags & vpi_positional_element::QUEUE)
 	      && (capacity || (flags & vpi_positional_element::BARE_QUEUE))))
 	    return 0;
       switch (type) {
