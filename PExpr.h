@@ -70,7 +70,7 @@ class PMatchPattern : public LineInfo {
       void children(std::vector<PMatchPattern*>*children);
 
       void declare_implicit_nets(LexicalScope*scope, NetNet::Type type);
-      bool has_aa_term(Design*des, NetScope*scope) const;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const;
       void reloc_lexical_pos_bind(bool parameter_context = false);
       void dump(std::ostream&out) const;
 
@@ -192,7 +192,7 @@ class PExpr : public LineInfo {
 
         // This method tests whether the expression contains any
         // references to automatically allocated variables.
-      virtual bool has_aa_term(Design*des, NetScope*scope) const;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const;
 
 	// SystemVerilog bind directives (IEEE 1800-2017 23.11) insert
 	// their port/parameter expressions into the TARGET module, where
@@ -410,7 +410,7 @@ class PEMatches : public PExpr {
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,
                                  NetNet::Type type) override;
-      bool has_aa_term(Design*des, NetScope*scope) const override;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
       void reloc_lexical_pos_bind(bool parameter_context = false) override;
       unsigned test_width(Design*des, NetScope*scope,
                           width_mode_t&mode) override;
@@ -540,7 +540,7 @@ class PEConcat : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual unsigned test_width(Design*des, NetScope*scope,
 				  width_mode_t&mode) override;
@@ -628,7 +628,7 @@ class PEEvent : public PExpr {
 
       virtual void dump(std::ostream&) const override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
 	// An event expression is no value: one that reaches expression
 	// elaboration (an argument of a function call, say) is an error.
@@ -656,7 +656,7 @@ class PEEventList final : public PExpr {
       void append(PEEvent*event) { events_.push_back(event); }
 
       bool refs_name(perm_string name) const override;
-      bool has_aa_term(Design*des, NetScope*scope) const override;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
       void dump(std::ostream&) const override;
       unsigned test_width(Design*, NetScope*, width_mode_t&) override;
       NetExpr*elaborate_expr(Design*, NetScope*, unsigned, unsigned) const override;
@@ -786,7 +786,7 @@ class PEIdent : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual unsigned test_width(Design*des, NetScope*scope,
 				  width_mode_t&mode) override;
@@ -1182,7 +1182,7 @@ class PEMemberAccess : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual unsigned test_width(Design*des, NetScope*scope,
 				  width_mode_t&mode) override;
@@ -1214,7 +1214,7 @@ class PEPostSelect : public PExpr {
       void dump(std::ostream&) const override;
       void declare_implicit_nets(LexicalScope*scope,
                                  NetNet::Type type) override;
-      bool has_aa_term(Design*des, NetScope*scope) const override;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
       void reloc_lexical_pos_bind(bool parameter_context) override;
 
       unsigned test_width(Design*des, NetScope*scope,
@@ -1465,7 +1465,7 @@ class PEUnary : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual void reloc_lexical_pos_bind(bool parameter_context) override;
 
@@ -1502,7 +1502,7 @@ class PEBinary : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual void reloc_lexical_pos_bind(bool parameter_context) override;
 
@@ -1667,7 +1667,7 @@ class PETernary : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual void reloc_lexical_pos_bind(bool parameter_context) override;
 
@@ -1779,7 +1779,7 @@ class PECallFunction : public PExpr {
 
       virtual void declare_implicit_nets(LexicalScope*scope, NetNet::Type type) override;
 
-      virtual bool has_aa_term(Design*des, NetScope*scope) const override;
+      virtual bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
 
       virtual void reloc_lexical_pos_bind(bool parameter_context) override;
 
@@ -1925,7 +1925,7 @@ class PECastSize  : public PExpr {
 				     unsigned expr_wid,
                                      unsigned flags) const override;
 
-      virtual bool has_aa_term(Design *des, NetScope *scope) const override;
+      virtual bool has_aa_term(Design *des, NetScope *scope, bool event_context = false) const override;
 
       virtual unsigned test_width(Design*des, NetScope*scope,
 				  width_mode_t&mode) override;
@@ -1956,7 +1956,7 @@ class PECastType  : public PExpr {
       virtual NetExpr*elaborate_expr(Design*des, NetScope*scope,
 				     unsigned expr_wid, unsigned flags) const override;
 
-      virtual bool has_aa_term(Design *des, NetScope *scope) const override;
+      virtual bool has_aa_term(Design *des, NetScope *scope, bool event_context = false) const override;
 
       virtual unsigned test_width(Design*des, NetScope*scope,
 				  width_mode_t&mode) override;
@@ -2016,7 +2016,7 @@ class PECastSign : public PExpr {
       NetExpr* elaborate_expr(Design *des, NetScope *scope,
 			      unsigned expr_wid, unsigned flags) const override;
 
-      virtual bool has_aa_term(Design *des, NetScope *scope) const override;
+      virtual bool has_aa_term(Design *des, NetScope *scope, bool event_context = false) const override;
 
       unsigned test_width(Design *des, NetScope *scope, width_mode_t &mode) override;
 
@@ -2159,7 +2159,7 @@ class PEStreamWith : public PExpr {
       void dump(std::ostream&out) const override;
       void declare_implicit_nets(LexicalScope*scope,
                                  NetNet::Type type) override;
-      bool has_aa_term(Design*des, NetScope*scope) const override;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override;
       void reloc_lexical_pos_bind(bool parameter_context) override;
       unsigned test_width(Design*des, NetScope*scope,
                           width_mode_t&mode) override;

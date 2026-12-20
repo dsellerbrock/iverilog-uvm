@@ -1721,7 +1721,16 @@ static int draw_evctl_vif_object_(ivl_statement_t net, ivl_event_t ev)
       return 0;
 }
 
-static int show_stmt_assign_nb(ivl_statement_t net)
+static ivl_scope_t persistent_event_scope_(ivl_scope_t scope)
+{
+      while (scope && (ivl_scope_is_auto(scope)
+                       || scope_needs_call_frame(scope)
+                       || ivl_scope_type(scope) == IVL_SCT_CLASS))
+            scope = ivl_scope_parent(scope);
+      return scope;
+}
+
+static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 {
       ivl_lval_t lval;
       ivl_expr_t rval = ivl_stmt_rval(net);
@@ -1832,6 +1841,11 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		  unsigned idx;
 		  static unsigned int cascade_counter = 0;
 		  ivl_event_t ev = ivl_stmt_events(net, 0);
+		  ivl_scope_t event_scope = persistent_event_scope_(sscope);
+		  int switch_scope = event_scope && sscope
+			&& event_scope != sscope;
+		  if (switch_scope)
+			fprintf(vvp_out, "    .scope S_%p;\n", event_scope);
 		  fprintf(vvp_out, "Eassign_%u .event/or E_%p",
 		                   cascade_counter, ev);
 
@@ -1841,9 +1855,11 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		  }
 
 		  fprintf(vvp_out, ";\n");
+		  if (switch_scope)
+			fprintf(vvp_out, "    .scope S_%p;\n", sscope);
 		  snprintf(name, sizeof(name), "Eassign_%u", cascade_counter);
 		  cascade_counter += 1;
-	    }
+		}
 
 	    if (cnt) {
 		  int count_index = allocate_word();
@@ -9315,7 +9331,7 @@ int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 	    break;
 
 	  case IVL_ST_ASSIGN_NB:
-	    rc += show_stmt_assign_nb(net);
+	    rc += show_stmt_assign_nb(net, sscope);
 	    break;
 
 	  case IVL_ST_BLOCK:

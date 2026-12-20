@@ -1306,11 +1306,11 @@ void PEventStatement::set_statement(Statement*st)
       statement_ = st;
 }
 
-bool PEventStatement::has_aa_term(Design*des, NetScope*scope)
+bool PEventStatement::has_aa_term(Design*des, NetScope*scope, bool event_context)
 {
       bool flag = false;
       for (unsigned idx = 0 ; idx < expr_.size() ; idx += 1) {
-	    flag = expr_[idx]->has_aa_term(des, scope) || flag;
+	    flag = expr_[idx]->has_aa_term(des, scope, event_context) || flag;
       }
       return flag;
 }

@@ -18041,6 +18041,19 @@ static NetProc*guard_function_background_event_(NetScope*scope,
 						const LineInfo&loc,
 						NetProc*statement);
 
+/* Select a scope whose event storage and helper state survive an automatic
+   activation. Lexical resolution still uses the statement's original scope. */
+static NetScope*persistent_event_owner_(NetScope*scope)
+{
+      for (NetScope*cur = scope; cur; cur = cur->parent()) {
+	    if (cur->is_auto() || cur->owns_call_frame()
+		|| cur->type() == NetScope::CLASS)
+		  continue;
+	    return cur;
+      }
+      return scope;
+}
+
 NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18478,7 +18491,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 
-            if (event_->has_aa_term(des, scope)) {
+            if (event_->has_aa_term(des, scope, /*event_context=*/true)) {
                   cerr << get_fileline() << ": error: automatically "
                           "allocated variables may not be referenced "
                           "in intra-assignment event controls of "
@@ -18486,6 +18499,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
                   des->errors += 1;
                   return 0;
             }
+            NetScope*event_owner = persistent_event_owner_(scope);
 
 	    bool conditional_event = false;
 	    for (const PEEvent*leaf : event_->event_expressions()) {
@@ -18527,7 +18541,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  event->set_line(*event_);
 		  event->add_event(qualified);
 	    } else {
-		  NetProc*st = event_->elaborate(des, scope, /*nba_event_control=*/true);
+		  NetProc*st = event_->elaborate(des, scope,
+				/*nba_event_control=*/true, event_owner);
 		  if (st == 0) {
 			cerr << get_fileline() << ": unable to elaborate "
 			        "event expression." << endl;
@@ -19282,13 +19297,13 @@ void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 	    conditional_tail_->declare_implicit_nets(scope, type);
 }
 
-bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
+bool PEMatches::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      return (prefix_ && prefix_->has_aa_term(des, scope))
-          || (subject_ && subject_->has_aa_term(des, scope))
-          || (pattern_ && pattern_->has_aa_term(des, scope))
+      return (prefix_ && prefix_->has_aa_term(des, scope, event_context))
+          || (subject_ && subject_->has_aa_term(des, scope, event_context))
+          || (pattern_ && pattern_->has_aa_term(des, scope, event_context))
           || (conditional_tail_
-	      && conditional_tail_->has_aa_term(des, scope));
+	      && conditional_tail_->has_aa_term(des, scope, event_context));
 }
 
 void PEMatches::reloc_lexical_pos_bind(bool parameter_context)
@@ -30812,9 +30827,11 @@ static NetExpr* sva_disable_observer_expr_(
 
 NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				       NetProc*enet, bool nba_event_control,
-				       const NetExpr*contassign_rhs) const
+				       const NetExpr*contassign_rhs,
+				       NetScope*event_owner) const
 {
       ivl_assert(*this, scope);
+      NetScope*event_scope = event_owner ? event_owner : scope;
 
 	// Event expressions are not procedural statement expressions, even when
 	// the event control itself appears inside an initial/always statement.
@@ -30861,7 +30878,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  NetExpr*value = elab_and_eval(des, scope, expr_[0]->expr(), -1);
 		  if (!value) return nullptr;
 
-		  NetNet*previous = new NetNet(scope, scope->local_symbol(),
+		  NetNet*previous = new NetNet(event_scope, event_scope->local_symbol(),
 					       NetNet::REG,
 					       &netvector_t::scalar_bool);
 		  previous->set_line(*this);
@@ -30930,7 +30947,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             concat_wait.set_line(*this);
             if (source_event_control_)
                   concat_wait.set_source_event_control();
-            return concat_wait.elaborate_st(des, scope, enet);
+            return concat_wait.elaborate_st(des, scope, enet, false, nullptr,
+					event_scope);
       }
 
       /* A dynamically selected event or a size-dependent value observer
@@ -30973,7 +30991,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  raw_event.set_line(*event);
 		  PEventStatement raw_wait(&raw_event);
 		  raw_wait.set_line(*this);
-		  NetProc*wait = raw_wait.elaborate(des, scope);
+		  NetProc*wait = raw_wait.elaborate(des, scope, false, event_scope);
 		  if (!wait) {
 			for (NetProc*item : waiters)
 			      delete item;
@@ -31302,7 +31320,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	   list. The NetEvProbe objects all refer back to the NetEvent
 	   object. */
 
-      NetEvent*ev = new NetEvent(scope->local_symbol());
+      NetEvent*ev = new NetEvent(event_scope->local_symbol());
       ev->set_line(*this);
       ev->local_flag(true);
       unsigned expr_count = 0;
@@ -31403,7 +31421,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		          "sensitivities so it will never trigger."
 		       << endl;
 		    /* Add the currently unreferenced event to the scope. */
-		  scope->add_event(ev);
+		  event_scope->add_event(ev);
 		    /* Keep the original wait and its source body for VPI
 		     * metadata. The event has no probes, so nothing can ever
 		     * trigger it and the body never executes. */
@@ -31418,11 +31436,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		   * occur in the same implicit sensitivity expression. */
 		  if (!implicit_vif_paths.empty()) {
 			implicit_vif_trigger_event =
-			      new NetEvent(scope->local_symbol());
+			      new NetEvent(event_scope->local_symbol());
 			implicit_vif_trigger_event->set_line(*this);
 			implicit_vif_trigger_event->local_flag(true);
 		  }
-		  NetEvProbe*pr = new NetEvProbe(scope, scope->local_symbol(),
+		  NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(),
 						 ev, NetEvProbe::ANYEDGE,
 						 nset->size());
 		  connect_event_probe_inputs_(des, scope, *this, pr, *nset,
@@ -31556,7 +31574,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			single.set_line(*this);
 			in_term_fallback = true;
 			NetBlock*placeholder = new NetBlock(NetBlock::SEQU, nullptr);
-			NetProc*sub = single.elaborate_st(des, scope, placeholder);
+			NetProc*sub = single.elaborate_st(des, scope, placeholder, false, nullptr,
+						 event_scope);
 			in_term_fallback = false;
 			NetEvWait*sub_wait = dynamic_cast<NetEvWait*>(sub);
 			if (sub_wait && sub_wait->nevents() > 0) {
@@ -31608,7 +31627,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		// This engine only needs the extra abort process for an endpoint
 		// disable. Park the process on an event with no publishers.
 		delete tmp;
-		scope->add_event(ev);
+		event_scope->add_event(ev);
 		wa->add_event(ev);
 		return wa;
 	  }
@@ -31620,8 +31639,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		      delete ev;
 		      return nullptr;
 		}
-		NetEvProbe*probe = new NetEvProbe(
-		      scope, scope->local_symbol(), ev,
+		NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 		      NetEvProbe::ANYEDGE, sources->size());
 		for (unsigned pin = 0; pin < sources->size(); ++pin)
 		      connect(sources->at(pin).lnk, probe->pin(pin));
@@ -31659,8 +31677,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			    : edge == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 			    : edge == PEEvent::EDGE    ? NetEvProbe::EDGE
 			    : NetEvProbe::ANYEDGE;
-			NetEvProbe*probe = new NetEvProbe(
-			      scope, scope->local_symbol(), ev,
+			NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 			      NetEvProbe::ANYEDGE, sources->size());
 			for (unsigned pin = 0; pin < sources->size(); ++pin)
 			      connect(sources->at(pin).lnk, probe->pin(pin));
@@ -31773,8 +31790,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  && expr_[idx]->type() == PEEvent::ANYEDGE) {
 		NexusSet*roots = tmp->nex_input();
 		if (roots && roots->size() > 0) {
-		      NetEvProbe*probe = new NetEvProbe(
-			    scope, scope->local_symbol(), ev,
+		      NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 			    NetEvProbe::ANYEDGE, roots->size());
 		      for (unsigned pin = 0; pin < roots->size(); pin += 1)
 			    connect(roots->at(pin).lnk, probe->pin(pin));
@@ -31819,7 +31835,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		      expr_[idx]->type() == PEEvent::POSEDGE ? NetEvProbe::POSEDGE
 		    : expr_[idx]->type() == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 		    : NetEvProbe::ANYEDGE;
-		NetEvProbe*probe = new NetEvProbe(scope, scope->local_symbol(),
+		NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(),
 						 ev, nested_edge, 1);
 		connect(roots->at(0).lnk, probe->pin(0));
 		if (nested_edge == NetEvProbe::POSEDGE)
@@ -31905,18 +31921,17 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                               if (root_pin == UINT_MAX)
                                     continue;
 
-                              NetEvent*vif_ev = new NetEvent(scope->local_symbol());
+                              NetEvent*vif_ev = new NetEvent(event_scope->local_symbol());
                               vif_ev->set_line(*this);
                               vif_ev->local_flag(true);
-                              NetEvProbe*pr = new NetEvProbe(
-                                    scope, scope->local_symbol(), vif_ev,
+                              NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(), vif_ev,
                                     NetEvProbe::ANYEDGE, vif_set->size());
                               for (unsigned pin = 0 ; pin < vif_set->size() ; pin += 1)
                                     connect(vif_set->at(pin).lnk, pr->pin(pin));
 			      pr->set_vif_anyedge_path(path.path, path.member,
 						    path.member_word);
                               pr->set_vif_root_pin(root_pin);
-                              scope->add_event(vif_ev);
+                              event_scope->add_event(vif_ev);
                               wa->add_event(vif_ev);
                               des->add_node(pr);
                               added += 1;
@@ -31987,8 +32002,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                   NexusSet*prop_set = tmp->nex_input(true,
                         expr_has_user_function_call_(tmp));
                   if (prop_set && prop_set->size() > 0) {
-                        NetEvProbe*pr = new NetEvProbe(scope,
-                              scope->local_symbol(), ev,
+                        NetEvProbe*pr = new NetEvProbe(event_scope,
+                              event_scope->local_symbol(), ev,
                               NetEvProbe::ANYEDGE, prop_set->size());
                         for (unsigned pin = 0; pin < prop_set->size(); ++pin)
                               connect(prop_set->at(pin).lnk, pr->pin(pin));
@@ -32043,8 +32058,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                               }
                         }
 
-                        NetEvProbe*pr = new NetEvProbe(
-                              scope, scope->local_symbol(), ev,
+                        NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
                               NetEvProbe::ANYEDGE, prop_set->size());
                         for (unsigned pin = 0 ; pin < prop_set->size() ; pin += 1)
                               connect(prop_set->at(pin).lnk, pr->pin(pin));
@@ -32135,19 +32149,19 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			NetEvProbe*pr = 0;
 			switch (expr_[idx]->type()) {
 			    case PEEvent::POSEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::POSEDGE, pins);
 			      break;
 			    case PEEvent::NEGEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::NEGEDGE, pins);
 			      break;
 			    case PEEvent::EDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::EDGE, pins);
 			      break;
 			    case PEEvent::ANYEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::ANYEDGE, pins);
 			      break;
 			    default:
@@ -32380,8 +32394,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				  : etype2 == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 				  : etype2 == PEEvent::EDGE    ? NetEvProbe::EDGE
 				  : NetEvProbe::ANYEDGE;
-			      NetEvProbe*pr2 = new NetEvProbe(scope,
-				    scope->local_symbol(), ev, pt, pins);
+			      NetEvProbe*pr2 = new NetEvProbe(event_scope,
+				    event_scope->local_symbol(), ev, pt, pins);
 			      for (unsigned pp = 0 ; pp < pr2->pin_count() ; pp += 1) {
 				    unsigned src = (etype2 == PEEvent::ANYEDGE) ? pp : 0;
 				    connect(ivset->at(src).lnk, pr2->pin(pp));
@@ -32427,7 +32441,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    map<const NetEProperty*,NetNet*> vif_validity_leaves;
 	    NetEProperty::set_synthesis_vif_validity_collector(
 	          &vif_validity_leaves);
-	    NetNet*expr = tmp->synthesize(des, scope, tmp);
+	    NetNet*expr = tmp->synthesize(des, event_scope, tmp);
 	    NetEProperty::set_synthesis_vif_validity_collector(nullptr);
 	    if (expr == 0) {
 		  if (gn_system_verilog()) {
@@ -32458,7 +32472,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			continue;
 		  }
 		  NetNet*valid_net = valid_expr->synthesize(
-			des, scope, valid_expr);
+			des, event_scope, valid_expr);
 		  delete valid_expr;
 		  if (!valid_net) {
 			cerr << tmp->get_fileline() << ": internal error: failed to "
@@ -32471,7 +32485,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			NetExpr*both = new NetEBLogic('a',
 			      new NetESignal(event_vif_validity),
 			      new NetESignal(valid_net));
-			event_vif_validity = both->synthesize(des, scope, both);
+			event_vif_validity = both->synthesize(des, event_scope, both);
 			delete both;
 		  } else {
 			event_vif_validity = valid_net;
@@ -32484,22 +32498,22 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    NetEvProbe*pr;
 	    switch (expr_[idx]->type()) {
 		case PEEvent::POSEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::POSEDGE, pins);
 		  break;
 
 		case PEEvent::NEGEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::NEGEDGE, pins);
 		  break;
 
 		case PEEvent::EDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::EDGE, pins);
 		  break;
 
 		case PEEvent::ANYEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::ANYEDGE, pins);
 		  if (direct_object_handle_event)
 			pr->set_obj_handle_change();
@@ -32539,11 +32553,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       if (expr_count > 0) {
 	    if (event_vif_validity && ev->nprobe())
 	          ev->probe(0)->set_vif_validity(event_vif_validity);
-	    scope->add_event(ev);
+	    event_scope->add_event(ev);
 	    wa->add_event(ev);
 	    if (implicit_vif_trigger_event) {
 		  if (implicit_vif_trigger_event != ev) {
-			scope->add_event(implicit_vif_trigger_event);
+			event_scope->add_event(implicit_vif_trigger_event);
 			wa->add_event(implicit_vif_trigger_event);
 		  }
 		  add_implicit_vif_watchers_(des, scope, *this,
@@ -32616,11 +32630,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                   class_property_event_filter_expr->expr_type(),
                   class_property_event_filter_expr->expr_width() - 1, 0,
                   class_property_event_filter_expr->has_sign());
-            NetNet*previous = new NetNet(scope, scope->local_symbol(),
+            NetNet*previous = new NetNet(event_scope, event_scope->local_symbol(),
                                          NetNet::REG, filter_type);
             previous->local_flag(true);
             previous->set_line(*this);
-            if (scope->is_auto())
+            if (event_scope->is_auto())
                   previous->lifetime_override(IVL_VLT_AUTOMATIC);
 
             NetExpr*current = class_property_event_filter_expr->dup_expr();
@@ -33245,7 +33259,8 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope) const
 }
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
-				    bool nba_event_control) const
+				    bool nba_event_control,
+				    NetScope*event_owner) const
 {
 	/* wait_order uses named-event identifiers and has two continuations, so
 	   it must not pass through the ordinary event-or lowering below. */
@@ -33380,7 +33395,8 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
       if ((expr_.size() == 1) && (expr_[0]->type() == PEEvent::POSITIVE))
 	    return elaborate_wait(des, scope, enet);
 
-      return elaborate_st(des, scope, enet, nba_event_control);
+      return elaborate_st(des, scope, enet, nba_event_control,
+			  nullptr, event_owner);
 }
 
 NetProc* PEventStatement::elaborate_wait_order_(Design*des,

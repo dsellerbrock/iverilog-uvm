@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "issue4314_auto_event_selector_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4314_auto_event_selector"]
+}

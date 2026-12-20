@@ -18581,11 +18581,11 @@ void PEPostSelect::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
       if (index_.lsb) index_.lsb->declare_implicit_nets(scope, type);
 }
 
-bool PEPostSelect::has_aa_term(Design*des, NetScope*scope) const
+bool PEPostSelect::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      return (base_ && base_->has_aa_term(des, scope))
-          || (index_.msb && index_.msb->has_aa_term(des, scope))
-          || (index_.lsb && index_.lsb->has_aa_term(des, scope));
+      return (base_ && base_->has_aa_term(des, scope, event_context))
+          || (index_.msb && index_.msb->has_aa_term(des, scope, event_context))
+          || (index_.lsb && index_.lsb->has_aa_term(des, scope, event_context));
 }
 
 void PEPostSelect::reloc_lexical_pos_bind(bool parameter_context)

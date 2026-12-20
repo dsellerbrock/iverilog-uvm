@@ -11088,8 +11088,8 @@ class PELateDefaultDisable : public PExpr {
 	  { if (slot_->expr) slot_->expr->declare_implicit_nets(scope, type); }
       void reloc_lexical_pos_bind(bool parameter_context = false) override
 	  { if (slot_->expr) slot_->expr->reloc_lexical_pos_bind(parameter_context); }
-      bool has_aa_term(Design*des, NetScope*scope) const override
-	  { return slot_->expr && slot_->expr->has_aa_term(des, scope); }
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override
+	  { return slot_->expr && slot_->expr->has_aa_term(des, scope, event_context); }
       unsigned test_width(Design*des, NetScope*scope,
 			  width_mode_t&mode) override
 	  {

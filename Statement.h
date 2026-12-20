@@ -946,8 +946,9 @@ class PEventStatement  : public Statement {
       virtual void elaborate_scope(Design*des, NetScope*scope) const override;
       virtual void elaborate_sig(Design*des, NetScope*scope) const override;
 
-      bool has_aa_term(Design*des, NetScope*scope);
-      NetProc* elaborate(Design*des, NetScope*scope, bool nba_event_control) const;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false);
+      NetProc* elaborate(Design*des, NetScope*scope, bool nba_event_control,
+			 NetScope*event_owner = nullptr) const;
       const std::vector<PEEvent*>& event_expressions() const { return expr_; }
 
 	// This method is used to elaborate, but attach a previously
@@ -955,7 +956,8 @@ class PEventStatement  : public Statement {
 	// A continuous RHS requests only its function-body dependencies.
       NetProc* elaborate_st(Design*des, NetScope*scope, NetProc*st,
 			    bool nba_event_control = false,
-			    const NetExpr*contassign_rhs = nullptr) const;
+			    const NetExpr*contassign_rhs = nullptr,
+			    NetScope*event_owner = nullptr) const;
 
       NetProc* elaborate_wait(Design*des, NetScope*scope, NetProc*st) const;
       NetProc* elaborate_wait_fork(Design*des, const NetScope*scope) const;
