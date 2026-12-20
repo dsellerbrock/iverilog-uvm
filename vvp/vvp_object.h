@@ -55,6 +55,7 @@ enum vvp_fixed_leaf_kind_t {
       VVP_FIXED_LOGIC,
       VVP_FIXED_OBJECT,
       VVP_FIXED_REAL,
+      VVP_FIXED_SHORTREAL,
       VVP_FIXED_STRING
 };
 
@@ -75,11 +76,12 @@ struct vvp_container_layout_s {
                              const vvp_container_layout_t&child,
                              unsigned packed_width = 0,
                              vvp_assoc_layout_t assoc_layout = {},
-                             bool queue_signed = false)
+                             bool queue_signed = false,
+                             bool queue_shortreal = false)
       : kind(kind), queue_bound_known(bound_known),
         queue_max_size(max_size), element(child), fixed_left(0),
         fixed_right(0), fixed_leaf(VVP_FIXED_OBJECT), fixed_width(0),
-        queue_element_signed(queue_signed),
+        queue_element_signed(queue_signed), queue_element_shortreal(queue_shortreal),
         packed_leaf_width(packed_width), assoc(assoc_layout) { }
 
       vvp_container_layout_s(int left, int right,
@@ -101,9 +103,24 @@ struct vvp_container_layout_s {
       unsigned fixed_width;
 	// TRUE when this queue/darray layer's integral elements are signed.
       bool queue_element_signed = false;
+	// TRUE when this queue/darray/assoc layer directly holds shortreal.
+      bool queue_element_shortreal = false;
       unsigned packed_leaf_width;
       vvp_assoc_layout_t assoc;
 };
+
+inline bool vvp_container_layout_element_shortreal(
+      const vvp_container_layout_s*layout)
+{
+      if (!layout)
+            return false;
+      if (layout->kind == VVP_CONTAINER_FIXED)
+            return layout->fixed_leaf == VVP_FIXED_SHORTREAL;
+      if (layout->queue_element_shortreal)
+            return true;
+      return layout->kind == VVP_CONTAINER_ASSOC
+            && layout->assoc.value_kind == 'f';
+}
 
 inline unsigned vvp_packed_container_leaf_width(const vvp_container_layout_s*layout)
 {
@@ -114,7 +131,9 @@ inline unsigned vvp_packed_container_leaf_width(const vvp_container_layout_s*lay
 
 extern vvp_container_layout_t vvp_make_container_layout(
       vvp_container_layout_kind_t kind, bool queue_bound_known,
-      uint64_t queue_max_size, const vvp_container_layout_t&element);
+      uint64_t queue_max_size, const vvp_container_layout_t&element,
+      unsigned packed_width = 0, vvp_assoc_layout_t assoc_layout = {},
+      bool queue_signed = false, bool queue_shortreal = false);
 extern vvp_container_layout_t vvp_make_fixed_container_layout(
       int left, int right, vvp_fixed_leaf_kind_t leaf, unsigned width,
       const vvp_container_layout_t&child = vvp_container_layout_t());

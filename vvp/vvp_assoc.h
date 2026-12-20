@@ -28,6 +28,7 @@
 # include  <vector>
 # include  "vvp_net.h"
 # include  "vvp_object.h"
+# include  "vvp_net_sig.h"
 
 // Render a vector value as a decimal string (defined in vpip_to_dec.cc,
 // declared in vpi_priv.h). Forward-declared here so peek_entry can produce
@@ -304,9 +305,17 @@ static inline bool assoc_make_fixed_default_(
       return !value.test_nil();
 }
 
+template <class TYPE>
+static inline void assoc_round_real_value_(TYPE&, bool) { }
+static inline void assoc_round_real_value_(double&value, bool shortreal)
+{
+      if (shortreal) value = vvp_round_real_binary32(value);
+}
+
 template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
     public:
-      inline vvp_assoc_map() : has_default_(false), default_value_(),
+      explicit inline vvp_assoc_map(bool shortreal = false)
+            : shortreal_(shortreal), has_default_(false), default_value_(),
             vec_unsigned_index_(vec_entry_less_t(false)),
             vec_signed_index_(vec_entry_less_t(true)),
             vec_unsigned_index_built_(false), vec_signed_index_built_(false) { }
@@ -395,7 +404,11 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
       }
 
       void set(const std::string&key, const TYPE&value)
-      { str_map_[key] = value; }
+      {
+            TYPE stored(value);
+            assoc_round_real_value_(stored, shortreal_);
+            str_map_[key] = stored;
+      }
       void set(const vvp_object_t&key, const TYPE&value)
       {
             const vvp_object*raw_key = object_key_(key);
@@ -405,7 +418,9 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
                   raw_key = stored.peek<vvp_object>();
                   obj_key_refs_[raw_key] = stored;
             }
-            obj_map_[raw_key] = value;
+            TYPE copy(value);
+            assoc_round_real_value_(copy, shortreal_);
+            obj_map_[raw_key] = copy;
       }
       void set(const vvp_vector4_t&key, const TYPE&value)
       {
@@ -414,8 +429,10 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
                       bool> result = vec_map_.insert(
                             std::make_pair(raw_key, vec_entry_t()));
             vec_entry_t&entry = result.first->second;
+            TYPE stored(value);
+            assoc_round_real_value_(stored, shortreal_);
             entry.key = key;
-            entry.value = value;
+            entry.value = stored;
             if (result.second) {
                   if (vec_unsigned_index_built_)
                         vec_unsigned_index_.insert(&entry);
@@ -430,6 +447,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
       void set_default(const TYPE&value)
       {
             default_value_ = assoc_value_copy_element_(value);
+            assoc_round_real_value_(default_value_, shortreal_);
             has_default_ = true;
       }
 
@@ -507,7 +525,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
 
       vvp_object* duplicate(void) const override
       {
-            vvp_assoc_map<TYPE>*that = new vvp_assoc_map<TYPE>();
+            vvp_assoc_map<TYPE>*that = new vvp_assoc_map<TYPE>(shortreal_);
             that->copy_from_(*this);
             copy_declared_queue_layout_metadata_to(that);
             that->inherit_rand_modes(*this);
@@ -516,6 +534,31 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
       }
 
     protected:
+      void apply_declared_container_layout_own(
+	    const vvp_container_layout_t&layout) override
+      {
+	    if (!layout)
+		  return;
+	    const bool shortreal =
+		  vvp_container_layout_element_shortreal(layout.get());
+	    if (shortreal_ == shortreal)
+		  return;
+	    shortreal_ = shortreal;
+	    if (!shortreal)
+		  return;
+	    for (typename std::map<std::string, TYPE>::iterator cur =
+		       str_map_.begin(); cur != str_map_.end(); ++cur)
+		  assoc_round_real_value_(cur->second, true);
+	    for (typename std::map<const vvp_object*, TYPE>::iterator cur =
+		       obj_map_.begin(); cur != obj_map_.end(); ++cur)
+		  assoc_round_real_value_(cur->second, true);
+	    for (typename std::map<std::string, vec_entry_t>::iterator cur =
+		       vec_map_.begin(); cur != vec_map_.end(); ++cur)
+		  assoc_round_real_value_(cur->second.value, true);
+	    if (has_default_)
+		  assoc_round_real_value_(default_value_, true);
+      }
+
       void rebind_declared_element_container_layout(
 	    const vvp_container_layout_t&element_layout) override
       {
@@ -564,23 +607,30 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
             vec_signed_index_built_ = false;
             str_map_ = that.str_map_;
             for (typename std::map<std::string, TYPE>::iterator cur =
-                       str_map_.begin(); cur != str_map_.end(); ++cur)
+                       str_map_.begin(); cur != str_map_.end(); ++cur) {
                   cur->second = assoc_value_copy_element_(cur->second);
+                  assoc_round_real_value_(cur->second, shortreal_);
+            }
 
             obj_map_ = that.obj_map_;
             obj_key_refs_ = that.obj_key_refs_;
             for (typename std::map<const vvp_object*, TYPE>::iterator cur =
-                       obj_map_.begin(); cur != obj_map_.end(); ++cur)
+                       obj_map_.begin(); cur != obj_map_.end(); ++cur) {
                   cur->second = assoc_value_copy_element_(cur->second);
+                  assoc_round_real_value_(cur->second, shortreal_);
+            }
 
             vec_map_ = that.vec_map_;
             for (typename std::map<std::string, vec_entry_t>::iterator cur =
-                       vec_map_.begin(); cur != vec_map_.end(); ++cur)
+                       vec_map_.begin(); cur != vec_map_.end(); ++cur) {
                   cur->second.value =
                         assoc_value_copy_element_(cur->second.value);
+                  assoc_round_real_value_(cur->second.value, shortreal_);
+            }
 
             has_default_ = that.has_default_;
             default_value_ = assoc_value_copy_element_(that.default_value_);
+            assoc_round_real_value_(default_value_, shortreal_);
       }
 
       static void assign_key_(std::string&dst, const std::string&src)
@@ -889,23 +939,23 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
 		  typename std::map<std::string, TYPE>::iterator cur
 			= str_map_.begin();
 		  std::advance(cur, pos);
-		  return update_entry_val_(cur->second, val_vec,
-					   val_real, val_str, val_kind);
-	    }
-	    pos -= str_map_.size();
-	    if (pos < obj_map_.size()) {
+		            return poke_entry_val_(cur->second, val_vec,
+					 val_real, val_str, val_kind);
+    }
+    pos -= str_map_.size();
+    if (pos < obj_map_.size()) {
 		  typename std::map<const vvp_object*, TYPE>::iterator cur
 			= obj_map_.begin();
 		  std::advance(cur, pos);
-		  return update_entry_val_(cur->second, val_vec,
-					   val_real, val_str, val_kind);
-	    }
-	    pos -= obj_map_.size();
-	    if (pos < vec_map_.size()) {
+		  return poke_entry_val_(cur->second, val_vec,
+					 val_real, val_str, val_kind);
+    }
+    pos -= obj_map_.size();
+    if (pos < vec_map_.size()) {
 		  vec_entry_t&entry = const_cast<vec_entry_t&>(
 			vec_entry_at_(pos, signed_order));
-		  return update_entry_val_(entry.value, val_vec,
-					   val_real, val_str, val_kind);
+		  return poke_entry_val_(entry.value, val_vec,
+					 val_real, val_str, val_kind);
 	    }
 	    return false;
       }
@@ -976,6 +1026,14 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
 	    if (dst) *dst = src;
 	    return 3;
       }
+      bool poke_entry_val_(TYPE&dst, const vvp_vector4_t&vv, double rv,
+			   const std::string&sv, int kind)
+      {
+	    if (!update_entry_val_(dst, vv, rv, sv, kind))
+		  return false;
+	    assoc_round_real_value_(dst, shortreal_);
+	    return true;
+      }
       template <class VALUE>
       static void assign_object_val_(const VALUE&, vvp_object_t&) { }
       static void assign_object_val_(const vvp_object_t&src, vvp_object_t&dst)
@@ -1010,6 +1068,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
       { return false; }
 
     protected:
+      bool shortreal_;
       bool has_default_;
       TYPE default_value_;
       std::map<std::string, TYPE> str_map_;

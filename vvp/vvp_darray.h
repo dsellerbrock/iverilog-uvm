@@ -360,6 +360,10 @@ class vvp_darray_real : public vvp_darray {
       unsigned dpi_elem_bytes() const override { return sizeof(double); }
       bool dpi_elem_is_real() const override { return true; }
 
+    protected:
+      void apply_declared_container_layout_own(
+	    const vvp_container_layout_t&layout) override;
+
     private:
       std::vector<double> array_;
       bool shortreal_ = false;
@@ -453,6 +457,7 @@ class vvp_queue : public vvp_darray {
 class vvp_queue_real : public vvp_queue {
 
     public:
+      explicit vvp_queue_real(bool shortreal = false) : shortreal_(shortreal) { }
       const char*queue_element_type_name(void) const override { return "real"; }
       ~vvp_queue_real() override;
       size_t get_size(void) const override { return queue.size(); };
@@ -471,8 +476,14 @@ class vvp_queue_real : public vvp_queue {
       void erase(unsigned idx) override;
       void erase_tail(unsigned idx) override;
 
+    protected:
+      void apply_declared_container_layout_own(
+	    const vvp_container_layout_t&layout) override;
+
     private:
+      double round_value_(double value) const;
       std::deque<double> queue;
+      bool shortreal_ = false;
 };
 
 class vvp_queue_string : public vvp_queue {

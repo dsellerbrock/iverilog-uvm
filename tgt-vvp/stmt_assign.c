@@ -6953,7 +6953,8 @@ int uarray_container_kind_(ivl_signal_t sig, unsigned*kind_out,
 
       switch (dt) {
 	  case IVL_VT_REAL:
-	    kind = 0;                           /* ARRDAR_REAL */
+	    kind = (net_type && ivl_type_is_shortreal(net_type))
+		 ? VVP_ARRDAR_SHORTREAL : 0;      /* ARRDAR_REAL */
 	    break;
 	  case IVL_VT_STRING:
 	    kind = VVP_ARRDAR_STRING;

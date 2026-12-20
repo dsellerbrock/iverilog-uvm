@@ -295,6 +295,10 @@ static vvp_fun_signal_object::init_obj_kind_t queue_init_kind_from_text_(const c
 	  && (type[2] == '\0' || type[2] == '@' || type[2] == '#'
 	      || type[2] == '!'))
             return init_t::INIT_OBJ_QUEUE_REAL;
+      if (strncmp(type, "Qf", 2) == 0
+	  && (type[2] == '\0' || type[2] == '@' || type[2] == '#'
+	      || type[2] == '!'))
+            return init_t::INIT_OBJ_QUEUE_SHORTREAL;
       if (strncmp(type, "QS", 2) == 0
 	  && (type[2] == '\0' || type[2] == '@' || type[2] == '#'
 	      || type[2] == '!'))
@@ -311,6 +315,10 @@ static vvp_fun_signal_object::init_obj_kind_t queue_init_kind_from_text_(const c
 	  && (type[2] == '\0' || type[2] == '#' || type[2] == '!'
 	      || type[2] == 'I'))
             return init_t::INIT_OBJ_ASSOC_REAL;
+      if (strncmp(type, "Mf", 2) == 0
+	  && (type[2] == '\0' || type[2] == '#' || type[2] == '!'
+	      || type[2] == 'I'))
+            return init_t::INIT_OBJ_ASSOC_SHORTREAL;
       if (strncmp(type, "MS", 2) == 0
 	  && (type[2] == '\0' || type[2] == '#' || type[2] == '!'
 	      || type[2] == 'I'))
@@ -449,9 +457,11 @@ void compile_var_darray(char*label, char*name, unsigned size,
       if (container_type) {
 	    vvp_container_layout_t layout;
 	    size_t base_length = 0;
-	    if (!vvp_parse_container_layout_type(
+	        if (!vvp_parse_container_layout_type(
 		  container_type, VVP_CONTAINER_DARRAY, layout, base_length)
-		|| base_length != 1 || container_type[0] != 'D') {
+	|| !((base_length == 1
+	      || (base_length == 2 && container_type[1] == 'f'))
+	     && container_type[0] == 'D')) {
 		  yyerror("malformed container-layout suffix in .var/darray "
 			  "type encoding");
 		  compile_errors += 1;

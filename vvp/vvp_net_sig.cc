@@ -56,6 +56,9 @@ vvp_object_t vvp_fun_signal_object::make_default_object() const
           case INIT_OBJ_QUEUE_REAL:
             value = vvp_object_t(new vvp_queue_real);
             break;
+          case INIT_OBJ_QUEUE_SHORTREAL:
+            value = vvp_object_t(new vvp_queue_real(true));
+            break;
           case INIT_OBJ_QUEUE_STRING:
             value = vvp_object_t(new vvp_queue_string);
             break;
@@ -67,6 +70,9 @@ vvp_object_t vvp_fun_signal_object::make_default_object() const
             break;
           case INIT_OBJ_ASSOC_REAL:
             value = vvp_object_t(new vvp_assoc_real);
+            break;
+          case INIT_OBJ_ASSOC_SHORTREAL:
+            value = vvp_object_t(new vvp_assoc_real(true));
             break;
           case INIT_OBJ_ASSOC_STRING:
             value = vvp_object_t(new vvp_assoc_string);

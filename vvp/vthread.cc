@@ -28823,9 +28823,11 @@ bool of_LOAD_OBJ(vthread_t thr, vvp_code_t cp)
 # define ARRDAR_OBJ(k)    (((k) >> 11) & 1u)
 # define ARRDAR_STRING(k) (((k) >> 12) & 1u)
 # define ARRDAR_QUEUE(k)  (((k) >> 13) & 1u)
+# define ARRDAR_SHORTREAL(k) (((k) >> 31) & 1u)
 # define ARRDAR_COPY(k)   (((k) >> 30) & 1u)
 /* Real has a zero type payload; direction/container-kind bits may be set. */
-# define ARRDAR_REAL(k)   (((k) & ~((1u << 10) | (1u << 13))) == 0u)
+# define ARRDAR_REAL(k)   (((k) & ~((1u << 10) | (1u << 13) \
+				   | (1u << 31))) == 0u)
 
 /* Build one LEAF container of `count' elements for a packed element
    descriptor. Shared by the flat and the multi-dimensional marshalers
@@ -28841,7 +28843,7 @@ static vvp_darray* arrdar_leaf_(uint32_t kind, size_t count)
 	    if (ARRDAR_STRING(kind))
 		  return new vvp_queue_string;
 	    if (ARRDAR_REAL(kind))
-		  return new vvp_queue_real;
+		  return new vvp_queue_real(ARRDAR_SHORTREAL(kind) != 0);
 	      /* Queue integral elements use the vec4 representation for both
 	       * 2-state and 4-state values; each appended word retains its exact
 	       * descriptor width. */
@@ -28855,7 +28857,7 @@ static vvp_darray* arrdar_leaf_(uint32_t kind, size_t count)
       if (ARRDAR_STRING(kind))
 	    return new vvp_darray_string(count);
       if (ARRDAR_REAL(kind))
-	    return new vvp_darray_real(count);
+	    return new vvp_darray_real(count, ARRDAR_SHORTREAL(kind) != 0);
       if (ARRDAR_FOUR(kind))
 	    return new vvp_darray_vec4(count, wid ? wid : 1);
       if (wid <= 8)
@@ -29020,7 +29022,8 @@ static bool load_arr_dar_window_(vthread_t thr, vvp_code_t cp,
       if (queue)
 	    queue->set_declared_container_layout(vvp_make_container_layout(
 		  VVP_CONTAINER_QUEUE, true, queue_max_size,
-		  vvp_container_layout_t()));
+		  vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
+		  ARRDAR_SHORTREAL(kind) != 0));
 
       thr->push_object(obj);
       return true;
@@ -33167,6 +33170,8 @@ static vvp_object_t make_darray_for_enc_(const char*text, size_t size)
 	    obj = new vvp_darray_vec4(size, word_wid);
       } else if (strcmp(text,"r") == 0) {
 	    obj = new vvp_darray_real(size);
+      } else if (strcmp(text,"f") == 0) {
+	    obj = new vvp_darray_real(size, true);
       } else if (strcmp(text,"S") == 0) {
 	    obj = new vvp_darray_string(size);
       } else if (strcmp(text,"o") == 0) {
@@ -33191,6 +33196,7 @@ struct container_element_encoding_t {
       unsigned word_wid;
       bool four_state;
       bool is_signed;
+      bool is_shortreal;
 };
 
 /* Decode the element spelling shared by %new/darray, %new/queue, and the
@@ -33206,11 +33212,17 @@ static bool decode_container_element_encoding_(
       enc.word_wid = 0;
       enc.four_state = false;
       enc.is_signed = false;
+      enc.is_shortreal = false;
       if (!text)
 	    return false;
 
       if (strcmp(text, "r") == 0) {
 	    enc.kind = CONTAINER_ELEMENT_REAL;
+	    return true;
+      }
+      if (strcmp(text, "f") == 0) {
+	    enc.kind = CONTAINER_ELEMENT_REAL;
+	    enc.is_shortreal = true;
 	    return true;
       }
       if (strcmp(text, "S") == 0) {
@@ -33611,9 +33623,12 @@ bool of_CONTAINER_LAYOUT_Q(vthread_t thr, vvp_code_t cp)
 		 << endl;
 	    return container_opcode_runtime_fatal_();
       }
+      const vvp_container_layout_t old_layout =
+	    queue->declared_container_layout();
       queue->set_declared_container_layout(vvp_make_container_layout(
 	    VVP_CONTAINER_QUEUE, true, cp->number,
-	    queue->declared_element_container_layout()));
+	    queue->declared_element_container_layout(), 0, vvp_assoc_layout_t(),
+	    false, vvp_container_layout_element_shortreal(old_layout.get())));
       return true;
 }
 
@@ -33648,9 +33663,12 @@ bool of_QUEUE_TRIM_O(vthread_t thr, vvp_code_t cp)
 			queue->pop_back();
 	    }
       }
+      const vvp_container_layout_t old_layout =
+	    queue->declared_container_layout();
       queue->set_declared_container_layout(vvp_make_container_layout(
 	    VVP_CONTAINER_QUEUE, true, max_size,
-	    queue->declared_element_container_layout()));
+	    queue->declared_element_container_layout(), 0, vvp_assoc_layout_t(),
+	    false, vvp_container_layout_element_shortreal(old_layout.get())));
       return true;
 }
 
@@ -33692,9 +33710,13 @@ bool of_NEW_DARRAY(vthread_t thr, vvp_code_t cp)
             assert(0);
       }
 
+      container_element_encoding_t enc;
+      const bool shortreal = decode_container_element_encoding_(text, enc)
+	    && enc.is_shortreal;
       if (vvp_object*value = obj.peek<vvp_object>())
 	    value->set_declared_container_layout(vvp_make_container_layout(
-		  VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t()));
+		  VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t(),
+		  0, vvp_assoc_layout_t(), false, shortreal));
 
       thr->push_object(obj);
 
@@ -33772,7 +33794,8 @@ static vvp_object_t materialize_darray_for_enc_(
 	 * named/property destination or outer parent later installs the complete
 	 * declaration chain. */
       dst->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t()));
+	    VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t(),
+	    0, vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (elem_class_override)
 	    dst->set_elem_class(elem_class_override);
@@ -33830,6 +33853,8 @@ static vvp_object_t make_queue_for_enc_(const char*text)
 	    obj = make_dynamic_container_from_code_(container_spec);
       } else if (strcmp(text, "r") == 0) {
 	    obj = new vvp_queue_real;
+      } else if (strcmp(text, "f") == 0) {
+	    obj = new vvp_queue_real(true);
       } else if (strcmp(text, "S") == 0) {
 	    obj = new vvp_queue_string;
       } else if (strcmp(text, "o") == 0) {
@@ -33881,7 +33906,8 @@ static vvp_object_t materialize_queue_for_enc_(
       }
 
       dst->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_QUEUE, true, max_size, vvp_container_layout_t()));
+	    VVP_CONTAINER_QUEUE, true, max_size, vvp_container_layout_t(),
+	    0, vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (elem_class_override)
 	    dst->set_elem_class(elem_class_override);
@@ -33932,11 +33958,15 @@ bool of_NEW_QUEUE(vthread_t thr, vvp_code_t cp)
 	    assert(0);
       }
 
+      container_element_encoding_t enc;
+      const bool shortreal = decode_container_element_encoding_(text, enc)
+	    && enc.is_shortreal;
       if (vvp_object*value = obj.peek<vvp_object>()) {
 	    const bool is_assoc = obj.peek<vvp_assoc_base>() != 0;
 	    value->set_declared_container_layout(vvp_make_container_layout(
 		  is_assoc ? VVP_CONTAINER_ASSOC : VVP_CONTAINER_QUEUE,
-		  !is_assoc, 0, vvp_container_layout_t()));
+		  !is_assoc, 0, vvp_container_layout_t(), 0,
+		  vvp_assoc_layout_t(), false, shortreal));
       }
 
       thr->push_object(obj);
@@ -34150,7 +34180,8 @@ bool of_QCOND_AMBIG(vthread_t thr, vvp_code_t cp)
 	    : (right ? right->declared_element_container_layout()
 		     : vvp_container_layout_t());
       result->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_QUEUE, true, max_size, element_layout));
+	    VVP_CONTAINER_QUEUE, true, max_size, element_layout, 0,
+	    vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (left_size == right_size) {
 	    for (size_t idx = 0; idx < left_size; idx += 1) {
@@ -34785,7 +34816,8 @@ static vvp_object_t fixed_prop_materialize_(
 			type[0] == 'Q' ? VVP_CONTAINER_QUEUE
 			: type[0] == 'A' ? VVP_CONTAINER_ASSOC
 			: VVP_CONTAINER_DARRAY, false, 0,
-			vvp_container_layout_t())));
+			vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
+			type.size() >= 2 && type[1] == 'f')));
       for (size_t idx = 0 ; idx < count ; idx += 1, flat += 1) {
 	    if (type == "r") {
 		  array->set_word((unsigned)idx, recv.get_real(pid, flat));

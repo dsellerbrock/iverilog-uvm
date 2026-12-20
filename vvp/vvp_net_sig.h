@@ -383,10 +383,12 @@ class vvp_fun_signal_object : public vvp_fun_signal_base {
       enum init_obj_kind_t {
             INIT_OBJ_NONE = 0,
             INIT_OBJ_QUEUE_REAL,
+            INIT_OBJ_QUEUE_SHORTREAL,
             INIT_OBJ_QUEUE_STRING,
             INIT_OBJ_QUEUE_VEC4,
             INIT_OBJ_QUEUE_OBJECT,
             INIT_OBJ_ASSOC_REAL,
+            INIT_OBJ_ASSOC_SHORTREAL,
             INIT_OBJ_ASSOC_STRING,
             INIT_OBJ_ASSOC_VEC4,
             INIT_OBJ_ASSOC_OBJECT

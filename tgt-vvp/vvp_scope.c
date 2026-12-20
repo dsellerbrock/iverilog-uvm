@@ -1535,7 +1535,8 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		      /* '+' marks a signed integral element so %p and
 		         vpiDecStrVal render negatives correctly. */
 		    (element_type && ivl_type_signed(element_type)) ? "+" : "");
-	    fprintf(vvp_out, ", \"D");
+	    fprintf(vvp_out, ", \"D%s",
+		    container_direct_shortreal_(var_type) ? "f" : "");
 	    emit_container_layout_suffix_(var_type, 0);
 	    fputc('"', vvp_out);
 	    if (struct_obj_elem)
@@ -1553,7 +1554,10 @@ static void draw_reg_in_scope(ivl_signal_t sig)
                   queue_kind = assoc_compat ? "Mo" : "Qo";
             } else switch (ivl_type_base(element_type)) {
                 case IVL_VT_REAL:
-                  queue_kind = assoc_compat ? "Mr" : "Qr";
+                  if (ivl_type_is_shortreal(element_type))
+                        queue_kind = assoc_compat ? "Mf" : "Qf";
+                  else
+                        queue_kind = assoc_compat ? "Mr" : "Qr";
                   break;
                 case IVL_VT_STRING:
                   queue_kind = assoc_compat ? "MS" : "QS";

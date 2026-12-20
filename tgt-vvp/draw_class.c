@@ -329,7 +329,10 @@ static void show_prop_type_queue(ivl_type_t ptype, const char*rand_prefix,
 
       switch (ivl_type_base(element_type)) {
 	  case IVL_VT_REAL:
-	    show_queue_type_(rp, assoc_compat ? "Mr" : "Qr", ptype, class_property);
+	    if (ivl_type_is_shortreal(element_type))
+	      show_queue_type_(rp, assoc_compat ? "Mf" : "Qf", ptype, class_property);
+	    else
+	      show_queue_type_(rp, assoc_compat ? "Mr" : "Qr", ptype, class_property);
 	    break;
 	  case IVL_VT_STRING:
 	    show_queue_type_(rp, assoc_compat ? "MS" : "QS", ptype, class_property);
@@ -376,7 +379,7 @@ static void show_prop_type_darray(ivl_type_t ptype, const char*rand_prefix)
 	    /* Keep the generic object element code. */
       } else switch (ivl_type_base(element_type)) {
 	  case IVL_VT_REAL:
-	    code = "Dr";
+	    code = ivl_type_is_shortreal(element_type) ? "Df" : "Dr";
 	    break;
 	  case IVL_VT_STRING:
 	    code = "DS";

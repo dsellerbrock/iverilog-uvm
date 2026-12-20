@@ -43,7 +43,8 @@ void stream_elem_type_text(ivl_type_t element_type, char*buf, size_t bufsz)
 
       switch (type) {
 	  case IVL_VT_REAL:
-	    snprintf(buf, bufsz, "r");
+	    snprintf(buf, bufsz, "%s",
+	             ivl_type_is_shortreal(element_type) ? "f" : "r");
 	    break;
 	  case IVL_VT_STRING:
 	    snprintf(buf, bufsz, "S");
@@ -239,8 +240,9 @@ void darray_new(ivl_type_t element_type, unsigned size_reg)
 
       switch (type) {
 	  case IVL_VT_REAL:
-	    fprintf(vvp_out, "    %%new/darray %u, \"r\";\n",
-	                     size_reg);
+	    fprintf(vvp_out, "    %%new/darray %u, \"%s\";\n",
+	                     size_reg,
+	                     ivl_type_is_shortreal(element_type) ? "f" : "r");
 	    break;
 
 	  case IVL_VT_STRING:
@@ -947,7 +949,8 @@ static void container_element_enc_(ivl_type_t etype, char*enc, size_t enc_len)
       }
       switch (ivl_type_base(etype)) {
 	  case IVL_VT_REAL:
-	    snprintf(enc, enc_len, "r");
+	    snprintf(enc, enc_len, "%s",
+	             ivl_type_is_shortreal(etype) ? "f" : "r");
 	    break;
 	  case IVL_VT_STRING:
 	    snprintf(enc, enc_len, "S");
@@ -1315,12 +1318,14 @@ static int eval_object_array(ivl_expr_t expr)
 	   operand would clobber the array pointer. See %load/arr/dar. */
       {
 	    ivl_variable_type_t dt = ivl_signal_data_type(sig);
+	    ivl_type_t net_type = ivl_signal_net_type(sig);
 	    unsigned wid = ivl_signal_width(sig);
 	    unsigned kind;
 
 	    switch (dt) {
 		case IVL_VT_REAL:
-		  kind = 0;                     /* ARRDAR_REAL */
+		  kind = (net_type && ivl_type_is_shortreal(net_type))
+		       ? VVP_ARRDAR_SHORTREAL : 0; /* ARRDAR_REAL */
 		  break;
 		case IVL_VT_STRING:
 		  kind = VVP_ARRDAR_STRING;
@@ -4190,7 +4195,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   sgn, type_enc, iter_wid);
 		  result_enc = elem_enc_buf;
 	    } else if (bt == IVL_VT_REAL) {
-		  result_enc = "r";
+		  result_enc = ivl_type_is_shortreal(iter_type) ? "f" : "r";
 	    } else if (bt == IVL_VT_STRING) {
 		  result_enc = "S";
 	    } else if (bt == IVL_VT_CLASS || bt == IVL_VT_DARRAY
