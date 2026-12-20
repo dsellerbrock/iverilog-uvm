@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3552_sequence_formal_type.sv:34: $finish called at 50 (1s)

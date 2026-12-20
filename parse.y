@@ -10315,7 +10315,7 @@ sva_sequence_formal_list
 	l->push_back(formal);
 	delete[]$2;
 	$$ = l; }
-  | sva_sequence_formal_list ',' K_sequence IDENTIFIER initializer_opt
+  | sva_sequence_formal_list ',' K_sequence IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($4);
 	formal.sequence_type = true;
@@ -10323,7 +10323,7 @@ sva_sequence_formal_list
 	$1->push_back(formal);
 	delete[]$4;
 	$$ = $1; }
-  | K_sequence IDENTIFIER initializer_opt
+  | K_sequence IDENTIFIER sva_property_initializer_opt
       { std::list<sva_sequence_formal_t>*l =
 	      new std::list<sva_sequence_formal_t>;
 	sva_sequence_formal_t formal;

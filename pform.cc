@@ -35260,8 +35260,41 @@ static PExpr* sva_rewrite_endpoint_expr_(const struct vlltype&loc,
 	  /* IEEE 1800-2017/2023 16.9.11 permits triggered on a named sequence
 	     instance with actual arguments. The parser represents the property as
 	     member access on the parameterized sequence call. */
-	  if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
-	    if (member->member_name() == perm_string::literal("triggered")) {
+	        if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
+    const perm_string member_name = member->member_name();
+    if (member_name == perm_string::literal("triggered")
+        || member_name == perm_string::literal("matched")) {
+      if (PESvaActual*actual = dynamic_cast<PESvaActual*>(member->base())) {
+        const sva_property_t*payload = actual->payload();
+        if (actual->syntax() == PESvaActual::SEQUENCE && payload
+            && payload->seq && !payload->tree && !payload->clk_evt
+            && !payload->seq_clk_evt && !payload->mc_prefix
+            && !payload->mc_more && !payload->antecedent
+            && payload->op_type == 0) {
+          PESvaActual*copy = static_cast<PESvaActual*>(
+                sva_clone_subst_(actual, nullptr));
+          if (!copy) {
+            cerr << loc << ": sorry: cannot copy sequence actual used with `"
+                 << member_name << "'." << endl;
+            error_count += 1;
+            failed = true;
+            return e;
+          }
+          sva_property_t*copy_payload = copy->take_property();
+          delete copy;
+          PExpr*ind = sva_endpoint_indicator_body_(
+                loc, perm_string::literal("sequence actual"), member_name,
+                *copy_payload->seq, failed);
+          pform_sva_destroy_property(copy_payload);
+          if (ind) {
+            delete e;
+            return ind;
+          }
+          if (failed) return e;
+        }
+      }
+    }
+    if (member_name == perm_string::literal("triggered")) {
 	      PEIdent*sequence = dynamic_cast<PEIdent*>(member->base());
 	      if (sequence && !sequence->path().package
 		  && sequence->path().name.size() == 1

@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3552_sequence_formal_type_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3552_sequence_formal_type"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}
