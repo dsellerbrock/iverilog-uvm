@@ -8853,7 +8853,13 @@ struct fixed_array_port_actual_t {
       }
 };
 
-enum class fixed_array_port_use { INPUT, OUTPUT, VARIABLE_OUTPUT };
+enum class fixed_array_port_use { INPUT, OUTPUT, VARIABLE_OUTPUT, INOUT };
+
+static bool is_inout_net_(NetNet*net)
+{
+      return net->type() != NetNet::REG && net->type() != NetNet::IMPLICIT_REG
+	    && !net->coerced_to_uwire() && !net->get_const();
+}
 
 // 0 leaves ordinary expressions to the usual port elaborator.
 static int decode_fixed_array_port_actual_(Design*des, NetScope*scope,
@@ -9244,6 +9250,120 @@ static bool elaborate_fixed_array_output_(
 	    }
 	    if (copy)
 		  elaborate_variable_array_output_port_(des, scope, *expr, copy);
+	    if (split)
+		  instance_base += formal->pin_count();
+      }
+      return true;
+}
+
+/* IEEE 1800-2017/2023 23.3.3.2 and 23.3.3.5. Resolve the complete
+ * connection against the declared nets before building any switches. */
+static bool elaborate_fixed_array_inout_(
+      Design*des, NetScope*scope, const vector<NetNet*>&formals,
+      const PExpr*expr, const Module*mod, unsigned port_idx,
+      bool implicit, const NetScope::instance_dims_t&instance_dims)
+{
+      fixed_array_port_actual_t view;
+      int decoded = decode_fixed_array_port_actual_(
+	    des, scope, expr, view, fixed_array_port_use::INOUT);
+      if (decoded < 0)
+	    return true;
+
+      const auto&formal_dims = formals.front()->unpacked_dims();
+      NetNet*actual = view.signal;
+      perm_string port_name = mod->get_port_name(port_idx);
+      const auto report_error = [&](const char*reason) {
+	    cerr << expr->get_fileline() << ": error: Inout port '"
+		 << port_name << "' of " << mod->mod_name()
+		 << " " << reason << "." << endl;
+	    des->errors += 1;
+	    return true;
+      };
+
+      if (actual && !is_inout_net_(actual))
+	    return report_error("must be connected to a net (IEEE 1800-2017/2023 23.3.3.2)");
+      if (!decoded) {
+	    if (formal_dims.empty())
+		  return false;
+	    return report_error("requires a fixed unpacked net actual");
+      }
+      if (view.base_expr || view.slice_base_expr || view.invalid_index)
+	    return report_error("requires a constant in-bounds unpacked-array selection");
+
+      const auto&actual_dims = view.dims;
+      const bool arrayed = !instance_dims.empty();
+      const bool split = arrayed && actual_dims.size() ==
+	    formal_dims.size() + instance_dims.size();
+      if (split && !instance_array_prefix_matches_(
+	    instance_dims, actual_dims, formals.size()))
+	    return report_error("has incompatible unpacked-array dimensions");
+      const netranges_t element_dims(actual_dims.begin() + (split ? instance_dims.size() : 0),
+				     actual_dims.end());
+      ivl_type_t actual_type = view.element_type();
+      const NetNetType*actual_udnt = actual->user_nettype();
+      bool warn_uwire = false;
+      for (NetNet*formal : formals) {
+	    if (!formal || formal->port_type() != NetNet::PINOUT
+		|| !unpacked_array_shapes_match_(formal->unpacked_dims(), element_dims))
+		  return report_error("has incompatible unpacked-array dimensions");
+	    if (!is_inout_net_(formal))
+		  return report_error("must be declared as a net (IEEE 1800-2017/2023 23.3.3.2)");
+	    if (implicit && !implicit_port_types_match_(des, *expr, actual,
+							formal, mod, port_name))
+		  return true;
+
+	    ivl_type_t formal_type = formal->net_type();
+	    if (!formal_type->type_equivalent(actual_type)
+		|| !actual_type->type_equivalent(formal_type)
+		|| formal->vector_width() != actual->vector_width())
+		  return report_error("has an incompatible unpacked-array element type");
+	    if (formal->user_nettype() != actual_udnt)
+		  return report_error("has incompatible user-defined nettypes");
+	    if (actual_udnt && (split || !static_cast<const PEIdent*>(expr)
+					 ->path().back().index.empty()))
+		  return report_error("cannot partially connect a user-defined net");
+	    if (!type_is_vectorable(formal->data_type())
+		|| ivl_type_contains_chandle_(formal_type))
+		  return report_error("requires a supported integral net element type");
+
+	    if (!actual_udnt && !actual->is_interconnect() && !formal->is_interconnect())
+		  warn_uwire |= actual->data_type() == IVL_VT_LOGIC
+			    && (actual->type() == NetNet::UNRESOLVED_WIRE
+				|| formal->type() == NetNet::UNRESOLVED_WIRE);
+      }
+
+      if (warn_uwire)
+	    cerr << expr->get_fileline() << ": warning: Inout port '"
+		 << port_name << "' of " << mod->mod_name()
+		 << " does not merge the uwire across the port boundary." << endl;
+
+      const bool isolate = isolate_inout_ports_();
+      NetNet*outer_driver = delay_driver_net(actual);
+      unsigned long instance_base = 0;
+      for (NetNet*formal : formals) {
+	    NetScope*tran_scope = isolate ? formal->scope() : scope;
+	    NetNet*inner_driver = delay_driver_net(formal);
+	    const bool merge = actual_udnt || actual->is_interconnect()
+			       || formal->is_interconnect();
+	    for (unsigned long ordinal = 0; ordinal < formal->pin_count(); ++ordinal) {
+		  unsigned long inner = unpacked_array_ltr_word_(
+			formal->unpacked_dims(), ordinal);
+		  unsigned long outer = unpacked_array_ltr_word_(
+			actual_dims, instance_base + ordinal);
+		  Link&outer_pin = outer_driver->pin(view.backing_word(outer));
+		  Link&inner_pin = inner_driver->pin(inner);
+		  if (merge) {
+			connect(outer_pin, inner_pin);
+			continue;
+		  }
+		  NetTran*tran = new NetTran(tran_scope, tran_scope->local_symbol(),
+			IVL_SW_TRAN, formal->vector_width(),
+			isolate ? (int)port_idx : -1, isolate ? (int)ordinal : -1);
+		  tran->set_line(*expr);
+		  des->add_node(tran);
+		  connect(tran->pin(0), outer_pin);
+		  connect(tran->pin(1), inner_pin);
+	    }
 	    if (split)
 		  instance_base += formal->pin_count();
       }
@@ -10586,6 +10706,15 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		  continue;
 	    }
 
+	    if (gn_system_verilog() && mport.size() == 1 && !prts.empty()
+		&& prts[0] && prts[0]->port_type() == NetNet::PINOUT) {
+		  interconnect_port_use_guard_t interconnect_port_use(
+			    des, scope, pins[idx]);
+		  if (elaborate_fixed_array_inout_(des, scope, prts, pins[idx], rmod,
+						   idx, pins_implicit[idx], instance_dims))
+			continue;
+	    }
+
 	      // We know by design that each instance has the same
 	      // width port. Therefore, the prts_pin_count must be an
 	      // even multiple of the instance count.
@@ -10996,8 +11125,15 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 
 	    } else if (ptype == NetNet::PINOUT) {
 
-		    // For now, do not support unpacked array outputs.
-		  ivl_assert(*this, prts[0]->unpacked_dimensions()==0);
+		  if (any_of(prts.begin(), prts.end(), [](NetNet*formal) {
+			return formal && formal->unpacked_dimensions() != 0;
+		      })) {
+			cerr << pins[idx]->get_fileline() << ": error: Unpacked "
+			     << "inout port '" << port_name
+			     << "' cannot be connected through a port concatenation." << endl;
+			des->errors += 1;
+			continue;
+		  }
 
 		    /* Inout to/from module. This is a more
 		       complicated case, where the expression must be
@@ -15118,6 +15254,11 @@ static int decode_fixed_array_port_actual_(Design*des, NetScope*scope,
 
       if (use != fixed_array_port_use::INPUT) {
 	    const bool variable = is_fixed_variable_array_(result.net);
+	    if (use == fixed_array_port_use::INOUT) {
+		  out.signal = result.net;
+		  if (!is_inout_net_(result.net))
+			return 0;
+	    }
 	    if (!variable && (use == fixed_array_port_use::VARIABLE_OUTPUT
 		|| result.net->type() == NetNet::REG
 		|| result.net->type() == NetNet::IMPLICIT_REG
