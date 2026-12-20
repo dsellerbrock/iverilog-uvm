@@ -33779,20 +33779,24 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 	    NetExpr*expr;
 	    NetEvent*array_event;
 	    NetExpr*array_index;
+	    NetExpr*class_obj;
+	    unsigned class_slot;
       };
       std::vector<wait_order_source_t> sources;
       for (PEEvent*event : expr_) {
 	    const PEIdent*id = event && event->expr()
 		  ? dynamic_cast<const PEIdent*>(event->expr()) : nullptr;
-	    NetExpr*handle = nullptr;
-	    NetEvent*array_event = nullptr;
-	    NetExpr*array_index = nullptr;
-	    if (id && event->type() == PEEvent::ANYEDGE) {
+	        NetExpr*handle = nullptr;
+    NetEvent*array_event = nullptr;
+    NetExpr*array_index = nullptr;
+    NetExpr*class_obj = nullptr;
+    unsigned class_slot = 0;
+    if (id && event->type() == PEEvent::ANYEDGE) {
 		  symbol_search_results sr;
 		  if (symbol_search(id, des, scope, id->path(),
 				    id->lexical_pos(), &sr)
-		      && sr.net && sr.net->is_event_formal()
-		      && sr.path_tail.empty()) {
+		    && sr.net && sr.net->is_event_formal()
+		    && sr.path_tail.empty()) {
 			check_package_unit_value(des, *this, scope, sr);
 			handle = new NetESignal(sr.net);
 			handle->set_line(*this);
@@ -33807,13 +33811,30 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 			      return nullptr;
 			}
 		  }
+		  if (!handle && !array_event) {
+			unsigned errors_before_class = des->errors;
+			class_obj = elaborate_class_event_target_(des, scope, *this,
+			      id->path(), id->lexical_pos(), class_slot);
+			if (des->errors != errors_before_class) {
+			      delete array_index;
+			      delete class_obj;
+			      return nullptr;
+			}
+		  }
 	    }
 	    if (handle) {
-		  sources.push_back({nullptr, handle, nullptr, nullptr});
+		  sources.push_back({nullptr, handle, nullptr, nullptr,
+			nullptr, 0});
 		  continue;
 	    }
 	    if (array_event) {
-		  sources.push_back({nullptr, nullptr, array_event, array_index});
+		  sources.push_back({nullptr, nullptr, array_event, array_index,
+			nullptr, 0});
+		  continue;
+	    }
+	    if (class_obj) {
+		  sources.push_back({nullptr, nullptr, nullptr, nullptr,
+			class_obj, class_slot});
 		  continue;
 	    }
 	    prepared_event_leaf_t prepared;
@@ -33829,7 +33850,8 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 		  des->errors += 1;
 		  return nullptr;
 	    }
-	    sources.push_back({prepared.named_event, nullptr, nullptr, nullptr});
+	    sources.push_back({prepared.named_event, nullptr, nullptr, nullptr,
+		  nullptr, 0});
       }
 
       NetProc*success = statement_
@@ -33864,6 +33886,8 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 		  wait->add_wait_order_expr(source.expr);
 	    else if (source.array_event)
 		  wait->add_wait_order_array(source.array_event, source.array_index);
+	    else if (source.class_obj)
+		  wait->add_wait_order_class_obj(source.class_obj, source.class_slot);
 	    else
 		  wait->add_wait_order_event(source.event);
       }

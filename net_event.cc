@@ -900,6 +900,7 @@ NetEvWait::~NetEvWait()
       for (wait_order_item_s&item : wait_order_items_) {
 	    delete item.expr;
 	    delete item.array_index;
+	    delete item.class_obj;
       }
       wait_order_items_.clear();
       delete statement_;
@@ -930,17 +931,26 @@ void NetEvWait::add_event(NetEvent*tgt)
 void NetEvWait::add_wait_order_event(NetEvent*tgt)
 {
       add_event(tgt);
-      wait_order_items_.push_back({tgt, nullptr, nullptr, nullptr});
+      wait_order_items_.push_back({tgt, nullptr, nullptr, nullptr,
+	    nullptr, 0});
 }
 
 void NetEvWait::add_wait_order_expr(NetExpr*expr)
 {
-      wait_order_items_.push_back({nullptr, expr, nullptr, nullptr});
+      wait_order_items_.push_back({nullptr, expr, nullptr, nullptr,
+	    nullptr, 0});
 }
 
 void NetEvWait::add_wait_order_array(NetEvent*tgt, NetExpr*index)
 {
-      wait_order_items_.push_back({nullptr, nullptr, tgt, index});
+      wait_order_items_.push_back({nullptr, nullptr, tgt, index,
+	    nullptr, 0});
+}
+
+void NetEvWait::add_wait_order_class_obj(NetExpr*obj, unsigned slot)
+{
+      wait_order_items_.push_back({nullptr, nullptr, nullptr, nullptr,
+	    obj, slot});
 }
 
 void NetEvWait::replace_event(NetEvent*src, NetEvent*repl)

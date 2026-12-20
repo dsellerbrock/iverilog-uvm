@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4536_wait_order_class_event_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4536_wait_order_class_event"
+  ],
+  "output-contains": [
+    "ok1 t=2",
+    "fail2 t=4",
+    "ok3 t=8",
+    "ok4 t=11",
+    "PASSED"
+  ]
+}

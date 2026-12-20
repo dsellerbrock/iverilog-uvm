@@ -5630,6 +5630,15 @@ extern "C" int ivl_stmt_wait_order_item_is_array(ivl_statement_t net,
       return net->u_.wait_.order_is_array[idx];
 }
 
+extern "C" int ivl_stmt_wait_order_item_is_class_obj(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      return net->u_.wait_.order_is_class_obj[idx];
+}
+
 extern "C" ivl_event_t ivl_stmt_wait_order_item_event(ivl_statement_t net,
 						    unsigned idx)
 {
@@ -5668,6 +5677,26 @@ extern "C" ivl_expr_t ivl_stmt_wait_order_item_array_index(
       assert(idx < net->u_.wait_.order_count);
       assert(net->u_.wait_.order_is_array[idx]);
       return net->u_.wait_.order_array_indices[idx];
+}
+
+extern "C" ivl_expr_t ivl_stmt_wait_order_item_class_object(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_class_obj[idx]);
+      return net->u_.wait_.order_class_objects[idx];
+}
+
+extern "C" unsigned ivl_stmt_wait_order_item_class_slot(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_class_obj[idx]);
+      return net->u_.wait_.order_class_slots[idx];
 }
 
 extern "C" ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net)

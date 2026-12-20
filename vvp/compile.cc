@@ -475,6 +475,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/expr/watch/triggered",of_EVENT_EXPR_WATCH_TRIGGERED,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/handle/load",of_EVENT_HANDLE_LOAD,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/handle/load/arr",of_EVENT_HANDLE_LOAD_ARR,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
+      { "%event/handle/load/obj",of_EVENT_HANDLE_LOAD_OBJ,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/isnull",of_EVENT_ISNULL,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/nb", of_EVENT_NB, 2, {OA_FUNC_PTR, OA_BIT1, OA_NONE} },
       { "%evt/arr",   of_EVT_ARR,    2, {OA_NUMBER, OA_BIT1, OA_NONE} },

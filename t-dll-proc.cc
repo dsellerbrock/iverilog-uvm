@@ -1593,6 +1593,8 @@ bool dll_target::proc_wait(const NetEvWait*net)
 			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
 		  stmt_cur_->u_.wait_.order_is_array = static_cast<unsigned char*>(
 			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_is_class_obj = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
 		  stmt_cur_->u_.wait_.order_events = static_cast<ivl_event_t*>(
 			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
 		  stmt_cur_->u_.wait_.order_exprs = static_cast<ivl_expr_t*>(
@@ -1601,6 +1603,10 @@ bool dll_target::proc_wait(const NetEvWait*net)
 			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
 		  stmt_cur_->u_.wait_.order_array_indices = static_cast<ivl_expr_t*>(
 			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_class_objects = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_class_slots = static_cast<unsigned*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned)));
 		  unsigned static_idx = 0;
 		  for (unsigned idx = 0; idx < order_count; idx += 1) {
 			if (net->wait_order_item_is_expr(idx)) {
@@ -1610,6 +1616,16 @@ bool dll_target::proc_wait(const NetEvWait*net)
 			      item->expr_scan(this);
 			      stmt_cur_->u_.wait_.order_exprs[idx] = expr_;
 			      expr_ = 0;
+			} else if (net->wait_order_item_is_class_obj(idx)) {
+			      stmt_cur_->u_.wait_.order_is_class_obj[idx] = 1;
+			      const NetExpr*item =
+				    net->wait_order_item_class_object(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_class_objects[idx] = expr_;
+			      expr_ = 0;
+			      stmt_cur_->u_.wait_.order_class_slots[idx] =
+				    net->wait_order_item_class_slot(idx);
 			} else if (net->wait_order_item_is_array(idx)) {
 			      stmt_cur_->u_.wait_.order_is_array[idx] = 1;
 			      const NetEvent*array_ev =

@@ -4978,7 +4978,8 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
       int has_dynamic = 0;
       for (unsigned idx = 0; idx < item_count; idx += 1)
 	    if (ivl_stmt_wait_order_item_is_expr(net, idx)
-		|| ivl_stmt_wait_order_item_is_array(net, idx))
+		|| ivl_stmt_wait_order_item_is_array(net, idx)
+		|| ivl_stmt_wait_order_item_is_class_obj(net, idx))
 	      has_dynamic = 1;
 
       if (!has_dynamic && count == 0) {
@@ -4999,6 +5000,11 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
 	    for (unsigned idx = 0; idx < item_count; idx += 1) {
 		  if (ivl_stmt_wait_order_item_is_expr(net, idx)) {
 			draw_eval_object(ivl_stmt_wait_order_item_expr(net, idx));
+		  } else if (ivl_stmt_wait_order_item_is_class_obj(net, idx)) {
+			draw_eval_object(
+			      ivl_stmt_wait_order_item_class_object(net, idx));
+			fprintf(vvp_out, "    %%event/handle/load/obj %u;\n",
+				ivl_stmt_wait_order_item_class_slot(net, idx));
 		  } else if (ivl_stmt_wait_order_item_is_array(net, idx)) {
 			ivl_event_t array_ev =
 			      ivl_stmt_wait_order_item_array_event(net, idx);

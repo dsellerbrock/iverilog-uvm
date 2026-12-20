@@ -1292,10 +1292,13 @@ struct ivl_statement_s {
 		  unsigned order_count;
 		  unsigned char*order_is_expr;
 		  unsigned char*order_is_array;
+		  unsigned char*order_is_class_obj;
 		  ivl_event_t*order_events;
 		  ivl_expr_t*order_exprs;
 		  ivl_event_t*order_array_events;
 		  ivl_expr_t*order_array_indices;
+		  ivl_expr_t*order_class_objects;
+		  unsigned*order_class_slots;
 	    } wait_;
 
 	    struct { /* IVL_ST_TRIGGER_OBJ IVL_ST_NB_TRIGGER_OBJ

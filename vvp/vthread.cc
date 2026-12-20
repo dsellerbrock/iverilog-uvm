@@ -23005,6 +23005,31 @@ bool of_EVENT_HANDLE_LOAD(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+/* %event/handle/load/obj <slot>
+ * Pop a class object handle and push a handle for its per-instance event
+ * at <slot>, for use by ordered waits. A null handle pushes a null event
+ * handle so wait_order takes its failure branch. */
+bool of_EVENT_HANDLE_LOAD_OBJ(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t obj;
+      thr->pop_object(obj);
+      vvp_cobject*cobj = obj.peek<vvp_cobject>();
+      if (!cobj) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+
+      vvp_net_t*net = cobj->get_inst_event((uint32_t)cp->number);
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+      thr->push_object(vvp_object_t(new vvp_event_handle(net, nullptr)));
+      return true;
+}
+
 /* %evt/handle -- trigger the event value passed through a task formal. */
 bool of_EVT_HANDLE(vthread_t thr, vvp_code_t)
 {
