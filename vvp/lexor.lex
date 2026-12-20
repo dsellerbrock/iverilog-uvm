@@ -157,6 +157,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".array/obj"    { return K_ARRAY_OBJ; }
 ".array/vif"    { return K_ARRAY_VIF; }
 ".array/real"   { return K_ARRAY_R; }
+".array/real32" { return K_ARRAY_R32; }
 ".array/s"      { return K_ARRAY_S; }
 ".array/str"    { return K_ARRAY_STR; }
 ".array/port"   { return K_ARRAY_PORT; }

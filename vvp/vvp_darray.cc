@@ -30,6 +30,7 @@
 # include  "vvp_cobject.h"
 # include  "class_type.h"
 # include  "vvp_assoc.h"
+# include  "vvp_net_sig.h"
 
 vvp_object_t vvp_object_t::value_copy_element(void) const
 {
@@ -1058,6 +1059,7 @@ void vvp_darray_real::set_word(unsigned adr, double value)
 {
       if (adr >= array_.size())
 	    return;
+      if (shortreal_) value = vvp_round_real_binary32(value);
       array_[adr] = value;
       touch();
 }
@@ -1084,14 +1086,17 @@ void vvp_darray_real::shallow_copy(const vvp_object*obj)
       }
 
       unsigned num_items = min(array_.size(), that->array_.size());
-      for (unsigned idx = 0 ; idx < num_items ; idx += 1)
-	    array_[idx] = that->array_[idx];
+      for (unsigned idx = 0 ; idx < num_items ; idx += 1) {
+	    double value = that->array_[idx];
+	    if (shortreal_) value = vvp_round_real_binary32(value);
+	    array_[idx] = value;
+      }
       touch();
 }
 
 vvp_object* vvp_darray_real::duplicate(void) const
 {
-      vvp_darray_real*that = new vvp_darray_real(array_.size());
+      vvp_darray_real*that = new vvp_darray_real(array_.size(), shortreal_);
 
       for (size_t idx = 0 ; idx < array_.size() ; idx += 1)
 	    that->array_[idx] = array_[idx];

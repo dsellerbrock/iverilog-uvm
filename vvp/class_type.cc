@@ -1451,6 +1451,11 @@ bool class_type::property_is_rand(size_t idx) const
       return properties_[idx].rand_flag;
 }
 
+bool class_type::property_is_shortreal(size_t idx) const
+{
+      return idx < properties_.size() && properties_[idx].shortreal_flag;
+}
+
 bool class_type::property_is_randc(size_t idx) const
 {
       if (idx >= properties_.size())

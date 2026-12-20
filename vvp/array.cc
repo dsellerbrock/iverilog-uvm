@@ -2328,7 +2328,7 @@ void compile_var2_array(char*label, char*name, int last, int first,
 }
 
 void compile_real_array(char*label, char*name, int last, int first,
-			int storage_flag)
+			int storage_flag, bool shortreal)
 {
       vpiHandle obj = vpip_make_array(label, name, first, last, true);
 
@@ -2338,8 +2338,9 @@ void compile_real_array(char*label, char*name, int last, int first,
       arr->value_kind = __vpiArray::ARRAY_VALUE_REAL;
 
 	/* Make the words. */
-      arr->vals = fixed_array_storage_(new vvp_darray_real(arr->get_size()),
-				       arr->automatic_storage);
+      arr->vals = fixed_array_storage_(
+            new vvp_darray_real(arr->get_size(), shortreal),
+            arr->automatic_storage);
       arr->vals_width = 1;
 
       count_real_arrays += 1;

@@ -34711,7 +34711,8 @@ static bool fixed_prop_object_leaf_(const string&type)
 	    && (type[0] == 'Q' || type[0] == 'D' || type[0] == 'M');
 }
 
-static vvp_darray* fixed_prop_leaf_(const string&type, size_t size)
+static vvp_darray* fixed_prop_leaf_(const string&type, size_t size,
+                                    bool shortreal = false)
 {
       if (type == "b8")   return new vvp_darray_atom<uint8_t>(size);
       if (type == "b16")  return new vvp_darray_atom<uint16_t>(size);
@@ -34721,7 +34722,7 @@ static vvp_darray* fixed_prop_leaf_(const string&type, size_t size)
       if (type == "sb16") return new vvp_darray_atom<int16_t>(size);
       if (type == "sb32") return new vvp_darray_atom<int32_t>(size);
       if (type == "sb64") return new vvp_darray_atom<int64_t>(size);
-      if (type == "r")    return new vvp_darray_real(size);
+      if (type == "r")    return new vvp_darray_real(size, shortreal);
       if (type == "S")    return new vvp_darray_string(size);
       if (fixed_prop_object_leaf_(type))
 	    return new vvp_darray_object(size);
@@ -34758,7 +34759,8 @@ static vvp_object_t fixed_prop_materialize_(
       if (dim + 1 < dimensions.size())
 	    out = array = new vvp_darray_object(count);
       else
-	    out = array = fixed_prop_leaf_(defn->property_base_type(pid), count);
+	    out = array = fixed_prop_leaf_(defn->property_base_type(pid), count,
+					  defn->property_is_shortreal(pid));
 
       array->dpi_set_decl_range(dimensions[dim].first,
 				dimensions[dim].second);

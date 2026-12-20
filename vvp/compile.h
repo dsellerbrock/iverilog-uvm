@@ -607,7 +607,8 @@ extern void compile_var2_array(char*label, char*name,
 			      int msb, int lsb, bool signed_flag,
 			      int storage_flag);
 extern void compile_real_array(char*label, char*name,
-			       int last, int first, int storage_flag);
+			       int last, int first, int storage_flag,
+			       bool shortreal = false);
 extern void compile_string_array(char*label, char*name,
 				 int last, int first, int storage_flag);
 extern void compile_object_array(char*label, char*name,

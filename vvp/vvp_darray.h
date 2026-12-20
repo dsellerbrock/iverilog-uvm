@@ -343,7 +343,8 @@ class vvp_darray_vec2 : public vvp_darray {
 class vvp_darray_real : public vvp_darray {
 
     public:
-      explicit inline vvp_darray_real(size_t siz) : array_(siz) { }
+      explicit inline vvp_darray_real(size_t siz, bool shortreal = false)
+      : array_(siz), shortreal_(shortreal) { }
       ~vvp_darray_real() override;
 
       size_t get_size(void) const override;
@@ -361,6 +362,7 @@ class vvp_darray_real : public vvp_darray {
 
     private:
       std::vector<double> array_;
+      bool shortreal_ = false;
 };
 
 class vvp_darray_string : public vvp_darray {

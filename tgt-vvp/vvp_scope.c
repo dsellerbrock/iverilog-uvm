@@ -1395,13 +1395,14 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		  datatype_flag = "/2u";
 	    break;
 	  case IVL_VT_REAL:
-	      /* A class-property backing signal that carries a shortreal
-	       * declaration stores binary32 in the same double carrier.
-	       * Every write (assignment, force, VPI put) reaches the signal
-	       * functor, which rounds it there. */
-	    datatype_flag = ivl_signal_dimensions(sig) == 0
-		  && ivl_scope_type(ivl_signal_scope(sig)) == IVL_SCT_CLASS
-		  && ivl_type_is_shortreal(ivl_signal_net_type(sig))
+	      /* A shortreal declaration keeps binary32 precision in the same
+	       * double carrier. Scalar variables have their own .var/real32
+	       * record, while fixed arrays carry it on .array/real32 and
+	       * class-property backing signals on .var/real32. Every write
+	       * (assignment, force, VPI put) reaches storage that rounds it. */
+	    datatype_flag = ivl_type_is_shortreal(ivl_signal_net_type(sig))
+		  && (ivl_signal_dimensions(sig) > 0
+		      || ivl_scope_type(ivl_signal_scope(sig)) == IVL_SCT_CLASS)
 		  ? "/real32" : "/real";
 	    vector_dims = 0;
 	    break;
