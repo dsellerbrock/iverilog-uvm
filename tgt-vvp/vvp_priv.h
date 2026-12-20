@@ -1046,11 +1046,11 @@ static inline void emit_assoc_index_type_(ivl_type_t type)
 	      ivl_type_signed(index_type) ? 's' : 'u');
 }
 
-/* Formatting metadata for scalar values of a class's integral-key map. */
-static inline char assoc_property_value_kind_(ivl_type_t type)
+/* Formatting metadata for scalar values of a class map. The layout
+ * records the value kind and signedness even when the key is a string,
+ * so %p renders nested class-map leaves with their declared type. */
+static inline char assoc_layout_value_kind_(ivl_type_t type)
 {
-      if (!integral_assoc_index_type_(type))
-            return 0;
       ivl_type_t value = ivl_type_element(type);
       if (!value || type_is_fixed_uarray_property_(value)
           || ivl_type_is_chandle(value) || ivl_type_is_tagged_union(value))
@@ -1063,6 +1063,14 @@ static inline char assoc_property_value_kind_(ivl_type_t type)
         case IVL_VT_CLASS:  return ivl_type_is_interface(value) ? 0 : 'o';
         default: return 0;
       }
+}
+
+/* Formatting metadata for scalar values of a class's integral-key map. */
+static inline char assoc_property_value_kind_(ivl_type_t type)
+{
+      if (!integral_assoc_index_type_(type))
+            return 0;
+      return assoc_layout_value_kind_(type);
 }
 
 static inline ivl_type_t assoc_property_packed_leaf_(ivl_type_t type)
@@ -1156,12 +1164,16 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                    * outer associative declaration keeps its index record from
                    * the operand text instead. */
                   const char kind = (class_property && cur == type) || emitted
-                        ? assoc_property_value_kind_(cur) : 0;
+                        ? assoc_layout_value_kind_(cur) : 0;
                   if (kind) {
                         ivl_type_t key = integral_assoc_index_type_(cur);
                         ivl_type_t value = ivl_type_element(cur);
-                        fprintf(vvp_out, "%u%c%c", ivl_type_packed_width(key),
-                                ivl_type_signed(key) ? 's' : 'u', kind);
+                        if (key)
+                              fprintf(vvp_out, "%u%c%c",
+                                      ivl_type_packed_width(key),
+                                      ivl_type_signed(key) ? 's' : 'u', kind);
+                        else
+                              fputc(kind, vvp_out);
                         if (kind == 'b' || kind == 'v')
                               fputc(ivl_type_signed(value) ? 's' : 'u', vvp_out);
                   }

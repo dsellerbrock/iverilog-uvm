@@ -268,6 +268,13 @@ static bool parse_strict_container_layout_(
                                     return false;
                               assoc.value_signed = *cur++ == 's';
                         }
+                  } else if (*cur && strchr("bvrSo", *cur)) {
+                        assoc.value_kind = *cur++;
+                        if (assoc.value_kind == 'b' || assoc.value_kind == 'v') {
+                              if (*cur != 's' && *cur != 'u')
+                                    return false;
+                              assoc.value_signed = *cur++ == 's';
+                        }
                   }
                   kinds.push_back(VVP_CONTAINER_ASSOC);
                   queue_bounds.push_back(0);

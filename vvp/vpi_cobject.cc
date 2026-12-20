@@ -901,7 +901,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  return format_fixed_object_member_(cobj, defn_, idx_, dims, 0, 0,
 					    layout);
 	    }
-	    if (layout && layout->assoc.index_width
+	    if (layout && layout->kind == VVP_CONTAINER_ASSOC
 		&& dims.empty())
 		  return vvp_format_cobject_p(live_member_value_(), 0, false,
 					      layout, defn_->property_typespec(idx_));

@@ -498,6 +498,11 @@ static char* format_p_value(vpiHandle item)
     if (value.format == vpiStringVal && value.value.str
         && value.value.str[0] == '\'' && value.value.str[1] == '{')
       return strdup(value.value.str);
+    /* A null class member reports the descriptive string "null" through
+       vpiStringVal. It is a handle value, not a string literal. */
+    if (value.format == vpiStringVal && value.value.str
+        && strcmp(value.value.str, "null") == 0)
+      return strdup("null");
 
     vpiHandle iter = vpi_iterate(vpiMember, item);
     if (iter) {
