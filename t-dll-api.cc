@@ -208,6 +208,13 @@ extern "C" unsigned ivl_expr_lineno(ivl_expr_t net)
       return static_cast<unsigned>(net->location_);
 }
 
+extern "C" uint64_t ivl_expr_sfunc_source_id(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SFUNC);
+      return net->u_.sfunc_.source_id_;
+}
+
 extern "C" long ivl_expr_array_slice_base(ivl_expr_t net)
 {
       assert(net);

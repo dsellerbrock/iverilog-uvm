@@ -491,6 +491,39 @@ static unsigned lazy_expr_count_ = 0;
    operation node of EXPR, and return the argument text: the root record's
    label, or a leaf's ordinary VPI argument. Returns nil when EXPR has a
    shape the records cannot describe; the caller then evaluates eagerly. */
+struct vpi_force_func_label_s {
+      ivl_expr_t expr;
+      struct vpi_force_func_label_s*next;
+};
+
+static struct vpi_force_func_label_s*vpi_force_func_labels_ = 0;
+static int vpi_force_rhs_ref_mode_ = 0;
+
+static char* vpi_sfunc_label_(ivl_expr_t expr, char*buf, size_t len)
+{
+      snprintf(buf, len, "VF_%" PRIu64,
+               (uint64_t)ivl_expr_sfunc_source_id(expr));
+      return buf;
+}
+
+static int vpi_force_func_label_exists_(ivl_expr_t expr)
+{
+      struct vpi_force_func_label_s*cur;
+      uint64_t id = (uint64_t)ivl_expr_sfunc_source_id(expr);
+      for (cur = vpi_force_func_labels_; cur; cur = cur->next)
+            if ((uint64_t)ivl_expr_sfunc_source_id(cur->expr) == id)
+                  return 1;
+      return 0;
+}
+
+static void vpi_force_func_label_note_(ivl_expr_t expr)
+{
+      struct vpi_force_func_label_s*node = malloc(sizeof *node);
+      node->expr = expr;
+      node->next = vpi_force_func_labels_;
+      vpi_force_func_labels_ = node;
+}
+
 static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 {
       ivl_expr_t node = lazy_strip_pad_(expr);
@@ -525,6 +558,17 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       unsigned nops = 0, idx, label, thunk, skip;
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
+
+	/* A force RHS system function reuses the call site emitted for the
+	 * statement's ordinary evaluation. Its metadata node is the real call
+	 * handle, resolved by the published label. */
+      if (mode == LAZY_FORCE_RHS && node_type == IVL_EX_SFUNC
+	  && kind && vpi_force_func_label_exists_(node)) {
+	    free(text.buf);
+	    free(ops);
+	    vpi_sfunc_label_(node, buffer, sizeof buffer);
+	    return strdup(buffer);
+      }
 
       int described = kind && lazy_decompile_(expr, &text, mode);
       if (!kind || (!described && !declaration)) {
@@ -705,6 +749,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	/* The evaluation code sits out of line: the thread jumps over it. */
       fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, skip);
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, thunk);
+      int saved_ref_mode = vpi_force_rhs_ref_mode_;
+      if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
       switch (kind) {
 	  case 'r':
 	    draw_eval_real(expr);
@@ -719,6 +765,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    draw_eval_vec4(expr);
 	    break;
       }
+      vpi_force_rhs_ref_mode_ = saved_ref_mode;
       fprintf(vvp_out, "    %%end;\n");
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, skip);
       snprintf(buffer, sizeof buffer, "XE_%u", label);
@@ -2229,6 +2276,8 @@ static int draw_pla_input(ivl_statement_t net, char*label, size_t label_size)
       return 1;
 }
 
+static int draw_vpi_taskfunc_args_omit_operands_ = 0;
+
 static void draw_vpi_taskfunc_args(const char*call_string,
 				   ivl_statement_t tnet,
 				   ivl_expr_t fnet,
@@ -2718,6 +2767,7 @@ static void draw_vpi_taskfunc_args(const char*call_string,
       for (idx = 0 ;  idx < parm_count ;  idx += 1) {
 	    struct args_info*ptr;
 
+	    if (!draw_vpi_taskfunc_args_omit_operands_) {
 	    if (args[idx].array_word_sig) {
 		  unsigned pos = vec4_stack_need - args[idx].stack - 1;
 		  fprintf(vvp_out, ", &A<v%p, S<%u,vec4,%c%u> >",
@@ -2772,6 +2822,7 @@ static void draw_vpi_taskfunc_args(const char*call_string,
 		  unsigned pos = vec4_stack_need - args[idx].index_stack - 1;
 		  fprintf(vvp_out, ", S<%u,vec4,%c%u>", pos,
 		          args[idx].index_sign, args[idx].index_width);
+	    }
 	    }
 
 	    free(args[idx].text);
@@ -2960,15 +3011,35 @@ static int draw_sv_cast_class_func(ivl_expr_t fnet)
                                         ivl_expr_lineno(fnet));
 }
 
+static void draw_vpi_func_ref_args_(const char*call_string, ivl_expr_t fnet)
+{
+      int saved = draw_vpi_taskfunc_args_omit_operands_;
+      draw_vpi_taskfunc_args_omit_operands_ = 1;
+      draw_vpi_taskfunc_args(call_string, 0, fnet, 0, 0, 0, 0, 0);
+      draw_vpi_taskfunc_args_omit_operands_ = saved;
+}
+
 void draw_vpi_func_call(ivl_expr_t fnet)
 {
       char call_string[1024];
+      char label[64];
+
+      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+	    snprintf(call_string, sizeof(call_string),
+		     "    %%vpi_func_ref %s",
+		     vpi_sfunc_label_(fnet, label, sizeof label));
+	    draw_vpi_func_ref_args_(call_string, fnet);
+	    return;
+      }
 
       if (draw_sv_cast_class_func(fnet))
             return;
 
+      vpi_force_func_label_note_(fnet);
+
       snprintf(call_string, sizeof(call_string),
-	       "    %%vpi_func %u %u \"%s\" %u",
+	       "%s %%vpi_func %u %u \"%s\" %u",
+	       vpi_sfunc_label_(fnet, label, sizeof label),
 	       ivl_file_table_index(ivl_expr_file(fnet)),
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet),
 	       ivl_expr_width(fnet));
@@ -2979,9 +3050,21 @@ void draw_vpi_func_call(ivl_expr_t fnet)
 void draw_vpi_rfunc_call(ivl_expr_t fnet)
 {
       char call_string[1024];
+      char label[64];
+
+      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+	    snprintf(call_string, sizeof(call_string),
+		     "    %%vpi_func_ref/r %s",
+		     vpi_sfunc_label_(fnet, label, sizeof label));
+	    draw_vpi_func_ref_args_(call_string, fnet);
+	    return;
+      }
+
+      vpi_force_func_label_note_(fnet);
 
       snprintf(call_string, sizeof(call_string),
-	       "    %%vpi_func/r %u %u \"%s\"",
+	       "%s %%vpi_func/r %u %u \"%s\"",
+	       vpi_sfunc_label_(fnet, label, sizeof label),
 	       ivl_file_table_index(ivl_expr_file(fnet)),
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet));
 
@@ -2991,9 +3074,21 @@ void draw_vpi_rfunc_call(ivl_expr_t fnet)
 void draw_vpi_sfunc_call(ivl_expr_t fnet)
 {
       char call_string[1024];
+      char label[64];
+
+      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+	    snprintf(call_string, sizeof(call_string),
+		     "    %%vpi_func_ref/s %s",
+		     vpi_sfunc_label_(fnet, label, sizeof label));
+	    draw_vpi_func_ref_args_(call_string, fnet);
+	    return;
+      }
+
+      vpi_force_func_label_note_(fnet);
 
       snprintf(call_string, sizeof(call_string),
-	       "    %%vpi_func/s %u %u \"%s\"",
+	       "%s %%vpi_func/s %u %u \"%s\"",
+	       vpi_sfunc_label_(fnet, label, sizeof label),
 	       ivl_file_table_index(ivl_expr_file(fnet)),
 	       ivl_expr_lineno(fnet), ivl_expr_name(fnet));
 

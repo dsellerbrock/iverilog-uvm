@@ -675,10 +675,17 @@ ivl_variable_type_t NetESelect::expr_type() const
       return type;
 }
 
+static uint64_t next_esfunc_source_id_()
+{
+      static uint64_t next = 1;
+      return next++;
+}
+
 NetESFunc::NetESFunc(const char*n, ivl_variable_type_t t,
 		     unsigned width, unsigned np, bool is_overridden)
 : name_(0), type_(t), parms_(np), ref_output_(0), ref_output2_(0),
-  vif_default_parms_(np, false), is_overridden_(is_overridden)
+  vif_default_parms_(np, false), is_overridden_(is_overridden),
+  vpi_source_id_(next_esfunc_source_id_())
 {
       name_ = lex_strings.add(n);
       expr_width(width);
@@ -692,7 +699,8 @@ NetESFunc::NetESFunc(const char*n, ivl_type_t rtype, unsigned np)
 NetESFunc::NetESFunc(const char*n, ivl_type_t rtype, unsigned np,
 		     ivl_variable_type_t expr_type)
 : NetExpr(rtype), name_(0), type_(expr_type), parms_(np),
-  ref_output_(0), ref_output2_(0), vif_default_parms_(np, false), is_overridden_(false)
+  ref_output_(0), ref_output2_(0), vif_default_parms_(np, false), is_overridden_(false),
+  vpi_source_id_(next_esfunc_source_id_())
 {
       name_ = lex_strings.add(n);
 }

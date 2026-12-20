@@ -402,3 +402,5 @@ issue1591_failexpr_2017 normal,-g2017 issue1591_failexpr.c issue1591_failexpr_20
 issue1591_failexpr_2023 normal,-g2023 issue1591_failexpr.c issue1591_failexpr_2023.gold
 issue1309_delay_device_2017 normal,-g2017,-gspecify,-s,top issue1309_delay_device.c issue1309_delay_device_2017.gold
 issue1309_delay_device_2023 normal,-g2023,-gspecify,-s,top issue1309_delay_device.c issue1309_delay_device_2023.gold
+issue4299_force_rhs_vpi_funcs_2017 normal,-g2017,-s,top issue4299_force_rhs_vpi_funcs.c issue4299_force_rhs_vpi_funcs_2017.gold
+issue4299_force_rhs_vpi_funcs_2023 normal,-g2023,-s,top issue4299_force_rhs_vpi_funcs.c issue4299_force_rhs_vpi_funcs_2023.gold

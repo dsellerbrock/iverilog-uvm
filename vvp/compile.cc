@@ -4075,6 +4075,7 @@ void compile_vpi_func_call(char*label, char*name,
 			   unsigned string_stack,
 			   unsigned object_stack)
 {
+      char*sym_label = label ? strdup(label) : 0;
       if (label)
 	    compile_codelabel(label);
 
@@ -4091,9 +4092,37 @@ void compile_vpi_func_call(char*label, char*name,
 					 file_idx, lineno);
       if (code->handle == 0)
 	    compile_errors += 1;
+      else if (sym_label)
+	    compile_vpi_symbol(sym_label, code->handle);
+      free(sym_label);
 
 	/* Done with the lexor-allocated name string. */
       delete[] name;
+}
+
+/* A metadata evaluation reference to an existing system-function call
+   instruction. The label must resolve to a real system-function call
+   with the same argument stack layout and return kind, so metadata
+   never registers a second call site for one source occurrence. */
+void compile_vpi_func_ref(char*label, char kind,
+			  unsigned vec4_stack, unsigned real_stack,
+			  unsigned string_stack, unsigned object_stack)
+{
+      symbol_value_t val = sym_get_value(sym_vpi, label);
+      vpiHandle handle = static_cast<vpiHandle>(val.ptr);
+      if (!vpip_vpi_func_ref_valid(handle, kind, vec4_stack, real_stack,
+				   string_stack, object_stack)) {
+	    fprintf(stderr, "%s:%u: vvp: invalid system function reference %s\n",
+		    yypath, yyline, label);
+	    compile_errors += 1;
+	    free(label);
+	    return;
+      }
+
+      vvp_code_t code = codespace_allocate();
+      code->opcode = &of_VPI_CALL;
+      code->handle = handle;
+      free(label);
 }
 
 /*

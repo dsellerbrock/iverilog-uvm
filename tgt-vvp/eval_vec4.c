@@ -1967,10 +1967,7 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 	    assert(ivl_expr_value(expr)==IVL_VT_LOGIC
 		   || ivl_expr_value(expr)==IVL_VT_BOOL);
 
-	    fprintf(vvp_out, "    %%vpi_func %u %u \"%s\" %u {0 0 0 0};\n",
-		    ivl_file_table_index(ivl_expr_file(expr)),
-		    ivl_expr_lineno(expr), ivl_expr_name(expr),
-		    ivl_expr_width(expr));
+	    draw_vpi_func_call(expr);
 	    return;
       }
 

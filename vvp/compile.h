@@ -545,6 +545,13 @@ extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 extern void compile_vpi_expr(char*label, long type, long op_type, long width,
 			     char*kind, char*thunk, char*decompile,
 			     unsigned argc, vpiHandle*argv);
+extern void compile_vpi_func_ref(char*label, char kind,
+				 unsigned vec4_stack, unsigned real_stack,
+				 unsigned string_stack, unsigned object_stack);
+extern bool vpip_vpi_func_ref_valid(vpiHandle handle, char kind,
+				    unsigned vec4_stack, unsigned real_stack,
+				    unsigned string_stack,
+				    unsigned object_stack);
 extern void compile_vpi_pla_output(char*label, uint64_t width, char*thunk);
 extern void compile_vpi_pla_input(char*label, uint64_t width, char*thunk,
 				 char*memory_probe, char*input_probe);

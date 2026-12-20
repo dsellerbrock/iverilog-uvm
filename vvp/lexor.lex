@@ -403,6 +403,9 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 "%vpi_func"   { return K_vpi_func; }
 "%vpi_func/r" { return K_vpi_func_r; }
 "%vpi_func/s" { return K_vpi_func_s; }
+"%vpi_func_ref"   { return K_vpi_func_ref; }
+"%vpi_func_ref/r" { return K_vpi_func_ref_r; }
+"%vpi_func_ref/s" { return K_vpi_func_ref_s; }
 "%file_line"  { return K_file_line; }
 
   /* Handle the specialized variable access functions. */

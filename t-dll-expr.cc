@@ -843,6 +843,7 @@ void dll_target::expr_sfunc(const NetESFunc*net)
       FILE_NAME(expr, net);
 	/* system function names are lex_strings strings. */
       expr->u_.sfunc_.name_ = net->name();
+      expr->u_.sfunc_.source_id_ = net->vpi_source_id();
 
       unsigned cnt = net->nparms();
       expr->u_.sfunc_.parms = cnt;

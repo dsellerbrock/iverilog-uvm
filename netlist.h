@@ -6672,6 +6672,10 @@ class NetESFunc  : public NetExpr {
 
       const char* name() const;
 
+	/* Stable identity of this elaborated source occurrence, preserved
+	 * across duplicate expression trees for VPI metadata. */
+      uint64_t vpi_source_id() const { return vpi_source_id_; }
+
       unsigned nparms() const;
       void parm(unsigned idx, NetExpr*expr);
       NetExpr* parm(unsigned idx);
@@ -6723,6 +6727,8 @@ class NetESFunc  : public NetExpr {
 	 *   fifteen or more (an unbounded value). For example all bit set
 	 *   except for the LSB indicate 1 or more arguments are allowed.
 	 */
+      uint64_t vpi_source_id_;
+
       enum ID { NOT_BUILT_IN = 0x0,
                   /* Available in all version of Verilog/SystemVerilog. */
                 ITOR   = 0x00020001,  /* $itor takes one argument. */

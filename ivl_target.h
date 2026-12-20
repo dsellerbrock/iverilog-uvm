@@ -1131,6 +1131,8 @@ extern ivl_enumtype_t ivl_expr_enumtype(ivl_expr_t net);
   /* IVL_EX_ARRAY_SLICE IVL_EX_PROPERTY IVL_EX_SIGNAL IVL_EX_SFUNC
      IVL_EX_VARIABLE */
 extern const char* ivl_expr_name(ivl_expr_t net);
+  /* IVL_EX_SFUNC: stable identity of the elaborated source occurrence. */
+extern uint64_t ivl_expr_sfunc_source_id(ivl_expr_t net);
   /* IVL_EX_BACCESS */
 extern ivl_nature_t ivl_expr_nature(ivl_expr_t net);
   /* IVL_EX_BINARY IVL_EX_UNARY */

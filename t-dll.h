@@ -469,6 +469,7 @@ struct ivl_expr_s {
 
 	    struct {
 		  const char *name_;
+		  uint64_t   source_id_;
 		  ivl_expr_t *parm;
 		  unsigned   parms;
 		  ivl_scope_t *vif_method;

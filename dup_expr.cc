@@ -312,6 +312,7 @@ NetESFunc* NetESFunc::dup_expr() const
       NetESFunc*tmp = new NetESFunc(name_, type_, expr_width(), nparms(),
 				   is_overridden_);
       ivl_assert(*this, tmp);
+      tmp->vpi_source_id_ = vpi_source_id_;
 	/* The scalar constructor preserves override metadata. Restore the
 	 * separately carried aggregate/container result type as well. */
       if (net_type())

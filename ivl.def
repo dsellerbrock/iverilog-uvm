@@ -95,6 +95,7 @@ ivl_expr_event
 ivl_expr_file
 ivl_expr_lineno
 ivl_expr_name
+ivl_expr_sfunc_source_id
 ivl_expr_nature
 ivl_expr_net_type
 ivl_expr_opcode

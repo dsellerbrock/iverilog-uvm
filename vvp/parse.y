@@ -165,6 +165,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_R32 K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
 %token K_vpi_call K_vpi_call_w K_vpi_call_i K_vpi_call_observed
 %token K_vpi_func K_vpi_func_r K_vpi_func_s
+%token K_vpi_func_ref K_vpi_func_ref_r K_vpi_func_ref_s
 %token K_ivl_version K_ivl_systemverilog K_ivl_delay_selection
 %token K_ivl_coverage_design
 %token K_vpi_module K_vpi_time_precision K_file_names K_file_line
@@ -1169,6 +1170,15 @@ statement
     argument_opt '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
       { compile_vpi_func_call($1, $5, -vpiStringVal, 0, $3, $4,
 			      $6.argc, $6.argv, $8, $9, $10, $11); }
+
+  | K_vpi_func_ref T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 'v', $4, $5, $6, $7); }
+
+  | K_vpi_func_ref_r T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 'r', $4, $5, $6, $7); }
+
+  | K_vpi_func_ref_s T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 's', $4, $5, $6, $7); }
 
   /* Scope statements come in two forms. There are the scope
      declaration and the scope recall. The declarations create the

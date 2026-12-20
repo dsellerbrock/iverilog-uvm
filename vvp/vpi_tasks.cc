@@ -1663,6 +1663,33 @@ extern "C" int vpip_pla_start(vpiHandle input, vpip_pla_writer*writer,
       return 1;
 }
 
+bool vpip_vpi_func_ref_valid(vpiHandle handle, char kind,
+			     unsigned vec4_stack, unsigned real_stack,
+			     unsigned string_stack, unsigned object_stack)
+{
+      if (!handle || handle->get_type_code() != vpiSysFuncCall)
+	    return false;
+      __vpiSysTaskCall*call = dynamic_cast<__vpiSysTaskCall*>(handle);
+      if (!call || call->fnet
+	  || call->vec4_stack != vec4_stack
+	  || call->real_stack != real_stack
+	  || call->string_stack != string_stack
+	  || call->object_stack != object_stack)
+	    return false;
+      switch (kind) {
+	  case 'v':
+	    return dynamic_cast<sysfunc_vec4*>(call) != 0
+		  || dynamic_cast<sysfunc_4net*>(call) != 0
+		  || dynamic_cast<sysfunc_no*>(call) != 0;
+	  case 'r':
+	    return dynamic_cast<sysfunc_real*>(call) != 0;
+	  case 's':
+	    return dynamic_cast<sysfunc_str*>(call) != 0;
+	  default:
+	    return false;
+      }
+}
+
 void vpip_execute_vpi_call(vthread_t thr, vpiHandle ref)
 {
       vpip_current_vthread = thr;
