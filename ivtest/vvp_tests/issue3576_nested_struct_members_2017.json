@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3576_nested_struct_members.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3576_nested_struct_members"],
+  "vpi-modules": ["issue3576_nested_struct_members_2017"],
+  "vpi-sources": ["vpi/issue3576_nested_struct_members.c"],
+  "output-contains": ["PASSED"]
+}
