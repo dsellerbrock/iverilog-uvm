@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4118_clocking_input_edge_qual_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4118_clocking_input_edge_qual_test"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

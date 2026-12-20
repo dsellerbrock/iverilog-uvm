@@ -38346,6 +38346,118 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 		  NetNet*raw = resolve_clocking_raw_signal(des, scope, cb, *sig_it);
 		  if (!raw)
 			continue;
+		    /* IEEE 1800-2017/2023 14.4: an edge qualifier on an
+		       input skew selects the edge of the clock signal at
+		       which this input is sampled. The block clocking event
+		       arms the sample, which then lands at the qualified
+		       edge -- mirroring the output-apply path below. A
+		       qualifier equal to the clocking edge is the plain
+		       block-event sample and falls through. */
+		  {
+		    const pform_clocking_skew_t*esk = nullptr;
+		    auto esk_it = cb->in_skews.find(*sig_it);
+		    if (esk_it != cb->in_skews.end())
+			  esk = &esk_it->second;
+		    else if (cb->default_in_set)
+			  esk = &cb->default_in;
+		    if (esk && esk->edge) {
+		      const vector<PEEvent*>&clock_events =
+			    cb->event->event_expressions();
+		      const PEEvent*clock_event = clock_events.size() == 1
+			    ? clock_events.front() : nullptr;
+		      PEEvent::edge_t input_edge = esk->edge == 'p'
+			? PEEvent::POSEDGE : esk->edge == 'n'
+			? PEEvent::NEGEDGE : PEEvent::EDGE;
+		      if (!clock_event || input_edge != clock_event->type()) {
+			const PEIdent*clock_signal = clock_event
+			  ? dynamic_cast<const PEIdent*>(clock_event->expr())
+			  : nullptr;
+			if (raw->unpacked_dimensions() == 1 || !clock_signal
+			    || clock_event->condition()
+			    || (clock_event->type() != PEEvent::POSEDGE
+				&& clock_event->type() != PEEvent::NEGEDGE)) {
+			  cerr << cb->get_fileline() << ": sorry: the input "
+			       << "edge qualifier on the skew of clocking "
+			       << "signal `" << *sig_it << "' (block `"
+			       << cb->name << "') requires an unguarded "
+			       << "single-signal posedge/negedge clocking "
+			       << "event with a different qualifier edge "
+			       << "(IEEE 1800-2017/2023 14.4)." << endl;
+			  des->errors += 1;
+			  continue;
+			}
+			NetESignal*hist_arg = new NetESignal(raw);
+			hist_arg->set_line(*cb);
+			vector<NetExpr*> hist_parms(1, hist_arg);
+			NetSTask*hist_on = new NetSTask("$ivl_clocking_hist_on",
+					      IVL_SFUNC_AS_TASK_IGNORE, hist_parms);
+			hist_on->set_line(*cb);
+			prologue->append(hist_on);
+			NetESFunc*samp = raw->net_type()
+			  ? new NetESFunc("$ivl_clocking_sample",
+					  raw->net_type(), 1)
+			  : new NetESFunc("$ivl_clocking_sample",
+					  raw->data_type(),
+					  raw->vector_width(), 1);
+			NetESignal*samp_arg = new NetESignal(raw);
+			samp_arg->set_line(*cb);
+			samp->parm(0, samp_arg);
+			samp->set_line(*cb);
+			NetExpr*sampled = select_clocking_input_(des, scope,
+								cb, *sig_it,
+								raw, samp);
+			if (!sampled)
+			  continue;
+			NetAssign_*lv = new NetAssign_(smp);
+			NetAssignNB*asn = new NetAssignNB(lv, sampled, 0, 0);
+			asn->set_line(*cb);
+			if (esk->delay && !esk->one_step) {
+			  NetExpr*dly = elaborate_clocking_skew_expr(esk->delay,
+								     des, scope);
+			  if (dly)
+			    asn->set_delay(dly);
+			}
+			NetBlock*cycle = new NetBlock(NetBlock::SEQU, 0);
+			cycle->set_line(*cb);
+			NetBlock*empty = new NetBlock(NetBlock::SEQU, 0);
+			empty->set_line(*cb);
+			NetProc*clock_wait = cb->event->elaborate_st(des, scope,
+								     empty);
+			if (!clock_wait) {
+			  delete cycle;
+			  delete empty;
+			  continue;
+			}
+			cycle->append(clock_wait);
+			unique_ptr<PEIdent> edge_signal(
+			      clock_signal->clone_for_reference());
+			PEEvent edge_event(input_edge, edge_signal.get());
+			edge_event.set_line(*cb);
+			PEventStatement edge_stmt(&edge_event);
+			edge_stmt.set_line(*cb);
+			NetProc*edge_wait = edge_stmt.elaborate_st(des, scope,
+								   asn);
+			if (!edge_wait) {
+			  delete cycle;
+			  delete asn;
+			  continue;
+			}
+			cycle->append(edge_wait);
+			NetForever*edge_loop = new NetForever(cycle);
+			edge_loop->set_line(*cb);
+			NetProcTop*edge_top = new NetProcTop(scope,
+							     IVL_PR_INITIAL,
+							     edge_loop);
+			edge_top->set_line(*cb);
+			if (gn_system_verilog())
+			  edge_top->attribute(
+			      perm_string::literal("_ivl_clocking_bg"),
+			      verinum(1));
+			des->add_process(edge_top);
+			continue;
+		      }
+		    }
+		  }
 		  if (raw->unpacked_dimensions() == 1) {
 		    /* A fixed clocking input array samples every word from the
 		       Preponed value of that word. The whole-array history

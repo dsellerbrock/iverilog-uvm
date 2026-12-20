@@ -7591,3 +7591,5 @@ issue4315_automatic_guard_2017 CE,-g2017,-s,issue4315_automatic_guard ivltests
 issue4315_automatic_guard_2023 CE,-g2023,-s,issue4315_automatic_guard ivltests
 issue4490_net_array_port_vartype_2017 normal,-g2017,-s,top ivltests gold=issue4490_net_array_port_vartype.gold
 issue4490_net_array_port_vartype_2023 normal,-g2023,-s,top ivltests gold=issue4490_net_array_port_vartype.gold
+issue4118_clocking_input_edge_qual_2017 normal,-g2017,-s,issue4118_clocking_input_edge_qual_test ivltests gold=issue4118_clocking_input_edge_qual.gold
+issue4118_clocking_input_edge_qual_2023 normal,-g2023,-s,issue4118_clocking_input_edge_qual_test ivltests gold=issue4118_clocking_input_edge_qual.gold

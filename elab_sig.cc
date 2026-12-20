@@ -1312,21 +1312,11 @@ static void elaborate_sig_clocking_samples_(Design*des, NetScope*scope, const Mo
 		    }
 		  }
 
-		    /* Input edge-qualified skews are still unsupported. Output
-		       edge qualifiers are handled by the output apply process. */
 		  if (is_in) {
 			const pform_clocking_skew_t*esk = nullptr;
 			auto eit = cb->in_skews.find(*sig_it);
 			if (eit != cb->in_skews.end()) esk = &eit->second;
 			else if (cb->default_in_set) esk = &cb->default_in;
-			if (esk && esk->edge) {
-			      cerr << cb->get_fileline() << ": sorry: the "
-				   << "edge qualifier on the skew of clocking "
-				   << "signal `" << *sig_it << "' (block `"
-				   << cb->name << "') is not applied; the "
-				   << "delay part is honored (IEEE 1800-2017 "
-				   << "14.4)." << endl;
-			}
 
 			PExpr*skew_delay = nullptr;
 			bool numeric_skew = cb->input_skew(*sig_it, skew_delay)
