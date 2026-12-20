@@ -3915,7 +3915,30 @@ extern "C" ivl_signal_t ivl_alias_stmt_operand(ivl_alias_stmt_t net, unsigned id
 {
       assert(net);
       assert(idx < net->operands.size());
-      return net->operands[idx];
+      return net->operands[idx].signal;
+}
+
+extern "C" ivl_expr_t ivl_alias_stmt_operand_expr(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].value;
+}
+
+extern "C" unsigned ivl_alias_stmt_operand_selects(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].selects.size();
+}
+
+extern "C" ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net,
+							    unsigned idx, unsigned sel)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      assert(sel < net->operands[idx].selects.size());
+      return net->operands[idx].selects[sel];
 }
 
 extern "C" const char* ivl_alias_stmt_file(ivl_alias_stmt_t net)

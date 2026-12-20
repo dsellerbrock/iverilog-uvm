@@ -5755,16 +5755,16 @@ static bool elaborate_unpacked_union_read_continuous_(
 void PGAlias::elaborate(Design*des, NetScope*scope) const
 {
       std::vector<NetNet*> nets;
-      std::vector<NetNet*> decls;
-      bool all_whole = true;
+      std::vector<net_alias_operand_t> operands;
+      bool all_described = true;
       for (unsigned idx = 0 ; idx < pin_count() ; idx += 1) {
-	    NetNet*decl = nullptr;
-	    NetNet*sig = pin(idx)->elaborate_bi_net(des, scope, false, &decl);
+	    net_alias_operand_t operand;
+	    NetNet*sig = pin(idx)->elaborate_bi_net(des, scope, false, &operand);
 	    if (!sig)
 		  return;
-	    if (!decl)
-		  all_whole = false;
-	    decls.push_back(decl);
+	    if (!operand.value)
+		  all_described = false;
+	    operands.push_back(std::move(operand));
 	    if (sig->pin_count() != 1) {
 		  cerr << get_fileline() << ": sorry: an alias of an unpacked "
 		       << "array is not supported." << endl;
@@ -5802,11 +5802,11 @@ void PGAlias::elaborate(Design*des, NetScope*scope) const
 	    connect(join->pin(1), nets[idx]->pin(0));
       }
 
-	/* Publish the chain only when every operand is a whole declared net. */
-      if (all_whole && decls.size() >= 2) {
+	/* Publish the chain only when every operand can be described. */
+      if (all_described && operands.size() >= 2) {
 	    NetScope::alias_stmt_t record;
 	    record.set_line(*this);
-	    record.operands = std::move(decls);
+	    record.operands = std::move(operands);
 	    scope->alias_stmts.push_back(std::move(record));
       }
 }

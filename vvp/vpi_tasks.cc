@@ -1059,10 +1059,10 @@ class __vpiLazyExpr : public __vpiHandle {
     public:
       __vpiLazyExpr(int type, int op_type, unsigned width, char kind,
 		    bool signed_flag, char*decompile, unsigned nops,
-		    vpiHandle*ops)
+		    vpiHandle*ops, bool alias_operand)
       : type_(type), op_type_(op_type), width_(width), kind_(kind),
 	signed_(signed_flag), decompile_(decompile), nops_(nops), ops_(ops),
-	scope_(vpip_peek_current_scope())
+	scope_(vpip_peek_current_scope()), alias_operand_(alias_operand)
       { thunk_.cptr = 0; }
 
       int get_type_code(void) const override { return type_; }
@@ -1081,6 +1081,7 @@ class __vpiLazyExpr : public __vpiHandle {
       unsigned nops_;
       vpiHandle*ops_;
       __vpiScope*scope_;
+      bool alias_operand_;
 	/* The evaluation code; thunk_.cptr is resolved like a jump target. */
       struct vvp_code_s thunk_;
 };
@@ -1110,7 +1111,8 @@ int __vpiLazyExpr::vpi_get(int code)
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
 	  case vpiIndexedPartSelectType:
-	    return type_ == vpiIndexedPartSelect ? op_type_ : vpiUndefined;
+	    return type_ == vpiIndexedPartSelect && nops_ == 3
+		  ? op_type_ : vpiUndefined;
 	  case vpiSize:
 	    return (int)width_;
 	  case vpiSigned:
@@ -1122,7 +1124,11 @@ int __vpiLazyExpr::vpi_get(int code)
 	  case vpiRightRange:
 	    return part ? lazy_int_value_(ops_[2]) : vpiUndefined;
 	  case vpiConstantSelect:
-	    return (bit || part) && !dynamic_cast<__vpiLazyExpr*>(ops_[1]);
+	    if (alias_operand_ && (type_ == vpiPartSelect
+				   || type_ == vpiIndexedPartSelect))
+		  return 1;
+	    return (bit || part) && ops_[1]
+		  && !dynamic_cast<__vpiLazyExpr*>(ops_[1]);
 	  default:
 	    return vpiUndefined;
       }
@@ -1380,19 +1386,36 @@ char* vpip_decompile_str(vpiHandle ref)
       return simple_set_rbuf_str(text.c_str());
 }
 
-void compile_vpi_expr(char*label, long type, long op_type, long width,
-		      char*kind, char*thunk, char*decompile,
-		      unsigned argc, vpiHandle*argv)
+static void compile_vpi_expr_(char*label, long type, long op_type, long width,
+			      char*kind, char*thunk, char*decompile,
+			      unsigned argc, vpiHandle*argv, bool alias_operand)
 {
       char k = kind[0] == 'r' || kind[0] == 'o' ? kind[0]
 	    : kind[0] == 'S' ? 's' : 'v';
       __vpiLazyExpr*obj = new __vpiLazyExpr((int)type, (int)op_type,
 					    (unsigned)width, k, kind[0] == 's',
-					    decompile, argc, argv);
-      code_label_lookup(&obj->thunk_, thunk, false);
+					    decompile, argc, argv, alias_operand);
+      code_label_lookup(&obj->thunk_, thunk, false, alias_operand);
       compile_vpi_symbol(label, obj);
       free(label);
       free(kind);
+}
+
+void compile_vpi_expr(char*label, long type, long op_type, long width,
+		      char*kind, char*thunk, char*decompile,
+		      unsigned argc, vpiHandle*argv)
+{
+      compile_vpi_expr_(label, type, op_type, width, kind, thunk, decompile,
+                        argc, argv, false);
+}
+
+void compile_vpi_alias_expr_lazy_(char*label, uint64_t type,
+                                  uint64_t op_type, uint64_t width,
+                                  char*kind, char*thunk, char*decompile,
+                                  unsigned argc, vpiHandle*argv)
+{
+      compile_vpi_expr_(label, type, op_type, width, kind, thunk, decompile,
+                        argc, argv, true);
 }
 
 /* The bytecode handle describes a store recipe. Every invocation binds

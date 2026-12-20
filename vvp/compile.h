@@ -521,7 +521,8 @@ extern void functor_ref_lookup(vvp_net_t**ref, char*lab, bool track_input = fals
  * The cptr2 flag tells the lookup to write the code pointer into the
  * cptr2 member of the code, instead of the cptr member.
  */
-extern void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2);
+extern void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2,
+                              bool required = false);
 extern void compile_vpi_param_expr(char*param, unsigned argc,
 				   vpiHandle*argv);
 extern void compile_vpi_force_conn(char*label, uint64_t stmt_id,
@@ -540,6 +541,16 @@ extern void compile_vpi_contassign(char*label, long flags, long str0,
 				   char*driver, unsigned argc, vpiHandle*argv);
 extern void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
 				   unsigned argc, struct symb_s*argv);
+extern void compile_vpi_alias_index(char*label, char*parent, int64_t index,
+                                    uint64_t prefix = 0, char*spelling = nullptr);
+extern void compile_vpi_alias_expr(char*label, uint64_t type, uint64_t op_type,
+                                   uint64_t width, char*kind, char*thunk,
+                                   char*decompile, const struct argv_s&args);
+extern void compile_vpi_alias_expr_lazy_(char*label, uint64_t type,
+                                         uint64_t op_type, uint64_t width,
+                                         char*kind, char*thunk, char*decompile,
+                                         unsigned argc, vpiHandle*argv);
+extern void compile_link_vpi_aliases();
 extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 				   unsigned argc, vpiHandle*argv);
 

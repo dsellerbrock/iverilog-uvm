@@ -571,6 +571,50 @@ static void vpi_force_func_label_note_(ivl_expr_t expr)
       vpi_force_func_labels_ = node;
 }
 
+/* Emit a VPI expression and its value thunk. Alias operands supply their
+   source relationships separately from the flattened value expression. */
+static char* draw_lazy_expr_record_(ivl_expr_t expr, int type, int op_type,
+                                    char kind, const char*text, size_t len,
+                                    unsigned nops, char*const*ops, int alias)
+{
+      char buffer[64];
+      unsigned label = lazy_expr_count_++, idx;
+      unsigned thunk = local_count++, skip = local_count++;
+      fprintf(vvp_out, "XE_%u %s %d, %d, %u, \"%c\", T_%u.%u, \"",
+              label, alias ? ".vpi_alias_expr" : ".vpi_expr",
+              type, op_type, ivl_expr_width(expr), kind,
+              thread_count, thunk);
+      for (idx = 0; idx < len; idx += 1) {
+            if (text[idx] == '"' || text[idx] == '\\')
+                  fputc('\\', vvp_out);
+            fputc(text[idx], vvp_out);
+      }
+      fprintf(vvp_out, "\"");
+      for (idx = 0; idx < nops; idx += 1)
+            fprintf(vvp_out, ", %s", ops[idx]);
+      fprintf(vvp_out, ";\n");
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, skip);
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, thunk);
+      switch (kind) {
+          case 'r':
+            draw_eval_real(expr);
+            break;
+          case 'S':
+            draw_eval_string(expr);
+            break;
+          case 'o':
+            draw_eval_object(expr);
+            break;
+          default:
+            draw_eval_vec4(expr);
+            break;
+      }
+      fprintf(vvp_out, "    %%end;\n");
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, skip);
+      snprintf(buffer, sizeof buffer, "XE_%u", label);
+      return strdup(buffer);
+}
+
 static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 {
       ivl_expr_t node = lazy_strip_pad_(expr);
@@ -602,7 +646,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    kind = 'o';
       char**ops = calloc(node_type == IVL_EX_CONCAT
 			 ? ivl_expr_parms(node) + 1 : 3, sizeof(char*));
-      unsigned nops = 0, idx, label, thunk, skip;
+      unsigned nops = 0, idx;
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
 
@@ -776,49 +820,16 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  break;
 	    }
 
-      label = lazy_expr_count_++;
-      thunk = local_count++;
-      skip = local_count++;
-      fprintf(vvp_out, "XE_%u .vpi_expr %d, %d, %u, \"%c\", T_%u.%u, \"",
-	      label, type, op_type, ivl_expr_width(expr), kind,
-	      thread_count, thunk);
-      for (idx = 0; described && idx < text.len; idx += 1) {
-	    if (text.buf[idx] == '"' || text.buf[idx] == '\\')
-		  fputc('\\', vvp_out);
-	    fputc(text.buf[idx], vvp_out);
-      }
-      fprintf(vvp_out, "\"");
-      for (idx = 0; idx < nops; idx += 1) {
-	    fprintf(vvp_out, ", %s", ops[idx]);
-	    free(ops[idx]);
-      }
-      fprintf(vvp_out, ";\n");
-      free(text.buf);
-      free(ops);
-	/* The evaluation code sits out of line: the thread jumps over it. */
-      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, skip);
-      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, thunk);
       int saved_ref_mode = vpi_force_rhs_ref_mode_;
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
-      switch (kind) {
-	  case 'r':
-	    draw_eval_real(expr);
-	    break;
-	  case 'S':
-	    draw_eval_string(expr);
-	    break;
-	  case 'o':
-	    draw_eval_object(expr);
-	    break;
-	  default:
-	    draw_eval_vec4(expr);
-	    break;
-      }
+      char*result = draw_lazy_expr_record_(expr, type, op_type, kind,
+                                            text.buf, described ? text.len : 0,
+                                            nops, ops, 0);
       vpi_force_rhs_ref_mode_ = saved_ref_mode;
-      fprintf(vvp_out, "    %%end;\n");
-      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, skip);
-      snprintf(buffer, sizeof buffer, "XE_%u", label);
-      return strdup(buffer);
+      for (idx = 0; idx < nops; idx += 1) free(ops[idx]);
+      free(ops);
+      free(text.buf);
+      return result;
 }
 
 static char* draw_lazy_expr_(ivl_expr_t expr)
@@ -944,6 +955,129 @@ static void draw_inst_array_(ivl_scope_t scope, unsigned idx)
       }
       fprintf(vvp_out, ";\n");
       free(conns);
+}
+
+/* Check that an alias operand can be emitted without leaving an invalid
+   .vpi_alias_access or .vpi_alias_expr record behind. */
+static int alias_operand_supported_(ivl_alias_stmt_t stmt, unsigned idx)
+{
+      ivl_signal_t sig = ivl_alias_stmt_operand(stmt, idx);
+      ivl_expr_t value = ivl_alias_stmt_operand_expr(stmt, idx);
+      if (!sig || !value) return 0;
+      ivl_expr_t ref = ivl_expr_type(value) == IVL_EX_SELECT
+            ? ivl_expr_oper1(value) : value;
+      if (!ref || ivl_expr_signal(ref) != sig) return 0;
+      unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
+      unsigned unpacked = ivl_signal_dimensions(sig);
+      if (unpacked == 0 && count == 0) return 1;
+      if (count == 0) return 0;
+      for (unsigned i = 0; i < count; ++i) {
+            ivl_alias_select_t sel = ivl_alias_stmt_operand_select(stmt, idx, i);
+            if (sel.type == IVL_ALIAS_INDEX) {
+                  if (i < unpacked) {
+                        ivl_expr_t word = ivl_expr_oper1(ref);
+                        if (!word || !number_is_immediate(word, 32, 0)
+                            || number_is_unknown(word)
+                            || ivl_expr_width(word) > 32)
+                              return 0;
+                  }
+            } else if (sel.type == IVL_ALIAS_PART
+                       || sel.type == IVL_ALIAS_INDEXED_UP
+                       || sel.type == IVL_ALIAS_INDEXED_DOWN) {
+                  char kind = lazy_value_kind_(value);
+                  if (kind != 'u' && kind != 's') return 0;
+            } else {
+                  return 0;
+            }
+      }
+      return 1;
+}
+
+static char* draw_alias_operand_(ivl_alias_stmt_t stmt, unsigned idx,
+                                 struct lazy_text_*text)
+{
+      ivl_signal_t sig = ivl_alias_stmt_operand(stmt, idx);
+      ivl_expr_t value = ivl_alias_stmt_operand_expr(stmt, idx);
+      ivl_expr_t ref = ivl_expr_type(value) == IVL_EX_SELECT
+            ? ivl_expr_oper1(value) : value;
+      unsigned count = ivl_alias_stmt_operand_selects(stmt, idx);
+      unsigned unpacked = ivl_signal_dimensions(sig);
+      size_t start = text->len;
+      char label[64], next[64], buffer[160];
+      snprintf(label, sizeof label, unpacked ? "v%p" : "v%p_0", sig);
+      lazy_puts_(text, ivl_signal_basename(sig));
+      for (unsigned i = 0; i < count; ++i) {
+            ivl_alias_select_t sel =
+                  ivl_alias_stmt_operand_select(stmt, idx, i);
+            if (sel.type == IVL_ALIAS_INDEX) {
+                  snprintf(buffer, sizeof buffer, "[%ld]", sel.first);
+                  lazy_puts_(text, buffer);
+                  long index = sel.first;
+                  if (i < unpacked) {
+                        if (i + 1 < unpacked && i + 1 < count) continue;
+                        index = ivl_signal_array_base(sig)
+                              + get_number_immediate(ivl_expr_oper1(ref));
+                  }
+                  snprintf(next, sizeof next, "XA_%u", lazy_expr_count_++);
+                  if (i + 1 == count && count < unpacked)
+                        fprintf(vvp_out, "%s .vpi_alias_access %s, %ld, %u, \"%s\";\n",
+                                next, label, index, count,
+                                vvp_mangle_name(text->buf + start));
+                  else
+                        fprintf(vvp_out, "%s .vpi_alias_access %s, %ld;\n",
+                                next, label, index);
+            } else {
+                  const char*sep = sel.type == IVL_ALIAS_PART ? ":"
+                        : sel.type == IVL_ALIAS_INDEXED_UP ? " +: " : " -: ";
+                  snprintf(buffer, sizeof buffer, "[%ld%s%ld]",
+                           sel.first, sep, sel.second);
+                  lazy_puts_(text, buffer);
+                  char*ops[] = {label, lazy_int_const_(sel.first),
+                                      lazy_int_const_(sel.second)};
+                  int type = sel.type == IVL_ALIAS_PART ? vpiPartSelect
+                                                        : vpiIndexedPartSelect;
+                  int op_type = type == vpiPartSelect ? 0
+                        : sel.type == IVL_ALIAS_INDEXED_UP ? vpiPosIndexed
+                                                          : vpiNegIndexed;
+                  char*result = draw_lazy_expr_record_(
+                        value, type, op_type, lazy_value_kind_(value),
+                        text->buf + start, text->len - start, 3, ops, 1);
+                  free(ops[1]);
+                  free(ops[2]);
+                  return result;
+            }
+            strcpy(label, next);
+      }
+      return strdup(label);
+}
+
+static void draw_alias_stmt_(ivl_alias_stmt_t stmt)
+{
+      unsigned idx, count = ivl_alias_stmt_operands(stmt);
+      const char*file = ivl_alias_stmt_file(stmt);
+      unsigned line = ivl_alias_stmt_lineno(stmt);
+      if (count < 2 || !file || !*file || line == 0) return;
+      for (idx = 0; idx < count; ++idx)
+            if (!alias_operand_supported_(stmt, idx)) return;
+      char**refs = calloc(count, sizeof(char*));
+      for (idx = 0; idx < count; ++idx) {
+            struct lazy_text_ text = {0, 0, 0};
+            refs[idx] = draw_alias_operand_(stmt, idx, &text);
+            free(text.buf);
+            if (!refs[idx]) {
+                  for (unsigned j = 0; j < count; ++j) free(refs[j]);
+                  free(refs);
+                  return;
+            }
+      }
+      fprintf(vvp_out, "AL_%u .vpi_alias_stmt %d, %u",
+              alias_count_++, ivl_file_table_index(file), line);
+      for (idx = 0; idx < count; ++idx) {
+            fprintf(vvp_out, ", %s", refs[idx]);
+            free(refs[idx]);
+      }
+      fprintf(vvp_out, ";\n");
+      free(refs);
 }
 
 void draw_vpi_objects_in_scope(ivl_scope_t scope)
@@ -1092,21 +1226,13 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       for (idx = 0; idx < ivl_scope_alias_stmts(scope); idx += 1) {
 	    ivl_alias_stmt_t as = ivl_scope_alias_stmt(scope, idx);
 	    unsigned nops = ivl_alias_stmt_operands(as);
-	    const char*file = ivl_alias_stmt_file(as);
-	    unsigned line = ivl_alias_stmt_lineno(as);
-	    int valid = nops >= 2 && file && *file && line > 0;
+	    int valid = nops >= 2;
 	    for (pdx = 0; valid && pdx < nops; pdx += 1) {
 		  ivl_signal_t sig = ivl_alias_stmt_operand(as, pdx);
-		  if (!sig || ivl_signal_dimensions(sig) != 0
-		      || !signal_has_vpi_handle(sig))
+		  if (!sig || !signal_has_vpi_handle(sig))
 			valid = 0;
 	    }
-	    if (!valid) continue;
-	    fprintf(vvp_out, "AL_%u .vpi_alias_stmt %d, %u", alias_count_++,
-		    ivl_file_table_index(file), line);
-	    for (pdx = 0; pdx < nops; pdx += 1)
-		  fprintf(vvp_out, ", v%p_0", ivl_alias_stmt_operand(as, pdx));
-	    fprintf(vvp_out, ";\n");
+	    if (valid) draw_alias_stmt_(as);
       }
       thread_count = save_thread;
       local_count = save_local;

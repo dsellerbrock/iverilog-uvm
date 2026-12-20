@@ -321,6 +321,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_pla_input" { return K_VPI_PLA_INPUT; }
 ".vpi_contassign" { return K_VPI_CONTASSIGN; }
 ".vpi_alias_stmt" { return K_VPI_ALIAS_STMT; }
+".vpi_alias_expr" { return K_VPI_ALIAS_EXPR; }
+".vpi_alias_access" { return K_VPI_ALIAS_ACCESS; }
 ".vpi_param_expr" { return K_VPI_PARAM_EXPR; }
 ".vpi_defparam" { return K_VPI_DEFPARAM; }
 ".vpi_port_conn" { return K_VPI_PORT_CONN; }

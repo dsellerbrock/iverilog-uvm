@@ -1004,8 +1004,14 @@ struct ivl_defparam_s {
       unsigned lineno;
 };
 
+struct ivl_alias_operand_s {
+      ivl_signal_t signal;
+      ivl_expr_t value;
+      std::vector<ivl_alias_select_t> selects;
+};
+
 struct ivl_alias_stmt_s {
-      std::vector<ivl_signal_t> operands;
+      std::vector<ivl_alias_operand_s> operands;
       perm_string file;
       unsigned lineno;
 };

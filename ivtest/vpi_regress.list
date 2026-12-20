@@ -342,6 +342,8 @@ issue4292_vpi_select_operands_2017 normal,-g2017,-s,top issue4292_vpi_select_ope
 issue4292_vpi_select_operands_2023 normal,-g2023,-s,top issue4292_vpi_select_operands.c issue4292_vpi_select_operands_2023.gold
 issue4355_vpi_alias_stmt_2017 normal,-g2017,-s,top issue4355_vpi_alias_stmt.c issue4355_vpi_alias_stmt_2017.gold
 issue4355_vpi_alias_stmt_2023 normal,-g2023,-s,top issue4355_vpi_alias_stmt.c issue4355_vpi_alias_stmt_2023.gold
+issue4356_vpi_alias_selects_2017 normal,-g2017,-s,top issue4356_vpi_alias_selects.c issue4356_vpi_alias_selects_2017.gold
+issue4356_vpi_alias_selects_2023 normal,-g2023,-s,top issue4356_vpi_alias_selects.c issue4356_vpi_alias_selects_2023.gold
 issue4296_force_concat_lhs_2017 normal,-g2017,-s,top issue4296_force_concat_lhs.c issue4296_force_concat_lhs_2017.gold
 issue4296_force_concat_lhs_2023 normal,-g2023,-s,top issue4296_force_concat_lhs.c issue4296_force_concat_lhs_2023.gold
 issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold

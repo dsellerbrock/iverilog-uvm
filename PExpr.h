@@ -290,7 +290,7 @@ class PExpr : public LineInfo {
 	// ports of tran primitives.
       virtual NetNet* elaborate_bi_net(Design*des, NetScope*scope,
                                        bool var_allowed_in_sv,
-                                       NetNet**alias_decl = nullptr) const;
+                                       net_alias_operand_t*alias = nullptr) const;
       virtual NetNet* elaborate_pass_net(Design*des, NetScope*scope,
                                         bool var_allowed_in_sv) const;
 
@@ -555,7 +555,7 @@ class PEConcat : public PExpr {
                                      bool var_allowed_in_sv) const override;
       virtual NetNet* elaborate_bi_net(Design*des, NetScope*scope,
                                        bool var_allowed_in_sv,
-                                       NetNet**alias_decl = nullptr) const override;
+                                       net_alias_operand_t*alias = nullptr) const override;
       virtual NetNet* elaborate_pass_net(Design*des, NetScope*scope,
                                         bool var_allowed_in_sv) const override;
 
@@ -791,7 +791,7 @@ class PEIdent : public PExpr {
 	// Identifiers are allowed (with restrictions) is assign l-values.
       virtual NetNet* elaborate_lnet(Design*des, NetScope*scope, bool var_allowed_in_sv) const override;
 
-      virtual NetNet* elaborate_bi_net(Design*des, NetScope*scope, bool var_allowed_in_sv, NetNet**alias_decl = nullptr) const override;
+      virtual NetNet* elaborate_bi_net(Design*des, NetScope*scope, bool var_allowed_in_sv, net_alias_operand_t*alias = nullptr) const override;
       virtual NetNet* elaborate_pass_net(Design*des, NetScope*scope, bool var_allowed_in_sv) const override;
 
 	// Identifiers are also allowed as procedural assignment l-values.
@@ -1151,7 +1151,7 @@ class PEIdent : public PExpr {
 				     bool bidirectional_flag,
 				     bool var_allowed_in_sv,
 				     bool pass_switch_flag = false,
-				     NetNet**alias_decl = nullptr) const;
+				     net_alias_operand_t*alias = nullptr) const;
 
 
       bool eval_part_select_(Design*des, NetScope*scope, const NetNet*sig,

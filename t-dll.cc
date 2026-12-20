@@ -1362,10 +1362,19 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    for (const NetScope::alias_stmt_t&cur : net->alias_stmts) {
 		  ivl_alias_stmt_s obj;
 		  bool valid = cur.operands.size() >= 2;
-		  for (const NetNet*op : cur.operands) {
-			ivl_signal_t sig = op ? op->target_signal() : 0;
+		  for (const net_alias_operand_t&op : cur.operands) {
+			if (!op.net || !op.value) { valid = false; break; }
+			ivl_signal_t sig = op.net->target_signal();
 			if (!sig) { valid = false; break; }
-			obj.operands.push_back(sig);
+			ivl_alias_operand_s operand;
+			operand.signal = sig;
+			operand.selects = op.selects;
+			assert(expr_ == 0);
+			op.value->expr_scan(this);
+			operand.value = expr_;
+			expr_ = 0;
+			if (!operand.value) { valid = false; break; }
+			obj.operands.push_back(std::move(operand));
 		  }
 		  if (!valid) continue;
 		  obj.file = cur.get_file();

@@ -1429,6 +1429,14 @@ class Definitions {
  * design. The scope doesn't represent any executable hardware, but is
  * just a handle that netlist processors can use to grab at the design.
  */
+/* A source-level net alias operand for VPI (IEEE 1800-2017 37.74 / 2023
+   37.76): the elaborated value expression and its declared constant selects. */
+struct net_alias_operand_t {
+      NetNet*net = nullptr;
+      std::unique_ptr<NetExpr> value;
+      std::vector<ivl_alias_select_t> selects;
+};
+
 class NetScope : public Definitions, public Attrib {
 
     public:
@@ -2118,7 +2126,11 @@ class NetScope : public Definitions, public Attrib {
 	   1800-2017 37.74, 2023 37.76). The final operand is the common RHS
 	   and each preceding operand is an LHS. */
       struct alias_stmt_t : public LineInfo {
-	    std::vector<NetNet*> operands;
+	    alias_stmt_t() = default;
+	    alias_stmt_t(alias_stmt_t&&) = default;
+	    alias_stmt_t& operator=(alias_stmt_t&&) = default;
+	    alias_stmt_t(const alias_stmt_t&) = delete;
+	    std::vector<net_alias_operand_t> operands;
       };
       std::vector<alias_stmt_t> alias_stmts;
 

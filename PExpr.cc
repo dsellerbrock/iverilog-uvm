@@ -178,9 +178,9 @@ NetNet* PExpr::elaborate_lnet(Design*, NetScope*, bool) const
       return 0;
 }
 
-NetNet* PExpr::elaborate_bi_net(Design*, NetScope*, bool, NetNet**alias_decl) const
+NetNet* PExpr::elaborate_bi_net(Design*, NetScope*, bool, net_alias_operand_t*alias) const
 {
-      if (alias_decl) *alias_decl = nullptr;
+      if (alias) { alias->net = nullptr; alias->value.reset(); alias->selects.clear(); }
       cerr << get_fileline() << ": error: "
            << "expression not valid as argument to inout port: "
            << *this << endl;
