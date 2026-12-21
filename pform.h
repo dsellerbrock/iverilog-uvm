@@ -1378,12 +1378,14 @@ extern PProcess*  pform_make_behavior(ivl_process_type_t, Statement*,
    pass_stmt/fail_stmt may be nil; a nil fail_stmt gets the default $error.
    Unsupported action shapes fail loudly. */
 extern Statement* pform_make_deferred_assertion(const struct vlltype&loc,
+					 const struct vlltype&end_loc,
 					 PExpr*expr,
 					 Statement*pass_stmt,
 					 Statement*fail_stmt,
 					 unsigned assertion_kind,
 					 bool is_final);
 extern Statement* pform_make_deferred_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr,
 				     Statement*pass_stmt,
 				     bool is_final);

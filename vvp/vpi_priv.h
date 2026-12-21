@@ -647,7 +647,11 @@ extern void vpip_register_deferred_assertion(unsigned long source_id,
 					     unsigned file_idx,
 					     unsigned line,
 					     vpiHandle scope,
-					     bool is_final);
+					     bool is_final,
+					     PLI_INT32 start_line,
+					     PLI_INT32 start_column,
+					     PLI_INT32 end_line,
+					     PLI_INT32 end_column);
 extern void vpip_cancel_deferred_assertion(unsigned long source_id,
 					   vpiHandle scope);
 extern void vpip_deferred_assertion_report(unsigned long source_id,

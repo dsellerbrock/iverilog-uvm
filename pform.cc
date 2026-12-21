@@ -8861,12 +8861,18 @@ static unsigned deferred_assertion_source_id_ = 0;
  * 1 = `$error', 2 = `$display'). Action markers then carry any original
  * positional action arguments; the VVP target evaluates those expressions
  * before queueing the report and snapshots their typed stack values. */
+static bool sva_immediate_assertion_label_(std::string&name,
+					   int&start_line, int&start_col,
+					   const struct vlltype&loc);
+
 static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
 					    bool is_final,
 					    unsigned source_id,
 					    unsigned assertion_kind,
 					    unsigned result,
 					    unsigned kind,
+					    int start_line, int start_col,
+					    int end_line, int end_col,
 					    const std::vector<named_pexpr_t>*action_args = 0)
 {
       std::list<named_pexpr_t> args;
@@ -8898,6 +8904,16 @@ static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
       kind_arg.parm = new PENumber(new verinum((uint64_t)kind, 32));
       FILE_NAME(kind_arg.parm, loc);
       args.push_back(kind_arg);
+
+      int range_coords[4] = { start_line, start_col, end_line, end_col };
+      for (int idx = 0 ; idx < 4 ; idx += 1) {
+	    unsigned coord = range_coords[idx] > 0
+		  ? (unsigned)range_coords[idx] : 0;
+	    named_pexpr_t coord_arg;
+	    coord_arg.parm = new PENumber(new verinum((uint64_t)coord, 32));
+	    FILE_NAME(coord_arg.parm, loc);
+	    args.push_back(coord_arg);
+      }
 
       if (action_args) {
 	    for (const named_pexpr_t&arg : *action_args)
@@ -8966,6 +8982,8 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 				    bool is_final,
 				    unsigned source_id,
 				    unsigned assertion_kind,
+				    int start_line, int start_col,
+				    int end_line, int end_col,
 				    const char*arm,
 				    Statement*&marker)
 {
@@ -8973,10 +8991,14 @@ static bool deferred_action_marker_(const struct vlltype&loc,
       if (source == 0) {
 	    if (default_error)
 		  marker = deferred_enqueue_marker_(loc, is_final,
-						   source_id, assertion_kind, 2, 1);
+						   source_id, assertion_kind, 2, 1,
+						   start_line, start_col,
+						   end_line, end_col);
 	    else
 		  marker = deferred_enqueue_marker_(loc, is_final, source_id,
-						    assertion_kind, 1, 0);
+						    assertion_kind, 1, 0,
+						    start_line, start_col,
+						    end_line, end_col);
 	    return true;
       }
 
@@ -8984,7 +9006,9 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 	    delete source;
 	    marker = deferred_enqueue_marker_(loc, is_final, source_id,
 					    assertion_kind,
-					    default_error ? 2 : 1, 0);
+					    default_error ? 2 : 1, 0,
+					    start_line, start_col,
+					    end_line, end_col);
 	    return true;
       }
 
@@ -9023,6 +9047,7 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 		  marker = deferred_enqueue_marker_(
 			loc, is_final, source_id, assertion_kind,
 			default_error ? 2 : 1, 1,
+			start_line, start_col, end_line, end_col,
 			&parms);
 		  delete source;
 		  return true;
@@ -9036,6 +9061,8 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 	    if (positional) {
 		  marker = deferred_enqueue_marker_(loc, is_final, source_id,
 					  assertion_kind, default_error ? 2 : 1, 2,
+					  start_line, start_col,
+					  end_line, end_col,
 					  &parms);
 		  delete source;
 		  return true;
@@ -9077,6 +9104,7 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 }
 
 Statement* pform_make_deferred_assertion(const struct vlltype&loc,
+					 const struct vlltype&end_loc,
 					 PExpr*expr,
 					 Statement*pass_stmt,
 					 Statement*fail_stmt,
@@ -9087,10 +9115,18 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
       if (source_id == 0)
 	    source_id = ++deferred_assertion_source_id_;
 
+      std::string assertion_name;
+      int start_line = 0, start_col = 0;
+      sva_immediate_assertion_label_(assertion_name, start_line, start_col,
+				     loc);
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
-				   source_id, assertion_kind, "pass",
-				   pass_marker)) {
+				   source_id, assertion_kind,
+				   start_line, start_col, end_line, end_col,
+				   "pass", pass_marker)) {
 	    delete expr;
 	    delete fail_stmt;
 	    return 0;
@@ -9098,8 +9134,9 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
 
       Statement*fail_marker = 0;
       if (!deferred_action_marker_(loc, fail_stmt, true, is_final,
-				   source_id, assertion_kind, "fail",
-				   fail_marker)) {
+				   source_id, assertion_kind,
+				   start_line, start_col, end_line, end_col,
+				   "fail", fail_marker)) {
 	    delete expr;
 	    delete pass_marker;
 	    return 0;
@@ -9116,6 +9153,7 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
 }
 
 Statement* pform_make_deferred_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr,
 				     Statement*pass_stmt,
 				     bool is_final)
@@ -9124,22 +9162,34 @@ Statement* pform_make_deferred_cover(const struct vlltype&loc,
       if (source_id == 0)
 	    source_id = ++deferred_assertion_source_id_;
 
+      std::string assertion_name;
+      int start_line = 0, start_col = 0;
+      sva_immediate_assertion_label_(assertion_name, start_line, start_col,
+				     loc);
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
-				   source_id, 2, "pass", pass_marker)) {
+				   source_id, 2,
+				   start_line, start_col, end_line, end_col,
+				   "pass", pass_marker)) {
 	    delete expr;
 	    return 0;
       }
 
       if (!pass_marker && !is_final)
-	    pass_marker = deferred_enqueue_marker_(loc, false, source_id, 2, 1, 0);
+	    pass_marker = deferred_enqueue_marker_(loc, false, source_id, 2, 1, 0,
+						  start_line, start_col,
+						  end_line, end_col);
 
       /* Keep failed evaluations in the deferred report queue too: when they
 	 mature they contribute an evaluated-but-unsucceeded count, while a
 	 flush discards them with passing reports. A false final cover replaces
 	 an earlier true pin from the same source assertion and process. */
 	Statement*false_marker = deferred_enqueue_marker_(
-	      loc, is_final, source_id, 2, 0, 0);
+	      loc, is_final, source_id, 2, 0, 0,
+	      start_line, start_col, end_line, end_col);
 
       PCondit*result = new PCondit(expr, pass_marker, false_marker);
       result->immediate_assertion();

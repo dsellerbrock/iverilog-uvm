@@ -6077,7 +6077,11 @@ void vpip_register_deferred_assertion(unsigned long source_id,
 				     unsigned file_idx,
 				     unsigned line,
 				     vpiHandle scope,
-				     bool is_final)
+				     bool is_final,
+				     PLI_INT32 start_line,
+				     PLI_INT32 start_column,
+				     PLI_INT32 end_line,
+				     PLI_INT32 end_column)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
       int deferred_type;
@@ -6097,6 +6101,10 @@ void vpip_register_deferred_assertion(unsigned long source_id,
       __vpiAssertion*obj = new __vpiAssertion(source_id, sc, deferred_type,
 						      file_names[file_idx],
 						      line, is_final);
+      if (start_line > 0 && start_column > 0
+          && end_line > 0 && end_column > 0)
+            obj->set_source_range(start_line, start_column,
+                                  end_line, end_column);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       deferred_assertion_by_key[key] = obj;

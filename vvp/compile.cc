@@ -2209,20 +2209,58 @@ void compile_cleanup(void)
                   unsigned file_idx = 0;
                   unsigned line = 0;
                   unsigned is_final = 0;
+                  unsigned start_line = 0, start_col = 0;
+                  unsigned end_line = 0, end_col = 0;
                   int consumed = 0;
+                  int fields = 0;
                   /* The optional fifth field (0 = observed, 1 = final)
-                     selects the 20.11 assertion_type bit. */
-                  if (code->text
-                      && sscanf(code->text, "%u,%u,%u,%u,%u%n", &source_id,
-                                &assertion_kind, &file_idx, &line, &is_final,
-                                &consumed) != 5)
+                     selects the 20.11 assertion_type bit. The complete new
+                     form appends start_line,start_col,end_line,end_col. */
+                  if (code->text)
+                        fields = sscanf(
+                              code->text,
+                              "%u,%u,%u,%u,%u,%u,%u,%u,%u%n",
+                              &source_id, &assertion_kind, &file_idx, &line,
+                              &is_final, &start_line, &start_col, &end_line,
+                              &end_col, &consumed);
+                  if (fields != 9) {
+                        start_line = 0;
+                        start_col = 0;
+                        end_line = 0;
+                        end_col = 0;
                         consumed = 0;
-                  if (!code->text
-		      || (!consumed
-			  && sscanf(code->text, "%u,%u,%u,%u%n", &source_id,
-				    &assertion_kind, &file_idx, &line,
-				    &consumed) != 4)
-		      || code->text[consumed] != 0 || is_final > 1
+                        fields = 0;
+                        if (code->text)
+                              fields = sscanf(
+                                    code->text, "%u,%u,%u,%u,%u%n",
+                                    &source_id, &assertion_kind, &file_idx,
+                                    &line, &is_final, &consumed);
+                  }
+                  if (fields != 9 && fields != 5) {
+                        is_final = 0;
+                        consumed = 0;
+                        fields = 0;
+                        if (code->text)
+                              fields = sscanf(
+                                    code->text, "%u,%u,%u,%u%n",
+                                    &source_id, &assertion_kind, &file_idx,
+                                    &line, &consumed);
+                  }
+                  bool range_defined = start_line || start_col
+                        || end_line || end_col;
+                  bool range_ok = !range_defined
+                        || (start_line && start_col && end_line && end_col
+                            && start_line <= end_line
+                            && (start_line < end_line
+                                || start_col <= end_col)
+                            && start_line <= 0x7fffffffU
+                            && start_col <= 0x7fffffffU
+                            && end_line <= 0x7fffffffU
+                            && end_col <= 0x7fffffffU);
+                  if (!code->text || (fields != 9 && fields != 5
+			      && fields != 4)
+		      || !consumed || code->text[consumed] != 0
+                      || is_final > 1 || !range_ok
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
@@ -2234,7 +2272,9 @@ void compile_cleanup(void)
                   }
                   vpip_register_deferred_assertion(
                         static_cast<unsigned long>(source_id),
-			assertion_kind, file_idx, line, scope, is_final != 0);
+			assertion_kind, file_idx, line, scope, is_final != 0,
+			(PLI_INT32)start_line, (PLI_INT32)start_col,
+			(PLI_INT32)end_line, (PLI_INT32)end_col);
             }
       }
       deferred_assertion_registrations.clear();

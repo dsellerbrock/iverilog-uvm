@@ -6912,6 +6912,17 @@ static int show_deferred_final_task_marker_(ivl_statement_t net,
       return rc;
 }
 
+static int deferred_assert_coord_(ivl_expr_t expr, long*value)
+{
+      *value = -1;
+      if (!expr || ivl_expr_type(expr) != IVL_EX_NUMBER
+          || !number_is_immediate(expr, 32, 0)
+          || number_is_unknown(expr))
+            return 0;
+      *value = get_number_immediate(expr);
+      return 1;
+}
+
 static int show_deferred_assert_enqueue_(ivl_statement_t net,
                                          ivl_scope_t sscope)
 {
@@ -6930,6 +6941,21 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
       long assertion_kind = -1;
       long result = -1;
       long kind = -1;
+      long start_line = -1, start_col = -1;
+      long end_line = -1, end_col = -1;
+      int coords_ok = parm_count > 8
+            && deferred_assert_coord_(ivl_stmt_parm(net, 5), &start_line)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 6), &start_col)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 7), &end_line)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 8), &end_col);
+      int have_range = coords_ok && start_line > 0 && start_col > 0
+            && end_line > 0 && end_col > 0;
+      int no_range = coords_ok && start_line == 0 && start_col == 0
+            && end_line == 0 && end_col == 0;
+      if (have_range
+          && (start_line > end_line
+              || (start_line == end_line && start_col > end_col)))
+            coords_ok = 0;
 
       if (mode_expr && ivl_expr_type(mode_expr) == IVL_EX_NUMBER
           && number_is_immediate(mode_expr, 32, 0)
@@ -6965,13 +6991,10 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
 	    kind = -1;
 
       if (kind == 0) {
-	    if (parm_count != 5)
+	    if (parm_count != 9)
                   kind = -1;
-      } else if (kind == 1) {
-	    if (parm_count < 5)
-                  kind = -1;
-      } else if (kind == 2) {
-	    if (parm_count < 5)
+      } else if (kind == 1 || kind == 2) {
+	    if (parm_count < 9)
                   kind = -1;
       } else {
             kind = -1;
@@ -6979,7 +7002,7 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
 
       if ((mode != 0 && mode != 1) || source_id <= 0
 	  || kind < 0 || (result != 0 && result != 1 && result != 2)
-	  || !sscope) {
+	  || (!have_range && !no_range) || !sscope) {
             fprintf(stderr,
                     "%s:%u: error: malformed internal "
                     "%s marker; expected a marker-consistent "
@@ -6990,11 +7013,22 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
             return 1;
       }
 
-      fprintf(vvp_out,
-	      "    %%defer/register \"%ld,%ld,%u,%u,%ld\", S_%p;\n",
-	      source_id, assertion_kind,
-	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
-	      mode, sscope);
+      if (have_range) {
+            fprintf(vvp_out,
+                  "    %%defer/register "
+                  "\"%ld,%ld,%u,%u,%ld,%ld,%ld,%ld,%ld\", S_%p;\n",
+                  source_id, assertion_kind,
+                  ivl_file_table_index(ivl_stmt_file(net)),
+                  ivl_stmt_lineno(net), mode,
+                  start_line, start_col, end_line, end_col, sscope);
+      } else {
+            fprintf(vvp_out,
+                  "    %%defer/register "
+                  "\"%ld,%ld,%u,%u,%ld\", S_%p;\n",
+                  source_id, assertion_kind,
+                  ivl_file_table_index(ivl_stmt_file(net)),
+                  ivl_stmt_lineno(net), mode, sscope);
+      }
 
       /* Action arguments must be evaluated by the source process and captured
        * before either pending report is queued. The shared VPI lowering emits
@@ -7004,7 +7038,7 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
             show_stmt_file_line(net,
                   final_marker ? "Final deferred immediate assertion pin."
                                : "Deferred immediate assertion enqueue.");
-            return draw_vpi_deferred_call(net, 5,
+            return draw_vpi_deferred_call(net, 9,
                                           kind == 1 ? "$error" : "$display",
                                           source_id, sscope, final_marker,
                                           (unsigned)result);
