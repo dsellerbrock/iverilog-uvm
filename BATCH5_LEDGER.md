@@ -1,6 +1,6 @@
 # Batch 5: Freebuff compiler fixes
 
-Progress: **2 of 50 verified**.
+Progress: **3 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -10,6 +10,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 |---|-------|--------|-------|--------|
 | 1 | #3889 | ef9b5f874 | Preserve fixed-array associative property layout in %p | verified: new paired -g2017/-g2023 legacy and JSON regression `issue3889_fixed_prop_layout` fails on parent and passes on the fix; nearby legacy and JSON `issue3185_signed_queue`, `issue3888_fixed_array_map_p`, and `issue3890_class_fixed_assoc_p` pass; Fast Linux green on `ef9b5f874` |
 | 2 | #3421 | 3bb4ebcf5 | Resolve configured library interface port types | verified: new paired -g2017/-g2023 legacy and JSON regression `issue3421_2017`/`issue3421_2023` fails on parent (interface port mismatch) and passes on the fix with expected output `16`; nearby legacy `issue4114_2017`/`issue4114_2023`/`issue4114_rev_*` and JSON `issue4114_*` plus `c33_config_*`/`c33_libmap_*` pass; Fast Linux green on `3bb4ebcf5` |
+| 3 | #4004 | 3ca2929e9 | Report labeled concurrent assertion source range from label | verified: updated source-range regressions `issue3092_source_range_2017`/`issue3092_source_range_2023` in VPI legacy and JSON fail on parent and pass on the fix with label start line/column and a label on a separate line; nearby legacy and JSON `issue3421_2017`/`issue3421_2023` pass; Fast Linux green on `3ca2929e9` |
 
 ## Skipped
 - None yet.
@@ -17,6 +18,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 ## Fixes
 - Fixes #3889
 - Fixes #3421
+- Fixes #4004
 
 ## Main health
 
