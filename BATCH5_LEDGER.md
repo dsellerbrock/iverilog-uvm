@@ -1,6 +1,6 @@
 # Batch 5: Freebuff compiler fixes
 
-Progress: **11 of 50 verified**.
+Progress: **12 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -19,6 +19,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 9 | #3892 | 7f84ef821 | Expose VPI NBA repeat controls | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue3892_vpi_nba_repeat_2017`/`issue3892_vpi_nba_repeat_2023` fails on parent (reported NBA repeat and event-control source locations are null/undefined) and passes on fix with stable repeat and null-body event-control handles, lexical task/block scopes, typed signed/four-state/live/array/cast count expressions, explicit counts 0 and 1, plain and event-only NBA controls without repeat handles, synthesized clocking-drive exclusion, and one compile-time helper call with no runtime evaluation; nearby legacy VPI and JSON `issue3047_vpi_assignment_repeat_control_2017`/`2023`, `issue3872_vpi_while_condition_2017`/`2023`, and `issue3873_vpi_if_condition_2017`/`2023` pass; `ci/check-def-exports.py` passes; Fast Linux green on `7f84ef821` |
 | 10 | #3901 | 43f3c9b2b | Expose expect statements and actions through VPI | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue3901_vpi_expect_2017`/`issue3901_vpi_expect_2023` fails on parent (expect nodes report wrong types, missing pass/else actions, labels and source locations) and passes on fix with typed expect nodes, pass/else child identity, order and parent, explicit null and empty action blocks, named begin actions with lexical label scope, label name/file/line, and cbStmt execution identities; updated `issue3058_expect_stmt` verifies that only source action children are exposed and lowered implementation children remain hidden; nearby legacy 16/16 and JSON 22/22 tests including expect, source-delay, repeat and control regressions pass; `ci/check-def-exports.py` passes; Fast Linux green on `43f3c9b2b` |
 | 11 | #4540 | 95aaa5941 | Fix checker sequence splice and clock matching | verified: new paired -g2017/-g2023 legacy and JSON regressions `issue4540_checker_sequence_uses` and `issue4540_checker_clock_errors` fail on the parent build (all four tests: repeated-use compile failure and a core dump in the negative test) and pass on the fix with repeated uses `s ##1 s`/`s |-> s`, grouped `(s and d)`, `|=>`, delayed prefix `p ##1 s ##2 c`, Boolean sequence actuals, and negative diagnostics for parenthesized actual clock leakage, default clocking mismatch, ANYEDGE/expression/iff/cross-scope clock mismatches and unsupported temporal value use; nearby legacy 22/22 and JSON 22/22 including #3863, #4310, #4311 and #4312 pass; `ivl_target.h` unchanged; Fast Linux green on `95aaa5941` |
+| 12 | #4534 | 72f2be656 | Preserve repetition, combinator and implication source graphs | verified: parent reproduction shows repetition chains dropping the graph, grouped repetition/first_match collapsing to plain delays, combinator trees and implication antecedents returning empty, and source graph codes colliding with `vpiInstance`; new paired -g2017/-g2023 legacy and JSON regression `issue4534_source_graph` passes on the fix for repetition bounds, first_match, `or` tree and `or`-then-delay forms, implication antecedent plus consequent, bare repetition, and non-colliding private source graph codes; nearby VPI legacy `issue3903_source_delay_2017`/`2023` 2/2 and JSON `issue3903_source_delay_*` plus `issue3904_vpi_repeat_graph_*` 4/4 pass; updated `tests/issue3903_test.sv` passes; Fast Linux green on `72f2be656` |
 
 ## Skipped
 - None yet.
@@ -35,6 +36,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #3892
 - Fixes #3901
 - Fixes #4540
+- Fixes #4534
 
 ## Main health
 
