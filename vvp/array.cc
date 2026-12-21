@@ -339,6 +339,66 @@ static vpiHandle array_packed_index_(__vpiArray*array, vpiHandle parent,
       return view;
 }
 
+static void collect_packed_bits_(__vpiArray*array, vpiHandle parent,
+                                 unsigned word, unsigned base, unsigned depth,
+                                 const vector<int>&prefix, int idx,
+                                 vector<vpiHandle>&out)
+{
+      vpiHandle handle = array_packed_index_(array, parent, word, base, depth,
+                                             prefix, idx);
+      if (!handle) return;
+      __vpiArrayPackedView*view = dynamic_cast<__vpiArrayPackedView*>(handle);
+      const vector<__vpiSignal::packed_range_t>&ranges = word_ranges_(array);
+      if (view->depth >= ranges.size()) {
+            out.push_back(handle);
+            return;
+      }
+      const __vpiSignal::packed_range_t&range = ranges[view->depth];
+      int64_t left = range.left;
+      int64_t right = range.right;
+      uint64_t count = static_cast<uint64_t>(
+            left >= right ? left - right : right - left) + 1;
+      int64_t step = left <= right ? 1 : -1;
+      for (uint64_t pos = 0; pos < count; pos += 1)
+            collect_packed_bits_(array, parent, word, view->base, view->depth,
+                                 view->indices,
+                                 static_cast<int>(left + step * pos), out);
+}
+
+vpiHandle vpip_array_word_bit_iter(vpiHandle ref)
+{
+      __vpiArrayWord*word = array_var_word_from_handle(ref);
+      if (!word) return 0;
+      __vpiArray*array = dynamic_cast<__vpiArray*>(word->get_parent());
+      if (!array || array->nets) return 0;
+      if (array->packed_ranges.empty()) {
+            if (!array->vals4
+                && !(array->vals
+                     && array->value_kind == __vpiArray::ARRAY_VALUE_INTEGRAL))
+                  return 0;
+            if (array->get_word_size() <= 1) return 0;
+      }
+      const vector<__vpiSignal::packed_range_t>&ranges = word_ranges_(array);
+      if (ranges.empty()) return 0;
+      const __vpiSignal::packed_range_t&range = ranges[0];
+      int64_t left = range.left;
+      int64_t right = range.right;
+      uint64_t count = static_cast<uint64_t>(
+            left >= right ? left - right : right - left) + 1;
+      if (count > UINT_MAX) return 0;
+      int64_t step = left <= right ? 1 : -1;
+      vector<vpiHandle> handles;
+      vector<int>prefix;
+      for (uint64_t pos = 0; pos < count; pos += 1)
+            collect_packed_bits_(array, ref, word->get_index(), 0, 0,
+                                 prefix,
+                                 static_cast<int>(left + step * pos), handles);
+      if (handles.empty()) return 0;
+      vpiHandle*args = (vpiHandle*)malloc(handles.size() * sizeof(vpiHandle));
+      std::copy(handles.begin(), handles.end(), args);
+      return vpip_make_iterator(handles.size(), args, true);
+}
+
 static void unpacked_dim_(const __vpiSignal::packed_range_t&range,
 			  int&low, unsigned&size)
 {
@@ -645,6 +705,29 @@ vpiHandle __vpiArrayPackedView::vpi_handle(int code)
    (IEEE 1800-2023 37.17 detail 13). */
 vpiHandle __vpiArrayPackedView::vpi_iterate(int code)
 {
+      if (code == vpiBit) {
+            const vector<__vpiSignal::packed_range_t>&ranges =
+                  word_ranges_(array);
+            if (depth >= ranges.size()) return 0;
+            const __vpiSignal::packed_range_t&range = ranges[depth];
+            int64_t left = range.left;
+            int64_t right = range.right;
+            uint64_t count = static_cast<uint64_t>(
+                  left >= right ? left - right : right - left) + 1;
+            if (count > UINT_MAX) return 0;
+            int64_t step = left <= right ? 1 : -1;
+            vector<vpiHandle> handles;
+            for (uint64_t pos = 0; pos < count; pos += 1)
+                  collect_packed_bits_(array, packed_parent, word, base, depth,
+                                       indices,
+                                       static_cast<int>(left + step * pos),
+                                       handles);
+            if (handles.empty()) return 0;
+            vpiHandle*args = (vpiHandle*)malloc(handles.size()
+						* sizeof(vpiHandle));
+            std::copy(handles.begin(), handles.end(), args);
+            return vpip_make_iterator(handles.size(), args, true);
+      }
       if (code != vpiIndex) return 0;
       vector<vpiHandle> handles;
       for (size_t idx = indices.size(); idx-- > 0; )
@@ -1227,6 +1310,20 @@ int __vpiArrayWord::as_word_t::vpi_get(int code)
 
 	  case vpiIndex:
 	    return my_parent->get_word_vpi_index(obj->get_index());
+
+	  case vpiScalar:
+	    if (__vpiArray*fixed = dynamic_cast<__vpiArray*>(my_parent)) {
+		  if (!fixed->packed_ranges.empty()) return 0;
+		  return fixed->get_word_size() == 1 ? 1 : 0;
+	    }
+	    return my_parent->get_word_size() == 1 ? 1 : 0;
+
+	  case vpiVector:
+	    if (__vpiArray*fixed = dynamic_cast<__vpiArray*>(my_parent)) {
+		  if (!fixed->packed_ranges.empty()) return 1;
+		  return fixed->get_word_size() != 1 ? 1 : 0;
+	    }
+	    return my_parent->get_word_size() != 1 ? 1 : 0;
 
 	  case vpiSigned:
 	    if (__vpiArray*fixed = dynamic_cast<__vpiArray*>(my_parent))

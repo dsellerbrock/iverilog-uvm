@@ -75,6 +75,9 @@ EXTERN_C_START
 #define vpiStructNet        683
 #define vpiUnionNet         525
 #define vpiBitVar           620
+#ifndef vpiVarBit
+# define vpiVarBit          vpiRegBit
+#endif
 #define vpiPackedArrayVar   623
 #define vpiArrayVar         vpiRegArray
 #define vpiVirtualInterfaceVar 728

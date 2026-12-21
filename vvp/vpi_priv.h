@@ -1630,6 +1630,7 @@ extern vpiHandle vpip_net_word_index(vpiHandle array, vpiHandle id_index,
 				     std::vector<vpiHandle>*all = 0,
 				     std::string*text = 0);
 extern void compile_packed_dims(char*label, char*layout);
+extern vpiHandle vpip_array_word_bit_iter(vpiHandle ref);
 
 class __vpiDarrayVar : public __vpiBaseVar, public __vpiArrayBase {
     public:

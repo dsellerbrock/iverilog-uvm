@@ -668,20 +668,6 @@ static const char *storage_flag_str(ivl_signal_t sig)
       }
 }
 
-static void emit_packed_dims_(ivl_signal_t sig, const char*suffix)
-{
-      unsigned dims = ivl_signal_packed_dimensions(sig);
-      if (dims < 2)
-            return;
-      fprintf(vvp_out, " .packed_dims v%p%s, \"", sig, suffix);
-      for (unsigned idx = 0; idx < dims; idx += 1) {
-            if (idx) fputc(',', vvp_out);
-            fprintf(vvp_out, "%d:%d", ivl_signal_packed_msb(sig, idx),
-                    ivl_signal_packed_lsb(sig, idx));
-      }
-      fprintf(vvp_out, "\";\n");
-}
-
 static void emit_declared_packed_dims_(ivl_signal_t sig, const char*suffix)
 {
       unsigned rank = ivl_signal_interconnect_packed_rank(sig);
@@ -1690,10 +1676,7 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 
 	      if (ivl_signal_data_type(sig) == IVL_VT_BOOL ||
 	          ivl_signal_data_type(sig) == IVL_VT_LOGIC) {
-	            if (ivl_signal_dimensions(sig) > 0)
-	                  emit_packed_dims_(sig, "");
-	            else
-	                  emit_declared_packed_dims_(sig, "_0");
+	            emit_declared_packed_dims_(sig, ivl_signal_dimensions(sig) > 0 ? "" : "_0");
       }
 
       if (ivl_signal_dimensions(sig) == 0
@@ -1858,9 +1841,9 @@ static void draw_net_in_scope(ivl_signal_t sig)
 			        sig, vvp_mangle_name(ivl_signal_basename(sig)),
 			        nex_data->net,
 			        ivl_signal_basename(nex_data->net));
-			emit_unpacked_dims_(sig);
-			emit_packed_dims_(sig, "");
-			break;
+							emit_unpacked_dims_(sig);
+				emit_declared_packed_dims_(sig, "");
+				break;
 
 		    /* An alias for an individual word. */
 		  } else {
@@ -1916,7 +1899,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
                 snprintf(suffix, sizeof suffix, "_%u", iword);
                 emit_declared_packed_dims_(sig, suffix);
                 if (dimensions > 0 && iword == 0)
-                      emit_packed_dims_(sig, "");
+                      emit_declared_packed_dims_(sig, "");
           }
           /* Resolved aggregate types can fold a declared axis into their
              base width. Keep the explicit axes for interconnect indexing. */

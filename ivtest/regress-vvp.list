@@ -8780,3 +8780,6 @@ issue4534_source_graph_2023	vvp_tests/issue4534_source_graph_2023.json
 # IEEE 1800-2017 14.3/37.46 and 1800-2023 37.48: VPI clocking event conditions.
 issue4119_clocking_event_2017 vvp_tests/issue4119_clocking_event_2017.json
 issue4119_clocking_event_2023 vvp_tests/issue4119_clocking_event_2023.json
+# IEEE 1800-2017/2023 37.17/38.15/38.19-38.21: fixed array word VPI bits.
+issue4249_array_word_bits_2017 vvp_tests/issue4249_array_word_bits_2017.json
+issue4249_array_word_bits_2023 vvp_tests/issue4249_array_word_bits_2023.json

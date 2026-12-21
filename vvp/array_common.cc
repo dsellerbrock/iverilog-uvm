@@ -169,6 +169,8 @@ vpiHandle __vpiArrayWord::as_word_t::vpi_put_value(p_vpi_value vp, int flags)
  */
 vpiHandle __vpiArrayWord::as_word_t::vpi_iterate(int code)
 {
+      if (code == vpiBit)
+	    return vpip_array_word_bit_iter(this);
       if (code == vpiIndex) {
 	    struct __vpiArrayWord*obj = array_var_word_from_handle(this);
 	    assert(obj);
