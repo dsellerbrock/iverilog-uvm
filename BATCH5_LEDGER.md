@@ -28,4 +28,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 ## Main health
 
-- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` is still in progress (all jobs except macOS other regressions are green); Fast Linux runs only on pull requests and has no check on main.
+- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` passed on main head `5ac6c0717` (all jobs green); Fast Linux runs only on pull requests and has no check on main.
