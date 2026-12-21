@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4539_contained_bind_root.sv",
+  "iverilog-args": [
+    "-g2023"
+  ],
+  "gold": "issue4539_contained_bind_root"
+}

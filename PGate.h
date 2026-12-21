@@ -323,6 +323,8 @@ class PGModule  : public PGate {
 	// local or imported package checker).
       void set_bound_type(Module*type) { bound_type_ = type; }
       Module* bound_type() const { return bound_type_; }
+      void set_lexical_pos(unsigned pos) { lexical_pos_ = pos; }
+      unsigned get_lexical_pos() const { return lexical_pos_; }
 
 	// When this instantiation was created by a bind directive that
 	// targets specific instances (bind top.u1 ... / bind mod : u1,
@@ -338,6 +340,7 @@ class PGModule  : public PGate {
 
     private:
       Module*bound_type_;
+      unsigned lexical_pos_ = 0;
       std::vector<bind_instance_filter_t*> bind_filter_;
       bool bind_filter_ok_(Design*des, NetScope*sc) const;
       bool is_bind_instance_;

@@ -471,6 +471,11 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 	    if (nested != owner->nested_modules.end()
 		&& (!nested->second->is_checker || generation_flag >= GN_VER2017))
 		  return nested->second;
+	    // A package checker resolves names in its package, never through
+	    // the hierarchy of the caller that instantiates it (26.2).
+	    if (owner->is_checker
+		&& dynamic_cast<const PPackage*>(owner->parent_scope()))
+		  return nullptr;
       }
 
 	// A config binds the instance to a library cell (IEEE 1800 33.4).
@@ -12266,7 +12271,7 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 			return;
 		  }
 	    }
-	    if (bound_primitive) {
+	        if (bound_primitive && !bound_definition) {
 		  cerr << get_fileline() << ": error: primitive '" << type_
 		       << "' is not a permitted bind instantiation; expected a "
 		       << "program, module, interface, or checker instantiation."
@@ -12274,7 +12279,7 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 		  des->errors += 1;
 		  bind_rejected_scopes_.insert(sc);
 		  return;
-	    }
+		}
 	    if (sc->program_block()) {
 		  cerr << get_fileline() << ": error: bind target '"
 		       << sc->module_name() << "' is a program block; module "

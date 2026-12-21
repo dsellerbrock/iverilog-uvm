@@ -275,6 +275,10 @@ void pform_package_import(const struct vlltype&loc, PPackage*pkg, const char*ide
 	    return;
       }
 
+      LexicalScope::import_position_t import_pos;
+      import_pos.file = filename_strings.make(loc.text ? loc.text : "");
+      import_pos.line = (unsigned)loc.first_line;
+      import_pos.lexical_pos = loc.lexical_pos;
       if (ident) {
 	    perm_string use_ident = lex_strings.make(ident);
 
@@ -335,14 +339,20 @@ void pform_package_import(const struct vlltype&loc, PPackage*pkg, const char*ide
 
 	    scope->explicit_imports[use_ident] = pkg_decl;
 	    scope->explicit_imports_from[use_ident].insert(pkg);
+	    if (scope->explicit_import_positions.find(use_ident)
+		== scope->explicit_import_positions.end())
+		  scope->explicit_import_positions[use_ident] = import_pos;
+	    scope->wildcard_pin_used.insert(use_ident);
 
       } else {
 	    list<PPackage*>::const_iterator cur_pkg
 		  = find(scope->potential_imports.begin(),
                          scope->potential_imports.end(),
                          pkg);
-	    if (cur_pkg == scope->potential_imports.end())
+	    if (cur_pkg == scope->potential_imports.end()) {
 		  scope->potential_imports.push_back(pkg);
+		  scope->potential_import_positions[pkg] = import_pos;
+	    }
       }
 }
 

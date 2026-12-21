@@ -1,0 +1,3 @@
+ivltests/issue4539_parse.sv:24: error: Package leak has no checker c; only a checker can be instantiated through a package scope (IEEE 1800 17.3).
+ivltests/issue4539_parse.sv:28: error: 'c' is not exported by 'leak'.
+ivltests/issue4539_parse.sv:34: error: Ambiguous use of 'c'. It is exported by both 'p2' and by 'p1_int'.

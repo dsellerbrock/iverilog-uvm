@@ -146,6 +146,15 @@ class LexicalScope {
 	// these packages are referenced, they will be added to the
 	// explicit imports (IEEE 1800-2012 26.3).
       std::list<PPackage*>potential_imports;
+      struct import_position_t {
+	    perm_string file;
+	    unsigned line = 0;
+	    unsigned lexical_pos = 0;
+      };
+        // Source positions of explicit and wildcard imports, so deferred
+        // checker lookups can enforce declaration-before-use (26.3).
+      std::map<PPackage*,import_position_t> potential_import_positions;
+      std::map<perm_string,import_position_t> explicit_import_positions;
 
 	// Names pinned from a wildcard import that were GENUINELY
 	// referenced in this scope (a value use via

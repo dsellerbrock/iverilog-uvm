@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4539_parse.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4539_parse_fail"
+  ],
+  "gold": "issue4539_parse"
+}
