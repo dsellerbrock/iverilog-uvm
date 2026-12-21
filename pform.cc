@@ -25824,6 +25824,10 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			      if (!hierarchical_call)
 				    declaration_context.temporal_scope = const_cast<LexicalScope*>(
 					  sva_sequence_decl_scope_(pit->first, decl_module));
+			      std::set<perm_string> call_local_names;
+			      if (caller_locals)
+				    call_local_names.insert(caller_locals->begin(),
+							    caller_locals->end());
 			      if (hierarchical_call) {
 			    pform_name_t empty_caller_prefix;
 				  const pform_name_t*caller_prefix = expr_hier_prefix
@@ -25834,6 +25838,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
 				    call_context.temporal_scope = const_cast<LexicalScope*>(
 					  static_cast<const LexicalScope*>(expr_scope
 					      ? static_cast<const LexicalScope*>(expr_scope)
@@ -25849,6 +25854,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
 				    call_context.temporal_scope = const_cast<LexicalScope*>(
 					  static_cast<const LexicalScope*>(expr_scope
 					      ? static_cast<const LexicalScope*>(expr_scope)
@@ -25860,6 +25866,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
 				    call_context.temporal_scope = const_cast<LexicalScope*>(
 					  static_cast<const LexicalScope*>(expr_scope
 					      ? static_cast<const LexicalScope*>(expr_scope)
