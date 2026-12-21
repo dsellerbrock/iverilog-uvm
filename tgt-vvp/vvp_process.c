@@ -10147,6 +10147,55 @@ static void emit_vpi_source_repeat_(ivl_statement_t stmt, uint64_t id,
       }
 }
 
+static char* draw_vpi_nba_repeat_count_(ivl_expr_t count)
+{
+      ivl_expr_t operand = count;
+	/* The lazy renderer strips no-index selects. A conversion that
+	   changes the count's type needs a cast object of its own. */
+      while (ivl_expr_type(operand) == IVL_EX_SELECT
+	     && !ivl_expr_oper2(operand) && ivl_expr_oper1(operand)) {
+	    operand = ivl_expr_oper1(operand);
+	    if (ivl_expr_width(count) != ivl_expr_width(operand)
+		|| ivl_expr_signed(count) != ivl_expr_signed(operand)
+		|| ivl_expr_value(count) != ivl_expr_value(operand))
+		  return 0;
+      }
+      if (ivl_expr_type(operand) == IVL_EX_SIGNAL) {
+	    ivl_signal_t sig = ivl_expr_signal(operand);
+	    if ((ivl_expr_value(operand) == IVL_VT_BOOL
+		 || ivl_expr_value(operand) == IVL_VT_LOGIC)
+		&& (ivl_expr_width(operand) != ivl_signal_width(sig)
+		    || ivl_expr_signed(operand) != ivl_signal_signed(sig)))
+		  return 0;
+      }
+      return draw_vpi_stmt_condition(count);
+}
+
+static void emit_vpi_nba_repeat_(ivl_statement_t stmt, uint64_t id,
+			       ivl_scope_t owner, ivl_scope_t scope)
+{
+      unsigned repeat_file, repeat_line, event_file, event_line;
+      ivl_expr_t count = ivl_stmt_nb_repeat_control(stmt, &repeat_file,
+					&repeat_line, &event_file, &event_line);
+      char*text;
+      if (!count) return;
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
+
+	/* Use statement-mode lazy expressions so calls anywhere in the count
+	   cannot acquire a second call site. Keep the source controls even
+	   when the existing expression machinery cannot describe the count. */
+      text = draw_vpi_nba_repeat_count_(count);
+      fprintf(vvp_out, "    .vpi_nba_repeat %" PRIu64 ", %u, %u, %u, %u",
+	      id, repeat_file, repeat_line, event_file, event_line);
+      if (text)
+	    fprintf(vvp_out, ", %s", text);
+      fputs(";\n", vvp_out);
+      free(text);
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
+}
+
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 				    ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -10183,7 +10232,8 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	   operands; its lowered children keep delay and event controls visible. */
       if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
 	    emit_vpi_3042_operands_(stmt, id, owner, scope);
-	    emit_vpi_source_repeat_(stmt, id, owner, scope);
+	    if (ivl_statement_type(stmt) != IVL_ST_ASSIGN_NB)
+	      emit_vpi_source_repeat_(stmt, id, owner, scope);
       }
 	/* A source wait is exposed as one vpiWait node with its condition and
 	   body, not as the lowered retry loop. */
@@ -10326,7 +10376,11 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           }
             break;
           case IVL_ST_ASSIGN:
+            if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
+                  emit_vpi_3042_operands_(stmt, id, owner, scope);
+            break;
           case IVL_ST_ASSIGN_NB:
+            emit_vpi_nba_repeat_(stmt, id, owner, scope);
             if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;

@@ -3236,6 +3236,12 @@ extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
 /* Source repeat count of a repeat(expr) @event intra-assignment control,
    or null when the source assignment had no repeat control. */
 extern ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net);
+/* The source expression of an explicit intra-assignment repeat on an NBA.
+   Returns null when absent, otherwise fills the file indices and lines
+   of the repeat and event controls. */
+extern ivl_expr_t ivl_stmt_nb_repeat_control(ivl_statement_t net,
+					    unsigned*repeat_file, unsigned*repeat_line,
+					    unsigned*event_file, unsigned*event_line);
 /* Source condition expression of a lowered `wait (expr)` statement block,
    or null when the statement is not a source wait. */
 extern ivl_expr_t ivl_stmt_vpi_source_wait_condition(ivl_statement_t net);

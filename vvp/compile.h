@@ -781,6 +781,10 @@ extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr)
 extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
 				     vpiHandle expr);
 extern void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr);
+extern void compile_vpi_nba_repeat(uint64_t id, uint64_t repeat_file,
+				   uint64_t repeat_line, uint64_t event_file,
+				   uint64_t event_line, char*symbol, vpiHandle expr,
+				   bool array_word = false, uint64_t word = 0);
 extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*

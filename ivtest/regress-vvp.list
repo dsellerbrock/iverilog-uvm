@@ -8763,3 +8763,6 @@ issue4539_contained_bind_root_2017 vvp_tests/issue4539_contained_bind_root_2017.
 issue4539_contained_bind_root_2023 vvp_tests/issue4539_contained_bind_root_2023.json
 issue4100_clocking_sequences_2017 vvp_tests/issue4100_clocking_sequences_2017.json
 issue4100_clocking_sequences_2023 vvp_tests/issue4100_clocking_sequences_2023.json
+# IEEE 1800-2017/2023 37.62/37.64: VPI NBA repeat controls.
+issue3892_vpi_nba_repeat_2017 vvp_tests/issue3892_vpi_nba_repeat_2017.json
+issue3892_vpi_nba_repeat_2023 vvp_tests/issue3892_vpi_nba_repeat_2023.json

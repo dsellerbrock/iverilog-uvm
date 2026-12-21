@@ -450,6 +450,7 @@ class __vpiScope : public __vpiHandle {
 class __vpiStmtNode : public __vpiHandle {
     public:
       __vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking);
+      ~__vpiStmtNode() override;
       int get_type_code(void) const override;
       int vpi_get(int code) override;
       char* vpi_get_str(int code) override;
@@ -459,6 +460,7 @@ class __vpiStmtNode : public __vpiHandle {
       bool attach_condition(char*symbol, vpiHandle expr);
       bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
       bool attach_repeat(char*symbol, vpiHandle expr);
+      bool attach_repeat_control(vpiHandle control);
 	/* IEEE 1800-2017 37.64/37.68/37.73 and 2023 37.66/37.70/37.75: the
 	   source body of a repeat, forever, while or do-while statement. */
       bool attach_body(__vpiStmtNode*child);

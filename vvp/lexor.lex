@@ -353,6 +353,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
 ".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
 ".vpi_3047_repeat" { return K_VPI_3047_REPEAT; }
+".vpi_nba_repeat" { return K_VPI_NBA_REPEAT; }
 ".sfunc"        { return K_SFUNC; }
 ".sfunc/e"      { return K_SFUNC_E; }
 ".shift/l"      { return K_SHIFTL; }
