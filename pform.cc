@@ -21241,6 +21241,88 @@ void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
       out = buf.str();
 }
 
+void pform_sva_capture_source_repeat(
+			      const std::vector<sva_seq_step_t>&steps,
+			      std::string&out, int kind,
+			      PExpr*lo, PExpr*hi, bool unbounded)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      bool lok = false, hik = false;
+      long lov = sva_graph_bound_(lo, &lok);
+      long hiv;
+      if (unbounded)
+	    hiv = -1;
+      else if (hi == nullptr)
+	    hiv = lok ? lov : -2;
+      else
+	    hiv = sva_graph_bound_(hi, &hik);
+      std::ostringstream buf;
+      buf << "(R " << kind << ' ' << lov << ' ' << hiv
+	  << " (Q " << sva_source_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+void pform_sva_capture_source_first_match(
+				   const std::vector<sva_seq_step_t>&steps,
+				   std::string&out)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      std::ostringstream buf;
+      buf << "(M (Q " << sva_source_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+static std::string sva_tree_source_graph_(const sva_stree_t*tree)
+{
+      if (!tree)
+	    return "";
+      if (!tree->source_graph.empty())
+	    return tree->source_graph;
+      switch (tree->kind) {
+	  case sva_stree_t::LEAF:
+		return tree->chain ? sva_source_chain_graph_(*tree->chain) : "";
+	  case sva_stree_t::SEQ_FIRST_MATCH: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		if (a.empty()) return "";
+		return "(M (Q " + a + "))";
+	  }
+	  case sva_stree_t::SEQ_OR:
+	  case sva_stree_t::SEQ_AND:
+	  case sva_stree_t::SEQ_INTERSECT:
+	  case sva_stree_t::SEQ_WITHIN:
+	  case sva_stree_t::SEQ_CONCAT: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		std::string b = sva_tree_source_graph_(tree->b);
+		if (a.empty() || b.empty()) return "";
+		if (tree->kind == sva_stree_t::SEQ_OR)
+		      return "(O " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_AND)
+		      return "(A " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_INTERSECT)
+		      return "(I " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_WITHIN)
+		      return "(W " + a + ' ' + b + ')';
+		return std::string("(C ") + (tree->concat_overlap ? "0 " : "1 ")
+		      + a + ' ' + b + ')';
+	  }
+	  case sva_stree_t::SEQ_THROUGHOUT: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		if (a.empty() || !tree->gexpr) return "";
+		std::ostringstream gbuf;
+		sva_src_text_(gbuf, tree->gexpr);
+		std::string gtext;
+		sva_graph_escape_(gtext, gbuf.str());
+		return "(H " + gtext + ' ' + a + ')';
+	  }
+	  default:
+		return "";
+      }
+}
+
 static std::string sva_stree_graph_(const sva_stree_t*tree)
 {
       if (!tree)
@@ -21355,9 +21437,24 @@ void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
 
 std::string pform_sva_source_graph(const sva_property_t*prop)
 {
-      if (!prop || !prop->seq || prop->seq->empty())
+      if (!prop)
 	    return "";
-      return sva_source_chain_graph_(*prop->seq);
+      std::string conseq;
+      if (prop->tree)
+	    conseq = sva_tree_source_graph_(prop->tree);
+      else if (prop->seq && !prop->seq->empty())
+	    conseq = sva_source_chain_graph_(*prop->seq);
+      std::string ante;
+      if (prop->ante_tree)
+	    ante = sva_tree_source_graph_(prop->ante_tree);
+      else if (prop->antecedent && !prop->antecedent->empty())
+	    ante = sva_source_chain_graph_(*prop->antecedent);
+      if (!ante.empty() && !conseq.empty())
+	    return "(P " + std::to_string(prop->op_type) + ' '
+		 + ante + ' ' + conseq + ')';
+      if (!ante.empty())
+	    return ante;
+      return conseq;
 }
 
 struct sva_source_graph_scope_t {
@@ -30845,6 +30942,13 @@ sva_property_t* pform_sva_tree_comb(const struct vlltype&loc, char op,
       t->deferred_combine = defer;
       t->a = ta;
       t->b = tb;
+      {
+	std::string ga = sva_tree_source_graph_(ta);
+	std::string gb = sva_tree_source_graph_(tb);
+	if (!ga.empty() && !gb.empty())
+	      t->source_graph = std::string(op == 'o' ? "(O " : "(A ")
+				+ ga + ' ' + gb + ')';
+      }
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->op_type = 0;
@@ -30882,6 +30986,12 @@ sva_property_t* pform_sva_tree_intersect(const struct vlltype&loc,
       t->deferred_combine = defer;
       t->a = ta;
       t->b = tb;
+      {
+	std::string ga = sva_tree_source_graph_(ta);
+	std::string gb = sva_tree_source_graph_(tb);
+	if (!ga.empty() && !gb.empty())
+	      t->source_graph = "(I " + ga + ' ' + gb + ')';
+      }
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->tree_sorry = 1;
@@ -30960,6 +31070,8 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
 	    pform_sva_destroy_sequence(suffix);
 	    return nullptr;
       }
+      std::string left_graph = sva_tree_source_graph_(left);
+      std::string suffix_graph = sva_source_chain_graph_(*suffix);
 
 	/* The suffix fragment consumes its first tick at relative offset zero.
 	   ##0 therefore fuses that tick with the prefix terminal edge. For ##N,
@@ -30989,6 +31101,9 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       tree->a = left;
       tree->b = right;
       tree->concat_overlap = overlap;
+      if (!left_graph.empty() && !suffix_graph.empty())
+	tree->source_graph = "(B " + std::to_string(cycles) + ' '
+		  + left_graph + ' ' + suffix_graph + ')';
       sva_property_t*out = new sva_property_t;
       out->tree = tree;
       return out;
@@ -31035,8 +31150,13 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    sva_tree_delete_(right, true);
 	    return nullptr;
       }
+      std::string left_graph = sva_tree_source_graph_(left);
+      std::string right_graph = sva_tree_source_graph_(right);
       sva_stree_t*out = new sva_stree_t;
       out->kind = sva_stree_t::SEQ_CONCAT;
+      if (!left_graph.empty() && !right_graph.empty())
+	out->source_graph = "(B " + std::to_string(cycles) + ' '
+		      + left_graph + ' ' + right_graph + ')';
       if (cycles == 0) {
 	    out->a = left;
 	    out->b = right;

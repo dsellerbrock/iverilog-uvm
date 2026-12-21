@@ -4527,12 +4527,14 @@ class __vpiAssertionInst : public __vpiHandle {
    text. */
 class __vpiSourceNode : public __vpiHandle {
     public:
-      enum kind_t { LEAF = 0, BOUND, UNARY_DELAY, BINARY_DELAY, CHAIN };
+      enum kind_t { LEAF = 0, BOUND, UNARY_DELAY, BINARY_DELAY, CHAIN, OP };
       __vpiSourceNode(kind_t kind, std::string text, long lo, long hi,
                       bool unbounded,
-                      std::vector<__vpiSourceNode*>operands)
+                      std::vector<__vpiSourceNode*>operands,
+                      int opcode = 0, bool repeat_bounds = false)
       : kind_(kind), text_(std::move(text)), lo_(lo), hi_(hi),
-        unbounded_(unbounded), operands_(std::move(operands)) { }
+        unbounded_(unbounded), operands_(std::move(operands)),
+        opcode_(opcode), repeat_bounds_(repeat_bounds) { }
       int get_type_code(void) const override
       {
 	    return kind_ == LEAF || kind_ == BOUND ? vpiConstant : vpiOperation;
@@ -4541,8 +4543,13 @@ class __vpiSourceNode : public __vpiHandle {
       {
 	    if (kind_ == BOUND && code == vpiConstType)
 		  return unbounded_ ? vpiUnboundedConst : vpiDecConst;
+	    if (kind_ == OP && repeat_bounds_) {
+		  if (code == vpiRepeatLo) return (int)lo_;
+		  if (code == vpiRepeatHi) return (int)hi_;
+	    }
 	    switch (code) {
 	    case vpiOpType:
+		  if (kind_ == OP) return opcode_;
 		  return kind_ == UNARY_DELAY ? vpiUnaryCycleDelayOp
 		       : kind_ == BINARY_DELAY ? vpiCycleDelayOp
 		       : kind_ == CHAIN ? vpiSourceGraphOp
@@ -4559,12 +4566,17 @@ class __vpiSourceNode : public __vpiHandle {
       }
       char* vpi_get_str(int code) override
       {
-	    if (code != vpiDecompile || (kind_ != LEAF && kind_ != BOUND))
+	    if (code != vpiDecompile) return 0;
+	    if (kind_ == BOUND) {
+		  std::string shown = unbounded_ ? "$" : std::to_string(lo_);
+		  char*rbuf = (char*)need_result_buf(shown.size()+1, RBUF_STR);
+		  strcpy(rbuf, shown.c_str());
+		  return rbuf;
+	    }
+	    if ((kind_ != LEAF && text_.empty()) || (kind_ == OP && !repeat_bounds_ && opcode_ != vpiSourceThroughoutOp))
 		  return 0;
-	    std::string shown = kind_ == BOUND
-		  ? (unbounded_ ? "$" : std::to_string(lo_)) : text_;
-	    char*rbuf = (char*)need_result_buf(shown.size()+1, RBUF_STR);
-	    strcpy(rbuf, shown.c_str());
+	    char*rbuf = (char*)need_result_buf(text_.size()+1, RBUF_STR);
+	    strcpy(rbuf, text_.c_str());
 	    return rbuf;
       }
       vpiHandle vpi_iterate(int code) override
@@ -4572,7 +4584,7 @@ class __vpiSourceNode : public __vpiHandle {
 	    if (code != vpiOperand || operands_.empty())
 		  return 0;
 	    vpiHandle*args = (vpiHandle*)malloc(sizeof(vpiHandle)
-						* operands_.size());
+							* operands_.size());
 	    for (size_t i = 0; i < operands_.size() ; i += 1)
 		  args[i] = operands_[i];
 	    return vpip_make_iterator((unsigned)operands_.size(), args, true);
@@ -4583,15 +4595,15 @@ class __vpiSourceNode : public __vpiHandle {
       long lo_, hi_;
       bool unbounded_;
       std::vector<__vpiSourceNode*> operands_;
+      int opcode_;
+      bool repeat_bounds_;
 };
 
-/* Recursive-descent parse of the #3903 preserved-graph vocabulary
-   (pform.cc): `(L "text")', `(U lo [hi] item)',
-   `(B lo [hi] left right)'
-   over a top-level sequence of items. Returns the parsed items, or an
-   empty vector when the text is malformed (the compiler only ever
-   emits well-formed text; this keeps a corrupt registration from
-   crashing the runtime). */
+/* Recursive-descent parse of the preserved source-graph vocabulary
+   (pform.cc): `(L "text")', `(U lo [hi] item)', `(B lo [hi] left right)',
+   `(R kind lo hi (Q item*))', `(M (Q item*))' and the combinator nodes
+   `(O|A|I|W|C ...)'/`(H "text" item)'/`(P op left right)'. Returns the
+   parsed items, or an empty vector when the text is malformed. */
 class sva_graph_parser_t {
     public:
       explicit sva_graph_parser_t(const char*text) : p_(text), ok_(true) { }
@@ -4621,13 +4633,14 @@ class sva_graph_parser_t {
       void fail(void) { ok_ = false; }
       void skip_ws(void)
       {
-	    while (*p_ == ' ' || *p_ == '\t')
+	    while (*p_ == ' ' || *p_ == '\t' || *p_ == '\n')
 		  p_ += 1;
       }
       const char* parse_tag(void)
       {
-	    static const char*tags[] = { "L", "U", "B" };
-	    for (size_t i = 0; i < 3 ; i += 1) {
+	    static const char*tags[] = { "L", "U", "B", "R", "M",
+	      "O", "A", "I", "W", "H", "C", "P" };
+	    for (size_t i = 0; i < sizeof tags / sizeof *tags ; i += 1) {
 		  size_t n = strlen(tags[i]);
 		  if (strncmp(p_, tags[i], n) == 0
 		      && !isalnum((unsigned char)p_[n])) {
@@ -4640,6 +4653,7 @@ class sva_graph_parser_t {
       }
       long parse_long(void)
       {
+	    skip_ws();
 	    char*end = 0;
 	    long v = strtol(p_, &end, 10);
 	    if (!end || end == p_) {
@@ -4684,6 +4698,28 @@ class sva_graph_parser_t {
 	    }
 	    p_ += 1;
       }
+      std::vector<__vpiSourceNode*> parse_q(void)
+      {
+	    std::vector<__vpiSourceNode*> kids;
+	    skip_ws();
+	    if (*p_ != '(') { fail(); return kids; }
+	    p_ += 1;
+	    skip_ws();
+	    if (*p_++ != 'Q') { fail(); return kids; }
+	    for (;;) {
+		  skip_ws();
+		  if (!ok_ || !*p_) { fail(); break; }
+		  if (*p_ == ')') { p_ += 1; break; }
+		  __vpiSourceNode*node = parse_item();
+		  if (!node) { fail(); break; }
+		  kids.push_back(node);
+	    }
+	    if (!ok_) {
+		  for (size_t i = 0; i < kids.size() ; i += 1) delete kids[i];
+		  kids.clear();
+	    }
+	    return kids;
+      }
       __vpiSourceNode*parse_item(void)
       {
 	    skip_ws();
@@ -4727,7 +4763,7 @@ class sva_graph_parser_t {
 			node = new __vpiSourceNode(__vpiSourceNode::UNARY_DELAY,
 							   "", lo, hi, false, ops);
 		  }
-	    } else {
+	    } else if (strcmp(tag, "B") == 0) {
 		  long lo = parse_long();
 		  long hi = lo;
 		  skip_ws();
@@ -4751,6 +4787,86 @@ class sva_graph_parser_t {
 								std::vector<__vpiSourceNode*>()));
 			node = new __vpiSourceNode(__vpiSourceNode::BINARY_DELAY,
 							   "", lo, hi, false, ops);
+		  }
+	    } else if (strcmp(tag, "R") == 0) {
+		  long kind = parse_long();
+		  long lo = parse_long();
+		  long hi = parse_long();
+		  std::vector<__vpiSourceNode*>kids = ok_ ? parse_q() : std::vector<__vpiSourceNode*>();
+		  if (!ok_) {
+			for (size_t i = 0; i < kids.size() ; i += 1) delete kids[i];
+		  } else {
+			int op = kind == 1 ? vpiGotoRepeatOp
+			      : kind == 2 ? vpiRepeatOp : vpiConsecutiveRepeatOp;
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", lo, hi,
+						   false, kids, op, true);
+		  }
+	    } else if (strcmp(tag, "M") == 0) {
+		  std::vector<__vpiSourceNode*>kids = parse_q();
+		  if (ok_)
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids, vpiFirstMatchOp);
+	    } else if (strcmp(tag, "H") == 0) {
+		  std::string text = parse_quoted();
+		  skip_ws();
+		  __vpiSourceNode*a = ok_ ? parse_item() : 0;
+		  if (!ok_)
+			delete a;
+		  else {
+			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(a);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, text, 0, 0,
+						   false, kids, vpiSourceThroughoutOp);
+		  }
+	    } else if (strcmp(tag, "P") == 0) {
+		  long optype = parse_long();
+		  (void)optype;
+		  skip_ws();
+		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
+		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
+		  if (!ok_) {
+			delete l;
+			delete r;
+		  } else {
+			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(l);
+			kids.push_back(r);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids, vpiSourceImplicationOp);
+		  }
+	    } else if (strcmp(tag, "C") == 0) {
+		  long overlap = parse_long();
+		  skip_ws();
+		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
+		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
+		  if (!ok_) {
+			delete l;
+			delete r;
+		  } else {
+			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(l);
+			kids.push_back(r);
+			node = new __vpiSourceNode(__vpiSourceNode::OP,
+						   overlap ? "" : "", 0, 0, false, kids,
+						   vpiSourceConcatOp);
+		  }
+	    } else {
+		  int op = strcmp(tag, "O") == 0 ? vpiSourceOrOp
+			: strcmp(tag, "A") == 0 ? vpiSourceAndOp
+			: strcmp(tag, "I") == 0 ? vpiSourceIntersectOp
+			: vpiSourceWithinOp;
+		  skip_ws();
+		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
+		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
+		  if (!ok_) {
+			delete l;
+			delete r;
+		  } else {
+			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(l);
+			kids.push_back(r);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids, op);
 		  }
 	    }
 	    expect_close();

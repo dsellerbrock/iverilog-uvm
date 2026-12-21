@@ -101,14 +101,15 @@ module t3903_unb;
   end
 endmodule
 
-// Negative structural check: a bare repetition `b[*2]' is not a cycle
-// delay, so no delay operator is preserved (empty graph).
+// Structural check: a bare repetition `b[*2]' is not a cycle delay,
+// so the source graph preserves the repetition operator itself rather
+// than flattening it into two plain operands or reporting an empty graph.
 module t3903_rep;
   import issue3903_pkg::*;
   logic clk = 0, b = 1;
   int done = 0;
   always #5 clk = ~clk;
-  t3903_chk #(.want("(G (L \"b\") (L \"b\"))"), .tag("rep")) u_chk();
+  t3903_chk #(.want("(R 0 2 2 (Q (L \"b\")))"), .tag("rep")) u_chk();
   initial begin
     expect (@(posedge clk) b[*2]) done++; else errs++;
     #40;

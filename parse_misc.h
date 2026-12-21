@@ -239,9 +239,13 @@ struct sva_stree_t {
       sva_stree_t* a = nullptr;   // also the operand of a unary node
       sva_stree_t* b = nullptr;
       PExpr* gexpr = nullptr;    // SEQ_THROUGHOUT invariant (a = the seq)
-      // SEQ_CONCAT: true for a ##0 b (the first tick of b is fused with
-      // a's terminal tick), false for ##1-or-later continuation.
-      bool concat_overlap = false;
+      	// SEQ_CONCAT: true for a ##0 b (the first tick of b is fused with
+	// a's terminal tick), false for ##1-or-later continuation.
+	bool concat_overlap = false;
+	// #4534: source property expression graph text for a composite node
+	// whose structure cannot be reconstructed by walking its child
+	// chains (for example `(a or b) ##2 c').
+	std::string source_graph;
 };
 
 // M9-7 residual: one further clock-flow segment past the first boundary

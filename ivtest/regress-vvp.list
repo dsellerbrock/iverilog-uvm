@@ -8773,3 +8773,5 @@ issue3892_vpi_nba_repeat_2023 vvp_tests/issue3892_vpi_nba_repeat_2023.json
 # IEEE 1800-2017 37.71 and 1800-2023 37.73: VPI expect statements and actions.
 issue3901_vpi_expect_2017 vvp_tests/issue3901_vpi_expect_2017.json
 issue3901_vpi_expect_2023 vvp_tests/issue3901_vpi_expect_2023.json
+issue4534_source_graph_2017	vvp_tests/issue4534_source_graph_2017.json
+issue4534_source_graph_2023	vvp_tests/issue4534_source_graph_2023.json

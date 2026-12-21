@@ -636,6 +636,11 @@ extern void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
    sequence, for the assertion registration channel; empty when the
    property carries no captured cycle delay. */
 extern std::string pform_sva_source_graph(const sva_property_t*prop);
+extern void pform_sva_capture_source_repeat(
+	const std::vector<sva_seq_step_t>&steps, std::string&out, int kind,
+	PExpr*lo, PExpr*hi, bool unbounded);
+extern void pform_sva_capture_source_first_match(
+	const std::vector<sva_seq_step_t>&steps, std::string&out);
 
 /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
    ordinary unit-delay sequence with `guard` AND-ed into every cycle.

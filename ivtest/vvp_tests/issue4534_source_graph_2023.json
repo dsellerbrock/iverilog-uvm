@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4534_source_graph_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4534_source_graph"],
+  "gold": "issue4534_source_graph"
+}

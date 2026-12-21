@@ -410,11 +410,20 @@ typedef struct t_vpi_delay  {
 #define vpiUnaryCycleDelayOp 53 /* unary cycle delay (##) operator */
 #define vpiCycleDelayOp      54 /* binary cycle delay (##) operator */
 #define vpiUnboundedConst    10 /* $ value used in assertion ranges */
-#define vpiSourceGraphOp     745 /* container of a property's preserved
+#define vpiSourceGraphOp     1000 /* container of a property's preserved
                     source expressions when a chain holds several
                     top-level operands; a vpiOpType value */
-#define vpiSourceGraph       746 /* vpi_handle() relation: the preserved
+#define vpiSourceGraph       1001 /* vpi_handle() relation: the preserved
                     source expression graph of an assertion (37.52/37.54) */
+/* Icarus-private vpiOpType extensions for the #4534 source graph: these
+   stay outside the IEEE-assigned object/relation/operator code ranges. */
+#define vpiSourceOrOp         1002
+#define vpiSourceAndOp        1003
+#define vpiSourceIntersectOp  1004
+#define vpiSourceWithinOp     1005
+#define vpiSourceThroughoutOp 1006
+#define vpiSourceConcatOp     1007
+#define vpiSourceImplicationOp 1008
 #define vpiRepeatLo      781 /* lower repetition bound */
 #define vpiRepeatHi      782 /* upper repetition bound */
 #define vpiExpr        102

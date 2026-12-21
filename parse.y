@@ -388,6 +388,15 @@ static void sva_attach_graph_(std::vector<sva_seq_step_t>*steps,
 	(*steps)[0].vpi_graph_span = (unsigned)steps->size();
 }
 
+static void sva_attach_source_graph_(std::vector<sva_seq_step_t>*steps,
+				     const std::string&graph)
+{
+	if (graph.empty() || !steps || steps->empty())
+		    return;
+	(*steps)[0].sva_delay_op = graph;
+	(*steps)[0].sva_delay_span = (unsigned)steps->size();
+}
+
 static void sva_check_first_match_lvalues_(
 	const struct vlltype&loc, const std::vector<sva_seq_step_t>&steps)
 {
@@ -11401,7 +11410,10 @@ sva_seq_temporal_atom
 	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
 	    std::string graph;
 	    pform_sva_capture_first_match(*$3, graph);
+	    std::string sgraph;
+	    pform_sva_capture_source_first_match(*$3, sgraph);
 	    sva_attach_graph_($3, graph);
+	    sva_attach_source_graph_($3, sgraph);
 	    sva_mark_first_match_(*$3);
 	$$ = $3; }
   /* IEEE 1800-2017/2023 16.9.8: match items following the operand
@@ -11419,7 +11431,10 @@ sva_seq_temporal_atom
 	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
 	    std::string graph;
 	    pform_sva_capture_first_match(*$3, graph);
+	    std::string sgraph;
+	    pform_sva_capture_source_first_match(*$3, sgraph);
 	    sva_attach_graph_($3, graph);
+	    sva_attach_source_graph_($3, sgraph);
 	    sva_mark_first_match_(*$3);
 	  } else {
 	    for (size_t i = 0; i < $5->size(); i += 1) {
@@ -11433,40 +11448,58 @@ sva_seq_temporal_atom
       { /* 37.52/37.54 (#3904): capture before the expansion consumes. */
 	std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, 0, false);
 	$$ = pform_sva_repeat(@2, $1, $3, 0);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBSTAR expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, $5, false);
 	$$ = pform_sva_repeat(@2, $1, $3, $5);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* IEEE 1800-2017 16.9.2: unbounded consecutive repetition `e[*m:$]'.
      The goto and nonconsecutive forms already had their `:$' variants;
      the plain star form did not, so `a[*1:$]' was a syntax error. */
   | sva_seq_postfix K_LBSTAR expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, 0, true);
 	$$ = pform_sva_repeat(@2, $1, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* 16.9.2: [*] and [+] abbreviate [*0:$] and [*1:$]. */
   | sva_seq_postfix K_LBSTAR ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(0));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBSPACESTAR '*' ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(0));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBPLUS '+' ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(1));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* M9-NFA stage C.1: goto `b[->n]'/`b[->m:n]' and nonconsecutive
      `b[=n]'/`b[=m:n]' repetition of a boolean (16.9.2). kind 1 = goto,
      2 = nonconsecutive; the trailing bool marks an unbounded `:$' upper.
@@ -11474,33 +11507,51 @@ sva_seq_temporal_atom
   | sva_seq_postfix K_LBGOTO expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, 0, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBGOTO expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, $5, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBGOTO expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, 0, true);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, 0, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, $5, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, 0, true);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* Parenthesized sub-sequence: `(a ##1 b) |-> c`. Plain
      parenthesized booleans keep the ordinary expression path (the
      reduce/reduce conflict resolves to the earlier expression
