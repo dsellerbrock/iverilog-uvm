@@ -850,6 +850,27 @@ const PConfig* config_scope_binding(const NetScope*scope)
 	    ? cur->second.cfg : nullptr;
 }
 
+Module* config_resolve_interface_cell(const NetScope*scope, perm_string name)
+{
+      const NetScope*mod_scope = scope;
+      while (mod_scope && mod_scope->type() != NetScope::MODULE)
+	    mod_scope = mod_scope->parent();
+      if (!mod_scope)
+	    return nullptr;
+      auto cur = scope_context.find(mod_scope);
+      if (cur == scope_context.end())
+	    return nullptr;
+      vector<perm_string> search = cur->second.liblist;
+      if (search.empty() && mod_scope->module_definition())
+	    search.push_back(mod_scope->module_definition()->library);
+      for (perm_string library : search) {
+	    Module*mod = find_cell(library, name);
+	    if (mod && mod->is_interface)
+		  return mod;
+      }
+      return nullptr;
+}
+
 static context_t top_context(const PConfig*cfg, perm_string top)
 {
       context_t res;

@@ -1,0 +1,13 @@
+{
+    "type": "normal",
+    "source": "issue3421/issue3421_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "cfg",
+        "--libmap=ivltests/issue3421/lib.map",
+        "-livltests/issue3421/a.v",
+        "-livltests/issue3421/b.v"
+    ],
+    "gold": "issue3421_2017"
+}

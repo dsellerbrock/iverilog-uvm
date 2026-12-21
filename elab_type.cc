@@ -27,6 +27,7 @@
 # include  "PGenerate.h"
 # include  "compiler.h"
 # include  "pform.h"
+# include  "PConfig.h"
 # include  "parse_api.h"
 # include  "pform_types.h"
 # include  "netlist.h"
@@ -2305,7 +2306,9 @@ ivl_type_t interface_type_t::elaborate_type_raw(Design*des, NetScope*scope) cons
 	    else if (cur->module_definition())
 		  lexical_scope = cur->module_definition();
       }
-      Module*mod = pform_find_visible_module_type_(lexical_scope, name);
+      Module*mod = config_resolve_interface_cell(scope, name);
+      if (!mod)
+	    mod = pform_find_visible_module_type_(lexical_scope, name);
       if (!mod || !mod->is_interface) {
 	    if (allow_unresolved) {
 		  if (!unresolved_type) {
@@ -3467,6 +3470,7 @@ ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
       }
 
         // Search upwards from where the type was referenced
+      NetScope*use_scope = scope;
       scope = scope->find_typedef_scope(des, this);
       if (!scope) {
 	      // An unresolved type name that names an INTERFACE module
@@ -3477,11 +3481,16 @@ ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
 	      // `virtual bus_if` produces) instead of degrading the
 	      // port to a 32-bit vector.
 	    {
-		  map<perm_string,Module*>::const_iterator im =
-			pform_modules.find(name);
-		  if (im != pform_modules.end() && im->second->is_interface) {
+		  Module*interface_mod = config_resolve_interface_cell(use_scope, name);
+		  if (!interface_mod) {
+		        map<perm_string,Module*>::const_iterator im =
+			      pform_modules.find(name);
+		        if (im != pform_modules.end())
+			      interface_mod = im->second;
+		  }
+		  if (interface_mod && interface_mod->is_interface) {
 			ivl_type_t itype = elaborate_interface_type_(
-			      des, nullptr, im->second, nullptr,
+			      des, nullptr, interface_mod, nullptr,
 			      perm_string());
 			if (itype)
 			      return itype;

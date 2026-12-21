@@ -7633,3 +7633,5 @@ issue4537_event_array_triggered_2017 normal,-g2017,-s,issue4537_event_array_trig
 issue4537_event_array_triggered_2023 normal,-g2023,-s,issue4537_event_array_triggered ivltests gold=issue4537_event_array_triggered.gold
 issue3889_fixed_prop_layout_2017 normal,-g2017,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
 issue3889_fixed_prop_layout_2023 normal,-g2023,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
+issue3421_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue3421/lib.map,-livltests/issue3421/a.v,-livltests/issue3421/b.v ivltests/issue3421 gold=issue3421_2017.gold
+issue3421_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue3421/lib.map,-livltests/issue3421/a.v,-livltests/issue3421/b.v ivltests/issue3421 gold=issue3421_2023.gold
