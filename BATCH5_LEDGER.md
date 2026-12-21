@@ -1,6 +1,6 @@
 # Batch 5: Freebuff compiler fixes
 
-Progress: **10 of 50 verified**.
+Progress: **11 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -18,6 +18,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 8 | #4100 | 0ca941db8 | Expose VPI sequence declarations inside named clocking blocks | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue4100_clocking_sequences_2017`/`issue4100_clocking_sequences_2023` fails on parent (the named clocking owner exists but its sequence child is missing) and passes on fix with basename, exact full path, parent/scope relations, distinct per-instance and enclosing-namespace handles, absolute and relative lookup, typed clocking iteration, generated named clocking sequence, anonymous-block child iteration, and null lookup for absent, unnamed-key, wrong-block, and enclosing-scope leaks; nearby legacy VPI `issue4099_sequence_decls_2017`/`2023`, `issue4079_clocking_vpi_2017`/`2023` and JSON `issue4092_clocking_property_*`, `issue4099_sequence_decls_*`, `issue4079_clocking_vpi_*`, `issue917_clocking_sva_*` pass; `ci/check-def-exports.py` passes; Fast Linux green on `0ca941db8` |
 | 9 | #3892 | 7f84ef821 | Expose VPI NBA repeat controls | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue3892_vpi_nba_repeat_2017`/`issue3892_vpi_nba_repeat_2023` fails on parent (reported NBA repeat and event-control source locations are null/undefined) and passes on fix with stable repeat and null-body event-control handles, lexical task/block scopes, typed signed/four-state/live/array/cast count expressions, explicit counts 0 and 1, plain and event-only NBA controls without repeat handles, synthesized clocking-drive exclusion, and one compile-time helper call with no runtime evaluation; nearby legacy VPI and JSON `issue3047_vpi_assignment_repeat_control_2017`/`2023`, `issue3872_vpi_while_condition_2017`/`2023`, and `issue3873_vpi_if_condition_2017`/`2023` pass; `ci/check-def-exports.py` passes; Fast Linux green on `7f84ef821` |
 | 10 | #3901 | 43f3c9b2b | Expose expect statements and actions through VPI | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue3901_vpi_expect_2017`/`issue3901_vpi_expect_2023` fails on parent (expect nodes report wrong types, missing pass/else actions, labels and source locations) and passes on fix with typed expect nodes, pass/else child identity, order and parent, explicit null and empty action blocks, named begin actions with lexical label scope, label name/file/line, and cbStmt execution identities; updated `issue3058_expect_stmt` verifies that only source action children are exposed and lowered implementation children remain hidden; nearby legacy 16/16 and JSON 22/22 tests including expect, source-delay, repeat and control regressions pass; `ci/check-def-exports.py` passes; Fast Linux green on `43f3c9b2b` |
+| 11 | #4540 | 95aaa5941 | Fix checker sequence splice and clock matching | verified: new paired -g2017/-g2023 legacy and JSON regressions `issue4540_checker_sequence_uses` and `issue4540_checker_clock_errors` fail on the parent build (all four tests: repeated-use compile failure and a core dump in the negative test) and pass on the fix with repeated uses `s ##1 s`/`s |-> s`, grouped `(s and d)`, `|=>`, delayed prefix `p ##1 s ##2 c`, Boolean sequence actuals, and negative diagnostics for parenthesized actual clock leakage, default clocking mismatch, ANYEDGE/expression/iff/cross-scope clock mismatches and unsupported temporal value use; nearby legacy 22/22 and JSON 22/22 including #3863, #4310, #4311 and #4312 pass; `ivl_target.h` unchanged; Fast Linux green on `95aaa5941` |
 
 ## Skipped
 - None yet.
@@ -33,7 +34,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4100
 - Fixes #3892
 - Fixes #3901
+- Fixes #4540
 
 ## Main health
 
-- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` passed on main head `5ac6c0717` (all jobs green); the newer scheduled `test` run `50778880812` on the same head was still in progress at this update. Fast Linux runs only on pull requests and has no check on main.
+- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` passed on main head `5ac6c0717` (all jobs green); the newer scheduled `test` run `50778880812` on the same head passed; previous batch ledger head `fabe25708` Fast Linux run `50832526064` passed. Fast Linux runs only on pull requests and has no check on main.
