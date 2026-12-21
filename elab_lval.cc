@@ -1829,10 +1829,8 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
                         delete lv;
                         return nullptr;
                   }
-            } else if (!elaborate_lval_net_part_(des, scope, lv, is_force)) {
-		  delete lv;
-		  return nullptr;
-	    }
+            } else
+		  elaborate_lval_net_part_(des, scope, lv, is_force);
 	    return lv;
       }
 
