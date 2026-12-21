@@ -960,6 +960,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           case vpiLongIntVar:
           case vpiTimeVar:
           case vpiMemoryWord:
+          case vpiBitSelect:
           case vpiPartSelect:
           case vpiIndexedPartSelect:
             use_min_width = 1;
@@ -1482,6 +1483,7 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiIntegerVar:
       case vpiTimeVar:
       case vpiMemoryWord:
+      case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
         width = get_numeric(&result, info, item);
@@ -1619,6 +1621,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 
 	    switch (vpi_get(vpiType, arg)) {
 	      case vpiMemoryWord:
+	      case vpiBitSelect:
 	      case vpiPartSelect:
 	      case vpiIndexedPartSelect:
 		  if (is_monitor && vpi_get(vpiConstantSelect, arg) == 0) {
@@ -2126,6 +2129,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiLongIntVar:
 		case vpiRealVar:
 		case vpiStringVar:
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		    /* Monitoring reg and net values involves setting
@@ -2798,6 +2802,7 @@ static PLI_INT32 sys_printtimescale_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiNetArray:
 //		case vpiNetBit: // Unused and unavailable in Icarus
 		case vpiParameter:
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		case vpiRealVar:

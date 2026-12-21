@@ -206,6 +206,7 @@ unsigned is_numeric_obj(vpiHandle obj)
       case vpiLongIntVar:
       case vpiMemoryWord:
       case vpiNet:
+      case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
       case vpiRealVar:
@@ -250,6 +251,7 @@ unsigned is_string_obj(vpiHandle obj)
       case vpiArray:
       case vpiRegArray:
       case vpiNet:
+      case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
       case vpiReg:

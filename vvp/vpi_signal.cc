@@ -2465,6 +2465,7 @@ void PV_delete(vpiHandle item)
 			A_delete(obj->sbase);
 		  }
 		  break;
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		  assert(vpi_get(_vpiFromThr, obj->sbase) == _vpi_at_PV);

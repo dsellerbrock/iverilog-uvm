@@ -3840,6 +3840,7 @@ void A_delete(vpiHandle item)
 			A_delete(obj->address_handle);
 		  }
 		  break;
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		  assert(vpi_get(_vpiFromThr, obj->address_handle) ==

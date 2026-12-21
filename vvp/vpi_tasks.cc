@@ -999,6 +999,7 @@ void vpi_call_delete(vpiHandle item)
 			break;
 		  }
 		  break;
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		  switch (vpi_get(_vpiFromThr, obj->args[arg])) {

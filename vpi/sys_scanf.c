@@ -1275,6 +1275,7 @@ static int is_assignable_obj(vpiHandle obj)
 		|| vpi_get(vpiConstType, obj) == vpiStringConst)
 		  rtn = 1;
 	    break;
+	case vpiBitSelect:
 	case vpiPartSelect:
 	case vpiIndexedPartSelect:
 	    if (! is_assignable_obj(vpi_handle(vpiParent, obj))) break;

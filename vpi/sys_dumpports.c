@@ -219,6 +219,7 @@ static int evcd_is_filename(vpiHandle arg)
           case vpiLongIntVar:
           case vpiMemoryWord:
           case vpiNet:
+          case vpiBitSelect:
           case vpiPartSelect:
           case vpiIndexedPartSelect:
           case vpiReg:

@@ -87,6 +87,7 @@ static int coverage_is_integral(vpiHandle arg)
           case vpiLongIntVar:
           case vpiMemoryWord:
           case vpiNet:
+          case vpiBitSelect:
           case vpiPartSelect:
           case vpiIndexedPartSelect:
           case vpiReg:
