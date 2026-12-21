@@ -229,14 +229,20 @@ NetELast* NetELast::dup_expr() const
 
 NetENetenum* NetENetenum::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetENetenum*tmp = new NetENetenum(netenum_);
+      ivl_assert(*this, tmp);
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetENew* NetENew::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetExpr*size = size_ ? size_->dup_expr() : 0;
+      NetExpr*init_val = init_val_ ? init_val_->dup_expr() : 0;
+      NetENew*tmp = new NetENew(net_type(), size, init_val);
+      ivl_assert(*this, tmp);
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetENull* NetENull::dup_expr() const
@@ -356,8 +362,12 @@ NetEAssignExpr* NetEAssignExpr::dup_expr() const
 
 NetEShallowCopy* NetEShallowCopy::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetEShallowCopy*tmp = new NetEShallowCopy(arg1_->dup_expr(),
+						arg2_->dup_expr());
+      ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetESignal* NetESignal::dup_expr() const
