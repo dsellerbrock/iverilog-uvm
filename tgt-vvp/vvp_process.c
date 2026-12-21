@@ -6917,6 +6917,19 @@ static int show_deferred_final_task_marker_(ivl_statement_t net,
       return rc;
 }
 
+static int normalize_assertion_range_(long*start_line, long*start_col,
+				      long*end_line, long*end_col)
+{
+      if (*start_line <= 0 || *start_col <= 0
+	  || *end_line <= 0 || *end_col <= 0
+	  || *start_line > *end_line
+	  || (*start_line == *end_line && *start_col > *end_col)) {
+	    *start_line = *start_col = *end_line = *end_col = 0;
+	    return 0;
+      }
+      return 1;
+}
+
 static int deferred_assert_coord_(ivl_expr_t expr, long*value)
 {
       *value = -1;
@@ -6948,19 +6961,13 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
       long kind = -1;
       long start_line = -1, start_col = -1;
       long end_line = -1, end_col = -1;
-      int coords_ok = parm_count > 8
+      int have_range = parm_count > 8
             && deferred_assert_coord_(ivl_stmt_parm(net, 5), &start_line)
             && deferred_assert_coord_(ivl_stmt_parm(net, 6), &start_col)
             && deferred_assert_coord_(ivl_stmt_parm(net, 7), &end_line)
             && deferred_assert_coord_(ivl_stmt_parm(net, 8), &end_col);
-      int have_range = coords_ok && start_line > 0 && start_col > 0
-            && end_line > 0 && end_col > 0;
-      int no_range = coords_ok && start_line == 0 && start_col == 0
-            && end_line == 0 && end_col == 0;
-      if (have_range
-          && (start_line > end_line
-              || (start_line == end_line && start_col > end_col)))
-            coords_ok = 0;
+      have_range = normalize_assertion_range_(&start_line, &start_col,
+					      &end_line, &end_col);
 
       if (mode_expr && ivl_expr_type(mode_expr) == IVL_EX_NUMBER
           && number_is_immediate(mode_expr, 32, 0)
@@ -7007,7 +7014,7 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
 
       if ((mode != 0 && mode != 1) || source_id <= 0
 	  || kind < 0 || (result != 0 && result != 1 && result != 2)
-	  || (!have_range && !no_range) || !sscope) {
+	  || !sscope) {
             fprintf(stderr,
                     "%s:%u: error: malformed internal "
                     "%s marker; expected a marker-consistent "
@@ -7195,8 +7202,8 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	    end_col = get_number_immediate(end_col_expr);
 	    if (start_line < 0 || start_col < 0 || end_line < 0 || end_col < 0)
 		  goto malformed;
-	    if (!start_line || !start_col || !end_line || !end_col)
-		  start_line = start_col = end_line = end_col = 0;
+	    normalize_assertion_range_(&start_line, &start_col,
+				 &end_line, &end_col);
       }
       source_id = get_number_immediate(source_expr);
       assertion_kind = get_number_immediate(kind_expr);

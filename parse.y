@@ -3979,9 +3979,10 @@ assignment_pattern_named_list
      implements it in a LALR way. */
 block_identifier_opt /* */
   : IDENTIFIER ':'
-      { pform_sva_set_assertion_label($1, @1.first_line, @1.first_col);
+      { pform_sva_set_assertion_label($1, @1.first_line, @1.first_col,
+				      @1.text);
 	pform_sva_push_immediate_assertion_context($1, @1.first_line,
-						   @1.first_col);
+						   @1.first_col, @1.text);
 	$$ = $1; }
   |
       { pform_sva_set_assertion_label(0, 0, 0);

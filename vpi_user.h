@@ -1410,7 +1410,7 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
  */
 
 // Increment the version number any time vpip_routines_s is changed.
-static const PLI_UINT32 vpip_routines_version = 25;
+static const PLI_UINT32 vpip_routines_version = 26;
 
 typedef struct {
     vpiHandle   (*register_cb)(p_cb_data);

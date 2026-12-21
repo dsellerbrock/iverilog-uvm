@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4544_assertion_range_fallback.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4544_assertion_range_fallback"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

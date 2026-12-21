@@ -8901,7 +8901,23 @@ static unsigned deferred_assertion_source_id_ = 0;
  * before queueing the report and snapshots their typed stack values. */
 static bool sva_immediate_assertion_label_(std::string&name,
 					   int&start_line, int&start_col,
+					   const char*&start_file,
 					   const struct vlltype&loc);
+
+/* IEEE 1800-2017/2023 39.3.2: a source range is optional. Keep it only
+ * when all four coordinates are positive, ordered and in one source file. */
+static void sva_normalize_assertion_range_(const char*start_file,
+					   const char*end_file,
+					   int&start_line, int&start_col,
+					   int&end_line, int&end_col)
+{
+      if (!start_file || !end_file || strcmp(start_file, end_file) != 0
+	  || start_line <= 0 || start_col <= 0
+	  || end_line <= 0 || end_col <= 0
+	  || start_line > end_line
+	  || (start_line == end_line && start_col > end_col))
+	    start_line = start_col = end_line = end_col = 0;
+}
 
 static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
 					    bool is_final,
@@ -9155,10 +9171,13 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
 
       std::string assertion_name;
       int start_line = 0, start_col = 0;
+      const char*start_file = 0;
       sva_immediate_assertion_label_(assertion_name, start_line, start_col,
-				     loc);
+				     start_file, loc);
       int end_line = end_loc.last_line;
       int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
@@ -9202,10 +9221,13 @@ Statement* pform_make_deferred_cover(const struct vlltype&loc,
 
       std::string assertion_name;
       int start_line = 0, start_col = 0;
+      const char*start_file = 0;
       sva_immediate_assertion_label_(assertion_name, start_line, start_col,
-				     loc);
+				     start_file, loc);
       int end_line = end_loc.last_line;
       int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
@@ -20507,25 +20529,29 @@ static perm_string sva_active_assertion_label_;
 static perm_string sva_parser_assertion_label_;
 static int sva_parser_assertion_label_line_ = 0;
 static int sva_parser_assertion_label_col_ = 0;
+static const char*sva_parser_assertion_label_file_ = 0;
 static unsigned sva_assertion_label_depth_ = 0;
 
 struct sva_immediate_assertion_context_t {
       bool has_label = false;
       int line = 0;
       int column = 0;
+      const char*file = 0;
       std::string name;
 };
 static std::vector<sva_immediate_assertion_context_t>
       sva_immediate_assertion_contexts_;
 
 void pform_sva_push_immediate_assertion_context(const char*label,
-						int line, int column)
+						int line, int column,
+						const char*file)
 {
       sva_immediate_assertion_context_t ctx;
       if (label && *label) {
 	    ctx.has_label = true;
 	    ctx.line = line;
 	    ctx.column = column;
+	    ctx.file = file;
 	    ctx.name = label;
       }
       sva_immediate_assertion_contexts_.push_back(std::move(ctx));
@@ -20708,6 +20734,7 @@ sva_immediate_assertion_context_(void)
 
 static bool sva_immediate_assertion_label_(std::string&name,
 					   int&start_line, int&start_col,
+					   const char*&start_file,
 					   const struct vlltype&loc)
 {
       const sva_immediate_assertion_context_t*ctx =
@@ -20717,20 +20744,24 @@ static bool sva_immediate_assertion_label_(std::string&name,
 		  name = ctx->name;
 		  start_line = ctx->line;
 		  start_col = ctx->column;
+		  start_file = ctx->file;
 		  return true;
 	    }
 	    start_line = loc.first_line;
 	    start_col = loc.first_col;
+	    start_file = loc.text;
 	    return false;
       }
       if (!sva_parser_assertion_label_.nil()) {
 	    name = sva_parser_assertion_label_.str();
 	    start_line = sva_parser_assertion_label_line_;
 	    start_col = sva_parser_assertion_label_col_;
+	    start_file = sva_parser_assertion_label_file_;
 	    return true;
       }
       start_line = loc.first_line;
       start_col = loc.first_col;
+      start_file = loc.text;
       return false;
 }
 
@@ -20747,13 +20778,18 @@ Statement* pform_make_immediate_cover(const struct vlltype&loc,
 	   assertion is. */
       std::string cover_name;
       int start_line = 0, start_col = 0;
+      const char*start_file = 0;
       if (!sva_immediate_assertion_label_(cover_name, start_line, start_col,
-					  loc))
+					  start_file, loc))
 	    cover_name = nbuf;
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
       pform_register_immediate_assertion_(loc, id, 2, cover_name,
 					  start_line, start_col,
-					  end_loc.last_line, end_loc.last_col);
+					  end_line, end_col);
 
       auto report = [loc,id](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
@@ -20898,17 +20934,22 @@ Statement* pform_make_immediate_assertion(const struct vlltype&loc,
 
       std::string assertion_name;
       int start_line = 0, start_col = 0;
+      const char*start_file = 0;
       if (!sva_immediate_assertion_label_(assertion_name, start_line,
-					  start_col, loc))
+					  start_col, start_file, loc))
 	    {
 	      char nbuf[64];
 	      snprintf(nbuf, sizeof nbuf, "assert_L%d_%u", loc.first_line, id);
 	      assertion_name = nbuf;
 	    }
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
       pform_register_immediate_assertion_(loc, id, assertion_kind,
 					  assertion_name, start_line, start_col,
-					  end_loc.last_line, end_loc.last_col);
+					  end_line, end_col);
 
       auto report = [loc,id,expr](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
@@ -40473,12 +40514,14 @@ static bool sva_named_prop_retry_active_ = false;
    attach block_identifier_opt. The grammar stages that label before parsing
    the statement; this active scope keeps it across recursive named-property
    lowering and lets procedural clock inference retain it. */
-void pform_sva_set_assertion_label(const char*label, int line, int column)
+void pform_sva_set_assertion_label(const char*label, int line, int column,
+				   const char*file)
 {
       sva_parser_assertion_label_ = label ? lex_strings.make(label)
 					 : perm_string();
       sva_parser_assertion_label_line_ = label ? line : 0;
       sva_parser_assertion_label_col_ = label ? column : 0;
+      sva_parser_assertion_label_file_ = label ? file : 0;
 }
 
 void pform_sva_clear_assertion_label(void)
@@ -40486,6 +40529,7 @@ void pform_sva_clear_assertion_label(void)
       sva_parser_assertion_label_ = perm_string();
       sva_parser_assertion_label_line_ = 0;
       sva_parser_assertion_label_col_ = 0;
+      sva_parser_assertion_label_file_ = 0;
 }
 
 class sva_assertion_label_scope_t {

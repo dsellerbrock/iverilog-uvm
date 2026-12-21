@@ -478,7 +478,7 @@ static PLI_INT32 sva_immediate_cover_register_calltf(
 			}
 		  }
 	    }
-	    vpi_free_object(argv);
+	    if (a) vpi_free_object(argv);
       }
       vpip_register_immediate_cover(id, nbuf, fbuf, line,
 				    start_line, start_col, end_line, end_col,

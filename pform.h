@@ -417,12 +417,14 @@ extern void pform_sva_destroy_property(sva_property_t*prop);
 /* Preserve an optional source label while the assertion statement itself
    reduces. The enclosing grammar item owns the label token. */
 extern void pform_sva_set_assertion_label(const char*label,
-						  int line = 0, int column = 0);
+						  int line = 0, int column = 0,
+						  const char*file = 0);
 extern void pform_sva_clear_assertion_label(void);
 /* Save the label that applies to a simple immediate assertion before its
    statement (and any nested action statements) reduces. */
 extern void pform_sva_push_immediate_assertion_context(const char*label,
-						       int line, int column);
+						       int line, int column,
+						       const char*file = 0);
 extern void pform_sva_pop_immediate_assertion_context(void);
 /* Apply the optional clock/disable prefix of a property_spec without
    discarding a clock already carried by an embedded named sequence. */
