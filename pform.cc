@@ -6436,7 +6436,7 @@ void pform_find_bind_module_mentions(map<perm_string,bool>&mentions)
 	// unrelated extra root before owner activation runs.
       for (list<pending_bind_t>::const_iterator bind = pending_binds.begin()
 		 ; bind != pending_binds.end() ; ++bind) {
-	    if (bind->uses_module_type
+	    if ((bind->uses_module_type || !bind->applied)
 		&& pform_modules.find(bind->type) != pform_modules.end())
 		  mentions[bind->type] = true;
       }
