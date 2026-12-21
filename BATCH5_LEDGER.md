@@ -1,6 +1,6 @@
 # Batch 5: Freebuff compiler fixes
 
-Progress: **0 of 50 verified**.
+Progress: **1 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -8,10 +8,14 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | # | Issue | Commit | Title | Status |
 |---|-------|--------|-------|--------|
+| 1 | #3889 | ef9b5f874 | Preserve fixed-array associative property layout in %p | verified: new paired -g2017/-g2023 legacy and JSON regression `issue3889_fixed_prop_layout` fails on parent and passes on the fix; nearby legacy and JSON `issue3185_signed_queue`, `issue3888_fixed_array_map_p`, and `issue3890_class_fixed_assoc_p` pass; Fast Linux green on `ef9b5f874` |
 
 ## Skipped
 - None yet.
 
+## Fixes
+- Fixes #3889
+
 ## Main health
 
-- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` is in progress.
+- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` is still in progress; Fast Linux runs only on pull requests and has no check on main.
