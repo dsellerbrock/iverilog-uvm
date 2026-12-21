@@ -70,6 +70,13 @@ class NetRelease;
 class NetScope;
 class NetEvProbe;
 class NetExpr;
+class PEEvent;
+struct clocking_event_term_t {
+      int edge;
+      bool named;
+      NetExpr*expr;
+      NetExpr*guard;
+};
 class NetEAccess;
 class NetEConstEnum;
 class NetESignal;
@@ -1532,6 +1539,23 @@ class NetScope : public Definitions, public Attrib {
 	{ return cb_idx < clocking_decls_.size()
 			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
 		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+      const char*clocking_decl_key(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].name.str() : 0; }
+      const std::vector<PEEvent*>*clocking_decl_event_pform_terms(
+			unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? &clocking_decls_[cb_idx].event_terms : 0; }
+      void set_clocking_event_terms(unsigned cb_idx,
+				    std::vector<clocking_event_term_t>*terms);
+      unsigned clocking_event_term_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_event_terms_.size()
+		  ? clocking_event_terms_[cb_idx].size() : 0; }
+      const clocking_event_term_t*clocking_event_term(unsigned cb_idx,
+						      unsigned term_idx) const
+	{ return cb_idx < clocking_event_terms_.size()
+			&& term_idx < clocking_event_terms_[cb_idx].size()
+		  ? &clocking_event_terms_[cb_idx][term_idx] : 0; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -2308,6 +2332,7 @@ class NetScope : public Definitions, public Attrib {
       std::vector<perm_string> property_decls_;
       std::vector<std::vector<perm_string> > property_decl_formals_;
       std::vector<clocking_decl_t> clocking_decls_;
+      std::vector<std::vector<clocking_event_term_t> > clocking_event_terms_;
 
       std::map<perm_string,typedef_t*>typedefs_;
       std::map<perm_string,ivl_type_t>typedef_types_;

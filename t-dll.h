@@ -976,6 +976,13 @@ struct ivl_class_base_param_s {
       bool by_name;
 };
 
+struct ivl_clocking_event_term_s {
+      int edge;
+      bool named;
+      ivl_expr_t expr;
+      ivl_expr_t guard;
+};
+
 struct ivl_scope_aux_s {
       std::vector<ivl_type_t>*classes;
       std::vector<ivl_enumtype_t>*enumerations_;
@@ -992,6 +999,7 @@ struct ivl_scope_aux_s {
       std::vector<ivl_expr_t>*class_chain_args;
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
+      std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;
       ivl_scope_objects_s*objects_;
       ivl_scope_proc_s*proc_;
       struct ivl_attribute_s*attr;

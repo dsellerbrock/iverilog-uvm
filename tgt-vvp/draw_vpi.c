@@ -634,7 +634,8 @@ static void vpi_force_func_label_note_(ivl_expr_t expr)
 
 /* Emit a VPI expression and its value thunk. Alias operands supply their
    source relationships separately from the flattened value expression. */
-static char* draw_lazy_expr_record_(ivl_expr_t expr, int type, int op_type,
+static char* draw_lazy_expr_record_(ivl_expr_t expr, ivl_expr_t eval_expr,
+                                    int type, int op_type, unsigned width,
                                     char kind, const char*text, size_t len,
                                     unsigned nops, char*const*ops, int alias)
 {
@@ -643,7 +644,7 @@ static char* draw_lazy_expr_record_(ivl_expr_t expr, int type, int op_type,
       unsigned thunk = local_count++, skip = local_count++;
       fprintf(vvp_out, "XE_%u %s %d, %d, %u, \"%c\", T_%u.%u, \"",
               label, alias ? ".vpi_alias_expr" : ".vpi_expr",
-              type, op_type, ivl_expr_width(expr), kind,
+              type, op_type, width, kind,
               thread_count, thunk);
       for (idx = 0; idx < len; idx += 1) {
             if (text[idx] == '"' || text[idx] == '\\')
@@ -658,16 +659,21 @@ static char* draw_lazy_expr_record_(ivl_expr_t expr, int type, int op_type,
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, thunk);
       switch (kind) {
           case 'r':
-            draw_eval_real(expr);
+            if (eval_expr) draw_eval_real(eval_expr);
+            else fprintf(vvp_out, "    %%pushr 0.0;\n");
             break;
           case 'S':
-            draw_eval_string(expr);
+            if (eval_expr) draw_eval_string(eval_expr);
+            else fprintf(vvp_out, "    %%pushs \"\";\n");
             break;
           case 'o':
-            draw_eval_object(expr);
+            if (eval_expr) draw_eval_object(eval_expr);
+            else fprintf(vvp_out, "    %%pushi/obj 0;\n");
             break;
           default:
-            draw_eval_vec4(expr);
+            if (eval_expr) draw_eval_vec4(eval_expr);
+            else fprintf(vvp_out, "    %%pushi/vec4 0, 0, %u;\n",
+                         width ? width : 1);
             break;
       }
       fprintf(vvp_out, "    %%end;\n");
@@ -895,7 +901,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 
       int saved_ref_mode = vpi_force_rhs_ref_mode_;
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
-      char*result = draw_lazy_expr_record_(expr, type, op_type, kind,
+      char*result = draw_lazy_expr_record_(expr, expr, type, op_type,
+                                            ivl_expr_width(expr), kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
       vpi_force_rhs_ref_mode_ = saved_ref_mode;
@@ -913,6 +920,148 @@ static char* draw_lazy_expr_(ivl_expr_t expr)
 char* draw_vpi_lazy_expr(ivl_expr_t expr)
 {
       return draw_lazy_expr_(expr);
+}
+
+/* The decompiled source text of an event operand, for the synthetic
+   operation records below. */
+static char* event_operand_text_(ivl_expr_t expr)
+{
+      struct lazy_text_ text = {0, 0, 0};
+      if (!expr || !lazy_decompile_(expr, &text, LAZY_ARGUMENT)) {
+	    free(text.buf);
+	    return strdup("expr");
+      }
+      return text.buf;
+}
+
+static char* draw_event_op_(ivl_expr_t meta_expr, ivl_expr_t eval_expr,
+			    int op_type, const char*text,
+			    unsigned nops, char*const*ops)
+{
+      char kind = eval_expr ? lazy_value_kind_(eval_expr) : 0;
+      if (kind != 'r' && kind != 's' && kind != 'o') kind = 'v';
+      return draw_lazy_expr_record_(meta_expr, eval_expr, vpiOperation,
+				    op_type, 1, kind, text ? text : "",
+				    text ? strlen(text) : 0, nops, ops, 0);
+}
+
+static char* draw_event_edge_op_(ivl_expr_t expr, int op_type,
+				 const char*opname, const char*operand)
+{
+      char*optext = event_operand_text_(expr);
+      size_t len = strlen(opname) + strlen(optext) + 2;
+      char*text = malloc(len);
+      snprintf(text, len, "%s %s", opname, optext);
+      char*ops[1];
+      ops[0] = (char*)operand;
+      char*result = draw_event_op_(expr, expr, op_type, text, 1, ops);
+      free(text);
+      free(optext);
+      return result;
+}
+
+/* Emit the complete VPI condition graph of clocking block CB_IDX in SCOPE.
+   Terms are kept in source order; explicit edge is the union of posedge and
+   negedge, guards wrap their own term, and alternatives are an event-or.
+   Returns the condition handle label, or nil when a term cannot be
+   described. Ordinary expressions go through draw_vpi_lazy_expr; named
+   events keep the E_<event> label path. */
+char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
+{
+      unsigned count = ivl_scope_clocking_decl_event_count(scope, cb_idx);
+      if (count == 0) return 0;
+      char**terms = calloc(count, sizeof *terms);
+      ivl_expr_t*evals = calloc(count, sizeof *evals);
+      unsigned idx;
+      char*result = 0;
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    int edge = ivl_scope_clocking_decl_event_edge(scope, cb_idx, idx);
+	    int named = ivl_scope_clocking_decl_event_named(scope, cb_idx, idx);
+	    ivl_expr_t expr =
+		  ivl_scope_clocking_decl_event_expr(scope, cb_idx, idx);
+	    ivl_expr_t guard =
+		  ivl_scope_clocking_decl_event_guard(scope, cb_idx, idx);
+	    char*term = 0;
+	    ivl_expr_t eval = 0;
+	    if (named) {
+		  if (!expr || ivl_expr_type(expr) != IVL_EX_EVENT) goto cleanup;
+		  char buffer[64];
+		  snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(expr));
+		  term = strdup(buffer);
+	    } else {
+		  if (!expr) goto cleanup;
+		  char*operand = draw_vpi_lazy_expr(expr);
+		  if (!operand) goto cleanup;
+		  if (edge == 1 || edge == 2) {
+			term = draw_event_edge_op_(expr,
+			      edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
+			      edge == 1 ? "posedge" : "negedge", operand);
+			if (term) eval = expr;
+		  } else if (edge == 3) {
+			char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
+						       "posedge", operand);
+			char*neg = draw_event_edge_op_(expr, vpiNegedgeOp,
+						       "negedge", operand);
+			if (pos && neg) {
+			      char*ops[2] = {pos, neg};
+			      term = draw_event_op_(expr, expr,
+						    vpiEventOrOp, "event or", 2, ops);
+			      if (term) eval = expr;
+			}
+			free(pos);
+			free(neg);
+		  } else {
+			term = operand;
+			operand = 0;
+			eval = expr;
+		  }
+		  free(operand);
+		  if (!term) goto cleanup;
+	    }
+	    if (guard) {
+		  char*gh = draw_vpi_lazy_expr(guard);
+		  if (!gh) {
+			free(term);
+			goto cleanup;
+		  }
+		  ivl_expr_t meta = named ? guard : expr;
+		  ivl_expr_t gev = guard;
+		  char*ops[2] = {term, gh};
+		  char*wrapped = draw_event_op_(meta, gev, vpiIffOp,
+						"iff", 2, ops);
+		  free(term);
+		  free(gh);
+		  if (!wrapped) goto cleanup;
+		  term = wrapped;
+		  eval = gev;
+	    }
+	    terms[idx] = term;
+	    evals[idx] = eval;
+      }
+      if (count == 1) {
+	    result = terms[0];
+	    terms[0] = 0;
+      } else {
+	    ivl_expr_t eval = 0;
+	    for (idx = 0 ; idx < count ; idx += 1)
+		  if (evals[idx]) {
+			eval = evals[idx];
+			break;
+		  }
+	    result = draw_event_op_(eval, eval, vpiEventOrOp,
+				    "event or", count, terms);
+	    if (result) {
+		  for (idx = 0 ; idx < count ; idx += 1) {
+			free(terms[idx]);
+			terms[idx] = 0;
+		  }
+	    }
+      }
+cleanup:
+      for (idx = 0 ; idx < count ; idx += 1) free(terms[idx]);
+      free(terms);
+      free(evals);
+      return result;
 }
 
 char* draw_vpi_force_rhs(ivl_expr_t expr)
@@ -1135,10 +1284,11 @@ static char* draw_alias_operand_(ivl_alias_operand_t operand,
                   free(ops);
                   return 0;
             }
-            char*label = draw_lazy_expr_record_(value, vpiOperation,
-                  pattern ? ALIAS_vpiAssignmentPatternOp : vpiConcatOp,
-                  lazy_value_kind_(value), text->buf + start,
-                  text->len - start, children, ops, 1);
+            char*label = draw_lazy_expr_record_(value, value,
+                  vpiOperation, pattern ? ALIAS_vpiAssignmentPatternOp
+                                        : vpiConcatOp,
+                  ivl_expr_width(value), lazy_value_kind_(value),
+                  text->buf + start, text->len - start, children, ops, 1);
             for (unsigned i = 0; i < children; ++i) free(ops[i]);
             free(ops);
             return label;
@@ -1217,7 +1367,8 @@ static char* draw_alias_operand_(ivl_alias_operand_t operand,
                         : sel.type == IVL_ALIAS_INDEXED_UP ? vpiPosIndexed
                                                           : vpiNegIndexed;
                   char*result = draw_lazy_expr_record_(
-                        value, type, op_type, lazy_value_kind_(value),
+                        value, value, type, op_type, ivl_expr_width(value),
+                        lazy_value_kind_(value),
                         text->buf + start, text->len - start, 3, ops, 1);
                   free(ops[1]);
                   free(ops[2]);
@@ -1268,7 +1419,8 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       unsigned nports = ivl_scope_type(scope) == IVL_SCT_MODULE
 	    ? ivl_scope_mod_module_ports(scope) : 0;
       int any = chain_argc || base_params || ivl_scope_contassigns(scope)
-	    || ivl_scope_alias_stmts(scope) || ivl_scope_defparams(scope);
+	    || ivl_scope_alias_stmts(scope) || ivl_scope_defparams(scope)
+	    || ivl_scope_clocking_decl_count(scope);
 
       for (idx = 0; !any && idx < ivl_scope_params(scope); idx += 1)
 	    any = ivl_parameter_default_expr(ivl_scope_param(scope, idx)) != 0;
@@ -1297,6 +1449,14 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       if (!any) return;
       thread_count = static_thunk_count_++;
       local_count = 0;
+      for (idx = 0; idx < ivl_scope_clocking_decl_count(scope); idx += 1) {
+	char*event_cond = draw_vpi_clocking_event(scope, idx);
+	if (event_cond) {
+	  fprintf(vvp_out, " .vpi_clocking_event C_%p_%u, %s;\n",
+		  scope, idx, event_cond);
+	  free(event_cond);
+	}
+      }
       for (idx = 0; idx < base_params; idx += 1) {
 	    ivl_expr_t rhs;
 	    int by_name;

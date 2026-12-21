@@ -3225,6 +3225,67 @@ extern "C" const char* ivl_scope_clocking_decl_sequence_name(
       return net->net_->clocking_decl_sequence_name(cb_idx, seq_idx);
 }
 
+static const ivl_clocking_event_term_s*clocking_event_term_(
+      ivl_scope_t net, unsigned cb_idx, unsigned term_idx)
+{
+      if (!net || !net->net_ || cb_idx >= net->net_->clocking_decl_count())
+	    return 0;
+      ivl_scope_aux_s*aux = net->aux_;
+      if (!aux || !aux->clocking_event_terms
+	  || cb_idx >= aux->clocking_event_terms->size()
+	  || term_idx >= (*aux->clocking_event_terms)[cb_idx].size())
+	    return 0;
+      return &(*aux->clocking_event_terms)[cb_idx][term_idx];
+}
+
+extern "C" unsigned ivl_scope_clocking_decl_event_count(ivl_scope_t net,
+							unsigned cb_idx)
+{
+      assert(net && net->net_);
+      if (cb_idx >= net->net_->clocking_decl_count()) return 0;
+      ivl_scope_aux_s*aux = net->aux_;
+      if (!aux || !aux->clocking_event_terms
+	  || cb_idx >= aux->clocking_event_terms->size())
+	    return 0;
+      return (*aux->clocking_event_terms)[cb_idx].size();
+}
+
+extern "C" int ivl_scope_clocking_decl_event_edge(ivl_scope_t net,
+						  unsigned cb_idx,
+						  unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    clocking_event_term_(net, cb_idx, term_idx);
+      return t ? t->edge : 0;
+}
+
+extern "C" int ivl_scope_clocking_decl_event_named(ivl_scope_t net,
+						   unsigned cb_idx,
+						   unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    clocking_event_term_(net, cb_idx, term_idx);
+      return t && t->named ? 1 : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_clocking_decl_event_expr(ivl_scope_t net,
+						  unsigned cb_idx,
+						  unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    clocking_event_term_(net, cb_idx, term_idx);
+      return t ? t->expr : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_clocking_decl_event_guard(ivl_scope_t net,
+						   unsigned cb_idx,
+						   unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    clocking_event_term_(net, cb_idx, term_idx);
+      return t ? t->guard : 0;
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);

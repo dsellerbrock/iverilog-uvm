@@ -220,6 +220,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_property_formal_decl" { return K_VPI_PROPERTY_FORMAL_DECL; }
 ".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
 ".vpi_clocking_props" { return K_VPI_CLOCKING_PROPS; }
+".vpi_clocking_event" { return K_VPI_CLOCKING_EVENT; }
 ".vpi_clocking_property_decl" { return K_VPI_CLOCKING_PROPERTY_DECL; }
 ".vpi_clocking_io_decl" { return K_VPI_CLOCKING_IO_DECL; }
 ".typedef" { return K_TYPEDEF; }

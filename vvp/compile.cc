@@ -2399,6 +2399,12 @@ void compile_vpi_symbol(const char*label, vpiHandle obj)
       sym_set_value(sym_vpi, label, val);
 }
 
+vpiHandle compile_vpi_symbol_lookup(const char*label)
+{
+      symbol_value_t val = sym_get_value(sym_vpi, label);
+      return static_cast<vpiHandle>(val.ptr);
+}
+
 /*
  * Initialize the compiler by allocation empty symbol tables and
  * initializing the various address spaces.

@@ -125,6 +125,9 @@ EXTERN_C_START
 #define vpiClockingBlock    650
 #define vpiClockingIODecl   651
 #define vpiClockingEvent    690
+/* IEEE 1800-2017/2023 Annex M operation code for an event-expression iff
+   guard (used by the clocking block event control graph). */
+#define vpiIffOp            68
 #define vpiInputSkew        706
 #define vpiOutputSkew       707
 #define vpiInputEdge        651

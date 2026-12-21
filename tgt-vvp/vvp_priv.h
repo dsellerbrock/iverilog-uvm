@@ -207,6 +207,7 @@ extern void draw_vpi_func_call(ivl_expr_t expr);
 /* A VPI argument handle for EXPR (a label, a constant or a lazily
    evaluated .vpi_expr record), or nil when it cannot be described. */
 extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
+char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx);
 extern char* draw_vpi_force_rhs(ivl_expr_t expr);
 extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
 extern int vpi_stmt_conditions_flag;

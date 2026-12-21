@@ -2197,6 +2197,25 @@ class __vpiClockingSkew : public __vpiHandle {
       __vpiScope*scope_;
 };
 
+class __vpiClockingEvent : public __vpiHandle {
+    public:
+      __vpiClockingEvent(vpiHandle parent, __vpiScope*scope,
+			 vpiHandle condition)
+      : parent_(parent), scope_(scope), condition_(condition) { }
+      int get_type_code(void) const override { return vpiEventControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    if (code == vpiCondition) return condition_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+      vpiHandle condition_;
+};
+
 class __vpiClockingBlock : public __vpiHandle {
     public:
       __vpiClockingBlock(__vpiScope*scope, const char*name, bool named)
@@ -2259,6 +2278,8 @@ class __vpiClockingBlock : public __vpiHandle {
       bool is_named() const { return named_; }
       void set_edges(int input_edge, int output_edge)
       { input_edge_ = input_edge; output_edge_ = output_edge; }
+      vpiHandle clocking_event() const { return event_handle_; }
+      void set_clocking_event(vpiHandle event) { event_handle_ = event; }
     private:
       static int edge_value_(int edge)
       {
@@ -2269,18 +2290,14 @@ class __vpiClockingBlock : public __vpiHandle {
       }
       vpiHandle clocking_event_()
       {
-	    if (!named_ || !name_ || !*name_ || !scope_) return 0;
-	    std::string path = scope_->vpi_get_str(vpiFullName);
-	    if (!path.empty()) path += ".";
-	    path += "_ivl_cbtrig$";
-	    path += name_;
-	    return vpi_handle_by_name(path.c_str(), 0);
+	    return event_handle_;
       }
       __vpiScope*scope_;
       const char*name_;
       bool named_;
       int input_edge_ = 0;
       int output_edge_ = 0;
+      vpiHandle event_handle_ = nullptr;
       vpiHandle input_skew_ = nullptr;
       vpiHandle output_skew_ = nullptr;
       std::vector<vpiHandle> io_decls_;
@@ -2346,6 +2363,23 @@ void compile_clocking_decl(char*label, int named, char*name)
       if (label) compile_vpi_symbol(label, block);
       free(label);
       delete[] name;
+}
+
+void compile_clocking_event(char*parent_label, char*condition_label)
+{
+      vpiHandle parent = compile_vpi_symbol_lookup(parent_label);
+      vpiHandle condition = compile_vpi_symbol_lookup(condition_label);
+      __vpiClockingBlock*block = dynamic_cast<__vpiClockingBlock*>(parent);
+      if (!block || !condition || block->clocking_event()) {
+	    fprintf(stderr, "%s:%u: vvp: invalid clocking event record for %s\n",
+		    yypath, yyline, parent_label ? parent_label : "");
+	    compile_errors += 1;
+      } else {
+	    block->set_clocking_event(new __vpiClockingEvent(
+		  block, block->owning_scope(), condition));
+      }
+      free(parent_label);
+      free(condition_label);
 }
 
 void compile_clocking_props(int input_edge, int output_edge)

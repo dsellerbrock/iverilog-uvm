@@ -9512,11 +9512,16 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	/* Record the declaration on its lexical owner for VPI (14.3, 37.46).
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
+      std::vector<PEEvent*> event_terms;
+      if (event) {
+	    for (PEEvent*term : event->event_expressions())
+		  if (term) event_terms.push_back(term);
+      }
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = gowner;
       }
 

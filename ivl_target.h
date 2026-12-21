@@ -2295,6 +2295,24 @@ extern unsigned        ivl_scope_clocking_decl_sequence_count(ivl_scope_t net,
 extern const char*     ivl_scope_clocking_decl_sequence_name(ivl_scope_t net,
 							 unsigned cb_idx,
 							 unsigned seq_idx);
+/* The source event control of a clocking block (IEEE 1800-2017 14.3/14.10
+   and 37.46, 1800-2023 37.48). Terms are in source order; edge is 0 for a
+   value-change term, 1 for posedge, 2 for negedge, and 3 for explicit edge.
+   A named event has named != 0 and expr is its IVL_EX_EVENT expression. */
+extern unsigned        ivl_scope_clocking_decl_event_count(ivl_scope_t net,
+							   unsigned cb_idx);
+extern int             ivl_scope_clocking_decl_event_edge(ivl_scope_t net,
+							  unsigned cb_idx,
+							  unsigned term_idx);
+extern int             ivl_scope_clocking_decl_event_named(ivl_scope_t net,
+							   unsigned cb_idx,
+							   unsigned term_idx);
+extern ivl_expr_t      ivl_scope_clocking_decl_event_expr(ivl_scope_t net,
+							  unsigned cb_idx,
+							  unsigned term_idx);
+extern ivl_expr_t      ivl_scope_clocking_decl_event_guard(ivl_scope_t net,
+							   unsigned cb_idx,
+							   unsigned term_idx);
 
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);

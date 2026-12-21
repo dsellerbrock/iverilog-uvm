@@ -77,6 +77,7 @@ struct clocking_decl_t {
       std::vector<perm_string> sequence_decls;
       int input_edge;
       int output_edge;
+      std::vector<PEEvent*> event_terms;
 };
 
 class LexicalScope {

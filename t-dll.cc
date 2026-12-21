@@ -1507,6 +1507,38 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    }
 	    scope->ensure_aux_()->port_ifaces = list;
       }
+      if (unsigned cb_count = net->clocking_decl_count()) {
+	    std::vector<std::vector<ivl_clocking_event_term_s> >*all =
+		  new std::vector<std::vector<ivl_clocking_event_term_s> >(cb_count);
+	    for (unsigned cb_idx = 0 ; cb_idx < cb_count ; cb_idx += 1) {
+		  for (unsigned term_idx = 0
+			   ; term_idx < net->clocking_event_term_count(cb_idx)
+			   ; term_idx += 1) {
+			const clocking_event_term_t*src =
+			      net->clocking_event_term(cb_idx, term_idx);
+			if (!src) continue;
+			ivl_clocking_event_term_s dst;
+			dst.edge = src->edge;
+			dst.named = src->named;
+			dst.expr = 0;
+			dst.guard = 0;
+			if (src->expr) {
+			      assert(expr_ == 0);
+			      src->expr->expr_scan(this);
+			      dst.expr = expr_;
+			      expr_ = 0;
+			}
+			if (src->guard) {
+			      assert(expr_ == 0);
+			      src->guard->expr_scan(this);
+			      dst.guard = expr_;
+			      expr_ = 0;
+			}
+			(*all)[cb_idx].push_back(dst);
+		  }
+		  scope->ensure_aux_()->clocking_event_terms = all;
+	    }
+      }
       for (unsigned idx = 0; idx < scope->child_count_; idx += 1)
 	    make_scope_contassigns_(scope->child[idx]);
 }

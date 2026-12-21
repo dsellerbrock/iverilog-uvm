@@ -298,8 +298,19 @@ void NetScope::add_class_method(perm_string name, bool is_task, bool is_static)
 
 void NetScope::add_clocking_decls(const std::vector<clocking_decl_t>*decls)
 {
-      if (!decls->empty())
+      if (!decls->empty()) {
 	    clocking_decls_ = *decls;
+	    clocking_event_terms_.resize(clocking_decls_.size());
+      }
+}
+
+void NetScope::set_clocking_event_terms(unsigned cb_idx,
+					std::vector<clocking_event_term_t>*terms)
+{
+      if (cb_idx >= clocking_decls_.size()) return;
+      if (clocking_event_terms_.size() < clocking_decls_.size())
+	    clocking_event_terms_.resize(clocking_decls_.size());
+      clocking_event_terms_[cb_idx] = *terms;
 }
 
 NetScope*NetScope::find_import(const Design*des, perm_string name)

@@ -408,12 +408,14 @@ extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
 extern void compile_clocking_decl(char*label, int named, char*name);
+extern void compile_clocking_event(char*parent_label, char*condition_label);
 extern void compile_clocking_props(int input_edge, int output_edge);
 extern void compile_clocking_property_decl(char*name);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);
+extern vpiHandle compile_vpi_symbol_lookup(const char*label);
 extern void compile_vpi_lookup(vpiHandle *objref, char*label);
 
 /* The .tchk timing-check record (IEEE 1800-2023 37.40): the object, then

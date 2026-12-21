@@ -38719,6 +38719,77 @@ static NetExpr* select_clocking_input_(Design*des, NetScope*scope,
       return result;
 }
 
+/* Bind each declared clocking-block event term in the owning elaborated
+   scope (IEEE 1800-2017 14.3/37.46, 1800-2023 37.48). The generated
+   _ivl_cbtrig$ event fires in Observed and cannot describe this source. */
+static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
+{
+      for (unsigned cb_idx = 0 ; cb_idx < scope->clocking_decl_count()
+		 ; cb_idx += 1) {
+	const std::vector<PEEvent*>*pterms =
+	      scope->clocking_decl_event_pform_terms(cb_idx);
+	if (!pterms || pterms->empty()) continue;
+	std::vector<clocking_event_term_t> terms;
+	for (PEEvent*pe : *pterms) {
+	      if (!pe || !pe->expr()) continue;
+	      prepared_event_leaf_t leaf;
+	      unsigned prepare_errors_before = des->errors;
+	      prepare_event_leaf_(des, scope, *pe, pe, leaf);
+	      if (des->errors != prepare_errors_before) break;
+	      clocking_event_term_t term;
+	      term.edge = 0;
+	      term.named = false;
+	      term.expr = nullptr;
+	      term.guard = nullptr;
+	      if (pe->type() == PEEvent::POSEDGE)
+		    term.edge = 1;
+	      else if (pe->type() == PEEvent::NEGEDGE)
+		    term.edge = 2;
+	      else if (pe->type() == PEEvent::EDGE
+		       || pe->type() == PEEvent::POSITIVE)
+		    term.edge = 3;
+	      if (leaf.named_event) {
+		    term.named = true;
+		    term.expr = new NetEEvent(leaf.named_event);
+		    term.expr->set_line(*pe);
+	      } else if (leaf.elaborated && leaf.expr
+			&& !leaf.preserve_pform) {
+		    term.expr = leaf.expr.release();
+		    term.expr->set_line(*pe);
+	      } else {
+		    continue;
+	      }
+	      if (PExpr*cond = pe->condition()) {
+		    unsigned errors_before = des->errors;
+		    NetExpr*guard = elab_and_eval(des, scope, cond, -1);
+		    if (!guard) {
+			  if (des->errors == errors_before) {
+				cerr << cond->get_fileline() << ": error: Unable to "
+				     << "elaborate conditional event guard "
+				     << "expression." << endl;
+				des->errors += 1;
+			  }
+			  delete term.expr;
+			  break;
+		    }
+		    if (guard->expr_width() < 1) {
+			  cerr << cond->get_fileline() << ": error: Conditional "
+				<< "event guard expression has zero width."
+				<< endl;
+			  des->errors += 1;
+			  delete guard;
+			  delete term.expr;
+			  break;
+		    }
+		    term.guard = guard;
+		    term.guard->set_line(*cond);
+	      }
+	      terms.push_back(term);
+	}
+	scope->set_clocking_event_terms(cb_idx, &terms);
+      }
+}
+
 static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 					 const Module*mod)
 {
@@ -39612,6 +39683,10 @@ bool Module::elaborate(Design*des, NetScope*scope) const
 	      // Elaborate the variable initialization statements, making a
 	      // single initial process out of them.
 	    result_flag &= elaborate_var_inits_(des, scope);
+
+	      // Bind declared clocking-block event controls for VPI before
+	      // lowering the source event to scheduling machinery.
+	    elaborate_clocking_event_sources_(des, scope);
 
 	      // Synthesize clocking-block input sampler processes
 	      // (IEEE 1800-2017 14.13) before the user behaviors.
@@ -61938,6 +62013,10 @@ bool PGenerate::elaborate_(Design*des, NetScope*scope) const
 	    for (const auto gt : gates) gt->elaborate(des, scope);
 
 	    result_flag &= elaborate_var_inits_(des, scope);
+
+	      // Bind declared clocking-block event controls for VPI before
+	      // lowering generated behaviors.
+	    elaborate_clocking_event_sources_(des, scope);
 
 	    for (const auto bh : behaviors) bh->elaborate(des, scope);
 
