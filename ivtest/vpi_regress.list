@@ -352,6 +352,8 @@ issue4296_force_concat_lhs_2017 normal,-g2017,-s,top issue4296_force_concat_lhs.
 issue4296_force_concat_lhs_2023 normal,-g2023,-s,top issue4296_force_concat_lhs.c issue4296_force_concat_lhs_2023.gold
 issue3092_source_range_2017 normal,-g2017 issue3092_source_range.c issue3092_source_range_2017.gold
 issue3092_source_range_2023 normal,-g2023 issue3092_source_range.c issue3092_source_range_2023.gold
+issue4545_assertion_range_scope_2017 normal,-g2017 issue4545_assertion_range_scope.c issue4545_assertion_range_scope_2017.gold
+issue4545_assertion_range_scope_2023 normal,-g2023 issue4545_assertion_range_scope.c issue4545_assertion_range_scope_2023.gold
 sva_vpi_kill_handoff_2017 normal,-g2017,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2017.gold
 sva_vpi_kill_handoff_2023 normal,-g2023,-s,sva_vpi_kill_handoff sva_vpi_kill_handoff.c sva_vpi_kill_handoff_2023.gold
 issue3857_wait_identity_2017 normal,-g2017,-s,top issue3857_wait_identity.c issue3857_wait_identity_2017.gold

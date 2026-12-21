@@ -7139,7 +7139,8 @@ data_type_or_implicit_or_void
 
 deferred_immediate_assertion_item /* IEEE1800-2012: A.6.10 */
   : block_identifier_opt deferred_immediate_assertion_statement
-      { pform_sva_pop_immediate_assertion_context();
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	Statement*item = $2;
 	/* IEEE 1800-2017 16.3: a statement label creates a named
 	   begin-end block around the assertion. Apart from making %m and
@@ -10042,7 +10043,8 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt simple_immediate_assertion_statement
-      { pform_sva_pop_immediate_assertion_context();
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
@@ -10059,7 +10061,8 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt deferred_immediate_assertion_statement
-      { pform_sva_pop_immediate_assertion_context();
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
@@ -10080,12 +10083,12 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      single property attempt, then runs the pass or the else action. */
   | K_expect '(' property_spec ')' statement_or_null %prec less_than_K_else
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, nullptr);
+	      $$ = pform_make_expect(@1, @5, $3, $5, nullptr);
 	else { pform_sva_destroy_property($3); delete $5; $$ = 0; }
       }
   | K_expect '(' property_spec ')' statement_or_null K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, $7);
+	      $$ = pform_make_expect(@1, @7, $3, $5, $7);
 	else { pform_sva_destroy_property($3); delete $5; delete $7; $$ = 0; }
       }
   /* IEEE 1800-2017 A.6.10 action_block also permits an omitted pass
@@ -10095,7 +10098,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      spelling desynchronized the procedural-statement parser. */
   | K_expect '(' property_spec ')' K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, nullptr, $6);
+	      $$ = pform_make_expect(@1, @6, $3, nullptr, $6);
 	else { pform_sva_destroy_property($3); delete $6; $$ = 0; }
       }
   ;

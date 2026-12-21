@@ -494,6 +494,7 @@ extern void pform_sva_flush_pending_named_properties(void);
    shapes are a loud sorry. Consumes prop, pass_stmt, else_stmt; returns
    the lowered procedural statement (an empty block when diagnosed). */
 extern Statement* pform_make_expect(const struct vlltype&loc,
+				    const struct vlltype&end_loc,
 				    sva_property_t*prop,
 				    Statement*pass_stmt, Statement*else_stmt);
 /* Assertion-local declarations are parsed before their sequence match

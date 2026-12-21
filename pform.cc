@@ -40157,9 +40157,30 @@ static PBlock* sva_finish_expect_(const struct vlltype&loc, unsigned inst,
  * statement in two live invocations of an automatic scope) shares it;
  * the common non-reentrant use (a test sequence) is unaffected.
  */
-Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
+Statement* pform_make_expect(const struct vlltype&loc,
+			     const struct vlltype&end_loc,
+			     sva_property_t*prop,
 			     Statement*pass_stmt, Statement*else_stmt)
 {
+      struct vlltype range_loc = loc;
+      int start_line = loc.source_start_line > 0
+	    ? loc.source_start_line : loc.first_line;
+      int start_col = loc.first_col;
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(loc.text, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+      if (start_col > 0 && end_line > 0 && end_col > 0) {
+	    range_loc.source_start_line = loc.source_start_line;
+	    range_loc.first_col = start_col;
+	    range_loc.last_line = end_line;
+	    range_loc.last_col = end_col;
+      } else {
+	    range_loc.source_start_line = 0;
+	    range_loc.first_col = 0;
+	    range_loc.last_line = 0;
+	    range_loc.last_col = 0;
+      }
       /* Capture before sequence splicing or the fast path consumes operands. */
       sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
 	/* 37.52/37.54 (#3903): capture the property's preserved source
@@ -40279,7 +40300,7 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	   parked in a procedural block scope -- as pform_make_behavior does
 	   inside begin/end -- would silently never run (IEEE 1800-2017/2023
 	   16.17 expects must register before procedural execution). */
-      Statement*reg_stmt = sva_register_stmt_(loc, inst, -1, false,
+      Statement*reg_stmt = sva_register_stmt_(range_loc, inst, -1, false,
 					      nullptr, -1, 16);
       PProcess*reg = new PProcess(IVL_PR_INITIAL, reg_stmt);
       pform_mark_generated_verification_process_(reg);
@@ -47037,6 +47058,7 @@ static struct {
       Statement*fail_stmt = nullptr;
       Statement*pass_stmt = nullptr;
       int kind = 0;
+      perm_string label;
 } sva_held_assertion_;
 static unsigned sva_proc_assertion_id_ = 0;
 
@@ -47050,21 +47072,61 @@ void pform_sva_hold_assertion(const struct vlltype&loc,
       assert(!sva_held_assertion_.held);
       sva_held_assertion_.held = true;
       sva_held_assertion_.loc = loc;
+	/* The parser context stack keeps the enclosing statement's label
+	   while nested assertions inside its action parse and clear their
+	   own labels. */
+      const sva_immediate_assertion_context_t*ctx =
+	    sva_immediate_assertion_context_();
+      perm_string held_label;
+      const char*label_file = 0;
+      if (ctx) {
+	    if (ctx->has_label) {
+		  held_label = lex_strings.make(ctx->name.c_str());
+		  if (ctx->line > 0 && ctx->column > 0) {
+			sva_held_assertion_.loc.source_start_line = ctx->line;
+			sva_held_assertion_.loc.first_col = ctx->column;
+		  }
+		  label_file = ctx->file;
+	    }
+      } else if (!sva_parser_assertion_label_.nil()) {
+	    held_label = sva_parser_assertion_label_;
+	    if (sva_parser_assertion_label_line_ > 0
+		&& sva_parser_assertion_label_col_ > 0) {
+		  sva_held_assertion_.loc.source_start_line =
+			  sva_parser_assertion_label_line_;
+		  sva_held_assertion_.loc.first_col =
+			sva_parser_assertion_label_col_;
+	    }
+	    label_file = sva_parser_assertion_label_file_;
+      }
 	/* IEEE 1800-2023 39.3.2 source range: first_* come from the assertion
-	   keyword, last_* from the end of the assertion item. */
+	   label or keyword, last_* from the end of the assertion item. */
       if (end_loc.last_line > 0)
 	    sva_held_assertion_.loc.last_line = end_loc.last_line;
       if (end_loc.last_col > 0)
 	    sva_held_assertion_.loc.last_col = end_loc.last_col;
-      if (!sva_parser_assertion_label_.nil()
-	  && sva_parser_assertion_label_line_ > 0
-	  && sva_parser_assertion_label_col_ > 0) {
-	    /* IEEE 1800-2023 39.3.2: a labeled assertion item starts at its
-	       label, while vpiLineNo keeps the assertion keyword line. */
-	    sva_held_assertion_.loc.source_start_line =
-		  sva_parser_assertion_label_line_;
-	    sva_held_assertion_.loc.first_col = sva_parser_assertion_label_col_;
+      const char*start_file = label_file ? label_file : loc.text;
+      int start_line = sva_held_assertion_.loc.source_start_line > 0
+	    ? sva_held_assertion_.loc.source_start_line
+	    : sva_held_assertion_.loc.first_line;
+      int start_col = sva_held_assertion_.loc.first_col;
+      int end_line = sva_held_assertion_.loc.last_line;
+      int end_col = sva_held_assertion_.loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+      if (start_col > 0 && end_line > 0 && end_col > 0) {
+	    if (!held_label.nil())
+		  sva_held_assertion_.loc.source_start_line = start_line;
+	    sva_held_assertion_.loc.first_col = start_col;
+	    sva_held_assertion_.loc.last_line = end_line;
+	    sva_held_assertion_.loc.last_col = end_col;
+      } else {
+	    sva_held_assertion_.loc.source_start_line = 0;
+	    sva_held_assertion_.loc.first_col = 0;
+	    sva_held_assertion_.loc.last_line = 0;
+	    sva_held_assertion_.loc.last_col = 0;
       }
+      sva_held_assertion_.label = held_label;
       sva_held_assertion_.prop = prop;
       sva_held_assertion_.fail_stmt = fail_stmt;
       sva_held_assertion_.pass_stmt = pass_stmt;
@@ -47182,9 +47244,9 @@ static sva_checker_items_t* sva_checker_keep_template_(const struct vlltype&loc)
 				"a static assertion in a generate block");
       } else {
 	    sva_checker_template_t t;
-	    t.loc = loc;
+	          t.loc = loc;
 	    t.kind = sva_held_assertion_.kind;
-	    t.label = sva_parser_assertion_label_;
+	    t.label = sva_held_assertion_.label;
 	    sva_property_t*prop = sva_held_assertion_.prop;
 	    Statement*fail = sva_held_assertion_.fail_stmt;
 	    Statement*pass = sva_held_assertion_.pass_stmt;
@@ -47369,7 +47431,7 @@ static bool sva_checker_defer_sequence_assertion_(const struct vlltype&loc)
       item.pass_stmt = sva_held_assertion_.pass_stmt;
       item.fail_stmt = sva_held_assertion_.fail_stmt;
       item.kind = sva_held_assertion_.kind;
-      item.label = sva_parser_assertion_label_;
+      item.label = sva_held_assertion_.label;
       item.scope = lexical_scope;
       item.ports = ports;
       item.whole_formal = whole_formal;
@@ -48014,7 +48076,7 @@ Statement* pform_sva_release_assertion(bool procedural)
 		  item.fail_stmt = sva_held_assertion_.fail_stmt;
 		  item.pass_stmt = sva_held_assertion_.pass_stmt;
 		  item.kind = sva_held_assertion_.kind;
-		  item.label = sva_parser_assertion_label_;
+		  item.label = sva_held_assertion_.label;
 		  item.scope = lexical_scope;
 		  sva_pending_static_assertions_.push_back(item);
 		  sva_held_assertion_.prop = nullptr;
@@ -48029,7 +48091,8 @@ Statement* pform_sva_release_assertion(bool procedural)
 	    pform_make_assertion(loc, sva_held_assertion_.prop,
 				 sva_held_assertion_.fail_stmt,
 				 sva_held_assertion_.pass_stmt,
-				 sva_held_assertion_.kind);
+				 sva_held_assertion_.kind,
+				 sva_held_assertion_.label);
 	    if (items) sva_checker_take_static_items_(*items);
 	    return nullptr;
       }
@@ -48111,7 +48174,8 @@ Statement* pform_sva_release_assertion(bool procedural)
       }
 
       pform_make_assertion(loc, prop, fail_stmt, pass_stmt,
-			   sva_held_assertion_.kind, perm_string(), pid);
+			   sva_held_assertion_.kind,
+			   sva_held_assertion_.label, pid);
 
       std::list<named_pexpr_t> args;
       named_pexpr_t a0;
@@ -48492,9 +48556,13 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 			delete pass;
 			continue;
 		  }
+		  int label_line = t.loc.source_start_line > 0
+			? t.loc.source_start_line : t.loc.first_line;
+		  pform_sva_push_immediate_assertion_context(
+			t.label.nil() ? nullptr : t.label.str(),
+			label_line, t.loc.first_col, t.loc.text);
 		  pform_sva_hold_assertion(t.loc, t.loc, prop, fail, pass, t.kind);
-		  pform_sva_set_assertion_label(t.label.nil() ? nullptr
-						: t.label.str());
+		  pform_sva_pop_immediate_assertion_context();
 		  Statement*queue = pform_sva_release_assertion(true);
 		  pform_sva_clear_assertion_label();
 		  if (queue) body.push_back(queue);

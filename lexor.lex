@@ -402,9 +402,10 @@ TU [munpf]
 			 * and push back the rest of the matches text (=>) in
 			 * the input stream.
 			 */
+			const int token_length = (int)yyleng;
 			yyless(1);
 			if (lexor_column_known)
-			      lexor_column -= (int)yyleng - 1;
+			      lexor_column -= token_length - 1;
 			return yytext[0];
 		}
 "*>" { return K_SG; }
