@@ -456,7 +456,9 @@ class __vpiStmtNode : public __vpiHandle {
       char* vpi_get_str(int code) override;
       vpiHandle vpi_handle(int code) override;
       vpiHandle vpi_iterate(int code) override;
-      void add_child(__vpiStmtNode*child);
+      bool add_child(__vpiStmtNode*child);
+      bool attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
+			 unsigned line, const char*file);
       bool attach_condition(char*symbol, vpiHandle expr);
       bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
       bool attach_repeat(char*symbol, vpiHandle expr);
@@ -476,6 +478,13 @@ class __vpiStmtNode : public __vpiHandle {
       std::vector<__vpiStmtNode*> children_;
       vpiHandle condition_ = nullptr;
       bool has_condition_ = false;
+      struct Expect {
+	    vpiHandle pass;
+	    vpiHandle fail;
+	    unsigned line;
+	    std::string file;
+      };
+      std::unique_ptr<Expect> expect_;
       /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */
       vpiHandle lhs_ = nullptr;
       vpiHandle rhs_ = nullptr;

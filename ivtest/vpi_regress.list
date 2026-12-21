@@ -444,3 +444,5 @@ issue4100_clocking_sequences_2017 normal,-g2017,-s,issue4100_clocking_sequences 
 issue4100_clocking_sequences_2023 normal,-g2023,-s,issue4100_clocking_sequences issue4100_clocking_sequences.c issue4100_clocking_sequences_2023.gold
 issue3892_vpi_nba_repeat_2017 normal,-g2017,-s,top issue3892_vpi_nba_repeat.c issue3892_vpi_nba_repeat_2017.gold
 issue3892_vpi_nba_repeat_2023 normal,-g2023,-s,top issue3892_vpi_nba_repeat.c issue3892_vpi_nba_repeat_2023.gold
+issue3901_vpi_expect_2017 normal,-g2017,-s,top issue3901_vpi_expect.c issue3901_vpi_expect_2017.gold
+issue3901_vpi_expect_2023 normal,-g2023,-s,top issue3901_vpi_expect.c issue3901_vpi_expect_2023.gold

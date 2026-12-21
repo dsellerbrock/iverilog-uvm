@@ -775,6 +775,8 @@ extern void compile_vpi_import(char*package, char*name);
 extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
                               char*name, int blocking);
 extern void compile_stmt_at(uint64_t id);
+extern void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
+				uint64_t line, char*file);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);

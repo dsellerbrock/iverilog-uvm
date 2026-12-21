@@ -1155,6 +1155,12 @@ struct ivl_force_lhs_s {
       unsigned nchildren;
 };
 
+struct ivl_expect_stmt_s {
+      const char*label;
+      ivl_statement_t pass;
+      ivl_statement_t fail;
+};
+
 struct ivl_statement_s {
       enum ivl_statement_type_e type_;
       unsigned lineno;
@@ -1195,6 +1201,8 @@ struct ivl_statement_s {
 		  ivl_scope_t scope;
 		  ivl_randsequence_block_t randsequence;
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
+		  ivl_expect_stmt_s*expect_info;
+		  struct ivl_statement_s*vpi_source;
 		  bool source_event_control; /* source @ wrapper (37.63/37.65) */
 		  struct ivl_statement_s*source_event_body;
 		  struct ivl_statement_s*source_wait_body;

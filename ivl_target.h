@@ -3065,10 +3065,15 @@ extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: the exact child statement that is the source body of a
      source `wait (expr)` statement, or null. */
 extern ivl_statement_t ivl_stmt_block_source_wait_body(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the forwarded source child of a lexical wrapper, or null. */
+extern ivl_statement_t ivl_stmt_block_vpi_source(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
 extern int ivl_stmt_is_expect(ivl_statement_t net);
+  /* Source expect label and pass/fail action statements. */
+extern const char* ivl_stmt_expect_label(ivl_statement_t net);
+extern ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */

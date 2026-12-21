@@ -1988,6 +1988,10 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
       unsigned rs_out = 0;
       vvp_randsequence_flow_t saved_rs = { 0, 0 };
 
+	/* Give a preserved empty expect action an entry address of its own. */
+      if (cnt == 0)
+	    fputs("    %noop;\n", vvp_out);
+
       if (rs_kind != IVL_RANDSEQ_BLOCK_NONE) {
             rs_out = local_count++;
             saved_rs = vvp_randsequence_flow_push(rs_kind, rs_out);
@@ -10020,7 +10024,10 @@ static uint64_t emit_vpi_stmt_node_(ivl_statement_t stmt, uint64_t parent)
       entry->next = active_vpi_stmt_ids_;
       active_vpi_stmt_ids_ = entry;
       type = vpi_statement_type_(stmt);
-      if (ivl_statement_type(stmt) == IVL_ST_STASK && ivl_stmt_name(stmt))
+      if (type == vpiExpectStmt) {
+            const char *label = ivl_stmt_expect_label(stmt);
+            if (label) name = label;
+      } else if (ivl_statement_type(stmt) == IVL_ST_STASK && ivl_stmt_name(stmt))
             name = ivl_stmt_name(stmt);
       else if (ivl_statement_type(stmt) == IVL_ST_UTASK
                && ivl_stmt_call(stmt))
@@ -10196,6 +10203,25 @@ static void emit_vpi_nba_repeat_(ivl_statement_t stmt, uint64_t id,
 	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
 }
 
+static uint64_t emit_vpi_expect_action_(ivl_statement_t stmt, uint64_t parent,
+					ivl_scope_t owner, ivl_scope_t scope)
+{
+      if (!stmt) return 0;
+      if (ivl_statement_type(stmt) == IVL_ST_NOOP) {
+	    uint64_t id = next_vpi_stmt_id_++;
+	    vpi_stmt_id_entry_t*entry = calloc(1, sizeof *entry);
+	    assert(entry);
+	    entry->stmt = stmt;
+	    entry->id = id;
+	    entry->next = active_vpi_stmt_ids_;
+	    active_vpi_stmt_ids_ = entry;
+	    fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+		    id, parent, (unsigned)vpiNullStmt);
+	    return id;
+      }
+      return emit_vpi_stmt_tree_(stmt, parent, owner, scope);
+}
+
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 				    ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -10218,6 +10244,14 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	    }
 	    return 0;
       }
+      if (ivl_statement_type(stmt) == IVL_ST_BLOCK) {
+	    ivl_statement_t source = ivl_stmt_block_vpi_source(stmt);
+	    if (source) {
+		  if (ivl_stmt_block_scope(stmt))
+			scope = ivl_stmt_block_scope(stmt);
+		  return emit_vpi_stmt_tree_(source, parent, owner, scope);
+	    }
+      }
       wrappers = ivl_stmt_vpi_begin_wrappers(stmt);
       while (wrappers > 0) {
 	    uint64_t wid = emit_vpi_synthetic_begin_node_(node_parent);
@@ -10228,6 +10262,17 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       id = emit_vpi_stmt_node_(stmt, node_parent);
       if (stmt == vpi_source_root_stmt_)
 	vpi_source_root_id_ = outer_id ? outer_id : id;
+      if (ivl_stmt_is_expect(stmt)) {
+	    uint64_t pass = emit_vpi_expect_action_(ivl_stmt_expect_action(stmt, 1),
+						    id, owner, scope);
+	    uint64_t fail = emit_vpi_expect_action_(ivl_stmt_expect_action(stmt, 0),
+						    id, owner, scope);
+	    fprintf(vvp_out, "    .stmt_expect %" PRIu64 " %" PRIu64 " %" PRIu64 " %u ",
+		    id, pass, fail, ivl_stmt_lineno(stmt));
+	    emit_vpi_stmt_name_(ivl_stmt_file(stmt));
+	    fputs(";\n", vvp_out);
+	    return outer_id ? outer_id : id;
+      }
 	/* A rewritten source assignment is one node carrying the original
 	   operands; its lowered children keep delay and event controls visible. */
       if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
@@ -10397,6 +10442,7 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
       if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)
+	  && !ivl_stmt_block_vpi_source(def)
 	  && !ivl_stmt_vpi_source_wait_condition(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);

@@ -693,6 +693,13 @@ void dll_target::proc_assign_nb(const NetAssignNB*net)
       (void)attach_vpi_source_assign_(net);
 }
 
+/* The dispatch and its optional control guards already own the emitted
+   action statements. Keep references to those same execution nodes. */
+static ivl_statement_t expect_action_(ivl_statement_t action, bool guarded)
+{
+      return guarded ? ivl_stmt_cond_true(action) : action;
+}
+
 bool dll_target::proc_block(const NetBlock*net)
 {
       assert(stmt_cur_);
@@ -706,8 +713,10 @@ bool dll_target::proc_block(const NetBlock*net)
 	    count += 1;
 
 	/* If the block has no statements, then turn it into a no-op. A block
-	   carrying source assignment provenance keeps its identity. */
-      if (count == 0 && !net->has_vpi_source_assign()) {
+	   carrying source assignment provenance or expect action identity
+	   keeps its identity. */
+      if (count == 0 && !net->has_vpi_source_assign()
+	  && net->expect_action() != NetBlock::ExpectAction::Block) {
 	    stmt_cur_->type_ = IVL_ST_NOOP;
 	    return true;
       }
@@ -716,6 +725,8 @@ bool dll_target::proc_block(const NetBlock*net)
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
+	  net->expect_action() != NetBlock::ExpectAction::Block &&
+	  !net->expect_dispatch() && !net->vpi_source_stmt() &&
 	  !net->is_expect_stmt() && !net->is_source_event_control() &&
 	  !net->has_vpi_source_assign() && !net->has_vpi_source_wait() &&
 	  (net->type() == NetBlock::SEQU)) {
@@ -751,6 +762,8 @@ bool dll_target::proc_block(const NetBlock*net)
 	    stmt_cur_->u_.block_.scope = 0;
       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
       stmt_cur_->u_.block_.expect = net->is_expect_stmt();
+      stmt_cur_->u_.block_.expect_info = nullptr;
+      stmt_cur_->u_.block_.vpi_source = nullptr;
       stmt_cur_->u_.block_.source_event_control =
 	    net->is_source_event_control();
       stmt_cur_->u_.block_.source_event_body = 0;
@@ -768,12 +781,23 @@ bool dll_target::proc_block(const NetBlock*net)
 	    struct ivl_statement_s*child_stmt =
 		  save_cur_->u_.block_.stmt_ + idx;
 	    stmt_cur_ = child_stmt;
-	    bool rc = cur->emit_proc(this);
-	    if (cur == source_body)
+	        bool rc = cur->emit_proc(this);
+    if (cur == source_body)
 		  save_cur_->u_.block_.source_event_body = child_stmt;
-	    if (cur == source_wait_body)
+    if (cur == source_wait_body)
 		  save_cur_->u_.block_.source_wait_body = child_stmt;
-	    flag = flag && rc;
+    if (cur == net->vpi_source_stmt())
+		  save_cur_->u_.block_.vpi_source = child_stmt;
+    if (rc && cur == net->expect_dispatch()) {
+		  auto*expect = dll_procedure_new<ivl_expect_stmt_s>();
+		  expect->label = net->expect_label().str();
+		  expect->pass = expect_action_(ivl_stmt_cond_true(child_stmt),
+					       net->expect_pass_guard());
+		  expect->fail = expect_action_(ivl_stmt_cond_false(child_stmt),
+					       net->expect_else_guard());
+		  save_cur_->u_.block_.expect_info = expect;
+    }
+    flag = flag && rc;
       }
       assert(idx == count);
 
