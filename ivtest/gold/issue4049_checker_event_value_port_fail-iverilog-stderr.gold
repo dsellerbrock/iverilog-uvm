@@ -1,0 +1,5 @@
+ivltests/issue4049_checker_event_value_port_fail.sv:9: error: the event expression `a or b' is only allowed as the actual or default of an event formal of a property (IEEE 1800-2017/2023 16.12.18).
+ivltests/issue4049_checker_event_value_port_fail.sv:9: error: Failed to elaborate input port 'x' expression (a or b) in instance issue4049_checker_event_value_port_fail.sink of module: value_sink.
+ivltests/issue4049_checker_event_value_port_fail.sv:10: error: the event expression `a or b' is only allowed as the actual or default of an event formal of a property (IEEE 1800-2017/2023 16.12.18).
+ivltests/issue4049_checker_event_value_port_fail.sv:10: error: Failed to elaborate input port 'x' expression (a or b) in instance issue4049_checker_event_value_port_fail.chk of module: value_checker.
+4 error(s) during elaboration.

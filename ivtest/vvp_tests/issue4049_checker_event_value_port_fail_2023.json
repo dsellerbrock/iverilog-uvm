@@ -1,0 +1,11 @@
+{
+  "type": "CE",
+  "source": "issue4049_checker_event_value_port_fail.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue4049_checker_event_value_port_fail"
+  ],
+  "gold": "issue4049_checker_event_value_port_fail"
+}

@@ -3473,10 +3473,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual property_actual_arg checker_event_expression
-%type <event_expr> checker_event_term checker_event_edge_atom checker_event_operand
-%type <event_exprs> checker_event_edge_list
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_expression checker_event_term
+%type <expr> assertion_actual property_actual_arg checker_event_actual
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_actual
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -3720,10 +3718,10 @@ static Module::port_t *module_declare_explicit_port(
 %type <event_expr> event_expression block_event_expression
 %type <event_expr> explicit_event_expression
 %type <expr> event_actual
-%type <event_exprs> event_actual_list event_actual_operand event_actual_atom
+%type <event_exprs> event_actual_list event_actual_operand event_actual_atom checker_event_actual_list
 %destructor { delete $$; } event_actual
 %destructor { if ($$) { PEEventList events(std::move(*$$)); delete $$; } }
-  event_actual_list event_actual_operand event_actual_atom checker_event_edge_list
+  event_actual_list event_actual_operand event_actual_atom checker_event_actual_list
 %type <event_statement> event_control
 %type <statement> statement statement_item statement_or_null
 %type <statement> compressed_statement
@@ -10622,13 +10620,33 @@ sva_mc_tail
 property_actual_arg
   : expression
       { $$ = $1; }
-  | checker_event_expression
+  | checker_event_actual
       { $$ = $1; }
   | event_control property_expr
       { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
         $$ = pform_sva_property_actual_arg(@$, p); }
   | property_expr
       { $$ = pform_sva_property_actual_arg(@$, $1); }
+  ;
+
+checker_event_actual
+  : checker_event_actual_list
+      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
+        FILE_NAME($$, @1);
+        delete $1; }
+  ;
+
+checker_event_actual_list
+  : event_actual_list
+      { $$ = $1; }
+  | event_actual_atom
+      { $$ = $1; }
+  | sva_or_has_op
+      { $$ = pform_sva_take_actual_events(@1, $1); }
+  | '(' checker_event_actual_list ')'
+      { $$ = $2; }
+  | checker_event_actual_list K_or event_actual_operand
+      { $$ = pform_sva_join_actual_events($1, $3); }
   ;
 
 /* An ungrouped implication or followed-by has lower precedence than
@@ -20446,89 +20464,6 @@ port_conn_expression_list_with_nuls
   | port_conn_expression_list_with_nuls ','
       { std::list<PExpr*>*tmp = $1;
 	tmp->push_back(0);
-	$$ = tmp;
-      }
-  ;
-
-/* Checker event formals use property_actual_arg syntax, which admits an
-   event_expression. Keep the expression-only case on the existing value
-   path; these alternatives cover the event forms that have distinct syntax.
-   An explicit edge term may be followed by an `or' list of event terms. */
-checker_event_expression
-  : checker_event_term
-      { $$ = $1; }
-  | checker_event_edge_list
-      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
-	FILE_NAME($$, @1);
-	delete $1; }
-  ;
-
-checker_event_term
-  : checker_event_edge_atom
-      { $$ = $1; }
-  | expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
-	FILE_NAME(tmp, @2);
-	pform_requires_sv(@2, "Conditional event expression");
-	$$ = tmp;
-      }
-  ;
-
-checker_event_edge_atom
-  : K_posedge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2);
-	FILE_NAME(tmp, @1);
-	$$ = tmp;
-      }
-  | K_negedge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::NEGEDGE, $2);
-	FILE_NAME(tmp, @1);
-	$$ = tmp;
-      }
-  | K_edge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::EDGE, $2);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@1, "Edge event");
-	$$ = tmp;
-      }
-  | K_posedge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  | K_negedge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::NEGEDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  | K_edge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::EDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@1, "Edge event");
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  ;
-
-checker_event_edge_list
-  : checker_event_edge_atom K_or checker_event_operand
-      { $$ = new std::vector<PEEvent*>(1, $1);
-	$$->push_back($3);
-      }
-  | checker_event_edge_list K_or checker_event_operand
-      { $1->push_back($3);
-	$$ = $1;
-      }
-  ;
-
-checker_event_operand
-  : checker_event_edge_atom
-      { $$ = $1; }
-  | expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1);
-	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   ;

@@ -47664,6 +47664,11 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 				      : checker->get_port_default_value(port);
 	    if (const PEEvent*event = dynamic_cast<const PEEvent*>(actual))
 		  event_actuals[checker->get_port_name(port)] = event;
+	    else if (const PEEventList*list =
+			   dynamic_cast<const PEEventList*>(actual))
+		  if (list->events().size() == 1 && list->events().front())
+			event_actuals[checker->get_port_name(port)] =
+			      list->events().front();
       }
       std::vector<NetScope*>scopes(1, instance);
       while (!scopes.empty()) {
@@ -48073,6 +48078,11 @@ static bool sva_actual_has_capture_(PExpr*e)
       if (PEEvent*ev = dynamic_cast<PEEvent*>(e))
 	    return sva_actual_has_capture_(ev->expr())
 		  || sva_actual_has_capture_(ev->condition());
+      if (PEEventList*list = dynamic_cast<PEEventList*>(e)) {
+	    for (PEEvent*ev : list->events())
+		  if (sva_actual_has_capture_(ev)) return true;
+	    return false;
+      }
       sva_capture_ctx_t ctx;
       ctx.scope = lexical_scope;
       ctx.pid = 0;
@@ -48302,26 +48312,52 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 		  error_count += 1;
 		  fatal = true;
 	    }
-	    PEEvent*ev = dynamic_cast<PEEvent*>(e);
-	    if ((ports[idx] && ports[idx]->event_port) || ev) {
-		  PExpr*expr = sva_checker_actual_copy_(ev ? ev->expr() : e);
-		  PExpr*cond = ev && ev->condition()
-			? sva_checker_actual_copy_(ev->condition()) : nullptr;
-		  if (!expr || (ev && ev->condition() && !cond)) {
-			delete expr;
-			delete cond;
+	        PEEvent*ev = dynamic_cast<PEEvent*>(e);
+    PEEventList*evlist = dynamic_cast<PEEventList*>(e);
+    if ((ports[idx] && ports[idx]->event_port) || ev || evlist) {
+		  std::vector<PEEvent*> copies;
+		  bool ok = true;
+		  auto copy_term = [&](const PEEvent*term) {
+			if (!ok) return;
+			if (!term) { ok = false; return; }
+			PExpr*expr = sva_checker_actual_copy_(term->expr());
+			PExpr*cond = term->condition()
+			      ? sva_checker_actual_copy_(term->condition()) : nullptr;
+			if (!expr || (term->condition() && !cond)) {
+			      delete expr;
+			      delete cond;
+			      ok = false;
+			      return;
+			}
+			PEEvent*copy = new PEEvent(term->type(), expr, cond);
+			FILE_NAME(copy, loc);
+			copies.push_back(copy);
+		  };
+		  if (evlist) {
+			for (const PEEvent*term : evlist->events()) copy_term(term);
+		  } else if (ev) {
+			copy_term(ev);
+		  } else {
+			PExpr*expr = sva_checker_actual_copy_(e);
+			if (expr) {
+			      PEEvent*copy = new PEEvent(PEEvent::ANYEDGE, expr, nullptr);
+			      FILE_NAME(copy, loc);
+			      copies.push_back(copy);
+			} else {
+			      ok = false;
+			}
+		  }
+		  if (!ok || copies.empty()) {
+			for (PEEvent*copy : copies) delete copy;
 			fatal = true;
 		  } else {
-			PEEvent*copy = new PEEvent(ev ? ev->type()
-						   : PEEvent::ANYEDGE, expr, cond);
-			FILE_NAME(copy, loc);
-			std::vector<PEEvent*> evs(1, copy);
-			PEventStatement*control = new PEventStatement(evs);
+			PEventStatement*control = new PEventStatement(copies);
 			FILE_NAME(control, loc);
 			owned_events.push_back(control);
 			event_subst[formal] = control;
 		  }
 	    } else if (PExpr*copy = sva_checker_actual_copy_(e)) {
+
 		  subst[formal] = copy;
 	    } else {
 		  cerr << e->get_fileline() << ": sorry: the actual of checker "

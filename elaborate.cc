@@ -9524,11 +9524,18 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 
 	// Conditional event expressions and OR lists need a persistent
 	// waiter that triggers one named event on each qualifying occurrence.
+      const PEEvent*single_event = terms->front();
+      if (!single_event) {
+	    cerr << actual->get_fileline() << ": error: Empty checker event "
+	            "actual expression." << endl;
+	    des->errors += 1;
+	    return nullptr;
+      }
       bool needs_bridge = terms->size() > 1;
       for (const PEEvent*term : *terms)
 	    if (term && term->condition()) needs_bridge = true;
       if (needs_bridge) {
-	    const PEEvent*ruler = terms->front();
+	    const PEEvent*ruler = single_event;
 	    NetEvent*bridged_event = new NetEvent(scope->local_symbol());
 	    bridged_event->set_line(*ruler);
 	    bridged_event->local_flag(true);
@@ -9554,8 +9561,8 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 	    return bridged_event;
       }
 
-      PEventStatement event_control(const_cast<PEEvent*>(event_expr));
-      event_control.set_line(*event_expr);
+      PEventStatement event_control(const_cast<PEEvent*>(single_event));
+      event_control.set_line(*single_event);
       NetProc*proc = event_control.elaborate(des, scope);
       NetEvWait*wait = dynamic_cast<NetEvWait*>(proc);
       if (!wait || wait->nevents() != 1) {
