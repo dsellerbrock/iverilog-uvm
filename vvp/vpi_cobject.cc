@@ -358,6 +358,7 @@ static std::string format_integral_assoc_(const vvp_assoc_base*assoc,
 			      out += decl.value_kind == 'b' ? "'0" : "'x";
 			}
 			break;
+		      case 'f':
 		      case 'r': out += "0.0"; break;
 		      case 'S': out += "\"\""; break;
 		      case 'o': out += "null"; break;

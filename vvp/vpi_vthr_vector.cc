@@ -75,9 +75,12 @@ static std::string describe_thread_object_(const vvp_object_t&obj,
 
 	// A container value (queue/darray — e.g. a queue-slice
 	// expression q[1:2] passed to %p): the shared renderer walks
-	// its elements too.
-      if (obj.peek<vvp_darray>())
-            return vvp_format_cobject_p(obj, 0, element_signed);
+	// its elements too and keeps the declared leaf metadata.
+      if (vvp_darray*da = obj.peek<vvp_darray>()) {
+            const auto*layout = da->declared_container_layout().get();
+            return vvp_format_cobject_p(obj, 0, element_signed,
+                                       layout, packed_leaf);
+      }
 
       return std::string("<object>");
 }

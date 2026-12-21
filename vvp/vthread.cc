@@ -34941,10 +34941,10 @@ static vvp_object_t fixed_prop_materialize_(
 	    vvp_container_layout_t child = defn->property_layout(pid);
 	    if (!child) {
 		  const vvp_container_layout_kind_t kind =
-			type[0] == 'Q' || type[0] == 'A'
+			type[0] == 'Q'
 			? VVP_CONTAINER_QUEUE
-			: type[0] == 'M' ? VVP_CONTAINER_ASSOC
-			: VVP_CONTAINER_DARRAY;
+			: type[0] == 'M' || type[0] == 'A'
+			? VVP_CONTAINER_ASSOC : VVP_CONTAINER_DARRAY;
 		  child = vvp_make_container_layout(kind, false, 0,
 			vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
 			type.size() >= 2 && type[1] == 'f');

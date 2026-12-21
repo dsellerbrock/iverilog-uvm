@@ -1077,6 +1077,8 @@ static inline char assoc_property_value_kind_(ivl_type_t type)
 
 static inline ivl_type_t assoc_property_packed_leaf_(ivl_type_t type)
 {
+      if (type_is_fixed_uarray_property_(type))
+            type = ivl_type_element(type);
       char kind = assoc_property_value_kind_(type);
       if (kind != 'b' && kind != 'v')
             return 0;

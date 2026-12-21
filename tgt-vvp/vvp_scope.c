@@ -740,10 +740,10 @@ static unsigned nexpr_vartype_notes = 0;
 void note_property_vartype(ivl_type_t classtype, unsigned idx)
 {
       ivl_type_t type = ivl_type_prop_type(classtype, idx);
-      ivl_type_t assoc_leaf = ivl_type_base(classtype) == IVL_VT_CLASS
-	    ? assoc_property_packed_leaf_(type) : 0;
       if (type_is_fixed_uarray_property_(type))
 	    type = ivl_type_element(type);
+      ivl_type_t assoc_leaf = ivl_type_base(classtype) == IVL_VT_CLASS
+	    ? assoc_property_packed_leaf_(type) : 0;
       if (assoc_leaf) {
 	    type = assoc_leaf;
       } else {
