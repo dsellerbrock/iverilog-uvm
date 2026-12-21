@@ -1,0 +1,2 @@
+PASS issue4205 VPI process statement roots
+ivltests/issue4205_vpi_process_stmt_roots.sv:41: $finish called at 6 (1s)

@@ -1,0 +1,8 @@
+ok1 t=2
+fail2 t=4
+dyn ok t=8
+auto fail 3 t=10
+auto ok 1 t=12
+auto ok 2 t=14
+PASSED
+./ivltests/issue4535_wait_order_event_array.sv:86: $finish called at 15 (1s)

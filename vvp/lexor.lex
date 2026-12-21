@@ -157,6 +157,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".array/obj"    { return K_ARRAY_OBJ; }
 ".array/vif"    { return K_ARRAY_VIF; }
 ".array/real"   { return K_ARRAY_R; }
+".array/real32" { return K_ARRAY_R32; }
 ".array/s"      { return K_ARRAY_S; }
 ".array/str"    { return K_ARRAY_STR; }
 ".array/port"   { return K_ARRAY_PORT; }
@@ -214,6 +215,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".covgrp_src_expr" { return K_COVGRP_SRC_EXPR; }
 ".modport"      { return K_MODPORT; }
 ".nettype_decl" { return K_NETTYPE_DECL; }
+".vpi_process"   { return K_VPI_PROCESS; }
 ".vpi_property_decl" { return K_VPI_PROPERTY_DECL; }
 ".vpi_property_formal_decl" { return K_VPI_PROPERTY_FORMAL_DECL; }
 ".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
@@ -319,6 +321,10 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_pla_output" { return K_VPI_PLA_OUTPUT; }
 ".vpi_pla_input" { return K_VPI_PLA_INPUT; }
 ".vpi_contassign" { return K_VPI_CONTASSIGN; }
+".vpi_alias_stmt" { return K_VPI_ALIAS_STMT; }
+".vpi_alias_expr" { return K_VPI_ALIAS_EXPR; }
+".vpi_alias_access" { return K_VPI_ALIAS_ACCESS; }
+".vpi_alias_source" { return K_VPI_ALIAS_SOURCE; }
 ".vpi_param_expr" { return K_VPI_PARAM_EXPR; }
 ".vpi_defparam" { return K_VPI_DEFPARAM; }
 ".vpi_port_conn" { return K_VPI_PORT_CONN; }
@@ -346,6 +352,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_stmt_for_scope" { return K_VPI_STMT_FOR_SCOPE; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
 ".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
+".vpi_3047_repeat" { return K_VPI_3047_REPEAT; }
 ".sfunc"        { return K_SFUNC; }
 ".sfunc/e"      { return K_SFUNC_E; }
 ".shift/l"      { return K_SHIFTL; }
@@ -402,6 +409,9 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 "%vpi_func"   { return K_vpi_func; }
 "%vpi_func/r" { return K_vpi_func_r; }
 "%vpi_func/s" { return K_vpi_func_s; }
+"%vpi_func_ref"   { return K_vpi_func_ref; }
+"%vpi_func_ref/r" { return K_vpi_func_ref_r; }
+"%vpi_func_ref/s" { return K_vpi_func_ref_s; }
 "%file_line"  { return K_file_line; }
 
   /* Handle the specialized variable access functions. */

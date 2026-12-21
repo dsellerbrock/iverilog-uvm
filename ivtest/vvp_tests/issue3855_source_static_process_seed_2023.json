@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3855_source_static_process_seed_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3855_source_static_process_seed"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

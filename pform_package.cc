@@ -278,8 +278,26 @@ void pform_package_import(const struct vlltype&loc, PPackage*pkg, const char*ide
       if (ident) {
 	    perm_string use_ident = lex_strings.make(ident);
 
-	      // Check that the requested symbol is available.
+	      // Check that the requested symbol is available. A package can also
+	      // re-export a checker imported from another package; it is not in
+	      // the generic import cache until this checker-specific lookup.
 	    PPackage *pkg_decl = pform_package_importable(pkg, use_ident);
+	    if (!pkg_decl) {
+		  vector<Module*>modules;
+		  vector<PPackage*>owners;
+		  size_t count = pform_package_checker_candidates(pkg, use_ident,
+								  modules, owners);
+		  if (count == 1)
+			pkg_decl = owners.front();
+		  else if (count > 1) {
+			cerr << loc.get_fileline() << ": error: Ambiguous use of '"
+			     << use_ident << "'. It is exported by both '"
+			     << owners.front()->pscope_name() << "' and by '"
+			     << owners.back()->pscope_name() << "'." << endl;
+			error_count += 1;
+			return;
+		  }
+	    }
 	    if (!pkg_decl) {
 		  cerr << loc.get_fileline() << ": error: "
 			  "'" << use_ident << "' is not exported by '"

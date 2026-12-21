@@ -5755,10 +5755,16 @@ static bool elaborate_unpacked_union_read_continuous_(
 void PGAlias::elaborate(Design*des, NetScope*scope) const
 {
       std::vector<NetNet*> nets;
+      std::vector<net_alias_operand_t> operands;
+      bool all_described = true;
       for (unsigned idx = 0 ; idx < pin_count() ; idx += 1) {
-	    NetNet*sig = pin(idx)->elaborate_bi_net(des, scope, false);
+	    net_alias_operand_t operand;
+	    NetNet*sig = pin(idx)->elaborate_bi_net(des, scope, false, &operand);
 	    if (!sig)
 		  return;
+	    if (!operand.value)
+		  all_described = false;
+	    operands.push_back(std::move(operand));
 	    if (sig->pin_count() != 1) {
 		  cerr << get_fileline() << ": sorry: an alias of an unpacked "
 		       << "array is not supported." << endl;
@@ -5794,6 +5800,14 @@ void PGAlias::elaborate(Design*des, NetScope*scope) const
 	    des->add_node(join);
 	    connect(join->pin(0), nets[0]->pin(0));
 	    connect(join->pin(1), nets[idx]->pin(0));
+      }
+
+	/* Publish the chain only when every operand can be described. */
+      if (all_described && operands.size() >= 2) {
+	    NetScope::alias_stmt_t record;
+	    record.set_line(*this);
+	    record.operands = std::move(operands);
+	    scope->alias_stmts.push_back(std::move(record));
       }
 }
 
@@ -6690,6 +6704,26 @@ static NetExpr* elaborate_unpacked_array_rhs_(Design*des, NetScope*scope,
       return nullptr;
 }
 
+static bool uarray_canonical_pin_(const NetNet*net, unsigned long ordinal,
+				  unsigned long&pin)
+{
+      const netuarray_t*type =
+	    dynamic_cast<const netuarray_t*>(net->array_type());
+      std::list<long>indices;
+      if (!uarray_declared_indices_(type, ordinal, indices))
+	    return false;
+      NetExpr*canon = normalize_variable_unpacked(type, indices);
+      const NetEConst*value = dynamic_cast<const NetEConst*>(canon);
+      bool ok = value && value->value().is_defined();
+      if (ok) {
+	    long index = value->value().as_long();
+	    ok = index >= 0 && (unsigned long)index < net->pin_count();
+	    if (ok) pin = (unsigned long)index;
+      }
+      delete canon;
+      return ok;
+}
+
 static NetNet* synthesize_unpacked_array_rhs_(Design*des, NetScope*scope,
 					      const LineInfo&loc,
 					      const NetNet*lval, NetExpr*rhs)
@@ -6719,15 +6753,93 @@ static NetNet* synthesize_unpacked_array_rhs_(Design*des, NetScope*scope,
 				  lval->net_type());
       result->set_line(loc);
       result->local_flag(true);
-      for (unsigned idx = 0; idx < result->pin_count(); ++idx) {
-	    NetMux*mux = new NetMux(scope, scope->local_symbol(),
-				 lval->vector_width(), 2, 1);
-	    mux->set_line(loc);
-	    connect(true_net->pin(idx), mux->pin_Data(1));
-	    connect(false_net->pin(idx), mux->pin_Data(0));
-	    connect(cond_net->pin(0), mux->pin_Sel());
-	    connect(result->pin(idx), mux->pin_Result());
-	    des->add_node(mux);
+
+      const ivl_type_t element_type = lval->net_type();
+      const bool has_ambiguous_default = element_type && element_type->packed()
+	    && type_is_vectorable(element_type->base_type());
+      NetNet*default_net = nullptr;
+      NetNet*ambiguous_net = nullptr;
+      if (has_ambiguous_default) {
+	    default_net = element_type->base_type() == IVL_VT_BOOL
+		  ? make_const_0(des, scope, lval->vector_width())
+		  : make_const_x(des, scope, lval->vector_width());
+	    unique_ptr<NetExpr> ambiguous_expr(new NetEBComp('E',
+		  new NetEBComp('n', new NetESignal(cond_net),
+				make_const_0(cond_net->vector_width())),
+		  make_const_x(1)));
+	    ambiguous_net = ambiguous_expr->synthesize(
+		  des, scope, ambiguous_expr.get());
+	    if (!default_net || !ambiguous_net)
+		  return nullptr;
+      }
+
+      for (unsigned long idx = 0; idx < lval->pin_count(); ++idx) {
+	    unsigned long dest_pin, true_pin, false_pin;
+	    if (!uarray_canonical_pin_(result, idx, dest_pin)
+		|| !uarray_canonical_pin_(true_net, idx, true_pin)
+		|| !uarray_canonical_pin_(false_net, idx, false_pin))
+		  return nullptr;
+
+	    if (!has_ambiguous_default) {
+		  NetMux*mux = new NetMux(scope, scope->local_symbol(),
+					  lval->vector_width(), 2, 1);
+		  mux->set_line(loc);
+		  connect(true_net->pin(true_pin), mux->pin_Data(1));
+		  connect(false_net->pin(false_pin), mux->pin_Data(0));
+		  connect(cond_net->pin(0), mux->pin_Sel());
+		  connect(result->pin(dest_pin), mux->pin_Result());
+		  des->add_node(mux);
+		  continue;
+	    }
+
+	    NetNet*selected = new NetNet(scope, scope->local_symbol(),
+					  NetNet::IMPLICIT, element_type);
+	    selected->set_line(loc);
+	    selected->local_flag(true);
+	    NetMux*selected_mux = new NetMux(scope, scope->local_symbol(),
+					     lval->vector_width(), 2, 1);
+	    selected_mux->set_line(loc);
+	    connect(true_net->pin(true_pin), selected_mux->pin_Data(1));
+	    connect(false_net->pin(false_pin), selected_mux->pin_Data(0));
+	    connect(cond_net->pin(0), selected_mux->pin_Sel());
+	    connect(selected->pin(0), selected_mux->pin_Result());
+	    des->add_node(selected_mux);
+
+	    const netvector_t*bit_vec = new netvector_t(IVL_VT_LOGIC, 0, 0);
+	    NetNet*match_net = new NetNet(scope, scope->local_symbol(),
+					  NetNet::IMPLICIT, bit_vec);
+	    match_net->set_line(loc);
+	    match_net->local_flag(true);
+	    NetCaseCmp*match = new NetCaseCmp(scope, scope->local_symbol(),
+					      lval->vector_width(),
+					      NetCaseCmp::EEQ);
+	    match->set_line(loc);
+	    connect(match_net->pin(0), match->pin(0));
+	    connect(match->pin(1), true_net->pin(true_pin));
+	    connect(match->pin(2), false_net->pin(false_pin));
+	    des->add_node(match);
+
+	    NetNet*chosen = new NetNet(scope, scope->local_symbol(),
+				       NetNet::IMPLICIT, element_type);
+	    chosen->set_line(loc);
+	    chosen->local_flag(true);
+	    NetMux*choose_mux = new NetMux(scope, scope->local_symbol(),
+					   lval->vector_width(), 2, 1);
+	    choose_mux->set_line(loc);
+	    connect(true_net->pin(true_pin), choose_mux->pin_Data(1));
+	    connect(default_net->pin(0), choose_mux->pin_Data(0));
+	    connect(match_net->pin(0), choose_mux->pin_Sel());
+	    connect(chosen->pin(0), choose_mux->pin_Result());
+	    des->add_node(choose_mux);
+
+	    NetMux*final_mux = new NetMux(scope, scope->local_symbol(),
+					  lval->vector_width(), 2, 1);
+	    final_mux->set_line(loc);
+	    connect(chosen->pin(0), final_mux->pin_Data(1));
+	    connect(selected->pin(0), final_mux->pin_Data(0));
+	    connect(ambiguous_net->pin(0), final_mux->pin_Sel());
+	    connect(result->pin(dest_pin), final_mux->pin_Result());
+	    des->add_node(final_mux);
       }
       return result;
 }
@@ -8741,7 +8853,13 @@ struct fixed_array_port_actual_t {
       }
 };
 
-enum class fixed_array_port_use { INPUT, OUTPUT, VARIABLE_OUTPUT };
+enum class fixed_array_port_use { INPUT, OUTPUT, VARIABLE_OUTPUT, INOUT };
+
+static bool is_inout_net_(NetNet*net)
+{
+      return net->type() != NetNet::REG && net->type() != NetNet::IMPLICIT_REG
+	    && !net->coerced_to_uwire() && !net->get_const();
+}
 
 // 0 leaves ordinary expressions to the usual port elaborator.
 static int decode_fixed_array_port_actual_(Design*des, NetScope*scope,
@@ -9138,6 +9256,120 @@ static bool elaborate_fixed_array_output_(
       return true;
 }
 
+/* IEEE 1800-2017/2023 23.3.3.2 and 23.3.3.5. Resolve the complete
+ * connection against the declared nets before building any switches. */
+static bool elaborate_fixed_array_inout_(
+      Design*des, NetScope*scope, const vector<NetNet*>&formals,
+      const PExpr*expr, const Module*mod, unsigned port_idx,
+      bool implicit, const NetScope::instance_dims_t&instance_dims)
+{
+      fixed_array_port_actual_t view;
+      int decoded = decode_fixed_array_port_actual_(
+	    des, scope, expr, view, fixed_array_port_use::INOUT);
+      if (decoded < 0)
+	    return true;
+
+      const auto&formal_dims = formals.front()->unpacked_dims();
+      NetNet*actual = view.signal;
+      perm_string port_name = mod->get_port_name(port_idx);
+      const auto report_error = [&](const char*reason) {
+	    cerr << expr->get_fileline() << ": error: Inout port '"
+		 << port_name << "' of " << mod->mod_name()
+		 << " " << reason << "." << endl;
+	    des->errors += 1;
+	    return true;
+      };
+
+      if (actual && !is_inout_net_(actual))
+	    return report_error("must be connected to a net (IEEE 1800-2017/2023 23.3.3.2)");
+      if (!decoded) {
+	    if (formal_dims.empty())
+		  return false;
+	    return report_error("requires a fixed unpacked net actual");
+      }
+      if (view.base_expr || view.slice_base_expr || view.invalid_index)
+	    return report_error("requires a constant in-bounds unpacked-array selection");
+
+      const auto&actual_dims = view.dims;
+      const bool arrayed = !instance_dims.empty();
+      const bool split = arrayed && actual_dims.size() ==
+	    formal_dims.size() + instance_dims.size();
+      if (split && !instance_array_prefix_matches_(
+	    instance_dims, actual_dims, formals.size()))
+	    return report_error("has incompatible unpacked-array dimensions");
+      const netranges_t element_dims(actual_dims.begin() + (split ? instance_dims.size() : 0),
+				     actual_dims.end());
+      ivl_type_t actual_type = view.element_type();
+      const NetNetType*actual_udnt = actual->user_nettype();
+      bool warn_uwire = false;
+      for (NetNet*formal : formals) {
+	    if (!formal || formal->port_type() != NetNet::PINOUT
+		|| !unpacked_array_shapes_match_(formal->unpacked_dims(), element_dims))
+		  return report_error("has incompatible unpacked-array dimensions");
+	    if (!is_inout_net_(formal))
+		  return report_error("must be declared as a net (IEEE 1800-2017/2023 23.3.3.2)");
+	    if (implicit && !implicit_port_types_match_(des, *expr, actual,
+							formal, mod, port_name))
+		  return true;
+
+	    ivl_type_t formal_type = formal->net_type();
+	    if (!formal_type->type_equivalent(actual_type)
+		|| !actual_type->type_equivalent(formal_type)
+		|| formal->vector_width() != actual->vector_width())
+		  return report_error("has an incompatible unpacked-array element type");
+	    if (formal->user_nettype() != actual_udnt)
+		  return report_error("has incompatible user-defined nettypes");
+	    if (actual_udnt && (split || !static_cast<const PEIdent*>(expr)
+					 ->path().back().index.empty()))
+		  return report_error("cannot partially connect a user-defined net");
+	    if (!type_is_vectorable(formal->data_type())
+		|| ivl_type_contains_chandle_(formal_type))
+		  return report_error("requires a supported integral net element type");
+
+	    if (!actual_udnt && !actual->is_interconnect() && !formal->is_interconnect())
+		  warn_uwire |= actual->data_type() == IVL_VT_LOGIC
+			    && (actual->type() == NetNet::UNRESOLVED_WIRE
+				|| formal->type() == NetNet::UNRESOLVED_WIRE);
+      }
+
+      if (warn_uwire)
+	    cerr << expr->get_fileline() << ": warning: Inout port '"
+		 << port_name << "' of " << mod->mod_name()
+		 << " does not merge the uwire across the port boundary." << endl;
+
+      const bool isolate = isolate_inout_ports_();
+      NetNet*outer_driver = delay_driver_net(actual);
+      unsigned long instance_base = 0;
+      for (NetNet*formal : formals) {
+	    NetScope*tran_scope = isolate ? formal->scope() : scope;
+	    NetNet*inner_driver = delay_driver_net(formal);
+	    const bool merge = actual_udnt || actual->is_interconnect()
+			       || formal->is_interconnect();
+	    for (unsigned long ordinal = 0; ordinal < formal->pin_count(); ++ordinal) {
+		  unsigned long inner = unpacked_array_ltr_word_(
+			formal->unpacked_dims(), ordinal);
+		  unsigned long outer = unpacked_array_ltr_word_(
+			actual_dims, instance_base + ordinal);
+		  Link&outer_pin = outer_driver->pin(view.backing_word(outer));
+		  Link&inner_pin = inner_driver->pin(inner);
+		  if (merge) {
+			connect(outer_pin, inner_pin);
+			continue;
+		  }
+		  NetTran*tran = new NetTran(tran_scope, tran_scope->local_symbol(),
+			IVL_SW_TRAN, formal->vector_width(),
+			isolate ? (int)port_idx : -1, isolate ? (int)ordinal : -1);
+		  tran->set_line(*expr);
+		  des->add_node(tran);
+		  connect(tran->pin(0), outer_pin);
+		  connect(tran->pin(1), inner_pin);
+	    }
+	    if (split)
+		  instance_base += formal->pin_count();
+      }
+      return true;
+}
+
 /* Resolve a constant element select of an interface instance array. Instance
  * scope vectors are stored from the declared right bound toward the declared
  * left bound (elab_scope.cc), not in canonical numeric-index order. Recover
@@ -9261,25 +9493,45 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 {
 	  *lifetime_wait = nullptr;
       const PEEvent*event_expr = dynamic_cast<const PEEvent*>(actual);
+      const PEEventList*event_list = dynamic_cast<const PEEventList*>(actual);
       unique_ptr<PEEvent> implicit_event_expr;
-      if (!event_expr) {
+      if (!event_expr && !event_list) {
 	    implicit_event_expr.reset(new PEEvent(
 		  PEEvent::ANYEDGE, const_cast<PExpr*>(actual)));
 	    implicit_event_expr->set_line(*actual);
 	    event_expr = implicit_event_expr.get();
       }
 
-	// Conditional event expressions require a persistent waiter that
-	// triggers one named event each time the guard admits an edge.
-      if (event_expr->condition()) {
+      std::vector<PEEvent*> single;
+      const std::vector<PEEvent*>*terms = nullptr;
+      if (event_list) {
+	    terms = &event_list->events();
+	    if (terms->empty()) {
+		cerr << actual->get_fileline() << ": error: Empty checker event "
+		        "actual expression." << endl;
+		des->errors += 1;
+		return nullptr;
+	    }
+      } else {
+	    single.push_back(const_cast<PEEvent*>(event_expr));
+	    terms = &single;
+      }
+
+	// Conditional event expressions and OR lists need a persistent
+	// waiter that triggers one named event on each qualifying occurrence.
+      bool needs_bridge = terms->size() > 1;
+      for (const PEEvent*term : *terms)
+	    if (term && term->condition()) needs_bridge = true;
+      if (needs_bridge) {
+	    const PEEvent*ruler = terms->front();
 	    NetEvent*bridged_event = new NetEvent(scope->local_symbol());
-	    bridged_event->set_line(*event_expr);
+	    bridged_event->set_line(*ruler);
 	    bridged_event->local_flag(true);
 
 	    NetEvTrig*trigger = new NetEvTrig(bridged_event);
-	    trigger->set_line(*event_expr);
-	    PEventStatement waiter(const_cast<PEEvent*>(event_expr));
-	    waiter.set_line(*event_expr);
+	    trigger->set_line(*ruler);
+	    PEventStatement waiter(*terms);
+	    waiter.set_line(*ruler);
 	    NetProc*body = waiter.elaborate_st(des, scope, trigger);
 	    if (!body) {
 		  delete trigger;
@@ -9292,7 +9544,7 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 
 	    scope->add_event(bridged_event);
 	    NetProcTop*watcher = new NetProcTop(scope, IVL_PR_ALWAYS, body);
-	    watcher->set_line(*event_expr);
+	    watcher->set_line(*ruler);
 	    des->add_process(watcher);
 	    return bridged_event;
       }
@@ -9665,6 +9917,46 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		  formal_event->set_alias(actual_event);
 	    }
 	    delete checker_event_lifetime_wait;
+      }
+
+	// IEEE 1800-2017/2023 17.5: a checker always_ff reads live the
+	// variables used in its event control. When the event control is a
+	// formal event, map the actual event terms back to the formal data
+	// ports of this instance so the deferred always_ff reads can select
+	// live values for exactly those formals.
+      if (rmod->is_checker && !instance.empty()) {
+	    std::vector<const PEEvent*> event_terms;
+	    for (unsigned idx = 0; idx < pins.size(); idx += 1) {
+		  if (!rmod->is_event_port(idx) || !pins[idx]) continue;
+		  if (const PEEvent*term = dynamic_cast<const PEEvent*>(pins[idx]))
+			event_terms.push_back(term);
+		  else if (const PEEventList*list =
+			     dynamic_cast<const PEEventList*>(pins[idx]))
+			for (const PEEvent*term : list->events())
+			      if (term) event_terms.push_back(term);
+	    }
+	    if (!event_terms.empty()) {
+		  for (unsigned idx = 0; idx < pins.size(); idx += 1) {
+			if (rmod->is_event_port(idx) || !pins[idx]) continue;
+			const PEIdent*actual = dynamic_cast<const PEIdent*>(pins[idx]);
+			if (!actual || actual->path().package
+			    || actual->path().name.empty()) continue;
+			perm_string actual_name = peek_tail_name(actual->path().name);
+			bool used = false;
+			for (const PEEvent*term : event_terms) {
+			      if ((term->expr() && term->expr()->refs_name(actual_name))
+				  || (term->condition()
+				      && term->condition()->refs_name(actual_name))) {
+				    used = true;
+				    break;
+			      }
+			}
+			if (!used) continue;
+			perm_string formal = rmod->get_port_name(idx);
+			for (NetScope*inst_scope : instance)
+			      inst_scope->add_checker_live_formal(formal);
+		  }
+	    }
       }
 
       vector<bool> temporal_actuals(pins.size(), false);
@@ -10414,6 +10706,15 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		  continue;
 	    }
 
+	    if (gn_system_verilog() && mport.size() == 1 && !prts.empty()
+		&& prts[0] && prts[0]->port_type() == NetNet::PINOUT) {
+		  interconnect_port_use_guard_t interconnect_port_use(
+			    des, scope, pins[idx]);
+		  if (elaborate_fixed_array_inout_(des, scope, prts, pins[idx], rmod,
+						   idx, pins_implicit[idx], instance_dims))
+			continue;
+	    }
+
 	      // We know by design that each instance has the same
 	      // width port. Therefore, the prts_pin_count must be an
 	      // even multiple of the instance count.
@@ -10824,8 +11125,15 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 
 	    } else if (ptype == NetNet::PINOUT) {
 
-		    // For now, do not support unpacked array outputs.
-		  ivl_assert(*this, prts[0]->unpacked_dimensions()==0);
+		  if (any_of(prts.begin(), prts.end(), [](NetNet*formal) {
+			return formal && formal->unpacked_dimensions() != 0;
+		      })) {
+			cerr << pins[idx]->get_fileline() << ": error: Unpacked "
+			     << "inout port '" << port_name
+			     << "' cannot be connected through a port concatenation." << endl;
+			des->errors += 1;
+			continue;
+		  }
 
 		    /* Inout to/from module. This is a more
 		       complicated case, where the expression must be
@@ -12702,6 +13010,14 @@ static bool streaming_lval_has_class_(const NetAssign_*lv)
       return false;
 }
 
+static bool keep_vpi_source_assignment_(Design*des)
+{
+      extern bool synthesis;
+      if (!des || synthesis) return false;
+      const char*flag = des->get_flag("ivl-user-vpi");
+      return flag && strcmp(flag, "1") == 0;
+}
+
 NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, ! delay_);
@@ -12815,6 +13131,12 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
       if ((op == 'R') && !lval_signed)
 	    op = 'r';
 
+	// Preserve the source assignment before compound lowering rewrites
+	// the l-value key or expands the read-modify-write result.
+      const bool keep_source = keep_vpi_source_assignment_(des);
+      std::unique_ptr<NetAssign_> source_lval;
+      if (keep_source) source_lval.reset(lv->dup_lval());
+
 	// Associative-array element compound assignment (a[k]++, a[k]+=x).
 	// The compressed-store code generator has no l-value *read* path
 	// for an associative element (get_vec_from_lval handles only fixed
@@ -12904,11 +13226,17 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 			NetAssign*asn = new NetAssign(lv, comb);
 			asn->set_assoc_rmw();
 			asn->set_line(*this);
-			if (!key_init) return asn;
+			if (!key_init) {
+			      if (keep_source && source_lval)
+				    asn->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
+			      return asn;
+			}
 			NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
 			blk->set_line(*this);
 			blk->append(key_init);
 			blk->append(asn);
+			if (keep_source && source_lval)
+			      blk->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 			return blk;
 		  }
 	    }
@@ -12921,8 +13249,12 @@ NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 	    blk->set_line(*this);
 	    blk->append(key_init);
 	    blk->append(cur);
+	    if (keep_source && source_lval)
+		  blk->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 	    return blk;
       }
+      if (keep_source && source_lval)
+	    cur->set_vpi_source_assign(source_lval.release(), rv->dup_expr());
 
       return cur;
 }
@@ -13749,11 +14081,64 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 					      bool runtime_indexed_slice,
 					      bool nonblocking);
 
-static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
-					NetAssign_*lv,
-					const NetEArrayPattern*pat,
-					const NetExpr*delay,
-					bool runtime_indexed_slice)
+/* Evaluate a conditional pattern's predicate once and run the selected plain
+ * pattern lowering.  NetCase::EQ is exact, so an X/Z selector takes the
+ * default branch, whose plain pattern carries the ambiguous element merge.
+ * The caller can capture a destination selector before calling this helper. */
+static NetProc* make_uarray_pattern_dispatch_(
+      NetScope*scope, const LineInfo&loc, const NetEArrayPattern*pat,
+      const function<NetProc*(const NetEArrayPattern*)>&lower)
+{
+      if (!pat || !pat->condition())
+	    return lower(pat);
+      if (!pat->true_pattern() || !pat->false_pattern())
+	    return nullptr;
+
+      NetProc*true_proc = lower(pat->true_pattern());
+      NetProc*false_proc = lower(pat->false_pattern());
+      NetProc*merge_proc = lower(pat);
+      if (!true_proc || !false_proc || !merge_proc) {
+	    delete true_proc;
+	    delete false_proc;
+	    delete merge_proc;
+	    return nullptr;
+      }
+
+      NetNet*condition = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				    new netvector_t(IVL_VT_LOGIC, 0, 0));
+      condition->local_flag(true);
+      condition->set_line(loc);
+      if (scope->is_auto())
+	    condition->lifetime_override(IVL_VLT_AUTOMATIC);
+      NetAssign*save_condition = new NetAssign(new NetAssign_(condition),
+					       pat->condition()->dup_expr());
+      save_condition->set_line(loc);
+      save_condition->synth_generated_snapshot();
+
+      NetCase*dispatch = new NetCase(IVL_CASE_QUALITY_BASIC, NetCase::EQ,
+				     new NetESignal(condition), 3);
+      dispatch->set_line(loc);
+      NetEConst*one = new NetEConst(verinum(verinum::V1));
+      one->set_line(loc);
+      NetEConst*zero = new NetEConst(verinum(verinum::V0));
+      zero->set_line(loc);
+      dispatch->set_case(0, one, true_proc, 0);
+      dispatch->set_case(1, zero, false_proc, 1);
+      dispatch->set_case(2, nullptr, merge_proc, 2);
+
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      block->append(save_condition);
+      block->append(dispatch);
+      return block;
+}
+
+static NetProc* make_uarray_pattern_nb_plain_(NetScope*scope,
+					      const LineInfo&loc, NetAssign_*lv,
+					      const NetEArrayPattern*pat,
+					      const NetExpr*delay,
+					      bool runtime_indexed_slice,
+					      NetNet*captured_base)
 {
       if (runtime_indexed_slice)
 	    return make_uarray_pattern_snapshot_(scope, loc, lv, pat, true, true);
@@ -13794,8 +14179,8 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
 
       NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
       blk->set_line(loc);
-	NetNet*base_snapshot = 0;
-	if (dynamic_base) {
+	NetNet*base_snapshot = captured_base;
+	if (dynamic_base && !base_snapshot) {
 	    base_snapshot = new NetNet(scope, scope->local_symbol(),
 				       NetNet::REG,
 				       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
@@ -13839,30 +14224,54 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
       return blk;
 }
 
-/* Convert one left-to-right ordinal into its declared index tuple. The
- * resulting indices can then be normalized independently for arrays whose
- * outer bounds or directions differ. */
-static bool uarray_declared_indices_(const netuarray_t*type,
-				     unsigned long ordinal,
-				     std::list<long>&indices)
+static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
+					NetAssign_*lv,
+					const NetEArrayPattern*pat,
+					const NetExpr*delay,
+					bool runtime_indexed_slice)
 {
-      if (!type) return false;
-      const netranges_t&dims = type->static_dimensions();
-      std::vector<long>declared(dims.size());
-      unsigned long remaining = ordinal;
-      for (size_t dim = dims.size(); dim > 0; dim -= 1) {
-	    const netrange_t&range = dims[dim-1];
-	    unsigned long width = range.width();
-	    if (width == 0) return false;
-	    unsigned long digit = remaining % width;
-	    remaining /= width;
-	    long left = range.get_msb();
-	    declared[dim-1] = range.get_msb() <= range.get_lsb()
-		  ? left + (long)digit : left - (long)digit;
+      if (runtime_indexed_slice || !pat || !pat->condition())
+	    return make_uarray_pattern_nb_plain_(scope, loc, lv, pat, delay,
+						 runtime_indexed_slice, nullptr);
+
+      NetNet*sig = lv ? lv->sig() : 0;
+      if (sig == 0) return 0;
+      const netuarray_t*ua = dynamic_cast<const netuarray_t*>(lv->net_type());
+      if (ua == 0) return 0;
+
+      const NetExpr*wrd = lv->word();
+      const NetEConst*wcon = wrd ? dynamic_cast<const NetEConst*>(wrd) : 0;
+      bool dynamic_base = wrd && (!wcon || !wcon->value().is_defined());
+      NetBlock*outer = 0;
+      NetNet*base_snapshot = 0;
+      if (dynamic_base) {
+	    outer = new NetBlock(NetBlock::SEQU, 0);
+	    outer->set_line(loc);
+	    base_snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+	    base_snapshot->local_flag(true);
+	    base_snapshot->set_line(loc);
+	    NetAssign*save_base = new NetAssign(new NetAssign_(base_snapshot),
+					       wrd->dup_expr());
+	    save_base->set_line(loc);
+	    save_base->synth_generated_snapshot();
+	    outer->append(save_base);
       }
-      if (remaining != 0) return false;
-      indices.assign(declared.begin(), declared.end());
-      return true;
+
+      NetProc*dispatch = make_uarray_pattern_dispatch_(scope, loc, pat,
+	    [&](const NetEArrayPattern*chosen) -> NetProc* {
+		  return make_uarray_pattern_nb_plain_(scope, loc, lv, chosen, delay,
+						       false, base_snapshot);
+	    });
+      if (!dispatch) {
+	    delete outer;
+	    return 0;
+      }
+      if (outer) {
+	    outer->append(dispatch);
+	    return outer;
+      }
+      return dispatch;
 }
 
 /* Capture a slice base before evaluating an aggregate RHS. The checked
@@ -14039,11 +14448,13 @@ static NetProc* make_uarray_function_copy_(NetScope*scope, const LineInfo&loc,
  * the destination. This preserves overlapping RHS reads and evaluates the
  * pattern even if every destination word is invalid. For indexed NBA slices,
  * also finish evaluating the pattern before scheduling any updates. */
-static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
-					      const LineInfo&loc, NetAssign_*lv,
+static NetProc* make_uarray_pattern_snapshot_plain_(
+					      NetScope*scope, const LineInfo&loc,
+					      NetAssign_*lv,
 					      const NetEArrayPattern*pat,
 					      bool runtime_indexed_slice,
-					      bool nonblocking)
+					      bool nonblocking,
+					      NetNet*captured_base)
 {
 	NetNet*sig = lv->sig();
 	if (!sig || !lv->is_array_slice()) return 0;
@@ -14064,14 +14475,18 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 
 	NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
 	block->set_line(loc);
-	NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
-				    new netvector_t(IVL_VT_LOGIC, 63, 0, true));
-	base->local_flag(true);
-	base->set_line(loc);
-	NetAssign*save_base = new NetAssign(new NetAssign_(base), wrd->dup_expr());
-	save_base->set_line(loc);
-	save_base->synth_generated_snapshot();
-	block->append(save_base);
+	NetNet*base = captured_base;
+	if (!base) {
+	    base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+			      new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+	    base->local_flag(true);
+	    base->set_line(loc);
+	    NetAssign*save_base = new NetAssign(new NetAssign_(base),
+						wrd->dup_expr());
+	    save_base->set_line(loc);
+	    save_base->synth_generated_snapshot();
+	    block->append(save_base);
+	}
 
 	netranges_t dims;
 	dims.push_back(netrange_t((long)want - 1, 0));
@@ -14117,6 +14532,49 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
 	return block;
 }
 
+static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
+					      const LineInfo&loc, NetAssign_*lv,
+					      const NetEArrayPattern*pat,
+					      bool runtime_indexed_slice,
+					      bool nonblocking)
+{
+      if (!pat || !pat->condition())
+	    return make_uarray_pattern_snapshot_plain_(scope, loc, lv, pat,
+						       runtime_indexed_slice,
+						       nonblocking, nullptr);
+
+      NetNet*sig = lv ? lv->sig() : 0;
+      if (!sig || !lv->is_array_slice()) return 0;
+      const NetExpr*wrd = lv->word();
+      const NetEConst*wcon = wrd ? dynamic_cast<const NetEConst*>(wrd) : 0;
+      if (!wrd || (wcon && wcon->value().is_defined())) return 0;
+
+      NetBlock*outer = new NetBlock(NetBlock::SEQU, 0);
+      outer->set_line(loc);
+      NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+			       new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+      base->local_flag(true);
+      base->set_line(loc);
+      NetAssign*save_base = new NetAssign(new NetAssign_(base),
+					  wrd->dup_expr());
+      save_base->set_line(loc);
+      save_base->synth_generated_snapshot();
+      outer->append(save_base);
+
+      NetProc*dispatch = make_uarray_pattern_dispatch_(scope, loc, pat,
+	    [&](const NetEArrayPattern*chosen) -> NetProc* {
+		  return make_uarray_pattern_snapshot_plain_(
+			      scope, loc, lv, chosen, runtime_indexed_slice,
+			      nonblocking, base);
+	    });
+      if (!dispatch) {
+	    delete outer;
+	    return 0;
+      }
+      outer->append(dispatch);
+      return outer;
+}
+
 /*
  * Check that the source element shape is assignment compatible with
  * the destination unpacked array (IEEE 1800-2017 7.6: equal element
@@ -14146,6 +14604,26 @@ static NetProc* make_uarray_pattern_snapshot_(NetScope*scope,
  * The condition is elaborated WITHOUT need_const so a non-constant one
  * is not an error -- it simply is not folded.
  */
+static const netuarray_t* direct_const_ternary_uarray_type_(
+      Design*des, NetScope*scope, const PExpr*pe)
+{
+      const PEIdent*id = dynamic_cast<const PEIdent*>(pe);
+      if (!id || id->path().name.empty()
+	  || !id->path().back().index.empty())
+	    return nullptr;
+      symbol_search_results sr;
+      if (!symbol_search(pe, des, scope, id->path(), id->lexical_pos(), &sr)
+	  || !sr.net || !sr.path_tail.empty())
+	    return nullptr;
+      return dynamic_cast<const netuarray_t*>(sr.net->array_type());
+}
+
+static bool uarray_types_equivalent_(const netuarray_t*a,
+				     const netuarray_t*b)
+{
+      return a && b && a->type_equivalent(b) && b->type_equivalent(a);
+}
+
 static const PExpr* see_through_const_ternary_(Design*des, NetScope*scope,
 					       const PExpr*pe)
 {
@@ -14156,6 +14634,15 @@ static const PExpr* see_through_const_ternary_(Design*des, NetScope*scope,
 	    NetExpr*c = elab_and_eval(des, scope, ter->get_cond(), -1, false);
 	    const NetEConst*cc = dynamic_cast<NetEConst*>(c);
 	    if (!cc || !cc->value().is_defined()) {
+		  delete c;
+		  break;
+	    }
+	    const netuarray_t*true_type = direct_const_ternary_uarray_type_(
+		  des, scope, ter->get_true());
+	    const netuarray_t*false_type = direct_const_ternary_uarray_type_(
+		  des, scope, ter->get_false());
+	    if (true_type && false_type
+		&& !uarray_types_equivalent_(true_type, false_type)) {
 		  delete c;
 		  break;
 	    }
@@ -14767,6 +15254,11 @@ static int decode_fixed_array_port_actual_(Design*des, NetScope*scope,
 
       if (use != fixed_array_port_use::INPUT) {
 	    const bool variable = is_fixed_variable_array_(result.net);
+	    if (use == fixed_array_port_use::INOUT) {
+		  out.signal = result.net;
+		  if (!is_inout_net_(result.net))
+			return 0;
+	    }
 	    if (!variable && (use == fixed_array_port_use::VARIABLE_OUTPUT
 		|| result.net->type() == NetNet::REG
 		|| result.net->type() == NetNet::IMPLICIT_REG
@@ -16255,6 +16747,49 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			unsigned val_wid = 0;
 			long pw = val_type->packed_width();
 			val_wid = (pw > 0) ? (unsigned)pw : 1;
+			// IEEE 1800-2017/2023 11.4.1: each left-hand index expression
+			// is evaluated only once. The compound read below re-elaborates
+			// the l-value, and the store uses the already elaborated keys;
+			// snapshot non-constant keys into locals and use those locals
+			// for both so key functions run once in left-to-right order.
+			vector<NetProc*> key_inits;
+			PEIdent*read_id = 0;
+			if (op_ != 0 && keys.size() == tail.index.size()
+			    && !keys.empty()) {
+			      read_id = id_lval->clone_for_reference();
+			      read_id->set_line(*this);
+			      for (size_t ki = 0 ; ki < keys.size() ; ki += 1) {
+				NetExpr*key = keys[ki];
+				if (dynamic_cast<NetEConst*>(key))
+				      continue;
+				ivl_type_t key_type = key->net_type();
+				if (!key_type)
+				      key_type = new netvector_t(key->expr_type(),
+						key->expr_width() - 1, 0,
+						key->has_sign());
+				NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+						NetNet::REG, key_type);
+				tmp->set_line(*this);
+				tmp->local_flag(true);
+				if (scope->is_auto())
+				      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+				NetAssign*init = new NetAssign(
+						new NetAssign_(tmp), key);
+				init->set_line(*this);
+				key_inits.push_back(init);
+				NetESignal*store_key = new NetESignal(tmp);
+				store_key->set_line(*this);
+				keys[ki] = store_key;
+				PEIdent*read_key = new PEIdent(tmp->name(),
+						id_lval->lexical_pos());
+				read_key->set_line(*this);
+				if (!read_id->replace_last_index_msb(ki, read_key)) {
+				      delete read_key;
+				      shape_ok = false;
+				      break;
+				}
+			      }
+			}
 			NetExpr*val = 0;
 			if (op_ == 0) {
 			      val = elaborate_rval_expr(des, scope, val_type,
@@ -16298,7 +16833,7 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 					  unsigned op_width = integral && !shift
 						? max(val_wid, rv->expr_width())
 						: val_wid;
-					  NetExpr*rd = id_lval->elaborate_expr(
+					  NetExpr*rd = (read_id ? read_id : id_lval)->elaborate_expr(
 						des, scope, op_width, PExpr::NO_FLAGS);
 					  if (rd && integral) {
 						rd->cast_signed(sign);
@@ -16321,7 +16856,14 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 				    "$ivl_assoc$store2",
 				    IVL_SFUNC_AS_TASK_IGNORE, argv);
 			      sys->set_line(*this);
-			      return sys;
+			      if (key_inits.empty())
+				    return sys;
+			      NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
+			      blk->set_line(*this);
+			      for (size_t ki = 0 ; ki < key_inits.size() ; ki += 1)
+				    blk->append(key_inits[ki]);
+			      blk->append(sys);
+			      return blk;
 			}
 			shape_ok = false;
 		  }
@@ -16963,6 +17505,14 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	   netlist. The compound statement is exactly equivalent. */
 
       if (delay || event_) {
+	    const bool keep_source = keep_vpi_source_assignment_(des);
+	    std::unique_ptr<NetAssign_> source_lval;
+	    std::unique_ptr<NetExpr> source_rval;
+	    std::unique_ptr<NetExpr> source_repeat_count;
+	    if (keep_source) {
+		  source_lval.reset(lv->dup_lval());
+		  source_rval.reset(rv->dup_expr());
+	    }
 	    unsigned wid = count_lval_width(lv);
 
 	    const netvector_t*tmp2_vec = new netvector_t(rv->expr_type(),wid-1,0);
@@ -16998,6 +17548,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      des->errors += 1;
 			      return 0;
 			}
+			if (keep_source)
+			      source_repeat_count.reset(count->dup_expr());
 			st = event_->elaborate(des, scope);
 			if (st == 0) {
 			      cerr << event_->get_fileline() << ": error: "
@@ -17054,6 +17606,11 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    if (st) bl->append(st);
 	    if (count_) bl->append(a2);
 	    bl->set_line(*this);
+	    if (keep_source && source_lval && source_rval)
+		  bl->set_vpi_source_assign(source_lval.release(),
+					    source_rval.release());
+	    if (source_repeat_count)
+		  bl->set_vpi_source_repeat_count(source_repeat_count.release());
 
 	    return bl;
       }
@@ -17740,6 +18297,19 @@ static NetProc*guard_function_background_event_(NetScope*scope,
 						const LineInfo&loc,
 						NetProc*statement);
 
+/* Select a scope whose event storage and helper state survive an automatic
+   activation. Lexical resolution still uses the statement's original scope. */
+static NetScope*persistent_event_owner_(NetScope*scope)
+{
+      for (NetScope*cur = scope; cur; cur = cur->parent()) {
+	    if (cur->is_auto() || cur->owns_call_frame()
+		|| cur->type() == NetScope::CLASS)
+		  continue;
+	    return cur;
+      }
+      return scope;
+}
+
 NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18156,6 +18726,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
       NetExpr*count = 0;
       NetEvWait*event = 0;
+      std::unique_ptr<NetExpr> source_repeat_count;
       if (count_ != 0 || event_ != 0) {
 	    if (count_ != 0) {
 		  if (count_->has_aa_term(des, scope)) {
@@ -18175,9 +18746,11 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 			des->errors += 1;
 			return 0;
 		  }
-	    }
+		  if (keep_vpi_source_assignment_(des))
+			source_repeat_count.reset(count->dup_expr());
+		}
 
-            if (event_->has_aa_term(des, scope)) {
+            if (event_->has_aa_term(des, scope, /*event_context=*/true)) {
                   cerr << get_fileline() << ": error: automatically "
                           "allocated variables may not be referenced "
                           "in intra-assignment event controls of "
@@ -18185,6 +18758,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
                   des->errors += 1;
                   return 0;
             }
+            NetScope*event_owner = persistent_event_owner_(scope);
 
 	    bool conditional_event = false;
 	    for (const PEEvent*leaf : event_->event_expressions()) {
@@ -18197,36 +18771,99 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	    if (conditional_event) {
 		    /* NetAssignNB's event-control representation deliberately
 		     * captures its r-value and l-value addressing when the NBA
-		     * statement executes. Preserve that machinery by feeding it
-		     * a private named event. An always process waits for the full
-		     * conditional event (including false-guard re-wait) and
-		     * triggers the private event only when a leaf qualifies. */
-		  NetEvent*qualified = new NetEvent(scope->local_symbol());
+		     * statement executes. Feed that private named event from a
+		     * persistent synchronous bridge for each qualified leaf. The
+		     * bridge stays subscribed across occurrences, so a second
+		     * qualifying occurrence in the same slot cannot be missed
+		     * while a procedural waiter rearms. */
+		  NetEvent*qualified = new NetEvent(event_owner->local_symbol());
 		  qualified->set_line(*event_);
 		  qualified->local_flag(true);
+		  event_owner->add_event(qualified);
 
-		  NetEvTrig*trigger = new NetEvTrig(qualified);
-		  trigger->set_line(*event_);
-		  NetProc*watch = event_->elaborate_st(des, scope, trigger);
-		  if (!watch) {
-			delete trigger;
-			delete qualified;
-			cerr << get_fileline() << ": unable to elaborate "
-			        "conditional event expression." << endl;
-			des->errors += 1;
-			return 0;
+		  NetBlock*bridges = new NetBlock(NetBlock::SEQU, nullptr);
+		  bridges->set_line(*event_);
+		  for (PEEvent*leaf : event_->event_expressions()) {
+			if (!leaf)
+			      continue;
+			PEEvent raw_event(leaf->type(), leaf->expr());
+			raw_event.set_line(*leaf);
+			PEventStatement raw_wait(&raw_event);
+			raw_wait.set_line(*event_);
+			NetProc*raw_proc = raw_wait.elaborate(des, scope, false,
+							      event_owner);
+			NetEvWait*raw_wait_proc =
+			      dynamic_cast<NetEvWait*>(raw_proc);
+			if (!raw_wait_proc || raw_wait_proc->nevents() == 0) {
+			      cerr << get_fileline() << ": sorry: qualified "
+				   << "intra-assignment event control in an "
+				   << "automatic task is not supported for this "
+				   << "event expression." << endl;
+			      des->errors += 1;
+			      return 0;
+			}
+
+			NetExpr*guard = nullptr;
+			if (PExpr*condition = leaf->condition()) {
+			      unsigned errors_before = des->errors;
+			      guard = elab_and_eval(des, scope, condition, -1);
+			      if (!guard) {
+				    if (des->errors == errors_before) {
+					  cerr << condition->get_fileline()
+					       << ": error: Unable to elaborate "
+					       << "conditional event guard expression."
+					       << endl;
+					  des->errors += 1;
+				    }
+				    return 0;
+			      }
+			      if (guard->expr_width() < 1) {
+				    cerr << condition->get_fileline() << ": error: "
+					 << "Conditional event guard expression has "
+					 << "zero width." << endl;
+				    des->errors += 1;
+				    return 0;
+			      }
+			      guard = condition_reduce(guard);
+			} else {
+			      guard = new NetEConst(verinum(verinum::V1, 1));
+			      guard->set_line(*leaf);
+			}
+
+			for (unsigned idx = 0; idx < raw_wait_proc->nevents();
+			     idx += 1) {
+			      NetEvent*raw_named = raw_wait_proc->event(idx);
+			      vector<NetExpr*> argv;
+			      argv.push_back(new NetEEvent(raw_named));
+			      argv.back()->set_line(*event_);
+			      argv.push_back(new NetEEvent(qualified));
+			      argv.back()->set_line(*event_);
+			      argv.push_back(guard->dup_expr());
+			      argv.back()->set_line(*leaf);
+			      NetSTask*attach = new NetSTask("$ivl_event_bridge",
+						     IVL_SFUNC_AS_TASK_IGNORE,
+						     argv);
+			      attach->set_line(*leaf);
+			      bridges->append(attach);
+			}
+			delete guard;
+			    /* Keep raw_wait_proc alive: it holds the waitref that
+			       protects the generated raw event and probes. */
 		  }
-
-		  scope->add_event(qualified);
-		  NetProcTop*watcher = new NetProcTop(scope, IVL_PR_ALWAYS, watch);
-		  watcher->set_line(*event_);
-		  des->add_process(watcher);
+		  NetProcTop*bridge_init =
+			new NetProcTop(event_owner, IVL_PR_INITIAL, bridges);
+		  bridge_init->set_line(*event_);
+		  bridge_init->attribute(
+			perm_string::literal("_ivl_schedule_init"),
+			verinum(1));
+		  des->add_process(bridge_init);
 
 		  event = new NetEvWait(nullptr);
 		  event->set_line(*event_);
 		  event->add_event(qualified);
 	    } else {
-		  NetProc*st = event_->elaborate(des, scope, /*nba_event_control=*/true);
+		  NetProc*st = event_->elaborate(des, scope,
+				/*nba_event_control=*/true, event_owner);
 		  if (st == 0) {
 			cerr << get_fileline() << ": unable to elaborate "
 			        "event expression." << endl;
@@ -18259,6 +18896,12 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
       cur->set_clocking_drive(clocking_drive_);
       cur->set_delay(delay);
       cur->set_line(*this);
+      if (keep_vpi_source_assignment_(des)
+	  && (delay_ || event_ || count_)) {
+	    cur->set_vpi_source_assign(lv->dup_lval(), rv->dup_expr());
+	    if (source_repeat_count)
+		  cur->set_vpi_source_repeat_count(source_repeat_count.release());
+      }
       return guard_function_background_event_(scope, *this, cur);
 }
 
@@ -18548,13 +19191,15 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	// only one statement. There is no need to keep the block node.
 	// Also, don't elide named blocks, because they might be
 	// referenced elsewhere.
-      if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
+            if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
           (pscope_name() == 0)
 	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
 	  && !is_expect_stmt()) {
-	    ivl_assert(*this, list_[0]);
-	    NetProc*tmp = list_[0]->elaborate(des, nscope);
-	    return tmp;
+    ivl_assert(*this, list_[0]);
+    NetProc*tmp = list_[0]->elaborate(des, nscope);
+    if (tmp && vpi_source_body_)
+      tmp->add_vpi_source_begin_wrapper();
+    return tmp;
       }
 
 	/* IEEE 1800-2017/2023 19.3: a named begin/end block can be a
@@ -18638,6 +19283,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    scope->calls_sys_task(true);
 
       cur->set_line(*this);
+      if (vpi_source_body_)
+	cur->vpi_source_block(true);
       if (source_event_control_ && source_event_body) {
 	    if (NetBlock*block = dynamic_cast<NetBlock*>(cur))
 		  block->set_source_event_control(source_event_body);
@@ -18974,13 +19621,13 @@ void PEMatches::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 	    conditional_tail_->declare_implicit_nets(scope, type);
 }
 
-bool PEMatches::has_aa_term(Design*des, NetScope*scope) const
+bool PEMatches::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      return (prefix_ && prefix_->has_aa_term(des, scope))
-          || (subject_ && subject_->has_aa_term(des, scope))
-          || (pattern_ && pattern_->has_aa_term(des, scope))
+      return (prefix_ && prefix_->has_aa_term(des, scope, event_context))
+          || (subject_ && subject_->has_aa_term(des, scope, event_context))
+          || (pattern_ && pattern_->has_aa_term(des, scope, event_context))
           || (conditional_tail_
-	      && conditional_tail_->has_aa_term(des, scope));
+	      && conditional_tail_->has_aa_term(des, scope, event_context));
 }
 
 void PEMatches::reloc_lexical_pos_bind(bool parameter_context)
@@ -30186,7 +30833,8 @@ static unique_ptr<NetExpr> prepare_class_property_event_list_concat_(
  * explicit case-inequality test.
  */
 NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
-						 NetProc*enet) const
+						 NetProc*enet,
+						 NetScope*event_owner) const
 {
       std::vector<NetProc*>waiters;
 
@@ -30200,7 +30848,7 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
 	    raw_event.set_line(*event);
 	    PEventStatement raw_wait(&raw_event);
 	    raw_wait.set_line(*this);
-	    NetProc*wait = raw_wait.elaborate(des, scope);
+	    NetProc*wait = raw_wait.elaborate(des, scope, false, event_owner);
 	    if (!wait) {
 		  for (NetProc*item : waiters) delete item;
 		  return nullptr;
@@ -30504,9 +31152,11 @@ static NetExpr* sva_disable_observer_expr_(
 
 NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				       NetProc*enet, bool nba_event_control,
-				       const NetExpr*contassign_rhs) const
+				       const NetExpr*contassign_rhs,
+				       NetScope*event_owner) const
 {
       ivl_assert(*this, scope);
+      NetScope*event_scope = event_owner ? event_owner : scope;
 
 	// Event expressions are not procedural statement expressions, even when
 	// the event control itself appears inside an initial/always statement.
@@ -30527,7 +31177,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       }
 
       if (has_conditional_event_())
-	    return elaborate_conditional_(des, scope, enet);
+	    return elaborate_conditional_(des, scope, enet, event_owner);
 
 	/* A sampled call's value changes only at its inferred clock. Keep that
 	   clocked evaluation in a process; synthesizing it as a combinational event
@@ -30553,7 +31203,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  NetExpr*value = elab_and_eval(des, scope, expr_[0]->expr(), -1);
 		  if (!value) return nullptr;
 
-		  NetNet*previous = new NetNet(scope, scope->local_symbol(),
+		  NetNet*previous = new NetNet(event_scope, event_scope->local_symbol(),
 					       NetNet::REG,
 					       &netvector_t::scalar_bool);
 		  previous->set_line(*this);
@@ -30622,7 +31272,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
             concat_wait.set_line(*this);
             if (source_event_control_)
                   concat_wait.set_source_event_control();
-            return concat_wait.elaborate_st(des, scope, enet);
+            return concat_wait.elaborate_st(des, scope, enet, false, nullptr,
+					event_scope);
       }
 
       /* A dynamically selected event or a size-dependent value observer
@@ -30665,7 +31316,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  raw_event.set_line(*event);
 		  PEventStatement raw_wait(&raw_event);
 		  raw_wait.set_line(*this);
-		  NetProc*wait = raw_wait.elaborate(des, scope);
+		  NetProc*wait = raw_wait.elaborate(des, scope, false, event_scope);
 		  if (!wait) {
 			for (NetProc*item : waiters)
 			      delete item;
@@ -30994,7 +31645,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	   list. The NetEvProbe objects all refer back to the NetEvent
 	   object. */
 
-      NetEvent*ev = new NetEvent(scope->local_symbol());
+      NetEvent*ev = new NetEvent(event_scope->local_symbol());
       ev->set_line(*this);
       ev->local_flag(true);
       unsigned expr_count = 0;
@@ -31095,7 +31746,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		          "sensitivities so it will never trigger."
 		       << endl;
 		    /* Add the currently unreferenced event to the scope. */
-		  scope->add_event(ev);
+		  event_scope->add_event(ev);
 		    /* Keep the original wait and its source body for VPI
 		     * metadata. The event has no probes, so nothing can ever
 		     * trigger it and the body never executes. */
@@ -31110,11 +31761,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		   * occur in the same implicit sensitivity expression. */
 		  if (!implicit_vif_paths.empty()) {
 			implicit_vif_trigger_event =
-			      new NetEvent(scope->local_symbol());
+			      new NetEvent(event_scope->local_symbol());
 			implicit_vif_trigger_event->set_line(*this);
 			implicit_vif_trigger_event->local_flag(true);
 		  }
-		  NetEvProbe*pr = new NetEvProbe(scope, scope->local_symbol(),
+		  NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(),
 						 ev, NetEvProbe::ANYEDGE,
 						 nset->size());
 		  connect_event_probe_inputs_(des, scope, *this, pr, *nset,
@@ -31248,7 +31899,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			single.set_line(*this);
 			in_term_fallback = true;
 			NetBlock*placeholder = new NetBlock(NetBlock::SEQU, nullptr);
-			NetProc*sub = single.elaborate_st(des, scope, placeholder);
+			NetProc*sub = single.elaborate_st(des, scope, placeholder, false, nullptr,
+						 event_scope);
 			in_term_fallback = false;
 			NetEvWait*sub_wait = dynamic_cast<NetEvWait*>(sub);
 			if (sub_wait && sub_wait->nevents() > 0) {
@@ -31300,7 +31952,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		// This engine only needs the extra abort process for an endpoint
 		// disable. Park the process on an event with no publishers.
 		delete tmp;
-		scope->add_event(ev);
+		event_scope->add_event(ev);
 		wa->add_event(ev);
 		return wa;
 	  }
@@ -31312,8 +31964,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		      delete ev;
 		      return nullptr;
 		}
-		NetEvProbe*probe = new NetEvProbe(
-		      scope, scope->local_symbol(), ev,
+		NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 		      NetEvProbe::ANYEDGE, sources->size());
 		for (unsigned pin = 0; pin < sources->size(); ++pin)
 		      connect(sources->at(pin).lnk, probe->pin(pin));
@@ -31351,8 +32002,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			    : edge == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 			    : edge == PEEvent::EDGE    ? NetEvProbe::EDGE
 			    : NetEvProbe::ANYEDGE;
-			NetEvProbe*probe = new NetEvProbe(
-			      scope, scope->local_symbol(), ev,
+			NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 			      NetEvProbe::ANYEDGE, sources->size());
 			for (unsigned pin = 0; pin < sources->size(); ++pin)
 			      connect(sources->at(pin).lnk, probe->pin(pin));
@@ -31465,8 +32115,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		  && expr_[idx]->type() == PEEvent::ANYEDGE) {
 		NexusSet*roots = tmp->nex_input();
 		if (roots && roots->size() > 0) {
-		      NetEvProbe*probe = new NetEvProbe(
-			    scope, scope->local_symbol(), ev,
+		      NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 			    NetEvProbe::ANYEDGE, roots->size());
 		      for (unsigned pin = 0; pin < roots->size(); pin += 1)
 			    connect(roots->at(pin).lnk, probe->pin(pin));
@@ -31511,7 +32160,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 		      expr_[idx]->type() == PEEvent::POSEDGE ? NetEvProbe::POSEDGE
 		    : expr_[idx]->type() == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 		    : NetEvProbe::ANYEDGE;
-		NetEvProbe*probe = new NetEvProbe(scope, scope->local_symbol(),
+		NetEvProbe*probe = new NetEvProbe(event_scope, event_scope->local_symbol(),
 						 ev, nested_edge, 1);
 		connect(roots->at(0).lnk, probe->pin(0));
 		if (nested_edge == NetEvProbe::POSEDGE)
@@ -31597,18 +32246,17 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                               if (root_pin == UINT_MAX)
                                     continue;
 
-                              NetEvent*vif_ev = new NetEvent(scope->local_symbol());
+                              NetEvent*vif_ev = new NetEvent(event_scope->local_symbol());
                               vif_ev->set_line(*this);
                               vif_ev->local_flag(true);
-                              NetEvProbe*pr = new NetEvProbe(
-                                    scope, scope->local_symbol(), vif_ev,
+                              NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(), vif_ev,
                                     NetEvProbe::ANYEDGE, vif_set->size());
                               for (unsigned pin = 0 ; pin < vif_set->size() ; pin += 1)
                                     connect(vif_set->at(pin).lnk, pr->pin(pin));
 			      pr->set_vif_anyedge_path(path.path, path.member,
 						    path.member_word);
                               pr->set_vif_root_pin(root_pin);
-                              scope->add_event(vif_ev);
+                              event_scope->add_event(vif_ev);
                               wa->add_event(vif_ev);
                               des->add_node(pr);
                               added += 1;
@@ -31679,8 +32327,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                   NexusSet*prop_set = tmp->nex_input(true,
                         expr_has_user_function_call_(tmp));
                   if (prop_set && prop_set->size() > 0) {
-                        NetEvProbe*pr = new NetEvProbe(scope,
-                              scope->local_symbol(), ev,
+                        NetEvProbe*pr = new NetEvProbe(event_scope,
+                              event_scope->local_symbol(), ev,
                               NetEvProbe::ANYEDGE, prop_set->size());
                         for (unsigned pin = 0; pin < prop_set->size(); ++pin)
                               connect(prop_set->at(pin).lnk, pr->pin(pin));
@@ -31735,8 +32383,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                               }
                         }
 
-                        NetEvProbe*pr = new NetEvProbe(
-                              scope, scope->local_symbol(), ev,
+                        NetEvProbe*pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
                               NetEvProbe::ANYEDGE, prop_set->size());
                         for (unsigned pin = 0 ; pin < prop_set->size() ; pin += 1)
                               connect(prop_set->at(pin).lnk, pr->pin(pin));
@@ -31827,19 +32474,19 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			NetEvProbe*pr = 0;
 			switch (expr_[idx]->type()) {
 			    case PEEvent::POSEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::POSEDGE, pins);
 			      break;
 			    case PEEvent::NEGEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::NEGEDGE, pins);
 			      break;
 			    case PEEvent::EDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::EDGE, pins);
 			      break;
 			    case PEEvent::ANYEDGE:
-			      pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+			      pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 						  NetEvProbe::ANYEDGE, pins);
 			      break;
 			    default:
@@ -32072,8 +32719,8 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 				  : etype2 == PEEvent::NEGEDGE ? NetEvProbe::NEGEDGE
 				  : etype2 == PEEvent::EDGE    ? NetEvProbe::EDGE
 				  : NetEvProbe::ANYEDGE;
-			      NetEvProbe*pr2 = new NetEvProbe(scope,
-				    scope->local_symbol(), ev, pt, pins);
+			      NetEvProbe*pr2 = new NetEvProbe(event_scope,
+				    event_scope->local_symbol(), ev, pt, pins);
 			      for (unsigned pp = 0 ; pp < pr2->pin_count() ; pp += 1) {
 				    unsigned src = (etype2 == PEEvent::ANYEDGE) ? pp : 0;
 				    connect(ivset->at(src).lnk, pr2->pin(pp));
@@ -32119,7 +32766,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    map<const NetEProperty*,NetNet*> vif_validity_leaves;
 	    NetEProperty::set_synthesis_vif_validity_collector(
 	          &vif_validity_leaves);
-	    NetNet*expr = tmp->synthesize(des, scope, tmp);
+	    NetNet*expr = tmp->synthesize(des, event_scope, tmp);
 	    NetEProperty::set_synthesis_vif_validity_collector(nullptr);
 	    if (expr == 0) {
 		  if (gn_system_verilog()) {
@@ -32150,7 +32797,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			continue;
 		  }
 		  NetNet*valid_net = valid_expr->synthesize(
-			des, scope, valid_expr);
+			des, event_scope, valid_expr);
 		  delete valid_expr;
 		  if (!valid_net) {
 			cerr << tmp->get_fileline() << ": internal error: failed to "
@@ -32163,7 +32810,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 			NetExpr*both = new NetEBLogic('a',
 			      new NetESignal(event_vif_validity),
 			      new NetESignal(valid_net));
-			event_vif_validity = both->synthesize(des, scope, both);
+			event_vif_validity = both->synthesize(des, event_scope, both);
 			delete both;
 		  } else {
 			event_vif_validity = valid_net;
@@ -32176,22 +32823,22 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	    NetEvProbe*pr;
 	    switch (expr_[idx]->type()) {
 		case PEEvent::POSEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::POSEDGE, pins);
 		  break;
 
 		case PEEvent::NEGEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::NEGEDGE, pins);
 		  break;
 
 		case PEEvent::EDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::EDGE, pins);
 		  break;
 
 		case PEEvent::ANYEDGE:
-		  pr = new NetEvProbe(scope, scope->local_symbol(), ev,
+		  pr = new NetEvProbe(event_scope, event_scope->local_symbol(), ev,
 				      NetEvProbe::ANYEDGE, pins);
 		  if (direct_object_handle_event)
 			pr->set_obj_handle_change();
@@ -32231,11 +32878,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       if (expr_count > 0) {
 	    if (event_vif_validity && ev->nprobe())
 	          ev->probe(0)->set_vif_validity(event_vif_validity);
-	    scope->add_event(ev);
+	    event_scope->add_event(ev);
 	    wa->add_event(ev);
 	    if (implicit_vif_trigger_event) {
 		  if (implicit_vif_trigger_event != ev) {
-			scope->add_event(implicit_vif_trigger_event);
+			event_scope->add_event(implicit_vif_trigger_event);
 			wa->add_event(implicit_vif_trigger_event);
 		  }
 		  add_implicit_vif_watchers_(des, scope, *this,
@@ -32308,11 +32955,11 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
                   class_property_event_filter_expr->expr_type(),
                   class_property_event_filter_expr->expr_width() - 1, 0,
                   class_property_event_filter_expr->has_sign());
-            NetNet*previous = new NetNet(scope, scope->local_symbol(),
+            NetNet*previous = new NetNet(event_scope, event_scope->local_symbol(),
                                          NetNet::REG, filter_type);
             previous->local_flag(true);
             previous->set_line(*this);
-            if (scope->is_auto())
+            if (event_scope->is_auto())
                   previous->lifetime_override(IVL_VLT_AUTOMATIC);
 
             NetExpr*current = class_property_event_filter_expr->dup_expr();
@@ -32386,6 +33033,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
       pe->test_width(des, scope, mode);
       NetExpr*expr = pe->elaborate_expr(des, scope, pe->expr_width(),
                                         PExpr::NO_FLAGS);
+      bool wait_condition_fallback = false;
       if (expr == 0) {
 	    if (gn_system_verilog()) {
 		  // Compile-progress fallback: wait on a constant-true expression
@@ -32393,6 +33041,7 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  // property access). The runtime will never wait.
 		  cerr << get_fileline() << ": warning: Unable to elaborate"
 			" wait condition expression (compile-progress fallback)." << endl;
+		  wait_condition_fallback = true;
 		  expr = make_const_val(1);
 	    } else {
 		  cerr << get_fileline() << ": error: Unable to elaborate"
@@ -32415,6 +33064,13 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    return 0;
       }
 
+	/* Preserve the original typed condition before reduction, folding,
+	   and inversion for VPI. Do not keep the fabricated fallback true
+	   predicate as VPI metadata. */
+      std::unique_ptr<NetExpr> source_wait_condition;
+      if (!wait_condition_fallback)
+	    source_wait_condition.reset(expr->dup_expr());
+
       if (expr->expr_width() > 1) {
 	    ivl_assert(*this, expr->expr_width() > 1);
 	    NetEUReduce*cmp = new NetEUReduce('|', expr);
@@ -32435,11 +33091,19 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    verinum val = ce->value();
 	    ivl_assert(*this, val.len() == 1);
 
-	      /* Constant true -- wait(1) <s1> reduces to <s1>. */
+	      /* Constant true -- wait(1) <s1> reduces to <s1>, exposed as one
+		 source wait statement when the condition is representable. */
 	    if (val[0] == verinum::V1) {
 		  delete expr;
 		  ivl_assert(*this, enet);
-		  return enet;
+		  if (!source_wait_condition)
+			return enet;
+		  NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+		  block->append(enet);
+		  block->set_line(*this);
+		  block->set_vpi_source_wait(source_wait_condition.release(),
+					     enet);
+		  return block;
 	    }
 
 	      /* Otherwise, false. wait(0) blocks permanently. */
@@ -32467,10 +33131,17 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    wait->set_source_wait();
 
 	    delete expr;
-	    delete enet;
-	    return wait;
+	      /* The body is unreachable at runtime, but keep it in the wrapper
+		 so VPI can expose the source wait's condition and statement. */
+	    NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+	    block->append(wait);
+	    if (enet)
+		  block->append(enet);
+	    block->set_line(*this);
+	    if (source_wait_condition)
+		  block->set_vpi_source_wait(source_wait_condition.release(), enet);
+	    return block;
       }
-
 	/* Invert the sense of the test with an exclusive NOR. In
 	   other words, if this adjusted expression returns TRUE, then
 	   wait. */
@@ -32508,6 +33179,12 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  unsigned slot;
 	      };
 	      std::vector<class_event_wait_target_t> trig_obj_targets;
+	    struct event_array_wait_target_t {
+		  const NetEvent*event;
+		  const NetExpr*index;
+	      };
+	    std::vector<event_array_wait_target_t> trig_arr_targets;
+	    std::vector<const NetExpr*> trig_handle_targets;
 	    {
 		  std::function<void(const NetExpr*)> collect_trig_events;
 		  collect_trig_events = [&](const NetExpr*e) -> void {
@@ -32542,6 +33219,21 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 					  return;
 				    }
 			      }
+			  if (strcmp(sf->name(),
+				     "$ivl_event_method$triggered_arr") == 0
+			      && sf->nparms() == 2) {
+				    if (const NetEEvent*ee =
+					dynamic_cast<const NetEEvent*>(sf->parm(0))) {
+					  trig_arr_targets.push_back({ee->event(), sf->parm(1)});
+					  return;
+				    }
+			      }
+			  if (strcmp(sf->name(),
+				     "$ivl_event_method$handle_triggered") == 0
+			      && sf->nparms() == 1) {
+				    trig_handle_targets.push_back(sf->parm(0));
+				    return;
+			      }
 			      for (unsigned i = 0; i < sf->nparms(); ++i)
 				    collect_trig_events(sf->parm(i));
 			      return;
@@ -32568,7 +33260,8 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		  wait->add_event(tev);
 
 	      if (wait_set == 0 && trig_events.empty()
-		  && trig_obj_targets.empty()) {
+		  && trig_obj_targets.empty() && trig_arr_targets.empty()
+		  && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_no_event_sources) {
 				cerr << get_fileline() << ": warning: wait expression has no event "
@@ -32586,7 +33279,8 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
       }
 
 	      if (wait_set != 0 && wait_set->size() == 0
-		  && trig_events.empty() && trig_obj_targets.empty()) {
+		  && trig_events.empty() && trig_obj_targets.empty()
+		  && trig_arr_targets.empty() && trig_handle_targets.empty()) {
 		    if (gn_system_verilog()) {
 			  if (!warned_wait_empty_event_set) {
 				cerr << get_fileline() << ": warning: wait expression has empty event "
@@ -32821,6 +33515,21 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 		    wait_families.push_back(guarded_wait);
 	      }
 
+	      for (const event_array_wait_target_t&target : trig_arr_targets) {
+		    NetEvWaitArr*arr_wait = new NetEvWaitArr(
+			  const_cast<NetEvent*>(target.event),
+			  target.index ? target.index->dup_expr() : nullptr);
+		    arr_wait->set_line(*this);
+		    wait_families.push_back(arr_wait);
+	      }
+
+	      for (const NetExpr*target : trig_handle_targets) {
+		    NetEvWaitObj*handle_wait = new NetEvWaitObj(
+			  target->dup_expr(), 0, true);
+		    handle_wait->set_line(*this);
+		    wait_families.push_back(handle_wait);
+	      }
+
 	      ivl_assert(*this, !wait_families.empty());
 	      NetProc*wait_proc = wait_families.front();
 	      if (wait_families.size() > 1) {
@@ -32851,17 +33560,16 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	      NetWhile*loop = new NetWhile(expr, wait_proc);
       loop->set_line(*this);
 
-	/* If there is no real substatement (i.e., "wait (foo) ;") then
-	   we are done. */
-      if (enet == 0)
-	    return loop;
-
 	/* Create a sequential block to combine the wait loop and the
-	   delayed statement. */
+	   delayed statement. Keep the source wait metadata on this wrapper
+	   so VPI exposes one source wait statement with its condition and
+	   body instead of the lower-level retry loop. */
       NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
       block->append(loop);
-      block->append(enet);
+      if (enet)
+	    block->append(enet);
       block->set_line(*this);
+      block->set_vpi_source_wait(source_wait_condition.release(), enet);
 
       return block;
 }
@@ -32937,7 +33645,8 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope) const
 }
 
 NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
-				    bool nba_event_control) const
+				    bool nba_event_control,
+				    NetScope*event_owner) const
 {
 	/* wait_order uses named-event identifiers and has two continuations, so
 	   it must not pass through the ordinary event-or lowering below. */
@@ -33072,7 +33781,8 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
       if ((expr_.size() == 1) && (expr_[0]->type() == PEEvent::POSITIVE))
 	    return elaborate_wait(des, scope, enet);
 
-      return elaborate_st(des, scope, enet, nba_event_control);
+      return elaborate_st(des, scope, enet, nba_event_control,
+			  nullptr, event_owner);
 }
 
 NetProc* PEventStatement::elaborate_wait_order_(Design*des,
@@ -33087,10 +33797,69 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 	    return nullptr;
       }
 
-      std::vector<NetEvent*>events;
+      struct wait_order_source_t {
+	    NetEvent*event;
+	    NetExpr*expr;
+	    NetEvent*array_event;
+	    NetExpr*array_index;
+	    NetExpr*class_obj;
+	    unsigned class_slot;
+      };
+      std::vector<wait_order_source_t> sources;
       for (PEEvent*event : expr_) {
 	    const PEIdent*id = event && event->expr()
 		  ? dynamic_cast<const PEIdent*>(event->expr()) : nullptr;
+	        NetExpr*handle = nullptr;
+    NetEvent*array_event = nullptr;
+    NetExpr*array_index = nullptr;
+    NetExpr*class_obj = nullptr;
+    unsigned class_slot = 0;
+    if (id && event->type() == PEEvent::ANYEDGE) {
+		  symbol_search_results sr;
+		  if (symbol_search(id, des, scope, id->path(),
+				    id->lexical_pos(), &sr)
+		    && sr.net && sr.net->is_event_formal()
+		    && sr.path_tail.empty()) {
+			check_package_unit_value(des, *this, scope, sr);
+			handle = new NetESignal(sr.net);
+			handle->set_line(*this);
+		  }
+		  if (!handle) {
+			unsigned errors_before_array = des->errors;
+			array_event = elaborate_event_array_target_(
+			      des, scope, *this, id->path(), id->lexical_pos(),
+			      array_index);
+			if (des->errors != errors_before_array) {
+			      delete array_index;
+			      return nullptr;
+			}
+		  }
+		  if (!handle && !array_event) {
+			unsigned errors_before_class = des->errors;
+			class_obj = elaborate_class_event_target_(des, scope, *this,
+			      id->path(), id->lexical_pos(), class_slot);
+			if (des->errors != errors_before_class) {
+			      delete array_index;
+			      delete class_obj;
+			      return nullptr;
+			}
+		  }
+	    }
+	    if (handle) {
+		  sources.push_back({nullptr, handle, nullptr, nullptr,
+			nullptr, 0});
+		  continue;
+	    }
+	    if (array_event) {
+		  sources.push_back({nullptr, nullptr, array_event, array_index,
+			nullptr, 0});
+		  continue;
+	    }
+	    if (class_obj) {
+		  sources.push_back({nullptr, nullptr, nullptr, nullptr,
+			class_obj, class_slot});
+		  continue;
+	    }
 	    prepared_event_leaf_t prepared;
 	    unsigned errors_before = des->errors;
 	    if (id)
@@ -33104,7 +33873,8 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
 		  des->errors += 1;
 		  return nullptr;
 	    }
-	    events.push_back(prepared.named_event);
+	    sources.push_back({prepared.named_event, nullptr, nullptr, nullptr,
+		  nullptr, 0});
       }
 
       NetProc*success = statement_
@@ -33134,8 +33904,16 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       wait->set_line(*this);
       wait->set_wait_order();
       wait->set_failure_statement(failure);
-      for (NetEvent*event : events)
-	    wait->add_event(event);
+      for (const wait_order_source_t&source : sources) {
+	    if (source.expr)
+		  wait->add_wait_order_expr(source.expr);
+	    else if (source.array_event)
+		  wait->add_wait_order_array(source.array_event, source.array_index);
+	    else if (source.class_obj)
+		  wait->add_wait_order_class_obj(source.class_obj, source.class_slot);
+	    else
+		  wait->add_wait_order_event(source.event);
+      }
       return wait;
 }
 
@@ -33443,13 +34221,24 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 	// better way to get a reasonable lv_net_type value, and that
 	// probably will involve NetAssign_ having a method for
 	// synthesizing one as needed.
-      NetExpr*rexp = elaborate_rval_expr(des, scope, lval->net_type(), ltype, lwid, expr_);
-      if (rexp == 0)
+      const bool capture_vpi_rhs =
+	    strcmp(des->get_flag("ivl-user-vpi"), "1") == 0;
+      NetExpr*force_vpi_rhs = 0;
+      unsigned rval_flags = capture_vpi_rhs ? PExpr::VPI_FORCE_RHS : 0;
+      NetExpr*rexp = elaborate_rval_expr(des, scope, lval->net_type(),
+					 ltype, lwid, expr_, false, false,
+					 rval_flags,
+					 capture_vpi_rhs ? &force_vpi_rhs : 0);
+      if (rexp == 0) {
+	    delete force_vpi_rhs;
 	    return 0;
+      }
 
       NetExpr*force_link_rexp = elaborate_force_link_rval_(des, scope, rexp,
 							  lval, lwid, concat);
       dev = new NetForce(lval, rexp, force_link_rexp);
+      if (force_vpi_rhs)
+	    dev->set_force_vpi_rhs(force_vpi_rhs);
 
 	/* Preserve the source grouping of a concatenation force LHS. */
       if (concat) {
@@ -35706,11 +36495,14 @@ NetProc* PNBTrigger::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 	if (sr.net && sr.net->is_event_formal() && sr.path_tail.empty()) {
-	      cerr << get_fileline()
-		   << ": sorry: Nonblocking trigger through an event task formal is not yet supported."
-		   << endl;
-	      des->errors += 1;
-	      return nullptr;
+	      check_package_unit_value(des, *this, scope, sr);
+	      NetESignal*handle = new NetESignal(sr.net);
+	      handle->set_line(*this);
+	      NetExpr*dly = 0;
+	      if (dly_) dly = elab_and_eval(des, scope, dly_, -1);
+	      NetEvTrigObj*trig = new NetEvTrigObj(handle, 0, true, dly, true);
+	      trig->set_line(*this);
+	      return guard_function_background_event_(scope, *this, trig);
 	}
 
       NetEvent*eve = resolve_named_event_member_from_search_(sr);
@@ -35800,11 +36592,32 @@ static void set_combinational_schedule_push_(NetProcTop*top)
       top->attribute(perm_string::literal("_ivl_schedule_push"), verinum(1));
 }
 
+static NetProc* find_vpi_source_block_(NetProc*cur)
+{
+      if (!cur)
+	return nullptr;
+      if (cur->is_vpi_source_block())
+	return cur;
+      if (NetBlock*block = dynamic_cast<NetBlock*>(cur)) {
+	    for (const NetProc*child = block->proc_first()
+			 ; child ; child = block->proc_next(child))
+		  if (NetProc*found = find_vpi_source_block_(
+			const_cast<NetProc*>(child)))
+			return found;
+      }
+      return nullptr;
+}
+
 bool PProcess::elaborate(Design*des, NetScope*scope) const
 {
 	  if (const PBlock*block = dynamic_cast<const PBlock*>(statement_))
 	    if (block->is_concurrent_assertion_only())
 		  return true;
+
+	/* Mark the explicit outer source block before elaboration may
+	   collapse it or wrap it in generated allocation statements. */
+      if (PBlock*block = dynamic_cast<PBlock*>(source_body_))
+	block->vpi_source_body();
 
       scope->in_final(type() == IVL_PR_FINAL);
       NetProc*cur;
@@ -35818,8 +36631,29 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 	    return false;
       }
 
+      NetProc*vpi_source_root = nullptr;
+      if (source_body_) {
+	    if (source_body_ != statement_) {
+		  /* always_comb/always_latch: expose the source body below
+		     the generated implicit sensitivity control. */
+		  NetEvWait*wait = dynamic_cast<NetEvWait*>(cur);
+		  vpi_source_root = wait ? wait->statement() : cur;
+		  if (NetProc*block = find_vpi_source_block_(vpi_source_root))
+			vpi_source_root = block;
+	    } else if (dynamic_cast<PBlock*>(source_body_)) {
+		  vpi_source_root = find_vpi_source_block_(cur);
+		  if (!vpi_source_root)
+			vpi_source_root = cur;
+	    } else {
+		  vpi_source_root = cur;
+	    }
+      }
+
       NetProcTop*top=new NetProcTop(scope, type(), cur);
       ivl_assert(*this, top);
+      top->source_type(source_type());
+      if (source_type() != IVL_PR_NONE)
+	top->vpi_source_root(vpi_source_root);
       top->generated_verification(is_generated_verification());
       if (!is_generated_verification()) {
 	    switch (type()) {
@@ -35837,6 +36671,12 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 	    }
       }
 
+	// Mark source static procedures so the runtime seeds only them
+	// from the owning instance RNG, not generated helper threads.
+      if (is_source_static_process())
+	    top->attribute(perm_string::literal("_ivl_source_static_process"),
+			   verinum(1));
+
 	// Evaluate the attributes for this process, if there
 	// are any. These attributes are to be attached to the
 	// NetProcTop object.
@@ -35845,7 +36685,8 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
       attrib_list = evaluate_attributes(attributes, attrib_list_n, des, scope);
 
       for (unsigned adx = 0 ;  adx < attrib_list_n ;  adx += 1)
-	    if (attrib_list[adx].key == "_ivl_function_background_ok") {
+	    if (attrib_list[adx].key == "_ivl_function_background_ok"
+		|| attrib_list[adx].key == "_ivl_source_static_process") {
 		  /* This marker grants language semantics and must not be forgeable. */
 		  cerr << get_fileline() << ": error: attribute `"
 		       << attrib_list[adx].key
@@ -37899,6 +38740,118 @@ static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 		  NetNet*raw = resolve_clocking_raw_signal(des, scope, cb, *sig_it);
 		  if (!raw)
 			continue;
+		    /* IEEE 1800-2017/2023 14.4: an edge qualifier on an
+		       input skew selects the edge of the clock signal at
+		       which this input is sampled. The block clocking event
+		       arms the sample, which then lands at the qualified
+		       edge -- mirroring the output-apply path below. A
+		       qualifier equal to the clocking edge is the plain
+		       block-event sample and falls through. */
+		  {
+		    const pform_clocking_skew_t*esk = nullptr;
+		    auto esk_it = cb->in_skews.find(*sig_it);
+		    if (esk_it != cb->in_skews.end())
+			  esk = &esk_it->second;
+		    else if (cb->default_in_set)
+			  esk = &cb->default_in;
+		    if (esk && esk->edge) {
+		      const vector<PEEvent*>&clock_events =
+			    cb->event->event_expressions();
+		      const PEEvent*clock_event = clock_events.size() == 1
+			    ? clock_events.front() : nullptr;
+		      PEEvent::edge_t input_edge = esk->edge == 'p'
+			? PEEvent::POSEDGE : esk->edge == 'n'
+			? PEEvent::NEGEDGE : PEEvent::EDGE;
+		      if (!clock_event || input_edge != clock_event->type()) {
+			const PEIdent*clock_signal = clock_event
+			  ? dynamic_cast<const PEIdent*>(clock_event->expr())
+			  : nullptr;
+			if (raw->unpacked_dimensions() == 1 || !clock_signal
+			    || clock_event->condition()
+			    || (clock_event->type() != PEEvent::POSEDGE
+				&& clock_event->type() != PEEvent::NEGEDGE)) {
+			  cerr << cb->get_fileline() << ": sorry: the input "
+			       << "edge qualifier on the skew of clocking "
+			       << "signal `" << *sig_it << "' (block `"
+			       << cb->name << "') requires an unguarded "
+			       << "single-signal posedge/negedge clocking "
+			       << "event with a different qualifier edge "
+			       << "(IEEE 1800-2017/2023 14.4)." << endl;
+			  des->errors += 1;
+			  continue;
+			}
+			NetESignal*hist_arg = new NetESignal(raw);
+			hist_arg->set_line(*cb);
+			vector<NetExpr*> hist_parms(1, hist_arg);
+			NetSTask*hist_on = new NetSTask("$ivl_clocking_hist_on",
+					      IVL_SFUNC_AS_TASK_IGNORE, hist_parms);
+			hist_on->set_line(*cb);
+			prologue->append(hist_on);
+			NetESFunc*samp = raw->net_type()
+			  ? new NetESFunc("$ivl_clocking_sample",
+					  raw->net_type(), 1)
+			  : new NetESFunc("$ivl_clocking_sample",
+					  raw->data_type(),
+					  raw->vector_width(), 1);
+			NetESignal*samp_arg = new NetESignal(raw);
+			samp_arg->set_line(*cb);
+			samp->parm(0, samp_arg);
+			samp->set_line(*cb);
+			NetExpr*sampled = select_clocking_input_(des, scope,
+								cb, *sig_it,
+								raw, samp);
+			if (!sampled)
+			  continue;
+			NetAssign_*lv = new NetAssign_(smp);
+			NetAssignNB*asn = new NetAssignNB(lv, sampled, 0, 0);
+			asn->set_line(*cb);
+			if (esk->delay && !esk->one_step) {
+			  NetExpr*dly = elaborate_clocking_skew_expr(esk->delay,
+								     des, scope);
+			  if (dly)
+			    asn->set_delay(dly);
+			}
+			NetBlock*cycle = new NetBlock(NetBlock::SEQU, 0);
+			cycle->set_line(*cb);
+			NetBlock*empty = new NetBlock(NetBlock::SEQU, 0);
+			empty->set_line(*cb);
+			NetProc*clock_wait = cb->event->elaborate_st(des, scope,
+								     empty);
+			if (!clock_wait) {
+			  delete cycle;
+			  delete empty;
+			  continue;
+			}
+			cycle->append(clock_wait);
+			unique_ptr<PEIdent> edge_signal(
+			      clock_signal->clone_for_reference());
+			PEEvent edge_event(input_edge, edge_signal.get());
+			edge_event.set_line(*cb);
+			PEventStatement edge_stmt(&edge_event);
+			edge_stmt.set_line(*cb);
+			NetProc*edge_wait = edge_stmt.elaborate_st(des, scope,
+								   asn);
+			if (!edge_wait) {
+			  delete cycle;
+			  delete asn;
+			  continue;
+			}
+			cycle->append(edge_wait);
+			NetForever*edge_loop = new NetForever(cycle);
+			edge_loop->set_line(*cb);
+			NetProcTop*edge_top = new NetProcTop(scope,
+							     IVL_PR_INITIAL,
+							     edge_loop);
+			edge_top->set_line(*cb);
+			if (gn_system_verilog())
+			  edge_top->attribute(
+			      perm_string::literal("_ivl_clocking_bg"),
+			      verinum(1));
+			des->add_process(edge_top);
+			continue;
+		      }
+		    }
+		  }
 		  if (raw->unpacked_dimensions() == 1) {
 		    /* A fixed clocking input array samples every word from the
 		       Preponed value of that word. The whole-array history

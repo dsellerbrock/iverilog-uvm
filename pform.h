@@ -676,7 +676,9 @@ pform_sva_seq_intersect(const struct vlltype&loc,
 extern sva_property_t*
 pform_sva_leaf_prop(std::vector<sva_seq_step_t>*chain);
 extern PExpr* pform_sva_sequence_actual(const struct vlltype&loc,
-				       std::vector<sva_seq_step_t>*chain);
+					std::vector<sva_seq_step_t>*chain);
+extern PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
+					   sva_property_t*prop);
 extern std::vector<PEEvent*>* pform_sva_take_actual_events(
 				const struct vlltype&loc, sva_property_t*operand);
 extern std::vector<PEEvent*>* pform_sva_join_actual_events(
@@ -1417,6 +1419,9 @@ extern bool pform_package_declares_checker(const struct vlltype&loc,
 extern Module* pform_find_package_checker(PPackage*pkg, perm_string name);
 extern Module* pform_find_package_checker_by_type(perm_string type);
 extern perm_string pform_package_checker_type_key(Module*module);
+extern size_t pform_package_checker_candidates(PPackage*pkg, perm_string name,
+						std::vector<Module*>&modules,
+						std::vector<PPackage*>&owners);
 
 /* Instantiate checker NAME of package PKG (p::c u(...);) as a module or
    generate item. Takes GATES. */
@@ -1429,7 +1434,8 @@ extern void pform_make_modgates(const struct vlltype&loc,
 				struct parmvalue_t*overrides,
 				std::vector<lgate>*gates,
 				std::list<named_pexpr_t>*attr,
-				const struct str_pair_t*strength = 0);
+				const struct str_pair_t*strength = 0,
+				Module*checker_decl = 0);
 
 /* SystemVerilog bind directive (IEEE 1800-2017 23.11): record a bind
    of a module instantiation into a named target module/interface.
@@ -1501,6 +1507,7 @@ extern PExpr* pform_genvar_compressed(const struct vlltype &loc,
  * mod list. The dump function dumps a module to the output stream.
  */
 extern void pform_dump(std::ostream&out, const Module*mod);
+extern void pform_dump_package_checkers(std::ostream&out);
 
 /* ** pform_discipline.cc
  * Functions for handling the parse of natures and disciplines. These

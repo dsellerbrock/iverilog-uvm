@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue2876_named_multiclock_implication_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue2876_named_multiclock_implication"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

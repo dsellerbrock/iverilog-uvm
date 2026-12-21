@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue3858_vpi_wait_condition.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top",
+    "-L",
+    "work",
+    "-m",
+    "issue3858_vpi_wait_condition_2023"
+  ],
+  "vpi-modules": [
+    "issue3858_vpi_wait_condition_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue3858_vpi_wait_condition.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

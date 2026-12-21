@@ -112,7 +112,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_ARITH_MOD_R K_ARITH_MOD_S
 %token K_ARITH_MULT K_ARITH_MULT_R K_ARITH_SUB K_ARITH_SUB_R
 %token K_ARITH_SUM K_ARITH_SUM_R K_ARITH_POW K_ARITH_POW_R K_ARITH_POW_S K_ARITH_POW_SU
-%token K_ARRAY K_ARRAY_2U K_ARRAY_2S K_ARRAY_I K_ARRAY_OBJ K_ARRAY_VIF K_ARRAY_R K_ARRAY_S K_ARRAY_STR K_ARRAY_PORT
+%token K_ARRAY K_ARRAY_2U K_ARRAY_2S K_ARRAY_I K_ARRAY_OBJ K_ARRAY_VIF K_ARRAY_R K_ARRAY_R32 K_ARRAY_S K_ARRAY_STR K_ARRAY_PORT
 %token K_CAST_INT K_CAST_REAL K_CAST_REAL_S K_CAST_REAL32 K_CAST_REAL32_S K_CAST_2
 %token K_CLASS K_CLASS_STRUCT K_CLASS_UNION K_CLASS_UNION_TAGGED K_IMPLEMENTS K_STATIC_PROP K_CONSTRAINT_DEF K_CONSTRAINT_CALL K_CONSTRAINT_DEP K_COVGRP_BIN K_COVGRP_WIDE_RANGE K_COVGRP_DYN_BIN K_COVGRP_DYN_TRANS K_COVGRP_CROSS K_COVGRP_CROSS_TERM K_COVGRP_CROSS_BIN K_COVGRP_ITEM K_COVGRP_OPTIONS K_COVGRP_OPTION_VALUES K_COVGRP_PER_INSTANCE K_COVGRP_TYPE_WEIGHT K_COVGRP_ITEM_TYPE_WEIGHT K_COVGRP_ITEM_TYPE_WEIGHT_PROP K_COVGRP_ITEM_OPTIONS K_COVGRP_ITEM_OPTION_VALUES K_COVGRP_ITEM_OPTION_IRS K_COVGRP_ITEM_GUARD K_COVGRP_PARENT K_COVGRP_EVENT K_COVGRP_SRC K_COVGRP_SRC_EXPR K_MODPORT
 %token K_CMP_EEQ K_CMP_EQ K_CMP_EQX K_CMP_EQZ K_CMP_WEQ K_CMP_WNE
@@ -136,7 +136,8 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_INST_ARRAY
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
-%token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
+%token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_ALIAS_STMT K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
+%token K_VPI_ALIAS_EXPR K_VPI_ALIAS_ACCESS K_VPI_ALIAS_SOURCE
 %token K_VPI_FORCE_CONN K_VPI_FORCE_OPERAND
 %token K_VPI_PLA_OUTPUT
 %token K_VPI_PLA_INPUT
@@ -150,6 +151,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
 %token K_VPI_3042_OPERAND
+%token K_VPI_3047_REPEAT
 %token K_CLASS_DEFN K_CLASS_TYPESPEC K_CLASS_RUNTIME
 %token K_CLASS_CONSTRAINT K_CLASS_METHOD
 %token K_CLASS_EXTENDS K_CLASS_BASE K_CLASS_CTOR K_CLASS_PARAM
@@ -165,10 +167,12 @@ static bool is_force_release_opcode(const char* name)
 %token K_VAR_S K_VAR_STR K_VAR_I K_VAR_R K_VAR_R32 K_VAR_2S K_VAR_2U K_VAR_TIME K_REF K_REF_R K_REF_STR K_REF_2S
 %token K_vpi_call K_vpi_call_w K_vpi_call_i K_vpi_call_observed
 %token K_vpi_func K_vpi_func_r K_vpi_func_s
+%token K_vpi_func_ref K_vpi_func_ref_r K_vpi_func_ref_s
 %token K_ivl_version K_ivl_systemverilog K_ivl_delay_selection
 %token K_ivl_coverage_design
 %token K_vpi_module K_vpi_time_precision K_file_names K_file_line
 %token K_NETTYPE_DECL
+%token K_VPI_PROCESS
 %token K_VPI_PROPERTY_DECL
 %token K_VPI_PROPERTY_FORMAL_DECL
 %token K_VPI_CLOCKING_DECL
@@ -217,7 +221,7 @@ static bool is_force_release_opcode(const char* name)
 %type <opa>  operand operands operands_opt
 %type <table> udp_table
 
-%type <argv> argument_opt argument_list
+%type <argv> argument_opt argument_list alias_arguments
 %type <vpi>  argument symbol_access
 %type <cdelay> delay
 
@@ -373,6 +377,9 @@ statement
 
         | T_LABEL K_ARRAY_R storage_flag T_STRING ',' signed_t_number signed_t_number ';'
                 { compile_real_array($1, $4, $6, $7, $3); }
+
+        | T_LABEL K_ARRAY_R32 storage_flag T_STRING ',' signed_t_number signed_t_number ';'
+                { compile_real_array($1, $4, $6, $7, $3, true); }
 
         | T_LABEL K_ARRAY_S storage_flag T_STRING ',' signed_t_number signed_t_number ',' signed_t_number signed_t_number ';'
                 { compile_var_array($1, $4, $6, $7, $9, $10, 1, $3); }
@@ -977,6 +984,31 @@ statement
 		{ compile_vpi_contassign($1, $3, $5, $7, $9, $11, $13,
 					 $14.argc, $14.argv); }
 
+  /* A net alias statement (IEEE 1800-2017 37.74, 2023 37.76): file index,
+     vpiLineNo, then the ordered whole-net operand labels; the final
+     operand is the common RHS for each preceding LHS. */
+	| T_LABEL K_VPI_ALIAS_STMT T_NUMBER ',' T_NUMBER ',' symbols ';'
+		{ compile_vpi_alias_stmt($1, $3, $5, $7.cnt, $7.vect); }
+
+	| T_LABEL K_VPI_ALIAS_EXPR T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_STRING ','
+	  T_SYMBOL ',' T_STRING ',' alias_arguments ';'
+		{ compile_vpi_alias_expr($1, $3, $5, $7, $9, $11, $13, $15); }
+
+	| T_LABEL K_VPI_ALIAS_ACCESS T_SYMBOL ',' signed_t_number ';'
+		{ compile_vpi_alias_index($1, $3, $5); }
+
+	| T_LABEL K_VPI_ALIAS_ACCESS T_SYMBOL ',' signed_t_number ','
+	  T_NUMBER ',' T_STRING ';'
+		{ compile_vpi_alias_index($1, $3, $5, $7, $9); }
+
+	| T_LABEL K_VPI_ALIAS_ACCESS T_SYMBOL ',' T_STRING ',' T_NUMBER ','
+	  T_NUMBER ',' T_NUMBER dimensions_opt ';'
+		{ compile_vpi_alias_member($1, $3, $5, $7, $9, $11, $12); }
+
+	| T_LABEL K_VPI_ALIAS_SOURCE T_SYMBOL ',' T_STRING ',' T_NUMBER ','
+	  T_NUMBER ';'
+		{ compile_vpi_alias_source($1, $3, $5, $7, $9); }
+
   /* The default expression of a value parameter (IEEE 1800-2023 37.28
      detail 3), when it is not simply the parameter's value. */
 	| K_VPI_PARAM_EXPR T_SYMBOL argument_opt ';'
@@ -1028,6 +1060,9 @@ statement
 
 	| T_LABEL K_EVENT_ORDER symbols ';'
 		{ compile_event_order($1, $3.cnt, $3.vect); }
+
+	| T_LABEL K_EVENT_ORDER T_NUMBER ';'
+		{ compile_event_order_dynamic($1, $3); }
 
 
   /* Instructions may have a label, and have zero or more
@@ -1169,6 +1204,15 @@ statement
       { compile_vpi_func_call($1, $5, -vpiStringVal, 0, $3, $4,
 			      $6.argc, $6.argv, $8, $9, $10, $11); }
 
+  | K_vpi_func_ref T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 'v', $4, $5, $6, $7); }
+
+  | K_vpi_func_ref_r T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 'r', $4, $5, $6, $7); }
+
+  | K_vpi_func_ref_s T_SYMBOL '{' T_NUMBER T_NUMBER T_NUMBER T_NUMBER '}' ';'
+      { compile_vpi_func_ref($2, 's', $4, $5, $6, $7); }
+
   /* Scope statements come in two forms. There are the scope
      declaration and the scope recall. The declarations create the
      scope, with their association with a parent. The label of the
@@ -1266,6 +1310,12 @@ statement
 	| K_VPI_3042_OPERAND T_NUMBER ',' T_NUMBER ',' argument ';'
 		{ compile_vpi_3042_operand($2, $4, nullptr, $6); }
 
+	| K_VPI_3047_REPEAT T_NUMBER ',' T_SYMBOL ';'
+		{ compile_vpi_3047_repeat($2, $4, nullptr); }
+
+	| K_VPI_3047_REPEAT T_NUMBER ',' argument ';'
+		{ compile_vpi_3047_repeat($2, nullptr, $4); }
+
 
   /* Port information for scopes... currently this is just meta-data for VPI queries */
 
@@ -1303,6 +1353,10 @@ statement
 	|         K_NETTYPE_DECL T_STRING T_STRING T_STRING ';'
 		{ compile_nettype_decl($2, $3, $4); }
 
+	|         K_VPI_PROCESS T_NUMBER ',' T_NUMBER ';'
+		{ compile_vpi_process($2, $4, 0, false); }
+	|         K_VPI_PROCESS T_NUMBER ',' T_NUMBER ',' T_NUMBER ';'
+		{ compile_vpi_process($2, $4, $6, true); }
 	|         K_VPI_PROPERTY_DECL T_STRING ';'
 		{ compile_property_decl($2); }
 	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'
@@ -1343,13 +1397,16 @@ statement
      may also take an optional flag word. */
 
 	|         K_THREAD T_SYMBOL ';'
-		{ compile_thread($2, 0, 0); }
+		{ compile_thread($2, 0, 0, 0); }
 
 	|         K_THREAD T_SYMBOL ',' T_SYMBOL ';'
-		{ compile_thread($2, $4, 0); }
+		{ compile_thread($2, $4, 0, 0); }
 
 	|         K_THREAD T_SYMBOL ',' T_SYMBOL ',' T_SYMBOL ';'
-		{ compile_thread($2, $4, $6); }
+		{ compile_thread($2, $4, $6, 0); }
+
+	|         K_THREAD T_SYMBOL ',' T_SYMBOL ',' T_SYMBOL ',' T_SYMBOL ';'
+		{ compile_thread($2, $4, $6, $8); }
 
   /* Var statements declare a bit of a variable. This also implicitly
      creates a functor with the same name that acts as the output of
@@ -2092,6 +2149,17 @@ argument_list
 	argv_sym_add(&tmp, $3);
 	$$ = tmp;
       }
+  ;
+
+  /* Alias operands can only be expression labels or literal bounds. */
+alias_arguments
+  : T_SYMBOL
+      { argv_init(&$$); argv_sym_add(&$$, $1); }
+  | alias_arguments ',' T_SYMBOL
+      { $$ = $1; argv_sym_add(&$$, $3); }
+  | alias_arguments ',' T_VECTOR
+      { $$ = $1; argv_add(&$$, vpip_make_binary_const($3.idx, $3.text));
+        free($3.text); }
   ;
 
 argument

@@ -71,6 +71,10 @@ NexusSet* NetProc::nex_input(bool, bool, bool) const
 NexusSet* NetEArrayPattern::nex_input(bool rem_out, bool always_sens, bool nested_func) const
 {
       NexusSet*result = new NexusSet;
+      if (condition_) {
+	    NexusSet*tmp = condition_->nex_input(rem_out, always_sens, nested_func);
+	    if (tmp) { result->add(*tmp); delete tmp; }
+      }
       for (size_t idx = 0 ; idx < items_.size() ; idx += 1) {
 	    if (items_[idx]==0) continue;
 
@@ -79,6 +83,14 @@ NexusSet* NetEArrayPattern::nex_input(bool rem_out, bool always_sens, bool neste
 
 	    result->add(*tmp);
 	    delete tmp;
+      }
+      if (true_pattern_) {
+	    NexusSet*tmp = true_pattern_->nex_input(rem_out, always_sens, nested_func);
+	    if (tmp) { result->add(*tmp); delete tmp; }
+      }
+      if (false_pattern_) {
+	    NexusSet*tmp = false_pattern_->nex_input(rem_out, always_sens, nested_func);
+	    if (tmp) { result->add(*tmp); delete tmp; }
       }
       return result;
 }

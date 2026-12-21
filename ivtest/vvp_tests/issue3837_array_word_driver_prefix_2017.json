@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3837_array_word_driver_prefix_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3837_array_word_driver_prefix_test"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

@@ -124,7 +124,15 @@ static PLI_INT32 probe(PLI_BYTE8 *user_data)
 	 matrix[3][1]. An incomplete tuple must not expose a flat word. */
       check_null("top.matrix[2][3]", "out-of-range second index");
       check_null("top.matrix[3][3]", "out-of-range second index 3");
-      check_null("top.matrix[2]", "incomplete tuple");
+      /* A partial tuple selects a subarray of the remaining dimensions. */
+      {
+	    vpiHandle sub = lookup("top.matrix[2]");
+	    if (!sub || vpi_get(vpiType, sub) != vpiArrayVar
+		|| vpi_get(vpiSize, sub) != 2) {
+		  vpi_printf("FAILED: partial tuple did not resolve to subarray\n");
+		  fails += 1;
+	    }
+      }
       check_null("top.matrix[9][1]", "oversized first index");
       check_null("top.matrix[3][1][9]", "out-of-range packed bit");
 

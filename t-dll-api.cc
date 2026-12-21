@@ -208,6 +208,13 @@ extern "C" unsigned ivl_expr_lineno(ivl_expr_t net)
       return static_cast<unsigned>(net->location_);
 }
 
+extern "C" uint64_t ivl_expr_sfunc_source_id(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SFUNC);
+      return net->u_.sfunc_.source_id_;
+}
+
 extern "C" long ivl_expr_array_slice_base(ivl_expr_t net)
 {
       assert(net);
@@ -974,6 +981,27 @@ extern "C" unsigned ivl_expr_parms(ivl_expr_t net)
       }
 }
 
+extern "C" ivl_expr_t ivl_expr_condition(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.condition;
+}
+
+extern "C" ivl_expr_t ivl_expr_true_pattern(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.true_pattern;
+}
+
+extern "C" ivl_expr_t ivl_expr_false_pattern(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      return net->u_.array_pattern_.false_pattern;
+}
+
 extern "C" ivl_lval_t ivl_expr_ref_lval(ivl_expr_t net)
 {
       assert(net);
@@ -1099,6 +1127,13 @@ extern "C" unsigned char ivl_expr_select_source_kind(ivl_expr_t net)
       assert(net);
       assert(net->type_ == IVL_EX_SELECT);
       return net->u_.select_.src_kind_;
+}
+
+extern "C" int ivl_expr_explicit_cast(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.explicit_cast_ ? 1 : 0;
 }
 
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
@@ -2281,6 +2316,12 @@ extern "C" int ivl_lval_is_queue_slice(ivl_lval_t net)
       return net->queue_slice_ ? 1 : 0;
 }
 
+extern "C" ivl_expr_t ivl_lval_source_expr(ivl_lval_t net)
+{
+      assert(net);
+      return net->source_expr_;
+}
+
 extern "C" ivl_expr_t ivl_lval_part_off(ivl_lval_t net)
 {
       assert(net);
@@ -2698,6 +2739,18 @@ extern "C" ivl_process_type_t ivl_process_type(ivl_process_t net)
 {
       assert(net);
       return net->type_;
+}
+
+extern "C" ivl_process_type_t ivl_process_source_type(ivl_process_t net)
+{
+      assert(net);
+      return net->source_type_;
+}
+
+extern "C" ivl_statement_t ivl_process_vpi_stmt(ivl_process_t net)
+{
+      assert(net);
+      return net->vpi_source_stmt_;
 }
 
 extern "C" int ivl_process_analog(ivl_process_t net)
@@ -3845,6 +3898,138 @@ extern "C" ivl_signal_t ivl_tchk_notifier(ivl_tchk_t net)
       return net->notifier;
 }
 
+extern "C" unsigned ivl_scope_alias_stmts(ivl_scope_t net)
+{
+      assert(net);
+      return net->aux_ && net->aux_->alias_stmts
+	   ? net->aux_->alias_stmts->size() : 0;
+}
+
+extern "C" ivl_alias_stmt_t ivl_scope_alias_stmt(ivl_scope_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < ivl_scope_alias_stmts(net));
+      return &(*net->aux_->alias_stmts)[idx];
+}
+
+extern "C" unsigned ivl_alias_stmt_operands(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->operands.size();
+}
+
+extern "C" ivl_signal_t ivl_alias_stmt_operand(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].signal;
+}
+
+extern "C" ivl_expr_t ivl_alias_stmt_operand_expr(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].value;
+}
+
+extern "C" unsigned ivl_alias_stmt_operand_selects(ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].selects.size();
+}
+
+extern "C" ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net,
+							    unsigned idx, unsigned sel)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      assert(sel < net->operands[idx].selects.size());
+      return net->operands[idx].selects[sel];
+}
+
+extern "C" const char* ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
+						     unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return net->operands[idx].unpacked_parent.empty()
+	    ? nullptr : net->operands[idx].unpacked_parent.c_str();
+}
+
+extern "C" ivl_alias_operand_t ivl_alias_stmt_operand_handle(
+      ivl_alias_stmt_t net, unsigned idx)
+{
+      assert(net);
+      assert(idx < net->operands.size());
+      return &net->operands[idx];
+}
+
+extern "C" ivl_expr_t ivl_alias_operand_expr(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->value;
+}
+
+extern "C" ivl_signal_t ivl_alias_operand_signal(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->signal;
+}
+
+extern "C" int ivl_alias_operand_is_pattern(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->is_pattern ? 1 : 0;
+}
+
+extern "C" unsigned ivl_alias_operand_selects(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->selects.size();
+}
+
+extern "C" ivl_alias_select_t ivl_alias_operand_select(
+      ivl_alias_operand_t operand, unsigned sel)
+{
+      assert(operand);
+      assert(sel < operand->selects.size());
+      return operand->selects[sel];
+}
+
+extern "C" const char* ivl_alias_operand_parent(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->unpacked_parent.empty()
+	    ? nullptr : operand->unpacked_parent.c_str();
+}
+
+extern "C" unsigned ivl_alias_operand_children(ivl_alias_operand_t operand)
+{
+      assert(operand);
+      return operand->children.size();
+}
+
+extern "C" ivl_alias_operand_t ivl_alias_operand_child(
+      ivl_alias_operand_t operand, unsigned idx)
+{
+      assert(operand);
+      assert(idx < operand->children.size());
+      return &operand->children[idx];
+}
+
+extern "C" const char* ivl_alias_stmt_file(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->file.str();
+}
+
+extern "C" unsigned ivl_alias_stmt_lineno(ivl_alias_stmt_t net)
+{
+      assert(net);
+      return net->lineno;
+}
+
 extern "C" unsigned ivl_scope_defparams(ivl_scope_t net)
 {
       assert(net);
@@ -4527,6 +4712,16 @@ extern "C" ivl_statement_t ivl_stmt_block_source_event_body(
 	  || !net->u_.block_.source_event_control)
 	    return 0;
       return net->u_.block_.source_event_body;
+}
+
+extern "C" ivl_statement_t ivl_stmt_block_source_wait_body(
+      ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK
+	  || !net->vpi_source_wait_condition_)
+	    return 0;
+      return net->u_.block_.source_wait_body;
 }
 
 extern "C" ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net,
@@ -5232,6 +5427,13 @@ extern "C" ivl_expr_t ivl_stmt_force_link_rval(ivl_statement_t net)
 	   : net->u_.assign_.rval_;
 }
 
+extern "C" ivl_expr_t ivl_stmt_force_vpi_rhs(ivl_statement_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_FORCE);
+      return net->u_.assign_.force_vpi_rhs_;
+}
+
 extern "C" ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net)
 {
       assert(net);
@@ -5317,6 +5519,62 @@ extern "C" ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net)
       return net->u_.forloop_.for_scope;
 }
 
+extern "C" unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_begin_wrappers_;
+}
+
+extern "C" int ivl_stmt_vpi_source_assign(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? 1 : 0;
+}
+
+extern "C" unsigned ivl_stmt_vpi_source_lvals(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_lvals_ : 0;
+}
+
+extern "C" ivl_lval_t ivl_stmt_vpi_source_lval(ivl_statement_t net,
+						 unsigned idx)
+{
+      assert(net && net->vpi_source_assign_);
+      assert(idx < net->vpi_source_lvals_);
+      return net->vpi_source_lval_ + idx;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net)
+{
+      assert(net && net->vpi_source_assign_);
+      return net->vpi_source_rval_;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_lhs_expr(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_lhs_expr_;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_lhs_expr_ : 0;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net)
+{
+      assert(net);
+      return net->vpi_source_assign_ ? net->vpi_source_repeat_count_ : 0;
+}
+
+extern "C" ivl_expr_t ivl_stmt_vpi_source_wait_condition(ivl_statement_t net)
+{
+      assert(net);
+      return net->type_ == IVL_ST_BLOCK ? net->vpi_source_wait_condition_ : 0;
+}
+
 extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
 {
       assert(net);
@@ -5345,6 +5603,100 @@ extern "C" ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net)
       }
 
       return 0;
+}
+
+extern "C" unsigned ivl_stmt_wait_order_item_count(ivl_statement_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      return net->u_.wait_.order_count;
+}
+
+extern "C" int ivl_stmt_wait_order_item_is_expr(ivl_statement_t net,
+					       unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      return net->u_.wait_.order_is_expr[idx];
+}
+
+extern "C" int ivl_stmt_wait_order_item_is_array(ivl_statement_t net,
+						 unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      return net->u_.wait_.order_is_array[idx];
+}
+
+extern "C" int ivl_stmt_wait_order_item_is_class_obj(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      return net->u_.wait_.order_is_class_obj[idx];
+}
+
+extern "C" ivl_event_t ivl_stmt_wait_order_item_event(ivl_statement_t net,
+						    unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(! net->u_.wait_.order_is_expr[idx]);
+      return net->u_.wait_.order_events[idx];
+}
+
+extern "C" ivl_expr_t ivl_stmt_wait_order_item_expr(ivl_statement_t net,
+						   unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_expr[idx]);
+      return net->u_.wait_.order_exprs[idx];
+}
+
+extern "C" ivl_event_t ivl_stmt_wait_order_item_array_event(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_array[idx]);
+      return net->u_.wait_.order_array_events[idx];
+}
+
+extern "C" ivl_expr_t ivl_stmt_wait_order_item_array_index(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_array[idx]);
+      return net->u_.wait_.order_array_indices[idx];
+}
+
+extern "C" ivl_expr_t ivl_stmt_wait_order_item_class_object(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_class_obj[idx]);
+      return net->u_.wait_.order_class_objects[idx];
+}
+
+extern "C" unsigned ivl_stmt_wait_order_item_class_slot(
+      ivl_statement_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_ST_WAIT_ORDER);
+      assert(idx < net->u_.wait_.order_count);
+      assert(net->u_.wait_.order_is_class_obj[idx]);
+      return net->u_.wait_.order_class_slots[idx];
 }
 
 extern "C" ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net)
@@ -5465,6 +5817,33 @@ extern "C" ivl_type_t ivl_type_element(ivl_type_t net)
       // Some compile-progress fallback paths can query element type on
       // non-array types. Return null instead of aborting the compiler.
       return 0;
+}
+
+extern "C" ivl_type_t ivl_signal_declared_array_type(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->declared_array_type();
+}
+
+extern "C" unsigned ivl_type_static_array_dimensions(ivl_type_t net)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      return array ? array->static_dimensions().size() : 0;
+}
+
+extern "C" int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_msb();
+}
+
+extern "C" int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_lsb();
 }
 
 extern "C" ivl_type_t ivl_type_assoc_index(ivl_type_t net)

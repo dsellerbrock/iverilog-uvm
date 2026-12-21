@@ -1312,21 +1312,11 @@ static void elaborate_sig_clocking_samples_(Design*des, NetScope*scope, const Mo
 		    }
 		  }
 
-		    /* Input edge-qualified skews are still unsupported. Output
-		       edge qualifiers are handled by the output apply process. */
 		  if (is_in) {
 			const pform_clocking_skew_t*esk = nullptr;
 			auto eit = cb->in_skews.find(*sig_it);
 			if (eit != cb->in_skews.end()) esk = &eit->second;
 			else if (cb->default_in_set) esk = &cb->default_in;
-			if (esk && esk->edge) {
-			      cerr << cb->get_fileline() << ": sorry: the "
-				   << "edge qualifier on the skew of clocking "
-				   << "signal `" << *sig_it << "' (block `"
-				   << cb->name << "') is not applied; the "
-				   << "delay part is honored (IEEE 1800-2017 "
-				   << "14.4)." << endl;
-			}
 
 			PExpr*skew_delay = nullptr;
 			bool numeric_skew = cb->input_skew(*sig_it, skew_delay)
@@ -4803,6 +4793,24 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	// unpacked_dimensions are empty this will just return the base type.
       type = elaborate_array_type(des, scope, *this, type, unpacked_);
 
+	// Preserve the resolved direct fixed-array declaration for VPI
+	// typespec metadata before the storage dimensions are flattened.
+      ivl_type_t declared_fixed_array = nullptr;
+      if (!is_interconnect()) {
+      if (const netuarray_t* fixed_root = dynamic_cast<const netuarray_t*>(type)) {
+	    ivl_type_t leaf = fixed_root;
+	    while (const netuarray_t* inner =
+		 dynamic_cast<const netuarray_t*>(leaf))
+		  leaf = inner->element_type();
+	    if (const netvector_t* atom = dynamic_cast<const netvector_t*>(leaf)) {
+		  if ((atom->base_type() == IVL_VT_LOGIC
+		       || atom->base_type() == IVL_VT_BOOL)
+		      && atom->packed_width() > 0)
+			declared_fixed_array = fixed_root;
+	    }
+      }
+      }
+
       netranges_t unpacked_dimensions;
 	// If this is an unpacked array extract the base type and unpacked
 	// dimensions as these are separate properties of the NetNet.
@@ -4844,6 +4852,8 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	    sig->lexical_pos(lexical_pos_);
       }
       sig->set_event_formal(is_event_formal_);
+      if (declared_fixed_array)
+	    sig->set_declared_array_type(declared_fixed_array);
 	/* The typedef aliases of the declared type (37.25 detail 1). */
       sig->set_typedef_aliases(typedef_alias_names(data_type(),
             type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));

@@ -505,11 +505,16 @@ const char* vpi_type_as_string(PLI_INT32 code)
       static char buf[32];
       switch (code) {
 	  case VPI_IODECL_TYPE: return "vpiIODecl";
+	  case vpiAlways: return "vpiAlways";
+	  case vpiInitial: return "vpiInitial";
+	  case vpiFinal: return "vpiFinal";
+	  case vpiProcess: return "vpiProcess";
 	  case vpiSequenceDecl: return "vpiSequenceDecl";
 	  case VPI_REF_OBJ_TYPE: return "vpiRefObj";
 	  case vpiBegin: return "vpiBegin";
 	  case vpiAssignment: return "vpiAssignment";
 	  case vpiContAssign: return "vpiContAssign";
+          case vpiAliasStmt: return "vpiAliasStmt";
 	  case vpiParamAssign: return "vpiParamAssign";
 	  case vpiAttribute: return "vpiAttribute";
 	  case vpiDeassign: return "vpiDeassign";
@@ -536,6 +541,7 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	  case vpiForever: return "vpiForever";
 	  case vpiIf: return "vpiIf";
 	  case vpiRepeat: return "vpiRepeat";
+	  case vpiRepeatControl: return "vpiRepeatControl";
 	  case vpiTaskCall: return "vpiTaskCall";
 	  case vpiWait: return "vpiWait";
 	  case vpiWhile: return "vpiWhile";
@@ -637,6 +643,8 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiParameter";
 	  case vpiTypeParameter:
 	    return "vpiTypeParameter";
+	  case vpiBitSelect:
+	    return "vpiBitSelect";
 	  case vpiPartSelect:
 	    return "vpiPartSelect";
 	  case vpiIndexedPartSelect:
@@ -845,8 +853,9 @@ __vpiScope*vpip_timescale_scope_from_handle(vpiHandle obj)
 
 	  case vpiMemory:
 	  case vpiMemoryWord:
-	  case vpiPartSelect:
-	  case vpiIndexedPartSelect:
+	        case vpiBitSelect:
+      case vpiPartSelect:
+      case vpiIndexedPartSelect:
 	    return dynamic_cast<__vpiScope*>(obj->vpi_handle(vpiScope));
 
 	  default:
@@ -2138,7 +2147,23 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
                   const int64_t first_high = std::max(first.left, first.right);
                   if (indices[0] >= first_low && indices[0] <= first_high) {
                         multidim_owner = true;
-                        return 0;
+                        vpiHandle out = obj;
+                        for (size_t dim = 0; dim < indices.size(); dim += 1) {
+                              out = vpi_handle_by_index(out, indices[dim]);
+                              if (!out) return 0;
+                        }
+                        return out;
+                  }
+                  /* Keep the legacy flat canonical word lookup for a
+                     leading index outside the first declared axis. */
+                  int64_t flat = indices[0] - array->first_addr.get_value();
+                  if (flat >= 0 && flat < (int64_t)array->get_size()) {
+                        vpiHandle out = array->get_iter_index(nullptr,
+                                                              (int)flat);
+                        for (size_t dim = 1; out && dim < indices.size();
+                             dim += 1)
+                              out = vpi_handle_by_index(out, indices[dim]);
+                        if (out) return out;
                   }
             } else {
                   multidim_owner = true;

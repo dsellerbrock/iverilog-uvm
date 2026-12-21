@@ -1,0 +1,1 @@
+`include "ivltests/issue3832_procedural_array_conditional_dead_fail.sv"

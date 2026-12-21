@@ -999,6 +999,7 @@ void vpi_call_delete(vpiHandle item)
 			break;
 		  }
 		  break;
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		  switch (vpi_get(_vpiFromThr, obj->args[arg])) {
@@ -1059,10 +1060,11 @@ class __vpiLazyExpr : public __vpiHandle {
     public:
       __vpiLazyExpr(int type, int op_type, unsigned width, char kind,
 		    bool signed_flag, char*decompile, unsigned nops,
-		    vpiHandle*ops)
+		    vpiHandle*ops, bool alias_operand)
       : type_(type), op_type_(op_type), width_(width), kind_(kind),
 	signed_(signed_flag), decompile_(decompile), nops_(nops), ops_(ops),
-	scope_(vpip_peek_current_scope())
+	scope_(vpip_peek_current_scope()), alias_operand_(alias_operand),
+	typespec_slot_(nullptr)
       { thunk_.cptr = 0; }
 
       int get_type_code(void) const override { return type_; }
@@ -1081,21 +1083,56 @@ class __vpiLazyExpr : public __vpiHandle {
       unsigned nops_;
       vpiHandle*ops_;
       __vpiScope*scope_;
+      bool alias_operand_;
+	/* Resolved in place after parameter labels are bound. */
+      vpiHandle*typespec_slot_;
 	/* The evaluation code; thunk_.cptr is resolved like a jump target. */
       struct vvp_code_s thunk_;
 };
 
+static int lazy_int_value_(vpiHandle h)
+{
+      s_vpi_value val;
+      if (!h) return vpiUndefined;
+      val.format = vpiVectorVal;
+      h->vpi_get_value(&val);
+      if (val.format == vpiVectorVal) {
+	    int words = (h->vpi_get(vpiSize) - 1) / 32 + 1;
+	    for (int idx = 0; idx < words; idx += 1)
+		  if (val.value.vector[idx].bval != 0) return vpiUndefined;
+      }
+      val.format = vpiIntVal;
+      h->vpi_get_value(&val);
+      if (val.format != vpiIntVal) return vpiUndefined;
+      return val.value.integer;
+}
+
 int __vpiLazyExpr::vpi_get(int code)
 {
+      bool bit = type_ == vpiBitSelect && nops_ == 2;
+      bool part = type_ == vpiPartSelect && nops_ == 3;
       switch (code) {
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
 	  case vpiIndexedPartSelectType:
-	    return type_ == vpiIndexedPartSelect ? op_type_ : vpiUndefined;
+	    return type_ == vpiIndexedPartSelect && nops_ == 3
+		  ? op_type_ : vpiUndefined;
 	  case vpiSize:
 	    return (int)width_;
 	  case vpiSigned:
 	    return signed_;
+	  case vpiIndex:
+	    return bit ? lazy_int_value_(ops_[1]) : vpiUndefined;
+	  case vpiLeftRange:
+	    return part ? lazy_int_value_(ops_[1]) : vpiUndefined;
+	  case vpiRightRange:
+	    return part ? lazy_int_value_(ops_[2]) : vpiUndefined;
+	  case vpiConstantSelect:
+	    if (alias_operand_ && (type_ == vpiPartSelect
+				   || type_ == vpiIndexedPartSelect))
+		  return 1;
+	    return (bit || part) && ops_[1]
+		  && !dynamic_cast<__vpiLazyExpr*>(ops_[1]);
 	  default:
 	    return vpiUndefined;
       }
@@ -1139,6 +1176,9 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	    return indexed ? ops_[1] : 0;
 	  case vpiWidthExpr:
 	    return indexed ? ops_[2] : 0;
+	  case vpiTypespec:
+	    return type_ == vpiOperation && op_type_ == vpiCastOp
+		  && typespec_slot_ ? *typespec_slot_ : 0;
 	  default:
 	    return 0;
       }
@@ -1150,6 +1190,23 @@ bool vpip_lazy_expr_operands(vpiHandle ref, unsigned&nops, vpiHandle*&ops)
       if (!obj || obj->type_ != vpiOperation) return false;
       nops = obj->nops_;
       ops = obj->ops_;
+      return true;
+}
+
+bool vpip_lazy_expr_ready(vpiHandle ref)
+{
+      __vpiLazyExpr*obj = dynamic_cast<__vpiLazyExpr*>(ref);
+      if (!obj || !obj->thunk_.cptr || obj->thunk_.cptr == codespace_null())
+            return false;
+      if (obj->type_ != vpiOperation) return true;
+      if (obj->nops_ && !obj->ops_) return false;
+      for (unsigned idx = 0; idx < obj->nops_; ++idx) {
+            vpiHandle child = obj->ops_[idx];
+            if (!child) return false;
+            if (dynamic_cast<__vpiLazyExpr*>(child)
+                && !vpip_lazy_expr_ready(child))
+                  return false;
+      }
       return true;
 }
 
@@ -1353,19 +1410,43 @@ char* vpip_decompile_str(vpiHandle ref)
       return simple_set_rbuf_str(text.c_str());
 }
 
+static void compile_vpi_expr_(char*label, long type, long op_type, long width,
+			      char*kind, char*thunk, char*decompile,
+			      unsigned argc, vpiHandle*argv, bool alias_operand)
+{
+      char k = kind[0] == 'r' || kind[0] == 'o' ? kind[0]
+	    : kind[0] == 'S' ? 's' : 'v';
+      vpiHandle*typespec_slot = nullptr;
+      if ((int)type == vpiOperation && (int)op_type == vpiCastOp
+	  && argc >= 2) {
+	    typespec_slot = &argv[argc - 1];
+	    argc -= 1;
+      }
+      __vpiLazyExpr*obj = new __vpiLazyExpr((int)type, (int)op_type,
+					    (unsigned)width, k, kind[0] == 's',
+					    decompile, argc, argv, alias_operand);
+      obj->typespec_slot_ = typespec_slot;
+      code_label_lookup(&obj->thunk_, thunk, false, alias_operand);
+      compile_vpi_symbol(label, obj);
+      free(label);
+      free(kind);
+}
+
 void compile_vpi_expr(char*label, long type, long op_type, long width,
 		      char*kind, char*thunk, char*decompile,
 		      unsigned argc, vpiHandle*argv)
 {
-      char k = kind[0] == 'r' || kind[0] == 'o' ? kind[0]
-	    : kind[0] == 'S' ? 's' : 'v';
-      __vpiLazyExpr*obj = new __vpiLazyExpr((int)type, (int)op_type,
-					    (unsigned)width, k, kind[0] == 's',
-					    decompile, argc, argv);
-      code_label_lookup(&obj->thunk_, thunk, false);
-      compile_vpi_symbol(label, obj);
-      free(label);
-      free(kind);
+      compile_vpi_expr_(label, type, op_type, width, kind, thunk, decompile,
+                        argc, argv, false);
+}
+
+void compile_vpi_alias_expr_lazy_(char*label, uint64_t type,
+                                  uint64_t op_type, uint64_t width,
+                                  char*kind, char*thunk, char*decompile,
+                                  unsigned argc, vpiHandle*argv)
+{
+      compile_vpi_expr_(label, type, op_type, width, kind, thunk, decompile,
+                        argc, argv, true);
 }
 
 /* The bytecode handle describes a store recipe. Every invocation binds
@@ -1661,6 +1742,33 @@ extern "C" int vpip_pla_start(vpiHandle input, vpip_pla_writer*writer,
       vpi_register_cb(&cb);
       activation->initialize();
       return 1;
+}
+
+bool vpip_vpi_func_ref_valid(vpiHandle handle, char kind,
+			     unsigned vec4_stack, unsigned real_stack,
+			     unsigned string_stack, unsigned object_stack)
+{
+      if (!handle || handle->get_type_code() != vpiSysFuncCall)
+	    return false;
+      __vpiSysTaskCall*call = dynamic_cast<__vpiSysTaskCall*>(handle);
+      if (!call || call->fnet
+	  || call->vec4_stack != vec4_stack
+	  || call->real_stack != real_stack
+	  || call->string_stack != string_stack
+	  || call->object_stack != object_stack)
+	    return false;
+      switch (kind) {
+	  case 'v':
+	    return dynamic_cast<sysfunc_vec4*>(call) != 0
+		  || dynamic_cast<sysfunc_4net*>(call) != 0
+		  || dynamic_cast<sysfunc_no*>(call) != 0;
+	  case 'r':
+	    return dynamic_cast<sysfunc_real*>(call) != 0;
+	  case 's':
+	    return dynamic_cast<sysfunc_str*>(call) != 0;
+	  default:
+	    return false;
+      }
 }
 
 void vpip_execute_vpi_call(vthread_t thr, vpiHandle ref)

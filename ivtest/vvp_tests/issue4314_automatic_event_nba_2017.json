@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4314_automatic_event_nba_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

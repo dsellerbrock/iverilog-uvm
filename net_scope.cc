@@ -1809,10 +1809,11 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 		  arr.conns.push_back(tmp);
 	    }
 	/* A whole actual is broadcast to every element of the array, so each
-	   element's port reports that complete actual as its vpiHighConn
-	   (IEEE 1800-2023 23.3.3.5, 37.14 detail 3). A split actual needs a
-	   per-element projection that is not described yet: such a port is
-	   left without a high connection instead of a misleading one. */
+	   element's port reports that complete actual as its vpiHighConn.
+	   When the actual is wider, 23.3.3.5 splits its bits across the
+	   array elements: element indices advance from LSB to MSB, so each
+	   element reports its own packed slice (IEEE 1800-2023 37.14
+	   detail 3). */
 	    if (elems.size() > 1) {
 		  const std::vector<PortInfo>&ports = elems.front()->module_port_info();
 		  for (size_t idx = 0; idx < actuals.size() && idx < ports.size()
@@ -1824,13 +1825,26 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 			      ? 0 : elems.front()->find_signal(ports[idx].name);
 			if (!formal || formal->unpacked_dimensions() != 0)
 			      continue;
-			if (arr.conns[idx]->expr_width() != ports[idx].width)
-			      continue;
-			for (NetScope*elem : elems) {
+			const unsigned pwidth = ports[idx].width;
+			const uint64_t ewidth = arr.conns[idx]->expr_width();
+			const bool broadcast = ewidth == pwidth;
+			const bool split = pwidth != 0
+			      && ewidth == (uint64_t)pwidth * elems.size();
+			if (!broadcast && !split) continue;
+			for (size_t eidx = 0; eidx < elems.size(); eidx += 1) {
+			      NetScope*elem = elems[eidx];
+			      if (!elem) continue;
 			      if (elem->port_highconns.size() != ports.size())
 				    elem->port_highconns.assign(ports.size(), nullptr);
-			      elem->port_highconns[idx] = elaborate_for_vpi(
-				    des, this, actuals[idx]);
+			      if (broadcast) {
+				    elem->port_highconns[idx] = elaborate_for_vpi(
+					  des, this, actuals[idx]);
+			      } else {
+				    NetEConst*base = new NetEConst(verinum(
+					  (uint64_t)eidx * pwidth, 32u));
+				    elem->port_highconns[idx] = new NetESelect(
+					  arr.conns[idx]->dup_expr(), base, pwidth);
+			      }
 			}
 		  }
 	    }

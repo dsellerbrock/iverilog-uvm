@@ -30,6 +30,7 @@
 # include  "vvp_cobject.h"
 # include  "class_type.h"
 # include  "vvp_assoc.h"
+# include  "vvp_net_sig.h"
 
 vvp_object_t vvp_object_t::value_copy_element(void) const
 {
@@ -1058,6 +1059,7 @@ void vvp_darray_real::set_word(unsigned adr, double value)
 {
       if (adr >= array_.size())
 	    return;
+      if (shortreal_) value = vvp_round_real_binary32(value);
       array_[adr] = value;
       touch();
 }
@@ -1084,20 +1086,37 @@ void vvp_darray_real::shallow_copy(const vvp_object*obj)
       }
 
       unsigned num_items = min(array_.size(), that->array_.size());
-      for (unsigned idx = 0 ; idx < num_items ; idx += 1)
-	    array_[idx] = that->array_[idx];
+      for (unsigned idx = 0 ; idx < num_items ; idx += 1) {
+	    double value = that->array_[idx];
+	    if (shortreal_) value = vvp_round_real_binary32(value);
+	    array_[idx] = value;
+      }
       touch();
 }
 
 vvp_object* vvp_darray_real::duplicate(void) const
 {
-      vvp_darray_real*that = new vvp_darray_real(array_.size());
+      vvp_darray_real*that = new vvp_darray_real(array_.size(), shortreal_);
 
       for (size_t idx = 0 ; idx < array_.size() ; idx += 1)
 	    that->array_[idx] = array_[idx];
 
       copy_value_metadata_(that);
       return that;
+}
+
+void vvp_darray_real::apply_declared_container_layout_own(
+      const vvp_container_layout_t&layout)
+{
+      if (!layout)
+            return;
+      const bool shortreal = vvp_container_layout_element_shortreal(layout.get());
+      if (shortreal_ == shortreal)
+            return;
+      shortreal_ = shortreal;
+      if (shortreal)
+            for (size_t idx = 0; idx < array_.size(); idx += 1)
+                  array_[idx] = vvp_round_real_binary32(array_[idx]);
 }
 
 vvp_vector4_t vvp_darray_real::get_bitstream(bool)
@@ -1418,14 +1437,34 @@ void vvp_queue_real::copy_elems(vvp_object_t src, uint64_t max_size)
 
 vvp_object* vvp_queue_real::duplicate(void) const
 {
-      vvp_queue_real*that = new vvp_queue_real;
+      vvp_queue_real*that = new vvp_queue_real(shortreal_);
       that->queue = queue;
       copy_value_metadata_(that);
       return that;
 }
 
+double vvp_queue_real::round_value_(double value) const
+{
+      return shortreal_ ? vvp_round_real_binary32(value) : value;
+}
+
+void vvp_queue_real::apply_declared_container_layout_own(
+      const vvp_container_layout_t&layout)
+{
+      if (!layout)
+            return;
+      const bool shortreal = vvp_container_layout_element_shortreal(layout.get());
+      if (shortreal_ == shortreal)
+            return;
+      shortreal_ = shortreal;
+      if (shortreal)
+            for (size_t idx = 0; idx < queue.size(); idx += 1)
+                  queue[idx] = vvp_round_real_binary32(queue[idx]);
+}
+
 void vvp_queue_real::set_word_max(unsigned adr, double value, uint64_t max_size)
 {
+      value = round_value_(value);
       if (adr == queue.size())
 	    if (!max_size || (queue.size() < max_size))
 		  rand_mode_push_back(), queue.push_back(value), touch();
@@ -1440,6 +1479,7 @@ void vvp_queue_real::set_word_max(unsigned adr, double value, uint64_t max_size)
 
 void vvp_queue_real::set_word(unsigned adr, double value)
 {
+      value = round_value_(value);
       if (adr < queue.size())
 	    queue[adr] = value, touch();
       else
@@ -1459,6 +1499,7 @@ void vvp_queue_real::get_word(unsigned adr, double&value)
 
 void vvp_queue_real::insert(unsigned idx, double value, uint64_t max_size)
 {
+      value = round_value_(value);
 	// Inserting past the end of the queue
       if (idx > queue.size())
 	    cerr << get_fileline()
@@ -1492,6 +1533,7 @@ void vvp_queue_real::insert(unsigned idx, double value, uint64_t max_size)
 
 void vvp_queue_real::push_back(double value, uint64_t max_size)
 {
+      value = round_value_(value);
       if (!max_size || (queue.size() < max_size))
 	    rand_mode_push_back(), queue.push_back(value), touch();
       else
@@ -1503,6 +1545,7 @@ void vvp_queue_real::push_back(double value, uint64_t max_size)
 
 void vvp_queue_real::push_front(double value, uint64_t max_size)
 {
+      value = round_value_(value);
       if (max_size && (queue.size() == max_size)) {
 	    cerr << get_fileline()
 	         << "Warning: push_front(" << value << ") removed "

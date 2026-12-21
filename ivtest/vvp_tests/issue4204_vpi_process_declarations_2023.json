@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4204_vpi_process_declarations.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4204_vpi_process_declarations", "-L", "work", "-m", "issue4204_vpi_process_declarations_2023"],
+  "vpi-modules": ["issue4204_vpi_process_declarations_2023"],
+  "vpi-sources": ["vpi/issue4204_vpi_process_declarations.c"],
+  "gold": "issue4204_vpi_process_declarations"
+}

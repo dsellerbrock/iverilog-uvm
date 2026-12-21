@@ -1,0 +1,6 @@
+ok1 t=2
+fail2 t=4
+ok3 t=8
+ok4 t=11
+PASSED
+./ivltests/issue4536_wait_order_class_event.sv:72: $finish called at 12 (1s)

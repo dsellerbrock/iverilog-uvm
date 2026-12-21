@@ -39,10 +39,13 @@ using namespace std;
 
 vvp_container_layout_t vvp_make_container_layout(
       vvp_container_layout_kind_t kind, bool queue_bound_known,
-      uint64_t queue_max_size, const vvp_container_layout_t&element)
+      uint64_t queue_max_size, const vvp_container_layout_t&element,
+      unsigned packed_width, vvp_assoc_layout_t assoc_layout,
+      bool queue_signed, bool queue_shortreal)
 {
       return vvp_container_layout_t(new vvp_container_layout_s(
-            kind, queue_bound_known, queue_max_size, element));
+            kind, queue_bound_known, queue_max_size, element,
+            packed_width, assoc_layout, queue_signed, queue_shortreal));
 }
 
 vvp_container_layout_t vvp_make_fixed_container_layout(
@@ -87,6 +90,9 @@ vvp_object_t vvp_make_fixed_array_value(
             break;
           case VVP_FIXED_REAL:
             array = new vvp_darray_real(count);
+            break;
+          case VVP_FIXED_SHORTREAL:
+            array = new vvp_darray_real(count, true);
             break;
           case VVP_FIXED_STRING:
             array = new vvp_darray_string(count);
@@ -135,7 +141,8 @@ void vvp_rebind_fixed_array_value(
                               array->get_word(hi, b);
                               array->set_word(lo, b);
                               array->set_word(hi, a);
-                        } else if (layout->fixed_leaf == VVP_FIXED_REAL) {
+                        } else if (layout->fixed_leaf == VVP_FIXED_REAL
+                                   || layout->fixed_leaf == VVP_FIXED_SHORTREAL) {
                               double a, b;
                               array->get_word(lo, a);
                               array->get_word(hi, b);
@@ -202,6 +209,8 @@ static bool parse_strict_container_layout_(
 	// Per-layer element signedness, for queue/darray layers whose
 	// integral elements are signed (a fixed array of signed queues).
       vector<bool> layer_signed;
+	// Per-layer shortreal marker for direct shortreal elements.
+      vector<bool> layer_shortreal;
 	// Per-layer associative metadata. An associative layer nested in a
 	// queue/darray chain carries the index and value kind of that layer
 	// only; the layers around it keep the default (no index width).
@@ -229,10 +238,16 @@ static bool parse_strict_container_layout_(
                         element_signed = true;
                         ++cur;
                   }
+                  bool element_shortreal = false;
+                  if (*cur == 'f') {
+                        element_shortreal = true;
+                        ++cur;
+                  }
                   kinds.push_back(VVP_CONTAINER_QUEUE);
                   queue_bounds.push_back(bound);
                   layer_assoc.push_back(vvp_assoc_layout_t());
                   layer_signed.push_back(element_signed);
+                  layer_shortreal.push_back(element_shortreal);
                   layer_fixed_lefts.push_back(0);
                   layer_fixed_rights.push_back(0);
                   layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
@@ -240,10 +255,16 @@ static bool parse_strict_container_layout_(
             } else if (*cur == 'D') {
                   if (seen_fixed) return false;
                   ++cur;
+                  bool element_shortreal = false;
+                  if (*cur == 'f') {
+                        element_shortreal = true;
+                        ++cur;
+                  }
                   kinds.push_back(VVP_CONTAINER_DARRAY);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
                   layer_signed.push_back(false);
+                  layer_shortreal.push_back(element_shortreal);
                   layer_fixed_lefts.push_back(0);
                   layer_fixed_rights.push_back(0);
                   layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
@@ -260,8 +281,15 @@ static bool parse_strict_container_layout_(
                               return false;
                         assoc.index_width = static_cast<unsigned>(width);
                         assoc.index_signed = *cur++ == 's';
-                        if (!*cur || !strchr("bvrSo", *cur))
+                        if (!*cur || !strchr("bvrSof", *cur))
                               return false;
+                        assoc.value_kind = *cur++;
+                        if (assoc.value_kind == 'b' || assoc.value_kind == 'v') {
+                              if (*cur != 's' && *cur != 'u')
+                                    return false;
+                              assoc.value_signed = *cur++ == 's';
+                        }
+                  } else if (*cur && strchr("bvrSof", *cur)) {
                         assoc.value_kind = *cur++;
                         if (assoc.value_kind == 'b' || assoc.value_kind == 'v') {
                               if (*cur != 's' && *cur != 'u')
@@ -273,6 +301,7 @@ static bool parse_strict_container_layout_(
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(assoc);
                   layer_signed.push_back(false);
+                  layer_shortreal.push_back(assoc.value_kind == 'f');
                   layer_fixed_lefts.push_back(0);
                   layer_fixed_rights.push_back(0);
                   layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
@@ -289,6 +318,7 @@ static bool parse_strict_container_layout_(
                                        VVP_CONTAINER_ASSOC) != kinds.end()))
                         return false;
                   packed_width = static_cast<unsigned>(width);
+                  layer_shortreal.push_back(false);
                   layer_fixed_lefts.push_back(0);
                   layer_fixed_rights.push_back(0);
                   layer_fixed_leaves.push_back(VVP_FIXED_OBJECT);
@@ -315,12 +345,14 @@ static bool parse_strict_container_layout_(
                   else if (*cur == 'v') fixed_leaf = VVP_FIXED_LOGIC;
                   else if (*cur == 'o') fixed_leaf = VVP_FIXED_OBJECT;
                   else if (*cur == 'r') fixed_leaf = VVP_FIXED_REAL;
+                  else if (*cur == 'f') fixed_leaf = VVP_FIXED_SHORTREAL;
                   else if (*cur == 's') fixed_leaf = VVP_FIXED_STRING;
                   else return false;
                   ++cur;
                   uint64_t width = 0;
                   if (fixed_leaf == VVP_FIXED_OBJECT
                       || fixed_leaf == VVP_FIXED_REAL
+                      || fixed_leaf == VVP_FIXED_SHORTREAL
                       || fixed_leaf == VVP_FIXED_STRING) {
                         if (*cur && *cur != ',') return false;
                   } else if (!parse_layout_uint64_(cur, width)
@@ -336,6 +368,7 @@ static bool parse_strict_container_layout_(
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
                   layer_signed.push_back(false);
+                  layer_shortreal.push_back(false);
             } else {
                   return false;
             }
@@ -379,7 +412,7 @@ static bool parse_strict_container_layout_(
                   result = std::make_shared<vvp_container_layout_s>(
                         kind, kind == VVP_CONTAINER_QUEUE, queue_bounds[idx-1],
                         result, packed_width, layer_assoc[idx-1],
-                        layer_signed[idx-1]);
+                        layer_signed[idx-1], layer_shortreal[idx-1]);
                   packed_width = 0;
             }
       }

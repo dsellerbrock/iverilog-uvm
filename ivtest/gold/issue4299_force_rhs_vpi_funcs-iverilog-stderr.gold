@@ -1,0 +1,2 @@
+ivltests/issue4299_force_rhs_vpi_funcs.sv:10: vvp.tgt sorry: procedural continuous assignments are not yet fully supported. The RHS of this assignment will only be evaluated once, at the time the assignment statement is executed.
+ivltests/issue4299_force_rhs_vpi_funcs.sv:11: vvp.tgt sorry: procedural continuous assignments are not yet fully supported. The RHS of this assignment will only be evaluated once, at the time the assignment statement is executed.

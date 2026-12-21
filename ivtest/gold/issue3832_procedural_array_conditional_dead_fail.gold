@@ -1,0 +1,3 @@
+./ivltests/issue3832_procedural_array_conditional_dead_fail.sv:9: sorry: a whole unpacked-array conditional requires direct, equivalent array operands.
+./ivltests/issue3832_procedural_array_conditional_dead_fail.sv:10: sorry: a whole unpacked-array conditional requires direct, equivalent array operands.
+2 error(s) during elaboration.

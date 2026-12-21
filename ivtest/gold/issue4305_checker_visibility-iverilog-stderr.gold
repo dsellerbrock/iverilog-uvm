@@ -1,0 +1,8 @@
+ivltests/issue4305_checker_visibility.sv:7: error: Unknown module type: c
+ivltests/issue4305_checker_visibility.sv:11: error: Unknown module type: c
+ivltests/issue4305_checker_visibility.sv:18: error: Unknown module type: c
+ivltests/issue4305_checker_visibility.sv:24: error: Unknown module type: c
+4 error(s) during elaboration.
+*** These modules were missing:
+        c referenced 4 times.
+***

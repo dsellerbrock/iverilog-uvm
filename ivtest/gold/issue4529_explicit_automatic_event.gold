@@ -1,0 +1,6 @@
+wake 2 at 10
+wake 1 at 20
+nested 4 at 70
+nested 3 at 80
+PASSED
+./ivltests/issue4529_explicit_automatic_event.sv:54: $finish called at 80 (1s)

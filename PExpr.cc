@@ -96,12 +96,12 @@ void PMatchPattern::declare_implicit_nets(LexicalScope*scope,
             child->declare_implicit_nets(scope, type);
 }
 
-bool PMatchPattern::has_aa_term(Design*des, NetScope*scope) const
+bool PMatchPattern::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      if (expression_ && expression_->has_aa_term(des, scope))
+      if (expression_ && expression_->has_aa_term(des, scope, event_context))
             return true;
       for (PMatchPattern*child : children_)
-            if (child->has_aa_term(des, scope))
+            if (child->has_aa_term(des, scope, event_context))
                   return true;
       return false;
 }
@@ -161,7 +161,7 @@ void PExpr::declare_implicit_nets(LexicalScope*, NetNet::Type)
 {
 }
 
-bool PExpr::has_aa_term(Design*, NetScope*) const
+bool PExpr::has_aa_term(Design*, NetScope*, bool) const
 {
       return false;
 }
@@ -178,8 +178,16 @@ NetNet* PExpr::elaborate_lnet(Design*, NetScope*, bool) const
       return 0;
 }
 
-NetNet* PExpr::elaborate_bi_net(Design*, NetScope*, bool) const
+NetNet* PExpr::elaborate_bi_net(Design*, NetScope*, bool, net_alias_operand_t*alias) const
 {
+      if (alias) {
+            alias->net = nullptr;
+            alias->value.reset();
+            alias->selects.clear();
+            alias->unpacked_parent.clear();
+            alias->children.clear();
+            alias->is_pattern = false;
+      }
       cerr << get_fileline() << ": error: "
            << "expression not valid as argument to inout port: "
            << *this << endl;
@@ -311,10 +319,10 @@ void PEBinary::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
       if (right_) right_->declare_implicit_nets(scope, type);
 }
 
-bool PEBinary::has_aa_term(Design*des, NetScope*scope) const
+bool PEBinary::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       ivl_assert(*this, left_ && right_);
-      return left_->has_aa_term(des, scope) || right_->has_aa_term(des, scope);
+      return left_->has_aa_term(des, scope, event_context) || right_->has_aa_term(des, scope, event_context);
 }
 
 PECastSize::PECastSize(PExpr*si, PExpr*b)
@@ -326,9 +334,9 @@ PECastSize::~PECastSize()
 {
 }
 
-bool PECastSize::has_aa_term(Design *des, NetScope *scope) const
+bool PECastSize::has_aa_term(Design *des, NetScope *scope, bool event_context) const
 {
-	return base_->has_aa_term(des, scope);
+	return base_->has_aa_term(des, scope, event_context);
 }
 
 PECastType::PECastType(data_type_t*t, PExpr*b, bool truncate_real_to_integral)
@@ -342,9 +350,9 @@ PECastType::~PECastType()
 {
 }
 
-bool PECastType::has_aa_term(Design *des, NetScope *scope) const
+bool PECastType::has_aa_term(Design *des, NetScope *scope, bool event_context) const
 {
-	return base_->has_aa_term(des, scope);
+	return base_->has_aa_term(des, scope, event_context);
 }
 
 PECastSign::PECastSign(bool signed_flag, PExpr *base)
@@ -353,9 +361,9 @@ PECastSign::PECastSign(bool signed_flag, PExpr *base)
     signed_flag_ = signed_flag;
 }
 
-bool PECastSign::has_aa_term(Design *des, NetScope *scope) const
+bool PECastSign::has_aa_term(Design *des, NetScope *scope, bool event_context) const
 {
-	return base_->has_aa_term(des, scope);
+	return base_->has_aa_term(des, scope, event_context);
 }
 
 PEBComp::PEBComp(char op, PExpr*l, PExpr*r)
@@ -487,14 +495,14 @@ void PECallFunction::declare_implicit_nets(LexicalScope*scope, NetNet::Type type
       }
 }
 
-bool PECallFunction::has_aa_term(Design*des, NetScope*scope) const
+bool PECallFunction::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       bool flag = false;
       if (receiver_)
-	    flag |= receiver_->has_aa_term(des, scope);
+	    flag |= receiver_->has_aa_term(des, scope, event_context);
       for (const auto &parm : parms_) {
 	    if (parm.parm)
-		  flag |= parm.parm->has_aa_term(des, scope);
+		  flag |= parm.parm->has_aa_term(des, scope, event_context);
       }
       return flag;
 }
@@ -528,14 +536,14 @@ void PEConcat::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
       }
 }
 
-bool PEConcat::has_aa_term(Design*des, NetScope*scope) const
+bool PEConcat::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       bool flag = false;
       for (unsigned idx = 0 ; idx < parms_.size() ; idx += 1) {
-	    flag = parms_[idx]->has_aa_term(des, scope) || flag;
+	    flag = parms_[idx]->has_aa_term(des, scope, event_context) || flag;
       }
       if (repeat_)
-            flag = repeat_->has_aa_term(des, scope) || flag;
+            flag = repeat_->has_aa_term(des, scope, event_context) || flag;
 
       return flag;
 }
@@ -563,11 +571,11 @@ void PEStreamWith::declare_implicit_nets(LexicalScope*scope,
       if (second_) second_->declare_implicit_nets(scope, type);
 }
 
-bool PEStreamWith::has_aa_term(Design*des, NetScope*scope) const
+bool PEStreamWith::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      return base_->has_aa_term(des, scope)
-          || first_->has_aa_term(des, scope)
-          || (second_ && second_->has_aa_term(des, scope));
+      return base_->has_aa_term(des, scope, event_context)
+          || first_->has_aa_term(des, scope, event_context)
+          || (second_ && second_->has_aa_term(des, scope, event_context));
 }
 
 void PEStreamWith::reloc_lexical_pos_bind(bool parameter_context)
@@ -591,12 +599,12 @@ PEEvent::edge_t PEEvent::type() const
       return type_;
 }
 
-bool PEEvent::has_aa_term(Design*des, NetScope*scope) const
+bool PEEvent::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       ivl_assert(*this, expr_);
-      bool flag = expr_->has_aa_term(des, scope);
+      bool flag = expr_->has_aa_term(des, scope, event_context);
       if (condition_)
-	    flag = condition_->has_aa_term(des, scope) || flag;
+	    flag = condition_->has_aa_term(des, scope, event_context) || flag;
       return flag;
 }
 
@@ -624,11 +632,73 @@ PEEventList::~PEEventList()
       }
 }
 
-bool PEEventList::has_aa_term(Design*des, NetScope*scope) const
+bool PEEventList::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       for (const PEEvent*event : events_)
-	    if (event->has_aa_term(des, scope)) return true;
+	    if (event->has_aa_term(des, scope, event_context)) return true;
       return false;
+}
+
+PECheckerLiveSelect::PECheckerLiveSelect(perm_string name, PExpr*live,
+					 PExpr*sampled)
+: name_(name), live_(live), sampled_(sampled)
+{
+}
+
+PECheckerLiveSelect::~PECheckerLiveSelect()
+{
+      delete live_;
+      delete sampled_;
+}
+
+PExpr* PECheckerLiveSelect::selected_(NetScope*scope) const
+{
+      return scope && scope->checker_live_formal(name_) ? live_ : sampled_;
+}
+
+bool PECheckerLiveSelect::refs_name(perm_string name) const
+{
+      return (live_ && live_->refs_name(name))
+	  || (sampled_ && sampled_->refs_name(name));
+}
+
+bool PECheckerLiveSelect::has_aa_term(Design*des, NetScope*scope,
+				      bool event_context) const
+{
+      return (live_ && live_->has_aa_term(des, scope, event_context))
+	  || (sampled_ && sampled_->has_aa_term(des, scope, event_context));
+}
+
+void PECheckerLiveSelect::dump(std::ostream&out) const
+{
+      if (live_) live_->dump(out);
+}
+
+unsigned PECheckerLiveSelect::test_width(Design*des, NetScope*scope,
+					 width_mode_t&mode)
+{
+      PExpr*child = selected_(scope);
+      if (!child) return 0;
+      unsigned width = child->test_width(des, scope, mode);
+      expr_type_ = child->expr_type();
+      expr_width_ = child->expr_width();
+      min_width_ = child->min_width();
+      signed_flag_ = child->has_sign();
+      return width;
+}
+
+NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
+					     ivl_type_t type, unsigned flags) const
+{
+      PExpr*child = selected_(scope);
+      return child ? child->elaborate_expr(des, scope, type, flags) : nullptr;
+}
+
+NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
+					     unsigned expr_wid, unsigned flags) const
+{
+      PExpr*child = selected_(scope);
+      return child ? child->elaborate_expr(des, scope, expr_wid, flags) : nullptr;
 }
 
 PENull::PENull(void)
@@ -705,6 +775,23 @@ void PEIdent::append_index(const index_component_t&index)
 {
       assert(!path_.name.empty());
       path_.name.back().index.push_back(index);
+}
+
+bool PEIdent::replace_last_index_msb(size_t pos, PExpr*expr)
+{
+      if (path_.name.empty())
+            return false;
+      name_component_t&comp = path_.name.back();
+      if (pos >= comp.index.size())
+            return false;
+      size_t cur = 0;
+      for (index_component_t&idx : comp.index) {
+            if (cur++ == pos) {
+                  idx.msb = expr;
+                  return true;
+            }
+      }
+      return false;
 }
 
 PEIdent* PEIdent::clone_for_reference() const
@@ -841,16 +928,28 @@ void PEIdent::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
 
 }
 
-bool PEIdent::has_aa_term(Design*des, NetScope*scope) const
+bool PEIdent::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
+      if (event_context) {
+	    for (const name_component_t&comp : path_.name) {
+		  for (const index_component_t&idx : comp.index) {
+			if ((idx.msb && idx.msb->has_aa_term(des, scope, true))
+			    || (idx.lsb && idx.lsb->has_aa_term(des, scope, true)))
+			      return true;
+		  }
+	    }
+      }
+
       symbol_search_results sr;
       if (!symbol_search(this, des, scope, path_, lexical_pos_, &sr))
 	    return false;
 
       // Class properties are not considered automatic since a non-blocking
       // assignment to an object stored in an automatic variable is supposed to
-      // capture a reference to the object, not the variable.
-      if (!sr.path_tail.empty() && sr.net && sr.net->class_type())
+      // capture a reference to the object, not the variable. An event control
+      // must preserve automatic receivers and selectors, so do not apply this
+      // assignment-target exception in event context.
+      if (!event_context && !sr.path_tail.empty() && sr.net && sr.net->class_type())
 	    return false;
 
       if (sr.net) {
@@ -873,9 +972,9 @@ void PEMemberAccess::declare_implicit_nets(LexicalScope*scope, NetNet::Type type
 	    base_->declare_implicit_nets(scope, type);
 }
 
-bool PEMemberAccess::has_aa_term(Design*des, NetScope*scope) const
+bool PEMemberAccess::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
-      return base_ ? base_->has_aa_term(des, scope) : false;
+      return base_ ? base_->has_aa_term(des, scope, event_context) : false;
 }
 
 PENewArray::PENewArray(PExpr*size_expr, PExpr*init_expr)
@@ -987,12 +1086,12 @@ void PETernary::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
       fal_->declare_implicit_nets(scope, type);
 }
 
-bool PETernary::has_aa_term(Design*des, NetScope*scope) const
+bool PETernary::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       ivl_assert(*this, expr_ && tru_ && fal_);
-      return expr_->has_aa_term(des, scope)
-           || tru_->has_aa_term(des, scope)
-           || fal_->has_aa_term(des, scope);
+      return expr_->has_aa_term(des, scope, event_context)
+           || tru_->has_aa_term(des, scope, event_context)
+           || fal_->has_aa_term(des, scope, event_context);
 }
 
 PETypename::PETypename(data_type_t*dt)
@@ -1024,10 +1123,10 @@ void PEUnary::declare_implicit_nets(LexicalScope*scope, NetNet::Type type)
       expr_->declare_implicit_nets(scope, type);
 }
 
-bool PEUnary::has_aa_term(Design*des, NetScope*scope) const
+bool PEUnary::has_aa_term(Design*des, NetScope*scope, bool event_context) const
 {
       ivl_assert(*this, expr_);
-      return expr_->has_aa_term(des, scope);
+      return expr_->has_aa_term(des, scope, event_context);
 }
 
 PEVoid::PEVoid()

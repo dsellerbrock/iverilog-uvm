@@ -19,6 +19,7 @@
 
 # include  "vvp_priv.h"
 # include  "vpi_user.h"
+# include  "sv_vpi_user.h"
 # include  <string.h>
 # include  <assert.h>
 # include  <stdlib.h>
@@ -50,6 +51,8 @@ typedef struct vpi_stmt_id_entry_s {
 
 static vpi_stmt_id_entry_t*active_vpi_stmt_ids_ = 0;
 static uint64_t next_vpi_stmt_id_ = 1;
+static ivl_statement_t vpi_source_root_stmt_ = 0;
+static uint64_t vpi_source_root_id_ = 0;
 
 static void reset_vpi_stmt_ids_(void)
 {
@@ -1541,7 +1544,9 @@ static void emit_force_conn_(ivl_statement_t stmt)
       for (idx = 0; lval_ok && idx < nlval; idx += 1)
 	    lval_ok = (lvals[idx] = force_lval_handle_(ivl_stmt_lval(stmt, idx))) != 0;
       if (expose_force_rhs) {
-	    rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
+	    ivl_expr_t source = ivl_stmt_force_vpi_rhs(stmt);
+	    rval = source ? draw_vpi_force_rhs(source) : 0;
+	    if (!rval) rval = draw_vpi_force_rhs(ivl_stmt_rval(stmt));
 	    if (!rval) rval = force_obj_rval_handle_(ivl_stmt_rval(stmt));
       } else if (lval_ok && has_rval) {
 	    rval = draw_vpi_lazy_expr(ivl_stmt_rval(stmt));
@@ -1716,7 +1721,16 @@ static int draw_evctl_vif_object_(ivl_statement_t net, ivl_event_t ev)
       return 0;
 }
 
-static int show_stmt_assign_nb(ivl_statement_t net)
+static ivl_scope_t persistent_event_scope_(ivl_scope_t scope)
+{
+      while (scope && (ivl_scope_is_auto(scope)
+                       || scope_needs_call_frame(scope)
+                       || ivl_scope_type(scope) == IVL_SCT_CLASS))
+            scope = ivl_scope_parent(scope);
+      return scope;
+}
+
+static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 {
       ivl_lval_t lval;
       ivl_expr_t rval = ivl_stmt_rval(net);
@@ -1827,6 +1841,11 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		  unsigned idx;
 		  static unsigned int cascade_counter = 0;
 		  ivl_event_t ev = ivl_stmt_events(net, 0);
+		  ivl_scope_t event_scope = persistent_event_scope_(sscope);
+		  int switch_scope = event_scope && sscope
+			&& event_scope != sscope;
+		  if (switch_scope)
+			fprintf(vvp_out, "    .scope S_%p;\n", event_scope);
 		  fprintf(vvp_out, "Eassign_%u .event/or E_%p",
 		                   cascade_counter, ev);
 
@@ -1836,9 +1855,11 @@ static int show_stmt_assign_nb(ivl_statement_t net)
 		  }
 
 		  fprintf(vvp_out, ";\n");
+		  if (switch_scope)
+			fprintf(vvp_out, "    .scope S_%p;\n", sscope);
 		  snprintf(name, sizeof(name), "Eassign_%u", cascade_counter);
 		  cascade_counter += 1;
-	    }
+		}
 
 	    if (cnt) {
 		  int count_index = allocate_word();
@@ -4032,18 +4053,16 @@ static int show_stmt_trigger_obj(ivl_statement_t net)
       draw_eval_object(ivl_stmt_evobj_expr(net));
 
       if (is_nb) {
-	    if (ivl_stmt_evobj_is_handle(net)) {
-		  fprintf(stderr,
-			  "%%vvp error: nonblocking trigger through an event formal is unsupported\n");
-		  return 1;
-	    }
 	    ivl_expr_t expr = ivl_stmt_delay_expr(net);
 	    int use_idx = allocate_word();
 	    if (expr)
 		  draw_expr_into_idx(expr, use_idx);
 	    else
 		  fprintf(vvp_out, "    %%ix/load %d, 0, 0;\n", use_idx);
-	    fprintf(vvp_out, "    %%evt/obj/nb %u, %d;\n", slot, use_idx);
+	    if (ivl_stmt_evobj_is_handle(net))
+		  fprintf(vvp_out, "    %%evt/handle/nb %d;\n", use_idx);
+	    else
+		  fprintf(vvp_out, "    %%evt/obj/nb %u, %d;\n", slot, use_idx);
 	    clr_word(use_idx);
       } else {
 	    if (ivl_stmt_evobj_is_handle(net))
@@ -4953,23 +4972,70 @@ static int show_stmt_wait_order(ivl_statement_t net, ivl_scope_t sscope)
       unsigned done_label = local_count++;
       unsigned monitor = monitor_count++;
       unsigned count = ivl_stmt_nevent(net);
+      unsigned item_count = ivl_stmt_wait_order_item_count(net);
       int rc = 0;
 
-      if (count == 0) {
+      int has_dynamic = 0;
+      for (unsigned idx = 0; idx < item_count; idx += 1)
+	    if (ivl_stmt_wait_order_item_is_expr(net, idx)
+		|| ivl_stmt_wait_order_item_is_array(net, idx)
+		|| ivl_stmt_wait_order_item_is_class_obj(net, idx))
+	      has_dynamic = 1;
+
+      if (!has_dynamic && count == 0) {
 	    fprintf(stderr, "%s:%u: internal error: wait_order has no events.\n",
+		    ivl_stmt_file(net), ivl_stmt_lineno(net));
+	    return 1;
+      }
+      if (has_dynamic && item_count == 0) {
+	    fprintf(stderr, "%s:%u: internal error: wait_order has no operands.\n",
 		    ivl_stmt_file(net), ivl_stmt_lineno(net));
 	    return 1;
       }
 
       show_stmt_file_line(net, "wait_order statement.");
-      fprintf(vvp_out, "Ewaitorder_%u .event/order", monitor);
-      for (unsigned idx = 0; idx < count; idx += 1)
-	    fprintf(vvp_out, " E_%p%s", ivl_stmt_events(net, idx),
-		    idx + 1 == count ? ";\n" : ",");
+      if (has_dynamic) {
+	    fprintf(vvp_out, "Ewaitorder_%u .event/order %u;\n",
+		    monitor, item_count);
+	    for (unsigned idx = 0; idx < item_count; idx += 1) {
+		  if (ivl_stmt_wait_order_item_is_expr(net, idx)) {
+			draw_eval_object(ivl_stmt_wait_order_item_expr(net, idx));
+		  } else if (ivl_stmt_wait_order_item_is_class_obj(net, idx)) {
+			draw_eval_object(
+			      ivl_stmt_wait_order_item_class_object(net, idx));
+			fprintf(vvp_out, "    %%event/handle/load/obj %u;\n",
+				ivl_stmt_wait_order_item_class_slot(net, idx));
+		  } else if (ivl_stmt_wait_order_item_is_array(net, idx)) {
+			ivl_event_t array_ev =
+			      ivl_stmt_wait_order_item_array_event(net, idx);
+			uint64_t packed = ((uint64_t)ivl_event_array_base(array_ev) << 32)
+			      | (uint64_t)ivl_event_array_count(array_ev);
+			int use_idx = allocate_word();
+			draw_expr_into_idx(
+			      ivl_stmt_wait_order_item_array_index(net, idx), use_idx);
+			fprintf(vvp_out, "    %%event/handle/load/arr %" PRIu64
+			      ", %d;\n", packed, use_idx);
+			clr_word(use_idx);
+		  } else {
+			fprintf(vvp_out, "    %%event/handle/load E_%p;\n",
+				ivl_stmt_wait_order_item_event(net, idx));
+		  }
+	    }
+	    fprintf(vvp_out,
+		    "    %%wait/order/handle Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
+		    monitor, thread_count, success_label,
+		    thread_count, failure_label);
+      } else {
+	    fprintf(vvp_out, "Ewaitorder_%u .event/order", monitor);
+	    for (unsigned idx = 0; idx < count; idx += 1)
+		  fprintf(vvp_out, " E_%p%s", ivl_stmt_events(net, idx),
+			  idx + 1 == count ? ";\n" : ",");
 
-      fprintf(vvp_out, "    %%wait/order Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
-	      monitor, thread_count, success_label,
-	      thread_count, failure_label);
+	    fprintf(vvp_out,
+		    "    %%wait/order Ewaitorder_%u, T_%u.%u, T_%u.%u;\n",
+		    monitor, thread_count, success_label,
+		    thread_count, failure_label);
+      }
       fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done_label);
       fprintf(vvp_out, "T_%u.%u ;\n", thread_count, success_label);
       rc += show_statement(ivl_stmt_sub_stmt(net), sscope);
@@ -7203,6 +7269,39 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
+      if (strcmp(stmt_name, "$ivl_event_bridge") == 0) {
+	    unsigned nparms = ivl_stmt_parm_count(net);
+	    if (nparms != 3) {
+		  fprintf(stderr, "%s:%u: internal error: malformed "
+		          "conditional-event bridge.\n", ivl_stmt_file(net),
+		          ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    ivl_expr_t raw = ivl_stmt_parm(net, 0);
+	    ivl_expr_t target = ivl_stmt_parm(net, 1);
+	    if (ivl_expr_type(raw) != IVL_EX_EVENT
+		|| ivl_expr_type(target) != IVL_EX_EVENT) {
+		  fprintf(stderr, "%s:%u: internal error: malformed "
+		          "conditional-event bridge event reference.\n",
+		          ivl_stmt_file(net), ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    show_stmt_file_line(net, "Qualified event bridge.");
+	    {
+		  static unsigned int bridge_counter = 0;
+		  unsigned label = bridge_counter++;
+		  fprintf(vvp_out, "    %%event/bridge/recipe Tbridge_%u;\n", label);
+		  fprintf(vvp_out, "    %%event/bridge E_%p, E_%p;\n",
+			  ivl_expr_event(raw), ivl_expr_event(target));
+		  fprintf(vvp_out, "    %%jmp Tbridge_after_%u;\n", label);
+		  fprintf(vvp_out, "Tbridge_%u ;\n", label);
+		  draw_eval_vec4(ivl_stmt_parm(net, 2));
+		  fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  fprintf(vvp_out, "Tbridge_after_%u ;\n", label);
+	    }
+	    return 0;
+      }
+
       if (strcmp(stmt_name, "$ivl_deferred_enqueue") == 0
           || strcmp(stmt_name, "$ivl_deferred_final_enqueue") == 0)
             return show_deferred_assert_enqueue_(net, sscope);
@@ -9310,7 +9409,7 @@ int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 	    break;
 
 	  case IVL_ST_ASSIGN_NB:
-	    rc += show_stmt_assign_nb(net);
+	    rc += show_stmt_assign_nb(net, sscope);
 	    break;
 
 	  case IVL_ST_BLOCK:
@@ -9491,6 +9590,7 @@ int draw_process(ivl_process_t net, void*x)
       int clocking_sync_flag = 0;
       int sva_finish_flag = 0;
       int function_background_ok = 0;
+      int source_static_process = 0;
 
       (void)x; /* Parameter is not used. */
 
@@ -9501,6 +9601,8 @@ int draw_process(ivl_process_t net, void*x)
 		  contassign_top_wait_ = stmt;
 	    if (strcmp(attr->key, "_ivl_function_background_ok") == 0)
 		  function_background_ok = 1;
+	    if (strcmp(attr->key, "_ivl_source_static_process") == 0)
+		  source_static_process = 1;
 	    if (strcmp(attr->key, "_ivl_sva_finish") == 0)
 		  sva_finish_flag = 1;
 
@@ -9548,7 +9650,67 @@ int draw_process(ivl_process_t net, void*x)
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */
 	  reset_vpi_stmt_ids_();
+      vpi_source_root_stmt_ = ivl_process_vpi_stmt(net);
+      vpi_source_root_id_ = 0;
       emit_vpi_stmt_tree_(stmt, 0, scope, scope);
+
+	/* Source process declarations are scope-owned VPI objects. Generated
+	   helper and declaration initializer threads have no source kind.
+	   Emit the body root ID after its statement node exists. */
+      {
+	    const uint64_t root_id = vpi_source_root_id_;
+	    switch (ivl_process_source_type(net)) {
+	      case IVL_PR_INITIAL:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, 0, %" PRIu64 ";\n",
+			  vpiInitial, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiInitial);
+		break;
+	      case IVL_PR_FINAL:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, 0, %" PRIu64 ";\n",
+			  vpiFinal, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, 0;\n", vpiFinal);
+		break;
+	      case IVL_PR_ALWAYS:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, 1, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n", vpiAlways, 1);
+		break;
+	      case IVL_PR_ALWAYS_COMB:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysComb, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysComb);
+		break;
+	      case IVL_PR_ALWAYS_FF:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysFF, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysFF);
+		break;
+	      case IVL_PR_ALWAYS_LATCH:
+		if (root_id)
+		  fprintf(vvp_out, "    .vpi_process %d, %d, %" PRIu64 ";\n",
+			  vpiAlways, vpiAlwaysLatch, root_id);
+		else
+		  fprintf(vvp_out, "    .vpi_process %d, %d;\n",
+			  vpiAlways, vpiAlwaysLatch);
+		break;
+	      default:
+		break;
+	    }
+      }
+      vpi_source_root_stmt_ = 0;
+      vpi_source_root_id_ = 0;
 
       if (ivl_process_type(net) == IVL_PR_ALWAYS_COMB
 	  && !ivl_scope_is_auto(scope)
@@ -9621,19 +9783,14 @@ int draw_process(ivl_process_t net, void*x)
 		  if (ivl_scope_program(owner))
 			thread_flag = "$prog";
 	    }
-	    if (function_background_ok) {
-		  if (thread_flag)
-			fprintf(vvp_out, "    .thread T_%u, %s, $function_background_ok;\n",
-				thread_count, thread_flag);
-		  else
-			fprintf(vvp_out, "    .thread T_%u, $function_background_ok;\n",
-				thread_count);
-	    } else if (thread_flag) {
-		  fprintf(vvp_out, "    .thread T_%u, %s;\n",
-			  thread_count, thread_flag);
-	    } else {
-		  fprintf(vvp_out, "    .thread T_%u;\n", thread_count);
-	    }
+	    fprintf(vvp_out, "    .thread T_%u", thread_count);
+	    if (thread_flag)
+		  fprintf(vvp_out, ", %s", thread_flag);
+	    if (function_background_ok)
+		  fprintf(vvp_out, ", $function_background_ok");
+	    if (source_static_process)
+		  fprintf(vvp_out, ", $source_static_process");
+	    fprintf(vvp_out, ";\n");
 	    }
 	    break;
 
@@ -9679,6 +9836,8 @@ static int vpi_value_return_block_(ivl_statement_t stmt)
  * addresses associated with these nodes are separate side metadata. */
 static unsigned vpi_statement_type_(ivl_statement_t stmt)
 {
+      if (ivl_stmt_vpi_source_wait_condition(stmt)) return vpiWait;
+      if (ivl_stmt_vpi_source_assign(stmt)) return vpiAssignment;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_NOOP: return vpiNullStmt;
           case IVL_ST_BLOCK:
@@ -9820,6 +9979,14 @@ static uint64_t emit_vpi_null_stmt_node_(uint64_t parent)
       return id;
 }
 
+static uint64_t emit_vpi_synthetic_begin_node_(uint64_t parent)
+{
+      uint64_t id = next_vpi_stmt_id_++;
+      fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+              id, parent, (unsigned)vpiBegin);
+      return id;
+}
+
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 				     ivl_scope_t owner, ivl_scope_t scope)
 {
@@ -9839,21 +10006,36 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 }
 
 /* IEEE 1800-2017 37.62: the relation records of an assignment statement.
-   The LHS is the whole target signal; the RHS is drawn as a lazy thunk in
-   the statement's own lexical scope, with the owner scope restored after.
-   A relation that cannot be described gets no record. */
+   Both operands are drawn with the shared lazy selector/concatenation
+   construction in the statement's own lexical scope, with the owner
+   scope restored after. A relation that cannot be described gets no
+   record. */
 static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
                                     ivl_scope_t owner, ivl_scope_t scope)
 {
       char*lhs = 0, *rhs = 0;
-      ivl_expr_t rval = ivl_stmt_rval(stmt);
+      const int source = ivl_stmt_vpi_source_assign(stmt);
+      ivl_expr_t rval = source ? ivl_stmt_vpi_source_rval(stmt)
+			       : ivl_stmt_rval(stmt);
+      unsigned nlvals = source ? ivl_stmt_vpi_source_lvals(stmt)
+			       : ivl_stmt_lvals(stmt);
 
 	/* An l-value with no VPI object of its own (a call-stack function
 	   result, an elided automatic net) cannot be named in a relation. */
-      if (ivl_stmt_lvals(stmt) == 1) {
-	    ivl_lval_t lval = ivl_stmt_lval(stmt, 0);
-	    if (signal_has_vpi_handle(ivl_lval_sig(lval)))
-		  lhs = force_lval_handle_(lval);
+      bool lhs_ok = nlvals != 0;
+      if (nlvals == 1) {
+	    ivl_lval_t lval = source ? ivl_stmt_vpi_source_lval(stmt, 0)
+				     : ivl_stmt_lval(stmt, 0);
+	    lhs_ok = signal_has_vpi_handle(ivl_lval_sig(lval));
+      }
+      ivl_expr_t lhs_expr = source ? ivl_stmt_vpi_source_lhs_expr(stmt)
+				   : ivl_stmt_vpi_lhs_expr(stmt);
+      if (lhs_ok && lhs_expr) {
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	    lhs = draw_vpi_stmt_condition(lhs_expr);
+	    if (scope != owner)
+		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
       }
       if (lhs)
 	    fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
@@ -9872,16 +10054,82 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       free(rhs);
 }
 
+/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the source count of a
+   repeat(expr) @event intra-assignment control. */
+static void emit_vpi_source_repeat_(ivl_statement_t stmt, uint64_t id,
+                                    ivl_scope_t owner, ivl_scope_t scope)
+{
+      ivl_expr_t count = ivl_stmt_vpi_source_repeat_count(stmt);
+      char*text;
+      if (!count) return;
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
+      text = draw_vpi_stmt_condition(count);
+      if (scope != owner)
+	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
+      if (text) {
+	    fprintf(vvp_out, "    .vpi_3047_repeat %" PRIu64 ", %s;\n",
+		    id, text);
+	    free(text);
+      }
+}
+
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 				    ivl_scope_t owner, ivl_scope_t scope)
 {
       uint64_t id;
+      uint64_t outer_id = 0;
+      uint64_t node_parent = parent;
       unsigned idx, count = 0;
-      if (!vpi_statement_visible_(stmt)) return 0;
-      id = emit_vpi_stmt_node_(stmt, parent);
+      unsigned wrappers = 0;
+      ivl_expr_t source_wait_condition;
+      ivl_statement_t source_wait_body;
+      uint64_t source_wait_body_id;
+      if (!stmt) return 0;
+      if (!vpi_statement_visible_(stmt)) {
+	    if (stmt == vpi_source_root_stmt_
+		&& ivl_statement_type(stmt) == IVL_ST_NOOP) {
+		  /* An empty source begin/end block. */
+		  id = emit_vpi_synthetic_begin_node_(parent);
+		  vpi_source_root_id_ = id;
+		  return id;
+	    }
+	    return 0;
+      }
+      wrappers = ivl_stmt_vpi_begin_wrappers(stmt);
+      while (wrappers > 0) {
+	    uint64_t wid = emit_vpi_synthetic_begin_node_(node_parent);
+	    if (!outer_id) outer_id = wid;
+	    node_parent = wid;
+	    wrappers -= 1;
+      }
+      id = emit_vpi_stmt_node_(stmt, node_parent);
+      if (stmt == vpi_source_root_stmt_)
+	vpi_source_root_id_ = outer_id ? outer_id : id;
+	/* A rewritten source assignment is one node carrying the original
+	   operands; its lowered children keep delay and event controls visible. */
+      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
+	    emit_vpi_3042_operands_(stmt, id, owner, scope);
+	    emit_vpi_source_repeat_(stmt, id, owner, scope);
+      }
+	/* A source wait is exposed as one vpiWait node with its condition and
+	   body, not as the lowered retry loop. */
+      source_wait_condition = ivl_stmt_vpi_source_wait_condition(stmt);
+      if (source_wait_condition) {
+	    if (vpi_stmt_conditions_flag)
+		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope);
+	    source_wait_body = ivl_stmt_block_source_wait_body(stmt);
+	    source_wait_body_id = emit_vpi_stmt_tree_(source_wait_body, id,
+						      owner, scope);
+	    if (source_wait_body_id)
+		  fprintf(vvp_out, "    .stmt_body %" PRIu64 " %" PRIu64 ";\n",
+			  id, source_wait_body_id);
+	    return outer_id ? outer_id : id;
+      }
 	/* A return statement has no statements below it. */
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK
-	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt)) return id;
+	  && !ivl_stmt_is_expect(stmt) && vpi_value_return_block_(stmt))
+	return outer_id ? outer_id : id;
       switch (ivl_statement_type(stmt)) {
           case IVL_ST_BLOCK:
           case IVL_ST_FORK:
@@ -10006,13 +10254,13 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
             break;
           case IVL_ST_ASSIGN:
           case IVL_ST_ASSIGN_NB:
-            if (vpi_stmt_conditions_flag)
+            if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
           default:
             break;
       }
-      return id;
+      return outer_id ? outer_id : id;
 }
 
 static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
@@ -10021,7 +10269,8 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       ivl_statement_t only_stmt = 0;
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
-      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)) {
+      if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)
+	  && !ivl_stmt_vpi_source_wait_condition(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;

@@ -572,6 +572,7 @@ static bool anonymous_program_items = false;
 // fragment. The checker definition remains the context for SVA rules.
 static std::list<PGate*>* sva_checker_output_gates_ = nullptr;
 static Design* sva_checker_design_ = nullptr;
+static const std::map<perm_string,const PEEvent*>* sva_checker_event_actuals_ = nullptr;
 static bool sva_checker_sampling_failed_ = false;
 
 LexicalScope* pform_peek_scope(void)
@@ -3010,11 +3011,20 @@ void pform_startmodule(const struct vlltype&loc, const char*name,
       perm_string cell_name = lex_name;
       perm_string library = libmap_file_library(loc.text);
 
+	/* A checker declared directly in a named package is owned by its
+	   package (IEEE 1800 17.2-17.3). It keeps its source identifier and is
+	   not a library cell or a global module. */
+      PPackage*package_lex = dynamic_cast<PPackage*>(lexical_scope);
+      bool named_package_checker = is_checker && package_lex
+	    && find(pform_units.begin(), pform_units.end(), package_lex)
+		 == pform_units.end();
+
 	/* IEEE 1800 33.3: cells of different libraries may share a name. The
 	   cell of the library that is searched first keeps the plain name in
 	   pform_modules, so that every lookup by name binds as 33.6.1
 	   requires. The other cells are kept under a library-qualified key. */
-      map<perm_string,Module*>::iterator same_name = pform_cur_module.empty()
+      map<perm_string,Module*>::iterator same_name = (!named_package_checker
+	    && pform_cur_module.empty())
 	    ? pform_modules.find(lex_name) : pform_modules.end();
       if (same_name != pform_modules.end()
 	  && same_name->second->library != library) {
@@ -3729,16 +3739,122 @@ perm_string pform_package_checker_type_key(Module*module)
 	    : it->second;
 }
 
+struct pform_pkg_checker_candidate_t {
+      Module*module;
+      PPackage*owner;
+};
+
+static bool pform_package_reexports_name_(PPackage*pkg, PPackage*imported,
+					  perm_string name)
+{
+      for (const PPackage::export_t&exp : pkg->exports) {
+	    if ((!exp.pkg || exp.pkg == imported)
+		&& (exp.name.nil() || exp.name == name))
+		  return true;
+      }
+      return false;
+}
+
+/* Collect the distinct checker declarations a package exports under NAME.
+   Follow package imports only when the package's export list re-exports the
+   name, and deduplicate paths that reach the same declaration. */
+static void pform_collect_package_checkers_(PPackage*pkg, perm_string name,
+					    std::vector<pform_pkg_checker_candidate_t>&out,
+					    std::set<PPackage*>&visiting)
+{
+      if (!pkg || !visiting.insert(pkg).second)
+	    return;
+
+      auto add = [&out](Module*module, PPackage*owner) {
+	    for (const pform_pkg_checker_candidate_t&cur : out)
+		  if (cur.module == module)
+			return;
+	    out.push_back(pform_pkg_checker_candidate_t{module, owner});
+      };
+
+      if (Module*direct = pform_find_package_checker(pkg, name)) {
+	    add(direct, pkg);
+	    visiting.erase(pkg);
+	    return;
+      }
+
+	/* A non-checker local declaration shadows imported names. */
+      auto local = pkg->local_symbols.find(name);
+      if (local != pkg->local_symbols.end()) {
+	    if (Module*local_mod = dynamic_cast<Module*>(local->second))
+		  if (local_mod->is_checker)
+			add(local_mod, pkg);
+	    visiting.erase(pkg);
+	    return;
+      }
+
+      if (PPackage*decl = pform_package_importable(pkg, name)) {
+	    if (decl != pkg)
+		  pform_collect_package_checkers_(decl, name, out, visiting);
+      }
+
+      for (PPackage*imported : pkg->potential_imports) {
+	    if (!imported || imported == pkg)
+		  continue;
+	    if (!pform_package_reexports_name_(pkg, imported, name))
+		  continue;
+	    pform_collect_package_checkers_(imported, name, out, visiting);
+      }
+
+      visiting.erase(pkg);
+}
+
+size_t pform_package_checker_candidates(PPackage*pkg, perm_string name,
+					std::vector<Module*>&modules,
+					std::vector<PPackage*>&owners)
+{
+      std::vector<pform_pkg_checker_candidate_t>found;
+      std::set<PPackage*>visiting;
+      pform_collect_package_checkers_(pkg, name, found, visiting);
+      for (const pform_pkg_checker_candidate_t&cur : found) {
+	    modules.push_back(cur.module);
+	    owners.push_back(cur.owner);
+      }
+      return found.size();
+}
+
+static bool pform_select_package_checker_(const struct vlltype* loc,
+					  PPackage*pkg, perm_string name,
+					  Module*&checker)
+{
+      checker = nullptr;
+      std::vector<Module*>modules;
+      std::vector<PPackage*>owners;
+      size_t count = pform_package_checker_candidates(pkg, name, modules,
+						      owners);
+      if (count == 1) {
+	    checker = modules.front();
+	    return true;
+      }
+      if (!loc)
+	    return false;
+      if (count == 0) {
+	    cerr << *loc << ": error: Package " << pkg->pscope_name()
+		 << " has no checker " << name << "; only a checker can be "
+		 << "instantiated through a package scope (IEEE 1800 17.3)."
+		 << endl;
+	    error_count += 1;
+	    return false;
+      }
+      cerr << loc->get_fileline() << ": error: Ambiguous use of '"
+	   << name << "'. It is exported by both '"
+	   << owners.front()->pscope_name() << "' and by '"
+	   << owners.back()->pscope_name() << "'." << endl;
+      error_count += 1;
+      checker = modules.front();
+      return false;
+}
+
 bool pform_package_declares_checker(const struct vlltype&loc, PPackage*pkg,
 				    perm_string name)
 {
-      if (pform_find_package_checker(pkg, name))
-	    return true;
-      cerr << loc << ": error: Package " << pkg->pscope_name()
-	   << " has no checker " << name << "; only a checker can be "
-	   << "instantiated through a package scope (IEEE 1800 17.3)." << endl;
-      error_count += 1;
-      return false;
+      Module*checker = nullptr;
+      return pform_select_package_checker_(&loc, pkg, name, checker);
 }
 
 void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
@@ -3752,14 +3868,13 @@ void pform_make_pkg_checker_instance(const struct vlltype&loc, PPackage*pkg,
 	    delete gates;
 	    return;
       }
-      if (!pform_package_declares_checker(loc, pkg, name)) {
+      Module*checker = nullptr;
+      if (!pform_select_package_checker_(&loc, pkg, name, checker)) {
 	    delete gates;
 	    return;
       }
-      Module*checker = pform_find_package_checker(pkg, name);
-      perm_string type = pform_package_checker_type_key(checker);
-      pform_make_modgates(loc, type.nil()? name : type,
-			  nullptr, gates, nullptr);
+      pform_make_modgates(loc, name, nullptr, gates, nullptr, nullptr,
+			  checker);
 }
 
 void pform_genvars(const struct vlltype&li, list<pform_ident_t>*names)
@@ -4884,7 +4999,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       for (list<PExpr*>::iterator idx = wires->begin()
 		 ; idx != wires->end() ; ++idx) {
@@ -4893,6 +5009,7 @@ static void pform_make_modgate(perm_string type,
       }
 
       PGModule*cur = new PGModule(type, name, wires);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4934,7 +5051,8 @@ static void pform_make_modgate(perm_string type,
 			       const LineInfo&li,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
-			       const struct str_pair_t*strength = 0)
+			       const struct str_pair_t*strength = 0,
+			       Module*checker_decl = 0)
 {
       unsigned npins = bind->size();
       named_pexpr_t *pins = new named_pexpr_t[npins];
@@ -4945,6 +5063,7 @@ static void pform_make_modgate(perm_string type,
       std::copy(bind->begin(), bind->end(), pins);
 
       PGModule*cur = new PGModule(type, name, pins, npins);
+      if (checker_decl) cur->set_bound_type(checker_decl);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -4979,11 +5098,35 @@ static void pform_make_modgate(perm_string type,
       cur->set_instantiation_attributes(attr);
 }
 
+/* True when SCOPE owns an import of NAME that may be used as a declaration
+   lookup: an explicit import, or a wildcard import that a genuine reference
+   already realized and marked in wildcard_pin_used. */
+static bool pform_scope_import_is_realized_(const LexicalScope*scope,
+						perm_string name)
+{
+      if (scope->explicit_imports.find(name) == scope->explicit_imports.end())
+	    return false;
+      auto from = scope->explicit_imports_from.find(name);
+      if (from == scope->explicit_imports_from.end())
+	    return scope->wildcard_pin_used.count(name) != 0;
+      for (PPackage*source_pkg : from->second) {
+	    if (std::find(scope->potential_imports.begin(),
+			  scope->potential_imports.end(), source_pkg)
+		== scope->potential_imports.end())
+		  return true;
+      }
+      return scope->wildcard_pin_used.count(name) != 0;
+}
+
 /* Find a design element using the lexical declaration scopes available
  * during parsing. Local checker definitions are supported for the 2017 and
- * 2023 editions; older modes retain their existing nested-checker behavior. */
-Module* pform_find_visible_module_type_(const LexicalScope*scope,
-						       perm_string type)
+ * 2023 editions; older modes retain their existing nested-checker behavior.
+ * Package checkers are visible through explicit imports and wildcard imports
+ * (which are realized and pinned in the scope that owns the import). */
+static Module* pform_find_visible_module_type_(const struct vlltype* loc,
+						const LexicalScope*scope,
+						perm_string type,
+						bool realize)
 {
       for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
 	    const std::map<perm_string,Module*>*nested_modules = nullptr;
@@ -5003,28 +5146,94 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 		  }
       }
 
-	  if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
-		if (Module*checker = pform_find_package_checker(
-			  const_cast<PPackage*>(pkg), type))
-		      return checker;
-	  }
-
-	  // A package checker is visible by its bare name only when the
-	  // package is imported into this lexical scope.
-	  auto explicit_it = cur->explicit_imports.find(type);
-	  if (explicit_it != cur->explicit_imports.end()) {
-		PPackage*decl = pform_package_importable(explicit_it->second, type);
-		if (decl)
-		  if (Module*checker = pform_find_package_checker(decl, type))
+	    if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
+		  if (Module*checker = pform_find_package_checker(
+				const_cast<PPackage*>(pkg), type)) {
+			if (generation_flag < GN_VER2017)
+			      return nullptr;
 			return checker;
-	  }
-	  for (PPackage*import_pkg : cur->potential_imports) {
-		PPackage*decl = pform_package_importable(import_pkg, type);
-		if (!decl)
-		  continue;
-		if (Module*checker = pform_find_package_checker(decl, type))
-		  return checker;
-	  }
+		  }
+	    }
+
+	    bool local_blocks_imports = false;
+	    auto local_it = cur->local_symbols.find(type);
+	    if (local_it != cur->local_symbols.end()) {
+		  if (Module*local_mod = dynamic_cast<Module*>(local_it->second)) {
+			if (local_mod->is_checker && generation_flag < GN_VER2017)
+			      return nullptr;
+			return local_mod;
+		  }
+		  local_blocks_imports = true;
+	    }
+
+	    if (!local_blocks_imports) {
+		  bool explicit_handles_scope = false;
+		  auto explicit_it = cur->explicit_imports.find(type);
+		  if (explicit_it != cur->explicit_imports.end()
+		      && pform_scope_import_is_realized_(cur, type)) {
+			PPackage*decl = explicit_it->second;
+			Module*checker = pform_find_package_checker(decl, type);
+			if (!checker) {
+			      std::vector<Module*>mods;
+			      std::vector<PPackage*>owners;
+			      if (pform_package_checker_candidates(decl, type,
+							   mods, owners))
+				checker = mods.front();
+			}
+			if (checker) {
+			      if (checker->is_checker && generation_flag < GN_VER2017)
+				return nullptr;
+			      return checker;
+			}
+			explicit_handles_scope = true;
+		  }
+
+		  if (!explicit_handles_scope) {
+			std::vector<Module*>mods;
+			std::vector<PPackage*>owners;
+			std::vector<PPackage*>sources;
+			for (PPackage*import_pkg : cur->potential_imports) {
+			      if (!import_pkg)
+				continue;
+			      std::vector<pform_pkg_checker_candidate_t>found;
+			      std::set<PPackage*>visiting;
+			      pform_collect_package_checkers_(import_pkg, type,
+							      found, visiting);
+			      for (const pform_pkg_checker_candidate_t&cand : found) {
+				    bool exists = false;
+				    for (Module*found_mod : mods)
+					  if (found_mod == cand.module) {
+						exists = true;
+						break;
+					  }
+				    if (!exists) {
+					  mods.push_back(cand.module);
+					  owners.push_back(cand.owner);
+					  sources.push_back(import_pkg);
+				    }
+			      }
+			}
+			if (mods.size() > 1 && loc && realize) {
+			      cerr << loc->get_fileline() << ": error: Ambiguous use of '"
+				   << type << "'. It is exported by both '"
+				   << owners.front()->pscope_name() << "' and by '"
+				   << owners.back()->pscope_name() << "'." << endl;
+			      error_count += 1;
+			}
+			if (!mods.empty()) {
+			      if (mods.front()->is_checker
+				  && generation_flag < GN_VER2017)
+				return nullptr;
+			      if (realize && mods.size() == 1) {
+				LexicalScope*mut = const_cast<LexicalScope*>(cur);
+				mut->explicit_imports[type] = owners.front();
+				mut->explicit_imports_from[type].insert(sources.front());
+				mut->wildcard_pin_used.insert(type);
+			      }
+			      return mods.front();
+			}
+		  }
+	    }
       }
 
       std::map<perm_string,Module*>::const_iterator module
@@ -5034,12 +5243,19 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
       return pform_find_package_checker_by_type(type);
 }
 
+Module* pform_find_visible_module_type_(const LexicalScope*scope,
+						       perm_string type)
+{
+      return pform_find_visible_module_type_(nullptr, scope, type, false);
+}
+
 void pform_make_modgates(const struct vlltype&loc,
 			 perm_string type,
 			 struct parmvalue_t*overrides,
 			 std::vector<lgate>*gates,
 			 std::list<named_pexpr_t>*attr,
-			 const struct str_pair_t*strength)
+			 const struct str_pair_t*strength,
+			 Module*checker_decl)
 {
 	// SystemVerilog user-type declarations at module scope (e.g. `foo_t x;`)
 	// parse through the same no-port shape as degenerate module instances.
@@ -5143,14 +5359,13 @@ void pform_make_modgates(const struct vlltype&loc,
 
 	// Detect some more realistic errors.
 
-	  Module*instance_type = pform_find_visible_module_type_(lexical_scope,
-								  type);
+	  Module*instance_type = checker_decl;
+	  if (!instance_type)
+	    instance_type = pform_find_visible_module_type_(&loc, lexical_scope,
+								    type, true);
 	  bool checker_instance = instance_type && instance_type->is_checker;
-	  if (instance_type && instance_type->is_checker) {
-		perm_string key = pform_package_checker_type_key(instance_type);
-		if (!key.nil())
-		  type = key;
-	  }
+	  if (checker_instance)
+	    checker_decl = instance_type;
       if (pform_cur_module.front()->program_block && !checker_instance) {
 	    cerr << loc << ": error: Module instantiations are not allowed in "
 		 << "program blocks." << endl;
@@ -5168,7 +5383,8 @@ void pform_make_modgates(const struct vlltype&loc,
 	    if (cur.parms_by_name) {
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms_by_name, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else if (cur.parms) {
 
@@ -5181,13 +5397,15 @@ void pform_make_modgates(const struct vlltype&loc,
 		  }
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 
 	    } else {
 		  list<PExpr*>*wires = new list<PExpr*>;
 		  pform_make_modgate(type, cur_name, overrides,
 				     wires, cur.ranges,
-				     cur, attr, cur.no_port_list, strength);
+				     cur, attr, cur.no_port_list, strength,
+				     checker_decl);
 	    }
       }
 
@@ -5220,6 +5438,11 @@ struct pending_bind_t {
       Module*origin;
       PGenerate*origin_generate;
       bool applied;
+	// True when at least one resolved target uses the bind type as an
+	// ordinary module (so automatic root discovery must treat it as
+	// mentioned). A bind resolved to a package checker does not hide a
+	// same-named real module from automatic root selection.
+      bool uses_module_type;
 };
 /* Library loading can parse more bind directives while an existing batch is
  * being resolved. Keep node addresses stable across those appends. */
@@ -5277,6 +5500,7 @@ void pform_bind_directive(const struct vlltype&loc,
       cur.origin = origin;
       cur.origin_generate = pform_cur_generate;
       cur.applied = false;
+      cur.uses_module_type = false;
       pending_binds.push_back(cur);
 }
 
@@ -5410,8 +5634,9 @@ static void bind_walk_instance_path_from_(
 					  diagnose))
 		  return;
 
-	    Module*child_module
-		  = bind_find_or_load_module_(modgate->get_type());
+	    Module*child_module = modgate->bound_type()
+		  ? modgate->bound_type()
+		  : bind_find_or_load_module_(modgate->get_type());
 	    if (!child_module) {
 		  if (diagnose) {
 			cerr << li.get_fileline() << ": error: bind target instance "
@@ -5644,7 +5869,8 @@ static bind_instance_filter_t* bind_make_filter_(
 
 static vector<PGModule*> bind_apply_one(
 		Module*scope, pending_bind_t&bind,
-		const std::vector<bind_instance_filter_t*>&inst_filter)
+		const std::vector<bind_instance_filter_t*>&inst_filter,
+		Module*checker_decl)
 {
       vector<PGModule*> created;
       for (unsigned idx = 0 ; idx < bind.gates->size() ; idx += 1) {
@@ -5683,6 +5909,7 @@ static vector<PGModule*> bind_apply_one(
 		  }
 		  gate = new PGModule(bind.type, cur_name, wires);
 	    }
+	    if (checker_decl) gate->set_bound_type(checker_decl);
 	    if (cur.no_port_list) gate->mark_no_port_list();
 	    gate->set_line(bind.li);
 	    gate->set_ranges(cur.ranges);
@@ -5735,9 +5962,14 @@ static vector<PGModule*> bind_apply_one(
       return created;
 }
 
+struct resolved_bind_target_t {
+      Module*target;
+      Module*checker;
+};
+
 struct resolved_bind_t {
       pending_bind_t*source;
-      vector<Module*>targets;
+      vector<resolved_bind_target_t>targets;
       vector<bind_instance_filter_t*>filters;
 };
 
@@ -5844,6 +6076,62 @@ static void bind_collect_introduced_child_names_(
 			bind_introduced_child_names[*target].insert(name);
 	    }
       }
+}
+
+/* Find a package checker visible in the completed target scope. Only a
+   local declaration, an explicit import, or a wildcard import already
+   realized by a genuine reference is eligible. Unrealized wildcard
+   candidates are never promoted and compilation-unit ($unit) imports are
+   excluded. */
+static Module* bind_find_target_checker_(Module*target, perm_string name)
+{
+      if (!target)
+	    return nullptr;
+      for (LexicalScope*scope = target; scope;
+	   scope = scope->parent_scope()) {
+	    if (scope != target && dynamic_cast<const PPackage*>(scope))
+		  break;
+
+	    if (const Module*owner = dynamic_cast<const Module*>(scope)) {
+		  auto nested = owner->nested_modules.find(name);
+		  if (nested != owner->nested_modules.end()) {
+			if (nested->second->is_checker)
+			      return nested->second;
+			return nullptr;
+		  }
+	    }
+	    if (const PGenerate*generate = dynamic_cast<const PGenerate*>(scope)) {
+		  auto nested = generate->nested_modules.find(name);
+		  if (nested != generate->nested_modules.end()) {
+			if (nested->second->is_checker)
+			      return nested->second;
+			return nullptr;
+		  }
+	    }
+
+	    auto local = scope->local_symbols.find(name);
+	    if (local != scope->local_symbols.end()) {
+		  if (Module*local_mod = dynamic_cast<Module*>(local->second))
+			if (local_mod->is_checker)
+			      return local_mod;
+		  return nullptr;
+	    }
+
+	    auto explicit_it = scope->explicit_imports.find(name);
+	    if (explicit_it != scope->explicit_imports.end()) {
+		  if (!pform_scope_import_is_realized_(scope, name))
+			continue;
+		  PPackage*decl = explicit_it->second;
+		  if (Module*checker = pform_find_package_checker(decl, name))
+			return checker;
+		  std::vector<Module*>mods;
+		  std::vector<PPackage*>owners;
+		  if (pform_package_checker_candidates(decl, name, mods, owners))
+			return mods.front();
+		  return nullptr;
+	    }
+      }
+      return nullptr;
 }
 
 static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
@@ -5982,8 +6270,9 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 	    }
 
 	    bool bad_target = false;
-	    map<perm_string,Module*>::iterator bound_definition
-		  = pform_modules.find(bind->type);
+	    auto bound_it = pform_modules.find(bind->type);
+	    Module*bound_definition = bound_it == pform_modules.end()
+		  ? nullptr : bound_it->second;
 	    bool bound_primitive
 		  = pform_primitives.find(bind->type) != pform_primitives.end();
 	    if (bound_primitive) {
@@ -5995,11 +6284,18 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 		  bind_discard_filters_(inst_filter);
 		  continue;
 	    }
+	    vector<resolved_bind_target_t> target_entries;
 	    for (bind_target_set_t::iterator target = target_mods.begin()
-		 ; target_scope_form && target != target_mods.end() ; ++target) {
+		 ; target != target_mods.end() ; ++target) {
 		  Module*target_mod = *target;
-		  if (definition_target
-		      && bind->type == target_mod->mod_name()) {
+		  Module*target_checker
+			= bind_find_target_checker_(target_mod, bind->type);
+		  Module*selected_definition = target_checker
+			? target_checker : bound_definition;
+		  if (target_scope_form && definition_target
+		      && ((selected_definition && selected_definition == target_mod)
+			  || (!selected_definition
+			      && bind->type == target_mod->mod_name()))) {
 			cerr << bind->li.get_fileline() << ": error: "
 			     << "bind of module '" << bind->type
 			     << "' into itself would recurse forever." << endl;
@@ -6007,12 +6303,11 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			bad_target = true;
 			continue;
 		  }
-		  if (target_mod->is_interface
-		      && bound_definition != pform_modules.end()
-		      && !bound_definition->second->is_interface
-		      && !bound_definition->second->is_checker) {
+		  if (target_scope_form && target_mod->is_interface && selected_definition
+		      && !selected_definition->is_interface
+		      && !selected_definition->is_checker) {
 			cerr << bind->li.get_fileline() << ": error: "
-			     << (bound_definition->second->program_block
+			     << (selected_definition->program_block
 				   ? "program '" : "module '")
 			     << bind->type << "' cannot be bound into interface '"
 			     << target_mod->mod_name() << "'; an interface target "
@@ -6020,7 +6315,12 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			     << endl;
 			error_count += 1;
 			bad_target = true;
+			continue;
 		  }
+		  target_entries.push_back(
+			resolved_bind_target_t{target_mod, target_checker});
+		  if (!target_checker && bound_definition)
+			bind->uses_module_type = true;
 	    }
 	    if (bad_target) {
 		  bind_discard_filters_(inst_filter);
@@ -6046,7 +6346,7 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 
 	    resolved_bind_t item;
 	    item.source = bind;
-	    item.targets.assign(target_mods.begin(), target_mods.end());
+	    item.targets.swap(target_entries);
 	    item.filters.swap(inst_filter);
 	    resolved.push_back(item);
       }
@@ -6073,12 +6373,14 @@ static void bind_apply_resolved_(vector<resolved_bind_t>&resolved)
 		  deferred.definition_duplicate_reported = false;
 	    }
 
-	    for (vector<Module*>::iterator target = cur->targets.begin()
-		       ; target != cur->targets.end() ; ++target) {
+	    for (vector<resolved_bind_target_t>::iterator target
+		       = cur->targets.begin() ; target != cur->targets.end()
+		       ; ++target) {
 		  bind_application_t application;
-		  application.target = *target;
-		  application.gates
-			= bind_apply_one(*target, *cur->source, cur->filters);
+		  application.target = target->target;
+		  application.gates = bind_apply_one(target->target,
+						     *cur->source, cur->filters,
+						     target->checker);
 		  bind_applications.push_back(application);
 		  if (cur->source->origin)
 			deferred.applications.push_back(application);
@@ -6134,7 +6436,8 @@ void pform_find_bind_module_mentions(map<perm_string,bool>&mentions)
 	// unrelated extra root before owner activation runs.
       for (list<pending_bind_t>::const_iterator bind = pending_binds.begin()
 		 ; bind != pending_binds.end() ; ++bind) {
-	    if (pform_modules.find(bind->type) != pform_modules.end())
+	    if ((bind->uses_module_type || !bind->applied)
+		&& pform_modules.find(bind->type) != pform_modules.end())
 		  mentions[bind->type] = true;
       }
 }
@@ -8496,7 +8799,9 @@ PProcess* pform_make_behavior(ivl_process_type_t type, Statement*st,
 		  block->deferred_assertion_process_scope();
 
 	// Add an implicit @* around the statement for the always_comb and
-	// always_latch statements.
+	// always_latch statements. Keep the original source body so the VPI
+	// process root can expose it beneath the generated wrapper.
+      Statement*source_body = st;
       if ((type == IVL_PR_ALWAYS_COMB) || (type == IVL_PR_ALWAYS_LATCH)) {
 	    PEventStatement *tmp = new PEventStatement(true);
 	    tmp->set_line(*st);
@@ -8505,6 +8810,7 @@ PProcess* pform_make_behavior(ivl_process_type_t type, Statement*st,
       }
 
       PProcess*pp = new PProcess(type, st);
+      pp->source_body(source_body);
       pform_mark_generated_verification_process_(pp);
 
 	// If we are in a part of the code where the meta-comment
@@ -10782,8 +11088,8 @@ class PELateDefaultDisable : public PExpr {
 	  { if (slot_->expr) slot_->expr->declare_implicit_nets(scope, type); }
       void reloc_lexical_pos_bind(bool parameter_context = false) override
 	  { if (slot_->expr) slot_->expr->reloc_lexical_pos_bind(parameter_context); }
-      bool has_aa_term(Design*des, NetScope*scope) const override
-	  { return slot_->expr && slot_->expr->has_aa_term(des, scope); }
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false) const override
+	  { return slot_->expr && slot_->expr->has_aa_term(des, scope, event_context); }
       unsigned test_width(Design*des, NetScope*scope,
 			  width_mode_t&mode) override
 	  {
@@ -10875,6 +11181,7 @@ static unsigned sva_gensym_counter = 0;
    sequence local-variable assignment path. */
 struct sva_param_seq_t {
       std::vector<sva_sequence_formal_t> formals;
+      std::vector<perm_string> local_names;
       std::vector<sva_seq_step_t>* body = nullptr;
       PEventStatement* clk_evt = nullptr;
 };
@@ -14502,8 +14809,9 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 		local_initializers.clear();
 	  }
 	  sva_destroy_local_init_steps_(local_initializers);
-      sva_check_local_flow_(loc, nullptr, steps,
-			    sva_current_local_decl_names_());
+      std::vector<perm_string> declared_locals =
+		sva_current_local_decl_names_();
+      sva_check_local_flow_(loc, nullptr, steps, declared_locals);
       pform_sva_end_local_declarations();
       if (clk_evt && pform_cur_clocking) {
 	    sva_property_t clocked;
@@ -14543,7 +14851,8 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names,
 						      formal_types);
       }
-      sva_param_seq_t rec;
+      	  sva_param_seq_t rec;
+      rec.local_names = declared_locals;
       if (formals) {
 	    std::set<perm_string> sequence_formals;
 	    for (const sva_sequence_formal_t&f : *formals)
@@ -15218,13 +15527,19 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    }
 	    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
             cp->set_dotted_suffix(id->has_dotted_suffix());
-	    NetScope*lookup = id->path().lookup_scope;
-	    if (!lookup && (!sva_clone_scope_.local_names || package
+	        bool local_ref = id->sva_local_ref()
+	  || (!package && sva_clone_scope_.local_names
+	      && sva_clone_scope_.local_names->count(path.front().name));
+    NetScope*lookup = id->path().lookup_scope;
+    if (!local_ref && !lookup && (!sva_clone_scope_.local_names || package
 		|| !sva_clone_scope_.local_names->count(path.front().name)))
-		  lookup = sva_clone_scope_.concrete_scope;
-	    cp->set_lookup_scope(lookup);
-	    cp->set_sva_lookup_scope(id->path().sva_lookup_scope
-		  ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope);
+	  lookup = sva_clone_scope_.concrete_scope;
+    cp->set_lookup_scope(lookup);
+    cp->set_sva_local_ref(local_ref);
+    cp->set_sva_lookup_scope(local_ref
+	  ? id->path().sva_lookup_scope
+	  : (id->path().sva_lookup_scope
+	     ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope));
 	    cp->set_bound_let(let);
 	    cp->set_clocking_assertion_local(id->clocking_assertion_local());
 	    cp->set_sva_let_free_name(let_free_name
@@ -16425,6 +16740,7 @@ static void sva_retain_module_sequences_(const Module*module)
 	    sva_scoped_name_t key = entry.first;
 	    sva_param_seq_t declaration;
 	    declaration.formals = entry.second.formals;
+	    declaration.local_names = entry.second.local_names;
 	    /* An actual in the body that names one of these formals is
 	       substituted when the sequence is instantiated; it is not a
 	       caller local that the monitor cannot hoist. */
@@ -16693,6 +17009,9 @@ static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ =
 /* The variables used in the event control of the checker always_ff
    procedure being lowered (17.5): they are read live, not sampled. */
 static const std::set<perm_string>* checker_ff_event_names_ = nullptr;
+/* Checker input formals whose event-control actual is not known until
+   instance elaboration. Their reads retain a live/sampled selection. */
+static const std::set<perm_string>* checker_ff_deferred_formals_ = nullptr;
 
 class pform_procedural_sampling_context_guard_t {
     public:
@@ -17144,6 +17463,30 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 corresponding slot register after the rest of the expression has
 		 been Preponed-wrapped. Sampling the local itself would read the
 		 register's value from before a same-tick sequence match assignment. */
+	      /* A checker always_ff event control that names a formal event
+		 has unknown actual event variables until instance elaboration.
+		 Keep both a live and a sampled read of each checker input formal
+		 so elaboration can select the 17.5 semantics for the instance. */
+	    if (checker_ff_deferred_formals_ && !id->path().package
+		&& id->path().name.size() == 1
+		&& id->path().name.front().index.empty()
+		&& checker_ff_deferred_formals_->count(id->path().name.front().name)) {
+		  PExpr*live = sva_clone_expr_(id);
+		  if (!live) return nullptr;
+		  const std::set<perm_string>*saved = checker_ff_deferred_formals_;
+		  checker_ff_deferred_formals_ = nullptr;
+		  PExpr*sampled_expr = sva_wrap_preponed_(e, sampled,
+							 live_operands, unsampled_locals);
+		  checker_ff_deferred_formals_ = saved;
+		  if (!sampled_expr) {
+			delete live;
+			return nullptr;
+		  }
+		  PECheckerLiveSelect*sel = new PECheckerLiveSelect(
+				id->path().name.front().name, live, sampled_expr);
+		  sel->set_line(*e);
+		  return sel;
+	    }
 	      /* IEEE 1800-2017/2023 17.5: "Except for the variables used in
 		 the event control, all other expressions in always_ff
 		 procedures are sampled." A variable of the checker always_ff
@@ -17740,6 +18083,27 @@ PExpr* pform_sva_sequence_actual(const struct vlltype&loc,
       return actual;
 }
 
+/* IEEE 1800-2017/2023 A.2.10 property_actual_arg in a port connection.
+   Keep plain value expressions on their original PExpr path; temporal
+   syntax carries its property IR plus the caller scope and syntax kind.
+   An explicit strong/weak operator is property-only even when it lowers to
+   the same single-step chain as a sequence (16.12.2). */
+PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
+				     sva_property_t*prop)
+{
+      if (!prop) return nullptr;
+      const bool sequence_syntax = prop->op_type == 0
+	    && !prop->pa && !prop->pb && !prop->antecedent && !prop->ante_tree
+	    && !prop->forbidden_consequent
+	    && prop->strength == 0 && !prop->explicit_sequence_strength
+	    && !prop->grouped_property_operator;
+      auto*actual = new PESvaActual(sequence_syntax ? PESvaActual::SEQUENCE
+						     : PESvaActual::PROPERTY,
+				    prop, lexical_scope);
+      FILE_NAME(actual, loc);
+      return actual;
+}
+
 static bool sva_actual_event_leaf_(const std::vector<sva_seq_step_t>*chain)
 {
       if (!chain || chain->size() != 1) return false;
@@ -18176,6 +18540,9 @@ static bool sva_prepend_property_formal_inits_(
       return false;
 }
 
+static const LexicalScope* sva_sequence_decl_scope_(
+      const sva_scoped_name_t&key, const Module*module);
+
 /* Clone the body and its leading clock with one binding of the formals.
    On success the caller owns both the returned steps and clock. */
 static std::vector<sva_seq_step_t>*
@@ -18378,12 +18745,14 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 			}
 			}
 		  } else if (PEEvent*event = dynamic_cast<PEEvent*>(parm)) {
-			if (has_actual) {
+			if (has_actual && !caller.module && !caller.concrete_scope) {
 			      borrowed_terms.push_back(event);
 			      borrowed = &borrowed_terms;
 			} else {
-			      /* A default is written in the declaration scope, so copy
-				 its terms while that scope is current. */
+			      /* Copy the event terms while the actual or declaration
+				 scope is current. A caller-scope actual keeps that
+				 scope through later body cloning instead of binding to a
+				 same-named object in the sequence declaration. */
 			      PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
 			      PExpr*condition = event->condition()
 				    ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
@@ -18392,34 +18761,44 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 				    delete condition;
 				    ok = false;
 			      } else {
+				    if (has_actual) {
+					  sva_mark_actual_scope_(expr, caller);
+					  if (condition)
+						sva_mark_actual_scope_(condition, caller);
+				    }
 				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
 				    FILE_NAME(copy, loc);
 				    owned_events = new PEEventList({copy});
 			      }
 			}
 		  } else if (PEEventList*list = dynamic_cast<PEEventList*>(parm)) {
-			if (has_actual) {
+			if (has_actual && !caller.module && !caller.concrete_scope) {
 			      borrowed = &list->events();
 			} else {
 			      std::vector<PEEvent*>terms;
-			      for (PEEvent*event : list->events()) {
-				    if (!event) continue;
-				    PExpr*expr = sva_clone_subst_(event->expr(), nullptr);
-				    PExpr*condition = event->condition()
-					  ? sva_clone_subst_(event->condition(), nullptr) : nullptr;
-				    if (!expr || (event->condition() && !condition)) {
+			      for (PEEvent*term_event : list->events()) {
+				    if (!term_event) continue;
+				    PExpr*expr = sva_clone_subst_(term_event->expr(), nullptr);
+				    PExpr*condition = term_event->condition()
+					  ? sva_clone_subst_(term_event->condition(), nullptr) : nullptr;
+				    if (!expr || (term_event->condition() && !condition)) {
 					  delete expr;
 					  delete condition;
 					  ok = false;
 					  break;
 				    }
-				    PEEvent*copy = new PEEvent(event->type(), expr, condition);
+				    if (has_actual) {
+					  sva_mark_actual_scope_(expr, caller);
+					  if (condition)
+						sva_mark_actual_scope_(condition, caller);
+				    }
+				    PEEvent*copy = new PEEvent(term_event->type(), expr, condition);
 				    FILE_NAME(copy, loc);
 				    terms.push_back(copy);
 			      }
 			      if (ok) owned_events = new PEEventList(terms);
 			      else
-				    for (PEEvent*event : terms) delete event;
+				    for (PEEvent*term_event : terms) delete term_event;
 			}
 		  } else {
 			PExpr*expr = sva_clone_subst_(parm, nullptr);
@@ -24601,13 +24980,37 @@ static void pform_bind_checker_ff_sampled_(ivl_process_type_t type,
 		      && events[idx]->expr()->refs_name(wire.first))
 			event_names.insert(wire.first);
 
-      sva_sampled_names_t sampled;
-      std::vector<Statement*> init;
-      unsigned live_operands = 0;
-      checker_ff_event_names_ = &event_names;
-      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
+	      sva_sampled_names_t sampled;
+	      std::vector<Statement*> init;
+	      unsigned live_operands = 0;
+	      std::set<perm_string> deferred_formals;
+	      const Module*checker = pform_module_is_checker()
+		? pform_cur_module.front() : nullptr;
+	      bool formal_event_control = false;
+	      if (checker) {
+		for (const Module::port_t*port : checker->ports) {
+		      if (!port || !port->event_port) continue;
+		      for (const PEEvent*event : events)
+			if (event && event->expr()
+			    && event->expr()->refs_name(port->name)) {
+			      formal_event_control = true;
+			      break;
+			}
+		      if (formal_event_control) break;
+		}
+		if (formal_event_control) {
+		      for (const Module::port_t*port : checker->ports)
+			if (port && !port->event_port)
+			      deferred_formals.insert(port->name);
+		}
+	      }
+	      checker_ff_event_names_ = &event_names;
+	      checker_ff_deferred_formals_ = formal_event_control
+		    ? &deferred_formals : nullptr;
+	      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
 						      live_operands);
-      checker_ff_event_names_ = nullptr;
+	      checker_ff_deferred_formals_ = nullptr;
+	      checker_ff_event_names_ = nullptr;
       if (!ok || live_operands != 0) {
 	    cerr << st->get_fileline() << ": error: checker always_ff "
 		 << "expression could not be lowered with IEEE 1800-2017 "
@@ -25073,6 +25476,31 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
       return true;
 }
 
+static bool sva_checker_clock_event_actual_match_(
+      const PEventStatement*clock, const PEventStatement*actual,
+      const std::map<perm_string,const PEEvent*>*event_actuals)
+{
+      if (!event_actuals || !clock || !actual) return false;
+      const auto&ce = clock->event_expressions();
+      const auto&ae = actual->event_expressions();
+      if (ce.size() != 1 || ae.size() != 1) return false;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(ce[0]->expr());
+      if (!id || id->path().package || id->path().name.size() != 1
+	  || !id->path().name.front().index.empty())
+	    return false;
+      auto it = event_actuals->find(id->path().name.front().name);
+      if (it == event_actuals->end() || !it->second) return false;
+      const PEEvent*formal = it->second;
+      if (formal->type() != ae[0]->type()) return false;
+      ostringstream expect_expr, actual_expr, expect_cond, actual_cond;
+      formal->expr()->dump(expect_expr);
+      ae[0]->expr()->dump(actual_expr);
+      if (expect_expr.str() != actual_expr.str()) return false;
+      if (formal->condition()) formal->condition()->dump(expect_cond);
+      if (ae[0]->condition()) ae[0]->condition()->dump(actual_cond);
+      return expect_cond.str() == actual_cond.str();
+}
+
 static bool sva_sequence_clocks_match_(const PEventStatement*left,
 				       const PEventStatement*right,
 				       const LexicalScope*lhs_scope = lexical_scope,
@@ -25204,8 +25632,14 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 	    local_clock = pform_cur_clocking->event;
       auto same_local_clock = [&](const PEventStatement*clock,
 				  const LexicalScope*clock_scope) {
-	    return sva_sequence_clocks_match_(local_clock, clock,
-		  local_clock_scope, endpoint ? clock_scope : lexical_scope);
+	    if (sva_sequence_clocks_match_(local_clock, clock,
+		  local_clock_scope, endpoint ? clock_scope : lexical_scope))
+	      return true;
+	    return sva_checker_design_ && sva_checker_event_actuals_
+	      && (sva_checker_clock_event_actual_match_(local_clock, clock,
+						sva_checker_event_actuals_)
+		  || sva_checker_clock_event_actual_match_(clock, local_clock,
+						   sva_checker_event_actuals_));
       };
       auto adopt_clock = [&](PEventStatement*clock, const LexicalScope*scope) {
 	    if (endpoint) {
@@ -25373,28 +25807,42 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			      if (!enter(pit->first)) { --splice_depth; return; }
 			      std::vector<sva_seq_step_t>*inst = nullptr;
 			      PEventStatement*clock = nullptr;
+			      sva_clone_scope_t declaration_context;
+			      std::set<perm_string>local_names;
+			      local_names.insert(pit->second.local_names.begin(),
+						 pit->second.local_names.end());
+			      for (const sva_seq_step_t&step : *pit->second.body)
+				    for (const sva_match_item_t&item : step.items)
+					  if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
+					      && !item.lv_name.nil())
+						local_names.insert(item.lv_name);
+			      declaration_context.module = decl_module;
+			      declaration_context.generate = pit->first.gen;
+			      declaration_context.module_prefix = decl_prefix;
+			      declaration_context.generate_components = decl_components;
+			      declaration_context.local_names = &local_names;
+			      if (!hierarchical_call)
+				    declaration_context.temporal_scope = const_cast<LexicalScope*>(
+					  sva_sequence_decl_scope_(pit->first, decl_module));
+			      std::set<perm_string> call_local_names;
+			      if (caller_locals)
+				    call_local_names.insert(caller_locals->begin(),
+							    caller_locals->end());
 			      if (hierarchical_call) {
-				    std::set<perm_string>local_names;
-				    for (const sva_seq_step_t&step : *pit->second.body)
-					  for (const sva_match_item_t&item : step.items)
-						if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
-						    && !item.lv_name.nil())
-						      local_names.insert(item.lv_name);
 			    pform_name_t empty_caller_prefix;
 				  const pform_name_t*caller_prefix = expr_hier_prefix
 					  ? expr_hier_prefix : &empty_caller_prefix;
 			    pform_name_t caller_qualifier =
 					  sva_qualifier_for_scope_(caller_prefix,
 								  expr_module, expr_scope);
-				    sva_clone_scope_t declaration_context;
-				    declaration_context.module = decl_module;
-				    declaration_context.generate = pit->first.gen;
-				    declaration_context.module_prefix = decl_prefix;
-				    declaration_context.generate_components = decl_components;
-				    declaration_context.local_names = &local_names;
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    call_context.prefix = caller_qualifier.empty()
 					  ? nullptr : &caller_qualifier;
 				    call_context.qualify_sequence_refs = true;
@@ -25406,13 +25854,26 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
 				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  nullptr, &call_context, caller_locals);
+					  &declaration_context, &call_context, caller_locals);
 			      } else {
+				    sva_clone_scope_t call_context;
+				    call_context.module = expr_module;
+				    call_context.generate = expr_scope;
+				    call_context.local_names = &call_local_names;
+				    call_context.temporal_scope = const_cast<LexicalScope*>(
+					  static_cast<const LexicalScope*>(expr_scope
+					      ? static_cast<const LexicalScope*>(expr_scope)
+					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  nullptr, nullptr, caller_locals);
+					  &declaration_context, &call_context, caller_locals);
 			      }
 			  if (inst) {
 				    if (clock) {
@@ -25624,11 +26085,16 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 		  break;
             if (!enter(seq_key)) { --splice_depth; return; }
 	    std::set<perm_string>local_names;
+	    std::map<sva_scoped_name_t, std::vector<perm_string> >::const_iterator
+		  declared_names = sva_module_sequence_locals.find(seq_key);
+	    if (declared_names != sva_module_sequence_locals.end())
+		  local_names.insert(declared_names->second.begin(),
+				     declared_names->second.end());
 	    for (const sva_seq_step_t&step : *seq_body)
 		  for (const sva_match_item_t&item : step.items)
 			if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
 			    && !item.lv_name.nil())
-			      local_names.insert(item.lv_name);
+			  local_names.insert(item.lv_name);
 	    sva_clone_scope_t declaration_context;
 	    declaration_context.module = decl_module;
 	    declaration_context.generate = seq_key.gen;
@@ -28972,6 +29438,155 @@ sva_property_t* pform_sva_comb_consequent_sorry(
  * such assertion (otbn.sv:1328, a `within') accounts for 30 of that
  * file's 43 errors, all of them attributed to unrelated, correct code.
  */
+/* A bare name of a property-shaped sequence with its own clock flow.
+   The implication operator must materialize that clock flow in its own
+   property IR instead of treating the name as an ordinary chain atom. */
+static const sva_property_t* sva_named_clocked_sequence_body_(
+      const std::vector<sva_seq_step_t>*chain)
+{
+      if (!chain || chain->size() != 1) return nullptr;
+      const sva_seq_step_t&step = chain->front();
+      if (!sva_step_is_single_boolean_(step) || step.explicit_sequence
+	  || !step.items.empty())
+	return nullptr;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(step.expr);
+      if (!id || id->is_clocking_value_ref() || id->path().package
+	  || id->path().name.size() != 1
+	  || !id->path().name.front().index.empty()
+	  || sva_names_decl_formal_(id))
+	return nullptr;
+      perm_string name = id->path().name.front().name;
+      std::map<sva_scoped_name_t,sva_property_t*>::iterator found =
+	    sva_resolve_(sva_module_properties, name);
+      if (found == sva_module_properties.end() || !found->second
+	  || !sva_property_shaped_sequences.count(found->first))
+	return nullptr;
+      const sva_property_t*body = found->second;
+      if (!body->clk_evt || body->op_type != 0 || body->tree
+	  || body->antecedent || body->ante_tree || body->pa || body->pb
+	  || body->disable_iff_expr || body->strength != 0
+	  || body->forbidden_consequent || body->grouped_property_operator
+	  || !body->local_names.empty())
+	return nullptr;
+      return body;
+}
+
+static bool sva_named_sequence_is_multiclock_(const sva_property_t*body)
+{
+      return body && (body->seq_clk_evt || body->mc_prefix
+	  || body->mc_boundary != -1
+	  || (body->mc_more && !body->mc_more->empty()));
+}
+
+/* Expand an implication whose two operands are named clocked sequences.
+   The antecedent supplies the first-clock prefix and every internal clock
+   boundary; the consequent's leading clock and tail follow as additional
+   clock-flow domains. Returns nullptr only if the bodies lack a shape the
+   multiclock lowering can represent, leaving the ordinary path intact. */
+static sva_property_t* sva_named_clocks_implication_(
+      const struct vlltype&loc, int op_type,
+      sva_property_t*&conseq,
+      const sva_property_t*ante_body,
+      const sva_property_t*conseq_body,
+      std::vector<sva_seq_step_t>*&ante)
+{
+      bool ante_mc = sva_named_sequence_is_multiclock_(ante_body);
+      bool conseq_mc = sva_named_sequence_is_multiclock_(conseq_body);
+      if (ante_mc && (!ante_body->mc_prefix || ante_body->mc_prefix->empty()
+		  || !ante_body->seq_clk_evt || !ante_body->seq
+		  || ante_body->seq->empty()))
+	return nullptr;
+      if (conseq_mc && (!conseq_body->seq_clk_evt || !conseq_body->seq
+		    || conseq_body->seq->empty()
+		    || !conseq_body->mc_prefix
+		    || conseq_body->mc_prefix->empty()))
+	return nullptr;
+      if (!ante_mc && (!ante_body->seq || ante_body->seq->empty()))
+	return nullptr;
+      if (!conseq_mc && (!conseq_body->seq || conseq_body->seq->empty()))
+	return nullptr;
+
+      std::map<perm_string,PExpr*> no_subst;
+      auto clone_steps = [&](const std::vector<sva_seq_step_t>*steps) {
+	    return steps ? sva_clone_steps_subst_(loc, steps, no_subst) : nullptr;
+      };
+      auto clone_clock = [&](const PEventStatement*clock) {
+	    return clock ? sva_clone_event_control_(clock, loc) : nullptr;
+      };
+      auto clone_segment = [&](const sva_mc_seg_t&src, int boundary,
+			       PEventStatement*clock,
+			       std::vector<sva_seq_step_t>*chain) {
+	    sva_mc_seg_t seg;
+	    seg.boundary = boundary;
+	    seg.clk_evt = clock;
+	    seg.chain = chain;
+	    seg.inherit_property_clock = src.inherit_property_clock;
+	    return seg;
+      };
+
+      sva_property_t*p = new sva_property_t;
+      p->op_type = op_type;
+      p->clk_evt = clone_clock(ante_body->clk_evt);
+      if (ante_mc) {
+	    p->antecedent = clone_steps(ante_body->mc_prefix);
+	    p->seq_clk_evt = clone_clock(ante_body->seq_clk_evt);
+	    p->seq = clone_steps(ante_body->seq);
+	    p->mc_boundary = ante_body->mc_boundary;
+	    p->mc_antecedent_domains =
+		  1 + (ante_body->mc_more ? ante_body->mc_more->size() : 0);
+	    if (ante_body->mc_more) {
+		  p->mc_more = new std::vector<sva_mc_seg_t>;
+		  for (const sva_mc_seg_t&src : *ante_body->mc_more)
+			p->mc_more->push_back(clone_segment(src, src.boundary,
+			      clone_clock(src.clk_evt), clone_steps(src.chain)));
+	    }
+      } else {
+	    p->antecedent = clone_steps(ante_body->seq);
+	    p->mc_antecedent_domains = 0;
+      }
+
+      auto append_domain = [&](PEventStatement*clock,
+			       std::vector<sva_seq_step_t>*chain, int boundary) {
+	    if (!p->seq_clk_evt) {
+		  p->seq_clk_evt = clock;
+		  p->seq = chain;
+		  p->mc_boundary = boundary;
+		  return;
+	    }
+	    if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+	    sva_mc_seg_t seg;
+	    seg.boundary = boundary;
+	    seg.clk_evt = clock;
+	    seg.chain = chain;
+	    p->mc_more->push_back(seg);
+      };
+
+      int first_boundary = (op_type == 1) ? 0 : 1;
+      if (conseq_mc) {
+	    append_domain(clone_clock(conseq_body->clk_evt),
+		  clone_steps(conseq_body->mc_prefix), first_boundary);
+	    append_domain(clone_clock(conseq_body->seq_clk_evt),
+		  clone_steps(conseq_body->seq), conseq_body->mc_boundary);
+	    if (conseq_body->mc_more)
+		  for (const sva_mc_seg_t&src : *conseq_body->mc_more)
+			append_domain(clone_clock(src.clk_evt),
+			      clone_steps(src.chain), src.boundary);
+      } else {
+	    append_domain(clone_clock(conseq_body->clk_evt),
+		  clone_steps(conseq_body->seq), first_boundary);
+      }
+
+      if (!p->clk_evt || !p->antecedent || !p->seq_clk_evt || !p->seq) {
+	    pform_sva_destroy_property(p);
+	    return nullptr;
+      }
+      pform_sva_destroy_sequence(ante);
+      ante = nullptr;
+      pform_sva_destroy_property(conseq);
+      conseq = nullptr;
+      return p;
+}
+
 extern sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 					      int op_type,
 					      std::vector<sva_seq_step_t>*ante,
@@ -29022,6 +29637,17 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 	/* A named property instance as the consequent (#918). */
       if (sva_seq_names_property_(conseq))
 	    return sva_composite_impl_(op_type, sva_seq_prop_(ante), conseq);
+	/* Named clocked sequences on both sides of an implication supply their
+	   own clock-flow IR (#2876). Materialize it before clock inference. */
+      const sva_property_t*named_ante =
+	    sva_named_clocked_sequence_body_(ante);
+      const sva_property_t*named_conseq =
+	    sva_named_clocked_sequence_body_(conseq->seq);
+      if (named_ante && named_conseq) {
+	    if (sva_property_t*named = sva_named_clocks_implication_(loc,
+				op_type, conseq, named_ante, named_conseq, ante))
+		  return named;
+      }
       if (sva_prop_is_plain_seq_(conseq)) {
 	    std::vector<sva_seq_step_t>*chain = conseq->seq;
 	    conseq->seq = nullptr;
@@ -34814,8 +35440,41 @@ static PExpr* sva_rewrite_endpoint_expr_(const struct vlltype&loc,
 	  /* IEEE 1800-2017/2023 16.9.11 permits triggered on a named sequence
 	     instance with actual arguments. The parser represents the property as
 	     member access on the parameterized sequence call. */
-	  if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
-	    if (member->member_name() == perm_string::literal("triggered")) {
+	        if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
+    const perm_string member_name = member->member_name();
+    if (member_name == perm_string::literal("triggered")
+        || member_name == perm_string::literal("matched")) {
+      if (PESvaActual*actual = dynamic_cast<PESvaActual*>(member->base())) {
+        const sva_property_t*payload = actual->payload();
+        if (actual->syntax() == PESvaActual::SEQUENCE && payload
+            && payload->seq && !payload->tree && !payload->clk_evt
+            && !payload->seq_clk_evt && !payload->mc_prefix
+            && !payload->mc_more && !payload->antecedent
+            && payload->op_type == 0) {
+          PESvaActual*copy = static_cast<PESvaActual*>(
+                sva_clone_subst_(actual, nullptr));
+          if (!copy) {
+            cerr << loc << ": sorry: cannot copy sequence actual used with `"
+                 << member_name << "'." << endl;
+            error_count += 1;
+            failed = true;
+            return e;
+          }
+          sva_property_t*copy_payload = copy->take_property();
+          delete copy;
+          PExpr*ind = sva_endpoint_indicator_body_(
+                loc, perm_string::literal("sequence actual"), member_name,
+                *copy_payload->seq, failed);
+          pform_sva_destroy_property(copy_payload);
+          if (ind) {
+            delete e;
+            return ind;
+          }
+          if (failed) return e;
+        }
+      }
+    }
+    if (member_name == perm_string::literal("triggered")) {
 	      PEIdent*sequence = dynamic_cast<PEIdent*>(member->base());
 	      if (sequence && !sequence->path().package
 		  && sequence->path().name.size() == 1
@@ -42427,6 +43086,103 @@ static void sva_lift_property_consequent_(sva_property_t*p, sva_property_t*opera
       sva_composite_impl_(p->op_type, ante, operand, p);
 }
 
+static bool sva_checker_actual_clocks_match_(
+      const PEventStatement*left, const PEventStatement*right,
+      const std::map<perm_string,const PEEvent*>*event_actuals)
+{
+      if (sva_sequence_clocks_match_(left, right)) return true;
+      if (!left || !right) return false;
+      const auto&lhs = left->event_expressions();
+      const auto&rhs = right->event_expressions();
+      if (lhs.empty() || lhs.size() != rhs.size()) return false;
+      for (size_t i = 0; i < lhs.size(); ++i) {
+	    if (lhs[i]->type() != rhs[i]->type()
+		&& lhs[i]->type() != PEEvent::ANYEDGE
+		&& rhs[i]->type() != PEEvent::ANYEDGE)
+		  return false;
+	    if (!sva_clock_term_bindings_match_(lhs[i]->expr(), rhs[i]->expr(),
+						lexical_scope, lexical_scope)
+		|| !sva_clock_term_bindings_match_(lhs[i]->condition(),
+						    rhs[i]->condition(),
+						    lexical_scope, lexical_scope))
+		  return false;
+      }
+      return true;
+}
+
+static bool sva_adopt_checker_actual_clocks_chain_(
+      const struct vlltype&loc, std::vector<sva_seq_step_t>*chain,
+      PEventStatement*&clock,
+      const std::map<perm_string,const PEEvent*>*event_actuals)
+{
+      if (!chain) return true;
+      for (sva_seq_step_t&step : *chain) {
+	    auto*actual = dynamic_cast<PESvaActual*>(step.expr);
+	    if (!actual) continue;
+	    sva_property_t*payload = const_cast<sva_property_t*>(actual->payload());
+	    if (!payload || !payload->clk_evt) continue;
+	    if (!clock) {
+		  clock = payload->clk_evt;
+		  payload->clk_evt = nullptr;
+	    } else if (sva_checker_actual_clocks_match_(clock, payload->clk_evt,
+							event_actuals)
+		  || sva_checker_clock_event_actual_match_(clock, payload->clk_evt,
+							 event_actuals)) {
+		  sva_destroy_sequence_clock_(payload->clk_evt);
+		  payload->clk_evt = nullptr;
+	    } else {
+		  cerr << loc << ": sorry: cannot splice a sequence actual with a "
+		       << "different leading clock in a static checker assertion."
+		       << endl;
+		  error_count += 1;
+		  return false;
+	    }
+      }
+      return true;
+}
+
+static bool sva_adopt_checker_actual_clocks_tree_(
+      const struct vlltype&loc, const sva_stree_t*t, PEventStatement*&clock,
+      const std::map<perm_string,const PEEvent*>*event_actuals)
+{
+      if (!t) return true;
+      if (t->kind == sva_stree_t::LEAF)
+	    return sva_adopt_checker_actual_clocks_chain_(loc, t->chain, clock,
+							  event_actuals);
+      return sva_adopt_checker_actual_clocks_tree_(loc, t->a, clock,
+						   event_actuals)
+	    && sva_adopt_checker_actual_clocks_tree_(loc, t->b, clock,
+						     event_actuals);
+}
+
+static bool sva_adopt_checker_actual_clocks_(const struct vlltype&loc,
+					     const sva_property_t*prop,
+					     PEventStatement*&clock,
+					     const std::map<perm_string,const PEEvent*>*event_actuals)
+{
+      if (!prop) return true;
+      if (!sva_adopt_checker_actual_clocks_chain_(loc, prop->mc_prefix, clock,
+						  event_actuals)
+	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->antecedent, clock,
+						    event_actuals)
+	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->seq, clock,
+						     event_actuals)
+	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->ante_tree, clock,
+						    event_actuals)
+	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->tree, clock,
+						    event_actuals))
+	    return false;
+      if (prop->mc_more)
+	    for (const sva_mc_seg_t&segment : *prop->mc_more)
+		  if (!sva_adopt_checker_actual_clocks_chain_(loc, segment.chain,
+								 clock, event_actuals))
+			return false;
+      return sva_adopt_checker_actual_clocks_(loc, prop->pa, clock,
+					      event_actuals)
+	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, clock,
+					      event_actuals);
+}
+
 /* The clone owns each carrier. A whole operand can take its property
    directly; a sequence-only position must keep the sequence grammar. */
 static bool sva_materialize_property_actuals_(const struct vlltype&loc,
@@ -45785,7 +46541,8 @@ struct sva_checker_template_t {
 
 struct sva_checker_sequence_template_t : sva_checker_template_t {
       LexicalScope* scope = nullptr;
-      unsigned port = 0;
+      std::vector<unsigned> ports;
+      bool whole_formal = false;
       PExpr* default_disable = nullptr;
 };
 
@@ -45942,25 +46699,118 @@ static void sva_checker_take_static_items_(const sva_checker_items_t&before)
 				"declared after it)");
 }
 
+// A bare lexically bound sequence-formal reference is bound at the
+// occurrence, not as an ordinary data port.
+static bool sva_checker_sequence_formal_port_(const Module*checker,
+					      const LexicalScope*use_scope,
+					      const PExpr*expr,
+					      unsigned&port)
+{
+      const PEIdent*formal = dynamic_cast<const PEIdent*>(expr);
+      if (!formal || formal->path().package || formal->path().name.size() != 1
+	  || !formal->path().name.front().index.empty())
+	    return false;
+      perm_string name = formal->path().name.front().name;
+      unsigned found = checker->find_port(name);
+      if (found == checker->port_count()
+	  || !checker->ports[found]
+	  || checker->ports[found]->assertion_kind
+	       != Module::port_t::AssertionKind::SEQUENCE)
+	    return false;
+      for (const LexicalScope*scope = use_scope; scope && scope != checker;
+	   scope = scope->parent_scope()) {
+	    if (sva_scope_declares_name_(scope, name)) return false;
+	    if (const PGenerate*gen = dynamic_cast<const PGenerate*>(scope)) {
+		  sva_scoped_name_t key = {};
+		  key.name = name;
+		  key.gen = gen;
+		  if (sva_module_sequences.count(key)
+		      || sva_module_properties.count(key)
+		      || sva_param_sequences.count(key)
+		      || sva_property_shaped_sequences.count(key))
+		    return false;
+	    }
+      }
+      port = found;
+      return true;
+}
+
+static void sva_collect_checker_chain_ports_(const std::vector<sva_seq_step_t>*steps,
+					      const Module*checker,
+					      const LexicalScope*use_scope,
+					      std::set<unsigned>&ports)
+{
+      if (!steps) return;
+      for (const sva_seq_step_t&step : *steps) {
+	    unsigned port = 0;
+	    if (step.expr
+		&& sva_checker_sequence_formal_port_(checker, use_scope,
+						     step.expr, port))
+		  ports.insert(port);
+      }
+}
+
+static void sva_collect_checker_tree_ports_(const sva_stree_t*t,
+					     const Module*checker,
+					     const LexicalScope*use_scope,
+					     std::set<unsigned>&ports)
+{
+      if (!t) return;
+      if (t->kind == sva_stree_t::LEAF) {
+	    sva_collect_checker_chain_ports_(t->chain, checker, use_scope,
+					     ports);
+	    return;
+      }
+      sva_collect_checker_tree_ports_(t->a, checker, use_scope, ports);
+      sva_collect_checker_tree_ports_(t->b, checker, use_scope, ports);
+}
+
+static void sva_collect_checker_property_ports_(const sva_property_t*prop,
+						 const Module*checker,
+						 const LexicalScope*use_scope,
+						 std::set<unsigned>&ports)
+{
+      if (!prop) return;
+      sva_collect_checker_chain_ports_(prop->mc_prefix, checker, use_scope,
+				       ports);
+      sva_collect_checker_chain_ports_(prop->antecedent, checker, use_scope,
+				       ports);
+      sva_collect_checker_chain_ports_(prop->seq, checker, use_scope, ports);
+      sva_collect_checker_tree_ports_(prop->ante_tree, checker, use_scope,
+				      ports);
+      sva_collect_checker_tree_ports_(prop->tree, checker, use_scope, ports);
+      if (prop->mc_more)
+	    for (const sva_mc_seg_t&segment : *prop->mc_more)
+		  sva_collect_checker_chain_ports_(segment.chain, checker,
+						   use_scope, ports);
+      sva_collect_checker_property_ports_(prop->pa, checker, use_scope, ports);
+      sva_collect_checker_property_ports_(prop->pb, checker, use_scope, ports);
+}
+
 // 17.3 and F.4.2.1: the actual may supply both the temporal expression
 // and its clock. Keep the original assertion until the occurrence binds it.
+// Compound assertions substitute each referenced sequence formal at every
+// use in the occurrence's copy.
 static bool sva_checker_defer_sequence_assertion_(const struct vlltype&loc)
 {
       if (!pform_module_is_checker()) return false;
       sva_property_t*prop = sva_held_assertion_.prop;
-      const PEIdent*formal = dynamic_cast<const PEIdent*>(sva_whole_sequence_expr_(prop));
-      if (!formal || formal->path().package || formal->path().name.size() != 1
-	  || !formal->path().name.front().index.empty())
-	    return false;
       Module*checker = pform_cur_module.front();
-      perm_string name = formal->path().name.front().name;
-      unsigned port = checker->find_port(name);
-      if (port == checker->port_count()
-	  || checker->ports[port]->assertion_kind != Module::port_t::AssertionKind::SEQUENCE)
-	    return false;
-      for (LexicalScope*scope = lexical_scope; scope && scope != checker;
-	   scope = scope->parent_scope())
-	    if (sva_scope_declares_name_(scope, name)) return false;
+      std::vector<unsigned> ports;
+      bool whole_formal = false;
+      unsigned port = 0;
+      if (sva_checker_sequence_formal_port_(checker, lexical_scope,
+					     sva_whole_sequence_expr_(prop),
+					     port)) {
+	    ports.push_back(port);
+	    whole_formal = true;
+      } else {
+	    std::set<unsigned> found;
+	    sva_collect_checker_property_ports_(prop, checker, lexical_scope,
+						found);
+	    if (found.empty()) return false;
+	    ports.assign(found.begin(), found.end());
+      }
 
       sva_checker_sequence_template_t item;
       item.loc = loc;
@@ -45970,7 +46820,8 @@ static bool sva_checker_defer_sequence_assertion_(const struct vlltype&loc)
       item.kind = sva_held_assertion_.kind;
       item.label = sva_parser_assertion_label_;
       item.scope = lexical_scope;
-      item.port = port;
+      item.ports = ports;
+      item.whole_formal = whole_formal;
       item.explicit_clock = prop->clk_evt != nullptr;
       item.explicit_disable = prop->disable_iff_expr != nullptr;
       if (!item.explicit_disable) {
@@ -46098,38 +46949,110 @@ static const PEventStatement* sva_checker_caller_clock_(NetScope*&scope)
 
 static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		NetScope*scope, NetScope*caller, NetScope*actual_scope, PExpr*actual,
-		const sva_checker_sequence_template_t&item)
+		const sva_checker_sequence_template_t&item,
+		const std::map<perm_string,PExpr*>*subst,
+		const std::map<perm_string,const PEEvent*>*event_actuals)
 {
       const unsigned parse_before = error_count;
       const unsigned elab_before = des->errors;
+      const auto*saved_event_actuals = sva_checker_event_actuals_;
+      if (subst) sva_checker_event_actuals_ = event_actuals;
       sva_checker_fragment_t fragment(item.scope);
       {
 	    PExpr*disable = item.default_disable;
 	    if (auto*late = dynamic_cast<PELateDefaultDisable*>(disable))
 		  disable = late->slot()->has_default ? late->slot()->expr : nullptr;
 	    sva_checker_lowering_scope_t guard(des, checker, fragment, disable);
-	    sva_property_t*prop = sva_clone_property_(item.loc, item.prop);
+	    sva_property_t*prop = nullptr;
+	    if (subst) {
+		  sva_clone_scope_t declaration;
+		  declaration.concrete_scope = scope;
+		  sva_clone_scope_guard_t context(declaration);
+		  prop = sva_clone_property_(item.loc, item.prop, subst);
+	    } else {
+		  prop = sva_clone_property_(item.loc, item.prop);
+	    }
 	    Statement*fail = sva_clone_stmt_(item.fail_stmt);
 	    Statement*pass = sva_clone_stmt_(item.pass_stmt);
 	    PExpr*body = nullptr;
-	    {
+	    if (!subst) {
 		  sva_clone_scope_t declaration;
 		  declaration.concrete_scope = actual_scope;
 		  sva_clone_scope_guard_t context(declaration);
 		  body = sva_clone_expr_(actual);
 	    }
-	    bool ok = prop && body && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
+	    bool ok = prop && (subst || body)
+		  && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
+	    bool reported = false;
 	    if (ok) {
-		  delete prop->seq->front().expr;
-		  prop->seq->front().expr = body;
-		  body = nullptr;
-		  if (!prop->clk_evt && !sva_default_clocking_owner_(item.scope)) {
-			if (const auto*clock = sva_checker_caller_clock_(caller)) {
-			      sva_clone_scope_t declaration;
-			      declaration.concrete_scope = caller;
-			      sva_clone_scope_guard_t context(declaration);
-			      prop->clk_evt = sva_clone_event_control_(clock, item.loc);
-			      ok = prop->clk_evt != nullptr;
+		  if (subst) {
+			if (!sva_adopt_checker_actual_clocks_(item.loc, prop, prop->clk_evt,
+							       event_actuals)
+			    || !sva_materialize_property_actuals_(item.loc, prop)) {
+			      ok = false;
+			} else if (!prop->clk_evt
+				   && !sva_default_clocking_owner_(item.scope)) {
+			      if (const auto*clock = sva_checker_caller_clock_(caller)) {
+				    sva_clone_scope_t declaration;
+				    declaration.concrete_scope = caller;
+				    sva_clone_scope_guard_t context(declaration);
+				    prop->clk_evt = sva_clone_event_control_(clock, item.loc);
+				    ok = prop->clk_evt != nullptr;
+			      }
+			}
+		  } else if (PESvaActual*temporal = dynamic_cast<PESvaActual*>(body)) {
+			if (temporal->syntax() != PESvaActual::SEQUENCE) {
+			      // Diagnosed on the checker port binding.
+			      reported = true;
+			      ok = false;
+			} else {
+			      sva_property_t*inline_prop = temporal->take_property();
+			      delete temporal;
+			      body = nullptr;
+			      if (!inline_prop) {
+					cerr << item.loc << ": sorry: cannot copy the inline "
+					     << "sequence actual of this static checker assertion."
+					     << endl;
+					error_count += 1;
+					ok = false;
+			      } else {
+					if (!inline_prop->clk_evt && !prop->clk_evt
+					    && !sva_default_clocking_owner_(item.scope)) {
+					      if (const auto*clock = sva_checker_caller_clock_(caller)) {
+						sva_clone_scope_t declaration;
+						declaration.concrete_scope = caller;
+						sva_clone_scope_guard_t context(declaration);
+						inline_prop->clk_evt = sva_clone_event_control_(clock,
+											   item.loc);
+						if (!inline_prop->clk_evt) ok = false;
+					      }
+					}
+					if (!inline_prop->clk_evt)
+					      std::swap(inline_prop->clk_evt, prop->clk_evt);
+					std::swap(inline_prop->disable_iff_expr,
+						  prop->disable_iff_expr);
+					inline_prop->strength = prop->strength;
+					inline_prop->sequence_cover = prop->sequence_cover;
+					inline_prop->endpoint_event = prop->endpoint_event;
+					inline_prop->clocking_scope = prop->clocking_scope;
+					sva_destroy_sequence_clock_(prop->clk_evt);
+					prop->clk_evt = nullptr;
+					pform_sva_destroy_property(prop);
+					prop = inline_prop;
+			      }
+			}
+		  } else {
+			delete prop->seq->front().expr;
+			prop->seq->front().expr = body;
+			body = nullptr;
+			if (!prop->clk_evt && !sva_default_clocking_owner_(item.scope)) {
+			      if (const auto*clock = sva_checker_caller_clock_(caller)) {
+				    sva_clone_scope_t declaration;
+				    declaration.concrete_scope = caller;
+				    sva_clone_scope_guard_t context(declaration);
+				    prop->clk_evt = sva_clone_event_control_(clock, item.loc);
+				    ok = prop->clk_evt != nullptr;
+			      }
 			}
 		  }
 	    }
@@ -46141,10 +47064,16 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 			error_count += 1;
 		  }
 	    } else {
-		  cerr << item.loc << ": sorry: cannot copy static checker assertion in `"
-		       << scope_path(scope) << "' with its sequence actual and action blocks."
-		       << endl;
-		  error_count += 1;
+		  if (!reported && error_count == parse_before) {
+			cerr << item.loc << ": sorry: cannot copy static checker assertion in `"
+			     << scope_path(scope) << "' with its sequence actual and action blocks."
+			     << endl;
+			error_count += 1;
+		  } else if (!reported) {
+			// A focused diagnostic was already emitted.
+		  } else {
+			des->errors += 1;
+		  }
 		  delete body;
 		  pform_sva_destroy_property(prop);
 		  delete fail;
@@ -46162,6 +47091,7 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		  des->errors += 1;
 	    }
       }
+      sva_checker_event_actuals_ = saved_event_actuals;
 }
 
 void pform_sva_elaborate_checker(Design*des, Module*checker,
@@ -46171,14 +47101,32 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 {
       using Kind = Module::port_t::AssertionKind;
       for (unsigned port = 0; port < pins.size(); ++port) {
-	    if (checker->is_event_port(port)) continue;
 	    PExpr*actual = pins[port] ? pins[port] : checker->get_port_default_value(port);
+	    perm_string formal = checker->get_port_name(port);
+	    if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual)) {
+		  temporal[port] = true;
+		  if (checker->is_event_port(port)
+		      || checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
+			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
+			     << "supply checker port `" << formal << "'; it requires a "
+			     << "sequence-typed input (IEEE 1800-2017/2023 17.2)." << endl;
+			des->errors += 1;
+		  } else if (temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+			cerr << actual->get_fileline() << ": error: a property actual cannot "
+			     << "supply sequence-typed checker input `" << formal << "' "
+			     << "(IEEE 1800-2017/2023 17.2, 17.3)." << endl;
+			des->errors += 1;
+		  }
+		  if (!checker->is_event_port(port))
+			instance->add_checker_temporal_formal(formal);
+		  continue;
+	    }
+	    if (checker->is_event_port(port)) continue;
 	    const auto*path = sva_sequence_ref_path_(actual);
 	    sva_checker_sequence_actual_t sequence;
 	    if (!path || !sva_checker_find_sequence_(*actual, des,
 			pins[port] ? caller : instance, *path, sequence))
 		  continue;
-	    perm_string formal = checker->get_port_name(port);
 	    if (checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
 		  cerr << actual->get_fileline() << ": sorry: named sequence `"
 		       << sequence.key.name << "' as an actual of checker formal `"
@@ -46195,6 +47143,14 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
       auto info = sva_checker_info_.find(checker);
       if (info == sva_checker_info_.end() || info->second.sequence_asserts.empty())
 	    return;
+      std::map<perm_string,const PEEvent*> event_actuals;
+      for (unsigned port = 0; port < pins.size(); ++port) {
+	    if (!checker->is_event_port(port)) continue;
+	    PExpr*actual = pins[port] ? pins[port]
+				      : checker->get_port_default_value(port);
+	    if (const PEEvent*event = dynamic_cast<const PEEvent*>(actual))
+		  event_actuals[checker->get_port_name(port)] = event;
+      }
       std::vector<NetScope*>scopes(1, instance);
       while (!scopes.empty()) {
 	    NetScope*scope = scopes.back();
@@ -46206,10 +47162,58 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 		  if (item.scope != sva_net_lexical_scope_(scope)
 		      && !(scope->has_active_generate(dynamic_cast<PGenerate*>(item.scope))))
 			continue;
-		  PExpr*actual = pins[item.port];
-		  sva_elaborate_checker_assertion_(des, checker, scope, caller,
-			actual ? caller : instance,
-			actual ? actual : checker->get_port_default_value(item.port), item);
+		  if (item.ports.empty()) continue;
+		  if (item.whole_formal) {
+			const unsigned port = item.ports.front();
+			const bool explicit_actual = pins[port] != nullptr;
+			PExpr*actual = explicit_actual ? pins[port]
+						: checker->get_port_default_value(port);
+			if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual))
+			      if (temporal_actual->syntax() != PESvaActual::SEQUENCE)
+				    continue;
+			sva_elaborate_checker_assertion_(des, checker, scope, caller,
+				explicit_actual ? caller : instance, actual, item, nullptr,
+				nullptr);
+			continue;
+		  }
+		  bool invalid_actual = false;
+		  bool missing_actual = false;
+		  std::map<perm_string,PExpr*> subst;
+		  std::vector<PExpr*> owned_actuals;
+		  for (unsigned port : item.ports) {
+			const bool explicit_actual = pins[port] != nullptr;
+			PExpr*actual = explicit_actual ? pins[port]
+						: checker->get_port_default_value(port);
+			if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual)) {
+			      if (temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+				    invalid_actual = true;
+				    break;
+			      }
+			}
+			perm_string formal = checker->get_port_name(port);
+			if (!actual) {
+			      subst[formal] = nullptr;
+			      missing_actual = true;
+			      continue;
+			}
+			sva_clone_scope_t declaration;
+			declaration.concrete_scope = explicit_actual ? caller : instance;
+			sva_clone_scope_guard_t context(declaration);
+			PExpr*copy = sva_clone_expr_(actual);
+			if (!copy) {
+			      subst[formal] = nullptr;
+			      missing_actual = true;
+			      continue;
+			}
+			owned_actuals.push_back(copy);
+			subst[formal] = copy;
+		  }
+		  if (!invalid_actual)
+			sva_elaborate_checker_assertion_(des, checker, scope, caller,
+				nullptr, nullptr, item,
+				missing_actual ? nullptr : &subst,
+				&event_actuals);
+		  for (PExpr*copy : owned_actuals) delete copy;
 	    }
       }
 }
@@ -46614,7 +47618,8 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
       gate->parms_by_name = nullptr;
       std::unique_ptr<std::list<named_pexpr_t>> own_by_name(by_name);
 
-      Module*checker = pform_find_visible_module_type_(lexical_scope, type);
+      Module*checker = pform_find_visible_module_type_(&loc, lexical_scope,
+							type, true);
       if (!checker || !checker->is_checker) {
 	    if (checker)
 		  cerr << loc << ": error: `" << type << "' is not a checker; "
@@ -46679,9 +47684,11 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
       }
       for (PGate*g : checker->get_gates()) {
 	    PGModule*sub = dynamic_cast<PGModule*>(g);
-	    Module*target = sub ? pform_find_visible_module_type_(checker,
-							  sub->get_type())
-		  : nullptr;
+	    Module*target = nullptr;
+	    if (sub)
+	      target = sub->bound_type() ? sub->bound_type()
+		    : pform_find_visible_module_type_(nullptr, checker,
+						      sub->get_type(), false);
 	    if (!refused && target && target->is_checker) {
 		  refused = "a nested checker instance";
 		  refused_at = sub->get_fileline();
@@ -49930,8 +50937,10 @@ static void pform_check_checker_instantiations_(const std::list<PGate*>&gates,
 	    PGModule*instance = dynamic_cast<PGModule*>(gate);
 	    if (!instance) continue;
 
-	    Module*target = pform_find_visible_module_type_(
-		  scope, instance->get_type());
+	    Module*target = instance->bound_type()
+		  ? instance->bound_type()
+		  : pform_find_visible_module_type_(nullptr, scope,
+						    instance->get_type(), false);
 	    if (target && !target->is_checker) {
 		  cerr << instance->get_fileline() << ": error: Module, interface, "
 		       << "and program instantiations are not allowed in checkers."
@@ -49959,8 +50968,10 @@ static void pform_check_checker_wildcard_connections_(
 	    if (!instance || !instance->has_duplicate_wildcard_port_connections())
 		  continue;
 
-	    Module*target = pform_find_visible_module_type_(
-		  scope, instance->get_type());
+	    Module*target = instance->bound_type()
+		  ? instance->bound_type()
+		  : pform_find_visible_module_type_(nullptr, scope,
+						    instance->get_type(), false);
 	    if (target && target->is_checker) {
 		  cerr << instance->get_fileline() << ": error: Checker instantiation `"
 		       << instance->get_name()
@@ -49995,11 +51006,33 @@ static void pform_check_checker_wildcard_module_(Module*module)
 static void pform_check_checker_module_instantiations_(
       Module*module, set<const Module*>&seen);
 
+/* A checker body may refer to a sibling checker declared later in its
+   package or enclosing module. Resolve those deferred gates only from the
+   checker's own declaration scopes, never from the caller's hierarchy. */
+static void pform_resolve_deferred_checker_gates_(
+      const std::list<PGate*>&gates, const LexicalScope*scope)
+{
+      for (PGate*gate : gates) {
+	    PGModule*instance = dynamic_cast<PGModule*>(gate);
+	    if (!instance || instance->bound_type())
+		  continue;
+	    perm_string type = instance->get_type();
+	    if (pform_find_package_checker_by_type(type))
+		  continue;
+	    Module*target = pform_find_visible_module_type_(nullptr, scope,
+								type, true);
+	    if (target && target->is_checker)
+		  instance->set_bound_type(target);
+      }
+}
+
 static void pform_check_checker_generate_instantiations_(
       PGenerate*generate, bool checker_scope, set<const Module*>&seen)
 {
-	  if (checker_scope)
+	  if (checker_scope) {
+		pform_resolve_deferred_checker_gates_(generate->gates, generate);
 		pform_check_checker_instantiations_(generate->gates, generate);
+	  }
 	  for (map<perm_string,Module*>::value_type&nested
 	       : generate->nested_modules)
 		pform_check_checker_module_instantiations_(nested.second, seen);
@@ -50013,8 +51046,9 @@ static void pform_check_checker_module_instantiations_(
 {
       if (!module || !seen.insert(module).second) return;
       if (module->is_checker) {
+	    pform_resolve_deferred_checker_gates_(module->get_gates(), module);
 	    pform_check_checker_instantiations_(module->get_gates(), module);
-      }
+	  }
 
 	  for (PGenerate*generate : module->generate_schemes)
 		pform_check_checker_generate_instantiations_(generate,
@@ -50121,16 +51155,12 @@ int pform_finish()
       for (const pair<const perm_string,Module*>&module : pform_modules)
 	    pform_check_checker_module_instantiations_(module.second,
 						       checker_modules_seen);
-      for (const auto&entry : pform_package_checkers_) {
+      for (const auto&entry : pform_package_checker_modules_) {
 	    PPackage*pkg = entry.first;
 	    if (!pkg || !pkg->parent_scope()) continue;
-	    for (perm_string name : entry.second) {
-		  map<perm_string,PNamedItem*>::const_iterator sym
-			= pkg->local_symbols.find(name);
-		  Module*mod = sym == pkg->local_symbols.end() ? nullptr
-			: dynamic_cast<Module*>(sym->second);
-		  if (mod)
-			pform_check_checker_module_instantiations_(mod,
+	    for (const auto&item : entry.second) {
+		  if (item.second)
+			pform_check_checker_module_instantiations_(item.second,
 							   checker_modules_seen);
 	    }
       }
@@ -50139,6 +51169,13 @@ int pform_finish()
       // instance's port-connection list.
       for (const pair<const perm_string,Module*>&module : pform_modules)
 	    pform_check_checker_wildcard_module_(module.second);
+      for (const auto&entry : pform_package_checker_modules_) {
+	    PPackage*pkg = entry.first;
+	    if (!pkg || !pkg->parent_scope()) continue;
+	    for (const auto&item : entry.second)
+		  if (item.second)
+			pform_check_checker_wildcard_module_(item.second);
+      }
 
       // Apply collected SystemVerilog bind directives now that every
       // target module has been parsed.
@@ -50244,4 +51281,17 @@ void pform_release_elaboration_memory()
 	    pform_release_scope_memory_(package, seen);
       for (map<perm_string,Module*>::value_type&item : pform_modules)
 	    pform_release_scope_memory_(item.second, seen);
+      for (const auto&entry : pform_package_checker_modules_)
+	    for (const auto&item : entry.second)
+	      if (item.second)
+		pform_release_scope_memory_(item.second, seen);
+}
+
+void pform_dump_package_checkers(std::ostream&out)
+{
+      for (const auto&entry : pform_package_checker_modules_) {
+	    for (const auto&item : entry.second)
+		  if (item.second)
+			pform_dump(out, item.second);
+      }
 }

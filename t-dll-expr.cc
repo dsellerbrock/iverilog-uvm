@@ -229,11 +229,26 @@ void dll_target::expr_array_pattern(const NetEArrayPattern*net)
 	    dll_procedure_new_array<ivl_expr_t>(net->item_size());
       expr_tmp->u_.array_pattern_.union_active_member =
 	    net->union_active_member();
+      expr_tmp->u_.array_pattern_.condition = nullptr;
+      expr_tmp->u_.array_pattern_.true_pattern = nullptr;
+      expr_tmp->u_.array_pattern_.false_pattern = nullptr;
 
       for (size_t idx = 0 ; idx < net->item_size() ; idx += 1) {
 	    const NetExpr*tmp = net->item(idx);
 	    tmp->expr_scan(this);
 	    expr_tmp->u_.array_pattern_.parm[idx] = expr_;
+	    expr_ = 0;
+      }
+
+      if (net->condition()) {
+	    net->condition()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.condition = expr_;
+	    expr_ = 0;
+	    net->true_pattern()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.true_pattern = expr_;
+	    expr_ = 0;
+	    net->false_pattern()->expr_scan(this);
+	    expr_tmp->u_.array_pattern_.false_pattern = expr_;
 	    expr_ = 0;
       }
 
@@ -797,6 +812,7 @@ void dll_target::expr_select(const NetESelect*net)
       expr_->u_.select_.base_ = base;
       expr_->u_.select_.src_ = src;
       expr_->u_.select_.src_kind_ = src ? (net->source_select_is_bit() ? 1 : 2) : 0;
+      expr_->u_.select_.explicit_cast_ = net->explicit_cast() ? 1 : 0;
 }
 
 void dll_target::expr_sfunc(const NetESFunc*net)
@@ -828,6 +844,7 @@ void dll_target::expr_sfunc(const NetESFunc*net)
       FILE_NAME(expr, net);
 	/* system function names are lex_strings strings. */
       expr->u_.sfunc_.name_ = net->name();
+      expr->u_.sfunc_.source_id_ = net->vpi_source_id();
 
       unsigned cnt = net->nparms();
       expr->u_.sfunc_.parms = cnt;

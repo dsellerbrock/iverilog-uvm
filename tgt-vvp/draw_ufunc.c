@@ -2268,9 +2268,12 @@ void draw_ufunc_uarray_object(ivl_expr_t expr, int as_queue,
       draw_ufunc_preamble(expr, 0);
 
       switch (dt) {
-	  case IVL_VT_REAL:
-	    kind = 0;
+	  case IVL_VT_REAL: {
+	    ivl_type_t net_type = ivl_signal_net_type(retval);
+	    kind = (net_type && ivl_type_is_shortreal(net_type))
+	         ? VVP_ARRDAR_SHORTREAL : 0;
 	    break;
+	  }
 	  case IVL_VT_STRING:
 	    kind = VVP_ARRDAR_STRING;
 	    break;

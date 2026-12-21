@@ -1,0 +1,1 @@
+`include "ivltests/issue4312_checker_inline_sequence_implication.sv"

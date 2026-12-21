@@ -50,6 +50,7 @@ static unsigned is_numeric_obj(vpiHandle obj)
       case vpiLongIntVar:
       case vpiMemoryWord:
       case vpiNet:
+      case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
       case vpiRealVar:

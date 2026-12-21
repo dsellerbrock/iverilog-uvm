@@ -1,0 +1,6 @@
+issued e t=5
+e t=5
+issued f t=15
+f t=15
+PASSED
+./ivltests/issue4530_nb_trigger_event_control.sv:39: $finish called at 15 (1s)

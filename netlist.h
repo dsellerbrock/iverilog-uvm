@@ -950,6 +950,11 @@ class NetNet  : public NetObj, public PortType {
 
       inline const ivl_type_s* net_type(void) const { return net_type_; }
       void set_net_type(ivl_type_t type);
+	/* Resolved fixed-array declaration type, retained separately from the
+	 * flattened storage type for VPI typespec metadata. */
+      ivl_type_t declared_array_type() const { return declared_array_type_; }
+      void set_declared_array_type(ivl_type_t type)
+      { declared_array_type_ = type; }
 
       /* Interface ports are represented as class-typed handle variables for
        * simulation.  Elaboration nevertheless knows the concrete interface
@@ -1141,6 +1146,8 @@ class NetNet  : public NetObj, public PortType {
 	// are the part select of the signal, and the widx is the word
 	// index if this is an unpacked array.
       bool test_part_driven(unsigned msb, unsigned lsb, int widx =0);
+      bool test_part_driven_range(unsigned msb, unsigned lsb,
+				  long wfirst, unsigned long wcount) const;
 
 	// True when this unresolved wire was a variable that became one
 	// because continuous assignments drive it (6.5). Its undriven bits
@@ -1243,6 +1250,7 @@ class NetNet  : public NetObj, public PortType {
       bool interconnect_value_referenced_ = false;
       bool interconnect_reference_diagnosed_ = false;
       netuarray_t *array_type_ = nullptr;
+      ivl_type_t declared_array_type_ = nullptr;
       ivl_discipline_t discipline_;
 
         // Whether the net is variable declared with the const keyword.
@@ -1429,6 +1437,17 @@ class Definitions {
  * design. The scope doesn't represent any executable hardware, but is
  * just a handle that netlist processors can use to grab at the design.
  */
+/* A source-level net alias operand for VPI (IEEE 1800-2017 37.74 / 2023
+   37.76): the elaborated value expression and its declared constant selects. */
+struct net_alias_operand_t {
+      NetNet*net = nullptr;
+      std::unique_ptr<NetExpr> value;
+      std::vector<net_alias_operand_t> children;
+      std::vector<ivl_alias_select_t> selects;
+      std::string unpacked_parent;
+      bool is_pattern = false;
+};
+
 class NetScope : public Definitions, public Attrib {
 
     public:
@@ -1802,6 +1821,16 @@ class NetScope : public Definitions, public Attrib {
       {
 	    return checker_temporal_formals_ && checker_temporal_formals_->erase(name);
       }
+      void add_checker_live_formal(perm_string name)
+      {
+	    checker_live_formals_.insert(name);
+      }
+      bool checker_live_formal(perm_string name) const
+      {
+	    for (const NetScope*scope = this; scope; scope = scope->parent())
+	          if (scope->checker_live_formals_.count(name)) return true;
+	    return false;
+      }
       void add_active_generate(const PGenerate*def)
             { active_generate_definitions_.insert(def); }
       bool has_active_generate(const PGenerate*def) const
@@ -2114,6 +2143,18 @@ class NetScope : public Definitions, public Attrib {
       };
       std::map<perm_string,param_expr_t>parameters;
 
+	/* Whole-net alias statements of this scope, kept for VPI (IEEE
+	   1800-2017 37.74, 2023 37.76). The final operand is the common RHS
+	   and each preceding operand is an LHS. */
+      struct alias_stmt_t : public LineInfo {
+	    alias_stmt_t() = default;
+	    alias_stmt_t(alias_stmt_t&&) = default;
+	    alias_stmt_t& operator=(alias_stmt_t&&) = default;
+	    alias_stmt_t(const alias_stmt_t&) = delete;
+	    std::vector<net_alias_operand_t> operands;
+      };
+      std::vector<alias_stmt_t> alias_stmts;
+
 	/* Continuous assignments of this scope, kept for VPI (IEEE 1800-2023
 	   37.47). The structural driver is identified by its device name,
 	   which survives optimization replacing the device (cprop keeps
@@ -2286,6 +2327,7 @@ class NetScope : public Definitions, public Attrib {
       std::string type_owner_identity_;
       const PGenerate*generate_definition_;
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
+      std::set<perm_string> checker_live_formals_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;
@@ -3177,6 +3219,12 @@ class NetEArrayPattern  : public NetExpr {
       inline void union_active_member(int idx) { union_active_member_ = idx; }
       inline int union_active_member() const { return union_active_member_; }
 
+      void set_conditional(NetExpr*cond, NetEArrayPattern*true_pattern,
+			   NetEArrayPattern*false_pattern);
+      inline const NetExpr* condition() const { return condition_; }
+      inline const NetEArrayPattern* true_pattern() const { return true_pattern_; }
+      inline const NetEArrayPattern* false_pattern() const { return false_pattern_; }
+
       void expr_scan(struct expr_scan_t*) const override;
       void dump(std::ostream&) const override;
 
@@ -3190,6 +3238,9 @@ class NetEArrayPattern  : public NetExpr {
     private:
       std::vector<NetExpr*> items_;
       int union_active_member_ = -1;
+      NetExpr* condition_ = nullptr;
+      NetEArrayPattern* true_pattern_ = nullptr;
+      NetEArrayPattern* false_pattern_ = nullptr;
 };
 
 /*
@@ -3895,6 +3946,35 @@ class NetProc : public virtual LineInfo {
 	// target. The target returns true if OK, false for errors.
       virtual bool emit_proc(struct target_t*) const;
 
+	/* VPI source-statement metadata. A source block may be collapsed
+	   away by elaboration; remember it so the target can preserve it. */
+      void vpi_source_block(bool flag = true) { vpi_source_block_ = flag; }
+      bool is_vpi_source_block() const { return vpi_source_block_; }
+      void add_vpi_source_begin_wrapper()
+      { vpi_source_begin_wrappers_ += 1; }
+      unsigned vpi_source_begin_wrappers() const
+      { return vpi_source_begin_wrappers_; }
+
+	/* Source assignment operands kept when lowering splits or rewrites
+	   the statement (IEEE 1800-2017 37.62, 2023 37.64). */
+      void set_vpi_source_assign(NetAssign_*lval, NetExpr*rval);
+      bool has_vpi_source_assign() const
+      { return vpi_source_assign_lval_ && vpi_source_assign_rval_; }
+      const NetAssign_*vpi_source_assign_lval() const
+      { return vpi_source_assign_lval_; }
+      const NetExpr*vpi_source_assign_rval() const
+      { return vpi_source_assign_rval_; }
+      void set_vpi_source_repeat_count(NetExpr*count);
+      const NetExpr*vpi_source_repeat_count() const
+      { return vpi_source_repeat_count_; }
+      void set_vpi_source_wait(NetExpr*condition, NetProc*body);
+      bool has_vpi_source_wait() const
+      { return vpi_source_wait_condition_ != nullptr; }
+      const NetExpr*vpi_source_wait_condition() const
+      { return vpi_source_wait_condition_; }
+      const NetProc*vpi_source_wait_body() const
+      { return vpi_source_wait_body_; }
+
 	// This method is used by the NetFuncDef object to evaluate a
 	// constant function at compile time. The loc is the location
 	// of the function call, and is used for error messages. The
@@ -3978,6 +4058,13 @@ class NetProc : public virtual LineInfo {
     private:
       friend class NetBlock;
       NetProc*next_;
+      bool vpi_source_block_ = false;
+      unsigned vpi_source_begin_wrappers_ = 0;
+      NetAssign_*vpi_source_assign_lval_ = nullptr;
+      NetExpr*vpi_source_assign_rval_ = nullptr;
+      NetExpr*vpi_source_repeat_count_ = nullptr;
+      NetExpr*vpi_source_wait_condition_ = nullptr;
+      NetProc*vpi_source_wait_body_ = nullptr;
 
     private: // not implemented
       NetProc(const NetProc&);
@@ -4096,6 +4183,11 @@ class NetAssign_ {
 	// that the expression calculates a CANONICAL bit address.
       void set_part(NetExpr* loff, unsigned wid,
                     ivl_select_type_t = IVL_SEL_OTHER);
+      void set_source_select(NetExpr*sel, bool is_bit,
+                             ivl_select_type_t sel_type = IVL_SEL_OTHER);
+      const NetExpr* source_select() const { return source_select_; }
+      bool source_select_is_bit() const { return source_select_is_bit_; }
+      ivl_select_type_t source_select_type() const { return source_select_type_; }
 	// Set a part select expression for the l-value vector. Note
 	// that the expression calculates a CANONICAL bit address.
 	// The part select has a specific type and the width of the select will
@@ -4221,6 +4313,9 @@ class NetAssign_ {
       NetArrayDq*synth_array_write_port_ = nullptr;
 	// indexed part select base
       NetExpr*base_;
+      NetExpr*source_select_ = nullptr;
+      bool source_select_is_bit_ = false;
+      ivl_select_type_t source_select_type_ = IVL_SEL_OTHER;
       unsigned lwid_;
       ivl_select_type_t sel_type_;
       ivl_type_t part_data_type_ = nullptr;
@@ -5157,6 +5252,10 @@ class NetEvWait  : public NetProc {
       ~NetEvWait() override;
 
       void add_event(NetEvent*tgt);
+      void add_wait_order_event(NetEvent*tgt);
+      void add_wait_order_expr(NetExpr*expr);
+      void add_wait_order_array(NetEvent*tgt, NetExpr*index);
+      void add_wait_order_class_obj(NetExpr*obj, unsigned slot);
       void replace_event(NetEvent*orig, NetEvent*repl);
       inline void set_t0_trigger() { has_t0_trigger_ = true; };
 
@@ -5175,6 +5274,33 @@ class NetEvWait  : public NetProc {
       { source_event_control_ = true; }
       inline bool is_wait_order() const { return wait_order_; }
       inline void set_wait_order() { wait_order_ = true; }
+      struct wait_order_item_s {
+	    NetEvent*event;
+	    NetExpr*expr;
+	    NetEvent*array_event;
+	    NetExpr*array_index;
+	    NetExpr*class_obj;
+	    unsigned class_slot;
+      };
+      unsigned wait_order_item_count() const { return wait_order_items_.size(); }
+      bool wait_order_item_is_expr(unsigned idx) const
+      { return wait_order_items_[idx].expr != nullptr; }
+      bool wait_order_item_is_array(unsigned idx) const
+      { return wait_order_items_[idx].array_event != nullptr; }
+      bool wait_order_item_is_class_obj(unsigned idx) const
+      { return wait_order_items_[idx].class_obj != nullptr; }
+      const NetEvent*wait_order_item_event(unsigned idx) const
+      { return wait_order_items_[idx].event; }
+      const NetExpr*wait_order_item_expr(unsigned idx) const
+      { return wait_order_items_[idx].expr; }
+      const NetEvent*wait_order_item_array_event(unsigned idx) const
+      { return wait_order_items_[idx].array_event; }
+      const NetExpr*wait_order_item_array_index(unsigned idx) const
+      { return wait_order_items_[idx].array_index; }
+      const NetExpr*wait_order_item_class_object(unsigned idx) const
+      { return wait_order_items_[idx].class_obj; }
+      unsigned wait_order_item_class_slot(unsigned idx) const
+      { return wait_order_items_[idx].class_slot; }
 
       NetProc*statement();
       const NetProc*statement() const;
@@ -5225,6 +5351,8 @@ class NetEvWait  : public NetProc {
       NetProc*failure_statement_ = nullptr;
 	// Events that I might wait for.
       std::vector<NetEvent*>events_;
+	// Ordered wait_order operands: static events or dynamic handle expressions.
+      std::vector<wait_order_item_s>wait_order_items_;
       bool has_t0_trigger_;
       bool source_wait_ = false;
       bool source_event_control_ = false;
@@ -5407,6 +5535,10 @@ class NetForce  : public NetAssignBase {
 	 * the force first executes. */
       const NetExpr* force_link_rval() const;
 
+	/* Unfolded source RHS operation tree for user VPI traversal. */
+      void set_force_vpi_rhs(NetExpr*e) { force_vpi_rhs_ = e; }
+      const NetExpr* force_vpi_rhs() const { return force_vpi_rhs_; }
+
 	/* Source-order concatenation grouping, when the force LHS is a
 	   concatenation. The flat lvalue chain is LSB-first and loses this. */
       void set_lhs_tree(LhsNode*t) { lhs_tree_ = t; }
@@ -5418,6 +5550,7 @@ class NetForce  : public NetAssignBase {
 
     private:
       NetExpr*force_link_rval_;
+      NetExpr*force_vpi_rhs_ = nullptr;
       LhsNode*lhs_tree_ = nullptr;
 };
 
@@ -5958,6 +6091,13 @@ class NetProcTop  : public LineInfo, public Attrib {
       bool is_generated_verification() const
       { return generated_verification_; }
 
+      void source_type(ivl_process_type_t t) { source_type_ = t; }
+      ivl_process_type_t source_type() const { return source_type_; }
+
+	/* The elaborated statement that is the process's source body root. */
+      void vpi_source_root(NetProc*root) { vpi_source_root_ = root; }
+      NetProc*vpi_source_root() const { return vpi_source_root_; }
+
 	/* Return true if this process represents combinational logic. */
       bool is_asynchronous() const;
 
@@ -5988,6 +6128,8 @@ class NetProcTop  : public LineInfo, public Attrib {
       NetProc*const statement_;
       Design*synthesized_design_;
       bool generated_verification_ = false;
+      ivl_process_type_t source_type_ = IVL_PR_NONE;
+      NetProc*vpi_source_root_ = nullptr;
 
       NetScope*scope_;
       friend class Design;
@@ -6387,6 +6529,8 @@ class NetESelect  : public NetExpr {
       { delete source_select_; source_select_ = sel; source_select_is_bit_ = is_bit; }
       const NetExpr* source_select() const { return source_select_; }
       bool source_select_is_bit() const { return source_select_is_bit_; }
+      void set_explicit_cast() { explicit_cast_ = true; }
+      bool explicit_cast() const { return explicit_cast_; }
       ivl_select_type_t select_type() const;
 
 	// The type of a bit/part select is the base type of the
@@ -6409,6 +6553,7 @@ class NetESelect  : public NetExpr {
       NetExpr*base_;
       NetExpr*source_select_;
       bool source_select_is_bit_;
+      bool explicit_cast_;
       ivl_select_type_t sel_type_;
 };
 
@@ -6638,6 +6783,10 @@ class NetESFunc  : public NetExpr {
 
       const char* name() const;
 
+	/* Stable identity of this elaborated source occurrence, preserved
+	 * across duplicate expression trees for VPI metadata. */
+      uint64_t vpi_source_id() const { return vpi_source_id_; }
+
       unsigned nparms() const;
       void parm(unsigned idx, NetExpr*expr);
       NetExpr* parm(unsigned idx);
@@ -6689,6 +6838,8 @@ class NetESFunc  : public NetExpr {
 	 *   fifteen or more (an unbounded value). For example all bit set
 	 *   except for the LSB indicate 1 or more arguments are allowed.
 	 */
+      uint64_t vpi_source_id_;
+
       enum ID { NOT_BUILT_IN = 0x0,
                   /* Available in all version of Verilog/SystemVerilog. */
                 ITOR   = 0x00020001,  /* $itor takes one argument. */

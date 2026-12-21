@@ -206,11 +206,36 @@ typedef struct ivl_signal_s   *ivl_signal_t;
 typedef struct ivl_port_info_s*ivl_port_info_t;
 typedef struct ivl_switch_s   *ivl_switch_t;
 typedef struct ivl_contassign_s*ivl_contassign_t;
+typedef struct ivl_alias_stmt_s*ivl_alias_stmt_t;
+typedef const struct ivl_alias_operand_s*ivl_alias_operand_t;
+
+/* Selectors of a source-level net alias operand. FIRST is the declared
+   index, the declared left bound/base for a range, or the packed offset for
+   a member. SECOND is the declared right bound for a part select, the width
+   for an indexed part select, or the declared width for a member. MEMBER and
+   MEMBER_TYPE describe member selectors. */
+typedef enum ivl_alias_select_type_e {
+      IVL_ALIAS_INDEX = 0,
+      IVL_ALIAS_PART = 1,
+      IVL_ALIAS_INDEXED_UP = 2,
+      IVL_ALIAS_INDEXED_DOWN = 3,
+      IVL_ALIAS_MEMBER = 4,
+      IVL_ALIAS_UNPACKED_MEMBER = 5
+} ivl_alias_select_type_t;
+
+typedef const _CLASS ivl_type_s*ivl_type_t;
+
+typedef struct ivl_alias_select_s {
+      ivl_alias_select_type_t type;
+      long first;
+      long second;
+      const char* member;
+      ivl_type_t member_type;
+} ivl_alias_select_t;
 typedef struct ivl_defparam_s*ivl_defparam_t;
 typedef struct ivl_tchk_s     *ivl_tchk_t;
 typedef struct ivl_memory_s   *ivl_memory_t; //XXXX __attribute__((deprecated));
 typedef struct ivl_statement_s*ivl_statement_t;
-typedef const _CLASS ivl_type_s*ivl_type_t;
 
 /*
  * These are types that are defined as enumerations. These have
@@ -383,7 +408,8 @@ typedef enum ivl_process_type_e ENUM_UNSIGNED_INT {
       IVL_PR_ALWAYS_COMB  = 3,
       IVL_PR_ALWAYS_FF    = 4,
       IVL_PR_ALWAYS_LATCH = 5,
-      IVL_PR_FINAL        = 2
+      IVL_PR_FINAL        = 2,
+      IVL_PR_NONE         = 6
 } ivl_process_type_t;
 
 /* These are the sorts of reasons a scope may come to be. These types
@@ -1130,6 +1156,8 @@ extern ivl_enumtype_t ivl_expr_enumtype(ivl_expr_t net);
   /* IVL_EX_ARRAY_SLICE IVL_EX_PROPERTY IVL_EX_SIGNAL IVL_EX_SFUNC
      IVL_EX_VARIABLE */
 extern const char* ivl_expr_name(ivl_expr_t net);
+  /* IVL_EX_SFUNC: stable identity of the elaborated source occurrence. */
+extern uint64_t ivl_expr_sfunc_source_id(ivl_expr_t net);
   /* IVL_EX_BACCESS */
 extern ivl_nature_t ivl_expr_nature(ivl_expr_t net);
   /* IVL_EX_BINARY IVL_EX_UNARY */
@@ -1161,6 +1189,13 @@ extern int         ivl_expr_vif_parm_is_default(ivl_expr_t net,
                                                 unsigned idx);
   /* IVL_EX_ARRAY_PATTERN: selected unpacked-union member, or -1. */
 extern int         ivl_expr_union_active_member(ivl_expr_t net);
+  /* IVL_EX_ARRAY_PATTERN: optional conditional dispatch.  The condition is
+     null for an ordinary pattern; when present, true_pattern and
+     false_pattern are plain patterns for known conditions and the pattern's
+     own items are the ambiguous X/Z merge. */
+extern ivl_expr_t  ivl_expr_condition(ivl_expr_t net);
+extern ivl_expr_t  ivl_expr_true_pattern(ivl_expr_t net);
+extern ivl_expr_t  ivl_expr_false_pattern(ivl_expr_t net);
   /* IVL_EX_CONCAT */
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */
@@ -1169,6 +1204,8 @@ extern ivl_select_type_t ivl_expr_sel_type(ivl_expr_t net);
      a bit-select index and 2 for an indexed part-select base. */
 extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
 extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
+  /* True when this padding select is an explicit source cast. */
+extern int ivl_expr_explicit_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
   /* IVL_EX_PROPERTY */
@@ -1843,6 +1880,11 @@ extern ivl_expr_t  ivl_lval_idx(ivl_lval_t net);
 extern int         ivl_lval_is_array_slice(ivl_lval_t net);
 extern int         ivl_lval_is_queue_slice(ivl_lval_t net);
 extern ivl_expr_t  ivl_lval_part_off(ivl_lval_t net);
+/* Source-facing selector expression for the assignment operand: the
+ * resolved variable, array element or bit/part select at source
+ * coordinates. Target code uses it to describe LHS operands with the
+ * same selector construction as RHS expressions. */
+extern ivl_expr_t  ivl_lval_source_expr(ivl_lval_t net);
 /* A nonzero carrier width bounds an indexed packed part select to one
  * statically selected packed element. part_off remains an absolute canonical
  * bit offset in the complete signal; carrier_off is absolute as well. */
@@ -2489,6 +2531,72 @@ extern ivl_expr_t       ivl_contassign_delay(ivl_contassign_t net, unsigned idx)
 extern const char*      ivl_contassign_file(ivl_contassign_t net);
 extern unsigned         ivl_contassign_lineno(ivl_contassign_t net);
 
+/* NET ALIAS STATEMENTS (IEEE 1800-2017 37.74, 2023 37.76)
+ *
+ * ivl_scope_alias_stmts
+ * ivl_scope_alias_stmt
+ *    Whole-net alias statements of a scope, with the ordered declared
+ *    operands as written; the final operand is the common RHS.
+ *
+ * ivl_alias_stmt_operands
+ * ivl_alias_stmt_operand
+ *    The ordered net operands. The signal is the declared base net.
+ *
+ * ivl_alias_stmt_operand_expr
+ *    The value expression of an operand: the selected value for constant
+ *    index/range/array-word selections, or the whole net.
+ *
+ * ivl_alias_stmt_operand_selects
+ * ivl_alias_stmt_operand_select
+ *    The member, constant index and range selectors in source order.
+ *
+ * ivl_alias_stmt_operand_parent
+ *    For a built-in unpacked struct member leaf, the declared aggregate
+ *    name that owns the source-facing member handle; null otherwise.
+ *
+ * ivl_alias_stmt_operand_handle
+ * ivl_alias_operand_expr
+ * ivl_alias_operand_signal
+ * ivl_alias_operand_is_pattern
+ * ivl_alias_operand_selects
+ * ivl_alias_operand_select
+ * ivl_alias_operand_parent
+ * ivl_alias_operand_children
+ * ivl_alias_operand_child
+ *    The recursive source operand tree. A concatenation or positional
+ *    assignment pattern owns its ordered child operands and exposes its
+ *    value expression as a concat; leaves carry their declared base net,
+ *    selectors and optional unpacked aggregate name.
+ *
+ * ivl_alias_stmt_file
+ * ivl_alias_stmt_lineno
+ *    The source location of the alias statement.
+ */
+extern unsigned          ivl_scope_alias_stmts(ivl_scope_t net);
+extern ivl_alias_stmt_t  ivl_scope_alias_stmt(ivl_scope_t net, unsigned idx);
+extern unsigned          ivl_alias_stmt_operands(ivl_alias_stmt_t net);
+extern ivl_signal_t      ivl_alias_stmt_operand(ivl_alias_stmt_t net, unsigned idx);
+extern ivl_expr_t        ivl_alias_stmt_operand_expr(ivl_alias_stmt_t net, unsigned idx);
+extern unsigned          ivl_alias_stmt_operand_selects(ivl_alias_stmt_t net, unsigned idx);
+extern ivl_alias_select_t ivl_alias_stmt_operand_select(ivl_alias_stmt_t net,
+						       unsigned idx, unsigned sel);
+extern const char*       ivl_alias_stmt_operand_parent(ivl_alias_stmt_t net,
+						       unsigned idx);
+extern ivl_alias_operand_t ivl_alias_stmt_operand_handle(ivl_alias_stmt_t net,
+							 unsigned idx);
+extern ivl_expr_t        ivl_alias_operand_expr(ivl_alias_operand_t operand);
+extern ivl_signal_t      ivl_alias_operand_signal(ivl_alias_operand_t operand);
+extern int               ivl_alias_operand_is_pattern(ivl_alias_operand_t operand);
+extern unsigned          ivl_alias_operand_selects(ivl_alias_operand_t operand);
+extern ivl_alias_select_t ivl_alias_operand_select(ivl_alias_operand_t operand,
+						   unsigned sel);
+extern const char*       ivl_alias_operand_parent(ivl_alias_operand_t operand);
+extern unsigned          ivl_alias_operand_children(ivl_alias_operand_t operand);
+extern ivl_alias_operand_t ivl_alias_operand_child(ivl_alias_operand_t operand,
+						   unsigned idx);
+extern const char*       ivl_alias_stmt_file(ivl_alias_stmt_t net);
+extern unsigned          ivl_alias_stmt_lineno(ivl_alias_stmt_t net);
+
 /* DEFPARAMS (IEEE 1800-2023 37.28)
  *
  * ivl_scope_defparams
@@ -2757,11 +2865,16 @@ extern const struct ivl_decl_attr_s* ivl_signal_decl_attr(ivl_signal_t net,
  * attr_val methods return those attributes.
  */
 extern ivl_process_type_t ivl_process_type(ivl_process_t net);
+extern ivl_process_type_t ivl_process_source_type(ivl_process_t net);
 extern int ivl_process_analog(ivl_process_t net);
 
 extern ivl_scope_t ivl_process_scope(ivl_process_t net);
 
 extern ivl_statement_t ivl_process_stmt(ivl_process_t net);
+
+  /* The source body root of a VPI process declaration, or null when the
+     process has no source declaration. */
+extern ivl_statement_t ivl_process_vpi_stmt(ivl_process_t net);
 
 extern unsigned        ivl_process_attr_cnt(ivl_process_t net);
 extern ivl_attribute_t ivl_process_attr_val(ivl_process_t net, unsigned idx);
@@ -2944,6 +3057,9 @@ extern ivl_randsequence_block_t ivl_stmt_block_randsequence(ivl_statement_t net)
   /* IVL_ST_BLOCK: the exact child statement that is the source body of a
      compound source @ event-control wrapper, or null. */
 extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the exact child statement that is the source body of a
+     source `wait (expr)` statement, or null. */
+extern ivl_statement_t ivl_stmt_block_source_wait_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
@@ -3059,6 +3175,8 @@ extern unsigned    ivl_stmt_vif_methods(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_rval(ivl_statement_t net);
   /* IVL_ST_FORCE */
 extern ivl_expr_t ivl_stmt_force_link_rval(ivl_statement_t net);
+  /* IVL_ST_FORCE: unfolded source RHS for user VPI traversal, or null. */
+extern ivl_expr_t ivl_stmt_force_vpi_rhs(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net);
   /* IVL_ST_STASK */
 extern ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net);
@@ -3067,6 +3185,27 @@ extern ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_sub_stmt(ivl_statement_t net);
 /* IVL_ST_WAIT_ORDER only: failure continuation for wait_order's optional else. */
 extern ivl_statement_t ivl_stmt_wait_order_fail_stmt(ivl_statement_t net);
+  /* IVL_ST_WAIT_ORDER: ordered operand list. Each item is a static named
+     event, a dynamic event-formal handle expression, a named-event array
+     element selected by a run-time index, or a per-instance class event
+     selected by an object expression and class event slot. */
+extern unsigned ivl_stmt_wait_order_item_count(ivl_statement_t net);
+extern int ivl_stmt_wait_order_item_is_expr(ivl_statement_t net, unsigned idx);
+extern int ivl_stmt_wait_order_item_is_array(ivl_statement_t net, unsigned idx);
+extern int ivl_stmt_wait_order_item_is_class_obj(ivl_statement_t net,
+							  unsigned idx);
+extern ivl_event_t ivl_stmt_wait_order_item_event(ivl_statement_t net,
+						  unsigned idx);
+extern ivl_expr_t ivl_stmt_wait_order_item_expr(ivl_statement_t net,
+						 unsigned idx);
+extern ivl_event_t ivl_stmt_wait_order_item_array_event(
+						  ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_wait_order_item_array_index(
+						  ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_wait_order_item_class_object(
+						  ivl_statement_t net, unsigned idx);
+extern unsigned ivl_stmt_wait_order_item_class_slot(ivl_statement_t net,
+							     unsigned idx);
   /* IVL_ST_FORLOOP */
 extern ivl_statement_t ivl_stmt_init_stmt(ivl_statement_t net);
   /* IVL_ST_FORLOOP */
@@ -3076,6 +3215,25 @@ extern ivl_statement_t ivl_stmt_step_stmt(ivl_statement_t net);
 extern int ivl_stmt_source_for(ivl_statement_t net);
   /* IVL_ST_FORLOOP: scope introduced by a declaring `for' initializer. */
 extern ivl_scope_t ivl_stmt_for_scope(ivl_statement_t net);
+  /* Collapsed source begin/end wrappers that surround this statement. */
+extern unsigned ivl_stmt_vpi_begin_wrappers(ivl_statement_t net);
+  /* Source assignment operands preserved when lowering splits or rewrites
+     an assignment. When ivl_stmt_vpi_source_assign is true, these give the
+     resolved source left-hand side and typed source right-hand side. */
+extern int ivl_stmt_vpi_source_assign(ivl_statement_t net);
+extern unsigned ivl_stmt_vpi_source_lvals(ivl_statement_t net);
+extern ivl_lval_t ivl_stmt_vpi_source_lval(ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_vpi_source_rval(ivl_statement_t net);
+/* Source-order LHS expression for the assignment, including a vpiConcatOp
+ * tree for a concatenation. */
+extern ivl_expr_t ivl_stmt_vpi_lhs_expr(ivl_statement_t net);
+extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
+/* Source repeat count of a repeat(expr) @event intra-assignment control,
+   or null when the source assignment had no repeat control. */
+extern ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net);
+/* Source condition expression of a lowered `wait (expr)` statement block,
+   or null when the statement is not a source wait. */
+extern ivl_expr_t ivl_stmt_vpi_source_wait_condition(ivl_statement_t net);
 
 
 /* SWITCHES
@@ -3174,6 +3332,14 @@ extern unsigned ivl_switch_lineno(ivl_switch_t net);
  */
 extern ivl_variable_type_t ivl_type_base(ivl_type_t net);
 extern ivl_type_t ivl_type_element(ivl_type_t net);
+/* Saved fixed-array declaration type of a signal, or NULL when the signal
+ * has no direct fixed unpacked-array declaration metadata. */
+extern ivl_type_t ivl_signal_declared_array_type(ivl_signal_t net);
+/* Ranges of one static unpacked-array type node (IEEE 1800-2017 37.17,
+ * 1800-2023 37.17). ivl_type_element() returns the next node or leaf. */
+extern unsigned ivl_type_static_array_dimensions(ivl_type_t net);
+extern int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim);
+extern int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim);
 extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);

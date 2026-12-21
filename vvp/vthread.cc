@@ -120,7 +120,7 @@ static void resume_joining_parent_(vthread_t parent, vthread_t child);
 static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const char*where);
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where);
+                                        const char*where, bool receiver_touched = false);
 static void vif_wait_notify_net_(vvp_net_t*net);
 static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid);
 static bool container_opcode_runtime_fatal_();
@@ -8013,6 +8013,7 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
  */
 static const uint64_t design_root_rng_default_ = 0x9E3779B97F4A7C15ull;
 static uint64_t design_root_rng_seed_state_ = design_root_rng_default_;
+static uint64_t source_static_rng_seed_state_ = design_root_rng_default_;
 static std::map<__vpiScope*, uint64_t> initialization_rng_states_;
 
 bool vthread_init_design_root_seed()
@@ -8066,6 +8067,7 @@ bool vthread_init_design_root_seed()
 	    z ^= z >> 31;
 	    design_root_rng_seed_state_ = z ? z : design_root_rng_default_;
       }
+      source_static_rng_seed_state_ = design_root_rng_seed_state_;
       initialization_rng_states_.clear();
       status = SEED_READY;
       return true;
@@ -8100,6 +8102,23 @@ static uint32_t design_root_rng_next_(__vpiScope* scope)
       x ^= x << 25;
       x ^= x >> 27;
       it->second = x;
+      return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
+}
+
+static uint32_t source_static_process_rng_next_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return design_root_rng_next_(scope);
+      if (!owner->source_static_rng_initialized) {
+	    owner->source_static_rng_state = source_static_rng_seed_state_;
+	    owner->source_static_rng_initialized = true;
+      }
+      uint64_t x = owner->source_static_rng_state;
+      x ^= x >> 12;
+      x ^= x << 25;
+      x ^= x >> 27;
+      owner->source_static_rng_state = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
 }
 
@@ -13088,7 +13107,8 @@ void contexts_delete(class __vpiScope*scope)
  * Create a new thread with the given start address.
  */
 static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
-                              bool seed_process_rng)
+                              bool seed_process_rng,
+                              bool source_static_process = false)
 {
       vthread_t thr = new struct vthread_s;
 #ifdef VVP_PERF_STATS
@@ -13117,8 +13137,13 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 	// ancestor first.
       thr->rng_state = 0;
       thr->rng_seeded = false;
-      if (seed_process_rng)
-            thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
+      if (seed_process_rng) {
+            if (source_static_process)
+                  thread_rng_srandom_(thr,
+                        (int32_t)source_static_process_rng_next_(scope));
+            else
+                  thread_rng_srandom_(thr, (int32_t)design_root_rng_next_(scope));
+      }
 
       thr->i_am_joining  = 0;
       thr->i_am_detached = 0;
@@ -13193,7 +13218,12 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 
 vthread_t vthread_new(vvp_code_t pc, __vpiScope*scope)
 {
-      return vthread_new_(pc, scope, true);
+      return vthread_new_(pc, scope, true, false);
+}
+
+vthread_t vthread_new_source_process(vvp_code_t pc, __vpiScope*scope)
+{
+      return vthread_new_(pc, scope, true, true);
 }
 
 #ifdef CHECK_WITH_VALGRIND
@@ -22825,6 +22855,31 @@ bool of_EVTEST(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+/* %evtest/handle -- read the triggered state of the named event carried
+ * by an event task formal handle, including its automatic activation. */
+bool of_EVTEST_HANDLE(vthread_t thr, vvp_code_t)
+{
+      vvp_object_t value;
+      thr->pop_object(value);
+      vvp_event_handle*handle = value.peek<vvp_event_handle>();
+      vvp_net_t*net = handle ? handle->net() : nullptr;
+      vvp_named_event*fun = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      bool trig = false;
+      if (fun) {
+	    if (vvp_named_event_aa*automatic_event =
+			dynamic_cast<vvp_named_event_aa*>(fun))
+		  trig = handle->context()
+			? automatic_event->triggered_now_at_context(handle->context())
+			: automatic_event->triggered_now();
+	    else
+		  trig = fun->triggered_now();
+      }
+      vvp_vector4_t val(1, trig ? BIT4_1 : BIT4_0);
+      thr->push_vec4(val);
+      return true;
+}
+
 /*
  * %event/assign <dst>, <src>  and  %event/assign/null <dst>
  * IEEE 1800-2017/2023 15.5.5: point the destination event variable at the
@@ -22888,6 +22943,35 @@ bool of_EVENT_ISNULL(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+static vvp_code_t pending_event_bridge_recipe = 0;
+static __vpiScope*pending_event_bridge_scope = 0;
+
+bool of_EVENT_BRIDGE_RECIPE(vthread_t thr, vvp_code_t cp)
+{
+      pending_event_bridge_recipe = cp->cptr;
+      pending_event_bridge_scope = thr ? thr->parent_scope : 0;
+      return true;
+}
+
+bool of_EVENT_BRIDGE(vthread_t thr, vvp_code_t cp)
+{
+      vvp_code_t recipe = pending_event_bridge_recipe;
+      __vpiScope*scope = pending_event_bridge_scope;
+      pending_event_bridge_recipe = 0;
+      pending_event_bridge_scope = 0;
+      vvp_net_t*raw = cp->net;
+      if (!raw || !cp->net2 || !recipe)
+            return event_expr_runtime_error_(thr,
+		  "%event/bridge has an invalid event reference");
+
+      waitable_hooks_s*hooks = raw->fun ? raw->fun->as_waitable() : 0;
+      if (!hooks)
+            return event_expr_runtime_error_(thr,
+		  "%event/bridge source is not waitable");
+      hooks->add_event_bridge(cp->net2, recipe, scope);
+      return true;
+}
+
 bool of_EVENT(vthread_t thr, vvp_code_t cp)
 {
       vvp_net_ptr_t ptr (cp->net, 0);
@@ -22921,6 +23005,31 @@ bool of_EVENT_HANDLE_LOAD(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+/* %event/handle/load/obj <slot>
+ * Pop a class object handle and push a handle for its per-instance event
+ * at <slot>, for use by ordered waits. A null handle pushes a null event
+ * handle so wait_order takes its failure branch. */
+bool of_EVENT_HANDLE_LOAD_OBJ(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t obj;
+      thr->pop_object(obj);
+      vvp_cobject*cobj = obj.peek<vvp_cobject>();
+      if (!cobj) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+
+      vvp_net_t*net = cobj->get_inst_event((uint32_t)cp->number);
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+      thr->push_object(vvp_object_t(new vvp_event_handle(net, nullptr)));
+      return true;
+}
+
 /* %evt/handle -- trigger the event value passed through a task formal. */
 bool of_EVT_HANDLE(vthread_t thr, vvp_code_t)
 {
@@ -22945,6 +23054,36 @@ bool of_EVT_HANDLE(vthread_t thr, vvp_code_t)
 	    vvp_send_vec4(vvp_net_ptr_t(net, 0), vvp_vector4_t(1, BIT4_X),
 			  ensure_write_context_(thr, "event-handle-trigger"));
       }
+      return true;
+}
+
+/* %evt/handle/nb <delay-word> -- nonblocking trigger of the event value
+ * passed through a task formal. Preserve the activation context of an
+ * automatic named event and schedule port-0 delivery in NBA/Re-NBA. */
+bool of_EVT_HANDLE_NB(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t value;
+      thr->pop_object(value);
+      vvp_event_handle*handle = value.peek<vvp_event_handle>();
+      vvp_net_t*net = handle ? handle->net() : nullptr;
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event)
+	    return event_expr_runtime_error_(thr,
+		  "nonblocking trigger through a null or invalid event task formal");
+
+      vvp_context_t context = nullptr;
+      if (dynamic_cast<vvp_named_event_aa*>(event)) {
+	    if (!handle->context())
+		  return event_expr_runtime_error_(thr,
+			"automatic event task formal has no live activation");
+	    context = handle->context();
+      }
+
+      vvp_time64_t delay = thr->words[cp->bit_idx[0]].w_uint;
+      vvp_vector4_t tmp (1, BIT4_X);
+      schedule_assign_vector(vvp_net_ptr_t(net, 0), 0, 0, tmp, delay,
+			     thr->is_reactive_process, 0, context);
       return true;
 }
 
@@ -23113,6 +23252,33 @@ bool of_EVTEST_ARR(vthread_t thr, vvp_code_t cp)
       }
       vvp_vector4_t val(1, trig ? BIT4_1 : BIT4_0);
       thr->push_vec4(val);
+      return true;
+}
+
+/* %event/handle/load/arr <base|count>, <idx-reg>
+ * Push a handle object for a named-event array element, for ordered waits.
+ * An out-of-range index pushes a null handle so wait_order takes its failure
+ * branch instead of aliasing another slot. */
+bool of_EVENT_HANDLE_LOAD_ARR(vthread_t thr, vvp_code_t cp)
+{
+      uint32_t base = evarr_base_(cp->number);
+      uint32_t count = evarr_count_(cp->number);
+      int32_t index = thr->words[cp->bit_idx[0]].w_int;
+      if (index < 0 || (uint32_t)index >= count) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+
+      vvp_net_t*net = event_array_element_net(
+	    ensure_write_context_(thr, "event-handle-load-arr"),
+	    base, (uint32_t)index);
+      vvp_named_event*event = net && net->fun
+	    ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+      if (!event) {
+	    thr->push_object(vvp_object_t());
+	    return true;
+      }
+      thr->push_object(vvp_object_t(new vvp_event_handle(net, nullptr)));
       return true;
 }
 
@@ -26485,7 +26651,7 @@ static vvp_context_t store_target_context_(vthread_t thr, vvp_net_t*net)
 
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where)
+                                        const char*where, bool receiver_touched)
 {
       static int trace_mut = -1;
       if (trace_mut < 0) {
@@ -26542,14 +26708,14 @@ static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
 
       if (!root_net || root_obj.test_nil()) {
             if (!recv.test_nil()) {
-                  recv.touch();
+                  if (!receiver_touched) recv.touch();
                   recv.notify_signal_aliases();
             }
             return;
       }
 
       if (!recv.test_nil()) {
-            recv.touch();
+            if (!receiver_touched) recv.touch();
             recv.notify_signal_aliases();
       }
       if (root_obj != recv) {
@@ -26874,6 +27040,23 @@ static bool aa_index_has_xz_(const vvp_object_t&key)
 template <class KEY>
 static bool aa_index_has_xz_(const KEY&)
 { return false; }
+
+/* Snapshot value keys before evaluating later arguments. Handle keys
+ * already carry the identity used by associative lookup. */
+bool of_AA_COPY_KEY_OBJ(vthread_t thr, vvp_code_t)
+{
+      if (!thr->object_stack_size()) {
+	    cerr << thr->get_fileline()
+		 << "Error: %aa/copy/key/obj requires an object stack operand." << endl;
+	    vpip_set_return_value(1);
+	    schedule_finish(0);
+	    return false;
+      }
+      vvp_object_t&key = thr->peek_object();
+      if (vvp_assoc_value_key(key.peek<vvp_object>()))
+	    key = key.value_copy_element();
+      return true;
+}
 
 template <typename ELEM, class ASSOC, class KEY>
 static void aa_materialize_rmw_(vthread_t thr, ASSOC*assoc,
@@ -28764,9 +28947,11 @@ bool of_LOAD_OBJ(vthread_t thr, vvp_code_t cp)
 # define ARRDAR_OBJ(k)    (((k) >> 11) & 1u)
 # define ARRDAR_STRING(k) (((k) >> 12) & 1u)
 # define ARRDAR_QUEUE(k)  (((k) >> 13) & 1u)
+# define ARRDAR_SHORTREAL(k) (((k) >> 31) & 1u)
 # define ARRDAR_COPY(k)   (((k) >> 30) & 1u)
 /* Real has a zero type payload; direction/container-kind bits may be set. */
-# define ARRDAR_REAL(k)   (((k) & ~((1u << 10) | (1u << 13))) == 0u)
+# define ARRDAR_REAL(k)   (((k) & ~((1u << 10) | (1u << 13) \
+				   | (1u << 31))) == 0u)
 
 /* Build one LEAF container of `count' elements for a packed element
    descriptor. Shared by the flat and the multi-dimensional marshalers
@@ -28782,7 +28967,7 @@ static vvp_darray* arrdar_leaf_(uint32_t kind, size_t count)
 	    if (ARRDAR_STRING(kind))
 		  return new vvp_queue_string;
 	    if (ARRDAR_REAL(kind))
-		  return new vvp_queue_real;
+		  return new vvp_queue_real(ARRDAR_SHORTREAL(kind) != 0);
 	      /* Queue integral elements use the vec4 representation for both
 	       * 2-state and 4-state values; each appended word retains its exact
 	       * descriptor width. */
@@ -28796,7 +28981,7 @@ static vvp_darray* arrdar_leaf_(uint32_t kind, size_t count)
       if (ARRDAR_STRING(kind))
 	    return new vvp_darray_string(count);
       if (ARRDAR_REAL(kind))
-	    return new vvp_darray_real(count);
+	    return new vvp_darray_real(count, ARRDAR_SHORTREAL(kind) != 0);
       if (ARRDAR_FOUR(kind))
 	    return new vvp_darray_vec4(count, wid ? wid : 1);
       if (wid <= 8)
@@ -28961,7 +29146,8 @@ static bool load_arr_dar_window_(vthread_t thr, vvp_code_t cp,
       if (queue)
 	    queue->set_declared_container_layout(vvp_make_container_layout(
 		  VVP_CONTAINER_QUEUE, true, queue_max_size,
-		  vvp_container_layout_t()));
+		  vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
+		  ARRDAR_SHORTREAL(kind) != 0));
 
       thr->push_object(obj);
       return true;
@@ -33108,6 +33294,8 @@ static vvp_object_t make_darray_for_enc_(const char*text, size_t size)
 	    obj = new vvp_darray_vec4(size, word_wid);
       } else if (strcmp(text,"r") == 0) {
 	    obj = new vvp_darray_real(size);
+      } else if (strcmp(text,"f") == 0) {
+	    obj = new vvp_darray_real(size, true);
       } else if (strcmp(text,"S") == 0) {
 	    obj = new vvp_darray_string(size);
       } else if (strcmp(text,"o") == 0) {
@@ -33132,6 +33320,7 @@ struct container_element_encoding_t {
       unsigned word_wid;
       bool four_state;
       bool is_signed;
+      bool is_shortreal;
 };
 
 /* Decode the element spelling shared by %new/darray, %new/queue, and the
@@ -33147,11 +33336,17 @@ static bool decode_container_element_encoding_(
       enc.word_wid = 0;
       enc.four_state = false;
       enc.is_signed = false;
+      enc.is_shortreal = false;
       if (!text)
 	    return false;
 
       if (strcmp(text, "r") == 0) {
 	    enc.kind = CONTAINER_ELEMENT_REAL;
+	    return true;
+      }
+      if (strcmp(text, "f") == 0) {
+	    enc.kind = CONTAINER_ELEMENT_REAL;
+	    enc.is_shortreal = true;
 	    return true;
       }
       if (strcmp(text, "S") == 0) {
@@ -33552,9 +33747,12 @@ bool of_CONTAINER_LAYOUT_Q(vthread_t thr, vvp_code_t cp)
 		 << endl;
 	    return container_opcode_runtime_fatal_();
       }
+      const vvp_container_layout_t old_layout =
+	    queue->declared_container_layout();
       queue->set_declared_container_layout(vvp_make_container_layout(
 	    VVP_CONTAINER_QUEUE, true, cp->number,
-	    queue->declared_element_container_layout()));
+	    queue->declared_element_container_layout(), 0, vvp_assoc_layout_t(),
+	    false, vvp_container_layout_element_shortreal(old_layout.get())));
       return true;
 }
 
@@ -33589,9 +33787,12 @@ bool of_QUEUE_TRIM_O(vthread_t thr, vvp_code_t cp)
 			queue->pop_back();
 	    }
       }
+      const vvp_container_layout_t old_layout =
+	    queue->declared_container_layout();
       queue->set_declared_container_layout(vvp_make_container_layout(
 	    VVP_CONTAINER_QUEUE, true, max_size,
-	    queue->declared_element_container_layout()));
+	    queue->declared_element_container_layout(), 0, vvp_assoc_layout_t(),
+	    false, vvp_container_layout_element_shortreal(old_layout.get())));
       return true;
 }
 
@@ -33633,9 +33834,13 @@ bool of_NEW_DARRAY(vthread_t thr, vvp_code_t cp)
             assert(0);
       }
 
+      container_element_encoding_t enc;
+      const bool shortreal = decode_container_element_encoding_(text, enc)
+	    && enc.is_shortreal;
       if (vvp_object*value = obj.peek<vvp_object>())
 	    value->set_declared_container_layout(vvp_make_container_layout(
-		  VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t()));
+		  VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t(),
+		  0, vvp_assoc_layout_t(), false, shortreal));
 
       thr->push_object(obj);
 
@@ -33713,7 +33918,8 @@ static vvp_object_t materialize_darray_for_enc_(
 	 * named/property destination or outer parent later installs the complete
 	 * declaration chain. */
       dst->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t()));
+	    VVP_CONTAINER_DARRAY, false, 0, vvp_container_layout_t(),
+	    0, vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (elem_class_override)
 	    dst->set_elem_class(elem_class_override);
@@ -33771,6 +33977,8 @@ static vvp_object_t make_queue_for_enc_(const char*text)
 	    obj = make_dynamic_container_from_code_(container_spec);
       } else if (strcmp(text, "r") == 0) {
 	    obj = new vvp_queue_real;
+      } else if (strcmp(text, "f") == 0) {
+	    obj = new vvp_queue_real(true);
       } else if (strcmp(text, "S") == 0) {
 	    obj = new vvp_queue_string;
       } else if (strcmp(text, "o") == 0) {
@@ -33822,7 +34030,8 @@ static vvp_object_t materialize_queue_for_enc_(
       }
 
       dst->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_QUEUE, true, max_size, vvp_container_layout_t()));
+	    VVP_CONTAINER_QUEUE, true, max_size, vvp_container_layout_t(),
+	    0, vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (elem_class_override)
 	    dst->set_elem_class(elem_class_override);
@@ -33873,11 +34082,15 @@ bool of_NEW_QUEUE(vthread_t thr, vvp_code_t cp)
 	    assert(0);
       }
 
+      container_element_encoding_t enc;
+      const bool shortreal = decode_container_element_encoding_(text, enc)
+	    && enc.is_shortreal;
       if (vvp_object*value = obj.peek<vvp_object>()) {
 	    const bool is_assoc = obj.peek<vvp_assoc_base>() != 0;
 	    value->set_declared_container_layout(vvp_make_container_layout(
 		  is_assoc ? VVP_CONTAINER_ASSOC : VVP_CONTAINER_QUEUE,
-		  !is_assoc, 0, vvp_container_layout_t()));
+		  !is_assoc, 0, vvp_container_layout_t(), 0,
+		  vvp_assoc_layout_t(), false, shortreal));
       }
 
       thr->push_object(obj);
@@ -34091,7 +34304,8 @@ bool of_QCOND_AMBIG(vthread_t thr, vvp_code_t cp)
 	    : (right ? right->declared_element_container_layout()
 		     : vvp_container_layout_t());
       result->set_declared_container_layout(vvp_make_container_layout(
-	    VVP_CONTAINER_QUEUE, true, max_size, element_layout));
+	    VVP_CONTAINER_QUEUE, true, max_size, element_layout, 0,
+	    vvp_assoc_layout_t(), false, enc.is_shortreal));
 
       if (left_size == right_size) {
 	    for (size_t idx = 0; idx < left_size; idx += 1) {
@@ -34652,7 +34866,8 @@ static bool fixed_prop_object_leaf_(const string&type)
 	    && (type[0] == 'Q' || type[0] == 'D' || type[0] == 'M');
 }
 
-static vvp_darray* fixed_prop_leaf_(const string&type, size_t size)
+static vvp_darray* fixed_prop_leaf_(const string&type, size_t size,
+                                    bool shortreal = false)
 {
       if (type == "b8")   return new vvp_darray_atom<uint8_t>(size);
       if (type == "b16")  return new vvp_darray_atom<uint16_t>(size);
@@ -34662,7 +34877,7 @@ static vvp_darray* fixed_prop_leaf_(const string&type, size_t size)
       if (type == "sb16") return new vvp_darray_atom<int16_t>(size);
       if (type == "sb32") return new vvp_darray_atom<int32_t>(size);
       if (type == "sb64") return new vvp_darray_atom<int64_t>(size);
-      if (type == "r")    return new vvp_darray_real(size);
+      if (type == "r")    return new vvp_darray_real(size, shortreal);
       if (type == "S")    return new vvp_darray_string(size);
       if (fixed_prop_object_leaf_(type))
 	    return new vvp_darray_object(size);
@@ -34699,7 +34914,8 @@ static vvp_object_t fixed_prop_materialize_(
       if (dim + 1 < dimensions.size())
 	    out = array = new vvp_darray_object(count);
       else
-	    out = array = fixed_prop_leaf_(defn->property_base_type(pid), count);
+	    out = array = fixed_prop_leaf_(defn->property_base_type(pid), count,
+					  defn->property_is_shortreal(pid));
 
       array->dpi_set_decl_range(dimensions[dim].first,
 				dimensions[dim].second);
@@ -34724,7 +34940,8 @@ static vvp_object_t fixed_prop_materialize_(
 			type[0] == 'Q' ? VVP_CONTAINER_QUEUE
 			: type[0] == 'A' ? VVP_CONTAINER_ASSOC
 			: VVP_CONTAINER_DARRAY, false, 0,
-			vvp_container_layout_t())));
+			vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
+			type.size() >= 2 && type[1] == 'f')));
       for (size_t idx = 0 ; idx < count ; idx += 1, flat += 1) {
 	    if (type == "r") {
 		  array->set_word((unsigned)idx, recv.get_real(pid, flat));
@@ -39439,8 +39656,8 @@ static bool assoc_positional_get_(vvp_assoc_base*base, bool string_key,
 class vpi_positional_element : public __vpiHandle {
     public:
       enum flag_t { SIGNED = 1, TWO_STATE = 2, INDEX_SIGNED = 4,
-		    QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32,
-		    KEY_STRING = 64 };
+		    QUEUE = 8, BARE_QUEUE = 16, ASSOC = 32, KEY_VEC4 = 32,
+		    KEY_STRING = 64, KEY_OBJECT = 96, KEY_MASK = 96 };
 
       vpi_positional_element(unsigned object_depth, unsigned index_depth,
 			     int type, unsigned width, unsigned flags,
@@ -39464,16 +39681,17 @@ class vpi_positional_element : public __vpiHandle {
       vpiHandle vpi_put_value(p_vpi_value val, int flags) override;
 
     private:
+      bool valid_stack_() const;
       bool resolve_(vvp_object_t&recv, unsigned&index, bool writing) const;
-      bool resolve_assoc_(vvp_object_t&recv, vvp_vector4_t&vec_key,
-			  std::string&str_key, bool writing) const;
+      vvp_object_t assoc_receiver_(vthread_t thr) const;
+      bool invalid_key_(vthread_t thr) const;
+      vvp_object_t capture_assoc_ref_(vthread_t thr, vvp_assoc_base*assoc) const;
+      template <typename T>
+      void get_assoc_(T&value) const;
+      template <typename T>
+      void store_assoc_(const T&value) const;
       template <typename T, typename Q>
       void store_(vvp_object_t recv, unsigned index, const T&value) const;
-      template <typename T>
-      void store_assoc_(vvp_object_t recv, const vvp_vector4_t&vec_key,
-			const std::string&str_key,
-			vvp_assoc_element_ref::kind_t kind,
-			const T&value) const;
 
       const unsigned object_depth_, index_depth_;
       const int type_;
@@ -39527,79 +39745,113 @@ bool vpi_positional_element::resolve_(vvp_object_t&recv, unsigned&index,
       return true;
 }
 
-bool vpi_positional_element::resolve_assoc_(vvp_object_t&recv,
-					    vvp_vector4_t&vec_key,
-					    std::string&str_key,
-					    bool) const
+bool vpi_positional_element::valid_stack_() const
 {
       vthread_t thr = vpip_current_vthread;
       if (vpi_mode_flag != VPI_MODE_CALLTF || !thr || !vpip_cur_task)
 	    return false;
-      if (object_depth_ >= vpip_cur_task->object_stack
+      bool valid_key;
+      switch (flags_ & KEY_MASK) {
+	  case KEY_OBJECT:
+	    valid_key = index_depth_ < vpip_cur_task->object_stack
+		  && index_depth_ < thr->object_stack_size();
+	    break;
+	  case KEY_STRING:
+	    valid_key = index_depth_ < vpip_cur_task->string_stack
+		  && index_depth_ < thr->str_stack_size();
+	    break;
+	  default:
+	    valid_key = index_depth_ < vpip_cur_task->vec4_stack
+		  && index_depth_ < thr->vec4_stack_size()
+		  && thr->peek_vec4(index_depth_).size();
+	    break;
+      }
+      if (!valid_key || object_depth_ >= vpip_cur_task->object_stack
 	  || object_depth_ >= thr->object_stack_size()) {
-	    cerr << thr->get_fileline()
-		 << "Error: malformed positional VPI element stack operands." << endl;
-	    vpip_set_error(vpiError, "malformed positional VPI element stack operands");
+	    const char*msg = (flags_ & KEY_MASK)
+		  ? "malformed keyed VPI element stack operands"
+		  : "malformed positional VPI element stack operands";
+	    cerr << thr->get_fileline() << "Error: " << msg << "." << endl;
+	    vpip_set_error(vpiError, msg);
 	    vpip_set_return_value(1);
 	    return false;
       }
-      if (flags_ & KEY_STRING) {
-	    if (index_depth_ >= vpip_cur_task->string_stack
-		|| index_depth_ >= thr->str_stack_size()) {
-		  cerr << thr->get_fileline()
-		       << "Error: malformed positional VPI element stack operands."
-		       << endl;
-		  vpip_set_error(vpiError,
-				 "malformed positional VPI element stack operands");
-		  vpip_set_return_value(1);
-		  return false;
-	    }
-	    str_key = thr->peek_str(index_depth_);
-      } else {
-	    if (index_depth_ >= vpip_cur_task->vec4_stack
-		|| index_depth_ >= thr->vec4_stack_size()
-		|| !thr->peek_vec4(index_depth_).size()) {
-		  cerr << thr->get_fileline()
-		       << "Error: malformed positional VPI element stack operands."
-		       << endl;
-		  vpip_set_error(vpiError,
-				 "malformed positional VPI element stack operands");
-		  vpip_set_return_value(1);
-		  return false;
-	    }
-	    vec_key = thr->peek_vec4(index_depth_);
-      }
-      recv = thr->peek_object(object_depth_);
       return true;
+}
+
+vvp_object_t vpi_positional_element::assoc_receiver_(vthread_t thr) const
+{
+      vvp_object_t recv = thr->peek_object(object_depth_);
+      if (recv.test_nil() && (flags_ & BARE_QUEUE)) {
+	    vvp_net_t*net = thr->peek_object_source_net(object_depth_);
+	    if (vvp_fun_signal_object*fun = signal_object_fun_(net))
+		  recv = fun->peek_object();
+      }
+      return recv;
+}
+
+bool vpi_positional_element::invalid_key_(vthread_t thr) const
+{
+      switch (flags_ & KEY_MASK) {
+	  case KEY_OBJECT: return aa_index_has_xz_(thr->peek_object(index_depth_));
+	  case KEY_VEC4:   return aa_index_has_xz_(thr->peek_vec4(index_depth_));
+	  default:         return false;
+      }
+}
+
+vvp_object_t vpi_positional_element::capture_assoc_ref_(vthread_t thr,
+							vvp_assoc_base*assoc) const
+{
+      using ref = vvp_assoc_element_ref;
+      ref::kind_t kind = type_ == vpiRealVar ? ref::ELEM_REAL
+		      : type_ == vpiStringVar ? ref::ELEM_STRING : ref::ELEM_VEC4;
+      switch (flags_ & KEY_MASK) {
+	  case KEY_STRING:
+	    return assoc->capture_element_ref(thr->peek_str(index_depth_), kind, width_);
+	  case KEY_OBJECT:
+	    return assoc->capture_element_ref(thr->peek_object(index_depth_), kind, width_);
+	  default:
+	    return assoc->capture_element_ref(thr->peek_vec4(index_depth_), kind, width_);
+      }
+}
+
+template <typename T>
+void vpi_positional_element::get_assoc_(T&value) const
+{
+      if (!valid_stack_())
+	    return;
+      vthread_t thr = vpip_current_vthread;
+      vvp_object_t recv = assoc_receiver_(thr);
+      auto*assoc = recv.peek<vvp_assoc_map<T>>();
+      bool invalid = invalid_key_(thr);
+      switch (flags_ & KEY_MASK) {
+	  case KEY_STRING:
+	    aa_read_(thr, assoc, thr->peek_str(index_depth_), value, false, false);
+	    break;
+	  case KEY_OBJECT:
+	    aa_read_(thr, assoc, thr->peek_object(index_depth_), value, invalid, false);
+	    break;
+	  case KEY_VEC4:
+	    aa_read_(thr, assoc, thr->peek_vec4(index_depth_), value, invalid, false);
+	    break;
+      }
 }
 
 void vpi_positional_element::vpi_get_value(p_vpi_value val)
 {
-      if (flags_ & ASSOC) {
-	    vvp_object_t recv;
-	    vvp_vector4_t vec_key;
-	    std::string str_key;
-	    vvp_assoc_base*assoc = resolve_assoc_(recv, vec_key, str_key, false)
-		  ? recv.peek<vvp_assoc_base>() : 0;
-	    const bool string_key = (flags_ & KEY_STRING) != 0;
+      if (flags_ & KEY_MASK) {
 	    if (type_ == vpiRealVar) {
 		  double value = 0.0;
-		  if (assoc)
-			assoc_positional_get_<vvp_assoc_real>(
-			      assoc, string_key, str_key, vec_key, value);
+		  get_assoc_(value);
 		  vpip_real_get_value(value, val);
 	    } else if (type_ == vpiStringVar) {
 		  string value;
-		  if (assoc)
-			assoc_positional_get_<vvp_assoc_string>(
-			      assoc, string_key, str_key, vec_key, value);
+		  get_assoc_(value);
 		  vpip_string_get_value(value, val);
 	    } else {
 		  vvp_vector4_t value(width_, (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
-		  bool found = assoc
-			&& assoc_positional_get_<vvp_assoc_vec4>(
-			      assoc, string_key, str_key, vec_key, value);
-		  if (!found || value.size() != width_)
+		  get_assoc_(value);
+		  if (value.size() != width_)
 			value = vvp_vector4_t(width_,
 					      (flags_ & TWO_STATE) ? BIT4_0 : BIT4_X);
 		  else if (flags_ & TWO_STATE)
@@ -39688,47 +39940,85 @@ void vpi_positional_element::store_(vvp_object_t recv, unsigned index,
 }
 
 template <typename T>
-void vpi_positional_element::store_assoc_(vvp_object_t recv,
-					   const vvp_vector4_t&vec_key,
-					   const std::string&str_key,
-					   vvp_assoc_element_ref::kind_t kind,
-					   const T&value) const
+void vpi_positional_element::store_assoc_(const T&value) const
 {
-      vvp_assoc_base*assoc = recv.peek<vvp_assoc_base>();
-      if (!assoc) return;
-      vvp_object_t ref = (flags_ & KEY_STRING)
-	    ? assoc->capture_element_ref(str_key, kind, width_)
-	    : assoc->capture_element_ref(vec_key, kind, width_);
+      if (!valid_stack_())
+	    return;
+      vthread_t thr = vpip_current_vthread;
+      if (invalid_key_(thr)) {
+	    aa_warn_invalid_write_(thr);
+	    return;
+      }
+
+      vvp_object_t recv = assoc_receiver_(thr);
+      vvp_net_t*root_net = thr->peek_object_source_net(object_depth_);
+      vvp_object_t root_obj = thr->peek_object_root(object_depth_);
+      vvp_fun_signal_object*root = signal_object_fun_(root_net);
+      bool fresh = recv.test_nil() && (flags_ & BARE_QUEUE) && root;
+      if (fresh) {
+	    recv = vvp_object_t(new vvp_assoc_map<T>);
+	    recv.peek<vvp_assoc_map<T>>()->set_declared_container_layout(
+		  root->default_container_layout());
+      } else if ((flags_ & BARE_QUEUE) && root_obj.test_nil()) {
+	    root_obj = recv;
+      }
+
+      auto*assoc = recv.peek<vvp_assoc_map<T>>();
+      if (!assoc)
+	    return;
+      vvp_object_t ref = capture_assoc_ref_(thr, assoc);
       if (vvp_assoc_element_ref*cell = ref.peek<vvp_assoc_element_ref>())
-	    cell->set_value(value);
+	    cell->set_value(value, false);
+
+      if (fresh) {
+	    vvp_send_object(vvp_net_ptr_t(root_net, 0), recv,
+			    ensure_write_context_(thr, "vpi-assoc-init"));
+      } else {
+	    if (root && root->peek_object() != root_obj)
+		  root_net = 0;
+	    notify_mutated_object_root_(thr, recv, root_net, root_obj,
+					"vpi-assoc-store", true);
+      }
+}
+
+static bool vpi_element_vec4_format_ok_(const s_vpi_value*val)
+{
+      switch (val->format) {
+	  case vpiIntVal:
+	  case vpiScalarVal:
+	  case vpiRealVal:
+	    return true;
+	  case vpiVectorVal:
+	    return val->value.vector != nullptr;
+	  case vpiBinStrVal:
+	  case vpiOctStrVal:
+	  case vpiDecStrVal:
+	  case vpiHexStrVal:
+	  case vpiStringVal:
+	    return val->value.str != nullptr;
+	  default:
+	    return false;
+      }
 }
 
 vpiHandle vpi_positional_element::vpi_put_value(p_vpi_value val, int flags)
 {
       if (flags != vpiNoDelay)
 	    return 0;
-      if (flags_ & ASSOC) {
-	    vvp_object_t recv;
-	    vvp_vector4_t vec_key;
-	    std::string str_key;
-	    if (!resolve_assoc_(recv, vec_key, str_key, true))
-		  return 0;
+      if (flags_ & KEY_MASK) {
 	    if (type_ == vpiRealVar) {
-		  if (vpip_real_put_format_ok(val))
-			store_assoc_(recv, vec_key, str_key,
-				     vvp_assoc_element_ref::ELEM_REAL,
-				     real_from_vpi_value(val));
+		  if (vpip_real_put_format_ok(val) && vpi_element_vec4_format_ok_(val))
+			store_assoc_(real_from_vpi_value(val));
 	    } else if (type_ == vpiStringVar) {
 		  if (val->format == vpiStringVal && val->value.str)
-			store_assoc_(recv, vec_key, str_key,
-				     vvp_assoc_element_ref::ELEM_STRING,
-				     string(val->value.str));
+			store_assoc_(string(val->value.str));
 	    } else {
+		  if (!vpi_element_vec4_format_ok_(val))
+			return 0;
 		  vvp_vector4_t value = vec4_from_vpi_value(val, width_);
 		  if (flags_ & TWO_STATE)
 			value.cast2();
-		  store_assoc_(recv, vec_key, str_key,
-			       vvp_assoc_element_ref::ELEM_VEC4, value);
+		  store_assoc_(value);
 	    }
 	    return 0;
       }
@@ -39755,13 +40045,12 @@ vpiHandle vpip_make_positional_element(uint64_t object_depth, uint64_t index_dep
 				       uint64_t type, uint64_t width,
 				       uint64_t flags, uint64_t capacity)
 {
+      bool keyed = (flags & vpi_positional_element::KEY_MASK) != 0;
       if (object_depth > UINT_MAX || index_depth > UINT_MAX || width > INT_MAX
 	  || flags > 127
-	  || ((flags & vpi_positional_element::ASSOC)
-	      && (flags & vpi_positional_element::QUEUE))
-	  || ((flags & vpi_positional_element::KEY_STRING)
-	      && !(flags & vpi_positional_element::ASSOC))
-	  || (!(flags & vpi_positional_element::QUEUE)
+	  || (keyed && (flags & vpi_positional_element::QUEUE))
+	  || (keyed && capacity)
+	  || (!keyed && !(flags & vpi_positional_element::QUEUE)
 	      && (capacity || (flags & vpi_positional_element::BARE_QUEUE))))
 	    return 0;
       switch (type) {
@@ -41206,6 +41495,45 @@ bool of_WAIT_ORDER(vthread_t thr, vvp_code_t cp)
       return false;
 }
 
+/* %wait/order/handle <observer>, <success>, <failure>. The operand handles
+ * were pushed in listed order before this instruction. */
+bool of_WAIT_ORDER_HANDLE(vthread_t thr, vvp_code_t cp)
+{
+	  const vvp_wait_order_opcode_data_s*data = cp->wait_order_data;
+	  vvp_fun_wait_order*observer = data && data->observer
+	    ? dynamic_cast<vvp_fun_wait_order*>(data->observer->fun) : nullptr;
+      assert(observer);
+      unsigned count = observer->dynamic_count();
+      if (count == 0)
+	    return event_expr_runtime_error_(thr,
+		  "%wait/order/handle has no operands");
+      std::vector<vvp_object_t> values(count);
+      for (unsigned idx = count; idx > 0; idx -= 1)
+	    thr->pop_object(values[idx - 1]);
+      std::vector<vvp_fun_wait_order::dynamic_event_s> events(count);
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    vvp_event_handle*handle = values[idx].peek<vvp_event_handle>();
+	    vvp_net_t*net = handle ? handle->net() : nullptr;
+	    vvp_named_event*event = net && net->fun
+		  ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+	    if (!event) {
+		  fprintf(stderr,
+			  "runtime error: wait_order operand is not a named event\n");
+		  thr->pc = data->branches.cptr2;
+		  return true;
+	    }
+	    events[idx] = {event, handle->context()};
+      }
+      vvp_code_t immediate = nullptr;
+      if (observer->arm_dynamic(thr, data->branches.cptr,
+				data->branches.cptr2, events, immediate)) {
+	    thr->pc = immediate;
+	    return true;
+      }
+      thr->in_region_drain = 0;
+      return false;
+}
+
 bool of_WAIT_TRIGGERED(vthread_t thr, vvp_code_t cp)
 {
       assert(!thr->waiting_for_event);
@@ -42213,6 +42541,71 @@ static bool run_event_expr_recipe_(event_expr_observer_s*observer,
       vthread_run_unpin_(waiter);
       release_event_expr_observer_(observer);
       return complete && attached;
+}
+
+static bool run_event_bridge_recipe_(event_bridge_s*bridge,
+                                     vvp_vector4_t&result)
+{
+      event_expr_observer_s observer((vthread_t)0, (vvp_net_t*)0,
+                                     bridge->recipe, vvp_edge_none);
+      observer.refs = 2;
+      vthread_t eval = vthread_new_(bridge->recipe, bridge->scope, false);
+      eval->event_expr_recipe_observer = &observer;
+
+      vthread_t saved_running = running_thread;
+      std::vector<vthread_t> saved_trampoline_stack;
+      saved_trampoline_stack.swap(trampoline_call_stack);
+      vthread_t saved_trampoline_switch = trampoline_switch_to;
+      trampoline_switch_to = 0;
+      int saved_callf_depth = callf_depth;
+      callf_depth = 0;
+      std::vector<__vpiScope*>saved_callf_scopes;
+      saved_callf_scopes.swap(callf_scope_stack);
+
+      vthread_run_pin_(eval);
+      eval->is_scheduled = 1;
+      vthread_run(eval);
+
+      bool complete = eval->event_expr_recipe_complete
+                   && !eval->event_expr_recipe_failed
+                   && !observer.recipe_failed;
+      if (complete)
+            result = eval->event_expr_result;
+
+      running_thread = saved_running;
+      assert(trampoline_switch_to == 0);
+      assert(trampoline_call_stack.empty());
+      trampoline_switch_to = saved_trampoline_switch;
+      trampoline_call_stack.swap(saved_trampoline_stack);
+      callf_depth = saved_callf_depth;
+      callf_scope_stack.swap(saved_callf_scopes);
+
+      bool eval_reaped = eval->reap_pending;
+      eval->event_expr_recipe_observer = 0;
+      release_owned_context_(eval);
+      eval->parent = 0;
+      vthread_run_unpin_(eval);
+      if (!eval_reaped)
+            vthread_reap(eval);
+      return complete;
+}
+
+void vvp_run_event_bridges(waitable_hooks_s*hooks)
+{
+      if (!hooks || hooks->event_bridges_.empty())
+            return;
+      std::vector<event_bridge_s*>bridges = hooks->event_bridges_;
+      for (event_bridge_s*bridge : bridges) {
+            if (!bridge->target || !bridge->target->fun)
+                  continue;
+            vvp_vector4_t value;
+            if (!run_event_bridge_recipe_(bridge, value))
+                  continue;
+            if (value.size() < 1 || value.value(0) != BIT4_1)
+                  continue;
+            vvp_send_vec4(vvp_net_ptr_t(bridge->target, 0),
+                          vvp_vector4_t(1, BIT4_X), 0);
+      }
 }
 
 static bool event_expr_source_occurrence_(vthread_t thr)

@@ -521,7 +521,8 @@ extern void functor_ref_lookup(vvp_net_t**ref, char*lab, bool track_input = fals
  * The cptr2 flag tells the lookup to write the code pointer into the
  * cptr2 member of the code, instead of the cptr member.
  */
-extern void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2);
+extern void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2,
+                              bool required = false);
 extern void compile_vpi_param_expr(char*param, unsigned argc,
 				   vpiHandle*argv);
 extern void compile_vpi_force_conn(char*label, uint64_t stmt_id,
@@ -538,6 +539,24 @@ extern void compile_vpi_defparam(char*param, long file_idx, long lineno,
 extern void compile_vpi_contassign(char*label, long flags, long str0,
 				   long str1, long file_idx, long lineno,
 				   char*driver, unsigned argc, vpiHandle*argv);
+extern void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
+				   unsigned argc, struct symb_s*argv);
+extern void compile_vpi_alias_index(char*label, char*parent, int64_t index,
+                                    uint64_t prefix = 0, char*spelling = nullptr);
+extern void compile_vpi_alias_member(char*label, char*parent, char*member,
+                                     uint64_t offset, uint64_t width,
+                                     uint64_t is_signed,
+                                     std::vector<std::pair<int,int> >*dims);
+extern void compile_vpi_alias_source(char*label, char*leaf, char*parent,
+                                     uint64_t width, uint64_t is_signed);
+extern void compile_vpi_alias_expr(char*label, uint64_t type, uint64_t op_type,
+                                   uint64_t width, char*kind, char*thunk,
+                                   char*decompile, const struct argv_s&args);
+extern void compile_vpi_alias_expr_lazy_(char*label, uint64_t type,
+                                         uint64_t op_type, uint64_t width,
+                                         char*kind, char*thunk, char*decompile,
+                                         unsigned argc, vpiHandle*argv);
+extern void compile_link_vpi_aliases();
 extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 				   unsigned argc, vpiHandle*argv);
 
@@ -545,6 +564,13 @@ extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 extern void compile_vpi_expr(char*label, long type, long op_type, long width,
 			     char*kind, char*thunk, char*decompile,
 			     unsigned argc, vpiHandle*argv);
+extern void compile_vpi_func_ref(char*label, char kind,
+				 unsigned vec4_stack, unsigned real_stack,
+				 unsigned string_stack, unsigned object_stack);
+extern bool vpip_vpi_func_ref_valid(vpiHandle handle, char kind,
+				    unsigned vec4_stack, unsigned real_stack,
+				    unsigned string_stack,
+				    unsigned object_stack);
 extern void compile_vpi_pla_output(char*label, uint64_t width, char*thunk);
 extern void compile_vpi_pla_input(char*label, uint64_t width, char*thunk,
 				 char*memory_probe, char*input_probe);
@@ -581,7 +607,8 @@ extern void compile_var2_array(char*label, char*name,
 			      int msb, int lsb, bool signed_flag,
 			      int storage_flag);
 extern void compile_real_array(char*label, char*name,
-			       int last, int first, int storage_flag);
+			       int last, int first, int storage_flag,
+			       bool shortreal = false);
 extern void compile_string_array(char*label, char*name,
 				 int last, int first, int storage_flag);
 extern void compile_object_array(char*label, char*name,
@@ -651,6 +678,7 @@ extern void compile_event(char*label, char*type,
 			  unsigned argc, struct symb_s*argv);
 extern void compile_event_order(char*label, unsigned argc,
 				struct symb_s*argv);
+extern void compile_event_order_dynamic(char*label, unsigned nevents);
 extern void compile_named_event(char*label, char*type, int lifetime_flag=0,
 				bool local_flag=false);
 extern void compile_named_event_array(char*label, char*name,
@@ -729,6 +757,8 @@ extern void compile_seq_decl(char*name);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);
+extern void compile_vpi_process(long type, long subtype, uint64_t root,
+				bool has_root);
 extern void compile_vpi_class_defn(char*label, uint64_t is_virtual);
 extern void compile_vpi_class_method(char*name, uint64_t is_task,
 				     uint64_t is_static);
@@ -750,13 +780,14 @@ extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
 				     vpiHandle expr);
+extern void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*
  * The parser uses this function to declare a thread. The start_sym is
  * the start instruction, and must already be defined.
  */
-extern void compile_thread(char*start_sym, char*flag, char*flag2);
+extern void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3);
 
 /*
  * This function is called to create a var vector with the given name.

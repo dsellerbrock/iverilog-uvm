@@ -1200,6 +1200,13 @@ NetNet* NetEConcat::synthesize(Design*des, NetScope*scope, NetExpr*root)
 
 NetNet *NetEArrayPattern::synthesize(Design *des, NetScope *scope, NetExpr *root)
 {
+      if (condition_) {
+	    cerr << get_fileline() << ": sorry: a conditional array pattern "
+		 << "cannot be synthesized onto a net." << endl;
+	    des->errors += 1;
+	    return nullptr;
+      }
+
       const netsarray_t *array_type = dynamic_cast<const netsarray_t *>(net_type());
       if (!array_type) {
 	      /* A structure-valued net (user-defined nettype over an unpacked

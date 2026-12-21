@@ -43,7 +43,8 @@ void stream_elem_type_text(ivl_type_t element_type, char*buf, size_t bufsz)
 
       switch (type) {
 	  case IVL_VT_REAL:
-	    snprintf(buf, bufsz, "r");
+	    snprintf(buf, bufsz, "%s",
+	             ivl_type_is_shortreal(element_type) ? "f" : "r");
 	    break;
 	  case IVL_VT_STRING:
 	    snprintf(buf, bufsz, "S");
@@ -239,8 +240,9 @@ void darray_new(ivl_type_t element_type, unsigned size_reg)
 
       switch (type) {
 	  case IVL_VT_REAL:
-	    fprintf(vvp_out, "    %%new/darray %u, \"r\";\n",
-	                     size_reg);
+	    fprintf(vvp_out, "    %%new/darray %u, \"%s\";\n",
+	                     size_reg,
+	                     ivl_type_is_shortreal(element_type) ? "f" : "r");
 	    break;
 
 	  case IVL_VT_STRING:
@@ -947,7 +949,8 @@ static void container_element_enc_(ivl_type_t etype, char*enc, size_t enc_len)
       }
       switch (ivl_type_base(etype)) {
 	  case IVL_VT_REAL:
-	    snprintf(enc, enc_len, "r");
+	    snprintf(enc, enc_len, "%s",
+	             ivl_type_is_shortreal(etype) ? "f" : "r");
 	    break;
 	  case IVL_VT_STRING:
 	    snprintf(enc, enc_len, "S");
@@ -1315,12 +1318,14 @@ static int eval_object_array(ivl_expr_t expr)
 	   operand would clobber the array pointer. See %load/arr/dar. */
       {
 	    ivl_variable_type_t dt = ivl_signal_data_type(sig);
+	    ivl_type_t net_type = ivl_signal_net_type(sig);
 	    unsigned wid = ivl_signal_width(sig);
 	    unsigned kind;
 
 	    switch (dt) {
 		case IVL_VT_REAL:
-		  kind = 0;                     /* ARRDAR_REAL */
+		  kind = (net_type && ivl_type_is_shortreal(net_type))
+		       ? VVP_ARRDAR_SHORTREAL : 0; /* ARRDAR_REAL */
 		  break;
 		case IVL_VT_STRING:
 		  kind = VVP_ARRDAR_STRING;
@@ -4190,7 +4195,7 @@ static int eval_object_sfunc(ivl_expr_t expr)
 			   sgn, type_enc, iter_wid);
 		  result_enc = elem_enc_buf;
 	    } else if (bt == IVL_VT_REAL) {
-		  result_enc = "r";
+		  result_enc = ivl_type_is_shortreal(iter_type) ? "f" : "r";
 	    } else if (bt == IVL_VT_STRING) {
 		  result_enc = "S";
 	    } else if (bt == IVL_VT_CLASS || bt == IVL_VT_DARRAY
@@ -4883,7 +4888,7 @@ static int eval_object_container_pattern_(ivl_expr_t expr,
 }
 
 /* Handle IVL_EX_ARRAY_PATTERN in object context. */
-static int eval_object_array_pattern(ivl_expr_t expr)
+static int eval_object_array_pattern_plain_(ivl_expr_t expr)
 {
       static int warned_pattern_fallback = 0;
       unsigned nparm = ivl_expr_parms(expr);
@@ -4915,6 +4920,42 @@ static int eval_object_array_pattern(ivl_expr_t expr)
 	    warned_pattern_fallback = 1;
       }
       return draw_eval_object(ivl_expr_parm(expr, 0));
+}
+
+static int eval_object_array_pattern(ivl_expr_t expr)
+{
+      if (!expr || ivl_expr_type(expr) != IVL_EX_ARRAY_PATTERN
+	  || ivl_expr_condition(expr) == 0)
+	    return eval_object_array_pattern_plain_(expr);
+
+      unsigned lab_false = local_count++;
+      unsigned lab_true = local_count++;
+      unsigned lab_out = local_count++;
+      int use_flag = draw_eval_condition(ivl_expr_condition(expr));
+      if (use_flag < 8) {
+	    int tmp_flag = allocate_flag();
+	    assert(tmp_flag >= 8);
+	    fprintf(vvp_out, "    %%flag_mov %d, %d; preserve object pattern condition\n",
+		    tmp_flag, use_flag);
+	    use_flag = tmp_flag;
+      }
+
+      fprintf(vvp_out, "    %%jmp/0 T_%u.%u, %d; object pattern false branch\n",
+	      thread_count, lab_false, use_flag);
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, %d; object pattern true branch\n",
+	      thread_count, lab_true, use_flag);
+      int errors = eval_object_array_pattern_plain_(expr);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_false);
+      errors += eval_object_array_pattern_plain_(
+	    ivl_expr_false_pattern(expr));
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_out);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_true);
+      errors += eval_object_array_pattern_plain_(
+	    ivl_expr_true_pattern(expr));
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_out);
+      clr_flag(use_flag);
+      return errors;
 }
 
 static int eval_object_unary(ivl_expr_t ex)

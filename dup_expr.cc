@@ -42,6 +42,12 @@ NetEArrayPattern*NetEArrayPattern::dup_expr() const
 
       NetEArrayPattern*res = new NetEArrayPattern(net_type(), tmp);
       res->union_active_member(union_active_member());
+      if (condition_) {
+	    NetExpr*cond = condition_->dup_expr();
+	    NetEArrayPattern*true_pattern = true_pattern_->dup_expr();
+	    NetEArrayPattern*false_pattern = false_pattern_->dup_expr();
+	    res->set_conditional(cond, true_pattern, false_pattern);
+      }
       res->set_line(*this);
       return res;
 }
@@ -223,14 +229,20 @@ NetELast* NetELast::dup_expr() const
 
 NetENetenum* NetENetenum::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetENetenum*tmp = new NetENetenum(netenum_);
+      ivl_assert(*this, tmp);
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetENew* NetENew::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetExpr*size = size_ ? size_->dup_expr() : 0;
+      NetExpr*init_val = init_val_ ? init_val_->dup_expr() : 0;
+      NetENew*tmp = new NetENew(net_type(), size, init_val);
+      ivl_assert(*this, tmp);
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetENull* NetENull::dup_expr() const
@@ -295,6 +307,8 @@ NetESelect* NetESelect::dup_expr() const
       if (source_select_)
 	    tmp->set_source_select(source_select_->dup_expr(),
 				   source_select_is_bit_);
+      if (explicit_cast_)
+	    tmp->set_explicit_cast();
       tmp->cast_signed(has_sign());
       tmp->set_line(*this);
       tmp->inherit_deferred_type_parameter_stub(*this);
@@ -306,6 +320,7 @@ NetESFunc* NetESFunc::dup_expr() const
       NetESFunc*tmp = new NetESFunc(name_, type_, expr_width(), nparms(),
 				   is_overridden_);
       ivl_assert(*this, tmp);
+      tmp->vpi_source_id_ = vpi_source_id_;
 	/* The scalar constructor preserves override metadata. Restore the
 	 * separately carried aggregate/container result type as well. */
       if (net_type())
@@ -347,8 +362,12 @@ NetEAssignExpr* NetEAssignExpr::dup_expr() const
 
 NetEShallowCopy* NetEShallowCopy::dup_expr() const
 {
-      ivl_assert(*this, 0);
-      return 0;
+      NetEShallowCopy*tmp = new NetEShallowCopy(arg1_->dup_expr(),
+						arg2_->dup_expr());
+      ivl_assert(*this, tmp);
+      tmp->set_net_type(net_type());
+      tmp->set_line(*this);
+      return tmp;
 }
 
 NetESignal* NetESignal::dup_expr() const

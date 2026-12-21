@@ -1,0 +1,19 @@
+{
+  "type": "normal",
+  "source": "issue4533_wait_order_event_formal_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4533_wait_order_event_formal"
+  ],
+  "output-contains": [
+    "ok 1 t=4",
+    "fail 2 t=7",
+    "mixed ok t=12",
+    "auto fail 3 t=15",
+    "auto ok 1 t=16",
+    "auto ok 2 t=18",
+    "single ok t=18",
+    "PASSED"
+  ]
+}

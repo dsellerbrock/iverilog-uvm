@@ -129,6 +129,7 @@ extern void note_signal_vartype(ivl_signal_t sig, const char*suffix);
 extern void note_net_signal_vartype(ivl_signal_t sig, const char*suffix);
 extern void note_property_vartype(ivl_type_t classtype, unsigned idx);
 extern ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width);
+extern ivl_type_t note_cast_expr_vartype(ivl_type_t type, unsigned width);
 extern void emit_vartypes(void);
 extern int enumeration_is_drawn(ivl_enumtype_t enumtype);
 
@@ -1046,11 +1047,11 @@ static inline void emit_assoc_index_type_(ivl_type_t type)
 	      ivl_type_signed(index_type) ? 's' : 'u');
 }
 
-/* Formatting metadata for scalar values of a class's integral-key map. */
-static inline char assoc_property_value_kind_(ivl_type_t type)
+/* Formatting metadata for scalar values of a class map. The layout
+ * records the value kind and signedness even when the key is a string,
+ * so %p renders nested class-map leaves with their declared type. */
+static inline char assoc_layout_value_kind_(ivl_type_t type)
 {
-      if (!integral_assoc_index_type_(type))
-            return 0;
       ivl_type_t value = ivl_type_element(type);
       if (!value || type_is_fixed_uarray_property_(value)
           || ivl_type_is_chandle(value) || ivl_type_is_tagged_union(value))
@@ -1058,11 +1059,19 @@ static inline char assoc_property_value_kind_(ivl_type_t type)
       switch (ivl_type_base(value)) {
         case IVL_VT_BOOL:   return 'b';
         case IVL_VT_LOGIC:  return 'v';
-        case IVL_VT_REAL:   return 'r';
+        case IVL_VT_REAL:   return ivl_type_is_shortreal(value) ? 'f' : 'r';
         case IVL_VT_STRING: return 'S';
         case IVL_VT_CLASS:  return ivl_type_is_interface(value) ? 0 : 'o';
         default: return 0;
       }
+}
+
+/* Formatting metadata for scalar values of a class's integral-key map. */
+static inline char assoc_property_value_kind_(ivl_type_t type)
+{
+      if (!integral_assoc_index_type_(type))
+            return 0;
+      return assoc_layout_value_kind_(type);
 }
 
 static inline ivl_type_t assoc_property_packed_leaf_(ivl_type_t type)
@@ -1103,13 +1112,21 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
 /* Emit the strict recursive container-layout suffix understood by new VVP.
  * Q0 means a known-unbounded queue; D and A carry no bound. An associative
  * array of one-dimensional fixed arrays ends in F<left>:<right>:<leaf>.
- * The leaf is b<width>, v<width>, or o, r, s for two-state, four-state,
- * object, real, or string elements. P<width> records the packed typespec's
- * storage width.
+ * The leaf is b<width>, v<width>, or o, r, f, s for two-state, four-state,
+ * object, real, shortreal, or string elements. P<width> records the packed
+ * typespec's storage width.
  * An A layer can append its integral index width and signedness, and
  * the element kind and signedness: a class property does so on the outer
  * layer, and a nested A layer (an associative element of a queue or
  * dynamic array) does so on its own layer. */
+static inline bool container_direct_shortreal_(ivl_type_t type)
+{
+      ivl_type_t elem = type ? ivl_type_element(type) : 0;
+      return elem && ivl_type_base(elem) == IVL_VT_REAL
+            && ivl_type_is_shortreal(elem)
+            && !type_is_fixed_uarray_property_(elem);
+}
+
 static inline void emit_container_layout_suffix_(ivl_type_t type,
                                                  int class_property)
 {
@@ -1129,7 +1146,8 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                         const char kind = !last ? 'o'
                               : leaf_base == IVL_VT_BOOL ? 'b'
                               : leaf_base == IVL_VT_LOGIC ? 'v'
-                              : leaf_base == IVL_VT_REAL ? 'r'
+                              : leaf_base == IVL_VT_REAL
+                                    ? (ivl_type_is_shortreal(leaf) ? 'f' : 'r')
                               : leaf_base == IVL_VT_STRING ? 's' : 'o';
                         fprintf(vvp_out, "%cF%d:%d:%c",
                                 (emitted || dim) ? ',' : '!',
@@ -1146,6 +1164,8 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             fputc(emitted ? ',' : '!', vvp_out);
             if (base == IVL_VT_DARRAY) {
                   fputc('D', vvp_out);
+                  if (container_direct_shortreal_(cur))
+                        fputc('f', vvp_out);
             } else if (ivl_type_queue_assoc_compat(cur)) {
                   fputc('A', vvp_out);
                   /* An associative layer nested inside a queue/darray chain
@@ -1156,14 +1176,20 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                    * outer associative declaration keeps its index record from
                    * the operand text instead. */
                   const char kind = (class_property && cur == type) || emitted
-                        ? assoc_property_value_kind_(cur) : 0;
+                        ? assoc_layout_value_kind_(cur) : 0;
                   if (kind) {
                         ivl_type_t key = integral_assoc_index_type_(cur);
                         ivl_type_t value = ivl_type_element(cur);
-                        fprintf(vvp_out, "%u%c%c", ivl_type_packed_width(key),
-                                ivl_type_signed(key) ? 's' : 'u', kind);
+                        if (key)
+                              fprintf(vvp_out, "%u%c%c",
+                                      ivl_type_packed_width(key),
+                                      ivl_type_signed(key) ? 's' : 'u', kind);
+                        else
+                              fputc(kind, vvp_out);
                         if (kind == 'b' || kind == 'v')
                               fputc(ivl_type_signed(value) ? 's' : 'u', vvp_out);
+                  } else if (container_direct_shortreal_(cur)) {
+                        fputc('f', vvp_out);
                   }
             } else {
                   fprintf(vvp_out, "Q%" PRIu64,
@@ -1177,6 +1203,8 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
                           || ivl_type_base(elem) == IVL_VT_LOGIC)
                       && ivl_type_signed(elem))
                         fputc('s', vvp_out);
+                  if (container_direct_shortreal_(cur))
+                        fputc('f', vvp_out);
             }
             emitted = 1;
             after_darray = base == IVL_VT_DARRAY;
@@ -1477,6 +1505,7 @@ static inline int emit_property_queue_last_index_(ivl_expr_t expr,
 #define VVP_ARRDAR_STRING          (1u << 12)
 #define VVP_ARRDAR_QUEUE           (1u << 13)
 #define VVP_ARRDAR_COPY            (1u << 30)
+#define VVP_ARRDAR_SHORTREAL       (1u << 31)
 
 extern int uarray_container_kind_(ivl_signal_t sig, unsigned*kind_out,
 				  const char*file, unsigned lineno);

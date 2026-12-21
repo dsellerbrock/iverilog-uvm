@@ -46,11 +46,13 @@ using namespace std;
 NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 					 bool bidirectional_flag,
 					 bool var_allowed_in_sv,
-					 bool pass_switch_flag) const
+					 bool pass_switch_flag,
+                                         net_alias_operand_t*alias) const
 {
       ivl_assert(*this, scope);
 
       std::vector<NetNet*> nets(parms_.size());
+      unsigned source_errors = des->errors;
       unsigned width = 0;
       unsigned errors = 0;
 
@@ -63,6 +65,7 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
       }
 
 	/* Elaborate the operands of the concatenation. */
+      if (alias) alias->children.resize(nets.size());
       for (unsigned idx = 0 ;  idx < nets.size() ;  idx += 1) {
 
 	    if (debug_elaborate) {
@@ -82,6 +85,9 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 		  if (pass_switch_flag)
 			nets[idx] = parms_[idx]->elaborate_pass_net(des, scope,
 			                                            var_allowed_in_sv);
+		  else if (alias)
+			nets[idx] = parms_[idx]->elaborate_bi_net(des, scope,
+					  var_allowed_in_sv, &alias->children[idx]);
 		  else
 			nets[idx] = parms_[idx]->elaborate_bi_net(des, scope,
 			                                          var_allowed_in_sv);
@@ -111,6 +117,24 @@ NetNet* PEConcat::elaborate_lnet_common_(Design*des, NetScope*scope,
 	   operands, and connect it up. Scan the operands of the
 	   concat operator from most significant to least significant,
 	   which is the order they are given in the concat list. */
+
+      if (alias && source_errors == des->errors && !nets.empty()) {
+	    bool described = true;
+	    for (const auto& child : alias->children)
+		  if (!child.value) { described = false; break; }
+	    if (described) {
+		  std::unique_ptr<NetEConcat> value(new NetEConcat(
+				nets.size(), 1, nets[0]->data_type()));
+		  value->set_line(*this);
+		  for (unsigned idx = 0; idx < nets.size(); ++idx)
+			value->set(idx, alias->children[idx].value.release());
+		  alias->value = std::move(value);
+		  alias->net = nullptr;
+		  alias->selects.clear();
+		  alias->unpacked_parent.clear();
+		  alias->is_pattern = lvalue_pattern_;
+	    }
+      }
 
       const netvector_t*tmp2_vec = new netvector_t(nets[0]->data_type(),width-1,0);
       NetNet*osig = new NetNet(scope, scope->local_symbol(),
@@ -178,9 +202,19 @@ NetNet* PEConcat::elaborate_lnet(Design*des, NetScope*scope,
 }
 
 NetNet* PEConcat::elaborate_bi_net(Design*des, NetScope*scope,
-                                   bool var_allowed_in_sv) const
+                                   bool var_allowed_in_sv,
+                                   net_alias_operand_t*alias) const
 {
-      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv);
+      if (alias) {
+	    alias->net = nullptr;
+	    alias->value.reset();
+	    alias->selects.clear();
+	    alias->unpacked_parent.clear();
+	    alias->children.clear();
+	    alias->is_pattern = false;
+      }
+      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv,
+                                    false, alias);
 }
 
 NetNet* PEConcat::elaborate_pass_net(Design*des, NetScope*scope,
@@ -567,12 +601,69 @@ bool check_unresolved_net_driver(Design*des, const LineInfo&loc,
  * nets. There is very little that is different between the two cases,
  * so most of the work for both is done here.
  */
+/* Preserve the declared constant selector coordinates for alias metadata.
+   Unsupported or non-constant selectors simply omit the metadata. */
+static bool alias_selects_(Design*des, NetScope*scope,
+                           const list<index_component_t>&indices,
+                           vector<ivl_alias_select_t>&out)
+{
+      for (const auto&idx : indices) {
+            ivl_alias_select_t sel = {};
+            switch (idx.sel) {
+                case index_component_t::SEL_BIT:
+                  sel.type = IVL_ALIAS_INDEX;
+                  break;
+                case index_component_t::SEL_PART:
+                  sel.type = IVL_ALIAS_PART;
+                  break;
+                case index_component_t::SEL_IDX_UP:
+                  sel.type = IVL_ALIAS_INDEXED_UP;
+                  break;
+                case index_component_t::SEL_IDX_DO:
+                  sel.type = IVL_ALIAS_INDEXED_DOWN;
+                  break;
+                default:
+                  return false;
+            }
+            if (!idx.msb) return false;
+            std::unique_ptr<NetExpr> first(elab_and_eval(des, scope, idx.msb,
+                                                         -1, true));
+            const NetEConst*left = dynamic_cast<const NetEConst*>(first.get());
+            if (!left || !left->value().is_defined()) return false;
+            sel.first = left->value().as_long();
+            if (sel.type != IVL_ALIAS_INDEX) {
+                  if (!idx.lsb) return false;
+                  std::unique_ptr<NetExpr> second(elab_and_eval(
+                        des, scope, idx.lsb, -1, true));
+                  const NetEConst*right =
+                        dynamic_cast<const NetEConst*>(second.get());
+                  if (!right || !right->value().is_defined()) return false;
+                  sel.second = right->value().as_long();
+            }
+            out.push_back(sel);
+      }
+      return true;
+}
+
 NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 					bool bidirectional_flag,
 					bool var_allowed_in_sv,
-					bool pass_switch_flag) const
+					bool pass_switch_flag,
+					net_alias_operand_t*alias) const
 {
       ivl_assert(*this, scope);
+      if (alias) {
+	    alias->net = nullptr;
+	    alias->value.reset();
+	    alias->selects.clear();
+	    alias->unpacked_parent.clear();
+	    alias->children.clear();
+	    alias->is_pattern = false;
+      }
+      unsigned source_errors = des->errors;
+      std::vector<ivl_alias_select_t> alias_members;
+      std::vector<ivl_alias_select_t> alias_unpacked_members;
+      std::string alias_unpacked_parent;
 
       symbol_search_results sr;
       symbol_search(this, des, scope, path_, lexical_pos_, &sr);
@@ -606,6 +697,7 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    NetNet*member_parent = sig;
 	    NetNet*selected_member = nullptr;
 	    bool supported_path = true;
+	    std::vector<ivl_alias_select_t> unpacked_members;
 	    size_t idx = 0;
 	    for (pform_name_t::iterator cur = member_path.begin();
 		 cur != member_path.end(); ++cur, ++idx) {
@@ -626,6 +718,13 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 			supported_path = false;
 			break;
 		  }
+		  const netstruct_t::member_t&member_desc =
+			parent_type->members()[member_idx];
+		  ivl_alias_select_t unpacked_member = {};
+		  unpacked_member.type = IVL_ALIAS_UNPACKED_MEMBER;
+		  unpacked_member.member = member_desc.name.str();
+		  unpacked_member.member_type = member_desc.net_type;
+		  unpacked_members.push_back(unpacked_member);
 		  bool last = idx + 1 == member_path.size();
 		  if (!last) {
 			if (!component.index.empty()
@@ -649,6 +748,10 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 		       << "built-in unpacked-struct net is not yet supported." << endl;
 		  des->errors += 1;
 		  return nullptr;
+	    }
+	    if (alias) {
+		  alias_unpacked_parent = sig->name().str();
+		  alias_unpacked_members = std::move(unpacked_members);
 	    }
 	    sig = selected_member;
 	    member_path.clear();
@@ -906,6 +1009,15 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 
 		  member_off += tmp_off;
 		  member_width = member->net_type->packed_width();
+		  if (alias) {
+			ivl_alias_select_t alias_member = {};
+			alias_member.type = IVL_ALIAS_MEMBER;
+			alias_member.first = static_cast<long>(tmp_off);
+			alias_member.second = static_cast<long>(member_width);
+			alias_member.member = member_name.str();
+			alias_member.member_type = member->net_type;
+			alias_members.push_back(alias_member);
+		  }
 		    // Remember what was selected. The branches below may
 		    // narrow this further (an index into a packed-array
 		    // member, a nested struct); the width guard at the
@@ -1491,7 +1603,66 @@ NetNet* PEIdent::elaborate_lnet_common_(Design*des, NetScope*scope,
 	    }
       }
 
-      /* A net declaration delay is a boundary after the declared net's
+      /* Keep the declared whole net for alias statement metadata before the
+	   delayed-net substitution below replaces it with the raw driver. */
+      if (alias && source_errors == des->errors) {
+	    bool have = false;
+	    bool selectors_ok = true;
+	    std::vector<ivl_alias_select_t> selects;
+	    const name_component_t&sel_tail = path_tail;
+	    if (!alias_unpacked_members.empty()) {
+		  selects = alias_unpacked_members;
+		  selectors_ok = alias_selects_(des, scope, sel_tail.index, selects);
+		  if (selectors_ok) have = true;
+	    } else if (member_path.empty() && sel_tail.index.empty()) {
+		  if (sig->unpacked_dimensions() == 0 && !explicit_vector_select)
+			have = true;
+	    } else if (member_path.empty()) {
+		  selectors_ok = alias_selects_(des, scope, sel_tail.index, selects);
+		  if (selectors_ok) {
+			if (sig->unpacked_dimensions() > 0) {
+			      size_t nsel = sel_tail.index.size();
+			      if (widx_flag && widx >= 0
+				  && (nsel >= sig->unpacked_dimensions()
+				      || (unpacked_slice_flag && unpacked_slice_count == 1)))
+				have = true;
+			} else {
+			      have = true;
+			}
+		  }
+	    } else {
+		  if (!base_path.empty())
+			selectors_ok = alias_selects_(des, scope,
+						  base_path.back().index, selects);
+		  size_t member_idx = 0;
+		  for (const auto& member : member_path) {
+			if (!selectors_ok || member_idx >= alias_members.size()) {
+			      selectors_ok = false;
+			      break;
+			}
+			selects.push_back(alias_members[member_idx++]);
+			if (!alias_selects_(des, scope, member.index, selects))
+			      selectors_ok = false;
+		  }
+		  if (member_idx != alias_members.size()) selectors_ok = false;
+		  if (selectors_ok) have = true;
+	    }
+	    if (have && selectors_ok && source_errors == des->errors) {
+		  NetExpr*value = sig->unpacked_dimensions()
+			? new NetESignal(sig, new NetEConst(verinum(widx)))
+			: new NetESignal(sig);
+		  if (explicit_vector_select)
+			value = new NetESelect(value,
+				new NetEConst(verinum(lidx)), subnet_wid);
+		  value->set_line(*this);
+		  alias->net = sig;
+		  alias->value.reset(value);
+		  alias->selects = std::move(selects);
+		  alias->unpacked_parent = std::move(alias_unpacked_parent);
+	    }
+      }
+
+	/* A net declaration delay is a boundary after the declared net's
        * drivers resolve. All structural l-values therefore drive the hidden
        * raw net, while expression reads continue to find the declared,
        * delayed NetNet through the scope symbol table. */
@@ -1603,9 +1774,11 @@ NetNet* PEIdent::elaborate_lnet(Design*des, NetScope*scope,
 }
 
 NetNet* PEIdent::elaborate_bi_net(Design*des, NetScope*scope,
-                                  bool var_allowed_in_sv) const
+                                  bool var_allowed_in_sv,
+                                  net_alias_operand_t*alias) const
 {
-      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv);
+      return elaborate_lnet_common_(des, scope, true, var_allowed_in_sv,
+				    false, alias);
 }
 
 NetNet* PEIdent::elaborate_pass_net(Design*des, NetScope*scope,

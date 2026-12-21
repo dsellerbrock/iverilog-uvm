@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue3832_procedural_array_conditional_dead_fail_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3832_procedural_array_conditional_dead_fail"
+  ],
+  "gold": "issue3832_procedural_array_conditional_dead_fail"
+}

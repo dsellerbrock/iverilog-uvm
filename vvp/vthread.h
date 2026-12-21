@@ -40,6 +40,9 @@
 typedef struct vthread_s* vthread_t;
 typedef struct vvp_code_s*vvp_code_t;
 class __vpiScope;
+struct waitable_hooks_s;
+struct event_bridge_s;
+extern void vvp_run_event_bridges(waitable_hooks_s*hooks);
 
 /* Static virtual-interface function argument staging. Object signal functors
  * use these hooks because queue/darray mutation opcodes can reach the functor
@@ -70,6 +73,7 @@ typedef void (*vthread_resource_cancel_t)(void*owner, vthread_t thr);
  * scheduled.
  */
 extern vthread_t vthread_new(vvp_code_t sa, __vpiScope*scope);
+extern vthread_t vthread_new_source_process(vvp_code_t sa, __vpiScope*scope);
 
 /* Apply the optional numeric DV root seed before any root thread exists. */
 extern bool vthread_init_design_root_seed(void);

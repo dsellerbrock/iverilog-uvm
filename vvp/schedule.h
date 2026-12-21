@@ -82,7 +82,8 @@ extern void schedule_assign_vector(vvp_net_ptr_t ptr,
 				   unsigned base, unsigned vwid,
 				   const vvp_vector4_t&val,
 				   vvp_time64_t  delay,
-				   bool reactive =false, uint64_t order = 0);
+				   bool reactive =false, uint64_t order = 0,
+				   vvp_context_t context = 0);
 
 extern void schedule_assign_real_handle(class __vpiHandle*handle, double val,
                                         vvp_time64_t delay, bool reactive,

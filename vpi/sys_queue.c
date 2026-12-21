@@ -499,6 +499,7 @@ static unsigned is_32_or_smaller_obj(vpiHandle obj)
 	case vpiIntVar:
 	case vpiMemoryWord:
 	case vpiNet:
+	case vpiBitSelect:
 	case vpiPartSelect:
 	case vpiIndexedPartSelect:
 	case vpiReg:
@@ -522,6 +523,7 @@ static void check_var_arg_32(vpiHandle arg, vpiHandle callh,
 
       switch (vpi_get(vpiType, arg)) {
 	case vpiMemoryWord:
+	case vpiBitSelect:
 	case vpiPartSelect:
 	case vpiIndexedPartSelect:
 	case vpiBitVar:
@@ -557,6 +559,7 @@ static void check_var_arg_large(vpiHandle arg, vpiHandle callh,
 
       switch (vpi_get(vpiType, arg)) {
 	case vpiMemoryWord:
+	case vpiBitSelect:
 	case vpiPartSelect:
 	case vpiIndexedPartSelect:
 	case vpiBitVar:

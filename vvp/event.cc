@@ -468,8 +468,21 @@ static vvp_context_t recover_automatic_event_context_(vvp_context_t context,
       return resolved;
 }
 
+void waitable_hooks_s::add_event_bridge(vvp_net_t*target,
+					vvp_code_t recipe,
+					__vpiScope*scope)
+{
+      for (event_bridge_s*cur : event_bridges_)
+            if (cur->target == target && cur->recipe == recipe
+		&& cur->scope == scope)
+                  return;
+      event_bridges_.push_back(new event_bridge_s(target, recipe, scope));
+}
+
 void waitable_hooks_s::run_waiting_threads_(vthread_t&threads)
 {
+      vvp_run_event_bridges(this);
+
 	// Run the non-blocking event controls.
       last = &event_ctls;
       for (evctl*cur = event_ctls; cur != 0;) {
@@ -2089,6 +2102,15 @@ void vvp_fun_wait_order::unregister_observers_()
 	    return;
       for (vvp_named_event*event : sources_)
 	    event->remove_wait_order_observer(this);
+      sources_.clear();
+      if (sources_bound_) {
+	    for (vvp_net_t*net : events_) {
+		  vvp_named_event*event = net && net->fun
+			? dynamic_cast<vvp_named_event*>(net->fun) : 0;
+		  if (event)
+			sources_.insert(event);
+	    }
+      }
       registered_ = false;
 }
 
@@ -2102,33 +2124,78 @@ bool vvp_fun_wait_order::arm(vthread_t thread, vvp_code_t success,
 	    immediate = failure;
 	    return true;
 	  }
-	  vvp_context_t context = vthread_get_wt_context();
-	  uint64_t context_generation = vthread_context_generation(context);
-	  vvp_named_event*first = dynamic_cast<vvp_named_event*>(events_[0]->fun);
-	  bool first_seen = first->triggered_now();
-	  if (first_seen && events_.size() == 1) {
+      std::vector<dynamic_event_s> dynamic_events;
+      for (vvp_net_t*net : events_) {
+	    vvp_named_event*event = net && net->fun
+		  ? dynamic_cast<vvp_named_event*>(net->fun) : nullptr;
+	    assert(event);
+	    dynamic_events.push_back({event, nullptr});
+      }
+      return arm_dynamic(thread, success, failure, dynamic_events, immediate);
+}
+
+bool vvp_fun_wait_order::arm_dynamic(vthread_t thread, vvp_code_t success,
+				     vvp_code_t failure,
+				     const std::vector<dynamic_event_s>&events,
+				     vvp_code_t&immediate)
+{
+	  if (events.empty()) {
+	    fprintf(stderr,
+		    "runtime error: wait_order operand is not a named event\n");
+	    immediate = failure;
+	    return true;
+      }
+      for (const dynamic_event_s&item : events) {
+	    if (!item.event) {
+		  fprintf(stderr,
+			  "runtime error: wait_order operand is not a named event\n");
+		  immediate = failure;
+		  return true;
+	    }
+      }
+      auto event_triggered_now = [](vvp_named_event*event, vvp_context_t ctx) {
+	    if (ctx) {
+		  if (vvp_named_event_aa*automatic_event =
+			  dynamic_cast<vvp_named_event_aa*>(event))
+			return automatic_event->triggered_now_at_context(ctx);
+	    }
+	    return event->triggered_now();
+      };
+
+      vvp_context_t context = vthread_get_wt_context();
+      uint64_t context_generation = vthread_context_generation(context);
+      bool first_seen = event_triggered_now(events[0].event, events[0].context);
+      if (first_seen && events.size() == 1) {
 	    immediate = success;
 	    return true;
       }
 
 	  /* Only the first listed event may use its persistent trigger state. */
-	  for (size_t idx = 1; idx < events_.size(); idx += 1) {
-	    vvp_named_event*event = dynamic_cast<vvp_named_event*>(events_[idx]->fun);
-	    if (event->triggered_now()) {
+      for (size_t idx = 1; idx < events.size(); idx += 1) {
+	    if (event_triggered_now(events[idx].event, events[idx].context)) {
 		  immediate = failure;
 		  return true;
 	    }
-	  }
+      }
 
       waiter_s waiter;
       waiter.thread = thread;
       waiter.next = first_seen ? 1 : 0;
       waiter.context = context;
-	  waiter.context_generation = context_generation;
+      waiter.context_generation = context_generation;
       waiter.success = success;
       waiter.failure = failure;
+      for (const dynamic_event_s&item : events) {
+	    waiter.events.push_back(item.event);
+	    waiter.event_contexts.push_back(item.context);
+	    waiter.event_generations.push_back(item.context
+		  ? vthread_context_generation(item.context) : 0);
+	    if (sources_.insert(item.event).second && registered_)
+		  item.event->add_wait_order_observer(this);
+      }
       waiters_.push_back(waiter);
-	  register_observers_();
+      if (!registered_)
+	    register_observers_();
       vthread_mark_resource_wait(thread, this, vvp_object_t(),
 				 &vvp_fun_wait_order::cancel_waiter_);
       return false;
@@ -2166,33 +2233,43 @@ void vvp_fun_wait_order::trigger(vvp_named_event*source,
       std::vector<ready_s>ready;
       for (std::vector<waiter_s>::iterator cur = waiters_.begin();
 	   cur != waiters_.end();) {
-	    if (context && (cur->context != context
-			    || cur->context_generation != generation)) {
-		  ++cur;
-		  continue;
-	    }
+	    auto matches_at = [&](size_t idx) {
+		  if (cur->events[idx] != source)
+			return false;
+		  if (cur->event_contexts[idx]) {
+			return cur->event_contexts[idx] == context
+			      && cur->event_generations[idx] == generation;
+		  }
+		  /* Per-object and per-activation element nets are unique, so
+		     their identity already separates contexts. */
+		  if (dynamic_cast<vvp_named_event_dyn*>(source))
+			return true;
+		  if (context) {
+			return cur->context == context
+			      && cur->context_generation == generation;
+		  }
+		  return true;
+	    };
 
 	    bool complete = false;
 	    vvp_code_t pc = 0;
-	    vvp_named_event*expected =
-		  dynamic_cast<vvp_named_event*>(events_[cur->next]->fun);
-	    if (expected == source) {
+	    if (matches_at(cur->next)) {
 		  cur->next += 1;
-		  if (cur->next == events_.size()) {
+		  if (cur->next == cur->events.size()) {
 			pc = cur->success;
 			complete = true;
 		  }
 	    } else {
 		  bool repeated = false;
 		  for (size_t idx = 0; idx < cur->next; idx += 1) {
-			if (events_[idx]->fun == source) {
+			if (matches_at(idx)) {
 			      repeated = true;
 			      break;
 			}
 		  }
 		  for (size_t idx = cur->next + 1;
-		       !repeated && idx < events_.size(); idx += 1) {
-			if (events_[idx]->fun == source) {
+		       !repeated && idx < cur->events.size(); idx += 1) {
+			if (matches_at(idx)) {
 			      pc = cur->failure;
 			      complete = true;
 			      break;
@@ -2285,6 +2362,11 @@ vvp_named_event_sa::vvp_named_event_sa(__vpiHandle*h)
 
 vvp_named_event_sa::~vvp_named_event_sa()
 {
+      if (vvp_named_event_sa*owner = queue_owner_(alias_))
+            owner->alias_watchers_.erase(this);
+      for (vvp_named_event_sa*watcher : alias_watchers_)
+            if (watcher->alias_ == nullptr || queue_owner_(watcher->alias_) != this)
+                  watcher->alias_watchers_.erase(this);
       triggered_in_slot.erase(this);
       while (triggered_change_threads_)
             vthread_cancel_event_wait(triggered_change_threads_);
@@ -2311,8 +2393,12 @@ void vvp_named_event_sa::assign(vvp_net_t*dst, vvp_net_t*src)
 	    queue = src;
       if (dfun->queue(dst) == queue)
 	    return;
+      if (vvp_named_event_sa*old_owner = queue_owner_(dfun->alias_))
+            old_owner->alias_watchers_.erase(dfun);
       dfun->detached_ = queue == nullptr;
       dfun->alias_ = queue == dst ? nullptr : queue;
+      if (vvp_named_event_sa*new_owner = queue_owner_(dfun->alias_))
+            new_owner->alias_watchers_.insert(dfun);
       if (dfun->triggered_binding_source_)
 	    dfun->triggered_binding_source_->send_vec4(vvp_vector4_t(), nullptr);
 }
@@ -2450,6 +2536,10 @@ void vvp_named_event_sa::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&bit)
             vthread_schedule_event_waiters(triggered_change_threads_);
             notify_triggered_observers();
       }
+      std::vector<vvp_named_event_sa*> watchers(alias_watchers_.begin(),
+						 alias_watchers_.end());
+      for (vvp_named_event_sa*watcher : watchers)
+	    vvp_run_event_bridges(watcher);
       run_waiting_threads_(threads_);
       vvp_net_t*net = port.ptr();
       net->send_vec4(bit, 0);
@@ -2538,6 +2628,14 @@ bool vvp_named_event_aa::triggered_now(void) const
 {
       const named_event_aa_state_s*state = static_cast<const named_event_aa_state_s*>
             (vthread_get_rd_context_item_scoped(context_idx_, context_scope_));
+      return state && state->ever_triggered
+            && state->last_trigger_time == schedule_simtime();
+}
+
+bool vvp_named_event_aa::triggered_now_at_context(vvp_context_t context) const
+{
+      const named_event_aa_state_s*state = static_cast<const named_event_aa_state_s*>
+            (vvp_get_context_item(context, context_idx_));
       return state && state->ever_triggered
             && state->last_trigger_time == schedule_simtime();
 }
@@ -3609,6 +3707,17 @@ void compile_event_order(char*label, unsigned argc, struct symb_s*argv)
       for (unsigned idx = 0; idx < argc; idx += 1)
 	    functor_ref_lookup(&fun->event_ref(idx), argv[idx].text);
       free(argv);
+}
+
+void compile_event_order_dynamic(char*label, unsigned nevents)
+{
+      assert(nevents > 0);
+      vvp_net_t*net = new vvp_net_t;
+      vvp_fun_wait_order*fun = new vvp_fun_wait_order(0);
+      fun->set_dynamic_count(nevents);
+      net->fun = fun;
+      define_functor_symbol(label, net);
+      free(label);
 }
 
 /*

@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3837_array_word_driver_prefix.sv:57: $finish called at 3000 (1ps)

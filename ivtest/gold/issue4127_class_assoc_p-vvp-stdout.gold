@@ -1,0 +1,11 @@
+prop='{a:'{b:1, c:2}, "key with space":'{b:3}}
+sel='{b:1, c:2}
+expr='{a:'{b:1, c:2}, "key with space":'{b:3}}
+expr_signed='{a:'{b:-1}}
+signed='{a:'{b:-1}}
+signed_sel='{b:-1}
+unsigned='{a:'{b:4294967295}}
+handles='{a:'{live:'{x:7}, none:null}}
+empty='{}
+obj='{m:'{a:'{b:1, c:2}, "key with space":'{b:3}}, sm:'{a:'{b:-1}}, um:'{a:'{b:4294967295}}, handles:'{a:'{live:'{x:7}, none:null}}, live:'{x:7}, none:null, empty:'{}}
+sformat='{b:1, c:2}

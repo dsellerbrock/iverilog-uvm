@@ -612,13 +612,14 @@ static int signal_get(int code, vpiHandle ref)
 	      return vpi_get(vpiPacked, rfp->typespec);
 	    return rfp->get_vpi_type_code() == vpiPackedArrayVar;
 
-	  case vpiIndex: // This only works while we have a single index.
+	  case vpiIndex: // The rightmost index of a multidimensional array.
 	    if (rfp->is_interconnect && rfp->has_packed_index)
 		  return rfp->packed_index.get_value();
 	    if (rfp->is_netarray) {
 		  s_vpi_value vp;
 		  vp.format = vpiIntVal;
-		  vpi_get_value(rfp->id.index, &vp);
+		  vpi_get_value(vpip_net_word_index(rfp->within.parent,
+						    rfp->id.index), &vp);
 		  return vp.value.integer;
 	    } else {
 		  return vpiUndefined;
@@ -747,12 +748,12 @@ static char* signal_get_str(int code, vpiHandle ref)
 
       char *nm;
       const char *ixs;
+      std::string index_text;
       if (rfp->is_netarray) {
-	    nm = strdup(vpi_get_str(vpiName, rfp->vpi_handle(vpiParent)));
-	    s_vpi_value vp;
-	    vp.format = vpiDecStrVal;
-	    vpi_get_value(rfp->id.index, &vp);
-	    ixs = vp.value.str;  /* do I need to strdup() this? */
+	    nm = strdup(vpi_get_str(vpiName, rfp->within.parent));
+	    vpip_net_word_index(rfp->within.parent, rfp->id.index, 0,
+				&index_text);
+	    ixs = index_text.c_str();
       } else {
 	    nm = strdup(rfp->id.name);
 	    ixs = NULL;
@@ -783,7 +784,9 @@ static vpiHandle signal_get_handle(int code, vpiHandle ref)
 
 	  case vpiIndex:
 	    if (rfp->has_packed_index) return &rfp->packed_index;
-	    return rfp->is_netarray? rfp->id.index : NULL;
+	    return rfp->is_netarray
+		  ? vpip_net_word_index(rfp->within.parent, rfp->id.index)
+		  : NULL;
 
 	  case vpiLeftRange:
 	    return &rfp->msb;
@@ -880,15 +883,19 @@ static vpiHandle signal_iterate(int code, vpiHandle ref)
 		  count += 1;
 		  root = cur->packed_view_parent;
 	    }
-	    if (root->is_netarray) count += 1;
+	    std::vector<vpiHandle> unpacked;
+	    if (root->is_netarray)
+		  vpip_net_word_index(root->within.parent, root->id.index,
+				      &unpacked);
+	    count += unpacked.size();
 	    if (count == 0) return NULL;
 
-	    vpiHandle*args = new vpiHandle[count];
+	    vpiHandle*args = (vpiHandle*)malloc(count * sizeof(vpiHandle));
 	    unsigned idx = 0;
 	    for (__vpiSignal*cur = rfp; cur && cur->has_packed_index;
 	         cur = cur->packed_view_parent)
 		  args[idx++] = &cur->packed_index;
-	    if (root->is_netarray) args[idx] = root->id.index;
+	    for (vpiHandle index : unpacked) args[idx++] = index;
 	    return vpip_make_iterator(count, args, true);
       }
 
@@ -2058,13 +2065,24 @@ static int PV_get(int code, vpiHandle ref)
 
 	case vpiLeftRange:
 	case vpiRightRange: {
-	    int64_t delta = vpi_get(vpiRightRange, rfp->parent);
-	    if (code == vpiLeftRange) delta += int64_t(rfp->width) - 1;
+	    int64_t msb = vpi_get(vpiLeftRange, rfp->parent);
+	    int64_t lsb = vpi_get(vpiRightRange, rfp->parent);
 	    int64_t base = PV_get_base(rfp);
-	    if (base > int64_t(INT_MAX) - delta) return INT_MAX;
-	    if (base < int64_t(INT_MIN) - delta) return INT_MIN;
-	    return static_cast<int>(base + delta);
+	    int64_t value;
+	    if (msb >= lsb) {
+		  value = lsb + base;
+		  if (code == vpiLeftRange) value += int64_t(rfp->width) - 1;
+	    } else {
+		  value = lsb - base;
+		  if (code == vpiLeftRange) value -= int64_t(rfp->width) - 1;
+	    }
+	    if (value > INT_MAX) return INT_MAX;
+	    if (value < INT_MIN) return INT_MIN;
+	    return static_cast<int>(value);
 	}
+	case vpiIndex:
+	    if (rfp->width != 1 || rfp->indexed) return 0;
+	    return PV_get(vpiRightRange, ref);
 
         case vpiAutomatic:
             return vpi_get(vpiAutomatic, rfp->parent);
@@ -2326,7 +2344,10 @@ inline __vpiPV::__vpiPV()
 { }
 
 int __vpiPV::get_type_code(void) const
-{ return indexed ? vpiIndexedPartSelect : vpiPartSelect; }
+{
+      if (indexed) return vpiIndexedPartSelect;
+      return width == 1 ? vpiBitSelect : vpiPartSelect;
+}
 
 int __vpiPV::vpi_get(int code)
 { return PV_get(code, this); }
@@ -2444,6 +2465,7 @@ void PV_delete(vpiHandle item)
 			A_delete(obj->sbase);
 		  }
 		  break;
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		  assert(vpi_get(_vpiFromThr, obj->sbase) == _vpi_at_PV);

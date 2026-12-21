@@ -88,6 +88,7 @@ NetAssign_::~NetAssign_()
       delete nest_;
       delete word_;
       delete base_;
+      delete source_select_;
       delete dynamic_part_carrier_;
       delete stream_range_first_;
       delete stream_range_second_;
@@ -116,6 +117,9 @@ NetAssign_* NetAssign_::dup_lval() const
 	    else
 		  copy->set_part(base_->dup_expr(), lwid_, sel_type_);
       }
+      if (source_select_)
+          copy->set_source_select(source_select_->dup_expr(),
+				    source_select_is_bit_, source_select_type_);
       if (part_carrier_wid_)
 	    copy->set_part_carrier(part_carrier_off_, part_carrier_wid_);
       if (dynamic_part_carrier_)
@@ -466,6 +470,15 @@ void NetAssign_::set_part(NetExpr*base, ivl_type_t data_type)
       set_part(base, part_data_type_->packed_width());
 }
 
+void NetAssign_::set_source_select(NetExpr*sel, bool is_bit,
+                                   ivl_select_type_t sel_type)
+{
+      delete source_select_;
+      source_select_ = sel;
+      source_select_is_bit_ = is_bit;
+      source_select_type_ = sel_type;
+}
+
 void NetAssign_::set_property(const perm_string&mname, unsigned idx)
 {
       member_ = mname;
@@ -695,6 +708,7 @@ NetForce::LhsNode::~LhsNode()
 NetForce::~NetForce()
 {
       delete lhs_tree_;
+      delete force_vpi_rhs_;
       delete force_link_rval_;
 }
 

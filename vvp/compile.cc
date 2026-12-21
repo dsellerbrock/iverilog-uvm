@@ -149,6 +149,7 @@ struct opcode_table_s {
 };
 
 static const struct opcode_table_s opcode_table[] = {
+      { "%aa/copy/key/obj", of_AA_COPY_KEY_OBJ, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%aa/delete/all", of_AA_DELETE_ALL, 0, {OA_NONE,     OA_NONE,     OA_NONE} },
       { "%aa/delete/obj", of_AA_DELETE_OBJ, 0, {OA_NONE,     OA_NONE,     OA_NONE} },
       { "%aa/delete/str", of_AA_DELETE_STR, 0, {OA_NONE,     OA_NONE,     OA_NONE} },
@@ -462,6 +463,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/assign",of_EVENT_ASSIGN,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%event/assign/arr",of_EVENT_ASSIGN_ARR,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%event/assign/null",of_EVENT_ASSIGN_NULL,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
+      { "%event/bridge",of_EVENT_BRIDGE,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%event/bridge/recipe",of_EVENT_BRIDGE_RECIPE,1,{OA_CODE_PTR,OA_NONE,OA_NONE} },
       { "%event/cmp",of_EVENT_CMP,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%event/expr/freeze/v",of_EVENT_EXPR_FREEZE_VEC4,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/o",of_EVENT_EXPR_LOAD_OBJECT,1,{OA_NUMBER,OA_NONE,OA_NONE} },
@@ -471,15 +474,19 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/expr/save/v",of_EVENT_EXPR_SAVE_VEC4,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/watch/triggered",of_EVENT_EXPR_WATCH_TRIGGERED,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/handle/load",of_EVENT_HANDLE_LOAD,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
+      { "%event/handle/load/arr",of_EVENT_HANDLE_LOAD_ARR,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
+      { "%event/handle/load/obj",of_EVENT_HANDLE_LOAD_OBJ,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/isnull",of_EVENT_ISNULL,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%event/nb", of_EVENT_NB, 2, {OA_FUNC_PTR, OA_BIT1, OA_NONE} },
       { "%evt/arr",   of_EVT_ARR,    2, {OA_NUMBER, OA_BIT1, OA_NONE} },
       { "%evt/arr/nb",of_EVT_ARR_NB, 3, {OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%evt/handle",of_EVT_HANDLE,0,{OA_NONE,OA_NONE,OA_NONE} },
+      { "%evt/handle/nb",of_EVT_HANDLE_NB,1,{OA_BIT1,OA_NONE,OA_NONE} },
       { "%evt/obj",   of_EVT_OBJ,    1, {OA_NUMBER, OA_NONE, OA_NONE} },
       { "%evt/obj/nb",of_EVT_OBJ_NB, 2, {OA_NUMBER, OA_BIT1, OA_NONE} },
       { "%evtest",   of_EVTEST,   1, {OA_FUNC_PTR, OA_NONE, OA_NONE} },
       { "%evtest/arr",of_EVTEST_ARR, 2, {OA_NUMBER, OA_BIT1, OA_NONE} },
+      { "%evtest/handle", of_EVTEST_HANDLE, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%evtest/obj",of_EVTEST_OBJ, 1, {OA_NUMBER, OA_NONE, OA_NONE} },
       { "%fill/dar/obj/obj", of_FILL_DAR_OBJ_OBJ, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%fill/dar/obj/real",of_FILL_DAR_OBJ_REAL,0,{OA_NONE,OA_NONE,OA_NONE} },
@@ -972,6 +979,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%wait/observed/disable",of_WAIT_OBSERVED_DISABLE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
       { "%wait/observed/endpoint",of_WAIT_OBSERVED_ENDPOINT,0,{OA_NONE,OA_NONE, OA_NONE} },
       { "%wait/order",of_WAIT_ORDER,3,{OA_WAIT_ORDER_NET,OA_WAIT_ORDER_CODE,OA_WAIT_ORDER_CODE2} },
+      { "%wait/order/handle",of_WAIT_ORDER_HANDLE,3,{OA_WAIT_ORDER_NET,OA_WAIT_ORDER_CODE,OA_WAIT_ORDER_CODE2} },
       { "%wait/reactive",of_WAIT_REACTIVE,0,{OA_NONE,OA_NONE, OA_NONE} },
       { "%wait/triggered",of_WAIT_TRIGGERED,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%wait/vif/anyedge",of_WAIT_VIF_ANYEDGE,1,{OA_NUMBER,OA_NONE, OA_NONE} },
@@ -1742,12 +1750,14 @@ static void compile_container_prototype_lookup(
  */
 
 struct code_label_resolv_list_s: public resolv_list_s {
-      explicit code_label_resolv_list_s(char*lab, bool cptr2) : resolv_list_s(lab) {
+      code_label_resolv_list_s(char*lab, bool cptr2, bool required)
+      : resolv_list_s(lab), required_(required) {
 	    code = NULL;
 	    cptr2_flag = cptr2;
       }
       struct vvp_code_s *code;
       bool cptr2_flag;
+      bool required_;
       virtual bool resolve(bool mes) override;
 };
 
@@ -1828,6 +1838,12 @@ bool code_label_resolv_list_s::resolve(bool mes)
       }
 
       if (mes) {
+            if (required_) {
+                  fprintf(stderr, "vvp: unresolved alias expression code label %s\n",
+                          label());
+                  compile_errors += 1;
+                  return true;
+            }
 	    unresolved_warn_once("code label", label(), "using null code target");
 	    if (cptr2_flag)
 		  code->cptr2 = codespace_null();
@@ -1839,10 +1855,11 @@ bool code_label_resolv_list_s::resolve(bool mes)
       return false;
 }
 
-void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2)
+void code_label_lookup(struct vvp_code_s *code, char *label, bool cptr2,
+                       bool required)
 {
       struct code_label_resolv_list_s *res
-	    = new struct code_label_resolv_list_s(label, cptr2);
+	    = new struct code_label_resolv_list_s(label, cptr2, required);
 
       res->code  = code;
 
@@ -2179,6 +2196,7 @@ void compile_cleanup(void)
 
       link_evcd_endpoints();
       link_evcd_components();
+      compile_link_vpi_aliases();
 
       if (!nerrs) {
             for (size_t idx = 0; idx < deferred_assertion_registrations.size();
@@ -3704,7 +3722,7 @@ void compile_code(char*label, char*mnem, comp_operands_t opa)
       vvp_code_t code = codespace_allocate();
       code->opcode = op->opcode;
 
-      if (op->opcode == of_WAIT_ORDER) {
+      if (op->opcode == of_WAIT_ORDER || op->opcode == of_WAIT_ORDER_HANDLE) {
 	    code->wait_order_data = new vvp_wait_order_opcode_data_s;
 	    code->wait_order_data->observer = 0;
 	    code->wait_order_data->branches.opcode = 0;
@@ -4075,6 +4093,7 @@ void compile_vpi_func_call(char*label, char*name,
 			   unsigned string_stack,
 			   unsigned object_stack)
 {
+      char*sym_label = label ? strdup(label) : 0;
       if (label)
 	    compile_codelabel(label);
 
@@ -4091,9 +4110,37 @@ void compile_vpi_func_call(char*label, char*name,
 					 file_idx, lineno);
       if (code->handle == 0)
 	    compile_errors += 1;
+      else if (sym_label)
+	    compile_vpi_symbol(sym_label, code->handle);
+      free(sym_label);
 
 	/* Done with the lexor-allocated name string. */
       delete[] name;
+}
+
+/* A metadata evaluation reference to an existing system-function call
+   instruction. The label must resolve to a real system-function call
+   with the same argument stack layout and return kind, so metadata
+   never registers a second call site for one source occurrence. */
+void compile_vpi_func_ref(char*label, char kind,
+			  unsigned vec4_stack, unsigned real_stack,
+			  unsigned string_stack, unsigned object_stack)
+{
+      symbol_value_t val = sym_get_value(sym_vpi, label);
+      vpiHandle handle = static_cast<vpiHandle>(val.ptr);
+      if (!vpip_vpi_func_ref_valid(handle, kind, vec4_stack, real_stack,
+				   string_stack, object_stack)) {
+	    fprintf(stderr, "%s:%u: vvp: invalid system function reference %s\n",
+		    yypath, yyline, label);
+	    compile_errors += 1;
+	    free(label);
+	    return;
+      }
+
+      vvp_code_t code = codespace_allocate();
+      code->opcode = &of_VPI_CALL;
+      code->handle = handle;
+      free(label);
 }
 
 /*
@@ -4101,15 +4148,17 @@ void compile_vpi_func_call(char*label, char*name,
  * with the start address referenced by the program symbol passed to
  * me.
  */
-void compile_thread(char*start_sym, char*flag, char*flag2)
+void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 {
       bool push_flag = false;
       bool function_background_ok = false;
+      bool source_static_process = false;
 
       if (!vthread_init_design_root_seed()) {
 	    free(start_sym);
 	    free(flag);
 	    free(flag2);
+	    free(flag3);
 	    return;
       }
 
@@ -4120,16 +4169,23 @@ void compile_thread(char*start_sym, char*flag, char*flag2)
 	    free(start_sym);
 	    free(flag);
 	    free(flag2);
+	    free(flag3);
 	    return;
       }
 
       if (flag && (strcmp(flag,"$push") == 0))
 	    push_flag = true;
-	if ((flag && strcmp(flag,"$function_background_ok") == 0)
-	    || (flag2 && strcmp(flag2,"$function_background_ok") == 0))
-		function_background_ok = true;
+	const char*flags[4] = { flag, flag2, flag3, 0 };
+      for (unsigned idx = 0 ; flags[idx] ; idx += 1) {
+	    if (strcmp(flags[idx],"$function_background_ok") == 0)
+		  function_background_ok = true;
+	    if (strcmp(flags[idx],"$source_static_process") == 0)
+		  source_static_process = true;
+      }
 
-      vthread_t thr = vthread_new(pc, vpip_peek_current_scope());
+      vthread_t thr = source_static_process
+	    ? vthread_new_source_process(pc, vpip_peek_current_scope())
+	    : vthread_new(pc, vpip_peek_current_scope());
 	if (function_background_ok)
 	      vthread_mark_function_background_ok(thr);
 	/* A synthesized clocking sampler belongs to the design-region
@@ -4154,6 +4210,7 @@ void compile_thread(char*start_sym, char*flag, char*flag2)
       free(start_sym);
       free(flag);
       free(flag2);
+      free(flag3);
 }
 
 void compile_param_logic(char*label, const char*name, char*value, bool signed_flag,

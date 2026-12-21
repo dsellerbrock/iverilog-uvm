@@ -32,8 +32,10 @@
 
 class scalar_event_history;
 class vvp_fun_wait_order;
+class vvp_named_event;
 class vvp_object_t;
 struct waitable_hooks_s;
+struct event_bridge_s;
 
 /* A source update is one signal/object publication and all combinational
    fanout caused by it. Event-cone functors settle once at the boundary;
@@ -50,6 +52,14 @@ extern void vvp_event_enqueue_valid(void*, vvp_context_t,
 extern void vvp_event_enqueue_edge(void*, vvp_context_t, unsigned,
                                   const std::function<void()>&);
 extern bool vvp_event_cone_dispatch_active();
+
+struct event_bridge_s {
+      event_bridge_s(vvp_net_t*t, vvp_code_t r, __vpiScope*s)
+      : target(t), recipe(r), scope(s) { }
+      vvp_net_t*target;
+      vvp_code_t recipe;
+      __vpiScope*scope;
+};
 
 class evctl {
 
@@ -185,12 +195,15 @@ struct waitable_hooks_s {
 
       virtual vthread_t add_waiting_thread(vthread_t thread) = 0;
 
+      void add_event_bridge(vvp_net_t*target, vvp_code_t recipe,
+			    __vpiScope*scope);
       void attach_vif_validity();
       void recv_vif_validity(const vvp_vector4_t&value,
                              vvp_context_t context);
 
       evctl*event_ctls;
       evctl**last;
+      std::vector<event_bridge_s*>event_bridges_;
 
     protected:
       void run_waiting_threads_(vthread_t&threads);
@@ -472,17 +485,30 @@ class vvp_fun_event_or : public vvp_net_fun_t, public waitable_hooks_s {
 /* Ordered named-event observer used by SystemVerilog wait_order. */
 class vvp_fun_wait_order : public vvp_net_fun_t {
     public:
+      struct dynamic_event_s {
+	    vvp_named_event*event;
+	    vvp_context_t context;
+      };
       explicit vvp_fun_wait_order(unsigned nevents);
       ~vvp_fun_wait_order() override;
       vvp_net_t*&event_ref(unsigned idx) { return events_[idx]; }
+      void set_dynamic_count(unsigned count) { dynamic_count_ = count; }
+      unsigned dynamic_count() const { return dynamic_count_; }
       bool arm(vthread_t thread, vvp_code_t success, vvp_code_t failure,
 	       vvp_code_t&immediate);
+      bool arm_dynamic(vthread_t thread, vvp_code_t success,
+		       vvp_code_t failure,
+		       const std::vector<dynamic_event_s>&events,
+		       vvp_code_t&immediate);
       void trigger(class vvp_named_event*source, vvp_context_t context);
       void cancel_context(vvp_context_t context);
 
     private:
       struct waiter_s {
 	    vthread_t thread;
+	    std::vector<vvp_named_event*> events;
+	    std::vector<vvp_context_t> event_contexts;
+	    std::vector<uint64_t> event_generations;
 	    size_t next;
 	    vvp_context_t context;
 	    uint64_t context_generation;
@@ -498,6 +524,7 @@ class vvp_fun_wait_order : public vvp_net_fun_t {
       std::set<class vvp_named_event*> sources_;
       bool sources_bound_ = false;
       bool registered_ = false;
+      unsigned dynamic_count_ = 0;
       std::vector<waiter_s> waiters_;
 };
 
@@ -628,6 +655,7 @@ class vvp_named_event_sa : public vvp_named_event {
       vthread_t threads_;
       vthread_t triggered_change_threads_;
       vthread_t triggered_parked_threads_ = 0;
+      std::set<vvp_named_event_sa*> alias_watchers_;
       vvp_net_t*triggered_binding_source_ = nullptr;
       vvp_net_t*alias_ = nullptr;
       bool detached_ = false;
@@ -658,6 +686,7 @@ class vvp_named_event_aa : public vvp_named_event, public automatic_hooks_s {
 						 vvp_context_t context,
 						 vthread_t&next);
       bool triggered_now(void) const override;
+      bool triggered_now_at_context(vvp_context_t context) const;
       void collect_waiting_threads(std::vector<vthread_t>&threads) const override;
 
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,

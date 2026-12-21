@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue4531_nb_trigger_event_formal_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4531_nb_trigger_event_formal"
+  ],
+  "output-contains": [
+    "issued f t=0",
+    "f t=0",
+    "issued e t=3",
+    "e t=5",
+    "issued g t=15",
+    "g t=15",
+    "issued 1 t=16",
+    "issued 2 t=17",
+    "got 1 t=18",
+    "got 2 t=19",
+    "PASSED"
+  ]
+}

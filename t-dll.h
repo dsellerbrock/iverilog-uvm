@@ -267,6 +267,10 @@ struct dll_target  : public target_t, public expr_scan_t {
 
       bool make_assign_lvals_(const NetAssignBase*net);
       bool make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, const NetAssign_*asn);
+      NetExpr* make_lval_source_expr_(const NetAssign_*asn);
+      ivl_expr_t make_lval_list_expr_(const NetAssign_*lval);
+      bool attach_vpi_source_assign_(const NetProc*net);
+      bool attach_vpi_source_wait_(const NetProc*net);
       void sub_off_from_expr_(long);
       void mul_expr_by_const_(long);
 
@@ -405,6 +409,9 @@ struct ivl_expr_s {
 		  size_t parms;
 		  ivl_expr_t*parm;
 		  int union_active_member;
+		  ivl_expr_t condition;
+		  ivl_expr_t true_pattern;
+		  ivl_expr_t false_pattern;
 	    } array_pattern_;
 
 	    struct {
@@ -421,6 +428,7 @@ struct ivl_expr_s {
 		  ivl_expr_t base_;
 		  ivl_expr_t src_;
 		  unsigned char src_kind_;
+		  unsigned char explicit_cast_;
 	    } select_;
 
 	    struct {
@@ -466,6 +474,7 @@ struct ivl_expr_s {
 
 	    struct {
 		  const char *name_;
+		  uint64_t   source_id_;
 		  ivl_expr_t *parm;
 		  unsigned   parms;
 		  ivl_scope_t *vif_method;
@@ -695,6 +704,7 @@ enum ivl_lval_type_t {
 
 struct ivl_lval_s {
       ivl_expr_t loff;
+      ivl_expr_t source_expr_;
       ivl_expr_t idx;
       ivl_signal_t sig;
       ivl_lval_t nest;
@@ -892,9 +902,11 @@ struct ivl_parameter_s {
  */
 struct ivl_process_s {
       ivl_process_type_t type_ : 3;
+      ivl_process_type_t source_type_ : 3;
       unsigned int analog_flag : 1;
       ivl_scope_t scope_;
       ivl_statement_t stmt_;
+      ivl_statement_t vpi_source_stmt_ = nullptr;
       perm_string file;
       unsigned lineno;
 
@@ -971,6 +983,7 @@ struct ivl_scope_aux_s {
       std::vector<struct ivl_parameter_s>*param;
       std::vector<ivl_switch_t>*switches;
       std::vector<struct ivl_contassign_s>*contassigns;
+      std::vector<struct ivl_alias_stmt_s>*alias_stmts;
       std::vector<struct ivl_defparam_s>*defparams;
       std::vector<ivl_expr_t>*port_highconns;
       std::vector<std::pair<ivl_scope_t, const char*> >*port_ifaces;
@@ -989,6 +1002,21 @@ struct ivl_scope_aux_s {
 struct ivl_defparam_s {
       ivl_parameter_t param;
       ivl_expr_t rhs;
+      perm_string file;
+      unsigned lineno;
+};
+
+struct ivl_alias_operand_s {
+      ivl_signal_t signal = nullptr;
+      ivl_expr_t value = nullptr;
+      std::vector<ivl_alias_operand_s> children;
+      std::vector<ivl_alias_select_t> selects;
+      std::string unpacked_parent;
+      bool is_pattern = false;
+};
+
+struct ivl_alias_stmt_s {
+      std::vector<ivl_alias_operand_s> operands;
       perm_string file;
       unsigned lineno;
 };
@@ -1123,6 +1151,16 @@ struct ivl_statement_s {
       enum ivl_statement_type_e type_;
       unsigned lineno;
       perm_string file;
+      const void*origin_ = nullptr;
+      unsigned vpi_source_begin_wrappers_ = 0;
+      bool vpi_source_assign_ = false;
+      unsigned vpi_source_lvals_ = 0;
+      struct ivl_lval_s*vpi_source_lval_ = nullptr;
+      ivl_expr_t vpi_source_rval_ = nullptr;
+      ivl_expr_t vpi_lhs_expr_ = nullptr;
+      ivl_expr_t vpi_source_lhs_expr_ = nullptr;
+      ivl_expr_t vpi_source_repeat_count_ = nullptr;
+      ivl_expr_t vpi_source_wait_condition_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1135,6 +1173,7 @@ struct ivl_statement_s {
 		  struct ivl_lval_s*lval_;
 		  ivl_expr_t rval_;
 		  ivl_expr_t force_link_rval_;
+		  ivl_expr_t force_vpi_rhs_;
 		  ivl_statement_assign_aux_s*aux_;
 		  ivl_force_lhs_t force_lhs_;
 		  unsigned lvals_;
@@ -1150,6 +1189,7 @@ struct ivl_statement_s {
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
 		  bool source_event_control; /* source @ wrapper (37.63/37.65) */
 		  struct ivl_statement_s*source_event_body;
+		  struct ivl_statement_s*source_wait_body;
 	    } block_;
 
 	    struct { /* IVL_ST_BREAK */
@@ -1249,6 +1289,16 @@ struct ivl_statement_s {
 		  ivl_expr_t delay;
 		  ivl_statement_t stmt_;
 		  ivl_statement_t failure_stmt_;
+		  unsigned order_count;
+		  unsigned char*order_is_expr;
+		  unsigned char*order_is_array;
+		  unsigned char*order_is_class_obj;
+		  ivl_event_t*order_events;
+		  ivl_expr_t*order_exprs;
+		  ivl_event_t*order_array_events;
+		  ivl_expr_t*order_array_indices;
+		  ivl_expr_t*order_class_objects;
+		  unsigned*order_class_slots;
 	    } wait_;
 
 	    struct { /* IVL_ST_TRIGGER_OBJ IVL_ST_NB_TRIGGER_OBJ
@@ -1331,6 +1381,7 @@ static inline void FILE_NAME(ivl_statement_t stmt, const LineInfo*info)
 {
       stmt->file = info->get_file();
       stmt->lineno = info->get_lineno();
+      stmt->origin_ = info;
 }
 
 static inline void FILE_NAME(ivl_switch_t net, const LineInfo*info)

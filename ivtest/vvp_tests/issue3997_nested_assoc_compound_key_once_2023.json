@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3997_nested_assoc_compound_key_once_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3997_nested_assoc_compound_key_once"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

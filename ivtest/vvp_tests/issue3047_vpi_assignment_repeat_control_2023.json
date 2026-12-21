@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue3047_vpi_assignment_repeat_control.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3047_vpi_assignment_repeat_control",
+    "-L",
+    "work",
+    "-m",
+    "issue3047_vpi_assignment_repeat_control_2023"
+  ],
+  "vpi-modules": [
+    "issue3047_vpi_assignment_repeat_control_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue3047_vpi_assignment_repeat_control.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

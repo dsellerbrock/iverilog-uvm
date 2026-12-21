@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3996_class_property_assoc_incdec_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3996_class_property_assoc_incdec_test"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4205_vpi_process_stmt_roots.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4205_vpi_process_stmt_roots", "-L", "work", "-m", "issue4205_vpi_process_stmt_roots_2017"],
+  "vpi-modules": ["issue4205_vpi_process_stmt_roots_2017"],
+  "vpi-sources": ["vpi/issue4205_vpi_process_stmt_roots.c"],
+  "gold": "issue4205_vpi_process_stmt_roots"
+}

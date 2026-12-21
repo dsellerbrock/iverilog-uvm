@@ -1,0 +1,4 @@
+./ivltests/issue3832_procedural_array_conditional_shape_fail.sv:11: error: the type of the variable 'A' doesn't match the context type.
+./ivltests/issue3832_procedural_array_conditional_shape_fail.sv:11:      : variable type=netvector_t:bool signed[31:0]
+./ivltests/issue3832_procedural_array_conditional_shape_fail.sv:11:      : context type=11netuarray_t
+1 error(s) during elaboration.

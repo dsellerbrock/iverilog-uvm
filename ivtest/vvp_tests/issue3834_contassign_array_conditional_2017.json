@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3834_contassign_array_conditional_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3834_contassign_array_conditional"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

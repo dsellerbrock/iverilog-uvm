@@ -1,0 +1,3 @@
+./ivltests/issue4311_checker_inline_sequence_property_actual.sv:9: error: a property actual cannot supply sequence-typed checker input `s' (IEEE 1800-2017/2023 17.2, 17.3).
+./ivltests/issue4311_checker_inline_sequence_property_actual.sv:10: error: a property actual cannot supply sequence-typed checker input `s' (IEEE 1800-2017/2023 17.2, 17.3).
+2 error(s) during elaboration.

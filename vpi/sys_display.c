@@ -338,7 +338,8 @@ static void format_p_memory_dimension(vpiHandle item,
       strcpy(*acc + *used, "}"); *used += 1;
       *first = 0;
     } else {
-      vpiHandle word = vpi_handle_by_index(item, (PLI_INT32)next);
+      /* NEXT is the row-major flat position (IEEE 1800-2023 21.4.3). */
+      vpiHandle word = sys_array_word(item, (PLI_INT32)next);
       if (word) {
         char *value = format_p_value(word);
         size_t value_length = strlen(value);
@@ -498,6 +499,11 @@ static char* format_p_value(vpiHandle item)
     if (value.format == vpiStringVal && value.value.str
         && value.value.str[0] == '\'' && value.value.str[1] == '{')
       return strdup(value.value.str);
+    /* A null class member reports the descriptive string "null" through
+       vpiStringVal. It is a handle value, not a string literal. */
+    if (value.format == vpiStringVal && value.value.str
+        && strcmp(value.value.str, "null") == 0)
+      return strdup("null");
 
     vpiHandle iter = vpi_iterate(vpiMember, item);
     if (iter) {
@@ -954,6 +960,7 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           case vpiLongIntVar:
           case vpiTimeVar:
           case vpiMemoryWord:
+          case vpiBitSelect:
           case vpiPartSelect:
           case vpiIndexedPartSelect:
             use_min_width = 1;
@@ -969,6 +976,13 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
           char *array_string = malloc(capacity);
           array_string[0] = '\0';
           int is_byte_array = left && right;
+          if (is_byte_array) {
+            /* A multidimensional array is never a byte string. */
+            struct sys_flat_array flat;
+            sys_flat_array_init(&flat, arg);
+            if (flat.ndims) is_byte_array = 0;
+            sys_flat_array_free(&flat);
+          }
           if (is_byte_array) {
             s_vpi_value bound;
             bound.format = vpiIntVal;
@@ -1469,6 +1483,7 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiIntegerVar:
       case vpiTimeVar:
       case vpiMemoryWord:
+      case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
         width = get_numeric(&result, info, item);
@@ -1606,6 +1621,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 
 	    switch (vpi_get(vpiType, arg)) {
 	      case vpiMemoryWord:
+	      case vpiBitSelect:
 	      case vpiPartSelect:
 	      case vpiIndexedPartSelect:
 		  if (is_monitor && vpi_get(vpiConstantSelect, arg) == 0) {
@@ -2113,6 +2129,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiLongIntVar:
 		case vpiRealVar:
 		case vpiStringVar:
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		    /* Monitoring reg and net values involves setting
@@ -2785,6 +2802,7 @@ static PLI_INT32 sys_printtimescale_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiNetArray:
 //		case vpiNetBit: // Unused and unavailable in Icarus
 		case vpiParameter:
+		case vpiBitSelect:
 		case vpiPartSelect:
 		case vpiIndexedPartSelect:
 		case vpiRealVar:

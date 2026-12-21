@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue3832_procedural_array_conditional_shape_fail_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3832_procedural_array_conditional_shape_fail"
+  ],
+  "gold": "issue3832_procedural_array_conditional_shape_fail"
+}

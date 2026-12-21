@@ -299,6 +299,22 @@ static void sva_destroy_parser_match_items_(
 	delete items;
 }
 
+/* IEEE 1800-2017/2023 16.10: increment and decrement match items read
+ * their destination and store the updated local value in source order. */
+static void sva_set_match_item_incdec_(
+	sva_match_item_t&item, const struct vlltype&loc,
+	const char*name, char op, bool require_declared)
+{
+	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
+	item.lv_name = lex_strings.make(name);
+	PExpr*lval = new PEIdent(item.lv_name, loc.lexical_pos);
+	PExpr*one = new PENumber(new verinum(1));
+	FILE_NAME(lval, loc);
+	FILE_NAME(one, loc);
+	item.lv_rhs = pform_sva_coerce_local_assignment(
+	      loc, name, new PEBinary(op, lval, one), require_declared);
+}
+
 static std::vector<sva_seq_step_t>* sva_boolean_sequence_(PExpr*expr)
 {
       auto*steps = new std::vector<sva_seq_step_t>(1);
@@ -1003,23 +1019,26 @@ static inside_range_t* pform_tolerance_range_(const struct vlltype&loc,
    specified. */
 static LexicalScope::lifetime_t var_lifetime;
 
-/* M4C-10: `automatic event' is a loud, tracked "sorry", not a silent
-   degrade to static behavior and not a bare syntax error. Shared by the
-   block_item_decl and statement_item alternatives that accept an
-   explicit event lifetime, so the diagnostic can't drift between them. */
+/* Explicit automatic named events are supported where the enclosing
+   procedural scope is automatic and therefore owns a per-activation
+   frame. Static scopes cannot provide that frame for event storage yet. */
 static void pform_check_event_lifetime(const struct vlltype&loc,
                                         LexicalScope::lifetime_t lifetime)
 {
       if (lifetime != LexicalScope::AUTOMATIC)
 	    return;
 
-      yyerror(loc, "sorry: automatic named events are not supported. "
-	      "Icarus elaborates a named event once per lexical scope "
-	      "instance (a single compile-time event functor), so it "
-	      "cannot give an automatic event a fresh synchronization "
-	      "identity on every activation as IEEE 1800-2017 6.17/6.21 "
-	      "imply. Use the default lifetime, or spell it out as "
-	      "`static event'.");
+      for (LexicalScope*scope = pform_peek_scope() ; scope ;
+	   scope = scope->parent_scope()) {
+	    if (scope->default_lifetime == LexicalScope::AUTOMATIC)
+		  return;
+	    if (scope->default_lifetime == LexicalScope::STATIC)
+		  break;
+      }
+
+      yyerror(loc, "sorry: automatic named events are not supported "
+	      "inside a static scope. Use an automatic task or block, or "
+	      "the default lifetime.");
 }
 
 /* Array method attributes are syntactically significant (IEEE 1800-2017
@@ -2783,11 +2802,8 @@ Module::port_t *module_declare_port(const YYLTYPE&loc, char *id,
 	  case NetNet::PINOUT:
 	    if (default_value)
 		  yyerror(loc, "error: Default port value not allowed for inout ports.");
-	    if (unpacked_dims) {
-		  yyerror(loc, "sorry: Inout ports with unpacked dimensions are not supported.");
-		  delete unpacked_dims;
-		  unpacked_dims = nullptr;
-	    }
+	    if (unpacked_dims)
+		  pform_requires_sv(loc, "Inout port with unpacked dimensions");
 	    break;
 	  case NetNet::PINPUT:
 	    if (default_value) {
@@ -3440,8 +3456,10 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual
+%type <expr> assertion_actual property_actual_arg checker_event_expression
+%type <event_expr> checker_event_term checker_event_edge_atom checker_event_operand
+%type <event_exprs> checker_event_edge_list
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_expression checker_event_term
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -3684,12 +3702,11 @@ static Module::port_t *module_declare_explicit_port(
 %type <event_exprs> block_event_expression_list
 %type <event_expr> event_expression block_event_expression
 %type <event_expr> explicit_event_expression
-%type <event_expr> checker_event_expression
 %type <expr> event_actual
 %type <event_exprs> event_actual_list event_actual_operand event_actual_atom
 %destructor { delete $$; } event_actual
 %destructor { if ($$) { PEEventList events(std::move(*$$)); delete $$; } }
-  event_actual_list event_actual_operand event_actual_atom
+  event_actual_list event_actual_operand event_actual_atom checker_event_edge_list
 %type <event_statement> event_control
 %type <statement> statement statement_item statement_or_null
 %type <statement> compressed_statement
@@ -10301,7 +10318,7 @@ sva_sequence_formal_list
 	l->push_back(formal);
 	delete[]$2;
 	$$ = l; }
-  | sva_sequence_formal_list ',' K_sequence IDENTIFIER initializer_opt
+  | sva_sequence_formal_list ',' K_sequence IDENTIFIER sva_property_initializer_opt
       { sva_sequence_formal_t formal;
 	formal.name = lex_strings.make($4);
 	formal.sequence_type = true;
@@ -10309,7 +10326,7 @@ sva_sequence_formal_list
 	$1->push_back(formal);
 	delete[]$4;
 	$$ = $1; }
-  | K_sequence IDENTIFIER initializer_opt
+  | K_sequence IDENTIFIER sva_property_initializer_opt
       { std::list<sva_sequence_formal_t>*l =
 	      new std::list<sva_sequence_formal_t>;
 	sva_sequence_formal_t formal;
@@ -10568,6 +10585,23 @@ sva_mc_tail
 	delete $2;
 	l->insert(l->begin(), seg);
 	$$ = l; }
+  ;
+
+/* Port connections accept the property_actual_arg syntax of IEEE
+   1800-2017/2023 Annex A.2.10: ordinary expressions and event expressions
+   keep their original PExpr, while temporal actuals carry their property IR
+   with the caller scope and syntax kind. Keep this rule before the SVA
+   expression atom so ordinary value syntax stays on the expression path. */
+property_actual_arg
+  : expression
+      { $$ = $1; }
+  | checker_event_expression
+      { $$ = $1; }
+  | event_control property_expr
+      { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
+        $$ = pform_sva_property_actual_arg(@$, p); }
+  | property_expr
+      { $$ = pform_sva_property_actual_arg(@$, $1); }
   ;
 
 /* An ungrouped implication or followed-by has lower precedence than
@@ -11128,6 +11162,22 @@ sva_match_item
 	FILE_NAME(updated, @2);
 	$$->lv_rhs = pform_sva_coerce_local_assignment(@1, $1, updated, true);
 	delete[] $1; }
+  | IDENTIFIER K_INCR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '+', true);
+	delete[] $1; }
+  | K_INCR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '+', true);
+	delete[] $2; }
+  | IDENTIFIER K_DECR
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @1, $1, '-', true);
+	delete[] $1; }
+  | K_DECR IDENTIFIER
+      { $$ = new sva_match_item_t;
+	sva_set_match_item_incdec_(*$$, @2, $2, '-', true);
+	delete[] $2; }
   ;
 
 sva_match_item_list
@@ -11255,14 +11305,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '+', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11272,14 +11315,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('+', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '+', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
@@ -11289,14 +11325,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($4);
-	PExpr*lval = new PEIdent(item.lv_name, @4.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @4);
-	FILE_NAME(one, @4);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @4, $4, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @4, $4, '-', false);
 	st.items.push_back(item);
 	delete[] $4;
 	steps->push_back(st);
@@ -11306,14 +11335,7 @@ sva_seq_temporal_atom
 	sva_seq_step_t st;
 	st.expr = $2;
 	sva_match_item_t item;
-	item.kind = sva_match_item_t::LOCAL_ASSIGNMENT;
-	item.lv_name = lex_strings.make($5);
-	PExpr*lval = new PEIdent(item.lv_name, @5.lexical_pos);
-	PExpr*one = new PENumber(new verinum(1));
-	FILE_NAME(lval, @5);
-	FILE_NAME(one, @5);
-	item.lv_rhs = pform_sva_coerce_local_assignment(
-	      @5, $5, new PEBinary('-', lval, one));
+	sva_set_match_item_incdec_(item, @5, $5, '-', false);
 	st.items.push_back(item);
 	delete[] $5;
 	steps->push_back(st);
@@ -12485,14 +12507,10 @@ block_item_decl
      (+43 shift/reduce conflicts); this shape adds none (measured with
      bison -v: 495/1161 before and after).
 
-     `static' is just an explicit spelling of the (module-inherited)
-     default, so it is accepted unconditionally. `automatic' asks for a
-     new synchronization identity on every activation (IEEE 1800-2017
-     6.17, 6.21): Icarus elaborates a named event exactly once per
-     lexical scope instance -- a single compile-time NetEvent/vvp event
-     functor (see PEvent::elaborate_scope) -- with no per-call storage,
-     so it cannot honor that. Rather than silently degrade to static
-     behavior, say so loudly and fail the compile. */
+     `static' is an explicit spelling of the default lifetime, and
+     `automatic' asks for a fresh synchronization identity on every
+     activation (IEEE 1800-2017 6.17, 6.21). Automatic scopes carry that
+     through to per-activation event storage. */
   | K_const_opt lifetime K_event event_variable_list ';'
       { pform_requires_sv(@2, "Overriding default event lifetime");
 	pform_check_event_lifetime(@2, $2);
@@ -18299,6 +18317,7 @@ lpvalue
      lowering.  Keyed patterns are intentionally absent from lpvalue. */
   | K_LP expression_list_proper '}'
       { PEConcat*tmp = new PEConcat(*$2);
+	tmp->set_lvalue_pattern();
 	FILE_NAME(tmp, @1);
 	delete $2;
 	$$ = tmp;
@@ -19171,6 +19190,8 @@ module_item
 	if (init) delete $3;
 	PProcess*tmp = pform_make_behavior(init ? IVL_PR_INITIAL : IVL_PR_ALWAYS,
 					   init ? init : $3, $1);
+	tmp->source_type(IVL_PR_ALWAYS);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
       }
   /* Attributes between always and the body (IEEE 1800-2017 A.6.4:
@@ -19181,35 +19202,49 @@ module_item
       { if (pform_module_is_checker())
 	    yyerror(@2, "error: plain always procedure is not allowed in a checker.");
 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS, $4, $1);
+	tmp->source_type(IVL_PR_ALWAYS);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
 	if ($3) delete $3;
       }
   | attribute_list_opt K_always_comb statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_COMB, $3, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_COMB, $3, $1);
+	tmp->source_type(IVL_PR_ALWAYS_COMB);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
       }
   /* Vendor-specific attributes between always_comb and the body
      (e.g., always_comb (* xprop_off *) begin) â€” consume and ignore. */
   | attribute_list_opt K_always_comb attribute_instance_list statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_COMB, $4, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_COMB, $4, $1);
+	tmp->source_type(IVL_PR_ALWAYS_COMB);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
 	if ($3) delete $3;
       }
   | attribute_list_opt K_always_ff statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_FF, $3, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_FF, $3, $1);
+	tmp->source_type(IVL_PR_ALWAYS_FF);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
       }
   | attribute_list_opt K_always_ff attribute_instance_list statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_FF, $4, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_FF, $4, $1);
+	tmp->source_type(IVL_PR_ALWAYS_FF);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
 	if ($3) delete $3;
       }
   | attribute_list_opt K_always_latch statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_LATCH, $3, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_LATCH, $3, $1);
+	tmp->source_type(IVL_PR_ALWAYS_LATCH);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
       }
   | attribute_list_opt K_always_latch attribute_instance_list statement_item
-      { PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_LATCH, $4, $1);
+      { 	PProcess*tmp = pform_make_behavior(IVL_PR_ALWAYS_LATCH, $4, $1);
+	tmp->source_type(IVL_PR_ALWAYS_LATCH);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
 	if ($3) delete $3;
       }
@@ -19218,10 +19253,13 @@ module_item
     statement_item
       { checker_initial_context = false;
         PProcess*tmp = pform_make_behavior(IVL_PR_INITIAL, $4, $1);
+	tmp->source_type(IVL_PR_INITIAL);
+	tmp->source_static_process(true);
 	FILE_NAME(tmp, @2);
       }
   | attribute_list_opt K_final statement_item
       { PProcess*tmp = pform_make_behavior(IVL_PR_FINAL, $3, $1);
+	tmp->source_type(IVL_PR_FINAL);
 	FILE_NAME(tmp, @2);
       }
 
@@ -20202,16 +20240,39 @@ port_opt
      looking for the ports of a module declaration. */
 
 port_name
-  : attribute_list_opt named_expression_opt
-      { delete $1;
-	$$ = $2;
-      }
-  | attribute_list_opt '.' IDENTIFIER '(' checker_event_expression ')'
+  : attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
       { named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($3);
 	tmp->parm = $5;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' property_actual_arg ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = $5;
+	delete[]$3.text;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3);
+	tmp->parm = 0;
+	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' ')'
+      { named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20222,6 +20283,16 @@ port_name
 	tmp->name = lex_strings.make($3);
 	tmp->parm = 0;
 	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' error ')'
+      { yyerror(@3, "error: Invalid port connection expression.");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	tmp->parm = 0;
+	delete[]$3.text;
 	delete $1;
 	$$ = tmp;
       }
@@ -20261,25 +20332,13 @@ port_name_list
   ;
 
 port_conn_expression_list_with_nuls
-  : port_conn_expression_list_with_nuls ',' attribute_list_opt expression
+  : port_conn_expression_list_with_nuls ',' attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = $1;
 	tmp->push_back($4);
 	delete $3;
 	$$ = tmp;
       }
-  | port_conn_expression_list_with_nuls ',' attribute_list_opt checker_event_expression
-      { std::list<PExpr*>*tmp = $1;
-	tmp->push_back($4);
-	delete $3;
-	$$ = tmp;
-      }
-  | attribute_list_opt expression
-      { std::list<PExpr*>*tmp = new std::list<PExpr*>;
-	tmp->push_back($2);
-	delete $1;
-	$$ = tmp;
-      }
-  | attribute_list_opt checker_event_expression
+  | attribute_list_opt property_actual_arg
       { std::list<PExpr*>*tmp = new std::list<PExpr*>;
 	tmp->push_back($2);
 	delete $1;
@@ -20299,8 +20358,29 @@ port_conn_expression_list_with_nuls
 
 /* Checker event formals use property_actual_arg syntax, which admits an
    event_expression. Keep the expression-only case on the existing value
-   path; these alternatives cover the event forms that have distinct syntax. */
+   path; these alternatives cover the event forms that have distinct syntax.
+   An explicit edge term may be followed by an `or' list of event terms. */
 checker_event_expression
+  : checker_event_term
+      { $$ = $1; }
+  | checker_event_edge_list
+      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
+	FILE_NAME($$, @1);
+	delete $1; }
+  ;
+
+checker_event_term
+  : checker_event_edge_atom
+      { $$ = $1; }
+  | expression K_iff expression
+      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
+	FILE_NAME(tmp, @2);
+	pform_requires_sv(@2, "Conditional event expression");
+	$$ = tmp;
+      }
+  ;
+
+checker_event_edge_atom
   : K_posedge expression
       { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2);
 	FILE_NAME(tmp, @1);
@@ -20336,10 +20416,25 @@ checker_event_expression
 	pform_requires_sv(@3, "Conditional event expression");
 	$$ = tmp;
       }
-  | expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
-	FILE_NAME(tmp, @2);
-	pform_requires_sv(@2, "Conditional event expression");
+  ;
+
+checker_event_edge_list
+  : checker_event_edge_atom K_or checker_event_operand
+      { $$ = new std::vector<PEEvent*>(1, $1);
+	$$->push_back($3);
+      }
+  | checker_event_edge_list K_or checker_event_operand
+      { $1->push_back($3);
+	$$ = $1;
+      }
+  ;
+
+checker_event_operand
+  : checker_event_edge_atom
+      { $$ = $1; }
+  | expression
+      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   ;
@@ -22275,14 +22370,35 @@ statement_item /* This is roughly statement_item in the LRM */
   | K_NB_TRIGGER event_control hierarchy_identifier ';'
       { PNBTrigger*tmp = pform_new_nb_trigger(@3, 0, *$3, @3.lexical_pos);
 	delete $3;
-	$$ = tmp;
-        yywarn(@1, "sorry: ->> with event control is not currently supported.");
+	if ($2) {
+	      $2->set_statement(tmp);
+	      $2->set_source_event_control();
+	      $$ = $2;
+	} else {
+	      delete tmp;
+	      $$ = 0;
+	}
       }
   | K_NB_TRIGGER K_repeat '(' expression ')' event_control hierarchy_identifier ';'
       { PNBTrigger*tmp = pform_new_nb_trigger(@7, 0, *$7, @7.lexical_pos);
 	delete $7;
-	$$ = tmp;
-        yywarn(@1, "sorry: ->> with repeat event control is not currently supported.");
+	if ($6) {
+	      $6->set_statement(nullptr);
+	      $6->set_source_event_control();
+	      PRepeat*rep = new PRepeat($4, $6);
+	      FILE_NAME(rep, @1);
+	      PBlock*blk = new PBlock(PBlock::BL_SEQ);
+	      FILE_NAME(blk, @1);
+	      std::vector<Statement*> body;
+	      body.push_back(rep);
+	      body.push_back(tmp);
+	      blk->set_statement(body);
+	      $$ = blk;
+	} else {
+	      delete $4;
+	      delete tmp;
+	      $$ = 0;
+	}
       }
 
   | procedural_assertion_statement

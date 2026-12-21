@@ -237,6 +237,7 @@ struct assign_vector4_event_s  : public event_s {
       explicit assign_vector4_event_s(const vvp_vector4_t&that) : val(that) {
 	    base = 0;
 	    vwid = 0;
+	    context = 0;
 	    next = NULL;
       }
 
@@ -248,6 +249,8 @@ struct assign_vector4_event_s  : public event_s {
       unsigned base;
 	/* Width of the destination vector. */
       unsigned vwid;
+	/* Automatic activation context for event-handle triggers. */
+      vvp_context_t context;
       void run_run(void) override;
       void single_step_display(void) override;
 
@@ -259,9 +262,9 @@ void assign_vector4_event_s::run_run(void)
 {
       count_assign_events += 1;
       if (vwid > 0)
-	    vvp_send_vec4_pv(ptr, val, base, vwid, 0);
+	    vvp_send_vec4_pv(ptr, val, base, vwid, context);
       else
-	    vvp_send_vec4(ptr, val, 0);
+	    vvp_send_vec4(ptr, val, context);
 }
 
 void assign_vector4_event_s::single_step_display(void)
@@ -1417,12 +1420,14 @@ void schedule_assign_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
 void schedule_assign_vector(vvp_net_ptr_t ptr,
 			    unsigned base, unsigned vwid,
 			    const vvp_vector4_t&bit,
-			    vvp_time64_t delay, bool reactive, uint64_t order)
+			    vvp_time64_t delay, bool reactive, uint64_t order,
+			    vvp_context_t context)
 {
       struct assign_vector4_event_s*cur = new struct assign_vector4_event_s(bit);
       cur->ptr = ptr;
       cur->base = base;
       cur->vwid = vwid;
+      cur->context = context;
 	/* Nonblocking assignments from program-block processes
 	   schedule in the Re-NBA region (IEEE 1800-2017 4.4.2.8). */
       schedule_event_(cur, delay, reactive ? SEQ_RE_NBASSIGN

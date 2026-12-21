@@ -1023,6 +1023,15 @@ static void append_cache_netexpr_value_key_(std::ostringstream&out,
 	      out << item_key.size() << ":";
 	      out.write(item_key.data(), item_key.size());
 	}
+	if (pattern->condition()) {
+	      std::ostringstream extra;
+	      append_cache_netexpr_value_key_(extra, pattern->condition());
+	      append_cache_netexpr_value_key_(extra, pattern->true_pattern());
+	      append_cache_netexpr_value_key_(extra, pattern->false_pattern());
+	      const std::string extra_key = extra.str();
+	      out << "cond:" << extra_key.size() << ":";
+	      out.write(extra_key.data(), extra_key.size());
+	}
 	out << ">";
 	return;
       }
@@ -6449,7 +6458,12 @@ void PGModule::elaborate_scope_mod_(Design*des, Module*mod, NetScope*sc) const
 
 	    if (scn->type() != NetScope::MODULE) continue;
 
-	    if (strcmp(mod->mod_name(), scn->module_name()) != 0) continue;
+	    const Module*scn_mod = scn->module_definition();
+	    if (scn_mod) {
+		  if (scn_mod != mod) continue;
+	    } else if (strcmp(mod->mod_name(), scn->module_name()) != 0) {
+		  continue;
+	    }
 	    if (selected_bind_target) continue;
 
 	      // We allow nested scopes if they are inside a generate block,
@@ -6621,7 +6635,7 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
 	      // that if this is a nested module, mark it thus so that
 	      // scope searches will continue into the parent scope.
 	    NetScope*my_scope = new NetScope(sc, use_name, NetScope::MODULE, 0,
-					     bound_type_ || nested_module,
+					     nested_module,
 					     mod->program_block,
 					     mod->is_interface);
 	    my_scope->set_module_definition(mod);

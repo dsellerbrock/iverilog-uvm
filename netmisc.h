@@ -492,6 +492,13 @@ extern void indices_to_expressions(Design*des, NetScope*scope,
 extern NetExpr*normalize_variable_unpacked(const NetNet*net, const std::list<long>&indices);
 extern NetExpr*normalize_variable_unpacked(const netsarray_t*net, const std::list<long>&indices);
 
+/* Convert one left-to-right declared ordinal into the array's declared index
+ * tuple. The tuple can then be normalized independently against any array
+ * whose bounds or directions differ. */
+extern bool uarray_declared_indices_(const netuarray_t*type,
+				     unsigned long ordinal,
+				     std::list<long>&indices);
+
 extern NetExpr*normalize_variable_unpacked(const NetNet*net, const std::list<NetExpr*>&indices);
 extern NetExpr*normalize_variable_unpacked(const LineInfo&loc, const netsarray_t*net, const std::list<NetExpr*>&indices);
 
@@ -663,7 +670,8 @@ extern NetExpr* elab_and_eval(Design*des, NetScope*scope,
                               bool annotatable =false,
 			      ivl_variable_type_t cast_type =IVL_VT_NO_TYPE,
 			      bool force_unsigned =false,
-			      unsigned extra_flags =0);
+			      unsigned extra_flags =0,
+			      NetExpr**vpi_source =0);
 
 /*
  * This form of elab_and_eval uses the ivl_type_t to carry type
@@ -673,7 +681,8 @@ extern NetExpr* elab_and_eval(Design*des, NetScope*scope,
 extern NetExpr* elab_and_eval(Design*des, NetScope*scope,
 			      PExpr*expr, ivl_type_t lv_net_type,
 			      bool need_const,
-			      unsigned extra_flags = 0);
+			      unsigned extra_flags = 0,
+			      NetExpr**vpi_source = 0);
 
 /* IEEE 1800-2017 7.9.1: an associative-array index expression is evaluated
  * in the assignment context of the declared index type. The queue carrier is
@@ -727,7 +736,8 @@ extern NetExpr* elaborate_rval_expr(Design*des, NetScope*scope,
 				    unsigned lv_width, PExpr*expr,
 				    bool need_const =false,
 				    bool force_unsigned =false,
-				    unsigned extra_flags =0);
+				    unsigned extra_flags =0,
+				    NetExpr**vpi_source =0);
 /*
  * Same as above, but lv_width and lv_type are derived from the lv_net_type.
  */
@@ -735,7 +745,8 @@ extern NetExpr* elaborate_rval_expr(Design *des, NetScope *scope,
 				    ivl_type_t lv_net_type, PExpr *expr,
 				    bool need_const = false,
 				    bool force_unsigned = false,
-				    unsigned extra_flags = 0);
+				    unsigned extra_flags = 0,
+				    NetExpr **vpi_source = 0);
 
 /*
  * True under -gcommercial-unsafe for a concatenation whose operands are all

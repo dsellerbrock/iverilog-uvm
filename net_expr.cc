@@ -148,6 +148,20 @@ NetEArrayPattern::~NetEArrayPattern()
 {
       for (size_t idx = 0 ; idx < items_.size() ; idx += 1)
 	    delete items_[idx];
+      delete condition_;
+      delete true_pattern_;
+      delete false_pattern_;
+}
+
+void NetEArrayPattern::set_conditional(NetExpr*cond,
+				       NetEArrayPattern*true_pattern,
+				       NetEArrayPattern*false_pattern)
+{
+      ivl_assert(*this, cond && true_pattern && false_pattern);
+      ivl_assert(*this, !condition_ && !true_pattern_ && !false_pattern_);
+      condition_ = cond;
+      true_pattern_ = true_pattern;
+      false_pattern_ = false_pattern;
 }
 
 NetEArraySlice::NetEArraySlice(NetNet*signal,
@@ -607,7 +621,7 @@ NetNet* NetEProperty::resolve_interface_member_signal() const
 NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
                        ivl_select_type_t sel_type)
 : expr_(exp), base_(base), source_select_(0), source_select_is_bit_(false),
-  sel_type_(sel_type)
+  explicit_cast_(false), sel_type_(sel_type)
 {
       expr_width(wid);
       // IEEE 1800 6.16: a string character has signed byte type.
@@ -618,7 +632,7 @@ NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
 NetESelect::NetESelect(NetExpr*exp, NetExpr*base, unsigned wid,
                        ivl_type_t use_type, ivl_select_type_t sel_type)
 : NetExpr(use_type), expr_(exp), base_(base), source_select_(0),
-  source_select_is_bit_(false), sel_type_(sel_type)
+  source_select_is_bit_(false), explicit_cast_(false), sel_type_(sel_type)
 {
       expr_width(wid);
 }
@@ -661,10 +675,17 @@ ivl_variable_type_t NetESelect::expr_type() const
       return type;
 }
 
+static uint64_t next_esfunc_source_id_()
+{
+      static uint64_t next = 1;
+      return next++;
+}
+
 NetESFunc::NetESFunc(const char*n, ivl_variable_type_t t,
 		     unsigned width, unsigned np, bool is_overridden)
 : name_(0), type_(t), parms_(np), ref_output_(0), ref_output2_(0),
-  vif_default_parms_(np, false), is_overridden_(is_overridden)
+  vif_default_parms_(np, false), is_overridden_(is_overridden),
+  vpi_source_id_(next_esfunc_source_id_())
 {
       name_ = lex_strings.add(n);
       expr_width(width);
@@ -678,7 +699,8 @@ NetESFunc::NetESFunc(const char*n, ivl_type_t rtype, unsigned np)
 NetESFunc::NetESFunc(const char*n, ivl_type_t rtype, unsigned np,
 		     ivl_variable_type_t expr_type)
 : NetExpr(rtype), name_(0), type_(expr_type), parms_(np),
-  ref_output_(0), ref_output2_(0), vif_default_parms_(np, false), is_overridden_(false)
+  ref_output_(0), ref_output2_(0), vif_default_parms_(np, false), is_overridden_(false),
+  vpi_source_id_(next_esfunc_source_id_())
 {
       name_ = lex_strings.add(n);
 }

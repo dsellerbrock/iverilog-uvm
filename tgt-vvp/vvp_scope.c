@@ -820,6 +820,11 @@ static int vartype_atom_kind_(ivl_type_t type)
 
 void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
+      ivl_type_t declared_array = ivl_signal_declared_array_type(sig);
+      if (declared_array) {
+	    note_signal_vartype_rec_(sig, declared_array, suffix);
+	    return;
+      }
       ivl_type_t type = ivl_signal_net_type(sig);
       if (ivl_signal_dimensions(sig) == 0 && type &&
           (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
@@ -908,6 +913,26 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 				 bool allow_atom)
 {
       char tmp[64];
+      unsigned array_dims = ivl_type_static_array_dimensions(type);
+      if (array_dims > 0) {
+	    vartype_put_(buf, "R");
+	    ivl_type_t cur = type;
+	    bool first = true;
+	    while ((array_dims = ivl_type_static_array_dimensions(cur)) > 0) {
+		  for (unsigned idx = 0; idx < array_dims; idx += 1) {
+			if (!first) vartype_put_(buf, "|");
+			snprintf(tmp, sizeof tmp, "%d:%d",
+				 ivl_type_static_array_dim_msb(cur, idx),
+				 ivl_type_static_array_dim_lsb(cur, idx));
+			vartype_put_(buf, tmp);
+			first = false;
+		  }
+		  cur = ivl_type_element(cur);
+		  if (!cur) return 0;
+	    }
+	    vartype_put_(buf, ";");
+	    return vartype_spec_(buf, cur, true);
+      }
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
 
@@ -996,7 +1021,7 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
       if (ivl_type_signed(type)) vartype_put_(buf, "s");
       { unsigned dims = ivl_type_packed_dimensions(type);
 	if (dims == 0) {
-	      vartype_put_(buf, "0:0");
+	      vartype_put_(buf, "*");
 	} else {
 	      for (unsigned idx = 0; idx < dims; idx += 1) {
 		    if (idx) vartype_put_(buf, "|");
@@ -1018,6 +1043,25 @@ ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
           (ivl_type_base(type) != IVL_VT_LOGIC && ivl_type_base(type) != IVL_VT_BOOL) ||
           !width || width != ivl_type_packed_width(type))
 	    return 0;
+      for (unsigned idx = 0; idx < nexpr_vartype_notes; idx += 1)
+	    if (expr_vartype_notes[idx].type == type) return type;
+
+      struct vartype_buf_s buf = {0, 0, 0};
+      if (vartype_spec_(&buf, type, true) != width) {
+	    free(buf.text);
+	    return 0;
+      }
+      expr_vartype_notes = realloc(expr_vartype_notes,
+            (nexpr_vartype_notes + 1) * sizeof(*expr_vartype_notes));
+      expr_vartype_notes[nexpr_vartype_notes++] =
+            (struct expr_vartype_note_s){type, buf.text};
+      return type;
+}
+
+/* The declared target type of an explicit cast, for vpiTypespec. */
+ivl_type_t note_cast_expr_vartype(ivl_type_t type, unsigned width)
+{
+      if (!type || !width) return 0;
       for (unsigned idx = 0; idx < nexpr_vartype_notes; idx += 1)
 	    if (expr_vartype_notes[idx].type == type) return type;
 
@@ -1351,13 +1395,14 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		  datatype_flag = "/2u";
 	    break;
 	  case IVL_VT_REAL:
-	      /* A class-property backing signal that carries a shortreal
-	       * declaration stores binary32 in the same double carrier.
-	       * Every write (assignment, force, VPI put) reaches the signal
-	       * functor, which rounds it there. */
-	    datatype_flag = ivl_signal_dimensions(sig) == 0
-		  && ivl_scope_type(ivl_signal_scope(sig)) == IVL_SCT_CLASS
-		  && ivl_type_is_shortreal(ivl_signal_net_type(sig))
+	      /* A shortreal declaration keeps binary32 precision in the same
+	       * double carrier. Scalar variables have their own .var/real32
+	       * record, while fixed arrays carry it on .array/real32 and
+	       * class-property backing signals on .var/real32. Every write
+	       * (assignment, force, VPI put) reaches storage that rounds it. */
+	    datatype_flag = ivl_type_is_shortreal(ivl_signal_net_type(sig))
+		  && (ivl_signal_dimensions(sig) > 0
+		      || ivl_scope_type(ivl_signal_scope(sig)) == IVL_SCT_CLASS)
 		  ? "/real32" : "/real";
 	    vector_dims = 0;
 	    break;
@@ -1490,7 +1535,8 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 		      /* '+' marks a signed integral element so %p and
 		         vpiDecStrVal render negatives correctly. */
 		    (element_type && ivl_type_signed(element_type)) ? "+" : "");
-	    fprintf(vvp_out, ", \"D");
+	    fprintf(vvp_out, ", \"D%s",
+		    container_direct_shortreal_(var_type) ? "f" : "");
 	    emit_container_layout_suffix_(var_type, 0);
 	    fputc('"', vvp_out);
 	    if (struct_obj_elem)
@@ -1508,7 +1554,10 @@ static void draw_reg_in_scope(ivl_signal_t sig)
                   queue_kind = assoc_compat ? "Mo" : "Qo";
             } else switch (ivl_type_base(element_type)) {
                 case IVL_VT_REAL:
-                  queue_kind = assoc_compat ? "Mr" : "Qr";
+                  if (ivl_type_is_shortreal(element_type))
+                        queue_kind = assoc_compat ? "Mf" : "Qf";
+                  else
+                        queue_kind = assoc_compat ? "Mr" : "Qr";
                   break;
                 case IVL_VT_STRING:
                   queue_kind = assoc_compat ? "MS" : "QS";
@@ -1702,6 +1751,8 @@ static void draw_net_in_scope(ivl_signal_t sig)
 
       if (ivl_signal_dimensions(sig) > 0)
 	    note_array_signal_emitted_(sig);
+      if (ivl_signal_dimensions(sig) > 0 && ivl_signal_declared_array_type(sig))
+	    note_signal_vartype(sig, "");
 
       switch (ivl_signal_data_type(sig)) {
 	  case IVL_VT_BOOL:
@@ -4158,14 +4209,16 @@ int vpi_logic_has_primitive(ivl_net_logic_t logic)
 
 static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 {
-      int emitted_scope = 0;
+      ivl_scope_t emitted_scope = 0;
       unsigned idx;
       for (idx = 0; idx < ivl_scope_logs(scope); idx += 1) {
 	    ivl_net_logic_t logic = ivl_scope_log(scope, idx);
 	    if (!vpi_logic_has_primitive(logic)) continue;
-	    if (!emitted_scope) {
-		  fprintf(vvp_out, "  .scope S_%p;\n", scope);
-		  emitted_scope = 1;
+	    ivl_scope_t owner = ivl_logic_scope(logic);
+	    if (!owner) owner = scope;
+	    if (emitted_scope != owner) {
+		  fprintf(vvp_out, "  .scope S_%p;\n", owner);
+		  emitted_scope = owner;
 	    }
 	    int prim_type = vpi_primitive_type(ivl_logic_type(logic));
 	    unsigned pins = ivl_logic_pins(logic);
@@ -4193,12 +4246,13 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 		  emit_vpi_primitive_term(primitive_label, direction, pin,
 					  ivl_logic_pin(logic, pin),
 					  ivl_logic_width(logic),
-					  ivl_logic_scope(logic));
+					  owner);
 	    }
       }
 
       for (idx = 0; idx < ivl_scope_switches(scope); idx += 1) {
 	    ivl_switch_t sw = ivl_scope_switch(scope, idx);
+	    if (!ivl_switch_is_primitive(sw)) continue;
 	    int prim_type = vpi_switch_primitive_type(ivl_switch_type(sw));
 	    if (!prim_type) continue;
 
@@ -4206,9 +4260,11 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 	    ivl_nexus_t b = ivl_switch_b(sw);
 	    ivl_nexus_t enable = ivl_switch_enable(sw);
 	    if (!a || !b) continue;
-	    if (!emitted_scope) {
-		  fprintf(vvp_out, "  .scope S_%p;\n", scope);
-		  emitted_scope = 1;
+	    ivl_scope_t owner = ivl_switch_scope(sw);
+	    if (!owner) owner = scope;
+	    if (emitted_scope != owner) {
+		  fprintf(vvp_out, "  .scope S_%p;\n", owner);
+		  emitted_scope = owner;
 	    }
 	    unsigned input_count = enable ? 1 : 0;
 	    char primitive_label[80];
@@ -4218,12 +4274,12 @@ static void emit_vpi_primitive_metadata(ivl_scope_t scope)
 		    primitive_label, vpi_primitive_name(ivl_switch_basename(sw)),
 		    prim_type, input_count);
 	    emit_vpi_primitive_term(primitive_label, vpiInout, 0, a,
-				    width_of_nexus(a), scope);
+				    width_of_nexus(a), owner);
 	    emit_vpi_primitive_term(primitive_label, vpiInout, 1, b,
-				    width_of_nexus(b), scope);
+				    width_of_nexus(b), owner);
 	    if (enable)
 		  emit_vpi_primitive_term(primitive_label, vpiInput, 2, enable,
-					  width_of_nexus(enable), ivl_switch_scope(sw));
+					  width_of_nexus(enable), owner);
       }
 }
 

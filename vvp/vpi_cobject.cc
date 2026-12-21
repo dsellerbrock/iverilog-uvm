@@ -857,6 +857,26 @@ static std::string format_fixed_object_member_(
       return out;
 }
 
+class __vpiClassMember;
+static vpiHandle make_class_packed_member_(__vpiClassMember*root,
+                                           vpiHandle member_spec,
+                                           unsigned offset, unsigned total_width,
+                                           vpiHandle parent);
+
+static int class_typespec_aggregate_code_(vpiHandle spec)
+{
+      for (int depth = 0 ; spec && depth < 16 ; depth += 1) {
+            int type = spec->get_type_code();
+            if (type == vpiStructTypespec) return vpiStructVar;
+            if (type == vpiUnionTypespec) return vpiUnionVar;
+            if (type == vpiArrayTypespec) return 0;
+            vpiHandle next = spec->vpi_handle(vpiTypedefAlias);
+            if (!next || next == spec) break;
+            spec = next;
+      }
+      return 0;
+}
+
 class __vpiClassMember : public __vpiDarrayVar {
     public:
       __vpiClassMember(__vpiCobjectVar*parent, const class_type*defn,
@@ -901,7 +921,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  return format_fixed_object_member_(cobj, defn_, idx_, dims, 0, 0,
 					    layout);
 	    }
-	    if (layout && layout->assoc.index_width
+	    if (layout && layout->kind == VVP_CONTAINER_ASSOC
 		&& dims.empty())
 		  return vvp_format_cobject_p(live_member_value_(), 0, false,
 					      layout, defn_->property_typespec(idx_));
@@ -957,7 +977,19 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  }
 	    }
 	    switch (code) {
+		case vpiPacked:
+		      if (type_code_ == vpiStructVar || type_code_ == vpiUnionVar)
+			return kind_ == 'v' ? 1 : 0;
+		      return 0;
+		case vpiTagged: {
+		      if (type_code_ != vpiUnionVar) return 0;
+		      const class_type*member_type =
+			    defn_->property_declared_class_type(idx_);
+		      return member_type && member_type->is_tagged_union_type();
+		}
 		case vpiIsStruct: {
+		      if (type_code_ == vpiStructVar) return 1;
+		      if (type_code_ == vpiUnionVar) return 0;
 		      const class_type*member_type =
 			    defn_->property_declared_class_type(idx_);
 		      return member_type && member_type->is_struct_type()
@@ -1159,6 +1191,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  return parent_member_ ? static_cast<vpiHandle>(parent_member_)
 		                        : static_cast<vpiHandle>(parent_);
 	    if (code == vpiTypespec && !is_fixed_array_() && !is_container_()) {
+		  if (packed_spec_) return packed_spec_;
 		  if (type_code_ == vpiIntVar)
 			return vpip_make_builtin_typespec(vpiIntTypespec);
 		  if (type_code_ == vpiRealVar)
@@ -1212,10 +1245,10 @@ class __vpiClassMember : public __vpiDarrayVar {
       vpiHandle member_by_name(const char*name)
       {
 	    refresh_children_();
-	    if (!children_defn_)
-		  return 0;
 	    for (size_t idx = children_.size() ; idx > 0 ; idx -= 1) {
-		  if (children_defn_->property_name(idx-1) == name)
+		  const char*child_name =
+			::vpi_get_str(vpiName, children_[idx-1]);
+		  if (child_name && strcmp(child_name, name) == 0)
 			return children_[idx-1];
 	    }
 	    return 0;
@@ -1227,6 +1260,24 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    if (kind_ != 'o' || is_container_()) return 0;
 	    vvp_object_t obj = live_member_value_();
 	    return obj.peek<vvp_cobject>();
+      }
+
+      unsigned property_width_() const { return width_; }
+      vvp_vector4_t property_value_vec_() const
+      {
+	    vvp_vector4_t vec(width_, BIT4_0);
+	    if (kind_ == 'v') {
+		  if (vvp_cobject*cobj = live_object_())
+			cobj->get_vec4(idx_, vec);
+	    }
+	    if (vec.size() < width_) vec.resize(width_, BIT4_0);
+	    return vec;
+      }
+      void put_property_value_vec_(const vvp_vector4_t&vec)
+      {
+	    if (kind_ != 'v') return;
+	    if (vvp_cobject*cobj = live_object_())
+		  cobj->set_vec4(idx_, vec);
       }
 
       vpiHandle vpi_index(int index) override
@@ -1485,22 +1536,58 @@ class __vpiClassMember : public __vpiDarrayVar {
 
       void refresh_children_()
       {
+	    if (packed_spec_
+		&& (type_code_ == vpiStructVar || type_code_ == vpiUnionVar)) {
+		  if (children_packed_spec_ == packed_spec_)
+			return;
+		  children_.clear();
+		  children_defn_ = nullptr;
+		  children_packed_spec_ = packed_spec_;
+		  std::vector<vpiHandle> members;
+		  vpiHandle it = packed_spec_->vpi_iterate(vpiTypespecMember);
+		  while (vpiHandle member = it ? vpi_scan(it) : 0)
+			members.push_back(member);
+		  bool is_union = type_code_ == vpiUnionVar;
+		  unsigned total = width_;
+		  if (!is_union) {
+			unsigned sum = 0;
+			for (vpiHandle member : members)
+			      sum += (unsigned)::vpi_get(vpiSize, member);
+			if (sum) total = sum;
+		  }
+		  unsigned remaining = total;
+		  for (vpiHandle member : members) {
+			unsigned width = (unsigned)::vpi_get(vpiSize, member);
+			unsigned offset = 0;
+			if (!is_union) {
+			      if (remaining >= width) remaining -= width;
+			      else remaining = 0;
+			      offset = remaining;
+			}
+			children_.push_back(make_class_packed_member_(
+			      this, member, offset, total, this));
+		  }
+		  return;
+		  }
+	    children_packed_spec_ = nullptr;
 	      // Nested class-handle members are declared views too. Prefer the
 	      // class recorded for the property; older VVP streams encoded only
 	      // bare `o`, so retain the live-type fallback for compatibility.
-	      // A null handle still has no members, even when its declared type
-	      // is known.
 	    vvp_cobject*mobj = member_object_();
-	    const class_type*defn = mobj
-		  ? defn_->property_declared_class_type(idx_) : 0;
-	    if (mobj && !defn)
-		  defn = mobj->get_defn();
+	    const class_type*declared =
+		  defn_->property_declared_class_type(idx_);
+	    const class_type*defn = 0;
+	    if (mobj)
+	      defn = declared ? declared : mobj->get_defn();
+	    else if (kind_ == 'o' && declared &&
+		     (declared->is_struct_type() || declared->is_union_type()))
+	      defn = declared;
 	    if (defn == children_defn_)
-		  return;
+	      return;
 	    children_.clear();
 	    children_defn_ = defn;
 	    if (!defn)
-		  return;
+	      return;
 	    /* A tagged union exposes only its active member through VPI, so
        iterating or reading an inactive alternative (including a void one)
        is not allowed (IEEE 1800-2023 7.3.1 / 21.2.1.7). */
@@ -1540,6 +1627,12 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    }
 	    if (bt == "o" || bt.compare(0, 3, "oc:") == 0) {
 		  kind_ = 'o'; type_code_ = vpiClassVar; width_ = 64;
+		  const class_type*declared =
+			defn_->property_declared_class_type(idx_);
+		  if (declared && declared->is_union_type())
+			type_code_ = vpiUnionVar;
+		  else if (declared && declared->is_struct_type())
+			type_code_ = vpiStructVar;
 		  return;
 	    }
 	    if (bt.size() >= 1 && (t[0] == 'Q' || t[0] == 'M')) {
@@ -1589,6 +1682,15 @@ class __vpiClassMember : public __vpiDarrayVar {
 		      case 64: type_code_ = vpiLongIntVar; break;
 		      default: type_code_ = vpiBitVar; break;
 		  }
+		  if (defn_->property_dimensions(idx_).empty()
+		      && !defn_->property_container_layout(idx_)) {
+			vpiHandle spec = defn_->property_typespec(idx_);
+			int agg = class_typespec_aggregate_code_(spec);
+			if (agg) {
+			      type_code_ = agg;
+			      packed_spec_ = spec;
+			}
+		  }
 		  return;
 	    }
       }
@@ -1603,11 +1705,226 @@ class __vpiClassMember : public __vpiDarrayVar {
       char kind_;
       int declared_array_type_ = vpiUndefined;
 	__vpiDecConst fixed_left_range_, fixed_right_range_;
-      std::vector<__vpiClassMember*> children_;
+      std::vector<vpiHandle> children_;
       const class_type*children_defn_ = nullptr;
+      vpiHandle packed_spec_ = nullptr;
+      vpiHandle children_packed_spec_ = nullptr;
 
       friend vpiHandle vpip_class_member_static_storage(vpiHandle obj);
 };
+
+class __vpiClassPackedMember : public __vpiHandle {
+    public:
+      __vpiClassPackedMember(__vpiClassMember*root, vpiHandle member,
+                             unsigned offset, unsigned total_width,
+                             vpiHandle parent)
+      : root_(root), parent_(parent), member_(member), offset_(offset),
+        total_width_(total_width),
+        width_((unsigned)::vpi_get(vpiSize, member))
+      {
+            if (width_ == 0) width_ = 1;
+            const char*nm = ::vpi_get_str(vpiName, member);
+            name_ = nm ? nm : "";
+            spec_ = ::vpi_handle(vpiTypespec, member);
+            type_code_ = public_type_(spec_);
+            signed_ = spec_ ? (::vpi_get(vpiSigned, spec_) != 0) : false;
+      }
+
+      int get_type_code(void) const override { return type_code_; }
+
+      int vpi_get(int code) override
+      {
+            switch (code) {
+            case vpiSize: return (int)width_;
+            case vpiSigned: return signed_ ? 1 : 0;
+            case vpiAutomatic:
+                  return parent_ ? parent_->vpi_get(vpiAutomatic) : 0;
+            case vpiPacked:
+                  return (type_code_ == vpiStructVar
+                          || type_code_ == vpiUnionVar) ? 1 : 0;
+            case vpiIsStruct: return type_code_ == vpiStructVar ? 1 : 0;
+            case vpiTagged: return 0;
+            default: return vpiUndefined;
+            }
+      }
+
+      char* vpi_get_str(int code) override
+      {
+            if (code == vpiName)
+                  return simple_set_rbuf_str(name_.c_str());
+            if (code == vpiFullName) {
+                  const char*pn = parent_
+                        ? ::vpi_get_str(vpiFullName, parent_) : 0;
+                  std::string full = std::string(pn ? pn : "?") + "."
+                        + name_;
+                  return simple_set_rbuf_str(full.c_str());
+            }
+            return 0;
+      }
+
+      void vpi_get_value(p_vpi_value val) override
+      {
+            if (!root_ || !val) return;
+            vvp_vector4_t full = root_->property_value_vec_();
+            vvp_vector4_t sub(width_, BIT4_0);
+            for (unsigned b = 0 ; b < width_ ; b += 1) {
+                  unsigned bit = offset_ + b;
+                  if (bit < full.size()) sub.set_bit(b, full.value(bit));
+            }
+            if (val->format == vpiObjTypeVal)
+                  val->format = width_ <= 32 ? vpiIntVal : vpiVectorVal;
+            vpip_vec4_get_value(sub, (unsigned)width_, signed_, val);
+      }
+
+      vpiHandle vpi_put_value(p_vpi_value val, int flags) override
+      {
+            (void)flags;
+            if (!root_ || !val || width_ == 0) return 0;
+            vvp_vector4_t sub(width_, BIT4_0);
+            if (val->format == vpiIntVal) {
+                  unsigned long raw =
+                        (unsigned long)(PLI_UINT32)val->value.integer;
+                  unsigned w32 = width_ < 32 ? width_ : 32;
+                  sub.setarray(0, w32, &raw);
+                  if (width_ > 32 && val->value.integer < 0)
+                        for (unsigned b = 32 ; b < width_ ; b += 1)
+                              sub.set_bit(b, BIT4_1);
+            } else if (val->format == vpiScalarVal) {
+                  vvp_bit4_t bit = BIT4_0;
+                  switch (val->value.scalar) {
+                  case vpi0: bit = BIT4_0; break;
+                  case vpi1: bit = BIT4_1; break;
+                  case vpiZ: bit = BIT4_Z; break;
+                  case vpiX: bit = BIT4_X; break;
+                  default: return 0;
+                  }
+                  sub.set_bit(0, bit);
+            } else if (val->format == vpiVectorVal) {
+                  p_vpi_vecval vp = val->value.vector;
+                  for (unsigned b = 0 ; b < width_ ; b += 1) {
+                        int word = b / 32, bit = b % 32;
+                        int a = (vp[word].aval >> bit) & 1;
+                        int bb = (vp[word].bval >> bit) & 1;
+                        sub.set_bit(b, (vvp_bit4_t)((bb << 1) | a));
+                  }
+            } else {
+                  return 0;
+            }
+            vvp_vector4_t full = root_->property_value_vec_();
+            for (unsigned b = 0 ; b < width_ ; b += 1) {
+                  unsigned bit = offset_ + b;
+                  if (bit < full.size()) full.set_bit(bit, sub.value(b));
+            }
+            root_->put_property_value_vec_(full);
+            return 0;
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+            if (code == vpiTypespec) return spec_;
+            if (code == vpiParent) return parent_;
+            if (code == vpiScope)
+                  return parent_ ? parent_->vpi_handle(vpiScope) : 0;
+            return 0;
+      }
+
+      vpiHandle vpi_iterate(int code) override
+      {
+            if (code != vpiMember || !spec_) return 0;
+            std::vector<vpiHandle> children = packed_children_();
+            if (children.empty()) return 0;
+            vpiHandle*args = (vpiHandle*)malloc(children.size()
+                                                * sizeof(vpiHandle));
+            for (size_t i = 0 ; i < children.size() ; i += 1)
+                  args[i] = children[i];
+            return vpip_make_iterator(children.size(), args, true);
+      }
+
+      vpiHandle member_by_name(const char*name)
+      {
+            std::vector<vpiHandle> children = packed_children_();
+            for (vpiHandle child : children) {
+                  const char*cn = ::vpi_get_str(vpiName, child);
+                  if (cn && strcmp(cn, name) == 0) return child;
+            }
+            return 0;
+      }
+
+    private:
+      static int public_type_(vpiHandle spec)
+      {
+            for (int depth = 0 ; spec && depth < 16 ; depth += 1) {
+                  int type = spec->get_type_code();
+                  if (type == vpiStructTypespec) return vpiStructVar;
+                  if (type == vpiUnionTypespec) return vpiUnionVar;
+                  if (type == vpiBitTypespec) return vpiBitVar;
+                  if (type == vpiArrayTypespec) return vpiReg;
+                  vpiHandle next = spec->vpi_handle(vpiTypedefAlias);
+                  if (!next || next == spec) break;
+                  spec = next;
+            }
+            return vpiReg;
+      }
+
+      std::vector<vpiHandle> packed_children_()
+      {
+            std::vector<vpiHandle> out;
+            if (!spec_) return out;
+            int type = spec_->get_type_code();
+            vpiHandle next = spec_;
+            while (type != vpiStructTypespec && type != vpiUnionTypespec) {
+                  next = next->vpi_handle(vpiTypedefAlias);
+                  if (!next) return out;
+                  type = next->get_type_code();
+            }
+            bool is_union = type == vpiUnionTypespec;
+            std::vector<vpiHandle> members;
+            vpiHandle it = spec_->vpi_iterate(vpiTypespecMember);
+            while (vpiHandle member = it ? vpi_scan(it) : 0)
+                  members.push_back(member);
+            unsigned total = width_;
+            if (!is_union) {
+                  unsigned sum = 0;
+                  for (vpiHandle member : members)
+                        sum += (unsigned)::vpi_get(vpiSize, member);
+                  if (sum) total = sum;
+            }
+            unsigned remaining = total;
+            for (vpiHandle member : members) {
+                  unsigned cw = (unsigned)::vpi_get(vpiSize, member);
+                  unsigned coff = 0;
+                  if (!is_union) {
+                        if (remaining >= cw) remaining -= cw;
+                        else remaining = 0;
+                        coff = remaining;
+                  }
+                  out.push_back(make_class_packed_member_(
+                        root_, member, offset_ + coff, total_width_, this));
+            }
+            return out;
+      }
+
+      __vpiClassMember*root_;
+      vpiHandle parent_;
+      vpiHandle member_;
+      vpiHandle spec_ = nullptr;
+      unsigned offset_;
+      unsigned total_width_;
+      unsigned width_;
+      int type_code_;
+      bool signed_;
+      std::string name_;
+};
+
+static vpiHandle make_class_packed_member_(__vpiClassMember*root,
+                                           vpiHandle member_spec,
+                                           unsigned offset, unsigned total_width,
+                                           vpiHandle parent)
+{
+      return new __vpiClassPackedMember(root, member_spec, offset,
+                                        total_width, parent);
+}
+
 
 vpiHandle vpip_class_member_static_storage(vpiHandle obj)
 {
@@ -1636,6 +1953,9 @@ vpiHandle vpip_class_member_by_name(vpiHandle base, const char*name)
 	    return cv->member_by_name(name);
       if (__vpiClassMember*cm = dynamic_cast<__vpiClassMember*>(base))
 	    return cm->member_by_name(name);
+      if (__vpiClassPackedMember*pm =
+		  dynamic_cast<__vpiClassPackedMember*>(base))
+	    return pm->member_by_name(name);
       return vpip_packed_member_by_name(base, name);
 }
 

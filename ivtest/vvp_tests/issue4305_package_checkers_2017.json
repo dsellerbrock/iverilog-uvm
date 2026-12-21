@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4305_package_checkers.sv",
+  "iverilog-args": [
+    "-g2017"
+  ],
+  "gold": "issue4305_package_checkers"
+}

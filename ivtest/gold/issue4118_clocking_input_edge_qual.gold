@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4118_clocking_input_edge_qual.sv:55: $finish called at 23000 (1ps)

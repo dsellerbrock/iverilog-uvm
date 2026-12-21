@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue3833_procedural_array_conditional_once_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3833_procedural_array_conditional_once"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

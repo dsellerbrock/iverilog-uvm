@@ -1388,6 +1388,29 @@ NetExpr* normalize_variable_unpacked(const netsarray_t*stype, const list<long>&i
       return normalize_variable_unpacked(dims, indices);
 }
 
+bool uarray_declared_indices_(const netuarray_t*type,
+			      unsigned long ordinal,
+			      std::list<long>&indices)
+{
+      if (!type) return false;
+      const netranges_t&dims = type->static_dimensions();
+      std::vector<long>declared(dims.size());
+      unsigned long remaining = ordinal;
+      for (size_t dim = dims.size(); dim > 0; dim -= 1) {
+	    const netrange_t&range = dims[dim-1];
+	    unsigned long width = range.width();
+	    if (width == 0) return false;
+	    unsigned long digit = remaining % width;
+	    remaining /= width;
+	    long left = range.get_msb();
+	    declared[dim-1] = range.get_msb() <= range.get_lsb()
+		  ? left + (long)digit : left - (long)digit;
+      }
+      if (remaining != 0) return false;
+      indices.assign(declared.begin(), declared.end());
+      return true;
+}
+
 NetExpr* normalize_variable_unpacked(const LineInfo&loc, const netranges_t&dims, const list<NetExpr*>&indices)
 {
 	// Make strides for each index. The stride is the distance (in
@@ -2055,10 +2078,20 @@ NetExpr* condition_reduce(NetExpr*expr, std::unique_ptr<NetExpr>*replaced)
       return cmp;
 }
 
+static NetExpr*force_rhs_vpi_source_dup_(const NetExpr*expr)
+{
+      if (!expr) return nullptr;
+      if (dynamic_cast<const NetENetenum*>(expr)
+	  || dynamic_cast<const NetENew*>(expr)
+	  || dynamic_cast<const NetEShallowCopy*>(expr))
+	    return nullptr;
+      return expr->dup_expr();
+}
+
 NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 		       int context_width, bool need_const, bool annotatable,
 		       ivl_variable_type_t cast_type, bool force_unsigned,
-		       unsigned extra_flags)
+		       unsigned extra_flags, NetExpr**vpi_source)
 {
       PExpr::width_mode_t mode = PExpr::SIZED;
       if ((context_width == -2) && !gn_strict_expr_width_flag)
@@ -2500,6 +2533,12 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
       }
 cast_done:
 
+      if (flags & PExpr::VPI_FORCE_RHS) {
+	    if (!vpi_source)
+		  return tmp;
+	    *vpi_source = force_rhs_vpi_source_dup_(tmp);
+      }
+
       eval_expr(tmp, context_width);
 
       if (NetEConst*ce = dynamic_cast<NetEConst*>(tmp)) {
@@ -2512,7 +2551,7 @@ cast_done:
 
 NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 		       ivl_type_t lv_net_type, bool need_const,
-		       unsigned extra_flags)
+		       unsigned extra_flags, NetExpr**vpi_source)
 {
       if (debug_elaborate) {
 	    cerr << pe->get_fileline() << ": " << __func__ << ": "
@@ -2965,6 +3004,12 @@ NetExpr* elab_and_eval(Design*des, NetScope*scope, PExpr*pe,
 	    des->errors += 1;
 	    delete tmp;
 	    return 0;
+      }
+
+      if (flags & PExpr::VPI_FORCE_RHS) {
+	    if (!vpi_source)
+		  return tmp;
+	    *vpi_source = force_rhs_vpi_source_dup_(tmp);
       }
 
       if (lv_net_type->packed())

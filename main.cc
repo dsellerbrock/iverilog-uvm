@@ -1289,6 +1289,8 @@ int main(int argc, char*argv[])
 		       ; pac != pform_packages.end() ; ++ pac) {
 		  pform_dump(out, *pac);
 	    }
+	    out << "PFORM DUMP PACKAGE CHECKERS:" << endl;
+	    pform_dump_package_checkers(out);
 	    out << "PFORM DUMP MODULES:" << endl;
 	    for (map<perm_string,Module*>::iterator mod = pform_modules.begin()
 		       ; mod != pform_modules.end() ; ++ mod ) {
@@ -1588,8 +1590,14 @@ static void find_module_mention(map<perm_string,bool>&check_map, Module*mod)
       for (gate = gates.begin(); gate != gates.end(); ++ gate ) {
 	    const PGModule*tmp = dynamic_cast<PGModule*>(*gate);
 	    if (tmp) {
-		    // Note that this module has been instantiated
-		  check_map[tmp->get_type()] = true;
+		    // Note that this module has been instantiated. A checker
+		    // selected at parse time (including a bound package checker)
+		    // is not a top-level module mention even when a real module has
+		    // the same name.
+		  Module*bound = tmp->bound_type();
+		  if (!bound || !bound->is_checker)
+			check_map[bound ? bound->mod_name() : tmp->get_type()]
+			      = true;
 	    }
       }
 
@@ -1606,8 +1614,14 @@ static void find_module_mention(map<perm_string,bool>&check_map, PGenerate*schm)
       for (gate = schm->gates.begin(); gate != schm->gates.end(); ++ gate ) {
 	    const PGModule*tmp = dynamic_cast<PGModule*>(*gate);
 	    if (tmp) {
-		    // Note that this module has been instantiated
-		  check_map[tmp->get_type()] = true;
+		    // Note that this module has been instantiated. A checker
+		    // selected at parse time (including a bound package checker)
+		    // is not a top-level module mention even when a real module has
+		    // the same name.
+		  Module*bound = tmp->bound_type();
+		  if (!bound || !bound->is_checker)
+			check_map[bound ? bound->mod_name() : tmp->get_type()]
+			      = true;
 	    }
       }
 

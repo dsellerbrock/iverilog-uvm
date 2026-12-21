@@ -1451,6 +1451,11 @@ bool class_type::property_is_rand(size_t idx) const
       return properties_[idx].rand_flag;
 }
 
+bool class_type::property_is_shortreal(size_t idx) const
+{
+      return idx < properties_.size() && properties_[idx].shortreal_flag;
+}
+
 bool class_type::property_is_randc(size_t idx) const
 {
       if (idx >= properties_.size())
@@ -2225,7 +2230,10 @@ void class_type::set_property(size_t idx, const string&name, const string&type,
 		  base_length = shape;
 	    }
 	    size_t index_marker = base_type.find('I');
-	    if (base_type.compare(0, 2, "Mv") == 0 && index_marker < base_length) {
+	          if ((base_type.compare(0, 2, "Mv") == 0
+	   || base_type.compare(0, 2, "Mf") == 0
+	   || base_type.compare(0, 2, "Mr") == 0)
+	  && index_marker < base_length) {
 		  unsigned index_width;
 		  size_t index_end = index_marker;
 		  if (!vvp_parse_assoc_index_suffix(base_type.c_str(), index_width,
@@ -2285,7 +2293,7 @@ void class_type::set_property(size_t idx, const string&name, const string&type,
       else if (!t.empty() && t[0] == 'D')
 	    properties_[idx].type = new property_darray(
 		  array_size, properties_[idx].container_layout);
-      else if (t == "Qr")
+      else if (t == "Qr" || t == "Qf")
 	    properties_[idx].type = new property_queue<vvp_queue_real>(
 		  array_size, properties_[idx].container_layout);
       else if (t == "QS")
@@ -2297,7 +2305,7 @@ void class_type::set_property(size_t idx, const string&name, const string&type,
       else if (t == "Qo")
 	    properties_[idx].type = new property_queue<vvp_queue_object>(
 		  array_size, properties_[idx].container_layout);
-      else if (t == "Mr")
+      else if (t == "Mr" || t == "Mf")
 	    properties_[idx].type = new property_queue<vvp_assoc_real>(
 		  array_size, properties_[idx].container_layout);
       else if (t == "MS")

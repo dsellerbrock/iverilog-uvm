@@ -107,6 +107,9 @@ static void delete_sub_scopes(__vpiScope *scope)
 	    }
 	    __vpiScope*lscope = static_cast<__vpiScope*>(item);
 	    switch(item->get_type_code()) {
+		case vpiInitial:
+		case vpiAlways:
+		case vpiFinal:
 		case vpiFunction:
 		case vpiTask:
 		  contexts_delete(lscope);
@@ -168,6 +171,7 @@ static void delete_sub_scopes(__vpiScope *scope)
 		case vpiParamAssign:
 		case vpiContAssign:
 		case vpiDefParam:
+		case vpiAliasStmt:
 		  delete item;
 		  break;
 		case vpiClassVar:
@@ -683,6 +687,564 @@ void compile_vpi_primitive_term(char *primitive_label, long direction,
       free(net_label);
 }
 
+class __vpiAliasStmt : public __vpiHandle {
+    public:
+      __vpiAliasStmt(__vpiScope*scope, uint64_t file_idx, int lineno,
+                     vpiHandle lhs, vpiHandle rhs)
+      : scope_(scope), file_idx_(file_idx), lineno_(lineno),
+	lhs_(lhs), rhs_(rhs) { }
+      int get_type_code(void) const override { return vpiAliasStmt; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiLineNo) return (int)lineno_;
+	    return __vpiHandle::vpi_get(code);
+      }
+      char*vpi_get_str(int code) override
+      {
+	    if (code == vpiFile && file_idx_ < file_names.size())
+		  return simple_set_rbuf_str(file_names[file_idx_]);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiLhs: return lhs_;
+		case vpiRhs: return rhs_;
+		case vpiParent:
+		case vpiScope: return scope_;
+		case vpiModule: return vpip_module(scope_);
+		default: return __vpiHandle::vpi_handle(code);
+	    }
+      }
+      void set_lhs(vpiHandle handle) { lhs_ = handle; }
+      void set_rhs(vpiHandle handle) { rhs_ = handle; }
+      bool location_valid() const { return file_idx_ < file_names.size(); }
+    private:
+      __vpiScope*scope_;
+      uint64_t file_idx_;
+      int lineno_;
+      vpiHandle lhs_, rhs_;
+};
+
+namespace {
+struct alias_access_t {
+      std::string label, parent, member, spelling;
+      int index = 0;
+      unsigned prefix = 0;
+      unsigned offset = 0;
+      unsigned width = 0;
+      bool is_signed = false;
+      std::vector<std::pair<int,int> > dims;
+};
+
+struct alias_source_t {
+      std::string label, leaf, name;
+      unsigned width = 0;
+      bool is_signed = false;
+};
+
+struct alias_arg_t {
+      std::string symbol;
+      vpiHandle*slot;
+};
+
+struct alias_stmt_t {
+      __vpiScope*scope;
+      uint64_t file_idx;
+      int line;
+      std::vector<std::string> operands;
+};
+
+std::vector<alias_access_t> alias_accesses;
+std::vector<alias_source_t> alias_sources;
+std::vector<alias_arg_t> alias_args;
+std::vector<alias_stmt_t> alias_stmts;
+}
+
+static vpiHandle lookup_alias_operand_(const std::string&label)
+{
+      vpiHandle handle = vvp_lookup_handle(label.c_str());
+      if (handle) {
+            switch (handle->get_type_code()) {
+                case vpiNet:
+                case vpiNetBit:
+                case vpiNetArray:
+                case vpiReg:
+                case vpiRegBit:
+                case vpiMemoryWord:
+                case vpiBitSelect:
+                case vpiPartSelect:
+                case vpiIndexedPartSelect:
+                  return handle;
+                case vpiOperation:
+                  if (vpip_lazy_expr_ready(handle)) return handle;
+                  break;
+                case vpiMemory:
+                  if (auto*array = dynamic_cast<__vpiArray*>(handle))
+                        if (array->nets) return handle;
+                  break;
+            }
+      }
+      fprintf(stderr, "vvp: invalid or unresolved alias operand %s\n",
+              label.c_str());
+      compile_errors += 1;
+      return nullptr;
+}
+
+void compile_vpi_alias_index(char*label, char*parent, int64_t index,
+                             uint64_t prefix, char*spelling)
+{
+      if (!label || !*label || !parent || !*parent
+          || index < INT_MIN || index > INT_MAX || prefix > UINT_MAX ||
+          (spelling && (!prefix || !*spelling))) {
+            yyerror("invalid .vpi_alias_access index");
+            compile_errors += 1;
+      } else {
+            alias_access_t access;
+            access.label = label;
+            access.parent = parent;
+            access.index = static_cast<int>(index);
+            access.prefix = static_cast<unsigned>(prefix);
+            if (spelling) access.spelling = spelling;
+            alias_accesses.push_back(std::move(access));
+      }
+      free(label);
+      free(parent);
+      free(spelling);
+}
+
+void compile_vpi_alias_member(char*label, char*parent, char*member,
+                              uint64_t offset, uint64_t width, uint64_t is_signed,
+                              std::vector<std::pair<int,int> >*dims)
+{
+      if (!label || !*label || !parent || !*parent || !member || !*member
+          || !width || width > INT_MAX || offset > INT_MAX || is_signed > 1) {
+            yyerror("invalid .vpi_alias_access member");
+            compile_errors += 1;
+      } else {
+            alias_access_t access;
+            access.label = label;
+            access.parent = parent;
+            access.member = member;
+            access.offset = static_cast<unsigned>(offset);
+            access.width = static_cast<unsigned>(width);
+            access.is_signed = is_signed != 0;
+            if (dims) access.dims.swap(*dims);
+            alias_accesses.push_back(std::move(access));
+      }
+      free(label);
+      free(parent);
+      free(member);
+      delete dims;
+}
+
+void compile_vpi_alias_source(char*label, char*leaf, char*parent,
+                              uint64_t width, uint64_t is_signed)
+{
+      if (!label || !*label || !leaf || !*leaf || !parent || !*parent
+          || !width || width > INT_MAX || is_signed > 1) {
+            yyerror("invalid .vpi_alias_source");
+            compile_errors += 1;
+      } else {
+            alias_source_t source;
+            source.label = label;
+            source.leaf = leaf;
+            source.name = parent;
+            source.width = static_cast<unsigned>(width);
+            source.is_signed = is_signed != 0;
+            alias_sources.push_back(std::move(source));
+      }
+      free(label);
+      free(leaf);
+      free(parent);
+}
+
+void compile_vpi_alias_arguments(const struct argv_s&args)
+{
+      for (unsigned idx = 0; idx < args.argc; ++idx) {
+            if (args.argv[idx]) continue;
+            alias_args.push_back({args.syms[idx], &args.argv[idx]});
+            free(args.syms[idx]);
+      }
+      free(args.syms);
+}
+
+void compile_vpi_alias_expr(char*label, uint64_t type, uint64_t op_type,
+                            uint64_t width, char*kind, char*thunk,
+                            char*decompile, const struct argv_s&args)
+{
+      bool valid = label && *label && vpip_peek_current_scope()
+            && width && width <= INT_MAX
+            && kind && (strcmp(kind, "u") == 0 || strcmp(kind, "s") == 0)
+            && !vvp_lookup_handle(label);
+      if (type == vpiOperation) {
+            valid = valid && (op_type == vpiConcatOp
+                              || op_type == 75 /* assignment pattern */);
+            for (unsigned idx = 0; idx < args.argc; ++idx)
+                  valid = valid && !args.argv[idx];
+      } else {
+            valid = valid && args.argc == 3 && !args.argv[0]
+                  && args.argv[1] && args.argv[2]
+                  && ((type == vpiPartSelect && op_type == 0)
+                      || (type == vpiIndexedPartSelect &&
+                          (op_type == vpiPosIndexed || op_type == vpiNegIndexed)));
+      }
+      if (!valid) {
+            yyerror("invalid .vpi_alias_expr metadata");
+            compile_errors += 1;
+            for (unsigned idx = 0; idx < args.argc; ++idx)
+                  if (!args.argv[idx]) free(args.syms[idx]);
+            free(args.syms);
+            free(args.argv);
+            free(label);
+            free(kind);
+            free(thunk);
+            free(decompile);
+            return;
+      }
+      compile_vpi_alias_arguments(args);
+            /* Create the lazy expression with an alias-operand flag. */
+      extern void compile_vpi_alias_expr_lazy_(char*, uint64_t, uint64_t,
+            uint64_t, char*, char*, char*, unsigned, vpiHandle*);
+      compile_vpi_alias_expr_lazy_(label, type, op_type, width, kind, thunk,
+                                   decompile, args.argc, args.argv);
+}
+
+void compile_vpi_alias_stmt(char*label, long file_idx, long lineno,
+			    unsigned argc, struct symb_s*argv)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      int scope_type = scope ? scope->get_type_code() : 0;
+      bool valid_scope = scope_type == vpiModule || scope_type == vpiGenScope
+	    || scope_type == vpiInterface || scope_type == vpiProgram;
+      bool valid = label && *label && valid_scope && file_idx >= 0
+	    && lineno > 0 && lineno <= INT_MAX
+	    && argc >= 2 && argc <= 1024U*1024U;
+      if (!valid) {
+	    yyerror("invalid .vpi_alias_stmt metadata");
+	    compile_errors += 1;
+	    free(label);
+	    for (unsigned idx = 0; idx < argc; idx += 1) free(argv[idx].text);
+	    free(argv);
+	    return;
+      }
+      alias_stmt_t stmt;
+      stmt.scope = scope;
+      stmt.file_idx = static_cast<uint64_t>(file_idx);
+      stmt.line = static_cast<int>(lineno);
+      stmt.operands.reserve(argc);
+      for (unsigned idx = 0; idx < argc; idx += 1) {
+            char*operand = argv[idx].text;
+            if (!operand || !*operand) {
+                  yyerror("invalid .vpi_alias_stmt operand");
+                  compile_errors += 1;
+            }
+            stmt.operands.push_back(operand ? operand : "");
+            free(operand);
+      }
+      alias_stmts.push_back(std::move(stmt));
+      free(argv);
+      free(label);
+}
+
+namespace {
+/* A partial unpacked select is accepted by structural alias elaboration
+   only when one word remains. Preserve the array prefix as the endpoint;
+   the actual word still comes from the declaration's array handle. */
+class alias_subarray_t : public __vpiHandle {
+    public:
+      alias_subarray_t(__vpiArray*array, unsigned depth, const std::string&name,
+                       vpiHandle word)
+      : array_(array), depth_(depth), name_(name), word_(word),
+        bound_(array->unpacked_ranges[depth].left) { }
+
+      int get_type_code() const override { return vpiNetArray; }
+      int vpi_get(int code) override
+      {
+            switch (code) {
+                case vpiSize:
+                case vpiArrayMember:
+                case vpiConstantSelect: return 1;
+                case vpiArrayType: return vpiStaticArray;
+                default: return __vpiHandle::vpi_get(code);
+            }
+      }
+      char* vpi_get_str(int code) override
+      {
+            if (code == vpiDecompile) return simple_set_rbuf_str(name_.c_str());
+            return generic_get_str(code, array_->get_scope(), name_.c_str(), nullptr);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+            switch (code) {
+                case vpiParent: return array_;
+                case vpiScope:
+                case vpiModule: return array_->vpi_handle(code);
+                case vpiLeftRange:
+                case vpiRightRange: return &bound_;
+                default: return __vpiHandle::vpi_handle(code);
+            }
+      }
+      vpiHandle vpi_index(int index) override
+      {
+            if (index != bound_.get_value()) return nullptr;
+            if (depth_ + 1 == array_->unpacked_ranges.size()) return word_;
+            if (!child_)
+                  child_.reset(new alias_subarray_t(array_, depth_ + 1,
+                        name_ + "[" + std::to_string(index) + "]", word_));
+            return child_.get();
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+            if (code == vpiNet) return vpip_make_iterator(1, &word_, false);
+            if (code != vpiRange) return nullptr;
+            unsigned count = array_->unpacked_ranges.size() - depth_;
+            auto*args = static_cast<vpiHandle*>(calloc(count, sizeof(vpiHandle)));
+            for (unsigned idx = 0; idx < count; ++idx) {
+                  const auto&range = array_->unpacked_ranges[depth_ + idx];
+                  args[idx] = vpip_make_range(range.left, range.right);
+            }
+            return vpip_make_iterator(count, args, true);
+      }
+    private:
+      __vpiArray*array_;
+      unsigned depth_;
+      std::string name_;
+      vpiHandle word_;
+      __vpiDecConst bound_;
+      std::unique_ptr<alias_subarray_t> child_;
+};
+
+std::vector<std::unique_ptr<alias_subarray_t> > alias_subarrays;
+
+vpiHandle link_alias_subarray_(const alias_access_t&access, vpiHandle parent)
+{
+      auto*array = dynamic_cast<__vpiArray*>(parent);
+      if (!array || !array->nets || access.prefix >= array->unpacked_ranges.size())
+            return nullptr;
+      for (size_t idx = access.prefix; idx < array->unpacked_ranges.size(); ++idx) {
+            const auto&range = array->unpacked_ranges[idx];
+            if (range.left != range.right) return nullptr;
+      }
+      int64_t flat = access.index - array->first_addr.get_value();
+      if (flat < 0 || flat >= (int64_t)array->get_size()) return nullptr;
+      vpiHandle word = array->get_iter_index(nullptr, (int)flat);
+      if (!word) return nullptr;
+      alias_subarrays.emplace_back(
+            new alias_subarray_t(array, access.prefix, access.spelling, word));
+      return alias_subarrays.back().get();
+}
+
+/* A selected member shares the original resolver. Fall back to a view
+   only when the declaration's VPI typespec could not expose the member
+   (for example, a packed structure with an escaped member name, or a
+   built-in unpacked struct leaf whose aggregate is a type anchor). */
+class alias_member_t : public __vpiSignal {
+    public:
+      alias_member_t(__vpiSignal*parent, const std::string&name,
+                     unsigned offset, unsigned width, bool is_signed)
+      {
+            id.name = vpip_name_string(name.c_str());
+            within.scope = vpip_scope(parent);
+            node = parent->node;
+            value_base = parent->value_base + offset;
+            value_width = width;
+            msb.set_value(static_cast<int>(width) - 1);
+            signed_flag = is_signed;
+            is_netarray = 0;
+            automatic_storage = 0;
+            packed_parent = parent;
+            packed_view_parent = parent;
+            bits = nullptr;
+      }
+      int get_type_code() const override { return vpiNet; }
+      char* vpi_get_str(int code) override
+      {
+            if (code != vpiFullName)
+                  return __vpiSignal::vpi_get_str(code);
+            std::string name = packed_parent->vpi_get_str(vpiFullName);
+            name += ".";
+            name += id.name;
+            return simple_set_rbuf_str(name.c_str());
+      }
+};
+
+class alias_root_t : public __vpiSignal {
+    public:
+      alias_root_t(__vpiSignal*leaf, const std::string&name,
+                   unsigned width, bool is_signed)
+      {
+            id.name = vpip_name_string(name.c_str());
+            within.scope = vpip_scope(leaf);
+            node = leaf->node;
+            value_base = leaf->value_base;
+            value_width = width;
+            msb.set_value(static_cast<int>(width) - 1);
+            signed_flag = is_signed;
+            is_netarray = 0;
+            automatic_storage = 0;
+            packed_parent = nullptr;
+            packed_view_parent = nullptr;
+            bits = nullptr;
+      }
+      int get_type_code() const override { return vpiNet; }
+};
+
+std::map<vpiHandle, std::map<std::string, vpiHandle> > alias_member_views;
+std::vector<alias_root_t*> alias_roots;
+
+vpiHandle link_alias_source_(const alias_source_t&source)
+{
+      auto*leaf = dynamic_cast<__vpiSignal*>(
+            vvp_lookup_handle(source.leaf.c_str()));
+      if (!leaf || leaf->width() != source.width)
+            return nullptr;
+      alias_roots.push_back(new alias_root_t(
+            leaf, source.name, source.width, source.is_signed));
+      return alias_roots.back();
+}
+
+vpiHandle link_alias_member_(const alias_access_t&access, vpiHandle parent)
+{
+      auto*signal = dynamic_cast<__vpiSignal*>(parent);
+      if (!signal || !access.width || access.offset > signal->width() ||
+          access.width > signal->width() - access.offset)
+            return nullptr;
+      uint64_t width = 1;
+      for (const auto&dim : access.dims) {
+            uint64_t count = llabs(int64_t(dim.first) - dim.second) + 1;
+            if (width > access.width / count) return nullptr;
+            width *= count;
+      }
+      if (!access.dims.empty() && width != access.width) return nullptr;
+      auto*member = dynamic_cast<__vpiSignal*>(
+            vpip_packed_member_by_name(parent, access.member.c_str()));
+      if (!member) {
+            vpiHandle&view = alias_member_views[parent][access.member];
+            if (!view) view = new alias_member_t(
+                  signal, access.member, access.offset, access.width,
+                  access.is_signed);
+            member = static_cast<__vpiSignal*>(view);
+      }
+      if (!access.dims.empty() && member->declared_packed_ranges.empty()) {
+            for (const auto&dim : access.dims)
+                  member->declared_packed_ranges.push_back({dim.first, dim.second});
+            member->msb.set_value(access.dims.front().first);
+            member->lsb.set_value(access.dims.front().second);
+            if (access.dims.size() > 1)
+                  member->packed_ranges = member->declared_packed_ranges;
+            vpip_trim_packed_base_dimension(member);
+      }
+      return member;
+}
+}
+
+void compile_link_vpi_aliases()
+{
+      /* Other records can declare forward signal labels, array words, and
+         packed types. Resolve these paths after normal linking. The target
+         emits the components of each path from parent to child. */
+      vpi_mode_t saved_mode = vpi_mode_flag;
+      vpi_mode_flag = VPI_MODE_COMPILETF;
+      for (const auto&source : alias_sources) {
+            vpiHandle root = link_alias_source_(source);
+            if (root && !vvp_lookup_handle(source.label.c_str())) {
+                  compile_vpi_symbol(source.label.c_str(), root);
+            } else {
+                  fprintf(stderr, "vvp: invalid .vpi_alias_source %s\n",
+                          source.label.c_str());
+                  compile_errors += 1;
+            }
+      }
+      alias_sources.clear();
+      for (const auto&access : alias_accesses) {
+            vpiHandle parent = lookup_alias_operand_(access.parent);
+            if (!parent) continue;
+            vpiHandle child;
+            if (!access.member.empty())
+                  child = link_alias_member_(access, parent);
+            else if (access.prefix)
+                  child = link_alias_subarray_(access, parent);
+            else
+                  child = parent->vpi_index(access.index);
+            if (child && !vvp_lookup_handle(access.label.c_str())) {
+                  compile_vpi_symbol(access.label.c_str(), child);
+            } else {
+                  fprintf(stderr, "vvp: invalid .vpi_alias_access %s\n",
+                          access.label.c_str());
+                  compile_errors += 1;
+            }
+      }
+      vpi_mode_flag = saved_mode;
+      alias_accesses.clear();
+
+      for (const auto&arg : alias_args)
+            *arg.slot = lookup_alias_operand_(arg.symbol);
+      alias_args.clear();
+
+      for (const auto&stmt : alias_stmts) {
+            if (stmt.file_idx >= file_names.size()) {
+                  fprintf(stderr, "vvp: invalid .vpi_alias_stmt file index\n");
+                  compile_errors += 1;
+                  continue;
+            }
+            std::vector<vpiHandle> refs;
+            refs.reserve(stmt.operands.size());
+            for (const auto&operand : stmt.operands)
+                  refs.push_back(lookup_alias_operand_(operand));
+            if (std::find(refs.begin(), refs.end(), nullptr) != refs.end())
+                  continue;
+            for (size_t idx = 0; idx + 1 < refs.size(); ++idx) {
+                  vpip_attach_to_scope(stmt.scope, new __vpiAliasStmt(
+                        stmt.scope, stmt.file_idx, stmt.line,
+                        refs[idx], refs.back()));
+            }
+      }
+      alias_stmts.clear();
+}
+
+/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the repeat control of
+   an assignment and its event-control child. */
+class __vpiRepeatEventControl : public __vpiHandle {
+    public:
+      __vpiRepeatEventControl(vpiHandle parent, __vpiScope*scope)
+      : parent_(parent), scope_(scope) { }
+      int get_type_code(void) const override { return vpiEventControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+};
+
+class __vpiRepeatControl : public __vpiHandle {
+    public:
+      __vpiRepeatControl(vpiHandle parent, __vpiScope*scope, vpiHandle count)
+      : parent_(parent), scope_(scope), count_(count) { }
+      int get_type_code(void) const override { return vpiRepeatControl; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
+	    if (code == vpiExpr) return count_;
+	    if (code == vpiEventControl) {
+		  if (!event_)
+			event_ = new __vpiRepeatEventControl(this, scope_);
+		  return event_;
+	    }
+	    return __vpiHandle::vpi_handle(code);
+      }
+    private:
+      vpiHandle parent_;
+      __vpiScope*scope_;
+      vpiHandle count_;
+      vpiHandle event_ = nullptr;
+};
+
 __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)
 : scope_(scope), type_(type), blocking_(blocking), name_(vpip_name_string(name)), parent_(0)
 { }
@@ -723,6 +1285,13 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
 	/* An assignment keeps its driven and read handles persistent. */
       if (code == vpiLhs) return lhs_;
       if (code == vpiRhs) return rhs_;
+      if (code == vpiRepeatControl) {
+	    if (!has_repeat_) return 0;
+	    if (!repeat_control_)
+		  repeat_control_ = new __vpiRepeatControl(this, scope_,
+							  repeat_count_);
+	    return repeat_control_;
+      }
       return __vpiHandle::vpi_handle(code);
 }
 
@@ -749,6 +1318,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 	  case vpiDoWhile:
 	  case vpiDelayControl:
 	  case vpiEventControl:
+	  case vpiWait:
 	  case vpiFor:
 	    break;
 	  default:
@@ -761,7 +1331,7 @@ bool __vpiStmtNode::attach_body(__vpiStmtNode*child)
 bool __vpiStmtNode::attach_condition(char*symbol, vpiHandle expr)
 {
       if ((type_ != vpiWhile && type_ != vpiIf && type_ != vpiIfElse
-	   && type_ != vpiCase)
+	   && type_ != vpiCase && type_ != vpiWait)
 	  || has_condition_ || (!symbol && !expr))
 	    return false;
       has_condition_ = true;
@@ -791,6 +1361,19 @@ bool __vpiStmtNode::attach_operand(uint64_t code, char*symbol, vpiHandle expr)
 	    lhs_ = expr;
       else
 	    rhs_ = expr;
+      return true;
+}
+
+bool __vpiStmtNode::attach_repeat(char*symbol, vpiHandle expr)
+{
+      if (type_ != vpiAssignment || has_repeat_ || (!symbol && !expr))
+	    return false;
+      has_repeat_ = true;
+	/* A forward reference writes into this node's persistent slot. */
+      if (symbol)
+	    compile_vpi_operand_lookup(&repeat_count_, symbol);
+      else
+	    repeat_count_ = expr;
       return true;
 }
 
@@ -1050,6 +1633,57 @@ static vpiHandle make_subset_iterator_(int type_code, const vector<vpiHandle>&ta
       return vpip_make_iterator(mcnt, args, true);
 }
 
+class __vpiSourceProcess : public __vpiHandle {
+    public:
+      __vpiSourceProcess(__vpiScope*scope, int type, int subtype,
+			 __vpiStmtNode*stmt = nullptr)
+      : scope_(scope), type_(type), subtype_(subtype), stmt_(stmt) { }
+      int get_type_code(void) const override { return type_; }
+
+      int vpi_get(int code) override
+      {
+	    if (code == vpiAutomatic)
+		  return 0;
+	    if (code == vpiAlwaysType)
+		  return type_ == vpiAlways ? subtype_ : vpiUndefined;
+	    return __vpiHandle::vpi_get(code);
+      }
+
+      char* vpi_get_str(int code) override
+      {
+	    if (code == vpiFullName)
+		  return scope_->vpi_get_str(vpiFullName);
+	    if (code == vpiAlwaysType && type_ == vpiAlways) {
+		  switch (subtype_) {
+		      case 1:
+			return simple_set_rbuf_str("vpiAlways");
+		      case vpiAlwaysComb:
+			return simple_set_rbuf_str("vpiAlwaysComb");
+		      case vpiAlwaysFF:
+			return simple_set_rbuf_str("vpiAlwaysFF");
+		      case vpiAlwaysLatch:
+			return simple_set_rbuf_str("vpiAlwaysLatch");
+		  }
+	    }
+	    return __vpiHandle::vpi_get_str(code);
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiScope || code == vpiParent)
+		  return scope_;
+	    if (code == vpiStmt)
+		  return stmt_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+
+    private:
+      __vpiScope*scope_;
+      int type_;
+      int subtype_;
+      __vpiStmtNode*stmt_;
+};
+
 class __vpiProcess : public __vpiHandle {
     public:
       explicit __vpiProcess(__vpiScope*scope) : scope_(scope) { }
@@ -1144,16 +1778,18 @@ static vpiHandle module_iter(int code, vpiHandle obj)
       }
 
       if (code == vpiProcess) {
-            if (ref->threads.empty()) return 0;
-
+            vector<vpiHandle> items;
+            for (vpiHandle item : ref->intern) {
+                  int type = item->get_type_code();
+                  if (type == vpiInitial || type == vpiAlways || type == vpiFinal)
+                        items.push_back(item);
+            }
+            if (items.empty()) return 0;
             vpiHandle*args = static_cast<vpiHandle*>(
-                  calloc(ref->threads.size(), sizeof(vpiHandle)));
-            unsigned idx = 0;
-            for (set<vthread_t>::const_iterator cur = ref->threads.begin();
-                 cur != ref->threads.end(); ++cur)
-                  args[idx++] = new __vpiProcess(ref);
-
-            return vpip_make_iterator(idx, args, true);
+                  calloc(items.size(), sizeof(vpiHandle)));
+            for (unsigned idx = 0; idx < items.size(); idx += 1)
+                  args[idx] = items[idx];
+            return vpip_make_iterator(items.size(), args, true);
       }
 
       if ((code == VPI_IODECL_TYPE || code == VPI_IODECL_LEGACY)
@@ -6258,6 +6894,15 @@ void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
       compile_errors += 1;
 }
 
+void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (node && node->attach_repeat(symbol, expr)) return;
+      free(symbol);
+      yyerror("invalid .vpi_3047_repeat metadata");
+      compile_errors += 1;
+}
+
 void compile_stmt_at(uint64_t id)
 {
       __vpiStmtNode*node = find_stmt_node_(id);
@@ -6555,6 +7200,54 @@ void compile_scope_defkey(char*key)
 	    compile_errors += 1;
       }
       delete[] key;
+}
+
+void compile_vpi_process(long type, long subtype, uint64_t root,
+			 bool has_root)
+{
+      __vpiScope*scope = current_scope;
+      bool valid_scope = false;
+      if (scope) {
+	    switch (scope->get_type_code()) {
+		case vpiModule:
+		case vpiInterface:
+		case vpiProgram:
+		case vpiGenScope:
+		  valid_scope = true;
+		  break;
+		default:
+		  break;
+	    }
+      }
+      bool valid_pair = false;
+      if (type == vpiInitial || type == vpiFinal)
+	    valid_pair = subtype == 0;
+      else if (type == vpiAlways)
+	    valid_pair = subtype >= 1 && subtype <= 4;
+      if (!valid_scope || !valid_pair) {
+	    yyerror("invalid .vpi_process record");
+	    compile_errors += 1;
+	    return;
+      }
+      __vpiStmtNode*stmt = nullptr;
+      if (has_root) {
+	    if (root == 0) {
+		  yyerror("invalid .vpi_process root");
+		  compile_errors += 1;
+		  return;
+	    }
+	    std::map<uint64_t, vpiHandle>::iterator found =
+		  scope->statement_node_by_id.find(root);
+	    stmt = found == scope->statement_node_by_id.end()
+		  ? nullptr : dynamic_cast<__vpiStmtNode*>(found->second);
+	    if (!stmt || stmt->scope_ != scope) {
+		  yyerror("invalid .vpi_process root");
+		  compile_errors += 1;
+		  return;
+	    }
+      }
+      scope->intern.push_back(new __vpiSourceProcess(scope, (int)type,
+						      (int)subtype, stmt));
 }
 
 /*

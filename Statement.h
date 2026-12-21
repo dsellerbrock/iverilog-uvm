@@ -55,7 +55,9 @@ class PProcess : public LineInfo {
 
     public:
       PProcess(ivl_process_type_t t, Statement*st)
-      : type_(t), statement_(st), generated_verification_(false) { }
+      : type_(t), statement_(st), source_body_(nullptr),
+        generated_verification_(false), source_static_process_(false),
+        source_type_(IVL_PR_NONE) { }
 
       virtual ~PProcess() override;
 
@@ -73,6 +75,19 @@ class PProcess : public LineInfo {
       bool is_generated_verification() const
       { return generated_verification_; }
 
+      void source_static_process(bool flag = true)
+      { source_static_process_ = flag; }
+      bool is_source_static_process() const
+      { return source_static_process_; }
+
+      void source_type(ivl_process_type_t t) { source_type_ = t; }
+      ivl_process_type_t source_type() const { return source_type_; }
+
+	/* The source statement before generated wrappers such as the
+	   implicit sensitivity control of always_comb/always_latch. */
+      void source_body(Statement*s) { source_body_ = s; }
+      Statement*source_body() const { return source_body_; }
+
       std::map<perm_string,PExpr*> attributes;
 
       virtual void dump(std::ostream&out, unsigned ind) const;
@@ -80,7 +95,10 @@ class PProcess : public LineInfo {
     private:
       ivl_process_type_t type_;
       Statement*statement_;
+      Statement*source_body_;
       bool generated_verification_;
+      bool source_static_process_;
+      ivl_process_type_t source_type_;
 };
 
 /*
@@ -342,6 +360,10 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       virtual void elaborate_sig(Design*des, NetScope*scope) const override;
       bool contains_detached_fork() const override;
 
+	/* Mark this block as the source body root of a process. */
+      void vpi_source_body(bool flag = true) { vpi_source_body_ = flag; }
+      bool is_vpi_source_body() const { return vpi_source_body_; }
+
       SymbolType symbol_type() const override;
 
     private:
@@ -353,6 +375,7 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool vpi_foreach_scope_ = false;
       bool deferred_assertion_process_scope_ = false;
       bool concurrent_assertion_only_ = false;
+      bool vpi_source_body_ = false;
       ivl_randsequence_block_t randsequence_block_ = IVL_RANDSEQ_BLOCK_NONE;
       bool randsequence_lane_storage_ = false;
       std::vector<PTask*> randsequence_productions_;
@@ -923,8 +946,9 @@ class PEventStatement  : public Statement {
       virtual void elaborate_scope(Design*des, NetScope*scope) const override;
       virtual void elaborate_sig(Design*des, NetScope*scope) const override;
 
-      bool has_aa_term(Design*des, NetScope*scope);
-      NetProc* elaborate(Design*des, NetScope*scope, bool nba_event_control) const;
+      bool has_aa_term(Design*des, NetScope*scope, bool event_context = false);
+      NetProc* elaborate(Design*des, NetScope*scope, bool nba_event_control,
+			 NetScope*event_owner = nullptr) const;
       const std::vector<PEEvent*>& event_expressions() const { return expr_; }
 
 	// This method is used to elaborate, but attach a previously
@@ -932,7 +956,8 @@ class PEventStatement  : public Statement {
 	// A continuous RHS requests only its function-body dependencies.
       NetProc* elaborate_st(Design*des, NetScope*scope, NetProc*st,
 			    bool nba_event_control = false,
-			    const NetExpr*contassign_rhs = nullptr) const;
+			    const NetExpr*contassign_rhs = nullptr,
+			    NetScope*event_owner = nullptr) const;
 
       NetProc* elaborate_wait(Design*des, NetScope*scope, NetProc*st) const;
       NetProc* elaborate_wait_fork(Design*des, const NetScope*scope) const;
@@ -941,7 +966,8 @@ class PEventStatement  : public Statement {
 
     private:
       NetProc* elaborate_conditional_(Design*des, NetScope*scope,
-				      NetProc*st) const;
+				      NetProc*st,
+				      NetScope*event_owner = nullptr) const;
       NetProc* elaborate_wait_order_(Design*des, NetScope*scope) const;
       bool has_conditional_event_() const;
 

@@ -32,6 +32,76 @@
 # include  "ivl_alloc.h"
 # include  "ivl_assert.h"
 
+static ivl_statement_t find_stmt_by_origin_(ivl_statement_t stmt,
+					    const void*origin)
+{
+      if (!stmt || !origin)
+	return 0;
+      if (stmt->origin_ == origin)
+	return stmt;
+      ivl_statement_t found = 0;
+      switch (stmt->type_) {
+	  case IVL_ST_BLOCK:
+	  case IVL_ST_FORK:
+	  case IVL_ST_FORK_JOIN_ANY:
+	  case IVL_ST_FORK_JOIN_NONE:
+	    for (unsigned idx = 0 ; idx < stmt->u_.block_.nstmt_ ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.block_.stmt_ + idx, origin))) return found;
+	    break;
+	  case IVL_ST_CONDIT:
+	    for (unsigned idx = 0 ; idx < 2 ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.condit_.stmt_ + idx, origin))) return found;
+	    break;
+	  case IVL_ST_CASE:
+	  case IVL_ST_CASER:
+	  case IVL_ST_CASEX:
+	  case IVL_ST_CASEZ:
+	    for (unsigned idx = 0 ; idx < stmt->u_.case_.ncase ; idx += 1)
+		  if ((found = find_stmt_by_origin_(
+				 stmt->u_.case_.case_st + idx, origin))) return found;
+	    break;
+	  case IVL_ST_DELAY:
+	    return find_stmt_by_origin_(stmt->u_.delay_.stmt_, origin);
+	  case IVL_ST_DELAYX:
+	    return find_stmt_by_origin_(stmt->u_.delayx_.stmt_, origin);
+	  case IVL_ST_FOREVER:
+	    return find_stmt_by_origin_(stmt->u_.forever_.stmt_, origin);
+	  case IVL_ST_FORLOOP:
+	    if ((found = find_stmt_by_origin_(stmt->u_.forloop_.init_stmt,
+					      origin))) return found;
+	    if ((found = find_stmt_by_origin_(stmt->u_.forloop_.stmt,
+					      origin))) return found;
+	    return find_stmt_by_origin_(stmt->u_.forloop_.step, origin);
+	  case IVL_ST_WHILE:
+	  case IVL_ST_REPEAT:
+	  case IVL_ST_DO_WHILE:
+	    return find_stmt_by_origin_(stmt->u_.while_.stmt_, origin);
+	  case IVL_ST_WAIT:
+	    if (stmt->u_.wait_.source_wait || stmt->u_.wait_.source_event_control) {
+		  if ((found = find_stmt_by_origin_(stmt->u_.wait_.stmt_,
+						 origin))) return found;
+		  return find_stmt_by_origin_(stmt->u_.wait_.failure_stmt_,
+					      origin);
+	    }
+	    if ((found = find_stmt_by_origin_(stmt->u_.wait_.stmt_, origin)))
+		  return found;
+	    return find_stmt_by_origin_(stmt->u_.wait_.failure_stmt_, origin);
+	  case IVL_ST_TRIGGER_OBJ:
+	  case IVL_ST_NB_TRIGGER_OBJ:
+	  case IVL_ST_WAIT_OBJ:
+	    return find_stmt_by_origin_(stmt->u_.evobj_.stmt_, origin);
+	  case IVL_ST_TRIGGER_ARR:
+	  case IVL_ST_NB_TRIGGER_ARR:
+	  case IVL_ST_WAIT_ARR:
+	    return find_stmt_by_origin_(stmt->u_.evarr_.stmt_, origin);
+	  default:
+	    break;
+      }
+      return 0;
+}
+
 bool dll_target::process(const NetProcTop*net)
 {
       bool rc_flag = true;
@@ -42,6 +112,7 @@ bool dll_target::process(const NetProcTop*net)
       ivl_process_t obj = new struct ivl_process_s();
 
       obj->type_ = net->type();
+      obj->source_type_ = net->source_type();
       obj->analog_flag = 0;
 
       FILE_NAME(obj, net);
@@ -68,6 +139,15 @@ bool dll_target::process(const NetProcTop*net)
 
       assert(stmt_cur_);
       obj->stmt_ = stmt_cur_;
+      if (const NetProc*source = net->vpi_source_root()) {
+	    const void*origin = dynamic_cast<const LineInfo*>(source);
+	    ivl_statement_t root = find_stmt_by_origin_(obj->stmt_, origin);
+	    if (root) {
+		  obj->vpi_source_stmt_ = root;
+		  root->vpi_source_begin_wrappers_ =
+			source->vpi_source_begin_wrappers();
+	    }
+      }
       stmt_cur_ = 0;
 
 	/* Incremental targets consume the graph synchronously while its arena is
@@ -167,6 +247,72 @@ static ivl_statement_assign_aux_s*ensure_assign_aux_(ivl_statement_t stmt)
       return stmt->u_.assign_.aux_;
 }
 
+NetExpr* dll_target::make_lval_source_expr_(const NetAssign_*asn)
+{
+      if (!asn || !asn->sig() || asn->nest()
+          || asn->get_property_idx() >= 0
+          || asn->is_array_slice())
+            return 0;
+
+      NetNet*sig = asn->sig();
+      NetExpr*base = 0;
+      if (asn->word())
+            base = new NetESignal(sig, asn->word()->dup_expr());
+      else
+            base = new NetESignal(sig);
+
+      if (const NetExpr*canon = asn->get_base()) {
+            ivl_select_type_t st = asn->source_select()
+                  ? asn->source_select_type() : asn->select_type();
+            NetESelect*sel = new NetESelect(base, canon->dup_expr(),
+                                            asn->lwidth(), st);
+            if (asn->source_select())
+                  sel->set_source_select(asn->source_select()->dup_expr(),
+                                         asn->source_select_is_bit());
+            base = sel;
+      }
+      return base;
+}
+
+ivl_expr_t dll_target::make_lval_list_expr_(const NetAssign_*lval)
+{
+      unsigned count = 0;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+            count += 1;
+      if (count == 0)
+            return 0;
+
+      if (count == 1) {
+            NetExpr*expr = make_lval_source_expr_(lval);
+            if (!expr)
+                  return 0;
+            expr->expr_scan(this);
+            ivl_expr_t res = expr_;
+            expr_ = 0;
+            delete expr;
+            return res;
+      }
+
+      NetEConcat*concat = new NetEConcat(count, 1, IVL_VT_LOGIC);
+      std::vector<NetExpr*> parts;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more) {
+            NetExpr*part = make_lval_source_expr_(cur);
+            if (!part) {
+                  for (NetExpr*e : parts) delete e;
+                  delete concat;
+                  return 0;
+            }
+            parts.push_back(part);
+      }
+      for (unsigned idx = 0; idx < count; idx += 1)
+            concat->set(idx, parts[count - 1 - idx]);
+      concat->expr_scan(this);
+      ivl_expr_t res = expr_;
+      expr_ = 0;
+      delete concat;
+      return res;
+}
+
 bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 {
       bool flag = true;
@@ -179,6 +325,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 	    dll_procedure_new_array<struct ivl_lval_s>(cnt);
       stmt_cur_->u_.assign_.rval_  = 0;
       stmt_cur_->u_.assign_.force_link_rval_ = 0;
+      stmt_cur_->u_.assign_.force_vpi_rhs_ = 0;
       stmt_cur_->u_.assign_.aux_   = 0;
       stmt_cur_->u_.assign_.force_lhs_ = 0;
       stmt_cur_->u_.assign_.oper   = 0;
@@ -188,6 +335,7 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
 	    const NetAssign_*asn = net->l_val(idx);
 	    flag &= make_single_lval_(net, cur, asn);
       }
+      stmt_cur_->vpi_lhs_expr_ = cnt ? make_lval_list_expr_(net->l_val(0)) : 0;
 
       return flag;
 }
@@ -200,6 +348,7 @@ bool dll_target::make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, con
 
       cur->sig = 0;
       cur->nest = 0;
+      cur->source_expr_ = 0;
       cur->array_slice_ = asn->is_array_slice();
       cur->queue_slice_ = asn->is_array_slice()
 	    && asn->expr_type() == IVL_VT_QUEUE;
@@ -268,6 +417,17 @@ bool dll_target::make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, con
 
       cur->property_idx = asn->get_property_idx();
 
+      if (asn->sig() && !asn->nest()) {
+	    NetExpr*source = make_lval_source_expr_(asn);
+	    if (source) {
+		  assert(expr_ == 0);
+		  source->expr_scan(this);
+		  cur->source_expr_ = expr_;
+		  expr_ = 0;
+		  delete source;
+	    }
+      }
+
       return flag;
 }
 
@@ -284,6 +444,49 @@ void dll_target::proc_alloc(const NetAlloc*net)
 
 /*
  */
+bool dll_target::attach_vpi_source_assign_(const NetProc*net)
+{
+      const NetAssign_*lval = net ? net->vpi_source_assign_lval() : 0;
+      const NetExpr*rval = net ? net->vpi_source_assign_rval() : 0;
+      if (!lval || !rval) return true;
+
+      stmt_cur_->vpi_source_assign_ = true;
+      unsigned count = 0;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+	    count += 1;
+      stmt_cur_->vpi_source_lvals_ = count;
+      stmt_cur_->vpi_source_lval_ =
+	    dll_procedure_new_array<struct ivl_lval_s>(count);
+      struct ivl_lval_s*out = stmt_cur_->vpi_source_lval_;
+      bool flag = true;
+      for (const NetAssign_*cur = lval; cur; cur = cur->more)
+	    flag &= make_single_lval_(net, out++, cur);
+      stmt_cur_->vpi_source_lhs_expr_ = make_lval_list_expr_(lval);
+      assert(expr_ == 0);
+      rval->expr_scan(this);
+      stmt_cur_->vpi_source_rval_ = expr_;
+      expr_ = 0;
+      const NetExpr*repeat_count = net->vpi_source_repeat_count();
+      if (repeat_count) {
+	    assert(expr_ == 0);
+	    repeat_count->expr_scan(this);
+	    stmt_cur_->vpi_source_repeat_count_ = expr_;
+	    expr_ = 0;
+      }
+      return flag;
+}
+
+bool dll_target::attach_vpi_source_wait_(const NetProc*net)
+{
+      const NetExpr*condition = net ? net->vpi_source_wait_condition() : 0;
+      if (!condition) return true;
+      assert(expr_ == 0);
+      condition->expr_scan(this);
+      stmt_cur_->vpi_source_wait_condition_ = expr_;
+      expr_ = 0;
+      return true;
+}
+
 bool dll_target::proc_assign(const NetAssign*net)
 {
       bool flag = true;
@@ -315,6 +518,7 @@ bool dll_target::proc_assign(const NetAssign*net)
 	    ensure_assign_aux_(stmt_cur_)->delay = expr_;
 	    expr_ = 0;
       }
+      flag &= attach_vpi_source_assign_(net);
 
       return flag;
 }
@@ -458,6 +662,7 @@ void dll_target::proc_assign_nb(const NetAssignNB*net)
 		  }
 	    }
       }
+      (void)attach_vpi_source_assign_(net);
 }
 
 bool dll_target::proc_block(const NetBlock*net)
@@ -472,8 +677,9 @@ bool dll_target::proc_block(const NetBlock*net)
 		 ;  cur ;  cur = net->proc_next(cur))
 	    count += 1;
 
-	/* If the block has no statements, then turn it into a no-op */
-      if (count == 0) {
+	/* If the block has no statements, then turn it into a no-op. A block
+	   carrying source assignment provenance keeps its identity. */
+      if (count == 0 && !net->has_vpi_source_assign()) {
 	    stmt_cur_->type_ = IVL_ST_NOOP;
 	    return true;
       }
@@ -483,6 +689,7 @@ bool dll_target::proc_block(const NetBlock*net)
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
 	  !net->is_expect_stmt() && !net->is_source_event_control() &&
+	  !net->has_vpi_source_assign() && !net->has_vpi_source_wait() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -519,9 +726,11 @@ bool dll_target::proc_block(const NetBlock*net)
       stmt_cur_->u_.block_.source_event_control =
 	    net->is_source_event_control();
       stmt_cur_->u_.block_.source_event_body = 0;
+      stmt_cur_->u_.block_.source_wait_body = 0;
 
       struct ivl_statement_s*save_cur_ = stmt_cur_;
       const NetProc* source_body = net->source_event_body();
+      const NetProc* source_wait_body = net->vpi_source_wait_body();
       unsigned idx = 0;
       bool flag = true;
 
@@ -534,11 +743,15 @@ bool dll_target::proc_block(const NetBlock*net)
 	    bool rc = cur->emit_proc(this);
 	    if (cur == source_body)
 		  save_cur_->u_.block_.source_event_body = child_stmt;
+	    if (cur == source_wait_body)
+		  save_cur_->u_.block_.source_wait_body = child_stmt;
 	    flag = flag && rc;
       }
       assert(idx == count);
 
-      stmt_cur_ = save_cur_;
+	stmt_cur_ = save_cur_;
+      flag &= attach_vpi_source_assign_(net);
+      flag &= attach_vpi_source_wait_(net);
 
       return flag;
 }
@@ -874,6 +1087,13 @@ bool dll_target::proc_force(const NetForce*net)
       } else {
 	    link_rval->expr_scan(this);
 	    stmt_cur_->u_.assign_.force_link_rval_ = expr_;
+	    expr_ = 0;
+      }
+
+      if (const NetExpr*vpi_rval = net->force_vpi_rhs()) {
+	    assert(expr_ == 0);
+	    vpi_rval->expr_scan(this);
+	    stmt_cur_->u_.assign_.force_vpi_rhs_ = expr_;
 	    expr_ = 0;
       }
 
@@ -1358,6 +1578,88 @@ bool dll_target::proc_wait(const NetEvWait*net)
 			                        (pr->pin(bit).nexus()->t_cookie());
 			      ivl_assert(*ev, nex);
 			      ev_tmp->pins[base+bit] = nex;
+			}
+		  }
+	    }
+      }
+
+	/* Preserve the ordered wait_order operand list, including dynamic
+	   event-formal handle expressions. */
+      if (net->is_wait_order()) {
+	    unsigned order_count = net->wait_order_item_count();
+	    stmt_cur_->u_.wait_.order_count = order_count;
+	    if (order_count > 0) {
+		  stmt_cur_->u_.wait_.order_is_expr = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_is_array = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_is_class_obj = static_cast<unsigned char*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned char)));
+		  stmt_cur_->u_.wait_.order_events = static_cast<ivl_event_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
+		  stmt_cur_->u_.wait_.order_exprs = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_array_events = static_cast<ivl_event_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_event_t)));
+		  stmt_cur_->u_.wait_.order_array_indices = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_class_objects = static_cast<ivl_expr_t*>(
+			    dll_procedure_calloc(order_count, sizeof(ivl_expr_t)));
+		  stmt_cur_->u_.wait_.order_class_slots = static_cast<unsigned*>(
+			    dll_procedure_calloc(order_count, sizeof(unsigned)));
+		  unsigned static_idx = 0;
+		  for (unsigned idx = 0; idx < order_count; idx += 1) {
+			if (net->wait_order_item_is_expr(idx)) {
+			      stmt_cur_->u_.wait_.order_is_expr[idx] = 1;
+			      const NetExpr*item = net->wait_order_item_expr(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_exprs[idx] = expr_;
+			      expr_ = 0;
+			} else if (net->wait_order_item_is_class_obj(idx)) {
+			      stmt_cur_->u_.wait_.order_is_class_obj[idx] = 1;
+			      const NetExpr*item =
+				    net->wait_order_item_class_object(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_class_objects[idx] = expr_;
+			      expr_ = 0;
+			      stmt_cur_->u_.wait_.order_class_slots[idx] =
+				    net->wait_order_item_class_slot(idx);
+			} else if (net->wait_order_item_is_array(idx)) {
+			      stmt_cur_->u_.wait_.order_is_array[idx] = 1;
+			      const NetEvent*array_ev =
+				    net->wait_order_item_array_event(idx);
+			      ivl_scope_t ev_scope = lookup_scope_(array_ev->scope());
+			      assert(ev_scope);
+			      ivl_scope_objects_s*objects = ev_scope->objects_();
+			      ivl_event_t ev_tmp = 0;
+			      if (objects) {
+				for (unsigned eidx = 0; eidx < objects->nevent_;
+				     eidx += 1) {
+				      const char*ename =
+					    ivl_event_basename(objects->event_[eidx]);
+				      if (ename && strcmp(array_ev->name(), ename) == 0) {
+					ev_tmp = objects->event_[eidx];
+					break;
+				      }
+				}
+			      }
+			      stmt_cur_->u_.wait_.order_array_events[idx] = ev_tmp;
+			      const NetExpr*item =
+				    net->wait_order_item_array_index(idx);
+			      assert(expr_ == 0);
+			      item->expr_scan(this);
+			      stmt_cur_->u_.wait_.order_array_indices[idx] = expr_;
+			      expr_ = 0;
+			} else {
+			      if (net->nevents() == 1)
+					stmt_cur_->u_.wait_.order_events[idx] =
+					      stmt_cur_->u_.wait_.event;
+			      else
+					stmt_cur_->u_.wait_.order_events[idx] =
+					      stmt_cur_->u_.wait_.events[static_idx];
+			      static_idx += 1;
 			}
 		  }
 	    }
