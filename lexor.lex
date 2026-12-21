@@ -125,7 +125,7 @@ static void lexor_update_columns(void)
       }
 }
 
-# define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; } while (0);
+# define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; yylloc.source_start_line = 0; } while (0);
 # define YY_USER_ACTION do { \
       if (pending_source_close_token) { \
             int token__ = pending_source_close_token; \

@@ -416,7 +416,8 @@ extern void pform_sva_destroy_sequence(std::vector<sva_seq_step_t>*seq);
 extern void pform_sva_destroy_property(sva_property_t*prop);
 /* Preserve an optional source label while the assertion statement itself
    reduces. The enclosing grammar item owns the label token. */
-extern void pform_sva_set_assertion_label(const char*label);
+extern void pform_sva_set_assertion_label(const char*label,
+						  int line = 0, int column = 0);
 extern void pform_sva_clear_assertion_label(void);
 /* Apply the optional clock/disable prefix of a property_spec without
    discarding a clock already carried by an embedded named sequence. */

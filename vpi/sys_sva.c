@@ -262,7 +262,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       PLI_INT32 idx = 0, ln = 0, depth = 0, flags = 0, assertion_kind = 1;
       PLI_INT32 inst_kind = 0;
       PLI_INT32 control_type = 1;
-      PLI_INT32 start_col = 0, end_line = 0, end_col = 0;
+      PLI_INT32 start_col = 0, end_line = 0, end_col = 0, start_line = 0;
       ibuf[0] = 0;
       (void)name;
       nbuf[0] = 0; fbuf[0] = 0;
@@ -362,6 +362,10 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 						      if ((a = vpi_scan(argv))) {
 							    vpi_get_value(a, &v);
 							    end_col = v.value.integer;
+							    if ((a = vpi_scan(argv))) {
+								  vpi_get_value(a, &v);
+								  start_line = v.value.integer;
+							    }
 						      }
 						}
 					  }
@@ -381,8 +385,8 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       free(sbuf);
       /* Each component is reported as given; vpiUndefined covers the rest. */
       if (start_col > 0)
-	    vpip_register_assertion_range(idx, start_col, end_line, end_col,
-					  scope);
+	    vpip_register_assertion_range(idx, start_line, start_col, end_line,
+					  end_col, scope);
       return 0;
 }
 

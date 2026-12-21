@@ -20306,6 +20306,8 @@ static PExpr* sva_kill_generation_current_(const struct vlltype&loc,
 static perm_string sva_active_assertion_label_;
 /* Parser label for the assertion statement currently being reduced. */
 static perm_string sva_parser_assertion_label_;
+static int sva_parser_assertion_label_line_ = 0;
+static int sva_parser_assertion_label_col_ = 0;
 static unsigned sva_assertion_label_depth_ = 0;
 /* IEEE assertion-control selector: assert=1, cover=2, assume=4. */
 static unsigned sva_active_assertion_kind_ = 1;
@@ -20413,9 +20415,10 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       a11.parm = new PEString(strdup(sva_active_source_graph_
 				     ? sva_active_source_graph_ : ""));
       args.push_back(a11);
-	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
-	   keyword and the end of the assertion item. 0 is unknown, and the
-	   VPI properties then keep reporting vpiUndefined. */
+	/* IEEE 1800-2023 39.3.2 source range: the start column of the
+	   assertion label (or keyword when unlabeled) and the end of the
+	   assertion item. 0 is unknown, and the VPI properties then keep
+	   reporting vpiUndefined. */
       named_pexpr_t a12;
       a12.parm = new PENumber(new verinum(
 	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
@@ -20428,6 +20431,13 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       a14.parm = new PENumber(new verinum(
 	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
       args.push_back(a14);
+	/* Start line of the label when it differs from the keyword line;
+	   0 means use the keyword line. */
+      named_pexpr_t a15;
+      a15.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.source_start_line > 0
+		       ? loc.source_start_line : 0), 32));
+      args.push_back(a15);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -39993,15 +40003,19 @@ static bool sva_named_prop_retry_active_ = false;
    attach block_identifier_opt. The grammar stages that label before parsing
    the statement; this active scope keeps it across recursive named-property
    lowering and lets procedural clock inference retain it. */
-void pform_sva_set_assertion_label(const char*label)
+void pform_sva_set_assertion_label(const char*label, int line, int column)
 {
       sva_parser_assertion_label_ = label ? lex_strings.make(label)
 					 : perm_string();
+      sva_parser_assertion_label_line_ = label ? line : 0;
+      sva_parser_assertion_label_col_ = label ? column : 0;
 }
 
 void pform_sva_clear_assertion_label(void)
 {
       sva_parser_assertion_label_ = perm_string();
+      sva_parser_assertion_label_line_ = 0;
+      sva_parser_assertion_label_col_ = 0;
 }
 
 class sva_assertion_label_scope_t {
@@ -46516,6 +46530,15 @@ void pform_sva_hold_assertion(const struct vlltype&loc,
 	    sva_held_assertion_.loc.last_line = end_loc.last_line;
       if (end_loc.last_col > 0)
 	    sva_held_assertion_.loc.last_col = end_loc.last_col;
+      if (!sva_parser_assertion_label_.nil()
+	  && sva_parser_assertion_label_line_ > 0
+	  && sva_parser_assertion_label_col_ > 0) {
+	    /* IEEE 1800-2023 39.3.2: a labeled assertion item starts at its
+	       label, while vpiLineNo keeps the assertion keyword line. */
+	    sva_held_assertion_.loc.source_start_line =
+		  sva_parser_assertion_label_line_;
+	    sva_held_assertion_.loc.first_col = sva_parser_assertion_label_col_;
+      }
       sva_held_assertion_.prop = prop;
       sva_held_assertion_.fail_stmt = fail_stmt;
       sva_held_assertion_.pass_stmt = pass_stmt;

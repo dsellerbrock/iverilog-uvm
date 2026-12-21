@@ -1478,6 +1478,7 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).last_column  = YYRHSLOC (Rhs, N).last_column;	\
 	    (Current).first_col    = YYRHSLOC (Rhs, 1).first_col;	\
 	    (Current).last_col     = YYRHSLOC (Rhs, N).last_col;	\
+	    (Current).source_start_line = 0;				\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 1).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 1).text;		\
       } else {								\
@@ -1487,6 +1488,7 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).last_column  = YYRHSLOC (Rhs, 0).last_column;	\
 	    (Current).first_col    = YYRHSLOC (Rhs, 0).last_col;	\
 	    (Current).last_col     = YYRHSLOC (Rhs, 0).last_col;	\
+	    (Current).source_start_line = 0;				\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 0).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 0).text;		\
       }									\
@@ -3964,9 +3966,10 @@ assignment_pattern_named_list
      implements it in a LALR way. */
 block_identifier_opt /* */
   : IDENTIFIER ':'
-      { pform_sva_set_assertion_label($1); $$ = $1; }
+      { pform_sva_set_assertion_label($1, @1.first_line, @1.first_col);
+	$$ = $1; }
   |
-      { pform_sva_set_assertion_label(0); $$ = 0; }
+      { pform_sva_set_assertion_label(0, 0, 0); $$ = 0; }
   ;
 
 class_declaration /* IEEE1800-2017: A.1.2, A.1.2.1 */

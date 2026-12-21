@@ -1226,6 +1226,7 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
 /* IEEE 1800-2023 39.3.2: attach the assertion's source column and end
    position to the identity registered by vpip_register_assertion. */
 extern void vpip_register_assertion_range(PLI_INT32 idx,
+					  PLI_INT32 start_line,
 					  PLI_INT32 start_column,
 					  PLI_INT32 end_line,
 					  PLI_INT32 end_column,
@@ -1495,7 +1496,7 @@ typedef struct {
     PLI_INT32   (*assertion_coverage)(PLI_INT32, PLI_INT32, vpiHandle, const char*);
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
     void        (*register_assertion_range)(PLI_INT32, PLI_INT32, PLI_INT32,
-                                            PLI_INT32, vpiHandle);
+                                            PLI_INT32, PLI_INT32, vpiHandle);
 	/* Appended after the initial table: a module built against an older
 	   header keeps reading the members at their original offsets. */
     void        (*assertion_step_row_expr)(PLI_INT32, vpiHandle, PLI_INT32,

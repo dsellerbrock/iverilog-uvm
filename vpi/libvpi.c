@@ -412,13 +412,14 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
                                         property_graph, source_graph);
 }
 
-void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
+void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_line,
+                                   PLI_INT32 start_column,
                                    PLI_INT32 end_line, PLI_INT32 end_column,
                                    vpiHandle scope)
 {
       assert(vpip_routines);
-      vpip_routines->register_assertion_range(idx, start_column, end_line,
-                                              end_column, scope);
+      vpip_routines->register_assertion_range(idx, start_line, start_column,
+                                              end_line, end_column, scope);
 }
 
 void vpip_assertion_report_all(PLI_INT32 reason)

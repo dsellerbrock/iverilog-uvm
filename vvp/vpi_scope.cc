@@ -4764,8 +4764,10 @@ class __vpiAssertion : public __vpiHandle {
       int get_type_code(void) const override { return vpiAssertion; }
 
 	/* IEEE 1800-2023 39.3.2: the source position of the assertion item. */
-      void set_source_range(int start_column, int end_line, int end_column)
+      void set_source_range(int start_line, int start_column, int end_line,
+			    int end_column)
 	{
+	    start_line_ = start_line > 0 ? start_line : line_;
 	    start_col_ = start_column;
 	    end_line_ = end_line;
 	    end_col_ = end_column;
@@ -4787,7 +4789,9 @@ class __vpiAssertion : public __vpiHandle {
 		  return deferred_type_;
 	    if (code == vpiType)
 		  return assertion_type_;
-	    if (code == vpiLineNo || code == vpiStartLine) return line_;
+	    if (code == vpiLineNo) return line_;
+	    if (code == vpiStartLine)
+		  return start_line_ > 0 ? start_line_ : line_;
 	    /* 39.3.2 source range.  A property lowered without a faithful
 	       source position reports vpiUndefined rather than a guess. */
 	    if (code == vpiColumn)
@@ -5633,6 +5637,7 @@ class __vpiAssertion : public __vpiHandle {
       int immediate_source_id_ = 0;
       int immediate_type_ = vpiUndefined;
 	/* IEEE 1800-2023 39.3.2 source range; <= 0 means unknown. */
+      int start_line_ = 0;
       int start_col_ = -1;
       int end_line_ = 0;
       int end_col_ = -1;
@@ -6052,7 +6057,8 @@ void vpip_register_assertion(PLI_INT32 idx, const char*name, const char*file,
       }
 }
 
-void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
+void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_line,
+				   PLI_INT32 start_column,
 				   PLI_INT32 end_line, PLI_INT32 end_column,
 				   vpiHandle scope)
 {
@@ -6062,8 +6068,8 @@ void vpip_register_assertion_range(PLI_INT32 idx, PLI_INT32 start_column,
       auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
       if (it == assertion_by_key.end())
 	    return;
-      it->second->set_source_range((int)start_column, (int)end_line,
-				   (int)end_column);
+      it->second->set_source_range((int)start_line, (int)start_column,
+				   (int)end_line, (int)end_column);
 }
 
 void vpip_register_deferred_assertion(unsigned long source_id,

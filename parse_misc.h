@@ -400,6 +400,9 @@ struct vlltype {
 	   faithful column and carries <= 0 here. */
       int first_col;
       int last_col;
+      /* Optional start line of an assertion label, when it differs from
+         the assertion keyword line.  Zero means same as first_line. */
+      int source_start_line;
       unsigned lexical_pos;
       const char*text;
       std::string get_fileline() const;
