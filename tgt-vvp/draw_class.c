@@ -448,8 +448,7 @@ static void show_prop_type(ivl_type_t ptype, const char*rand_prefix,
 	    fprintf(vvp_out, "\"%sS\"", rand_prefix ? rand_prefix : "");
 	    break;
 	  case IVL_VT_QUEUE:
-	    show_prop_type_queue(base_ptype, rand_prefix,
-				 class_property && base_ptype == ptype);
+	    show_prop_type_queue(base_ptype, rand_prefix, class_property);
 	    break;
 	  case IVL_VT_BOOL:
 	  case IVL_VT_LOGIC:

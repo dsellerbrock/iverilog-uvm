@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3889_fixed_prop_layout.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3889_fixed_prop_layout"],
+  "gold": "issue3889_fixed_prop_layout"
+}

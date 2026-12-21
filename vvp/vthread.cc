@@ -34933,15 +34933,25 @@ static vvp_object_t fixed_prop_materialize_(
       const string&type = defn->property_base_type(pid);
 	/* Record that the leaves are containers, so a nil leaf reads as an
 	   empty queue/darray/associative array ('{} for %p), not a null
-	   class handle. The bound stays unknown: this is a read copy. */
-      if (!type.empty() && (type[0] == 'Q' || type[0] == 'D' || type[0] == 'A'))
-	    array->set_declared_container_layout(vvp_make_container_layout(
-		  VVP_CONTAINER_DARRAY, false, 0, vvp_make_container_layout(
-			type[0] == 'Q' ? VVP_CONTAINER_QUEUE
-			: type[0] == 'A' ? VVP_CONTAINER_ASSOC
-			: VVP_CONTAINER_DARRAY, false, 0,
+	   class handle. Use the parsed declaration layout so associative key
+	   and value metadata reaches the renderer without changing the slots.
+	   The fixed dimensions themselves are retained in dimensions. */
+      if (!type.empty() && (type[0] == 'Q' || type[0] == 'D'
+		    || type[0] == 'M' || type[0] == 'A')) {
+	    vvp_container_layout_t child = defn->property_layout(pid);
+	    if (!child) {
+		  const vvp_container_layout_kind_t kind =
+			type[0] == 'Q' || type[0] == 'A'
+			? VVP_CONTAINER_QUEUE
+			: type[0] == 'M' ? VVP_CONTAINER_ASSOC
+			: VVP_CONTAINER_DARRAY;
+		  child = vvp_make_container_layout(kind, false, 0,
 			vvp_container_layout_t(), 0, vvp_assoc_layout_t(), false,
-			type.size() >= 2 && type[1] == 'f')));
+			type.size() >= 2 && type[1] == 'f');
+	    }
+	    array->set_declared_container_layout(vvp_make_container_layout(
+		  VVP_CONTAINER_DARRAY, false, 0, child));
+	}
       for (size_t idx = 0 ; idx < count ; idx += 1, flat += 1) {
 	    if (type == "r") {
 		  array->set_word((unsigned)idx, recv.get_real(pid, flat));

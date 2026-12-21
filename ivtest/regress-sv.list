@@ -7631,3 +7631,5 @@ issue4536_wait_order_class_event_2017 normal,-g2017,-s,issue4536_wait_order_clas
 issue4536_wait_order_class_event_2023 normal,-g2023,-s,issue4536_wait_order_class_event ivltests gold=issue4536_wait_order_class_event.gold
 issue4537_event_array_triggered_2017 normal,-g2017,-s,issue4537_event_array_triggered ivltests gold=issue4537_event_array_triggered.gold
 issue4537_event_array_triggered_2023 normal,-g2023,-s,issue4537_event_array_triggered ivltests gold=issue4537_event_array_triggered.gold
+issue3889_fixed_prop_layout_2017 normal,-g2017,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
+issue3889_fixed_prop_layout_2023 normal,-g2023,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
