@@ -636,6 +636,10 @@ extern void vpip_register_immediate_assertion(PLI_INT32 source_id,
 					      const char*file,
 					      PLI_INT32 line,
 					      PLI_INT32 assertion_kind,
+					      PLI_INT32 start_line,
+					      PLI_INT32 start_column,
+					      PLI_INT32 end_line,
+					      PLI_INT32 end_column,
 					      vpiHandle scope);
 /* Deferred-immediate assertions register while the VVP image is linked. */
 extern void vpip_register_deferred_assertion(unsigned long source_id,

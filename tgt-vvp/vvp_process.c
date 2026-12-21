@@ -7107,14 +7107,18 @@ static ivl_scope_t immediate_assertion_scope_(ivl_scope_t scope,
 }
 
 static int show_immediate_assertion_register_(ivl_statement_t net,
-					       ivl_scope_t sscope)
+						       ivl_scope_t sscope)
 {
       ivl_expr_t source_expr, name_expr, kind_expr, path_expr;
+      ivl_expr_t start_line_expr = 0, start_col_expr = 0;
+      ivl_expr_t end_line_expr = 0, end_col_expr = 0;
       long source_id, assertion_kind;
+      long start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+      unsigned parm_count = ivl_stmt_parm_count(net);
       ivl_scope_t target_scope;
       const char *name;
       const char *path;
-      if (ivl_stmt_parm_count(net) != 4) goto malformed;
+      if (parm_count != 4 && parm_count != 8) goto malformed;
       source_expr = ivl_stmt_parm(net, 0);
       name_expr = ivl_stmt_parm(net, 1);
       kind_expr = ivl_stmt_parm(net, 2);
@@ -7128,6 +7132,33 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	  || !name_expr || ivl_expr_type(name_expr) != IVL_EX_STRING
 	  || !path_expr || ivl_expr_type(path_expr) != IVL_EX_STRING)
 	    goto malformed;
+      if (parm_count == 8) {
+	    start_line_expr = ivl_stmt_parm(net, 4);
+	    start_col_expr = ivl_stmt_parm(net, 5);
+	    end_line_expr = ivl_stmt_parm(net, 6);
+	    end_col_expr = ivl_stmt_parm(net, 7);
+	    if (!start_line_expr || ivl_expr_type(start_line_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(start_line_expr, 32, 0)
+		|| number_is_unknown(start_line_expr)
+		|| !start_col_expr || ivl_expr_type(start_col_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(start_col_expr, 32, 0)
+		|| number_is_unknown(start_col_expr)
+		|| !end_line_expr || ivl_expr_type(end_line_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(end_line_expr, 32, 0)
+		|| number_is_unknown(end_line_expr)
+		|| !end_col_expr || ivl_expr_type(end_col_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(end_col_expr, 32, 0)
+		|| number_is_unknown(end_col_expr))
+		  goto malformed;
+	    start_line = get_number_immediate(start_line_expr);
+	    start_col = get_number_immediate(start_col_expr);
+	    end_line = get_number_immediate(end_line_expr);
+	    end_col = get_number_immediate(end_col_expr);
+	    if (start_line < 0 || start_col < 0 || end_line < 0 || end_col < 0)
+		  goto malformed;
+	    if (!start_line || !start_col || !end_line || !end_col)
+		  start_line = start_col = end_line = end_col = 0;
+      }
       source_id = get_number_immediate(source_expr);
       assertion_kind = get_number_immediate(kind_expr);
       name = ivl_expr_string(name_expr);
@@ -7145,10 +7176,18 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	    vvp_errors += 1;
 	    return 1;
       }
-      fprintf(vvp_out, "    %%assert/register \"%ld,%ld,%u,%u,%s\", S_%p;\n",
-	      source_id, assertion_kind,
-	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
-	      name, target_scope);
+      if (parm_count == 8)
+	    fprintf(vvp_out,
+		    "    %%assert/register \"@%ld,%ld,%u,%u,%ld,%ld,%ld,%ld,%s\", S_%p;\n",
+		    source_id, assertion_kind,
+		    ivl_file_table_index(ivl_stmt_file(net)),
+		    ivl_stmt_lineno(net), start_line, start_col, end_line, end_col,
+		    name, target_scope);
+      else
+	    fprintf(vvp_out, "    %%assert/register \"%ld,%ld,%u,%u,%s\", S_%p;\n",
+		    source_id, assertion_kind,
+		    ivl_file_table_index(ivl_stmt_file(net)),
+		    ivl_stmt_lineno(net), name, target_scope);
       return 0;
 
 malformed:

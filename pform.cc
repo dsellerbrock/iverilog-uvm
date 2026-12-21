@@ -20309,6 +20309,34 @@ static perm_string sva_parser_assertion_label_;
 static int sva_parser_assertion_label_line_ = 0;
 static int sva_parser_assertion_label_col_ = 0;
 static unsigned sva_assertion_label_depth_ = 0;
+
+struct sva_immediate_assertion_context_t {
+      bool has_label = false;
+      int line = 0;
+      int column = 0;
+      std::string name;
+};
+static std::vector<sva_immediate_assertion_context_t>
+      sva_immediate_assertion_contexts_;
+
+void pform_sva_push_immediate_assertion_context(const char*label,
+						int line, int column)
+{
+      sva_immediate_assertion_context_t ctx;
+      if (label && *label) {
+	    ctx.has_label = true;
+	    ctx.line = line;
+	    ctx.column = column;
+	    ctx.name = label;
+      }
+      sva_immediate_assertion_contexts_.push_back(std::move(ctx));
+}
+
+void pform_sva_pop_immediate_assertion_context(void)
+{
+      if (!sva_immediate_assertion_contexts_.empty())
+	    sva_immediate_assertion_contexts_.pop_back();
+}
 /* IEEE assertion-control selector: assert=1, cover=2, assume=4. */
 static unsigned sva_active_assertion_kind_ = 1;
 /* IEEE 1800-2023 39.4.2: the named property (1) or sequence (2) instance
@@ -20465,13 +20493,51 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 
 static void pform_register_immediate_assertion_(const struct vlltype&loc,
 						unsigned id, unsigned kind,
-						const std::string&name);
+						const std::string&name,
+						int start_line, int start_col,
+						int end_line, int end_col);
 
 /* Assign a real assertion-API identity to each simple immediate cover and
    account for every execution independently of its optional action. */
 static unsigned immediate_cover_id_ = 0;
-Statement* pform_make_immediate_cover(const struct vlltype&loc, PExpr*expr,
-				     Statement*pass_stmt)
+static const sva_immediate_assertion_context_t*
+sva_immediate_assertion_context_(void)
+{
+      return sva_immediate_assertion_contexts_.empty()
+	    ? nullptr : &sva_immediate_assertion_contexts_.back();
+}
+
+static bool sva_immediate_assertion_label_(std::string&name,
+					   int&start_line, int&start_col,
+					   const struct vlltype&loc)
+{
+      const sva_immediate_assertion_context_t*ctx =
+	    sva_immediate_assertion_context_();
+      if (ctx) {
+	    if (ctx->has_label) {
+		  name = ctx->name;
+		  start_line = ctx->line;
+		  start_col = ctx->column;
+		  return true;
+	    }
+	    start_line = loc.first_line;
+	    start_col = loc.first_col;
+	    return false;
+      }
+      if (!sva_parser_assertion_label_.nil()) {
+	    name = sva_parser_assertion_label_.str();
+	    start_line = sva_parser_assertion_label_line_;
+	    start_col = sva_parser_assertion_label_col_;
+	    return true;
+      }
+      start_line = loc.first_line;
+      start_col = loc.first_col;
+      return false;
+}
+
+Statement* pform_make_immediate_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
+				     PExpr*expr, Statement*pass_stmt)
 {
       pform_generated_verification_scope_t verification_scope;
       unsigned id = ++immediate_cover_id_;
@@ -20480,10 +20546,15 @@ Statement* pform_make_immediate_cover(const struct vlltype&loc, PExpr*expr,
       snprintf(nbuf, sizeof nbuf, "cover_L%d_%u", loc.first_line, id);
 	/* A labeled cover is selected by its label (20.11), as an immediate
 	   assertion is. */
-      std::string cover_name = sva_parser_assertion_label_.nil()
-	    ? std::string(nbuf) : std::string(sva_parser_assertion_label_.str());
+      std::string cover_name;
+      int start_line = 0, start_col = 0;
+      if (!sva_immediate_assertion_label_(cover_name, start_line, start_col,
+					  loc))
+	    cover_name = nbuf;
 
-      pform_register_immediate_assertion_(loc, id, 2, cover_name);
+      pform_register_immediate_assertion_(loc, id, 2, cover_name,
+					  start_line, start_col,
+					  end_loc.last_line, end_loc.last_col);
 
       auto report = [loc,id](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
@@ -20574,7 +20645,9 @@ static std::string immediate_assertion_scope_path_(LexicalScope*scope,
 
 static void pform_register_immediate_assertion_(const struct vlltype&loc,
 						unsigned id, unsigned kind,
-						const std::string&name)
+						const std::string&name,
+						int start_line, int start_col,
+						int end_line, int end_col)
 {
 	/* Register the assertion before procedural execution so VPI clients can
 	   place callbacks on it before its first evaluation. Store the marker in
@@ -20596,6 +20669,13 @@ static void pform_register_immediate_assertion_(const struct vlltype&loc,
       named_pexpr_t reg_scope;
       reg_scope.parm = new PEString(strdup(target_scope_path.c_str()));
       reg_args.push_back(reg_scope);
+      const int range[4] = { start_line, start_col, end_line, end_col };
+      for (unsigned idx = 0; idx < 4; idx += 1) {
+	    named_pexpr_t coord;
+	    coord.parm = new PENumber(new verinum(
+		  (uint64_t)(range[idx] > 0 ? range[idx] : 0), 32));
+	    reg_args.push_back(coord);
+      }
       PCallTask*reg = new PCallTask(
 	    lex_strings.make("$ivl_register_immediate_assertion"), reg_args);
       FILE_NAME(reg, loc);
@@ -20608,25 +20688,28 @@ static void pform_register_immediate_assertion_(const struct vlltype&loc,
 }
 
 Statement* pform_make_immediate_assertion(const struct vlltype&loc,
+						 const struct vlltype&end_loc,
 						 unsigned assertion_kind,
-					 PExpr*expr,
-					 Statement*pass_stmt,
-					 Statement*fail_stmt)
+						 PExpr*expr,
+						 Statement*pass_stmt,
+						 Statement*fail_stmt)
 {
       unsigned id = ++immediate_assertion_id_;
       if (id == 0) id = ++immediate_assertion_id_;
 
       std::string assertion_name;
-      if (sva_parser_assertion_label_.nil())
+      int start_line = 0, start_col = 0;
+      if (!sva_immediate_assertion_label_(assertion_name, start_line,
+					  start_col, loc))
 	    {
 	      char nbuf[64];
 	      snprintf(nbuf, sizeof nbuf, "assert_L%d_%u", loc.first_line, id);
 	      assertion_name = nbuf;
 	    }
-      else
-	    assertion_name = sva_parser_assertion_label_.str();
 
-      pform_register_immediate_assertion_(loc, id, assertion_kind, assertion_name);
+      pform_register_immediate_assertion_(loc, id, assertion_kind,
+					  assertion_name, start_line, start_col,
+					  end_loc.last_line, end_loc.last_col);
 
       auto report = [loc,id,expr](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;

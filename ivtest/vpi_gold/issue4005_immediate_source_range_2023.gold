@@ -1,0 +1,7 @@
+Compiling vpi/issue4005_immediate_source_range.c...
+Making issue4005_immediate_source_range_2023.vpi from  issue4005_immediate_source_range.o...
+nested_action type=665 line=9 start=9:9 end=9:34 file=./ivltests/issue4005_immediate_source_range.sv
+task_assert type=665 line=8 start=7:5 end=9:34 file=./ivltests/issue4005_immediate_source_range.sv
+block_assume type=694 line=14 start=14:7 end=16:34 file=./ivltests/issue4005_immediate_source_range.sv
+cover_L18_1 type=695 line=18 start=18:5 end=18:14 file=./ivltests/issue4005_immediate_source_range.sv
+./ivltests/issue4005_immediate_source_range.sv:22: $finish called at 2 (1s)

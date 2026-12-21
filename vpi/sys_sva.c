@@ -426,6 +426,7 @@ static PLI_INT32 sva_immediate_cover_register_calltf(
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv = vpi_iterate(vpiArgument, callh);
       PLI_INT32 id = 0, line = 0;
+      PLI_INT32 start_line = 0, start_col = 0, end_line = 0, end_col = 0;
       char nbuf[1024] = "", fbuf[1024] = "";
       (void)name;
       if (argv) {
@@ -457,9 +458,30 @@ static PLI_INT32 sva_immediate_cover_register_calltf(
 		  vpi_get_value(a, &v);
 		  line = v.value.integer;
 	    }
+	    if (a && (a = vpi_scan(argv))) {
+		  v.format = vpiIntVal;
+		  vpi_get_value(a, &v);
+		  start_line = v.value.integer;
+		  if ((a = vpi_scan(argv))) {
+			v.format = vpiIntVal;
+			vpi_get_value(a, &v);
+			start_col = v.value.integer;
+			if ((a = vpi_scan(argv))) {
+			      v.format = vpiIntVal;
+			      vpi_get_value(a, &v);
+			      end_line = v.value.integer;
+			      if ((a = vpi_scan(argv))) {
+				    v.format = vpiIntVal;
+				    vpi_get_value(a, &v);
+				    end_col = v.value.integer;
+			      }
+			}
+		  }
+	    }
 	    vpi_free_object(argv);
       }
       vpip_register_immediate_cover(id, nbuf, fbuf, line,
+				    start_line, start_col, end_line, end_col,
 				    vpi_handle(vpiScope, callh));
       return 0;
 }

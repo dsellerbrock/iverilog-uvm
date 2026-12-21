@@ -551,11 +551,16 @@ void vpip_print_finish_stats(void)
 }
 void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
                                    const char*file, PLI_INT32 line,
+                                   PLI_INT32 start_line,
+                                   PLI_INT32 start_column,
+                                   PLI_INT32 end_line,
+                                   PLI_INT32 end_column,
                                    vpiHandle scope)
 {
       assert(vpip_routines);
       vpip_routines->register_immediate_cover(source_id, name, file, line,
-                                              scope);
+                                              start_line, start_column,
+                                              end_line, end_column, scope);
 }
 void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
                                  vpiHandle scope)

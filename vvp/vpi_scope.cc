@@ -6105,6 +6105,8 @@ void vpip_register_deferred_assertion(unsigned long source_id,
 
 void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
 				   const char*file, PLI_INT32 line,
+				   PLI_INT32 start_line, PLI_INT32 start_column,
+				   PLI_INT32 end_line, PLI_INT32 end_column,
 				   vpiHandle scope)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
@@ -6114,6 +6116,8 @@ void vpip_register_immediate_cover(PLI_INT32 source_id, const char*name,
 	    return;
       __vpiAssertion*obj = new __vpiAssertion(name, file, line, sc,
 					      vpiImmediateCover, source_id);
+      if (start_column > 0 && end_line > 0 && end_column > 0)
+	    obj->set_source_range(start_line, start_column, end_line, end_column);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       immediate_cover_by_key[key] = obj;
@@ -6139,10 +6143,14 @@ void vpip_report_immediate_cover(PLI_INT32 source_id, PLI_INT32 success,
 void vpip_register_immediate_assertion(PLI_INT32 source_id, const char*name,
 				      const char*file, PLI_INT32 line,
 				      PLI_INT32 assertion_kind,
+				      PLI_INT32 start_line, PLI_INT32 start_column,
+				      PLI_INT32 end_line, PLI_INT32 end_column,
 				      vpiHandle scope)
 {
       if (assertion_kind == 2) {
-	    vpip_register_immediate_cover(source_id, name, file, line, scope);
+	    vpip_register_immediate_cover(source_id, name, file, line,
+					  start_line, start_column,
+					  end_line, end_column, scope);
 	    return;
       }
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
@@ -6159,6 +6167,8 @@ void vpip_register_immediate_assertion(PLI_INT32 source_id, const char*name,
 	    return;
       __vpiAssertion*obj = new __vpiAssertion(name, file, line, sc,
 					      immediate_type, source_id);
+      if (start_column > 0 && end_line > 0 && end_column > 0)
+	    obj->set_source_range(start_line, start_column, end_line, end_column);
       assertion_registry.push_back(obj);
       replay_assertion_control_(obj);
       immediate_assertion_by_key[key] = obj;

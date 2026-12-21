@@ -1250,7 +1250,12 @@ extern void vpip_assertion_report(PLI_INT32 idx, PLI_INT32 reason,
    16.3 / 40.5.3; 2023 16.3 / 40.5.2). */
 extern void vpip_register_immediate_cover(PLI_INT32 source_id,
                                           const char*name, const char*file,
-                                          PLI_INT32 line, vpiHandle scope);
+                                          PLI_INT32 line,
+                                          PLI_INT32 start_line,
+                                          PLI_INT32 start_column,
+                                          PLI_INT32 end_line,
+                                          PLI_INT32 end_column,
+                                          vpiHandle scope);
 extern void vpip_report_immediate_cover(PLI_INT32 source_id,
                                          PLI_INT32 success,
                                          vpiHandle scope);
@@ -1464,6 +1469,8 @@ typedef struct {
                                            vpiHandle);
     void        (*register_immediate_cover)(PLI_INT32, const char*,
                                              const char*, PLI_INT32,
+                                             PLI_INT32, PLI_INT32,
+                                             PLI_INT32, PLI_INT32,
                                              vpiHandle);
     void        (*report_immediate_cover)(PLI_INT32, PLI_INT32, vpiHandle);
     void        (*report_immediate_assertion)(PLI_INT32, PLI_INT32,

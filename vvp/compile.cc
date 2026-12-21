@@ -2249,14 +2249,33 @@ void compile_cleanup(void)
 		  unsigned assertion_kind = 0;
 		  unsigned file_idx = 0;
 		  unsigned line = 0;
+		  unsigned start_line = 0, start_col = 0;
+		  unsigned end_line = 0, end_col = 0;
 		  int consumed = 0;
-		  if (!code->text
-		      || sscanf(code->text, "%u,%u,%u,%u,%n", &source_id,
-				&assertion_kind, &file_idx, &line,
-				&consumed) != 4
+		  bool marked = code->text && code->text[0] == '@';
+		  int fields = 0;
+		  if (marked)
+			fields = sscanf(code->text,
+				"@%u,%u,%u,%u,%u,%u,%u,%u,%n",
+				&source_id, &assertion_kind, &file_idx, &line,
+				&start_line, &start_col, &end_line, &end_col,
+				&consumed);
+		  else if (code->text)
+			fields = sscanf(code->text, "%u,%u,%u,%u,%n", &source_id,
+				&assertion_kind, &file_idx, &line, &consumed);
+		  bool range_present = start_line || start_col || end_line || end_col;
+		  bool range_ok = !range_present
+			|| (start_line && start_col && end_line && end_col
+			    && start_line <= end_line
+			    && (start_line < end_line || start_col <= end_col));
+		  if (!code->text || fields != (marked ? 8 : 4)
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
+		      || !range_ok
+		      || source_id > INT32_MAX || line > INT32_MAX
+		      || start_line > INT32_MAX || start_col > INT32_MAX
+		      || end_line > INT32_MAX || end_col > INT32_MAX
 		      || !code->text[consumed] || !scope) {
 			fprintf(stderr,
 				"vvp: invalid immediate assertion registration.\n");
@@ -2274,7 +2293,11 @@ void compile_cleanup(void)
 		  vpip_register_immediate_assertion(
 			static_cast<PLI_INT32>(source_id), assertion_name.c_str(),
 			file_names[file_idx], static_cast<PLI_INT32>(line),
-			static_cast<PLI_INT32>(assertion_kind), scope);
+			static_cast<PLI_INT32>(assertion_kind),
+			static_cast<PLI_INT32>(start_line),
+			static_cast<PLI_INT32>(start_col),
+			static_cast<PLI_INT32>(end_line),
+			static_cast<PLI_INT32>(end_col), scope);
 	    }
       }
       immediate_assertion_registrations.clear();

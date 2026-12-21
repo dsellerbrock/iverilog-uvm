@@ -419,6 +419,11 @@ extern void pform_sva_destroy_property(sva_property_t*prop);
 extern void pform_sva_set_assertion_label(const char*label,
 						  int line = 0, int column = 0);
 extern void pform_sva_clear_assertion_label(void);
+/* Save the label that applies to a simple immediate assertion before its
+   statement (and any nested action statements) reduces. */
+extern void pform_sva_push_immediate_assertion_context(const char*label,
+						       int line, int column);
+extern void pform_sva_pop_immediate_assertion_context(void);
 /* Apply the optional clock/disable prefix of a property_spec without
    discarding a clock already carried by an embedded named sequence. */
 extern sva_property_t* pform_sva_apply_property_context(
@@ -1383,9 +1388,11 @@ extern Statement* pform_make_deferred_cover(const struct vlltype&loc,
 				     Statement*pass_stmt,
 				     bool is_final);
 extern Statement* pform_make_immediate_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr, Statement*pass_stmt);
 extern Statement* pform_make_immediate_assertion(
 					     const struct vlltype&loc,
+					     const struct vlltype&end_loc,
 					     unsigned assertion_kind,
 					     PExpr*expr,
 					     Statement*pass_stmt,

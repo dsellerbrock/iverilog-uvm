@@ -3967,9 +3967,13 @@ assignment_pattern_named_list
 block_identifier_opt /* */
   : IDENTIFIER ':'
       { pform_sva_set_assertion_label($1, @1.first_line, @1.first_col);
+	pform_sva_push_immediate_assertion_context($1, @1.first_line,
+						   @1.first_col);
 	$$ = $1; }
   |
-      { pform_sva_set_assertion_label(0, 0, 0); $$ = 0; }
+      { pform_sva_set_assertion_label(0, 0, 0);
+	pform_sva_push_immediate_assertion_context(0, 0, 0);
+	$$ = 0; }
   ;
 
 class_declaration /* IEEE1800-2017: A.1.2, A.1.2.1 */
@@ -5395,6 +5399,7 @@ concurrent_assertion_item /* IEEE1800-2012 A.2.10 */
   : block_identifier_opt concurrent_assertion_statement
       { pform_sva_release_assertion(false);
 	pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	delete[] $1;
 	delete $2;
       }
@@ -7120,7 +7125,8 @@ data_type_or_implicit_or_void
 
 deferred_immediate_assertion_item /* IEEE1800-2012: A.6.10 */
   : block_identifier_opt deferred_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	/* IEEE 1800-2017 16.3: a statement label creates a named
 	   begin-end block around the assertion. Apart from making %m and
 	   hierarchy correct, retaining this distinct scope preserves the
@@ -9996,6 +10002,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	   instance where the procedure reaches it. */
 	Statement*item = pform_sva_release_assertion(true);
 	pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	delete $2;
 	bool queues = item != 0;
 	if (!item) {
@@ -10021,7 +10028,8 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt simple_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
 	      FILE_NAME(item, @1);
@@ -10037,7 +10045,8 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt deferred_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
 	      FILE_NAME(item, @1);
@@ -11699,7 +11708,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 	      std::list<named_pexpr_t> arg_list;
 	      PCallTask*tmp1 = new PCallTask(lex_strings.make("$error"), arg_list);
 	      FILE_NAME(tmp1, @1);
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, tmp1);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, $5, tmp1);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11709,7 +11718,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, 0, $6);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, 0, $6);
 	} else {
 	      delete $3;
 	      delete $6;
@@ -11724,7 +11733,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' statement K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, $7);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, $5, $7);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11735,7 +11744,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | K_cover '(' expression ')' statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_cover(@1, $3, $5);
+	      $$ = pform_make_immediate_cover(@1, @$, $3, $5);
 	} else {
 	      delete $3;
 	      delete $5;
