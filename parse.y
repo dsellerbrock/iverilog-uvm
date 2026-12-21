@@ -15579,6 +15579,7 @@ expr_primary
 	      yyerror(@1, "error: Only $root may prefix a hierarchical path.");
 	}
 	PEIdent*tmp = pform_new_ident(@3, *$3);
+	tmp->set_sva_clocking_scope(nullptr);
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
 	delete[]$1;

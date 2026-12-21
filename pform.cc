@@ -457,6 +457,8 @@ static data_type_t*pform_pending_modport_tf_return_type = nullptr;
 static vector<pform_tf_port_t>*pform_pending_modport_tf_ports = nullptr;
 static Module::PClocking*pform_cur_clocking = 0;
 static LexicalScope*pform_cur_clocking_owner = nullptr;
+static bool pform_in_clocking_assertion_ = false;
+static vector<pair<perm_string, string> > pform_clocking_reference_errors_;
 static const Module::PClocking*sva_active_clocking_scope_ = nullptr;
 static bool pform_cur_clocking_is_global = false;
 static const char* pform_cur_clocking_name = nullptr;
@@ -1417,9 +1419,8 @@ PBlock* pform_pattern_finish_scope(const struct vlltype&loc,
       return block;
 }
 
-/*
- * Create a new identifier.
- */
+static bool sva_source_name_is_local_(perm_string name);
+
 PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
 {
       if (pform_clocking_let_template_
@@ -1431,27 +1432,11 @@ PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
       }
       PEIdent*id = new PEIdent(name, loc.lexical_pos);
       FILE_NAME(id, loc);
-      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used in a
-         property declared inside that clocking block (unqualified name)
-         must have #1step sampling. */
-      if (pform_clocking_assertion_item_ && pform_cur_clocking
-	  && name.size() == 1 && name.front().index.empty()) {
-	    const perm_string&signal_name = name.front().name;
-	    if (std::find(pform_cur_clocking->signals.begin(),
-			  pform_cur_clocking->signals.end(),
-			  signal_name) != pform_cur_clocking->signals.end()
-		&& (pform_cur_clocking->signal_direction(signal_name) == NetNet::PINPUT
-		    || pform_cur_clocking->signal_direction(signal_name) == NetNet::PINOUT)
-		&& !pform_cur_clocking->input_skew_qualifies(signal_name)) {
-		  cerr << id->get_fileline() << ": error: clocking-block input `"
-		       << pform_cur_clocking->name << "." << signal_name
-		       << "' used in a concurrent assertion "
-		       << "must be sampled with #1step (IEEE 1800-2017/2023 "
-		       << "16.5.1)." << endl;
-		  error_count += 1;
-	    }
-      }
       pform_bind_clocking_let(loc, id);
+      if (pform_in_clocking_assertion_
+	  && !name.front().local_scope
+	  && !sva_source_name_is_local_(name.front().name))
+	    id->set_sva_clocking_scope(pform_cur_clocking);
       if (gn_system_verilog() && !id->is_clocking_value_ref())
 	    check_potential_imports(loc, name.front().name, false);
       return id;
@@ -8296,6 +8281,7 @@ static bool sva_clocking_has_assertion_decl_(perm_string name);
 void pform_set_clocking_assertion_item(bool active)
 {
       pform_clocking_assertion_item_ = active;
+      pform_in_clocking_assertion_ = active;
       if (!active) {
 	    pform_clocking_let_template_ = false;
 	    pform_clocking_let_formals_.clear();
@@ -9450,6 +9436,8 @@ void pform_start_clocking_block(const struct vlltype&loc,
       if (pform_cur_clocking) pform_cur_clocking = 0;
       pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
+      pform_in_clocking_assertion_ = false;
+      pform_clocking_reference_errors_.clear();
 
 	/* IEEE 1800-2017 14.14: global clocking declarations are not
 	   allowed in generate blocks. */
@@ -10916,6 +10904,14 @@ Statement* pform_make_randsequence(const struct vlltype&loc, perm_string start,
 void pform_end_clocking_block(const struct vlltype&loc)
 {
       (void)loc;
+      if (pform_cur_clocking) {
+	    for (const auto&ref : pform_clocking_reference_errors_) {
+		  if (pform_cur_clocking->has_input(ref.first)) continue;
+		  cerr << ref.second << endl;
+		  error_count += 1;
+	    }
+      }
+      pform_clocking_reference_errors_.clear();
       /* May be 0 if the block body had a parse error and was skipped */
       if (pform_cur_clocking && pform_cur_clocking_owner) {
 	    Module::PClocking*cb = pform_cur_clocking;
@@ -10984,6 +10980,7 @@ void pform_end_clocking_block(const struct vlltype&loc)
       pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
       pform_cur_clocking = 0;
+      pform_in_clocking_assertion_ = false;
       pform_cur_clocking_is_global = false;
 }
 
@@ -12971,8 +12968,8 @@ static bool sva_validate_sequence_local_visibility_(
 {
       for (size_t i = 0; i < steps.size(); ++i) {
 	    PEIdent*call = dynamic_cast<PEIdent*>(steps[i].expr);
-	    if (!call || call->is_clocking_value_ref() || call->path().package
-		|| call->path().name.size() != 1
+	    if (!call || call->is_clocking_value_ref() || call->sva_clocking_input()
+		|| call->path().package || call->path().name.size() != 1
 		|| !call->path().name.front().index.empty()) continue;
 	    perm_string name = call->path().name.front().name;
 	    std::map<perm_string,unsigned> child_locals;
@@ -13064,7 +13061,23 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 	     inherits this block's event; an explicit clock is legal only when the
 	     event expression is identical. Multiclock declarations are rejected
 	     even when their first event happens to match. */
-	  auto check_reference = [&](perm_string reference) {
+	  auto bad_reference = [&](perm_string reference, const char*reference_kind,
+				   bool may_be_clockvar) {
+		ostringstream msg;
+		msg << loc << ": error: named " << reference_kind << " `" << reference
+		    << "' instantiated in clocking block `" << pform_cur_clocking->name
+		    << "' shall be singly clocked by the block's identical event "
+		    << "(IEEE 1800-2017/2023 16.16(b)(3)).";
+		/* A later clockvar declaration can shadow an outer declaration. */
+		if (may_be_clockvar) {
+		      pform_clocking_reference_errors_.emplace_back(reference, msg.str());
+		      return true;
+		}
+		cerr << msg.str() << endl;
+		error_count += 1;
+		return false;
+	  };
+	  auto check_reference = [&](perm_string reference, bool may_be_clockvar) {
 		std::map<sva_scoped_name_t,sva_property_t*>::iterator declared =
 		      sva_resolve_(sva_module_properties, reference);
 		if (declared != sva_module_properties.end()) {
@@ -13080,15 +13093,8 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 			    || (target->mc_more && !target->mc_more->empty());
 		      if (multiclocked || (target->clk_evt
 			    && !sva_event_controls_identical_(target->clk_evt,
-							 pform_cur_clocking->event))) {
-			    cerr << loc << ": error: named " << reference_kind << " `"
-				 << reference << "' instantiated in clocking block `"
-				 << pform_cur_clocking->name
-				 << "' shall be singly clocked by the block's identical event "
-				 << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-			    error_count += 1;
-			    return false;
-		      }
+							 pform_cur_clocking->event)))
+			    return bad_reference(reference, reference_kind, may_be_clockvar);
 		      return true;
 		}
 		std::map<sva_scoped_name_t,sva_param_prop_t>::iterator parameterized =
@@ -13102,16 +13108,9 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 			    || (target->mc_more && !target->mc_more->empty());
 		      if (multiclocked || (target->clk_evt
 			   && !sva_event_controls_identical_(target->clk_evt,
-						 pform_cur_clocking->event))) {
-			    cerr << loc << ": error: named property `" << reference
-				 << "' instantiated in clocking block `"
-				 << pform_cur_clocking->name
-				 << "' shall be singly clocked by the block's identical event "
-				 << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-			    error_count += 1;
-			    return false;
-	      }
-	}
+						 pform_cur_clocking->event)))
+			    return bad_reference(reference, "property", may_be_clockvar);
+		}
 		std::map<sva_scoped_name_t,std::vector<sva_seq_step_t>*>::iterator plain =
 		      sva_resolve_(sva_module_sequences, reference);
 		if (plain != sva_module_sequences.end()
@@ -13130,15 +13129,8 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 				  || (body->mc_more && !body->mc_more->empty());
 			    if (multiclocked || (body->clk_evt
 						 && !sva_event_controls_identical_(body->clk_evt,
-								pform_cur_clocking->event))) {
-				  cerr << loc << ": error: named sequence `" << reference
-				       << "' instantiated in clocking block `"
-				       << pform_cur_clocking->name
-				       << "' shall be singly clocked by the block's identical event "
-				       << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-				  error_count += 1;
-				  return false;
-			    }
+								pform_cur_clocking->event)))
+				  return bad_reference(reference, "sequence", may_be_clockvar);
 		      }
 		}
 		return true;
@@ -13148,14 +13140,16 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 		for (const sva_seq_step_t&step : *chain) {
 		      if (step.expr && step.expr->is_clocking_value_ref()) continue;
 		      if (PEIdent*id = dynamic_cast<PEIdent*>(step.expr)) {
-			    if (!id->path().package && id->path().name.size() == 1
+			    if (!id->sva_clocking_input() && !id->path().package
+				&& id->path().name.size() == 1
 				&& id->path().name.front().index.empty()
-				&& !check_reference(id->path().name.front().name))
+				&& !check_reference(id->path().name.front().name,
+						    id->sva_clocking_scope() != nullptr))
 				  return false;
 		      } else if (PECallFunction*call =
 				 dynamic_cast<PECallFunction*>(step.expr)) {
 			    if (!call->path().package && call->path().name.size() == 1
-				&& !check_reference(call->path().name.front().name))
+				&& !check_reference(call->path().name.front().name, false))
 				  return false;
 		      }
 		}
@@ -13291,7 +13285,7 @@ static void sva_rec_expr_(const PExpr*e, long w, bool exact, int neg,
       if (!e || e->is_clocking_value_ref()) return;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
 	    const pform_name_t&path = id->path().name;
-	    if (!id->path().package && path.size() == 1
+	    if (!id->sva_clocking_input() && !id->path().package && path.size() == 1
 		&& path.front().index.empty())
 		  out.push_back({e, path.front().name, w, exact, neg, whole});
 	    return;
@@ -15522,10 +15516,13 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    return copy.release();
       }
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    bool clockvar = id->sva_clocking_input() != nullptr;
 	    /* A dotted formal reference such as `x.triggered' is represented as
 	       one PEIdent path, not as PEMemberAccess. Substitute the formal base
-	       first, then preserve the member suffix as member-access nodes. */
-	    if (subst && !let_free_name && !id->bound_let()
+	       first, then preserve the member suffix as member-access nodes.
+	       Keep a clockvar actual and its suffix in one path so the sampler
+	       can resolve the alias. */
+	    if (subst && !clockvar && !let_free_name && !id->bound_let()
 		&& !id->path().lookup_scope && !id->path().sva_lookup_scope
 		&& !id->path().package && id->path().name.size() > 1) {
 		  const name_component_t&base = id->path().name.front();
@@ -15534,9 +15531,23 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		  if (it != subst->end() && base.index.empty()) {
 			PExpr*value = sva_clone_actual_argument_(it->second, nullptr);
 			if (!value) return nullptr;
+			PEIdent*actual_id = dynamic_cast<PEIdent*>(value);
+			const bool clockvar_actual =
+			      actual_id && actual_id->sva_clocking_input();
 			for (pform_name_t::const_iterator comp =
 			       ++id->path().name.begin();
 			     comp != id->path().name.end(); ++comp) {
+			      if (clockvar_actual) {
+				    name_component_t member;
+				    if (!sva_clone_name_component_(*comp, subst, false, member)) {
+					  delete value;
+					  return nullptr;
+				    }
+				    actual_id->append_name(member.name);
+				    for (const index_component_t&index : member.index)
+					  actual_id->append_index(index);
+				    continue;
+			      }
 			      if (!comp->index.empty()) { delete value; return nullptr; }
 			      PEMemberAccess*member = new PEMemberAccess(value, comp->name);
 			      sva_copy_actual_scope_(value, member);
@@ -15546,7 +15557,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 			return value;
 		  }
 	    }
-	    if (subst && !let_free_name && !id->bound_let()
+	    if (subst && !clockvar && !let_free_name && !id->bound_let()
 		&& !id->path().lookup_scope && !id->path().sva_lookup_scope
 		&& !id->path().package && id->path().name.size() == 1) {
 		  const name_component_t&component = id->path().name.front();
@@ -15605,7 +15616,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    PLet*let = id->bound_let();
 	    if (!let && !let_free_name)
 		  let = sva_template_let_(id->path(), id->lexical_pos());
-	    pform_name_t qualifier = let ? pform_name_t()
+	    pform_name_t qualifier = (let || clockvar) ? pform_name_t()
 		  : sva_clone_qualifier_(id->path().name, false, package);
 	    bool qualify = !qualifier.empty();
 	    if (qualify) {
@@ -15632,6 +15643,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    PEIdent*cp = package
 		  ? new PEIdent(package, path, id->lexical_pos())
 		  : new PEIdent(path, id->lexical_pos());
+	    cp->set_sva_clocking_scope(id->sva_clocking_scope());
 	    if (id->leading_type_args()) {
 		  parmvalue_t*type_args = sva_clone_parmvalue_(
 			id->leading_type_args(), subst);
@@ -16221,6 +16233,13 @@ static void sva_actual_assertion_local_names_(const sva_property_t*payload,
 	    if (sva_actual_refs_name_(payload, name)
 		&& std::find(out.begin(), out.end(), name) == out.end())
 		  out.push_back(name);
+}
+
+static bool sva_source_name_is_local_(perm_string name)
+{
+      return sva_local_decl_types_.count(name)
+	  || sva_local_formal_names_.count(name)
+	  || sva_decl_formal_names_.count(name);
 }
 
 static std::vector<perm_string> sva_current_local_decl_names_()
@@ -16923,6 +16942,9 @@ static int sva_match_item_sorry_(const struct vlltype&loc,
    than the later procedural/default-clock binder. */
 static void sampled_pending_drop_(const PECallFunction*cf);
 
+struct pform_procedural_sampling_context_t;
+static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ = nullptr;
+
 /* Describe the narrow whole-array shapes the assertion sampler can lower
    element-wise.  Keep this query separate from the old numeric expansion:
    an unpacked bound such as [N] may name an overridable module parameter,
@@ -16931,6 +16953,7 @@ struct sva_uarray_operand_t {
       PEIdent*id = nullptr;
       PECallFunction*outer = nullptr;
       PWire*wire = nullptr;
+      std::shared_ptr<PEIdent> clockvar_backing;
 };
 
 static PWire* sva_operand_wire_(const PEIdent*id)
@@ -16976,8 +16999,37 @@ static bool sva_uarray_operand_(PExpr*e, sva_uarray_operand_t&out)
 	  || !out.id->path().name.front().index.empty())
 	    return false;
 
-      out.wire = sva_operand_wire_(out.id);
-      return out.wire && out.wire->unpacked_indices().size() == 1;
+      perm_string name = out.id->path().name.front().name;
+      const PEIdent*backing = nullptr;
+      if (const Module::PClocking*cb = out.id->sva_clocking_input()) {
+	    /* Leave invalid skews and procedural clock checks to the normal
+	       sampler. For a valid local array, sample the design signal's
+	       words in the Preponed region. */
+	    if (!cb->input_uses_1step(name) || pform_procedural_sampling_context_)
+		  return false;
+	    backing = out.id;
+	    auto alias = cb->decl_assigns.find(name);
+	    if (alias != cb->decl_assigns.end()) {
+		  backing = dynamic_cast<const PEIdent*>(alias->second);
+		  if (!backing || backing->path().package
+		      || backing->path().name.size() != 1
+		      || !backing->path().name.front().index.empty())
+			return false;
+		  name = backing->path().name.front().name;
+	    }
+      }
+      if (backing)
+	    out.wire = pform_get_wire_in_scope(name);
+      else
+	    out.wire = sva_operand_wire_(out.id);
+      if (!out.wire || out.wire->unpacked_indices().size() != 1)
+	    return false;
+      if (backing) {
+	    out.clockvar_backing = std::make_shared<PEIdent>(name, backing->lexical_pos());
+	    out.clockvar_backing->set_line(*out.id);
+	    out.id = out.clockvar_backing.get();
+      }
+      return true;
 }
 
 static bool sva_uarray_bound_is_overridable_(const sva_uarray_operand_t&op)
@@ -17116,8 +17168,6 @@ struct pform_procedural_sampling_context_t {
       PEventStatement* event;
       std::string error;
 };
-
-static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ = nullptr;
 
 /* The variables used in the event control of the checker always_ff
    procedure being lowered (17.5): they are read live, not sampled. */
@@ -17268,7 +17318,9 @@ static PExpr* sva_preserve_uarray_operand_(
 	    arg.name = src[k].name;
 	    arg.parm = nullptr;
 	    if (src[k].parm) {
-		  if (k == 0 || k == 1)
+		  if (k == 0)
+			arg.parm = sva_clone_expr_(op.id);
+		  else if (k == 1)
 			arg.parm = sva_clone_expr_(src[k].parm);
 		  else
 			arg.parm = sva_wrap_preponed_(src[k].parm, sampled,
@@ -17397,14 +17449,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    const Module*source_module = lookup
 		  ? sva_scope_module_(sva_net_lexical_scope_(lookup))
 		  : (pform_cur_module.empty() ? nullptr : pform_cur_module.front());
+	    const Module::PClocking*source_cb = id->sva_clocking_input();
 	      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used
 		as a concurrent-assertion operand must itself have #1step
-		sampling. Numeric input skews (including #0) cannot be
+		sampling. Other skews (including #0) cannot be
 		reinterpreted as the assertion's Preponed sample. */
 	      /* The same rule for `inst.cb.sig', a clocking block of an
 		 interface instance named hierarchically: sample the raw
 		 `inst.sig' with the #1step Preponed mechanism. */
-	    if (!id->path().package && id->path().name.size() >= 3
+	    if (!source_cb && !id->path().package && id->path().name.size() >= 3
 		&& source_module && !pform_procedural_sampling_context_) {
 		  const pform_name_t&path = id->path().name;
 		  pform_name_t::const_iterator cb_name = path.begin(); ++cb_name;
@@ -17454,15 +17507,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			}
 		  }
 	    }
-	    if (!id->path().package && id->path().name.size() >= 2
-		&& source_module) {
+	    if (source_cb || (!id->path().package && id->path().name.size() >= 2
+			      && source_module)) {
 		  const pform_name_t&path = id->path().name;
-		  std::map<perm_string,Module::PClocking*>::const_iterator cb_it =
-			source_module->clocking_blocks.find(path.front().name);
-		  if (cb_it != source_module->clocking_blocks.end()) {
-			const Module::PClocking*cb = cb_it->second;
-			pform_name_t::const_iterator signal = path.begin();
+		  const Module::PClocking*cb = source_cb;
+		  pform_name_t::const_iterator signal = path.begin();
+		  if (!cb) {
+			auto cb_it = source_module->clocking_blocks.find(path.front().name);
+			if (cb_it != source_module->clocking_blocks.end()) cb = cb_it->second;
 			++signal;
+		  }
+		  if (cb) {
 			bool clocking_input =
 			      std::find(cb->signals.begin(), cb->signals.end(),
 					signal->name) != cb->signals.end()
@@ -17548,13 +17603,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 					  raw_copy = sva_clone_expr_(raw_source);
 				    }
 				    if (!raw_copy) return nullptr;
-				    if (after_signal != path.end()) {
-					  delete raw_copy;
-					  return nullptr;
-				    }
-				    for (const index_component_t&index : signal->index) {
-					  raw_copy = sva_clone_postselect_(raw_copy, index, id, nullptr);
-					  if (!raw_copy) return nullptr;
+				    for (auto component = signal; component != path.end(); ++component) {
+					  if (component != signal) {
+						raw_copy = new PEMemberAccess(raw_copy, component->name);
+						raw_copy->set_line(*id);
+					  }
+					  for (const index_component_t&index : component->index) {
+						raw_copy = sva_clone_postselect_(raw_copy, index, id, nullptr);
+						if (!raw_copy) return nullptr;
+					  }
 				    }
 				    PExpr*sampled_raw = sva_wrap_preponed_(raw_copy,
 					  sampled, live_operands, unsampled_locals);
@@ -17713,6 +17770,14 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    smp->set_line(*e);
 	    sva_note_sampled_name_(sampled, std::move(key), id, std::move(base));
 	    return smp;
+      }
+      if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
+	    PExpr*base = sva_wrap_preponed_(member->base(), sampled,
+					    live_operands, unsampled_locals);
+	    if (!base) return nullptr;
+	    PEMemberAccess*copy = new PEMemberAccess(base, member->member_name());
+	    copy->set_line(*e);
+	    return copy;
       }
 	/* Local substitution can leave a part-select on a non-identifier base,
 	   for example `$past(value)[3:0]'. */
@@ -23402,6 +23467,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 	      PEIdent*copy = id->path().package
 		    ? new PEIdent(id->path().package, path, id->lexical_pos())
 		    : new PEIdent(path, id->lexical_pos());
+	      copy->set_sva_clocking_scope(id->sva_clocking_scope());
 	      copy->set_scoped_type_prefix(id->has_scoped_type_prefix());
 	      copy->set_dotted_suffix(id->has_dotted_suffix());
 	      copy->set_lookup_scope(id->path().lookup_scope);
@@ -26313,7 +26379,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 	    }
 	    if (whole_clock && !endpoint) break;
 	    PEIdent*id = dynamic_cast<PEIdent*>(steps[i].expr);
-	    if (!id || id->path().name.empty()) {
+	    if (!id || id->sva_clocking_input() || id->path().name.empty()) {
 		  i += 1;
 		  continue;
 	    }
@@ -29227,7 +29293,8 @@ static bool sva_chain_names_property_(const std::vector<sva_seq_step_t>*chain)
 	    return false;
       if (st.expr && st.expr->is_clocking_value_ref()) return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(st.expr)) {
-	    if (id->path().package || id->path().name.size() != 1
+	    if (id->sva_clocking_input() || id->path().package
+		|| id->path().name.size() != 1
 		|| !id->path().name.front().index.empty() || sva_names_decl_formal_(id))
 		  return false;
 	    perm_string nm = id->path().name.front().name;
@@ -43217,7 +43284,8 @@ static bool sva_named_property_ref_(const PEIdent*id,
 				    std::map<sva_scoped_name_t,
 				    sva_property_t*>::iterator&found)
 {
-      if (!id || id->is_clocking_value_ref() || id->path().package) return false;
+      if (!id || id->is_clocking_value_ref() || id->sva_clocking_input()
+	  || id->path().package) return false;
       const pform_name_t&path = id->path().name;
       if (path.size() == 1 && path.front().index.empty()) {
 	    name = path.front().name;
@@ -44763,7 +44831,8 @@ static bool sva_inst_step_name_(const sva_seq_step_t&st, perm_string&nm,
 	  || !st.items.empty() || st.fm || st.grouped_repeat)
 	    return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(st.expr)) {
-	    if (id->path().package || id->path().name.size() != 1
+	    if (id->sva_clocking_input() || id->path().package
+		|| id->path().name.size() != 1
 		|| !id->path().name.front().index.empty())
 		  return false;
 	    nm = id->path().name.front().name;
@@ -45950,8 +46019,8 @@ static bool sva_comp_expand_refs_(const struct vlltype&loc, sva_property_t*p)
 		  const PEIdent*id = dynamic_cast<const PEIdent*>(o->seq->front().expr);
 		  perm_string nm;
 		  std::map<sva_scoped_name_t, sva_property_t*>::iterator pit;
-		  if (id && !id->is_clocking_value_ref() && id->path().name.size() == 1
-		      && !id->path().package
+		  if (id && !id->is_clocking_value_ref() && !id->sva_clocking_input()
+		      && id->path().name.size() == 1 && !id->path().package
 		      && id->path().name.front().index.empty()
 		      && !sva_in_scope_(sva_module_sequences,
 					id->path().name.front().name)) {

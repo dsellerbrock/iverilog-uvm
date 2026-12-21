@@ -7654,3 +7654,7 @@ issue4539_contained_bind_root_2017 normal,-g2017 ivltests gold=issue4539_contain
 issue4539_contained_bind_root_2023 normal,-g2023 ivltests gold=issue4539_contained_bind_root.gold
 issue4534_source_graph_2017 normal,-g2017,-s,issue4534_source_graph ivltests gold=issue4534_source_graph.gold
 issue4534_source_graph_2023 normal,-g2023,-s,issue4534_source_graph ivltests gold=issue4534_source_graph.gold
+issue3510_clockvar_fail_2017 CE,-g2017,-s,issue3510_clockvar_fail ivltests gold=issue3510_clockvar_fail.gold
+issue3510_clockvar_fail_2023 CE,-g2023,-s,issue3510_clockvar_fail ivltests gold=issue3510_clockvar_fail.gold
+issue3510_clockvar_scope_2017 normal,-g2017,-s,issue3510_clockvar_scope ivltests gold=issue3510_clockvar_scope-vvp-stdout.gold
+issue3510_clockvar_scope_2023 normal,-g2023,-s,issue3510_clockvar_scope ivltests gold=issue3510_clockvar_scope-vvp-stdout.gold
