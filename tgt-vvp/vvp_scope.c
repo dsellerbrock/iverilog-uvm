@@ -4561,8 +4561,8 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	   storage key is never exposed. */
       for (idx = 0; idx < ivl_scope_clocking_decl_count(net); idx += 1) {
 	    const char*cbname = ivl_scope_clocking_decl_name(net, idx);
-	    fprintf(vvp_out, " .vpi_clocking_decl %d \"%s\";\n",
-		    ivl_scope_clocking_decl_named(net, idx),
+	    fprintf(vvp_out, "C_%p_%u .vpi_clocking_decl %d \"%s\";\n",
+		    net, idx, ivl_scope_clocking_decl_named(net, idx),
 		    cbname ? vvp_mangle_name(cbname) : "");
 	    fprintf(vvp_out, " .vpi_clocking_props %d %d;\n",
 		    ivl_scope_clocking_decl_input_edge(net, idx),
@@ -4584,6 +4584,15 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			  ivl_scope_clocking_decl_io_direction(net, idx, io),
 			  ioname ? vvp_mangle_name(ioname) : "",
 			  ioexpr ? vvp_mangle_name(ioexpr) : "");
+	    }
+	    for (unsigned seq = 0
+			 ; seq < ivl_scope_clocking_decl_sequence_count(net, idx)
+			 ; seq += 1) {
+		  const char*sname =
+			ivl_scope_clocking_decl_sequence_name(net, idx, seq);
+		  if (sname && *sname)
+			fprintf(vvp_out, " .vpi_seq_decl \"%s\" C_%p_%u;\n",
+				vvp_mangle_name(sname), net, idx);
 	    }
       }
 

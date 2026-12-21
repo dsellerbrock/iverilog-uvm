@@ -2045,10 +2045,19 @@ vpiHandle vpi_handle_by_index(vpiHandle ref, PLI_INT32 idx)
       return ref->vpi_index(idx);
 }
 
+static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name);
+
 static vpiHandle find_name(const char *name, vpiHandle handle)
 {
       vpiHandle rtn = 0;
+      if (!handle) return 0;
+      if (vpi_get(vpiType, handle) == vpiClockingBlock) {
+	    const char*nm = vpi_get_str(vpiName, handle);
+	    if (!nm || !*nm) return 0;
+	    return clocking_child_by_name_(handle, name);
+      }
       __vpiScope*ref = dynamic_cast<__vpiScope*>(handle);
+      if (!ref) return 0;
 
       /* check module names */
       if (!strcmp(name, vpi_get_str(vpiName, handle)))
@@ -2294,6 +2303,24 @@ static vpiHandle find_scope(const char *name, vpiHandle handle, int depth)
 	    }
       }
 
+      if (!rtn && handle) {
+	    iter = vpi_iterate(vpiClockingBlock, handle);
+	    while (iter && (hand = vpi_scan(iter))) {
+		  const char*nm = vpi_get_str(vpiName, hand);
+		  if (nm && *nm && strcmp(nm_first, nm) == 0) {
+			scope_cache[handle][child_name] = hand;
+			if (nm_rest)
+			      rtn = find_scope(nm_rest, hand, depth+1);
+			else
+			      rtn = hand;
+		  }
+		  if (rtn) {
+			vpi_free_object(iter);
+			break;
+		  }
+	    }
+      }
+
       return rtn;
 }
 
@@ -2336,6 +2363,8 @@ static vpiHandle class_member_descent_(const char*name, vpiHandle scope)
 
 static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name)
 {
+      const char*cb_name = vpi_get_str(vpiName, cb);
+      if (!cb_name || !*cb_name) return 0;
       vpiHandle iter = vpi_iterate(vpiClockingIODecl, cb);
       vpiHandle item;
       while (iter && (item = vpi_scan(iter))) {
@@ -2347,6 +2376,12 @@ static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name)
       while (iter && (item = vpi_scan(iter))) {
 	    const char*pname = vpi_get_str(vpiName, item);
 	    if (pname && strcmp(pname, name) == 0)
+		  return item;
+      }
+      iter = vpi_iterate(vpiSequenceDecl, cb);
+      while (iter && (item = vpi_scan(iter))) {
+	    const char*sname = vpi_get_str(vpiName, item);
+	    if (sname && strcmp(sname, name) == 0)
 		  return item;
       }
       return 0;

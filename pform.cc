@@ -9512,10 +9512,10 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0});
 	    pform_cur_clocking_owner = gowner;
       }
 
@@ -10972,6 +10972,7 @@ void pform_end_clocking_block(const struct vlltype&loc)
 		  decls.back().input_edge = in_edge;
 		  decls.back().output_edge = out_edge;
 		  decls.back().property_decls = cb->property_decl_names;
+		  decls.back().sequence_decls = cb->sequence_decl_names;
 	    }
       }
       pform_cur_clocking_owner = nullptr;
@@ -14634,6 +14635,7 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 		      pform_sva_destroy_property(body);
 		      return;
 		}
+		pform_cur_clocking->sequence_decl_names.push_back(use_name);
 		sva_declare_property_sequence_(loc, key, body);
 		sva_module_sequence_locals[key] = declared_locals;
 	  } else {
@@ -14696,7 +14698,9 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
 	/* Preserve the legacy splice representation whenever no property-shaped
 	   context exists.  This keeps every old unclocked named sequence on the
 	   exact same lowering path. */
-      if (!pform_cur_clocking)
+      if (pform_cur_clocking)
+		pform_cur_clocking->sequence_decl_names.push_back(use_name);
+      else
 		pform_peek_scope()->add_sva_sequence_decl(use_name);
       bool plain = body->seq && !body->tree && !body->clk_evt
 		 && !body->seq_clk_evt && !body->mc_prefix
@@ -14936,7 +14940,9 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
     pform_sva_destroy_sequence(steps);
     return;
   }
-      if (!pform_cur_clocking) {
+      if (pform_cur_clocking)
+	    pform_cur_clocking->sequence_decl_names.push_back(use_name);
+      else {
 	    std::vector<perm_string> formal_names;
 	    std::vector<sva_sequence_formal_type_t> formal_types;
 	    if (formals)

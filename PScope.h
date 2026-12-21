@@ -74,6 +74,7 @@ struct clocking_decl_t {
       bool named;
       std::vector<clocking_io_decl_t> io_decls;
       std::vector<perm_string> property_decls;
+      std::vector<perm_string> sequence_decls;
       int input_edge;
       int output_edge;
 };

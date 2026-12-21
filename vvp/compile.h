@@ -407,7 +407,7 @@ extern void compile_property_decl(char*name);
 extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
-extern void compile_clocking_decl(int named, char*name);
+extern void compile_clocking_decl(char*label, int named, char*name);
 extern void compile_clocking_props(int input_edge, int output_edge);
 extern void compile_clocking_property_decl(char*name);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
@@ -753,7 +753,7 @@ extern void compile_scope_decl(char*typ, char*lab, char*nam, char*tnam,
                                long def_file_idx, long def_lineno,
                                long is_cell);
 extern void compile_io_decl(long direction, char*name, char*formal);
-extern void compile_seq_decl(char*name);
+extern void compile_seq_decl(char*name, char*owner = 0);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);

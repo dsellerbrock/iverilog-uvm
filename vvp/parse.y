@@ -1361,8 +1361,10 @@ statement
 		{ compile_property_decl($2); }
 	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'
 		{ compile_property_formal_decl($2, $3); }
+	|         T_LABEL K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
+		{ compile_clocking_decl($1, $3, $4); }
 	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
-		{ compile_clocking_decl($2, $3); }
+		{ compile_clocking_decl(0, $2, $3); }
 	|         K_VPI_CLOCKING_PROPS T_NUMBER T_NUMBER ';'
 		{ compile_clocking_props($2, $3); }
 	|         K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
@@ -1377,7 +1379,9 @@ statement
 		{ compile_vpi_import($2, $3); }
 
 	|         K_VPI_SEQ_DECL T_STRING ';'
-		{ compile_seq_decl($2); }
+		{ compile_seq_decl($2, 0); }
+	|         K_VPI_SEQ_DECL T_STRING T_SYMBOL ';'
+		{ compile_seq_decl($2, $3); }
 	|         K_VPI_SEQ_FORMAL_DECL T_STRING T_NUMBER ';'
 		{ compile_seq_formal_decl($2, $3); }
 	|         K_VPI_SEQ_FORMAL_TYPE T_NUMBER T_STRING ';'

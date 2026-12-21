@@ -2198,6 +2198,7 @@ class __vpiClockingBlock : public __vpiHandle {
 	    const std::vector<vpiHandle>*items = nullptr;
 	    if (code == vpiClockingIODecl) items = &io_decls_;
 	    else if (code == vpiPropertyDecl) items = &property_decls_;
+	    else if (code == vpiSequenceDecl) items = &sequence_decls_;
 	    if (!items || items->empty()) return 0;
 	    vpiHandle*args = static_cast<vpiHandle*>(
 		  calloc(items->size(), sizeof(vpiHandle)));
@@ -2208,6 +2209,10 @@ class __vpiClockingBlock : public __vpiHandle {
       void add_io_decl(vpiHandle io) { io_decls_.push_back(io); }
       void add_property_decl(vpiHandle prop)
       { property_decls_.push_back(prop); }
+      void add_sequence_decl(vpiHandle seq)
+      { sequence_decls_.push_back(seq); }
+      __vpiScope* owning_scope() const { return scope_; }
+      bool is_named() const { return named_; }
       void set_edges(int input_edge, int output_edge)
       { input_edge_ = input_edge; output_edge_ = output_edge; }
     private:
@@ -2236,6 +2241,7 @@ class __vpiClockingBlock : public __vpiHandle {
       vpiHandle output_skew_ = nullptr;
       std::vector<vpiHandle> io_decls_;
       std::vector<vpiHandle> property_decls_;
+      std::vector<vpiHandle> sequence_decls_;
 };
 
 class __vpiClockingIODecl : public __vpiHandle {
@@ -2286,12 +2292,15 @@ class __vpiClockingIODecl : public __vpiHandle {
       const char*target_;
 };
 
-void compile_clocking_decl(int named, char*name)
+void compile_clocking_decl(char*label, int named, char*name)
 {
       __vpiScope*scope = vpip_peek_current_scope();
       assert(scope);
-      vpip_attach_to_current_scope(new __vpiClockingBlock(scope,
-						  name ? name : "", named != 0));
+      __vpiClockingBlock*block = new __vpiClockingBlock(scope,
+						  name ? name : "", named != 0);
+      vpip_attach_to_current_scope(block);
+      if (label) compile_vpi_symbol(label, block);
+      free(label);
       delete[] name;
 }
 
@@ -2516,21 +2525,30 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
 
 class __vpiSequenceDecl : public __vpiHandle {
     public:
-      __vpiSequenceDecl(__vpiScope*parent, const char*name)
-      : parent_(parent), name_(vpip_name_string(name)) { }
+      __vpiSequenceDecl(vpiHandle parent, __vpiScope*scope, const char*name)
+      : parent_(parent), scope_(scope), name_(vpip_name_string(name)) { }
 
       int get_type_code(void) const override { return vpiSequenceDecl; }
 
       char* vpi_get_str(int code) override
       {
-	    if (code == vpiName || code == vpiFullName)
-		  return generic_get_str(code, parent_, name_, 0);
+	    if (code == vpiName) return const_cast<char*>(name_);
+	    if (code == vpiFullName) {
+		  std::string path = parent_
+			? parent_->vpi_get_str(vpiFullName) : "";
+		  if (!path.empty() && path.compare(path.size() >= 2
+						  ? path.size()-2 : 0, 2, "::") != 0)
+			path += ".";
+		  path += name_;
+		  return simple_set_rbuf_str(path.c_str());
+	    }
 	    return 0;
       }
 
       vpiHandle vpi_handle(int code) override
       {
-	    if (code == vpiParent || code == vpiScope) return parent_;
+	    if (code == vpiParent) return parent_;
+	    if (code == vpiScope) return scope_;
 	    return 0;
       }
 
@@ -2549,22 +2567,39 @@ class __vpiSequenceDecl : public __vpiHandle {
 		: dynamic_cast<__vpiSequenceFormalDecl*>(formal_decls_.back()); }
 
     private:
-      __vpiScope*parent_;
+      vpiHandle parent_;
+      __vpiScope*scope_;
       const char*name_;
       std::vector<vpiHandle> formal_decls_;
 };
 
-void compile_seq_decl(char*name)
+void compile_seq_decl(char*name, char*owner_label)
 {
       __vpiScope*scope = vpip_peek_current_scope();
       if (!scope || name == 0 || name[0] == 0) {
 	    yyerror("invalid .vpi_seq_decl name");
 	    compile_errors += 1;
 	    delete[] name;
+	    free(owner_label);
 	    return;
       }
-      vpip_attach_to_current_scope(new __vpiSequenceDecl(scope, name));
+      if (owner_label) {
+	    vpiHandle owner = vvp_lookup_handle(owner_label);
+	    __vpiClockingBlock*block =
+		  dynamic_cast<__vpiClockingBlock*>(owner);
+	    if (!block || block->owning_scope() != scope) {
+		  yyerror("invalid .vpi_seq_decl clocking owner");
+		  compile_errors += 1;
+		  delete[] name;
+		  free(owner_label);
+		  return;
+	    }
+	    block->add_sequence_decl(new __vpiSequenceDecl(block, scope, name));
+      } else {
+	    vpip_attach_to_current_scope(new __vpiSequenceDecl(scope, scope, name));
+      }
       delete[] name;
+      free(owner_label);
 }
 
 void compile_seq_formal_decl(char*name, int direction)

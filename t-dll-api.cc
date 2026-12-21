@@ -3211,6 +3211,20 @@ extern "C" const char* ivl_scope_clocking_decl_property_name(
       return net->net_->clocking_decl_property_name(cb_idx, prop_idx);
 }
 
+extern "C" unsigned ivl_scope_clocking_decl_sequence_count(
+      ivl_scope_t net, unsigned cb_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_sequence_count(cb_idx);
+}
+
+extern "C" const char* ivl_scope_clocking_decl_sequence_name(
+      ivl_scope_t net, unsigned cb_idx, unsigned seq_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_sequence_name(cb_idx, seq_idx);
+}
+
 extern "C" unsigned ivl_scope_nettypes(ivl_scope_t net)
 {
       assert(net && net->net_);
