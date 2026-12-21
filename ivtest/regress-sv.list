@@ -7662,3 +7662,5 @@ issue4049_checker_event_actuals_2017 normal,-g2017,-gassertions,-s,issue4049_che
 issue4049_checker_event_actuals_2023 normal,-g2023,-gassertions,-s,issue4049_checker_event_actuals ivltests gold=issue4049_checker_event_actuals.gold
 issue4049_checker_event_value_port_fail_2017 CE,-g2017,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
 issue4049_checker_event_value_port_fail_2023 CE,-g2023,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
+issue3667_followed_by_2017 normal,-g2017,-gassertions,-s,issue3667_followed_by ivltests gold=issue3667_followed_by.gold
+issue3667_followed_by_2023 normal,-g2023,-gassertions,-s,issue3667_followed_by ivltests gold=issue3667_followed_by.gold

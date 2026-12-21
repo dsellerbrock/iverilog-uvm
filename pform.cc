@@ -31287,39 +31287,52 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 	/* IEEE 1800-2017/2023 16.12.9: "sequence_expr #-# property_expr is
 	   equivalent to ... not (sequence_expr |-> not property_expr)", and
 	   #=# to "not (sequence_expr |=> not property_expr)". When the
-	   antecedent is a fixed-length sequence it has exactly one end point
-	   per attempt, so "some end point at which the property holds" is
-	   "the sequence matches, and the property holds at its end point":
-	   ante and (ante |-> conseq), or |=> for #=#. Both pieces are forms
-	   the property monitor already evaluates. A variable-length antecedent
-	   (several end points, where the existential reading differs) keeps
-	   the diagnostic below. */
-	/* A plain sequence operand is a leaf tree holding one step chain
-	   (pform_sva_leaf_prop), or a bare chain. */
-      const std::vector<sva_seq_step_t>*ante_chain = nullptr;
-      if (ante && ante->seq && !ante->tree)
-	    ante_chain = ante->seq;
-      else if (ante && ante->tree && ante->tree->kind == sva_stree_t::LEAF
-	       && ante->tree->chain)
-	    ante_chain = ante->tree->chain;
-      if (is_sequence(ante) && conseq && !is_sequence(conseq)
-	  && (op_type == 1 || op_type == 2) && ante_chain) {
-	    long len = 0;
-	    std::map<perm_string,PExpr*> no_subst;
-	    std::vector<sva_seq_step_t>*copy =
-		  sva_chain_fixed_len_(*ante_chain, len)
-		  ? sva_clone_steps_subst_(loc, ante_chain, no_subst) : nullptr;
-	    if (copy) {
-		  sva_property_t*impl = pform_sva_paren_conseq(loc, op_type,
-								copy, conseq);
-		  if (!impl) {
-			pform_sva_destroy_property(ante);
-			return nullptr;
-		  }
-		  sva_property_t*combined = pform_sva_tree_comb(loc, 'a', ante, impl);
-		  if (combined) combined->property_operator = true;
-		  return combined;
+	   antecedent can have several end points, so the existential property
+	   composite (op 25) evaluates the temporal consequent once at every
+	   end point (IEEE 1800-2017/2023 16.12.9). For #=# append ##1 1'b1
+	   to the sequence and use the overlapping form; the existing
+	   concatenation then starts the consequent on the next tick for a
+	   consuming match and on the current tick for an empty match. */
+      if (is_sequence(ante) && !is_sequence(conseq)
+	  && (op_type == 1 || op_type == 2)) {
+	if (op_type == 2) {
+	  sva_seq_step_t wait;
+	  wait.expr = sva_bit_(loc, 1);
+	  wait.delay_lo = 1;
+	  wait.delay_hi = 1;
+	  if (ante->seq && !ante->tree) {
+	    ante->seq->push_back(wait);
+	  } else if (ante->tree && ante->tree->kind == sva_stree_t::LEAF
+		     && ante->tree->chain) {
+	    ante->tree->chain->push_back(wait);
+	  } else {
+	    int tree_sorry = ante->tree_sorry;
+	    sva_stree_t*left_tree = sva_prop_take_tree_(loc, ante);
+	    if (!left_tree) {
+	      pform_sva_destroy_property(conseq);
+	      return nullptr;
 	    }
+	    sva_stree_t*right = new sva_stree_t;
+	    right->chain = new std::vector<sva_seq_step_t>();
+	    right->chain->push_back(wait);
+	    sva_stree_t*tree = new sva_stree_t;
+	    tree->kind = sva_stree_t::SEQ_CONCAT;
+	    tree->a = left_tree;
+	    tree->b = right;
+	    tree->concat_overlap = false;
+	    sva_property_t*fresh = new sva_property_t;
+	    fresh->tree = tree;
+	    fresh->tree_sorry = tree_sorry;
+	    fresh->op_type = 0;
+	    ante = fresh;
+	  }
+	}
+	sva_property_t*node = new sva_property_t;
+	node->op_type = 25;
+	node->pa = ante;
+	node->pb = conseq;
+	node->property_operator = true;
+	return node;
       }
 
       if (!is_sequence(ante) || !is_sequence(conseq)
@@ -46274,7 +46287,8 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    return;
       }
       if (cover && prop->op_type != sva_property_t::PROP_IFF
-		&& prop->op_type != sva_property_t::PROP_IMPLIES) {
+		&& prop->op_type != sva_property_t::PROP_IMPLIES
+		&& prop->op_type != 25) {
 	    sva_comp_sorry_(loc, "`cover property' of a property operator over full properties "
 			    "is not supported yet");
 	    delete fail_stmt; delete pass_stmt;

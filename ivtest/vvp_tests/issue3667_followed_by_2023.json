@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue3667_followed_by.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue3667_followed_by"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}
