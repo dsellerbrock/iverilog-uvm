@@ -11181,6 +11181,7 @@ static unsigned sva_gensym_counter = 0;
    sequence local-variable assignment path. */
 struct sva_param_seq_t {
       std::vector<sva_sequence_formal_t> formals;
+      std::vector<perm_string> local_names;
       std::vector<sva_seq_step_t>* body = nullptr;
       PEventStatement* clk_evt = nullptr;
 };
@@ -14808,8 +14809,9 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 		local_initializers.clear();
 	  }
 	  sva_destroy_local_init_steps_(local_initializers);
-      sva_check_local_flow_(loc, nullptr, steps,
-			    sva_current_local_decl_names_());
+      std::vector<perm_string> declared_locals =
+		sva_current_local_decl_names_();
+      sva_check_local_flow_(loc, nullptr, steps, declared_locals);
       pform_sva_end_local_declarations();
       if (clk_evt && pform_cur_clocking) {
 	    sva_property_t clocked;
@@ -14849,7 +14851,8 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 	    pform_peek_scope()->add_sva_sequence_decl(use_name, formal_names,
 						      formal_types);
       }
-      sva_param_seq_t rec;
+      	  sva_param_seq_t rec;
+      rec.local_names = declared_locals;
       if (formals) {
 	    std::set<perm_string> sequence_formals;
 	    for (const sva_sequence_formal_t&f : *formals)
@@ -15524,17 +15527,19 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    }
 	    cp->set_scoped_type_prefix(id->has_scoped_type_prefix());
             cp->set_dotted_suffix(id->has_dotted_suffix());
-	    NetScope*lookup = id->path().lookup_scope;
-	    if (!lookup && (!sva_clone_scope_.local_names || package
+	        bool local_ref = id->sva_local_ref()
+	  || (!package && sva_clone_scope_.local_names
+	      && sva_clone_scope_.local_names->count(path.front().name));
+    NetScope*lookup = id->path().lookup_scope;
+    if (!local_ref && !lookup && (!sva_clone_scope_.local_names || package
 		|| !sva_clone_scope_.local_names->count(path.front().name)))
-		  lookup = sva_clone_scope_.concrete_scope;
-	    cp->set_lookup_scope(lookup);
-	    bool local_scope_name = sva_clone_scope_.local_names
-	  && sva_clone_scope_.local_names->count(path.front().name);
-    cp->set_sva_lookup_scope(local_scope_name
-		  ? id->path().sva_lookup_scope
-		  : (id->path().sva_lookup_scope
-		     ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope));
+	  lookup = sva_clone_scope_.concrete_scope;
+    cp->set_lookup_scope(lookup);
+    cp->set_sva_local_ref(local_ref);
+    cp->set_sva_lookup_scope(local_ref
+	  ? id->path().sva_lookup_scope
+	  : (id->path().sva_lookup_scope
+	     ? id->path().sva_lookup_scope : sva_clone_scope_.temporal_scope));
 	    cp->set_bound_let(let);
 	    cp->set_clocking_assertion_local(id->clocking_assertion_local());
 	    cp->set_sva_let_free_name(let_free_name
@@ -16735,6 +16740,7 @@ static void sva_retain_module_sequences_(const Module*module)
 	    sva_scoped_name_t key = entry.first;
 	    sva_param_seq_t declaration;
 	    declaration.formals = entry.second.formals;
+	    declaration.local_names = entry.second.local_names;
 	    /* An actual in the body that names one of these formals is
 	       substituted when the sequence is instantiated; it is not a
 	       caller local that the monitor cannot hoist. */
@@ -25803,6 +25809,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			      PEventStatement*clock = nullptr;
 			      sva_clone_scope_t declaration_context;
 			      std::set<perm_string>local_names;
+			      local_names.insert(pit->second.local_names.begin(),
+						 pit->second.local_names.end());
 			      for (const sva_seq_step_t&step : *pit->second.body)
 				    for (const sva_match_item_t&item : step.items)
 					  if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
@@ -26070,11 +26078,16 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 		  break;
             if (!enter(seq_key)) { --splice_depth; return; }
 	    std::set<perm_string>local_names;
+	    std::map<sva_scoped_name_t, std::vector<perm_string> >::const_iterator
+		  declared_names = sva_module_sequence_locals.find(seq_key);
+	    if (declared_names != sva_module_sequence_locals.end())
+		  local_names.insert(declared_names->second.begin(),
+				     declared_names->second.end());
 	    for (const sva_seq_step_t&step : *seq_body)
 		  for (const sva_match_item_t&item : step.items)
 			if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
 			    && !item.lv_name.nil())
-			      local_names.insert(item.lv_name);
+			  local_names.insert(item.lv_name);
 	    sva_clone_scope_t declaration_context;
 	    declaration_context.module = decl_module;
 	    declaration_context.generate = seq_key.gen;

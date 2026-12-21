@@ -872,6 +872,8 @@ class PEIdent : public PExpr {
       // Template operands do not refer to assertion locals at the use site.
       bool sva_let_free_name() const { return sva_let_free_name_; }
       void set_sva_let_free_name(bool value) { sva_let_free_name_ = value; }
+      bool sva_local_ref() const { return sva_local_ref_; }
+      void set_sva_local_ref(bool value) { sva_local_ref_ = value; }
 
 	// Compiler-generated accesses to hidden properties that implement
 	// a modport clocking declaration carry the declared clocking-block
@@ -949,6 +951,7 @@ class PEIdent : public PExpr {
       unsigned lexical_pos_;
       const NetScope*let_body_scope_ = nullptr;
       bool sva_let_free_name_ = false;
+      bool sva_local_ref_ = false;
 
 	// M13: cached let-expansion for a bare let reference.
       mutable PExpr*let_subst_ = nullptr;
