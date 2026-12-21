@@ -1,6 +1,6 @@
 # Batch 5: Freebuff compiler fixes
 
-Progress: **5 of 50 verified**.
+Progress: **6 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -13,6 +13,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 3 | #4004 | 3ca2929e9 | Report labeled concurrent assertion source range from label | verified: updated source-range regressions `issue3092_source_range_2017`/`issue3092_source_range_2023` in VPI legacy and JSON fail on parent and pass on the fix with label start line/column and a label on a separate line; nearby legacy and JSON `issue3421_2017`/`issue3421_2023` pass; Fast Linux green on `3ca2929e9` |
 | 4 | #4005 | 2807b58a0 | Report simple immediate assertion source ranges | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue4005_immediate_source_range_2017`/`issue4005_immediate_source_range_2023` fails on parent (range queries return keyword start or undefined) and passes on fix with expected type/file/line and exact label start/end coordinates including a label in a nested action; nearby legacy VPI `issue1590_immediate_assertion_callbacks_2017`, `sv_assert_cover_api_2017`/`2023`, `issue1179_immediate_cover_api_2017`/`2023`, `issue3092_source_range_2017`/`2023` and JSON `issue1590_immediate_assertion_callbacks_2017`/`2023`, `sv_assert_cover_api_2017`/`2023`, `issue1179_immediate_cover_api_2017`/`2023`, `issue3092_source_range_2017`/`2023` pass; Fast Linux green on `2807b58a0` |
 | 5 | #4006 | 7dbfd4e2a | Expose deferred assertion source ranges | verified: new paired -g2017/-g2023 VPI legacy and JSON regression `issue4006_deferred_source_range_2017`/`issue4006_deferred_source_range_2023` fails on parent (deferred handles return undefined ranges) and passes on the fix with count=3 one handle per statement, keyword line for `vpiLineNo`, exact label start/end coordinates for a labeled observed assertion with a multiline action, a final assertion, and a deferred cover, plus positional action argument output and ordering; nearby legacy VPI `issue445_deferred_vpi_2017`/`2023`, `issue3092_source_range_2017`/`2023`, `issue4005_immediate_source_range_2017`/`2023` and JSON `issue3086_final_deferred_queue_*`, `issue3162_deferred_fork_*`, `issue3210_deferred_task_*`, `issue442_deferred_*`, `issue443_deferred_cover_count_*`, `issue445_deferred_vpi_*`, `sv_deferred_final_user_task*`, `sv_deferred_observed_task*`, `issue4005_immediate_source_range_*` pass; Fast Linux green on `7dbfd4e2a` |
+| 6 | #4538 | b41a2ee75 | Keep checker actual syntax kinds and leading clocks | verified: new paired -g2017/-g2023 legacy and JSON regressions `issue4538_checker_inline_actuals` and `issue4538_checker_sequence_property_actual` fail on the parent build (inline sequence actuals on property/untyped formals lose their clock, `#-#`/`#=#` are accepted as sequence actuals, `within` is rejected, and `.max($)` fails) and pass on the fix with named `$`, `within`, property/untyped whole formals, multiclocked inline actual clock preservation, and `#-#`/`#=#` rejection; 88 legacy and 134 JSON checker/SVA neighbor tests pass; Fast Linux green on `b41a2ee75` |
 
 ## Skipped
 - None yet.
@@ -23,7 +24,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4004
 - Fixes #4005
 - Fixes #4006
+- Fixes #4538
 
 ## Main health
 
-- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` is still in progress; Fast Linux runs only on pull requests and has no check on main.
+- Main head `5ac6c0717`: batch 4 PR #4528 merged with a merge commit. Full `test` run `50727601046` passed on tested tree `a7deac2edf4e4fa9e2b6297238dcc985dc6d52b1`, which matches the merge commit tree. Main push test run `50757825918` is still in progress (all jobs except macOS other regressions are green); Fast Linux runs only on pull requests and has no check on main.
