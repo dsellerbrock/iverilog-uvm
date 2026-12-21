@@ -17623,7 +17623,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		  bl->set_vpi_source_assign(source_lval.release(),
 					    source_rval.release());
 	    if (source_repeat_count)
-		  bl->set_vpi_source_repeat_count(source_repeat_count.release());
+		  bl->set_vpi_source_repeat_control(source_repeat_count.release(),
+						    repeat_location_, *event_);
 
 	    return bl;
       }

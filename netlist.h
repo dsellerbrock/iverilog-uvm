@@ -3972,9 +3972,17 @@ class NetProc : public virtual LineInfo {
       { return vpi_source_assign_lval_; }
       const NetExpr*vpi_source_assign_rval() const
       { return vpi_source_assign_rval_; }
-      void set_vpi_source_repeat_count(NetExpr*count);
+      void set_vpi_source_repeat_control(NetExpr*count,
+					 const LineInfo&repeat_loc,
+					 const LineInfo&event_loc);
+      bool has_vpi_source_repeat_control() const
+      { return vpi_source_repeat_control_; }
       const NetExpr*vpi_source_repeat_count() const
       { return vpi_source_repeat_count_; }
+      const LineInfo&vpi_source_repeat_location() const
+      { return vpi_source_repeat_loc_; }
+      const LineInfo&vpi_source_event_location() const
+      { return vpi_source_event_loc_; }
       void set_vpi_source_wait(NetExpr*condition, NetProc*body);
       bool has_vpi_source_wait() const
       { return vpi_source_wait_condition_ != nullptr; }
@@ -4071,6 +4079,9 @@ class NetProc : public virtual LineInfo {
       NetAssign_*vpi_source_assign_lval_ = nullptr;
       NetExpr*vpi_source_assign_rval_ = nullptr;
       NetExpr*vpi_source_repeat_count_ = nullptr;
+      bool vpi_source_repeat_control_ = false;
+      LineInfo vpi_source_repeat_loc_;
+      LineInfo vpi_source_event_loc_;
       NetExpr*vpi_source_wait_condition_ = nullptr;
       NetProc*vpi_source_wait_body_ = nullptr;
 

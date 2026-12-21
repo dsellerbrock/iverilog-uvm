@@ -253,6 +253,8 @@ class PAssign  : public PAssign_ {
 	// has to reproduce a user action block at two sites.
       char op() const { return op_; }
 
+      LineInfo& repeat_location() { return repeat_location_; }
+
       virtual void dump(std::ostream&out, unsigned ind) const override;
       virtual NetProc* elaborate(Design*des, NetScope*scope) const override;
 
@@ -260,6 +262,7 @@ class PAssign  : public PAssign_ {
       NetProc* elaborate_unwrapped_(Design*des, NetScope*scope) const;
       NetProc* elaborate_compressed_(Design*des, NetScope*scope) const;
       char op_;
+      LineInfo repeat_location_;
 };
 
 class PAssignNB  : public PAssign_ {

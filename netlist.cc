@@ -1797,10 +1797,15 @@ void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
       vpi_source_assign_rval_ = rval;
 }
 
-void NetProc::set_vpi_source_repeat_count(NetExpr*count)
+void NetProc::set_vpi_source_repeat_control(NetExpr*count,
+					    const LineInfo&repeat_loc,
+					    const LineInfo&event_loc)
 {
       delete vpi_source_repeat_count_;
       vpi_source_repeat_count_ = count;
+      vpi_source_repeat_loc_.set_line(repeat_loc);
+      vpi_source_event_loc_.set_line(event_loc);
+      vpi_source_repeat_control_ = true;
 }
 
 void NetProc::set_vpi_source_wait(NetExpr*condition, NetProc*body)

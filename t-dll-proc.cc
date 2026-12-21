@@ -466,13 +466,6 @@ bool dll_target::attach_vpi_source_assign_(const NetProc*net)
       rval->expr_scan(this);
       stmt_cur_->vpi_source_rval_ = expr_;
       expr_ = 0;
-      const NetExpr*repeat_count = net->vpi_source_repeat_count();
-      if (repeat_count) {
-	    assert(expr_ == 0);
-	    repeat_count->expr_scan(this);
-	    stmt_cur_->vpi_source_repeat_count_ = expr_;
-	    expr_ = 0;
-      }
       return flag;
 }
 
@@ -716,6 +709,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	   carrying source assignment provenance or expect action identity
 	   keeps its identity. */
       if (count == 0 && !net->has_vpi_source_assign()
+	  && !net->has_vpi_source_repeat_control()
 	  && net->expect_action() != NetBlock::ExpectAction::Block) {
 	    stmt_cur_->type_ = IVL_ST_NOOP;
 	    return true;
@@ -729,6 +723,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	  !net->expect_dispatch() && !net->vpi_source_stmt() &&
 	  !net->is_expect_stmt() && !net->is_source_event_control() &&
 	  !net->has_vpi_source_assign() && !net->has_vpi_source_wait() &&
+	  !net->has_vpi_source_repeat_control() &&
 	  (net->type() == NetBlock::SEQU)) {
 	    return net->proc_first()->emit_proc(this);
       }
@@ -804,6 +799,33 @@ bool dll_target::proc_block(const NetBlock*net)
 	stmt_cur_ = save_cur_;
       flag &= attach_vpi_source_assign_(net);
       flag &= attach_vpi_source_wait_(net);
+      if (net->has_vpi_source_repeat_control()) {
+	    auto*src = dll_procedure_new<ivl_statement_repeat_s>();
+	    const NetExpr*source_count = net->vpi_source_repeat_count();
+	    if (source_count) {
+		  assert(expr_ == 0);
+		  source_count->expr_scan(this);
+		  src->count = expr_;
+		  expr_ = 0;
+		    /* A folded cast of a parameter can still carry its name.
+		       Reuse the parameter handle only when it has the count's type. */
+		  if (src->count->type_ == IVL_EX_NUMBER) {
+			ivl_parameter_t param = src->count->u_.number_.parameter;
+			if (param && param->value
+			    && (param->value->width_ != src->count->width_
+				|| param->value->signed_ != src->count->signed_
+				|| param->value->value_ != src->count->value_))
+			      src->count->u_.number_.parameter = nullptr;
+		  }
+	    }
+	    const LineInfo&repeat_loc = net->vpi_source_repeat_location();
+	    const LineInfo&event_loc = net->vpi_source_event_location();
+	    src->repeat_file = repeat_loc.get_file().str();
+	    src->repeat_line = repeat_loc.get_lineno();
+	    src->event_file = event_loc.get_file().str();
+	    src->event_line = event_loc.get_lineno();
+	    stmt_cur_->source_repeat_ = src;
+      }
 
       return flag;
 }

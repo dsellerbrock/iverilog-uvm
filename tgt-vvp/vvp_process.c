@@ -72,6 +72,7 @@ static uint64_t vpi_stmt_id_(ivl_statement_t stmt)
 }
 
 static int vpi_statement_visible_(ivl_statement_t stmt);
+static int vpi_stmt_has_repeat_control_(ivl_statement_t stmt);
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 			       ivl_scope_t owner, ivl_scope_t scope);
 
@@ -9499,6 +9500,7 @@ int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 		  if (show_file_line) {
 			if (is_delayed_or_event_assign(sscope, net) ||
 			    is_repeat_event_assign(sscope, net) ||
+			    vpi_stmt_has_repeat_control_(net) ||
 			    is_wait(sscope, net) ||
 			    is_utask_call_with_args(sscope, net)) {
 			      saved_file_line = show_file_line;
@@ -10134,26 +10136,6 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       free(rhs);
 }
 
-/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the source count of a
-   repeat(expr) @event intra-assignment control. */
-static void emit_vpi_source_repeat_(ivl_statement_t stmt, uint64_t id,
-                                    ivl_scope_t owner, ivl_scope_t scope)
-{
-      ivl_expr_t count = ivl_stmt_vpi_source_repeat_count(stmt);
-      char*text;
-      if (!count) return;
-      if (scope != owner)
-	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
-      text = draw_vpi_stmt_condition(count);
-      if (scope != owner)
-	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
-      if (text) {
-	    fprintf(vvp_out, "    .vpi_3047_repeat %" PRIu64 ", %s;\n",
-		    id, text);
-	    free(text);
-      }
-}
-
 static char* draw_vpi_nba_repeat_count_(ivl_expr_t count)
 {
       ivl_expr_t operand = count;
@@ -10176,6 +10158,13 @@ static char* draw_vpi_nba_repeat_count_(ivl_expr_t count)
 		  return 0;
       }
       return draw_vpi_stmt_condition(count);
+}
+
+static int vpi_stmt_has_repeat_control_(ivl_statement_t stmt)
+{
+      unsigned repeat_file, repeat_line, event_file, event_line;
+      return ivl_stmt_nb_repeat_control(stmt, &repeat_file, &repeat_line,
+					&event_file, &event_line) != 0;
 }
 
 static void emit_vpi_nba_repeat_(ivl_statement_t stmt, uint64_t id,
@@ -10277,8 +10266,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	   operands; its lowered children keep delay and event controls visible. */
       if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
 	    emit_vpi_3042_operands_(stmt, id, owner, scope);
-	    if (ivl_statement_type(stmt) != IVL_ST_ASSIGN_NB)
-	      emit_vpi_source_repeat_(stmt, id, owner, scope);
+	    emit_vpi_nba_repeat_(stmt, id, owner, scope);
       }
 	/* A source wait is exposed as one vpiWait node with its condition and
 	   body, not as the lowered retry loop. */
@@ -10305,6 +10293,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_FORK_JOIN_NONE:
             if (ivl_stmt_block_scope(stmt))
                   scope = ivl_stmt_block_scope(stmt);
+	    if (vpi_stmt_has_repeat_control_(stmt)) break;
             count = ivl_stmt_block_count(stmt);
 	  {
 	    ivl_statement_t source_body =
@@ -10425,7 +10414,8 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
           case IVL_ST_ASSIGN_NB:
-            emit_vpi_nba_repeat_(stmt, id, owner, scope);
+            if (!ivl_stmt_vpi_source_assign(stmt))
+                  emit_vpi_nba_repeat_(stmt, id, owner, scope);
             if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
@@ -10443,7 +10433,8 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       if (!def || !vpi_statement_visible_(def)) return;
       if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)
 	  && !ivl_stmt_block_vpi_source(def)
-	  && !ivl_stmt_vpi_source_wait_condition(def)) {
+	  && !ivl_stmt_vpi_source_wait_condition(def)
+	  && !vpi_stmt_has_repeat_control_(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;
@@ -10454,14 +10445,19 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
 		  emit_vpi_stmt_node_(def, UINT64_MAX);
 		  return;
             }
-	    if (count == 1) {
+	                if (count == 1) {
 		  ivl_scope_t scope = ivl_stmt_block_scope(def);
+		  if (vpi_stmt_has_repeat_control_(only_stmt)) {
+			emit_vpi_stmt_tree_(only_stmt, 0, owner,
+					    scope ? scope : owner);
+			return;
+		  }
                   /* Preserve the established vpiStmt root while retaining
 		     an execution handle for the enclosing block. */
 		  emit_vpi_stmt_node_(def, UINT64_MAX);
 		  emit_vpi_stmt_tree_(only_stmt, 0, owner, scope ? scope : owner);
 		  return;
-	    }
+            }
       }
       emit_vpi_stmt_tree_(def, 0, owner, owner);
 }

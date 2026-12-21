@@ -5609,10 +5609,12 @@ extern "C" ivl_expr_t ivl_stmt_nb_repeat_control(ivl_statement_t net,
 						 unsigned*repeat_file, unsigned*repeat_line,
 						 unsigned*event_file, unsigned*event_line)
 {
-      assert(net && net->type_ == IVL_ST_ASSIGN_NB);
-      const auto*aux = net->u_.assign_.aux_;
-      if (!aux || !aux->source_repeat) return nullptr;
-      const auto*src = aux->source_repeat;
+      assert(net);
+      const auto*src = net->source_repeat_;
+      if (!src && net->type_ == IVL_ST_ASSIGN_NB
+	  && net->u_.assign_.aux_)
+	    src = net->u_.assign_.aux_->source_repeat;
+      if (!src) return nullptr;
       *repeat_file = ivl_file_table_index(src->repeat_file);
       *repeat_line = src->repeat_line;
       *event_file = ivl_file_table_index(src->event_file);

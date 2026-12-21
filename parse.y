@@ -22877,11 +22877,13 @@ statement_item /* This is roughly statement_item in the LRM */
   | lpvalue '=' K_repeat '(' expression ')' event_control expression ';'
       { PAssign*tmp = new PAssign($1,$5,$7,$8);
 	FILE_NAME(tmp,@1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
   | parameterized_scoped_identifier '=' K_repeat '(' expression ')' event_control expression ';'
       { PAssign*tmp = new PAssign($1,$5,$7,$8);
 	FILE_NAME(tmp,@1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
   | lpvalue K_LE event_control expression ';'

@@ -1174,6 +1174,7 @@ struct ivl_statement_s {
       ivl_expr_t vpi_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
+      ivl_statement_repeat_s*source_repeat_ = nullptr;
       ivl_expr_t vpi_source_wait_condition_ = nullptr;
 
       union {
