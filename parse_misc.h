@@ -334,6 +334,10 @@ struct sva_property_t {
       bool explicit_sequence_strength = false;
       // A grouped property operator can have folded to a sequence chain.
       bool grouped_property_operator = false;
+      // Explicit syntax kind for a cyclic property operator or a sequence
+      // operator whose lowered form alone cannot identify the kind.
+      bool property_operator = false;
+      bool sequence_operator = false;
       // 0=plain sequence, 1=|->, 2=|=>; 4..17 the temporal/liveness/
       // abort operators (see pform_make_temporal_assertion_).
       // IEEE 1800-2017 A.2.10 makes an implication CONSEQUENT a full

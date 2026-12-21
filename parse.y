@@ -20252,7 +20252,31 @@ port_opt
      looking for the ports of a module declaration. */
 
 port_name
-  : attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
+  : attribute_list_opt '.' IDENTIFIER '(' '$' ')'
+      { pform_requires_sv(@4, "unbounded parameter value");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3);
+	PEUnbounded*value = new PEUnbounded;
+	FILE_NAME(value, @4);
+	tmp->parm = value;
+	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' '$' ')'
+      { pform_requires_sv(@4, "unbounded parameter value");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	PEUnbounded*value = new PEUnbounded;
+	FILE_NAME(value, @4);
+	tmp->parm = value;
+	delete[]$3.text;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
       { named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($3);

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4538_checker_inline_actuals.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4538_checker_inline_actuals"],
+  "gold": "issue4538_checker_inline_actuals"
+}

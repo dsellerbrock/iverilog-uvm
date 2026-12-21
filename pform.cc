@@ -3280,6 +3280,9 @@ void pform_module_set_ports(vector<Module::port_t*>*ports)
 			      wire = new PWire(name, 0,
 				       NetNet::IMPLICIT, NetNet::PINPUT, SR_BOTH);
 			      pform_put_wire_in_scope(name, wire);
+			      if (port->assertion_kind
+				  == Module::port_t::AssertionKind::NONE)
+				port->untyped_formal = true;
 			} else if (wire->get_port_type() == NetNet::NOT_A_PORT) {
 			      wire->set_port_type(NetNet::PINPUT);
 			}
@@ -18142,11 +18145,32 @@ PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
 				     sva_property_t*prop)
 {
       if (!prop) return nullptr;
-      const bool sequence_syntax = prop->op_type == 0
+      bool sequence_syntax = prop->op_type == 0
 	    && !prop->pa && !prop->pb && !prop->antecedent && !prop->ante_tree
 	    && !prop->forbidden_consequent
 	    && prop->strength == 0 && !prop->explicit_sequence_strength
 	    && !prop->grouped_property_operator;
+      if (prop->property_operator)
+	    sequence_syntax = false;
+      else if (prop->sequence_operator)
+	    sequence_syntax = true;
+	/* `'(' event_control seq ##N @(c2) tail ')' lowers with the leading
+	   clock in seq_clk_evt and the first clock-flow segment in mc_more.
+	   Normalize that to the ordinary multiclocked shape before assertion
+	   lowering, so the inline actual keeps its own leading clock. */
+      if (prop->op_type == 0 && prop->seq_clk_evt && prop->seq
+	  && prop->mc_more && !prop->mc_more->empty()
+	  && !prop->mc_prefix && !prop->clk_evt
+	  && !prop->antecedent && !prop->ante_tree
+	  && prop->mc_boundary == -1 && !prop->tree) {
+	    sva_mc_seg_t first = prop->mc_more->front();
+	    prop->mc_more->erase(prop->mc_more->begin());
+	    prop->clk_evt = prop->seq_clk_evt;
+	    prop->seq_clk_evt = first.clk_evt;
+	    prop->mc_prefix = prop->seq;
+	    prop->seq = first.chain;
+	    prop->mc_boundary = first.boundary;
+      }
       auto*actual = new PESvaActual(sequence_syntax ? PESvaActual::SEQUENCE
 						     : PESvaActual::PROPERTY,
 				    prop, lexical_scope);
@@ -31010,7 +31034,9 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 			pform_sva_destroy_property(ante);
 			return nullptr;
 		  }
-		  return pform_sva_tree_comb(loc, 'a', ante, impl);
+		  sva_property_t*combined = pform_sva_tree_comb(loc, 'a', ante, impl);
+		  if (combined) combined->property_operator = true;
+		  return combined;
 	    }
       }
 
@@ -31054,6 +31080,7 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
       p->tree = tree;
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
+      p->property_operator = true;
       (void)loc;
       return p;
 }
@@ -31079,8 +31106,11 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
 			    &caller_locals);
       long l1 = 0, l2 = 0;
-      if (sva_chain_fixed_len_(*s1, l1) && sva_chain_fixed_len_(*s2, l2))
-	    return pform_sva_binprop(loc, 8, s1, s2);
+      if (sva_chain_fixed_len_(*s1, l1) && sva_chain_fixed_len_(*s2, l2)) {
+	    sva_property_t*p = pform_sva_binprop(loc, 8, s1, s2);
+	    if (p) p->sequence_operator = true;
+	    return p;
+      }
 
       sva_stree_t*la = new sva_stree_t;
       la->chain = s1;
@@ -31094,6 +31124,7 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       p->tree = t;
       p->tree_sorry = 2;
       p->op_type = 0;
+      p->sequence_operator = true;
       return p;
 }
 
@@ -31146,6 +31177,7 @@ sva_property_t* pform_sva_tree_within(const struct vlltype&loc,
       p->tree = t;
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
+      p->sequence_operator = true;
       return p;
 }
 
@@ -46868,10 +46900,12 @@ static bool sva_checker_sequence_formal_port_(const Module*checker,
 	    return false;
       perm_string name = formal->path().name.front().name;
       unsigned found = checker->find_port(name);
-      if (found == checker->port_count()
-	  || !checker->ports[found]
-	  || checker->ports[found]->assertion_kind
-	       != Module::port_t::AssertionKind::SEQUENCE)
+      if (found == checker->port_count() || !checker->ports[found])
+	    return false;
+      const Module::port_t*formal_port = checker->ports[found];
+      if (formal_port->assertion_kind != Module::port_t::AssertionKind::SEQUENCE
+	  && formal_port->assertion_kind != Module::port_t::AssertionKind::PROPERTY
+	  && !formal_port->untyped_formal)
 	    return false;
       for (const LexicalScope*scope = use_scope; scope && scope != checker;
 	   scope = scope->parent_scope()) {
@@ -47172,7 +47206,8 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 					error_count += 1;
 					ok = false;
 			      } else {
-					if (!inline_prop->clk_evt && !prop->clk_evt
+					if (!inline_prop->clk_evt && !inline_prop->seq_clk_evt
+					    && !prop->clk_evt
 					    && !sva_default_clocking_owner_(item.scope)) {
 					      if (const auto*clock = sva_checker_caller_clock_(caller)) {
 						sva_clone_scope_t declaration;
@@ -47183,7 +47218,7 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 						if (!inline_prop->clk_evt) ok = false;
 					      }
 					}
-					if (!inline_prop->clk_evt)
+					if (!inline_prop->clk_evt && !inline_prop->seq_clk_evt)
 					      std::swap(inline_prop->clk_evt, prop->clk_evt);
 					std::swap(inline_prop->disable_iff_expr,
 						  prop->disable_iff_expr);
@@ -47261,16 +47296,23 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 	    perm_string formal = checker->get_port_name(port);
 	    if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual)) {
 		  temporal[port] = true;
-		  if (checker->is_event_port(port)
-		      || checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
-			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
-			     << "supply checker port `" << formal << "'; it requires a "
-			     << "sequence-typed input (IEEE 1800-2017/2023 17.2)." << endl;
+		  if (checker->is_event_port(port)) {
+			cerr << actual->get_fileline() << ": error: an event port cannot "
+			     << "take a temporal actual; checker port `" << formal
+			     << "' (IEEE 1800-2017/2023 17.2)." << endl;
 			des->errors += 1;
-		  } else if (temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+		  } else if (checker->ports[port]->assertion_kind == Kind::SEQUENCE
+			     && temporal_actual->syntax() != PESvaActual::SEQUENCE) {
 			cerr << actual->get_fileline() << ": error: a property actual cannot "
 			     << "supply sequence-typed checker input `" << formal << "' "
 			     << "(IEEE 1800-2017/2023 17.2, 17.3)." << endl;
+			des->errors += 1;
+		  } else if (checker->ports[port]->assertion_kind != Kind::SEQUENCE
+			     && temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+			cerr << actual->get_fileline() << ": sorry: an inline temporal "
+			     << "actual for checker formal `" << formal << "' of a "
+			     << "property or untyped formal is not supported yet; "
+			     << "the assertion is dropped." << endl;
 			des->errors += 1;
 		  }
 		  if (!checker->is_event_port(port))

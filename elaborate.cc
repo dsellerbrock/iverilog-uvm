@@ -11005,9 +11005,17 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		      && dynamic_cast<PEAssignPattern*>(pins[idx]))
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
 						 prts[0]->net_type(), using_default);
-		  else
+		  else {
+			unsigned actual_flags = 0;
+			if (rmod->is_checker && rmod->ports[idx]
+			    && rmod->ports[idx]->untyped_formal
+			    && dynamic_cast<PEUnbounded*>(pins[idx]))
+			  actual_flags |= PExpr::ALLOW_UNBOUNDED;
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
-						 context_width, using_default);
+						 context_width, using_default,
+						 false, IVL_VT_NO_TYPE, false,
+						 actual_flags);
+		  }
 		  if (tmp_expr == 0) {
 			cerr << pins[idx]->get_fileline()
 			     << ": error: Failed to elaborate input port '"

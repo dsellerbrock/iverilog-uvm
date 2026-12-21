@@ -125,6 +125,7 @@ class Module : public PScopeExtra, public PNamedItem {
 	    bool event_port = false;
 	    NetNet::PortType event_direction = NetNet::PINPUT;
 	    AssertionKind assertion_kind = AssertionKind::NONE;
+	    bool untyped_formal = false;
       };
 
     public:
