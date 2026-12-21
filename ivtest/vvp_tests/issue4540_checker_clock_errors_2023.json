@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4540_checker_clock_errors_2023.v",
+  "iverilog-args": ["-g2023", "-gassertions", "-s", "issue4540_parenthesized_unclocked", "-s", "issue4540_parenthesized_cover", "-s", "issue4540_default_clocking", "-s", "issue4540_anyedge_mismatch", "-s", "issue4540_clock_expr_mismatch", "-s", "issue4540_iff_expr_mismatch", "-s", "issue4540_iff_missing", "-s", "issue4540_cross_scope", "-s", "issue4540_temporal_value_use"],
+  "gold": "issue4540_checker_clock_errors"
+}

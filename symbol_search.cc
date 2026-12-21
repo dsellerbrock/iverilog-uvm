@@ -1128,8 +1128,7 @@ static void check_checker_temporal_use_(const LineInfo*li, Design*des,
       NetNet*net = result.net;
       if (!net || !net->scope()->claim_checker_temporal_use(net->name())) return;
       cerr << li->get_fileline() << ": sorry: temporal actual of checker formal `"
-	   << net->name() << "' is only supported as the whole property of "
-	   << "a static checker assertion." << endl;
+	   << net->name() << "' is not supported in this context." << endl;
       des->errors += 1;
 }
 

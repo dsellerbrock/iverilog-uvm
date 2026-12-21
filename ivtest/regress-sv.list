@@ -7564,6 +7564,11 @@ issue4312_checker_inline_sequence_implication_2017 normal,-g2017,-s,issue4312_ch
 issue4312_checker_inline_sequence_implication_2023 normal,-g2023,-s,issue4312_checker_inline_sequence_implication ivltests gold=issue4312_checker_inline_sequence_implication.gold
 issue4312_checker_inline_sequence_concatenation_2017 normal,-g2017,-s,issue4312_checker_inline_sequence_concatenation ivltests gold=issue4312_checker_inline_sequence_concatenation.gold
 issue4312_checker_inline_sequence_concatenation_2023 normal,-g2023,-s,issue4312_checker_inline_sequence_concatenation ivltests gold=issue4312_checker_inline_sequence_concatenation.gold
+# Checker sequence actuals: repeated uses, delayed prefix, clock mismatches (#4540).
+issue4540_checker_sequence_uses_2017 normal,-g2017,-s,issue4540_checker_sequence_uses ivltests gold=issue4540_checker_sequence_uses.gold
+issue4540_checker_sequence_uses_2023 normal,-g2023,-s,issue4540_checker_sequence_uses ivltests gold=issue4540_checker_sequence_uses.gold
+issue4540_checker_clock_errors_2017 CE,-g2017,-gassertions,-s,issue4540_parenthesized_unclocked,-s,issue4540_parenthesized_cover,-s,issue4540_default_clocking,-s,issue4540_anyedge_mismatch,-s,issue4540_clock_expr_mismatch,-s,issue4540_iff_expr_mismatch,-s,issue4540_iff_missing,-s,issue4540_cross_scope,-s,issue4540_temporal_value_use ivltests gold=issue4540_checker_clock_errors-iverilog-stderr.gold
+issue4540_checker_clock_errors_2023 CE,-g2023,-gassertions,-s,issue4540_parenthesized_unclocked,-s,issue4540_parenthesized_cover,-s,issue4540_default_clocking,-s,issue4540_anyedge_mismatch,-s,issue4540_clock_expr_mismatch,-s,issue4540_iff_expr_mismatch,-s,issue4540_iff_missing,-s,issue4540_cross_scope,-s,issue4540_temporal_value_use ivltests gold=issue4540_checker_clock_errors-iverilog-stderr.gold
 # Package checker ownership and import resolution (#4305).
 issue4305_package_checkers_2017 normal,-g2017 ivltests gold=issue4305_package_checkers.gold
 issue4305_package_checkers_2023 normal,-g2023 ivltests gold=issue4305_package_checkers.gold
