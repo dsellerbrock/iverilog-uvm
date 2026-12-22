@@ -4860,6 +4860,67 @@ extern "C" void ivl_signal_interconnect_packed_bounds(ivl_signal_t net,
       *right = range.get_lsb();
 }
 
+extern "C" unsigned ivl_signal_interconnect_leaf_types(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->interconnect_leaf_type_count();
+}
+
+extern "C" void ivl_signal_interconnect_leaf_position(ivl_signal_t net,
+                    unsigned idx, unsigned*word, unsigned*bit)
+{
+      assert(net);
+      assert(net->net_);
+      unsigned long w = 0, b = 0;
+      ivl_type_t type = 0;
+      const std::vector<perm_string>*aliases = 0;
+      if (!net->net_->interconnect_leaf_type_at(idx, w, b, type, aliases))
+            return;
+      if (word) *word = static_cast<unsigned>(w);
+      if (bit) *bit = static_cast<unsigned>(b);
+}
+
+extern "C" ivl_type_t ivl_signal_interconnect_leaf_type(ivl_signal_t net,
+                    unsigned idx)
+{
+      assert(net);
+      assert(net->net_);
+      unsigned long w = 0, b = 0;
+      ivl_type_t type = 0;
+      const std::vector<perm_string>*aliases = 0;
+      if (!net->net_->interconnect_leaf_type_at(idx, w, b, type, aliases))
+            return 0;
+      return type;
+}
+
+extern "C" unsigned ivl_signal_interconnect_leaf_typedef_aliases(
+      ivl_signal_t net, unsigned idx)
+{
+      assert(net);
+      assert(net->net_);
+      unsigned long w = 0, b = 0;
+      ivl_type_t type = 0;
+      const std::vector<perm_string>*aliases = 0;
+      if (!net->net_->interconnect_leaf_type_at(idx, w, b, type, aliases))
+            return 0;
+      return static_cast<unsigned>(aliases->size());
+}
+
+extern "C" const char* ivl_signal_interconnect_leaf_typedef_alias(
+      ivl_signal_t net, unsigned idx, unsigned adx)
+{
+      assert(net);
+      assert(net->net_);
+      unsigned long w = 0, b = 0;
+      ivl_type_t type = 0;
+      const std::vector<perm_string>*aliases = 0;
+      if (!net->net_->interconnect_leaf_type_at(idx, w, b, type, aliases)
+          || adx >= aliases->size())
+            return 0;
+      return (*aliases)[adx].str();
+}
+
 extern "C" ivl_scope_t ivl_signal_resolution_function(ivl_signal_t net)
 {
       assert(net);

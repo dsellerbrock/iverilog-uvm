@@ -1166,6 +1166,49 @@ void compile_packed_vartype(char*label, char*text)
       resolv_submit(new packed_vartype_resolv_t(label, text));
 }
 
+class interconnect_vartype_resolv_t : public resolv_list_s {
+    public:
+      interconnect_vartype_resolv_t(char*label, uint64_t bit, char*text)
+      : resolv_list_s(label), bit_(bit), text_(text) { }
+      ~interconnect_vartype_resolv_t() override { delete[] text_; }
+
+      bool resolve(bool message_flag) override
+      {
+	    __vpiSignal*sig = dynamic_cast<__vpiSignal*>(
+		  vvp_lookup_handle(label()));
+	    if (!sig && !message_flag) return false;
+	    if (sig && !sig->is_interconnect && !message_flag) return false;
+	    const char*cp = text_;
+	    unsigned width = 0;
+	    bool missing = false;
+	    vpiHandle spec = sig ? parse_vartype(cp, width, missing) : 0;
+	    if (spec && *cp == 0 && !missing) {
+		  if (sig->interconnect_packed_rank) {
+			if (width == 1 && bit_ < sig->width()) {
+			      sig->interconnect_leaf_types[(unsigned)bit_] = spec;
+			      return true;
+			}
+		  } else if (width == sig->width() && bit_ == 0) {
+			sig->typespec = spec;
+			return true;
+		  }
+	    }
+	    if (missing && !message_flag) return false;
+	    yyerror("invalid .interconnect_vartype metadata");
+	    compile_errors += 1;
+	    return true;
+      }
+
+    private:
+      uint64_t bit_;
+      char*text_;
+};
+
+void compile_interconnect_vartype(char*label, uint64_t bit, char*text)
+{
+      resolv_submit(new interconnect_vartype_resolv_t(label, bit, text));
+}
+
 class property_vartype_resolv_t : public resolv_list_s {
     public:
       property_vartype_resolv_t(char*label, uint64_t idx, char*text)

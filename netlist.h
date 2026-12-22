@@ -873,8 +873,14 @@ class NetNetType {
  * component share this object.  NetNet holds it through shared_ptr; the raw
  * member list is only an elaboration-time union/update index and owns nothing.
  */
+struct NetInterconnectLeafType {
+      ivl_type_t type = 0;
+      std::vector<perm_string> typedef_aliases;
+};
+
 class NetInterconnectType {
     public:
+      typedef std::pair<unsigned long,unsigned long> leaf_key_t;
       bool resolved() const { return resolved_type_ != 0; }
       bool invalid() const { return invalid_; }
       ivl_type_t resolved_type() const { return resolved_type_; }
@@ -888,6 +894,7 @@ class NetInterconnectType {
       NetNet*source_ = 0;
       NetNet*declared_shape_source_ = 0;
       std::vector<perm_string> typedef_aliases_;
+      std::map<leaf_key_t,NetInterconnectLeafType> leaf_types_;
       unsigned source_wire_type_ = 0;
       bool selected_element_type_ = false;
       bool invalid_ = false;
@@ -1011,6 +1018,13 @@ class NetNet  : public NetObj, public PortType {
       interconnect_bind_result_t bind_interconnect_type(NetNet*source,
                                                         bool selected_element);
       interconnect_bind_result_t merge_interconnect_type(NetNet*other);
+      void add_interconnect_leaf_type(unsigned long word, unsigned long bit,
+				      ivl_type_t type,
+				      const std::vector<perm_string>&typedef_aliases);
+      unsigned interconnect_leaf_type_count() const;
+      bool interconnect_leaf_type_at(unsigned idx, unsigned long&word,
+				     unsigned long&bit, ivl_type_t&type,
+				     const std::vector<perm_string>*&typedef_aliases) const;
       void invalidate_interconnect_type();
       void begin_interconnect_port_use();
       void end_interconnect_port_use();

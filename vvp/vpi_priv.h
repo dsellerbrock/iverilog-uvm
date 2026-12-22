@@ -735,6 +735,10 @@ struct __vpiSignal : public __vpiHandle {
       bool has_packed_index = false;
 	/* The enum or packed struct/union type (.vartype), or null. */
       vpiHandle typespec = nullptr;
+	/* Connected leaf typespecs of an explicitly shaped interconnect,
+	   keyed by the canonical bit offset inside the declaration word. */
+      std::map<unsigned,vpiHandle> interconnect_leaf_types;
+      std::map<unsigned,vpiHandle>* interconnect_leaf_types_owner = nullptr;
 
     public:
       union { // The scope or parent array that contains me.

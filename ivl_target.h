@@ -2936,6 +2936,16 @@ extern unsigned    ivl_signal_interconnect_packed_rank(ivl_signal_t net);
 /* Packed bounds as written in the interconnect declaration. */
 extern void        ivl_signal_interconnect_packed_bounds(ivl_signal_t net,
                                  unsigned dim, int*left, int*right);
+/* Connected leaf type metadata for explicitly shaped interconnects. */
+extern unsigned    ivl_signal_interconnect_leaf_types(ivl_signal_t net);
+extern void        ivl_signal_interconnect_leaf_position(ivl_signal_t net,
+                                 unsigned idx, unsigned*word, unsigned*bit);
+extern ivl_type_t  ivl_signal_interconnect_leaf_type(ivl_signal_t net,
+                                 unsigned idx);
+extern unsigned    ivl_signal_interconnect_leaf_typedef_aliases(ivl_signal_t net,
+                                 unsigned idx);
+extern const char* ivl_signal_interconnect_leaf_typedef_alias(ivl_signal_t net,
+                                 unsigned idx, unsigned adx);
 extern ivl_scope_t ivl_signal_resolution_function(ivl_signal_t net);
 extern const char* ivl_signal_name(ivl_signal_t net);
 extern const char* ivl_signal_basename(ivl_signal_t net);

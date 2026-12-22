@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4019_interconnect_leaf_typespec.sv",
+  "iverilog-args": ["-g2023", "-s", "top"],
+  "vpi-modules": ["issue4019_interconnect_leaf_typespec_2023"],
+  "vpi-sources": ["vpi/issue4019_interconnect_leaf_typespec.c"],
+  "output-contains": ["PASSED"]
+}

@@ -130,6 +130,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_ATTRIBUTE
 %token K_PARAM_TYPE
 %token K_PARAM_VARTYPE
+%token K_INTERCONNECT_VARTYPE
 %token K_VIF_PROXY K_STRUCT_LEAF K_EVENT_VALID
 %token K_NET K_NET_S K_NET_R K_NET_2S K_NET_2U
 %token K_NET8 K_NET8_2S K_NET8_2U K_NET8_S
@@ -328,6 +329,8 @@ statement
 		{ compile_packed_vartype($2, $4); }
 	| K_PARAM_VARTYPE T_SYMBOL ',' T_STRING ';'
 		{ compile_param_vartype($2, $4); }
+	| K_INTERCONNECT_VARTYPE T_SYMBOL ',' T_NUMBER ',' T_STRING ';'
+		{ compile_interconnect_vartype($2, $4, $6); }
 
 	| K_export_dpi T_STRING T_STRING T_STRING T_STRING T_STRING T_STRING ';'
 		{ compile_export_dpi($2, $3, $4, $5, $6, $7); }

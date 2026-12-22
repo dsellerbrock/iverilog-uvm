@@ -320,6 +320,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".packed_dims"  { return K_PACKED_DIMS; }
 ".vartype"  { return K_VARTYPE; }
 ".vartype/packed" { return K_PACKED_VARTYPE; }
+".interconnect_vartype" { return K_INTERCONNECT_VARTYPE; }
 ".vpi_param_vartype" { return K_PARAM_VARTYPE; }
 ".part/v"       { return K_PART_V; }
 ".part/v.s"     { return K_PART_V_S; }

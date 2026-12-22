@@ -1092,14 +1092,58 @@ NetNet::merge_interconnect_type(NetNet*other)
             left->declared_shape_source_ = right->declared_shape_source_;
       left->invalid_ = left->invalid_ || right->invalid_;
 
+      for (std::map<NetInterconnectType::leaf_key_t,
+		    NetInterconnectLeafType>::const_iterator cur =
+		 right->leaf_types_.begin(); cur != right->leaf_types_.end(); ++cur) {
+            if (left->leaf_types_.count(cur->first)) continue;
+            left->leaf_types_.insert(*cur);
+      }
       for (vector<NetNet*>::iterator cur = right->members_.begin();
            cur != right->members_.end(); ++cur) {
             (*cur)->interconnect_type_ = left;
             left->members_.push_back(*cur);
       }
       right->members_.clear();
+      right->leaf_types_.clear();
       apply_interconnect_type_(left);
       return INTERCONNECT_BIND_OK;
+}
+
+void NetNet::add_interconnect_leaf_type(unsigned long word, unsigned long bit,
+					ivl_type_t type,
+					const std::vector<perm_string>&typedef_aliases)
+{
+      if (!interconnect_type_ || !type)
+            return;
+      NetInterconnectLeafType&entry =
+            interconnect_type_->leaf_types_[NetInterconnectType::leaf_key_t(word, bit)];
+      entry.type = type;
+      entry.typedef_aliases = typedef_aliases;
+}
+
+unsigned NetNet::interconnect_leaf_type_count() const
+{
+      if (!interconnect_type_ || interconnect_type_->invalid_)
+            return 0;
+      return static_cast<unsigned>(interconnect_type_->leaf_types_.size());
+}
+
+bool NetNet::interconnect_leaf_type_at(unsigned idx, unsigned long&word,
+				       unsigned long&bit, ivl_type_t&type,
+				       const std::vector<perm_string>*&typedef_aliases) const
+{
+      if (!interconnect_type_ || interconnect_type_->invalid_
+          || idx >= interconnect_type_->leaf_types_.size())
+            return false;
+      std::map<NetInterconnectType::leaf_key_t,
+	       NetInterconnectLeafType>::const_iterator cur =
+            interconnect_type_->leaf_types_.begin();
+      std::advance(cur, idx);
+      word = cur->first.first;
+      bit = cur->first.second;
+      type = cur->second.type;
+      typedef_aliases = &cur->second.typedef_aliases;
+      return true;
 }
 
 void NetNet::invalidate_interconnect_type()

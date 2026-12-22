@@ -1682,12 +1682,24 @@ static __vpiSignal*make_packed_signal_view_(__vpiSignal*parent, int index,
       obj->packed_depth = next_depth;
       obj->packed_base_width = parent->packed_base_width;
       obj->is_interconnect = parent->interconnect_vpi_type() == vpiInterconnectArray;
-      if (obj->is_interconnect)
+      if (obj->is_interconnect) {
             obj->interconnect_packed_rank = parent->interconnect_packed_rank;
+            obj->interconnect_leaf_types_owner =
+                  parent->interconnect_leaf_types_owner
+                  ? parent->interconnect_leaf_types_owner
+                  : &parent->interconnect_leaf_types;
+      }
       obj->value_base = base;
       obj->value_width = width;
       obj->packed_view_parent = parent;
-      obj->typespec = parent->typespec;
+      if (obj->is_interconnect && next_depth == parent->packed_ranges.size()) {
+            std::map<unsigned,vpiHandle>::const_iterator leaf =
+                  obj->interconnect_leaf_types_owner->find(base);
+            if (leaf != obj->interconnect_leaf_types_owner->end())
+                  obj->typespec = leaf->second;
+      } else {
+            obj->typespec = parent->typespec;
+      }
       obj->packed_index = __vpiDecConst(index);
       obj->has_packed_index = true;
       obj->packed_parent = parent->packed_parent

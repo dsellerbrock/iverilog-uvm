@@ -8588,6 +8588,173 @@ static bool collect_interconnect_concat_nets_(
       return true;
 }
 
+static ivl_type_t interconnect_leaf_type_at_(ivl_type_t type,
+					     unsigned long bit)
+{
+      if (!type || !type->packed())
+            return 0;
+      long width = type->packed_width();
+      if (width <= 0 || bit >= static_cast<unsigned long>(width))
+            return 0;
+      if (width == 1)
+            return type;
+      if (const netstruct_t*st = dynamic_cast<const netstruct_t*>(type)) {
+            if (st->union_flag()) {
+                  const std::vector<netstruct_t::member_t>&members = st->members();
+                  for (size_t idx = 0; idx < members.size(); idx += 1) {
+                        long mw = members[idx].net_type->packed_width();
+                        if (mw > 0 && bit < static_cast<unsigned long>(mw))
+                              return interconnect_leaf_type_at_(members[idx].net_type,
+								bit);
+                  }
+                  return 0;
+            }
+            unsigned long off = 0;
+            const std::vector<netstruct_t::member_t>&members = st->members();
+            for (size_t idx = members.size(); idx > 0; idx -= 1) {
+                  long mw = members[idx-1].net_type->packed_width();
+                  if (mw <= 0)
+                        return 0;
+                  if (bit >= off && bit < off + static_cast<unsigned long>(mw))
+                        return interconnect_leaf_type_at_(members[idx-1].net_type,
+								bit - off);
+                  off += static_cast<unsigned long>(mw);
+            }
+            return 0;
+      }
+      if (dynamic_cast<const netenum_t*>(type)) {
+            return type->base_type() == IVL_VT_BOOL
+		  ? &netvector_t::scalar_bool : &netvector_t::scalar_logic;
+      }
+      if (const netparray_t*array = dynamic_cast<const netparray_t*>(type)) {
+            ivl_type_t elem = array->element_type();
+            if (!elem)
+                  return 0;
+            long ew = elem->packed_width();
+            if (ew <= 0)
+                  return 0;
+            return interconnect_leaf_type_at_(elem,
+						bit % static_cast<unsigned long>(ew));
+      }
+      return type->base_type() == IVL_VT_BOOL
+	  ? &netvector_t::scalar_bool : &netvector_t::scalar_logic;
+}
+
+static bool interconnect_selection_indices_(Design*des, NetScope*scope,
+					     const PExpr*expr,
+					     vector<long>&indices)
+{
+      const PEIdent*ident = dynamic_cast<const PEIdent*>(expr);
+      if (!ident || ident->path().name.empty())
+            return false;
+      pform_name_t::const_iterator tail = ident->path().name.end();
+      --tail;
+      for (pform_name_t::const_iterator cur = ident->path().name.begin();
+           cur != tail; ++cur)
+            if (!cur->index.empty())
+                  return false;
+      for (std::list<index_component_t>::const_iterator cur =
+		 tail->index.begin(); cur != tail->index.end(); ++cur) {
+            if (cur->sel != index_component_t::SEL_BIT || !cur->msb)
+                  return false;
+            unsigned saved_opt = opt_const_func;
+            opt_const_func = std::max(opt_const_func, 2u);
+            unsigned errors_before = des->errors;
+            unique_ptr<NetExpr>value(
+		  elab_and_eval(des, scope, cur->msb, -1, false));
+            opt_const_func = saved_opt;
+            if (des->errors != errors_before)
+                  return false;
+            const NetEConst*constant = dynamic_cast<const NetEConst*>(value.get());
+            if (!constant)
+                  return false;
+            int index;
+            if (!verinum_to_scope_index(constant->value(), index))
+                  return false;
+            indices.push_back(index);
+      }
+      return true;
+}
+
+static bool interconnect_leaf_position_(const NetNet*net,
+					const vector<long>&indices,
+					unsigned long&word, unsigned long&bit)
+{
+      unsigned unpacked = net->unpacked_dims().size();
+      unsigned packed = net->interconnect_packed_rank();
+      if (indices.size() != unpacked + packed)
+            return false;
+      word = 0;
+      unsigned long stride = 1;
+      const netranges_t&dims = net->unpacked_dims();
+      for (unsigned dim = unpacked; dim > 0; dim -= 1) {
+            const netrange_t&range = dims[dim-1];
+            long base = range.get_lsb() <= range.get_msb()
+		  ? range.get_lsb() : range.get_msb();
+            long tmp = indices[dim-1] - base;
+            if (tmp < 0 || static_cast<unsigned long>(tmp) >= range.width())
+                  return false;
+            word += static_cast<unsigned long>(tmp) * stride;
+            stride *= range.width();
+      }
+      bit = 0;
+      for (unsigned dim = 0; dim < packed; dim += 1) {
+            const netrange_t&range = net->interconnect_packed_dim(dim);
+            long idx = indices[unpacked + dim];
+            long norm = range.get_msb() >= range.get_lsb()
+		  ? idx - range.get_lsb() : range.get_lsb() - idx;
+            if (norm < 0 || static_cast<unsigned long>(norm) >= range.width())
+                  return false;
+            unsigned long stride = 1;
+            for (unsigned inner = dim + 1; inner < packed; inner += 1)
+                  stride *= net->interconnect_packed_dim(inner).width();
+            bit += static_cast<unsigned long>(norm) * stride;
+      }
+      if (bit >= net->vector_width())
+            return false;
+      return true;
+}
+
+static void add_interconnect_whole_leaf_types_(NetNet*generic,
+					       NetNet*concrete)
+{
+      if (!generic->interconnect_declared_shape())
+            return;
+      unsigned long words = generic->unpacked_count();
+      unsigned long width = generic->vector_width();
+      if (concrete->unpacked_count() != words
+          || concrete->vector_width() != width)
+            return;
+      for (unsigned long word = 0; word < words; word += 1) {
+            for (unsigned long bit = 0; bit < width; bit += 1) {
+                  ivl_type_t leaf = interconnect_leaf_type_at_(
+			concrete->net_type(), bit);
+                  if (!leaf) continue;
+                  std::vector<perm_string> aliases;
+                  if (leaf == concrete->net_type())
+                        aliases = concrete->typedef_aliases();
+                  generic->add_interconnect_leaf_type(word, bit, leaf, aliases);
+            }
+      }
+}
+
+static void add_interconnect_selected_leaf_type_(Design*des, NetScope*scope,
+						 const PExpr*expr,
+						 NetNet*generic,
+						 NetNet*concrete)
+{
+      if (!generic->interconnect_declared_shape())
+            return;
+      vector<long> indices;
+      if (!interconnect_selection_indices_(des, scope, expr, indices))
+            return;
+      unsigned long word, bit;
+      if (!interconnect_leaf_position_(generic, indices, word, bit))
+            return;
+      generic->add_interconnect_leaf_type(word, bit, concrete->net_type(),
+					  concrete->typedef_aliases());
+}
+
 static void prebind_interconnect_port_(Design*des, NetScope*scope,
                                        const PExpr*actual_expr,
                                        const vector<PEIdent*>&mport,
@@ -8759,6 +8926,16 @@ static void prebind_interconnect_port_(Design*des, NetScope*scope,
             if (!bind_interconnect_edge_(des, actual_expr, *cur, actual,
                                          actual_selected))
                   return;
+            if (actual->is_interconnect() && !(*cur)->is_interconnect()) {
+                  if (actual_selected)
+                        add_interconnect_selected_leaf_type_(des, scope,
+							     actual_expr, actual, *cur);
+                  else
+                        add_interconnect_whole_leaf_types_(actual, *cur);
+            } else if (!actual->is_interconnect() && (*cur)->is_interconnect()
+		       && !actual_selected) {
+                  add_interconnect_whole_leaf_types_(*cur, actual);
+            }
       }
 }
 

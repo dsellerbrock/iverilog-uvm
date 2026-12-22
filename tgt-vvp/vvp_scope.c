@@ -722,6 +722,44 @@ struct vartype_note_s {
 static struct vartype_note_s*vartype_notes = 0;
 static unsigned nvartype_notes = 0;
 
+struct interconnect_vartype_note_s {
+      ivl_signal_t sig;
+      unsigned word;
+      unsigned bit;
+      ivl_type_t type;
+      char**aliases;
+      unsigned naliases;
+};
+static struct interconnect_vartype_note_s*interconnect_vartype_notes = 0;
+static unsigned ninterconnect_vartype_notes = 0;
+
+static void note_interconnect_leaf_vartypes(ivl_signal_t sig)
+{
+      unsigned count = ivl_signal_interconnect_leaf_types(sig);
+      for (unsigned idx = 0; idx < count; idx += 1) {
+            ivl_type_t type = ivl_signal_interconnect_leaf_type(sig, idx);
+            if (!type) continue;
+            unsigned word = 0, bit = 0;
+            ivl_signal_interconnect_leaf_position(sig, idx, &word, &bit);
+            unsigned naliases =
+                  ivl_signal_interconnect_leaf_typedef_aliases(sig, idx);
+            char**aliases = 0;
+            if (naliases > 0) {
+                  aliases = malloc(naliases * sizeof(*aliases));
+                  if (!aliases) continue;
+                  for (unsigned adx = 0; adx < naliases; adx += 1)
+                        aliases[adx] = strdup(
+			      ivl_signal_interconnect_leaf_typedef_alias(
+				    sig, idx, adx));
+            }
+            interconnect_vartype_notes = realloc(interconnect_vartype_notes,
+                  (ninterconnect_vartype_notes + 1) * sizeof(*interconnect_vartype_notes));
+            interconnect_vartype_notes[ninterconnect_vartype_notes++] =
+                  (struct interconnect_vartype_note_s){sig, word, bit, type,
+							aliases, naliases};
+      }
+}
+
 struct property_vartype_note_s {
       ivl_type_t classtype;
       ivl_type_t type;
@@ -1342,9 +1380,38 @@ void emit_vartypes(void)
 	        (packed_aggregate && ivl_signal_dimensions(sig) == 0 &&
 	         ivl_signal_packed_dimensions(sig) > 1 && type_width > 0 &&
 	         ivl_signal_width(sig) % type_width == 0))
-		  fprintf(vvp_out, " .vartype v%p%s, \"%s\";\n", sig,
+		        fprintf(vvp_out, " .vartype v%p%s, \"%s\";\n", sig,
 		          vartype_notes[idx].suffix, buf.text);
       }
+      for (idx = 0; idx < ninterconnect_vartype_notes; idx += 1) {
+	    const struct interconnect_vartype_note_s*note =
+		  &interconnect_vartype_notes[idx];
+	    ivl_signal_t sig = note->sig;
+	    ivl_type_t type = note->type;
+	    buf.len = 0;
+	    vartype_put_(&buf, "");
+	    const char*own_name = ivl_type_typedef_name(type);
+	    for (unsigned adx = 0; adx < note->naliases; adx += 1) {
+		  const char*alias = note->aliases[adx];
+		  if (!alias) continue;
+		  if (own_name && strcmp(own_name, alias) == 0) break;
+		  vartype_put_name_(&buf, alias);
+	    }
+	    unsigned type_width = ivl_type_is_packed_array(type)
+		  ? param_packed_spec_(&buf, type)
+		  : vartype_spec_(&buf, type, note->naliases > 0);
+	    unsigned leaf_width = ivl_signal_interconnect_packed_rank(sig)
+		  ? 1 : ivl_signal_width(sig);
+	    if (type_width && type_width == leaf_width)
+		  fprintf(vvp_out, " .interconnect_vartype v%p_%u, %u, \"%s\";\n",
+		          sig, note->word, note->bit, buf.text);
+	    for (unsigned adx = 0; adx < note->naliases; adx += 1)
+		  free(note->aliases[adx]);
+	    free(note->aliases);
+      }
+      free(interconnect_vartype_notes);
+      interconnect_vartype_notes = 0;
+      ninterconnect_vartype_notes = 0;
       for (idx = 0 ; idx < nproperty_vartype_notes ; idx += 1) {
 	    const struct property_vartype_note_s*note = &property_vartype_notes[idx];
 	    buf.len = 0;
@@ -2159,6 +2226,7 @@ static void draw_net_in_scope(ivl_signal_t sig)
                 note_net_signal_vartype(sig, suffix);
           }
           if (interconnect) {
+                if (iword == 0) note_interconnect_leaf_vartypes(sig);
                 fprintf(vvp_out, "v%p_%u .vpi_interconnect", sig, iword);
                 if (packed_rank != 0) fprintf(vvp_out, " %u", packed_rank);
                 fprintf(vvp_out, ";\n");
