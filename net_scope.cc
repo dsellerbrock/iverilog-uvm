@@ -276,8 +276,10 @@ void NetScope::add_property_decls(
       const std::vector<std::vector<perm_string> >*formals,
       const std::vector<std::vector<sva_property_formal_type_t> >*types)
 {
+      property_decl_direct_count_ = names->size();
       if (names->empty()) return;
       property_decls_ = *names;
+      property_decl_clocking_owner_.assign(names->size(), -1);
       property_decl_formals_.assign(names->size(),
 				    std::vector<perm_string>());
       property_decl_formal_types_.assign(names->size(),
@@ -325,6 +327,42 @@ void NetScope::add_clocking_decls(const std::vector<clocking_decl_t>*decls)
       if (!decls->empty()) {
 	    clocking_decls_ = *decls;
 	    clocking_event_terms_.resize(clocking_decls_.size());
+	    clocking_property_decl_indices_.assign(clocking_decls_.size(),
+						  std::vector<unsigned>());
+	    for (size_t cb = 0; cb < clocking_decls_.size(); cb += 1) {
+		  const clocking_decl_t&decl = clocking_decls_[cb];
+		  for (size_t prop = 0; prop < decl.property_decls.size();
+		       prop += 1) {
+			unsigned idx = property_decls_.size();
+			clocking_property_decl_indices_[cb].push_back(idx);
+			property_decls_.push_back(decl.property_decls[prop]);
+			property_decl_clocking_owner_.push_back((int)cb);
+			std::vector<perm_string> formals;
+			if (prop < decl.property_decl_formals.size())
+			      formals = decl.property_decl_formals[prop];
+			property_decl_formals_.push_back(formals);
+			size_t nformal = formals.size();
+			property_decl_formal_types_.push_back(
+			      std::vector<ivl_type_t>(nformal, 0));
+			property_decl_formal_kinds_.push_back(
+			      std::vector<int>(nformal, 0));
+			property_decl_formal_defaults_.push_back(
+			      std::vector<PExpr*>(nformal, 0));
+			property_decl_formal_default_nets_.push_back(
+			      std::vector<NetExpr*>(nformal, 0));
+			property_decl_formal_event_terms_.push_back(
+			      std::vector<std::vector<clocking_event_term_t> >(nformal));
+			if (prop < decl.property_decl_formal_types.size()) {
+			      const std::vector<sva_property_formal_type_t>&types =
+				    decl.property_decl_formal_types[prop];
+			      size_t nt = types.size() < nformal ? types.size()
+							 : nformal;
+			      for (size_t fidx = 0; fidx < nt; fidx += 1)
+				    property_decl_formal_kinds_[idx][fidx] =
+					  types[fidx].kind;
+			}
+		  }
+	    }
       }
 }
 
@@ -1837,7 +1875,8 @@ static bool elaborate_event_default_terms_(Design*des, NetScope*scope,
 }
 
 static NetExpr*elaborate_named_default_ref_(NetScope*scope, PExpr*pe,
-					       bool property_first)
+							       bool property_first,
+							       int clocking_cb = -1)
 {
       PEIdent*ident = dynamic_cast<PEIdent*>(pe);
       if (!ident) return 0;
@@ -1848,6 +1887,17 @@ static NetExpr*elaborate_named_default_ref_(NetScope*scope, PExpr*pe,
       perm_string name = path.name.front().name;
       for (NetScope*cur = scope; cur; ) {
 	    if (property_first) {
+	      if (cur == scope && clocking_cb >= 0) {
+		unsigned nprop = cur->clocking_decl_property_count(clocking_cb);
+		for (unsigned prop = 0; prop < nprop; prop += 1) {
+		      const char*decl =
+			    cur->clocking_decl_property_name(clocking_cb, prop);
+		      if (decl && name.str() && strcmp(decl, name.str()) == 0)
+			return new NetEPropertyRef(cur,
+			      cur->clocking_decl_property_decl_index(clocking_cb,
+								     prop));
+		}
+	      }
 	      for (unsigned idx = 0; idx < cur->property_decl_count(); idx += 1) {
 		const char*decl = cur->property_decl_name(idx);
 		if (decl && name.str() && strcmp(decl, name.str()) == 0)
@@ -2091,10 +2141,13 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    int kind = formal < property_decl_formal_kinds_[idx].size()
 			  ? property_decl_formal_kinds_[idx][formal] : 0;
 	    NetExpr*tmp = 0;
+	    int owner_cb = property_decl_clocking_owner(idx);
 	    if (kind == 2)
-		  tmp = elaborate_named_default_ref_(this, pe, true);
+		  tmp = elaborate_named_default_ref_(this, pe, true,
+						     owner_cb);
 	    else if (kind == 3)
-		  tmp = elaborate_named_default_ref_(this, pe, false);
+		  tmp = elaborate_named_default_ref_(this, pe, false,
+						     owner_cb);
 	    std::vector<clocking_event_term_t> terms;
 	    if (!tmp && kind == 4) {
 		  bool evok = elaborate_event_default_terms_(des, this, pe, terms);

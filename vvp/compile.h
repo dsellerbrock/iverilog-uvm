@@ -423,6 +423,16 @@ extern void compile_clocking_decl(char*label, int named, char*name);
 extern void compile_clocking_event(char*parent_label, char*condition_label);
 extern void compile_clocking_props(int input_edge, int output_edge);
 extern void compile_clocking_property_decl(char*name);
+extern void compile_clocking_property_decl_label(char*label, char*name);
+extern void compile_clocking_property_formal_expr(char*label,
+						    unsigned formal_idx,
+						    unsigned argc,
+						    vpiHandle*argv);
+extern void compile_clocking_property_formal_event(char*label,
+						     unsigned formal_idx,
+						     char*condition_label);
+extern void compile_clocking_prop_inst(char*label, char*decl_label);
+extern void compile_clocking_seq_inst(char*label, char*decl_label);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 

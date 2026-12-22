@@ -9580,10 +9580,10 @@ void pform_start_clocking_block(const struct vlltype&loc,
 		  if (term) event_terms.push_back(term);
       }
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0, event_terms});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, 0, 0, event_terms});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = gowner;
       }
 
@@ -11048,6 +11048,9 @@ void pform_end_clocking_block(const struct vlltype&loc)
 		  decls.back().input_edge = in_edge;
 		  decls.back().output_edge = out_edge;
 		  decls.back().property_decls = cb->property_decl_names;
+		  decls.back().property_decl_formals = cb->property_decl_formals;
+		  decls.back().property_decl_formal_types =
+			cb->property_decl_formal_types;
 		  decls.back().sequence_decls = cb->sequence_decl_names;
 	    }
       }
@@ -14635,9 +14638,13 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 	/* The declaration is scope-owned for VPI (37.49/37.51); the
 	   template does not survive to elaboration. A property declared
 	   inside a clocking block stays in that block's namespace. */
-      if (pform_cur_clocking && pform_cur_clocking_owner)
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope) {
+	    pform_cur_clocking->property_decl_formals.push_back(
+		  std::vector<perm_string>());
+	    pform_cur_clocking->property_decl_formal_types.push_back(
+		  std::vector<sva_property_formal_type_t>());
+      } else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
 	    lexical_scope->property_decl_formals.push_back(
 		  std::vector<perm_string>());
@@ -14970,26 +14977,28 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       }
       sva_param_properties[key] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
-      if (pform_cur_clocking && pform_cur_clocking_owner)
-	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope) {
-	    lexical_scope->property_decl_names.push_back(use_name);
-	    std::vector<perm_string> formal_names;
-	    std::vector<sva_property_formal_type_t> formal_types;
-	    for (const sva_property_formal_t&formal : rec.formals) {
-		  formal_names.push_back(formal.name);
-		  sva_property_formal_type_t ft;
-		  ft.type = formal.type;
-		  ft.kind = formal.formal_type == sva_property_formal_t::DATA_TYPE ? 1
-			: formal.formal_type == sva_property_formal_t::PROPERTY ? 2
-			: formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
-			: formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
-		  if (formal.default_expr) {
-			ft.default_expr = formal.default_expr;
-			sva_retained_property_defaults.insert(formal.default_expr);
-		  }
-		  formal_types.push_back(ft);
+      std::vector<perm_string> formal_names;
+      std::vector<sva_property_formal_type_t> formal_types;
+      for (const sva_property_formal_t&formal : rec.formals) {
+	    formal_names.push_back(formal.name);
+	    sva_property_formal_type_t ft;
+	    ft.type = formal.type;
+	    ft.kind = formal.formal_type == sva_property_formal_t::DATA_TYPE ? 1
+		  : formal.formal_type == sva_property_formal_t::PROPERTY ? 2
+		  : formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
+		  : formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
+	    if (formal.default_expr) {
+		  ft.default_expr = formal.default_expr;
+		  sva_retained_property_defaults.insert(formal.default_expr);
 	    }
+	    formal_types.push_back(ft);
+      }
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
+	    pform_cur_clocking->property_decl_names.push_back(use_name);
+	    pform_cur_clocking->property_decl_formals.push_back(formal_names);
+	    pform_cur_clocking->property_decl_formal_types.push_back(formal_types);
+      } else if (lexical_scope) {
+	    lexical_scope->property_decl_names.push_back(use_name);
 	    lexical_scope->property_decl_formals.push_back(formal_names);
 	    lexical_scope->property_decl_formal_types.push_back(formal_types);
       }

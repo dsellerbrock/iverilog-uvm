@@ -4753,6 +4753,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	   published as an empty-named, iterable object; its internal
 	   storage key is never exposed. */
       for (idx = 0; idx < ivl_scope_clocking_decl_count(net); idx += 1) {
+	    struct vartype_buf_s prop_type_buf = { 0, 0, 0 };
 	    const char*cbname = ivl_scope_clocking_decl_name(net, idx);
 	    fprintf(vvp_out, "C_%p_%u .vpi_clocking_decl %d \"%s\";\n",
 		    net, idx, ivl_scope_clocking_decl_named(net, idx),
@@ -4763,12 +4764,45 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    for (unsigned prop = 0
 			 ; prop < ivl_scope_clocking_decl_property_count(net, idx)
 			 ; prop += 1) {
+		  unsigned decl_idx =
+			ivl_scope_clocking_property_decl_index(net, idx, prop);
 		  const char*pname =
 			ivl_scope_clocking_decl_property_name(net, idx, prop);
-		  if (pname)
-			fprintf(vvp_out, " .vpi_clocking_property_decl \"%s\";\n",
-				vvp_mangle_name(pname));
+		  if (!pname) continue;
+		  fprintf(vvp_out,
+			  "QP_%p_%u .vpi_clocking_property_decl \"%s\";\n",
+			  net, decl_idx, vvp_mangle_name(pname));
+		  for (unsigned formal = 0
+				; formal < ivl_scope_property_decl_formal_count(
+					  net, decl_idx)
+				; formal += 1) {
+			const char*fname = ivl_scope_property_decl_formal_name(
+			      net, decl_idx, formal);
+			int direction = ivl_scope_property_decl_formal_direction(
+			      net, decl_idx, formal);
+			int kind = ivl_scope_property_decl_formal_kind(
+			      net, decl_idx, formal);
+			ivl_type_t ftype = ivl_scope_property_decl_formal_type(
+			      net, decl_idx, formal);
+			if (!fname) continue;
+			fprintf(vvp_out,
+				  " .vpi_property_formal_decl \"%s\" %d;\n",
+				  vvp_mangle_name(fname), direction);
+			if (kind == 1 && ftype) {
+			      prop_type_buf.len = 0;
+			      vartype_put_(&prop_type_buf, "");
+			      if (param_packed_spec_(&prop_type_buf, ftype))
+				    fprintf(vvp_out,
+					      " .vpi_property_formal_type 1 \"%s\";\n",
+					      prop_type_buf.text);
+			} else if (kind >= 2 && kind <= 4) {
+			      fprintf(vvp_out,
+				    " .vpi_property_formal_type %d \"\";\n",
+				    kind);
+			}
+		  }
 	    }
+	    free(prop_type_buf.text);
 	    for (unsigned io = 0
 			 ; io < ivl_scope_clocking_decl_io_count(net, idx) ; io += 1) {
 		  const char*ioname = ivl_scope_clocking_decl_io_name(net, idx, io);

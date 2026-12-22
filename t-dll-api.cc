@@ -3390,6 +3390,13 @@ extern "C" const char* ivl_scope_clocking_decl_property_name(
       return net->net_->clocking_decl_property_name(cb_idx, prop_idx);
 }
 
+extern "C" unsigned ivl_scope_clocking_property_decl_index(
+      ivl_scope_t net, unsigned cb_idx, unsigned prop_idx)
+{
+      assert(net && net->net_);
+      return net->net_->clocking_decl_property_decl_index(cb_idx, prop_idx);
+}
+
 extern "C" unsigned ivl_scope_clocking_decl_sequence_count(
       ivl_scope_t net, unsigned cb_idx)
 {

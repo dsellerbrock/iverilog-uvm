@@ -1519,6 +1519,8 @@ class NetScope : public Definitions, public Attrib {
 		  && formal_idx < property_decl_formal_types_[idx].size()
 		  ? property_decl_formal_types_[idx][formal_idx] : 0; }
       unsigned property_decl_count() const
+	{ return property_decl_direct_count_; }
+      unsigned property_decl_total_count() const
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
 	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
@@ -1581,6 +1583,14 @@ class NetScope : public Definitions, public Attrib {
 	{ return cb_idx < clocking_decls_.size()
 			&& prop_idx < clocking_decls_[cb_idx].property_decls.size()
 		  ? clocking_decls_[cb_idx].property_decls[prop_idx].str() : 0; }
+      unsigned clocking_decl_property_decl_index(unsigned cb_idx,
+							 unsigned prop_idx) const
+	{ return cb_idx < clocking_property_decl_indices_.size()
+			&& prop_idx < clocking_property_decl_indices_[cb_idx].size()
+		  ? clocking_property_decl_indices_[cb_idx][prop_idx] : 0; }
+      int property_decl_clocking_owner(unsigned idx) const
+	{ return idx < property_decl_clocking_owner_.size()
+		  ? property_decl_clocking_owner_[idx] : -1; }
       unsigned clocking_decl_sequence_count(unsigned cb_idx) const
 	{ return cb_idx < clocking_decls_.size()
 		  ? clocking_decls_[cb_idx].sequence_decls.size() : 0; }
@@ -2442,6 +2452,9 @@ class NetScope : public Definitions, public Attrib {
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
       std::vector<perm_string> property_decls_;
+      unsigned property_decl_direct_count_ = 0;
+      std::vector<int> property_decl_clocking_owner_;
+      std::vector<std::vector<unsigned> > clocking_property_decl_indices_;
       std::vector<std::vector<perm_string> > property_decl_formals_;
       std::vector<std::vector<ivl_type_t> > property_decl_formal_types_;
       std::vector<std::vector<int> > property_decl_formal_kinds_;

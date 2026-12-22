@@ -1444,9 +1444,9 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
       }
 	/* Declared defaults of ordinary property formals (16.8, 37.49/37.51).
 	   Translated here, once all scopes and signals exist. */
-      if (net && net->property_decl_count() != 0) {
+      if (net && net->property_decl_total_count() != 0) {
 	std::vector<std::vector<ivl_expr_t> >*list = nullptr;
-	for (unsigned idx = 0; idx < net->property_decl_count(); idx += 1) {
+	for (unsigned idx = 0; idx < net->property_decl_total_count(); idx += 1) {
 	      unsigned nformal = net->property_decl_formal_count(idx);
 	      for (unsigned formal = 0; formal < nformal; formal += 1) {
 		    NetExpr*tmp = const_cast<NetScope*>(net)
@@ -1454,7 +1454,7 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 		    if (!tmp) continue;
 		    if (!list) {
 			  list = new std::vector<std::vector<ivl_expr_t> >;
-			  list->resize(net->property_decl_count());
+			  list->resize(net->property_decl_total_count());
 		    }
 		    if ((*list)[idx].size() < nformal)
 			  (*list)[idx].resize(nformal, 0);
@@ -1592,17 +1592,17 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
       }
 	/* Event-expression defaults of property and sequence formals
 	   (IEEE 1800-2017 16.8/37.49/37.51, 2023 16.8/37.51/37.53). */
-	if (net && net->property_decl_count() != 0) {
-	    typedef std::vector<std::vector<ivl_clocking_event_term_s> > terms_by_formal_t;
-	    std::vector<terms_by_formal_t>*all = 0;
-	    for (unsigned idx = 0; idx < net->property_decl_count(); idx += 1) {
+	      if (net && net->property_decl_total_count() != 0) {
+    typedef std::vector<std::vector<ivl_clocking_event_term_s> > terms_by_formal_t;
+    std::vector<terms_by_formal_t>*all = 0;
+    for (unsigned idx = 0; idx < net->property_decl_total_count(); idx += 1) {
 		  unsigned nformal = net->property_decl_formal_count(idx);
 		  for (unsigned formal = 0; formal < nformal; formal += 1) {
 			unsigned nterm = net->property_decl_formal_event_term_count(idx, formal);
 			if (!nterm) continue;
 			if (!all) {
 			      all = new std::vector<terms_by_formal_t>(
-				    net->property_decl_count());
+				    net->property_decl_total_count());
 			}
 			if ((*all)[idx].size() < nformal)
 			      (*all)[idx].resize(nformal);

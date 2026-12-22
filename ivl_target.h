@@ -2345,6 +2345,9 @@ extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
 extern unsigned        ivl_scope_clocking_decl_property_count(ivl_scope_t net,
 							  unsigned cb_idx);
 extern const char*     ivl_scope_clocking_decl_property_name(ivl_scope_t net,
+							unsigned cb_idx,
+							unsigned prop_idx);
+extern unsigned        ivl_scope_clocking_property_decl_index(ivl_scope_t net,
 							 unsigned cb_idx,
 							 unsigned prop_idx);
 extern unsigned        ivl_scope_clocking_decl_sequence_count(ivl_scope_t net,

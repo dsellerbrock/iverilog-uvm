@@ -114,6 +114,9 @@ class Module : public PScopeExtra, public PNamedItem {
 	    std::map<perm_string,PExpr*>decl_assigns;
 	    std::map<perm_string,PLet*>lets;
 	    std::vector<perm_string> property_decl_names;
+	    std::vector<std::vector<perm_string> > property_decl_formals;
+	    std::vector<std::vector<sva_property_formal_type_t> >
+		  property_decl_formal_types;
 	    std::vector<perm_string> sequence_decl_names;
 	    pform_clocking_skew_t default_in, default_out;
 	    bool default_in_set = false, default_out_set = false;

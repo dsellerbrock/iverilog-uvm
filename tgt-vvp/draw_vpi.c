@@ -1793,6 +1793,63 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	      free(text);
 	}
       }
+      for (idx = 0; idx < ivl_scope_clocking_decl_count(scope); idx += 1) {
+	unsigned nprop = ivl_scope_clocking_decl_property_count(scope, idx);
+	for (unsigned prop = 0; prop < nprop; prop += 1) {
+	      unsigned decl_idx =
+		    ivl_scope_clocking_property_decl_index(scope, idx, prop);
+	      unsigned nformal =
+		    ivl_scope_property_decl_formal_count(scope, decl_idx);
+	      for (pdx = 0; pdx < nformal; pdx += 1) {
+		char*evcond = draw_vpi_formal_event_(scope, 1, decl_idx,
+						     pdx);
+		if (evcond) {
+		      fprintf(vvp_out,
+			      "QP_%p_%u .vpi_clocking_property_formal_event %u, %s;\n",
+			      scope, decl_idx, pdx, evcond);
+		      free(evcond);
+		      continue;
+		}
+		ivl_expr_t def = ivl_scope_property_decl_formal_default_expr(
+		      scope, decl_idx, pdx);
+		if (!def) continue;
+		char*text = 0;
+		if (ivl_expr_type(def) == IVL_EX_EVENT) {
+		      char buffer[64];
+		      snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(def));
+		      text = strdup(buffer);
+		} else if (ivl_expr_type(def) == IVL_EX_SEQUENCE) {
+		      ivl_scope_t decl_scope = ivl_expr_sequence_scope(def);
+		      unsigned seq_idx = ivl_expr_sequence_index(def);
+		      fprintf(vvp_out,
+			      "QI_%p_%u_%u .vpi_clocking_seq_inst Q_%p_%u;\n",
+			      scope, decl_idx, pdx, decl_scope, seq_idx);
+		      char buffer[96];
+		      snprintf(buffer, sizeof buffer, "QI_%p_%u_%u",
+			       scope, decl_idx, pdx);
+		      text = strdup(buffer);
+		} else if (ivl_expr_type(def) == IVL_EX_PROPERTY_REF) {
+		      ivl_scope_t decl_scope = ivl_expr_property_ref_scope(def);
+		      unsigned ref_idx = ivl_expr_property_ref_index(def);
+		      fprintf(vvp_out,
+			      "QP_%p_%u_%u .vpi_clocking_prop_inst QP_%p_%u;\n",
+			      scope, decl_idx, pdx, decl_scope, ref_idx);
+		      char buffer[96];
+		      snprintf(buffer, sizeof buffer, "QP_%p_%u_%u",
+			       scope, decl_idx, pdx);
+		      text = strdup(buffer);
+		} else {
+		      text = draw_formal_expr_(def);
+		}
+		if (text) {
+		      fprintf(vvp_out,
+			      "QP_%p_%u .vpi_clocking_property_formal_expr %u, %s;\n",
+			      scope, decl_idx, pdx, text);
+		      free(text);
+		}
+	      }
+	}
+      }
 	/* The actual of each connected port (vpiHighConn, IEEE 1800-2023
 	   37.14). vvp finds the port's own signal, its vpiLowConn, by name. */
       for (idx = 0; idx < nports; idx += 1) {

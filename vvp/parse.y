@@ -184,6 +184,10 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_CLOCKING_PROPS
 %token K_VPI_CLOCKING_EVENT
 %token K_VPI_CLOCKING_PROPERTY_DECL
+%token K_VPI_CLOCKING_PROPERTY_FORMAL_EXPR
+%token K_VPI_CLOCKING_PROPERTY_FORMAL_EVENT
+%token K_VPI_CLOCKING_PROP_INST
+%token K_VPI_CLOCKING_SEQ_INST
 %token K_VPI_CLOCKING_IO_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
@@ -1408,6 +1412,16 @@ statement
 		{ compile_clocking_event($2, $4); }
 	|         K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
 		{ compile_clocking_property_decl($2); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
+		{ compile_clocking_property_decl_label($1, $3); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_FORMAL_EXPR T_NUMBER argument_opt ';'
+		{ compile_clocking_property_formal_expr($1, $3, $4.argc, $4.argv); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_FORMAL_EVENT T_NUMBER ',' T_SYMBOL ';'
+		{ compile_clocking_property_formal_event($1, $3, $5); }
+	|         T_LABEL K_VPI_CLOCKING_PROP_INST T_SYMBOL ';'
+		{ compile_clocking_prop_inst($1, $3); }
+	|         T_LABEL K_VPI_CLOCKING_SEQ_INST T_SYMBOL ';'
+		{ compile_clocking_seq_inst($1, $3); }
 	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
 		{ compile_clocking_io_decl($2, $3, $4); }
 
