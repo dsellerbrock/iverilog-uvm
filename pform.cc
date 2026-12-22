@@ -21,6 +21,7 @@
 # include "config.h"
 
 # include  <algorithm>
+# include  <initializer_list>
 # include  <cstdarg>
 # include  "compiler.h"
 # include  "pform.h"
@@ -17247,6 +17248,88 @@ struct pform_procedural_sampling_context_t {
       std::string error;
 };
 
+/* Global past is evaluated in the reader using independently sampled leaves
+   (16.5.1). A source expression may itself contain sampled select indices. */
+enum class global_past_mode { history, source, current };
+struct global_past_context_t {
+      const struct vlltype&loc;
+      LexicalScope*reader_scope;
+      unsigned inst;
+      unsigned&index;
+      std::vector<Statement*>&init;
+      std::vector<Statement*>&capture;
+      global_past_mode mode;
+};
+static global_past_context_t* global_past_context_ = nullptr;
+
+static bool pform_ident_is_automatic_(LexicalScope*, const PEIdent*);
+
+static PECallFunction* global_past_call_(const char*name, const LineInfo&loc,
+					std::initializer_list<PExpr*>operands)
+{
+      std::list<named_pexpr_t> args;
+      for (PExpr*operand : operands) {
+	    named_pexpr_t arg;
+	    arg.parm = operand;
+	    args.push_back(arg);
+      }
+      auto*call = new PECallFunction(lex_strings.make(name), args);
+      call->set_line(loc);
+      return call;
+}
+
+static PExpr* global_past_leaf_(PExpr*leaf, PExpr*source)
+{
+      if (!source) return nullptr;
+      global_past_context_t&ctx = *global_past_context_;
+      PExpr*type = sva_clone_expr_(leaf);
+      PExpr*initial = sva_clone_expr_(leaf);
+      if (!type || !initial) {
+	    delete type;
+	    delete initial;
+	    delete source;
+	    return nullptr;
+      }
+      perm_string key = sva_make_reg_(ctx.loc, ctx.inst, "gclk_leaf",
+				     ctx.index++, false, false, nullptr, false);
+      auto make_task = [&](const char*name, PExpr*value) {
+	    std::list<named_pexpr_t> args(2);
+	    args.front().parm = sva_id_(ctx.loc, key);
+	    args.back().parm = value;
+	    auto*task = new PCallTask(lex_strings.make(name), args);
+	    task->set_line(*leaf);
+	    return task;
+      };
+      ctx.init.push_back(make_task("$ivl_global_past_seed",
+	    global_past_call_("$ivl_global_past_default", *leaf, {initial})));
+      ctx.capture.push_back(make_task("$ivl_global_past_capture", source));
+      return global_past_call_("$ivl_global_past_read", *leaf,
+			       {type, sva_id_(ctx.loc, key)});
+}
+
+static bool global_past_sequence_matched_(const pform_scoped_name_t&path)
+{
+      if (path.package || path.name.size() != 2
+	  || path.name.back().name != perm_string::literal("matched"))
+	    return false;
+      perm_string name = path.name.front().name;
+      for (LexicalScope*scope = global_past_context_->reader_scope;
+	   dynamic_cast<PBlock*>(scope) || dynamic_cast<PTaskFunc*>(scope);
+	   scope = scope->parent_scope())
+	    if (sva_scope_declares_name_(scope, name)) return false;
+      return sva_in_scope_(sva_module_sequences, name)
+	  || sva_in_scope_(sva_param_sequences, name)
+	  || sva_in_scope_(sva_property_shaped_sequences, name);
+}
+
+static void global_past_matched_error_(const LineInfo&loc)
+{
+      cerr << loc.get_fileline() << ": error: sequence matched is not allowed "
+	   << "in a past sampled value function (IEEE 1800-2017/2023 16.9.3)."
+	   << endl;
+      error_count += 1;
+}
+
 /* The variables used in the event control of the checker always_ff
    procedure being lowered (17.5): they are read live, not sampled. */
 static const std::set<perm_string>* checker_ff_event_names_ = nullptr;
@@ -17523,6 +17606,25 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	}
 
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    if (global_past_context_) {
+		  global_past_context_t&ctx = *global_past_context_;
+		  if (global_past_sequence_matched_(id->path())) {
+			global_past_matched_error_(*id);
+			return nullptr;
+		  }
+		  if (pform_ident_is_automatic_(ctx.reader_scope, id)) {
+			if (ctx.mode == global_past_mode::source) return nullptr;
+			return sva_clone_expr_(id);
+		  }
+		  if (ctx.mode == global_past_mode::history
+		      && !pform_sva_ident_base_is_constant_(id)) {
+			ctx.mode = global_past_mode::source;
+			PExpr*source = sva_wrap_preponed_(id, sampled, live_operands,
+							unsampled_locals);
+			ctx.mode = global_past_mode::history;
+			return global_past_leaf_(id, source);
+		  }
+	    }
 	    NetScope*lookup = id->path().lookup_scope;
 	    const Module*source_module = lookup
 		  ? sva_scope_module_(sva_net_lexical_scope_(lookup))
@@ -17768,7 +17870,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 is subtler: retain the constant base and sample only expressions
 		 inside its selects. Sampling the aggregate parameter is both
 		 meaningless and illegal for an unpacked array. */
-	    if (pform_sva_ident_base_is_constant_(id) || checker_free_name_(id)) {
+	    if (pform_sva_ident_base_is_constant_(id)
+		|| (!global_past_context_ && checker_free_name_(id))) {
 		  pform_name_t path = id->path().name;
 		  if (!sva_wrap_name_indices_(id->path().name, path, sampled,
 					      live_operands, unsampled_locals))
@@ -17811,7 +17914,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 carries a select; elaboration lowers a select as the select
 		 of the sampled whole signal. A package- or hierarchy-
 		 qualified name stays a live read. */
-	    if ((!lookup && id->path().package) || id->path().name.empty()) {
+	    if ((!lookup && id->path().package && !global_past_context_)
+		|| id->path().name.empty()) {
 		  live_operands += 1;
 		  return cp;
 	    }
@@ -17844,7 +17948,9 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    a0.parm = cp;
 	    parms.push_back(a0);
 	    PECallFunction*smp = new PECallFunction(
-		  lex_strings.make("$ivl_clocking_sample"), parms);
+		  lex_strings.make(!global_past_context_ ? "$ivl_clocking_sample"
+		    : global_past_context_->mode == global_past_mode::current
+		    ? "$ivl_global_past_current" : "$ivl_global_past_source"), parms);
 	    smp->set_line(*e);
 	    sva_note_sampled_name_(sampled, std::move(key), id, std::move(base));
 	    return smp;
@@ -18119,6 +18225,53 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	   history captures preponed values too, which is what 16.9.3
 	   requires. */
       if (PECallFunction*cf = dynamic_cast<PECallFunction*>(e)) {
+	    if (global_past_context_) {
+		  bool is_let = false;
+		  std::unique_ptr<PExpr>expanded(sva_expand_sampled_let_(cf, is_let));
+		  if (is_let) {
+			static unsigned depth = 0;
+			if (!expanded || depth == 64) return nullptr;
+			++depth;
+			PExpr*result = sva_wrap_preponed_(expanded.get(), sampled,
+							live_operands, unsampled_locals);
+			--depth;
+			return result;
+		  }
+		  if (global_past_sequence_matched_(cf->path())) {
+			global_past_matched_error_(*cf);
+			return nullptr;
+		  }
+		  /* The call spelling of the event's triggered method. Resolve
+		     its event type in elaboration, as for the property spelling.
+		     Keep ordinary event-array indices in the Preponed sample. */
+		  if (!cf->receiver_expr() && cf->path().size() > 1
+		      && cf->get_parms().empty()
+		      && cf->path().back().name == perm_string::literal("triggered")) {
+			global_past_context_t&ctx = *global_past_context_;
+			const auto mode = ctx.mode;
+			if (mode == global_past_mode::history)
+			      ctx.mode = global_past_mode::source;
+			pform_name_t path = cf->path().name;
+			const bool ok = sva_wrap_name_indices_(cf->path().name, path,
+			      sampled, live_operands, unsampled_locals);
+			ctx.mode = mode;
+			if (!ok) return nullptr;
+			const std::list<named_pexpr_t> args;
+			auto*copy = cf->path().package
+			      ? new PECallFunction(cf->path().package, path, args)
+			      : new PECallFunction(path, args);
+			copy->set_line(*cf);
+			copy->set_lexical_pos(cf->lexical_pos());
+			copy->set_lookup_scope(cf->path().lookup_scope);
+			copy->set_sva_lookup_scope(cf->path().sva_lookup_scope);
+			if (mode == global_past_mode::current)
+			      return copy;
+			PExpr*source = global_past_call_("$ivl_global_past_source",
+						       *cf, {copy});
+			return mode == global_past_mode::source
+			      ? source : global_past_leaf_(cf, source);
+		  }
+	    }
 	      /* A whole fixed unpacked array is not a scalar function
 		 argument, but $stable/$changed are well-defined over its value.
 		 Lower to per-element sampled functions: all words must be
@@ -25671,6 +25824,87 @@ static void pform_make_sampled_history_process_(
       }
 }
 
+/* A global tick marks which time slot to capture. Each reader reconstructs
+   the operand from samples strictly older than that reader's time slot. */
+static void pform_bind_global_past_(const struct vlltype&loc, PECallFunction*cf,
+				   PEventStatement*clock, LexicalScope*reader_scope)
+{
+      unsigned index = 0;
+      std::vector<Statement*> capture, init;
+      sva_sampled_names_t sampled;
+      unsigned live_operands = 0;
+      global_past_context_t ctx {loc, reader_scope, sva_gensym_counter++, index,
+				 init, capture, global_past_mode::history};
+      pform_procedural_sampling_context_t procedural;
+      procedural.event = clock;
+      pform_procedural_sampling_context_guard_t scope_guard(&procedural);
+      global_past_context_t*outer = global_past_context_;
+      global_past_context_ = &ctx;
+      PExpr*operand = cf->get_parms()[0].parm;
+      const unsigned errors = error_count;
+      PExpr*past = nullptr;
+      if (pform_past_automatic_bit_select_(reader_scope, cf)) {
+	    const auto*id = static_cast<const PEIdent*>(operand);
+	    pform_name_t path = id->path().name;
+	    index_component_t select = path.front().index.front();
+	    path.front().index.clear();
+	    PEIdent base(path, id->lexical_pos());
+	    base.set_line(*id);
+	    PExpr*value = sva_wrap_preponed_(&base, sampled, live_operands);
+	    select.msb = sva_clone_expr_(select.msb);
+	    if (select.lsb) select.lsb = select.msb;
+	    if (value && select.msb) {
+		  past = new PEPostSelect(value, select);
+		  FILE_NAME(past, loc);
+	    }
+      } else {
+	    past = sva_wrap_preponed_(operand, sampled, live_operands);
+      }
+      perm_string name = peek_tail_name(cf->path().name);
+      PExpr*now = nullptr;
+      if (past && name != "$past") {
+	    ctx.mode = global_past_mode::current;
+	    now = sva_wrap_preponed_(operand, sampled, live_operands);
+      }
+      global_past_context_ = outer;
+      if (!past || (name != "$past" && !now) || live_operands
+	  || !procedural.error.empty()) {
+	    if (errors == error_count) {
+		  cerr << loc << ": sorry: cannot lower global past operand with "
+		       << "the required sampling rules (IEEE 1800-2017/2023 16.5.1)";
+		  if (!procedural.error.empty()) cerr << ": " << procedural.error;
+		  cerr << "." << endl;
+		  error_count += 1;
+	    }
+	    return;
+      }
+
+      PExpr*result = past;
+      if (name == "$past") {
+	    result = global_past_call_("$ivl_global_past_value", *cf, {past});
+      } else if (name == "$rose" || name == "$fell") {
+	    const int target = name == "$rose" ? 1 : 0;
+	    auto compare_lsb = [&](PExpr*value, char op) {
+		  auto*lsb = new PEBinary('&', value, sva_bit_(loc, 1));
+		  FILE_NAME(lsb, loc);
+		  auto*compare = new PEBComp(op, lsb, sva_bit_(loc, target));
+		  FILE_NAME(compare, loc);
+		  return compare;
+	    };
+	    result = new PEBLogic('a', compare_lsb(now, 'E'), compare_lsb(past, 'N'));
+      } else if (now) {
+	    result = new PEBComp(name == "$stable" ? 'E' : 'N', now, past);
+      }
+      FILE_NAME(result, loc);
+      cf->set_sampled_subst(result);
+      pform_enable_procedural_sampled_history_(loc, sampled, init);
+	/* Even a constant/current-only operand requires a visible global
+	   clocking declaration. The empty sampler still elaborates its clock. */
+      pform_generated_verification_scope_t generated;
+      pform_make_sampled_history_process_(loc, clock->event_expressions(),
+					  capture, init);
+}
+
 /* M9-SV/R14: an EXPLICIT clocking event, written as the last argument
    of the call. It outranks both the enclosing event control and the
    default clocking (IEEE 1800-2017 16.9.3, and 16.14.6's order), so it
@@ -25744,6 +25978,25 @@ static void pform_bind_sampled_call_impl_(const struct vlltype&loc,
 	   an automatic function scope, where the sampler state would not
 	   survive between invocations. */
       sva_hoist_out_of_block_t sva_scope_guard(!pending.current_roots.empty());
+
+      const auto&events = ev->event_expressions();
+      const auto*clock = events.front()
+	    ? dynamic_cast<const PECallFunction*>(events.front()->expr()) : nullptr;
+      const auto&args = cf->get_parms();
+      if (events.size() == 1 && clock && !clock->path().package
+	  && clock->path().name.size() == 1
+	  && peek_tail_name(clock->path().name) == "$global_clock"
+	  && !args.empty() && args.front().parm) {
+	    long depth = 1;
+	    if ((args.size() < 2 || !args[1].parm
+		 || (dynamic_cast<const PENumber*>(args[1].parm)
+		     && pform_sva_const_long(args[1].parm, depth) && depth == 1))
+		&& std::all_of(args.begin() + std::min<size_t>(args.size(), 2), args.end(),
+			       [](const named_pexpr_t&arg) { return !arg.parm; })) {
+		  pform_bind_global_past_(loc, cf, ev, sva_scope_guard.saved);
+		  return;
+	    }
+      }
 
       unsigned inst = sva_gensym_counter++;
       unsigned hist_idx = 0;

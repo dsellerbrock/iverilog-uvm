@@ -188,6 +188,11 @@ extern void schedule_generic(vvp_gen_event_t obj, vvp_time64_t delay,
 			     bool sync_flag, bool ro_flag =true,
 			     bool delete_obj_when_done =false);
 
+/* Queue an owned simulator-only capture in the current read-only region. */
+extern void schedule_postponed_capture(vvp_gen_event_t obj);
+/* Wake expression observers when a stored global tick becomes eligible. */
+extern void global_past_time_advance();
+
 /* Queue passive work after every final procedure has completed. This is the
  * end-of-simulation Postponed drain used by final-deferred assertions that are
  * evaluated from inside a final procedure. */

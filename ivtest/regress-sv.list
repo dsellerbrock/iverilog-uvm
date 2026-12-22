@@ -7694,3 +7694,9 @@ issue4543_checker_negative_2017 CE,-g2017,-s,issue4543_checker_negative ivltests
 issue4543_checker_negative_2023 CE,-g2023,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
 issue3411_wildcard_fixed_bins normal,-g2017 ivltests gold=issue3411_wildcard_fixed_bins.gold
 issue3411_wildcard_fixed_bins_2023 normal,-g2023 ivltests gold=issue3411_wildcard_fixed_bins.gold
+
+# Global past history for Postponed operands (IEEE 1800 16.5.1, 16.9.4).
+gclk_postponed_history_2017 normal,-g2017,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
+gclk_postponed_history_2023 normal,-g2023,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
+gclk_postponed_matched_fail_2017 CE,-g2017 ivltests gold=gclk_postponed_matched_fail.gold
+gclk_postponed_matched_fail_2023 CE,-g2023 ivltests gold=gclk_postponed_matched_fail.gold

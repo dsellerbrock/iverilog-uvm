@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "gclk_postponed_matched_fail.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "gclk_postponed_matched_fail"
+}

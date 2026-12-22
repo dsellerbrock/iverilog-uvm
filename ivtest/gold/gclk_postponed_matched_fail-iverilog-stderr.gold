@@ -1,0 +1,1 @@
+ivltests/gclk_postponed_matched_fail.sv:7: error: sequence matched is not allowed in a past sampled value function (IEEE 1800-2017/2023 16.9.3).

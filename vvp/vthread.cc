@@ -29897,6 +29897,182 @@ bool of_HIST_ON(vthread_t, vvp_code_t cp)
       return true;
 }
 
+/* The signal operand is an identity allocated per elaborated leaf. There
+   is no signal write: history owns the sampled values, including vectors
+   wider than a word. The most recent value and its predecessor suffice
+   for both between-tick readers and readers on the tick itself. */
+template <typename T> struct global_past_history_t {
+      T latest;
+      T previous;
+      vvp_time64_t tick = 0;
+      bool sampled = false;
+};
+
+template <typename T>
+static std::map<vvp_net_t*, global_past_history_t<T>>& global_past_history_()
+{
+      static std::map<vvp_net_t*, global_past_history_t<T>> history;
+      return history;
+}
+
+template <typename T>
+static std::vector<std::pair<vvp_net_t*, const global_past_history_t<T>*>>&
+global_past_observed_()
+{
+      static std::vector<std::pair<vvp_net_t*, const global_past_history_t<T>*>> pending;
+      return pending;
+}
+
+template <typename T>
+static bool global_past_equal_(const T&left, const T&right)
+{
+      return left == right;
+}
+
+static bool global_past_equal_(const vvp_vector4_t&left, const vvp_vector4_t&right)
+{
+      return left.eeq(right);
+}
+
+template <typename T> static void global_past_notify_()
+{
+      auto&pending = global_past_observed_<T>();
+      for (const auto&entry : pending) {
+	    const auto&samples = *entry.second;
+	    if (global_past_equal_(samples.latest, samples.previous)) continue;
+	    // The identity signal only carries sensitivity. Its transition
+	    // happens as time advances, when the history value becomes visible.
+	    vvp_vector4_t old;
+	    vvp_fil_signal_value(entry.first->fil)->vec4_value(old);
+	    vvp_vector4_t pulse(1, old.value(0) == BIT4_1 ? BIT4_0 : BIT4_1);
+	    vvp_send_vec4(vvp_net_ptr_t(entry.first, 0), pulse, nullptr);
+      }
+      pending.clear();
+}
+
+void global_past_time_advance()
+{
+      global_past_notify_<vvp_vector4_t>();
+      global_past_notify_<double>();
+      global_past_notify_<std::string>();
+}
+
+static bool global_past_bytecode_error_(vthread_t thr)
+{
+      cerr << thr->get_fileline() << "vvp: invalid global past capture or read." << endl;
+      vpip_set_return_value(1);
+      schedule_finish(0);
+      return false;
+}
+
+template <typename T>
+static bool global_past_store_(vthread_t thr, vvp_code_t cp, T value)
+{
+	/* The compiler allocates one scalar variable per leaf as its identity. */
+      if (!cp->net || !dynamic_cast<vvp_wire_vec4*>(cp->net->fil))
+	    return global_past_bytecode_error_(thr);
+      auto&history = global_past_history_<T>();
+      if (cp->bit_idx[0] == 1) {
+	    auto seed = history.emplace(cp->net, global_past_history_t<T>());
+	    if (!seed.second) return global_past_bytecode_error_(thr);
+	    seed.first->second.latest = std::move(value);
+	    return true;
+      }
+      auto entry = history.find(cp->net);
+      if (entry == history.end()) return global_past_bytecode_error_(thr);
+      auto&samples = entry->second;
+      const vvp_time64_t now = schedule_simtime();
+      if (!samples.sampled || samples.tick != now) {
+	    samples.previous = std::move(samples.latest);
+	    samples.tick = now;
+	    samples.sampled = true;
+	    if (cp->net->out_.ptr())
+		  global_past_observed_<T>().emplace_back(cp->net, &samples);
+      }
+      samples.latest = std::move(value);
+      return true;
+}
+
+template <typename T>
+static const T* global_past_load_(vvp_code_t cp)
+{
+      const auto&history = global_past_history_<T>();
+      auto entry = history.find(cp->net);
+      if (entry == history.end()) return nullptr;
+      const auto&samples = entry->second;
+      if (samples.sampled && samples.tick >= schedule_simtime())
+	    return &samples.previous;
+      return &samples.latest;
+}
+
+bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
+      return global_past_store_(thr, cp, thr->pop_vec4());
+}
+
+bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->real_stack_size()) return global_past_bytecode_error_(thr);
+      return global_past_store_(thr, cp, thr->pop_real());
+}
+
+bool of_GLOBAL_PAST_STORE_STR(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->str_stack_size()) return global_past_bytecode_error_(thr);
+      return global_past_store_(thr, cp, thr->pop_str());
+}
+
+bool of_GLOBAL_PAST_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      const auto*value = global_past_load_<vvp_vector4_t>(cp);
+      if (!value) return global_past_bytecode_error_(thr);
+      thr->push_vec4(*value);
+      return true;
+}
+
+bool of_GLOBAL_PAST_LOAD_REAL(vthread_t thr, vvp_code_t cp)
+{
+      const auto*value = global_past_load_<double>(cp);
+      if (!value) return global_past_bytecode_error_(thr);
+      thr->push_real(*value);
+      return true;
+}
+
+bool of_GLOBAL_PAST_LOAD_STR(vthread_t thr, vvp_code_t cp)
+{
+      const auto*value = global_past_load_<std::string>(cp);
+      if (!value) return global_past_bytecode_error_(thr);
+      thr->push_str(*value);
+      return true;
+}
+
+class global_past_capture_event final : public vvp_gen_event_s {
+    public:
+      global_past_capture_event(vvp_code_t code, __vpiScope*scope)
+	: code_(code), scope_(scope) { }
+
+      void run_run() override
+      {
+	    assert(schedule_at_rosync());
+	    vthread_t capture = vthread_new_(code_, scope_, false);
+	    capture->is_scheduled = 1;
+	    vthread_run(capture);
+      }
+
+    private:
+      vvp_code_t code_;
+      __vpiScope*scope_;
+};
+
+bool of_GLOBAL_PAST_DEFER(vthread_t thr, vvp_code_t cp)
+{
+      if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
+      schedule_postponed_capture(new global_past_capture_event(cp->cptr,
+							       thr->parent_scope));
+      return true;
+}
+
 /* %load/preponed/obj <var-label> */
 bool of_LOAD_PREPONED_OBJ(vthread_t thr, vvp_code_t cp)
 {

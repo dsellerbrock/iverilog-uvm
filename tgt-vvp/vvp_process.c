@@ -7269,9 +7269,116 @@ static void draw_mailbox_untyped_store_(ivl_statement_t net, int is_peek)
 	      is_peek, sgn, two_state);
 }
 
+enum global_past_source_flags {
+      GLOBAL_PAST_POSTPONED = 1,
+      GLOBAL_PAST_EFFECTFUL = 2
+};
+
+/* Read-only capture recipes may read storage and evaluate selects. They
+ * cannot call user code or a VPI function while the scheduler is read-only. */
+static unsigned global_past_source_flags_(ivl_expr_t expr)
+{
+      unsigned flags = 0;
+      unsigned idx;
+      if (!expr) return 0;
+      switch (ivl_expr_type(expr)) {
+      case IVL_EX_SFUNC: {
+	    const char*name = ivl_expr_name(expr);
+	    if (strcmp(name, "$ivl_global_past_postponed") == 0)
+		  flags = GLOBAL_PAST_POSTPONED;
+	    else if (strcmp(name, "$ivl_clocking_sample") != 0
+		     && strcmp(name, "$ivl_event_method$triggered") != 0
+		     && strcmp(name, "$ivl_event_method$triggered_arr") != 0
+		     && strcmp(name, "$ivl_class_event_method$triggered") != 0)
+		  flags = GLOBAL_PAST_EFFECTFUL;
+	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
+	    return flags;
+      }
+      case IVL_EX_SIGNAL:
+      case IVL_EX_UNARY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr));
+      case IVL_EX_BINARY:
+      case IVL_EX_SELECT:
+      case IVL_EX_PROPERTY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr))
+		 | global_past_source_flags_(ivl_expr_oper2(expr));
+      case IVL_EX_TERNARY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr))
+		 | global_past_source_flags_(ivl_expr_oper2(expr))
+		 | global_past_source_flags_(ivl_expr_oper3(expr));
+      case IVL_EX_CONCAT:
+	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
+	    return flags;
+      case IVL_EX_EVENT:
+      case IVL_EX_NULL:
+      case IVL_EX_NUMBER:
+      case IVL_EX_REALNUM:
+      case IVL_EX_STRING:
+      case IVL_EX_ULONG:
+	    return 0;
+      default:
+	    return GLOBAL_PAST_EFFECTFUL;
+      }
+}
+
+static int show_global_past_capture_(ivl_statement_t stmt, int seed)
+{
+      ivl_expr_t key = ivl_stmt_parm(stmt, 0);
+      ivl_expr_t source = ivl_stmt_parm(stmt, 1);
+      if (!key || ivl_expr_type(key) != IVL_EX_SIGNAL || !source)
+	    return 1;  /* Elaboration already reported the invalid operand. */
+
+      unsigned flags = seed ? 0 : global_past_source_flags_(source);
+      unsigned label = 0;
+      int deferred = (flags & GLOBAL_PAST_POSTPONED) != 0;
+      if (deferred) {
+	    if (flags & GLOBAL_PAST_EFFECTFUL) {
+		  fprintf(stderr, "%s:%u: sorry: global past capture would call "
+			  "effectful code in Postponed.\n", ivl_stmt_file(stmt),
+			  ivl_stmt_lineno(stmt));
+		  return 1;
+	    }
+	    label = transient_id++;
+	    fprintf(vvp_out, "    %%global/past/defer GP_%u;\n", label);
+	    fprintf(vvp_out, "    %%jmp GP_end_%u;\nGP_%u ;\n", label, label);
+      }
+
+      const char*kind;
+      switch (ivl_expr_value(source)) {
+      case IVL_VT_BOOL:
+      case IVL_VT_LOGIC:
+	    draw_eval_vec4(source);
+	    kind = "vec4";
+	    break;
+      case IVL_VT_REAL:
+	    draw_eval_real(source);
+	    kind = "real";
+	    break;
+      case IVL_VT_STRING:
+	    draw_eval_string(source);
+	    kind = "str";
+	    break;
+      default:
+	    fprintf(stderr, "%s:%u: sorry: unsupported type for global past "
+		    "history.\n", ivl_stmt_file(stmt), ivl_stmt_lineno(stmt));
+	    return 1;
+      }
+      fprintf(vvp_out, "    %%global/past/store/%s v%p_0, %d;\n",
+	      kind, ivl_expr_signal(key), seed);
+      if (deferred) fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
+      return 0;
+}
+
 static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 {
       const char*stmt_name = ivl_stmt_name(net);
+
+      if (strcmp(stmt_name, "$ivl_global_past_capture") == 0)
+	    return show_global_past_capture_(net, 0);
+      if (strcmp(stmt_name, "$ivl_global_past_seed") == 0)
+	    return show_global_past_capture_(net, 1);
 
       if (strcmp(stmt_name, "$ivl_register_immediate_assertion") == 0)
 	    return show_immediate_assertion_register_(net, sscope);

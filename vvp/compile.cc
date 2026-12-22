@@ -520,6 +520,13 @@ static const struct opcode_table_s opcode_table[] = {
       { "%free/rs_lane", of_FREE_RS_LANE, 2, {OA_VPI_PTR, OA_BIT1, OA_NONE} },
       { "%function/deferred/check", of_FUNCTION_DEFERRED_CHECK, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%get_randstate", of_GET_RANDSTATE, 0,{OA_NONE, OA_NONE, OA_NONE} },
+      { "%global/past/defer", of_GLOBAL_PAST_DEFER, 1,{OA_CODE_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/real", of_GLOBAL_PAST_LOAD_REAL, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/str", of_GLOBAL_PAST_LOAD_STR, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/vec4", of_GLOBAL_PAST_LOAD_VEC4, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/store/real", of_GLOBAL_PAST_STORE_REAL, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
+      { "%global/past/store/str", of_GLOBAL_PAST_STORE_STR, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
+      { "%global/past/store/vec4", of_GLOBAL_PAST_STORE_VEC4, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
       { "%hist/on", of_HIST_ON, 1, {OA_FUNC_PTR, OA_NONE,    OA_NONE} },
       { "%hist/on/av", of_HIST_ON_AV, 1, {OA_ARR_PTR, OA_NONE,  OA_NONE} },
       { "%inside/arr", of_INSIDE_ARR, 1, {OA_FUNC_PTR, OA_NONE, OA_NONE} },
@@ -3830,6 +3837,14 @@ void compile_code(char*label, char*mnem, comp_operands_t opa)
 		  }
 		  if (opa->argv[idx].numb > UINT32_MAX) {
 			yyerror("numeric operand out of range");
+			compile_errors += 1;
+			break;
+		  }
+		  if ((op->opcode == of_GLOBAL_PAST_STORE_REAL
+		       || op->opcode == of_GLOBAL_PAST_STORE_STR
+		       || op->opcode == of_GLOBAL_PAST_STORE_VEC4)
+		      && opa->argv[idx].numb > 1) {
+			yyerror("global past store requires a zero or one seed flag");
 			compile_errors += 1;
 			break;
 		  }

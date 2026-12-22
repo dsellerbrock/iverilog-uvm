@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "gclk_postponed_history_2023.v",
+  "iverilog-args": ["-g2023", "-s", "gclk_postponed_history_test"],
+  "gold": "gclk_postponed_history"
+}

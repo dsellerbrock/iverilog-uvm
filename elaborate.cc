@@ -5324,6 +5324,13 @@ static bool expr_has_user_function_call_(const NetExpr*expr)
       return any_expr_child_(expr, expr_has_user_function_call_);
 }
 
+static bool expr_has_global_past_read_(const NetExpr*expr)
+{
+      const auto*call = dynamic_cast<const NetESFunc*>(expr);
+      return (call && strcmp(call->name(), "$ivl_global_past_read") == 0)
+	  || any_expr_child_(expr, expr_has_global_past_read_);
+}
+
 static bool expr_has_function_call_(const NetExpr*expr)
 {
       return dynamic_cast<const NetEUFunc*>(expr)
@@ -6365,7 +6372,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
       }
 
       bool call_rhs = use_contassign_rhs_evaluator_(des, lval)
-	    && expr_has_user_function_call_(rval_expr);
+	    && (expr_has_user_function_call_(rval_expr)
+		|| expr_has_global_past_read_(rval_expr));
       unsigned errors_before_rhs = des->errors;
       NetNet*rval = call_rhs
 	    ? elaborate_contassign_call_rhs_(des, scope, lval, rval_expr)
