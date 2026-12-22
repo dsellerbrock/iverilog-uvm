@@ -43685,10 +43685,16 @@ static PESvaActual* sva_whole_property_actual_(
       if (!chain || chain->size() != 1) return nullptr;
       const sva_seq_step_t&step = chain->front();
       auto*actual = dynamic_cast<PESvaActual*>(step.expr);
-      return actual && actual->syntax() == PESvaActual::PROPERTY
-	  && sva_step_is_single_boolean_(step) && step.items.empty()
-	  && !step.explicit_sequence
-	  && !step.delay_lo_expr && !step.delay_hi_expr ? actual : nullptr;
+      if (!actual || !sva_step_is_single_boolean_(step) || !step.items.empty()
+	  || step.explicit_sequence || step.delay_lo_expr || step.delay_hi_expr)
+	return nullptr;
+      const auto*payload = actual->payload();
+      if (actual->syntax() == PESvaActual::PROPERTY) return actual;
+      if (payload && (payload->clk_evt || payload->seq_clk_evt
+		      || payload->mc_prefix
+		      || (payload->mc_more && !payload->mc_more->empty())))
+	return actual;
+      return nullptr;
 }
 
 /* A shared sequence/property AND or OR becomes a property operator if
@@ -43870,8 +43876,375 @@ static bool sva_check_property_formal_position_(
       return true;
 }
 
+static bool sva_splice_clocked_implication_actuals_(
+      const struct vlltype&loc, sva_property_t*&p)
+{
+      if (!p || (p->op_type != 1 && p->op_type != 2) || p->pa || p->pb
+          || p->tree || p->ante_tree || p->seq_clk_evt || p->mc_prefix
+          || (p->mc_more && !p->mc_more->empty()) || !p->antecedent)
+            return true;
+      auto*steps = p->antecedent;
+      for (size_t i = 0 ; i < steps->size() ; i += 1) {
+            sva_seq_step_t&step = (*steps)[i];
+            auto*actual = dynamic_cast<PESvaActual*>(step.expr);
+            if (!actual || actual->syntax() != PESvaActual::SEQUENCE
+                || !actual->payload()) continue;
+            bool leading = actual->payload()->clk_evt != nullptr;
+            bool internal = actual->payload()->seq_clk_evt
+                  || actual->payload()->mc_prefix
+                  || (actual->payload()->mc_more && !actual->payload()->mc_more->empty());
+            if (!leading && !internal) continue;
+            sva_property_t*payload = actual->take_property();
+            if (!sva_step_is_single_boolean_(step) || !step.items.empty()
+                || step.rep_lo_expr || step.rep_hi_expr
+                || payload->pa || payload->pb || payload->tree
+                || payload->ante_tree || payload->antecedent
+                || payload->op_type != 0) {
+                  cerr << loc << ": sorry: cannot substitute a clocked temporal "
+                       << "actual in this implication."
+                       << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            if (step.delay_lo_expr || step.delay_hi_expr) {
+                  cerr << loc << ": sorry: cannot combine a symbolic delay with a "
+                       << "clocked sequence actual." << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            auto combine_front_delay = [&](sva_seq_step_t&first) -> bool {
+                  if (step.delay_lo == 0 && step.delay_hi == 0) return true;
+                  if (first.delay_lo_expr || first.delay_hi_expr
+                      || first.delay_lo != 0 || first.delay_hi != 0) {
+                        cerr << loc << ": sorry: cannot combine the leading delays "
+                             << "of a clocked sequence actual and its formal reference."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  first.delay_lo = step.delay_lo;
+                  first.delay_hi = step.delay_hi;
+                  return true;
+            };
+            if (leading) {
+                  if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                    payload->clk_evt)) {
+                        cerr << loc << ": error: a clocked sequence actual has an "
+                             << "incompatible leading clock." << endl;
+                        error_count += 1;
+                  }
+                  if (!p->clk_evt) {
+                        p->clk_evt = payload->clk_evt;
+                        payload->clk_evt = nullptr;
+                  } else {
+                        sva_destroy_sequence_clock_(payload->clk_evt);
+                        payload->clk_evt = nullptr;
+                  }
+            }
+            if (!leading && internal) {
+                  if (!payload->mc_prefix || payload->mc_prefix->empty()) {
+                        cerr << loc << ": sorry: a clock-changing sequence actual "
+                             << "without a leading prefix is not supported here."
+                             << endl;
+                        error_count += 1;
+                        pform_sva_destroy_property(payload);
+                        return false;
+                  }
+                  if (!combine_front_delay(payload->mc_prefix->front())) {
+                        pform_sva_destroy_property(payload);
+                        return false;
+                  }
+                  std::vector<sva_seq_step_t>*prefix = nullptr;
+                  if (i > 0) {
+                        prefix = new std::vector<sva_seq_step_t>;
+                        prefix->reserve(i + payload->mc_prefix->size());
+                        for (size_t k = 0 ; k < i ; k += 1)
+                              prefix->push_back((*steps)[k]);
+                        prefix->insert(prefix->end(), payload->mc_prefix->begin(),
+                                       payload->mc_prefix->end());
+                        delete payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin(), steps->begin() + i + 1);
+                  } else {
+                        prefix = payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin());
+                  }
+                  std::vector<sva_seq_step_t>*suffix = nullptr;
+                  long boundary = 0;
+                  if (!steps->empty()) {
+                        sva_seq_step_t&first = (*steps)[0];
+                        if (first.delay_lo_expr || first.delay_hi_expr
+                            || first.delay_lo < 0 || first.delay_hi < 0
+                            || first.delay_lo != first.delay_hi) {
+                              cerr << loc << ": sorry: a clock-flow continuation "
+                                   << "after a sequence actual needs one fixed cycle "
+                                   << "delay." << endl;
+                              error_count += 1;
+                              pform_sva_destroy_sequence(prefix);
+                              pform_sva_destroy_sequence(steps);
+                              p->antecedent = nullptr;
+                              pform_sva_destroy_property(payload);
+                              return false;
+                        }
+                        boundary = first.delay_lo;
+                        first.delay_lo = first.delay_hi = 0;
+                        suffix = steps;
+                        p->antecedent = nullptr;
+                  } else {
+                        pform_sva_destroy_sequence(steps);
+                        p->antecedent = nullptr;
+                  }
+                  std::vector<sva_seq_step_t>*cons = p->seq;
+                  p->seq = nullptr;
+                  p->antecedent = prefix;
+                  p->seq_clk_evt = payload->seq_clk_evt;
+                  payload->seq_clk_evt = nullptr;
+                  p->mc_boundary = payload->mc_boundary;
+                  p->seq = payload->seq;
+                  payload->seq = nullptr;
+                  p->mc_more = payload->mc_more;
+                  payload->mc_more = nullptr;
+                  if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+                  if (suffix && !suffix->empty()) {
+                        sva_mc_seg_t seg;
+                        seg.boundary = boundary;
+                        seg.clk_evt = nullptr;
+                        seg.chain = suffix;
+                        seg.inherit_property_clock = true;
+                        p->mc_more->push_back(seg);
+                  } else {
+                        delete suffix;
+                  }
+                  p->mc_antecedent_domains = 1 + p->mc_more->size();
+                  sva_mc_seg_t con;
+                  con.boundary = (p->op_type == 2) ? 1 : 0;
+                  con.clk_evt = nullptr;
+                  con.chain = cons;
+                  con.inherit_property_clock = true;
+                  p->mc_more->push_back(con);
+                  if (leading) {
+                        if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                        payload->clk_evt)) {
+                              cerr << loc << ": error: a clocked sequence actual has "
+                                   << "an incompatible leading clock." << endl;
+                              error_count += 1;
+                        }
+                        if (!p->clk_evt) {
+                              p->clk_evt = payload->clk_evt;
+                              payload->clk_evt = nullptr;
+                        } else {
+                              sva_destroy_sequence_clock_(payload->clk_evt);
+                              payload->clk_evt = nullptr;
+                        }
+                  }
+                  pform_sva_destroy_property(payload);
+                  return true;
+            }
+            if (!payload->seq || payload->seq->empty()) {
+                  cerr << loc << ": sorry: empty clocked sequence actual." << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            if (!combine_front_delay(payload->seq->front())) {
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            std::vector<sva_seq_step_t>*replacement = payload->seq;
+            payload->seq = nullptr;
+            delete actual;
+            steps->erase(steps->begin() + i);
+            steps->insert(steps->begin() + i, replacement->begin(), replacement->end());
+            delete replacement;
+            pform_sva_destroy_property(payload);
+            return true;
+      }
+      return true;
+}
+
 /* The clone owns each carrier. A whole operand can take its property
    directly; a sequence-only position must keep the sequence grammar. */
+/* Splice a clocked or clock-changing sequence actual into the enclosing
+   sequence chain. A leading clock becomes the property's leading clock;
+   an internal clock change keeps the actual's prefix on the enclosing
+   clock and records an inherited-clock segment for the continuation. */
+static bool sva_splice_clocked_actuals_(const struct vlltype&loc,
+                                        sva_property_t*&p)
+{
+      if (!p || p->op_type != 0 || p->tree || p->ante_tree
+          || p->antecedent || p->seq_clk_evt || p->mc_prefix
+          || (p->mc_more && !p->mc_more->empty()) || !p->seq)
+            return true;
+      auto*steps = p->seq;
+      for (size_t i = 0 ; i < steps->size() ; i += 1) {
+            sva_seq_step_t&step = (*steps)[i];
+            auto*actual = dynamic_cast<PESvaActual*>(step.expr);
+            if (!actual || actual->syntax() != PESvaActual::SEQUENCE
+                || !actual->payload()) continue;
+            bool leading = actual->payload()->clk_evt != nullptr;
+            bool internal = actual->payload()->seq_clk_evt
+                  || actual->payload()->mc_prefix
+                  || (actual->payload()->mc_more && !actual->payload()->mc_more->empty());
+            if (!leading && !internal) continue;
+            sva_property_t*payload = actual->take_property();
+            if (!sva_step_is_single_boolean_(step) || !step.items.empty()
+                || step.rep_kind || step.rep_tail || step.grouped_repeat || step.fm
+                || step.rep_lo_expr || step.rep_hi_expr || payload->pa || payload->pb
+                || payload->tree || payload->ante_tree || payload->antecedent
+                || payload->op_type != 0) {
+                  cerr << loc << ": sorry: cannot substitute a clocked temporal "
+                       << "actual in this sequence composition." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            if (step.delay_lo_expr || step.delay_hi_expr) {
+                  cerr << loc << ": sorry: cannot combine a symbolic delay with a "
+                       << "clocked sequence actual." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            auto combine_front_delay = [&](sva_seq_step_t&first) -> bool {
+                  if (step.delay_lo == 0 && step.delay_hi == 0) return true;
+                  if (first.delay_lo_expr || first.delay_hi_expr
+                      || first.delay_lo != 0 || first.delay_hi != 0) {
+                        cerr << loc << ": sorry: cannot combine the leading delays "
+                             << "of a clocked sequence actual and its formal reference."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  first.delay_lo = step.delay_lo;
+                  first.delay_hi = step.delay_hi;
+                  return true;
+            };
+            if (!leading && internal) {
+                  if (!payload->mc_prefix || payload->mc_prefix->empty()) {
+                        cerr << loc << ": sorry: a clock-changing sequence actual "
+                             << "without a leading prefix is not supported here."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  if (!combine_front_delay(payload->mc_prefix->front()))
+                        return false;
+                  std::vector<sva_seq_step_t>*prefix = nullptr;
+                  if (i > 0) {
+                        prefix = new std::vector<sva_seq_step_t>;
+                        prefix->reserve(i + payload->mc_prefix->size());
+                        for (size_t k = 0 ; k < i ; k += 1)
+                              prefix->push_back((*steps)[k]);
+                        prefix->insert(prefix->end(), payload->mc_prefix->begin(),
+                                       payload->mc_prefix->end());
+                        delete payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin(), steps->begin() + i + 1);
+                  } else {
+                        prefix = payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin());
+                  }
+                  std::vector<sva_seq_step_t>*suffix = nullptr;
+                  long boundary = 0;
+                  if (!steps->empty()) {
+                        sva_seq_step_t&first = (*steps)[0];
+                        if (first.delay_lo_expr || first.delay_hi_expr
+                            || first.delay_lo < 0 || first.delay_hi < 0
+                            || first.delay_lo != first.delay_hi) {
+                              cerr << loc << ": sorry: a clock-flow continuation "
+                                   << "after a sequence actual needs one fixed cycle "
+                                   << "delay." << endl;
+                              error_count += 1;
+                              pform_sva_destroy_sequence(prefix);
+                              pform_sva_destroy_sequence(steps);
+                              p->seq = nullptr;
+                              pform_sva_destroy_property(payload);
+                              return false;
+                        }
+                        boundary = first.delay_lo;
+                        first.delay_lo = first.delay_hi = 0;
+                        suffix = steps;
+                        p->seq = nullptr;
+                  } else {
+                        pform_sva_destroy_sequence(steps);
+                        p->seq = nullptr;
+                  }
+                  p->mc_prefix = prefix;
+                  p->seq_clk_evt = payload->seq_clk_evt;
+                  payload->seq_clk_evt = nullptr;
+                  p->mc_boundary = payload->mc_boundary;
+                  p->seq = payload->seq;
+                  payload->seq = nullptr;
+                  p->mc_more = payload->mc_more;
+                  payload->mc_more = nullptr;
+                  if (suffix && !suffix->empty()) {
+                        if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+                        sva_mc_seg_t seg;
+                        seg.boundary = boundary;
+                        seg.clk_evt = nullptr;
+                        seg.chain = suffix;
+                        seg.inherit_property_clock = true;
+                        p->mc_more->push_back(seg);
+                  } else {
+                        delete suffix;
+                  }
+                  if (leading) {
+                        if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                        payload->clk_evt)) {
+                              cerr << loc << ": error: a clocked sequence actual has "
+                                   << "an incompatible leading clock." << endl;
+                              error_count += 1;
+                        }
+                        if (!p->clk_evt) {
+                              p->clk_evt = payload->clk_evt;
+                              payload->clk_evt = nullptr;
+                        } else {
+                              sva_destroy_sequence_clock_(payload->clk_evt);
+                              payload->clk_evt = nullptr;
+                        }
+                  }
+                  pform_sva_destroy_property(payload);
+                  return true;
+            }
+            if (!payload->seq || payload->seq->empty()) {
+                  cerr << loc << ": sorry: empty clocked sequence actual." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            if (!combine_front_delay(payload->seq->front())) return false;
+            std::vector<sva_seq_step_t>*replacement = payload->seq;
+            payload->seq = nullptr;
+            if (leading) {
+                  if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                    payload->clk_evt)) {
+                        cerr << loc << ": error: a clocked sequence actual has an "
+                             << "incompatible leading clock." << endl;
+                        error_count += 1;
+                  }
+                  if (!p->clk_evt) {
+                        p->clk_evt = payload->clk_evt;
+                        payload->clk_evt = nullptr;
+                  } else {
+                        sva_destroy_sequence_clock_(payload->clk_evt);
+                        payload->clk_evt = nullptr;
+                  }
+            }
+            delete actual;
+            steps->erase(steps->begin() + i);
+            steps->insert(steps->begin() + i, replacement->begin(), replacement->end());
+            delete replacement;
+            pform_sva_destroy_property(payload);
+            return true;
+      }
+      return true;
+}
+
 static bool sva_materialize_property_actuals_(const struct vlltype&loc,
 					      sva_property_t*&p,
 					      bool property_position = true)
@@ -43883,6 +44256,8 @@ static bool sva_materialize_property_actuals_(const struct vlltype&loc,
 	    return sva_materialize_property_actuals_(loc, p->pa, !implication)
 		  && sva_materialize_property_actuals_(loc, p->pb);
       }
+      if (!sva_splice_clocked_implication_actuals_(loc, p)) return false;
+      if (!sva_splice_clocked_actuals_(loc, p)) return false;
       const bool tree_implication = (op == 1 || op == 2)
 	    && !p->seq_clk_evt && !p->mc_prefix && p->mc_boundary == -1
 	    && !p->forbidden_consequent;
@@ -49784,6 +50159,15 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 					  cf->get_parms(), inferred_clock, caller_locals,
 					  prop->local_input_actual_names);
 			      if (owns_inferred_clock) delete inferred_clock;
+			      if (inst && !fatal && prop->clk_evt && inst->clk_evt
+				  && !sva_event_controls_identical_(prop->clk_evt, inst->clk_evt)) {
+				    cerr << loc << ": error: property `" << nm
+					 << "' has an incompatible semantic leading clock after "
+					 << "substitution (IEEE 1800-2017/2023 16.16)." << endl;
+				    error_count += 1;
+				    pform_sva_destroy_property(inst);
+				    inst = nullptr;
+			      }
 			      if (inst) {
 				    if (!inst->clk_evt) {
 					  inst->clk_evt = prop->clk_evt;

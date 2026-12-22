@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3980_clocked_actual.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3980_clocked_actual"],
+  "gold": "issue3980_clocked_actual"
+}

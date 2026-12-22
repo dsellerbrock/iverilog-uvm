@@ -1,0 +1,1 @@
+./ivltests/issue3980_leading_conflict.sv:6: error: property `p' has an incompatible semantic leading clock after substitution (IEEE 1800-2017/2023 16.16).

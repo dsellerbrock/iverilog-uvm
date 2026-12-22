@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue3980_leading_conflict.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3980_leading_conflict"],
+  "gold": "issue3980_leading_conflict"
+}

@@ -15073,6 +15073,17 @@ assertion_actual
   : event_actual
   | sva_sequence_actual
   | sva_property_actual
+  | event_control property_expr
+      { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
+        $$ = pform_sva_property_actual_arg(@$, p); }
+  | sva_multiclock_seq
+      { $$ = pform_sva_property_actual_arg(@$, $1); }
+  | '(' event_control sva_seq_expr ')'
+      { sva_property_t*p = new sva_property_t;
+        p->seq = $3;
+        p->clk_evt = $2;
+        p->grouped_clock = true;
+        $$ = pform_sva_property_actual_arg(@$, p); }
   ;
 
 argument
