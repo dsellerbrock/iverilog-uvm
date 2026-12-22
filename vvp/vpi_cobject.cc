@@ -716,6 +716,7 @@ vpiHandle __vpiCobjectVar::vpi_handle(int code)
       switch (code) {
 	  case vpiTypespec:
 	    if (virtual_interface_) return interface_typespec_;
+	    if (typespec_) return typespec_;
 	    if (const class_type*defn = get_declared_class_type_(fun)) {
 		  if (!defn->is_struct_type() && !defn->is_union_type())
 			return vpip_declared_class_typespec(defn);

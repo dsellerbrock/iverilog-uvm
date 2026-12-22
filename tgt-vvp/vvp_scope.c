@@ -943,11 +943,14 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 	    break;
       }
 
-	/* Only a packed type has a type string. A class also has properties,
-	   and one can hold a handle of its own type: treating it as a struct
-	   would recurse without end. */
+	/* A packed type, or an object-backed unpacked struct/union, has a type
+	   string. A class also has properties, and one can hold a handle of its
+	   own type: treating it as a struct would recurse without end. */
+      bool unpacked_aggregate = ivl_type_base(type) == IVL_VT_NO_TYPE
+				&& ivl_type_properties(type) > 0;
       if (ivl_type_base(type) != IVL_VT_LOGIC
-	  && ivl_type_base(type) != IVL_VT_BOOL)
+	  && ivl_type_base(type) != IVL_VT_BOOL
+	  && !unpacked_aggregate)
 	    return 0;
 
 	/* N<name>: the typedef name (37.25 detail 1). */
@@ -969,8 +972,14 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
       if (nmembers > 0) {
 	    int idx;
 	    unsigned width = 0;
-	    if (ivl_type_is_tagged_union(type)) return 0;
-	    vartype_put_(buf, ivl_type_is_union(type) ? "U{" : "S{");
+	    const char*open = "S{";
+	    if (ivl_type_is_tagged_union(type))
+		  open = unpacked_aggregate ? "t{" : "G{";
+	    else if (ivl_type_is_union(type))
+		  open = unpacked_aggregate ? "u{" : "U{";
+	    else if (unpacked_aggregate)
+		  open = "s{";
+	    vartype_put_(buf, open);
 	    for (idx = 0 ; idx < nmembers ; idx += 1) {
 		  const char*name = ivl_type_prop_name(type, idx);
 		  const char*cp;
@@ -1090,6 +1099,7 @@ void emit_vartypes(void)
 	         (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
 	          ivl_signal_data_type(sig) == IVL_VT_QUEUE) && type_width > 0) ||
 	        type_width == ivl_signal_width(sig) ||
+	        (ivl_signal_data_type(sig) == IVL_VT_NO_TYPE && type_width > 0) ||
 	        (packed_aggregate && ivl_signal_dimensions(sig) == 0 &&
 	         ivl_signal_packed_dimensions(sig) > 1 && type_width > 0 &&
 	         ivl_signal_width(sig) % type_width == 0))
@@ -1626,6 +1636,7 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 			  vvp_mangle_name(ivl_signal_basename(sig)),
 			  var_type,
 			  ivl_signal_local(sig)? " Local signal" : "");
+		  note_signal_vartype(sig, "_0");
 	    } else {
 		  fprintf(vvp_out, "v%p_0 .var/%s %s\"%s\";%s\n", sig,
 		      var_kind,

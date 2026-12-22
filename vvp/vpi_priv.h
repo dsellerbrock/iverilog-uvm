@@ -1764,11 +1764,13 @@ class __vpiCobjectVar : public __vpiBaseVar {
       unsigned get_source_file_idx() const { return source_file_idx_; }
       bool has_source_loc() const { return has_source_location_; }
       void set_interface_typespec(vpiHandle type) { interface_typespec_ = type; }
+      void set_typespec(vpiHandle type) { typespec_ = type; }
 
     private:
       bool virtual_interface_;
       bool virtual_interface_modport_;
       vpiHandle interface_typespec_ = nullptr;
+      vpiHandle typespec_ = nullptr;
       unsigned source_file_idx_ = 0;
       unsigned source_lineno_ = 0;
       bool has_source_location_ = false;

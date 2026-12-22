@@ -426,7 +426,9 @@ static bool array_typespec_dimensions_(vpiHandle spec,
 }
 
 struct __vpiStructTypespec : public __vpiHandle {
-      explicit __vpiStructTypespec(int code) : code_(code) { }
+      explicit __vpiStructTypespec(int code, bool packed = true,
+                                   bool tagged = false)
+      : code_(code), packed_(packed), tagged_(tagged) { }
       int get_type_code(void) const override { return code_; }
       char* vpi_get_str(int code) override
       { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
@@ -434,7 +436,8 @@ struct __vpiStructTypespec : public __vpiHandle {
       {
 	    switch (code) {
 		case vpiSize: return width;
-		case vpiPacked: return 1;
+		case vpiPacked: return packed_ ? 1 : 0;
+		case vpiTagged: return tagged_ ? 1 : 0;
 		default: return 0;
 	    }
       }
@@ -453,6 +456,8 @@ struct __vpiStructTypespec : public __vpiHandle {
       const char*typedef_name = 0;
     private:
       int code_;
+      bool packed_ = true;
+      bool tagged_ = false;
 };
 
 /* A typedef alias (37.25 detail 1): its own name, vpiTypedefAlias to the
@@ -748,12 +753,19 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		return node;
 	  }
 	  case 'S':
-	  case 'U': {
-		bool is_union = *cp == 'U';
+	  case 'U':
+	  case 's':
+	  case 'u':
+	  case 't':
+	  case 'G': {
+		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't' || *cp == 'G';
+		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G';
+		bool tagged = *cp == 't' || *cp == 'G';
 		if (cp[1] != '{') return 0;
 		cp += 2;
 		__vpiStructTypespec*spec = new __vpiStructTypespec(
-		      is_union ? vpiUnionTypespec : vpiStructTypespec);
+		      is_union ? vpiUnionTypespec : vpiStructTypespec,
+		      packed, tagged);
 		while (*cp && *cp != '}') {
 		      __vpiTypespecMember*member = new __vpiTypespecMember;
 		      size_t len = strspn(cp,
@@ -820,8 +832,20 @@ class vartype_resolv_t : public resolv_list_s {
 	        const char*cp = text_;
     unsigned width = 0;
     bool missing = false;
-    vpiHandle spec = (sig || array || darray)
+    vpiHandle spec = (sig || array || darray || cobject)
 		  ? parse_vartype(cp, width, missing) : 0;
+    if (cobject) {
+	      const int kind = spec ? spec->get_type_code() : 0;
+	      if (!spec || *cp || missing ||
+	          (kind != vpiStructTypespec && kind != vpiUnionTypespec)) {
+		    if (missing && !message_flag) return false;
+		    yyerror("invalid .vartype metadata");
+		    compile_errors += 1;
+		    return true;
+	      }
+	      cobject->set_typespec(spec);
+	      return true;
+    }
     /* A net array can be declared before the drivers of its word nets.
      * Those words attach during link cleanup, so defer width checks until
      * the first word exists instead of calling get_word_size() on an
