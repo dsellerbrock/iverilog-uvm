@@ -1931,7 +1931,9 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 			      NetScope*elem = elems[eidx];
 			      if (!elem) continue;
 			      if (elem->port_highconns.size() != ports.size())
-				    elem->port_highconns.assign(ports.size(), nullptr);
+				    elem->port_highconns.resize(ports.size(), nullptr);
+			      if (elem->port_highconns[idx])
+				    continue;
 			      if (broadcast) {
 				    elem->port_highconns[idx] = elaborate_for_vpi(
 					  des, this, actuals[idx]);

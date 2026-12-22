@@ -8300,8 +8300,12 @@ vpiHandle vpiPortInfo::vpi_handle(int code)
 
       switch (code) {
 
-	  case vpiHighConn:
-	    return high_argc_ ? high_argv_[high_argc_-1] : 0;
+	  case vpiHighConn: {
+	    vpiHandle high = high_argc_ ? high_argv_[high_argc_-1] : 0;
+	    if (vpiHandle word = vpip_array_word_handle(high))
+		  return word;
+	    return high;
+	  }
 
 	  case vpiLowConn:
 	    return low_conn_();

@@ -8949,7 +8949,7 @@ static NetNet* read_instance_array_input_word_(
 static bool elaborate_instance_array_input_(
       Design*des, NetScope*scope, const vector<NetNet*>&formals, PExpr*expr,
       perm_string port_name, bool implicit,
-      const NetScope::instance_dims_t&instance_dims)
+      const NetScope::instance_dims_t&instance_dims, unsigned port_idx)
 {
       const auto&first_dims = formals.front()->unpacked_dims();
       fixed_array_port_actual_t view;
@@ -9064,6 +9064,7 @@ static bool elaborate_instance_array_input_(
 
       unsigned long instance_base = 0;
       for (NetNet*formal : formals) {
+	    NetNet*port_formal = formal;
 	    if (formal->type() == NetNet::REG)
 		  formal->type(NetNet::UNRESOLVED_WIRE);
 	    if (formal->net_delay_driver())
@@ -9075,6 +9076,22 @@ static bool elaborate_instance_array_input_(
 			formal->unpacked_dims(), ordinal);
 		  unsigned long src = unpacked_array_ltr_word_(
 			actual_dims, instance_base + ordinal);
+		      // A fixed unpacked word mapped to a scalar formal is that
+		      // element port's VPI high connection (IEEE 1800-2023
+		      // 23.3.3.5, 37.14 detail 3). Keep the canonical array word
+		      // so VVP resolves it to the real element.
+		  if (!port_formal->unpacked_dimensions()
+		      && !view.base_expr && !view.slice_base_expr) {
+			NetScope*elem_scope = port_formal->scope();
+			if (elem_scope->port_highconns.size() <= port_idx)
+			      elem_scope->port_highconns.resize(port_idx + 1, nullptr);
+			if (!elem_scope->port_highconns[port_idx]) {
+			      NetESignal*high = new NetESignal(actual,
+				    new NetEConst(verinum((uint64_t)src, 32u)));
+			      high->set_line(*expr);
+			      elem_scope->port_highconns[port_idx] = high;
+			}
+		  }
 		  Link*source;
 		  if (invalid_word) {
 			source = &invalid_word->pin(0);
@@ -10867,7 +10884,7 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	    if (ptype == NetNet::PINPUT && is_array() && mport.size() == 1
 		&& elaborate_instance_array_input_(des, elab_scope_inst[0], prts,
 						    pins[idx], port_name,
-						    pins_implicit[idx], instance_dims))
+						    pins_implicit[idx], instance_dims, idx))
 		  continue;
 
 	    if (gn_system_verilog() && ptype == NetNet::POUTPUT && mport.size() == 1
@@ -10952,6 +10969,20 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	                              connect(tran->pin(0), actual->pin(word));
 	                              connect(tran->pin(1), formal->pin(0));
 	                        }
+                            // The mapped word is this element port's VPI
+                            // high connection (IEEE 1800-2023 23.3.3.5,
+                            // 37.14 detail 3). Keep the canonical array
+                            // word so VVP resolves it to the real element.
+                        NetScope*elem_scope = formal->scope();
+                        if (elem_scope->port_highconns.size()
+                            < rmod->port_count())
+                              elem_scope->port_highconns.resize(
+                                    rmod->port_count(), nullptr);
+                        NetESignal*high = new NetESignal(actual,
+                              new NetEConst(verinum(
+                                    (uint64_t)word, 32u)));
+                        high->set_line(*this);
+                        elem_scope->port_highconns[idx] = high;
 	                  }
 	                  instance_array_actual = true;
 	            }
