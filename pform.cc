@@ -577,6 +577,9 @@ static std::list<PGate*>* sva_checker_output_gates_ = nullptr;
 static Design* sva_checker_design_ = nullptr;
 static const std::map<perm_string,const PEEvent*>* sva_checker_event_actuals_ = nullptr;
 static const NetScope* sva_checker_event_actual_scope_ = nullptr;
+static const std::map<perm_string,const NetScope*>* sva_checker_event_actual_scopes_ = nullptr;
+static const std::map<const NetNet*,PExpr*>* sva_checker_input_actuals_ = nullptr;
+static const NetScope* sva_checker_input_actual_scope_ = nullptr;
 static bool sva_checker_sampling_failed_ = false;
 
 LexicalScope* pform_peek_scope(void)
@@ -26274,8 +26277,27 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
 		      || !symbol_search(l, sva_checker_design_, const_cast<NetScope*>(ls),
 					l->path(), l->lexical_pos(), &lr)
 		      || !symbol_search(r, sva_checker_design_, const_cast<NetScope*>(rs),
-					r->path(), r->lexical_pos(), &rr)
-		      || lr.net != rr.net || lr.eve != rr.eve || lr.par_val != rr.par_val)
+					r->path(), r->lexical_pos(), &rr))
+			return false;
+		  if (sva_checker_input_actuals_ && lr.net) {
+			auto it = sva_checker_input_actuals_->find(lr.net);
+			if (it != sva_checker_input_actuals_->end()
+			    && it->second && it->second != left)
+			  return sva_clock_term_bindings_match_(it->second, right,
+								 lhs_scope, rhs_scope,
+								 sva_checker_input_actual_scope_,
+								 rhs_lookup);
+		  }
+		  if (sva_checker_input_actuals_ && rr.net) {
+			auto it = sva_checker_input_actuals_->find(rr.net);
+			if (it != sva_checker_input_actuals_->end()
+			    && it->second && it->second != right)
+			  return sva_clock_term_bindings_match_(left, it->second,
+								 lhs_scope, rhs_scope,
+								 lhs_lookup,
+								 sva_checker_input_actual_scope_);
+		  }
+		  if (lr.net != rr.net || lr.eve != rr.eve || lr.par_val != rr.par_val)
 			return false;
 	    } else if (!lp.empty() && !l->path().package
 		&& sva_clock_ident_scope_(l, lhs_scope)
@@ -26315,11 +26337,25 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
 						     lhs_scope, rhs_scope,
 						     lhs_lookup, rhs_lookup);
       }
+      if (const PETernary*l = dynamic_cast<const PETernary*>(left)) {
+	    const PETernary*r = dynamic_cast<const PETernary*>(right);
+	    return r && sva_clock_term_bindings_match_(l->get_cond(), r->get_cond(),
+						       lhs_scope, rhs_scope,
+						       lhs_lookup, rhs_lookup)
+		  && sva_clock_term_bindings_match_(l->get_true(), r->get_true(),
+						    lhs_scope, rhs_scope,
+						    lhs_lookup, rhs_lookup)
+		  && sva_clock_term_bindings_match_(l->get_false(), r->get_false(),
+						    lhs_scope, rhs_scope,
+						    lhs_lookup, rhs_lookup);
+      }
       for (const LexicalScope*start : {lhs_scope, rhs_scope})
 	    for (const LexicalScope*scope = start;
 		 scope && !dynamic_cast<const Module*>(scope); scope = scope->parent_scope())
 		  for (const auto&symbol : scope->local_symbols)
 			if (left->refs_name(symbol.first)) return false;
+      if (lhs_scope != rhs_scope) return false;
+      if (lhs_lookup && rhs_lookup && lhs_lookup != rhs_lookup) return false;
       return true;
 }
 
@@ -26353,11 +26389,18 @@ static bool sva_checker_clock_event_actual_match_(
       PEEvent::edge_t effective = formal->type() != PEEvent::ANYEDGE
 	    ? formal->type() : ce[0]->type();
       if (effective != ae[0]->type()) return false;
+      const NetScope*actual_scope = sva_checker_event_actual_scope_;
+      if (sva_checker_event_actual_scopes_) {
+	    auto sit = sva_checker_event_actual_scopes_->find(
+		id->path().name.front().name);
+	    if (sit != sva_checker_event_actual_scopes_->end())
+	      actual_scope = sit->second;
+      }
       if (!sva_clock_expr_spelling_match_(formal->expr(), ae[0]->expr()))
 	    return false;
       if (!sva_clock_term_bindings_match_(formal->expr(), ae[0]->expr(),
 					  lexical_scope, lexical_scope,
-					  sva_checker_event_actual_scope_, nullptr))
+					  actual_scope, nullptr))
 	    return false;
       const PExpr*expect_cond = ce[0]->condition()
 	    ? ce[0]->condition() : formal->condition();
@@ -26368,7 +26411,9 @@ static bool sva_checker_clock_event_actual_match_(
       if (!sva_clock_expr_spelling_match_(expect_cond, ae[0]->condition()))
 	    return false;
       return sva_clock_term_bindings_match_(expect_cond, ae[0]->condition(),
-					    lexical_scope, lexical_scope);
+					    lexical_scope, lexical_scope,
+					    ce[0]->condition() ? nullptr : actual_scope,
+					    nullptr);
 }
 
 static bool sva_sequence_clocks_match_(const PEventStatement*left,
@@ -44228,25 +44273,30 @@ static bool sva_adopt_checker_actual_clocks_(const struct vlltype&loc,
 {
       if (!prop) return true;
       PEventStatement*effective = prop->clk_evt ? prop->clk_evt : clock;
+      PEventStatement*sequence_clock = prop->seq_clk_evt
+	    ? prop->seq_clk_evt : effective;
       if (!sva_adopt_checker_actual_clocks_chain_(loc, prop->mc_prefix, effective,
 						  event_actuals)
 	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->antecedent, effective,
 						    event_actuals)
-	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->seq, effective,
+	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->seq, sequence_clock,
 						     event_actuals)
 	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->ante_tree, effective,
 						    event_actuals)
-	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->tree, effective,
+	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->tree, sequence_clock,
 						    event_actuals))
 	    return false;
       if (prop->mc_more)
-	    for (const sva_mc_seg_t&segment : *prop->mc_more)
+	    for (const sva_mc_seg_t&segment : *prop->mc_more) {
+		  PEventStatement*segment_clock = segment.inherit_property_clock
+			? effective : (segment.clk_evt ? segment.clk_evt : effective);
 		  if (!sva_adopt_checker_actual_clocks_chain_(loc, segment.chain,
-								 effective, event_actuals))
+							      segment_clock, event_actuals))
 			return false;
+	    }
       return sva_adopt_checker_actual_clocks_(loc, prop->pa, effective,
 					      event_actuals)
-	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, effective,
+	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, sequence_clock,
 					      event_actuals);
 }
 
@@ -48533,15 +48583,18 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		NetScope*scope, NetScope*caller, NetScope*actual_scope, PExpr*actual,
 		const sva_checker_sequence_template_t&item,
 		const std::map<perm_string,PExpr*>*subst,
-		const std::map<perm_string,const PEEvent*>*event_actuals)
+		const std::map<perm_string,const PEEvent*>*event_actuals,
+		const std::map<perm_string,const NetScope*>*event_actual_scopes)
 {
       const unsigned parse_before = error_count;
       const unsigned elab_before = des->errors;
       const auto*saved_event_actuals = sva_checker_event_actuals_;
       const NetScope*saved_event_actual_scope = sva_checker_event_actual_scope_;
+      const auto*saved_event_actual_scopes = sva_checker_event_actual_scopes_;
       if (subst) {
 	    sva_checker_event_actuals_ = event_actuals;
 	    sva_checker_event_actual_scope_ = caller;
+	    sva_checker_event_actual_scopes_ = event_actual_scopes;
       }
       sva_checker_fragment_t fragment(item.scope);
       {
@@ -48576,16 +48629,20 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		  if (ok && subst) {
 			if (!prop->clk_evt) {
 			      const PEventStatement*clock = nullptr;
+			      NetScope*clock_scope = caller;
 			      if (const Module*owner = sva_default_clocking_owner_(item.scope)) {
 				auto found = owner->clocking_blocks.find(owner->default_clocking);
-				if (found != owner->clocking_blocks.end())
+				if (found != owner->clocking_blocks.end()) {
 				      clock = found->second->event;
+				      clock_scope = scope;
+				}
 			      } else {
 				clock = sva_checker_caller_clock_(caller);
+				clock_scope = caller;
 			      }
 			      if (clock) {
 				sva_clone_scope_t declaration;
-				declaration.concrete_scope = caller;
+				declaration.concrete_scope = clock_scope;
 				sva_clone_scope_guard_t context(declaration);
 				prop->clk_evt = sva_clone_event_control_(clock, item.loc);
 				if (!prop->clk_evt) ok = false;
@@ -48699,6 +48756,7 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
       }
       sva_checker_event_actuals_ = saved_event_actuals;
       sva_checker_event_actual_scope_ = saved_event_actual_scope;
+      sva_checker_event_actual_scopes_ = saved_event_actual_scopes;
 }
 
 void pform_sva_elaborate_checker(Design*des, Module*checker,
@@ -48767,17 +48825,39 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
       if (info == sva_checker_info_.end() || info->second.sequence_asserts.empty())
 	    return;
       std::map<perm_string,const PEEvent*> event_actuals;
+      std::map<perm_string,const NetScope*> event_actual_scopes;
+      std::map<const NetNet*,PExpr*> input_actuals;
+      for (unsigned port = 0; port < pins.size(); ++port) {
+	    if (checker->is_event_port(port) || !pins[port] || !instance)
+	      continue;
+	    PExpr*actual = pins[port];
+	    perm_string formal = checker->get_port_name(port);
+	    auto wire = checker->wires.find(formal);
+	    if (wire == checker->wires.end()
+		|| wire->second->get_port_type() != NetNet::PINPUT)
+	      continue;
+	    if (NetNet*formal_net = instance->find_signal(formal))
+	      input_actuals[formal_net] = actual;
+      }
+      const auto*saved_input_actuals = sva_checker_input_actuals_;
+      const NetScope*saved_input_actual_scope = sva_checker_input_actual_scope_;
+      sva_checker_input_actuals_ = &input_actuals;
+      sva_checker_input_actual_scope_ = caller;
       for (unsigned port = 0; port < pins.size(); ++port) {
 	    if (!checker->is_event_port(port)) continue;
-	    PExpr*actual = pins[port] ? pins[port]
-				      : checker->get_port_default_value(port);
-	    if (const PEEvent*event = dynamic_cast<const PEEvent*>(actual))
-		  event_actuals[checker->get_port_name(port)] = event;
-	    else if (const PEEventList*list =
-			   dynamic_cast<const PEEventList*>(actual))
-		  if (list->events().size() == 1 && list->events().front())
-			event_actuals[checker->get_port_name(port)] =
-			      list->events().front();
+	    const bool explicit_actual = pins[port] != nullptr;
+	    PExpr*actual = explicit_actual ? pins[port]
+						: checker->get_port_default_value(port);
+	    const PEEvent*event = dynamic_cast<const PEEvent*>(actual);
+	    if (!event) {
+		  if (const PEEventList*list = dynamic_cast<const PEEventList*>(actual))
+		    if (list->events().size() == 1) event = list->events().front();
+	    }
+	    if (event) {
+		  const perm_string formal = checker->get_port_name(port);
+		  event_actuals[formal] = event;
+		  event_actual_scopes[formal] = explicit_actual ? caller : instance;
+	    }
       }
       std::vector<NetScope*>scopes(1, instance);
       while (!scopes.empty()) {
@@ -48801,7 +48881,7 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 				    continue;
 			sva_elaborate_checker_assertion_(des, checker, scope, caller,
 				explicit_actual ? caller : instance, actual, item, nullptr,
-				nullptr);
+				nullptr, nullptr);
 			continue;
 		  }
 		  bool invalid_actual = false;
@@ -48847,10 +48927,12 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 			sva_elaborate_checker_assertion_(des, checker, scope, caller,
 				nullptr, nullptr, item,
 				missing_actual ? nullptr : &subst,
-				&event_actuals);
+				&event_actuals, &event_actual_scopes);
 		  for (PExpr*copy : owned_actuals) delete copy;
 	    }
       }
+      sva_checker_input_actuals_ = saved_input_actuals;
+      sva_checker_input_actual_scope_ = saved_input_actual_scope;
 }
 
 /* At endchecker, everything that decides how its static assertions read is

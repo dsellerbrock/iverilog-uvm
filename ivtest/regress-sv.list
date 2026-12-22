@@ -7702,3 +7702,7 @@ gclk_postponed_matched_fail_2017 CE,-g2017 ivltests gold=gclk_postponed_matched_
 gclk_postponed_matched_fail_2023 CE,-g2023 ivltests gold=gclk_postponed_matched_fail.gold
 issue4548_repeat_runtime_2017 normal,-g2017,-s,issue4548_repeat_runtime ivltests gold=issue4548_repeat_runtime.gold
 issue4548_repeat_runtime_2023 normal,-g2023,-s,issue4548_repeat_runtime ivltests gold=issue4548_repeat_runtime.gold
+issue4551_checker_clocks_2017 normal,-g2017,-s,issue4551_checker_clocks ivltests gold=issue4551_checker_clocks.gold
+issue4551_checker_clocks_2023 normal,-g2023,-s,issue4551_checker_clocks ivltests gold=issue4551_checker_clocks.gold
+issue4551_checker_clock_errors_2017 CE,-g2017,-gassertions,-s,issue4551_multiclock_mismatch,-s,issue4551_complex_clock_scope ivltests gold=issue4551_checker_clock_errors-iverilog-stderr.gold
+issue4551_checker_clock_errors_2023 CE,-g2023,-gassertions,-s,issue4551_multiclock_mismatch,-s,issue4551_complex_clock_scope ivltests gold=issue4551_checker_clock_errors-iverilog-stderr.gold

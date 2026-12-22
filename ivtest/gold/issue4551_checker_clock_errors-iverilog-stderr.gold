@@ -1,0 +1,3 @@
+./ivltests/issue4551_checker_clock_errors.sv:9: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4551_checker_clock_errors.sv:24: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+2 error(s) during elaboration.
