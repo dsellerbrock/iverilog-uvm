@@ -2182,6 +2182,9 @@ class NetScope : public Definitions, public Attrib {
 	    // parameter itself. For type parameters this contains the
 	    // elaborated assigned type value.
 	    ivl_type_t ivl_type;
+	    // Typedef alias chain of the declaration type, outermost first.
+	    // Preserved before val_type is released for VPI typespec reporting.
+	    std::vector<perm_string> typedef_aliases;
       };
       std::map<perm_string,param_expr_t>parameters;
 

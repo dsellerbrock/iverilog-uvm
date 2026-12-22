@@ -861,6 +861,8 @@ extern const char*ivl_enum_name(ivl_enumtype_t net, unsigned idx);
 extern const char*ivl_enum_bits(ivl_enumtype_t net, unsigned idx);
 extern int ivl_enum_signed(ivl_enumtype_t net);
 extern ivl_variable_type_t ivl_enum_type(ivl_enumtype_t net);
+/* Return the declared base type of an enumeration. */
+extern ivl_type_t ivl_enum_base_type(ivl_enumtype_t net);
 extern unsigned ivl_enum_width(ivl_enumtype_t net);
 
 extern const char*ivl_enum_file(ivl_enumtype_t net);
@@ -2077,6 +2079,11 @@ extern ivl_type_t  ivl_parameter_type(ivl_parameter_t net);
 /* Return the declared data type of a parameter, or NULL for an associative
  * parameter. */
 extern ivl_type_t  ivl_parameter_declared_type(ivl_parameter_t net);
+/* Typedef aliases on a value parameter's declared type, outermost first
+   (IEEE 1800-2017 37.23 detail 1, 2023 37.25 detail 1). */
+extern unsigned    ivl_parameter_typedef_aliases(ivl_parameter_t net);
+extern const char* ivl_parameter_typedef_alias(ivl_parameter_t net,
+						unsigned idx);
 extern const char* ivl_parameter_file(ivl_parameter_t net);
 extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
 

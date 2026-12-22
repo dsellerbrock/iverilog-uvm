@@ -48,6 +48,7 @@ ivl_discipline_flow
 ivl_discipline_name
 ivl_discipline_potential
 
+ivl_enum_base_type
 ivl_enum_bits
 ivl_enum_file
 ivl_enum_lineno
@@ -267,6 +268,8 @@ ivl_parameter_msb
 ivl_parameter_scope
 ivl_parameter_signed
 ivl_parameter_type
+ivl_parameter_typedef_alias
+ivl_parameter_typedef_aliases
 ivl_parameter_width
 
 ivl_path_condit

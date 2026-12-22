@@ -265,6 +265,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".enum2/s"      { return K_ENUM2_S; }
 ".enum4"        { return K_ENUM4; }
 ".enum4/s"      { return K_ENUM4_S; }
+".enum_base"    { return K_ENUM_BASE; }
 ".event"        { return K_EVENT; }
 ".event/or"     { return K_EVENT_OR; }
 ".event/order"  { return K_EVENT_ORDER; }

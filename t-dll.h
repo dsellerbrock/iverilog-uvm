@@ -894,6 +894,7 @@ struct ivl_parameter_s {
       bool      is_type;
       perm_string file;
       unsigned lineno;
+      std::vector<perm_string> typedef_aliases;
 };
 /*
  * All we know about a process is its type (initial or always) and the

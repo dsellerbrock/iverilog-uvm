@@ -334,6 +334,7 @@ extern void compile_enum2_type(char*label, long width, bool signed_flag,
 			      std::list<struct enum_name_s>*names);
 extern void compile_enum4_type(char*label, long width, bool signed_flag,
 			      std::list<struct enum_name_s>*names);
+extern void compile_enum_base_type(char*label, long base_type_code);
 
 struct __vpiModPath;
 extern __vpiModPath* compile_modpath(char*label,

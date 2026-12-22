@@ -354,6 +354,12 @@ extern "C" ivl_variable_type_t ivl_enum_type(ivl_enumtype_t net)
       return net->base_type();
 }
 
+extern "C" ivl_type_t ivl_enum_base_type(ivl_enumtype_t net)
+{
+      assert(net);
+      return net->base_type_obj();
+}
+
 extern "C" unsigned ivl_enum_width(ivl_enumtype_t net)
 {
       assert(net);
@@ -2564,6 +2570,20 @@ extern "C" ivl_type_t ivl_parameter_declared_type(ivl_parameter_t net)
 {
       assert(net);
       return net->type;
+}
+
+extern "C" unsigned ivl_parameter_typedef_aliases(ivl_parameter_t net)
+{
+      assert(net);
+      return static_cast<unsigned>(net->typedef_aliases.size());
+}
+
+extern "C" const char* ivl_parameter_typedef_alias(ivl_parameter_t net,
+						      unsigned idx)
+{
+      assert(net);
+      return idx < net->typedef_aliases.size()
+	   ? net->typedef_aliases[idx].str() : 0;
 }
 
 extern "C" int ivl_parameter_signed(ivl_parameter_t net)

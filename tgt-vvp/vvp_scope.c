@@ -962,7 +962,7 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
       }
 
       if (enumtype) {
-	    if (!enumeration_is_drawn(enumtype)) return 0;
+	    draw_enumeration_in_scope(enumtype);
 	    snprintf(tmp, sizeof tmp, "E%u:enum%p", ivl_enum_width(enumtype),
 	             enumtype);
 	    vartype_put_(buf, tmp);
@@ -4943,9 +4943,20 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    ivl_type_t decl_type = ivl_parameter_declared_type(par);
 	    param_type_buf.len = 0;
 	    vartype_put_(&param_type_buf, "");
-	    if (decl_type && vartype_spec_(&param_type_buf, decl_type, true))
-		  fprintf(vvp_out, " .vpi_param_vartype P_%p, \"%s\";\n",
-			  par, param_type_buf.text);
+	    if (decl_type) {
+		  const char*own_name = ivl_type_typedef_name(decl_type);
+		  for (unsigned adx = 0
+			     ; adx < ivl_parameter_typedef_aliases(par)
+			     ; adx += 1) {
+			const char*alias = ivl_parameter_typedef_alias(par, adx);
+			if (own_name && alias && strcmp(own_name, alias) == 0)
+			      continue;
+			vartype_put_name_(&param_type_buf, alias);
+		  }
+		  if (vartype_spec_(&param_type_buf, decl_type, true))
+			fprintf(vvp_out, " .vpi_param_vartype P_%p, \"%s\";\n",
+				par, param_type_buf.text);
+	    }
       }
       free(param_type_buf.text);
 

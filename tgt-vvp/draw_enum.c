@@ -18,6 +18,7 @@
  */
 
 # include  "vvp_priv.h"
+# include  "sv_vpi_user.h"
 # include  "ivl_alloc.h"
 # include  <stdlib.h>
 # include  <string.h>
@@ -81,6 +82,7 @@ int enumeration_is_drawn(ivl_enumtype_t enumtype)
 
 void draw_enumeration_in_scope(ivl_enumtype_t enumtype)
 {
+      if (enumeration_is_drawn(enumtype)) return;
       unsigned idx;
       unsigned emitted = 0;
       unsigned incomplete = 0;
@@ -126,6 +128,12 @@ void draw_enumeration_in_scope(ivl_enumtype_t enumtype)
       }
 
       fprintf(vvp_out, "\n ;\n");
+      ivl_type_t base = ivl_enum_base_type(enumtype);
+      int base_code = base ? (int)ivl_type_typedef_vpi_type(base) : 0;
+      if (!base_code)
+	    base_code = ivl_enum_type(enumtype) == IVL_VT_BOOL
+		  ? vpiBitVar : vpiReg;
+      fprintf(vvp_out, "enum%p .enum_base %d;\n", enumtype, base_code);
 
 	/* An incomplete type is never a successful output. Keep the emitted
 	 * program syntactically readable for diagnostics, but make target

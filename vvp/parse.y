@@ -122,7 +122,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_DFF_N K_DFF_N_ACLR
 %token K_DFF_N_ACLR_ASET K_DFF_N_ASET K_DFF_N_ASET_ACLR
 %token K_DFF_P K_DFF_P_ACLR K_DFF_P_ACLR_ASET K_DFF_P_ASET K_DFF_P_ASET_ACLR
-%token K_ENUM2 K_ENUM2_S K_ENUM4 K_ENUM4_S K_EVENT K_EVENT_OR K_EVENT_ORDER
+%token K_ENUM2 K_ENUM2_S K_ENUM4 K_ENUM4_S K_ENUM_BASE K_EVENT K_EVENT_OR K_EVENT_ORDER
 %token K_EXPORT K_EXTEND_S K_SAMPLE K_REACTIVE K_FUNCTOR K_IMPORT K_ISLAND K_LATCH K_MODPATH K_TCHK
 %token K_PATHEXPR K_PARAM_STORAGE
 %token K_MODPATH_CONN
@@ -1969,6 +1969,8 @@ enum_type
       { compile_enum4_type($1, $4, false, $6); }
   | T_LABEL K_ENUM4_S '(' T_NUMBER ')' enum_type_names_opt ';'
       { compile_enum4_type($1, $4, true, $6); }
+  | T_LABEL K_ENUM_BASE T_NUMBER ';'
+      { compile_enum_base_type($1, $3); }
   ;
 
 enum_type_names_opt

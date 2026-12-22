@@ -192,6 +192,18 @@ void enumconst_s::vpi_get_value(p_vpi_value val)
 }
 
 
+void compile_enum_base_type(char*label, long base_type_code)
+{
+      vpiHandle handle = vvp_lookup_handle(label);
+      auto*spec = dynamic_cast<__vpiEnumTypespec*>(handle);
+      if (!spec) {
+	    yyerror("invalid .enum_base metadata");
+	    compile_errors += 1;
+      } else
+	    spec->base_type_code = static_cast<int>(base_type_code);
+      free(label);
+}
+
 void compile_enum2_type(char*label, long width, bool signed_flag,
                         std::list<struct enum_name_s>*names)
 {
