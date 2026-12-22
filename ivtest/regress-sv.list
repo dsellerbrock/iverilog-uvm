@@ -7668,3 +7668,7 @@ issue4546_fixed_prop_leaf_format_2017 normal,-g2017,-gassertions,-s,issue4546_fi
 issue4546_fixed_prop_leaf_format_2023 normal,-g2023,-gassertions,-s,issue4546_fixed_prop_leaf_format ivltests gold=issue4546_fixed_prop_leaf_format.gold
 issue4544_assertion_range_fallback_2017 normal,-g2017,-s,issue4544_assertion_range_fallback ivltests gold=issue4544_assertion_range_fallback.gold
 issue4544_assertion_range_fallback_2023 normal,-g2023,-s,issue4544_assertion_range_fallback ivltests gold=issue4544_assertion_range_fallback.gold
+issue4542_import_module_2017 normal,-g2017,-s,top ivltests gold=issue4542_import_module.gold
+issue4542_import_module_2023 normal,-g2023,-s,top ivltests gold=issue4542_import_module.gold
+issue4542_checker_shadow_2017 CE,-g2017,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold
+issue4542_checker_shadow_2023 CE,-g2023,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold

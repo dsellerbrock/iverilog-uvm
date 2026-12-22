@@ -1,0 +1,12 @@
+ivltests/issue4542_checker_shadow.sv:30: error: Unknown module type: cu
+ivltests/issue4542_checker_shadow.sv:51: error: Unknown module type: ci
+ivltests/issue4542_checker_shadow.sv:24: error: Unknown module type: cg
+ivltests/issue4542_checker_shadow.sv:37: error: Unknown module type: cp
+ivltests/issue4542_checker_shadow.sv:45: error: Unknown module type: cp
+5 error(s) during elaboration.
+*** These modules were missing:
+        cg referenced 1 times.
+        ci referenced 1 times.
+        cp referenced 2 times.
+        cu referenced 1 times.
+***

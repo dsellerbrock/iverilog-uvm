@@ -5080,10 +5080,12 @@ static void pform_make_modgate(perm_string type,
 static bool pform_import_precedes_(
       const LexicalScope::import_position_t&pos, const PGModule*use_at)
 {
-      if (!use_at || pos.file.nil() || pos.file != use_at->get_file())
+      if (!use_at)
 	    return true;
       if (pos.lexical_pos && use_at->get_lexical_pos())
 	    return pos.lexical_pos <= use_at->get_lexical_pos();
+      if (pos.file.nil() || pos.file != use_at->get_file())
+	    return true;
       return pos.line <= use_at->get_lineno();
 }
 
@@ -5136,6 +5138,7 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 						const PGModule*use_at = nullptr)
 {
       bool local_declaration_shadows = false;
+      bool checker_shadowed = false;
       for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
 	    const std::map<perm_string,Module*>*nested_modules = nullptr;
 	    if (const Module*owner = dynamic_cast<const Module*>(cur))
@@ -5147,30 +5150,38 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 		  std::map<perm_string,Module*>::const_iterator nested
 			= nested_modules->find(type);
 		  if (nested != nested_modules->end()) {
-			if (nested->second->is_checker
-			    && generation_flag < GN_VER2017)
-			      return nullptr;
-			return nested->second;
+			if (!nested->second->is_checker || !checker_shadowed) {
+			      if (nested->second->is_checker
+				  && generation_flag < GN_VER2017)
+				return nullptr;
+			      return nested->second;
+			}
 		  }
       }
 
 	    if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
 		  if (Module*checker = pform_find_package_checker(
 				const_cast<PPackage*>(pkg), type)) {
-			if (generation_flag < GN_VER2017)
-			      return nullptr;
-			return checker;
+			if (!checker_shadowed) {
+			      if (generation_flag < GN_VER2017)
+				return nullptr;
+			      return checker;
+			}
 		  }
 	    }
 
 	    auto local_it = cur->local_symbols.find(type);
 	    if (local_it != cur->local_symbols.end()) {
 		  if (Module*local_mod = dynamic_cast<Module*>(local_it->second)) {
-			if (local_mod->is_checker && generation_flag < GN_VER2017)
-			      return nullptr;
-			return local_mod;
+			if (!local_mod->is_checker || !checker_shadowed) {
+			      if (local_mod->is_checker && generation_flag < GN_VER2017)
+				return nullptr;
+			      return local_mod;
+			}
+		  } else {
+			local_declaration_shadows = true;
+			checker_shadowed = true;
 		  }
-		  local_declaration_shadows = true;
 	    }
 
 	    if (!local_declaration_shadows) {
@@ -5187,15 +5198,16 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 							   mods, owners))
 				checker = mods.front();
 			}
-			if (checker) {
+			if (checker && !checker_shadowed) {
 			      if (checker->is_checker && generation_flag < GN_VER2017)
 				return nullptr;
 			      return checker;
 			}
 			explicit_handles_scope = true;
+			checker_shadowed = true;
 		  }
 
-		  if (!explicit_handles_scope) {
+		  if (!explicit_handles_scope && !checker_shadowed) {
 			std::vector<Module*>mods;
 			std::vector<PPackage*>owners;
 			std::vector<PPackage*>sources;
@@ -5239,7 +5251,7 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 			      }
 			}
 			size_t total = mods.size() + nonchecker_owners.size();
-			if (total > 1 && loc && realize) {
+			if (total > 1 && !mods.empty() && loc && realize) {
 			      std::vector<PPackage*>all_owners = owners;
 			      all_owners.insert(all_owners.end(),
 						nonchecker_owners.begin(), nonchecker_owners.end());
@@ -5265,14 +5277,21 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 			      }
 			      return mods.front();
 			}
+			if (total > 0)
+			      checker_shadowed = true;
 		  }
 	    }
       }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      if (module != pform_modules.end())
+      if (module != pform_modules.end()) {
+	    if (module->second->is_checker && checker_shadowed)
+		  return nullptr;
 	    return module->second;
+      }
+      if (checker_shadowed)
+	    return nullptr;
       return pform_find_package_checker_by_type(type);
 }
 

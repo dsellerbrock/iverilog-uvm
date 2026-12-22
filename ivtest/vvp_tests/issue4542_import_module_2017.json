@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4542_import_module.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top"
+  ],
+  "gold": "issue4542_import_module"
+}

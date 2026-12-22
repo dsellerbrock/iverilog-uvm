@@ -437,12 +437,25 @@ static const Module* find_default_clocking_module_(const Module*module)
       return nullptr;
 }
 
+static bool pform_local_shadows_checker_(const LexicalScope*scope,
+						 perm_string type)
+{
+      if (!scope)
+	    return false;
+      auto it = scope->local_symbols.find(type);
+      if (it == scope->local_symbols.end())
+	    return false;
+      const Module*mod = dynamic_cast<const Module*>(it->second);
+      return !mod || !mod->is_checker;
+}
+
 static Module* find_module_type_(Design*des, const PGModule*inst,
 				 perm_string type, const NetScope*scope,
 				 PUdp*&bound_udp, bool&config_handled)
 {
       bound_udp = nullptr;
       config_handled = false;
+      bool checker_shadowed = false;
       for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
 	    const PGenerate*selected_generate = nullptr;
 	    auto select_generate = [&] (const PGenerate*generate) {
@@ -456,20 +469,29 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 	    select_generate(cur->generate_definition());
 	    for (const PGenerate*generate : cur->active_generate_definitions())
 		  select_generate(generate);
+	    if (pform_local_shadows_checker_(cur->generate_definition(), type))
+		  checker_shadowed = true;
+	    for (const PGenerate*generate : cur->active_generate_definitions())
+		  if (pform_local_shadows_checker_(generate, type))
+			checker_shadowed = true;
 	    if (selected_generate && generation_flag >= GN_VER2017) {
 		  std::map<perm_string,Module*>::const_iterator nested
 			= selected_generate->nested_modules.find(type);
-		  if (nested != selected_generate->nested_modules.end())
+		  if (nested != selected_generate->nested_modules.end()
+		      && (!nested->second->is_checker || !checker_shadowed))
 			return nested->second;
 	    }
 
 	    const Module*owner = cur->module_definition();
 	    if (!owner)
 		  continue;
+	    if (pform_local_shadows_checker_(owner, type))
+		  checker_shadowed = true;
 	    std::map<perm_string,Module*>::const_iterator nested
 		  = owner->nested_modules.find(type);
 	    if (nested != owner->nested_modules.end()
-		&& (!nested->second->is_checker || generation_flag >= GN_VER2017))
+		&& (!nested->second->is_checker
+		    || (generation_flag >= GN_VER2017 && !checker_shadowed)))
 		  return nested->second;
 	    // A package checker resolves names in its package, never through
 	    // the hierarchy of the caller that instantiates it (26.2).
@@ -489,8 +511,13 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      if (module != pform_modules.end())
+      if (module != pform_modules.end()) {
+	    if (module->second->is_checker && checker_shadowed)
+		  return nullptr;
 	    return module->second;
+      }
+      if (checker_shadowed)
+	    return nullptr;
       return pform_find_package_checker_by_type(type);
 }
 
