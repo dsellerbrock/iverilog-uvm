@@ -1,0 +1,2 @@
+./ivltests/issue3964_no_global.sv:5: error: $global_clock: no global clocking block is visible from this scope (IEEE 1800-2017 14.14).
+Elaboration failed

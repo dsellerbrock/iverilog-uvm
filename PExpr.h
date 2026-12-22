@@ -1872,6 +1872,9 @@ class PECallFunction : public PExpr {
       bool sampled_default_clock() const { return sampled_default_clock_; }
       void set_sampled_explicit_clock() { sampled_explicit_clock_ = true; }
       bool sampled_explicit_clock() const { return sampled_explicit_clock_; }
+      void set_sampled_global_clock(bool flag = true)
+            { sampled_global_clock_ = flag; }
+      bool sampled_global_clock() const { return sampled_global_clock_; }
 
     private:
       bool queue_dollar_ = false;
@@ -1880,6 +1883,7 @@ class PECallFunction : public PExpr {
       bool concurrent_assertion_expr_ = false;
       bool sampled_default_clock_ = false;
       bool sampled_explicit_clock_ = false;
+      bool sampled_global_clock_ = false;
       pform_scoped_name_t path_;
       std::vector<named_pexpr_t> parms_;
       std::vector<PExpr*> with_constraints_;

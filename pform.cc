@@ -15976,6 +15976,10 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		  if (!type_args) { delete cp; return nullptr; }
 		  cp->set_leading_type_args(type_args);
 	    }
+	    if (cf->sampled_global_clock())
+		  cp->set_sampled_global_clock();
+	    if (cf->sampled_explicit_clock())
+		  cp->set_sampled_explicit_clock();
 	    std::vector<PExpr*> with;
 	    for (PExpr*source : cf->with_constraints()) {
 		  PExpr*item = sva_clone_subst_(source, subst);
@@ -20115,6 +20119,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				   std::vector<Statement*>&init,
 				   bool cur_live = false,
 				   long reactive_past_offset = 0);
+static void sva_bind_deferred_global_sampled_call_(
+				   const struct vlltype&loc, PECallFunction*cf);
 
 static PECallFunction* sva_uarray_query_(const struct vlltype&loc,
 					 const char*name, PEIdent*array)
@@ -23627,6 +23633,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 		 sampled expression, bound on an earlier pass): reuse
 		 that substitution rather than building a second,
 		 identical history chain for the same call site. */
+	    if (cf->sampled_global_clock() && !cf->sampled_subst())
+		  sva_bind_deferred_global_sampled_call_(loc, cf);
 	    if (PExpr*done = cf->sampled_subst())
 		  return done;
 	    if (cf->path().name.size() == 1 && !cf->path().package) {
@@ -24956,6 +24964,8 @@ static void pform_capture_procedural_sampled_(
 		  cf->set_sampled_subst(current_value);
 	    else
 		  live_operands += 1;
+	    if (global_seed)
+		  post.push_back(new PNoop);
 	    return;
       }
 
@@ -25664,10 +25674,21 @@ static void pform_make_sampled_history_process_(
 /* M9-SV/R14: an EXPLICIT clocking event, written as the last argument
    of the call. It outranks both the enclosing event control and the
    default clocking (IEEE 1800-2017 16.9.3, and 16.14.6's order), so it
-   binds here and now rather than joining the pending list. */
-void pform_bind_sampled_call_to_event(const struct vlltype&loc,
-				      PECallFunction*cf,
-				      PEventStatement*ev)
+   binds here and now rather than joining the pending list. A global-clock
+   call that names a named-declaration formal is deferred until actual
+   substitution at its instantiated use. */
+static bool pform_sva_call_refs_decl_formal_(const PECallFunction*cf)
+{
+      if (!cf) return false;
+      for (perm_string name : sva_decl_formal_names_)
+	    if (cf->refs_name(name)) return true;
+      return false;
+}
+
+static void pform_bind_sampled_call_impl_(const struct vlltype&loc,
+					  PECallFunction*cf,
+					  PEventStatement*ev,
+					  bool defer_decl_formals)
 {
       if (!cf || !ev || ev->event_expressions().empty())
 	    return;
@@ -25679,6 +25700,14 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 	    && !strcmp(peek_tail_name(clock_call->path().name).str(),
 		       "$global_clock");
       cf->set_sampled_explicit_clock();
+      if (global_seed && defer_decl_formals
+	  && pform_sva_call_refs_decl_formal_(cf)) {
+	    /* Keep a named declaration's global-clock call and its formal
+	       operand intact until actual substitution at the instantiated use
+	       (IEEE 1800-2017/2023 14.14, 16.9.4). */
+	    cf->set_sampled_global_clock();
+	    return;
+      }
       if (cf->sampled_subst())
 	    return;
 
@@ -25741,6 +25770,31 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 
       pform_make_sampled_history_process_(loc, ev->event_expressions(),
 					  post, init, global_seed);
+}
+
+void pform_bind_sampled_call_to_event(const struct vlltype&loc,
+				      PECallFunction*cf,
+				      PEventStatement*ev)
+{
+      pform_bind_sampled_call_impl_(loc, cf, ev, true);
+}
+
+static void sva_bind_deferred_global_sampled_call_(
+				   const struct vlltype&loc, PECallFunction*cf)
+{
+      if (!cf) return;
+      std::list<named_pexpr_t> no_parms;
+      PECallFunction*gclk = new PECallFunction(
+	    perm_string::literal("$global_clock"), no_parms);
+      FILE_NAME(gclk, loc);
+      PEEvent*event = new PEEvent(PEEvent::ANYEDGE, gclk);
+      FILE_NAME(event, loc);
+      std::vector<PEEvent*> events;
+      events.push_back(event);
+      PEventStatement*ev = new PEventStatement(events);
+      FILE_NAME(ev, loc);
+      pform_bind_sampled_call_impl_(loc, cf, ev, false);
+      delete ev;
 }
 
 /* Anything still pending when a module closes was written where no
