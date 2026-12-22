@@ -524,11 +524,21 @@ char* __vpiSubArray::vpi_get_str(int code)
       return simple_set_rbuf_str(name.c_str());
 }
 
+static vpiHandle array_typespec_at_depth_(__vpiArray*array, unsigned depth)
+{
+      vpiHandle spec = array ? array->array_typespec : 0;
+      for (unsigned idx = 0; spec && idx < depth; idx += 1)
+	    spec = spec->vpi_handle(vpiElemTypespec);
+      return spec;
+}
+
 vpiHandle __vpiSubArray::vpi_handle(int code)
 {
       const __vpiSignal::packed_range_t&next =
 	    array->unpacked_ranges[indices.size()];
       switch (code) {
+	  case vpiTypespec:
+	    return array_typespec_at_depth_(array, indices.size());
 	    // 37.17 detail 26: the largest containing unpacked array.
 	  case vpiParent: return array;
 	  case vpiLeftRange: return array->index_const(next.left);
@@ -1523,9 +1533,14 @@ vpiHandle __vpiArrayVthrA::vpi_iterate(int code)
 vpiHandle __vpiArrayVthrA::vpi_handle(int code)
 {
       switch (code) {
-	  case vpiTypespec:
-	    return array && array->typespec && array->typespec->get_type_code() == vpiStructTypespec
-	          ? array->typespec : nullptr;
+	  case vpiTypespec: {
+	    vpiHandle spec = array_typespec_at_depth_(
+		  array, array ? array->unpacked_ranges.size() : 0);
+	    if (spec) return spec;
+	    return array && array->typespec &&
+		  array->typespec->get_type_code() == vpiStructTypespec
+		  ? array->typespec : nullptr;
+	  }
 
 	  case vpiIndex:
 	    if (address_handle) return address_handle;

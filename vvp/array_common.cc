@@ -214,8 +214,14 @@ vpiHandle __vpiArrayWord::as_word_t::vpi_handle(int code)
 	    return my_parent->get_word_prefix();
 
 	  case vpiTypespec:
-	    if (__vpiArray*array = dynamic_cast<__vpiArray*>(my_parent))
+	    if (__vpiArray*array = dynamic_cast<__vpiArray*>(my_parent)) {
+		  vpiHandle spec = array->array_typespec;
+		  for (unsigned idx = 0; spec &&
+		       idx < array->unpacked_ranges.size(); idx += 1)
+			spec = spec->vpi_handle(vpiElemTypespec);
+		  if (spec) return spec;
 		  return array->typespec;
+	    }
 	    if (__vpiDarrayVar*array = dynamic_cast<__vpiDarrayVar*>(my_parent))
 		  return array->element_typespec;
 	    return 0;

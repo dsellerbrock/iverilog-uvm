@@ -434,7 +434,9 @@ class __vpiArrayTypespec : public __vpiHandle {
 	    }
       }
       char* vpi_get_str(int code) override
-      { (void)code; return 0; }
+      {
+	    return code == vpiName ? const_cast<char*>(typedef_name) : 0;
+      }
       vpiHandle vpi_handle(int code) override
       {
 	    if (code == vpiLeftRange) return new __vpiDecConst(left_);
@@ -461,10 +463,13 @@ class __vpiArrayTypespec : public __vpiHandle {
       unsigned long long dimension_size() const
       { return static_cast<unsigned long long>(llabs(
 	      static_cast<long long>(left_) - right_)) + 1; }
+      const char*typedef_name = 0;
     private:
       int left_, right_;
       vpiHandle element_;
 };
+
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
 
 static bool array_typespec_dimensions_(vpiHandle spec,
 				       unsigned long long*product,
@@ -472,6 +477,7 @@ static bool array_typespec_dimensions_(vpiHandle spec,
 {
       *product = 1;
       *dims = 0;
+      spec = unwrap_typespec_alias_(spec);
       __vpiArrayTypespec*node = dynamic_cast<__vpiArrayTypespec*>(spec);
       while (node) {
 	    unsigned long long size = node->dimension_size();
@@ -543,6 +549,13 @@ class __vpiTypespecAlias : public __vpiHandle {
       const char*name_;
       vpiHandle aliased_;
 };
+
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec)
+{
+      while (auto*alias = dynamic_cast<__vpiTypespecAlias*>(spec))
+	    spec = alias->vpi_handle(vpiTypedefAlias);
+      return spec;
+}
 
 static void collect_packed_ranges_(vpiHandle spec,
 				   std::vector<vpiHandle>&ranges)
@@ -675,6 +688,10 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		else if (__vpiPackedArrayTypespec*pt =
 			 dynamic_cast<__vpiPackedArrayTypespec*>(type)) {
 		      if (!pt->typedef_name) pt->typedef_name = name;
+		}
+		else if (__vpiArrayTypespec*at =
+			 dynamic_cast<__vpiArrayTypespec*>(type)) {
+		      if (!at->typedef_name) at->typedef_name = name;
 		}
 		return type;
 	  }
@@ -1016,6 +1033,7 @@ class vartype_resolv_t : public resolv_list_s {
 		  }
 		  array->array_typespec = spec;
 		  vpiHandle leaf = spec;
+		  leaf = unwrap_typespec_alias_(leaf);
 		  while (__vpiArrayTypespec*node =
 			 dynamic_cast<__vpiArrayTypespec*>(leaf))
 			leaf = node->element_handle();

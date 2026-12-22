@@ -1155,10 +1155,22 @@ void emit_vartypes(void)
 	      /* The typedef aliases the signal was declared with, outermost
 		 first: each N prefix on an already named type is an alias. */
 	    const char*own_name = ivl_type_typedef_name(type);
-    for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+	    const bool array_word = ivl_signal_dimensions(sig) > 0 &&
+		  vartype_notes[idx].suffix[0] != 0;
+	    ivl_type_t leaf_type = type;
+	    while (ivl_type_static_array_dimensions(leaf_type) > 0) {
+		  ivl_type_t elem = ivl_type_element(leaf_type);
+		  if (!elem) break;
+		  leaf_type = elem;
+	    }
+	    const char*leaf_name = ivl_type_typedef_name(leaf_type);
+    for (unsigned adx = 0; !array_word &&
+	 adx < ivl_signal_typedef_aliases(sig); adx += 1) {
 		  const char*alias = ivl_signal_typedef_alias(sig, adx);
 		  if (own_name && alias && strcmp(own_name, alias) == 0)
 			break; // the type and its element chain append lower names
+		  if (leaf_name && alias && strcmp(leaf_name, alias) == 0)
+			break; // an element typedef does not name the array root
 		  vartype_put_name_(&buf, alias);
     }
 	    unsigned type_width = ivl_type_is_packed_array(type)
