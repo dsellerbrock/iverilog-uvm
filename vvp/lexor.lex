@@ -220,6 +220,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_property_formal_decl" { return K_VPI_PROPERTY_FORMAL_DECL; }
 ".vpi_property_formal_type" { return K_VPI_PROPERTY_FORMAL_TYPE; }
 ".vpi_property_formal_expr" { return K_VPI_PROPERTY_FORMAL_EXPR; }
+".vpi_property_formal_event" { return K_VPI_PROPERTY_FORMAL_EVENT; }
+".vpi_prop_inst" { return K_VPI_PROP_INST; }
 ".vpi_clocking_decl" { return K_VPI_CLOCKING_DECL; }
 ".vpi_clocking_props" { return K_VPI_CLOCKING_PROPS; }
 ".vpi_clocking_event" { return K_VPI_CLOCKING_EVENT; }
@@ -231,6 +233,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_seq_formal_decl" { return K_VPI_SEQ_FORMAL_DECL; }
 ".vpi_seq_formal_type" { return K_VPI_SEQ_FORMAL_TYPE; }
 ".vpi_seq_formal_expr" { return K_VPI_SEQ_FORMAL_EXPR; }
+".vpi_seq_formal_event" { return K_VPI_SEQ_FORMAL_EVENT; }
 ".vpi_seq_inst" { return K_VPI_SEQ_INST; }
 ".cmp/eeq"      { return K_CMP_EEQ; }
 ".cmp/eqx"      { return K_CMP_EQX; }

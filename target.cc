@@ -633,6 +633,12 @@ void expr_scan_t::expr_sequence_ref(const NetESequenceRef*)
 	    "unhandled expr_sequence_ref." << endl;
 }
 
+void expr_scan_t::expr_property_ref(const NetEPropertyRef*)
+{
+      cerr << "expr_scan_t (" << typeid(*this).name() << "): "
+	    "unhandled expr_property_ref." << endl;
+}
+
 void expr_scan_t::expr_scopy(const NetEShallowCopy*)
 {
       cerr << "expr_scan_t (" << typeid(*this).name() << "): "

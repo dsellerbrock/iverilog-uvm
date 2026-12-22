@@ -1522,8 +1522,29 @@ class NetScope : public Definitions, public Attrib {
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
 	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
+            void set_property_decl_formal_event_terms(unsigned idx,
+						unsigned formal_idx,
+						const std::vector<clocking_event_term_t>&terms)
+      {
+    if (idx >= property_decl_formal_event_terms_.size()
+	|| formal_idx >= property_decl_formal_event_terms_[idx].size()) return;
+    property_decl_formal_event_terms_[idx][formal_idx] = terms;
+      }
+      unsigned property_decl_formal_event_term_count(unsigned idx,
+						     unsigned formal_idx) const
+      { return idx < property_decl_formal_event_terms_.size()
+		  && formal_idx < property_decl_formal_event_terms_[idx].size()
+		  ? property_decl_formal_event_terms_[idx][formal_idx].size() : 0; }
+      const clocking_event_term_t*property_decl_formal_event_term(
+							 unsigned idx,
+							 unsigned formal_idx,
+							 unsigned term_idx) const
+      { return idx < property_decl_formal_event_terms_.size()
+		  && formal_idx < property_decl_formal_event_terms_[idx].size()
+		  && term_idx < property_decl_formal_event_terms_[idx][formal_idx].size()
+		  ? &property_decl_formal_event_terms_[idx][formal_idx][term_idx] : 0; }
       unsigned property_decl_formal_count(unsigned idx) const
-	{ return idx < property_decl_formals_.size()
+      { return idx < property_decl_formals_.size()
 		  ? property_decl_formals_[idx].size() : 0; }
       const char*property_decl_formal_name(unsigned idx,
 						 unsigned formal_idx) const
@@ -1810,7 +1831,30 @@ class NetScope : public Definitions, public Attrib {
 		  std::vector<PExpr*>(formals.size(), 0));
     sequence_decl_formal_default_nets_.push_back(
 		  std::vector<NetExpr*>(formals.size(), 0));
+    sequence_decl_formal_event_terms_.push_back(
+		  std::vector<std::vector<clocking_event_term_t> >(formals.size()));
       }
+      void set_sequence_decl_formal_event_terms(unsigned idx,
+						unsigned formal_idx,
+						const std::vector<clocking_event_term_t>&terms)
+      {
+    if (idx >= sequence_decl_formal_event_terms_.size()
+	|| formal_idx >= sequence_decl_formal_event_terms_[idx].size()) return;
+    sequence_decl_formal_event_terms_[idx][formal_idx] = terms;
+      }
+      unsigned sequence_decl_formal_event_term_count(unsigned idx,
+						     unsigned formal_idx) const
+      { return idx < sequence_decl_formal_event_terms_.size()
+		  && formal_idx < sequence_decl_formal_event_terms_[idx].size()
+		  ? sequence_decl_formal_event_terms_[idx][formal_idx].size() : 0; }
+      const clocking_event_term_t*sequence_decl_formal_event_term(
+							 unsigned idx,
+							 unsigned formal_idx,
+							 unsigned term_idx) const
+      { return idx < sequence_decl_formal_event_terms_.size()
+		  && formal_idx < sequence_decl_formal_event_terms_[idx].size()
+		  && term_idx < sequence_decl_formal_event_terms_[idx][formal_idx].size()
+		  ? &sequence_decl_formal_event_terms_[idx][formal_idx][term_idx] : 0; }
       void set_sequence_decl_formal_types(unsigned idx,
 					  const std::vector<int>&kinds,
 					  const std::vector<ivl_type_t>&types,
@@ -2403,6 +2447,10 @@ class NetScope : public Definitions, public Attrib {
       std::vector<std::vector<int> > property_decl_formal_kinds_;
       std::vector<std::vector<PExpr*> > property_decl_formal_defaults_;
       std::vector<std::vector<NetExpr*> > property_decl_formal_default_nets_;
+      std::vector<std::vector<std::vector<clocking_event_term_t> > >
+	property_decl_formal_event_terms_;
+      std::vector<std::vector<std::vector<clocking_event_term_t> > >
+	sequence_decl_formal_event_terms_;
       std::vector<clocking_decl_t> clocking_decls_;
       std::vector<std::vector<clocking_event_term_t> > clocking_event_terms_;
 
@@ -6755,6 +6803,31 @@ class NetESequenceRef : public NetExpr {
                                   bool nested_func = false) const override;
 
       virtual void dump(std::ostream&os) const override;
+
+    private:
+      NetScope* scope_;
+      unsigned index_;
+};
+
+/*
+ * A named property reference used as a property formal default. The
+ * declaration is identified by its elaborated declaring scope and its index
+ * in that scope's property declaration list.
+ */
+class NetEPropertyRef : public NetExpr {
+
+    public:
+      NetEPropertyRef(NetScope*scope, unsigned index)
+      : scope_(scope), index_(index) { }
+      ~NetEPropertyRef() override { }
+
+      const NetScope* scope() const { return scope_; }
+      unsigned index() const { return index_; }
+
+      virtual void expr_scan(struct expr_scan_t*) const override;
+      virtual NetEPropertyRef* dup_expr() const override;
+      virtual NexusSet* nex_input(bool, bool, bool) const override
+      { return new NexusSet; }
 
     private:
       NetScope* scope_;

@@ -260,6 +260,13 @@ NetENull* NetENull::dup_expr() const
       return tmp;
 }
 
+NetEPropertyRef* NetEPropertyRef::dup_expr() const
+{
+      NetEPropertyRef*tmp = new NetEPropertyRef(scope_, index_);
+      tmp->set_line(*this);
+      return tmp;
+}
+
 NetEProperty* NetEProperty::dup_expr() const
 {
       NetEProperty*tmp = 0;

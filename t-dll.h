@@ -234,6 +234,7 @@ struct dll_target  : public target_t, public expr_scan_t {
       void expr_rparam(const NetECRealParam*) override;
       void expr_event(const NetEEvent*) override;
       void expr_sequence_ref(const NetESequenceRef*) override;
+      void expr_property_ref(const NetEPropertyRef*) override;
       void expr_scope(const NetEScope*) override;
       void expr_scopy(const NetEShallowCopy*) override;
       void expr_netenum(const NetENetenum*) override;
@@ -461,6 +462,11 @@ struct ivl_expr_s {
 		  ivl_scope_t scope;
 		  unsigned index;
 	    } sequence_;
+
+	    struct {
+		  ivl_scope_t scope;
+		  unsigned index;
+	    } property_ref_;
 
 	    struct {
 		  ivl_scope_t scope;
@@ -1009,6 +1015,10 @@ struct ivl_scope_aux_s {
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
       std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
+	property_formal_event_terms = nullptr;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
+	sequence_formal_event_terms = nullptr;
       ivl_scope_objects_s*objects_;
       ivl_scope_proc_s*proc_;
       struct ivl_attribute_s*attr;

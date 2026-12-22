@@ -405,14 +405,20 @@ extern void compile_modport_decl(char*name);
 extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
+extern void compile_property_decl_label(char*label, char*name);
 extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_property_formal_type(int kind, char*text);
 extern void compile_property_formal_expr(unsigned prop_idx, unsigned formal_idx,
 					 unsigned argc, vpiHandle*argv);
+extern void compile_property_formal_event(unsigned prop_idx, unsigned formal_idx,
+					  char*condition_label);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
 extern void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,
 				    unsigned argc, vpiHandle*argv);
+extern void compile_seq_formal_event(unsigned seq_idx, unsigned formal_idx,
+				     char*condition_label);
+extern void compile_prop_inst(char*label, char*decl_label);
 extern void compile_clocking_decl(char*label, int named, char*name);
 extern void compile_clocking_event(char*parent_label, char*condition_label);
 extern void compile_clocking_props(int input_edge, int output_edge);

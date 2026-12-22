@@ -178,6 +178,8 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_PROPERTY_FORMAL_DECL
 %token K_VPI_PROPERTY_FORMAL_TYPE
 %token K_VPI_PROPERTY_FORMAL_EXPR
+%token K_VPI_PROPERTY_FORMAL_EVENT
+%token K_VPI_PROP_INST
 %token K_VPI_CLOCKING_DECL
 %token K_VPI_CLOCKING_PROPS
 %token K_VPI_CLOCKING_EVENT
@@ -189,6 +191,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_SEQ_FORMAL_DECL
 %token K_VPI_SEQ_FORMAL_TYPE
 %token K_VPI_SEQ_FORMAL_EXPR
+%token K_VPI_SEQ_FORMAL_EVENT
 %token K_VPI_SEQ_INST
 %token K_vpi_source_location
 %token K_vpi_charge_strength
@@ -1383,12 +1386,18 @@ statement
 		{ compile_vpi_process($2, $4, $6, true); }
 	|         K_VPI_PROPERTY_DECL T_STRING ';'
 		{ compile_property_decl($2); }
+	|         T_LABEL K_VPI_PROPERTY_DECL T_STRING ';'
+		{ compile_property_decl_label($1, $3); }
+	|         T_LABEL K_VPI_PROP_INST T_SYMBOL ';'
+		{ compile_prop_inst($1, $3); }
 	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'
 		{ compile_property_formal_decl($2, $3); }
 	|         K_VPI_PROPERTY_FORMAL_TYPE T_NUMBER T_STRING ';'
 		{ compile_property_formal_type($2, $3); }
 	|         K_VPI_PROPERTY_FORMAL_EXPR T_NUMBER ',' T_NUMBER argument_opt ';'
 		{ compile_property_formal_expr($2, $4, $5.argc, $5.argv); }
+	|         K_VPI_PROPERTY_FORMAL_EVENT T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_property_formal_event($2, $4, $6); }
 	|         T_LABEL K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
 		{ compile_clocking_decl($1, $3, $4); }
 	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
@@ -1422,6 +1431,8 @@ statement
 		{ compile_seq_formal_type($2, $3); }
 	|         K_VPI_SEQ_FORMAL_EXPR T_NUMBER ',' T_NUMBER argument_opt ';'
 		{ compile_seq_formal_expr($2, $4, $5.argc, $5.argv); }
+	|         K_VPI_SEQ_FORMAL_EVENT T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_seq_formal_event($2, $4, $6); }
 
 	|         K_TIMESCALE T_NUMBER T_NUMBER';'
 		{ compile_timescale($2, $3); }

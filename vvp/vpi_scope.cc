@@ -2171,6 +2171,17 @@ void compile_property_decl(char*name)
       delete[] name;
 }
 
+void compile_property_decl_label(char*label, char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      assert(scope);
+      __vpiPropertyDecl*decl = new __vpiPropertyDecl(scope, name);
+      vpip_attach_to_current_scope(decl);
+      compile_vpi_symbol(label, decl);
+      free(label);
+      delete[] name;
+}
+
 void compile_property_formal_decl(char*name, int direction)
 {
       __vpiScope*scope = vpip_peek_current_scope();
@@ -2255,6 +2266,34 @@ class __vpiClockingEvent : public __vpiHandle {
       __vpiScope*scope_;
       vpiHandle condition_;
 };
+
+void compile_property_formal_event(unsigned prop_idx, unsigned formal_idx,
+				   char*condition_label)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      __vpiPropertyDecl*owner = nullptr;
+      unsigned count = 0;
+      if (scope) {
+	    for (size_t idx = 0; idx < scope->intern.size(); idx += 1) {
+		  __vpiPropertyDecl*cur =
+			dynamic_cast<__vpiPropertyDecl*>(scope->intern[idx]);
+		  if (cur && count++ == prop_idx) {
+			owner = cur;
+			break;
+		  }
+	    }
+      }
+      __vpiPropertyFormalDecl*formal = owner ? owner->formal(formal_idx) : 0;
+      vpiHandle condition = condition_label
+	    ? compile_vpi_symbol_lookup(condition_label) : 0;
+      if (!formal || !condition) {
+	    yyerror("invalid .vpi_property_formal_event metadata");
+	    compile_errors += 1;
+      } else {
+	    formal->set_expression(new __vpiClockingEvent(formal, scope, condition));
+      }
+      free(condition_label);
+}
 
 class __vpiClockingBlock : public __vpiHandle {
     public:
@@ -2674,6 +2713,31 @@ class __vpiSequenceInst : public __vpiHandle {
       vpiHandle decl_;
 };
 
+class __vpiPropertyRef : public __vpiHandle {
+    public:
+      explicit __vpiPropertyRef(__vpiScope*scope)
+      : scope_(scope), decl_(0) { }
+
+      int get_type_code(void) const override { return vpiPropertyInst; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiPropertyDecl) return decl_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if ((code == vpiName || code == vpiFullName) && decl_)
+		  return decl_->vpi_get_str(code);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle& decl_slot(void) { return decl_; }
+
+    private:
+      __vpiScope*scope_;
+      vpiHandle decl_;
+};
+
 class __vpiSequenceDecl : public __vpiHandle {
     public:
       __vpiSequenceDecl(vpiHandle parent, __vpiScope*scope, const char*name)
@@ -2790,6 +2854,23 @@ void compile_seq_inst(char*label, char*decl_label)
       free(label);
 }
 
+void compile_prop_inst(char*label, char*decl_label)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || !label || !*label) {
+	    yyerror("invalid .vpi_prop_inst label");
+	    compile_errors += 1;
+	    free(label);
+	    free(decl_label);
+	    return;
+      }
+      __vpiPropertyRef*inst = new __vpiPropertyRef(scope);
+      vpip_attach_to_current_scope(inst);
+      compile_vpi_symbol(label, inst);
+      compile_vpi_lookup(&inst->decl_slot(), decl_label);
+      free(label);
+}
+
 void compile_seq_formal_decl(char*name, int direction)
 {
       __vpiScope*scope = vpip_peek_current_scope();
@@ -2893,6 +2974,34 @@ void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,
 	    return;
       }
       formal->set_expression(argv[argc-1]);
+}
+
+void compile_seq_formal_event(unsigned seq_idx, unsigned formal_idx,
+			      char*condition_label)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      __vpiSequenceDecl*owner = nullptr;
+      unsigned count = 0;
+      if (scope) {
+	    for (size_t idx = 0; idx < scope->intern.size(); idx += 1) {
+		  __vpiSequenceDecl*cur =
+			dynamic_cast<__vpiSequenceDecl*>(scope->intern[idx]);
+		  if (cur && count++ == seq_idx) {
+			owner = cur;
+			break;
+		  }
+	    }
+      }
+      __vpiSequenceFormalDecl*formal = owner ? owner->formal(formal_idx) : 0;
+      vpiHandle condition = condition_label
+	    ? compile_vpi_symbol_lookup(condition_label) : 0;
+      if (!formal || !condition) {
+	    yyerror("invalid .vpi_seq_formal_event metadata");
+	    compile_errors += 1;
+      } else {
+	    formal->set_expression(new __vpiClockingEvent(formal, scope, condition));
+      }
+      free(condition_label);
 }
 
 class prop_formal_type_resolv_t : public resolv_list_s {

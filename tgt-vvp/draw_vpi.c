@@ -731,6 +731,8 @@ static char* draw_lazy_expr_record_(ivl_expr_t expr, ivl_expr_t eval_expr,
       return strdup(buffer);
 }
 
+static int is_inferred_expr_(ivl_expr_t expr);
+
 static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 {
       ivl_expr_t node = lazy_strip_pad_(expr);
@@ -960,7 +962,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 
       int saved_ref_mode = vpi_force_rhs_ref_mode_;
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
-      char*result = draw_lazy_expr_record_(expr, expr, type, op_type,
+      ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
+      char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
                                             ivl_expr_width(expr), kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
@@ -978,6 +981,13 @@ static char* draw_lazy_expr_(ivl_expr_t expr)
 
 /* Strict formal-default emission: keep every literal exact at any width,
    including signed four-state values, and preserve source operations. */
+static int is_inferred_expr_(ivl_expr_t expr)
+{
+      if (!expr || ivl_expr_type(expr) != IVL_EX_SFUNC) return 0;
+      const char*name = ivl_expr_name(expr);
+      return name && strncmp(name, "$inferred_", 10) == 0;
+}
+
 static char* draw_formal_expr_(ivl_expr_t expr)
 {
       return draw_lazy_expr_mode_(expr, LAZY_FORMAL);
@@ -1004,6 +1014,7 @@ static char* draw_event_op_(ivl_expr_t meta_expr, ivl_expr_t eval_expr,
 			    int op_type, const char*text,
 			    unsigned nops, char*const*ops)
 {
+      if (is_inferred_expr_(eval_expr)) eval_expr = 0;
       char kind = eval_expr ? lazy_value_kind_(eval_expr) : 0;
       if (kind != 'r' && kind != 's' && kind != 'o') kind = 'v';
       return draw_lazy_expr_record_(meta_expr, eval_expr, vpiOperation,
@@ -1100,6 +1111,129 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 		  if (!wrapped) goto cleanup;
 		  term = wrapped;
 		  eval = gev;
+	    }
+	    terms[idx] = term;
+	    evals[idx] = eval;
+      }
+      if (count == 1) {
+	    result = terms[0];
+	    terms[0] = 0;
+      } else {
+	    ivl_expr_t eval = 0;
+	    for (idx = 0 ; idx < count ; idx += 1)
+		  if (evals[idx]) {
+			eval = evals[idx];
+			break;
+		  }
+	    result = draw_event_op_(eval, eval, vpiEventOrOp,
+				    "event or", count, terms);
+	    if (result) {
+		  for (idx = 0 ; idx < count ; idx += 1) {
+			free(terms[idx]);
+			terms[idx] = 0;
+		  }
+	    }
+      }
+cleanup:
+      for (idx = 0 ; idx < count ; idx += 1) free(terms[idx]);
+      free(terms);
+      free(evals);
+      return result;
+}
+
+/* Emit the VPI condition graph of an event-expression formal default.
+   PROPERTY selects a property formal declaration; otherwise a sequence
+   formal declaration. IS_NAMED is the declaration index within SCOPE. */
+static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
+				   unsigned decl_idx, unsigned formal_idx)
+{
+      unsigned count = property
+	    ? ivl_scope_property_decl_formal_event_count(scope, decl_idx,
+							 formal_idx)
+	    : ivl_scope_sequence_decl_formal_event_count(scope, decl_idx,
+							 formal_idx);
+      if (count == 0) return 0;
+      char**terms = calloc(count, sizeof *terms);
+      ivl_expr_t*evals = calloc(count, sizeof *evals);
+      unsigned idx;
+      char*result = 0;
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    int edge = property
+		  ? ivl_scope_property_decl_formal_event_edge(scope, decl_idx,
+							 formal_idx, idx)
+		  : ivl_scope_sequence_decl_formal_event_edge(scope, decl_idx,
+							 formal_idx, idx);
+	    int named = property
+		  ? ivl_scope_property_decl_formal_event_named(scope, decl_idx,
+							 formal_idx, idx)
+		  : ivl_scope_sequence_decl_formal_event_named(scope, decl_idx,
+							 formal_idx, idx);
+	    ivl_expr_t expr = property
+		  ? ivl_scope_property_decl_formal_event_expr(scope, decl_idx,
+							 formal_idx, idx)
+		  : ivl_scope_sequence_decl_formal_event_expr(scope, decl_idx,
+							 formal_idx, idx);
+	    ivl_expr_t guard = property
+		  ? ivl_scope_property_decl_formal_event_guard(scope, decl_idx,
+							 formal_idx, idx)
+		  : ivl_scope_sequence_decl_formal_event_guard(scope, decl_idx,
+							 formal_idx, idx);
+	    char*term = 0;
+	    ivl_expr_t eval = 0;
+	    if (named) {
+		  if (!expr || ivl_expr_type(expr) != IVL_EX_EVENT) goto cleanup;
+		  char buffer[64];
+		  snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(expr));
+		  term = strdup(buffer);
+	    } else {
+		  if (!expr) goto cleanup;
+		  char*operand = draw_vpi_lazy_expr(expr);
+		  if (!operand) goto cleanup;
+		  if (edge == 1 || edge == 2) {
+			term = draw_event_edge_op_(expr,
+			      edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
+			      edge == 1 ? "posedge" : "negedge", operand);
+			if (term) eval = expr;
+		  } else if (edge == 3) {
+			char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
+						       "posedge", operand);
+			char*neg = draw_event_edge_op_(expr, vpiNegedgeOp,
+						       "negedge", operand);
+			if (pos && neg) {
+			      char*ops[2] = {pos, neg};
+			      term = draw_event_op_(expr, expr,
+						    vpiEventOrOp, "event or", 2, ops);
+			      if (term) eval = expr;
+			}
+			free(pos);
+			free(neg);
+		  } else if (edge == 4) {
+			term = operand;
+			operand = 0;
+			eval = expr;
+		  } else {
+			term = operand;
+			operand = 0;
+			eval = expr;
+		  }
+		  free(operand);
+		  if (!term) goto cleanup;
+	    }
+	    if (guard) {
+		  char*gh = draw_vpi_lazy_expr(guard);
+		  if (!gh) {
+			free(term);
+			goto cleanup;
+		  }
+		  ivl_expr_t meta = named ? guard : expr;
+		  char*ops[2] = {term, gh};
+		  char*wrapped = draw_event_op_(meta, guard, vpiIffOp,
+						"iff", 2, ops);
+		  free(term);
+		  free(gh);
+		  if (!wrapped) goto cleanup;
+		  term = wrapped;
+		  eval = guard;
 	    }
 	    terms[idx] = term;
 	    evals[idx] = eval;
@@ -1494,12 +1628,14 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	for (pdx = 0; !any
 		     && pdx < ivl_scope_sequence_decl_formal_count(scope, idx);
 	     pdx += 1)
-	  any = ivl_scope_sequence_decl_formal_default_expr(scope, idx, pdx) != 0;
+	  any = ivl_scope_sequence_decl_formal_default_expr(scope, idx, pdx) != 0
+	        || ivl_scope_sequence_decl_formal_event_count(scope, idx, pdx) != 0;
       for (idx = 0; !any && idx < ivl_scope_property_decl_count(scope); idx += 1)
 	for (pdx = 0; !any
 		     && pdx < ivl_scope_property_decl_formal_count(scope, idx);
 	     pdx += 1)
-	  any = ivl_scope_property_decl_formal_default_expr(scope, idx, pdx) != 0;
+	  any = ivl_scope_property_decl_formal_default_expr(scope, idx, pdx) != 0
+	        || ivl_scope_property_decl_formal_event_count(scope, idx, pdx) != 0;
 	/* An interface port: the instance it is bound to, and the modport
 	   it selects (37.14 detail 5, 37.15). These need no expression code. */
       for (idx = 0; idx < nports; idx += 1) {
@@ -1581,6 +1717,13 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       for (idx = 0; idx < ivl_scope_sequence_decls(scope); idx += 1) {
 	unsigned nformal = ivl_scope_sequence_decl_formal_count(scope, idx);
 	for (pdx = 0; pdx < nformal; pdx += 1) {
+	      char*evcond = draw_vpi_formal_event_(scope, 0, idx, pdx);
+	      if (evcond) {
+		fprintf(vvp_out, " .vpi_seq_formal_event %u, %u, %s;\n",
+			idx, pdx, evcond);
+		free(evcond);
+		continue;
+	      }
 	      ivl_expr_t def = ivl_scope_sequence_decl_formal_default_expr(
 								 scope, idx, pdx);
 	      if (!def) continue;
@@ -1610,10 +1753,40 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
       for (idx = 0; idx < ivl_scope_property_decl_count(scope); idx += 1) {
 	unsigned nformal = ivl_scope_property_decl_formal_count(scope, idx);
 	for (pdx = 0; pdx < nformal; pdx += 1) {
+	      char*evcond = draw_vpi_formal_event_(scope, 1, idx, pdx);
+	      if (evcond) {
+		fprintf(vvp_out, " .vpi_property_formal_event %u, %u, %s;\n",
+			idx, pdx, evcond);
+		free(evcond);
+		continue;
+	      }
 	      ivl_expr_t def = ivl_scope_property_decl_formal_default_expr(
 								 scope, idx, pdx);
 	      if (!def) continue;
-	      char*text = draw_formal_expr_(def);
+	      char*text = 0;
+	      if (ivl_expr_type(def) == IVL_EX_EVENT) {
+		char buffer[64];
+		snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(def));
+		text = strdup(buffer);
+	      } else if (ivl_expr_type(def) == IVL_EX_SEQUENCE) {
+		ivl_scope_t decl_scope = ivl_expr_sequence_scope(def);
+		unsigned decl_idx = ivl_expr_sequence_index(def);
+		fprintf(vvp_out, "QI_%p_%u_%u .vpi_seq_inst Q_%p_%u;\n",
+			scope, idx, pdx, decl_scope, decl_idx);
+		char buffer[96];
+		snprintf(buffer, sizeof buffer, "QI_%p_%u_%u", scope, idx, pdx);
+		text = strdup(buffer);
+	      } else if (ivl_expr_type(def) == IVL_EX_PROPERTY_REF) {
+		ivl_scope_t decl_scope = ivl_expr_property_ref_scope(def);
+		unsigned decl_idx = ivl_expr_property_ref_index(def);
+		fprintf(vvp_out, "QP_%p_%u_%u .vpi_prop_inst QP_%p_%u;\n",
+			scope, idx, pdx, decl_scope, decl_idx);
+		char buffer[96];
+		snprintf(buffer, sizeof buffer, "QP_%p_%u_%u", scope, idx, pdx);
+		text = strdup(buffer);
+	      } else {
+		text = draw_formal_expr_(def);
+	      }
 	      if (text)
 		    fprintf(vvp_out, " .vpi_property_formal_expr %u, %u, %s;\n",
 			    idx, pdx, text);

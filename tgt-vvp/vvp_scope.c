@@ -4714,8 +4714,8 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
 	    const char*pname = ivl_scope_property_decl_name(net, idx);
 	    if (pname && *pname) {
-		  fprintf(vvp_out, " .vpi_property_decl \"%s\";\n",
-			  vvp_mangle_name(pname));
+		  fprintf(vvp_out, "QP_%p_%u .vpi_property_decl \"%s\";\n",
+			  net, idx, vvp_mangle_name(pname));
 		  for (unsigned formal = 0
 				; formal < ivl_scope_property_decl_formal_count(net, idx)
 				; formal += 1) {

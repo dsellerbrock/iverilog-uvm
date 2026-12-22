@@ -1141,6 +1141,9 @@ int __vpiLazyExpr::vpi_get(int code)
 char* __vpiLazyExpr::vpi_get_str(int code)
 {
       if (code == IEEE_vpiDecompile) return simple_set_rbuf_str(decompile_);
+      if ((type_ == vpiSysFuncCall || type_ == vpiFuncCall)
+	  && code == vpiName && decompile_ && *decompile_)
+	    return simple_set_rbuf_str(decompile_);
       return 0;
 }
 

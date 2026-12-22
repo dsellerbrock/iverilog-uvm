@@ -280,6 +280,7 @@ typedef enum ivl_expr_type_e {
       IVL_EX_ARRAY_SLICE = 27,
       IVL_EX_UNION_TAG = 28,
       IVL_EX_SEQUENCE = 29,
+      IVL_EX_PROPERTY_REF = 30,
       IVL_EX_PROPERTY = 24,
       IVL_EX_REALNUM  = 16,
       IVL_EX_SCOPE  = 6,
@@ -1211,10 +1212,14 @@ extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
 extern int ivl_expr_explicit_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
-  /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
+    /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
      named sequence reference used as a sequence formal default. */
-extern ivl_scope_t ivl_expr_sequence_scope(ivl_expr_t net);
-extern unsigned ivl_expr_sequence_index(ivl_expr_t net);
+  extern ivl_scope_t ivl_expr_sequence_scope(ivl_expr_t net);
+  extern unsigned ivl_expr_sequence_index(ivl_expr_t net);
+  /* IVL_EX_PROPERTY_REF: the declaration scope and declaration index of a
+     named property reference used as a property formal default. */
+  extern ivl_scope_t ivl_expr_property_ref_scope(ivl_expr_t net);
+  extern unsigned ivl_expr_property_ref_index(ivl_expr_t net);
   /* IVL_EX_PROPERTY */
 extern int ivl_expr_property_idx(ivl_expr_t net);
   /* IVL_EX_SCOPE */
@@ -2275,6 +2280,31 @@ extern ivl_expr_t      ivl_scope_property_decl_formal_default_expr(
 							      ivl_scope_t net,
 							      unsigned idx,
 							      unsigned formal_idx);
+  /* Event-expression default of a property formal: source-ordered terms. */
+  extern unsigned ivl_scope_property_decl_formal_event_count(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+  extern int ivl_scope_property_decl_formal_event_edge(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern int ivl_scope_property_decl_formal_event_named(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern ivl_expr_t ivl_scope_property_decl_formal_event_expr(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern ivl_expr_t ivl_scope_property_decl_formal_event_guard(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
 
 /*
  * ivl_scope_clocking_decl_count
@@ -2448,6 +2478,31 @@ extern unsigned ivl_scope_sequence_decl_formal_local_input(ivl_scope_t net,
 extern ivl_expr_t ivl_scope_sequence_decl_formal_default_expr(ivl_scope_t net,
 								unsigned idx,
 								unsigned formal_idx);
+  /* Event-expression default of a sequence formal: source-ordered terms. */
+  extern unsigned ivl_scope_sequence_decl_formal_event_count(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx);
+  extern int ivl_scope_sequence_decl_formal_event_edge(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern int ivl_scope_sequence_decl_formal_event_named(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern ivl_expr_t ivl_scope_sequence_decl_formal_event_expr(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern ivl_expr_t ivl_scope_sequence_decl_formal_event_guard(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);

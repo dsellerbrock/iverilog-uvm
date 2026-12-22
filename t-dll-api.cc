@@ -1097,6 +1097,20 @@ extern "C" unsigned ivl_expr_sequence_index(ivl_expr_t net)
       return net->u_.sequence_.index;
 }
 
+extern "C" ivl_scope_t ivl_expr_property_ref_scope(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_PROPERTY_REF);
+      return net->u_.property_ref_.scope;
+}
+
+extern "C" unsigned ivl_expr_property_ref_index(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_PROPERTY_REF);
+      return net->u_.property_ref_.index;
+}
+
 extern "C" int ivl_expr_property_idx(ivl_expr_t net)
 {
       assert(net);
@@ -3191,6 +3205,108 @@ extern "C" ivl_expr_t ivl_scope_property_decl_formal_default_expr(
       if (idx >= list.size() || formal_idx >= list[idx].size())
 	    return 0;
       return list[idx][formal_idx];
+}
+
+static const ivl_clocking_event_term_s*formal_event_term_(
+      ivl_scope_t net, bool property, unsigned idx, unsigned formal_idx,
+      unsigned term_idx)
+{
+      if (!net || !net->aux_) return 0;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*all =
+	    property ? net->aux_->property_formal_event_terms
+	             : net->aux_->sequence_formal_event_terms;
+      if (!all || idx >= all->size() || formal_idx >= (*all)[idx].size()
+	  || term_idx >= (*all)[idx][formal_idx].size())
+	    return 0;
+      return &(*all)[idx][formal_idx][term_idx];
+}
+
+static unsigned formal_event_count_(ivl_scope_t net, bool property,
+                                    unsigned idx, unsigned formal_idx)
+{
+      if (!net || !net->aux_) return 0;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*all =
+	    property ? net->aux_->property_formal_event_terms
+	             : net->aux_->sequence_formal_event_terms;
+      if (!all || idx >= all->size() || formal_idx >= (*all)[idx].size())
+	    return 0;
+      return (*all)[idx][formal_idx].size();
+}
+
+extern "C" unsigned ivl_scope_property_decl_formal_event_count(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      return formal_event_count_(net, true, idx, formal_idx);
+}
+
+extern "C" int ivl_scope_property_decl_formal_event_edge(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, true, idx, formal_idx, term_idx);
+      return t ? t->edge : 0;
+}
+
+extern "C" int ivl_scope_property_decl_formal_event_named(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, true, idx, formal_idx, term_idx);
+      return t && t->named ? 1 : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_property_decl_formal_event_expr(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, true, idx, formal_idx, term_idx);
+      return t ? t->expr : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_property_decl_formal_event_guard(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, true, idx, formal_idx, term_idx);
+      return t ? t->guard : 0;
+}
+
+extern "C" unsigned ivl_scope_sequence_decl_formal_event_count(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      return formal_event_count_(net, false, idx, formal_idx);
+}
+
+extern "C" int ivl_scope_sequence_decl_formal_event_edge(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, false, idx, formal_idx, term_idx);
+      return t ? t->edge : 0;
+}
+
+extern "C" int ivl_scope_sequence_decl_formal_event_named(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, false, idx, formal_idx, term_idx);
+      return t && t->named ? 1 : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_sequence_decl_formal_event_expr(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, false, idx, formal_idx, term_idx);
+      return t ? t->expr : 0;
+}
+
+extern "C" ivl_expr_t ivl_scope_sequence_decl_formal_event_guard(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx, unsigned term_idx)
+{
+      const ivl_clocking_event_term_s*t =
+	    formal_event_term_(net, false, idx, formal_idx, term_idx);
+      return t ? t->guard : 0;
 }
 
 extern "C" unsigned ivl_scope_clocking_decl_count(ivl_scope_t net)

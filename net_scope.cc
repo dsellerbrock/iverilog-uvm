@@ -288,6 +288,8 @@ void NetScope::add_property_decls(
 					    std::vector<PExpr*>());
       property_decl_formal_default_nets_.assign(names->size(),
 						std::vector<NetExpr*>());
+      property_decl_formal_event_terms_.assign(names->size(),
+						std::vector<std::vector<clocking_event_term_t> >());
       const size_t count = formals && formals->size() < names->size()
 	    ? formals->size() : names->size();
       for (size_t idx = 0 ; idx < count ; idx += 1) {
@@ -297,6 +299,7 @@ void NetScope::add_property_decls(
 	    property_decl_formal_kinds_[idx].assign(nformal, 0);
 	    property_decl_formal_defaults_[idx].assign(nformal, 0);
 	    property_decl_formal_default_nets_[idx].assign(nformal, 0);
+	    property_decl_formal_event_terms_[idx].resize(nformal);
 	    if (types && idx < types->size()) {
 		  size_t nt = (*types)[idx].size() < nformal
 			? (*types)[idx].size() : nformal;
@@ -1732,26 +1735,6 @@ NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe,
       return tmp;
 }
 
-/* Resolve an ordinary property formal default in its declaration scope.
-   ABSENT and FAILED are distinct: no default creates no vpiExpr, while a
-   failed conversion leaves no expression and never invents a null value. */
-enum vpi_default_result_e {
-      VPI_DEFAULT_ABSENT,
-      VPI_DEFAULT_FAILED,
-      VPI_DEFAULT_PRESENT
-};
-
-static vpi_default_result_e elaborate_property_formal_default_(Design*des,
-							NetScope*scope,
-							PExpr*pe,
-							NetExpr*&out)
-{
-      out = 0;
-      if (!pe) return VPI_DEFAULT_ABSENT;
-      out = elaborate_for_vpi(des, scope, pe);
-      return out ? VPI_DEFAULT_PRESENT : VPI_DEFAULT_FAILED;
-}
-
 /* A simple name used as a sequence formal default refers to a named
    sequence when one is visible through the declaring scope's generate
    chain and module/package scope (IEEE 1800-2017 16.8). Do not walk out
@@ -1779,6 +1762,118 @@ static NetESequenceRef* elaborate_sequence_default_ref_(NetScope*scope,
 
 /* True when the default is the plain constant the parameter ended up
    with, so vvp can describe it from the value alone. */
+/* A declaration-side inferred intrinsic is metadata, not a live call. */
+static NetExpr*elaborate_inferred_intrinsic_(PExpr*pe)
+{
+      const pform_scoped_name_t*path = 0;
+      if (PECallFunction*call = dynamic_cast<PECallFunction*>(pe)) {
+	    if (!call->get_parms().empty()) return 0;
+	    path = &call->path();
+      } else if (PEIdent*ident = dynamic_cast<PEIdent*>(pe)) {
+	    path = &ident->path();
+      } else {
+	    return 0;
+      }
+      if (!path || path->package || path->name.size() != 1
+	  || !path->name.front().index.empty())
+	    return 0;
+      perm_string name = path->name.front().name;
+      if (name != "$inferred_clock" && name != "$inferred_disable"
+	  && name != "$inferred_restart")
+	    return 0;
+      return new NetESFunc(name.str(), IVL_VT_BOOL, 1, 0);
+}
+
+static bool elaborate_event_default_terms_(Design*des, NetScope*scope,
+					   PExpr*pe,
+					   std::vector<clocking_event_term_t>&terms)
+{
+      std::vector<const PEEvent*> events;
+      if (const PEEventList*list = dynamic_cast<const PEEventList*>(pe)) {
+	    for (PEEvent*ev : list->events()) events.push_back(ev);
+      } else if (const PEEvent*ev = dynamic_cast<const PEEvent*>(pe)) {
+	    events.push_back(ev);
+      } else {
+	    NetExpr*tmp = elaborate_inferred_intrinsic_(pe);
+	    if (!tmp) return false;
+	    clocking_event_term_t term;
+	    term.edge = 0;
+	    term.named = false;
+	    term.expr = tmp;
+	    term.guard = 0;
+	    terms.push_back(term);
+	    return true;
+      }
+      if (events.empty()) return false;
+      for (const PEEvent*ev : events) {
+	    if (!ev) return false;
+	    clocking_event_term_t term;
+	    switch (ev->type()) {
+		case PEEvent::POSEDGE: term.edge = 1; break;
+		case PEEvent::NEGEDGE: term.edge = 2; break;
+		case PEEvent::EDGE: term.edge = 3; break;
+		case PEEvent::POSITIVE: term.edge = 4; break;
+		default: term.edge = 0; break;
+	    }
+	    term.named = false;
+	    term.expr = 0;
+	    term.guard = 0;
+	    if (ev->condition()) {
+		  term.guard = elaborate_for_vpi(des, scope, ev->condition());
+		  if (!term.guard) return false;
+	    }
+	    if (ev->expr())
+		  term.expr = elaborate_for_vpi(des, scope, ev->expr());
+	    if (!term.expr) {
+		  delete term.guard;
+		  return false;
+	    }
+	    if (term.edge == 0 && !term.guard
+		&& dynamic_cast<NetEEvent*>(term.expr))
+		  term.named = true;
+	    terms.push_back(term);
+      }
+      return true;
+}
+
+static NetExpr*elaborate_named_default_ref_(NetScope*scope, PExpr*pe,
+					       bool property_first)
+{
+      PEIdent*ident = dynamic_cast<PEIdent*>(pe);
+      if (!ident) return 0;
+      const pform_scoped_name_t&path = ident->path();
+      if (path.package || path.name.size() != 1
+	  || !path.name.front().index.empty())
+	    return 0;
+      perm_string name = path.name.front().name;
+      for (NetScope*cur = scope; cur; ) {
+	    if (property_first) {
+	      for (unsigned idx = 0; idx < cur->property_decl_count(); idx += 1) {
+		const char*decl = cur->property_decl_name(idx);
+		if (decl && name.str() && strcmp(decl, name.str()) == 0)
+		      return new NetEPropertyRef(cur, idx);
+	      }
+	      const std::vector<perm_string>&seqs = cur->sequence_decls();
+	      for (size_t idx = 0; idx < seqs.size(); idx += 1)
+		if (seqs[idx] == name)
+		      return new NetESequenceRef(cur, (unsigned)idx);
+	    } else {
+	      const std::vector<perm_string>&seqs = cur->sequence_decls();
+	      for (size_t idx = 0; idx < seqs.size(); idx += 1)
+		if (seqs[idx] == name)
+		      return new NetESequenceRef(cur, (unsigned)idx);
+	      for (unsigned idx = 0; idx < cur->property_decl_count(); idx += 1) {
+		const char*decl = cur->property_decl_name(idx);
+		if (decl && name.str() && strcmp(decl, name.str()) == 0)
+		      return new NetEPropertyRef(cur, idx);
+	      }
+	    }
+	    if (cur->type() != NetScope::GENBLOCK) break;
+	    cur = cur->parent();
+      }
+      return 0;
+}
+
 static bool default_is_final_value_(const NetExpr*def, const NetExpr*val)
 {
       const NetEConst*dc = dynamic_cast<const NetEConst*>(def);
@@ -1973,22 +2068,45 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 		    if (!pe) continue;
 		    int kind = formal < sequence_decl_formal_kinds_[idx].size()
 			  ? sequence_decl_formal_kinds_[idx][formal] : 0;
-		    NetExpr*tmp = kind == 2
+	    NetExpr*tmp = kind == 2
 			  ? elaborate_sequence_default_ref_(this, pe) : 0;
-		    if (!tmp) tmp = elaborate_for_vpi(des, this, pe);
-		    sequence_decl_formal_default_nets_[idx][formal] = tmp;
-		  }
+	    std::vector<clocking_event_term_t> terms;
+	    if (!tmp && kind == 3
+		&& elaborate_event_default_terms_(des, this, pe, terms)) {
+		  set_sequence_decl_formal_event_terms(idx, (unsigned)formal, terms);
+		  delete tmp;
+		  continue;
+	    }
+	    if (!tmp) tmp = elaborate_inferred_intrinsic_(pe);
+	    if (!tmp) tmp = elaborate_for_vpi(des, this, pe);
+	    sequence_decl_formal_default_nets_[idx][formal] = tmp;
+	  }
 	    for (size_t idx = 0; idx < property_decl_formal_defaults_.size();
 		 idx += 1)
 		  for (size_t formal = 0;
 		       formal < property_decl_formal_defaults_[idx].size();
 		       formal += 1) {
 		    PExpr*pe = property_decl_formal_defaults_[idx][formal];
-		    NetExpr*tmp = 0;
-		    if (elaborate_property_formal_default_(des, this, pe, tmp)
-			== VPI_DEFAULT_PRESENT)
-			  property_decl_formal_default_nets_[idx][formal] = tmp;
+	    if (!pe) continue;
+	    int kind = formal < property_decl_formal_kinds_[idx].size()
+			  ? property_decl_formal_kinds_[idx][formal] : 0;
+	    NetExpr*tmp = 0;
+	    if (kind == 2)
+		  tmp = elaborate_named_default_ref_(this, pe, true);
+	    else if (kind == 3)
+		  tmp = elaborate_named_default_ref_(this, pe, false);
+	    std::vector<clocking_event_term_t> terms;
+	    if (!tmp && kind == 4) {
+		  bool evok = elaborate_event_default_terms_(des, this, pe, terms);
+		  if (evok) {
+		    set_property_decl_formal_event_terms(idx, (unsigned)formal, terms);
+		    continue;
 		  }
+	    }
+	    if (!tmp) tmp = elaborate_inferred_intrinsic_(pe);
+	    if (!tmp) tmp = elaborate_for_vpi(des, this, pe);
+	    if (tmp) property_decl_formal_default_nets_[idx][formal] = tmp;
+	  }
       }
       for (map<hname_t,NetScope*>::const_iterator cur = children_.begin()
 		 ; cur != children_.end() ; ++cur)

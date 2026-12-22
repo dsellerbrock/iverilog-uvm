@@ -233,6 +233,7 @@ struct expr_scan_t {
       virtual void expr_concat(const NetEConcat*);
       virtual void expr_event(const NetEEvent*);
       virtual void expr_sequence_ref(const NetESequenceRef*);
+      virtual void expr_property_ref(const NetEPropertyRef*);
       virtual void expr_scope(const NetEScope*);
       virtual void expr_scopy(const NetEShallowCopy*);
       virtual void expr_select(const NetESelect*);

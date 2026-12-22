@@ -14984,7 +14984,7 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
 			: formal.formal_type == sva_property_formal_t::PROPERTY ? 2
 			: formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
 			: formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
-		  if ((ft.kind == 0 || ft.kind == 1) && formal.default_expr) {
+		  if (formal.default_expr) {
 			ft.default_expr = formal.default_expr;
 			sva_retained_property_defaults.insert(formal.default_expr);
 		  }
