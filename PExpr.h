@@ -700,6 +700,8 @@ class PESvaActual final : public PExpr {
 
       syntax_t syntax() const { return syntax_; }
       void as_property() { syntax_ = PROPERTY; }
+      void mark_property_formal() { property_formal_ = true; }
+      bool is_property_formal() const { return property_formal_; }
       const sva_property_t* payload() const { return payload_; }
       LexicalScope* scope() const { return scope_; }
       bool uses_local() const { return uses_local_; }
@@ -723,6 +725,7 @@ class PESvaActual final : public PExpr {
       sva_property_t* payload_;
       LexicalScope* scope_;
       bool uses_local_ = false;
+      bool property_formal_ = false;
 	/* The names that made this actual a local reference: assertion
 	   variables, sequence formals, or block-local objects. A formal of
 	   the enclosing sequence is substituted at instantiation, so this

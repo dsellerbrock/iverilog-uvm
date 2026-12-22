@@ -11547,7 +11547,8 @@ PESvaActual::PESvaActual(syntax_t syntax, sva_property_t*payload,
 
 PESvaActual::PESvaActual(const PESvaActual&source, sva_property_t*payload)
 : syntax_(source.syntax_), payload_(payload), scope_(source.scope_),
-  uses_local_(source.uses_local_), local_names_(source.local_names_)
+  uses_local_(source.uses_local_), property_formal_(source.property_formal_),
+  local_names_(source.local_names_)
 {
       set_line(source);
 }
@@ -18361,6 +18362,20 @@ PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
 	  && !prop->mc_prefix && !prop->clk_evt
 	  && !prop->antecedent && !prop->ante_tree
 	  && prop->mc_boundary == -1 && !prop->tree) {
+	    sva_mc_seg_t first = prop->mc_more->front();
+	    prop->mc_more->erase(prop->mc_more->begin());
+	    prop->clk_evt = prop->seq_clk_evt;
+	    prop->seq_clk_evt = first.clk_evt;
+	    prop->mc_prefix = prop->seq;
+	    prop->seq = first.chain;
+	    prop->mc_boundary = first.boundary;
+      } else if (prop->op_type == 0 && prop->clk_evt && prop->seq_clk_evt
+	  && prop->seq && prop->mc_more && !prop->mc_more->empty()
+	  && !prop->mc_prefix && !prop->antecedent && !prop->ante_tree
+	  && prop->mc_boundary == -1 && !prop->tree) {
+	/* 16.13.3: an inner leading clock overrides an enclosing leading
+	   clock on a parenthesized sequence actual. */
+	    sva_destroy_sequence_clock_(prop->clk_evt);
 	    sva_mc_seg_t first = prop->mc_more->front();
 	    prop->mc_more->erase(prop->mc_more->begin());
 	    prop->clk_evt = prop->seq_clk_evt;
@@ -27780,6 +27795,9 @@ pform_sva_case(const struct vlltype&loc, PExpr*sel,
 				       sva_wrap_bool_(branches[i].second), result);
       }
       delete sel;
+	/* 16.12.16: a case property is property-only even when only a
+	   default branch remains and the tree folds to a boolean. */
+      if (result) result->property_operator = true;
       return result;
 }
 
@@ -43483,11 +43501,20 @@ static bool sva_comp_binary_boolean_(int op)
    antecedent, ...) cannot take: anything but a plain or clocked sequence. */
 static bool sva_prop_is_property_shaped_(const sva_property_t*p)
 {
-      return p && (p->pa || p->op_type != 0 || p->antecedent || p->ante_tree
+      if (!p) return false;
+	/* A fixed-length `within` uses antecedent/seq/op_type 8 for its
+	   implementation, but it is still a sequence expression. */
+      if (p->sequence_operator && !p->property_operator && p->op_type == 8
+	  && !p->pa && !p->pb && !p->ante_tree && !p->seq_clk_evt
+	  && !p->mc_prefix && (!p->mc_more || p->mc_more->empty())
+	  && p->strength == 0 && !p->disable_iff_expr
+	  && !p->grouped_property_operator)
+	return false;
+      return p->pa || p->op_type != 0 || p->antecedent || p->ante_tree
 		   || p->seq_clk_evt || p->mc_prefix
 		   || (p->mc_more && !p->mc_more->empty())
 		   || p->strength != 0 || p->disable_iff_expr
-		   || p->grouped_property_operator);
+		   || p->grouped_property_operator;
 }
 
 /* Deep copy of a property, used to instantiate a named property operand
@@ -43791,6 +43818,56 @@ static bool sva_adopt_checker_actual_clocks_(const struct vlltype&loc,
 					      event_actuals)
 	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, effective,
 					      event_actuals);
+}
+
+static bool sva_check_property_formal_chain_(
+      const struct vlltype&loc, const std::vector<sva_seq_step_t>*chain,
+      bool property_position)
+{
+      if (!chain) return true;
+      for (const sva_seq_step_t&step : *chain) {
+	    const auto*actual = dynamic_cast<const PESvaActual*>(step.expr);
+	    if (!actual || !actual->is_property_formal() || property_position)
+		  continue;
+	    cerr << loc << ": error: a property formal requires a property "
+		 << "expression position (IEEE 1800-2017/2023 16.12.18)." << endl;
+	    error_count += 1;
+	    return false;
+      }
+      return true;
+}
+
+static bool sva_check_property_formal_tree_(const struct vlltype&loc,
+					    const sva_stree_t*t)
+{
+      if (!t) return true;
+      if (t->kind == sva_stree_t::LEAF)
+	    return sva_check_property_formal_chain_(loc, t->chain, false);
+      return sva_check_property_formal_tree_(loc, t->a)
+	  && sva_check_property_formal_tree_(loc, t->b);
+}
+
+static bool sva_check_property_formal_position_(
+      const struct vlltype&loc, const sva_property_t*p,
+      bool property_position = true)
+{
+      if (!p) return true;
+      if (p->pa) {
+	    const bool implication = p->op_type == 23 || p->op_type == 24
+		  || p->op_type == 25;
+	    return sva_check_property_formal_position_(loc, p->pa,
+						      !implication)
+		  && sva_check_property_formal_position_(loc, p->pb, true);
+      }
+      if (!sva_check_property_formal_chain_(loc, p->mc_prefix, false)
+	  || !sva_check_property_formal_chain_(loc, p->antecedent, false)
+	  || !sva_check_property_formal_chain_(loc, p->seq, property_position))
+	return false;
+      if (!property_position
+	  && (!sva_check_property_formal_tree_(loc, p->ante_tree)
+	      || !sva_check_property_formal_tree_(loc, p->tree)))
+	return false;
+      return true;
 }
 
 /* The clone owns each carrier. A whole operand can take its property
@@ -47399,6 +47476,40 @@ static bool sva_checker_sequence_formal_port_(const Module*checker,
       return true;
 }
 
+static void sva_collect_checker_bound_ports_(const PExpr*expr,
+					     const Module*checker,
+					     const LexicalScope*use_scope,
+					     std::set<unsigned>&ports)
+{
+      if (!expr) return;
+      unsigned port = 0;
+      if (sva_checker_sequence_formal_port_(checker, use_scope, expr, port)) {
+	    ports.insert(port);
+	    return;
+      }
+      if (const PEUnary*un = dynamic_cast<const PEUnary*>(expr)) {
+	    sva_collect_checker_bound_ports_(un->get_expr(), checker, use_scope,
+					     ports);
+      } else if (const PEBinary*bin = dynamic_cast<const PEBinary*>(expr)) {
+	    sva_collect_checker_bound_ports_(bin->get_left(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(bin->get_right(), checker, use_scope,
+					     ports);
+      } else if (const PETernary*ter = dynamic_cast<const PETernary*>(expr)) {
+	    sva_collect_checker_bound_ports_(ter->get_cond(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(ter->get_true(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(ter->get_false(), checker, use_scope,
+					     ports);
+      } else if (const PECallFunction*call =
+			   dynamic_cast<const PECallFunction*>(expr)) {
+	    for (const named_pexpr_t&arg : call->get_parms())
+		  sva_collect_checker_bound_ports_(arg.parm, checker, use_scope,
+						   ports);
+      }
+}
+
 static void sva_collect_checker_chain_ports_(const std::vector<sva_seq_step_t>*steps,
 					      const Module*checker,
 					      const LexicalScope*use_scope,
@@ -47411,6 +47522,14 @@ static void sva_collect_checker_chain_ports_(const std::vector<sva_seq_step_t>*s
 		&& sva_checker_sequence_formal_port_(checker, use_scope,
 						     step.expr, port))
 		  ports.insert(port);
+	    sva_collect_checker_bound_ports_(step.delay_lo_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.delay_hi_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.rep_lo_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.rep_hi_expr, checker,
+					     use_scope, ports);
       }
 }
 
@@ -47653,7 +47772,9 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		  && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
 	    bool reported = false;
 	    if (ok) {
-		  if (subst) {
+		  if (ok && !sva_check_property_formal_position_(item.loc, prop))
+			ok = false;
+		  if (ok && subst) {
 			if (!prop->clk_evt) {
 			      const PEventStatement*clock = nullptr;
 			      if (const Module*owner = sva_default_clocking_owner_(item.scope)) {
@@ -47704,8 +47825,17 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 						if (!inline_prop->clk_evt) ok = false;
 					      }
 					}
-					if (!inline_prop->clk_evt && !inline_prop->seq_clk_evt)
+					if (!inline_prop->clk_evt
+					    && inline_prop->seq_clk_evt
+					    && prop->clk_evt) {
+					      /* 16.13.3: the checker assertion clock flows into the
+						 first segment of a multiclocked actual. */
+					      inline_prop->clk_evt = prop->clk_evt;
+					      prop->clk_evt = nullptr;
+					} else if (!inline_prop->clk_evt
+						   && !inline_prop->seq_clk_evt) {
 					      std::swap(inline_prop->clk_evt, prop->clk_evt);
+					}
 					std::swap(inline_prop->disable_iff_expr,
 						  prop->disable_iff_expr);
 					inline_prop->strength = prop->strength;
@@ -47788,6 +47918,12 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 			     << "take a temporal actual; checker port `" << formal
 			     << "' (IEEE 1800-2017/2023 17.2)." << endl;
 			des->errors += 1;
+		  } else if (checker->ports[port]->assertion_kind == Kind::NONE
+			     && !checker->ports[port]->untyped_formal) {
+			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
+			     << "supply data-typed checker input `" << formal << "' "
+			     << "(IEEE 1800-2017/2023 17.2)." << endl;
+			des->errors += 1;
 		  } else if (checker->ports[port]->assertion_kind == Kind::SEQUENCE
 			     && temporal_actual->syntax() != PESvaActual::SEQUENCE) {
 			cerr << actual->get_fileline() << ": error: a property actual cannot "
@@ -47807,6 +47943,9 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 		  continue;
 	    }
 	    if (checker->is_event_port(port)) continue;
+	    if (dynamic_cast<const PEUnbounded*>(actual)
+		&& checker->ports[port]->untyped_formal)
+	      instance->add_checker_unbounded_formal(formal);
 	    const auto*path = sva_sequence_ref_path_(actual);
 	    sva_checker_sequence_actual_t sequence;
 	    if (!path || !sva_checker_find_sequence_(*actual, des,
@@ -47894,6 +48033,13 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 			      subst[formal] = nullptr;
 			      missing_actual = true;
 			      continue;
+			}
+			if (checker->ports[port]->assertion_kind
+			    == Kind::PROPERTY) {
+			      if (auto*actual_copy = dynamic_cast<PESvaActual*>(copy)) {
+				actual_copy->as_property();
+				actual_copy->mark_property_formal();
+			      }
 			}
 			owned_actuals.push_back(copy);
 			subst[formal] = copy;

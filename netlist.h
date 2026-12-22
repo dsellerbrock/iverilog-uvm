@@ -1853,6 +1853,16 @@ class NetScope : public Definitions, public Attrib {
       {
 	    return checker_temporal_formals_ && checker_temporal_formals_->erase(name);
       }
+      void add_checker_unbounded_formal(perm_string name)
+      {
+	    if (!checker_unbounded_formals_)
+		  checker_unbounded_formals_.reset(new std::set<perm_string>);
+	    checker_unbounded_formals_->insert(name);
+      }
+      bool claim_checker_unbounded_use(perm_string name)
+      {
+	    return checker_unbounded_formals_ && checker_unbounded_formals_->erase(name);
+      }
       void add_checker_live_formal(perm_string name)
       {
 	    checker_live_formals_.insert(name);
@@ -2360,6 +2370,7 @@ class NetScope : public Definitions, public Attrib {
       std::string type_owner_identity_;
       const PGenerate*generate_definition_;
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
+      std::unique_ptr<std::set<perm_string>> checker_unbounded_formals_;
       std::set<perm_string> checker_live_formals_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;

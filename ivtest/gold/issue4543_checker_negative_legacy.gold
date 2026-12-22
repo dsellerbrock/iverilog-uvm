@@ -1,0 +1,8 @@
+./ivltests/issue4543_checker_negative.sv:8: error: a temporal actual cannot supply data-typed checker input `x' (IEEE 1800-2017/2023 17.2).
+./ivltests/issue4543_checker_negative.sv:9: error: a temporal actual cannot supply data-typed checker input `x' (IEEE 1800-2017/2023 17.2).
+./ivltests/issue4543_checker_negative.sv:12: error: a property actual cannot supply sequence-typed checker input `s' (IEEE 1800-2017/2023 17.2, 17.3).
+./ivltests/issue4543_checker_negative.sv:15: error: a property formal requires a property expression position (IEEE 1800-2017/2023 16.12.18).
+./ivltests/issue4543_checker_negative.sv:19: error: unbounded actual `$' for checker formal `max' is only allowed when the formal is used as a sequence delay bound (IEEE 1800-2017/2023 17.3).
+./ivltests/issue4543_checker_negative.sv:25: error: unbounded literal '$' is not allowed here; it may only be assigned directly to an integral parameter or queried by $isunbounded().
+./ivltests/issue4543_checker_negative.sv:25: error: Failed to elaborate input port 'max' expression ($) in instance issue4543_checker_negative.u_typed of module: c_typed.
+7 error(s) during elaboration.

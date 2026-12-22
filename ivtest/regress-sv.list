@@ -7680,3 +7680,7 @@ issue4547_bind_target_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.
 issue4547_bind_target_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_bind_target.gold
 issue4547_outside_liblist_2017 CE,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold
 issue4547_outside_liblist_2023 CE,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold
+issue4543_checker_positive_2017 normal,-g2017,-s,issue4543_checker_positive ivltests gold=issue4543_checker_positive.gold
+issue4543_checker_positive_2023 normal,-g2023,-s,issue4543_checker_positive ivltests gold=issue4543_checker_positive.gold
+issue4543_checker_negative_2017 CE,-g2017,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
+issue4543_checker_negative_2023 CE,-g2023,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold

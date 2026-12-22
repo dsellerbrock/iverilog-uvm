@@ -11016,6 +11016,10 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		       in that case that the port is input. */
 
 		  int context_width = -1;
+		  if (rmod->is_checker && rmod->ports[idx]
+		      && rmod->ports[idx]->untyped_formal
+		      && dynamic_cast<PEUnbounded*>(pins[idx]))
+		    context_width = prts_vector_width;
 		  /* Leaf identifiers have no operands to size. Keep their declared
 		     width for port conversion diagnostics and implicit type checks.
 		     A shortreal destination uses a real conversion width, not the
@@ -11039,17 +11043,20 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 			}
 		  }
 		  NetScope*elab_scope = elab_scope_inst[0];
+		  const bool checker_unbounded_input = rmod->is_checker
+			&& rmod->ports[idx] && rmod->ports[idx]->untyped_formal
+			&& dynamic_cast<PEUnbounded*>(pins[idx]);
 		  NetExpr*tmp_expr;
-		  if (!prts.empty()
+		  if (checker_unbounded_input) {
+			verinum unbounded(verinum::Vx, prts_vector_width, true);
+			tmp_expr = new NetEConst(unbounded);
+			tmp_expr->set_line(*pins[idx]);
+		  } else if (!prts.empty()
 		      && dynamic_cast<PEAssignPattern*>(pins[idx]))
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
 						 prts[0]->net_type(), using_default);
 		  else {
 			unsigned actual_flags = 0;
-			if (rmod->is_checker && rmod->ports[idx]
-			    && rmod->ports[idx]->untyped_formal
-			    && dynamic_cast<PEUnbounded*>(pins[idx]))
-			  actual_flags |= PExpr::ALLOW_UNBOUNDED;
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
 						 context_width, using_default,
 						 false, IVL_VT_NO_TYPE, false,
@@ -11413,7 +11420,10 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	      // Check that the parts have matching pin counts. If
 	      // not, they are different widths. Note that idx is 0
 	      // based, but users count parameter positions from 1.
-	    if ((instance.size() == 1)
+	    const bool checker_unbounded_actual = rmod->is_checker
+		  && rmod->ports[idx] && rmod->ports[idx]->untyped_formal
+		  && dynamic_cast<PEUnbounded*>(pins[idx]);
+	    if ((instance.size() == 1) && !checker_unbounded_actual
 		&& (prts_vector_width != sig->vector_width())) {
 		  bool as_signed = false;
 

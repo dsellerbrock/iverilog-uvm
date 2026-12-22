@@ -1,3 +1,1 @@
-./ivltests/issue4538_checker_inline_actuals.sv:21: warning: Port 1 (max) of module c_max expects 1 bit(s), given 32.
-./ivltests/issue4538_checker_inline_actuals.sv:21:        : Pruning (signed) 31 high bits of the expression.
 issue4538 done

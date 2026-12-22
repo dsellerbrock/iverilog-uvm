@@ -10623,7 +10623,18 @@ sva_mc_tail
    expression atom so ordinary value syntax stays on the expression path. */
 property_actual_arg
   : expression
-      { $$ = $1; }
+      { $$ = $1;
+	for (auto it = queue_last_placeholders.begin();
+	     it != queue_last_placeholders.end(); ++it) {
+	  if (it->last != $1) continue;
+	  queue_last_placeholders.erase(it);
+	  pform_requires_sv(@1, "unbounded parameter value");
+	  PEUnbounded*value = new PEUnbounded;
+	  FILE_NAME(value, @1);
+	  $$ = value;
+	  break;
+	}
+      }
   | checker_event_actual
       { $$ = $1; }
   | event_control property_expr
