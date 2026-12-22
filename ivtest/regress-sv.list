@@ -7684,3 +7684,5 @@ issue4543_checker_positive_2017 normal,-g2017,-s,issue4543_checker_positive ivlt
 issue4543_checker_positive_2023 normal,-g2023,-s,issue4543_checker_positive ivltests gold=issue4543_checker_positive.gold
 issue4543_checker_negative_2017 CE,-g2017,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
 issue4543_checker_negative_2023 CE,-g2023,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
+issue3411_wildcard_fixed_bins normal,-g2017 ivltests gold=issue3411_wildcard_fixed_bins.gold
+issue3411_wildcard_fixed_bins_2023 normal,-g2023 ivltests gold=issue3411_wildcard_fixed_bins.gold
