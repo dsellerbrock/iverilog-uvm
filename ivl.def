@@ -631,6 +631,8 @@ ivl_tchk_type
 ivl_type_base
 ivl_type_assoc_index
 ivl_type_element
+ivl_type_element_typedef_alias
+ivl_type_element_typedef_aliases
 ivl_type_enum
 ivl_type_is_chandle
 ivl_type_is_packed_array
@@ -645,6 +647,7 @@ ivl_type_name
 ivl_type_packed_dimensions
 ivl_type_static_array_dim_msb
 ivl_type_static_array_dim_lsb
+ivl_type_static_array_declarator_root
 ivl_type_static_array_dimensions
 ivl_type_packed_lsb
 ivl_type_packed_msb

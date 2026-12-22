@@ -3409,6 +3409,15 @@ extern const char* ivl_type_name(ivl_type_t net);
  * (IEEE 1800-2023 37.25 detail 1), or NULL when it has none. ivl_type_name
  * stays class-only. */
 extern const char* ivl_type_typedef_name(ivl_type_t net);
+/* The lexical typedef chain carried on the edge from a fixed unpacked
+ * array NODE to its element, outermost first and including the defining
+ * name (IEEE 1800-2023 37.25 detail 1). */
+extern unsigned ivl_type_element_typedef_aliases(ivl_type_t net);
+extern const char* ivl_type_element_typedef_alias(ivl_type_t net,
+                                                  unsigned idx);
+/* Return TRUE when fixed unpacked array NODE is the anonymous outer layer
+ * formed by variable declarator dimensions. */
+extern int ivl_type_static_array_declarator_root(ivl_type_t net);
 /* The typedef aliases a variable was declared with, outermost first, when
  * its typedef names another typedef (`typedef a b; b v;` gives "b"); the
  * aliased typedef's own name is ivl_type_typedef_name() of its type

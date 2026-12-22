@@ -93,11 +93,32 @@ class netuarray_t : public netsarray_t {
       ~netuarray_t() override;
 
     public:
+	// The typedef name that owns this fixed-array dimension layer, if any.
+      void set_typedef_type_name(const std::string&name) const
+      { if (typedef_type_name_.empty()) typedef_type_name_ = name; }
+      const std::string& typedef_type_name() const
+      { return typedef_type_name_; }
+
+	// The lexical typedef chain carried on the edge to this array's
+	// element, outermost first and including the defining name.
+      void set_element_typedef_aliases(const std::vector<std::string>&names)
+      { if (element_typedef_aliases_.empty()) element_typedef_aliases_ = names; }
+      const std::vector<std::string>& element_typedef_aliases() const
+      { return element_typedef_aliases_; }
+
+	// Variable declarator dimensions form an anonymous outer layer.
+      void mark_declarator_outer() { declarator_outer_ = true; }
+      bool is_declarator_outer() const { return declarator_outer_; }
+
 	// Virtual methods from the ivl_type_s type...
       netranges_t slice_dimensions() const override;
 
     private:
       bool test_equivalence(ivl_type_t that) const override;
+
+      mutable std::string typedef_type_name_;
+      std::vector<std::string> element_typedef_aliases_;
+      bool declarator_outer_ = false;
 };
 
 inline netuarray_t::netuarray_t(const netranges_t&pd, ivl_type_t etype)

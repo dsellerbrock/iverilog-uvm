@@ -883,47 +883,117 @@ static void vartype_put_(struct vartype_buf_s*buf, const char*text)
       buf->len += add;
 }
 
-/* N<name>: a typedef name, written only when it is a plain identifier. */
+/* N<len>:<name> -- a length-delimited typedef name. Quote backslashes
+ * and double quotes for the enclosing VVP string literal; the lexer
+ * unescapes only those two sequences before parse_vartype() reads it. */
 static void vartype_put_name_(struct vartype_buf_s*buf, const char*name)
 {
-      size_t idx, len = name ? strlen(name) : 0;
-      int plain = len > 0 && (isalpha((unsigned char)name[0]) || name[0] == '_');
-      for (idx = 1; plain && idx < len; idx += 1)
-	    plain = isalnum((unsigned char)name[idx])
-		  || name[idx] == '_' || name[idx] == '$';
-      if (!plain) return;
-      vartype_put_(buf, "N");
-      vartype_put_(buf, name);
-      vartype_put_(buf, ":");
+      size_t len;
+      char tmp[32];
+      if (!name || !*name) return;
+      len = strlen(name);
+      snprintf(tmp, sizeof tmp, "N%lu:", (unsigned long)len);
+      vartype_put_(buf, tmp);
+      while (*name) {
+	    char one[2];
+	    if (*name == '"' || *name == '\\') vartype_put_(buf, "\\");
+	    one[0] = *name++;
+	    one[1] = 0;
+	    vartype_put_(buf, one);
+      }
+}
+
+static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
+			      bool allow_atom);
+static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
+				   bool allow_atom, bool emit_name);
+static unsigned vartype_uarray_(struct vartype_buf_s*buf, ivl_type_t type,
+				const char*const*chain, unsigned nchain);
+static unsigned vartype_named_leaf_(struct vartype_buf_s*buf, ivl_type_t type,
+				    bool allow_atom,
+				    const char*const*chain, unsigned nchain);
+
+/* Append the type string for an element boundary. CHAIN, when present,
+ * carries the lexical typedef names for this boundary, outermost first
+ * and ending in the defining name. */
+static unsigned vartype_named_leaf_(struct vartype_buf_s*buf, ivl_type_t type,
+				    bool allow_atom,
+				    const char*const*chain, unsigned nchain)
+{
+      if (nchain > 0) {
+	    const char*own = chain[nchain - 1];
+	    for (unsigned idx = 0; idx < nchain - 1; idx += 1) {
+		  const char*alias = chain[idx];
+		  if (!alias || (own && strcmp(alias, own) == 0)) continue;
+		  vartype_put_name_(buf, alias);
+	    }
+	    vartype_put_name_(buf, own);
+	    return vartype_spec_body_(buf, type, allow_atom, false);
+      }
+      return vartype_spec_body_(buf, type, allow_atom, true);
+}
+
+/* Emit one fixed unpacked-array dimension layer and recurse through its
+ * element boundary so typedef names stay on the right dimension node. */
+static unsigned vartype_uarray_(struct vartype_buf_s*buf, ivl_type_t type,
+				const char*const*chain, unsigned nchain)
+{
+      char tmp[64];
+      const char*own = nchain > 0 ? chain[nchain - 1]
+				  : ivl_type_typedef_name(type);
+      if (nchain > 0) {
+	    for (unsigned idx = 0; idx < nchain - 1; idx += 1) {
+		  const char*alias = chain[idx];
+		  if (!alias || (own && strcmp(alias, own) == 0)) continue;
+		  vartype_put_name_(buf, alias);
+	    }
+      }
+      vartype_put_name_(buf, own);
+      vartype_put_(buf, "R");
+      unsigned dims = ivl_type_static_array_dimensions(type);
+      for (unsigned idx = 0; idx < dims; idx += 1) {
+	    if (idx) vartype_put_(buf, "|");
+	    snprintf(tmp, sizeof tmp, "%d:%d",
+		     ivl_type_static_array_dim_msb(type, idx),
+		     ivl_type_static_array_dim_lsb(type, idx));
+	    vartype_put_(buf, tmp);
+      }
+      vartype_put_(buf, ";");
+      ivl_type_t elem = ivl_type_element(type);
+      if (!elem) return 0;
+
+      unsigned en = ivl_type_element_typedef_aliases(type);
+      const char**edge = 0;
+      if (en > 0) {
+	    edge = malloc(en * sizeof(*edge));
+	    if (!edge) return 0;
+	    for (unsigned idx = 0; idx < en; idx += 1)
+		  edge[idx] = ivl_type_element_typedef_alias(type, idx);
+      }
+      unsigned width;
+      if (ivl_type_static_array_dimensions(elem) > 0)
+	    width = vartype_uarray_(buf, elem, edge, en);
+      else
+	    width = vartype_named_leaf_(buf, elem, true, edge, en);
+      free(edge);
+      return width;
 }
 
 /* Append the type string for TYPE and return its width. Return 0 for a
  * type it cannot describe: a tagged union (its tag has no member), a member
  * name that needs escaping, or an enumeration that was not drawn. */
 static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
-				 bool allow_atom)
+			      bool allow_atom)
+{
+      if (ivl_type_static_array_dimensions(type) > 0)
+	    return vartype_uarray_(buf, type, 0, 0);
+      return vartype_spec_body_(buf, type, allow_atom, true);
+}
+
+static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
+				   bool allow_atom, bool emit_name)
 {
       char tmp[64];
-      unsigned array_dims = ivl_type_static_array_dimensions(type);
-      if (array_dims > 0) {
-	    vartype_put_(buf, "R");
-	    ivl_type_t cur = type;
-	    bool first = true;
-	    while ((array_dims = ivl_type_static_array_dimensions(cur)) > 0) {
-		  for (unsigned idx = 0; idx < array_dims; idx += 1) {
-			if (!first) vartype_put_(buf, "|");
-			snprintf(tmp, sizeof tmp, "%d:%d",
-				 ivl_type_static_array_dim_msb(cur, idx),
-				 ivl_type_static_array_dim_lsb(cur, idx));
-			vartype_put_(buf, tmp);
-			first = false;
-		  }
-		  cur = ivl_type_element(cur);
-		  if (!cur) return 0;
-	    }
-	    vartype_put_(buf, ";");
-	    return vartype_spec_(buf, cur, true);
-      }
       ivl_enumtype_t enumtype = ivl_type_enum(type);
       int nmembers = ivl_type_properties(type);
 
@@ -948,7 +1018,7 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 	  case vpiShortRealTypespec:
 		vartype_put_(buf, ivl_type_typedef_vpi_type(type)
 				    == vpiShortRealTypespec ? "A626:1:0"
-						     : "A637:1:0");
+							     : "A637:1:0");
 		return 1;
 	  default:
 	    break;
@@ -964,8 +1034,8 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 	  && !unpacked_aggregate)
 	    return 0;
 
-	/* N<name>: the typedef name (37.25 detail 1). */
-      vartype_put_name_(buf, ivl_type_typedef_name(type));
+	/* N<len>:<name> -- the typedef name (37.25 detail 1). */
+      if (emit_name) vartype_put_name_(buf, ivl_type_typedef_name(type));
 
       if (ivl_type_typedef_vpi_type(type) == vpiTimeTypespec) {
 	    vartype_put_(buf, ivl_type_signed(type) ? "Ts" : "T");
@@ -1155,31 +1225,48 @@ void emit_vartypes(void)
 	    ivl_type_t type = vartype_notes[idx].type;
 	    buf.len = 0;
 	    vartype_put_(&buf, "");
-	      /* The typedef aliases the signal was declared with, outermost
-		 first: each N prefix on an already named type is an alias. */
-	    const char*own_name = ivl_type_typedef_name(type);
 	    const bool array_word = ivl_signal_dimensions(sig) > 0 &&
 		  vartype_notes[idx].suffix[0] != 0;
-	    ivl_type_t leaf_type = type;
-	    while (ivl_type_static_array_dimensions(leaf_type) > 0) {
-		  ivl_type_t elem = ivl_type_element(leaf_type);
-		  if (!elem) break;
-		  leaf_type = elem;
+	    unsigned type_width;
+	    if (ivl_type_static_array_dimensions(type) > 0) {
+		  const char**chain = 0;
+		  unsigned nchain = 0;
+		  if (!array_word &&
+		      !ivl_type_static_array_declarator_root(type)) {
+			nchain = ivl_signal_typedef_aliases(sig);
+			if (nchain > 0) {
+			      chain = malloc(nchain * sizeof(*chain));
+			      for (unsigned adx = 0; adx < nchain; adx += 1)
+				    chain[adx] = ivl_signal_typedef_alias(sig, adx);
+			}
+		  }
+		  type_width = vartype_uarray_(&buf, type, chain, nchain);
+		  free(chain);
+	    } else {
+		  /* The typedef aliases the signal was declared with, outermost
+		     first: each N prefix on an already named type is an alias. */
+		  const char*own_name = ivl_type_typedef_name(type);
+		  ivl_type_t leaf_type = type;
+		  while (ivl_type_static_array_dimensions(leaf_type) > 0) {
+			ivl_type_t elem = ivl_type_element(leaf_type);
+			if (!elem) break;
+			leaf_type = elem;
+		  }
+		  const char*leaf_name = ivl_type_typedef_name(leaf_type);
+		  for (unsigned adx = 0; !array_word &&
+		       adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+			const char*alias = ivl_signal_typedef_alias(sig, adx);
+			if (own_name && alias && strcmp(own_name, alias) == 0)
+			      break; // the type and its element chain append lower names
+			if (leaf_name && alias && strcmp(leaf_name, alias) == 0)
+			      break; // an element typedef does not name the array root
+			vartype_put_name_(&buf, alias);
+		  }
+		  type_width = ivl_type_is_packed_array(type)
+			    ? param_packed_spec_(&buf, type)
+			    : vartype_spec_(&buf, type,
+			        ivl_signal_typedef_aliases(sig) > 0);
 	    }
-	    const char*leaf_name = ivl_type_typedef_name(leaf_type);
-    for (unsigned adx = 0; !array_word &&
-	 adx < ivl_signal_typedef_aliases(sig); adx += 1) {
-		  const char*alias = ivl_signal_typedef_alias(sig, adx);
-		  if (own_name && alias && strcmp(own_name, alias) == 0)
-			break; // the type and its element chain append lower names
-		  if (leaf_name && alias && strcmp(leaf_name, alias) == 0)
-			break; // an element typedef does not name the array root
-		  vartype_put_name_(&buf, alias);
-    }
-	    unsigned type_width = ivl_type_is_packed_array(type)
-		  ? param_packed_spec_(&buf, type)
-		  : vartype_spec_(&buf, type,
-		      ivl_signal_typedef_aliases(sig) > 0);
 	    int packed_aggregate = ivl_type_enum(type) ||
 	                           ivl_type_properties(type) > 0;
 	    if ((ivl_signal_dimensions(sig) == 0 &&

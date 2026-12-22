@@ -418,6 +418,8 @@ struct __vpiTypespecMember : public __vpiHandle {
       vpiHandle typespec = 0;
 };
 
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
+
 class __vpiArrayTypespec : public __vpiHandle {
     public:
       __vpiArrayTypespec(int left, int right, vpiHandle element)
@@ -451,7 +453,8 @@ class __vpiArrayTypespec : public __vpiHandle {
 	    const __vpiArrayTypespec*node = this;
 	    while (node) {
 		  ranges.push_back(vpip_make_range(node->left_, node->right_));
-		  node = dynamic_cast<const __vpiArrayTypespec*>(node->element_);
+		  vpiHandle next = unwrap_typespec_alias_(node->element_);
+		  node = dynamic_cast<const __vpiArrayTypespec*>(next);
 	    }
 	    vpiHandle*args = static_cast<vpiHandle*>(
 		  calloc(ranges.size(), sizeof(vpiHandle)));
@@ -484,7 +487,8 @@ static bool array_typespec_dimensions_(vpiHandle spec,
 	    if (!size || *product > ~0ULL / size) return false;
 	    *product *= size;
 	    *dims += 1;
-	    node = dynamic_cast<__vpiArrayTypespec*>(node->element_handle());
+	    vpiHandle next = unwrap_typespec_alias_(node->element_handle());
+	    node = dynamic_cast<__vpiArrayTypespec*>(next);
       }
       return *dims > 0;
 }
@@ -663,10 +667,47 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
       char*end;
       switch (*cp) {
 	  case 'N': {
-		/* N<name>:<type> -- the typedef name of the type (37.25
-		   detail 1). An enum keeps the first name it is given. On a
-		   type that already has a name it is a typedef alias. */
-		size_t len = strcspn(cp + 1, ":");
+		/* N<len>:<name><type> -- a length-delimited typedef name
+		   (37.25 detail 1). The old N<name>:<type> spelling is kept
+		   as a compatibility fallback. An enum keeps the first name
+		   it is given. On a type that already has a name it is a
+		   typedef alias. */
+		size_t len;
+		if (isdigit((unsigned char)cp[1])) {
+		      char*len_end = 0;
+		      len = strtoul(cp + 1, &len_end, 10);
+		      if (len_end == cp + 1 || *len_end != ':' ||
+		          strlen(len_end + 1) < len)
+			    return 0;
+		      const char*name = vpip_name_string(
+		            std::string(len_end + 1, len).c_str());
+		      cp = len_end + 1 + len;
+		      bool inner_named = *cp == 'N';
+		      bool inner_time = *cp == 'T';
+		      bool inner_builtin = *cp == 'A';
+		      vpiHandle type = parse_vartype(cp, width, missing);
+		      if (type && (inner_time || inner_builtin))
+		            return new __vpiTypespecAlias(name, type);
+		      if (type && inner_named && type->vpi_get_str(vpiName))
+		            return new __vpiTypespecAlias(name, type);
+		      if (__vpiStructTypespec*st = dynamic_cast<__vpiStructTypespec*>(type))
+		            st->typedef_name = name;
+		      else if (__vpiVectorTypespec*vt = dynamic_cast<__vpiVectorTypespec*>(type))
+		            vt->typedef_name = name;
+		      else if (__vpiEnumTypespec*et = dynamic_cast<__vpiEnumTypespec*>(type)) {
+		            if (!et->typedef_name) et->typedef_name = name;
+		      }
+		      else if (__vpiPackedArrayTypespec*pt =
+			     dynamic_cast<__vpiPackedArrayTypespec*>(type)) {
+		            if (!pt->typedef_name) pt->typedef_name = name;
+		      }
+		      else if (__vpiArrayTypespec*at =
+			     dynamic_cast<__vpiArrayTypespec*>(type)) {
+		            if (!at->typedef_name) at->typedef_name = name;
+		      }
+		      return type;
+		}
+		len = strcspn(cp + 1, ":");
 		if (len == 0 || cp[1 + len] != ':') return 0;
 		const char*name = vpip_name_string(std::string(cp + 1, len).c_str());
 		cp += len + 2;

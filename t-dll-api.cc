@@ -6143,6 +6143,8 @@ extern "C" const char* ivl_type_typedef_name(ivl_type_t net)
 	    name = &en->typedef_type_name();
       else if (const netparray_t*array = dynamic_cast<const netparray_t*>(net))
 	    name = &array->typedef_type_name();
+      else if (const netuarray_t*array = dynamic_cast<const netuarray_t*>(net))
+	    name = &array->typedef_type_name();
       else if (const netvector_t*vector = dynamic_cast<const netvector_t*>(net))
 	    name = &vector->typedef_type_name();
       if (!name || name->empty()) return 0;
@@ -6150,6 +6152,27 @@ extern "C" const char* ivl_type_typedef_name(ivl_type_t net)
 	   the typedef name itself is the last component. */
       size_t cut = name->find_last_of(".:");
       return name->c_str() + (cut == std::string::npos ? 0 : cut + 1);
+}
+
+extern "C" unsigned ivl_type_element_typedef_aliases(ivl_type_t net)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      return array ? static_cast<unsigned>(
+            array->element_typedef_aliases().size()) : 0;
+}
+
+extern "C" const char* ivl_type_element_typedef_alias(ivl_type_t net,
+                                                      unsigned idx)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      if (!array || idx >= array->element_typedef_aliases().size()) return 0;
+      return array->element_typedef_aliases()[idx].c_str();
+}
+
+extern "C" int ivl_type_static_array_declarator_root(ivl_type_t net)
+{
+      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
+      return array && array->is_declarator_outer();
 }
 
 static const std::vector<perm_string>*prop_typedef_aliases_(ivl_type_t net,

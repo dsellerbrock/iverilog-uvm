@@ -3158,7 +3158,17 @@ ivl_type_t uarray_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 {
       ivl_type_t btype = base_type->elaborate_type(des, scope);
 
-      return elaborate_array_type(des, scope, *this, btype, *dims.get());
+      ivl_type_t result = elaborate_array_type(des, scope, *this, btype, *dims.get());
+      if (netuarray_t*array = const_cast<netuarray_t*>(dynamic_cast<const netuarray_t*>(result))) {
+	    std::vector<perm_string> aliases = typedef_alias_names(base_type.get());
+	    if (!aliases.empty()) {
+		  std::vector<std::string> names;
+		  names.reserve(aliases.size());
+		  for (const perm_string&name : aliases) names.push_back(name.str());
+		  array->set_element_typedef_aliases(names);
+	    }
+      }
+      return result;
 }
 
 /* A forward or aliased class typedef can temporarily elaborate to the shared
@@ -3476,6 +3486,11 @@ void typedef_t::record_typename(NetScope*scope, ivl_type_t type) const
       if (dynamic_cast<const parray_type_t*>(data_type.get())) {
 	    if (const netparray_t*array_type =
 		  dynamic_cast<const netparray_t*>(type))
+		  array_type->set_typedef_type_name(type_name);
+      }
+      if (dynamic_cast<const uarray_type_t*>(data_type.get())) {
+	    if (const netuarray_t*array_type =
+		  dynamic_cast<const netuarray_t*>(type))
 		  array_type->set_typedef_type_name(type_name);
       }
       if (dynamic_cast<const vector_type_t*>(data_type.get())) {
