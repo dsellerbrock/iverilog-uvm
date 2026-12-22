@@ -887,6 +887,7 @@ class NetInterconnectType {
       const NetNetType*user_nettype_ = 0;
       NetNet*source_ = 0;
       NetNet*declared_shape_source_ = 0;
+      std::vector<perm_string> typedef_aliases_;
       unsigned source_wire_type_ = 0;
       bool selected_element_type_ = false;
       bool invalid_ = false;

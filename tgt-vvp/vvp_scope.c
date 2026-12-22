@@ -835,12 +835,15 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
 /* #4016 (part 1 of #3566): an ordinary scalar/vector net exposes its
    declared typespec (IEEE 1800-2017 37.16, 37.23; 2023 37.25) through the
    same deferred .vartype path used for enums and packed aggregates, with
-   typedef aliases and the exact declared range. Interconnect nets (#3959)
-   have their own declared-shape emission, so they are excluded and the
-   ordinary-net typespec path stays distinct. */
+   typedef aliases and the exact declared range. A dimensionless
+   interconnect declaration (#3959, #4018) uses this path for the connected
+   typespec; explicitly shaped interconnect declarations keep their own
+   shape emission. */
 void note_net_signal_vartype(ivl_signal_t sig, const char*suffix)
 {
-      if (ivl_signal_is_interconnect(sig)) return;
+      if (ivl_signal_is_interconnect(sig) &&
+          ivl_signal_interconnect_declared_shape(sig))
+            return;
       ivl_type_t type = ivl_signal_net_type(sig);
       if (type_has_vartype_(type)) {
             note_signal_vartype_rec_(sig, type, suffix);

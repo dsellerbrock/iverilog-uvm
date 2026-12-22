@@ -937,6 +937,9 @@ void NetNet::apply_interconnect_type_(
 
             if (group->user_nettype_)
                   net->set_user_nettype(group->user_nettype_);
+            if (!net->interconnect_declared_shape_ &&
+                !group->typedef_aliases_.empty())
+                  net->set_typedef_aliases(group->typedef_aliases_);
 
             NetNet::Type use_wire_type = static_cast<NetNet::Type>(
                   group->source_wire_type_);
@@ -977,6 +980,7 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
             if (group->selected_element_type_ && !selected_element) {
                   group->resolved_type_ = source->net_type();
                   group->source_ = source;
+                  group->typedef_aliases_ = source->typedef_aliases();
                   group->source_wire_type_ =
                         static_cast<unsigned>(source->type());
                   group->selected_element_type_ = false;
@@ -996,6 +1000,9 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
             }
             if (!group->user_nettype_ && source_udnt)
                   group->user_nettype_ = source_udnt;
+            if (group->typedef_aliases_.empty()
+                && !source->typedef_aliases().empty())
+                  group->typedef_aliases_ = source->typedef_aliases();
             return INTERCONNECT_BIND_OK;
       }
 
@@ -1013,6 +1020,7 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
       group->resolved_type_ = source->net_type();
       group->user_nettype_ = source_udnt;
       group->source_ = source;
+      group->typedef_aliases_ = source->typedef_aliases();
       group->source_wire_type_ = static_cast<unsigned>(source->type());
       group->selected_element_type_ = selected_element;
       apply_interconnect_type_(group);
@@ -1063,6 +1071,7 @@ NetNet::merge_interconnect_type(NetNet*other)
       if (!left->resolved_type_ && right->resolved_type_) {
             left->resolved_type_ = right->resolved_type_;
             left->source_ = right->source_;
+            left->typedef_aliases_ = right->typedef_aliases_;
             left->source_wire_type_ = right->source_wire_type_;
             left->selected_element_type_ = right->selected_element_type_;
       } else if (left->resolved_type_ && right->resolved_type_
@@ -1071,9 +1080,12 @@ NetNet::merge_interconnect_type(NetNet*other)
             /* Prefer a complete propagated type over an element-only hint. */
             left->resolved_type_ = right->resolved_type_;
             left->source_ = right->source_;
+            left->typedef_aliases_ = right->typedef_aliases_;
             left->source_wire_type_ = right->source_wire_type_;
             left->selected_element_type_ = false;
       }
+      if (left->typedef_aliases_.empty())
+            left->typedef_aliases_ = right->typedef_aliases_;
       if (!left->user_nettype_)
             left->user_nettype_ = right->user_nettype_;
       if (!left->declared_shape_source_)
