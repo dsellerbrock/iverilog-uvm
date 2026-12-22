@@ -1,0 +1,2 @@
+ivltests/issue4547_outside_liblist.sv:9: error: Unknown interface type `bus'.
+1 error(s) during elaboration.

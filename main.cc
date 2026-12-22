@@ -1265,6 +1265,14 @@ int main(int argc, char*argv[])
 	// source file (hence every subroutine definition) has been parsed.
       rc += pform_resolve_dpi_exports();
 
+	/* IEEE 1800 33.5.4: select configured roots before bind targets are
+	   resolved, so bind target names use the selected config. */
+      if (rc == 0) {
+	int cfg_rc = config_select_roots(roots);
+	if (cfg_rc)
+	      return cfg_rc;
+      }
+
       rc += pform_finish();
 
       if (pf_path) {
@@ -1313,12 +1321,6 @@ int main(int argc, char*argv[])
 	    return pre_process_fail_count;
       }
 
-
-	/* IEEE 1800 33.5.4: the design statement of a selected config names
-	   the top-level cells. */
-      rc = config_select_roots(roots);
-      if (rc)
-	    return rc;
 
 	/* If the user did not give specific module(s) to start with,
 	   then look for modules that are not instantiated anywhere.  */

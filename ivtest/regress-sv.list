@@ -7672,3 +7672,11 @@ issue4542_import_module_2017 normal,-g2017,-s,top ivltests gold=issue4542_import
 issue4542_import_module_2023 normal,-g2023,-s,top ivltests gold=issue4542_import_module.gold
 issue4542_checker_shadow_2017 CE,-g2017,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold
 issue4542_checker_shadow_2023 CE,-g2023,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold
+issue4547_cell_rules_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_cell_rules.gold
+issue4547_cell_rules_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_cell_rules.gold
+issue4547_nested_interface_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_nested_interface.gold
+issue4547_nested_interface_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_nested_interface.gold
+issue4547_bind_target_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_bind_target.gold
+issue4547_bind_target_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_bind_target.gold
+issue4547_outside_liblist_2017 CE,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold
+issue4547_outside_liblist_2023 CE,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold

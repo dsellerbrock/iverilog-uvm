@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4547_cell_rules.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4547/lib.map",
+    "-livltests/issue4547/a.v",
+    "-livltests/issue4547/b.v"
+  ],
+  "gold": "issue4547_cell_rules"
+}

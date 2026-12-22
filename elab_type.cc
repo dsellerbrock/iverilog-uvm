@@ -53,6 +53,8 @@ using namespace std;
 
 extern Module* pform_find_visible_module_type_(const LexicalScope*scope,
 					       perm_string type);
+extern Module* pform_find_nested_module_type_(const LexicalScope*scope,
+					       perm_string type);
 
 namespace {
 
@@ -2306,9 +2308,21 @@ ivl_type_t interface_type_t::elaborate_type_raw(Design*des, NetScope*scope) cons
 	    else if (cur->module_definition())
 		  lexical_scope = cur->module_definition();
       }
-      Module*mod = config_resolve_interface_cell(scope, name);
-      if (!mod)
-	    mod = pform_find_visible_module_type_(lexical_scope, name);
+      Module*mod = pform_find_nested_module_type_(lexical_scope, name);
+      bool config_handled = false;
+      if (!mod) {
+	    bool handled = false;
+	    Module*cfgmod = config_resolve_interface_cell(scope, name, &handled);
+	    if (handled) {
+		  config_handled = true;
+		  mod = cfgmod;
+	    } else if (!mod) {
+		  map<perm_string,Module*>::const_iterator im =
+			pform_modules.find(name);
+		  if (im != pform_modules.end())
+			mod = im->second;
+	    }
+      }
       if (!mod || !mod->is_interface) {
 	    if (allow_unresolved) {
 		  if (!unresolved_type) {
@@ -2323,6 +2337,16 @@ ivl_type_t interface_type_t::elaborate_type_raw(Design*des, NetScope*scope) cons
 	    cerr << get_fileline() << ": error: "
 		 << "Unknown interface type `" << name << "'." << endl;
 	    des->errors += 1;
+	    if (config_handled) {
+		  if (!unresolved_type) {
+			unresolved_type = new netclass_t(name, 0);
+			unresolved_type->set_interface(true);
+			unresolved_type->set_unresolved_interface(true);
+			unresolved_type->set_scope_ready(true);
+			unresolved_type->set_body_elaborated(true);
+		  }
+		  return unresolved_type;
+	    }
 	    return 0;
       }
 
@@ -3481,12 +3505,28 @@ ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
 	      // `virtual bus_if` produces) instead of degrading the
 	      // port to a 32-bit vector.
 	    {
-		  Module*interface_mod = config_resolve_interface_cell(use_scope, name);
+		  const LexicalScope*lexical_scope = nullptr;
+		  for (const NetScope*cur = use_scope; cur && !lexical_scope;
+		       cur = cur->parent()) {
+			if (cur->generate_definition())
+			      lexical_scope = cur->generate_definition();
+			else if (cur->module_definition())
+			      lexical_scope = cur->module_definition();
+		  }
+		  Module*interface_mod =
+			pform_find_nested_module_type_(lexical_scope, name);
 		  if (!interface_mod) {
-		        map<perm_string,Module*>::const_iterator im =
-			      pform_modules.find(name);
-		        if (im != pform_modules.end())
-			      interface_mod = im->second;
+			bool handled = false;
+			Module*cfgmod = config_resolve_interface_cell(use_scope,
+							       name, &handled);
+			if (handled)
+			      interface_mod = cfgmod;
+			else if (!interface_mod) {
+			      map<perm_string,Module*>::const_iterator im =
+					pform_modules.find(name);
+			      if (im != pform_modules.end())
+					interface_mod = im->second;
+			}
 		  }
 		  if (interface_mod && interface_mod->is_interface) {
 			ivl_type_t itype = elaborate_interface_type_(

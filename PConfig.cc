@@ -850,8 +850,58 @@ const PConfig* config_scope_binding(const NetScope*scope)
 	    ? cur->second.cfg : nullptr;
 }
 
-Module* config_resolve_interface_cell(const NetScope*scope, perm_string name)
+static Module* config_lookup_cell_rules_(const PConfig*cfg,
+					const context_t&ctx, perm_string type,
+					perm_string parent_library)
 {
+      const rule_t*liblist_rule = nullptr;
+      const rule_t*cell_use_rule = nullptr;
+      for (const rule_t&rule : cfg->rules) {
+	    if (rule.select != rule_t::CELL || !rule.cell.library.nil()
+		|| rule.cell.cell != type)
+		  continue;
+	    if (rule.has_liblist && !liblist_rule)
+		  liblist_rule = &rule;
+	    if (rule.has_use)
+		  cell_use_rule = &rule;
+      }
+      vector<perm_string> search = ctx.liblist;
+      if (liblist_rule)
+	    search = liblist_rule->liblist;
+      if (search.empty())
+	    search.push_back(parent_library);
+      Module*mod = nullptr;
+      for (perm_string library : search) {
+	    mod = find_cell(library, type);
+	    if (mod)
+		  break;
+      }
+      const rule_t*use_rule = cell_use_rule;
+      if (!use_rule && mod) {
+	    perm_string bound_library = mod->library;
+	    for (const rule_t&rule : cfg->rules)
+		  if (rule.select == rule_t::CELL && rule.has_use
+		      && rule.cell.cell == type
+		      && rule.cell.library == bound_library) {
+			use_rule = &rule;
+			break;
+		  }
+      }
+      if (use_rule && !use_rule->use.cell.nil()) {
+	    cell_ref_t use = use_rule->use;
+	    if (use.library.nil())
+		  use.library = parent_library;
+	    mod = use_rule->use_config ? nullptr
+		  : find_cell(use.library, use.cell);
+      }
+      return mod;
+}
+
+Module* config_resolve_interface_cell(const NetScope*scope, perm_string name,
+				      bool*handled)
+{
+      if (handled)
+	    *handled = false;
       const NetScope*mod_scope = scope;
       while (mod_scope && mod_scope->type() != NetScope::MODULE)
 	    mod_scope = mod_scope->parent();
@@ -860,15 +910,16 @@ Module* config_resolve_interface_cell(const NetScope*scope, perm_string name)
       auto cur = scope_context.find(mod_scope);
       if (cur == scope_context.end())
 	    return nullptr;
-      vector<perm_string> search = cur->second.liblist;
-      if (search.empty() && mod_scope->module_definition())
-	    search.push_back(mod_scope->module_definition()->library);
-      for (perm_string library : search) {
-	    Module*mod = find_cell(library, name);
-	    if (mod && mod->is_interface)
-		  return mod;
-      }
-      return nullptr;
+      if (handled)
+	    *handled = true;
+      if (!cur->second.cfg)
+	    return nullptr;
+      perm_string parent_library;
+      if (mod_scope->module_definition())
+	    parent_library = mod_scope->module_definition()->library;
+      Module*mod = config_lookup_cell_rules_(cur->second.cfg, cur->second,
+					     name, parent_library);
+      return mod && mod->is_interface ? mod : nullptr;
 }
 
 static context_t top_context(const PConfig*cfg, perm_string top)
@@ -880,6 +931,31 @@ static context_t top_context(const PConfig*cfg, perm_string top)
 	    if (rule.select == rule_t::DEFAULT)
 		  res.liblist = rule.liblist;
       return res;
+}
+
+bool config_resolve_bind_target(perm_string type, Module*&mod)
+{
+      mod = nullptr;
+      if (root_config.empty())
+	    return false;
+      bool handled = false;
+      set<const PConfig*> seen;
+      for (const auto&entry : root_config) {
+	    const PConfig*cfg = entry.second;
+	    if (!cfg || !seen.insert(cfg).second)
+		  continue;
+	    const Module*top = entry.first;
+	    context_t ctx = top_context(cfg, top? top->cell : perm_string());
+	    perm_string parent_library = top? top->library : cfg->library;
+	    Module*found = config_lookup_cell_rules_(cfg, ctx, type,
+						      parent_library);
+	    handled = true;
+	    if (found) {
+		  mod = found;
+		  return true;
+	    }
+      }
+      return handled;
 }
 
 /* 33.4.3: the named overrides of a use clause. #() sets all the parameters

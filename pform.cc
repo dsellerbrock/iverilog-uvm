@@ -5301,6 +5301,30 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
       return pform_find_visible_module_type_(nullptr, scope, type, false);
 }
 
+Module* pform_find_nested_module_type_(const LexicalScope*scope,
+						perm_string type)
+{
+      for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
+	    const std::map<perm_string,Module*>*nested_modules = nullptr;
+	    if (const Module*owner = dynamic_cast<const Module*>(cur))
+		  nested_modules = &owner->nested_modules;
+	    else if (const PGenerate*generate = dynamic_cast<const PGenerate*>(cur))
+		  nested_modules = &generate->nested_modules;
+	    if (!nested_modules)
+		  continue;
+	    std::map<perm_string,Module*>::const_iterator nested
+		  = nested_modules->find(type);
+	    if (nested != nested_modules->end())
+		  return nested->second;
+	    auto local = cur->local_symbols.find(type);
+	    if (local != cur->local_symbols.end()) {
+		  if (Module*mod = dynamic_cast<Module*>(local->second))
+			return mod;
+	    }
+      }
+      return nullptr;
+}
+
 void pform_make_modgates(const struct vlltype&loc,
 			 perm_string type,
 			 struct parmvalue_t*overrides,
@@ -5523,6 +5547,14 @@ static Module* bind_find_or_load_module_(perm_string type)
 
       found = pform_modules.find(type);
       return found == pform_modules.end()? 0 : found->second;
+}
+
+static Module* bind_resolve_target_module_(perm_string type)
+{
+      Module*mod = nullptr;
+      if (config_resolve_bind_target(type, mod))
+	    return mod;
+      return bind_find_or_load_module_(type);
 }
 
 void pform_bind_directive(const struct vlltype&loc,
@@ -5796,7 +5828,7 @@ static void bind_resolve_absolute_path_(const LineInfo&li,
       ivl_assert(li, !path.empty());
       const name_component_t&root = path.front();
       Module*root_module = root.index.empty()
-	  ? bind_find_or_load_module_(root.name) : 0;
+	  ? bind_resolve_target_module_(root.name) : 0;
       if (!root_module || !root.index.empty()) {
 	    if (diagnose) {
 		  cerr << li.get_fileline() << ": error: bind target instance "
@@ -6092,7 +6124,7 @@ static void bind_collect_introduced_child_names_(
 		  }
 	    }
 	    if (targets.empty() && bind->target != "") {
-		  Module*found = bind_find_or_load_module_(bind->target);
+		  Module*found = bind_resolve_target_module_(bind->target);
 		  if (found)
 			targets.insert(found);
 	    }
@@ -6243,7 +6275,7 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 		  }
 
 		  if (target_mods.empty()) {
-			Module*match = bind_find_or_load_module_(bind->target);
+			Module*match = bind_resolve_target_module_(bind->target);
 			if (match) {
 			      // In the target-scope forms, the declared scope kind is
 			      // independently constrained to module or interface. Check
