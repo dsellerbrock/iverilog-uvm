@@ -768,6 +768,7 @@ static int type_has_vartype_(ivl_type_t type)
       return type && ivl_type_base(type) != IVL_VT_CLASS
           && (ivl_type_enum(type) || ivl_type_properties(type) > 0 ||
               ivl_type_typedef_vpi_type(type) == vpiTimeTypespec ||
+              ivl_type_is_packed_array(type) ||
               (ivl_type_packed_dimensions(type) > 1
                && (ivl_type_base(type) == IVL_VT_LOGIC
                    || ivl_type_base(type) == IVL_VT_BOOL)));
@@ -822,7 +823,8 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
       }
       if (type && ivl_signal_dimensions(sig) == 0 &&
           ivl_signal_packed_dimensions(sig) > 1 &&
-          ivl_type_typedef_vpi_type(type) == vpiArrayTypespec)
+          ivl_type_typedef_vpi_type(type) == vpiArrayTypespec &&
+          !ivl_type_is_packed_array(type))
 	    type = ivl_type_element(type);
       if (!type_has_vartype_(type)
 	  && !(ivl_signal_typedef_aliases(sig) > 0 && vartype_atom_kind_(type)))
@@ -1064,7 +1066,17 @@ static unsigned param_packed_spec_(struct vartype_buf_s*buf, ivl_type_t type)
 	    }
 	    ivl_type_t elem = ivl_type_element(type);
 	    if (!elem) return 0;
-	    return param_packed_spec_(buf, elem);
+	    unsigned elem_width = param_packed_spec_(buf, elem);
+	    if (!elem_width) return 0;
+	    unsigned long long total = elem_width;
+	    for (unsigned idx = 0; idx < dims; idx += 1) {
+		  long long left = ivl_type_packed_array_msb(type, idx);
+		  long long right = ivl_type_packed_array_lsb(type, idx);
+		  unsigned long long size = llabs(left - right) + 1;
+		  if (!size || total > UINT_MAX / size) return 0;
+		  total *= size;
+	    }
+	    return (unsigned)total;
       }
       unsigned dims = ivl_type_packed_dimensions(type);
       ivl_variable_type_t base = ivl_type_base(type);
@@ -1146,11 +1158,13 @@ void emit_vartypes(void)
     for (unsigned adx = 0; adx < ivl_signal_typedef_aliases(sig); adx += 1) {
 		  const char*alias = ivl_signal_typedef_alias(sig, adx);
 		  if (own_name && alias && strcmp(own_name, alias) == 0)
-			continue; // the type already appends its defining name
+			break; // the type and its element chain append lower names
 		  vartype_put_name_(&buf, alias);
     }
-	    unsigned type_width = vartype_spec_(&buf, type,
-		  ivl_signal_typedef_aliases(sig) > 0);
+	    unsigned type_width = ivl_type_is_packed_array(type)
+		  ? param_packed_spec_(&buf, type)
+		  : vartype_spec_(&buf, type,
+		      ivl_signal_typedef_aliases(sig) > 0);
 	    int packed_aggregate = ivl_type_enum(type) ||
 	                           ivl_type_properties(type) > 0;
 	    if ((ivl_signal_dimensions(sig) == 0 &&
