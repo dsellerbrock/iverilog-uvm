@@ -1448,6 +1448,9 @@ int __vpiSignal::get_vpi_type_code(void) const
 	    object_type = net ? vpiUnionNet : vpiUnionVar;
 	    break;
 	  case vpiEnumTypespec: object_type = vpiEnumVar; break;
+	  case vpiPackedArrayTypespec:
+	    if (packed_depth < packed_ranges.size()) return vpiPackedArrayVar;
+	    return get_type_code();
 	  default: return get_type_code();
       }
       if (packed_depth < packed_ranges.size()) return vpiPackedArrayVar;
