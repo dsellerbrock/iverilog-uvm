@@ -2067,7 +2067,7 @@ class __vpiPropertyFormalDecl : public __vpiHandle {
 			      const char*name, int direction,
 			      const std::string&parent_full)
       : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
-	 direction_(direction), parent_full_(parent_full) { }
+	 direction_(direction), parent_full_(parent_full), typespec_(0) { }
       int get_type_code(void) const override { return vpiPropFormalDecl; }
       int vpi_get(int code) override
       {
@@ -2091,14 +2091,17 @@ class __vpiPropertyFormalDecl : public __vpiHandle {
       {
 	    if (code == vpiParent) return parent_;
 	    if (code == vpiScope) return scope_;
+	    if (code == vpiTypespec) return typespec_;
 	    return __vpiHandle::vpi_handle(code);
       }
+      void set_typespec(vpiHandle spec) { typespec_ = spec; }
     private:
       vpiHandle parent_;
       __vpiScope*scope_;
       const char*name_;
       int direction_;
       std::string parent_full_;
+      vpiHandle typespec_;
 };
 
 class __vpiPropertyDecl : public __vpiHandle {
@@ -2141,6 +2144,9 @@ class __vpiPropertyDecl : public __vpiHandle {
 	    return vpip_make_iterator(formal_decls_.size(), args, true);
       }
       void add_formal(vpiHandle formal) { formal_decls_.push_back(formal); }
+      __vpiPropertyFormalDecl* last_formal() const
+      { return formal_decls_.empty() ? 0
+		: dynamic_cast<__vpiPropertyFormalDecl*>(formal_decls_.back()); }
     private:
       __vpiScope*scope_;
       const char*name_;
@@ -2756,6 +2762,67 @@ void compile_seq_formal_type(int kind, char*text)
       static __vpiSequenceKindTypespec seq_spec(vpiSequenceTypespec);
       static __vpiSequenceKindTypespec event_spec(vpiEventTypespec);
       formal->set_typespec(kind == 2 ? &seq_spec : &event_spec);
+      delete[] text;
+}
+
+class prop_formal_type_resolv_t : public resolv_list_s {
+    public:
+      prop_formal_type_resolv_t(__vpiPropertyFormalDecl*formal, char*text)
+      : resolv_list_s(strdup("")), formal_(formal), text_(text) { }
+      ~prop_formal_type_resolv_t() override { delete[] text_; }
+
+      bool resolve(bool message_flag) override
+      {
+	    unsigned width = 0;
+	    bool missing = false;
+	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
+	    if (missing && !message_flag) return false;
+	    if (!spec) {
+		  yyerror("invalid .vpi_property_formal_type metadata");
+		  compile_errors += 1;
+		  return true;
+	    }
+	    formal_->set_typespec(spec);
+	    return true;
+      }
+
+    private:
+      __vpiPropertyFormalDecl*formal_;
+      char*text_;
+};
+
+void compile_property_formal_type(int kind, char*text)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      __vpiPropertyDecl*owner = nullptr;
+      if (scope) {
+	    for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+		  owner = dynamic_cast<__vpiPropertyDecl*>(scope->intern[idx]);
+		  if (owner) break;
+	    }
+      }
+      __vpiPropertyFormalDecl*formal = owner ? owner->last_formal() : nullptr;
+      if (!formal || kind < 1 || kind > 4) {
+	    yyerror("invalid .vpi_property_formal_type metadata");
+	    compile_errors += 1;
+	    delete[] text;
+	    return;
+      }
+      if (kind == 1) {
+	    if (!text || !*text) {
+		  yyerror("invalid .vpi_property_formal_type metadata");
+		  compile_errors += 1;
+		  delete[] text;
+		  return;
+	    }
+	    resolv_submit(new prop_formal_type_resolv_t(formal, text));
+	    return;
+      }
+      static __vpiSequenceKindTypespec prop_spec(vpiPropertyTypespec);
+      static __vpiSequenceKindTypespec seq_spec(vpiSequenceTypespec);
+      static __vpiSequenceKindTypespec event_spec(vpiEventTypespec);
+      formal->set_typespec(kind == 2 ? &prop_spec
+				 : kind == 3 ? &seq_spec : &event_spec);
       delete[] text;
 }
 

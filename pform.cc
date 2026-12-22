@@ -14637,6 +14637,8 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 	    lexical_scope->property_decl_names.push_back(use_name);
 	    lexical_scope->property_decl_formals.push_back(
 		  std::vector<perm_string>());
+	    lexical_scope->property_decl_formal_types.push_back(
+		  std::vector<sva_property_formal_type_t>());
       }
 }
 
@@ -14969,9 +14971,19 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
 	    std::vector<perm_string> formal_names;
-	    for (const sva_property_formal_t&formal : rec.formals)
+	    std::vector<sva_property_formal_type_t> formal_types;
+	    for (const sva_property_formal_t&formal : rec.formals) {
 		  formal_names.push_back(formal.name);
+		  sva_property_formal_type_t ft;
+		  ft.type = formal.type;
+		  ft.kind = formal.formal_type == sva_property_formal_t::DATA_TYPE ? 1
+			: formal.formal_type == sva_property_formal_t::PROPERTY ? 2
+			: formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
+			: formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
+		  formal_types.push_back(ft);
+	    }
 	    lexical_scope->property_decl_formals.push_back(formal_names);
+	    lexical_scope->property_decl_formal_types.push_back(formal_types);
       }
       delete formals;
 }

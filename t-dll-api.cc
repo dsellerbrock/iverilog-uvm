@@ -3150,6 +3150,20 @@ extern "C" int ivl_scope_property_decl_formal_direction(
       return net->net_->property_decl_formal_direction(idx, formal_idx);
 }
 
+extern "C" int ivl_scope_property_decl_formal_kind(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_kind(idx, formal_idx);
+}
+
+extern "C" ivl_type_t ivl_scope_property_decl_formal_type(
+      ivl_scope_t net, unsigned idx, unsigned formal_idx)
+{
+      assert(net && net->net_);
+      return net->net_->property_decl_formal_type(idx, formal_idx);
+}
+
 extern "C" unsigned ivl_scope_clocking_decl_count(ivl_scope_t net)
 {
       assert(net && net->net_);

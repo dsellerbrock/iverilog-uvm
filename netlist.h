@@ -1481,7 +1481,26 @@ class NetScope : public Definitions, public Attrib {
 	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
       void add_property_decls(
 	    const std::vector<perm_string>*names,
-	    const std::vector<std::vector<perm_string> >*formals = nullptr);
+	    const std::vector<std::vector<perm_string> >*formals = nullptr,
+	    const std::vector<std::vector<sva_property_formal_type_t> >*types = nullptr);
+      void set_property_decl_formal_types(unsigned idx,
+					  const std::vector<int>&kinds,
+					  const std::vector<ivl_type_t>&types)
+      {
+    if (idx >= property_decl_formals_.size()) return;
+    property_decl_formal_kinds_[idx] = kinds;
+    property_decl_formal_types_[idx] = types;
+      }
+      int property_decl_formal_kind(unsigned idx,
+				    unsigned formal_idx) const
+      { return idx < property_decl_formal_kinds_.size()
+		  && formal_idx < property_decl_formal_kinds_[idx].size()
+		  ? property_decl_formal_kinds_[idx][formal_idx] : 0; }
+      ivl_type_t property_decl_formal_type(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < property_decl_formal_types_.size()
+		  && formal_idx < property_decl_formal_types_[idx].size()
+		  ? property_decl_formal_types_[idx][formal_idx] : 0; }
       unsigned property_decl_count() const
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
@@ -2345,6 +2364,8 @@ class NetScope : public Definitions, public Attrib {
       std::map<perm_string,PPackage*> used_imports_;
       std::vector<perm_string> property_decls_;
       std::vector<std::vector<perm_string> > property_decl_formals_;
+      std::vector<std::vector<ivl_type_t> > property_decl_formal_types_;
+      std::vector<std::vector<int> > property_decl_formal_kinds_;
       std::vector<clocking_decl_t> clocking_decls_;
       std::vector<std::vector<clocking_event_term_t> > clocking_event_terms_;
 

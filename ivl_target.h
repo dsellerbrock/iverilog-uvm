@@ -2255,6 +2255,15 @@ extern int             ivl_scope_property_decl_formal_direction(
 							      ivl_scope_t net,
 							      unsigned idx,
 							      unsigned formal_idx);
+  /* Formal kind: 0 untyped, 1 data type, 2 property, 3 sequence, 4 event. */
+extern int             ivl_scope_property_decl_formal_kind(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+extern ivl_type_t      ivl_scope_property_decl_formal_type(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
 
 /*
  * ivl_scope_clocking_decl_count

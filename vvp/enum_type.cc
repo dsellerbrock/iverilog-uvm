@@ -781,6 +781,14 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 			if (size != 1 || signed_flag) return 0;
 			width = 1;
 			return vpip_make_builtin_typespec(vpiShortRealTypespec);
+		  case vpiStringTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiStringTypespec);
+		  case vpiChandleTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiChandleTypespec);
 		  default:
 			return 0;
 		}

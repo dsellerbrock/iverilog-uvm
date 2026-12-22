@@ -181,6 +181,7 @@ EXTERN_C_START
 #define vpiImport           726
 #define vpiDerivedClasses   727
 #define vpiSequenceTypespec 696
+#define vpiPropertyTypespec 697
 #define vpiEventTypespec    698
 #define vpiIntegerTypespec  635
 #define vpiLongIntTypespec  625

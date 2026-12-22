@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4095_property_formal_typespec.sv",
+  "iverilog-args": ["-g2017", "-gassertions"],
+  "vpi-modules": ["issue4095_property_formal_typespec_2017"],
+  "vpi-sources": ["vpi/issue4095_property_formal_typespec.c"],
+  "output-contains": ["PASSED"]
+}

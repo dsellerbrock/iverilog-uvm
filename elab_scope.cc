@@ -481,6 +481,24 @@ static void elaborate_sequence_formal_types_(Design*des, NetScope*scope,
       }
 }
 
+static void elaborate_property_formal_types_(Design*des, NetScope*scope,
+      const std::vector<std::vector<sva_property_formal_type_t> >&decls)
+{
+      for (size_t idx = 0; idx < decls.size(); idx += 1) {
+	    std::vector<int> kinds;
+	    std::vector<ivl_type_t> types;
+	    for (const sva_property_formal_type_t&ft : decls[idx]) {
+		  kinds.push_back(ft.kind);
+		  ivl_type_t type = 0;
+		  if (ft.kind == 1 && ft.type)
+			type = const_cast<data_type_t*>(ft.type)
+				     ->elaborate_type(des, scope);
+		  types.push_back(type);
+	    }
+	    scope->set_property_decl_formal_types(idx, kinds, types);
+      }
+}
+
 static void collect_scope_specparams(Design*des, NetScope*scope,
       const map<perm_string,LexicalScope::param_expr_t*>&specparams)
 {
@@ -5604,7 +5622,8 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
       scope->add_property_decls(&property_decl_names,
-				&property_decl_formals);
+				&property_decl_formals,
+				&property_decl_formal_types);
 
       for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
 	    scope->add_sequence_decl(sva_sequence_decls[idx],
@@ -5617,6 +5636,8 @@ bool PPackage::elaborate_scope(Design*des, NetScope*scope)
 	    scope->add_let(lt->first, lt->second);
 
       collect_scope_parameters(des, scope, parameters);
+      elaborate_property_formal_types_(des, scope,
+				       property_decl_formal_types);
 
       collect_scope_signals(scope, wires);
 
@@ -5643,7 +5664,8 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
 
 	/* Property declarations are scope-owned VPI objects (37.49/37.51). */
       scope->add_property_decls(&property_decl_names,
-				&property_decl_formals);
+				&property_decl_formals,
+				&property_decl_formal_types);
 
 	for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
 	      scope->add_sequence_decl(sva_sequence_decls[idx],
@@ -5722,6 +5744,8 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
       validate_module_type_parameter_restrictions_(des, this, scope);
       elaborate_sequence_formal_types_(des, scope,
 				       sva_sequence_decl_formal_types);
+      elaborate_property_formal_types_(des, scope,
+				       property_decl_formal_types);
 
       elaborate_scope_enumerations(des, scope, enum_sets);
 
@@ -6304,7 +6328,8 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
       scope->add_typedefs(&typedefs);
       scope->add_nettypes(des, &nettypes);
       scope->add_property_decls(&property_decl_names,
-				&property_decl_formals);
+				&property_decl_formals,
+				&property_decl_formal_types);
 
       for (size_t idx = 0 ; idx < sva_sequence_decls.size() ; idx += 1)
 	    scope->add_sequence_decl(sva_sequence_decls[idx],
@@ -6331,6 +6356,8 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
 	// will be evaluated later, once all parameter overrides for this
 	// module have been done.
       collect_scope_parameters(des, scope, parameters);
+      elaborate_property_formal_types_(des, scope,
+				       property_decl_formal_types);
 
       collect_scope_signals(scope, wires);
 

@@ -406,6 +406,7 @@ extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
 extern void compile_property_formal_decl(char*name, int direction);
+extern void compile_property_formal_type(int kind, char*text);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
 extern void compile_clocking_decl(char*label, int named, char*name);

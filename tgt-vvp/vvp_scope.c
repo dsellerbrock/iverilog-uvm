@@ -1014,14 +1014,20 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 		vartype_put_(buf, tmp);
 		return width;
 	  }
-	  case vpiRealTypespec:
-	  case vpiShortRealTypespec:
-		vartype_put_(buf, ivl_type_typedef_vpi_type(type)
+	    case vpiRealTypespec:
+  case vpiShortRealTypespec:
+	vartype_put_(buf, ivl_type_typedef_vpi_type(type)
 				    == vpiShortRealTypespec ? "A626:1:0"
 							     : "A637:1:0");
-		return 1;
-	  default:
-	    break;
+	return 1;
+  case vpiStringTypespec:
+	vartype_put_(buf, "A631:1:0");
+	return 1;
+  case vpiChandleTypespec:
+	vartype_put_(buf, "A632:1:0");
+	return 1;
+  default:
+    break;
       }
 
 	/* A packed type, or an object-backed unpacked struct/union, has a type
@@ -4704,6 +4710,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 
 	/* Concurrent property declarations are scope-owned VPI objects
 	   (IEEE 1800-2017 37.49, 1800-2023 37.51). */
+      { struct vartype_buf_s prop_type_buf = { 0, 0, 0 };
       for (idx = 0; idx < ivl_scope_property_decl_count(net); idx += 1) {
 	    const char*pname = ivl_scope_property_decl_name(net, idx);
 	    if (pname && *pname) {
@@ -4716,13 +4723,30 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			      net, idx, formal);
 			int direction = ivl_scope_property_decl_formal_direction(
 			      net, idx, formal);
-			if (fname)
+			int kind = ivl_scope_property_decl_formal_kind(
+			      net, idx, formal);
+			ivl_type_t ftype = ivl_scope_property_decl_formal_type(
+			      net, idx, formal);
+			if (!fname) continue;
+			fprintf(vvp_out,
+				  " .vpi_property_formal_decl \"%s\" %d;\n",
+				  vvp_mangle_name(fname), direction);
+			if (kind == 1 && ftype) {
+			      prop_type_buf.len = 0;
+			      vartype_put_(&prop_type_buf, "");
+			      if (param_packed_spec_(&prop_type_buf, ftype))
+				    fprintf(vvp_out,
+					      " .vpi_property_formal_type 1 \"%s\";\n",
+					      prop_type_buf.text);
+			} else if (kind >= 2 && kind <= 4) {
 			      fprintf(vvp_out,
-				    " .vpi_property_formal_decl \"%s\" %d;\n",
-				    vvp_mangle_name(fname), direction);
+				    " .vpi_property_formal_type %d \"\";\n",
+				    kind);
+			}
 		  }
 	    }
       }
+      free(prop_type_buf.text); }
 
 	/* Clocking block declarations are scope-owned VPI objects
 	   (IEEE 1800-2017 14.3/37.46, 1800-2023 37.48). An unnamed block is
@@ -4825,7 +4849,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 			if (kind == 1 && ftype) {
 			      seq_type_buf.len = 0;
 			      vartype_put_(&seq_type_buf, "");
-			      if (vartype_spec_(&seq_type_buf, ftype, true))
+			      if (param_packed_spec_(&seq_type_buf, ftype))
 				    fprintf(vvp_out,
 					      " .vpi_seq_formal_type 1 \"%s\";\n",
 					      seq_type_buf.text);

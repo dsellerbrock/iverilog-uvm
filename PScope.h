@@ -69,6 +69,11 @@ struct sva_sequence_formal_type_t {
       bool local_input = false;
 };
 
+struct sva_property_formal_type_t {
+      const data_type_t *type = nullptr;
+      int kind = 0; // 0=untyped, 1=data, 2=property, 3=sequence, 4=event
+};
+
 struct clocking_decl_t {
       perm_string name;
       bool named;
@@ -131,6 +136,8 @@ class LexicalScope {
 	// Formal argument names for each property declaration above, in source
 	// order. Directions are input per IEEE 1800-2017/2023 16.12.19.
       std::vector<std::vector<perm_string> > property_decl_formals;
+      std::vector<std::vector<sva_property_formal_type_t> >
+	property_decl_formal_types;
 	// Clocking block declarations owned by this scope, in declaration
 	// order (VPI vpiClockingBlock, IEEE 1800-2017 37.46 / 2023 37.48).
       std::vector<clocking_decl_t> clocking_decls;
