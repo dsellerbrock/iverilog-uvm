@@ -17778,7 +17778,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	   netlist. The compound statement is exactly equivalent. */
 
       if (delay || event_) {
-	    const bool keep_source = keep_vpi_source_assignment_(des);
+	    const bool keep_source = keep_vpi_source_assignment_(des)
+		  || (count_ && event_);
 	    std::unique_ptr<NetAssign_> source_lval;
 	    std::unique_ptr<NetExpr> source_rval;
 	    std::unique_ptr<NetExpr> source_repeat_count;

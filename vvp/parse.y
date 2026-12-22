@@ -1343,12 +1343,8 @@ statement
 	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
 		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, $12, nullptr); }
 
-	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' constant_argument ';'
+	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' argument ';'
 		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, nullptr, $12); }
-
-	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER
-	  ',' K_A '<' T_SYMBOL ',' T_NUMBER '>' ';'
-		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, $14, nullptr, true, $16); }
 
 
   /* Port information for scopes... currently this is just meta-data for VPI queries */

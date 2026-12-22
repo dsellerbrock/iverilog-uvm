@@ -913,7 +913,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  unsigned char sk = ivl_expr_select_source_kind(node);
 		  ops[nops++] = lazy_signal_arg_(ivl_expr_oper1(node), mode);
 		  buffer[0] = 0;
-		  ops[nops++] = draw_lazy_expr_mode_(src, LAZY_ARGUMENT);
+		  ops[nops++] = draw_lazy_expr_mode_(src, mode);
 		  if (sk == 2) {
 			type = LAZY_vpiIndexedPartSelect;
 			op_type = ivl_expr_sel_type(node) == IVL_SEL_IDX_DOWN

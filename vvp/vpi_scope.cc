@@ -7789,6 +7789,7 @@ static bool valid_nba_repeat_count_(vpiHandle expr)
 	  case vpiMemoryWord:
 	  case vpiBitSelect:
 	  case vpiPartSelect:
+	  case vpiIndexedPartSelect:
 	    return true;
 	  default:
 	    return false;

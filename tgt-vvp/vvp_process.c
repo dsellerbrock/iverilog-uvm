@@ -9130,26 +9130,38 @@ static unsigned is_delayed_or_event_assign(ivl_scope_t scope,
 static unsigned is_repeat_event_assign(ivl_scope_t scope,
                                        ivl_statement_t stmt)
 {
-      ivl_statement_t assign, event, event_assign, repeat;
+      ivl_statement_t assign, event = 0, event_assign, repeat = 0;
       ivl_lval_t lval;
       ivl_expr_t rval;
       ivl_signal_t lsig, rsig;
+      const unsigned nstmt = ivl_stmt_block_count(stmt);
 
       (void)scope; /* Parameter is not used. */
 
-	/* We must have three block elements. */
-      if (ivl_stmt_block_count(stmt) != 3) return 0;
+	/* A zero-count repeat lowers to two assignments; the source repeat
+	   control identifies that shape. One-count repeats have a wait
+	   instead of a repeat statement. */
+      if (nstmt != 3 && !(nstmt == 2
+			  && ivl_stmt_vpi_source_repeat_count(stmt)))
+	return 0;
 	/* The first must be an assign. */
       assign = ivl_stmt_block_stmt(stmt, 0);
       if (ivl_statement_type(assign) != IVL_ST_ASSIGN) return 0;
-	/* The second must be a repeat with an event or an event. */
-      repeat = ivl_stmt_block_stmt(stmt, 1);
-      if (ivl_statement_type(repeat) != IVL_ST_REPEAT) return 0;
-	/* The repeat must have an event statement. */
-      event = ivl_stmt_sub_stmt(repeat);
-      if (ivl_statement_type(event) != IVL_ST_WAIT) return 0;
-	/* The third must be an assign. */
-      event_assign = ivl_stmt_block_stmt(stmt, 2);
+      if (nstmt == 3) {
+	    repeat = ivl_stmt_block_stmt(stmt, 1);
+	    if (ivl_statement_type(repeat) == IVL_ST_REPEAT) {
+		  event = ivl_stmt_sub_stmt(repeat);
+		  if (ivl_statement_type(event) != IVL_ST_WAIT) return 0;
+	    } else if (ivl_statement_type(repeat) == IVL_ST_WAIT) {
+		  event = repeat;
+	    } else {
+		  return 0;
+	    }
+	    event_assign = ivl_stmt_block_stmt(stmt, 2);
+      } else {
+	    event_assign = ivl_stmt_block_stmt(stmt, 1);
+      }
+	/* The last must be an assign. */
       if (ivl_statement_type(event_assign) != IVL_ST_ASSIGN) return 0;
 	/* The L-value must be a single signal. */
       if (ivl_stmt_lvals(assign) != 1) return 0;
@@ -9169,12 +9181,13 @@ static unsigned is_repeat_event_assign(ivl_scope_t scope,
       rsig = ivl_expr_signal(rval);
 	/* The two signals must be the same. */
       if (lsig != rsig) return 0;
-	/* And finally the four statements must have the same line number
-	 * as the block. */
+	/* All lowered statements must have the same line number as the
+	 * block. */
       if ((ivl_stmt_lineno(stmt) != ivl_stmt_lineno(assign)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(repeat)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event_assign))) {
+          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event_assign)) ||
+          (nstmt == 3
+	   && (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(repeat)
+	       || ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event)))) {
 	    return 0;
       }
 
@@ -10250,12 +10263,49 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       free(rhs);
 }
 
+static bool nba_repeat_count_handles_ok_(ivl_expr_t expr)
+{
+      if (!expr) return true;
+      switch (ivl_expr_type(expr)) {
+	  case IVL_EX_SIGNAL: {
+		ivl_signal_t sig = ivl_expr_signal(expr);
+		if (!sig || !signal_has_vpi_handle(sig)) return false;
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr));
+	  }
+	  case IVL_EX_SELECT:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_select_source(expr));
+	  case IVL_EX_UNARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr));
+	  case IVL_EX_BINARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr));
+	  case IVL_EX_TERNARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper3(expr));
+	  case IVL_EX_CONCAT:
+	  case IVL_EX_ARRAY_PATTERN:
+	  case IVL_EX_UFUNC:
+	  case IVL_EX_SFUNC:
+	    for (unsigned idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+	      if (!nba_repeat_count_handles_ok_(ivl_expr_parm(expr, idx)))
+		return false;
+	    return true;
+	  default:
+	    return true;
+      }
+}
+
 static char* draw_vpi_nba_repeat_count_(ivl_expr_t count)
 {
       ivl_expr_t operand = count;
+      if (!nba_repeat_count_handles_ok_(count)) return 0;
 	/* The lazy renderer strips no-index selects. A conversion that
 	   changes the count's type needs a cast object of its own. */
       while (ivl_expr_type(operand) == IVL_EX_SELECT
+	     && !ivl_expr_explicit_cast(operand)
 	     && !ivl_expr_oper2(operand) && ivl_expr_oper1(operand)) {
 	    operand = ivl_expr_oper1(operand);
 	    if (ivl_expr_width(count) != ivl_expr_width(operand)
@@ -10378,8 +10428,9 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       }
 	/* A rewritten source assignment is one node carrying the original
 	   operands; its lowered children keep delay and event controls visible. */
-      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
-	    emit_vpi_3042_operands_(stmt, id, owner, scope);
+      if (ivl_stmt_vpi_source_assign(stmt)) {
+	    if (vpi_stmt_conditions_flag)
+	      emit_vpi_3042_operands_(stmt, id, owner, scope);
 	    emit_vpi_nba_repeat_(stmt, id, owner, scope);
       }
 	/* A source wait is exposed as one vpiWait node with its condition and
