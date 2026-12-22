@@ -1099,7 +1099,8 @@ void emit_vartypes(void)
 	         (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
 	          ivl_signal_data_type(sig) == IVL_VT_QUEUE) && type_width > 0) ||
 	        type_width == ivl_signal_width(sig) ||
-	        (ivl_signal_data_type(sig) == IVL_VT_NO_TYPE && type_width > 0) ||
+	        (ivl_signal_dimensions(sig) == 0 &&
+	         ivl_signal_data_type(sig) == IVL_VT_NO_TYPE && type_width > 0) ||
 	        (packed_aggregate && ivl_signal_dimensions(sig) == 0 &&
 	         ivl_signal_packed_dimensions(sig) > 1 && type_width > 0 &&
 	         ivl_signal_width(sig) % type_width == 0))
