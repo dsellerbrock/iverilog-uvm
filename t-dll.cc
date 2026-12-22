@@ -1417,6 +1417,31 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    if (!list->empty()) scope->ensure_aux_()->alias_stmts = list;
 	    else delete list;
       }
+	/* Declared defaults of ordinary sequence formals (16.8, 37.51/37.53).
+	   Translated here, once all scopes and signals exist. */
+      if (net && !net->sequence_decls().empty()) {
+	std::vector<std::vector<ivl_expr_t> >*list = nullptr;
+	for (unsigned idx = 0; idx < net->sequence_decls().size(); idx += 1) {
+	      unsigned nformal = net->sequence_decl_formal_count(idx);
+	      for (unsigned formal = 0; formal < nformal; formal += 1) {
+		    NetExpr*tmp = const_cast<NetScope*>(net)
+			  ->take_sequence_decl_formal_default_net(idx, formal);
+		    if (!tmp) continue;
+		    if (!list) {
+			  list = new std::vector<std::vector<ivl_expr_t> >;
+			  list->resize(net->sequence_decls().size());
+		    }
+		    if ((*list)[idx].size() < nformal)
+			  (*list)[idx].resize(nformal, 0);
+		    assert(expr_ == 0);
+		    tmp->expr_scan(this);
+		    (*list)[idx][formal] = expr_;
+		    expr_ = 0;
+	      }
+	}
+	if (list)
+	      scope->ensure_aux_()->sequence_formal_exprs = list;
+      }
 	/* Parameter defaults and defparam r-values (37.28). */
       if (scope->aux_ && scope->aux_->param)
 	    for (ivl_parameter_s&par : *scope->aux_->param) {

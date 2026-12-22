@@ -15037,6 +15037,7 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 			formal_names.push_back(formal.name);
 			sva_sequence_formal_type_t ft;
 			ft.type = formal.type;
+			ft.default_expr = formal.default_expr;
 			ft.kind = formal.sequence_type ? 2
 				: formal.event_type ? 3 : formal.type ? 1 : 0;
 			ft.local_input = formal.local_input;

@@ -467,9 +467,11 @@ static void elaborate_sequence_formal_types_(Design*des, NetScope*scope,
       for (size_t idx = 0; idx < decls.size(); idx += 1) {
 	    std::vector<int> kinds, local_inputs;
 	    std::vector<ivl_type_t> types;
+	    std::vector<PExpr*> defaults;
 	    for (const sva_sequence_formal_type_t&ft : decls[idx]) {
 		  kinds.push_back(ft.kind);
 		  local_inputs.push_back(ft.local_input ? 1 : 0);
+		  defaults.push_back(ft.default_expr);
 		  ivl_type_t type = 0;
 		  if (ft.kind == 1 && ft.type)
 			type = const_cast<data_type_t*>(ft.type)
@@ -477,7 +479,7 @@ static void elaborate_sequence_formal_types_(Design*des, NetScope*scope,
 		  types.push_back(type);
 	    }
 	    scope->set_sequence_decl_formal_types(idx, kinds, types,
-						 local_inputs);
+						 local_inputs, defaults);
       }
 }
 
@@ -6356,6 +6358,8 @@ void PGenerate::elaborate_subscope_(Design*des, NetScope*scope)
 	// will be evaluated later, once all parameter overrides for this
 	// module have been done.
       collect_scope_parameters(des, scope, parameters);
+      elaborate_sequence_formal_types_(des, scope,
+				       sva_sequence_decl_formal_types);
       elaborate_property_formal_types_(des, scope,
 				       property_decl_formal_types);
 

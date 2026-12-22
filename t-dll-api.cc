@@ -3498,6 +3498,19 @@ extern "C" unsigned ivl_scope_sequence_decl_formal_local_input(
       return net->net_->sequence_decl_formal_local_input(idx, formal_idx);
 }
 
+extern "C" ivl_expr_t ivl_scope_sequence_decl_formal_default_expr(
+							ivl_scope_t net, unsigned idx,
+							unsigned formal_idx)
+{
+      if (!net || !net->aux_ || !net->aux_->sequence_formal_exprs)
+	    return 0;
+      const std::vector<std::vector<ivl_expr_t> >&list =
+	    *net->aux_->sequence_formal_exprs;
+      if (idx >= list.size() || formal_idx >= list[idx].size())
+	    return 0;
+      return list[idx][formal_idx];
+}
+
 extern "C" const char* ivl_scope_modport_name(ivl_scope_t net, unsigned idx)
 {
       assert(net);

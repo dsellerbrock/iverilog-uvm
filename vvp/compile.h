@@ -409,6 +409,8 @@ extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_property_formal_type(int kind, char*text);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
+extern void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,
+				    unsigned argc, vpiHandle*argv);
 extern void compile_clocking_decl(char*label, int named, char*name);
 extern void compile_clocking_event(char*parent_label, char*condition_label);
 extern void compile_clocking_props(int input_edge, int output_edge);

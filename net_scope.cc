@@ -1911,6 +1911,16 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    }
 	    for (defparam_t&cur : defparams_kept)
 		  cur.rhs_net = elaborate_for_vpi(des, this, cur.rhs);
+	    for (size_t idx = 0; idx < sequence_decl_formal_defaults_.size();
+		 idx += 1)
+		  for (size_t formal = 0;
+		       formal < sequence_decl_formal_defaults_[idx].size();
+		       formal += 1) {
+		    PExpr*pe = sequence_decl_formal_defaults_[idx][formal];
+		    if (!pe) continue;
+		    sequence_decl_formal_default_nets_[idx][formal] =
+			  elaborate_for_vpi(des, this, pe);
+		  }
       }
       for (map<hname_t,NetScope*>::const_iterator cur = children_.begin()
 		 ; cur != children_.end() ; ++cur)

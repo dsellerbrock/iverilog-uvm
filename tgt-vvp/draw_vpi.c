@@ -1482,6 +1482,11 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 
       for (idx = 0; !any && idx < ivl_scope_params(scope); idx += 1)
 	    any = ivl_parameter_default_expr(ivl_scope_param(scope, idx)) != 0;
+      for (idx = 0; !any && idx < ivl_scope_sequence_decls(scope); idx += 1)
+	for (pdx = 0; !any
+		     && pdx < ivl_scope_sequence_decl_formal_count(scope, idx);
+	     pdx += 1)
+	  any = ivl_scope_sequence_decl_formal_default_expr(scope, idx, pdx) != 0;
 	/* An interface port: the instance it is bound to, and the modport
 	   it selects (37.14 detail 5, 37.15). These need no expression code. */
       for (idx = 0; idx < nports; idx += 1) {
@@ -1559,6 +1564,18 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	    if (text)
 		  fprintf(vvp_out, " .vpi_param_expr P_%p, %s;\n", par, text);
 	    free(text);
+      }
+      for (idx = 0; idx < ivl_scope_sequence_decls(scope); idx += 1) {
+	unsigned nformal = ivl_scope_sequence_decl_formal_count(scope, idx);
+	for (pdx = 0; pdx < nformal; pdx += 1) {
+	      ivl_expr_t def = ivl_scope_sequence_decl_formal_default_expr(
+								 scope, idx, pdx);
+	      char*text = def ? draw_lazy_expr_(def) : 0;
+	      if (text)
+		    fprintf(vvp_out, " .vpi_seq_formal_expr %u, %u, %s;\n",
+			    idx, pdx, text);
+	      free(text);
+	}
       }
 	/* The actual of each connected port (vpiHighConn, IEEE 1800-2023
 	   37.14). vvp finds the port's own signal, its vpiLowConn, by name. */

@@ -1789,16 +1789,32 @@ class NetScope : public Definitions, public Attrib {
 		  std::vector<int>(formals.size(), 0));
     sequence_decl_formal_local_inputs_.push_back(
 		  std::vector<int>(formals.size(), 0));
+    sequence_decl_formal_defaults_.push_back(
+		  std::vector<PExpr*>(formals.size(), 0));
+    sequence_decl_formal_default_nets_.push_back(
+		  std::vector<NetExpr*>(formals.size(), 0));
       }
       void set_sequence_decl_formal_types(unsigned idx,
 					  const std::vector<int>&kinds,
 					  const std::vector<ivl_type_t>&types,
-					  const std::vector<int>&local_inputs)
+					  const std::vector<int>&local_inputs,
+					  const std::vector<PExpr*>&defaults)
       {
     if (idx >= sequence_decl_formals_.size()) return;
     sequence_decl_formal_kinds_[idx] = kinds;
     sequence_decl_formal_types_[idx] = types;
     sequence_decl_formal_local_inputs_[idx] = local_inputs;
+    sequence_decl_formal_defaults_[idx] = defaults;
+      }
+      NetExpr* take_sequence_decl_formal_default_net(unsigned idx,
+						     unsigned formal_idx)
+      {
+    if (idx >= sequence_decl_formal_default_nets_.size()
+	|| formal_idx >= sequence_decl_formal_default_nets_[idx].size())
+	  return 0;
+    NetExpr*tmp = sequence_decl_formal_default_nets_[idx][formal_idx];
+    sequence_decl_formal_default_nets_[idx][formal_idx] = 0;
+    return tmp;
       }
       unsigned sequence_decl_formal_local_input(unsigned idx,
 						unsigned formal_idx) const
@@ -2347,6 +2363,8 @@ class NetScope : public Definitions, public Attrib {
       std::vector<std::vector<ivl_type_t> > sequence_decl_formal_types_;
       std::vector<std::vector<int> > sequence_decl_formal_kinds_;
       std::vector<std::vector<int> > sequence_decl_formal_local_inputs_;
+      std::vector<std::vector<PExpr*> > sequence_decl_formal_defaults_;
+      std::vector<std::vector<NetExpr*> > sequence_decl_formal_default_nets_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit

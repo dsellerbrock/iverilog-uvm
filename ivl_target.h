@@ -2432,6 +2432,11 @@ extern ivl_type_t ivl_scope_sequence_decl_formal_type(ivl_scope_t net,
 extern unsigned ivl_scope_sequence_decl_formal_local_input(ivl_scope_t net,
 							unsigned idx,
 							unsigned formal_idx);
+  /* Declared default expression of an ordinary sequence formal, in the
+     declaring scope (IEEE 1800-2017 37.51 / 2023 37.53, 16.8). */
+extern ivl_expr_t ivl_scope_sequence_decl_formal_default_expr(ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);

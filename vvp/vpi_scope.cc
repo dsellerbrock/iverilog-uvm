@@ -2570,7 +2570,8 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
 			      const char*name, int direction,
 			      const std::string&parent_full)
       : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
-	 direction_(direction), parent_full_(parent_full), typespec_(0) { }
+	 direction_(direction), parent_full_(parent_full), typespec_(0),
+	 expression_(0) { }
       int get_type_code(void) const override { return vpiSeqFormalDecl; }
       int vpi_get(int code) override
       {
@@ -2595,9 +2596,11 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
 	    if (code == vpiParent) return parent_;
 	    if (code == vpiScope) return scope_;
 	    if (code == vpiTypespec) return typespec_;
+	    if (code == vpiExpr) return expression_;
 	    return __vpiHandle::vpi_handle(code);
       }
       void set_typespec(vpiHandle spec) { typespec_ = spec; }
+      void set_expression(vpiHandle expr) { expression_ = expr; }
     private:
       vpiHandle parent_;
       __vpiScope*scope_;
@@ -2605,6 +2608,7 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
       int direction_;
       std::string parent_full_;
       vpiHandle typespec_;
+      vpiHandle expression_;
 };
 
 class __vpiSequenceDecl : public __vpiHandle {
@@ -2649,6 +2653,9 @@ class __vpiSequenceDecl : public __vpiHandle {
       __vpiSequenceFormalDecl* last_formal() const
       { return formal_decls_.empty() ? 0
 		: dynamic_cast<__vpiSequenceFormalDecl*>(formal_decls_.back()); }
+      __vpiSequenceFormalDecl* formal(size_t idx) const
+      { return idx < formal_decls_.size()
+		? dynamic_cast<__vpiSequenceFormalDecl*>(formal_decls_[idx]) : 0; }
 
     private:
       vpiHandle parent_;
@@ -2763,6 +2770,32 @@ void compile_seq_formal_type(int kind, char*text)
       static __vpiSequenceKindTypespec event_spec(vpiEventTypespec);
       formal->set_typespec(kind == 2 ? &seq_spec : &event_spec);
       delete[] text;
+}
+
+void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,
+			     unsigned argc, vpiHandle*argv)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      __vpiSequenceDecl*owner = nullptr;
+      unsigned count = 0;
+      if (scope) {
+	    for (size_t idx = 0; idx < scope->intern.size(); idx += 1) {
+		  __vpiSequenceDecl*cur =
+			dynamic_cast<__vpiSequenceDecl*>(scope->intern[idx]);
+		  if (cur && count++ == seq_idx) {
+			owner = cur;
+			break;
+		  }
+	    }
+      }
+      __vpiSequenceFormalDecl*formal = owner
+	    ? owner->formal(formal_idx) : nullptr;
+      if (!formal || argc == 0) {
+	    yyerror("invalid .vpi_seq_formal_expr metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      formal->set_expression(argv[argc-1]);
 }
 
 class prop_formal_type_resolv_t : public resolv_list_s {
