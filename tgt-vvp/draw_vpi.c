@@ -1570,7 +1570,24 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	for (pdx = 0; pdx < nformal; pdx += 1) {
 	      ivl_expr_t def = ivl_scope_sequence_decl_formal_default_expr(
 								 scope, idx, pdx);
-	      char*text = def ? draw_lazy_expr_(def) : 0;
+	      if (!def) continue;
+	      char*text = 0;
+	      if (ivl_expr_type(def) == IVL_EX_EVENT) {
+		    char buffer[64];
+		    snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(def));
+		    text = strdup(buffer);
+	      } else if (ivl_expr_type(def) == IVL_EX_SEQUENCE) {
+		    ivl_scope_t decl_scope = ivl_expr_sequence_scope(def);
+		    unsigned decl_idx = ivl_expr_sequence_index(def);
+		    fprintf(vvp_out, "QI_%p_%u_%u .vpi_seq_inst Q_%p_%u;\n",
+			    scope, idx, pdx, decl_scope, decl_idx);
+		    char buffer[96];
+		    snprintf(buffer, sizeof buffer, "QI_%p_%u_%u",
+			     scope, idx, pdx);
+		    text = strdup(buffer);
+	      } else {
+		    text = draw_lazy_expr_(def);
+	      }
 	      if (text)
 		    fprintf(vvp_out, " .vpi_seq_formal_expr %u, %u, %s;\n",
 			    idx, pdx, text);

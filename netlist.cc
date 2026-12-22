@@ -3449,6 +3449,25 @@ const NetEvent* NetEEvent::event() const
       return event_;
 }
 
+NetESequenceRef::NetESequenceRef(NetScope*scope, unsigned index)
+: scope_(scope), index_(index)
+{
+}
+
+NetESequenceRef::~NetESequenceRef()
+{
+}
+
+const NetScope* NetESequenceRef::scope() const
+{
+      return scope_;
+}
+
+unsigned NetESequenceRef::index() const
+{
+      return index_;
+}
+
 NetEScope::NetEScope(NetScope*s, ivl_type_t type)
 : NetExpr(type), scope_(s)
 {

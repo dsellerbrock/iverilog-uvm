@@ -2611,6 +2611,35 @@ class __vpiSequenceFormalDecl : public __vpiHandle {
       vpiHandle expression_;
 };
 
+/* One occurrence of a named sequence used as a formal default. It has a
+   stable scope-owned handle independent of any assertion that may use the
+   default, and links to the resolved declaration (IEEE 1800-2017 37.52 /
+   2023 37.54). */
+class __vpiSequenceInst : public __vpiHandle {
+    public:
+      explicit __vpiSequenceInst(__vpiScope*scope)
+      : scope_(scope), decl_(0) { }
+
+      int get_type_code(void) const override { return vpiSequenceInst; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiSequenceDecl) return decl_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+      char* vpi_get_str(int code) override
+      {
+	    if ((code == vpiName || code == vpiFullName) && decl_)
+		  return decl_->vpi_get_str(code);
+	    return __vpiHandle::vpi_get_str(code);
+      }
+      vpiHandle& decl_slot(void) { return decl_; }
+
+    private:
+      __vpiScope*scope_;
+      vpiHandle decl_;
+};
+
 class __vpiSequenceDecl : public __vpiHandle {
     public:
       __vpiSequenceDecl(vpiHandle parent, __vpiScope*scope, const char*name)
@@ -2691,6 +2720,40 @@ void compile_seq_decl(char*name, char*owner_label)
       }
       delete[] name;
       free(owner_label);
+}
+
+void compile_seq_decl_label(char*label, char*name)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || name == 0 || name[0] == 0) {
+	    yyerror("invalid .vpi_seq_decl name");
+	    compile_errors += 1;
+	    delete[] name;
+	    free(label);
+	    return;
+      }
+      __vpiSequenceDecl*decl = new __vpiSequenceDecl(scope, scope, name);
+      vpip_attach_to_current_scope(decl);
+      compile_vpi_symbol(label, decl);
+      free(label);
+      delete[] name;
+}
+
+void compile_seq_inst(char*label, char*decl_label)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || label == 0 || label[0] == 0) {
+	    yyerror("invalid .vpi_seq_inst label");
+	    compile_errors += 1;
+	    free(label);
+	    free(decl_label);
+	    return;
+      }
+      __vpiSequenceInst*inst = new __vpiSequenceInst(scope);
+      vpip_attach_to_current_scope(inst);
+      compile_vpi_symbol(label, inst);
+      compile_vpi_lookup(&inst->decl_slot(), decl_label);
+      free(label);
 }
 
 void compile_seq_formal_decl(char*name, int direction)

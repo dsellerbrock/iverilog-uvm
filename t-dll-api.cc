@@ -1083,6 +1083,20 @@ extern "C" ivl_event_t ivl_expr_event(ivl_expr_t net)
       return net->u_.event_.event;
 }
 
+extern "C" ivl_scope_t ivl_expr_sequence_scope(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SEQUENCE);
+      return net->u_.sequence_.scope;
+}
+
+extern "C" unsigned ivl_expr_sequence_index(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SEQUENCE);
+      return net->u_.sequence_.index;
+}
+
 extern "C" int ivl_expr_property_idx(ivl_expr_t net)
 {
       assert(net);

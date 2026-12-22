@@ -1726,6 +1726,31 @@ NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe,
       return tmp;
 }
 
+/* A simple name used as a sequence formal default refers to a named
+   sequence when one is visible through the declaring scope's generate
+   chain and module/package scope (IEEE 1800-2017 16.8). Do not walk out
+   of the declaring module or package into the caller. */
+static NetESequenceRef* elaborate_sequence_default_ref_(NetScope*scope,
+							PExpr*pe)
+{
+      PEIdent*ident = dynamic_cast<PEIdent*>(pe);
+      if (!ident) return 0;
+      const pform_scoped_name_t&path = ident->path();
+      if (path.package || path.name.size() != 1
+	  || !path.name.front().index.empty())
+	    return 0;
+      perm_string name = path.name.front().name;
+      for (NetScope*cur = scope; cur; ) {
+	    const std::vector<perm_string>&names = cur->sequence_decls();
+	    for (size_t idx = 0; idx < names.size(); idx += 1)
+		  if (names[idx] == name)
+			return new NetESequenceRef(cur, (unsigned)idx);
+	    if (cur->type() != NetScope::GENBLOCK) break;
+	    cur = cur->parent();
+      }
+      return 0;
+}
+
 /* True when the default is the plain constant the parameter ended up
    with, so vvp can describe it from the value alone. */
 static bool default_is_final_value_(const NetExpr*def, const NetExpr*val)
@@ -1918,8 +1943,12 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 		       formal += 1) {
 		    PExpr*pe = sequence_decl_formal_defaults_[idx][formal];
 		    if (!pe) continue;
-		    sequence_decl_formal_default_nets_[idx][formal] =
-			  elaborate_for_vpi(des, this, pe);
+		    int kind = formal < sequence_decl_formal_kinds_[idx].size()
+			  ? sequence_decl_formal_kinds_[idx][formal] : 0;
+		    NetExpr*tmp = kind == 2
+			  ? elaborate_sequence_default_ref_(this, pe) : 0;
+		    if (!tmp) tmp = elaborate_for_vpi(des, this, pe);
+		    sequence_decl_formal_default_nets_[idx][formal] = tmp;
 		  }
       }
       for (map<hname_t,NetScope*>::const_iterator cur = children_.begin()

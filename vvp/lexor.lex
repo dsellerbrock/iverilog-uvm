@@ -230,6 +230,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_seq_formal_decl" { return K_VPI_SEQ_FORMAL_DECL; }
 ".vpi_seq_formal_type" { return K_VPI_SEQ_FORMAL_TYPE; }
 ".vpi_seq_formal_expr" { return K_VPI_SEQ_FORMAL_EXPR; }
+".vpi_seq_inst" { return K_VPI_SEQ_INST; }
 ".cmp/eeq"      { return K_CMP_EEQ; }
 ".cmp/eqx"      { return K_CMP_EQX; }
 ".cmp/eqz"      { return K_CMP_EQZ; }

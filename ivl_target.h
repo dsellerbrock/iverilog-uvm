@@ -279,6 +279,7 @@ typedef enum ivl_expr_type_e {
       IVL_EX_ARRAY_PATTERN  = 26,
       IVL_EX_ARRAY_SLICE = 27,
       IVL_EX_UNION_TAG = 28,
+      IVL_EX_SEQUENCE = 29,
       IVL_EX_PROPERTY = 24,
       IVL_EX_REALNUM  = 16,
       IVL_EX_SCOPE  = 6,
@@ -1210,6 +1211,10 @@ extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
 extern int ivl_expr_explicit_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
+  /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
+     named sequence reference used as a sequence formal default. */
+extern ivl_scope_t ivl_expr_sequence_scope(ivl_expr_t net);
+extern unsigned ivl_expr_sequence_index(ivl_expr_t net);
   /* IVL_EX_PROPERTY */
 extern int ivl_expr_property_idx(ivl_expr_t net);
   /* IVL_EX_SCOPE */

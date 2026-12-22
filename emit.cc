@@ -937,6 +937,11 @@ void NetEEvent::expr_scan(struct expr_scan_t*tgt) const
       tgt->expr_event(this);
 }
 
+void NetESequenceRef::expr_scan(struct expr_scan_t*tgt) const
+{
+      tgt->expr_sequence_ref(this);
+}
+
 void NetELast::expr_scan(struct expr_scan_t*tgt) const
 {
       tgt->expr_last(this);

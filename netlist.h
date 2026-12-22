@@ -6716,6 +6716,33 @@ class NetEEvent : public NetExpr {
 };
 
 /*
+ * A named sequence reference used as a sequence formal default. The
+ * declaration is identified by its elaborated declaring scope and its
+ * index in that scope's sequence declaration list (IEEE 1800-2017 16.8,
+ * 37.51/37.53).
+ */
+class NetESequenceRef : public NetExpr {
+
+    public:
+      NetESequenceRef(NetScope*scope, unsigned index);
+      ~NetESequenceRef() override;
+
+      const NetScope* scope() const;
+      unsigned index() const;
+
+      virtual void expr_scan(struct expr_scan_t*) const override;
+      virtual NetESequenceRef* dup_expr() const override;
+      virtual NexusSet* nex_input(bool rem_out = true, bool always_sens = false,
+                                  bool nested_func = false) const override;
+
+      virtual void dump(std::ostream&os) const override;
+
+    private:
+      NetScope* scope_;
+      unsigned index_;
+};
+
+/*
  * This class is a special (and magical) expression node type that
  * represents enumeration types. These can only be found as parameters
  * to NetSTask objects.

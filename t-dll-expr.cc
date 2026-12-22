@@ -719,6 +719,19 @@ void dll_target::expr_event(const NetEEvent*net)
       }
 }
 
+void dll_target::expr_sequence_ref(const NetESequenceRef*net)
+{
+      assert(expr_ == 0);
+
+      expr_ = new struct ivl_expr_s();
+      expr_->type_ = IVL_EX_SEQUENCE;
+      FILE_NAME(expr_, net);
+      expr_->value_ = IVL_VT_VOID;
+      expr_->net_type = 0;
+      expr_->u_.sequence_.scope = lookup_scope_(net->scope());
+      expr_->u_.sequence_.index = net->index();
+}
+
 void dll_target::expr_scope(const NetEScope*net)
 {
       assert(expr_ == 0);

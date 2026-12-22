@@ -233,6 +233,7 @@ struct dll_target  : public target_t, public expr_scan_t {
       void expr_union_tag(const NetEUnionTag*) override;
       void expr_rparam(const NetECRealParam*) override;
       void expr_event(const NetEEvent*) override;
+      void expr_sequence_ref(const NetESequenceRef*) override;
       void expr_scope(const NetEScope*) override;
       void expr_scopy(const NetEShallowCopy*) override;
       void expr_netenum(const NetENetenum*) override;
@@ -455,6 +456,11 @@ struct ivl_expr_s {
 	    struct {
 		  ivl_event_t event;
 	    } event_;
+
+	    struct {
+		  ivl_scope_t scope;
+		  unsigned index;
+	    } sequence_;
 
 	    struct {
 		  ivl_scope_t scope;

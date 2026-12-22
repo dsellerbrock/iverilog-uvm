@@ -760,6 +760,8 @@ extern void compile_scope_decl(char*typ, char*lab, char*nam, char*tnam,
                                long is_cell);
 extern void compile_io_decl(long direction, char*name, char*formal);
 extern void compile_seq_decl(char*name, char*owner = 0);
+extern void compile_seq_decl_label(char*label, char*name);
+extern void compile_seq_inst(char*label, char*decl_label);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);

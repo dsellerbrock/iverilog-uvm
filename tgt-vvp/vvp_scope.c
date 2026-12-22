@@ -4831,8 +4831,8 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       for (idx = 0; idx < ivl_scope_sequence_decls(net); idx += 1) {
 	    const char*name = ivl_scope_sequence_decl_name(net, idx);
 	    if (name && *name) {
-		  fprintf(vvp_out, " .vpi_seq_decl \"%s\";\n",
-			  vvp_mangle_name(name));
+		  fprintf(vvp_out, "Q_%p_%u .vpi_seq_decl \"%s\";\n",
+			  net, idx, vvp_mangle_name(name));
 		  for (unsigned formal = 0
 				; formal < ivl_scope_sequence_decl_formal_count(net, idx)
 				; formal += 1) {
