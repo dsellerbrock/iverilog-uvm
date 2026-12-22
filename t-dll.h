@@ -1005,6 +1005,7 @@ struct ivl_scope_aux_s {
       std::vector<struct ivl_inst_array_s>*inst_arrays;
       std::vector<ivl_expr_t>*class_chain_args;
       std::vector<std::vector<ivl_expr_t> >*sequence_formal_exprs = nullptr;
+      std::vector<std::vector<ivl_expr_t> >*property_formal_exprs = nullptr;
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
       std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;

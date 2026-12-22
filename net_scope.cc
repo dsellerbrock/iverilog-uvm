@@ -284,6 +284,10 @@ void NetScope::add_property_decls(
 					 std::vector<ivl_type_t>());
       property_decl_formal_kinds_.assign(names->size(),
 					 std::vector<int>());
+      property_decl_formal_defaults_.assign(names->size(),
+					    std::vector<PExpr*>());
+      property_decl_formal_default_nets_.assign(names->size(),
+						std::vector<NetExpr*>());
       const size_t count = formals && formals->size() < names->size()
 	    ? formals->size() : names->size();
       for (size_t idx = 0 ; idx < count ; idx += 1) {
@@ -291,6 +295,8 @@ void NetScope::add_property_decls(
 	    size_t nformal = property_decl_formals_[idx].size();
 	    property_decl_formal_types_[idx].assign(nformal, 0);
 	    property_decl_formal_kinds_[idx].assign(nformal, 0);
+	    property_decl_formal_defaults_[idx].assign(nformal, 0);
+	    property_decl_formal_default_nets_[idx].assign(nformal, 0);
 	    if (types && idx < types->size()) {
 		  size_t nt = (*types)[idx].size() < nformal
 			? (*types)[idx].size() : nformal;
@@ -1726,6 +1732,26 @@ NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe,
       return tmp;
 }
 
+/* Resolve an ordinary property formal default in its declaration scope.
+   ABSENT and FAILED are distinct: no default creates no vpiExpr, while a
+   failed conversion leaves no expression and never invents a null value. */
+enum vpi_default_result_e {
+      VPI_DEFAULT_ABSENT,
+      VPI_DEFAULT_FAILED,
+      VPI_DEFAULT_PRESENT
+};
+
+static vpi_default_result_e elaborate_property_formal_default_(Design*des,
+							NetScope*scope,
+							PExpr*pe,
+							NetExpr*&out)
+{
+      out = 0;
+      if (!pe) return VPI_DEFAULT_ABSENT;
+      out = elaborate_for_vpi(des, scope, pe);
+      return out ? VPI_DEFAULT_PRESENT : VPI_DEFAULT_FAILED;
+}
+
 /* A simple name used as a sequence formal default refers to a named
    sequence when one is visible through the declaring scope's generate
    chain and module/package scope (IEEE 1800-2017 16.8). Do not walk out
@@ -1949,6 +1975,17 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 			  ? elaborate_sequence_default_ref_(this, pe) : 0;
 		    if (!tmp) tmp = elaborate_for_vpi(des, this, pe);
 		    sequence_decl_formal_default_nets_[idx][formal] = tmp;
+		  }
+	    for (size_t idx = 0; idx < property_decl_formal_defaults_.size();
+		 idx += 1)
+		  for (size_t formal = 0;
+		       formal < property_decl_formal_defaults_[idx].size();
+		       formal += 1) {
+		    PExpr*pe = property_decl_formal_defaults_[idx][formal];
+		    NetExpr*tmp = 0;
+		    if (elaborate_property_formal_default_(des, this, pe, tmp)
+			== VPI_DEFAULT_PRESENT)
+			  property_decl_formal_default_nets_[idx][formal] = tmp;
 		  }
       }
       for (map<hname_t,NetScope*>::const_iterator cur = children_.begin()

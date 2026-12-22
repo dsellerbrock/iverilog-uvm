@@ -210,7 +210,7 @@ static char lazy_value_kind_(ivl_expr_t expr)
 struct lazy_text_ { char*buf; size_t len, cap; };
 
 enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
-			     LAZY_FORCE_RHS };
+			     LAZY_FORCE_RHS, LAZY_FORMAL };
 
 static void lazy_puts_(struct lazy_text_*t, const char*s)
 {
@@ -737,7 +737,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       struct lazy_text_ text = {0, 0, 0};
       ivl_expr_type_t node_type = ivl_expr_type(node);
       int declaration = mode == LAZY_DECLARATION;
-      int argument = mode == LAZY_ARGUMENT || mode == LAZY_FORCE_RHS;
+      int formal = mode == LAZY_FORMAL;
+      int argument = mode == LAZY_ARGUMENT || mode == LAZY_FORCE_RHS || formal;
       if (declaration && node_type == IVL_EX_NULL)
 	    return strdup("null");
 	/* A pure variable reference is already an expression handle, even
@@ -805,7 +806,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       if (node_type == IVL_EX_NUMBER && ivl_expr_parameter(node))
 	    snprintf(buffer, sizeof buffer, "P_%p", ivl_expr_parameter(node));
       if (node_type == IVL_EX_NUMBER && !ivl_expr_parameter(node)
-	  && (!argument || ivl_expr_width(node) < sizeof buffer - 8)) {
+	  && (!argument || formal || ivl_expr_width(node) < sizeof buffer - 8)) {
 	    unsigned bit, wid = ivl_expr_width(node);
 	    const char*bits = ivl_expr_bits(node);
 	    size_t len = (size_t)wid + 16;
@@ -973,6 +974,13 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 static char* draw_lazy_expr_(ivl_expr_t expr)
 {
       return draw_lazy_expr_mode_(expr, LAZY_ARGUMENT);
+}
+
+/* Strict formal-default emission: keep every literal exact at any width,
+   including signed four-state values, and preserve source operations. */
+static char* draw_formal_expr_(ivl_expr_t expr)
+{
+      return draw_lazy_expr_mode_(expr, LAZY_FORMAL);
 }
 
 char* draw_vpi_lazy_expr(ivl_expr_t expr)
@@ -1487,6 +1495,11 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 		     && pdx < ivl_scope_sequence_decl_formal_count(scope, idx);
 	     pdx += 1)
 	  any = ivl_scope_sequence_decl_formal_default_expr(scope, idx, pdx) != 0;
+      for (idx = 0; !any && idx < ivl_scope_property_decl_count(scope); idx += 1)
+	for (pdx = 0; !any
+		     && pdx < ivl_scope_property_decl_formal_count(scope, idx);
+	     pdx += 1)
+	  any = ivl_scope_property_decl_formal_default_expr(scope, idx, pdx) != 0;
 	/* An interface port: the instance it is bound to, and the modport
 	   it selects (37.14 detail 5, 37.15). These need no expression code. */
       for (idx = 0; idx < nports; idx += 1) {
@@ -1590,6 +1603,19 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	      }
 	      if (text)
 		    fprintf(vvp_out, " .vpi_seq_formal_expr %u, %u, %s;\n",
+			    idx, pdx, text);
+	      free(text);
+	}
+      }
+      for (idx = 0; idx < ivl_scope_property_decl_count(scope); idx += 1) {
+	unsigned nformal = ivl_scope_property_decl_formal_count(scope, idx);
+	for (pdx = 0; pdx < nformal; pdx += 1) {
+	      ivl_expr_t def = ivl_scope_property_decl_formal_default_expr(
+								 scope, idx, pdx);
+	      if (!def) continue;
+	      char*text = draw_formal_expr_(def);
+	      if (text)
+		    fprintf(vvp_out, " .vpi_property_formal_expr %u, %u, %s;\n",
 			    idx, pdx, text);
 	      free(text);
 	}

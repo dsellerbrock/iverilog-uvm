@@ -72,6 +72,7 @@ struct sva_sequence_formal_type_t {
 
 struct sva_property_formal_type_t {
       const data_type_t *type = nullptr;
+      PExpr *default_expr = nullptr;
       int kind = 0; // 0=untyped, 1=data, 2=property, 3=sequence, 4=event
 };
 

@@ -407,6 +407,8 @@ extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
 extern void compile_property_formal_decl(char*name, int direction);
 extern void compile_property_formal_type(int kind, char*text);
+extern void compile_property_formal_expr(unsigned prop_idx, unsigned formal_idx,
+					 unsigned argc, vpiHandle*argv);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
 extern void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,

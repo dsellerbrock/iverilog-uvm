@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4096_property_formal_default_expr.sv",
+  "iverilog-args": ["-g2017", "-gassertions"],
+  "vpi-modules": ["issue4096_property_formal_default_expr_2017"],
+  "vpi-sources": ["vpi/issue4096_property_formal_default_expr.c"],
+  "output-contains": ["PASSED"]
+}

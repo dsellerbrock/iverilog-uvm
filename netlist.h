@@ -1491,6 +1491,23 @@ class NetScope : public Definitions, public Attrib {
     property_decl_formal_kinds_[idx] = kinds;
     property_decl_formal_types_[idx] = types;
       }
+      void set_property_decl_formal_defaults(unsigned idx,
+					     const std::vector<PExpr*>&defaults)
+      {
+    if (idx >= property_decl_formals_.size()) return;
+    property_decl_formal_defaults_[idx] = defaults;
+    property_decl_formal_default_nets_[idx].assign(defaults.size(), 0);
+      }
+      NetExpr* take_property_decl_formal_default_net(unsigned idx,
+						     unsigned formal_idx)
+      {
+    if (idx >= property_decl_formal_default_nets_.size()
+	|| formal_idx >= property_decl_formal_default_nets_[idx].size())
+	  return 0;
+    NetExpr*tmp = property_decl_formal_default_nets_[idx][formal_idx];
+    property_decl_formal_default_nets_[idx][formal_idx] = 0;
+    return tmp;
+      }
       int property_decl_formal_kind(unsigned idx,
 				    unsigned formal_idx) const
       { return idx < property_decl_formal_kinds_.size()
@@ -2384,6 +2401,8 @@ class NetScope : public Definitions, public Attrib {
       std::vector<std::vector<perm_string> > property_decl_formals_;
       std::vector<std::vector<ivl_type_t> > property_decl_formal_types_;
       std::vector<std::vector<int> > property_decl_formal_kinds_;
+      std::vector<std::vector<PExpr*> > property_decl_formal_defaults_;
+      std::vector<std::vector<NetExpr*> > property_decl_formal_default_nets_;
       std::vector<clocking_decl_t> clocking_decls_;
       std::vector<std::vector<clocking_event_term_t> > clocking_event_terms_;
 

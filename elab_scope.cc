@@ -489,8 +489,10 @@ static void elaborate_property_formal_types_(Design*des, NetScope*scope,
       for (size_t idx = 0; idx < decls.size(); idx += 1) {
 	    std::vector<int> kinds;
 	    std::vector<ivl_type_t> types;
+	    std::vector<PExpr*> defaults;
 	    for (const sva_property_formal_type_t&ft : decls[idx]) {
 		  kinds.push_back(ft.kind);
+		  defaults.push_back(ft.default_expr);
 		  ivl_type_t type = 0;
 		  if (ft.kind == 1 && ft.type)
 			type = const_cast<data_type_t*>(ft.type)
@@ -498,6 +500,7 @@ static void elaborate_property_formal_types_(Design*des, NetScope*scope,
 		  types.push_back(type);
 	    }
 	    scope->set_property_decl_formal_types(idx, kinds, types);
+	    scope->set_property_decl_formal_defaults(idx, defaults);
       }
 }
 

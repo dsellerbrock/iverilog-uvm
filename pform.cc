@@ -11396,6 +11396,10 @@ struct sva_param_prop_t {
 };
 static std::map<sva_scoped_name_t, sva_param_seq_t> sva_param_sequences;
 static std::map<sva_scoped_name_t, sva_param_prop_t> sva_param_properties;
+/* Ordinary property formal default expressions are shared with the
+   declaration metadata on LexicalScope and must survive module cleanup
+   through elaboration (IEEE 1800-2017 16.8/37.49, 2023 16.8/37.51). */
+static std::set<PExpr*> sva_retained_property_defaults;
 
 /* Sampled calls in a DECLARATION acquire their clock only when the named
    property/sequence is instantiated. They must not remain in the generic
@@ -14980,6 +14984,10 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
 			: formal.formal_type == sva_property_formal_t::PROPERTY ? 2
 			: formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
 			: formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
+		  if ((ft.kind == 0 || ft.kind == 1) && formal.default_expr) {
+			ft.default_expr = formal.default_expr;
+			sva_retained_property_defaults.insert(formal.default_expr);
+		  }
 		  formal_types.push_back(ft);
 	    }
 	    lexical_scope->property_decl_formals.push_back(formal_names);
@@ -15143,7 +15151,9 @@ void pform_sva_module_done(void)
 		sva_param_properties.begin() ; it != sva_param_properties.end() ; ) {
 	    if (it->first.package || it->first.unit) { ++it; continue; }
 	    for (sva_property_formal_t&formal : it->second.formals)
-		  delete formal.default_expr;
+		  if (formal.default_expr
+		      && !sva_retained_property_defaults.count(formal.default_expr))
+			delete formal.default_expr;
 	    pform_sva_destroy_property(it->second.body);
 	    sva_param_properties.erase(it++);
 	  }
@@ -52928,6 +52938,13 @@ static void pform_release_scope_memory_(LexicalScope*scope,
 void pform_release_elaboration_memory()
 {
       sva_release_retained_module_sequences_();
+      for (auto&entry : sva_param_properties)
+	    for (sva_property_formal_t&formal : entry.second.formals)
+		  if (sva_retained_property_defaults.count(formal.default_expr))
+			formal.default_expr = nullptr;
+      for (PExpr*pe : sva_retained_property_defaults)
+	    delete pe;
+      sva_retained_property_defaults.clear();
       for (auto&entry : sva_checker_info_) {
 	    for (auto&item : entry.second.sequence_asserts) {
 		  sva_decl_property_forget_sampled_(item.prop);

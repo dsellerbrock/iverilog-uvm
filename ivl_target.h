@@ -2269,6 +2269,12 @@ extern ivl_type_t      ivl_scope_property_decl_formal_type(
 							      ivl_scope_t net,
 							      unsigned idx,
 							      unsigned formal_idx);
+  /* Declared default expression of an ordinary property formal, in the
+     declaring scope (IEEE 1800-2017 37.49 / 2023 37.51, 16.8). */
+extern ivl_expr_t      ivl_scope_property_decl_formal_default_expr(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
 
 /*
  * ivl_scope_clocking_decl_count
