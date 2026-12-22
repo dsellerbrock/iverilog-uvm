@@ -1,9 +1,9 @@
 Compiling vpi/issue2958_fanout_step.c...
 Making issue2958_fanout_step_2023.vpi from  issue2958_fanout_step.o...
 STEP_OK t=5 start=5 0->3 [a]
-STEP_OK t=15 start=5 3->1 [b]
+STEP_OK t=15 start=5 3->5 [b]
 STEP_OK t=15 start=15 0->1 [a]
-STEP_OK t=25 start=5 6->7 [c]
+STEP_OK t=25 start=5 6->1 [c]
 STEP_OK t=25 start=25 0->1 [a]
 STEP_OK t=35 start=35 0->1 [a]
 PASSED

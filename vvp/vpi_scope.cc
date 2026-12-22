@@ -5531,6 +5531,7 @@ class __vpiAssertion : public __vpiHandle {
 	    d.nstates = nstates;
 	    d.start = start;
 	    d.accept = accept;
+	    d.is_side = side;
 	    if (!side) {
 		  nfa_.guards.clear();
 		  for (int g = 0 ; g < nguards ; g += 1)
@@ -5538,8 +5539,8 @@ class __vpiAssertion : public __vpiHandle {
 						     texts[g]));
 		  d.offset = 0;
 	    } else {
-		  /* Number consequence states after the antecedent's states. */
-		  d.offset = nfa_.nstates + 2;
+		  /* Consequence states are numbered after the antecedent states. */
+		  d.offset = nfa_.nstates;
 	    }
 	    d.edges.clear();
 	    for (int w = 0 ; w + 2 < nwords ; ) {
@@ -5591,8 +5592,42 @@ class __vpiAssertion : public __vpiHandle {
 	    if (mode >= 20) {
 		  auto pending = fanout_pending_.find(serial);
 		  if (pending == fanout_pending_.end()) return;
-		  fanout_step_t cand = pending->second;
+		  fanout_slot_t slot = std::move(pending->second);
 		  fanout_pending_.erase(pending);
+		  fanout_step_t cand;
+		  if (mode == 22) {
+			if (slot.side_dead.valid
+			    && slot.side_dead.reason == cbAssertionStepFailure)
+			      cand = slot.side_dead;
+			else if (slot.main_dead.valid
+				 && slot.main_dead.reason == cbAssertionStepFailure)
+			      cand = slot.main_dead;
+			else if (slot.side_dead.valid)
+			      cand = slot.side_dead;
+			else if (slot.main_dead.valid)
+			      cand = slot.main_dead;
+		  } else if (mode == 21) {
+			if (slot.side_accept.valid)
+			      cand = slot.side_accept;
+			else if (slot.main.valid)
+			      cand = slot.main;
+			else if (slot.main_dead.valid)
+			      cand = slot.main_dead;
+			else if (slot.side.valid)
+			      cand = slot.side;
+			else if (slot.side_dead.valid)
+			      cand = slot.side_dead;
+			if (cand.valid) {
+			      cand.reason = cbAssertionStepSuccess;
+			      cand.to = 1;
+			}
+		  } else {
+			if (slot.main.valid) cand = slot.main;
+			if (slot.side.valid
+			    && (!cand.valid || slot.side.from_id < cand.from_id))
+			      cand = slot.side;
+			if (cand.valid) cand.reason = cbAssertionStepSuccess;
+		  }
 		  if (!cand.valid) return;
 		  auto it = serial_start_.find(serial);
 		  if (it == serial_start_.end()) return;
@@ -5620,8 +5655,21 @@ class __vpiAssertion : public __vpiHandle {
 	    fanout_step_t cand;
 	    if (!nfa_candidate_(side ? nfa_side_ : nfa_, pre, nx, gv, ob, cand))
 		  return;
-	    fanout_step_t&slot = fanout_pending_[serial];
-	    if (!slot.valid || nfa_better_(cand, slot)) slot = cand;
+	    fanout_slot_t&slot = fanout_pending_[serial];
+	    auto keep = [](fanout_step_t&dst, const fanout_step_t&src) {
+		  if (!dst.valid || src.from_id < dst.from_id) dst = src;
+	    };
+	    if (!side) {
+		  if (cand.alive) keep(slot.main, cand);
+		  else keep(slot.main_dead, cand);
+	    } else {
+		  if (cand.alive) {
+			keep(slot.side, cand);
+			if (cand.accept) keep(slot.side_accept, cand);
+		  } else {
+			keep(slot.side_dead, cand);
+		  }
+	    }
       }
 
       void nfa_failure(int record, const char*pre, const char*gv,
@@ -5921,6 +5969,7 @@ class __vpiAssertion : public __vpiHandle {
       };
       struct nfa_desc_t {
 	    int nstates = 0, start = 0, accept = 0, offset = 0;
+	    bool is_side = false;
 	    std::vector<vpiHandle> guards;
 	    std::vector<nfa_edge_t> edges;
       };
@@ -5929,8 +5978,11 @@ class __vpiAssertion : public __vpiHandle {
 	    int reason = 0, from = 0, to = 0, from_id = 0;
 	    std::vector<vpiHandle> exprs;
       };
+      struct fanout_slot_t {
+	    fanout_step_t main, main_dead, side, side_accept, side_dead;
+      };
       nfa_desc_t nfa_, nfa_side_;
-      std::map<int,fanout_step_t> fanout_pending_;
+      std::map<int,fanout_slot_t> fanout_pending_;
       std::map<int,nfa_failure_t> nfa_failures_;
 
       static bool nfa_bit_(const char*value, int index)
@@ -5941,8 +5993,11 @@ class __vpiAssertion : public __vpiHandle {
 
       int nfa_state_id_(const nfa_desc_t&d, int state) const
       {
-	    int id = state == d.start ? 0 : state == d.accept ? 1 : state + 2;
-	    return d.offset + id;
+	    if (d.is_side)
+		  return d.offset + state + 2;
+	    if (nfa_side_.nstates != 0)
+		  return state == d.start ? 0 : state + 2;
+	    return state == d.start ? 0 : state == d.accept ? 1 : state + 2;
       }
 
       const nfa_edge_t* nfa_dying_edge_(const nfa_desc_t&d,

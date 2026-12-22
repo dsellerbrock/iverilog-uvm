@@ -34999,18 +34999,23 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    PExpr*ready = sva_not_(loc, sva_logic_(loc, 'o', busy_expr(k),
 						 pending_children(k)));
 	    if (steps_ok) {
-		  std::list<named_pexpr_t> args;
-		  named_pexpr_t a;
-		  a.parm = sva_num32_(loc, inst); args.push_back(a);
-		  a.parm = sva_id_(loc, ser[k]); args.push_back(a);
-		  a.parm = sva_bit_(loc, 0); args.push_back(a);
-		  a.parm = sva_bit_(loc, 0); args.push_back(a);
-		  a.parm = sva_bit_(loc, 0); args.push_back(a);
-		  a.parm = sva_num32_(loc, 20); args.push_back(a);
-		  PCallTask*t = new PCallTask(
-			lex_strings.make("$ivl_assert_nfa_step"), args);
-		  FILE_NAME(t, loc);
-		  done.push_back(t);
+		  auto finish_step = [&](int mode) -> Statement* {
+			std::list<named_pexpr_t> args;
+			named_pexpr_t a;
+			a.parm = sva_num32_(loc, inst); args.push_back(a);
+			a.parm = sva_id_(loc, ser[k]); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_num32_(loc, mode); args.push_back(a);
+			PCallTask*t = new PCallTask(
+			      lex_strings.make("$ivl_assert_nfa_step"), args);
+			FILE_NAME(t, loc);
+			return t;
+		  };
+		  done.push_back(sva_if_(loc, bad, finish_step(22),
+			      sva_if_(loc, ready, finish_step(21),
+				      finish_step(20))));
 	    }
 	    done.push_back(sva_if_(loc, bad, sva_block_(loc, fail),
 			    sva_if_(loc, ready, sva_block_(loc, pass), nullptr)));

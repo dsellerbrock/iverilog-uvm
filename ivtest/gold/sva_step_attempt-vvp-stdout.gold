@@ -22,7 +22,7 @@ imp enable 15 -> 1
 imp STEP_OK t=15 start=15 0->1 [a@29]
 imp STEP_FAIL t=15 start=5 2->1 [c@29]
 rim enable 15 -> 1
-rim STEP_OK t=15 start=5 3->1 [b@32]
+rim STEP_FAIL t=15 start=5 6->7 [c@32]
 rim STEP_OK t=15 start=15 0->1 [a@32]
 aim enable 15 -> 1
 aim STEP_OK t=15 start=15 0->1 [a@33]
