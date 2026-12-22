@@ -15,7 +15,8 @@
 //   imp:  a |-> ##1 c     attempts 5 (fails at 15) and 15 (vacuous).
 //   off:  a ##1 b         callbacks registered, stepping never enabled.
 //   rep:  a ##1 b[*1:2] ##1 c   automaton checker, attempt 25.
-//   rim:  ranged antecedent with fan-out: EnableStep refuses (sorry, 0).
+//   rim:  ranged antecedent with fan-out: steps span the antecedent slot
+//         and its consequence obligations, numbered after the antecedent.
 //   aim, nxt, nim, exl, exn: every attempt, from START, through t=25:
 //         antecedent ages, |=>, an automaton implication's vacuous end,
 //         and compound booleans.

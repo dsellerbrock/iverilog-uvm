@@ -33947,9 +33947,10 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	   a time, including under property negation. Sub-monitors and
 	   endpoint fan-out lack a single top-level slot per attempt.
 	   Sequence coverage can have multiple matches per attempt. */
-      bool steps_ok = !sub && !endpoint_fanout && !sequence_cover;
+      bool steps_ok = !sub && !sequence_cover;
       const bool report_guard_failure =
-	    steps_ok && !cover && !negated && !forbidden && !endpoint;
+	    steps_ok && !endpoint_fanout
+	    && !cover && !negated && !forbidden && !endpoint;
       std::vector<perm_string> ob;
       bool track_ob = implication && !endpoint_fanout && !sequence_cover;
       if (track_ob) {
@@ -33972,18 +33973,22 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    r_p = sva_make_reg_(loc, inst, "p", 0, true);
 	    init_zero.push_back(sva_assign_(loc, r_p, sva_bit_(loc, 0)));
       }
-      std::vector<perm_string> ser, attempt_start;
+      std::vector<perm_string> ser, oser, attempt_start;
       perm_string r_watch;  // a callback is registered, read once per tick
       std::vector<PExpr*> step_guards;  // distinct edge guards, in order
       std::map<PExpr*, perm_string> slot_guard;
       if (steps_ok) {
 	    r_watch = sva_make_reg_(loc, inst, "watch", 0);
 	    init_zero.push_back(sva_assign_(loc, r_watch, sva_bit_(loc, 0)));
-	    for (size_t e = 0 ; e < nfa.edges.size() ; e += 1)
-		  for (PExpr*g : nfa.edges[e].guards)
-			if (find(step_guards.begin(), step_guards.end(), g)
-			    == step_guards.end())
-			      step_guards.push_back(g);
+	    std::vector<const sva_nfa_t*> step_machines;
+	    step_machines.push_back(&nfa);
+	    if (endpoint_fanout) step_machines.push_back(&consequence_nfa);
+	    for (size_t mi = 0 ; mi < step_machines.size() ; mi += 1)
+		  for (size_t e = 0 ; e < step_machines[mi]->edges.size() ; e += 1)
+			for (PExpr*g : step_machines[mi]->edges[e].guards)
+			      if (find(step_guards.begin(), step_guards.end(), g)
+				  == step_guards.end())
+					step_guards.push_back(g);
       }
       if (report_guard_failure)
 	    for (size_t g = 0; g < step_guards.size(); ++g)
@@ -33995,6 +34000,11 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 		  init_zero.push_back(sva_assign_(loc, ser[k], sva_num32_(loc, 0)));
 		  if (report_guard_failure)
 			attempt_start.push_back(sva_make_reg_(loc, inst, "start", k, true));
+	    }
+      if (steps_ok && endpoint_fanout)
+	    for (long o = 0 ; o < OK ; o += 1) {
+		  oser.push_back(sva_make_reg_(loc, inst, "oser", (unsigned)o, true));
+		  init_zero.push_back(sva_assign_(loc, oser[o], sva_num32_(loc, 0)));
 	    }
       perm_string r_cnt;
       if (cover && !endpoint) {
@@ -34246,6 +34256,8 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    for (long o = OK - 1 ; o >= 0 ; o -= 1) {
 		  std::vector<Statement*>take;
 		  take.push_back(sva_assign_(loc, owner[o], sva_num32_(loc, source)));
+		  if (!oser.empty())
+			take.push_back(sva_assign_(loc, oser[o], sva_id_(loc, ser[source])));
 		  take.push_back(sva_assign_(loc, os[o][consequence_nfa.start],
 					  sva_bit_(loc, 1)));
 		  const auto&values = path_requests_pending ? path_snapshot : vk[source];
@@ -34648,8 +34660,17 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 		  a.parm = state_bits(s[k]); args.push_back(a);
 		  a.parm = state_bits(nx); args.push_back(a);
 		  a.parm = guard_bits(); args.push_back(a);
-		  a.parm = track_ob ? (PExpr*)sva_id_(loc, ob[k]) : sva_bit_(loc, 1);
-		  args.push_back(a);
+		  if (endpoint_fanout) {
+			PETernary*mode = new PETernary(sva_id_(loc, matched[k]),
+						       sva_num32_(loc, 11),
+						       sva_num32_(loc, 10));
+			FILE_NAME(mode, loc);
+			a.parm = mode; args.push_back(a);
+		  } else {
+			a.parm = track_ob ? (PExpr*)sva_id_(loc, ob[k])
+					  : sva_bit_(loc, 1);
+			args.push_back(a);
+		  }
 		  PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa_step"),
 					      args);
 		  FILE_NAME(t, loc);
@@ -34853,6 +34874,45 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 				    sva_assign_(loc, ovk[o][li], rhs), nullptr));
 			}
 	    }
+	    if (steps_ok && endpoint_fanout) {
+		  auto bits = [&](const std::list<PExpr*>&values) {
+		      PEConcat*c = new PEConcat(values);
+		      FILE_NAME(c, loc);
+		      return c;
+		  };
+		  auto cstate_bits = [&](const std::vector<perm_string>&states) {
+		      std::list<PExpr*> values;
+		      for (perm_string state : states)
+			values.push_front(sva_id_(loc, state));
+		      return bits(values);
+		  };
+		  std::list<PExpr*> gvalues;
+		  for (PExpr*g : step_guards) {
+			auto shared = guard_reg.find(g);
+			if (shared != guard_reg.end())
+			      gvalues.push_front(sva_id_(loc, shared->second));
+			else
+			      gvalues.push_front(sva_not_(loc, sva_not_(loc,
+				    sva_clone_subst_(local_guard_expr.at(g), &lvmap))));
+		  }
+		  PExpr*cguards = gvalues.empty() ? sva_bit_(loc, 0) : bits(gvalues);
+		  std::list<named_pexpr_t> args;
+		  named_pexpr_t a;
+		  a.parm = sva_num32_(loc, inst); args.push_back(a);
+		  a.parm = sva_id_(loc, oser[o]); args.push_back(a);
+		  a.parm = cstate_bits(os[o]); args.push_back(a);
+		  a.parm = cstate_bits(onx); args.push_back(a);
+		  a.parm = cguards; args.push_back(a);
+		  a.parm = sva_num32_(loc,
+			      (!cover && !forbidden && !negated) ? 13 : 12);
+		  args.push_back(a);
+		  PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa_step"),
+					      args);
+		  FILE_NAME(t, loc);
+		  body.push_back(sva_if_(loc,
+			sva_logic_(loc, 'a', sva_id_(loc, r_watch),
+				   obligation_busy_expr(o)), t, nullptr));
+	    }
 	    for (std::map<perm_string,PExpr*>::iterator it = lvmap.begin();
 		 it != lvmap.end() ; ++it)
 		  delete it->second;
@@ -34938,6 +34998,20 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    finish(fail);
 	    PExpr*ready = sva_not_(loc, sva_logic_(loc, 'o', busy_expr(k),
 						 pending_children(k)));
+	    if (steps_ok) {
+		  std::list<named_pexpr_t> args;
+		  named_pexpr_t a;
+		  a.parm = sva_num32_(loc, inst); args.push_back(a);
+		  a.parm = sva_id_(loc, ser[k]); args.push_back(a);
+		  a.parm = sva_bit_(loc, 0); args.push_back(a);
+		  a.parm = sva_bit_(loc, 0); args.push_back(a);
+		  a.parm = sva_bit_(loc, 0); args.push_back(a);
+		  a.parm = sva_num32_(loc, 20); args.push_back(a);
+		  PCallTask*t = new PCallTask(
+			lex_strings.make("$ivl_assert_nfa_step"), args);
+		  FILE_NAME(t, loc);
+		  done.push_back(t);
+	    }
 	    done.push_back(sva_if_(loc, bad, sva_block_(loc, fail),
 			    sva_if_(loc, ready, sva_block_(loc, pass), nullptr)));
 	    body.push_back(sva_if_(loc, sva_id_(loc, parent_live[k]),
@@ -35324,36 +35398,42 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 			   {, "file", line, "text"} x guards
 			   {, from, to, nguards, guard...} x edges) */
       if (steps_ok) {
-	    std::list<named_pexpr_t> args;
-	    auto arg = [&](PExpr*e) {
-		  named_pexpr_t a;
-		  a.parm = e;
-		  args.push_back(a);
+	    auto register_nfa = [&](const sva_nfa_t&machine,
+				    int nstates) {
+		  std::list<named_pexpr_t> args;
+		  auto arg = [&](PExpr*e) {
+			named_pexpr_t a;
+			a.parm = e;
+			args.push_back(a);
+		  };
+		  arg(sva_num32_(loc, inst));
+		  arg(sva_num32_(loc, nstates));
+		  arg(sva_num32_(loc, machine.start));
+		  arg(sva_num32_(loc, machine.accept));
+		  arg(sva_num32_(loc, step_guards.size()));
+		  arg(sva_num32_(loc, machine.edges.size()));
+		  for (PExpr*g : step_guards) {
+			sva_step_expr_t t = sva_step_expr_(g);
+			arg(new PEString(strdup(t.file.c_str())));
+			arg(sva_num32_(loc, t.line));
+			arg(new PEString(strdup(t.text.c_str())));
+		  }
+		  for (const sva_nfa_edge_t&ed : machine.edges) {
+			arg(sva_num32_(loc, ed.from));
+			arg(sva_num32_(loc, ed.to));
+			arg(sva_num32_(loc, ed.guards.size()));
+			for (PExpr*g : ed.guards)
+			      arg(sva_num32_(loc, find(step_guards.begin(),
+						       step_guards.end(), g)
+						     - step_guards.begin()));
+		  }
+		  PCallTask*t = new PCallTask(
+			lex_strings.make("$ivl_assert_nfa"), args);
+		  FILE_NAME(t, loc);
+		  init_zero.push_back(t);
 	    };
-	    arg(sva_num32_(loc, inst));
-	    arg(sva_num32_(loc, N));
-	    arg(sva_num32_(loc, nfa.start));
-	    arg(sva_num32_(loc, nfa.accept));
-	    arg(sva_num32_(loc, step_guards.size()));
-	    arg(sva_num32_(loc, nfa.edges.size()));
-	    for (PExpr*g : step_guards) {
-		  sva_step_expr_t t = sva_step_expr_(g);
-		  arg(new PEString(strdup(t.file.c_str())));
-		  arg(sva_num32_(loc, t.line));
-		  arg(new PEString(strdup(t.text.c_str())));
-	    }
-	    for (const sva_nfa_edge_t&ed : nfa.edges) {
-		  arg(sva_num32_(loc, ed.from));
-		  arg(sva_num32_(loc, ed.to));
-		  arg(sva_num32_(loc, ed.guards.size()));
-		  for (PExpr*g : ed.guards)
-			arg(sva_num32_(loc, find(step_guards.begin(),
-						 step_guards.end(), g)
-					   - step_guards.begin()));
-	    }
-	    PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa"), args);
-	    FILE_NAME(t, loc);
-	    init_zero.push_back(t);
+	    register_nfa(nfa, N);
+	    if (endpoint_fanout) register_nfa(consequence_nfa, ON);
 	/* 39.4.2: give each guard its elaborated predicate, so a failure
 	   reported against this automaton names the expression that failed
 	   and not only its source text. */

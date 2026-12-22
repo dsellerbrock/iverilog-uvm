@@ -5526,13 +5526,22 @@ class __vpiAssertion : public __vpiHandle {
 	       const char*const*files, const PLI_INT32*lines,
 	       const char*const*texts, int nwords, const PLI_INT32*words)
       {
-	    nfa_.nstates = nstates;
-	    nfa_.start = start;
-	    nfa_.accept = accept;
-	    nfa_.guards.clear();
-	    for (int g = 0 ; g < nguards ; g += 1)
-		  nfa_.guards.push_back(expr_handle_(files[g], lines[g], texts[g]));
-	    nfa_.edges.clear();
+	    const bool side = nfa_.nstates != 0;
+	    nfa_desc_t&d = side ? nfa_side_ : nfa_;
+	    d.nstates = nstates;
+	    d.start = start;
+	    d.accept = accept;
+	    if (!side) {
+		  nfa_.guards.clear();
+		  for (int g = 0 ; g < nguards ; g += 1)
+			nfa_.guards.push_back(expr_handle_(files[g], lines[g],
+						     texts[g]));
+		  d.offset = 0;
+	    } else {
+		  /* Number consequence states after the antecedent's states. */
+		  d.offset = nfa_.nstates + 2;
+	    }
+	    d.edges.clear();
 	    for (int w = 0 ; w + 2 < nwords ; ) {
 		  nfa_edge_t e;
 		  e.from = words[w++];
@@ -5540,7 +5549,7 @@ class __vpiAssertion : public __vpiHandle {
 		  int n = words[w++];
 		  for (int i = 0 ; i < n && w < nwords ; i += 1)
 			e.guards.push_back(words[w++]);
-		  nfa_.edges.push_back(e);
+		  d.edges.push_back(e);
 	    }
       }
 
@@ -5577,8 +5586,21 @@ class __vpiAssertion : public __vpiHandle {
 	   whose antecedent died ends vacuously (a success into state 1).
 	   State ids: start 0, accept 1, state j otherwise j+2. */
       void nfa_step(int serial, const char*pre, const char*nx,
-		    const char*gv, bool ob)
+		    const char*gv, int mode)
       {
+	    if (mode >= 20) {
+		  auto pending = fanout_pending_.find(serial);
+		  if (pending == fanout_pending_.end()) return;
+		  fanout_step_t cand = pending->second;
+		  fanout_pending_.erase(pending);
+		  if (!cand.valid) return;
+		  auto it = serial_start_.find(serial);
+		  if (it == serial_start_.end()) return;
+		  auto on = step_ctl_.find(it->second);
+		  if (on == step_ctl_.end() || !on->second) return;
+		  deliver_(cand.reason, it->second, cand.from, cand.to, cand.exprs);
+		  return;
+	    }
 	    if (step_ctl_.empty()) return;
 	    std::map<int,vvp_time64_t>::const_iterator it =
 		  serial_start_.find(serial);
@@ -5586,40 +5608,20 @@ class __vpiAssertion : public __vpiHandle {
 	    std::map<vvp_time64_t,bool>::const_iterator on =
 		  step_ctl_.find(it->second);
 	    if (on == step_ctl_.end() || !on->second) return;
-	    auto exprs = [&](const nfa_edge_t&e, size_t n) {
-		  std::vector<vpiHandle> r;
-		  for (size_t i = 0 ; i < n && i < e.guards.size() ; i += 1)
-			r.push_back(nfa_.guards[e.guards[i]]);
-		  return r;
-	    };
-	    bool alive = false;
-	    for (int j = 0 ; j < nfa_.nstates ; j += 1) alive |= nfa_bit_(nx, j);
-	    if (alive) {
-		  const nfa_edge_t*best = 0;
-		  for (const nfa_edge_t&e : nfa_.edges) {
-			bool taken = nfa_bit_(pre, e.from) && nfa_bit_(nx, e.to);
-			for (int g : e.guards) taken = taken && nfa_bit_(gv, g);
-			if (!taken) continue;
-			if (!best
-			    || (e.to == nfa_.accept && best->to != nfa_.accept)
-			    || ((e.to == nfa_.accept) == (best->to == nfa_.accept)
-				&& nfa_state_id_(e.from) < nfa_state_id_(best->from)))
-			      best = &e;
-		  }
-		  if (best)
-			deliver_(cbAssertionStepSuccess, it->second,
-				 nfa_state_id_(best->from), nfa_state_id_(best->to),
-				 exprs(*best, best->guards.size()));
+	    if (mode < 10) {
+		  fanout_step_t cand;
+		  if (nfa_candidate_(nfa_, pre, nx, gv, mode != 0, cand))
+			deliver_(cand.reason, it->second, cand.from, cand.to,
+				 cand.exprs);
 		  return;
 	    }
-	    int from;
-	    size_t passed;
-	    const nfa_edge_t*edge = nfa_dying_edge_(pre, gv, from, passed);
-	    if (from < 0) return;
-	    deliver_(ob ? cbAssertionStepFailure : cbAssertionStepSuccess,
-		     it->second, nfa_state_id_(from),
-		     !ob || !edge ? 1 : nfa_state_id_(edge->to),
-		     edge ? exprs(*edge, passed + 1) : std::vector<vpiHandle>());
+	    const bool side = mode >= 12;
+	    const bool ob = (mode & 1) != 0;
+	    fanout_step_t cand;
+	    if (!nfa_candidate_(side ? nfa_side_ : nfa_, pre, nx, gv, ob, cand))
+		  return;
+	    fanout_step_t&slot = fanout_pending_[serial];
+	    if (!slot.valid || nfa_better_(cand, slot)) slot = cand;
       }
 
       void nfa_failure(int record, const char*pre, const char*gv,
@@ -5629,7 +5631,7 @@ class __vpiAssertion : public __vpiHandle {
 	    if (start) {
 		  int from;
 		  size_t passed;
-		  const nfa_edge_t*edge = nfa_dying_edge_(pre, gv, from, passed);
+		  const nfa_edge_t*edge = nfa_dying_edge_(nfa_, pre, gv, from, passed);
 		  vpiHandle expr = edge && passed < edge->guards.size()
 				? nfa_.guards[edge->guards[passed]] : nullptr;
 		    /* The checker uses one index per verdict, bounded by its
@@ -5917,11 +5919,18 @@ class __vpiAssertion : public __vpiHandle {
 	    int from = 0, to = 0;
 	    std::vector<int> guards;
       };
-      struct {
-	    int nstates = 0, start = 0, accept = 0;
+      struct nfa_desc_t {
+	    int nstates = 0, start = 0, accept = 0, offset = 0;
 	    std::vector<vpiHandle> guards;
 	    std::vector<nfa_edge_t> edges;
-      } nfa_;
+      };
+      struct fanout_step_t {
+	    bool valid = false, alive = false, accept = false;
+	    int reason = 0, from = 0, to = 0, from_id = 0;
+	    std::vector<vpiHandle> exprs;
+      };
+      nfa_desc_t nfa_, nfa_side_;
+      std::map<int,fanout_step_t> fanout_pending_;
       std::map<int,nfa_failure_t> nfa_failures_;
 
       static bool nfa_bit_(const char*value, int index)
@@ -5930,21 +5939,24 @@ class __vpiAssertion : public __vpiHandle {
 	    return index >= 0 && (size_t)index < len && value[len-1-index] == '1';
       }
 
-      int nfa_state_id_(int state) const
+      int nfa_state_id_(const nfa_desc_t&d, int state) const
       {
-	    return state == nfa_.start ? 0 : state == nfa_.accept ? 1 : state + 2;
+	    int id = state == d.start ? 0 : state == d.accept ? 1 : state + 2;
+	    return d.offset + id;
       }
 
-      const nfa_edge_t* nfa_dying_edge_(const char*pre, const char*gv,
+      const nfa_edge_t* nfa_dying_edge_(const nfa_desc_t&d,
+				       const char*pre, const char*gv,
 				       int&from, size_t&passed) const
       {
 	    from = -1;
-	    for (int j = 0 ; j < nfa_.nstates ; j += 1)
+	    for (int j = 0 ; j < d.nstates ; j += 1)
 		  if (nfa_bit_(pre, j)
-		      && (from < 0 || nfa_state_id_(j) < nfa_state_id_(from)))
+		      && (from < 0
+			  || nfa_state_id_(d, j) < nfa_state_id_(d, from)))
 			from = j;
 	    const nfa_edge_t*first = nullptr;
-	    for (const nfa_edge_t&e : nfa_.edges)
+	    for (const nfa_edge_t&e : d.edges)
 		  if (e.from == from
 		      && (!first || (first->guards.empty() && !e.guards.empty())))
 			first = &e;
@@ -5955,6 +5967,69 @@ class __vpiAssertion : public __vpiHandle {
 			++passed;
 		  }
 	    return first;
+      }
+
+      std::vector<vpiHandle> nfa_exprs_(const nfa_edge_t&e, size_t n) const
+      {
+	    std::vector<vpiHandle> r;
+	    for (size_t i = 0 ; i < n && i < e.guards.size() ; i += 1)
+		  r.push_back(nfa_.guards[e.guards[i]]);
+	    return r;
+      }
+
+      bool nfa_candidate_(const nfa_desc_t&d, const char*pre, const char*nx,
+			  const char*gv, bool ob, fanout_step_t&out) const
+      {
+	    bool alive = false;
+	    for (int j = 0 ; j < d.nstates ; j += 1)
+		  alive = alive || nfa_bit_(nx, j);
+	    if (alive) {
+		  const nfa_edge_t*best = 0;
+		  for (const nfa_edge_t&e : d.edges) {
+			bool taken = nfa_bit_(pre, e.from) && nfa_bit_(nx, e.to);
+			for (int g : e.guards) taken = taken && nfa_bit_(gv, g);
+			if (!taken) continue;
+			if (!best
+			    || (e.to == d.accept && best->to != d.accept)
+			    || ((e.to == d.accept) == (best->to == d.accept)
+				&& nfa_state_id_(d, e.from)
+				< nfa_state_id_(d, best->from)))
+			      best = &e;
+		  }
+		  if (!best) return false;
+		  out.valid = true;
+		  out.alive = true;
+		  out.accept = best->to == d.accept;
+		  out.reason = cbAssertionStepSuccess;
+		  out.from = nfa_state_id_(d, best->from);
+		  out.to = nfa_state_id_(d, best->to);
+		  out.from_id = out.from;
+		  out.exprs = nfa_exprs_(*best, best->guards.size());
+		  return true;
+	    }
+	    int from;
+	    size_t passed;
+	    const nfa_edge_t*edge = nfa_dying_edge_(d, pre, gv, from, passed);
+	    if (from < 0) return false;
+	    out.valid = true;
+	    out.alive = false;
+	    out.accept = false;
+	    out.reason = ob ? cbAssertionStepFailure : cbAssertionStepSuccess;
+	    out.from = nfa_state_id_(d, from);
+	    out.to = !ob || !edge ? nfa_state_id_(d, d.accept)
+				  : nfa_state_id_(d, edge->to);
+	    out.from_id = out.from;
+	    if (edge) out.exprs = nfa_exprs_(*edge, passed + 1);
+	    return true;
+      }
+
+      static bool nfa_better_(const fanout_step_t&a,
+			      const fanout_step_t&b)
+      {
+	    if (a.alive != b.alive) return a.alive;
+	    if (a.alive && a.accept != b.accept) return a.accept;
+	    if (a.from_id != b.from_id) return a.from_id < b.from_id;
+	    return false;
       }
 };
 
@@ -6880,7 +6955,7 @@ void vpip_assertion_nfa_step(PLI_INT32 idx, vpiHandle scope, PLI_INT32 serial,
       if (!sc) return;
       auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
       if (it != assertion_by_key.end())
-	    it->second->nfa_step(serial, pre, nx, guards, ob != 0);
+	    it->second->nfa_step(serial, pre, nx, guards, ob);
 }
 
 void vpip_assertion_nfa_failure(PLI_INT32 idx, vpiHandle scope, PLI_INT32 record,
