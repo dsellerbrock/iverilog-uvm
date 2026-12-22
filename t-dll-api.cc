@@ -6206,6 +6206,8 @@ extern "C" int ivl_type_is_interface(ivl_type_t net)
 
 extern "C" int ivl_type_typedef_vpi_type(ivl_type_t net)
 {
+      if (ivl_type_is_chandle(net)) return vpiChandleTypespec;
+      if (ivl_type_is_shortreal(net)) return vpiShortRealTypespec;
       if (const netclass_t*class_type = dynamic_cast<const netclass_t*>(net))
 	    return class_type->is_interface()
 		  ? vpiInterfaceTypespec : vpiClassTypespec;

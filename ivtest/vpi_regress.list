@@ -466,3 +466,5 @@ issue2958_fanout_step_2017 normal,-g2017,-s,issue2958_fanout_step issue2958_fano
 issue2958_fanout_step_2023 normal,-g2023,-s,issue2958_fanout_step issue2958_fanout_step.c issue2958_fanout_step_2023.gold
 sva_step_fanout_2017 normal,-g2017 sva_step_fanout.c sva_step_fanout_2017.gold
 sva_step_fanout_2023 normal,-g2023 sva_step_fanout.c sva_step_fanout_2023.gold
+issue4036_param_builtin_typespec_2017 normal,-g2017,-s,issue4036_param_builtin_typespec issue4036_param_builtin_typespec.c issue4036_param_builtin_typespec_2017.gold
+issue4036_param_builtin_typespec_2023 normal,-g2023,-s,issue4036_param_builtin_typespec issue4036_param_builtin_typespec.c issue4036_param_builtin_typespec_2023.gold

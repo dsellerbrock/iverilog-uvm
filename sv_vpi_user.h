@@ -184,6 +184,7 @@ EXTERN_C_START
 #define vpiEventTypespec    698
 #define vpiIntegerTypespec  635
 #define vpiLongIntTypespec  625
+#define vpiShortRealTypespec 626
 #define vpiByteTypespec     627
 #define vpiShortIntTypespec 628
 #define vpiIntTypespec      629

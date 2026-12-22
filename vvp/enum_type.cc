@@ -383,11 +383,15 @@ vpiHandle vpip_make_builtin_typespec(int type_code)
 {
       static __vpiBuiltinTypespec int_typespec(vpiIntTypespec);
       static __vpiBuiltinTypespec real_typespec(vpiRealTypespec);
+      static __vpiBuiltinTypespec shortreal_typespec(vpiShortRealTypespec);
       static __vpiBuiltinTypespec string_typespec(vpiStringTypespec);
+      static __vpiBuiltinTypespec chandle_typespec(vpiChandleTypespec);
       switch (type_code) {
 	  case vpiIntTypespec: return &int_typespec;
 	  case vpiRealTypespec: return &real_typespec;
+	  case vpiShortRealTypespec: return &shortreal_typespec;
 	  case vpiStringTypespec: return &string_typespec;
+	  case vpiChandleTypespec: return &chandle_typespec;
 	  default: return 0;
       }
 }
@@ -698,7 +702,7 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		switch (code) {
 		  case vpiIntTypespec:
 			if (size != 32) return 0;
-			return vpip_make_builtin_typespec(vpiIntTypespec);
+			break;
 		  case vpiIntegerTypespec:
 			if (size != 32) return 0;
 			break;
@@ -711,6 +715,14 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		  case vpiLongIntTypespec:
 			if (size != 64) return 0;
 			break;
+		  case vpiRealTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiRealTypespec);
+		  case vpiShortRealTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiShortRealTypespec);
 		  default:
 			return 0;
 		}

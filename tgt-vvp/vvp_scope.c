@@ -939,6 +939,12 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 		vartype_put_(buf, tmp);
 		return width;
 	  }
+	  case vpiRealTypespec:
+	  case vpiShortRealTypespec:
+		vartype_put_(buf, ivl_type_typedef_vpi_type(type)
+				    == vpiShortRealTypespec ? "A626:1:0"
+						     : "A637:1:0");
+		return 1;
 	  default:
 	    break;
       }
