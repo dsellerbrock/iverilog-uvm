@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue3876_expression_actual_selects.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3876_expression_actual_selects"
+  ],
+  "vpi-modules": [
+    "issue3876_expression_actual_selects_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue3876_expression_actual_selects.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

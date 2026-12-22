@@ -662,7 +662,8 @@ extern NetNet* find_array_method_iter_index(const NetNet*iter_net,
  * the expression dropped (nil), so keeping it never changes what a
  * design compiles to.
  */
-extern NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe);
+extern NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe,
+				   unsigned context_width = 0);
 
 extern NetExpr* elab_and_eval(Design*des, NetScope*scope,
 			      PExpr*pe, int context_width,

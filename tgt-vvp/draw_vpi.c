@@ -270,6 +270,11 @@ struct lazy_select_ {
       long word, left, right;
 };
 
+struct lazy_expr_select_ {
+      ivl_expr_t base;
+      long left, right;
+};
+
 /* Convert a canonical packed offset to the parent's declared range. */
 static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
 			struct lazy_select_*sel)
@@ -305,6 +310,29 @@ static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
       sel->right = msb >= lsb ? lsb + first : lsb - first;
       sel->left = msb >= lsb ? sel->right + (long)(wid - 1)
 	    : sel->right - (long)(wid - 1);
+      return 1;
+}
+
+/* A packed slice of a general expression has canonical bit bounds. */
+static int lazy_expr_select_(ivl_expr_t expr,
+			     struct lazy_expr_select_*sel)
+{
+      ivl_expr_t base = ivl_expr_oper1(expr);
+      ivl_expr_t off = ivl_expr_oper2(expr);
+      unsigned wid = ivl_expr_width(expr);
+      long first, source_wid;
+
+      if (!base || ivl_expr_type(base) == IVL_EX_SIGNAL || !off || !wid
+	  || !number_is_immediate(off, 32, 0) || number_is_unknown(off))
+	    return 0;
+      first = get_number_immediate(off);
+      source_wid = ivl_expr_width(base);
+      if (first < 0 || source_wid <= 0 || first >= source_wid
+	  || (unsigned long)wid > (unsigned long)(source_wid - first))
+	    return 0;
+      sel->base = base;
+      sel->right = first;
+      sel->left = first + (long)(wid - 1);
       return 1;
 }
 
@@ -470,14 +498,35 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 		  free(s.buf);
 		  return 100;
 	    }
-	    if (!lazy_select_(expr, mode, &sel)) return 0;
-	    if (!lazy_decompile_(sel.base, t, mode)) return 0;
-	    if (wid == 1)
-		  snprintf(buf, sizeof buf, "[%ld]", sel.right);
-	    else
-		  snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
-	    lazy_puts_(t, buf);
-	    return 100;
+	    if (lazy_select_(expr, mode, &sel)) {
+	  if (!lazy_decompile_(sel.base, t, mode)) return 0;
+	  if (wid == 1)
+		snprintf(buf, sizeof buf, "[%ld]", sel.right);
+	  else
+		snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
+	  lazy_puts_(t, buf);
+	  return 100;
+    }
+    struct lazy_expr_select_ esel;
+    if (lazy_expr_select_(expr, &esel)) {
+	  struct lazy_text_ b = {0, 0, 0};
+	  int bp = lazy_decompile_(esel.base, &b, mode);
+	  if (!bp || !b.buf) {
+		free(b.buf);
+		return 0;
+	  }
+	  if (bp < 100) lazy_puts_(t, "{");
+	  lazy_puts_(t, b.buf);
+	  if (bp < 100) lazy_puts_(t, "}");
+	  if (wid == 1)
+		snprintf(buf, sizeof buf, "[%ld]", esel.right);
+	  else
+		snprintf(buf, sizeof buf, "[%ld:%ld]", esel.left, esel.right);
+	  lazy_puts_(t, buf);
+	  free(b.buf);
+	  return 100;
+    }
+    return 0;
 	  }
 	  case IVL_EX_REALNUM:
 	    snprintf(buf, sizeof buf, "%.17g", ivl_expr_dvalue(expr));
@@ -874,7 +923,16 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    }
 	    struct lazy_select_ sel;
 	    unsigned wid = ivl_expr_width(node);
-	    if (!described || !lazy_select_(node, mode, &sel)) {
+	    if (!lazy_select_(node, mode, &sel)) {
+		  struct lazy_expr_select_ esel;
+		  if (lazy_expr_select_(node, &esel)) {
+			type = LAZY_vpiPartSelect;
+			op_type = 0;
+			ops[nops++] = draw_lazy_expr_mode_(esel.base, mode);
+			ops[nops++] = lazy_int_const_(esel.left);
+			ops[nops++] = lazy_int_const_(esel.right);
+			break;
+		  }
 		  type = wid == 1 ? LAZY_vpiBitSelect
 			: LAZY_vpiIndexedPartSelect;
 		  break;

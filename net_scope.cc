@@ -1687,15 +1687,21 @@ PLet* NetScope::find_let(const Design*des, perm_string name,
  * place, so any diagnostic this raises is swallowed and the expression
  * dropped: keeping it can never change what a design compiles to.
  */
-NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe)
+NetExpr* elaborate_for_vpi(Design*des, NetScope*scope, PExpr*pe,
+			   unsigned context_width)
 {
       std::ostringstream sink;
       std::streambuf*saved = cerr.rdbuf(sink.rdbuf());
       unsigned errors = des->errors;
       PExpr::width_mode_t mode = PExpr::SIZED;
       pe->test_width(des, scope, mode);
-      NetExpr*tmp = pe->elaborate_expr(des, scope, pe->expr_width(),
-				       PExpr::NO_FLAGS);
+      unsigned width = pe->expr_width();
+	/* An unbased unsized fill literal takes the aggregate port width that
+	   selected the physical instance-array mapping. */
+      PENumber*number = dynamic_cast<PENumber*>(pe);
+      if (context_width && number && number->value().is_single())
+	    width = context_width;
+      NetExpr*tmp = pe->elaborate_expr(des, scope, width, PExpr::NO_FLAGS);
       cerr.rdbuf(saved);
       if (des->errors != errors) {
 	    des->errors = errors;
@@ -1810,8 +1816,22 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    arr.elements.assign(elems.rbegin(), elems.rend());
 	    const std::vector<PExpr*>&actuals = elems.front()->array_actuals.empty()
 		  ? elems.front()->port_actuals : elems.front()->array_actuals;
-	    for (PExpr*actual : actuals) {
-		  NetExpr*tmp = actual ? elaborate_for_vpi(des, this, actual) : 0;
+	    const std::vector<PortInfo>&ports = elems.front()->module_port_info();
+	    for (size_t idx = 0; idx < actuals.size(); idx += 1) {
+		  PExpr*actual = actuals[idx];
+		  unsigned context_width = 0;
+		  if (actual && idx < ports.size()
+		      && ports[idx].type != PortType::NOT_A_PORT
+		      && ports[idx].vpi_type == PortInfo::VPI_PORT
+		      && ports[idx].width
+		      && elems.size() <= UINT_MAX / ports[idx].width) {
+			NetNet*formal = ports[idx].name.nil()
+			      ? 0 : elems.front()->find_signal(ports[idx].name);
+			if (formal && formal->unpacked_dimensions() == 0)
+			      context_width = ports[idx].width * elems.size();
+		  }
+		  NetExpr*tmp = actual
+			? elaborate_for_vpi(des, this, actual, context_width) : 0;
 		  if (!tmp) {
 			for (NetExpr*done : arr.conns) delete done;
 			arr.conns.clear();
@@ -1826,7 +1846,6 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	   element reports its own packed slice (IEEE 1800-2023 37.14
 	   detail 3). */
 	    if (elems.size() > 1) {
-		  const std::vector<PortInfo>&ports = elems.front()->module_port_info();
 		  for (size_t idx = 0; idx < actuals.size() && idx < ports.size()
 			     && idx < arr.conns.size(); idx += 1) {
 			if (!actuals[idx] || !arr.conns[idx]) continue;
