@@ -149,6 +149,7 @@ EXTERN_C_START
 #define vpiUnionTypespec    639
 #define vpiBitTypespec      640
 #define vpiLogicTypespec    641
+#define vpiPackedArrayTypespec 692
 #define vpiTypespecMember   644
 #define vpiTypeParameter    609
 /* One-to-one relation from a variable or net to its typespec. Icarus uses

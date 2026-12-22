@@ -1030,6 +1030,58 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
       return ivl_type_packed_width(type);
 }
 
+/* True when a parameter type needs the packed-array descriptor: a packed
+ * array node (typedef dimensions over another type) or a vector with more
+ * than one declared packed dimension. */
+static bool packed_param_needs_spec_(ivl_type_t type)
+{
+      if (!type) return false;
+      if (ivl_type_is_packed_array(type)) return true;
+      return ivl_type_packed_dimensions(type) > 1;
+}
+
+/* Emit a parameter typespec descriptor that preserves each packed-array
+ * range and typedef boundary. Leaf types reuse the ordinary vartype encoder. */
+static unsigned param_packed_spec_(struct vartype_buf_s*buf, ivl_type_t type)
+{
+      char tmp[64];
+      if (ivl_type_is_packed_array(type)) {
+	    const char*own_name = ivl_type_typedef_name(type);
+	    if (own_name) vartype_put_name_(buf, own_name);
+	    unsigned dims = ivl_type_packed_array_dimensions(type);
+	    if (dims == 0) return 0;
+	    for (unsigned idx = 0; idx < dims; idx += 1) {
+		  snprintf(tmp, sizeof tmp, "P%d:%d;",
+			   ivl_type_packed_array_msb(type, idx),
+			   ivl_type_packed_array_lsb(type, idx));
+		  vartype_put_(buf, tmp);
+	    }
+	    ivl_type_t elem = ivl_type_element(type);
+	    if (!elem) return 0;
+	    return param_packed_spec_(buf, elem);
+      }
+      unsigned dims = ivl_type_packed_dimensions(type);
+      ivl_variable_type_t base = ivl_type_base(type);
+      if ((base == IVL_VT_LOGIC || base == IVL_VT_BOOL) && dims > 1) {
+	    const char*own_name = ivl_type_typedef_name(type);
+	    if (own_name) vartype_put_name_(buf, own_name);
+	    for (unsigned idx = 0; idx + 1 < dims; idx += 1) {
+		  snprintf(tmp, sizeof tmp, "P%d:%d;",
+			   ivl_type_packed_msb(type, idx),
+			   ivl_type_packed_lsb(type, idx));
+		  vartype_put_(buf, tmp);
+	    }
+	    vartype_put_(buf, base == IVL_VT_BOOL ? "B" : "V");
+	    if (ivl_type_signed(type)) vartype_put_(buf, "s");
+	    snprintf(tmp, sizeof tmp, "%d:%d",
+		     ivl_type_packed_msb(type, dims - 1),
+		     ivl_type_packed_lsb(type, dims - 1));
+	    vartype_put_(buf, tmp);
+	    return ivl_type_packed_width(type);
+      }
+      return vartype_spec_(buf, type, true);
+}
+
 /* One deferred definition per resolved struct type, shared by the live
  * select and stack handles that carry it. */
 ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
@@ -4943,7 +4995,20 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    ivl_type_t decl_type = ivl_parameter_declared_type(par);
 	    param_type_buf.len = 0;
 	    vartype_put_(&param_type_buf, "");
-	    if (decl_type) {
+	    if (decl_type && packed_param_needs_spec_(decl_type)) {
+		  const char*own_name = ivl_type_typedef_name(decl_type);
+		  for (unsigned adx = 0
+			     ; adx < ivl_parameter_typedef_aliases(par)
+			     ; adx += 1) {
+			const char*alias = ivl_parameter_typedef_alias(par, adx);
+			if (own_name && alias && strcmp(own_name, alias) == 0)
+			      break;
+			vartype_put_name_(&param_type_buf, alias);
+		  }
+		  if (param_packed_spec_(&param_type_buf, decl_type))
+			fprintf(vvp_out, " .vpi_param_vartype P_%p, \"%s\";\n",
+				par, param_type_buf.text);
+	    } else if (decl_type) {
 		  const char*own_name = ivl_type_typedef_name(decl_type);
 		  for (unsigned adx = 0
 			     ; adx < ivl_parameter_typedef_aliases(par)

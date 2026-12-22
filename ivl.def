@@ -633,7 +633,11 @@ ivl_type_assoc_index
 ivl_type_element
 ivl_type_enum
 ivl_type_is_chandle
+ivl_type_is_packed_array
 ivl_type_is_packed_vector
+ivl_type_packed_array_dimensions
+ivl_type_packed_array_lsb
+ivl_type_packed_array_msb
 ivl_type_is_shortreal
 ivl_type_is_tagged_union
 ivl_type_is_union

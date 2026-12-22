@@ -3385,6 +3385,12 @@ extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);
 extern int ivl_type_packed_msb(ivl_type_t net, unsigned dim);
+/* Packed array nodes (netparray_t) keep their own declared dimensions,
+   separate from the dimensions of an aggregate element type. */
+extern int ivl_type_is_packed_array(ivl_type_t net);
+extern unsigned ivl_type_packed_array_dimensions(ivl_type_t net);
+extern int ivl_type_packed_array_msb(ivl_type_t net, unsigned dim);
+extern int ivl_type_packed_array_lsb(ivl_type_t net, unsigned dim);
 extern unsigned ivl_type_packed_width(ivl_type_t net);
 extern int ivl_type_is_packed_vector(ivl_type_t net);
 /* Return the enumeration descriptor when NET is an enum type, or NULL for

@@ -6087,6 +6087,31 @@ extern "C" int ivl_type_packed_msb(ivl_type_t net, unsigned dim)
       return slice[dim].get_msb();
 }
 
+extern "C" int ivl_type_is_packed_array(ivl_type_t net)
+{
+      return dynamic_cast<const netparray_t*>(net) ? 1 : 0;
+}
+
+extern "C" unsigned ivl_type_packed_array_dimensions(ivl_type_t net)
+{
+      const netparray_t*array = dynamic_cast<const netparray_t*>(net);
+      return array ? array->static_dimensions().size() : 0;
+}
+
+extern "C" int ivl_type_packed_array_msb(ivl_type_t net, unsigned dim)
+{
+      const netparray_t*array = dynamic_cast<const netparray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_msb();
+}
+
+extern "C" int ivl_type_packed_array_lsb(ivl_type_t net, unsigned dim)
+{
+      const netparray_t*array = dynamic_cast<const netparray_t*>(net);
+      if (!array || dim >= array->static_dimensions().size()) return 0;
+      return array->static_dimensions()[dim].get_lsb();
+}
+
 extern "C" const char* ivl_type_name(ivl_type_t net)
 {
       if (const netclass_t*class_type = dynamic_cast<const netclass_t*>(net))
@@ -6116,6 +6141,10 @@ extern "C" const char* ivl_type_typedef_name(ivl_type_t net)
 	    name = &st->typedef_type_name();
       else if (const netenum_t*en = dynamic_cast<const netenum_t*>(net))
 	    name = &en->typedef_type_name();
+      else if (const netparray_t*array = dynamic_cast<const netparray_t*>(net))
+	    name = &array->typedef_type_name();
+      else if (const netvector_t*vector = dynamic_cast<const netvector_t*>(net))
+	    name = &vector->typedef_type_name();
       if (!name || name->empty()) return 0;
 	/* The compiler keeps the scope-qualified spelling ($typename);
 	   the typedef name itself is the last component. */

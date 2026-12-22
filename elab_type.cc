@@ -3473,6 +3473,16 @@ void typedef_t::record_typename(NetScope*scope, ivl_type_t type) const
 	    if (struct_type->nominal_definition() == data_type.get())
 		  struct_type->set_typedef_type_name(type_name);
       }
+      if (dynamic_cast<const parray_type_t*>(data_type.get())) {
+	    if (const netparray_t*array_type =
+		  dynamic_cast<const netparray_t*>(type))
+		  array_type->set_typedef_type_name(type_name);
+      }
+      if (dynamic_cast<const vector_type_t*>(data_type.get())) {
+	    if (const netvector_t*vector_type =
+		  dynamic_cast<const netvector_t*>(type))
+		  vector_type->set_typedef_type_name(type_name);
+      }
 }
 
 ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)

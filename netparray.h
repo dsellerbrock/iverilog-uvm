@@ -22,6 +22,7 @@
 
 # include  "nettypes.h"
 # include  <vector>
+# include  <string>
 
 /*
  * Arrays with static dimensions (packed and unpacked) share this
@@ -60,12 +61,19 @@ class netparray_t : public netsarray_t {
       ~netparray_t() override;
 
     public:
+	// The typedef name that owns this packed-array dimension layer, if any.
+      void set_typedef_type_name(const std::string&name) const
+      { if (typedef_type_name_.empty()) typedef_type_name_ = name; }
+      const std::string& typedef_type_name() const
+      { return typedef_type_name_; }
+
 	// Virtual methods from the ivl_type_s type...
       bool packed(void) const override;
       long packed_width(void) const override;
       netranges_t slice_dimensions() const override;
 
     private:
+      mutable std::string typedef_type_name_;
       bool test_compatibility(ivl_type_t that) const override;
       bool test_equivalence(ivl_type_t that) const override;
 };

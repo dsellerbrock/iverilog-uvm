@@ -20,6 +20,7 @@
  */
 
 # include  "nettypes.h"
+# include  <string>
 # include  "ivl_target.h"
 # include  <vector>
 
@@ -61,6 +62,12 @@ class netvector_t : public ivl_type_s {
 
       std::ostream& debug_dump(std::ostream&) const override;
 
+	// The typedef name that owns this vector declaration, if any.
+      void set_typedef_type_name(const std::string&name) const
+      { if (typedef_type_name_.empty()) typedef_type_name_ = name; }
+      const std::string& typedef_type_name() const
+      { return typedef_type_name_; }
+
     public:
 	// Some commonly used predefined types
       static netvector_t atom2s64;
@@ -92,6 +99,7 @@ class netvector_t : public ivl_type_s {
       bool signed_    : 1;
       bool isint_     : 1;		// original type of integer
       bool implicit_  : 1;
+      mutable std::string typedef_type_name_;
 };
 
 inline netvector_t::netvector_t(const netranges_t &pd,

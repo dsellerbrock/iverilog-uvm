@@ -315,12 +315,54 @@ struct __vpiVectorTypespec : public __vpiHandle {
 		default: return 0;
 	    }
       }
+      int left_bound() const { return left_; }
+      int right_bound() const { return right_; }
+      bool scalar_flag() const { return scalar_; }
       const char*typedef_name = 0;
     private:
       int code_, left_, right_;
       bool signed_;
       vpiHandle element_;
       bool scalar_;
+};
+
+/* A packed array dimension over an element typespec (IEEE 1800-2017/2023
+ * Annex M.2 vpiPackedArrayTypespec). The leftmost range belongs to this
+ * node; vpiElemTypespec removes that range. */
+struct __vpiPackedArrayTypespec : public __vpiHandle {
+      __vpiPackedArrayTypespec(int left, int right, unsigned width,
+                               vpiHandle element)
+      : left_(left), right_(right), width_(width), element_(element) { }
+      int get_type_code(void) const override { return vpiPackedArrayTypespec; }
+      char* vpi_get_str(int code) override
+      { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
+      int vpi_get(int code) override
+      {
+	    switch (code) {
+		case vpiSize: return static_cast<int>(width_);
+		case vpiLeftRange: return left_;
+		case vpiRightRange: return right_;
+		case vpiSigned:
+		  return element_ ? element_->vpi_get(vpiSigned) : 0;
+		case vpiVector: return 1;
+		case vpiScalar: return 0;
+		default: return 0;
+	    }
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiLeftRange: return new __vpiDecConst(left_);
+		case vpiRightRange: return new __vpiDecConst(right_);
+		case vpiElemTypespec: return element_;
+		default: return 0;
+	    }
+      }
+      vpiHandle vpi_iterate(int code) override;
+      const char*typedef_name = 0;
+      int left_, right_;
+      unsigned width_;
+      vpiHandle element_;
 };
 
 class __vpiBuiltinTypespec : public __vpiHandle {
@@ -498,6 +540,33 @@ class __vpiTypespecAlias : public __vpiHandle {
       vpiHandle aliased_;
 };
 
+static void collect_packed_ranges_(vpiHandle spec,
+				   std::vector<vpiHandle>&ranges)
+{
+      while (auto*alias = dynamic_cast<__vpiTypespecAlias*>(spec))
+	    spec = alias->vpi_handle(vpiTypedefAlias);
+      if (auto*array = dynamic_cast<__vpiPackedArrayTypespec*>(spec)) {
+	    ranges.push_back(vpip_make_range(array->left_, array->right_));
+	    collect_packed_ranges_(array->element_, ranges);
+      } else if (auto*vector = dynamic_cast<__vpiVectorTypespec*>(spec)) {
+	    if (!vector->scalar_flag())
+		  ranges.push_back(vpip_make_range(vector->left_bound(),
+						   vector->right_bound()));
+      }
+}
+
+vpiHandle __vpiPackedArrayTypespec::vpi_iterate(int code)
+{
+      if (code != vpiRange) return 0;
+      std::vector<vpiHandle> ranges;
+      collect_packed_ranges_(this, ranges);
+      vpiHandle*args = static_cast<vpiHandle*>(
+			calloc(ranges.size(), sizeof(vpiHandle)));
+      for (size_t idx = 0; idx < ranges.size(); idx += 1)
+	    args[idx] = ranges[idx];
+      return vpip_make_iterator(ranges.size(), args, true);
+}
+
 /* Render the declared type of a packed value for %p. Struct members are
    laid out MSB first. */
 std::string vpip_format_packed_value(vpiHandle spec, vvp_vector4_t value,
@@ -598,6 +667,10 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      vt->typedef_name = name;
 		else if (__vpiEnumTypespec*et = dynamic_cast<__vpiEnumTypespec*>(type)) {
 		      if (!et->typedef_name) et->typedef_name = name;
+		}
+		else if (__vpiPackedArrayTypespec*pt =
+			 dynamic_cast<__vpiPackedArrayTypespec*>(type)) {
+		      if (!pt->typedef_name) pt->typedef_name = name;
 		}
 		return type;
 	  }
@@ -729,6 +802,28 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		if (!enum_type || enum_type->width != size) return 0;
 		width = size;
 		return enum_type;
+	  }
+	  case 'P': {
+		/* P<left>:<right>;<element> -- one packed array dimension. */
+		++cp;
+		long long left = strtoll(cp, &end, 10);
+		if (end == cp || *end != ':' || left < INT_MIN || left > INT_MAX)
+		      return 0;
+		cp = end + 1;
+		long long right = strtoll(cp, &end, 10);
+		if (end == cp || *end != ';' || right < INT_MIN || right > INT_MAX)
+		      return 0;
+		cp = end + 1;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		unsigned long long dim = llabs(left - right) + 1;
+		if (dim == 0 || elem_width > static_cast<unsigned>(INT_MAX) / dim)
+		      return 0;
+		width = static_cast<unsigned>(dim * elem_width);
+		return new __vpiPackedArrayTypespec(static_cast<int>(left),
+						    static_cast<int>(right),
+						    width, elem);
 	  }
 	  case 'R': {
 		++cp;
