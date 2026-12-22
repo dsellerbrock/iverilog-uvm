@@ -4805,12 +4805,10 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	    while (const netuarray_t* inner =
 		 dynamic_cast<const netuarray_t*>(leaf))
 		  leaf = inner->element_type();
-	    if (const netvector_t* atom = dynamic_cast<const netvector_t*>(leaf)) {
-		  if ((atom->base_type() == IVL_VT_LOGIC
-		       || atom->base_type() == IVL_VT_BOOL)
-		      && atom->packed_width() > 0)
-			declared_fixed_array = fixed_root;
-	    }
+	    if (leaf && leaf->packed() && leaf->packed_width() > 0
+		&& (leaf->base_type() == IVL_VT_LOGIC
+		    || leaf->base_type() == IVL_VT_BOOL))
+	  declared_fixed_array = fixed_root;
       }
       }
 

@@ -2553,7 +2553,15 @@ ivl_type_t parray_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 		des->errors++;
       }
 
-      return new netparray_t(packed, etype);
+      netparray_t*result = new netparray_t(packed, etype);
+      std::vector<perm_string> aliases = typedef_alias_names(base_type.get());
+      if (!aliases.empty()) {
+	    std::vector<std::string> names;
+	    names.reserve(aliases.size());
+	    for (const perm_string&name : aliases) names.push_back(name.str());
+	    result->set_element_typedef_aliases(names);
+      }
+      return result;
 }
 
 static bool struct_has_direct_member_defaults_(const struct_type_t*type)

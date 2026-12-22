@@ -909,6 +909,8 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 				   bool allow_atom, bool emit_name);
 static unsigned vartype_uarray_(struct vartype_buf_s*buf, ivl_type_t type,
 				const char*const*chain, unsigned nchain);
+static unsigned vartype_parray_(struct vartype_buf_s*buf, ivl_type_t type,
+				const char*const*chain, unsigned nchain);
 static unsigned vartype_named_leaf_(struct vartype_buf_s*buf, ivl_type_t type,
 				    bool allow_atom,
 				    const char*const*chain, unsigned nchain);
@@ -973,10 +975,66 @@ static unsigned vartype_uarray_(struct vartype_buf_s*buf, ivl_type_t type,
       unsigned width;
       if (ivl_type_static_array_dimensions(elem) > 0)
 	    width = vartype_uarray_(buf, elem, edge, en);
+      else if (ivl_type_is_packed_array(elem))
+	    width = vartype_parray_(buf, elem, edge, en);
       else
 	    width = vartype_named_leaf_(buf, elem, true, edge, en);
       free(edge);
       return width;
+}
+
+/* Emit one packed-array dimension layer inside a fixed unpacked-array
+ * declaration descriptor, preserving its own declared ranges and typedef
+ * boundary before recursing to its element. */
+static unsigned vartype_parray_(struct vartype_buf_s*buf, ivl_type_t type,
+				const char*const*chain, unsigned nchain)
+{
+      char tmp[64];
+      const char*own = nchain > 0 ? chain[nchain - 1]
+				  : ivl_type_typedef_name(type);
+      if (nchain > 0) {
+	    for (unsigned idx = 0; idx < nchain - 1; idx += 1) {
+		  const char*alias = chain[idx];
+		  if (!alias || (own && strcmp(alias, own) == 0)) continue;
+		  vartype_put_name_(buf, alias);
+		}
+      }
+      vartype_put_name_(buf, own);
+      unsigned dims = ivl_type_packed_array_dimensions(type);
+      if (dims == 0) return 0;
+      for (unsigned idx = 0; idx < dims; idx += 1) {
+	    snprintf(tmp, sizeof tmp, "P%d:%d;",
+		     ivl_type_packed_array_msb(type, idx),
+		     ivl_type_packed_array_lsb(type, idx));
+	    vartype_put_(buf, tmp);
+      }
+      ivl_type_t elem = ivl_type_element(type);
+      if (!elem) return 0;
+
+      unsigned en = ivl_type_element_typedef_aliases(type);
+      const char**edge = 0;
+      if (en > 0) {
+	    edge = malloc(en * sizeof(*edge));
+	    if (!edge) return 0;
+	    for (unsigned idx = 0; idx < en; idx += 1)
+		  edge[idx] = ivl_type_element_typedef_alias(type, idx);
+      }
+      unsigned width;
+      if (ivl_type_is_packed_array(elem))
+	    width = vartype_parray_(buf, elem, edge, en);
+      else
+	    width = vartype_named_leaf_(buf, elem, true, edge, en);
+      free(edge);
+      if (!width) return 0;
+      unsigned long long total = width;
+      for (unsigned idx = 0; idx < dims; idx += 1) {
+	    long long left = ivl_type_packed_array_msb(type, idx);
+	    long long right = ivl_type_packed_array_lsb(type, idx);
+	    unsigned long long size = llabs(left - right) + 1;
+	    if (!size || total > UINT_MAX / size) return 0;
+	    total *= size;
+      }
+      return (unsigned)total;
 }
 
 /* Append the type string for TYPE and return its width. Return 0 for a

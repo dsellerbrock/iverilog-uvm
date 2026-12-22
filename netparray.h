@@ -67,6 +67,13 @@ class netparray_t : public netsarray_t {
       const std::string& typedef_type_name() const
       { return typedef_type_name_; }
 
+	// The lexical typedef chain carried on the edge to this array's
+	// element, outermost first and including the defining name.
+      void set_element_typedef_aliases(const std::vector<std::string>&names)
+      { if (element_typedef_aliases_.empty()) element_typedef_aliases_ = names; }
+      const std::vector<std::string>& element_typedef_aliases() const
+      { return element_typedef_aliases_; }
+
 	// Virtual methods from the ivl_type_s type...
       bool packed(void) const override;
       long packed_width(void) const override;
@@ -74,6 +81,7 @@ class netparray_t : public netsarray_t {
 
     private:
       mutable std::string typedef_type_name_;
+      std::vector<std::string> element_typedef_aliases_;
       bool test_compatibility(ivl_type_t that) const override;
       bool test_equivalence(ivl_type_t that) const override;
 };

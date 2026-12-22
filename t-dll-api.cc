@@ -6335,17 +6335,25 @@ extern "C" const char* ivl_type_typedef_name(ivl_type_t net)
 
 extern "C" unsigned ivl_type_element_typedef_aliases(ivl_type_t net)
 {
-      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
-      return array ? static_cast<unsigned>(
-            array->element_typedef_aliases().size()) : 0;
+      if (const netuarray_t*array = dynamic_cast<const netuarray_t*>(net))
+	    return static_cast<unsigned>(array->element_typedef_aliases().size());
+      if (const netparray_t*array = dynamic_cast<const netparray_t*>(net))
+	    return static_cast<unsigned>(array->element_typedef_aliases().size());
+      return 0;
 }
 
 extern "C" const char* ivl_type_element_typedef_alias(ivl_type_t net,
                                                       unsigned idx)
 {
-      const netuarray_t*array = dynamic_cast<const netuarray_t*>(net);
-      if (!array || idx >= array->element_typedef_aliases().size()) return 0;
-      return array->element_typedef_aliases()[idx].c_str();
+      if (const netuarray_t*array = dynamic_cast<const netuarray_t*>(net)) {
+	    if (idx >= array->element_typedef_aliases().size()) return 0;
+	    return array->element_typedef_aliases()[idx].c_str();
+      }
+      if (const netparray_t*array = dynamic_cast<const netparray_t*>(net)) {
+	    if (idx >= array->element_typedef_aliases().size()) return 0;
+	    return array->element_typedef_aliases()[idx].c_str();
+      }
+      return 0;
 }
 
 extern "C" int ivl_type_static_array_declarator_root(ivl_type_t net)
