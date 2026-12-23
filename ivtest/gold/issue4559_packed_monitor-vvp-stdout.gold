@@ -1,0 +1,5 @@
+m ps='{x:1, y:2} pu=1
+m ps='{x:3, y:2} pu=1
+m ps='{x:3, y:7} pu=1
+m ps='{x:3, y:7} pu=2
+m ps='{x:3, y:7} pu=255

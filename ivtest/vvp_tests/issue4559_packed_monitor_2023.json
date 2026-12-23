@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4559_packed_monitor.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4559_packed_monitor"],
+  "gold": "issue4559_packed_monitor"
+}

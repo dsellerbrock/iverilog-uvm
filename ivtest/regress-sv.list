@@ -7720,3 +7720,5 @@ issue908_clockvar_write_2017 CE,-g2017,-s,issue908_clockvar_write ivltests gold=
 issue908_clockvar_write_2023 CE,-g2023,-s,issue908_clockvar_write ivltests gold=issue908_clockvar_write.gold
 issue4558_aggregate_monitor_2017 normal,-g2017,-s,issue4558_aggregate_monitor ivltests gold=issue4558_aggregate_monitor-vvp-stdout.gold
 issue4558_aggregate_monitor_2023 normal,-g2023,-s,issue4558_aggregate_monitor ivltests gold=issue4558_aggregate_monitor-vvp-stdout.gold
+issue4559_packed_monitor_2017 normal,-g2017,-s,issue4559_packed_monitor ivltests gold=issue4559_packed_monitor-vvp-stdout.gold
+issue4559_packed_monitor_2023 normal,-g2023,-s,issue4559_packed_monitor ivltests gold=issue4559_packed_monitor-vvp-stdout.gold

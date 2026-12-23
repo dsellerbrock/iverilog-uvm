@@ -2142,13 +2142,10 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiStructVar:
 		case vpiUnionVar:
 		case vpiUnionNet:
-		    /* Whole unpacked aggregates change on any member or active-
-		       payload update (IEEE 1800 21.2.3). Packed aggregates keep
-		       their display-only path. */
-		  if (vpi_get(vpiPacked, monitor->strobe.items[idx]) == 0) {
-			cb.obj = monitor->strobe.items[idx];
-			monitor->callbacks[idx] = vpi_register_cb(&cb);
-		  }
+		    /* Whole packed and unpacked aggregates change on any member
+		       or active-payload update (IEEE 1800 21.2.3). */
+		  cb.obj = monitor->strobe.items[idx];
+		  monitor->callbacks[idx] = vpi_register_cb(&cb);
 		  break;
 
 		case vpiMemory:
