@@ -27,6 +27,7 @@
 # include  "vvp_darray.h"
 # include  "vvp_assoc.h"
 # include  "vvp_net_sig.h"
+# include  "vvp_vpi_callback.h"
 # include  "array_common.h"
 # include  "config.h"
 #ifdef CHECK_WITH_VALGRIND
@@ -38,6 +39,7 @@
 # include  <string>
 # include  <cstdlib>
 # include  <map>
+# include  <memory>
 # include  <vector>
 
 namespace {
@@ -2758,6 +2760,17 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       vvp_fun_signal_object*callback_signal() const { return object_fun_(); }
 
+      vvp_vpi_callback*callback_member_signal()
+      {
+            if (index_) return nullptr;
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            return dynamic_cast<vvp_vpi_callback*>(net->fil);
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2963,22 +2976,75 @@ static std::string class_property_snapshot(vpiHandle obj)
       }
 }
 
-class class_property_callback : public value_callback {
+struct class_property_monitor_state {
+      std::string previous;
+};
+
+class class_property_member_callback : public value_callback {
     public:
-      explicit class_property_callback(p_cb_data data)
-      : value_callback(data), previous_(class_property_snapshot(data->obj))
-      { }
+      class_property_member_callback(p_cb_data data, vpiHandle prop,
+                                     std::shared_ptr<class_property_monitor_state> state)
+      : value_callback(data), prop_(prop), state_(state) { }
 
       bool test_value_callback_ready() override
       {
-            std::string current = class_property_snapshot(cb_data.obj);
-            if (current == previous_) return false;
-            previous_ = current;
+            std::string current = class_property_snapshot(prop_);
+            if (current == state_->previous) return false;
+            state_->previous = current;
             return true;
       }
 
     private:
-      std::string previous_;
+      vpiHandle prop_;
+      std::shared_ptr<class_property_monitor_state> state_;
+};
+
+static vvp_vpi_callback*class_property_member_filter(vpiHandle obj)
+{
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(obj))
+            return prop->callback_member_signal();
+      return nullptr;
+}
+
+class class_property_callback : public value_callback {
+    public:
+      explicit class_property_callback(p_cb_data data)
+      : value_callback(data),
+        state_(std::make_shared<class_property_monitor_state>())
+      {
+            state_->previous = class_property_snapshot(data->obj);
+            bind_member_();
+      }
+
+      bool test_value_callback_ready() override
+      {
+            bind_member_();
+            std::string current = class_property_snapshot(cb_data.obj);
+            if (current == state_->previous) return false;
+            state_->previous = current;
+            return true;
+      }
+
+    private:
+      void bind_member_()
+      {
+            vvp_vpi_callback*target =
+                  class_property_member_filter(cb_data.obj);
+            if (target == member_filter_) return;
+            if (member_cb_) member_cb_->remove();
+            member_filter_ = target;
+            member_cb_ = nullptr;
+            if (target) {
+                  member_cb_ = new class_property_member_callback(
+                        &cb_data, cb_data.obj, state_);
+                  target->add_vpi_callback(member_cb_);
+            }
+      }
+
+      std::shared_ptr<class_property_monitor_state> state_;
+      vvp_vpi_callback*member_filter_ = nullptr;
+      class_property_member_callback*member_cb_ = nullptr;
 };
 
 value_callback*vpip_class_property_change_target(p_cb_data data,

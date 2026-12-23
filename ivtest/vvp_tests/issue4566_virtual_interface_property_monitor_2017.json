@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4566_virtual_interface_property_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4566_virtual_interface_property_monitor"],
+  "gold": "issue4566_virtual_interface_property_monitor"
+}
