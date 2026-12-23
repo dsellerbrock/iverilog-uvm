@@ -498,3 +498,5 @@ issue4548_vpi_repeat_2017 normal,-g2017,-s,top issue4548_vpi_repeat.c issue4548_
 issue4548_vpi_repeat_2023 normal,-g2023,-s,top issue4548_vpi_repeat.c issue4548_vpi_repeat_2023.gold
 issue4549_vpi_expect_2017 normal,-g2017,-s,top issue4549_vpi_expect.c issue4549_vpi_expect_2017.gold
 issue4549_vpi_expect_2023 normal,-g2023,-s,top issue4549_vpi_expect.c issue4549_vpi_expect_2023.gold
+issue4550_source_graph_2017 normal,-g2017,-s,top issue4550_source_graph.c issue4550_source_graph_2017.gold
+issue4550_source_graph_2023 normal,-g2023,-s,top issue4550_source_graph.c issue4550_source_graph_2023.gold

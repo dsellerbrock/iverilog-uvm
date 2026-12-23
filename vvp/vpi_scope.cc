@@ -4982,10 +4982,6 @@ class __vpiSourceNode : public __vpiHandle {
       {
 	    if (kind_ == BOUND && code == vpiConstType)
 		  return unbounded_ ? vpiUnboundedConst : vpiDecConst;
-	    if (kind_ == OP && repeat_bounds_) {
-		  if (code == vpiRepeatLo) return (int)lo_;
-		  if (code == vpiRepeatHi) return (int)hi_;
-	    }
 	    switch (code) {
 	    case vpiOpType:
 		  if (kind_ == OP) return opcode_;
@@ -5012,7 +5008,7 @@ class __vpiSourceNode : public __vpiHandle {
 		  strcpy(rbuf, shown.c_str());
 		  return rbuf;
 	    }
-	    if ((kind_ != LEAF && text_.empty()) || (kind_ == OP && !repeat_bounds_ && opcode_ != vpiSourceThroughoutOp))
+	    if (kind_ != LEAF || text_.empty())
 		  return 0;
 	    char*rbuf = (char*)need_result_buf(text_.size()+1, RBUF_STR);
 	    strcpy(rbuf, text_.c_str());
@@ -5237,8 +5233,17 @@ class sva_graph_parser_t {
 		  } else {
 			int op = kind == 1 ? vpiGotoRepeatOp
 			      : kind == 2 ? vpiRepeatOp : vpiConsecutiveRepeatOp;
+			/* 37.52 detail 3: sequence, left bound, optional
+			   right bound when different. */
+			kids.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+							   "", lo, 0, lo == -1,
+							   std::vector<__vpiSourceNode*>()));
+			if (hi != lo)
+			      kids.push_back(new __vpiSourceNode(__vpiSourceNode::BOUND,
+								 "", hi, 0, hi == -1,
+								 std::vector<__vpiSourceNode*>()));
 			node = new __vpiSourceNode(__vpiSourceNode::OP, "", lo, hi,
-						   false, kids, op, true);
+						   false, kids, op, false);
 		  }
 	    } else if (strcmp(tag, "M") == 0) {
 		  std::vector<__vpiSourceNode*>kids = parse_q();
@@ -5253,13 +5258,15 @@ class sva_graph_parser_t {
 			delete a;
 		  else {
 			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(new __vpiSourceNode(__vpiSourceNode::LEAF,
+							   text, 0, 0, false,
+							   std::vector<__vpiSourceNode*>()));
 			kids.push_back(a);
-			node = new __vpiSourceNode(__vpiSourceNode::OP, text, 0, 0,
-						   false, kids, vpiSourceThroughoutOp);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids, vpiThroughoutOp);
 		  }
 	    } else if (strcmp(tag, "P") == 0) {
 		  long optype = parse_long();
-		  (void)optype;
 		  skip_ws();
 		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
 		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
@@ -5271,7 +5278,7 @@ class sva_graph_parser_t {
 			kids.push_back(l);
 			kids.push_back(r);
 			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
-						   false, kids, vpiSourceImplicationOp);
+						   false, kids, (int)optype);
 		  }
 	    } else if (strcmp(tag, "C") == 0) {
 		  long overlap = parse_long();
@@ -5285,15 +5292,16 @@ class sva_graph_parser_t {
 			std::vector<__vpiSourceNode*>kids;
 			kids.push_back(l);
 			kids.push_back(r);
-			node = new __vpiSourceNode(__vpiSourceNode::OP,
-						   overlap ? "" : "", 0, 0, false, kids,
-						   vpiSourceConcatOp);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids,
+						   overlap ? vpiNonOverlapFollowedByOp
+							   : vpiOverlapFollowedByOp);
 		  }
 	    } else {
-		  int op = strcmp(tag, "O") == 0 ? vpiSourceOrOp
-			: strcmp(tag, "A") == 0 ? vpiSourceAndOp
-			: strcmp(tag, "I") == 0 ? vpiSourceIntersectOp
-			: vpiSourceWithinOp;
+		  int op = strcmp(tag, "O") == 0 ? vpiCompOrOp
+			: strcmp(tag, "A") == 0 ? vpiCompAndOp
+			: strcmp(tag, "I") == 0 ? vpiIntersectOp
+			: vpiWithinOp;
 		  skip_ws();
 		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
 		  __vpiSourceNode*r = ok_ ? parse_item() : 0;

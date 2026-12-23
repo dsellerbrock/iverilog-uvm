@@ -47,7 +47,7 @@ module issue4534_main;
     check("or_concat", $ivl_assert_source_graph("ap_or_concat"),
           "(B 2 (O (L \"a\") (L \"b\")) (L \"c\"))");
     check("implication", $ivl_assert_source_graph("ap_impl"),
-          "(P 0 (B 2 (L \"a\") (L \"b\")) (B 3 (L \"c\") (L \"d\")))");
+          "(P 52 (B 2 (L \"a\") (L \"b\")) (B 3 (L \"c\") (L \"d\")))");
     check("bare_rep", $ivl_assert_source_graph("ap_bare"),
           "(R 0 2 2 (Q (L \"b\")))");
   end

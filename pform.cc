@@ -21791,6 +21791,23 @@ void pform_sva_capture_delay(const std::vector<sva_seq_step_t>&left,
       out = buf.str();
 }
 
+/* The graph text of a fixed-length throughout lowered into a chain: the
+   guard is the first operand (a leaf) and the sequence is the second. */
+static std::string sva_throughout_source_graph_(PExpr*guard,
+					 const std::vector<sva_seq_step_t>&seq)
+{
+      if (!guard)
+	    return "";
+      std::string sg = sva_source_chain_graph_(seq);
+      if (sg.empty())
+	    return "";
+      std::ostringstream gbuf;
+      sva_src_text_(gbuf, guard);
+      std::string gtext;
+      sva_graph_escape_(gtext, gbuf.str());
+      return "(H " + gtext + ' ' + sg + ')';
+}
+
 /* Attach a captured delay operator to the first step of the chain it
    covers, so the chain's graph text nests it in source order. */
 void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
@@ -21820,9 +21837,22 @@ std::string pform_sva_source_graph(const sva_property_t*prop)
 	    ante = sva_tree_source_graph_(prop->ante_tree);
       else if (prop->antecedent && !prop->antecedent->empty())
 	    ante = sva_source_chain_graph_(*prop->antecedent);
-      if (!ante.empty() && !conseq.empty())
+      if (!ante.empty() && !conseq.empty()) {
+	    int opcode;
+	    switch (prop->op_type) {
+		case 1: case 18: case 23: opcode = 52; break; /* |-> */
+		case 2: case 19: case 24: opcode = 51; break; /* |=> */
+		case 4: case 6: opcode = 92; break; /* until */
+		case 5: case 7: opcode = 93; break; /* until_with */
+		case 8: opcode = 58; break; /* within */
+		default: opcode = 0; break;
+	    }
+	    if (opcode)
+		return "(P " + std::to_string(opcode) + ' '
+		      + ante + ' ' + conseq + ')';
 	    return "(P " + std::to_string(prop->op_type) + ' '
 		 + ante + ' ' + conseq + ')';
+      }
       if (!ante.empty())
 	    return ante;
       return conseq;
@@ -29853,6 +29883,7 @@ static sva_stree_t* sva_tree_clone_(const struct vlltype&loc,
       if (!src) return nullptr;
       sva_stree_t*out = new sva_stree_t;
       out->kind = src->kind;
+      out->source_graph = src->source_graph;
       out->known_empty = src->known_empty;
       out->deferred_combine = src->deferred_combine;
       out->concat_overlap = src->concat_overlap;
@@ -31306,10 +31337,16 @@ sva_property_t* pform_sva_seq_intersect(const struct vlltype&loc,
 	bool unequal_fixed = fixed_intersect && l1 != l2;
 	unsigned local_count = sva_chain_local_assignment_count_(s1)
 	      + sva_chain_local_assignment_count_(s2);
-	if (fixed_intersect && local_count <= 1
+	      if (fixed_intersect && local_count <= 1
 	    && (!unequal_fixed || !pform_sva_nfa_enabled())) {
+	    std::string g1 = sva_source_chain_graph_(*s1);
+	    std::string g2 = sva_source_chain_graph_(*s2);
 	    std::vector<sva_seq_step_t>*tr = pform_sva_intersect(loc, s1, s2);
 	    if (!tr) return nullptr;
+	    if (!g1.empty() && !g2.empty() && !tr->empty()) {
+		  (*tr)[0].sva_delay_op = "(I " + g1 + ' ' + g2 + ')';
+		  (*tr)[0].sva_delay_span = (unsigned)tr->size();
+	    }
 	    sva_property_t*p = new sva_property_t;
 	    p->seq = tr;
 	    p->op_type = 0;
@@ -31469,6 +31506,8 @@ sva_property_t* pform_sva_tree_comb(const struct vlltype&loc, char op,
 		  && sva_chain_fixed_len_(*s2, l2) && l1 == l2
 		  && !sva_chain_has_match_calls_(s1)
 		  && !sva_chain_has_match_calls_(s2)) {
+		    std::string g1 = sva_source_chain_graph_(*s1);
+		    std::string g2 = sva_source_chain_graph_(*s2);
 		    a->tree->chain = nullptr;
 		    b->tree->chain = nullptr;
 		    sva_tree_delete_(sva_prop_take_tree_(loc, a), false);
@@ -31476,6 +31515,11 @@ sva_property_t* pform_sva_tree_comb(const struct vlltype&loc, char op,
 		    std::vector<sva_seq_step_t>*seq =
 			  pform_sva_intersect(loc, s1, s2);
 		    if (!seq) return nullptr;
+		    if (!g1.empty() && !g2.empty() && !seq->empty()) {
+			  (*seq)[0].sva_delay_op = std::string("(A ") + g1 + ' '
+						+ g2 + ')';
+			  (*seq)[0].sva_delay_span = (unsigned)seq->size();
+		    }
 		    sva_property_t*p = new sva_property_t;
 		    p->seq = seq;
 		    p->op_type = 0;
@@ -32124,17 +32168,22 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 							      body_clk);
 			      /* A property-shaped declaration without a tree can still
 				 carry its leading clock. Preserve it on the result below. */
-			      long len = 0;
-			      if (sva_chain_fixed_len_(*seq, len)) {
-				    std::vector<sva_seq_step_t>*tr =
-					  pform_sva_throughout(loc, guard, seq);
-				    if (!tr) { delete body_clk; return nullptr; }
-				    sva_property_t*p = new sva_property_t;
-				    p->seq = tr;
-				    p->op_type = 0;
-				    p->clk_evt = body_clk;
-				    return p;
+			      			long len = 0;
+			if (sva_chain_fixed_len_(*seq, len)) {
+			      std::string graph = sva_throughout_source_graph_(guard, *seq);
+			      std::vector<sva_seq_step_t>*tr =
+				    pform_sva_throughout(loc, guard, seq);
+			      if (!tr) { delete body_clk; return nullptr; }
+			      if (!graph.empty() && !tr->empty()) {
+				    (*tr)[0].sva_delay_op = graph;
+				    (*tr)[0].sva_delay_span = (unsigned)tr->size();
 			      }
+			      sva_property_t*p = new sva_property_t;
+			      p->seq = tr;
+			      p->op_type = 0;
+			      p->clk_evt = body_clk;
+			      return p;
+			}
 			      sva_stree_t*leaf = new sva_stree_t;
 			      leaf->chain = seq;
 			      sva_stree_t*t = new sva_stree_t;
@@ -32155,8 +32204,13 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 	    return sva_make_throughout_tree_(guard, seq);
       long len = 0;
       if (sva_chain_fixed_len_(*seq, len)) {
+	    std::string graph = sva_throughout_source_graph_(guard, *seq);
 	    std::vector<sva_seq_step_t>*tr = pform_sva_throughout(loc, guard, seq);
 	    if (!tr) return nullptr;
+	    if (!graph.empty() && !tr->empty()) {
+		  (*tr)[0].sva_delay_op = graph;
+		  (*tr)[0].sva_delay_span = (unsigned)tr->size();
+	    }
 	    sva_property_t*p = new sva_property_t;
 	    p->seq = tr;
 	    p->op_type = 0;

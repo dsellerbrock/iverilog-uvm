@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4550_source_graph.sv",
+  "iverilog-args": ["-g2023", "-s", "top"],
+  "vpi-modules": ["issue4550_source_graph_2023"],
+  "vpi-sources": ["vpi/issue4550_source_graph.c"],
+  "gold": "issue4550_source_graph"
+}
