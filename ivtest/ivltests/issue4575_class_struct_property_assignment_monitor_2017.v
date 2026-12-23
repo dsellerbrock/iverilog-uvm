@@ -1,0 +1,1 @@
+`include "ivltests/issue4575_class_struct_property_assignment_monitor.sv"
