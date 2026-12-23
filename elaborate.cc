@@ -494,10 +494,16 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 		    || (generation_flag >= GN_VER2017 && !checker_shadowed)))
 		  return nested->second;
 	    // A package checker resolves names in its package, never through
-	    // the hierarchy of the caller that instantiates it (26.2).
-	    if (owner->is_checker
-		&& dynamic_cast<const PPackage*>(owner->parent_scope()))
-		  return nullptr;
+	    // the hierarchy of the caller that instantiates it (26.2). A
+	    // compilation-unit checker is not in a named package, so it can see
+	    // sibling compilation-unit declarations through the caller scope.
+	    if (owner->is_checker) {
+		  const PPackage*pkg = dynamic_cast<const PPackage*>(
+			owner->parent_scope());
+		  if (pkg && std::find(pform_units.begin(), pform_units.end(),
+				      const_cast<PPackage*>(pkg)) == pform_units.end())
+			return nullptr;
+	    }
       }
 
 	// A config binds the instance to a library cell (IEEE 1800 33.4).
@@ -39015,7 +39021,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		    term.named = true;
 		    term.expr = new NetEEvent(leaf.named_event);
 		    term.expr->set_line(*pe);
-	      } else if (leaf.elaborated && leaf.expr
+		      } else if (leaf.elaborated && leaf.expr
 			&& !leaf.preserve_pform) {
 		    term.expr = leaf.expr.release();
 		    term.expr->set_line(*pe);
