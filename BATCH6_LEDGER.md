@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **7 of 50 verified**.
+Progress: **8 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -17,6 +17,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 5 | #4555 | 6073b755d | Count nested unpacked dimensions for const-ref actuals | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4555_const_ref_nested_array_2017`/`issue4555_const_ref_nested_array_2023` fails on the parent build (const-ref actuals selecting elements of a typedef'd fixed array or descending fixed array are rejected with "A const ref actual must be a variable, class property, or unpacked member or element") and passes on the fix for `cid(a[1])`, `cid(desc[2])`, `cid(d[0][1])`, and `cid(rows[0][2])`, printing `PASSED`; packed bit selects still reject with the same const-ref error; nearby legacy 35-test const-ref/ref-argument subset and JSON 43-test const-ref/ref-argument/issue4555/issue2406 subset pass; Fast Linux green on `6073b755d` (run 51287704373) |
 | 6 | #4556 | 9b44dd646 | Allow constant indexed receivers in queue-last property writes | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4556_queue_last_indexed_receiver_2017`/`issue4556_queue_last_indexed_receiver_2023` fails on the parent build (writes `boxes[1].values[$] = 9`, `boxes[1].values[$]++`, and `boxes[0].values[$] += 5` are rejected with "queue `[$]' property write through a non-`$' indexed receiver is not supported") and passes on the fix, printing `PASSED` with `b1[2]=10`, `b0[2]=8`, and untouched neighboring elements; the `[$-1]` control also passes; non-constant receiver indices still fail closed with the same sorry; nearby legacy 27-test queue/property/issue2733/issue4556 subset and JSON 27-test queue/property/issue2733/issue4555/issue4556 subset pass; Fast Linux green on `9b44dd646` (run 51293531393) |
 | 7 | #4557 | 91140f849 | Order selected rows of multidimensional fixed arrays | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4557_selected_row_order_2017`/`issue4557_selected_row_order_2023` fails on the parent build (both tests fail to compile: ordering methods on a selected row of a multidimensional fixed unpacked array are rejected because the receiver is not one-dimensional) and passes on the fix for `a[0].sort()`, `.rsort()`, `.reverse()`, `.shuffle()` plus sort, 3D `m[1][0].sort()`, and typedef rows, with sibling rows and elements unchanged, printing `PASSED`; nearby legacy 19-test ordering/slice/multi-index subset and JSON 18-test ordering/slice/multi-index subset pass; Fast Linux green on `91140f849` (run 51303573430) |
+| 8 | #908 | 5c9072388 | Reject invalid writes to output clockvars | verified: new paired -g2017/-g2023 legacy and JSON CE regression `issue908_clockvar_write_2017`/`issue908_clockvar_write_2023` fails on the parent build (blocking assignment and regular `<= #4` delay to virtual-interface output clockvars are accepted; only 3 of 5 expected errors are emitted) and passes on the fix with explicit 14.16 errors for virtual-interface blocking writes and regular intra-assignment delays, while direct clocking-block diagnostics and legal synchronous/cycle-delayed drives are preserved; nearby legacy 76-test clocking output/drive/vif subset and JSON 97-test clocking output/drive/vif subset pass; Fast Linux green on `5c9072388` (run 51311625303) |
 
 ## Skipped
 
@@ -28,3 +29,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4555
 - Fixes #4556
 - Fixes #4557
+- Fixes #908
