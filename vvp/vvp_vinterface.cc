@@ -214,6 +214,14 @@ bool vvp_vinterface::get_vec4_source(size_t pid, size_t word,
       return true;
 }
 
+__vpiArray* vvp_vinterface::member_array(size_t pid) const
+{
+      slot_t slot = get_slot_(pid);
+      if (slot.kind != SLOT_ARRAY)
+            return nullptr;
+      return dynamic_cast<__vpiArray*>(slot.handle);
+}
+
 vvp_net_t* vvp_vinterface::member_signal_net(size_t pid, size_t word) const
 {
       slot_t slot = get_slot_(pid);

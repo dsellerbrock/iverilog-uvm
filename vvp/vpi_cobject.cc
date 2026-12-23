@@ -2803,6 +2803,14 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             return dynamic_cast<vvp_vpi_callback*>(net->fil);
       }
 
+      __vpiArray*callback_member_array()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            return vif->member_array(prop_path_.back());
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -3034,15 +3042,18 @@ class class_property_member_callback : public value_callback {
 struct class_property_member_target {
       vvp_vpi_callback*filter = nullptr;
       vvp_fun_signal_base*fun = nullptr;
+      __vpiArray*array = nullptr;
 };
 
 static class_property_member_target class_property_member_filter(vpiHandle obj)
 {
       class_property_member_target target;
       if (__vpiClassPropertyVecVar*prop =
-            dynamic_cast<__vpiClassPropertyVecVar*>(obj))
+            dynamic_cast<__vpiClassPropertyVecVar*>(obj)) {
             target.filter = prop->callback_member_signal();
-      else if (__vpiClassPropertyRealVar*prop =
+            if (!target.filter)
+                  target.array = prop->callback_member_array();
+      } else if (__vpiClassPropertyRealVar*prop =
             dynamic_cast<__vpiClassPropertyRealVar*>(obj))
             target.filter = prop->callback_member_signal();
       else if (__vpiClassPropertyStringVar*prop =
@@ -3076,24 +3087,31 @@ class class_property_callback : public value_callback {
             class_property_member_target target =
                   class_property_member_filter(cb_data.obj);
             if (target.filter == member_filter_
-                && target.fun == member_fun_) return;
+                && target.fun == member_fun_
+                && target.array == member_array_) return;
             if (member_cb_) member_cb_->remove();
             member_filter_ = target.filter;
             member_fun_ = target.fun;
+            member_array_ = target.array;
             member_cb_ = nullptr;
-            if (target.filter || target.fun) {
+            if (target.filter || target.fun || target.array) {
                   member_cb_ = new class_property_member_callback(
                         &cb_data, cb_data.obj, state_);
                   if (target.filter)
                         target.filter->add_vpi_callback(member_cb_);
-                  else
+                  else if (target.fun)
                         target.fun->add_vpi_callback(member_cb_);
+                  else {
+                        member_cb_->next = target.array->vpi_callbacks;
+                        target.array->vpi_callbacks = member_cb_;
+                  }
             }
       }
 
       std::shared_ptr<class_property_monitor_state> state_;
       vvp_vpi_callback*member_filter_ = nullptr;
       vvp_fun_signal_base*member_fun_ = nullptr;
+      __vpiArray*member_array_ = nullptr;
       class_property_member_callback*member_cb_ = nullptr;
 };
 
