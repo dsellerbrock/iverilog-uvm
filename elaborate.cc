@@ -2522,6 +2522,67 @@ static NetExpr* elaborate_root_indexed_method_target_expr_(const LineInfo*li,
 	      // Note base_type may already be the ELEMENT type (symbol
 	      // search resolves it), so key off the signal's dimensions.
 	    NetESignal*base_sig = dynamic_cast<NetESignal*>(base_expr);
+	    if (base_sig && base_sig->word_index() == 0
+		&& base_sig->sig()->unpacked_dimensions() > base_index.size()) {
+		  /* A fixed unpacked array row selected as a method receiver:
+		   * `a[0].sort()` on `int a[2][2]`. The selected words remain a
+		   * contiguous canonical range; keep the row type and base word
+		   * so the ordering target can act on that range only. */
+		  NetNet*rsig = base_sig->sig();
+		  const size_t ndims = rsig->unpacked_dimensions();
+		  const netsarray_t*fixed_type =
+			dynamic_cast<const netsarray_t*>(rsig->array_type());
+		  if (!fixed_type
+		      || fixed_type->static_dimensions().size() != ndims) {
+			cerr << li->get_fileline() << ": internal error: fixed-array "
+			     << "method receiver `" << rsig->name()
+			     << "' has inconsistent dimension metadata." << endl;
+			des->errors += 1;
+			delete base_expr;
+			return nullptr;
+		  }
+		  const netranges_t&dims = fixed_type->static_dimensions();
+		  list<long> idx_consts;
+		  bool all_const = true;
+		  for (list<index_component_t>::const_iterator it =
+			     base_index.begin(); it != base_index.end(); ++it) {
+			if (it->sel != index_component_t::SEL_BIT
+			    || !it->msb || it->lsb) {
+			      all_const = false;
+			      break;
+			}
+			NetExpr*mux = elab_and_eval(des, scope, it->msb, -1, false);
+			NetEConst*cmux = dynamic_cast<NetEConst*>(mux);
+			long value = 0;
+			if (!cmux || !eval_as_long(value, cmux)) {
+			      delete mux;
+			      all_const = false;
+			      break;
+			}
+			delete mux;
+			idx_consts.push_back(value);
+		  }
+		  if (all_const) {
+			NetExpr*canon = normalize_variable_unpacked(rsig, idx_consts);
+			if (!canon) {
+			      cerr << li->get_fileline() << ": error: fixed-array"
+				   << " method receiver index is outside the declared"
+				   << " range." << endl;
+			      des->errors += 1;
+			      delete base_expr;
+			      return nullptr;
+			}
+			canon->set_line(*li);
+			netranges_t remaining(
+			      dims.begin() + base_index.size(), dims.end());
+			out_type = new netuarray_t(
+			      remaining, fixed_type->element_type());
+			NetESignal*tmp = new NetESignal(rsig, canon);
+			tmp->set_line(*li);
+			delete base_expr;
+			return tmp;
+		  }
+	    }
 	    if (base_sig
 		&& base_sig->sig()->unpacked_dimensions() == 1
 		&& base_sig->word_index() == 0
@@ -25919,6 +25980,20 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 		  vector<NetExpr*> argv(2);
 		  argv[0] = obj_expr;
 		  argv[1] = make_const_val(mode);
+		  /* A fixed-array row selected from a multidimensional signal
+		   * carries the base word in its word index and keeps the row
+		   * type. Pass the selected word count so the target reorders
+		   * only that contiguous row. */
+		  if (NetESignal*sel = dynamic_cast<NetESignal*>(obj_expr)) {
+			if (sel->word_index()
+			    && sel->sig()->unpacked_dimensions()
+				 > obj_uarray->static_dimensions().size()
+			    && obj_uarray->static_dimensions().size() == 1) {
+			      unsigned long count = netrange_width(
+				    obj_uarray->static_dimensions());
+			      argv.push_back(make_const_val(count));
+			}
+		  }
 		  NetSTask*sys = new NetSTask("$ivl_uarray_method$order",
 					      IVL_SFUNC_AS_TASK_IGNORE, argv);
 		  sys->set_line(*this);

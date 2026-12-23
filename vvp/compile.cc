@@ -959,6 +959,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%test_nul/obj/prop", of_TEST_NUL_OBJ_PROP, 0,{OA_NONE, OA_NONE, OA_NONE} },
       { "%test_nul/prop",of_TEST_NUL_PROP,2,{OA_NUMBER,  OA_BIT1,    OA_NONE} },
       { "%uarr/order", of_UARR_ORDER,2,{OA_ARR_PTR, OA_BIT1,    OA_NONE} },
+      { "%uarr/order/slice", of_UARR_ORDER_SLICE,3,{OA_ARR_PTR, OA_BIT1, OA_BIT2} },
       { "%uarr/unique",of_UARR_UNIQUE,2,{OA_ARR_PTR,OA_BIT1,    OA_NONE} },
       { "%unbox/real", of_UNBOX_REAL,0,{OA_NONE,    OA_NONE,    OA_NONE} },
       { "%unbox/str",  of_UNBOX_STR, 0,{OA_NONE,    OA_NONE,    OA_NONE} },

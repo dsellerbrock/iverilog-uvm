@@ -4004,14 +4004,60 @@ bool of_UARR_UNIQUE(vthread_t thr, vvp_code_t cp)
 
 /*
  * %uarr/order <array-label>, <mode>
+ * %uarr/order/slice <array-label>, <packed low>, <packed high>
  *
  * In-place ordering method on a STATIC unpacked array
  * (IEEE 1800-2017 7.12.2 on fixed-size arrays): mode&3 selects
  * 0=sort, 1=rsort, 2=reverse, 3=shuffle; mode&4 means the element
  * type is signed (sort/rsort use signed comparison). Arrays whose
  * words are darray-backed (string/real element variable arrays) reuse
- * the queue helpers; everything else moves vec4 words.
+ * the queue helpers; everything else moves vec4 words. The slice form
+ * applies the same order to one contiguous selected row.
  */
+bool of_UARR_ORDER_SLICE(vthread_t thr, vvp_code_t cp)
+{
+      vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order/slice");
+      if (!arr) return true;
+      uint64_t packed = ((uint64_t)cp->bit_idx[1] << 32)
+	    | (uint64_t)cp->bit_idx[0];
+      unsigned mode = (unsigned)(packed & 0xf);
+      unsigned op = mode & 3;
+      bool signed_cmp = (mode & 4) != 0;
+      uint64_t base = packed >> 34;
+      uint64_t count = (packed >> 4) & 0x3fffffffULL;
+      uint64_t total = arr->get_size();
+      if (base >= total || count == 0) return true;
+      if (count > total - base) count = total - base;
+      if (count < 2) return true;
+      std::vector<vvp_vector4_t> words((size_t)count);
+      for (uint64_t i = 0 ; i < count ; i += 1)
+	    words[(size_t)i] = arr->get_word((unsigned)(base + i));
+      switch (op) {
+	  case 0:
+	    std::stable_sort(words.begin(), words.end(),
+			     signed_cmp ? vec4_slt_ : vec4_lt_);
+	    break;
+	  case 1:
+	    std::stable_sort(words.begin(), words.end(),
+			     signed_cmp ? vec4_slt_ : vec4_lt_);
+	    std::reverse(words.begin(), words.end());
+	    break;
+	  case 2:
+	    std::reverse(words.begin(), words.end());
+	    break;
+	  default:
+	    for (uint64_t i = count - 1 ; i > 0 ; i -= 1) {
+		  uint64_t j = (uint64_t)(thread_rng_next_(
+			logical_process_thread_(thr)) % (i + 1));
+		  std::swap(words[(size_t)i], words[(size_t)j]);
+	    }
+	    break;
+      }
+      for (uint64_t i = 0 ; i < count ; i += 1)
+	    arr->set_word((unsigned)(base + i), 0, words[(size_t)i]);
+      return true;
+}
+
 bool of_UARR_ORDER(vthread_t thr, vvp_code_t cp)
 {
       vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order");

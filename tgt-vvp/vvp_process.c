@@ -7803,6 +7803,32 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    if (parm0 && (ivl_expr_type(parm0) == IVL_EX_SIGNAL
 			  || ivl_expr_type(parm0) == IVL_EX_ARRAY))
 		  sig = ivl_expr_signal(parm0);
+	    /* A selected row of a multidimensional fixed array carries its
+	     * base word in the signal word index and a third count operand.
+	     * Pass packed base/count/mode as two 32-bit operands. */
+	    if (sig && parm1 && ivl_expr_type(parm1) == IVL_EX_NUMBER
+		&& ivl_stmt_parm_count(net) >= 3
+		&& ivl_expr_type(ivl_stmt_parm(net, 2)) == IVL_EX_NUMBER
+		&& ivl_expr_type(parm0) == IVL_EX_SIGNAL) {
+		ivl_expr_t word = ivl_expr_oper1(parm0);
+		if (word && ivl_expr_type(word) == IVL_EX_NUMBER) {
+			unsigned long base = ivl_expr_uvalue(word);
+			unsigned long count = ivl_expr_uvalue(ivl_stmt_parm(net, 2));
+			unsigned long mode = ivl_expr_uvalue(parm1) & 0xf;
+			if (base <= 0x3fffffffUL && count > 0
+			    && count <= 0x3fffffffUL) {
+				unsigned long long packed =
+				      ((unsigned long long)base << 34)
+				      | ((unsigned long long)count << 4) | mode;
+				unsigned long lo = (unsigned long)(packed & 0xffffffffULL);
+				unsigned long hi = (unsigned long)(packed >> 32);
+				note_array_signal_use(sig);
+				fprintf(vvp_out, "    %%uarr/order/slice v%p, %lu, %lu;\n",
+					sig, lo, hi);
+				return 0;
+			}
+		}
+	    }
 	    if (!sig || !parm1 || ivl_expr_type(parm1) != IVL_EX_NUMBER) {
 		  static int warned_uarr = 0;
 		  if (!warned_uarr) {
