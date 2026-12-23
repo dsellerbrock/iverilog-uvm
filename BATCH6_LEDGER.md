@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **3 of 50 verified**.
+Progress: **4 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -13,9 +13,12 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 3 | #4553 | 50418a699 | Accept typed assignment patterns for nested fixed-array typedefs | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4553_nested_typedef_typed_pattern_2017`/`issue4553_nested_typedef_typed_pattern_2023` fails on the parent build (a `mat_t` typedef of `row_t` rejects `mat_t'{ '{1,2}, '{3,4} }` with "cannot be implicitly cast to the target type" for both declaration initialization and procedural assignment because the declaration type is flattened while the typedef alias is nested in `netuarray_t::test_equivalence`) and passes on the fix for declaration and procedural assignments, printing `PASSED`; nearby legacy `sv_uarray_slice_pattern_assign`, `sv_uarray_nb_pattern`, `sv_ap_uarray1` and JSON 81-test `uarray`/issue4553 subset (including `sv_ap_uarray1`-`6`, `sv_uarray_equality_untyped_pattern_fail` 2017/2023, `sv_uarray_nested_function_return` 2017/2023 and shape-fail variants, `sv_uarray_slice_*`, `sv_uarray_runtime_slice_write_*`, `synth_uarray_*`) pass; Fast Linux green on `50418a699` (run 51262919593) |
 
+| 4 | #4554 | 2ad12a2f4 | Support typed assignment-pattern operands in fixed-array equality | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4554_typed_pattern_equality_2017`/`issue4554_typed_pattern_equality_2023` fails on the parent build (typed assignment-pattern operands in fixed unpacked-array equality are rejected with "a fixed unpacked array or slice may only be compared with a compatible array or slice") and passes on the fix for `==`, `!=`, `===`, `!==` with 1D ascending/descending arrays, slices, opposite-direction ranges, nested 2D typedef arrays, pattern-on-left, pattern-pattern, and x case equality, printing `PASSED`; nearby legacy 79-test uarray/equality subset (including `issue4553_nested_typedef_typed_pattern` 2017/2023, `sv_uarray_equality_untyped_pattern_fail` 2017/2023, `sv_uarray_slice_pattern_assign`, `sv_uarray_nb_pattern`, `sv_ap_uarray1`) and JSON 83-test uarray/issue4553/issue4554 subset pass; Fast Linux green on `2ad12a2f4` (run 51283384108) |
+
 ## Skipped
 
 ## Fixes
 - Fixes #4549
 - Fixes #4550
 - Fixes #4553
+- Fixes #4554
