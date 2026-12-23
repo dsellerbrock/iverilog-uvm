@@ -2585,6 +2585,17 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
             return fun ? fun : vvp_fil_as_signal_object(cobj_net_->fil);
       }
 
+      vvp_vpi_callback*callback_member_signal()
+      {
+            if (index_) return nullptr;
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            return dynamic_cast<vvp_vpi_callback*>(net->fil);
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2687,6 +2698,8 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
             }
             if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
                   return cobj->get_real(prop_path_.back());
+            if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                  return vif->get_real(prop_path_.back());
             return 0.0;
       }
 
@@ -3003,6 +3016,9 @@ static vvp_vpi_callback*class_property_member_filter(vpiHandle obj)
 {
       if (__vpiClassPropertyVecVar*prop =
             dynamic_cast<__vpiClassPropertyVecVar*>(obj))
+            return prop->callback_member_signal();
+      if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(obj))
             return prop->callback_member_signal();
       return nullptr;
 }

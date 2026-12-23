@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4567_virtual_interface_real_property_monitor.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4567_virtual_interface_real_property_monitor"],
+  "gold": "issue4567_virtual_interface_real_property_monitor"
+}
