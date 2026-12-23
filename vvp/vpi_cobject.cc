@@ -3045,12 +3045,56 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             return format_vinterface_property_(vif, out);
       }
 
+      void format_vinterface_fixed_(std::string&out, vvp_vinterface*vif,
+                                    size_t pid,
+                                    const std::vector<std::pair<int,int> >&dims,
+                                    size_t dim, uint64_t leaf,
+                                    unsigned elem_width,
+                                    bool elem_signed) const
+      {
+            if (dim == dims.size()) {
+                  vvp_vector4_t current(elem_width,
+                                        two_state_ ? BIT4_0 : BIT4_X);
+                  vif->get_vec4(pid, current, leaf);
+                  s_vpi_value element_value;
+                  element_value.format = vpiDecStrVal;
+                  vpip_vec4_get_value(current, elem_width, elem_signed,
+                                      &element_value);
+                  if (element_value.value.str)
+                        out += element_value.value.str;
+                  return;
+            }
+            const int64_t left = dims[dim].first;
+            const int64_t right = dims[dim].second;
+            const int64_t low = std::min(left, right);
+            const uint64_t count = std::max(left, right) - low + 1;
+            const int step = left <= right ? 1 : -1;
+            out += "'{";
+            for (int64_t idx = left;; idx += step) {
+                  if (idx != left) out += ", ";
+                  format_vinterface_fixed_(out, vif, pid, dims, dim + 1,
+                                           leaf * count + (idx - low),
+                                           elem_width, elem_signed);
+                  if (idx == right) break;
+            }
+            out += "}";
+      }
+
       bool format_vinterface_property_(vvp_vinterface*vif,
                                        std::string&out) const
       {
             const size_t pid = prop_path_.back();
             const class_type*defn = vif->get_defn();
             if (!defn) return false;
+            const auto& dims = defn->property_dimensions(pid);
+            const unsigned elem_width = defn->property_vec4_width(pid);
+            if (!dims.empty() && elem_width) {
+                  const std::string& bt = defn->property_base_type(pid);
+                  const bool elem_signed = !bt.empty() && bt[0] == 's';
+                  format_vinterface_fixed_(out, vif, pid, dims, 0, 0,
+                                           elem_width, elem_signed);
+                  return true;
+            }
             const vvp_container_layout_s*layout =
                   defn->property_container_layout(pid);
             const std::string& bt = defn->property_base_type(pid);
