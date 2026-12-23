@@ -2407,6 +2407,14 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
             return fun;
       }
 
+      __vpiArray*callback_member_array()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            return vif->member_array(prop_path_.back());
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -3072,9 +3080,12 @@ static class_property_member_target class_property_member_filter(vpiHandle obj)
             target.filter = prop->callback_member_signal();
             if (!target.filter)
                   target.array = prop->callback_member_array();
-      } else if (__vpiClassPropertyStringVar*prop =
-            dynamic_cast<__vpiClassPropertyStringVar*>(obj))
+      }       else if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {
             target.fun = prop->callback_member_signal();
+            if (!target.fun)
+                  target.array = prop->callback_member_array();
+      }
       return target;
 }
 
