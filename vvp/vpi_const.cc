@@ -881,7 +881,8 @@ class param_vartype_resolv_t : public resolv_list_s {
 		  : dynamic_cast<__vpiStringParam*>(handle);
 	    __vpiRealParam* rparam = (param || sparam) ? nullptr
 		  : dynamic_cast<__vpiRealParam*>(handle);
-	    if (!param && !sparam && !rparam && !message_flag) return false;
+	    if (!param && !sparam && !rparam)
+		  return message_flag;
 	    unsigned width = 0;
 	    bool missing = false;
 	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
