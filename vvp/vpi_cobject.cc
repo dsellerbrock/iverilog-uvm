@@ -2740,6 +2740,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiReg; }
 
+      vvp_fun_signal_object*callback_signal() const { return object_fun_(); }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2920,6 +2922,46 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             return obj;
       }
 };
+
+static std::string class_property_vec_snapshot(vpiHandle obj)
+{
+      s_vpi_value value;
+      value.format = vpiHexStrVal;
+      obj->vpi_get_value(&value);
+      return value.value.str ? value.value.str : "";
+}
+
+class class_property_vec_callback : public value_callback {
+    public:
+      explicit class_property_vec_callback(p_cb_data data)
+      : value_callback(data), previous_(class_property_vec_snapshot(data->obj))
+      { }
+
+      bool test_value_callback_ready() override
+      {
+            std::string current = class_property_vec_snapshot(cb_data.obj);
+            if (current == previous_) return false;
+            previous_ = current;
+            return true;
+      }
+
+    private:
+      std::string previous_;
+};
+
+value_callback*vpip_class_property_vec_change_target(p_cb_data data,
+                                                      vpiHandle target)
+{
+      __vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(target);
+      if (!prop) return 0;
+      vvp_fun_signal_object*object = prop->callback_signal();
+      if (!object) return 0;
+      class_property_vec_callback*cb =
+            new class_property_vec_callback(data);
+      object->add_vpi_callback(cb);
+      return cb;
+}
 
 vpiHandle vpip_make_cobject_property_vec_var(char*label, unsigned width,
                                              unsigned flags,

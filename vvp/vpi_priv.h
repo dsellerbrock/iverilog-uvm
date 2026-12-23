@@ -1806,7 +1806,13 @@ extern vpiHandle vpip_class_member_static_storage(vpiHandle obj);
 extern value_callback*vpip_array_word_change_target(p_cb_data data,
 					     vpiHandle target);
 extern value_callback*vpip_array_change_target(p_cb_data data,
-					vpiHandle target);
+										     vpiHandle target);
+
+/* Attach a class-property integral callback described by DATA to the owning
+ * class-handle signal while comparing the selected property value. */
+extern value_callback*vpip_class_property_vec_change_target(p_cb_data data,
+                                                        vpiHandle target);
+
 
 /* Phase 51: VPI handle targeting a specific string property of a
  * class instance. tgt-vvp emits this for class string property
