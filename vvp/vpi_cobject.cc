@@ -2955,7 +2955,9 @@ static std::string class_property_snapshot(vpiHandle obj)
 	    return buf;
 	  }
 	  default:
-	    value.format = vpiHexStrVal;
+	    /* DecStrVal also covers fixed unpacked-array properties, which
+	       __vpiClassPropertyVecVar formats only for this format. */
+	    value.format = vpiDecStrVal;
 	    obj->vpi_get_value(&value);
 	    return value.value.str ? value.value.str : "";
       }

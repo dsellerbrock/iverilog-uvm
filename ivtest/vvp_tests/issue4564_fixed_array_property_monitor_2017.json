@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4564_fixed_array_property_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4564_fixed_array_property_monitor"],
+  "gold": "issue4564_fixed_array_property_monitor"
+}
