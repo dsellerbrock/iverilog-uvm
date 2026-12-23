@@ -763,9 +763,10 @@ static value_callback* make_value_change(p_cb_data data)
 			  vvp_fun_signal_object*signal = fun->as_signal_object();
 			  const class_type*type = signal ? signal->declared_type() : 0;
 			  value_callback*obj;
-			  if (dynamic_cast<__vpiCobjectVar*>(target)
-			      && type && (type->is_tagged_union_type()
-					 || type->is_struct_type()))
+			  if (target->get_type_code() == vpiVirtualInterfaceVar
+			      || (dynamic_cast<__vpiCobjectVar*>(target)
+				  && type && (type->is_tagged_union_type()
+					      || type->is_struct_type())))
 				obj = new object_value_callback(data, signal);
 			  else
 				obj = new value_callback(data);

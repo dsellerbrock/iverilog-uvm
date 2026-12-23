@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4565_virtual_interface_display_monitor.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4565_virtual_interface_display_monitor"],
+  "gold": "issue4565_virtual_interface_display_monitor"
+}

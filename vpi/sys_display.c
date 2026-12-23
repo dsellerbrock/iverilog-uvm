@@ -1681,6 +1681,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		  }
 #endif
 	      case vpiClassVar:
+	      case vpiVirtualInterfaceVar:
 	      case vpiSysFuncCall:
 	      case vpiRegArray:   /* e.g. string[$] queue — %p will format it */
 	      case vpiNetArray:
@@ -2152,6 +2153,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiNetArray:
 		case vpiRegArray:
 		case vpiClassVar:
+		case vpiVirtualInterfaceVar:
 		    /* Fixed unpacked arrays, unpacked net arrays, dynamic
 		       containers, and class handles change when an element/size or
 		       handle changes (IEEE 1800 21.2.3). */
