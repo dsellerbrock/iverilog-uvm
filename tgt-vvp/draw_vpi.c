@@ -2261,13 +2261,28 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
                          ivl_expr_t elem, ivl_expr_t value)
 {
       char buffer[4096];
+      char const_index[70];
       ivl_signal_t root_sig = 0;
       long chain[16];
       unsigned chain_len = 0, idx;
       int n;
+      int live_const_elem = 0;
 
-      if (elem && cpv_elem_live_sample_)
-            return 0;
+      if (elem && cpv_elem_live_sample_) {
+            if (!number_is_immediate(elem, 64, 1)
+                || number_is_unknown(elem))
+                  return 0;
+            uint64_t index = get_number_immediate64(elem);
+            const_index[0] = 'C';
+            const_index[1] = '4';
+            const_index[2] = '<';
+            for (int bit = 63 ; bit >= 0 ; --bit)
+                  const_index[3 + (63 - bit)] =
+                        (index >> bit) & 1 ? '1' : '0';
+            const_index[67] = '>';
+            const_index[68] = 0;
+            live_const_elem = 1;
+      }
       if (!collect_property_chain_(prop, &root_sig, chain, &chain_len,
                                    sizeof chain/sizeof chain[0], elem != 0))
             return 0;
@@ -2284,7 +2299,9 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
       for (idx = 0 ; idx < chain_len && n > 0 && (size_t)n < sizeof buffer
            ; idx += 1)
             n += snprintf(buffer+n, sizeof buffer-n, ", %ld", chain[idx]);
-      if (elem) {
+      if (live_const_elem) {
+            snprintf(buffer+n, sizeof buffer-n, ", %s>", const_index);
+      } else if (elem) {
             draw_eval_vec4(elem);
             result->cpv_index = 1;
             result->cpv_index_sign = ivl_expr_signed(elem) ? 's' : 'u';

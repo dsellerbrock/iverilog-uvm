@@ -2286,10 +2286,15 @@ static const vvp_vector4_t* property_element_index_bits_(vpiHandle index)
 {
       vpip_vthr_stack_kind_t kind;
       unsigned depth;
-      if (!vpip_get_vthr_stack_ref(index, &kind, &depth)
-          || kind != VPIP_VTHR_STACK_VEC4 || !vpip_current_vthread)
-            return nullptr;
-      return &vthread_get_vec4_stack(vpip_current_vthread, depth);
+      if (vpip_get_vthr_stack_ref(index, &kind, &depth)) {
+            if (kind != VPIP_VTHR_STACK_VEC4 || !vpip_current_vthread)
+                  return nullptr;
+            return &vthread_get_vec4_stack(vpip_current_vthread, depth);
+      }
+      if (__vpiBinaryConst*constant =
+            dynamic_cast<__vpiBinaryConst*>(index))
+            return &constant->bits;
+      return nullptr;
 }
 
 /* The compiler supplies a flattened word index. Read its full width without
@@ -2790,7 +2795,6 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       vvp_vpi_callback*callback_member_signal()
       {
-            if (index_) return nullptr;
             vvp_object_t obj = resolve_container_();
             vvp_vinterface*vif = obj.peek<vvp_vinterface>();
             if (!vif) return nullptr;

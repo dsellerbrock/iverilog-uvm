@@ -1507,6 +1507,10 @@ bool vpi_handle_resolv_list_s::resolve(bool mes)
 	    *handle = vpip_make_real_const(crstring_to_double(label()));
 	    return true;
       }
+      if (!val.ptr && c4string_test(label())) {
+	    val.ptr = vpip_make_binary_const(c4string_to_vector4(label()), false);
+	    sym_set_value(sym_vpi, label(), val);
+      }
       if (!val.ptr) {
 	    // check for thread access symbols
 	    unsigned base;

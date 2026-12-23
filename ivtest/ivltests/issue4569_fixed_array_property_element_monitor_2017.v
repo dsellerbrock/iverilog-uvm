@@ -1,0 +1,1 @@
+`include "ivltests/issue4569_fixed_array_property_element_monitor.sv"
