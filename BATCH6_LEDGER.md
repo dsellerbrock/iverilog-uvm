@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **9 of 50 verified**.
+Progress: **10 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -19,6 +19,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 7 | #4557 | 91140f849 | Order selected rows of multidimensional fixed arrays | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4557_selected_row_order_2017`/`issue4557_selected_row_order_2023` fails on the parent build (both tests fail to compile: ordering methods on a selected row of a multidimensional fixed unpacked array are rejected because the receiver is not one-dimensional) and passes on the fix for `a[0].sort()`, `.rsort()`, `.reverse()`, `.shuffle()` plus sort, 3D `m[1][0].sort()`, and typedef rows, with sibling rows and elements unchanged, printing `PASSED`; nearby legacy 19-test ordering/slice/multi-index subset and JSON 18-test ordering/slice/multi-index subset pass; Fast Linux green on `91140f849` (run 51303573430) |
 | 8 | #908 | 5c9072388 | Reject invalid writes to output clockvars | verified: new paired -g2017/-g2023 legacy and JSON CE regression `issue908_clockvar_write_2017`/`issue908_clockvar_write_2023` fails on the parent build (blocking assignment and regular `<= #4` delay to virtual-interface output clockvars are accepted; only 3 of 5 expected errors are emitted) and passes on the fix with explicit 14.16 errors for virtual-interface blocking writes and regular intra-assignment delays, while direct clocking-block diagnostics and legal synchronous/cycle-delayed drives are preserved; nearby legacy 76-test clocking output/drive/vif subset and JSON 97-test clocking output/drive/vif subset pass; Fast Linux green on `5c9072388` (run 51311625303) |
 | 9 | #4558 | 717f5b898 | Re-print aggregate $monitor arguments on change | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4558_aggregate_monitor_2017`/`issue4558_aggregate_monitor_2023` fails on the parent build (only the initial time-0 line prints; the fixed-array element, queue growth/element, dynamic-array element/resize, and unpacked-struct member updates are all missed) and passes on the fix with seven expected monitor lines across element, size, and member changes and no re-print for unchanged values; nearby legacy 5/5 (`issue4558` 2017/2023, `issue3986_monitor_tagged_union` 2017/2023, `sv_packed_wide_select_monitor`) and JSON 13/13 (`issue4558`, `issue2795_monitor_string`, `issue3985_tagged_union_cb`, `issue3986_monitor_tagged_union` 2017/2023, `sv_packed_wide_select_monitor`, `fmonitor1`, `fmonitor2`, `monitor4`) pass; Fast Linux green on `717f5b898` (run 51317414115) |
+| 10 | #4559 | c392a8723 | Re-print packed aggregate $monitor arguments on change | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4559_packed_monitor_2017`/`issue4559_packed_monitor_2023` fails on the parent build (only the initial time-0 line prints; packed-struct member updates and packed-union value updates are all missed) and passes on the fix with five expected monitor lines for packed-struct and packed-union changes and no re-print for unchanged values; nearby legacy 6/6 (`issue4559` 2017/2023, `issue4558_aggregate_monitor` 2017/2023, `issue3986_monitor_tagged_union` 2017/2023) and JSON 15/15 (`issue4559`, `issue4558_aggregate_monitor`, `issue2795_monitor_string`, `issue3985_tagged_union_cb`, `issue3986_monitor_tagged_union` 2017/2023, `fmonitor1`, `fmonitor2`, `monitor4`, `sv_packed_wide_select_monitor` 2017/2023) pass; Fast Linux green on `c392a8723` (run 51322287748) |
 
 ## Skipped
 
@@ -32,3 +33,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4557
 - Fixes #908
 - Fixes #4558
+- Fixes #4559
