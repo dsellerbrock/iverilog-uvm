@@ -235,7 +235,7 @@ vvp_net_t* vvp_vinterface::member_signal_net(size_t pid, size_t word) const
             __vpiRealVar*var = dynamic_cast<__vpiRealVar*>(slot.handle);
             return var ? var->net : 0;
       }
-      if (slot.kind == SLOT_STRING) {
+      if (slot.kind == SLOT_STRING || slot.kind == SLOT_OBJECT) {
             __vpiBaseVar*var = dynamic_cast<__vpiBaseVar*>(slot.handle);
             return var ? var->get_net() : 0;
       }
