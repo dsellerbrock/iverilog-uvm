@@ -24807,8 +24807,22 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
     // must shape the pattern. In particular, do this before the generic
     // packed-vector-to-darray conversion below tries the pattern's width-only
     // elaborator.
-    if (dynamic_cast<const PEAssignPattern*>(base_))
+    if (const PEAssignPattern*pat =
+          dynamic_cast<const PEAssignPattern*>(base_)) {
+          /* When the surrounding assignment already supplies an equivalent
+             unpacked target type, shape the pattern with that type. A
+             typedef alias keeps nested dimensions while the declaration type
+             may be flattened; using the context type keeps the resulting
+             aggregate's dimensions aligned with the destination. */
+          ivl_type_t use_type = target_
+                ? target_->elaborate_type(des, scope) : nullptr;
+          if (type && use_type && !type->packed()
+              && type->type_compatible(use_type)) {
+                target_type_ = type;
+                return pat->elaborate_expr(des, scope, type, flags);
+          }
           return elaborate_expr(des, scope, (unsigned) 0, flags);
+    }
 
     /* An associative-array cast is an object-valued cast. In particular,
        aa_t'(aa_t'{default:v}) must preserve the inner typed marker as one
