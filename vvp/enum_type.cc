@@ -1044,6 +1044,15 @@ class vartype_resolv_t : public resolv_list_s {
 	          (spec->get_type_code() == vpiStructTypespec ||
 	           spec->get_type_code() == vpiUnionTypespec ||
 	           spec->get_type_code() == vpiEnumTypespec);
+	    vpiHandle leaf_spec = spec;
+	    while (leaf_spec && leaf_spec->get_type_code()
+			  == vpiPackedArrayTypespec)
+		  leaf_spec = leaf_spec->vpi_handle(vpiElemTypespec);
+	    bool leaf_aggregate = leaf_spec &&
+	          (leaf_spec->get_type_code() == vpiStructTypespec ||
+	           leaf_spec->get_type_code() == vpiUnionTypespec ||
+	           leaf_spec->get_type_code() == vpiEnumTypespec);
+	    int leaf_width = leaf_aggregate ? vpi_get(vpiSize, leaf_spec) : 0;
 	    bool signal_width_matches = sig && width == sig->width();
 	    bool packed_aggregate_width_candidate = sig && aggregate_type &&
 	          width > 0 && sig->width() > width && sig->width() % width == 0;
@@ -1105,10 +1114,22 @@ class vartype_resolv_t : public resolv_list_s {
 	    }
 	    if (sig) {
 		  sig->typespec = spec;
+		  bool packed_array_aggregate = spec &&
+		        spec->get_type_code() == vpiPackedArrayTypespec &&
+		        leaf_aggregate && leaf_width > 0;
 		  if (packed_aggregate_width_matches) {
 			sig->packed_base_width = width;
 			vpip_trim_packed_base_dimension(sig);
+		  } else if (packed_array_aggregate &&
+			     !sig->declared_packed_ranges.empty() &&
+			     (int)(labs(static_cast<long>(
+				   sig->declared_packed_ranges.back().left) -
+				   sig->declared_packed_ranges.back().right) + 1)
+			     == leaf_width) {
+			sig->packed_base_width = leaf_width;
+			vpip_trim_packed_base_dimension(sig);
 		  }
+		  vpip_trim_packed_base_dimension(sig);
 	    } else if (array) array->typespec = spec;
 	    else if (nested_container) darray->packed_leaf_typespec = spec;
 	    else darray->element_typespec = spec;
