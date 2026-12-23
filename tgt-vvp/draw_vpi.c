@@ -2291,11 +2291,17 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
             n = snprintf(buffer, sizeof buffer, "&CPS<v%p_0", (void*)root_sig);
       else if (ivl_expr_value(value) == IVL_VT_REAL)
             n = snprintf(buffer, sizeof buffer, "&CPR<v%p_0", (void*)root_sig);
-      else
+      else {
+            unsigned cpv_width = ivl_expr_width(value);
+            unsigned value_type = ivl_expr_value(value);
+            if (value_type == IVL_VT_NO_TYPE || value_type == IVL_VT_QUEUE
+                || value_type == IVL_VT_DARRAY)
+                  cpv_width = 1;
             n = snprintf(buffer, sizeof buffer, "&CPV<v%p_0, %u, %u",
-                         (void*)root_sig, ivl_expr_width(value),
+                         (void*)root_sig, cpv_width,
                          (ivl_expr_signed(value) ? 1 : 0)
-                         | (ivl_expr_value(value) == IVL_VT_BOOL ? 2 : 0));
+                         | (value_type == IVL_VT_BOOL ? 2 : 0));
+      }
       for (idx = 0 ; idx < chain_len && n > 0 && (size_t)n < sizeof buffer
            ; idx += 1)
             n += snprintf(buffer+n, sizeof buffer-n, ", %ld", chain[idx]);
@@ -2384,6 +2390,16 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
             if (draw_cpv_arg_(result, expr, elem, expr))
                   return 1;
       }
+      /* Whole aggregate class properties (unpacked structs, queues and
+         dynamic arrays) need a property handle too: $monitor cannot
+         attach a change callback to an object-stack temporary. */
+      if (cpv_elem_live_sample_
+          && ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && (ivl_expr_value(expr) == IVL_VT_NO_TYPE
+              || ivl_expr_value(expr) == IVL_VT_QUEUE
+              || ivl_expr_value(expr) == IVL_VT_DARRAY)
+          && draw_cpv_arg_(result, expr, 0, expr))
+            return 1;
       sig = expr_signal_base_(expr);
 	      if (!sig)
 		    return 0;

@@ -2860,7 +2860,9 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             const class_type*defn = cobj->get_defn();
             size_t prop = prop_path_.back();
             vpiHandle spec = defn->property_typespec(prop);
-            if (!spec) return {};
+            const std::string& bt = defn->property_base_type(prop);
+            if (!spec && !defn->property_container_layout(prop)
+                && (bt.empty() || bt[0] != 'o')) return {};
             if (!index_) {
                   std::string result;
                   format_packed_property_(result, cobj, defn, prop);
@@ -2921,6 +2923,17 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                               result += element_value.value.str;
                         }
                         result += "}";
+                        char*rbuf = static_cast<char *>(
+                              need_result_buf(result.size()+1, RBUF_VAL));
+                        strcpy(rbuf, result.c_str());
+                        val->value.str = rbuf;
+                        return;
+                  }
+                  const std::string& bt = defn->property_base_type(pid);
+                  if (defn->property_container_layout(pid)
+                      || (!bt.empty() && bt[0] == 'o')) {
+                        std::string result;
+                        format_packed_property_(result, cobj, defn, pid);
                         char*rbuf = static_cast<char *>(
                               need_result_buf(result.size()+1, RBUF_VAL));
                         strcpy(rbuf, result.c_str());
