@@ -1274,8 +1274,7 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 	    && (member_path.empty() || unpacked_member);
       if (addressable_const_ref && !sr.path_head.empty()) {
 	const auto&indices = sr.path_head.back().index;
-	unsigned unpacked_dims = reg->unpacked_dimensions();
-	if (reg->darray_type()) unpacked_dims += 1;
+	unsigned unpacked_dims = unpacked_select_ranks_(reg);
 	if (indices.size() > unpacked_dims)
 	  addressable_const_ref = false;
 	for (const index_component_t&index : indices)

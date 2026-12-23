@@ -7710,3 +7710,5 @@ issue4553_nested_typedef_typed_pattern_2017 normal,-g2017,-s,issue4553_nested_ty
 issue4553_nested_typedef_typed_pattern_2023 normal,-g2023,-s,issue4553_nested_typedef_typed_pattern ivltests gold=issue4553_nested_typedef_typed_pattern-vvp-stdout.gold
 issue4554_typed_pattern_equality_2017 normal,-g2017,-s,issue4554_typed_pattern_equality ivltests gold=issue4554_typed_pattern_equality-vvp-stdout.gold
 issue4554_typed_pattern_equality_2023 normal,-g2023,-s,issue4554_typed_pattern_equality ivltests gold=issue4554_typed_pattern_equality-vvp-stdout.gold
+issue4555_const_ref_nested_array_2017 normal,-g2017,-s,issue4555_const_ref_nested_array ivltests gold=issue4555_const_ref_nested_array-vvp-stdout.gold
+issue4555_const_ref_nested_array_2023 normal,-g2023,-s,issue4555_const_ref_nested_array ivltests gold=issue4555_const_ref_nested_array-vvp-stdout.gold
