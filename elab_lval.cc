@@ -4847,19 +4847,34 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 			      queue_ref->path_.name.pop_back();
 			auto&indices = queue_ref->path_.name.back().index;
 			while (indices.size() > idx_pos) indices.pop_back();
-			/* ponytail: non-$ indexed receivers fail closed; capture the
-			 * receiver once to support them without duplicate side effects. */
+			/* A constant receiver index has no side effects, so evaluating the
+			 * receiver for the size and again for the store is safe. Variable
+			 * receiver indices still need a one-evaluation capture. */
 			for (const auto&comp : queue_ref->path_.name)
-			      for (const auto&index : comp.index)
-				    if (index.sel != index_component_t::SEL_BIT_LAST) {
-					  cerr << get_fileline() << ": sorry: queue `[$]'"
-					       << " property write through a non-`$' indexed"
-					       << " receiver is not supported." << endl;
-					  des->errors += 1;
-					  delete queue_ref;
-					  delete lv;
-					  return 0;
+			      for (const auto&index : comp.index) {
+				    if (index.sel == index_component_t::SEL_BIT_LAST)
+					  continue;
+				    bool constant_index = false;
+				    if (index.sel == index_component_t::SEL_BIT
+					&& index.msb && !index.lsb) {
+					  NetExpr*ci = elab_and_eval(des, scope, index.msb,
+								     -1, false);
+					  if (ci) {
+						constant_index = dynamic_cast<NetEConst*>(ci)
+						      != nullptr;
+						delete ci;
+					  }
 				    }
+				    if (constant_index)
+					  continue;
+				    cerr << get_fileline() << ": sorry: queue `[$]'"
+					 << " property write through a non-`$' indexed"
+					 << " receiver is not supported." << endl;
+				    des->errors += 1;
+				    delete queue_ref;
+				    delete lv;
+				    return 0;
+			      }
 			NetExpr*queue_expr = queue_ref->elaborate_expr(
 			      des, scope, 0u, 0u);
 			delete queue_ref;
