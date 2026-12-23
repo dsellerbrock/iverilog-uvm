@@ -7728,3 +7728,5 @@ issue4561_net_array_monitor_2017 normal,-g2017,-s,issue4561_net_array_monitor iv
 issue4561_net_array_monitor_2023 normal,-g2023,-s,issue4561_net_array_monitor ivltests gold=issue4561_net_array_monitor-vvp-stdout.gold
 issue4562_class_property_monitor_2017 normal,-g2017,-s,issue4562_class_property_monitor ivltests gold=issue4562_class_property_monitor-vvp-stdout.gold
 issue4562_class_property_monitor_2023 normal,-g2023,-s,issue4562_class_property_monitor ivltests gold=issue4562_class_property_monitor-vvp-stdout.gold
+issue4563_class_scalar_property_monitor_2017 normal,-g2017,-s,issue4563_class_scalar_property_monitor ivltests gold=issue4563_class_scalar_property_monitor-vvp-stdout.gold
+issue4563_class_scalar_property_monitor_2023 normal,-g2023,-s,issue4563_class_scalar_property_monitor ivltests gold=issue4563_class_scalar_property_monitor-vvp-stdout.gold

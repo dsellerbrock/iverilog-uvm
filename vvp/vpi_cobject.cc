@@ -2377,6 +2377,14 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiStringVar; }
 
+      vvp_fun_signal_object*callback_signal() const
+      {
+            if (!cobj_net_) return nullptr;
+            vvp_fun_signal_object*fun =
+                  vvp_fun_as_signal_object(cobj_net_->fun);
+            return fun ? fun : vvp_fil_as_signal_object(cobj_net_->fil);
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2566,6 +2574,14 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
       vpiHandle index_;
 
       int get_type_code(void) const override { return vpiRealVar; }
+
+      vvp_fun_signal_object*callback_signal() const
+      {
+            if (!cobj_net_) return nullptr;
+            vvp_fun_signal_object*fun =
+                  vvp_fun_as_signal_object(cobj_net_->fun);
+            return fun ? fun : vvp_fil_as_signal_object(cobj_net_->fil);
+      }
 
       int vpi_get(int code) override
       {
@@ -2923,23 +2939,37 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
       }
 };
 
-static std::string class_property_vec_snapshot(vpiHandle obj)
+static std::string class_property_snapshot(vpiHandle obj)
 {
       s_vpi_value value;
-      value.format = vpiHexStrVal;
-      obj->vpi_get_value(&value);
-      return value.value.str ? value.value.str : "";
+      switch (vpi_get(vpiType, obj)) {
+	  case vpiStringVar:
+	    value.format = vpiStringVal;
+	    obj->vpi_get_value(&value);
+	    return value.value.str ? value.value.str : "";
+	  case vpiRealVar: {
+	    value.format = vpiRealVal;
+	    obj->vpi_get_value(&value);
+	    char buf[64];
+	    snprintf(buf, sizeof buf, "%a", value.value.real);
+	    return buf;
+	  }
+	  default:
+	    value.format = vpiHexStrVal;
+	    obj->vpi_get_value(&value);
+	    return value.value.str ? value.value.str : "";
+      }
 }
 
-class class_property_vec_callback : public value_callback {
+class class_property_callback : public value_callback {
     public:
-      explicit class_property_vec_callback(p_cb_data data)
-      : value_callback(data), previous_(class_property_vec_snapshot(data->obj))
+      explicit class_property_callback(p_cb_data data)
+      : value_callback(data), previous_(class_property_snapshot(data->obj))
       { }
 
       bool test_value_callback_ready() override
       {
-            std::string current = class_property_vec_snapshot(cb_data.obj);
+            std::string current = class_property_snapshot(cb_data.obj);
             if (current == previous_) return false;
             previous_ = current;
             return true;
@@ -2949,16 +2979,23 @@ class class_property_vec_callback : public value_callback {
       std::string previous_;
 };
 
-value_callback*vpip_class_property_vec_change_target(p_cb_data data,
-                                                      vpiHandle target)
+value_callback*vpip_class_property_change_target(p_cb_data data,
+                                                 vpiHandle target)
 {
-      __vpiClassPropertyVecVar*prop =
-            dynamic_cast<__vpiClassPropertyVecVar*>(target);
-      if (!prop) return 0;
-      vvp_fun_signal_object*object = prop->callback_signal();
+      vvp_fun_signal_object*object = nullptr;
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(target))
+            object = prop->callback_signal();
+      else if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(target))
+            object = prop->callback_signal();
+      else if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(target))
+            object = prop->callback_signal();
+      else
+            return 0;
       if (!object) return 0;
-      class_property_vec_callback*cb =
-            new class_property_vec_callback(data);
+      class_property_callback*cb = new class_property_callback(data);
       object->add_vpi_callback(cb);
       return cb;
 }

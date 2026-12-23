@@ -727,7 +727,7 @@ static value_callback* make_value_change(p_cb_data data)
 	    return vpip_array_change_target(data, target);
 
 	if (value_callback*prop_cb =
-	    vpip_class_property_vec_change_target(data, target))
+	    vpip_class_property_change_target(data, target))
 	    return prop_cb;
 
       assert(data->obj);

@@ -1808,9 +1808,10 @@ extern value_callback*vpip_array_word_change_target(p_cb_data data,
 extern value_callback*vpip_array_change_target(p_cb_data data,
 										     vpiHandle target);
 
-/* Attach a class-property integral callback described by DATA to the owning
- * class-handle signal while comparing the selected property value. */
-extern value_callback*vpip_class_property_vec_change_target(p_cb_data data,
+/* Attach a class-property integral, real, or string callback described by
+ * DATA to the owning class-handle signal while comparing the selected
+ * property value. */
+extern value_callback*vpip_class_property_change_target(p_cb_data data,
                                                         vpiHandle target);
 
 

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4563_class_scalar_property_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4563_class_scalar_property_monitor"],
+  "gold": "issue4563_class_scalar_property_monitor"
+}
