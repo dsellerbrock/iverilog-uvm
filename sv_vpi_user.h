@@ -75,6 +75,9 @@ EXTERN_C_START
 #define vpiStructNet        683
 #define vpiUnionNet         525
 #define vpiBitVar           620
+#ifndef vpiVarBit
+# define vpiVarBit          vpiRegBit
+#endif
 #define vpiPackedArrayVar   623
 #define vpiArrayVar         vpiRegArray
 #define vpiVirtualInterfaceVar 728
@@ -125,6 +128,9 @@ EXTERN_C_START
 #define vpiClockingBlock    650
 #define vpiClockingIODecl   651
 #define vpiClockingEvent    690
+/* IEEE 1800-2017/2023 Annex M operation code for an event-expression iff
+   guard (used by the clocking block event control graph). */
+#define vpiIffOp            68
 #define vpiInputSkew        706
 #define vpiOutputSkew       707
 #define vpiInputEdge        651
@@ -143,6 +149,7 @@ EXTERN_C_START
 #define vpiUnionTypespec    639
 #define vpiBitTypespec      640
 #define vpiLogicTypespec    641
+#define vpiPackedArrayTypespec 692
 #define vpiTypespecMember   644
 #define vpiTypeParameter    609
 /* One-to-one relation from a variable or net to its typespec. Icarus uses
@@ -174,9 +181,11 @@ EXTERN_C_START
 #define vpiImport           726
 #define vpiDerivedClasses   727
 #define vpiSequenceTypespec 696
+#define vpiPropertyTypespec 697
 #define vpiEventTypespec    698
 #define vpiIntegerTypespec  635
 #define vpiLongIntTypespec  625
+#define vpiShortRealTypespec 626
 #define vpiByteTypespec     627
 #define vpiShortIntTypespec 628
 #define vpiIntTypespec      629

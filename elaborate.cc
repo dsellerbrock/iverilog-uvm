@@ -437,12 +437,25 @@ static const Module* find_default_clocking_module_(const Module*module)
       return nullptr;
 }
 
+static bool pform_local_shadows_checker_(const LexicalScope*scope,
+						 perm_string type)
+{
+      if (!scope)
+	    return false;
+      auto it = scope->local_symbols.find(type);
+      if (it == scope->local_symbols.end())
+	    return false;
+      const Module*mod = dynamic_cast<const Module*>(it->second);
+      return !mod || !mod->is_checker;
+}
+
 static Module* find_module_type_(Design*des, const PGModule*inst,
 				 perm_string type, const NetScope*scope,
 				 PUdp*&bound_udp, bool&config_handled)
 {
       bound_udp = nullptr;
       config_handled = false;
+      bool checker_shadowed = false;
       for (const NetScope*cur = scope ; cur ; cur = cur->parent()) {
 	    const PGenerate*selected_generate = nullptr;
 	    auto select_generate = [&] (const PGenerate*generate) {
@@ -456,21 +469,41 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 	    select_generate(cur->generate_definition());
 	    for (const PGenerate*generate : cur->active_generate_definitions())
 		  select_generate(generate);
+	    if (pform_local_shadows_checker_(cur->generate_definition(), type))
+		  checker_shadowed = true;
+	    for (const PGenerate*generate : cur->active_generate_definitions())
+		  if (pform_local_shadows_checker_(generate, type))
+			checker_shadowed = true;
 	    if (selected_generate && generation_flag >= GN_VER2017) {
 		  std::map<perm_string,Module*>::const_iterator nested
 			= selected_generate->nested_modules.find(type);
-		  if (nested != selected_generate->nested_modules.end())
+		  if (nested != selected_generate->nested_modules.end()
+		      && (!nested->second->is_checker || !checker_shadowed))
 			return nested->second;
 	    }
 
 	    const Module*owner = cur->module_definition();
 	    if (!owner)
 		  continue;
+	    if (pform_local_shadows_checker_(owner, type))
+		  checker_shadowed = true;
 	    std::map<perm_string,Module*>::const_iterator nested
 		  = owner->nested_modules.find(type);
 	    if (nested != owner->nested_modules.end()
-		&& (!nested->second->is_checker || generation_flag >= GN_VER2017))
+		&& (!nested->second->is_checker
+		    || (generation_flag >= GN_VER2017 && !checker_shadowed)))
 		  return nested->second;
+	    // A package checker resolves names in its package, never through
+	    // the hierarchy of the caller that instantiates it (26.2). A
+	    // compilation-unit checker is not in a named package, so it can see
+	    // sibling compilation-unit declarations through the caller scope.
+	    if (owner->is_checker) {
+		  const PPackage*pkg = dynamic_cast<const PPackage*>(
+			owner->parent_scope());
+		  if (pkg && std::find(pform_units.begin(), pform_units.end(),
+				      const_cast<PPackage*>(pkg)) == pform_units.end())
+			return nullptr;
+	    }
       }
 
 	// A config binds the instance to a library cell (IEEE 1800 33.4).
@@ -484,8 +517,13 @@ static Module* find_module_type_(Design*des, const PGModule*inst,
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      if (module != pform_modules.end())
+      if (module != pform_modules.end()) {
+	    if (module->second->is_checker && checker_shadowed)
+		  return nullptr;
 	    return module->second;
+      }
+      if (checker_shadowed)
+	    return nullptr;
       return pform_find_package_checker_by_type(type);
 }
 
@@ -5292,6 +5330,13 @@ static bool expr_has_user_function_call_(const NetExpr*expr)
       return any_expr_child_(expr, expr_has_user_function_call_);
 }
 
+static bool expr_has_global_past_read_(const NetExpr*expr)
+{
+      const auto*call = dynamic_cast<const NetESFunc*>(expr);
+      return (call && strcmp(call->name(), "$ivl_global_past_read") == 0)
+	  || any_expr_child_(expr, expr_has_global_past_read_);
+}
+
 static bool expr_has_function_call_(const NetExpr*expr)
 {
       return dynamic_cast<const NetEUFunc*>(expr)
@@ -6333,7 +6378,8 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
       }
 
       bool call_rhs = use_contassign_rhs_evaluator_(des, lval)
-	    && expr_has_user_function_call_(rval_expr);
+	    && (expr_has_user_function_call_(rval_expr)
+		|| expr_has_global_past_read_(rval_expr));
       unsigned errors_before_rhs = des->errors;
       NetNet*rval = call_rhs
 	    ? elaborate_contassign_call_rhs_(des, scope, lval, rval_expr)
@@ -8548,6 +8594,173 @@ static bool collect_interconnect_concat_nets_(
       return true;
 }
 
+static ivl_type_t interconnect_leaf_type_at_(ivl_type_t type,
+					     unsigned long bit)
+{
+      if (!type || !type->packed())
+            return 0;
+      long width = type->packed_width();
+      if (width <= 0 || bit >= static_cast<unsigned long>(width))
+            return 0;
+      if (width == 1)
+            return type;
+      if (const netstruct_t*st = dynamic_cast<const netstruct_t*>(type)) {
+            if (st->union_flag()) {
+                  const std::vector<netstruct_t::member_t>&members = st->members();
+                  for (size_t idx = 0; idx < members.size(); idx += 1) {
+                        long mw = members[idx].net_type->packed_width();
+                        if (mw > 0 && bit < static_cast<unsigned long>(mw))
+                              return interconnect_leaf_type_at_(members[idx].net_type,
+								bit);
+                  }
+                  return 0;
+            }
+            unsigned long off = 0;
+            const std::vector<netstruct_t::member_t>&members = st->members();
+            for (size_t idx = members.size(); idx > 0; idx -= 1) {
+                  long mw = members[idx-1].net_type->packed_width();
+                  if (mw <= 0)
+                        return 0;
+                  if (bit >= off && bit < off + static_cast<unsigned long>(mw))
+                        return interconnect_leaf_type_at_(members[idx-1].net_type,
+								bit - off);
+                  off += static_cast<unsigned long>(mw);
+            }
+            return 0;
+      }
+      if (dynamic_cast<const netenum_t*>(type)) {
+            return type->base_type() == IVL_VT_BOOL
+		  ? &netvector_t::scalar_bool : &netvector_t::scalar_logic;
+      }
+      if (const netparray_t*array = dynamic_cast<const netparray_t*>(type)) {
+            ivl_type_t elem = array->element_type();
+            if (!elem)
+                  return 0;
+            long ew = elem->packed_width();
+            if (ew <= 0)
+                  return 0;
+            return interconnect_leaf_type_at_(elem,
+						bit % static_cast<unsigned long>(ew));
+      }
+      return type->base_type() == IVL_VT_BOOL
+	  ? &netvector_t::scalar_bool : &netvector_t::scalar_logic;
+}
+
+static bool interconnect_selection_indices_(Design*des, NetScope*scope,
+					     const PExpr*expr,
+					     vector<long>&indices)
+{
+      const PEIdent*ident = dynamic_cast<const PEIdent*>(expr);
+      if (!ident || ident->path().name.empty())
+            return false;
+      pform_name_t::const_iterator tail = ident->path().name.end();
+      --tail;
+      for (pform_name_t::const_iterator cur = ident->path().name.begin();
+           cur != tail; ++cur)
+            if (!cur->index.empty())
+                  return false;
+      for (std::list<index_component_t>::const_iterator cur =
+		 tail->index.begin(); cur != tail->index.end(); ++cur) {
+            if (cur->sel != index_component_t::SEL_BIT || !cur->msb)
+                  return false;
+            unsigned saved_opt = opt_const_func;
+            opt_const_func = std::max(opt_const_func, 2u);
+            unsigned errors_before = des->errors;
+            unique_ptr<NetExpr>value(
+		  elab_and_eval(des, scope, cur->msb, -1, false));
+            opt_const_func = saved_opt;
+            if (des->errors != errors_before)
+                  return false;
+            const NetEConst*constant = dynamic_cast<const NetEConst*>(value.get());
+            if (!constant)
+                  return false;
+            int index;
+            if (!verinum_to_scope_index(constant->value(), index))
+                  return false;
+            indices.push_back(index);
+      }
+      return true;
+}
+
+static bool interconnect_leaf_position_(const NetNet*net,
+					const vector<long>&indices,
+					unsigned long&word, unsigned long&bit)
+{
+      unsigned unpacked = net->unpacked_dims().size();
+      unsigned packed = net->interconnect_packed_rank();
+      if (indices.size() != unpacked + packed)
+            return false;
+      word = 0;
+      unsigned long stride = 1;
+      const netranges_t&dims = net->unpacked_dims();
+      for (unsigned dim = unpacked; dim > 0; dim -= 1) {
+            const netrange_t&range = dims[dim-1];
+            long base = range.get_lsb() <= range.get_msb()
+		  ? range.get_lsb() : range.get_msb();
+            long tmp = indices[dim-1] - base;
+            if (tmp < 0 || static_cast<unsigned long>(tmp) >= range.width())
+                  return false;
+            word += static_cast<unsigned long>(tmp) * stride;
+            stride *= range.width();
+      }
+      bit = 0;
+      for (unsigned dim = 0; dim < packed; dim += 1) {
+            const netrange_t&range = net->interconnect_packed_dim(dim);
+            long idx = indices[unpacked + dim];
+            long norm = range.get_msb() >= range.get_lsb()
+		  ? idx - range.get_lsb() : range.get_lsb() - idx;
+            if (norm < 0 || static_cast<unsigned long>(norm) >= range.width())
+                  return false;
+            unsigned long stride = 1;
+            for (unsigned inner = dim + 1; inner < packed; inner += 1)
+                  stride *= net->interconnect_packed_dim(inner).width();
+            bit += static_cast<unsigned long>(norm) * stride;
+      }
+      if (bit >= net->vector_width())
+            return false;
+      return true;
+}
+
+static void add_interconnect_whole_leaf_types_(NetNet*generic,
+					       NetNet*concrete)
+{
+      if (!generic->interconnect_declared_shape())
+            return;
+      unsigned long words = generic->unpacked_count();
+      unsigned long width = generic->vector_width();
+      if (concrete->unpacked_count() != words
+          || concrete->vector_width() != width)
+            return;
+      for (unsigned long word = 0; word < words; word += 1) {
+            for (unsigned long bit = 0; bit < width; bit += 1) {
+                  ivl_type_t leaf = interconnect_leaf_type_at_(
+			concrete->net_type(), bit);
+                  if (!leaf) continue;
+                  std::vector<perm_string> aliases;
+                  if (leaf == concrete->net_type())
+                        aliases = concrete->typedef_aliases();
+                  generic->add_interconnect_leaf_type(word, bit, leaf, aliases);
+            }
+      }
+}
+
+static void add_interconnect_selected_leaf_type_(Design*des, NetScope*scope,
+						 const PExpr*expr,
+						 NetNet*generic,
+						 NetNet*concrete)
+{
+      if (!generic->interconnect_declared_shape())
+            return;
+      vector<long> indices;
+      if (!interconnect_selection_indices_(des, scope, expr, indices))
+            return;
+      unsigned long word, bit;
+      if (!interconnect_leaf_position_(generic, indices, word, bit))
+            return;
+      generic->add_interconnect_leaf_type(word, bit, concrete->net_type(),
+					  concrete->typedef_aliases());
+}
+
 static void prebind_interconnect_port_(Design*des, NetScope*scope,
                                        const PExpr*actual_expr,
                                        const vector<PEIdent*>&mport,
@@ -8719,6 +8932,16 @@ static void prebind_interconnect_port_(Design*des, NetScope*scope,
             if (!bind_interconnect_edge_(des, actual_expr, *cur, actual,
                                          actual_selected))
                   return;
+            if (actual->is_interconnect() && !(*cur)->is_interconnect()) {
+                  if (actual_selected)
+                        add_interconnect_selected_leaf_type_(des, scope,
+							     actual_expr, actual, *cur);
+                  else
+                        add_interconnect_whole_leaf_types_(actual, *cur);
+            } else if (!actual->is_interconnect() && (*cur)->is_interconnect()
+		       && !actual_selected) {
+                  add_interconnect_whole_leaf_types_(*cur, actual);
+            }
       }
 }
 
@@ -8909,7 +9132,7 @@ static NetNet* read_instance_array_input_word_(
 static bool elaborate_instance_array_input_(
       Design*des, NetScope*scope, const vector<NetNet*>&formals, PExpr*expr,
       perm_string port_name, bool implicit,
-      const NetScope::instance_dims_t&instance_dims)
+      const NetScope::instance_dims_t&instance_dims, unsigned port_idx)
 {
       const auto&first_dims = formals.front()->unpacked_dims();
       fixed_array_port_actual_t view;
@@ -9024,6 +9247,7 @@ static bool elaborate_instance_array_input_(
 
       unsigned long instance_base = 0;
       for (NetNet*formal : formals) {
+	    NetNet*port_formal = formal;
 	    if (formal->type() == NetNet::REG)
 		  formal->type(NetNet::UNRESOLVED_WIRE);
 	    if (formal->net_delay_driver())
@@ -9035,6 +9259,22 @@ static bool elaborate_instance_array_input_(
 			formal->unpacked_dims(), ordinal);
 		  unsigned long src = unpacked_array_ltr_word_(
 			actual_dims, instance_base + ordinal);
+		      // A fixed unpacked word mapped to a scalar formal is that
+		      // element port's VPI high connection (IEEE 1800-2023
+		      // 23.3.3.5, 37.14 detail 3). Keep the canonical array word
+		      // so VVP resolves it to the real element.
+		  if (!port_formal->unpacked_dimensions()
+		      && !view.base_expr && !view.slice_base_expr) {
+			NetScope*elem_scope = port_formal->scope();
+			if (elem_scope->port_highconns.size() <= port_idx)
+			      elem_scope->port_highconns.resize(port_idx + 1, nullptr);
+			if (!elem_scope->port_highconns[port_idx]) {
+			      NetESignal*high = new NetESignal(actual,
+				    new NetEConst(verinum((uint64_t)src, 32u)));
+			      high->set_line(*expr);
+			      elem_scope->port_highconns[port_idx] = high;
+			}
+		  }
 		  Link*source;
 		  if (invalid_word) {
 			source = &invalid_word->pin(0);
@@ -9519,11 +9759,18 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 
 	// Conditional event expressions and OR lists need a persistent
 	// waiter that triggers one named event on each qualifying occurrence.
+      const PEEvent*single_event = terms->front();
+      if (!single_event) {
+	    cerr << actual->get_fileline() << ": error: Empty checker event "
+	            "actual expression." << endl;
+	    des->errors += 1;
+	    return nullptr;
+      }
       bool needs_bridge = terms->size() > 1;
       for (const PEEvent*term : *terms)
 	    if (term && term->condition()) needs_bridge = true;
       if (needs_bridge) {
-	    const PEEvent*ruler = terms->front();
+	    const PEEvent*ruler = single_event;
 	    NetEvent*bridged_event = new NetEvent(scope->local_symbol());
 	    bridged_event->set_line(*ruler);
 	    bridged_event->local_flag(true);
@@ -9549,8 +9796,8 @@ static NetEvent* resolve_checker_event_port_actual_(Design*des,
 	    return bridged_event;
       }
 
-      PEventStatement event_control(const_cast<PEEvent*>(event_expr));
-      event_control.set_line(*event_expr);
+      PEventStatement event_control(const_cast<PEEvent*>(single_event));
+      event_control.set_line(*single_event);
       NetProc*proc = event_control.elaborate(des, scope);
       NetEvWait*wait = dynamic_cast<NetEvWait*>(proc);
       if (!wait || wait->nevents() != 1) {
@@ -10820,7 +11067,7 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	    if (ptype == NetNet::PINPUT && is_array() && mport.size() == 1
 		&& elaborate_instance_array_input_(des, elab_scope_inst[0], prts,
 						    pins[idx], port_name,
-						    pins_implicit[idx], instance_dims))
+						    pins_implicit[idx], instance_dims, idx))
 		  continue;
 
 	    if (gn_system_verilog() && ptype == NetNet::POUTPUT && mport.size() == 1
@@ -10905,6 +11152,20 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	                              connect(tran->pin(0), actual->pin(word));
 	                              connect(tran->pin(1), formal->pin(0));
 	                        }
+                            // The mapped word is this element port's VPI
+                            // high connection (IEEE 1800-2023 23.3.3.5,
+                            // 37.14 detail 3). Keep the canonical array
+                            // word so VVP resolves it to the real element.
+                        NetScope*elem_scope = formal->scope();
+                        if (elem_scope->port_highconns.size()
+                            < rmod->port_count())
+                              elem_scope->port_highconns.resize(
+                                    rmod->port_count(), nullptr);
+                        NetESignal*high = new NetESignal(actual,
+                              new NetEConst(verinum(
+                                    (uint64_t)word, 32u)));
+                        high->set_line(*this);
+                        elem_scope->port_highconns[idx] = high;
 	                  }
 	                  instance_array_actual = true;
 	            }
@@ -10977,6 +11238,10 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 		       in that case that the port is input. */
 
 		  int context_width = -1;
+		  if (rmod->is_checker && rmod->ports[idx]
+		      && rmod->ports[idx]->untyped_formal
+		      && dynamic_cast<PEUnbounded*>(pins[idx]))
+		    context_width = prts_vector_width;
 		  /* Leaf identifiers have no operands to size. Keep their declared
 		     width for port conversion diagnostics and implicit type checks.
 		     A shortreal destination uses a real conversion width, not the
@@ -11000,14 +11265,25 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 			}
 		  }
 		  NetScope*elab_scope = elab_scope_inst[0];
+		  const bool checker_unbounded_input = rmod->is_checker
+			&& rmod->ports[idx] && rmod->ports[idx]->untyped_formal
+			&& dynamic_cast<PEUnbounded*>(pins[idx]);
 		  NetExpr*tmp_expr;
-		  if (!prts.empty()
+		  if (checker_unbounded_input) {
+			verinum unbounded(verinum::Vx, prts_vector_width, true);
+			tmp_expr = new NetEConst(unbounded);
+			tmp_expr->set_line(*pins[idx]);
+		  } else if (!prts.empty()
 		      && dynamic_cast<PEAssignPattern*>(pins[idx]))
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
 						 prts[0]->net_type(), using_default);
-		  else
+		  else {
+			unsigned actual_flags = 0;
 			tmp_expr = elab_and_eval(des, elab_scope, pins[idx],
-						 context_width, using_default);
+						 context_width, using_default,
+						 false, IVL_VT_NO_TYPE, false,
+						 actual_flags);
+		  }
 		  if (tmp_expr == 0) {
 			cerr << pins[idx]->get_fileline()
 			     << ": error: Failed to elaborate input port '"
@@ -11366,7 +11642,10 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
 	      // Check that the parts have matching pin counts. If
 	      // not, they are different widths. Note that idx is 0
 	      // based, but users count parameter positions from 1.
-	    if ((instance.size() == 1)
+	    const bool checker_unbounded_actual = rmod->is_checker
+		  && rmod->ports[idx] && rmod->ports[idx]->untyped_formal
+		  && dynamic_cast<PEUnbounded*>(pins[idx]);
+	    if ((instance.size() == 1) && !checker_unbounded_actual
 		&& (prts_vector_width != sig->vector_width())) {
 		  bool as_signed = false;
 
@@ -12258,7 +12537,7 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 			return;
 		  }
 	    }
-	    if (bound_primitive) {
+	        if (bound_primitive && !bound_definition) {
 		  cerr << get_fileline() << ": error: primitive '" << type_
 		       << "' is not a permitted bind instantiation; expected a "
 		       << "program, module, interface, or checker instantiation."
@@ -12266,7 +12545,7 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 		  des->errors += 1;
 		  bind_rejected_scopes_.insert(sc);
 		  return;
-	    }
+		}
 	    if (sc->program_block()) {
 		  cerr << get_fileline() << ": error: bind target '"
 		       << sc->module_name() << "' is a program block; module "
@@ -17505,7 +17784,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	   netlist. The compound statement is exactly equivalent. */
 
       if (delay || event_) {
-	    const bool keep_source = keep_vpi_source_assignment_(des);
+	    const bool keep_source = keep_vpi_source_assignment_(des)
+		  || (count_ && event_);
 	    std::unique_ptr<NetAssign_> source_lval;
 	    std::unique_ptr<NetExpr> source_rval;
 	    std::unique_ptr<NetExpr> source_repeat_count;
@@ -17610,7 +17890,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		  bl->set_vpi_source_assign(source_lval.release(),
 					    source_rval.release());
 	    if (source_repeat_count)
-		  bl->set_vpi_source_repeat_count(source_repeat_count.release());
+		  bl->set_vpi_source_repeat_control(source_repeat_count.release(),
+						    repeat_location_, *event_);
 
 	    return bl;
       }
@@ -18726,7 +19007,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
       NetExpr*count = 0;
       NetEvWait*event = 0;
-      std::unique_ptr<NetExpr> source_repeat_count;
+      std::unique_ptr<NetAssignNB::RepeatControl> repeat_control;
       if (count_ != 0 || event_ != 0) {
 	    if (count_ != 0) {
 		  if (count_->has_aa_term(des, scope)) {
@@ -18746,8 +19027,6 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 			des->errors += 1;
 			return 0;
 		  }
-		  if (keep_vpi_source_assignment_(des))
-			source_repeat_count.reset(count->dup_expr());
 		}
 
             if (event_->has_aa_term(des, scope, /*event_context=*/true)) {
@@ -18874,18 +19153,25 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  ivl_assert(*this, event);
 	    }
 
+	      // Preserve the explicit source control across count optimization.
+	    if (count && !clocking_drive_) {
+		repeat_control.reset(new NetAssignNB::RepeatControl);
+		repeat_control->repeat_loc.set_line(repeat_location_);
+		repeat_control->event_loc.set_line(*event_);
+	    }
+
 	      // Some constant values are special.
 	    if (const NetEConst*ce = dynamic_cast<NetEConst*>(count)) {
 		  long val = ce->value().as_long();
-		    // We only need the assignment statement.
 		  if (val <= 0) {
-			delete count;
 			delete event;
-			count = 0;
 			event = 0;
-		    // We only need the event.
-		  } else if (val == 1) {
-			delete count;
+		  }
+		  if (val <= 1) {
+			if (repeat_control)
+			      repeat_control->optimized_count.reset(count);
+			else
+			      delete count;
 			count = 0;
 		  }
 	    }
@@ -18893,14 +19179,13 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
 	/* All done with this node. Mark its line number and check it in. */
       NetAssignNB*cur = new NetAssignNB(lv, rv, event, count);
+      cur->set_repeat_control(std::move(repeat_control));
       cur->set_clocking_drive(clocking_drive_);
       cur->set_delay(delay);
       cur->set_line(*this);
       if (keep_vpi_source_assignment_(des)
 	  && (delay_ || event_ || count_)) {
 	    cur->set_vpi_source_assign(lv->dup_lval(), rv->dup_expr());
-	    if (source_repeat_count)
-		  cur->set_vpi_source_repeat_count(source_repeat_count.release());
       }
       return guard_function_background_event_(scope, *this, cur);
 }
@@ -19067,6 +19352,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
       cur->randsequence_block(randsequence_block_);
       if (is_expect_stmt())
 	    cur->set_expect_stmt();
+      if (preserve_expect_action_)
+	    cur->expect_action(NetBlock::ExpectAction::Block);
       NetBlock*prefix = 0;
       NetProc*source_event_body = nullptr;
 
@@ -19194,7 +19481,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
             if ((type == NetBlock::SEQU) && (list_.size() == 1) &&
           (pscope_name() == 0)
 	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
-	  && !is_expect_stmt()) {
+	  && !preserve_expect_action_ && !is_expect() && !is_expect_stmt()) {
     ivl_assert(*this, list_[0]);
     NetProc*tmp = list_[0]->elaborate(des, nscope);
     if (tmp && vpi_source_body_)
@@ -19262,12 +19549,18 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	      // Empty parallel children still terminate a process and can
 	      // release join_any (IEEE 1800-2017/2023 9.3.2, Table 9-1).
 	    if (NetBlock*tbl = dynamic_cast<NetBlock*>(tmp))
-		  if (type == NetBlock::SEQU && tbl->proc_first() == 0) {
+		  if (type == NetBlock::SEQU && tbl->proc_first() == 0
+		      && tbl->expect_action() == NetBlock::ExpectAction::None) {
 			delete tbl;
 			continue;
 		  }
 
 	    cur->append(tmp);
+	    if (list_[idx] == expect_dispatch_)
+		  cur->expect_dispatch(tmp, expect_pass_guard_, expect_else_guard_,
+				       expect_label_);
+	    if (list_[idx] == expect_child_)
+		  cur->vpi_source_stmt(tmp);
       }
 
       for (NetProc*sample : named_end_samples)
@@ -19294,12 +19587,15 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    && scope_is_within_function_(scope) && cur->proc_first();
       if (prefix) {
 	    prefix->set_line(*this);
-	    if (cur->proc_first())
-		  prefix->append(needs_function_background_guard
-				 ? guard_function_background_event_(scope, *this, cur)
-				 : cur);
-	    else
+	    if (cur->proc_first() || preserve_expect_action_) {
+		  NetProc*body = needs_function_background_guard
+			? guard_function_background_event_(scope, *this, cur) : cur;
+		  prefix->append(body);
+		  if (is_expect() || expect_child_ || preserve_expect_action_)
+			prefix->vpi_source_stmt(body);
+	    } else {
 		  delete cur;
+	    }
 	    NetFree*fp = new NetFree(nscope);
 	    fp->set_line(*this);
 	    prefix->append(fp);
@@ -19313,6 +19609,8 @@ NetProc* PNoop::elaborate(Design*, NetScope*) const
 {
       NetBlock*res = new NetBlock(NetBlock::SEQU, nullptr);
       res->set_line(*this);
+      if (preserve_expect_action_)
+	    res->expect_action(NetBlock::ExpectAction::Null);
       return res;
 }
 
@@ -20806,14 +21104,16 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	// empty blocks. If this is the case, remove the blocks as
 	// null statements.
       if (const NetBlock*tmp = dynamic_cast<NetBlock*>(i)) {
-	    if (tmp->proc_first() == 0) {
+	    if (tmp->proc_first() == 0
+		&& tmp->expect_action() == NetBlock::ExpectAction::None) {
 		  delete i;
 		  i = 0;
 	    }
       }
 
       if (const NetBlock*tmp = dynamic_cast<NetBlock*>(e)) {
-	    if (tmp->proc_first() == 0) {
+	    if (tmp->proc_first() == 0
+		&& tmp->expect_action() == NetBlock::ExpectAction::None) {
 		  delete e;
 		  e = 0;
 	    }
@@ -38686,6 +38986,79 @@ static NetExpr* select_clocking_input_(Design*des, NetScope*scope,
       return result;
 }
 
+/* Bind each declared clocking-block event term in the owning elaborated
+   scope (IEEE 1800-2017 14.3/37.46, 1800-2023 37.48). The generated
+   _ivl_cbtrig$ event fires in Observed and cannot describe this source. */
+static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
+{
+      for (unsigned cb_idx = 0 ; cb_idx < scope->clocking_decl_count()
+		 ; cb_idx += 1) {
+	const std::vector<PEEvent*>*pterms =
+	      scope->clocking_decl_event_pform_terms(cb_idx);
+	if (!pterms || pterms->empty()) continue;
+	std::vector<clocking_event_term_t> terms;
+	for (PEEvent*pe : *pterms) {
+	      if (!pe || !pe->expr()) continue;
+	      prepared_event_leaf_t leaf;
+	      unsigned prepare_errors_before = des->errors;
+	      prepare_event_leaf_(des, scope, *pe, pe, leaf);
+	      if (des->errors != prepare_errors_before) break;
+	      clocking_event_term_t term;
+	      term.edge = 0;
+	      term.named = false;
+	      term.expr = nullptr;
+	      term.guard = nullptr;
+	      if (pe->type() == PEEvent::POSEDGE)
+		    term.edge = 1;
+	      else if (pe->type() == PEEvent::NEGEDGE)
+		    term.edge = 2;
+	      else if (pe->type() == PEEvent::EDGE
+		       || pe->type() == PEEvent::POSITIVE)
+		    term.edge = 3;
+	      if (leaf.named_event) {
+		    if (!leaf.named_event->is_declared_event())
+			  continue;
+		    term.named = true;
+		    term.expr = new NetEEvent(leaf.named_event);
+		    term.expr->set_line(*pe);
+		      } else if (leaf.elaborated && leaf.expr
+			&& !leaf.preserve_pform) {
+		    term.expr = leaf.expr.release();
+		    term.expr->set_line(*pe);
+	      } else {
+		    continue;
+	      }
+	      if (PExpr*cond = pe->condition()) {
+		    unsigned errors_before = des->errors;
+		    NetExpr*guard = elab_and_eval(des, scope, cond, -1);
+		    if (!guard) {
+			  if (des->errors == errors_before) {
+				cerr << cond->get_fileline() << ": error: Unable to "
+				     << "elaborate conditional event guard "
+				     << "expression." << endl;
+				des->errors += 1;
+			  }
+			  delete term.expr;
+			  break;
+		    }
+		    if (guard->expr_width() < 1) {
+			  cerr << cond->get_fileline() << ": error: Conditional "
+				<< "event guard expression has zero width."
+				<< endl;
+			  des->errors += 1;
+			  delete guard;
+			  delete term.expr;
+			  break;
+		    }
+		    term.guard = guard;
+		    term.guard->set_line(*cond);
+	      }
+	      terms.push_back(term);
+	}
+	scope->set_clocking_event_terms(cb_idx, &terms);
+      }
+}
+
 static void elaborate_clocking_samplers_(Design*des, NetScope*scope,
 					 const Module*mod)
 {
@@ -39579,6 +39952,10 @@ bool Module::elaborate(Design*des, NetScope*scope) const
 	      // Elaborate the variable initialization statements, making a
 	      // single initial process out of them.
 	    result_flag &= elaborate_var_inits_(des, scope);
+
+	      // Bind declared clocking-block event controls for VPI before
+	      // lowering the source event to scheduling machinery.
+	    elaborate_clocking_event_sources_(des, scope);
 
 	      // Synthesize clocking-block input sampler processes
 	      // (IEEE 1800-2017 14.13) before the user behaviors.
@@ -59541,6 +59918,64 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      continue;
 				}
 
+				if (bin.arrayed && bin.array_size && bin.wildcard) {
+				      // A fixed-size wildcard bin array distributes the matched
+				      // 2-state values to its N bins (19.5.1, 19.5.4).
+				      // Expand each pattern in ascending value order, in
+				      // declaration order, before the shared fixed-array split.
+				      static const uint64_t wildcard_fixed_bin_limit = 65536;
+				      if (cp_value_width == 0 || cp_value_width > 64) {
+					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						 << bin.name << "' has a coverpoint wider than 64 bits; "
+						 << "the bin array is not represented." << endl;
+					    des->errors += 1;
+					    continue;
+				      }
+				      uint64_t value_mask = cp_value_width == 64
+					    ? UINT64_MAX
+					    : (UINT64_C(1) << cp_value_width) - 1;
+				      std::vector<std::pair<uint64_t,uint64_t>> expanded;
+				      std::set<uint64_t> seen;
+				      bool too_many = false;
+				      for (const auto&pattern : rr) {
+					    std::vector<unsigned> free_bits;
+					    for (unsigned bit = 0; bit < cp_value_width; bit++)
+						  if (!(pattern.second & (UINT64_C(1) << bit)))
+							free_bits.push_back(bit);
+					    if (free_bits.size() > 16) {
+						  too_many = true;
+						  break;
+					    }
+					    uint64_t count = UINT64_C(1) << free_bits.size();
+					    for (uint64_t combination = 0; combination < count;
+						 combination++) {
+						  uint64_t value = pattern.first & value_mask;
+						  for (size_t free_idx = 0;
+						       free_idx < free_bits.size(); free_idx++)
+							if (combination & (UINT64_C(1) << free_idx))
+							      value |= UINT64_C(1) << free_bits[free_idx];
+						  if (seen.insert(value).second) {
+							expanded.push_back(std::make_pair(value, value));
+							if (expanded.size() > wildcard_fixed_bin_limit) {
+							      too_many = true;
+							      break;
+							}
+						  }
+					    }
+					    if (too_many) break;
+				      }
+				      if (too_many) {
+					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						 << bin.name << "' needs more than "
+						 << wildcard_fixed_bin_limit
+						 << " value-keyed counters; the bin array is dropped."
+						 << endl;
+					    des->errors += 1;
+					    continue;
+				      }
+				      rr = std::move(expanded);
+				}
+
 				if (base_kind == 1) { // ignore_bins: no counter
 				      unsigned tup = 0;
 				      for (auto&r : rr)
@@ -61905,6 +62340,10 @@ bool PGenerate::elaborate_(Design*des, NetScope*scope) const
 	    for (const auto gt : gates) gt->elaborate(des, scope);
 
 	    result_flag &= elaborate_var_inits_(des, scope);
+
+	      // Bind declared clocking-block event controls for VPI before
+	      // lowering generated behaviors.
+	    elaborate_clocking_event_sources_(des, scope);
 
 	    for (const auto bh : behaviors) bh->elaborate(des, scope);
 

@@ -1,0 +1,10 @@
+./ivltests/issue4539_elaboration.sv:32: error: Unknown module type: c
+./ivltests/issue4539_elaboration.sv:37: error: Unknown module type: c
+./ivltests/issue4539_elaboration.sv:22: error: Unknown module type: helper
+./ivltests/issue4539_elaboration.sv:53: error: Unknown module type: c
+./ivltests/issue4539_elaboration.sv:60: error: Unknown module type: c
+5 error(s) during elaboration.
+*** These modules were missing:
+        c referenced 4 times.
+        helper referenced 1 times.
+***

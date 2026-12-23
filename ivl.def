@@ -48,6 +48,7 @@ ivl_discipline_flow
 ivl_discipline_name
 ivl_discipline_potential
 
+ivl_enum_base_type
 ivl_enum_bits
 ivl_enum_file
 ivl_enum_lineno
@@ -116,7 +117,11 @@ ivl_expr_ref_lval
 ivl_expr_ref_lval2
 ivl_expr_ref_lval_at
 ivl_expr_ref_lval_count
+ivl_expr_property_ref_index
+ivl_expr_property_ref_scope
 ivl_expr_scope
+ivl_expr_sequence_index
+ivl_expr_sequence_scope
 ivl_expr_sel_type
 ivl_expr_select_source
 ivl_expr_select_source_kind
@@ -267,6 +272,8 @@ ivl_parameter_msb
 ivl_parameter_scope
 ivl_parameter_signed
 ivl_parameter_type
+ivl_parameter_typedef_alias
+ivl_parameter_typedef_aliases
 ivl_parameter_width
 
 ivl_path_condit
@@ -340,6 +347,14 @@ ivl_scope_property_decl_name
 ivl_scope_property_decl_formal_count
 ivl_scope_property_decl_formal_name
 ivl_scope_property_decl_formal_direction
+ivl_scope_property_decl_formal_kind
+ivl_scope_property_decl_formal_type
+ivl_scope_property_decl_formal_default_expr
+ivl_scope_property_decl_formal_event_count
+ivl_scope_property_decl_formal_event_edge
+ivl_scope_property_decl_formal_event_expr
+ivl_scope_property_decl_formal_event_guard
+ivl_scope_property_decl_formal_event_named
 ivl_scope_clocking_decl_count
 ivl_scope_clocking_decl_name
 ivl_scope_clocking_decl_named
@@ -351,6 +366,14 @@ ivl_scope_clocking_decl_input_edge
 ivl_scope_clocking_decl_output_edge
 ivl_scope_clocking_decl_property_count
 ivl_scope_clocking_decl_property_name
+ivl_scope_clocking_property_decl_index
+ivl_scope_clocking_decl_sequence_count
+ivl_scope_clocking_decl_sequence_name
+ivl_scope_clocking_decl_event_count
+ivl_scope_clocking_decl_event_edge
+ivl_scope_clocking_decl_event_named
+ivl_scope_clocking_decl_event_expr
+ivl_scope_clocking_decl_event_guard
 ivl_nettype_name
 ivl_nettype_alias
 ivl_nettype_with
@@ -381,6 +404,12 @@ ivl_scope_sequence_decl_formal_name
 ivl_scope_sequence_decl_formal_kind
 ivl_scope_sequence_decl_formal_type
 ivl_scope_sequence_decl_formal_local_input
+ivl_scope_sequence_decl_formal_default_expr
+ivl_scope_sequence_decl_formal_event_count
+ivl_scope_sequence_decl_formal_event_edge
+ivl_scope_sequence_decl_formal_event_expr
+ivl_scope_sequence_decl_formal_event_guard
+ivl_scope_sequence_decl_formal_event_named
 ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn
@@ -462,6 +491,11 @@ ivl_signal_file
 ivl_signal_forced_net
 ivl_signal_integer
 ivl_signal_interconnect_declared_shape
+ivl_signal_interconnect_leaf_position
+ivl_signal_interconnect_leaf_type
+ivl_signal_interconnect_leaf_typedef_alias
+ivl_signal_interconnect_leaf_typedef_aliases
+ivl_signal_interconnect_leaf_types
 ivl_signal_interconnect_packed_bounds
 ivl_signal_interconnect_packed_rank
 ivl_signal_is_interconnect
@@ -500,6 +534,7 @@ ivl_stmt_block_randsequence
 ivl_stmt_block_scope
 ivl_stmt_block_source_event_body
 ivl_stmt_block_source_wait_body
+ivl_stmt_block_vpi_source
 ivl_stmt_block_stmt
 ivl_stmt_break_kind
 ivl_stmt_call
@@ -542,6 +577,7 @@ ivl_stmt_lvals
 ivl_stmt_lwidth
 ivl_stmt_display_roles
 ivl_stmt_name
+ivl_stmt_nb_repeat_control
 ivl_stmt_needs_t0_trigger
 ivl_stmt_nevent
 ivl_stmt_opcode
@@ -581,6 +617,8 @@ ivl_stmt_wait_order_item_is_expr
 ivl_stmt_is_super_call
 ivl_stmt_is_immediate_assertion
 ivl_stmt_is_expect
+ivl_stmt_expect_label
+ivl_stmt_expect_action
 ivl_stmt_vif_method
 ivl_stmt_vif_methods
 
@@ -617,9 +655,15 @@ ivl_tchk_type
 ivl_type_base
 ivl_type_assoc_index
 ivl_type_element
+ivl_type_element_typedef_alias
+ivl_type_element_typedef_aliases
 ivl_type_enum
 ivl_type_is_chandle
+ivl_type_is_packed_array
 ivl_type_is_packed_vector
+ivl_type_packed_array_dimensions
+ivl_type_packed_array_lsb
+ivl_type_packed_array_msb
 ivl_type_is_shortreal
 ivl_type_is_tagged_union
 ivl_type_is_union
@@ -627,6 +671,7 @@ ivl_type_name
 ivl_type_packed_dimensions
 ivl_type_static_array_dim_msb
 ivl_type_static_array_dim_lsb
+ivl_type_static_array_declarator_root
 ivl_type_static_array_dimensions
 ivl_type_packed_lsb
 ivl_type_packed_msb

@@ -21,6 +21,7 @@
 # include "config.h"
 
 # include  <algorithm>
+# include  <initializer_list>
 # include  <cstdarg>
 # include  "compiler.h"
 # include  "pform.h"
@@ -457,6 +458,8 @@ static data_type_t*pform_pending_modport_tf_return_type = nullptr;
 static vector<pform_tf_port_t>*pform_pending_modport_tf_ports = nullptr;
 static Module::PClocking*pform_cur_clocking = 0;
 static LexicalScope*pform_cur_clocking_owner = nullptr;
+static bool pform_in_clocking_assertion_ = false;
+static vector<pair<perm_string, string> > pform_clocking_reference_errors_;
 static const Module::PClocking*sva_active_clocking_scope_ = nullptr;
 static bool pform_cur_clocking_is_global = false;
 static const char* pform_cur_clocking_name = nullptr;
@@ -573,6 +576,10 @@ static bool anonymous_program_items = false;
 static std::list<PGate*>* sva_checker_output_gates_ = nullptr;
 static Design* sva_checker_design_ = nullptr;
 static const std::map<perm_string,const PEEvent*>* sva_checker_event_actuals_ = nullptr;
+static const NetScope* sva_checker_event_actual_scope_ = nullptr;
+static const std::map<perm_string,const NetScope*>* sva_checker_event_actual_scopes_ = nullptr;
+static const std::map<const NetNet*,PExpr*>* sva_checker_input_actuals_ = nullptr;
+static const NetScope* sva_checker_input_actual_scope_ = nullptr;
 static bool sva_checker_sampling_failed_ = false;
 
 LexicalScope* pform_peek_scope(void)
@@ -1416,9 +1423,8 @@ PBlock* pform_pattern_finish_scope(const struct vlltype&loc,
       return block;
 }
 
-/*
- * Create a new identifier.
- */
+static bool sva_source_name_is_local_(perm_string name);
+
 PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
 {
       if (pform_clocking_let_template_
@@ -1430,27 +1436,11 @@ PEIdent* pform_new_ident(const struct vlltype&loc, const pform_name_t&name)
       }
       PEIdent*id = new PEIdent(name, loc.lexical_pos);
       FILE_NAME(id, loc);
-      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used in a
-         property declared inside that clocking block (unqualified name)
-         must have #1step sampling. */
-      if (pform_clocking_assertion_item_ && pform_cur_clocking
-	  && name.size() == 1 && name.front().index.empty()) {
-	    const perm_string&signal_name = name.front().name;
-	    if (std::find(pform_cur_clocking->signals.begin(),
-			  pform_cur_clocking->signals.end(),
-			  signal_name) != pform_cur_clocking->signals.end()
-		&& (pform_cur_clocking->signal_direction(signal_name) == NetNet::PINPUT
-		    || pform_cur_clocking->signal_direction(signal_name) == NetNet::PINOUT)
-		&& !pform_cur_clocking->input_skew_qualifies(signal_name)) {
-		  cerr << id->get_fileline() << ": error: clocking-block input `"
-		       << pform_cur_clocking->name << "." << signal_name
-		       << "' used in a concurrent assertion "
-		       << "must be sampled with #1step (IEEE 1800-2017/2023 "
-		       << "16.5.1)." << endl;
-		  error_count += 1;
-	    }
-      }
       pform_bind_clocking_let(loc, id);
+      if (pform_in_clocking_assertion_
+	  && !name.front().local_scope
+	  && !sva_source_name_is_local_(name.front().name))
+	    id->set_sva_clocking_scope(pform_cur_clocking);
       if (gn_system_verilog() && !id->is_clocking_value_ref())
 	    check_potential_imports(loc, name.front().name, false);
       return id;
@@ -3280,6 +3270,9 @@ void pform_module_set_ports(vector<Module::port_t*>*ports)
 			      wire = new PWire(name, 0,
 				       NetNet::IMPLICIT, NetNet::PINPUT, SR_BOTH);
 			      pform_put_wire_in_scope(name, wire);
+			      if (port->assertion_kind
+				  == Module::port_t::AssertionKind::NONE)
+				port->untyped_formal = true;
 			} else if (wire->get_port_type() == NetNet::NOT_A_PORT) {
 			      wire->set_port_type(NetNet::PINPUT);
 			}
@@ -3744,20 +3737,11 @@ struct pform_pkg_checker_candidate_t {
       PPackage*owner;
 };
 
-static bool pform_package_reexports_name_(PPackage*pkg, PPackage*imported,
-					  perm_string name)
-{
-      for (const PPackage::export_t&exp : pkg->exports) {
-	    if ((!exp.pkg || exp.pkg == imported)
-		&& (exp.name.nil() || exp.name == name))
-		  return true;
-      }
-      return false;
-}
-
 /* Collect the distinct checker declarations a package exports under NAME.
    Follow package imports only when the package's export list re-exports the
-   name, and deduplicate paths that reach the same declaration. */
+   name, and deduplicate paths that reach the same declaration. A wildcard
+   export only re-exports names actually imported by the package (26.6), so
+   pform_package_importable supplies the single imported declaration. */
 static void pform_collect_package_checkers_(PPackage*pkg, perm_string name,
 					    std::vector<pform_pkg_checker_candidate_t>&out,
 					    std::set<PPackage*>&visiting)
@@ -3791,14 +3775,6 @@ static void pform_collect_package_checkers_(PPackage*pkg, perm_string name,
       if (PPackage*decl = pform_package_importable(pkg, name)) {
 	    if (decl != pkg)
 		  pform_collect_package_checkers_(decl, name, out, visiting);
-      }
-
-      for (PPackage*imported : pkg->potential_imports) {
-	    if (!imported || imported == pkg)
-		  continue;
-	    if (!pform_package_reexports_name_(pkg, imported, name))
-		  continue;
-	    pform_collect_package_checkers_(imported, name, out, visiting);
       }
 
       visiting.erase(pkg);
@@ -5000,7 +4976,8 @@ static void pform_make_modgate(perm_string type,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
 			       const struct str_pair_t*strength = 0,
-			       Module*checker_decl = 0)
+			       Module*checker_decl = 0,
+			       unsigned lexical_pos = 0)
 {
       for (list<PExpr*>::iterator idx = wires->begin()
 		 ; idx != wires->end() ; ++idx) {
@@ -5010,6 +4987,7 @@ static void pform_make_modgate(perm_string type,
 
       PGModule*cur = new PGModule(type, name, wires);
       if (checker_decl) cur->set_bound_type(checker_decl);
+      cur->set_lexical_pos(lexical_pos);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -5052,7 +5030,8 @@ static void pform_make_modgate(perm_string type,
 			       std::list<named_pexpr_t>*attr,
 			       bool no_port_list,
 			       const struct str_pair_t*strength = 0,
-			       Module*checker_decl = 0)
+			       Module*checker_decl = 0,
+			       unsigned lexical_pos = 0)
 {
       unsigned npins = bind->size();
       named_pexpr_t *pins = new named_pexpr_t[npins];
@@ -5064,6 +5043,7 @@ static void pform_make_modgate(perm_string type,
 
       PGModule*cur = new PGModule(type, name, pins, npins);
       if (checker_decl) cur->set_bound_type(checker_decl);
+      cur->set_lexical_pos(lexical_pos);
       if (strength) {
 	    cur->strength0(strength->str0);
 	    cur->strength1(strength->str1);
@@ -5101,20 +5081,52 @@ static void pform_make_modgate(perm_string type,
 /* True when SCOPE owns an import of NAME that may be used as a declaration
    lookup: an explicit import, or a wildcard import that a genuine reference
    already realized and marked in wildcard_pin_used. */
+static bool pform_import_precedes_(
+      const LexicalScope::import_position_t&pos, const PGModule*use_at)
+{
+      if (!use_at)
+	    return true;
+      if (pos.lexical_pos && use_at->get_lexical_pos())
+	    return pos.lexical_pos <= use_at->get_lexical_pos();
+      if (pos.file.nil() || pos.file != use_at->get_file())
+	    return true;
+      return pos.line <= use_at->get_lineno();
+}
+
 static bool pform_scope_import_is_realized_(const LexicalScope*scope,
-						perm_string name)
+						perm_string name,
+						const PGModule*use_at = nullptr)
 {
       if (scope->explicit_imports.find(name) == scope->explicit_imports.end())
 	    return false;
+      auto epos = scope->explicit_import_positions.find(name);
+      if (epos != scope->explicit_import_positions.end()) {
+	    if (!pform_import_precedes_(epos->second, use_at))
+		  return false;
+	    return true;
+      }
       auto from = scope->explicit_imports_from.find(name);
       if (from == scope->explicit_imports_from.end())
 	    return scope->wildcard_pin_used.count(name) != 0;
+      bool late_source = false;
       for (PPackage*source_pkg : from->second) {
 	    if (std::find(scope->potential_imports.begin(),
 			  scope->potential_imports.end(), source_pkg)
-		== scope->potential_imports.end())
-		  return true;
+		!= scope->potential_imports.end()) {
+		  auto pos = scope->potential_import_positions.find(source_pkg);
+		  if (pos != scope->potential_import_positions.end()
+		      && !pform_import_precedes_(pos->second, use_at)) {
+			late_source = true;
+			continue;
+		  }
+		  if (use_at)
+			return true;
+		  continue;
+	    }
+	    return true;
       }
+      if (late_source)
+	    return false;
       return scope->wildcard_pin_used.count(name) != 0;
 }
 
@@ -5126,8 +5138,11 @@ static bool pform_scope_import_is_realized_(const LexicalScope*scope,
 static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 						const LexicalScope*scope,
 						perm_string type,
-						bool realize)
+						bool realize,
+						const PGModule*use_at = nullptr)
 {
+      bool local_declaration_shadows = false;
+      bool checker_shadowed = false;
       for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
 	    const std::map<perm_string,Module*>*nested_modules = nullptr;
 	    if (const Module*owner = dynamic_cast<const Module*>(cur))
@@ -5139,38 +5154,45 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 		  std::map<perm_string,Module*>::const_iterator nested
 			= nested_modules->find(type);
 		  if (nested != nested_modules->end()) {
-			if (nested->second->is_checker
-			    && generation_flag < GN_VER2017)
-			      return nullptr;
-			return nested->second;
+			if (!nested->second->is_checker || !checker_shadowed) {
+			      if (nested->second->is_checker
+				  && generation_flag < GN_VER2017)
+				return nullptr;
+			      return nested->second;
+			}
 		  }
       }
 
 	    if (const PPackage*pkg = dynamic_cast<const PPackage*>(cur)) {
 		  if (Module*checker = pform_find_package_checker(
 				const_cast<PPackage*>(pkg), type)) {
-			if (generation_flag < GN_VER2017)
-			      return nullptr;
-			return checker;
+			if (!checker_shadowed) {
+			      if (generation_flag < GN_VER2017)
+				return nullptr;
+			      return checker;
+			}
 		  }
 	    }
 
-	    bool local_blocks_imports = false;
 	    auto local_it = cur->local_symbols.find(type);
 	    if (local_it != cur->local_symbols.end()) {
 		  if (Module*local_mod = dynamic_cast<Module*>(local_it->second)) {
-			if (local_mod->is_checker && generation_flag < GN_VER2017)
-			      return nullptr;
-			return local_mod;
+			if (!local_mod->is_checker || !checker_shadowed) {
+			      if (local_mod->is_checker && generation_flag < GN_VER2017)
+				return nullptr;
+			      return local_mod;
+			}
+		  } else {
+			local_declaration_shadows = true;
+			checker_shadowed = true;
 		  }
-		  local_blocks_imports = true;
 	    }
 
-	    if (!local_blocks_imports) {
+	    if (!local_declaration_shadows) {
 		  bool explicit_handles_scope = false;
 		  auto explicit_it = cur->explicit_imports.find(type);
 		  if (explicit_it != cur->explicit_imports.end()
-		      && pform_scope_import_is_realized_(cur, type)) {
+		      && pform_scope_import_is_realized_(cur, type, use_at)) {
 			PPackage*decl = explicit_it->second;
 			Module*checker = pform_find_package_checker(decl, type);
 			if (!checker) {
@@ -5180,21 +5202,40 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 							   mods, owners))
 				checker = mods.front();
 			}
-			if (checker) {
+			if (checker && !checker_shadowed) {
 			      if (checker->is_checker && generation_flag < GN_VER2017)
 				return nullptr;
 			      return checker;
 			}
 			explicit_handles_scope = true;
+			checker_shadowed = true;
 		  }
 
-		  if (!explicit_handles_scope) {
+		  if (!explicit_handles_scope && !checker_shadowed) {
 			std::vector<Module*>mods;
 			std::vector<PPackage*>owners;
 			std::vector<PPackage*>sources;
+			std::vector<PPackage*>nonchecker_owners;
 			for (PPackage*import_pkg : cur->potential_imports) {
 			      if (!import_pkg)
 				continue;
+			      auto pos = cur->potential_import_positions.find(import_pkg);
+			      if (pos != cur->potential_import_positions.end()
+				  && !pform_import_precedes_(pos->second, use_at))
+				continue;
+			      if (PPackage*imported
+				  = pform_package_importable(import_pkg, type)) {
+				if (!pform_find_package_checker(imported, type)) {
+				      std::vector<Module*>cm;
+				      std::vector<PPackage*>co;
+				      if (pform_package_checker_candidates(imported, type,
+								   cm, co) == 0
+					  && std::find(nonchecker_owners.begin(),
+						       nonchecker_owners.end(), imported)
+					     == nonchecker_owners.end())
+					nonchecker_owners.push_back(imported);
+				}
+			      }
 			      std::vector<pform_pkg_checker_candidate_t>found;
 			      std::set<PPackage*>visiting;
 			      pform_collect_package_checkers_(import_pkg, type,
@@ -5213,18 +5254,26 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 				    }
 			      }
 			}
-			if (mods.size() > 1 && loc && realize) {
+			size_t total = mods.size() + nonchecker_owners.size();
+			if (total > 1 && !mods.empty() && loc && realize) {
+			      std::vector<PPackage*>all_owners = owners;
+			      all_owners.insert(all_owners.end(),
+						nonchecker_owners.begin(), nonchecker_owners.end());
 			      cerr << loc->get_fileline() << ": error: Ambiguous use of '"
 				   << type << "'. It is exported by both '"
-				   << owners.front()->pscope_name() << "' and by '"
-				   << owners.back()->pscope_name() << "'." << endl;
+				   << all_owners.front()->pscope_name() << "' and by '"
+				   << all_owners.back()->pscope_name() << "'." << endl;
 			      error_count += 1;
 			}
+			if (total > 1 && !mods.empty())
+			      return mods.front()->is_checker
+				    && generation_flag < GN_VER2017 ? nullptr
+				    : mods.front();
 			if (!mods.empty()) {
 			      if (mods.front()->is_checker
 				  && generation_flag < GN_VER2017)
 				return nullptr;
-			      if (realize && mods.size() == 1) {
+			      if (realize && total == 1) {
 				LexicalScope*mut = const_cast<LexicalScope*>(cur);
 				mut->explicit_imports[type] = owners.front();
 				mut->explicit_imports_from[type].insert(sources.front());
@@ -5232,14 +5281,21 @@ static Module* pform_find_visible_module_type_(const struct vlltype* loc,
 			      }
 			      return mods.front();
 			}
+			if (total > 0)
+			      checker_shadowed = true;
 		  }
 	    }
       }
 
       std::map<perm_string,Module*>::const_iterator module
 	    = pform_modules.find(type);
-      if (module != pform_modules.end())
+      if (module != pform_modules.end()) {
+	    if (module->second->is_checker && checker_shadowed)
+		  return nullptr;
 	    return module->second;
+      }
+      if (checker_shadowed)
+	    return nullptr;
       return pform_find_package_checker_by_type(type);
 }
 
@@ -5247,6 +5303,30 @@ Module* pform_find_visible_module_type_(const LexicalScope*scope,
 						       perm_string type)
 {
       return pform_find_visible_module_type_(nullptr, scope, type, false);
+}
+
+Module* pform_find_nested_module_type_(const LexicalScope*scope,
+						perm_string type)
+{
+      for (const LexicalScope*cur = scope; cur; cur = cur->parent_scope()) {
+	    const std::map<perm_string,Module*>*nested_modules = nullptr;
+	    if (const Module*owner = dynamic_cast<const Module*>(cur))
+		  nested_modules = &owner->nested_modules;
+	    else if (const PGenerate*generate = dynamic_cast<const PGenerate*>(cur))
+		  nested_modules = &generate->nested_modules;
+	    if (!nested_modules)
+		  continue;
+	    std::map<perm_string,Module*>::const_iterator nested
+		  = nested_modules->find(type);
+	    if (nested != nested_modules->end())
+		  return nested->second;
+	    auto local = cur->local_symbols.find(type);
+	    if (local != cur->local_symbols.end()) {
+		  if (Module*mod = dynamic_cast<Module*>(local->second))
+			return mod;
+	    }
+      }
+      return nullptr;
 }
 
 void pform_make_modgates(const struct vlltype&loc,
@@ -5384,7 +5464,7 @@ void pform_make_modgates(const struct vlltype&loc,
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms_by_name, cur.ranges,
 				     cur, attr, cur.no_port_list, strength,
-				     checker_decl);
+				     checker_decl, loc.lexical_pos);
 
 	    } else if (cur.parms) {
 
@@ -5398,14 +5478,14 @@ void pform_make_modgates(const struct vlltype&loc,
 		  pform_make_modgate(type, cur_name, overrides,
 				     cur.parms, cur.ranges,
 				     cur, attr, cur.no_port_list, strength,
-				     checker_decl);
+				     checker_decl, loc.lexical_pos);
 
 	    } else {
 		  list<PExpr*>*wires = new list<PExpr*>;
 		  pform_make_modgate(type, cur_name, overrides,
 				     wires, cur.ranges,
 				     cur, attr, cur.no_port_list, strength,
-				     checker_decl);
+				     checker_decl, loc.lexical_pos);
 	    }
       }
 
@@ -5471,6 +5551,14 @@ static Module* bind_find_or_load_module_(perm_string type)
 
       found = pform_modules.find(type);
       return found == pform_modules.end()? 0 : found->second;
+}
+
+static Module* bind_resolve_target_module_(perm_string type)
+{
+      Module*mod = nullptr;
+      if (config_resolve_bind_target(type, mod))
+	    return mod;
+      return bind_find_or_load_module_(type);
 }
 
 void pform_bind_directive(const struct vlltype&loc,
@@ -5744,7 +5832,7 @@ static void bind_resolve_absolute_path_(const LineInfo&li,
       ivl_assert(li, !path.empty());
       const name_component_t&root = path.front();
       Module*root_module = root.index.empty()
-	  ? bind_find_or_load_module_(root.name) : 0;
+	  ? bind_resolve_target_module_(root.name) : 0;
       if (!root_module || !root.index.empty()) {
 	    if (diagnose) {
 		  cerr << li.get_fileline() << ": error: bind target instance "
@@ -6040,7 +6128,7 @@ static void bind_collect_introduced_child_names_(
 		  }
 	    }
 	    if (targets.empty() && bind->target != "") {
-		  Module*found = bind_find_or_load_module_(bind->target);
+		  Module*found = bind_resolve_target_module_(bind->target);
 		  if (found)
 			targets.insert(found);
 	    }
@@ -6191,7 +6279,7 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 		  }
 
 		  if (target_mods.empty()) {
-			Module*match = bind_find_or_load_module_(bind->target);
+			Module*match = bind_resolve_target_module_(bind->target);
 			if (match) {
 			      // In the target-scope forms, the declared scope kind is
 			      // independently constrained to module or interface. Check
@@ -6273,25 +6361,29 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 	    auto bound_it = pform_modules.find(bind->type);
 	    Module*bound_definition = bound_it == pform_modules.end()
 		  ? nullptr : bound_it->second;
-	    bool bound_primitive
+	        bool bound_primitive
 		  = pform_primitives.find(bind->type) != pform_primitives.end();
-	    if (bound_primitive) {
+    bool primitive_reported = false;
+    vector<resolved_bind_target_t> target_entries;
+    for (bind_target_set_t::iterator target = target_mods.begin()
+	 ; target != target_mods.end() ; ++target) {
+	  Module*target_mod = *target;
+	  Module*target_checker
+		= bind_find_target_checker_(target_mod, bind->type);
+	  if (!target_checker && bound_primitive) {
+		if (!primitive_reported) {
 		  cerr << bind->li.get_fileline() << ": error: primitive '"
 		       << bind->type << "' is not a permitted bind "
 		       << "instantiation; expected a program, module, "
 		       << "interface, or checker instantiation." << endl;
 		  error_count += 1;
-		  bind_discard_filters_(inst_filter);
-		  continue;
-	    }
-	    vector<resolved_bind_target_t> target_entries;
-	    for (bind_target_set_t::iterator target = target_mods.begin()
-		 ; target != target_mods.end() ; ++target) {
-		  Module*target_mod = *target;
-		  Module*target_checker
-			= bind_find_target_checker_(target_mod, bind->type);
-		  Module*selected_definition = target_checker
-			? target_checker : bound_definition;
+		  primitive_reported = true;
+		}
+		bad_target = true;
+		continue;
+	  }
+	  Module*selected_definition = target_checker
+		? target_checker : bound_definition;
 		  if (target_scope_form && definition_target
 		      && ((selected_definition && selected_definition == target_mod)
 			  || (!selected_definition
@@ -6325,7 +6417,7 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 	    if (bad_target) {
 		  bind_discard_filters_(inst_filter);
 		  continue;
-	    }
+    }
 
 	      // A directive declared in a module or generated scope exists
 	      // once per elaborated occurrence of that declaration scope. Add a
@@ -8244,6 +8336,7 @@ static bool sva_clocking_has_assertion_decl_(perm_string name);
 void pform_set_clocking_assertion_item(bool active)
 {
       pform_clocking_assertion_item_ = active;
+      pform_in_clocking_assertion_ = active;
       if (!active) {
 	    pform_clocking_let_template_ = false;
 	    pform_clocking_let_formals_.clear();
@@ -8861,12 +8954,34 @@ static unsigned deferred_assertion_source_id_ = 0;
  * 1 = `$error', 2 = `$display'). Action markers then carry any original
  * positional action arguments; the VVP target evaluates those expressions
  * before queueing the report and snapshots their typed stack values. */
+static bool sva_immediate_assertion_label_(std::string&name,
+					   int&start_line, int&start_col,
+					   const char*&start_file,
+					   const struct vlltype&loc);
+
+/* IEEE 1800-2017/2023 39.3.2: a source range is optional. Keep it only
+ * when all four coordinates are positive, ordered and in one source file. */
+static void sva_normalize_assertion_range_(const char*start_file,
+					   const char*end_file,
+					   int&start_line, int&start_col,
+					   int&end_line, int&end_col)
+{
+      if (!start_file || !end_file || strcmp(start_file, end_file) != 0
+	  || start_line <= 0 || start_col <= 0
+	  || end_line <= 0 || end_col <= 0
+	  || start_line > end_line
+	  || (start_line == end_line && start_col > end_col))
+	    start_line = start_col = end_line = end_col = 0;
+}
+
 static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
 					    bool is_final,
 					    unsigned source_id,
 					    unsigned assertion_kind,
 					    unsigned result,
 					    unsigned kind,
+					    int start_line, int start_col,
+					    int end_line, int end_col,
 					    const std::vector<named_pexpr_t>*action_args = 0)
 {
       std::list<named_pexpr_t> args;
@@ -8898,6 +9013,16 @@ static Statement* deferred_enqueue_marker_(const struct vlltype&loc,
       kind_arg.parm = new PENumber(new verinum((uint64_t)kind, 32));
       FILE_NAME(kind_arg.parm, loc);
       args.push_back(kind_arg);
+
+      int range_coords[4] = { start_line, start_col, end_line, end_col };
+      for (int idx = 0 ; idx < 4 ; idx += 1) {
+	    unsigned coord = range_coords[idx] > 0
+		  ? (unsigned)range_coords[idx] : 0;
+	    named_pexpr_t coord_arg;
+	    coord_arg.parm = new PENumber(new verinum((uint64_t)coord, 32));
+	    FILE_NAME(coord_arg.parm, loc);
+	    args.push_back(coord_arg);
+      }
 
       if (action_args) {
 	    for (const named_pexpr_t&arg : *action_args)
@@ -8966,6 +9091,8 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 				    bool is_final,
 				    unsigned source_id,
 				    unsigned assertion_kind,
+				    int start_line, int start_col,
+				    int end_line, int end_col,
 				    const char*arm,
 				    Statement*&marker)
 {
@@ -8973,10 +9100,14 @@ static bool deferred_action_marker_(const struct vlltype&loc,
       if (source == 0) {
 	    if (default_error)
 		  marker = deferred_enqueue_marker_(loc, is_final,
-						   source_id, assertion_kind, 2, 1);
+						   source_id, assertion_kind, 2, 1,
+						   start_line, start_col,
+						   end_line, end_col);
 	    else
 		  marker = deferred_enqueue_marker_(loc, is_final, source_id,
-						    assertion_kind, 1, 0);
+						    assertion_kind, 1, 0,
+						    start_line, start_col,
+						    end_line, end_col);
 	    return true;
       }
 
@@ -8984,7 +9115,9 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 	    delete source;
 	    marker = deferred_enqueue_marker_(loc, is_final, source_id,
 					    assertion_kind,
-					    default_error ? 2 : 1, 0);
+					    default_error ? 2 : 1, 0,
+					    start_line, start_col,
+					    end_line, end_col);
 	    return true;
       }
 
@@ -9023,6 +9156,7 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 		  marker = deferred_enqueue_marker_(
 			loc, is_final, source_id, assertion_kind,
 			default_error ? 2 : 1, 1,
+			start_line, start_col, end_line, end_col,
 			&parms);
 		  delete source;
 		  return true;
@@ -9036,6 +9170,8 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 	    if (positional) {
 		  marker = deferred_enqueue_marker_(loc, is_final, source_id,
 					  assertion_kind, default_error ? 2 : 1, 2,
+					  start_line, start_col,
+					  end_line, end_col,
 					  &parms);
 		  delete source;
 		  return true;
@@ -9077,6 +9213,7 @@ static bool deferred_action_marker_(const struct vlltype&loc,
 }
 
 Statement* pform_make_deferred_assertion(const struct vlltype&loc,
+					 const struct vlltype&end_loc,
 					 PExpr*expr,
 					 Statement*pass_stmt,
 					 Statement*fail_stmt,
@@ -9087,10 +9224,21 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
       if (source_id == 0)
 	    source_id = ++deferred_assertion_source_id_;
 
+      std::string assertion_name;
+      int start_line = 0, start_col = 0;
+      const char*start_file = 0;
+      sva_immediate_assertion_label_(assertion_name, start_line, start_col,
+				     start_file, loc);
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
-				   source_id, assertion_kind, "pass",
-				   pass_marker)) {
+				   source_id, assertion_kind,
+				   start_line, start_col, end_line, end_col,
+				   "pass", pass_marker)) {
 	    delete expr;
 	    delete fail_stmt;
 	    return 0;
@@ -9098,8 +9246,9 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
 
       Statement*fail_marker = 0;
       if (!deferred_action_marker_(loc, fail_stmt, true, is_final,
-				   source_id, assertion_kind, "fail",
-				   fail_marker)) {
+				   source_id, assertion_kind,
+				   start_line, start_col, end_line, end_col,
+				   "fail", fail_marker)) {
 	    delete expr;
 	    delete pass_marker;
 	    return 0;
@@ -9116,6 +9265,7 @@ Statement* pform_make_deferred_assertion(const struct vlltype&loc,
 }
 
 Statement* pform_make_deferred_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr,
 				     Statement*pass_stmt,
 				     bool is_final)
@@ -9124,22 +9274,37 @@ Statement* pform_make_deferred_cover(const struct vlltype&loc,
       if (source_id == 0)
 	    source_id = ++deferred_assertion_source_id_;
 
+      std::string assertion_name;
+      int start_line = 0, start_col = 0;
+      const char*start_file = 0;
+      sva_immediate_assertion_label_(assertion_name, start_line, start_col,
+				     start_file, loc);
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+
       Statement*pass_marker = 0;
       if (!deferred_action_marker_(loc, pass_stmt, false, is_final,
-				   source_id, 2, "pass", pass_marker)) {
+				   source_id, 2,
+				   start_line, start_col, end_line, end_col,
+				   "pass", pass_marker)) {
 	    delete expr;
 	    return 0;
       }
 
       if (!pass_marker && !is_final)
-	    pass_marker = deferred_enqueue_marker_(loc, false, source_id, 2, 1, 0);
+	    pass_marker = deferred_enqueue_marker_(loc, false, source_id, 2, 1, 0,
+						  start_line, start_col,
+						  end_line, end_col);
 
       /* Keep failed evaluations in the deferred report queue too: when they
 	 mature they contribute an evaluated-but-unsucceeded count, while a
 	 flush discards them with passing reports. A false final cover replaces
 	 an earlier true pin from the same source assertion and process. */
 	Statement*false_marker = deferred_enqueue_marker_(
-	      loc, is_final, source_id, 2, 0, 0);
+	      loc, is_final, source_id, 2, 0, 0,
+	      start_line, start_col, end_line, end_col);
 
       PCondit*result = new PCondit(expr, pass_marker, false_marker);
       result->immediate_assertion();
@@ -9348,6 +9513,8 @@ void pform_start_clocking_block(const struct vlltype&loc,
       if (pform_cur_clocking) pform_cur_clocking = 0;
       pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
+      pform_in_clocking_assertion_ = false;
+      pform_clocking_reference_errors_.clear();
 
 	/* IEEE 1800-2017 14.14: global clocking declarations are not
 	   allowed in generate blocks. */
@@ -9410,11 +9577,16 @@ void pform_start_clocking_block(const struct vlltype&loc,
 	/* Record the declaration on its lexical owner for VPI (14.3, 37.46).
 	   `name' is the name as written, so an unnamed declaration is kept
 	   iterable without publishing its internal storage key. */
+      std::vector<PEEvent*> event_terms;
+      if (event) {
+	    for (PEEvent*term : event->event_expressions())
+		  if (term) event_terms.push_back(term);
+      }
       if (Module*mowner = dynamic_cast<Module*>(lexical_scope)) {
-	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    mowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = mowner;
       } else if (PGenerate*gowner = dynamic_cast<PGenerate*>(lexical_scope)) {
-	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, 0, 0});
+	    gowner->clocking_decls.push_back(clocking_decl_t{use_name, name != 0, {}, {}, {}, {}, {}, 0, 0, event_terms});
 	    pform_cur_clocking_owner = gowner;
       }
 
@@ -10809,6 +10981,14 @@ Statement* pform_make_randsequence(const struct vlltype&loc, perm_string start,
 void pform_end_clocking_block(const struct vlltype&loc)
 {
       (void)loc;
+      if (pform_cur_clocking) {
+	    for (const auto&ref : pform_clocking_reference_errors_) {
+		  if (pform_cur_clocking->has_input(ref.first)) continue;
+		  cerr << ref.second << endl;
+		  error_count += 1;
+	    }
+      }
+      pform_clocking_reference_errors_.clear();
       /* May be 0 if the block body had a parse error and was skipped */
       if (pform_cur_clocking && pform_cur_clocking_owner) {
 	    Module::PClocking*cb = pform_cur_clocking;
@@ -10871,11 +11051,16 @@ void pform_end_clocking_block(const struct vlltype&loc)
 		  decls.back().input_edge = in_edge;
 		  decls.back().output_edge = out_edge;
 		  decls.back().property_decls = cb->property_decl_names;
+		  decls.back().property_decl_formals = cb->property_decl_formals;
+		  decls.back().property_decl_formal_types =
+			cb->property_decl_formal_types;
+		  decls.back().sequence_decls = cb->sequence_decl_names;
 	    }
       }
       pform_cur_clocking_owner = nullptr;
       pform_set_clocking_assertion_item(false);
       pform_cur_clocking = 0;
+      pform_in_clocking_assertion_ = false;
       pform_cur_clocking_is_global = false;
 }
 
@@ -11217,6 +11402,10 @@ struct sva_param_prop_t {
 };
 static std::map<sva_scoped_name_t, sva_param_seq_t> sva_param_sequences;
 static std::map<sva_scoped_name_t, sva_param_prop_t> sva_param_properties;
+/* Ordinary property formal default expressions are shared with the
+   declaration metadata on LexicalScope and must survive module cleanup
+   through elaboration (IEEE 1800-2017 16.8/37.49, 2023 16.8/37.51). */
+static std::set<PExpr*> sva_retained_property_defaults;
 
 /* Sampled calls in a DECLARATION acquire their clock only when the named
    property/sequence is instantiated. They must not remain in the generic
@@ -11369,7 +11558,8 @@ PESvaActual::PESvaActual(syntax_t syntax, sva_property_t*payload,
 
 PESvaActual::PESvaActual(const PESvaActual&source, sva_property_t*payload)
 : syntax_(source.syntax_), payload_(payload), scope_(source.scope_),
-  uses_local_(source.uses_local_), local_names_(source.local_names_)
+  uses_local_(source.uses_local_), property_formal_(source.property_formal_),
+  local_names_(source.local_names_)
 {
       set_line(source);
 }
@@ -12863,8 +13053,8 @@ static bool sva_validate_sequence_local_visibility_(
 {
       for (size_t i = 0; i < steps.size(); ++i) {
 	    PEIdent*call = dynamic_cast<PEIdent*>(steps[i].expr);
-	    if (!call || call->is_clocking_value_ref() || call->path().package
-		|| call->path().name.size() != 1
+	    if (!call || call->is_clocking_value_ref() || call->sva_clocking_input()
+		|| call->path().package || call->path().name.size() != 1
 		|| !call->path().name.front().index.empty()) continue;
 	    perm_string name = call->path().name.front().name;
 	    std::map<perm_string,unsigned> child_locals;
@@ -12956,7 +13146,23 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 	     inherits this block's event; an explicit clock is legal only when the
 	     event expression is identical. Multiclock declarations are rejected
 	     even when their first event happens to match. */
-	  auto check_reference = [&](perm_string reference) {
+	  auto bad_reference = [&](perm_string reference, const char*reference_kind,
+				   bool may_be_clockvar) {
+		ostringstream msg;
+		msg << loc << ": error: named " << reference_kind << " `" << reference
+		    << "' instantiated in clocking block `" << pform_cur_clocking->name
+		    << "' shall be singly clocked by the block's identical event "
+		    << "(IEEE 1800-2017/2023 16.16(b)(3)).";
+		/* A later clockvar declaration can shadow an outer declaration. */
+		if (may_be_clockvar) {
+		      pform_clocking_reference_errors_.emplace_back(reference, msg.str());
+		      return true;
+		}
+		cerr << msg.str() << endl;
+		error_count += 1;
+		return false;
+	  };
+	  auto check_reference = [&](perm_string reference, bool may_be_clockvar) {
 		std::map<sva_scoped_name_t,sva_property_t*>::iterator declared =
 		      sva_resolve_(sva_module_properties, reference);
 		if (declared != sva_module_properties.end()) {
@@ -12972,15 +13178,8 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 			    || (target->mc_more && !target->mc_more->empty());
 		      if (multiclocked || (target->clk_evt
 			    && !sva_event_controls_identical_(target->clk_evt,
-							 pform_cur_clocking->event))) {
-			    cerr << loc << ": error: named " << reference_kind << " `"
-				 << reference << "' instantiated in clocking block `"
-				 << pform_cur_clocking->name
-				 << "' shall be singly clocked by the block's identical event "
-				 << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-			    error_count += 1;
-			    return false;
-		      }
+							 pform_cur_clocking->event)))
+			    return bad_reference(reference, reference_kind, may_be_clockvar);
 		      return true;
 		}
 		std::map<sva_scoped_name_t,sva_param_prop_t>::iterator parameterized =
@@ -12994,16 +13193,9 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 			    || (target->mc_more && !target->mc_more->empty());
 		      if (multiclocked || (target->clk_evt
 			   && !sva_event_controls_identical_(target->clk_evt,
-						 pform_cur_clocking->event))) {
-			    cerr << loc << ": error: named property `" << reference
-				 << "' instantiated in clocking block `"
-				 << pform_cur_clocking->name
-				 << "' shall be singly clocked by the block's identical event "
-				 << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-			    error_count += 1;
-			    return false;
-	      }
-	}
+						 pform_cur_clocking->event)))
+			    return bad_reference(reference, "property", may_be_clockvar);
+		}
 		std::map<sva_scoped_name_t,std::vector<sva_seq_step_t>*>::iterator plain =
 		      sva_resolve_(sva_module_sequences, reference);
 		if (plain != sva_module_sequences.end()
@@ -13022,15 +13214,8 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 				  || (body->mc_more && !body->mc_more->empty());
 			    if (multiclocked || (body->clk_evt
 						 && !sva_event_controls_identical_(body->clk_evt,
-								pform_cur_clocking->event))) {
-				  cerr << loc << ": error: named sequence `" << reference
-				       << "' instantiated in clocking block `"
-				       << pform_cur_clocking->name
-				       << "' shall be singly clocked by the block's identical event "
-				       << "(IEEE 1800-2017/2023 16.16(b)(3))." << endl;
-				  error_count += 1;
-				  return false;
-			    }
+								pform_cur_clocking->event)))
+				  return bad_reference(reference, "sequence", may_be_clockvar);
 		      }
 		}
 		return true;
@@ -13040,14 +13225,16 @@ static bool sva_prepare_clocking_declaration_(const struct vlltype&loc,
 		for (const sva_seq_step_t&step : *chain) {
 		      if (step.expr && step.expr->is_clocking_value_ref()) continue;
 		      if (PEIdent*id = dynamic_cast<PEIdent*>(step.expr)) {
-			    if (!id->path().package && id->path().name.size() == 1
+			    if (!id->sva_clocking_input() && !id->path().package
+				&& id->path().name.size() == 1
 				&& id->path().name.front().index.empty()
-				&& !check_reference(id->path().name.front().name))
+				&& !check_reference(id->path().name.front().name,
+						    id->sva_clocking_scope() != nullptr))
 				  return false;
 		      } else if (PECallFunction*call =
 				 dynamic_cast<PECallFunction*>(step.expr)) {
 			    if (!call->path().package && call->path().name.size() == 1
-				&& !check_reference(call->path().name.front().name))
+				&& !check_reference(call->path().name.front().name, false))
 				  return false;
 		      }
 		}
@@ -13183,7 +13370,7 @@ static void sva_rec_expr_(const PExpr*e, long w, bool exact, int neg,
       if (!e || e->is_clocking_value_ref()) return;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(e)) {
 	    const pform_name_t&path = id->path().name;
-	    if (!id->path().package && path.size() == 1
+	    if (!id->sva_clocking_input() && !id->path().package && path.size() == 1
 		&& path.front().index.empty())
 		  out.push_back({e, path.front().name, w, exact, neg, whole});
 	    return;
@@ -14454,12 +14641,18 @@ void pform_sva_declare_property(const struct vlltype&loc, const char*name,
 	/* The declaration is scope-owned for VPI (37.49/37.51); the
 	   template does not survive to elaboration. A property declared
 	   inside a clocking block stays in that block's namespace. */
-      if (pform_cur_clocking && pform_cur_clocking_owner)
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope) {
+	    pform_cur_clocking->property_decl_formals.push_back(
+		  std::vector<perm_string>());
+	    pform_cur_clocking->property_decl_formal_types.push_back(
+		  std::vector<sva_property_formal_type_t>());
+      } else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
 	    lexical_scope->property_decl_formals.push_back(
 		  std::vector<perm_string>());
+	    lexical_scope->property_decl_formal_types.push_back(
+		  std::vector<sva_property_formal_type_t>());
       }
 }
 
@@ -14533,6 +14726,7 @@ void pform_sva_declare_sequence(const struct vlltype&loc, const char*name,
 		      pform_sva_destroy_property(body);
 		      return;
 		}
+		pform_cur_clocking->sequence_decl_names.push_back(use_name);
 		sva_declare_property_sequence_(loc, key, body);
 		sva_module_sequence_locals[key] = declared_locals;
 	  } else {
@@ -14595,7 +14789,9 @@ void pform_sva_declare_sequence_spec(const struct vlltype&loc,
 	/* Preserve the legacy splice representation whenever no property-shaped
 	   context exists.  This keeps every old unclocked named sequence on the
 	   exact same lowering path. */
-      if (!pform_cur_clocking)
+      if (pform_cur_clocking)
+		pform_cur_clocking->sequence_decl_names.push_back(use_name);
+      else
 		pform_peek_scope()->add_sva_sequence_decl(use_name);
       bool plain = body->seq && !body->tree && !body->clk_evt
 		 && !body->seq_clk_evt && !body->mc_prefix
@@ -14784,14 +14980,30 @@ void pform_sva_declare_property_p(const struct vlltype&loc, const char*name,
       }
       sva_param_properties[key] = rec;
       sva_rec_note_decl_(loc, use_name, negs);
-      if (pform_cur_clocking && pform_cur_clocking_owner)
+      std::vector<perm_string> formal_names;
+      std::vector<sva_property_formal_type_t> formal_types;
+      for (const sva_property_formal_t&formal : rec.formals) {
+	    formal_names.push_back(formal.name);
+	    sva_property_formal_type_t ft;
+	    ft.type = formal.type;
+	    ft.kind = formal.formal_type == sva_property_formal_t::DATA_TYPE ? 1
+		  : formal.formal_type == sva_property_formal_t::PROPERTY ? 2
+		  : formal.formal_type == sva_property_formal_t::SEQUENCE ? 3
+		  : formal.formal_type == sva_property_formal_t::EVENT ? 4 : 0;
+	    if (formal.default_expr) {
+		  ft.default_expr = formal.default_expr;
+		  sva_retained_property_defaults.insert(formal.default_expr);
+	    }
+	    formal_types.push_back(ft);
+      }
+      if (pform_cur_clocking && pform_cur_clocking_owner) {
 	    pform_cur_clocking->property_decl_names.push_back(use_name);
-      else if (lexical_scope) {
+	    pform_cur_clocking->property_decl_formals.push_back(formal_names);
+	    pform_cur_clocking->property_decl_formal_types.push_back(formal_types);
+      } else if (lexical_scope) {
 	    lexical_scope->property_decl_names.push_back(use_name);
-	    std::vector<perm_string> formal_names;
-	    for (const sva_property_formal_t&formal : rec.formals)
-		  formal_names.push_back(formal.name);
 	    lexical_scope->property_decl_formals.push_back(formal_names);
+	    lexical_scope->property_decl_formal_types.push_back(formal_types);
       }
       delete formals;
 }
@@ -14835,7 +15047,9 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
     pform_sva_destroy_sequence(steps);
     return;
   }
-      if (!pform_cur_clocking) {
+      if (pform_cur_clocking)
+	    pform_cur_clocking->sequence_decl_names.push_back(use_name);
+      else {
 	    std::vector<perm_string> formal_names;
 	    std::vector<sva_sequence_formal_type_t> formal_types;
 	    if (formals)
@@ -14843,6 +15057,7 @@ void pform_sva_declare_sequence_p(const struct vlltype&loc, const char*name,
 			formal_names.push_back(formal.name);
 			sva_sequence_formal_type_t ft;
 			ft.type = formal.type;
+			ft.default_expr = formal.default_expr;
 			ft.kind = formal.sequence_type ? 2
 				: formal.event_type ? 3 : formal.type ? 1 : 0;
 			ft.local_input = formal.local_input;
@@ -14948,7 +15163,9 @@ void pform_sva_module_done(void)
 		sva_param_properties.begin() ; it != sva_param_properties.end() ; ) {
 	    if (it->first.package || it->first.unit) { ++it; continue; }
 	    for (sva_property_formal_t&formal : it->second.formals)
-		  delete formal.default_expr;
+		  if (formal.default_expr
+		      && !sva_retained_property_defaults.count(formal.default_expr))
+			delete formal.default_expr;
 	    pform_sva_destroy_property(it->second.body);
 	    sva_param_properties.erase(it++);
 	  }
@@ -15409,10 +15626,13 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    return copy.release();
       }
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    bool clockvar = id->sva_clocking_input() != nullptr;
 	    /* A dotted formal reference such as `x.triggered' is represented as
 	       one PEIdent path, not as PEMemberAccess. Substitute the formal base
-	       first, then preserve the member suffix as member-access nodes. */
-	    if (subst && !let_free_name && !id->bound_let()
+	       first, then preserve the member suffix as member-access nodes.
+	       Keep a clockvar actual and its suffix in one path so the sampler
+	       can resolve the alias. */
+	    if (subst && !clockvar && !let_free_name && !id->bound_let()
 		&& !id->path().lookup_scope && !id->path().sva_lookup_scope
 		&& !id->path().package && id->path().name.size() > 1) {
 		  const name_component_t&base = id->path().name.front();
@@ -15421,9 +15641,23 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		  if (it != subst->end() && base.index.empty()) {
 			PExpr*value = sva_clone_actual_argument_(it->second, nullptr);
 			if (!value) return nullptr;
+			PEIdent*actual_id = dynamic_cast<PEIdent*>(value);
+			const bool clockvar_actual =
+			      actual_id && actual_id->sva_clocking_input();
 			for (pform_name_t::const_iterator comp =
 			       ++id->path().name.begin();
 			     comp != id->path().name.end(); ++comp) {
+			      if (clockvar_actual) {
+				    name_component_t member;
+				    if (!sva_clone_name_component_(*comp, subst, false, member)) {
+					  delete value;
+					  return nullptr;
+				    }
+				    actual_id->append_name(member.name);
+				    for (const index_component_t&index : member.index)
+					  actual_id->append_index(index);
+				    continue;
+			      }
 			      if (!comp->index.empty()) { delete value; return nullptr; }
 			      PEMemberAccess*member = new PEMemberAccess(value, comp->name);
 			      sva_copy_actual_scope_(value, member);
@@ -15433,7 +15667,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 			return value;
 		  }
 	    }
-	    if (subst && !let_free_name && !id->bound_let()
+	    if (subst && !clockvar && !let_free_name && !id->bound_let()
 		&& !id->path().lookup_scope && !id->path().sva_lookup_scope
 		&& !id->path().package && id->path().name.size() == 1) {
 		  const name_component_t&component = id->path().name.front();
@@ -15492,7 +15726,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    PLet*let = id->bound_let();
 	    if (!let && !let_free_name)
 		  let = sva_template_let_(id->path(), id->lexical_pos());
-	    pform_name_t qualifier = let ? pform_name_t()
+	    pform_name_t qualifier = (let || clockvar) ? pform_name_t()
 		  : sva_clone_qualifier_(id->path().name, false, package);
 	    bool qualify = !qualifier.empty();
 	    if (qualify) {
@@ -15519,6 +15753,7 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    PEIdent*cp = package
 		  ? new PEIdent(package, path, id->lexical_pos())
 		  : new PEIdent(path, id->lexical_pos());
+	    cp->set_sva_clocking_scope(id->sva_clocking_scope());
 	    if (id->leading_type_args()) {
 		  parmvalue_t*type_args = sva_clone_parmvalue_(
 			id->leading_type_args(), subst);
@@ -15777,6 +16012,10 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		  if (!type_args) { delete cp; return nullptr; }
 		  cp->set_leading_type_args(type_args);
 	    }
+	    if (cf->sampled_global_clock())
+		  cp->set_sampled_global_clock();
+	    if (cf->sampled_explicit_clock())
+		  cp->set_sampled_explicit_clock();
 	    std::vector<PExpr*> with;
 	    for (PExpr*source : cf->with_constraints()) {
 		  PExpr*item = sva_clone_subst_(source, subst);
@@ -16108,6 +16347,13 @@ static void sva_actual_assertion_local_names_(const sva_property_t*payload,
 	    if (sva_actual_refs_name_(payload, name)
 		&& std::find(out.begin(), out.end(), name) == out.end())
 		  out.push_back(name);
+}
+
+static bool sva_source_name_is_local_(perm_string name)
+{
+      return sva_local_decl_types_.count(name)
+	  || sva_local_formal_names_.count(name)
+	  || sva_decl_formal_names_.count(name);
 }
 
 static std::vector<perm_string> sva_current_local_decl_names_()
@@ -16810,6 +17056,9 @@ static int sva_match_item_sorry_(const struct vlltype&loc,
    than the later procedural/default-clock binder. */
 static void sampled_pending_drop_(const PECallFunction*cf);
 
+struct pform_procedural_sampling_context_t;
+static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ = nullptr;
+
 /* Describe the narrow whole-array shapes the assertion sampler can lower
    element-wise.  Keep this query separate from the old numeric expansion:
    an unpacked bound such as [N] may name an overridable module parameter,
@@ -16818,6 +17067,7 @@ struct sva_uarray_operand_t {
       PEIdent*id = nullptr;
       PECallFunction*outer = nullptr;
       PWire*wire = nullptr;
+      std::shared_ptr<PEIdent> clockvar_backing;
 };
 
 static PWire* sva_operand_wire_(const PEIdent*id)
@@ -16863,8 +17113,37 @@ static bool sva_uarray_operand_(PExpr*e, sva_uarray_operand_t&out)
 	  || !out.id->path().name.front().index.empty())
 	    return false;
 
-      out.wire = sva_operand_wire_(out.id);
-      return out.wire && out.wire->unpacked_indices().size() == 1;
+      perm_string name = out.id->path().name.front().name;
+      const PEIdent*backing = nullptr;
+      if (const Module::PClocking*cb = out.id->sva_clocking_input()) {
+	    /* Leave invalid skews and procedural clock checks to the normal
+	       sampler. For a valid local array, sample the design signal's
+	       words in the Preponed region. */
+	    if (!cb->input_uses_1step(name) || pform_procedural_sampling_context_)
+		  return false;
+	    backing = out.id;
+	    auto alias = cb->decl_assigns.find(name);
+	    if (alias != cb->decl_assigns.end()) {
+		  backing = dynamic_cast<const PEIdent*>(alias->second);
+		  if (!backing || backing->path().package
+		      || backing->path().name.size() != 1
+		      || !backing->path().name.front().index.empty())
+			return false;
+		  name = backing->path().name.front().name;
+	    }
+      }
+      if (backing)
+	    out.wire = pform_get_wire_in_scope(name);
+      else
+	    out.wire = sva_operand_wire_(out.id);
+      if (!out.wire || out.wire->unpacked_indices().size() != 1)
+	    return false;
+      if (backing) {
+	    out.clockvar_backing = std::make_shared<PEIdent>(name, backing->lexical_pos());
+	    out.clockvar_backing->set_line(*out.id);
+	    out.id = out.clockvar_backing.get();
+      }
+      return true;
 }
 
 static bool sva_uarray_bound_is_overridable_(const sva_uarray_operand_t&op)
@@ -17004,7 +17283,87 @@ struct pform_procedural_sampling_context_t {
       std::string error;
 };
 
-static pform_procedural_sampling_context_t* pform_procedural_sampling_context_ = nullptr;
+/* Global past is evaluated in the reader using independently sampled leaves
+   (16.5.1). A source expression may itself contain sampled select indices. */
+enum class global_past_mode { history, source, current };
+struct global_past_context_t {
+      const struct vlltype&loc;
+      LexicalScope*reader_scope;
+      unsigned inst;
+      unsigned&index;
+      std::vector<Statement*>&init;
+      std::vector<Statement*>&capture;
+      global_past_mode mode;
+};
+static global_past_context_t* global_past_context_ = nullptr;
+
+static bool pform_ident_is_automatic_(LexicalScope*, const PEIdent*);
+
+static PECallFunction* global_past_call_(const char*name, const LineInfo&loc,
+					std::initializer_list<PExpr*>operands)
+{
+      std::list<named_pexpr_t> args;
+      for (PExpr*operand : operands) {
+	    named_pexpr_t arg;
+	    arg.parm = operand;
+	    args.push_back(arg);
+      }
+      auto*call = new PECallFunction(lex_strings.make(name), args);
+      call->set_line(loc);
+      return call;
+}
+
+static PExpr* global_past_leaf_(PExpr*leaf, PExpr*source)
+{
+      if (!source) return nullptr;
+      global_past_context_t&ctx = *global_past_context_;
+      PExpr*type = sva_clone_expr_(leaf);
+      PExpr*initial = sva_clone_expr_(leaf);
+      if (!type || !initial) {
+	    delete type;
+	    delete initial;
+	    delete source;
+	    return nullptr;
+      }
+      perm_string key = sva_make_reg_(ctx.loc, ctx.inst, "gclk_leaf",
+				     ctx.index++, false, false, nullptr, false);
+      auto make_task = [&](const char*name, PExpr*value) {
+	    std::list<named_pexpr_t> args(2);
+	    args.front().parm = sva_id_(ctx.loc, key);
+	    args.back().parm = value;
+	    auto*task = new PCallTask(lex_strings.make(name), args);
+	    task->set_line(*leaf);
+	    return task;
+      };
+      ctx.init.push_back(make_task("$ivl_global_past_seed",
+	    global_past_call_("$ivl_global_past_default", *leaf, {initial})));
+      ctx.capture.push_back(make_task("$ivl_global_past_capture", source));
+      return global_past_call_("$ivl_global_past_read", *leaf,
+			       {type, sva_id_(ctx.loc, key)});
+}
+
+static bool global_past_sequence_matched_(const pform_scoped_name_t&path)
+{
+      if (path.package || path.name.size() != 2
+	  || path.name.back().name != perm_string::literal("matched"))
+	    return false;
+      perm_string name = path.name.front().name;
+      for (LexicalScope*scope = global_past_context_->reader_scope;
+	   dynamic_cast<PBlock*>(scope) || dynamic_cast<PTaskFunc*>(scope);
+	   scope = scope->parent_scope())
+	    if (sva_scope_declares_name_(scope, name)) return false;
+      return sva_in_scope_(sva_module_sequences, name)
+	  || sva_in_scope_(sva_param_sequences, name)
+	  || sva_in_scope_(sva_property_shaped_sequences, name);
+}
+
+static void global_past_matched_error_(const LineInfo&loc)
+{
+      cerr << loc.get_fileline() << ": error: sequence matched is not allowed "
+	   << "in a past sampled value function (IEEE 1800-2017/2023 16.9.3)."
+	   << endl;
+      error_count += 1;
+}
 
 /* The variables used in the event control of the checker always_ff
    procedure being lowered (17.5): they are read live, not sampled. */
@@ -17155,7 +17514,9 @@ static PExpr* sva_preserve_uarray_operand_(
 	    arg.name = src[k].name;
 	    arg.parm = nullptr;
 	    if (src[k].parm) {
-		  if (k == 0 || k == 1)
+		  if (k == 0)
+			arg.parm = sva_clone_expr_(op.id);
+		  else if (k == 1)
 			arg.parm = sva_clone_expr_(src[k].parm);
 		  else
 			arg.parm = sva_wrap_preponed_(src[k].parm, sampled,
@@ -17280,18 +17641,38 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	}
 
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    if (global_past_context_) {
+		  global_past_context_t&ctx = *global_past_context_;
+		  if (global_past_sequence_matched_(id->path())) {
+			global_past_matched_error_(*id);
+			return nullptr;
+		  }
+		  if (pform_ident_is_automatic_(ctx.reader_scope, id)) {
+			if (ctx.mode == global_past_mode::source) return nullptr;
+			return sva_clone_expr_(id);
+		  }
+		  if (ctx.mode == global_past_mode::history
+		      && !pform_sva_ident_base_is_constant_(id)) {
+			ctx.mode = global_past_mode::source;
+			PExpr*source = sva_wrap_preponed_(id, sampled, live_operands,
+							unsampled_locals);
+			ctx.mode = global_past_mode::history;
+			return global_past_leaf_(id, source);
+		  }
+	    }
 	    NetScope*lookup = id->path().lookup_scope;
 	    const Module*source_module = lookup
 		  ? sva_scope_module_(sva_net_lexical_scope_(lookup))
 		  : (pform_cur_module.empty() ? nullptr : pform_cur_module.front());
+	    const Module::PClocking*source_cb = id->sva_clocking_input();
 	      /* IEEE 1800-2017/2023 16.5.1: a clocking-block input used
 		as a concurrent-assertion operand must itself have #1step
-		sampling. Numeric input skews (including #0) cannot be
+		sampling. Other skews (including #0) cannot be
 		reinterpreted as the assertion's Preponed sample. */
 	      /* The same rule for `inst.cb.sig', a clocking block of an
 		 interface instance named hierarchically: sample the raw
 		 `inst.sig' with the #1step Preponed mechanism. */
-	    if (!id->path().package && id->path().name.size() >= 3
+	    if (!source_cb && !id->path().package && id->path().name.size() >= 3
 		&& source_module && !pform_procedural_sampling_context_) {
 		  const pform_name_t&path = id->path().name;
 		  pform_name_t::const_iterator cb_name = path.begin(); ++cb_name;
@@ -17341,15 +17722,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			}
 		  }
 	    }
-	    if (!id->path().package && id->path().name.size() >= 2
-		&& source_module) {
+	    if (source_cb || (!id->path().package && id->path().name.size() >= 2
+			      && source_module)) {
 		  const pform_name_t&path = id->path().name;
-		  std::map<perm_string,Module::PClocking*>::const_iterator cb_it =
-			source_module->clocking_blocks.find(path.front().name);
-		  if (cb_it != source_module->clocking_blocks.end()) {
-			const Module::PClocking*cb = cb_it->second;
-			pform_name_t::const_iterator signal = path.begin();
+		  const Module::PClocking*cb = source_cb;
+		  pform_name_t::const_iterator signal = path.begin();
+		  if (!cb) {
+			auto cb_it = source_module->clocking_blocks.find(path.front().name);
+			if (cb_it != source_module->clocking_blocks.end()) cb = cb_it->second;
 			++signal;
+		  }
+		  if (cb) {
 			bool clocking_input =
 			      std::find(cb->signals.begin(), cb->signals.end(),
 					signal->name) != cb->signals.end()
@@ -17435,13 +17818,15 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 					  raw_copy = sva_clone_expr_(raw_source);
 				    }
 				    if (!raw_copy) return nullptr;
-				    if (after_signal != path.end()) {
-					  delete raw_copy;
-					  return nullptr;
-				    }
-				    for (const index_component_t&index : signal->index) {
-					  raw_copy = sva_clone_postselect_(raw_copy, index, id, nullptr);
-					  if (!raw_copy) return nullptr;
+				    for (auto component = signal; component != path.end(); ++component) {
+					  if (component != signal) {
+						raw_copy = new PEMemberAccess(raw_copy, component->name);
+						raw_copy->set_line(*id);
+					  }
+					  for (const index_component_t&index : component->index) {
+						raw_copy = sva_clone_postselect_(raw_copy, index, id, nullptr);
+						if (!raw_copy) return nullptr;
+					  }
 				    }
 				    PExpr*sampled_raw = sva_wrap_preponed_(raw_copy,
 					  sampled, live_operands, unsampled_locals);
@@ -17520,7 +17905,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 is subtler: retain the constant base and sample only expressions
 		 inside its selects. Sampling the aggregate parameter is both
 		 meaningless and illegal for an unpacked array. */
-	    if (pform_sva_ident_base_is_constant_(id) || checker_free_name_(id)) {
+	    if (pform_sva_ident_base_is_constant_(id)
+		|| (!global_past_context_ && checker_free_name_(id))) {
 		  pform_name_t path = id->path().name;
 		  if (!sva_wrap_name_indices_(id->path().name, path, sampled,
 					      live_operands, unsampled_locals))
@@ -17563,7 +17949,8 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 carries a select; elaboration lowers a select as the select
 		 of the sampled whole signal. A package- or hierarchy-
 		 qualified name stays a live read. */
-	    if ((!lookup && id->path().package) || id->path().name.empty()) {
+	    if ((!lookup && id->path().package && !global_past_context_)
+		|| id->path().name.empty()) {
 		  live_operands += 1;
 		  return cp;
 	    }
@@ -17596,10 +17983,20 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    a0.parm = cp;
 	    parms.push_back(a0);
 	    PECallFunction*smp = new PECallFunction(
-		  lex_strings.make("$ivl_clocking_sample"), parms);
+		  lex_strings.make(!global_past_context_ ? "$ivl_clocking_sample"
+		    : global_past_context_->mode == global_past_mode::current
+		    ? "$ivl_global_past_current" : "$ivl_global_past_source"), parms);
 	    smp->set_line(*e);
 	    sva_note_sampled_name_(sampled, std::move(key), id, std::move(base));
 	    return smp;
+      }
+      if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
+	    PExpr*base = sva_wrap_preponed_(member->base(), sampled,
+					    live_operands, unsampled_locals);
+	    if (!base) return nullptr;
+	    PEMemberAccess*copy = new PEMemberAccess(base, member->member_name());
+	    copy->set_line(*e);
+	    return copy;
       }
 	/* Local substitution can leave a part-select on a non-identifier base,
 	   for example `$past(value)[3:0]'. */
@@ -17863,6 +18260,53 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	   history captures preponed values too, which is what 16.9.3
 	   requires. */
       if (PECallFunction*cf = dynamic_cast<PECallFunction*>(e)) {
+	    if (global_past_context_) {
+		  bool is_let = false;
+		  std::unique_ptr<PExpr>expanded(sva_expand_sampled_let_(cf, is_let));
+		  if (is_let) {
+			static unsigned depth = 0;
+			if (!expanded || depth == 64) return nullptr;
+			++depth;
+			PExpr*result = sva_wrap_preponed_(expanded.get(), sampled,
+							live_operands, unsampled_locals);
+			--depth;
+			return result;
+		  }
+		  if (global_past_sequence_matched_(cf->path())) {
+			global_past_matched_error_(*cf);
+			return nullptr;
+		  }
+		  /* The call spelling of the event's triggered method. Resolve
+		     its event type in elaboration, as for the property spelling.
+		     Keep ordinary event-array indices in the Preponed sample. */
+		  if (!cf->receiver_expr() && cf->path().size() > 1
+		      && cf->get_parms().empty()
+		      && cf->path().back().name == perm_string::literal("triggered")) {
+			global_past_context_t&ctx = *global_past_context_;
+			const auto mode = ctx.mode;
+			if (mode == global_past_mode::history)
+			      ctx.mode = global_past_mode::source;
+			pform_name_t path = cf->path().name;
+			const bool ok = sva_wrap_name_indices_(cf->path().name, path,
+			      sampled, live_operands, unsampled_locals);
+			ctx.mode = mode;
+			if (!ok) return nullptr;
+			const std::list<named_pexpr_t> args;
+			auto*copy = cf->path().package
+			      ? new PECallFunction(cf->path().package, path, args)
+			      : new PECallFunction(path, args);
+			copy->set_line(*cf);
+			copy->set_lexical_pos(cf->lexical_pos());
+			copy->set_lookup_scope(cf->path().lookup_scope);
+			copy->set_sva_lookup_scope(cf->path().sva_lookup_scope);
+			if (mode == global_past_mode::current)
+			      return copy;
+			PExpr*source = global_past_call_("$ivl_global_past_source",
+						       *cf, {copy});
+			return mode == global_past_mode::source
+			      ? source : global_past_leaf_(cf, source);
+		  }
+	    }
 	      /* A whole fixed unpacked array is not a scalar function
 		 argument, but $stable/$changed are well-defined over its value.
 		 Lower to per-element sampled functions: all words must be
@@ -18092,11 +18536,46 @@ PExpr* pform_sva_property_actual_arg(const struct vlltype&loc,
 				     sva_property_t*prop)
 {
       if (!prop) return nullptr;
-      const bool sequence_syntax = prop->op_type == 0
+      bool sequence_syntax = prop->op_type == 0
 	    && !prop->pa && !prop->pb && !prop->antecedent && !prop->ante_tree
 	    && !prop->forbidden_consequent
 	    && prop->strength == 0 && !prop->explicit_sequence_strength
 	    && !prop->grouped_property_operator;
+      if (prop->property_operator)
+	    sequence_syntax = false;
+      else if (prop->sequence_operator)
+	    sequence_syntax = true;
+	/* `'(' event_control seq ##N @(c2) tail ')' lowers with the leading
+	   clock in seq_clk_evt and the first clock-flow segment in mc_more.
+	   Normalize that to the ordinary multiclocked shape before assertion
+	   lowering, so the inline actual keeps its own leading clock. */
+      if (prop->op_type == 0 && prop->seq_clk_evt && prop->seq
+	  && prop->mc_more && !prop->mc_more->empty()
+	  && !prop->mc_prefix && !prop->clk_evt
+	  && !prop->antecedent && !prop->ante_tree
+	  && prop->mc_boundary == -1 && !prop->tree) {
+	    sva_mc_seg_t first = prop->mc_more->front();
+	    prop->mc_more->erase(prop->mc_more->begin());
+	    prop->clk_evt = prop->seq_clk_evt;
+	    prop->seq_clk_evt = first.clk_evt;
+	    prop->mc_prefix = prop->seq;
+	    prop->seq = first.chain;
+	    prop->mc_boundary = first.boundary;
+      } else if (prop->op_type == 0 && prop->clk_evt && prop->seq_clk_evt
+	  && prop->seq && prop->mc_more && !prop->mc_more->empty()
+	  && !prop->mc_prefix && !prop->antecedent && !prop->ante_tree
+	  && prop->mc_boundary == -1 && !prop->tree) {
+	/* 16.13.3: an inner leading clock overrides an enclosing leading
+	   clock on a parenthesized sequence actual. */
+	    sva_destroy_sequence_clock_(prop->clk_evt);
+	    sva_mc_seg_t first = prop->mc_more->front();
+	    prop->mc_more->erase(prop->mc_more->begin());
+	    prop->clk_evt = prop->seq_clk_evt;
+	    prop->seq_clk_evt = first.clk_evt;
+	    prop->mc_prefix = prop->seq;
+	    prop->seq = first.chain;
+	    prop->mc_boundary = first.boundary;
+      }
       auto*actual = new PESvaActual(sequence_syntax ? PESvaActual::SEQUENCE
 						     : PESvaActual::PROPERTY,
 				    prop, lexical_scope);
@@ -19828,6 +20307,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				   std::vector<Statement*>&init,
 				   bool cur_live = false,
 				   long reactive_past_offset = 0);
+static void sva_bind_deferred_global_sampled_call_(
+				   const struct vlltype&loc, PECallFunction*cf);
 
 static PECallFunction* sva_uarray_query_(const struct vlltype&loc,
 					 const char*name, PEIdent*array)
@@ -20306,7 +20787,41 @@ static PExpr* sva_kill_generation_current_(const struct vlltype&loc,
 static perm_string sva_active_assertion_label_;
 /* Parser label for the assertion statement currently being reduced. */
 static perm_string sva_parser_assertion_label_;
+static int sva_parser_assertion_label_line_ = 0;
+static int sva_parser_assertion_label_col_ = 0;
+static const char*sva_parser_assertion_label_file_ = 0;
 static unsigned sva_assertion_label_depth_ = 0;
+
+struct sva_immediate_assertion_context_t {
+      bool has_label = false;
+      int line = 0;
+      int column = 0;
+      const char*file = 0;
+      std::string name;
+};
+static std::vector<sva_immediate_assertion_context_t>
+      sva_immediate_assertion_contexts_;
+
+void pform_sva_push_immediate_assertion_context(const char*label,
+						int line, int column,
+						const char*file)
+{
+      sva_immediate_assertion_context_t ctx;
+      if (label && *label) {
+	    ctx.has_label = true;
+	    ctx.line = line;
+	    ctx.column = column;
+	    ctx.file = file;
+	    ctx.name = label;
+      }
+      sva_immediate_assertion_contexts_.push_back(std::move(ctx));
+}
+
+void pform_sva_pop_immediate_assertion_context(void)
+{
+      if (!sva_immediate_assertion_contexts_.empty())
+	    sva_immediate_assertion_contexts_.pop_back();
+}
 /* IEEE assertion-control selector: assert=1, cover=2, assume=4. */
 static unsigned sva_active_assertion_kind_ = 1;
 /* IEEE 1800-2023 39.4.2: the named property (1) or sequence (2) instance
@@ -20413,9 +20928,10 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       a11.parm = new PEString(strdup(sva_active_source_graph_
 				     ? sva_active_source_graph_ : ""));
       args.push_back(a11);
-	/* IEEE 1800-2023 39.3.2 source range: the column of the assertion
-	   keyword and the end of the assertion item. 0 is unknown, and the
-	   VPI properties then keep reporting vpiUndefined. */
+	/* IEEE 1800-2023 39.3.2 source range: the start column of the
+	   assertion label (or keyword when unlabeled) and the end of the
+	   assertion item. 0 is unknown, and the VPI properties then keep
+	   reporting vpiUndefined. */
       named_pexpr_t a12;
       a12.parm = new PENumber(new verinum(
 	    (uint64_t)(loc.first_col > 0 ? loc.first_col : 0), 32));
@@ -20428,6 +20944,13 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
       a14.parm = new PENumber(new verinum(
 	    (uint64_t)(loc.last_col > 0 ? loc.last_col : 0), 32));
       args.push_back(a14);
+	/* Start line of the label when it differs from the keyword line;
+	   0 means use the keyword line. */
+      named_pexpr_t a15;
+      a15.parm = new PENumber(new verinum(
+	    (uint64_t)(loc.source_start_line > 0
+		       ? loc.source_start_line : 0), 32));
+      args.push_back(a15);
       PCallTask*t = new PCallTask(
 	    lex_strings.make("$ivl_register_assertion"), args);
       FILE_NAME(t, loc);
@@ -20455,13 +20978,56 @@ static Statement* sva_register_stmt_(const struct vlltype&loc, unsigned inst,
 
 static void pform_register_immediate_assertion_(const struct vlltype&loc,
 						unsigned id, unsigned kind,
-						const std::string&name);
+						const std::string&name,
+						int start_line, int start_col,
+						int end_line, int end_col);
 
 /* Assign a real assertion-API identity to each simple immediate cover and
    account for every execution independently of its optional action. */
 static unsigned immediate_cover_id_ = 0;
-Statement* pform_make_immediate_cover(const struct vlltype&loc, PExpr*expr,
-				     Statement*pass_stmt)
+static const sva_immediate_assertion_context_t*
+sva_immediate_assertion_context_(void)
+{
+      return sva_immediate_assertion_contexts_.empty()
+	    ? nullptr : &sva_immediate_assertion_contexts_.back();
+}
+
+static bool sva_immediate_assertion_label_(std::string&name,
+					   int&start_line, int&start_col,
+					   const char*&start_file,
+					   const struct vlltype&loc)
+{
+      const sva_immediate_assertion_context_t*ctx =
+	    sva_immediate_assertion_context_();
+      if (ctx) {
+	    if (ctx->has_label) {
+		  name = ctx->name;
+		  start_line = ctx->line;
+		  start_col = ctx->column;
+		  start_file = ctx->file;
+		  return true;
+	    }
+	    start_line = loc.first_line;
+	    start_col = loc.first_col;
+	    start_file = loc.text;
+	    return false;
+      }
+      if (!sva_parser_assertion_label_.nil()) {
+	    name = sva_parser_assertion_label_.str();
+	    start_line = sva_parser_assertion_label_line_;
+	    start_col = sva_parser_assertion_label_col_;
+	    start_file = sva_parser_assertion_label_file_;
+	    return true;
+      }
+      start_line = loc.first_line;
+      start_col = loc.first_col;
+      start_file = loc.text;
+      return false;
+}
+
+Statement* pform_make_immediate_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
+				     PExpr*expr, Statement*pass_stmt)
 {
       pform_generated_verification_scope_t verification_scope;
       unsigned id = ++immediate_cover_id_;
@@ -20470,10 +21036,20 @@ Statement* pform_make_immediate_cover(const struct vlltype&loc, PExpr*expr,
       snprintf(nbuf, sizeof nbuf, "cover_L%d_%u", loc.first_line, id);
 	/* A labeled cover is selected by its label (20.11), as an immediate
 	   assertion is. */
-      std::string cover_name = sva_parser_assertion_label_.nil()
-	    ? std::string(nbuf) : std::string(sva_parser_assertion_label_.str());
+      std::string cover_name;
+      int start_line = 0, start_col = 0;
+      const char*start_file = 0;
+      if (!sva_immediate_assertion_label_(cover_name, start_line, start_col,
+					  start_file, loc))
+	    cover_name = nbuf;
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
-      pform_register_immediate_assertion_(loc, id, 2, cover_name);
+      pform_register_immediate_assertion_(loc, id, 2, cover_name,
+					  start_line, start_col,
+					  end_line, end_col);
 
       auto report = [loc,id](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
@@ -20564,7 +21140,9 @@ static std::string immediate_assertion_scope_path_(LexicalScope*scope,
 
 static void pform_register_immediate_assertion_(const struct vlltype&loc,
 						unsigned id, unsigned kind,
-						const std::string&name)
+						const std::string&name,
+						int start_line, int start_col,
+						int end_line, int end_col)
 {
 	/* Register the assertion before procedural execution so VPI clients can
 	   place callbacks on it before its first evaluation. Store the marker in
@@ -20586,6 +21164,13 @@ static void pform_register_immediate_assertion_(const struct vlltype&loc,
       named_pexpr_t reg_scope;
       reg_scope.parm = new PEString(strdup(target_scope_path.c_str()));
       reg_args.push_back(reg_scope);
+      const int range[4] = { start_line, start_col, end_line, end_col };
+      for (unsigned idx = 0; idx < 4; idx += 1) {
+	    named_pexpr_t coord;
+	    coord.parm = new PENumber(new verinum(
+		  (uint64_t)(range[idx] > 0 ? range[idx] : 0), 32));
+	    reg_args.push_back(coord);
+      }
       PCallTask*reg = new PCallTask(
 	    lex_strings.make("$ivl_register_immediate_assertion"), reg_args);
       FILE_NAME(reg, loc);
@@ -20598,25 +21183,33 @@ static void pform_register_immediate_assertion_(const struct vlltype&loc,
 }
 
 Statement* pform_make_immediate_assertion(const struct vlltype&loc,
+						 const struct vlltype&end_loc,
 						 unsigned assertion_kind,
-					 PExpr*expr,
-					 Statement*pass_stmt,
-					 Statement*fail_stmt)
+						 PExpr*expr,
+						 Statement*pass_stmt,
+						 Statement*fail_stmt)
 {
       unsigned id = ++immediate_assertion_id_;
       if (id == 0) id = ++immediate_assertion_id_;
 
       std::string assertion_name;
-      if (sva_parser_assertion_label_.nil())
+      int start_line = 0, start_col = 0;
+      const char*start_file = 0;
+      if (!sva_immediate_assertion_label_(assertion_name, start_line,
+					  start_col, start_file, loc))
 	    {
 	      char nbuf[64];
 	      snprintf(nbuf, sizeof nbuf, "assert_L%d_%u", loc.first_line, id);
 	      assertion_name = nbuf;
 	    }
-      else
-	    assertion_name = sva_parser_assertion_label_.str();
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
 
-      pform_register_immediate_assertion_(loc, id, assertion_kind, assertion_name);
+      pform_register_immediate_assertion_(loc, id, assertion_kind,
+					  assertion_name, start_line, start_col,
+					  end_line, end_col);
 
       auto report = [loc,id,expr](bool success) -> Statement* {
 	    std::list<named_pexpr_t> args;
@@ -21019,6 +21612,88 @@ void pform_sva_capture_first_match(const std::vector<sva_seq_step_t>&steps,
       out = buf.str();
 }
 
+void pform_sva_capture_source_repeat(
+			      const std::vector<sva_seq_step_t>&steps,
+			      std::string&out, int kind,
+			      PExpr*lo, PExpr*hi, bool unbounded)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      bool lok = false, hik = false;
+      long lov = sva_graph_bound_(lo, &lok);
+      long hiv;
+      if (unbounded)
+	    hiv = -1;
+      else if (hi == nullptr)
+	    hiv = lok ? lov : -2;
+      else
+	    hiv = sva_graph_bound_(hi, &hik);
+      std::ostringstream buf;
+      buf << "(R " << kind << ' ' << lov << ' ' << hiv
+	  << " (Q " << sva_source_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+void pform_sva_capture_source_first_match(
+				   const std::vector<sva_seq_step_t>&steps,
+				   std::string&out)
+{
+      out.clear();
+      if (steps.empty())
+	    return;
+      std::ostringstream buf;
+      buf << "(M (Q " << sva_source_chain_graph_(steps) << "))";
+      out = buf.str();
+}
+
+static std::string sva_tree_source_graph_(const sva_stree_t*tree)
+{
+      if (!tree)
+	    return "";
+      if (!tree->source_graph.empty())
+	    return tree->source_graph;
+      switch (tree->kind) {
+	  case sva_stree_t::LEAF:
+		return tree->chain ? sva_source_chain_graph_(*tree->chain) : "";
+	  case sva_stree_t::SEQ_FIRST_MATCH: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		if (a.empty()) return "";
+		return "(M (Q " + a + "))";
+	  }
+	  case sva_stree_t::SEQ_OR:
+	  case sva_stree_t::SEQ_AND:
+	  case sva_stree_t::SEQ_INTERSECT:
+	  case sva_stree_t::SEQ_WITHIN:
+	  case sva_stree_t::SEQ_CONCAT: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		std::string b = sva_tree_source_graph_(tree->b);
+		if (a.empty() || b.empty()) return "";
+		if (tree->kind == sva_stree_t::SEQ_OR)
+		      return "(O " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_AND)
+		      return "(A " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_INTERSECT)
+		      return "(I " + a + ' ' + b + ')';
+		if (tree->kind == sva_stree_t::SEQ_WITHIN)
+		      return "(W " + a + ' ' + b + ')';
+		return std::string("(C ") + (tree->concat_overlap ? "0 " : "1 ")
+		      + a + ' ' + b + ')';
+	  }
+	  case sva_stree_t::SEQ_THROUGHOUT: {
+		std::string a = sva_tree_source_graph_(tree->a);
+		if (a.empty() || !tree->gexpr) return "";
+		std::ostringstream gbuf;
+		sva_src_text_(gbuf, tree->gexpr);
+		std::string gtext;
+		sva_graph_escape_(gtext, gbuf.str());
+		return "(H " + gtext + ' ' + a + ')';
+	  }
+	  default:
+		return "";
+      }
+}
+
 static std::string sva_stree_graph_(const sva_stree_t*tree)
 {
       if (!tree)
@@ -21133,9 +21808,24 @@ void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
 
 std::string pform_sva_source_graph(const sva_property_t*prop)
 {
-      if (!prop || !prop->seq || prop->seq->empty())
+      if (!prop)
 	    return "";
-      return sva_source_chain_graph_(*prop->seq);
+      std::string conseq;
+      if (prop->tree)
+	    conseq = sva_tree_source_graph_(prop->tree);
+      else if (prop->seq && !prop->seq->empty())
+	    conseq = sva_source_chain_graph_(*prop->seq);
+      std::string ante;
+      if (prop->ante_tree)
+	    ante = sva_tree_source_graph_(prop->ante_tree);
+      else if (prop->antecedent && !prop->antecedent->empty())
+	    ante = sva_source_chain_graph_(*prop->antecedent);
+      if (!ante.empty() && !conseq.empty())
+	    return "(P " + std::to_string(prop->op_type) + ' '
+		 + ante + ' ' + conseq + ')';
+      if (!ante.empty())
+	    return ante;
+      return conseq;
 }
 
 struct sva_source_graph_scope_t {
@@ -23078,6 +23768,7 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 	      PEIdent*copy = id->path().package
 		    ? new PEIdent(id->path().package, path, id->lexical_pos())
 		    : new PEIdent(path, id->lexical_pos());
+	      copy->set_sva_clocking_scope(id->sva_clocking_scope());
 	      copy->set_scoped_type_prefix(id->has_scoped_type_prefix());
 	      copy->set_dotted_suffix(id->has_dotted_suffix());
 	      copy->set_lookup_scope(id->path().lookup_scope);
@@ -23130,6 +23821,8 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 		 sampled expression, bound on an earlier pass): reuse
 		 that substitution rather than building a second,
 		 identical history chain for the same call site. */
+	    if (cf->sampled_global_clock() && !cf->sampled_subst())
+		  sva_bind_deferred_global_sampled_call_(loc, cf);
 	    if (PExpr*done = cf->sampled_subst())
 		  return done;
 	    if (cf->path().name.size() == 1 && !cf->path().package) {
@@ -24459,6 +25152,8 @@ static void pform_capture_procedural_sampled_(
 		  cf->set_sampled_subst(current_value);
 	    else
 		  live_operands += 1;
+	    if (global_seed)
+		  post.push_back(new PNoop);
 	    return;
       }
 
@@ -25164,13 +25859,105 @@ static void pform_make_sampled_history_process_(
       }
 }
 
+/* A global tick marks which time slot to capture. Each reader reconstructs
+   the operand from samples strictly older than that reader's time slot. */
+static void pform_bind_global_past_(const struct vlltype&loc, PECallFunction*cf,
+				   PEventStatement*clock, LexicalScope*reader_scope)
+{
+      unsigned index = 0;
+      std::vector<Statement*> capture, init;
+      sva_sampled_names_t sampled;
+      unsigned live_operands = 0;
+      global_past_context_t ctx {loc, reader_scope, sva_gensym_counter++, index,
+				 init, capture, global_past_mode::history};
+      pform_procedural_sampling_context_t procedural;
+      procedural.event = clock;
+      pform_procedural_sampling_context_guard_t scope_guard(&procedural);
+      global_past_context_t*outer = global_past_context_;
+      global_past_context_ = &ctx;
+      PExpr*operand = cf->get_parms()[0].parm;
+      const unsigned errors = error_count;
+      PExpr*past = nullptr;
+      if (pform_past_automatic_bit_select_(reader_scope, cf)) {
+	    const auto*id = static_cast<const PEIdent*>(operand);
+	    pform_name_t path = id->path().name;
+	    index_component_t select = path.front().index.front();
+	    path.front().index.clear();
+	    PEIdent base(path, id->lexical_pos());
+	    base.set_line(*id);
+	    PExpr*value = sva_wrap_preponed_(&base, sampled, live_operands);
+	    select.msb = sva_clone_expr_(select.msb);
+	    if (select.lsb) select.lsb = select.msb;
+	    if (value && select.msb) {
+		  past = new PEPostSelect(value, select);
+		  FILE_NAME(past, loc);
+	    }
+      } else {
+	    past = sva_wrap_preponed_(operand, sampled, live_operands);
+      }
+      perm_string name = peek_tail_name(cf->path().name);
+      PExpr*now = nullptr;
+      if (past && name != "$past") {
+	    ctx.mode = global_past_mode::current;
+	    now = sva_wrap_preponed_(operand, sampled, live_operands);
+      }
+      global_past_context_ = outer;
+      if (!past || (name != "$past" && !now) || live_operands
+	  || !procedural.error.empty()) {
+	    if (errors == error_count) {
+		  cerr << loc << ": sorry: cannot lower global past operand with "
+		       << "the required sampling rules (IEEE 1800-2017/2023 16.5.1)";
+		  if (!procedural.error.empty()) cerr << ": " << procedural.error;
+		  cerr << "." << endl;
+		  error_count += 1;
+	    }
+	    return;
+      }
+
+      PExpr*result = past;
+      if (name == "$past") {
+	    result = global_past_call_("$ivl_global_past_value", *cf, {past});
+      } else if (name == "$rose" || name == "$fell") {
+	    const int target = name == "$rose" ? 1 : 0;
+	    auto compare_lsb = [&](PExpr*value, char op) {
+		  auto*lsb = new PEBinary('&', value, sva_bit_(loc, 1));
+		  FILE_NAME(lsb, loc);
+		  auto*compare = new PEBComp(op, lsb, sva_bit_(loc, target));
+		  FILE_NAME(compare, loc);
+		  return compare;
+	    };
+	    result = new PEBLogic('a', compare_lsb(now, 'E'), compare_lsb(past, 'N'));
+      } else if (now) {
+	    result = new PEBComp(name == "$stable" ? 'E' : 'N', now, past);
+      }
+      FILE_NAME(result, loc);
+      cf->set_sampled_subst(result);
+      pform_enable_procedural_sampled_history_(loc, sampled, init);
+	/* Even a constant/current-only operand requires a visible global
+	   clocking declaration. The empty sampler still elaborates its clock. */
+      pform_generated_verification_scope_t generated;
+      pform_make_sampled_history_process_(loc, clock->event_expressions(),
+					  capture, init);
+}
+
 /* M9-SV/R14: an EXPLICIT clocking event, written as the last argument
    of the call. It outranks both the enclosing event control and the
    default clocking (IEEE 1800-2017 16.9.3, and 16.14.6's order), so it
-   binds here and now rather than joining the pending list. */
-void pform_bind_sampled_call_to_event(const struct vlltype&loc,
-				      PECallFunction*cf,
-				      PEventStatement*ev)
+   binds here and now rather than joining the pending list. A global-clock
+   call that names a named-declaration formal is deferred until actual
+   substitution at its instantiated use. */
+static bool pform_sva_call_refs_decl_formal_(const PECallFunction*cf)
+{
+      if (!cf) return false;
+      for (perm_string name : sva_decl_formal_names_)
+	    if (cf->refs_name(name)) return true;
+      return false;
+}
+
+static void pform_bind_sampled_call_impl_(const struct vlltype&loc,
+					  PECallFunction*cf,
+					  PEventStatement*ev,
+					  bool defer_decl_formals)
 {
       if (!cf || !ev || ev->event_expressions().empty())
 	    return;
@@ -25182,6 +25969,14 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 	    && !strcmp(peek_tail_name(clock_call->path().name).str(),
 		       "$global_clock");
       cf->set_sampled_explicit_clock();
+      if (global_seed && defer_decl_formals
+	  && pform_sva_call_refs_decl_formal_(cf)) {
+	    /* Keep a named declaration's global-clock call and its formal
+	       operand intact until actual substitution at the instantiated use
+	       (IEEE 1800-2017/2023 14.14, 16.9.4). */
+	    cf->set_sampled_global_clock();
+	    return;
+      }
       if (cf->sampled_subst())
 	    return;
 
@@ -25219,6 +26014,25 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 	   survive between invocations. */
       sva_hoist_out_of_block_t sva_scope_guard(!pending.current_roots.empty());
 
+      const auto&events = ev->event_expressions();
+      const auto*clock = events.front()
+	    ? dynamic_cast<const PECallFunction*>(events.front()->expr()) : nullptr;
+      const auto&args = cf->get_parms();
+      if (events.size() == 1 && clock && !clock->path().package
+	  && clock->path().name.size() == 1
+	  && peek_tail_name(clock->path().name) == "$global_clock"
+	  && !args.empty() && args.front().parm) {
+	    long depth = 1;
+	    if ((args.size() < 2 || !args[1].parm
+		 || (dynamic_cast<const PENumber*>(args[1].parm)
+		     && pform_sva_const_long(args[1].parm, depth) && depth == 1))
+		&& std::all_of(args.begin() + std::min<size_t>(args.size(), 2), args.end(),
+			       [](const named_pexpr_t&arg) { return !arg.parm; })) {
+		  pform_bind_global_past_(loc, cf, ev, sva_scope_guard.saved);
+		  return;
+	    }
+      }
+
       unsigned inst = sva_gensym_counter++;
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init;
@@ -25244,6 +26058,31 @@ void pform_bind_sampled_call_to_event(const struct vlltype&loc,
 
       pform_make_sampled_history_process_(loc, ev->event_expressions(),
 					  post, init, global_seed);
+}
+
+void pform_bind_sampled_call_to_event(const struct vlltype&loc,
+				      PECallFunction*cf,
+				      PEventStatement*ev)
+{
+      pform_bind_sampled_call_impl_(loc, cf, ev, true);
+}
+
+static void sva_bind_deferred_global_sampled_call_(
+				   const struct vlltype&loc, PECallFunction*cf)
+{
+      if (!cf) return;
+      std::list<named_pexpr_t> no_parms;
+      PECallFunction*gclk = new PECallFunction(
+	    perm_string::literal("$global_clock"), no_parms);
+      FILE_NAME(gclk, loc);
+      PEEvent*event = new PEEvent(PEEvent::ANYEDGE, gclk);
+      FILE_NAME(event, loc);
+      std::vector<PEEvent*> events;
+      events.push_back(event);
+      PEventStatement*ev = new PEventStatement(events);
+      FILE_NAME(ev, loc);
+      pform_bind_sampled_call_impl_(loc, cf, ev, false);
+      delete ev;
 }
 
 /* Anything still pending when a module closes was written where no
@@ -25415,7 +26254,9 @@ static const LexicalScope* sva_clock_ident_scope_(const PEIdent*id,
    has matched. Keep complex forms conservative in nested scopes. */
 static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
 					   const LexicalScope*lhs_scope,
-					   const LexicalScope*rhs_scope)
+					   const LexicalScope*rhs_scope,
+					   const NetScope*lhs_lookup = nullptr,
+					   const NetScope*rhs_lookup = nullptr)
 {
       if (!left || !right) return left == right;
       lhs_scope = sva_clock_expr_scope_(left, lhs_scope);
@@ -25426,14 +26267,37 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
 	    const pform_name_t&lp = l->path().name;
 	    const pform_name_t&rp = r->path().name;
 	    if (lp.size() != rp.size()) return false;
-	    if (sva_checker_design_ && (l->path().lookup_scope || r->path().lookup_scope)) {
-		  NetScope*ls = l->path().lookup_scope;
-		  NetScope*rs = r->path().lookup_scope;
+	    const NetScope*ls = l->path().lookup_scope
+		  ? l->path().lookup_scope : lhs_lookup;
+	    const NetScope*rs = r->path().lookup_scope
+		  ? r->path().lookup_scope : rhs_lookup;
+	    if (sva_checker_design_ && (ls || rs)) {
 		  symbol_search_results lr, rr;
 		  if (!ls || !rs
-		      || !symbol_search(l, sva_checker_design_, ls, l->path(), l->lexical_pos(), &lr)
-		      || !symbol_search(r, sva_checker_design_, rs, r->path(), r->lexical_pos(), &rr)
-		      || lr.net != rr.net || lr.eve != rr.eve || lr.par_val != rr.par_val)
+		      || !symbol_search(l, sva_checker_design_, const_cast<NetScope*>(ls),
+					l->path(), l->lexical_pos(), &lr)
+		      || !symbol_search(r, sva_checker_design_, const_cast<NetScope*>(rs),
+					r->path(), r->lexical_pos(), &rr))
+			return false;
+		  if (sva_checker_input_actuals_ && lr.net) {
+			auto it = sva_checker_input_actuals_->find(lr.net);
+			if (it != sva_checker_input_actuals_->end()
+			    && it->second && it->second != left)
+			  return sva_clock_term_bindings_match_(it->second, right,
+								 lhs_scope, rhs_scope,
+								 sva_checker_input_actual_scope_,
+								 rhs_lookup);
+		  }
+		  if (sva_checker_input_actuals_ && rr.net) {
+			auto it = sva_checker_input_actuals_->find(rr.net);
+			if (it != sva_checker_input_actuals_->end()
+			    && it->second && it->second != right)
+			  return sva_clock_term_bindings_match_(left, it->second,
+								 lhs_scope, rhs_scope,
+								 lhs_lookup,
+								 sva_checker_input_actual_scope_);
+		  }
+		  if (lr.net != rr.net || lr.eve != rr.eve || lr.par_val != rr.par_val)
 			return false;
 	    } else if (!lp.empty() && !l->path().package
 		&& sva_clock_ident_scope_(l, lhs_scope)
@@ -25445,10 +26309,12 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
 		  auto rindex = rcomp->index.begin();
 		  for (const index_component_t&index : comp.index) {
 			if (!sva_clock_term_bindings_match_(index.msb, rindex->msb,
-							    lhs_scope, rhs_scope)
+							    lhs_scope, rhs_scope,
+							    lhs_lookup, rhs_lookup)
 			    || (index.lsb != index.msb
 				&& !sva_clock_term_bindings_match_(index.lsb, rindex->lsb,
-								   lhs_scope, rhs_scope)))
+								   lhs_scope, rhs_scope,
+								   lhs_lookup, rhs_lookup)))
 			      return false;
 			++rindex;
 		  }
@@ -25459,21 +26325,47 @@ static bool sva_clock_term_bindings_match_(const PExpr*left, const PExpr*right,
       if (const PEUnary*l = dynamic_cast<const PEUnary*>(left)) {
 	    const PEUnary*r = dynamic_cast<const PEUnary*>(right);
 	    return r && sva_clock_term_bindings_match_(l->get_expr(), r->get_expr(),
-						       lhs_scope, rhs_scope);
+						       lhs_scope, rhs_scope,
+						       lhs_lookup, rhs_lookup);
       }
       if (const PEBinary*l = dynamic_cast<const PEBinary*>(left)) {
 	    const PEBinary*r = dynamic_cast<const PEBinary*>(right);
 	    return r && sva_clock_term_bindings_match_(l->get_left(), r->get_left(),
-						       lhs_scope, rhs_scope)
+						       lhs_scope, rhs_scope,
+						       lhs_lookup, rhs_lookup)
 		  && sva_clock_term_bindings_match_(l->get_right(), r->get_right(),
-						     lhs_scope, rhs_scope);
+						     lhs_scope, rhs_scope,
+						     lhs_lookup, rhs_lookup);
+      }
+      if (const PETernary*l = dynamic_cast<const PETernary*>(left)) {
+	    const PETernary*r = dynamic_cast<const PETernary*>(right);
+	    return r && sva_clock_term_bindings_match_(l->get_cond(), r->get_cond(),
+						       lhs_scope, rhs_scope,
+						       lhs_lookup, rhs_lookup)
+		  && sva_clock_term_bindings_match_(l->get_true(), r->get_true(),
+						    lhs_scope, rhs_scope,
+						    lhs_lookup, rhs_lookup)
+		  && sva_clock_term_bindings_match_(l->get_false(), r->get_false(),
+						    lhs_scope, rhs_scope,
+						    lhs_lookup, rhs_lookup);
       }
       for (const LexicalScope*start : {lhs_scope, rhs_scope})
 	    for (const LexicalScope*scope = start;
 		 scope && !dynamic_cast<const Module*>(scope); scope = scope->parent_scope())
 		  for (const auto&symbol : scope->local_symbols)
 			if (left->refs_name(symbol.first)) return false;
+      if (lhs_scope != rhs_scope) return false;
+      if (lhs_lookup && rhs_lookup && lhs_lookup != rhs_lookup) return false;
       return true;
+}
+
+static bool sva_clock_expr_spelling_match_(const PExpr*left, const PExpr*right)
+{
+      if (!left || !right) return left == right;
+      ostringstream lhs, rhs;
+      left->dump(lhs);
+      right->dump(rhs);
+      return lhs.str() == rhs.str();
 }
 
 static bool sva_checker_clock_event_actual_match_(
@@ -25491,14 +26383,37 @@ static bool sva_checker_clock_event_actual_match_(
       auto it = event_actuals->find(id->path().name.front().name);
       if (it == event_actuals->end() || !it->second) return false;
       const PEEvent*formal = it->second;
-      if (formal->type() != ae[0]->type()) return false;
-      ostringstream expect_expr, actual_expr, expect_cond, actual_cond;
-      formal->expr()->dump(expect_expr);
-      ae[0]->expr()->dump(actual_expr);
-      if (expect_expr.str() != actual_expr.str()) return false;
-      if (formal->condition()) formal->condition()->dump(expect_cond);
-      if (ae[0]->condition()) ae[0]->condition()->dump(actual_cond);
-      return expect_cond.str() == actual_cond.str();
+      if (formal->type() != PEEvent::ANYEDGE && ce[0]->type() != PEEvent::ANYEDGE
+	  && formal->type() != ce[0]->type())
+	    return false;
+      PEEvent::edge_t effective = formal->type() != PEEvent::ANYEDGE
+	    ? formal->type() : ce[0]->type();
+      if (effective != ae[0]->type()) return false;
+      const NetScope*actual_scope = sva_checker_event_actual_scope_;
+      if (sva_checker_event_actual_scopes_) {
+	    auto sit = sva_checker_event_actual_scopes_->find(
+		id->path().name.front().name);
+	    if (sit != sva_checker_event_actual_scopes_->end())
+	      actual_scope = sit->second;
+      }
+      if (!sva_clock_expr_spelling_match_(formal->expr(), ae[0]->expr()))
+	    return false;
+      if (!sva_clock_term_bindings_match_(formal->expr(), ae[0]->expr(),
+					  lexical_scope, lexical_scope,
+					  actual_scope, nullptr))
+	    return false;
+      const PExpr*expect_cond = ce[0]->condition()
+	    ? ce[0]->condition() : formal->condition();
+      if (ce[0]->condition() && formal->condition()
+	  && !sva_clock_expr_spelling_match_(ce[0]->condition(),
+					     formal->condition()))
+	    return false;
+      if (!sva_clock_expr_spelling_match_(expect_cond, ae[0]->condition()))
+	    return false;
+      return sva_clock_term_bindings_match_(expect_cond, ae[0]->condition(),
+					    lexical_scope, lexical_scope,
+					    ce[0]->condition() ? nullptr : actual_scope,
+					    nullptr);
 }
 
 static bool sva_sequence_clocks_match_(const PEventStatement*left,
@@ -25717,6 +26632,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 		  steps.insert(steps.begin() + i, chain->begin(), chain->end());
 		  i += chain->size();
 		  delete chain;
+		  continue;
 	    }
 	    if (steps[i].expr && steps[i].expr->is_clocking_value_ref()) {
 		  ++i;
@@ -25954,7 +26870,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 	    }
 	    if (whole_clock && !endpoint) break;
 	    PEIdent*id = dynamic_cast<PEIdent*>(steps[i].expr);
-	    if (!id || id->path().name.empty()) {
+	    if (!id || id->sva_clocking_input() || id->path().name.empty()) {
 		  i += 1;
 		  continue;
 	    }
@@ -27263,6 +28179,9 @@ pform_sva_case(const struct vlltype&loc, PExpr*sel,
 				       sva_wrap_bool_(branches[i].second), result);
       }
       delete sel;
+	/* 16.12.16: a case property is property-only even when only a
+	   default branch remains and the tree folds to a boolean. */
+      if (result) result->property_operator = true;
       return result;
 }
 
@@ -28868,7 +29787,8 @@ static bool sva_chain_names_property_(const std::vector<sva_seq_step_t>*chain)
 	    return false;
       if (st.expr && st.expr->is_clocking_value_ref()) return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(st.expr)) {
-	    if (id->path().package || id->path().name.size() != 1
+	    if (id->sva_clocking_input() || id->path().package
+		|| id->path().name.size() != 1
 		|| !id->path().name.front().index.empty() || sva_names_decl_formal_(id))
 		  return false;
 	    perm_string nm = id->path().name.front().name;
@@ -30588,6 +31508,13 @@ sva_property_t* pform_sva_tree_comb(const struct vlltype&loc, char op,
       t->deferred_combine = defer;
       t->a = ta;
       t->b = tb;
+      {
+	std::string ga = sva_tree_source_graph_(ta);
+	std::string gb = sva_tree_source_graph_(tb);
+	if (!ga.empty() && !gb.empty())
+	      t->source_graph = std::string(op == 'o' ? "(O " : "(A ")
+				+ ga + ' ' + gb + ')';
+      }
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->op_type = 0;
@@ -30625,6 +31552,12 @@ sva_property_t* pform_sva_tree_intersect(const struct vlltype&loc,
       t->deferred_combine = defer;
       t->a = ta;
       t->b = tb;
+      {
+	std::string ga = sva_tree_source_graph_(ta);
+	std::string gb = sva_tree_source_graph_(tb);
+	if (!ga.empty() && !gb.empty())
+	      t->source_graph = "(I " + ga + ' ' + gb + ')';
+      }
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->tree_sorry = 1;
@@ -30703,6 +31636,8 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
 	    pform_sva_destroy_sequence(suffix);
 	    return nullptr;
       }
+      std::string left_graph = sva_tree_source_graph_(left);
+      std::string suffix_graph = sva_source_chain_graph_(*suffix);
 
 	/* The suffix fragment consumes its first tick at relative offset zero.
 	   ##0 therefore fuses that tick with the prefix terminal edge. For ##N,
@@ -30732,6 +31667,9 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       tree->a = left;
       tree->b = right;
       tree->concat_overlap = overlap;
+      if (!left_graph.empty() && !suffix_graph.empty())
+	tree->source_graph = "(B " + std::to_string(cycles) + ' '
+		  + left_graph + ' ' + suffix_graph + ')';
       sva_property_t*out = new sva_property_t;
       out->tree = tree;
       return out;
@@ -30778,8 +31716,13 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    sva_tree_delete_(right, true);
 	    return nullptr;
       }
+      std::string left_graph = sva_tree_source_graph_(left);
+      std::string right_graph = sva_tree_source_graph_(right);
       sva_stree_t*out = new sva_stree_t;
       out->kind = sva_stree_t::SEQ_CONCAT;
+      if (!left_graph.empty() && !right_graph.empty())
+	out->source_graph = "(B " + std::to_string(cycles) + ' '
+		      + left_graph + ' ' + right_graph + ')';
       if (cycles == 0) {
 	    out->a = left;
 	    out->b = right;
@@ -30838,37 +31781,52 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 	/* IEEE 1800-2017/2023 16.12.9: "sequence_expr #-# property_expr is
 	   equivalent to ... not (sequence_expr |-> not property_expr)", and
 	   #=# to "not (sequence_expr |=> not property_expr)". When the
-	   antecedent is a fixed-length sequence it has exactly one end point
-	   per attempt, so "some end point at which the property holds" is
-	   "the sequence matches, and the property holds at its end point":
-	   ante and (ante |-> conseq), or |=> for #=#. Both pieces are forms
-	   the property monitor already evaluates. A variable-length antecedent
-	   (several end points, where the existential reading differs) keeps
-	   the diagnostic below. */
-	/* A plain sequence operand is a leaf tree holding one step chain
-	   (pform_sva_leaf_prop), or a bare chain. */
-      const std::vector<sva_seq_step_t>*ante_chain = nullptr;
-      if (ante && ante->seq && !ante->tree)
-	    ante_chain = ante->seq;
-      else if (ante && ante->tree && ante->tree->kind == sva_stree_t::LEAF
-	       && ante->tree->chain)
-	    ante_chain = ante->tree->chain;
-      if (is_sequence(ante) && conseq && !is_sequence(conseq)
-	  && (op_type == 1 || op_type == 2) && ante_chain) {
-	    long len = 0;
-	    std::map<perm_string,PExpr*> no_subst;
-	    std::vector<sva_seq_step_t>*copy =
-		  sva_chain_fixed_len_(*ante_chain, len)
-		  ? sva_clone_steps_subst_(loc, ante_chain, no_subst) : nullptr;
-	    if (copy) {
-		  sva_property_t*impl = pform_sva_paren_conseq(loc, op_type,
-								copy, conseq);
-		  if (!impl) {
-			pform_sva_destroy_property(ante);
-			return nullptr;
-		  }
-		  return pform_sva_tree_comb(loc, 'a', ante, impl);
+	   antecedent can have several end points, so the existential property
+	   composite (op 25) evaluates the temporal consequent once at every
+	   end point (IEEE 1800-2017/2023 16.12.9). For #=# append ##1 1'b1
+	   to the sequence and use the overlapping form; the existing
+	   concatenation then starts the consequent on the next tick for a
+	   consuming match and on the current tick for an empty match. */
+      if (is_sequence(ante) && !is_sequence(conseq)
+	  && (op_type == 1 || op_type == 2)) {
+	if (op_type == 2) {
+	  sva_seq_step_t wait;
+	  wait.expr = sva_bit_(loc, 1);
+	  wait.delay_lo = 1;
+	  wait.delay_hi = 1;
+	  if (ante->seq && !ante->tree) {
+	    ante->seq->push_back(wait);
+	  } else if (ante->tree && ante->tree->kind == sva_stree_t::LEAF
+		     && ante->tree->chain) {
+	    ante->tree->chain->push_back(wait);
+	  } else {
+	    int tree_sorry = ante->tree_sorry;
+	    sva_stree_t*left_tree = sva_prop_take_tree_(loc, ante);
+	    if (!left_tree) {
+	      pform_sva_destroy_property(conseq);
+	      return nullptr;
 	    }
+	    sva_stree_t*right = new sva_stree_t;
+	    right->chain = new std::vector<sva_seq_step_t>();
+	    right->chain->push_back(wait);
+	    sva_stree_t*tree = new sva_stree_t;
+	    tree->kind = sva_stree_t::SEQ_CONCAT;
+	    tree->a = left_tree;
+	    tree->b = right;
+	    tree->concat_overlap = false;
+	    sva_property_t*fresh = new sva_property_t;
+	    fresh->tree = tree;
+	    fresh->tree_sorry = tree_sorry;
+	    fresh->op_type = 0;
+	    ante = fresh;
+	  }
+	}
+	sva_property_t*node = new sva_property_t;
+	node->op_type = 25;
+	node->pa = ante;
+	node->pb = conseq;
+	node->property_operator = true;
+	return node;
       }
 
       if (!is_sequence(ante) || !is_sequence(conseq)
@@ -30911,6 +31869,7 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
       p->tree = tree;
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
+      p->property_operator = true;
       (void)loc;
       return p;
 }
@@ -30936,8 +31895,11 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
 			    &caller_locals);
       long l1 = 0, l2 = 0;
-      if (sva_chain_fixed_len_(*s1, l1) && sva_chain_fixed_len_(*s2, l2))
-	    return pform_sva_binprop(loc, 8, s1, s2);
+      if (sva_chain_fixed_len_(*s1, l1) && sva_chain_fixed_len_(*s2, l2)) {
+	    sva_property_t*p = pform_sva_binprop(loc, 8, s1, s2);
+	    if (p) p->sequence_operator = true;
+	    return p;
+      }
 
       sva_stree_t*la = new sva_stree_t;
       la->chain = s1;
@@ -30951,6 +31913,7 @@ sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
       p->tree = t;
       p->tree_sorry = 2;
       p->op_type = 0;
+      p->sequence_operator = true;
       return p;
 }
 
@@ -31003,6 +31966,7 @@ sva_property_t* pform_sva_tree_within(const struct vlltype&loc,
       p->tree = t;
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
+      p->sequence_operator = true;
       return p;
 }
 
@@ -33060,9 +34024,10 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	   a time, including under property negation. Sub-monitors and
 	   endpoint fan-out lack a single top-level slot per attempt.
 	   Sequence coverage can have multiple matches per attempt. */
-      bool steps_ok = !sub && !endpoint_fanout && !sequence_cover;
+      bool steps_ok = !sub && !sequence_cover;
       const bool report_guard_failure =
-	    steps_ok && !cover && !negated && !forbidden && !endpoint;
+	    steps_ok && !endpoint_fanout
+	    && !cover && !negated && !forbidden && !endpoint;
       std::vector<perm_string> ob;
       bool track_ob = implication && !endpoint_fanout && !sequence_cover;
       if (track_ob) {
@@ -33085,18 +34050,22 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    r_p = sva_make_reg_(loc, inst, "p", 0, true);
 	    init_zero.push_back(sva_assign_(loc, r_p, sva_bit_(loc, 0)));
       }
-      std::vector<perm_string> ser, attempt_start;
+      std::vector<perm_string> ser, oser, attempt_start;
       perm_string r_watch;  // a callback is registered, read once per tick
       std::vector<PExpr*> step_guards;  // distinct edge guards, in order
       std::map<PExpr*, perm_string> slot_guard;
       if (steps_ok) {
 	    r_watch = sva_make_reg_(loc, inst, "watch", 0);
 	    init_zero.push_back(sva_assign_(loc, r_watch, sva_bit_(loc, 0)));
-	    for (size_t e = 0 ; e < nfa.edges.size() ; e += 1)
-		  for (PExpr*g : nfa.edges[e].guards)
-			if (find(step_guards.begin(), step_guards.end(), g)
-			    == step_guards.end())
-			      step_guards.push_back(g);
+	    std::vector<const sva_nfa_t*> step_machines;
+	    step_machines.push_back(&nfa);
+	    if (endpoint_fanout) step_machines.push_back(&consequence_nfa);
+	    for (size_t mi = 0 ; mi < step_machines.size() ; mi += 1)
+		  for (size_t e = 0 ; e < step_machines[mi]->edges.size() ; e += 1)
+			for (PExpr*g : step_machines[mi]->edges[e].guards)
+			      if (find(step_guards.begin(), step_guards.end(), g)
+				  == step_guards.end())
+					step_guards.push_back(g);
       }
       if (report_guard_failure)
 	    for (size_t g = 0; g < step_guards.size(); ++g)
@@ -33108,6 +34077,11 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 		  init_zero.push_back(sva_assign_(loc, ser[k], sva_num32_(loc, 0)));
 		  if (report_guard_failure)
 			attempt_start.push_back(sva_make_reg_(loc, inst, "start", k, true));
+	    }
+      if (steps_ok && endpoint_fanout)
+	    for (long o = 0 ; o < OK ; o += 1) {
+		  oser.push_back(sva_make_reg_(loc, inst, "oser", (unsigned)o, true));
+		  init_zero.push_back(sva_assign_(loc, oser[o], sva_num32_(loc, 0)));
 	    }
       perm_string r_cnt;
       if (cover && !endpoint) {
@@ -33359,6 +34333,8 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    for (long o = OK - 1 ; o >= 0 ; o -= 1) {
 		  std::vector<Statement*>take;
 		  take.push_back(sva_assign_(loc, owner[o], sva_num32_(loc, source)));
+		  if (!oser.empty())
+			take.push_back(sva_assign_(loc, oser[o], sva_id_(loc, ser[source])));
 		  take.push_back(sva_assign_(loc, os[o][consequence_nfa.start],
 					  sva_bit_(loc, 1)));
 		  const auto&values = path_requests_pending ? path_snapshot : vk[source];
@@ -33761,8 +34737,17 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 		  a.parm = state_bits(s[k]); args.push_back(a);
 		  a.parm = state_bits(nx); args.push_back(a);
 		  a.parm = guard_bits(); args.push_back(a);
-		  a.parm = track_ob ? (PExpr*)sva_id_(loc, ob[k]) : sva_bit_(loc, 1);
-		  args.push_back(a);
+		  if (endpoint_fanout) {
+			PETernary*mode = new PETernary(sva_id_(loc, matched[k]),
+						       sva_num32_(loc, 11),
+						       sva_num32_(loc, 10));
+			FILE_NAME(mode, loc);
+			a.parm = mode; args.push_back(a);
+		  } else {
+			a.parm = track_ob ? (PExpr*)sva_id_(loc, ob[k])
+					  : sva_bit_(loc, 1);
+			args.push_back(a);
+		  }
 		  PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa_step"),
 					      args);
 		  FILE_NAME(t, loc);
@@ -33966,6 +34951,45 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 				    sva_assign_(loc, ovk[o][li], rhs), nullptr));
 			}
 	    }
+	    if (steps_ok && endpoint_fanout) {
+		  auto bits = [&](const std::list<PExpr*>&values) {
+		      PEConcat*c = new PEConcat(values);
+		      FILE_NAME(c, loc);
+		      return c;
+		  };
+		  auto cstate_bits = [&](const std::vector<perm_string>&states) {
+		      std::list<PExpr*> values;
+		      for (perm_string state : states)
+			values.push_front(sva_id_(loc, state));
+		      return bits(values);
+		  };
+		  std::list<PExpr*> gvalues;
+		  for (PExpr*g : step_guards) {
+			auto shared = guard_reg.find(g);
+			if (shared != guard_reg.end())
+			      gvalues.push_front(sva_id_(loc, shared->second));
+			else
+			      gvalues.push_front(sva_not_(loc, sva_not_(loc,
+				    sva_clone_subst_(local_guard_expr.at(g), &lvmap))));
+		  }
+		  PExpr*cguards = gvalues.empty() ? sva_bit_(loc, 0) : bits(gvalues);
+		  std::list<named_pexpr_t> args;
+		  named_pexpr_t a;
+		  a.parm = sva_num32_(loc, inst); args.push_back(a);
+		  a.parm = sva_id_(loc, oser[o]); args.push_back(a);
+		  a.parm = cstate_bits(os[o]); args.push_back(a);
+		  a.parm = cstate_bits(onx); args.push_back(a);
+		  a.parm = cguards; args.push_back(a);
+		  a.parm = sva_num32_(loc,
+			      (!cover && !forbidden && !negated) ? 13 : 12);
+		  args.push_back(a);
+		  PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa_step"),
+					      args);
+		  FILE_NAME(t, loc);
+		  body.push_back(sva_if_(loc,
+			sva_logic_(loc, 'a', sva_id_(loc, r_watch),
+				   obligation_busy_expr(o)), t, nullptr));
+	    }
 	    for (std::map<perm_string,PExpr*>::iterator it = lvmap.begin();
 		 it != lvmap.end() ; ++it)
 		  delete it->second;
@@ -34051,6 +35075,25 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	    finish(fail);
 	    PExpr*ready = sva_not_(loc, sva_logic_(loc, 'o', busy_expr(k),
 						 pending_children(k)));
+	    if (steps_ok) {
+		  auto finish_step = [&](int mode) -> Statement* {
+			std::list<named_pexpr_t> args;
+			named_pexpr_t a;
+			a.parm = sva_num32_(loc, inst); args.push_back(a);
+			a.parm = sva_id_(loc, ser[k]); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_bit_(loc, 0); args.push_back(a);
+			a.parm = sva_num32_(loc, mode); args.push_back(a);
+			PCallTask*t = new PCallTask(
+			      lex_strings.make("$ivl_assert_nfa_step"), args);
+			FILE_NAME(t, loc);
+			return t;
+		  };
+		  done.push_back(sva_if_(loc, bad, finish_step(22),
+			      sva_if_(loc, ready, finish_step(21),
+				      finish_step(20))));
+	    }
 	    done.push_back(sva_if_(loc, bad, sva_block_(loc, fail),
 			    sva_if_(loc, ready, sva_block_(loc, pass), nullptr)));
 	    body.push_back(sva_if_(loc, sva_id_(loc, parent_live[k]),
@@ -34437,36 +35480,42 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 			   {, "file", line, "text"} x guards
 			   {, from, to, nguards, guard...} x edges) */
       if (steps_ok) {
-	    std::list<named_pexpr_t> args;
-	    auto arg = [&](PExpr*e) {
-		  named_pexpr_t a;
-		  a.parm = e;
-		  args.push_back(a);
+	    auto register_nfa = [&](const sva_nfa_t&machine,
+				    int nstates) {
+		  std::list<named_pexpr_t> args;
+		  auto arg = [&](PExpr*e) {
+			named_pexpr_t a;
+			a.parm = e;
+			args.push_back(a);
+		  };
+		  arg(sva_num32_(loc, inst));
+		  arg(sva_num32_(loc, nstates));
+		  arg(sva_num32_(loc, machine.start));
+		  arg(sva_num32_(loc, machine.accept));
+		  arg(sva_num32_(loc, step_guards.size()));
+		  arg(sva_num32_(loc, machine.edges.size()));
+		  for (PExpr*g : step_guards) {
+			sva_step_expr_t t = sva_step_expr_(g);
+			arg(new PEString(strdup(t.file.c_str())));
+			arg(sva_num32_(loc, t.line));
+			arg(new PEString(strdup(t.text.c_str())));
+		  }
+		  for (const sva_nfa_edge_t&ed : machine.edges) {
+			arg(sva_num32_(loc, ed.from));
+			arg(sva_num32_(loc, ed.to));
+			arg(sva_num32_(loc, ed.guards.size()));
+			for (PExpr*g : ed.guards)
+			      arg(sva_num32_(loc, find(step_guards.begin(),
+						       step_guards.end(), g)
+						     - step_guards.begin()));
+		  }
+		  PCallTask*t = new PCallTask(
+			lex_strings.make("$ivl_assert_nfa"), args);
+		  FILE_NAME(t, loc);
+		  init_zero.push_back(t);
 	    };
-	    arg(sva_num32_(loc, inst));
-	    arg(sva_num32_(loc, N));
-	    arg(sva_num32_(loc, nfa.start));
-	    arg(sva_num32_(loc, nfa.accept));
-	    arg(sva_num32_(loc, step_guards.size()));
-	    arg(sva_num32_(loc, nfa.edges.size()));
-	    for (PExpr*g : step_guards) {
-		  sva_step_expr_t t = sva_step_expr_(g);
-		  arg(new PEString(strdup(t.file.c_str())));
-		  arg(sva_num32_(loc, t.line));
-		  arg(new PEString(strdup(t.text.c_str())));
-	    }
-	    for (const sva_nfa_edge_t&ed : nfa.edges) {
-		  arg(sva_num32_(loc, ed.from));
-		  arg(sva_num32_(loc, ed.to));
-		  arg(sva_num32_(loc, ed.guards.size()));
-		  for (PExpr*g : ed.guards)
-			arg(sva_num32_(loc, find(step_guards.begin(),
-						 step_guards.end(), g)
-					   - step_guards.begin()));
-	    }
-	    PCallTask*t = new PCallTask(lex_strings.make("$ivl_assert_nfa"), args);
-	    FILE_NAME(t, loc);
-	    init_zero.push_back(t);
+	    register_nfa(nfa, N);
+	    if (endpoint_fanout) register_nfa(consequence_nfa, ON);
 	/* 39.4.2: give each guard its elaborated predicate, so a failure
 	   reported against this automaton names the expression that failed
 	   and not only its source text. */
@@ -39589,6 +40638,32 @@ static PEventStatement* sva_clone_wait_(const struct vlltype&loc,
       return w;
 }
 
+static PBlock* sva_finish_expect_(const struct vlltype&loc, unsigned inst,
+				 std::vector<Statement*>&body, perm_string result,
+				 Statement*pass_stmt, Statement*else_stmt)
+{
+      for (Statement*action : {pass_stmt, else_stmt}) {
+	    if (auto*block = dynamic_cast<PBlock*>(action))
+		  block->preserve_expect_action();
+	    if (auto*noop = dynamic_cast<PNoop*>(action))
+		  noop->preserve_expect_action();
+      }
+
+      Statement*pass = sva_action_guard_(loc, SVA_SPACE_EXPECT, inst,
+					SVA_STATE_PASS_ACTION, pass_stmt);
+      Statement*fail = sva_action_guard_(loc, SVA_SPACE_EXPECT, inst,
+					SVA_STATE_FAIL_ACTION, else_stmt);
+      Statement*dispatch = sva_if_(loc, sva_id_(loc, result), pass, fail);
+      body.push_back(dispatch);
+
+      PBlock*block = new PBlock(PBlock::BL_SEQ);
+      FILE_NAME(block, loc);
+      block->set_statement(body);
+      block->expect_dispatch(dispatch, pass != pass_stmt, fail != else_stmt);
+      block->set_expect_stmt();
+      return block;
+}
+
 /* M9-frontier (Phase 3): `expect (property) pass; else fail;' (IEEE
    1800-2017 16.17). Unlike `assert property' (a standing concurrent
    checker), `expect' is a PROCEDURAL statement: the executing process
@@ -39620,9 +40695,30 @@ static PEventStatement* sva_clone_wait_(const struct vlltype&loc,
  * statement in two live invocations of an automatic scope) shares it;
  * the common non-reentrant use (a test sequence) is unaffected.
  */
-Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
+Statement* pform_make_expect(const struct vlltype&loc,
+			     const struct vlltype&end_loc,
+			     sva_property_t*prop,
 			     Statement*pass_stmt, Statement*else_stmt)
 {
+      struct vlltype range_loc = loc;
+      int start_line = loc.source_start_line > 0
+	    ? loc.source_start_line : loc.first_line;
+      int start_col = loc.first_col;
+      int end_line = end_loc.last_line;
+      int end_col = end_loc.last_col;
+      sva_normalize_assertion_range_(loc.text, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+      if (start_col > 0 && end_line > 0 && end_col > 0) {
+	    range_loc.source_start_line = loc.source_start_line;
+	    range_loc.first_col = start_col;
+	    range_loc.last_line = end_line;
+	    range_loc.last_col = end_col;
+      } else {
+	    range_loc.source_start_line = 0;
+	    range_loc.first_col = 0;
+	    range_loc.last_line = 0;
+	    range_loc.last_col = 0;
+      }
       /* Capture before sequence splicing or the fast path consumes operands. */
       sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
 	/* 37.52/37.54 (#3903): capture the property's preserved source
@@ -39742,7 +40838,7 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	   parked in a procedural block scope -- as pform_make_behavior does
 	   inside begin/end -- would silently never run (IEEE 1800-2017/2023
 	   16.17 expects must register before procedural execution). */
-      Statement*reg_stmt = sva_register_stmt_(loc, inst, -1, false,
+      Statement*reg_stmt = sva_register_stmt_(range_loc, inst, -1, false,
 					      nullptr, -1, 16);
       PProcess*reg = new PProcess(IVL_PR_INITIAL, reg_stmt);
       pform_mark_generated_verification_process_(reg);
@@ -39786,21 +40882,12 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 					 sva_block_(loc, inner), nullptr));
 	    }
 
-	      /* Terminal dispatch: pass on a match, else on a failure. */
-	      body.push_back(sva_if_(loc, sva_id_(loc, m),
-			 sva_action_guard_(loc, SVA_SPACE_EXPECT, inst, SVA_STATE_PASS_ACTION,
-					   pass_stmt),
-			 sva_action_guard_(loc, SVA_SPACE_EXPECT, inst, SVA_STATE_FAIL_ACTION,
-					   else_stmt)));
-
 	      /* The clock was cloned per wait; the original is now free. */
 	    delete prop->clk_evt;
 	    delete prop->seq;      // step exprs stolen (nulled) above
 	    delete prop;
 
-	    Statement*blk = sva_block_(loc, body);
-	    blk->set_expect_stmt();
-	    return blk;
+	    return sva_finish_expect_(loc, inst, body, m, pass_stmt, else_stmt);
       }
 
 	/* ---- M9-11: inline single-attempt automaton driver ----
@@ -39889,11 +40976,6 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 			       sva_block_(loc, tick));
       FILE_NAME(loop, loc);
       body.push_back(loop);
-	      body.push_back(sva_if_(loc, sva_id_(loc, ok_r),
-			 sva_action_guard_(loc, SVA_SPACE_EXPECT, inst, SVA_STATE_PASS_ACTION,
-					   pass_stmt),
-			 sva_action_guard_(loc, SVA_SPACE_EXPECT, inst, SVA_STATE_FAIL_ACTION,
-					   else_stmt)));
 
 	/* Null the stolen guard expressions at their sources so the
 	   deletes below cannot double-free them. */
@@ -39910,9 +40992,7 @@ Statement* pform_make_expect(const struct vlltype&loc, sva_property_t*prop,
 	    delete prop->seq;
       delete prop;
 
-      Statement*blk = sva_block_(loc, body);
-      blk->set_expect_stmt();
-      return blk;
+      return sva_finish_expect_(loc, inst, body, ok_r, pass_stmt, else_stmt);
 }
 
 /*
@@ -39993,15 +41073,22 @@ static bool sva_named_prop_retry_active_ = false;
    attach block_identifier_opt. The grammar stages that label before parsing
    the statement; this active scope keeps it across recursive named-property
    lowering and lets procedural clock inference retain it. */
-void pform_sva_set_assertion_label(const char*label)
+void pform_sva_set_assertion_label(const char*label, int line, int column,
+				   const char*file)
 {
       sva_parser_assertion_label_ = label ? lex_strings.make(label)
 					 : perm_string();
+      sva_parser_assertion_label_line_ = label ? line : 0;
+      sva_parser_assertion_label_col_ = label ? column : 0;
+      sva_parser_assertion_label_file_ = label ? file : 0;
 }
 
 void pform_sva_clear_assertion_label(void)
 {
       sva_parser_assertion_label_ = perm_string();
+      sva_parser_assertion_label_line_ = 0;
+      sva_parser_assertion_label_col_ = 0;
+      sva_parser_assertion_label_file_ = 0;
 }
 
 class sva_assertion_label_scope_t {
@@ -42813,7 +43900,8 @@ static bool sva_named_property_ref_(const PEIdent*id,
 				    std::map<sva_scoped_name_t,
 				    sva_property_t*>::iterator&found)
 {
-      if (!id || id->is_clocking_value_ref() || id->path().package) return false;
+      if (!id || id->is_clocking_value_ref() || id->sva_clocking_input()
+	  || id->path().package) return false;
       const pform_name_t&path = id->path().name;
       if (path.size() == 1 && path.front().index.empty()) {
 	    name = path.front().name;
@@ -42882,11 +43970,20 @@ static bool sva_comp_binary_boolean_(int op)
    antecedent, ...) cannot take: anything but a plain or clocked sequence. */
 static bool sva_prop_is_property_shaped_(const sva_property_t*p)
 {
-      return p && (p->pa || p->op_type != 0 || p->antecedent || p->ante_tree
+      if (!p) return false;
+	/* A fixed-length `within` uses antecedent/seq/op_type 8 for its
+	   implementation, but it is still a sequence expression. */
+      if (p->sequence_operator && !p->property_operator && p->op_type == 8
+	  && !p->pa && !p->pb && !p->ante_tree && !p->seq_clk_evt
+	  && !p->mc_prefix && (!p->mc_more || p->mc_more->empty())
+	  && p->strength == 0 && !p->disable_iff_expr
+	  && !p->grouped_property_operator)
+	return false;
+      return p->pa || p->op_type != 0 || p->antecedent || p->ante_tree
 		   || p->seq_clk_evt || p->mc_prefix
 		   || (p->mc_more && !p->mc_more->empty())
 		   || p->strength != 0 || p->disable_iff_expr
-		   || p->grouped_property_operator);
+		   || p->grouped_property_operator;
 }
 
 /* Deep copy of a property, used to instantiate a named property operand
@@ -43057,10 +44154,16 @@ static PESvaActual* sva_whole_property_actual_(
       if (!chain || chain->size() != 1) return nullptr;
       const sva_seq_step_t&step = chain->front();
       auto*actual = dynamic_cast<PESvaActual*>(step.expr);
-      return actual && actual->syntax() == PESvaActual::PROPERTY
-	  && sva_step_is_single_boolean_(step) && step.items.empty()
-	  && !step.explicit_sequence
-	  && !step.delay_lo_expr && !step.delay_hi_expr ? actual : nullptr;
+      if (!actual || !sva_step_is_single_boolean_(step) || !step.items.empty()
+	  || step.explicit_sequence || step.delay_lo_expr || step.delay_hi_expr)
+	return nullptr;
+      const auto*payload = actual->payload();
+      if (actual->syntax() == PESvaActual::PROPERTY) return actual;
+      if (payload && (payload->clk_evt || payload->seq_clk_evt
+		      || payload->mc_prefix
+		      || (payload->mc_more && !payload->mc_more->empty())))
+	return actual;
+      return nullptr;
 }
 
 /* A shared sequence/property AND or OR becomes a property operator if
@@ -43096,9 +44199,10 @@ static bool sva_checker_actual_clocks_match_(
       const auto&rhs = right->event_expressions();
       if (lhs.empty() || lhs.size() != rhs.size()) return false;
       for (size_t i = 0; i < lhs.size(); ++i) {
-	    if (lhs[i]->type() != rhs[i]->type()
-		&& lhs[i]->type() != PEEvent::ANYEDGE
-		&& rhs[i]->type() != PEEvent::ANYEDGE)
+	    if (lhs[i]->type() != rhs[i]->type()) return false;
+	    if (!sva_clock_expr_spelling_match_(lhs[i]->expr(), rhs[i]->expr())
+		|| !sva_clock_expr_spelling_match_(lhs[i]->condition(),
+						  rhs[i]->condition()))
 		  return false;
 	    if (!sva_clock_term_bindings_match_(lhs[i]->expr(), rhs[i]->expr(),
 						lexical_scope, lexical_scope)
@@ -43112,7 +44216,7 @@ static bool sva_checker_actual_clocks_match_(
 
 static bool sva_adopt_checker_actual_clocks_chain_(
       const struct vlltype&loc, std::vector<sva_seq_step_t>*chain,
-      PEventStatement*&clock,
+      PEventStatement*clock,
       const std::map<perm_string,const PEEvent*>*event_actuals)
 {
       if (!chain) return true;
@@ -43122,10 +44226,17 @@ static bool sva_adopt_checker_actual_clocks_chain_(
 	    sva_property_t*payload = const_cast<sva_property_t*>(actual->payload());
 	    if (!payload || !payload->clk_evt) continue;
 	    if (!clock) {
-		  clock = payload->clk_evt;
+		  /* A leading clock inside a parenthesized actual does not flow
+		     out to the assertion (16.13.3/16.16). Leave the assertion
+		     unclocked (or on its own default clock); the internal clock
+		     cannot survive the static splice, so discard it here and let
+		     the ordinary unclocked-assertion diagnostic run. */
+		  sva_destroy_sequence_clock_(payload->clk_evt);
 		  payload->clk_evt = nullptr;
-	    } else if (sva_checker_actual_clocks_match_(clock, payload->clk_evt,
-							event_actuals)
+		  continue;
+	    }
+	    if (sva_checker_actual_clocks_match_(clock, payload->clk_evt,
+						 event_actuals)
 		  || sva_checker_clock_event_actual_match_(clock, payload->clk_evt,
 							 event_actuals)) {
 		  sva_destroy_sequence_clock_(payload->clk_evt);
@@ -43142,7 +44253,7 @@ static bool sva_adopt_checker_actual_clocks_chain_(
 }
 
 static bool sva_adopt_checker_actual_clocks_tree_(
-      const struct vlltype&loc, const sva_stree_t*t, PEventStatement*&clock,
+      const struct vlltype&loc, const sva_stree_t*t, PEventStatement*clock,
       const std::map<perm_string,const PEEvent*>*event_actuals)
 {
       if (!t) return true;
@@ -43157,34 +44268,457 @@ static bool sva_adopt_checker_actual_clocks_tree_(
 
 static bool sva_adopt_checker_actual_clocks_(const struct vlltype&loc,
 					     const sva_property_t*prop,
-					     PEventStatement*&clock,
+					     PEventStatement*clock,
 					     const std::map<perm_string,const PEEvent*>*event_actuals)
 {
       if (!prop) return true;
-      if (!sva_adopt_checker_actual_clocks_chain_(loc, prop->mc_prefix, clock,
+      PEventStatement*effective = prop->clk_evt ? prop->clk_evt : clock;
+      PEventStatement*sequence_clock = prop->seq_clk_evt
+	    ? prop->seq_clk_evt : effective;
+      if (!sva_adopt_checker_actual_clocks_chain_(loc, prop->mc_prefix, effective,
 						  event_actuals)
-	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->antecedent, clock,
+	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->antecedent, effective,
 						    event_actuals)
-	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->seq, clock,
+	  || !sva_adopt_checker_actual_clocks_chain_(loc, prop->seq, sequence_clock,
 						     event_actuals)
-	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->ante_tree, clock,
+	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->ante_tree, effective,
 						    event_actuals)
-	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->tree, clock,
+	  || !sva_adopt_checker_actual_clocks_tree_(loc, prop->tree, sequence_clock,
 						    event_actuals))
 	    return false;
       if (prop->mc_more)
-	    for (const sva_mc_seg_t&segment : *prop->mc_more)
+	    for (const sva_mc_seg_t&segment : *prop->mc_more) {
+		  PEventStatement*segment_clock = segment.inherit_property_clock
+			? effective : (segment.clk_evt ? segment.clk_evt : effective);
 		  if (!sva_adopt_checker_actual_clocks_chain_(loc, segment.chain,
-								 clock, event_actuals))
+							      segment_clock, event_actuals))
 			return false;
-      return sva_adopt_checker_actual_clocks_(loc, prop->pa, clock,
+	    }
+      return sva_adopt_checker_actual_clocks_(loc, prop->pa, effective,
 					      event_actuals)
-	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, clock,
+	  && sva_adopt_checker_actual_clocks_(loc, prop->pb, sequence_clock,
 					      event_actuals);
+}
+
+static bool sva_check_property_formal_chain_(
+      const struct vlltype&loc, const std::vector<sva_seq_step_t>*chain,
+      bool property_position)
+{
+      if (!chain) return true;
+      for (const sva_seq_step_t&step : *chain) {
+	    const auto*actual = dynamic_cast<const PESvaActual*>(step.expr);
+	    if (!actual || !actual->is_property_formal() || property_position)
+		  continue;
+	    cerr << loc << ": error: a property formal requires a property "
+		 << "expression position (IEEE 1800-2017/2023 16.12.18)." << endl;
+	    error_count += 1;
+	    return false;
+      }
+      return true;
+}
+
+static bool sva_check_property_formal_tree_(const struct vlltype&loc,
+					    const sva_stree_t*t)
+{
+      if (!t) return true;
+      if (t->kind == sva_stree_t::LEAF)
+	    return sva_check_property_formal_chain_(loc, t->chain, false);
+      return sva_check_property_formal_tree_(loc, t->a)
+	  && sva_check_property_formal_tree_(loc, t->b);
+}
+
+static bool sva_check_property_formal_position_(
+      const struct vlltype&loc, const sva_property_t*p,
+      bool property_position = true)
+{
+      if (!p) return true;
+      if (p->pa) {
+	    const bool implication = p->op_type == 23 || p->op_type == 24
+		  || p->op_type == 25;
+	    return sva_check_property_formal_position_(loc, p->pa,
+						      !implication)
+		  && sva_check_property_formal_position_(loc, p->pb, true);
+      }
+      if (!sva_check_property_formal_chain_(loc, p->mc_prefix, false)
+	  || !sva_check_property_formal_chain_(loc, p->antecedent, false)
+	  || !sva_check_property_formal_chain_(loc, p->seq, property_position))
+	return false;
+      if (!property_position
+	  && (!sva_check_property_formal_tree_(loc, p->ante_tree)
+	      || !sva_check_property_formal_tree_(loc, p->tree)))
+	return false;
+      return true;
+}
+
+static bool sva_splice_clocked_implication_actuals_(
+      const struct vlltype&loc, sva_property_t*&p)
+{
+      if (!p || (p->op_type != 1 && p->op_type != 2) || p->pa || p->pb
+          || p->tree || p->ante_tree || p->seq_clk_evt || p->mc_prefix
+          || (p->mc_more && !p->mc_more->empty()) || !p->antecedent)
+            return true;
+      auto*steps = p->antecedent;
+      for (size_t i = 0 ; i < steps->size() ; i += 1) {
+            sva_seq_step_t&step = (*steps)[i];
+            auto*actual = dynamic_cast<PESvaActual*>(step.expr);
+            if (!actual || actual->syntax() != PESvaActual::SEQUENCE
+                || !actual->payload()) continue;
+            bool leading = actual->payload()->clk_evt != nullptr;
+            bool internal = actual->payload()->seq_clk_evt
+                  || actual->payload()->mc_prefix
+                  || (actual->payload()->mc_more && !actual->payload()->mc_more->empty());
+            if (!leading && !internal) continue;
+            sva_property_t*payload = actual->take_property();
+            if (!sva_step_is_single_boolean_(step) || !step.items.empty()
+                || step.rep_lo_expr || step.rep_hi_expr
+                || payload->pa || payload->pb || payload->tree
+                || payload->ante_tree || payload->antecedent
+                || payload->op_type != 0) {
+                  cerr << loc << ": sorry: cannot substitute a clocked temporal "
+                       << "actual in this implication."
+                       << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            if (step.delay_lo_expr || step.delay_hi_expr) {
+                  cerr << loc << ": sorry: cannot combine a symbolic delay with a "
+                       << "clocked sequence actual." << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            auto combine_front_delay = [&](sva_seq_step_t&first) -> bool {
+                  if (step.delay_lo == 0 && step.delay_hi == 0) return true;
+                  if (first.delay_lo_expr || first.delay_hi_expr
+                      || first.delay_lo != 0 || first.delay_hi != 0) {
+                        cerr << loc << ": sorry: cannot combine the leading delays "
+                             << "of a clocked sequence actual and its formal reference."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  first.delay_lo = step.delay_lo;
+                  first.delay_hi = step.delay_hi;
+                  return true;
+            };
+            if (leading) {
+                  if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                    payload->clk_evt)) {
+                        cerr << loc << ": error: a clocked sequence actual has an "
+                             << "incompatible leading clock." << endl;
+                        error_count += 1;
+                  }
+                  if (!p->clk_evt) {
+                        p->clk_evt = payload->clk_evt;
+                        payload->clk_evt = nullptr;
+                  } else {
+                        sva_destroy_sequence_clock_(payload->clk_evt);
+                        payload->clk_evt = nullptr;
+                  }
+            }
+            if (!leading && internal) {
+                  if (!payload->mc_prefix || payload->mc_prefix->empty()) {
+                        cerr << loc << ": sorry: a clock-changing sequence actual "
+                             << "without a leading prefix is not supported here."
+                             << endl;
+                        error_count += 1;
+                        pform_sva_destroy_property(payload);
+                        return false;
+                  }
+                  if (!combine_front_delay(payload->mc_prefix->front())) {
+                        pform_sva_destroy_property(payload);
+                        return false;
+                  }
+                  std::vector<sva_seq_step_t>*prefix = nullptr;
+                  if (i > 0) {
+                        prefix = new std::vector<sva_seq_step_t>;
+                        prefix->reserve(i + payload->mc_prefix->size());
+                        for (size_t k = 0 ; k < i ; k += 1)
+                              prefix->push_back((*steps)[k]);
+                        prefix->insert(prefix->end(), payload->mc_prefix->begin(),
+                                       payload->mc_prefix->end());
+                        delete payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin(), steps->begin() + i + 1);
+                  } else {
+                        prefix = payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin());
+                  }
+                  std::vector<sva_seq_step_t>*suffix = nullptr;
+                  long boundary = 0;
+                  if (!steps->empty()) {
+                        sva_seq_step_t&first = (*steps)[0];
+                        if (first.delay_lo_expr || first.delay_hi_expr
+                            || first.delay_lo < 0 || first.delay_hi < 0
+                            || first.delay_lo != first.delay_hi) {
+                              cerr << loc << ": sorry: a clock-flow continuation "
+                                   << "after a sequence actual needs one fixed cycle "
+                                   << "delay." << endl;
+                              error_count += 1;
+                              pform_sva_destroy_sequence(prefix);
+                              pform_sva_destroy_sequence(steps);
+                              p->antecedent = nullptr;
+                              pform_sva_destroy_property(payload);
+                              return false;
+                        }
+                        boundary = first.delay_lo;
+                        first.delay_lo = first.delay_hi = 0;
+                        suffix = steps;
+                        p->antecedent = nullptr;
+                  } else {
+                        pform_sva_destroy_sequence(steps);
+                        p->antecedent = nullptr;
+                  }
+                  std::vector<sva_seq_step_t>*cons = p->seq;
+                  p->seq = nullptr;
+                  p->antecedent = prefix;
+                  p->seq_clk_evt = payload->seq_clk_evt;
+                  payload->seq_clk_evt = nullptr;
+                  p->mc_boundary = payload->mc_boundary;
+                  p->seq = payload->seq;
+                  payload->seq = nullptr;
+                  p->mc_more = payload->mc_more;
+                  payload->mc_more = nullptr;
+                  if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+                  if (suffix && !suffix->empty()) {
+                        sva_mc_seg_t seg;
+                        seg.boundary = boundary;
+                        seg.clk_evt = nullptr;
+                        seg.chain = suffix;
+                        seg.inherit_property_clock = true;
+                        p->mc_more->push_back(seg);
+                  } else {
+                        delete suffix;
+                  }
+                  p->mc_antecedent_domains = 1 + p->mc_more->size();
+                  sva_mc_seg_t con;
+                  con.boundary = (p->op_type == 2) ? 1 : 0;
+                  con.clk_evt = nullptr;
+                  con.chain = cons;
+                  con.inherit_property_clock = true;
+                  p->mc_more->push_back(con);
+                  if (leading) {
+                        if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                        payload->clk_evt)) {
+                              cerr << loc << ": error: a clocked sequence actual has "
+                                   << "an incompatible leading clock." << endl;
+                              error_count += 1;
+                        }
+                        if (!p->clk_evt) {
+                              p->clk_evt = payload->clk_evt;
+                              payload->clk_evt = nullptr;
+                        } else {
+                              sva_destroy_sequence_clock_(payload->clk_evt);
+                              payload->clk_evt = nullptr;
+                        }
+                  }
+                  pform_sva_destroy_property(payload);
+                  return true;
+            }
+            if (!payload->seq || payload->seq->empty()) {
+                  cerr << loc << ": sorry: empty clocked sequence actual." << endl;
+                  error_count += 1;
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            if (!combine_front_delay(payload->seq->front())) {
+                  pform_sva_destroy_property(payload);
+                  return false;
+            }
+            std::vector<sva_seq_step_t>*replacement = payload->seq;
+            payload->seq = nullptr;
+            delete actual;
+            steps->erase(steps->begin() + i);
+            steps->insert(steps->begin() + i, replacement->begin(), replacement->end());
+            delete replacement;
+            pform_sva_destroy_property(payload);
+            return true;
+      }
+      return true;
 }
 
 /* The clone owns each carrier. A whole operand can take its property
    directly; a sequence-only position must keep the sequence grammar. */
+/* Splice a clocked or clock-changing sequence actual into the enclosing
+   sequence chain. A leading clock becomes the property's leading clock;
+   an internal clock change keeps the actual's prefix on the enclosing
+   clock and records an inherited-clock segment for the continuation. */
+static bool sva_splice_clocked_actuals_(const struct vlltype&loc,
+                                        sva_property_t*&p)
+{
+      if (!p || p->op_type != 0 || p->tree || p->ante_tree
+          || p->antecedent || p->seq_clk_evt || p->mc_prefix
+          || (p->mc_more && !p->mc_more->empty()) || !p->seq)
+            return true;
+      auto*steps = p->seq;
+      for (size_t i = 0 ; i < steps->size() ; i += 1) {
+            sva_seq_step_t&step = (*steps)[i];
+            auto*actual = dynamic_cast<PESvaActual*>(step.expr);
+            if (!actual || actual->syntax() != PESvaActual::SEQUENCE
+                || !actual->payload()) continue;
+            bool leading = actual->payload()->clk_evt != nullptr;
+            bool internal = actual->payload()->seq_clk_evt
+                  || actual->payload()->mc_prefix
+                  || (actual->payload()->mc_more && !actual->payload()->mc_more->empty());
+            if (!leading && !internal) continue;
+            sva_property_t*payload = actual->take_property();
+            if (!sva_step_is_single_boolean_(step) || !step.items.empty()
+                || step.rep_kind || step.rep_tail || step.grouped_repeat || step.fm
+                || step.rep_lo_expr || step.rep_hi_expr || payload->pa || payload->pb
+                || payload->tree || payload->ante_tree || payload->antecedent
+                || payload->op_type != 0) {
+                  cerr << loc << ": sorry: cannot substitute a clocked temporal "
+                       << "actual in this sequence composition." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            if (step.delay_lo_expr || step.delay_hi_expr) {
+                  cerr << loc << ": sorry: cannot combine a symbolic delay with a "
+                       << "clocked sequence actual." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            auto combine_front_delay = [&](sva_seq_step_t&first) -> bool {
+                  if (step.delay_lo == 0 && step.delay_hi == 0) return true;
+                  if (first.delay_lo_expr || first.delay_hi_expr
+                      || first.delay_lo != 0 || first.delay_hi != 0) {
+                        cerr << loc << ": sorry: cannot combine the leading delays "
+                             << "of a clocked sequence actual and its formal reference."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  first.delay_lo = step.delay_lo;
+                  first.delay_hi = step.delay_hi;
+                  return true;
+            };
+            if (!leading && internal) {
+                  if (!payload->mc_prefix || payload->mc_prefix->empty()) {
+                        cerr << loc << ": sorry: a clock-changing sequence actual "
+                             << "without a leading prefix is not supported here."
+                             << endl;
+                        error_count += 1;
+                        return false;
+                  }
+                  if (!combine_front_delay(payload->mc_prefix->front()))
+                        return false;
+                  std::vector<sva_seq_step_t>*prefix = nullptr;
+                  if (i > 0) {
+                        prefix = new std::vector<sva_seq_step_t>;
+                        prefix->reserve(i + payload->mc_prefix->size());
+                        for (size_t k = 0 ; k < i ; k += 1)
+                              prefix->push_back((*steps)[k]);
+                        prefix->insert(prefix->end(), payload->mc_prefix->begin(),
+                                       payload->mc_prefix->end());
+                        delete payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin(), steps->begin() + i + 1);
+                  } else {
+                        prefix = payload->mc_prefix;
+                        payload->mc_prefix = nullptr;
+                        delete actual;
+                        steps->erase(steps->begin());
+                  }
+                  std::vector<sva_seq_step_t>*suffix = nullptr;
+                  long boundary = 0;
+                  if (!steps->empty()) {
+                        sva_seq_step_t&first = (*steps)[0];
+                        if (first.delay_lo_expr || first.delay_hi_expr
+                            || first.delay_lo < 0 || first.delay_hi < 0
+                            || first.delay_lo != first.delay_hi) {
+                              cerr << loc << ": sorry: a clock-flow continuation "
+                                   << "after a sequence actual needs one fixed cycle "
+                                   << "delay." << endl;
+                              error_count += 1;
+                              pform_sva_destroy_sequence(prefix);
+                              pform_sva_destroy_sequence(steps);
+                              p->seq = nullptr;
+                              pform_sva_destroy_property(payload);
+                              return false;
+                        }
+                        boundary = first.delay_lo;
+                        first.delay_lo = first.delay_hi = 0;
+                        suffix = steps;
+                        p->seq = nullptr;
+                  } else {
+                        pform_sva_destroy_sequence(steps);
+                        p->seq = nullptr;
+                  }
+                  p->mc_prefix = prefix;
+                  p->seq_clk_evt = payload->seq_clk_evt;
+                  payload->seq_clk_evt = nullptr;
+                  p->mc_boundary = payload->mc_boundary;
+                  p->seq = payload->seq;
+                  payload->seq = nullptr;
+                  p->mc_more = payload->mc_more;
+                  payload->mc_more = nullptr;
+                  if (suffix && !suffix->empty()) {
+                        if (!p->mc_more) p->mc_more = new std::vector<sva_mc_seg_t>;
+                        sva_mc_seg_t seg;
+                        seg.boundary = boundary;
+                        seg.clk_evt = nullptr;
+                        seg.chain = suffix;
+                        seg.inherit_property_clock = true;
+                        p->mc_more->push_back(seg);
+                  } else {
+                        delete suffix;
+                  }
+                  if (leading) {
+                        if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                        payload->clk_evt)) {
+                              cerr << loc << ": error: a clocked sequence actual has "
+                                   << "an incompatible leading clock." << endl;
+                              error_count += 1;
+                        }
+                        if (!p->clk_evt) {
+                              p->clk_evt = payload->clk_evt;
+                              payload->clk_evt = nullptr;
+                        } else {
+                              sva_destroy_sequence_clock_(payload->clk_evt);
+                              payload->clk_evt = nullptr;
+                        }
+                  }
+                  pform_sva_destroy_property(payload);
+                  return true;
+            }
+            if (!payload->seq || payload->seq->empty()) {
+                  cerr << loc << ": sorry: empty clocked sequence actual." << endl;
+                  error_count += 1;
+                  return false;
+            }
+            if (!combine_front_delay(payload->seq->front())) return false;
+            std::vector<sva_seq_step_t>*replacement = payload->seq;
+            payload->seq = nullptr;
+            if (leading) {
+                  if (p->clk_evt && !sva_event_controls_identical_(p->clk_evt,
+                                                                    payload->clk_evt)) {
+                        cerr << loc << ": error: a clocked sequence actual has an "
+                             << "incompatible leading clock." << endl;
+                        error_count += 1;
+                  }
+                  if (!p->clk_evt) {
+                        p->clk_evt = payload->clk_evt;
+                        payload->clk_evt = nullptr;
+                  } else {
+                        sva_destroy_sequence_clock_(payload->clk_evt);
+                        payload->clk_evt = nullptr;
+                  }
+            }
+            delete actual;
+            steps->erase(steps->begin() + i);
+            steps->insert(steps->begin() + i, replacement->begin(), replacement->end());
+            delete replacement;
+            pform_sva_destroy_property(payload);
+            return true;
+      }
+      return true;
+}
+
 static bool sva_materialize_property_actuals_(const struct vlltype&loc,
 					      sva_property_t*&p,
 					      bool property_position = true)
@@ -43196,6 +44730,8 @@ static bool sva_materialize_property_actuals_(const struct vlltype&loc,
 	    return sva_materialize_property_actuals_(loc, p->pa, !implication)
 		  && sva_materialize_property_actuals_(loc, p->pb);
       }
+      if (!sva_splice_clocked_implication_actuals_(loc, p)) return false;
+      if (!sva_splice_clocked_actuals_(loc, p)) return false;
       const bool tree_implication = (op == 1 || op == 2)
 	    && !p->seq_clk_evt && !p->mc_prefix && p->mc_boundary == -1
 	    && !p->forbidden_consequent;
@@ -44350,7 +45886,8 @@ static bool sva_inst_step_name_(const sva_seq_step_t&st, perm_string&nm,
 	  || !st.items.empty() || st.fm || st.grouped_repeat)
 	    return false;
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(st.expr)) {
-	    if (id->path().package || id->path().name.size() != 1
+	    if (id->sva_clocking_input() || id->path().package
+		|| id->path().name.size() != 1
 		|| !id->path().name.front().index.empty())
 		  return false;
 	    nm = id->path().name.front().name;
@@ -45537,8 +47074,8 @@ static bool sva_comp_expand_refs_(const struct vlltype&loc, sva_property_t*p)
 		  const PEIdent*id = dynamic_cast<const PEIdent*>(o->seq->front().expr);
 		  perm_string nm;
 		  std::map<sva_scoped_name_t, sva_property_t*>::iterator pit;
-		  if (id && !id->is_clocking_value_ref() && id->path().name.size() == 1
-		      && !id->path().package
+		  if (id && !id->is_clocking_value_ref() && !id->sva_clocking_input()
+		      && id->path().name.size() == 1 && !id->path().package
 		      && id->path().name.front().index.empty()
 		      && !sva_in_scope_(sva_module_sequences,
 					id->path().name.front().name)) {
@@ -45792,7 +47329,8 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    return;
       }
       if (cover && prop->op_type != sva_property_t::PROP_IFF
-		&& prop->op_type != sva_property_t::PROP_IMPLIES) {
+		&& prop->op_type != sva_property_t::PROP_IMPLIES
+		&& prop->op_type != 25) {
 	    sva_comp_sorry_(loc, "`cover property' of a property operator over full properties "
 			    "is not supported yet");
 	    delete fail_stmt; delete pass_stmt;
@@ -46497,6 +48035,7 @@ static struct {
       Statement*fail_stmt = nullptr;
       Statement*pass_stmt = nullptr;
       int kind = 0;
+      perm_string label;
 } sva_held_assertion_;
 static unsigned sva_proc_assertion_id_ = 0;
 
@@ -46510,12 +48049,61 @@ void pform_sva_hold_assertion(const struct vlltype&loc,
       assert(!sva_held_assertion_.held);
       sva_held_assertion_.held = true;
       sva_held_assertion_.loc = loc;
+	/* The parser context stack keeps the enclosing statement's label
+	   while nested assertions inside its action parse and clear their
+	   own labels. */
+      const sva_immediate_assertion_context_t*ctx =
+	    sva_immediate_assertion_context_();
+      perm_string held_label;
+      const char*label_file = 0;
+      if (ctx) {
+	    if (ctx->has_label) {
+		  held_label = lex_strings.make(ctx->name.c_str());
+		  if (ctx->line > 0 && ctx->column > 0) {
+			sva_held_assertion_.loc.source_start_line = ctx->line;
+			sva_held_assertion_.loc.first_col = ctx->column;
+		  }
+		  label_file = ctx->file;
+	    }
+      } else if (!sva_parser_assertion_label_.nil()) {
+	    held_label = sva_parser_assertion_label_;
+	    if (sva_parser_assertion_label_line_ > 0
+		&& sva_parser_assertion_label_col_ > 0) {
+		  sva_held_assertion_.loc.source_start_line =
+			  sva_parser_assertion_label_line_;
+		  sva_held_assertion_.loc.first_col =
+			sva_parser_assertion_label_col_;
+	    }
+	    label_file = sva_parser_assertion_label_file_;
+      }
 	/* IEEE 1800-2023 39.3.2 source range: first_* come from the assertion
-	   keyword, last_* from the end of the assertion item. */
+	   label or keyword, last_* from the end of the assertion item. */
       if (end_loc.last_line > 0)
 	    sva_held_assertion_.loc.last_line = end_loc.last_line;
       if (end_loc.last_col > 0)
 	    sva_held_assertion_.loc.last_col = end_loc.last_col;
+      const char*start_file = label_file ? label_file : loc.text;
+      int start_line = sva_held_assertion_.loc.source_start_line > 0
+	    ? sva_held_assertion_.loc.source_start_line
+	    : sva_held_assertion_.loc.first_line;
+      int start_col = sva_held_assertion_.loc.first_col;
+      int end_line = sva_held_assertion_.loc.last_line;
+      int end_col = sva_held_assertion_.loc.last_col;
+      sva_normalize_assertion_range_(start_file, end_loc.text,
+				     start_line, start_col, end_line, end_col);
+      if (start_col > 0 && end_line > 0 && end_col > 0) {
+	    if (!held_label.nil())
+		  sva_held_assertion_.loc.source_start_line = start_line;
+	    sva_held_assertion_.loc.first_col = start_col;
+	    sva_held_assertion_.loc.last_line = end_line;
+	    sva_held_assertion_.loc.last_col = end_col;
+      } else {
+	    sva_held_assertion_.loc.source_start_line = 0;
+	    sva_held_assertion_.loc.first_col = 0;
+	    sva_held_assertion_.loc.last_line = 0;
+	    sva_held_assertion_.loc.last_col = 0;
+      }
+      sva_held_assertion_.label = held_label;
       sva_held_assertion_.prop = prop;
       sva_held_assertion_.fail_stmt = fail_stmt;
       sva_held_assertion_.pass_stmt = pass_stmt;
@@ -46633,9 +48221,9 @@ static sva_checker_items_t* sva_checker_keep_template_(const struct vlltype&loc)
 				"a static assertion in a generate block");
       } else {
 	    sva_checker_template_t t;
-	    t.loc = loc;
+	          t.loc = loc;
 	    t.kind = sva_held_assertion_.kind;
-	    t.label = sva_parser_assertion_label_;
+	    t.label = sva_held_assertion_.label;
 	    sva_property_t*prop = sva_held_assertion_.prop;
 	    Statement*fail = sva_held_assertion_.fail_stmt;
 	    Statement*pass = sva_held_assertion_.pass_stmt;
@@ -46712,10 +48300,12 @@ static bool sva_checker_sequence_formal_port_(const Module*checker,
 	    return false;
       perm_string name = formal->path().name.front().name;
       unsigned found = checker->find_port(name);
-      if (found == checker->port_count()
-	  || !checker->ports[found]
-	  || checker->ports[found]->assertion_kind
-	       != Module::port_t::AssertionKind::SEQUENCE)
+      if (found == checker->port_count() || !checker->ports[found])
+	    return false;
+      const Module::port_t*formal_port = checker->ports[found];
+      if (formal_port->assertion_kind != Module::port_t::AssertionKind::SEQUENCE
+	  && formal_port->assertion_kind != Module::port_t::AssertionKind::PROPERTY
+	  && !formal_port->untyped_formal)
 	    return false;
       for (const LexicalScope*scope = use_scope; scope && scope != checker;
 	   scope = scope->parent_scope()) {
@@ -46735,6 +48325,40 @@ static bool sva_checker_sequence_formal_port_(const Module*checker,
       return true;
 }
 
+static void sva_collect_checker_bound_ports_(const PExpr*expr,
+					     const Module*checker,
+					     const LexicalScope*use_scope,
+					     std::set<unsigned>&ports)
+{
+      if (!expr) return;
+      unsigned port = 0;
+      if (sva_checker_sequence_formal_port_(checker, use_scope, expr, port)) {
+	    ports.insert(port);
+	    return;
+      }
+      if (const PEUnary*un = dynamic_cast<const PEUnary*>(expr)) {
+	    sva_collect_checker_bound_ports_(un->get_expr(), checker, use_scope,
+					     ports);
+      } else if (const PEBinary*bin = dynamic_cast<const PEBinary*>(expr)) {
+	    sva_collect_checker_bound_ports_(bin->get_left(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(bin->get_right(), checker, use_scope,
+					     ports);
+      } else if (const PETernary*ter = dynamic_cast<const PETernary*>(expr)) {
+	    sva_collect_checker_bound_ports_(ter->get_cond(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(ter->get_true(), checker, use_scope,
+					     ports);
+	    sva_collect_checker_bound_ports_(ter->get_false(), checker, use_scope,
+					     ports);
+      } else if (const PECallFunction*call =
+			   dynamic_cast<const PECallFunction*>(expr)) {
+	    for (const named_pexpr_t&arg : call->get_parms())
+		  sva_collect_checker_bound_ports_(arg.parm, checker, use_scope,
+						   ports);
+      }
+}
+
 static void sva_collect_checker_chain_ports_(const std::vector<sva_seq_step_t>*steps,
 					      const Module*checker,
 					      const LexicalScope*use_scope,
@@ -46747,6 +48371,14 @@ static void sva_collect_checker_chain_ports_(const std::vector<sva_seq_step_t>*s
 		&& sva_checker_sequence_formal_port_(checker, use_scope,
 						     step.expr, port))
 		  ports.insert(port);
+	    sva_collect_checker_bound_ports_(step.delay_lo_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.delay_hi_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.rep_lo_expr, checker,
+					     use_scope, ports);
+	    sva_collect_checker_bound_ports_(step.rep_hi_expr, checker,
+					     use_scope, ports);
       }
 }
 
@@ -46818,7 +48450,7 @@ static bool sva_checker_defer_sequence_assertion_(const struct vlltype&loc)
       item.pass_stmt = sva_held_assertion_.pass_stmt;
       item.fail_stmt = sva_held_assertion_.fail_stmt;
       item.kind = sva_held_assertion_.kind;
-      item.label = sva_parser_assertion_label_;
+      item.label = sva_held_assertion_.label;
       item.scope = lexical_scope;
       item.ports = ports;
       item.whole_formal = whole_formal;
@@ -46951,12 +48583,19 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		NetScope*scope, NetScope*caller, NetScope*actual_scope, PExpr*actual,
 		const sva_checker_sequence_template_t&item,
 		const std::map<perm_string,PExpr*>*subst,
-		const std::map<perm_string,const PEEvent*>*event_actuals)
+		const std::map<perm_string,const PEEvent*>*event_actuals,
+		const std::map<perm_string,const NetScope*>*event_actual_scopes)
 {
       const unsigned parse_before = error_count;
       const unsigned elab_before = des->errors;
       const auto*saved_event_actuals = sva_checker_event_actuals_;
-      if (subst) sva_checker_event_actuals_ = event_actuals;
+      const NetScope*saved_event_actual_scope = sva_checker_event_actual_scope_;
+      const auto*saved_event_actual_scopes = sva_checker_event_actual_scopes_;
+      if (subst) {
+	    sva_checker_event_actuals_ = event_actuals;
+	    sva_checker_event_actual_scope_ = caller;
+	    sva_checker_event_actual_scopes_ = event_actual_scopes;
+      }
       sva_checker_fragment_t fragment(item.scope);
       {
 	    PExpr*disable = item.default_disable;
@@ -46985,20 +48624,34 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 		  && (!item.fail_stmt || fail) && (!item.pass_stmt || pass);
 	    bool reported = false;
 	    if (ok) {
-		  if (subst) {
-			if (!sva_adopt_checker_actual_clocks_(item.loc, prop, prop->clk_evt,
-							       event_actuals)
-			    || !sva_materialize_property_actuals_(item.loc, prop)) {
-			      ok = false;
-			} else if (!prop->clk_evt
-				   && !sva_default_clocking_owner_(item.scope)) {
-			      if (const auto*clock = sva_checker_caller_clock_(caller)) {
-				    sva_clone_scope_t declaration;
-				    declaration.concrete_scope = caller;
-				    sva_clone_scope_guard_t context(declaration);
-				    prop->clk_evt = sva_clone_event_control_(clock, item.loc);
-				    ok = prop->clk_evt != nullptr;
+		  if (ok && !sva_check_property_formal_position_(item.loc, prop))
+			ok = false;
+		  if (ok && subst) {
+			if (!prop->clk_evt) {
+			      const PEventStatement*clock = nullptr;
+			      NetScope*clock_scope = caller;
+			      if (const Module*owner = sva_default_clocking_owner_(item.scope)) {
+				auto found = owner->clocking_blocks.find(owner->default_clocking);
+				if (found != owner->clocking_blocks.end()) {
+				      clock = found->second->event;
+				      clock_scope = scope;
+				}
+			      } else {
+				clock = sva_checker_caller_clock_(caller);
+				clock_scope = caller;
 			      }
+			      if (clock) {
+				sva_clone_scope_t declaration;
+				declaration.concrete_scope = clock_scope;
+				sva_clone_scope_guard_t context(declaration);
+				prop->clk_evt = sva_clone_event_control_(clock, item.loc);
+				if (!prop->clk_evt) ok = false;
+			      }
+			}
+			if (ok && (!sva_adopt_checker_actual_clocks_(item.loc, prop,
+								    prop->clk_evt, event_actuals)
+				|| !sva_materialize_property_actuals_(item.loc, prop))) {
+			      ok = false;
 			}
 		  } else if (PESvaActual*temporal = dynamic_cast<PESvaActual*>(body)) {
 			if (temporal->syntax() != PESvaActual::SEQUENCE) {
@@ -47016,7 +48669,8 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 					error_count += 1;
 					ok = false;
 			      } else {
-					if (!inline_prop->clk_evt && !prop->clk_evt
+					if (!inline_prop->clk_evt && !inline_prop->seq_clk_evt
+					    && !prop->clk_evt
 					    && !sva_default_clocking_owner_(item.scope)) {
 					      if (const auto*clock = sva_checker_caller_clock_(caller)) {
 						sva_clone_scope_t declaration;
@@ -47027,8 +48681,17 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 						if (!inline_prop->clk_evt) ok = false;
 					      }
 					}
-					if (!inline_prop->clk_evt)
+					if (!inline_prop->clk_evt
+					    && inline_prop->seq_clk_evt
+					    && prop->clk_evt) {
+					      /* 16.13.3: the checker assertion clock flows into the
+						 first segment of a multiclocked actual. */
+					      inline_prop->clk_evt = prop->clk_evt;
+					      prop->clk_evt = nullptr;
+					} else if (!inline_prop->clk_evt
+						   && !inline_prop->seq_clk_evt) {
 					      std::swap(inline_prop->clk_evt, prop->clk_evt);
+					}
 					std::swap(inline_prop->disable_iff_expr,
 						  prop->disable_iff_expr);
 					inline_prop->strength = prop->strength;
@@ -47092,6 +48755,8 @@ static void sva_elaborate_checker_assertion_(Design*des, Module*checker,
 	    }
       }
       sva_checker_event_actuals_ = saved_event_actuals;
+      sva_checker_event_actual_scope_ = saved_event_actual_scope;
+      sva_checker_event_actual_scopes_ = saved_event_actual_scopes;
 }
 
 void pform_sva_elaborate_checker(Design*des, Module*checker,
@@ -47105,16 +48770,29 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 	    perm_string formal = checker->get_port_name(port);
 	    if (const auto*temporal_actual = dynamic_cast<const PESvaActual*>(actual)) {
 		  temporal[port] = true;
-		  if (checker->is_event_port(port)
-		      || checker->ports[port]->assertion_kind != Kind::SEQUENCE) {
-			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
-			     << "supply checker port `" << formal << "'; it requires a "
-			     << "sequence-typed input (IEEE 1800-2017/2023 17.2)." << endl;
+		  if (checker->is_event_port(port)) {
+			cerr << actual->get_fileline() << ": error: an event port cannot "
+			     << "take a temporal actual; checker port `" << formal
+			     << "' (IEEE 1800-2017/2023 17.2)." << endl;
 			des->errors += 1;
-		  } else if (temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+		  } else if (checker->ports[port]->assertion_kind == Kind::NONE
+			     && !checker->ports[port]->untyped_formal) {
+			cerr << actual->get_fileline() << ": error: a temporal actual cannot "
+			     << "supply data-typed checker input `" << formal << "' "
+			     << "(IEEE 1800-2017/2023 17.2)." << endl;
+			des->errors += 1;
+		  } else if (checker->ports[port]->assertion_kind == Kind::SEQUENCE
+			     && temporal_actual->syntax() != PESvaActual::SEQUENCE) {
 			cerr << actual->get_fileline() << ": error: a property actual cannot "
 			     << "supply sequence-typed checker input `" << formal << "' "
 			     << "(IEEE 1800-2017/2023 17.2, 17.3)." << endl;
+			des->errors += 1;
+		  } else if (checker->ports[port]->assertion_kind != Kind::SEQUENCE
+			     && temporal_actual->syntax() != PESvaActual::SEQUENCE) {
+			cerr << actual->get_fileline() << ": sorry: an inline temporal "
+			     << "actual for checker formal `" << formal << "' of a "
+			     << "property or untyped formal is not supported yet; "
+			     << "the assertion is dropped." << endl;
 			des->errors += 1;
 		  }
 		  if (!checker->is_event_port(port))
@@ -47122,6 +48800,9 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 		  continue;
 	    }
 	    if (checker->is_event_port(port)) continue;
+	    if (dynamic_cast<const PEUnbounded*>(actual)
+		&& checker->ports[port]->untyped_formal)
+	      instance->add_checker_unbounded_formal(formal);
 	    const auto*path = sva_sequence_ref_path_(actual);
 	    sva_checker_sequence_actual_t sequence;
 	    if (!path || !sva_checker_find_sequence_(*actual, des,
@@ -47144,12 +48825,39 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
       if (info == sva_checker_info_.end() || info->second.sequence_asserts.empty())
 	    return;
       std::map<perm_string,const PEEvent*> event_actuals;
+      std::map<perm_string,const NetScope*> event_actual_scopes;
+      std::map<const NetNet*,PExpr*> input_actuals;
+      for (unsigned port = 0; port < pins.size(); ++port) {
+	    if (checker->is_event_port(port) || !pins[port] || !instance)
+	      continue;
+	    PExpr*actual = pins[port];
+	    perm_string formal = checker->get_port_name(port);
+	    auto wire = checker->wires.find(formal);
+	    if (wire == checker->wires.end()
+		|| wire->second->get_port_type() != NetNet::PINPUT)
+	      continue;
+	    if (NetNet*formal_net = instance->find_signal(formal))
+	      input_actuals[formal_net] = actual;
+      }
+      const auto*saved_input_actuals = sva_checker_input_actuals_;
+      const NetScope*saved_input_actual_scope = sva_checker_input_actual_scope_;
+      sva_checker_input_actuals_ = &input_actuals;
+      sva_checker_input_actual_scope_ = caller;
       for (unsigned port = 0; port < pins.size(); ++port) {
 	    if (!checker->is_event_port(port)) continue;
-	    PExpr*actual = pins[port] ? pins[port]
-				      : checker->get_port_default_value(port);
-	    if (const PEEvent*event = dynamic_cast<const PEEvent*>(actual))
-		  event_actuals[checker->get_port_name(port)] = event;
+	    const bool explicit_actual = pins[port] != nullptr;
+	    PExpr*actual = explicit_actual ? pins[port]
+						: checker->get_port_default_value(port);
+	    const PEEvent*event = dynamic_cast<const PEEvent*>(actual);
+	    if (!event) {
+		  if (const PEEventList*list = dynamic_cast<const PEEventList*>(actual))
+		    if (list->events().size() == 1) event = list->events().front();
+	    }
+	    if (event) {
+		  const perm_string formal = checker->get_port_name(port);
+		  event_actuals[formal] = event;
+		  event_actual_scopes[formal] = explicit_actual ? caller : instance;
+	    }
       }
       std::vector<NetScope*>scopes(1, instance);
       while (!scopes.empty()) {
@@ -47173,7 +48881,7 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 				    continue;
 			sva_elaborate_checker_assertion_(des, checker, scope, caller,
 				explicit_actual ? caller : instance, actual, item, nullptr,
-				nullptr);
+				nullptr, nullptr);
 			continue;
 		  }
 		  bool invalid_actual = false;
@@ -47205,6 +48913,13 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 			      missing_actual = true;
 			      continue;
 			}
+			if (checker->ports[port]->assertion_kind
+			    == Kind::PROPERTY) {
+			      if (auto*actual_copy = dynamic_cast<PESvaActual*>(copy)) {
+				actual_copy->as_property();
+				actual_copy->mark_property_formal();
+			      }
+			}
 			owned_actuals.push_back(copy);
 			subst[formal] = copy;
 		  }
@@ -47212,10 +48927,12 @@ void pform_sva_elaborate_checker(Design*des, Module*checker,
 			sva_elaborate_checker_assertion_(des, checker, scope, caller,
 				nullptr, nullptr, item,
 				missing_actual ? nullptr : &subst,
-				&event_actuals);
+				&event_actuals, &event_actual_scopes);
 		  for (PExpr*copy : owned_actuals) delete copy;
 	    }
       }
+      sva_checker_input_actuals_ = saved_input_actuals;
+      sva_checker_input_actual_scope_ = saved_input_actual_scope;
 }
 
 /* At endchecker, everything that decides how its static assertions read is
@@ -47437,7 +49154,7 @@ Statement* pform_sva_release_assertion(bool procedural)
 		  item.fail_stmt = sva_held_assertion_.fail_stmt;
 		  item.pass_stmt = sva_held_assertion_.pass_stmt;
 		  item.kind = sva_held_assertion_.kind;
-		  item.label = sva_parser_assertion_label_;
+		  item.label = sva_held_assertion_.label;
 		  item.scope = lexical_scope;
 		  sva_pending_static_assertions_.push_back(item);
 		  sva_held_assertion_.prop = nullptr;
@@ -47452,7 +49169,8 @@ Statement* pform_sva_release_assertion(bool procedural)
 	    pform_make_assertion(loc, sva_held_assertion_.prop,
 				 sva_held_assertion_.fail_stmt,
 				 sva_held_assertion_.pass_stmt,
-				 sva_held_assertion_.kind);
+				 sva_held_assertion_.kind,
+				 sva_held_assertion_.label);
 	    if (items) sva_checker_take_static_items_(*items);
 	    return nullptr;
       }
@@ -47534,7 +49252,8 @@ Statement* pform_sva_release_assertion(bool procedural)
       }
 
       pform_make_assertion(loc, prop, fail_stmt, pass_stmt,
-			   sva_held_assertion_.kind, perm_string(), pid);
+			   sva_held_assertion_.kind,
+			   sva_held_assertion_.label, pid);
 
       std::list<named_pexpr_t> args;
       named_pexpr_t a0;
@@ -47559,6 +49278,11 @@ static bool sva_actual_has_capture_(PExpr*e)
       if (PEEvent*ev = dynamic_cast<PEEvent*>(e))
 	    return sva_actual_has_capture_(ev->expr())
 		  || sva_actual_has_capture_(ev->condition());
+      if (PEEventList*list = dynamic_cast<PEEventList*>(e)) {
+	    for (PEEvent*ev : list->events())
+		  if (sva_actual_has_capture_(ev)) return true;
+	    return false;
+      }
       sva_capture_ctx_t ctx;
       ctx.scope = lexical_scope;
       ctx.pid = 0;
@@ -47788,26 +49512,52 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 		  error_count += 1;
 		  fatal = true;
 	    }
-	    PEEvent*ev = dynamic_cast<PEEvent*>(e);
-	    if ((ports[idx] && ports[idx]->event_port) || ev) {
-		  PExpr*expr = sva_checker_actual_copy_(ev ? ev->expr() : e);
-		  PExpr*cond = ev && ev->condition()
-			? sva_checker_actual_copy_(ev->condition()) : nullptr;
-		  if (!expr || (ev && ev->condition() && !cond)) {
-			delete expr;
-			delete cond;
+	        PEEvent*ev = dynamic_cast<PEEvent*>(e);
+    PEEventList*evlist = dynamic_cast<PEEventList*>(e);
+    if ((ports[idx] && ports[idx]->event_port) || ev || evlist) {
+		  std::vector<PEEvent*> copies;
+		  bool ok = true;
+		  auto copy_term = [&](const PEEvent*term) {
+			if (!ok) return;
+			if (!term) { ok = false; return; }
+			PExpr*expr = sva_checker_actual_copy_(term->expr());
+			PExpr*cond = term->condition()
+			      ? sva_checker_actual_copy_(term->condition()) : nullptr;
+			if (!expr || (term->condition() && !cond)) {
+			      delete expr;
+			      delete cond;
+			      ok = false;
+			      return;
+			}
+			PEEvent*copy = new PEEvent(term->type(), expr, cond);
+			FILE_NAME(copy, loc);
+			copies.push_back(copy);
+		  };
+		  if (evlist) {
+			for (const PEEvent*term : evlist->events()) copy_term(term);
+		  } else if (ev) {
+			copy_term(ev);
+		  } else {
+			PExpr*expr = sva_checker_actual_copy_(e);
+			if (expr) {
+			      PEEvent*copy = new PEEvent(PEEvent::ANYEDGE, expr, nullptr);
+			      FILE_NAME(copy, loc);
+			      copies.push_back(copy);
+			} else {
+			      ok = false;
+			}
+		  }
+		  if (!ok || copies.empty()) {
+			for (PEEvent*copy : copies) delete copy;
 			fatal = true;
 		  } else {
-			PEEvent*copy = new PEEvent(ev ? ev->type()
-						   : PEEvent::ANYEDGE, expr, cond);
-			FILE_NAME(copy, loc);
-			std::vector<PEEvent*> evs(1, copy);
-			PEventStatement*control = new PEventStatement(evs);
+			PEventStatement*control = new PEventStatement(copies);
 			FILE_NAME(control, loc);
 			owned_events.push_back(control);
 			event_subst[formal] = control;
 		  }
 	    } else if (PExpr*copy = sva_checker_actual_copy_(e)) {
+
 		  subst[formal] = copy;
 	    } else {
 		  cerr << e->get_fileline() << ": sorry: the actual of checker "
@@ -47884,9 +49634,13 @@ Statement* pform_procedural_checker_instance(const struct vlltype&loc,
 			delete pass;
 			continue;
 		  }
+		  int label_line = t.loc.source_start_line > 0
+			? t.loc.source_start_line : t.loc.first_line;
+		  pform_sva_push_immediate_assertion_context(
+			t.label.nil() ? nullptr : t.label.str(),
+			label_line, t.loc.first_col, t.loc.text);
 		  pform_sva_hold_assertion(t.loc, t.loc, prop, fail, pass, t.kind);
-		  pform_sva_set_assertion_label(t.label.nil() ? nullptr
-						: t.label.str());
+		  pform_sva_pop_immediate_assertion_context();
 		  Statement*queue = pform_sva_release_assertion(true);
 		  pform_sva_clear_assertion_label();
 		  if (queue) body.push_back(queue);
@@ -48911,6 +50665,15 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 					  cf->get_parms(), inferred_clock, caller_locals,
 					  prop->local_input_actual_names);
 			      if (owns_inferred_clock) delete inferred_clock;
+			      if (inst && !fatal && prop->clk_evt && inst->clk_evt
+				  && !sva_event_controls_identical_(prop->clk_evt, inst->clk_evt)) {
+				    cerr << loc << ": error: property `" << nm
+					 << "' has an incompatible semantic leading clock after "
+					 << "substitution (IEEE 1800-2017/2023 16.16)." << endl;
+				    error_count += 1;
+				    pform_sva_destroy_property(inst);
+				    inst = nullptr;
+			      }
 			      if (inst) {
 				    if (!inst->clk_evt) {
 					  inst->clk_evt = prop->clk_evt;
@@ -51019,8 +52782,12 @@ static void pform_resolve_deferred_checker_gates_(
 	    perm_string type = instance->get_type();
 	    if (pform_find_package_checker_by_type(type))
 		  continue;
-	    Module*target = pform_find_visible_module_type_(nullptr, scope,
-								type, true);
+	    struct vlltype loc;
+	    loc.first_line = instance->get_lineno();
+	    loc.text = instance->get_file().str();
+	    loc.lexical_pos = 0;
+	    Module*target = pform_find_visible_module_type_(&loc, scope,
+								type, true, instance);
 	    if (target && target->is_checker)
 		  instance->set_bound_type(target);
       }
@@ -51262,6 +53029,13 @@ static void pform_release_scope_memory_(LexicalScope*scope,
 void pform_release_elaboration_memory()
 {
       sva_release_retained_module_sequences_();
+      for (auto&entry : sva_param_properties)
+	    for (sva_property_formal_t&formal : entry.second.formals)
+		  if (sva_retained_property_defaults.count(formal.default_expr))
+			formal.default_expr = nullptr;
+      for (PExpr*pe : sva_retained_property_defaults)
+	    delete pe;
+      sva_retained_property_defaults.clear();
       for (auto&entry : sva_checker_info_) {
 	    for (auto&item : entry.second.sequence_asserts) {
 		  sva_decl_property_forget_sampled_(item.prop);

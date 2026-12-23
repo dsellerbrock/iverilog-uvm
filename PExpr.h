@@ -28,10 +28,10 @@
 # include  "netlist.h"
 # include  "verinum.h"
 # include  "LineInfo.h"
+# include  "Module.h"
 # include  "pform_types.h"
 
 class Design;
-class Module;
 class PGenerate;
 class LexicalScope;
 class NetNet;
@@ -700,6 +700,8 @@ class PESvaActual final : public PExpr {
 
       syntax_t syntax() const { return syntax_; }
       void as_property() { syntax_ = PROPERTY; }
+      void mark_property_formal() { property_formal_ = true; }
+      bool is_property_formal() const { return property_formal_; }
       const sva_property_t* payload() const { return payload_; }
       LexicalScope* scope() const { return scope_; }
       bool uses_local() const { return uses_local_; }
@@ -723,6 +725,7 @@ class PESvaActual final : public PExpr {
       sva_property_t* payload_;
       LexicalScope* scope_;
       bool uses_local_ = false;
+      bool property_formal_ = false;
 	/* The names that made this actual a local reference: assertion
 	   variables, sequence formals, or block-local objects. A formal of
 	   the enclosing sequence is substituted at instantiation, so this
@@ -810,6 +813,13 @@ class PEIdent : public PExpr {
       // receiver expression. The clone borrows specialization arguments;
       // the original identifier remains their owner.
       PEIdent* clone_for_reference() const;
+
+      // Source scope of a name written in a clocking-block SVA declaration.
+      void set_sva_clocking_scope(const Module::PClocking*scope)
+      { sva_clocking_scope_ = scope; }
+      const Module::PClocking* sva_clocking_scope() const
+      { return sva_clocking_scope_; }
+      const Module::PClocking* sva_clocking_input() const;
 
       virtual void dump(std::ostream&) const override;
 
@@ -966,6 +976,7 @@ class PEIdent : public PExpr {
       mutable bool unit_type_use_reported_ = false;
       bool dotted_suffix_ = false;
       perm_string clocking_access_;
+      const Module::PClocking*sva_clocking_scope_ = nullptr;
       bool clocking_drive_lval_ = false;
       bool modport_expression_access_ = false;
       mutable bool bare_generic_scope_error_reported_ = false;
@@ -973,6 +984,8 @@ class PEIdent : public PExpr {
       mutable bool package_unit_qualifier_reported_ = false;
 
     private:
+      bool sva_clocking_input_path(pform_name_t&path) const;
+
 	// Common functions to calculate parts of part/bit
 	// selects. These methods return true if the expressions
 	// elaborate/calculate, or false if there is some sort of
@@ -1859,6 +1872,9 @@ class PECallFunction : public PExpr {
       bool sampled_default_clock() const { return sampled_default_clock_; }
       void set_sampled_explicit_clock() { sampled_explicit_clock_ = true; }
       bool sampled_explicit_clock() const { return sampled_explicit_clock_; }
+      void set_sampled_global_clock(bool flag = true)
+            { sampled_global_clock_ = flag; }
+      bool sampled_global_clock() const { return sampled_global_clock_; }
 
     private:
       bool queue_dollar_ = false;
@@ -1867,6 +1883,7 @@ class PECallFunction : public PExpr {
       bool concurrent_assertion_expr_ = false;
       bool sampled_default_clock_ = false;
       bool sampled_explicit_clock_ = false;
+      bool sampled_global_clock_ = false;
       pform_scoped_name_t path_;
       std::vector<named_pexpr_t> parms_;
       std::vector<PExpr*> with_constraints_;

@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4100_clocking_sequences.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4100_clocking_sequences"
+  ],
+  "vpi-modules": [
+    "issue4100_clocking_sequences_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4100_clocking_sequences.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

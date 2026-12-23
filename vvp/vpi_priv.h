@@ -450,15 +450,19 @@ class __vpiScope : public __vpiHandle {
 class __vpiStmtNode : public __vpiHandle {
     public:
       __vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking);
+      ~__vpiStmtNode() override;
       int get_type_code(void) const override;
       int vpi_get(int code) override;
       char* vpi_get_str(int code) override;
       vpiHandle vpi_handle(int code) override;
       vpiHandle vpi_iterate(int code) override;
-      void add_child(__vpiStmtNode*child);
+      bool add_child(__vpiStmtNode*child);
+      bool attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
+			 unsigned line, const char*file);
       bool attach_condition(char*symbol, vpiHandle expr);
       bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
       bool attach_repeat(char*symbol, vpiHandle expr);
+      bool attach_repeat_control(vpiHandle control);
 	/* IEEE 1800-2017 37.64/37.68/37.73 and 2023 37.66/37.70/37.75: the
 	   source body of a repeat, forever, while or do-while statement. */
       bool attach_body(__vpiStmtNode*child);
@@ -474,6 +478,13 @@ class __vpiStmtNode : public __vpiHandle {
       std::vector<__vpiStmtNode*> children_;
       vpiHandle condition_ = nullptr;
       bool has_condition_ = false;
+      struct Expect {
+	    vpiHandle pass;
+	    vpiHandle fail;
+	    unsigned line;
+	    std::string file;
+      };
+      std::unique_ptr<Expect> expect_;
       /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */
       vpiHandle lhs_ = nullptr;
       vpiHandle rhs_ = nullptr;
@@ -636,6 +647,10 @@ extern void vpip_register_immediate_assertion(PLI_INT32 source_id,
 					      const char*file,
 					      PLI_INT32 line,
 					      PLI_INT32 assertion_kind,
+					      PLI_INT32 start_line,
+					      PLI_INT32 start_column,
+					      PLI_INT32 end_line,
+					      PLI_INT32 end_column,
 					      vpiHandle scope);
 /* Deferred-immediate assertions register while the VVP image is linked. */
 extern void vpip_register_deferred_assertion(unsigned long source_id,
@@ -643,7 +658,11 @@ extern void vpip_register_deferred_assertion(unsigned long source_id,
 					     unsigned file_idx,
 					     unsigned line,
 					     vpiHandle scope,
-					     bool is_final);
+					     bool is_final,
+					     PLI_INT32 start_line,
+					     PLI_INT32 start_column,
+					     PLI_INT32 end_line,
+					     PLI_INT32 end_column);
 extern void vpip_cancel_deferred_assertion(unsigned long source_id,
 					   vpiHandle scope);
 extern void vpip_deferred_assertion_report(unsigned long source_id,
@@ -716,6 +735,10 @@ struct __vpiSignal : public __vpiHandle {
       bool has_packed_index = false;
 	/* The enum or packed struct/union type (.vartype), or null. */
       vpiHandle typespec = nullptr;
+	/* Connected leaf typespecs of an explicitly shaped interconnect,
+	   keyed by the canonical bit offset inside the declaration word. */
+      std::map<unsigned,vpiHandle> interconnect_leaf_types;
+      std::map<unsigned,vpiHandle>* interconnect_leaf_types_owner = nullptr;
 
     public:
       union { // The scope or parent array that contains me.
@@ -1611,6 +1634,7 @@ extern vpiHandle vpip_net_word_index(vpiHandle array, vpiHandle id_index,
 				     std::vector<vpiHandle>*all = 0,
 				     std::string*text = 0);
 extern void compile_packed_dims(char*label, char*layout);
+extern vpiHandle vpip_array_word_bit_iter(vpiHandle ref);
 
 class __vpiDarrayVar : public __vpiBaseVar, public __vpiArrayBase {
     public:
@@ -1744,11 +1768,13 @@ class __vpiCobjectVar : public __vpiBaseVar {
       unsigned get_source_file_idx() const { return source_file_idx_; }
       bool has_source_loc() const { return has_source_location_; }
       void set_interface_typespec(vpiHandle type) { interface_typespec_ = type; }
+      void set_typespec(vpiHandle type) { typespec_ = type; }
 
     private:
       bool virtual_interface_;
       bool virtual_interface_modport_;
       vpiHandle interface_typespec_ = nullptr;
+      vpiHandle typespec_ = nullptr;
       unsigned source_file_idx_ = 0;
       unsigned source_lineno_ = 0;
       bool has_source_location_ = false;

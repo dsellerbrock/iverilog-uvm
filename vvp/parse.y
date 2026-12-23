@@ -122,7 +122,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_DFF_N K_DFF_N_ACLR
 %token K_DFF_N_ACLR_ASET K_DFF_N_ASET K_DFF_N_ASET_ACLR
 %token K_DFF_P K_DFF_P_ACLR K_DFF_P_ACLR_ASET K_DFF_P_ASET K_DFF_P_ASET_ACLR
-%token K_ENUM2 K_ENUM2_S K_ENUM4 K_ENUM4_S K_EVENT K_EVENT_OR K_EVENT_ORDER
+%token K_ENUM2 K_ENUM2_S K_ENUM4 K_ENUM4_S K_ENUM_BASE K_EVENT K_EVENT_OR K_EVENT_ORDER
 %token K_EXPORT K_EXTEND_S K_SAMPLE K_REACTIVE K_FUNCTOR K_IMPORT K_ISLAND K_LATCH K_MODPATH K_TCHK
 %token K_PATHEXPR K_PARAM_STORAGE
 %token K_MODPATH_CONN
@@ -130,6 +130,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_ATTRIBUTE
 %token K_PARAM_TYPE
 %token K_PARAM_VARTYPE
+%token K_INTERCONNECT_VARTYPE
 %token K_VIF_PROXY K_STRUCT_LEAF K_EVENT_VALID
 %token K_NET K_NET_S K_NET_R K_NET_2S K_NET_2U
 %token K_NET8 K_NET8_2S K_NET8_2U K_NET8_S
@@ -145,13 +146,14 @@ static bool is_force_release_opcode(const char* name)
 %token K_ISLAND_PORT_EVCD K_EVCD_SOURCE K_EVCD_PORT
 %token K_REDUCE_NAND K_REDUCE_NOR K_REDUCE_XNOR K_REPEAT
 %token K_RESOLV K_RTRAN K_RTRANIF0 K_RTRANIF1 K_TRIREG
-%token K_SCOPE K_STMT_AT K_STMT_BODY K_STMT_NODE K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
+%token K_SCOPE K_STMT_AT K_STMT_BODY K_STMT_NODE K_STMT_EXPECT K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
 %token K_VPI_STMT_FOR_SCOPE
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
 %token K_VPI_3041_CONDITION
 %token K_VPI_3042_OPERAND
 %token K_VPI_3047_REPEAT
+%token K_VPI_NBA_REPEAT
 %token K_CLASS_DEFN K_CLASS_TYPESPEC K_CLASS_RUNTIME
 %token K_CLASS_CONSTRAINT K_CLASS_METHOD
 %token K_CLASS_EXTENDS K_CLASS_BASE K_CLASS_CTOR K_CLASS_PARAM
@@ -175,15 +177,27 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_PROCESS
 %token K_VPI_PROPERTY_DECL
 %token K_VPI_PROPERTY_FORMAL_DECL
+%token K_VPI_PROPERTY_FORMAL_TYPE
+%token K_VPI_PROPERTY_FORMAL_EXPR
+%token K_VPI_PROPERTY_FORMAL_EVENT
+%token K_VPI_PROP_INST
 %token K_VPI_CLOCKING_DECL
 %token K_VPI_CLOCKING_PROPS
+%token K_VPI_CLOCKING_EVENT
 %token K_VPI_CLOCKING_PROPERTY_DECL
+%token K_VPI_CLOCKING_PROPERTY_FORMAL_EXPR
+%token K_VPI_CLOCKING_PROPERTY_FORMAL_EVENT
+%token K_VPI_CLOCKING_PROP_INST
+%token K_VPI_CLOCKING_SEQ_INST
 %token K_VPI_CLOCKING_IO_DECL
 %token K_TYPEDEF
 %token K_VPI_IMPORT
 %token K_VPI_SEQ_DECL
 %token K_VPI_SEQ_FORMAL_DECL
 %token K_VPI_SEQ_FORMAL_TYPE
+%token K_VPI_SEQ_FORMAL_EXPR
+%token K_VPI_SEQ_FORMAL_EVENT
+%token K_VPI_SEQ_INST
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_net_type
@@ -222,7 +236,7 @@ static bool is_force_release_opcode(const char* name)
 %type <table> udp_table
 
 %type <argv> argument_opt argument_list alias_arguments
-%type <vpi>  argument symbol_access
+%type <vpi>  argument constant_argument symbol_access
 %type <cdelay> delay
 
 %type <enum_name> enum_type_name
@@ -315,6 +329,8 @@ statement
 		{ compile_packed_vartype($2, $4); }
 	| K_PARAM_VARTYPE T_SYMBOL ',' T_STRING ';'
 		{ compile_param_vartype($2, $4); }
+	| K_INTERCONNECT_VARTYPE T_SYMBOL ',' T_NUMBER ',' T_STRING ';'
+		{ compile_interconnect_vartype($2, $4, $6); }
 
 	| K_export_dpi T_STRING T_STRING T_STRING T_STRING T_STRING T_STRING ';'
 		{ compile_export_dpi($2, $3, $4, $5, $6, $7); }
@@ -1289,6 +1305,9 @@ statement
 	| K_STMT_NODE T_NUMBER T_NUMBER T_NUMBER T_STRING T_NUMBER ';'
 		{ compile_stmt_node($2, $3, $4, $5, $6); }
 
+	| K_STMT_EXPECT T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING ';'
+		{ compile_stmt_expect($2, $3, $4, $5, $6); }
+
 	| K_STMT_AT T_NUMBER ';'
 		{ compile_stmt_at($2); }
 
@@ -1315,6 +1334,17 @@ statement
 
 	| K_VPI_3047_REPEAT T_NUMBER ',' argument ';'
 		{ compile_vpi_3047_repeat($2, nullptr, $4); }
+
+  /* An explicit NBA repeat: assignment ID, both source locations, and
+     the count expression when it has a VPI representation. */
+	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ';'
+		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, nullptr, nullptr); }
+
+	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, $12, nullptr); }
+
+	| K_VPI_NBA_REPEAT T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER ',' argument ';'
+		{ compile_vpi_nba_repeat($2, $4, $6, $8, $10, nullptr, $12); }
 
 
   /* Port information for scopes... currently this is just meta-data for VPI queries */
@@ -1359,14 +1389,38 @@ statement
 		{ compile_vpi_process($2, $4, $6, true); }
 	|         K_VPI_PROPERTY_DECL T_STRING ';'
 		{ compile_property_decl($2); }
+	|         T_LABEL K_VPI_PROPERTY_DECL T_STRING ';'
+		{ compile_property_decl_label($1, $3); }
+	|         T_LABEL K_VPI_PROP_INST T_SYMBOL ';'
+		{ compile_prop_inst($1, $3); }
 	|         K_VPI_PROPERTY_FORMAL_DECL T_STRING T_NUMBER ';'
 		{ compile_property_formal_decl($2, $3); }
+	|         K_VPI_PROPERTY_FORMAL_TYPE T_NUMBER T_STRING ';'
+		{ compile_property_formal_type($2, $3); }
+	|         K_VPI_PROPERTY_FORMAL_EXPR T_NUMBER ',' T_NUMBER argument_opt ';'
+		{ compile_property_formal_expr($2, $4, $5.argc, $5.argv); }
+	|         K_VPI_PROPERTY_FORMAL_EVENT T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_property_formal_event($2, $4, $6); }
+	|         T_LABEL K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
+		{ compile_clocking_decl($1, $3, $4); }
 	|         K_VPI_CLOCKING_DECL T_NUMBER T_STRING ';'
-		{ compile_clocking_decl($2, $3); }
+		{ compile_clocking_decl(0, $2, $3); }
 	|         K_VPI_CLOCKING_PROPS T_NUMBER T_NUMBER ';'
 		{ compile_clocking_props($2, $3); }
+	|         K_VPI_CLOCKING_EVENT T_SYMBOL ',' T_SYMBOL ';'
+		{ compile_clocking_event($2, $4); }
 	|         K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
 		{ compile_clocking_property_decl($2); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
+		{ compile_clocking_property_decl_label($1, $3); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_FORMAL_EXPR T_NUMBER argument_opt ';'
+		{ compile_clocking_property_formal_expr($1, $3, $4.argc, $4.argv); }
+	|         T_LABEL K_VPI_CLOCKING_PROPERTY_FORMAL_EVENT T_NUMBER ',' T_SYMBOL ';'
+		{ compile_clocking_property_formal_event($1, $3, $5); }
+	|         T_LABEL K_VPI_CLOCKING_PROP_INST T_SYMBOL ';'
+		{ compile_clocking_prop_inst($1, $3); }
+	|         T_LABEL K_VPI_CLOCKING_SEQ_INST T_SYMBOL ';'
+		{ compile_clocking_seq_inst($1, $3); }
 	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
 		{ compile_clocking_io_decl($2, $3, $4); }
 
@@ -1377,11 +1431,21 @@ statement
 		{ compile_vpi_import($2, $3); }
 
 	|         K_VPI_SEQ_DECL T_STRING ';'
-		{ compile_seq_decl($2); }
+		{ compile_seq_decl($2, 0); }
+	|         T_LABEL K_VPI_SEQ_DECL T_STRING ';'
+		{ compile_seq_decl_label($1, $3); }
+	|         K_VPI_SEQ_DECL T_STRING T_SYMBOL ';'
+		{ compile_seq_decl($2, $3); }
+	|         T_LABEL K_VPI_SEQ_INST T_SYMBOL ';'
+		{ compile_seq_inst($1, $3); }
 	|         K_VPI_SEQ_FORMAL_DECL T_STRING T_NUMBER ';'
 		{ compile_seq_formal_decl($2, $3); }
 	|         K_VPI_SEQ_FORMAL_TYPE T_NUMBER T_STRING ';'
 		{ compile_seq_formal_type($2, $3); }
+	|         K_VPI_SEQ_FORMAL_EXPR T_NUMBER ',' T_NUMBER argument_opt ';'
+		{ compile_seq_formal_expr($2, $4, $5.argc, $5.argv); }
+	|         K_VPI_SEQ_FORMAL_EVENT T_NUMBER ',' T_NUMBER ',' T_SYMBOL ';'
+		{ compile_seq_formal_event($2, $4, $6); }
 
 	|         K_TIMESCALE T_NUMBER T_NUMBER';'
 		{ compile_timescale($2, $3); }
@@ -1943,6 +2007,8 @@ enum_type
       { compile_enum4_type($1, $4, false, $6); }
   | T_LABEL K_ENUM4_S '(' T_NUMBER ')' enum_type_names_opt ';'
       { compile_enum4_type($1, $4, true, $6); }
+  | T_LABEL K_ENUM_BASE T_NUMBER ';'
+      { compile_enum_base_type($1, $3); }
   ;
 
 enum_type_names_opt
@@ -2163,14 +2229,17 @@ alias_arguments
   ;
 
 argument
+  : constant_argument { $$ = $1; }
+  | symbol_access { $$ = $1; }
+  ;
+
+constant_argument
   : T_STRING
       { $$ = vpip_make_string_const($1); }
   | T_VECTOR
       { $$ = vpip_make_binary_const($1.idx, $1.text);
 	free($1.text);
       }
-  | symbol_access
-      { $$ = $1; }
   ;
 
 symbol_access

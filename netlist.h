@@ -70,6 +70,13 @@ class NetRelease;
 class NetScope;
 class NetEvProbe;
 class NetExpr;
+class PEEvent;
+struct clocking_event_term_t {
+      int edge;
+      bool named;
+      NetExpr*expr;
+      NetExpr*guard;
+};
 class NetEAccess;
 class NetEConstEnum;
 class NetESignal;
@@ -866,8 +873,14 @@ class NetNetType {
  * component share this object.  NetNet holds it through shared_ptr; the raw
  * member list is only an elaboration-time union/update index and owns nothing.
  */
+struct NetInterconnectLeafType {
+      ivl_type_t type = 0;
+      std::vector<perm_string> typedef_aliases;
+};
+
 class NetInterconnectType {
     public:
+      typedef std::pair<unsigned long,unsigned long> leaf_key_t;
       bool resolved() const { return resolved_type_ != 0; }
       bool invalid() const { return invalid_; }
       ivl_type_t resolved_type() const { return resolved_type_; }
@@ -880,6 +893,8 @@ class NetInterconnectType {
       const NetNetType*user_nettype_ = 0;
       NetNet*source_ = 0;
       NetNet*declared_shape_source_ = 0;
+      std::vector<perm_string> typedef_aliases_;
+      std::map<leaf_key_t,NetInterconnectLeafType> leaf_types_;
       unsigned source_wire_type_ = 0;
       bool selected_element_type_ = false;
       bool invalid_ = false;
@@ -1003,6 +1018,13 @@ class NetNet  : public NetObj, public PortType {
       interconnect_bind_result_t bind_interconnect_type(NetNet*source,
                                                         bool selected_element);
       interconnect_bind_result_t merge_interconnect_type(NetNet*other);
+      void add_interconnect_leaf_type(unsigned long word, unsigned long bit,
+				      ivl_type_t type,
+				      const std::vector<perm_string>&typedef_aliases);
+      unsigned interconnect_leaf_type_count() const;
+      bool interconnect_leaf_type_at(unsigned idx, unsigned long&word,
+				     unsigned long&bit, ivl_type_t&type,
+				     const std::vector<perm_string>*&typedef_aliases) const;
       void invalidate_interconnect_type();
       void begin_interconnect_port_use();
       void end_interconnect_port_use();
@@ -1473,13 +1495,72 @@ class NetScope : public Definitions, public Attrib {
 	   (vpiPropertyDecl; IEEE 1800-2017 37.49, 1800-2023 37.51). */
       void add_property_decls(
 	    const std::vector<perm_string>*names,
-	    const std::vector<std::vector<perm_string> >*formals = nullptr);
+	    const std::vector<std::vector<perm_string> >*formals = nullptr,
+	    const std::vector<std::vector<sva_property_formal_type_t> >*types = nullptr);
+      void set_property_decl_formal_types(unsigned idx,
+					  const std::vector<int>&kinds,
+					  const std::vector<ivl_type_t>&types)
+      {
+    if (idx >= property_decl_formals_.size()) return;
+    property_decl_formal_kinds_[idx] = kinds;
+    property_decl_formal_types_[idx] = types;
+      }
+      void set_property_decl_formal_defaults(unsigned idx,
+					     const std::vector<PExpr*>&defaults)
+      {
+    if (idx >= property_decl_formals_.size()) return;
+    property_decl_formal_defaults_[idx] = defaults;
+    property_decl_formal_default_nets_[idx].assign(defaults.size(), 0);
+      }
+      NetExpr* take_property_decl_formal_default_net(unsigned idx,
+						     unsigned formal_idx)
+      {
+    if (idx >= property_decl_formal_default_nets_.size()
+	|| formal_idx >= property_decl_formal_default_nets_[idx].size())
+	  return 0;
+    NetExpr*tmp = property_decl_formal_default_nets_[idx][formal_idx];
+    property_decl_formal_default_nets_[idx][formal_idx] = 0;
+    return tmp;
+      }
+      int property_decl_formal_kind(unsigned idx,
+				    unsigned formal_idx) const
+      { return idx < property_decl_formal_kinds_.size()
+		  && formal_idx < property_decl_formal_kinds_[idx].size()
+		  ? property_decl_formal_kinds_[idx][formal_idx] : 0; }
+      ivl_type_t property_decl_formal_type(unsigned idx,
+					   unsigned formal_idx) const
+      { return idx < property_decl_formal_types_.size()
+		  && formal_idx < property_decl_formal_types_[idx].size()
+		  ? property_decl_formal_types_[idx][formal_idx] : 0; }
       unsigned property_decl_count() const
+	{ return property_decl_direct_count_; }
+      unsigned property_decl_total_count() const
 	{ return property_decls_.size(); }
       const char*property_decl_name(unsigned idx) const
 	{ return idx < property_decls_.size() ? property_decls_[idx].str() : 0; }
+            void set_property_decl_formal_event_terms(unsigned idx,
+						unsigned formal_idx,
+						const std::vector<clocking_event_term_t>&terms)
+      {
+    if (idx >= property_decl_formal_event_terms_.size()
+	|| formal_idx >= property_decl_formal_event_terms_[idx].size()) return;
+    property_decl_formal_event_terms_[idx][formal_idx] = terms;
+      }
+      unsigned property_decl_formal_event_term_count(unsigned idx,
+						     unsigned formal_idx) const
+      { return idx < property_decl_formal_event_terms_.size()
+		  && formal_idx < property_decl_formal_event_terms_[idx].size()
+		  ? property_decl_formal_event_terms_[idx][formal_idx].size() : 0; }
+      const clocking_event_term_t*property_decl_formal_event_term(
+							 unsigned idx,
+							 unsigned formal_idx,
+							 unsigned term_idx) const
+      { return idx < property_decl_formal_event_terms_.size()
+		  && formal_idx < property_decl_formal_event_terms_[idx].size()
+		  && term_idx < property_decl_formal_event_terms_[idx][formal_idx].size()
+		  ? &property_decl_formal_event_terms_[idx][formal_idx][term_idx] : 0; }
       unsigned property_decl_formal_count(unsigned idx) const
-	{ return idx < property_decl_formals_.size()
+      { return idx < property_decl_formals_.size()
 		  ? property_decl_formals_[idx].size() : 0; }
       const char*property_decl_formal_name(unsigned idx,
 						 unsigned formal_idx) const
@@ -1516,6 +1597,22 @@ class NetScope : public Definitions, public Attrib {
 	{ return cb_idx < clocking_decls_.size()
 			&& prop_idx < clocking_decls_[cb_idx].property_decls.size()
 		  ? clocking_decls_[cb_idx].property_decls[prop_idx].str() : 0; }
+      unsigned clocking_decl_property_decl_index(unsigned cb_idx,
+							 unsigned prop_idx) const
+	{ return cb_idx < clocking_property_decl_indices_.size()
+			&& prop_idx < clocking_property_decl_indices_[cb_idx].size()
+		  ? clocking_property_decl_indices_[cb_idx][prop_idx] : 0; }
+      int property_decl_clocking_owner(unsigned idx) const
+	{ return idx < property_decl_clocking_owner_.size()
+		  ? property_decl_clocking_owner_[idx] : -1; }
+      unsigned clocking_decl_sequence_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].sequence_decls.size() : 0; }
+      const char*clocking_decl_sequence_name(unsigned cb_idx,
+						     unsigned seq_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& seq_idx < clocking_decls_[cb_idx].sequence_decls.size()
+		  ? clocking_decls_[cb_idx].sequence_decls[seq_idx].str() : 0; }
       unsigned clocking_decl_io_count(unsigned cb_idx) const
 	{ return cb_idx < clocking_decls_.size()
 		  ? clocking_decls_[cb_idx].io_decls.size() : 0; }
@@ -1524,6 +1621,23 @@ class NetScope : public Definitions, public Attrib {
 	{ return cb_idx < clocking_decls_.size()
 			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
 		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+      const char*clocking_decl_key(unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? clocking_decls_[cb_idx].name.str() : 0; }
+      const std::vector<PEEvent*>*clocking_decl_event_pform_terms(
+			unsigned cb_idx) const
+	{ return cb_idx < clocking_decls_.size()
+		  ? &clocking_decls_[cb_idx].event_terms : 0; }
+      void set_clocking_event_terms(unsigned cb_idx,
+				    std::vector<clocking_event_term_t>*terms);
+      unsigned clocking_event_term_count(unsigned cb_idx) const
+	{ return cb_idx < clocking_event_terms_.size()
+		  ? clocking_event_terms_[cb_idx].size() : 0; }
+      const clocking_event_term_t*clocking_event_term(unsigned cb_idx,
+						      unsigned term_idx) const
+	{ return cb_idx < clocking_event_terms_.size()
+			&& term_idx < clocking_event_terms_[cb_idx].size()
+		  ? &clocking_event_terms_[cb_idx][term_idx] : 0; }
       NetScope*find_import(const Design*des, perm_string name);
       unsigned import_count() const { return used_imports_.size(); }
       const char* import_name(unsigned idx) const;
@@ -1737,16 +1851,55 @@ class NetScope : public Definitions, public Attrib {
 		  std::vector<int>(formals.size(), 0));
     sequence_decl_formal_local_inputs_.push_back(
 		  std::vector<int>(formals.size(), 0));
+    sequence_decl_formal_defaults_.push_back(
+		  std::vector<PExpr*>(formals.size(), 0));
+    sequence_decl_formal_default_nets_.push_back(
+		  std::vector<NetExpr*>(formals.size(), 0));
+    sequence_decl_formal_event_terms_.push_back(
+		  std::vector<std::vector<clocking_event_term_t> >(formals.size()));
       }
+      void set_sequence_decl_formal_event_terms(unsigned idx,
+						unsigned formal_idx,
+						const std::vector<clocking_event_term_t>&terms)
+      {
+    if (idx >= sequence_decl_formal_event_terms_.size()
+	|| formal_idx >= sequence_decl_formal_event_terms_[idx].size()) return;
+    sequence_decl_formal_event_terms_[idx][formal_idx] = terms;
+      }
+      unsigned sequence_decl_formal_event_term_count(unsigned idx,
+						     unsigned formal_idx) const
+      { return idx < sequence_decl_formal_event_terms_.size()
+		  && formal_idx < sequence_decl_formal_event_terms_[idx].size()
+		  ? sequence_decl_formal_event_terms_[idx][formal_idx].size() : 0; }
+      const clocking_event_term_t*sequence_decl_formal_event_term(
+							 unsigned idx,
+							 unsigned formal_idx,
+							 unsigned term_idx) const
+      { return idx < sequence_decl_formal_event_terms_.size()
+		  && formal_idx < sequence_decl_formal_event_terms_[idx].size()
+		  && term_idx < sequence_decl_formal_event_terms_[idx][formal_idx].size()
+		  ? &sequence_decl_formal_event_terms_[idx][formal_idx][term_idx] : 0; }
       void set_sequence_decl_formal_types(unsigned idx,
 					  const std::vector<int>&kinds,
 					  const std::vector<ivl_type_t>&types,
-					  const std::vector<int>&local_inputs)
+					  const std::vector<int>&local_inputs,
+					  const std::vector<PExpr*>&defaults)
       {
     if (idx >= sequence_decl_formals_.size()) return;
     sequence_decl_formal_kinds_[idx] = kinds;
     sequence_decl_formal_types_[idx] = types;
     sequence_decl_formal_local_inputs_[idx] = local_inputs;
+    sequence_decl_formal_defaults_[idx] = defaults;
+      }
+      NetExpr* take_sequence_decl_formal_default_net(unsigned idx,
+						     unsigned formal_idx)
+      {
+    if (idx >= sequence_decl_formal_default_nets_.size()
+	|| formal_idx >= sequence_decl_formal_default_nets_[idx].size())
+	  return 0;
+    NetExpr*tmp = sequence_decl_formal_default_nets_[idx][formal_idx];
+    sequence_decl_formal_default_nets_[idx][formal_idx] = 0;
+    return tmp;
       }
       unsigned sequence_decl_formal_local_input(unsigned idx,
 						unsigned formal_idx) const
@@ -1820,6 +1973,16 @@ class NetScope : public Definitions, public Attrib {
       bool claim_checker_temporal_use(perm_string name)
       {
 	    return checker_temporal_formals_ && checker_temporal_formals_->erase(name);
+      }
+      void add_checker_unbounded_formal(perm_string name)
+      {
+	    if (!checker_unbounded_formals_)
+		  checker_unbounded_formals_.reset(new std::set<perm_string>);
+	    checker_unbounded_formals_->insert(name);
+      }
+      bool claim_checker_unbounded_use(perm_string name)
+      {
+	    return checker_unbounded_formals_ && checker_unbounded_formals_->erase(name);
       }
       void add_checker_live_formal(perm_string name)
       {
@@ -2140,6 +2303,9 @@ class NetScope : public Definitions, public Attrib {
 	    // parameter itself. For type parameters this contains the
 	    // elaborated assigned type value.
 	    ivl_type_t ivl_type;
+	    // Typedef alias chain of the declaration type, outermost first.
+	    // Preserved before val_type is released for VPI typespec reporting.
+	    std::vector<perm_string> typedef_aliases;
       };
       std::map<perm_string,param_expr_t>parameters;
 
@@ -2282,6 +2448,8 @@ class NetScope : public Definitions, public Attrib {
       std::vector<std::vector<ivl_type_t> > sequence_decl_formal_types_;
       std::vector<std::vector<int> > sequence_decl_formal_kinds_;
       std::vector<std::vector<int> > sequence_decl_formal_local_inputs_;
+      std::vector<std::vector<PExpr*> > sequence_decl_formal_defaults_;
+      std::vector<std::vector<NetExpr*> > sequence_decl_formal_default_nets_;
       std::vector<modport_port_list_t> modport_ports_;
       std::map<perm_string,PLet*> lets_;
 	// True if the scope is a compilation unit
@@ -2298,8 +2466,20 @@ class NetScope : public Definitions, public Attrib {
       const std::map<perm_string,PPackage*>*imports_;
       std::map<perm_string,PPackage*> used_imports_;
       std::vector<perm_string> property_decls_;
+      unsigned property_decl_direct_count_ = 0;
+      std::vector<int> property_decl_clocking_owner_;
+      std::vector<std::vector<unsigned> > clocking_property_decl_indices_;
       std::vector<std::vector<perm_string> > property_decl_formals_;
+      std::vector<std::vector<ivl_type_t> > property_decl_formal_types_;
+      std::vector<std::vector<int> > property_decl_formal_kinds_;
+      std::vector<std::vector<PExpr*> > property_decl_formal_defaults_;
+      std::vector<std::vector<NetExpr*> > property_decl_formal_default_nets_;
+      std::vector<std::vector<std::vector<clocking_event_term_t> > >
+	property_decl_formal_event_terms_;
+      std::vector<std::vector<std::vector<clocking_event_term_t> > >
+	sequence_decl_formal_event_terms_;
       std::vector<clocking_decl_t> clocking_decls_;
+      std::vector<std::vector<clocking_event_term_t> > clocking_event_terms_;
 
       std::map<perm_string,typedef_t*>typedefs_;
       std::map<perm_string,ivl_type_t>typedef_types_;
@@ -2327,6 +2507,7 @@ class NetScope : public Definitions, public Attrib {
       std::string type_owner_identity_;
       const PGenerate*generate_definition_;
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
+      std::unique_ptr<std::set<perm_string>> checker_unbounded_formals_;
       std::set<perm_string> checker_live_formals_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
@@ -3964,9 +4145,17 @@ class NetProc : public virtual LineInfo {
       { return vpi_source_assign_lval_; }
       const NetExpr*vpi_source_assign_rval() const
       { return vpi_source_assign_rval_; }
-      void set_vpi_source_repeat_count(NetExpr*count);
+      void set_vpi_source_repeat_control(NetExpr*count,
+					 const LineInfo&repeat_loc,
+					 const LineInfo&event_loc);
+      bool has_vpi_source_repeat_control() const
+      { return vpi_source_repeat_control_; }
       const NetExpr*vpi_source_repeat_count() const
       { return vpi_source_repeat_count_; }
+      const LineInfo&vpi_source_repeat_location() const
+      { return vpi_source_repeat_loc_; }
+      const LineInfo&vpi_source_event_location() const
+      { return vpi_source_event_loc_; }
       void set_vpi_source_wait(NetExpr*condition, NetProc*body);
       bool has_vpi_source_wait() const
       { return vpi_source_wait_condition_ != nullptr; }
@@ -4063,6 +4252,9 @@ class NetProc : public virtual LineInfo {
       NetAssign_*vpi_source_assign_lval_ = nullptr;
       NetExpr*vpi_source_assign_rval_ = nullptr;
       NetExpr*vpi_source_repeat_count_ = nullptr;
+      bool vpi_source_repeat_control_ = false;
+      LineInfo vpi_source_repeat_loc_;
+      LineInfo vpi_source_event_loc_;
       NetExpr*vpi_source_wait_condition_ = nullptr;
       NetProc*vpi_source_wait_body_ = nullptr;
 
@@ -4427,6 +4619,12 @@ class NetAssign : public NetAssignBase {
 
 class NetAssignNB  : public NetAssignBase {
     public:
+      struct RepeatControl {
+	    LineInfo repeat_loc;
+	    LineInfo event_loc;
+	    std::unique_ptr<NetExpr> optimized_count;
+      };
+
       explicit NetAssignNB(NetAssign_*lv, NetExpr*rv, NetEvWait*ev,
                            NetExpr*cnt);
       ~NetAssignNB() override;
@@ -4448,9 +4646,14 @@ class NetAssignNB  : public NetAssignBase {
       const NetEvent*event(unsigned) const;
       const NetExpr* get_count() const;
 
+      void set_repeat_control(std::unique_ptr<RepeatControl> control);
+      const RepeatControl* repeat_control() const { return repeat_control_.get(); }
+      const NetExpr* source_repeat_count() const;
+
     private:
       NetEvWait*event_;
       NetExpr*count_;
+      std::unique_ptr<RepeatControl> repeat_control_;
       bool clocking_drive_ = false;
 };
 
@@ -4466,6 +4669,7 @@ class NetBlock  : public NetProc {
 
     public:
       enum Type { SEQU, PARA, PARA_JOIN_ANY, PARA_JOIN_NONE };
+      enum class ExpectAction { None, Block, Null };
 
       NetBlock(Type t, NetScope*subscope);
       ~NetBlock() override;
@@ -4478,6 +4682,26 @@ class NetBlock  : public NetProc {
       { randsequence_block_ = kind; }
       ivl_randsequence_block_t randsequence_block() const
       { return randsequence_block_; }
+
+      void expect_action(ExpectAction kind) { expect_action_ = kind; }
+      ExpectAction expect_action() const { return expect_action_; }
+
+      void expect_dispatch(const NetProc*stmt, bool pass_guard, bool else_guard,
+			   perm_string label)
+      {
+	    expect_dispatch_ = stmt;
+	    expect_pass_guard_ = pass_guard;
+	    expect_else_guard_ = else_guard;
+	    expect_label_ = label;
+      }
+      const NetProc* expect_dispatch() const { return expect_dispatch_; }
+      bool expect_pass_guard() const { return expect_pass_guard_; }
+      bool expect_else_guard() const { return expect_else_guard_; }
+      perm_string expect_label() const { return expect_label_; }
+
+	// A lexical or frame wrapper for an expect or its source action.
+      void vpi_source_stmt(const NetProc*stmt) { vpi_source_stmt_ = stmt; }
+      const NetProc* vpi_source_stmt() const { return vpi_source_stmt_; }
 
 	// IEEE 1800-2017 16.17: this block is the lowered form of a
 	// procedural `expect' statement; VPI reports vpiExpectStmt.
@@ -4538,6 +4762,12 @@ class NetBlock  : public NetProc {
       bool expect_stmt_ = false;
       bool source_event_control_ = false;
       NetProc*source_event_body_ = nullptr;
+      ExpectAction expect_action_ = ExpectAction::None;
+      bool expect_pass_guard_ = false;
+      bool expect_else_guard_ = false;
+      perm_string expect_label_;
+      const NetProc*expect_dispatch_ = nullptr;
+      const NetProc*vpi_source_stmt_ = nullptr;
 
       NetProc*last_;
 };
@@ -6577,6 +6807,58 @@ class NetEEvent : public NetExpr {
 
     private:
       NetEvent*event_;
+};
+
+/*
+ * A named sequence reference used as a sequence formal default. The
+ * declaration is identified by its elaborated declaring scope and its
+ * index in that scope's sequence declaration list (IEEE 1800-2017 16.8,
+ * 37.51/37.53).
+ */
+class NetESequenceRef : public NetExpr {
+
+    public:
+      NetESequenceRef(NetScope*scope, unsigned index);
+      ~NetESequenceRef() override;
+
+      const NetScope* scope() const;
+      unsigned index() const;
+
+      virtual void expr_scan(struct expr_scan_t*) const override;
+      virtual NetESequenceRef* dup_expr() const override;
+      virtual NexusSet* nex_input(bool rem_out = true, bool always_sens = false,
+                                  bool nested_func = false) const override;
+
+      virtual void dump(std::ostream&os) const override;
+
+    private:
+      NetScope* scope_;
+      unsigned index_;
+};
+
+/*
+ * A named property reference used as a property formal default. The
+ * declaration is identified by its elaborated declaring scope and its index
+ * in that scope's property declaration list.
+ */
+class NetEPropertyRef : public NetExpr {
+
+    public:
+      NetEPropertyRef(NetScope*scope, unsigned index)
+      : scope_(scope), index_(index) { }
+      ~NetEPropertyRef() override { }
+
+      const NetScope* scope() const { return scope_; }
+      unsigned index() const { return index_; }
+
+      virtual void expr_scan(struct expr_scan_t*) const override;
+      virtual NetEPropertyRef* dup_expr() const override;
+      virtual NexusSet* nex_input(bool, bool, bool) const override
+      { return new NexusSet; }
+
+    private:
+      NetScope* scope_;
+      unsigned index_;
 };
 
 /*

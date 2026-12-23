@@ -819,6 +819,7 @@ void dll_target::make_scope_parameters(ivl_scope_t scop, const NetScope*net)
 			     !cur_pit->second.overridable;
 	    cur_par->is_type = cur_pit->second.type_flag;
             cur_par->type = cur_pit->second.ivl_type;
+	    cur_par->typedef_aliases = cur_pit->second.typedef_aliases;
 
 	    if (cur_pit->second.ivl_type == 0) {
 		  cerr << "?:?: internal error: "
@@ -1416,6 +1417,56 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    if (!list->empty()) scope->ensure_aux_()->alias_stmts = list;
 	    else delete list;
       }
+	/* Declared defaults of ordinary sequence formals (16.8, 37.51/37.53).
+	   Translated here, once all scopes and signals exist. */
+      if (net && !net->sequence_decls().empty()) {
+	std::vector<std::vector<ivl_expr_t> >*list = nullptr;
+	for (unsigned idx = 0; idx < net->sequence_decls().size(); idx += 1) {
+	      unsigned nformal = net->sequence_decl_formal_count(idx);
+	      for (unsigned formal = 0; formal < nformal; formal += 1) {
+		    NetExpr*tmp = const_cast<NetScope*>(net)
+			  ->take_sequence_decl_formal_default_net(idx, formal);
+		    if (!tmp) continue;
+		    if (!list) {
+			  list = new std::vector<std::vector<ivl_expr_t> >;
+			  list->resize(net->sequence_decls().size());
+		    }
+		    if ((*list)[idx].size() < nformal)
+			  (*list)[idx].resize(nformal, 0);
+		    assert(expr_ == 0);
+		    tmp->expr_scan(this);
+		    (*list)[idx][formal] = expr_;
+		    expr_ = 0;
+	      }
+	}
+	if (list)
+	      scope->ensure_aux_()->sequence_formal_exprs = list;
+      }
+	/* Declared defaults of ordinary property formals (16.8, 37.49/37.51).
+	   Translated here, once all scopes and signals exist. */
+      if (net && net->property_decl_total_count() != 0) {
+	std::vector<std::vector<ivl_expr_t> >*list = nullptr;
+	for (unsigned idx = 0; idx < net->property_decl_total_count(); idx += 1) {
+	      unsigned nformal = net->property_decl_formal_count(idx);
+	      for (unsigned formal = 0; formal < nformal; formal += 1) {
+		    NetExpr*tmp = const_cast<NetScope*>(net)
+			  ->take_property_decl_formal_default_net(idx, formal);
+		    if (!tmp) continue;
+		    if (!list) {
+			  list = new std::vector<std::vector<ivl_expr_t> >;
+			  list->resize(net->property_decl_total_count());
+		    }
+		    if ((*list)[idx].size() < nformal)
+			  (*list)[idx].resize(nformal, 0);
+		    assert(expr_ == 0);
+		    tmp->expr_scan(this);
+		    (*list)[idx][formal] = expr_;
+		    expr_ = 0;
+	      }
+	}
+	if (list)
+	      scope->ensure_aux_()->property_formal_exprs = list;
+      }
 	/* Parameter defaults and defparam r-values (37.28). */
       if (scope->aux_ && scope->aux_->param)
 	    for (ivl_parameter_s&par : *scope->aux_->param) {
@@ -1507,6 +1558,122 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 	    }
 	    scope->ensure_aux_()->port_ifaces = list;
       }
+      if (unsigned cb_count = net->clocking_decl_count()) {
+	    std::vector<std::vector<ivl_clocking_event_term_s> >*all =
+		  new std::vector<std::vector<ivl_clocking_event_term_s> >(cb_count);
+	    for (unsigned cb_idx = 0 ; cb_idx < cb_count ; cb_idx += 1) {
+		  for (unsigned term_idx = 0
+			   ; term_idx < net->clocking_event_term_count(cb_idx)
+			   ; term_idx += 1) {
+			const clocking_event_term_t*src =
+			      net->clocking_event_term(cb_idx, term_idx);
+			if (!src) continue;
+			ivl_clocking_event_term_s dst;
+			dst.edge = src->edge;
+			dst.named = src->named;
+			dst.expr = 0;
+			dst.guard = 0;
+			if (src->expr) {
+			      assert(expr_ == 0);
+			      src->expr->expr_scan(this);
+			      dst.expr = expr_;
+			      expr_ = 0;
+			}
+			if (src->guard) {
+			      assert(expr_ == 0);
+			      src->guard->expr_scan(this);
+			      dst.guard = expr_;
+			      expr_ = 0;
+			}
+			(*all)[cb_idx].push_back(dst);
+		  }
+		  scope->ensure_aux_()->clocking_event_terms = all;
+	    }
+      }
+	/* Event-expression defaults of property and sequence formals
+	   (IEEE 1800-2017 16.8/37.49/37.51, 2023 16.8/37.51/37.53). */
+	      if (net && net->property_decl_total_count() != 0) {
+    typedef std::vector<std::vector<ivl_clocking_event_term_s> > terms_by_formal_t;
+    std::vector<terms_by_formal_t>*all = 0;
+    for (unsigned idx = 0; idx < net->property_decl_total_count(); idx += 1) {
+		  unsigned nformal = net->property_decl_formal_count(idx);
+		  for (unsigned formal = 0; formal < nformal; formal += 1) {
+			unsigned nterm = net->property_decl_formal_event_term_count(idx, formal);
+			if (!nterm) continue;
+			if (!all) {
+			      all = new std::vector<terms_by_formal_t>(
+				    net->property_decl_total_count());
+			}
+			if ((*all)[idx].size() < nformal)
+			      (*all)[idx].resize(nformal);
+			for (unsigned term = 0; term < nterm; term += 1) {
+			      const clocking_event_term_t*src =
+				    net->property_decl_formal_event_term(idx, formal, term);
+			      if (!src) continue;
+			      ivl_clocking_event_term_s dst;
+			      dst.edge = src->edge;
+			      dst.named = src->named;
+			      dst.expr = 0;
+			      dst.guard = 0;
+			      if (src->expr) {
+				    assert(expr_ == 0);
+				    src->expr->expr_scan(this);
+				    dst.expr = expr_;
+				    expr_ = 0;
+			      }
+			      if (src->guard) {
+				    assert(expr_ == 0);
+				    src->guard->expr_scan(this);
+				    dst.guard = expr_;
+				    expr_ = 0;
+			      }
+			      (*all)[idx][formal].push_back(dst);
+			}
+		  }
+	    }
+	    if (all) scope->ensure_aux_()->property_formal_event_terms = all;
+	}
+	if (net && !net->sequence_decls().empty()) {
+	    typedef std::vector<std::vector<ivl_clocking_event_term_s> > terms_by_formal_t;
+	    std::vector<terms_by_formal_t>*all = 0;
+	    for (unsigned idx = 0; idx < net->sequence_decls().size(); idx += 1) {
+		  unsigned nformal = net->sequence_decl_formal_count(idx);
+		  for (unsigned formal = 0; formal < nformal; formal += 1) {
+			unsigned nterm = net->sequence_decl_formal_event_term_count(idx, formal);
+			if (!nterm) continue;
+			if (!all) {
+			      all = new std::vector<terms_by_formal_t>(
+				    net->sequence_decls().size());
+			}
+			if ((*all)[idx].size() < nformal)
+			      (*all)[idx].resize(nformal);
+			for (unsigned term = 0; term < nterm; term += 1) {
+			      const clocking_event_term_t*src =
+				    net->sequence_decl_formal_event_term(idx, formal, term);
+			      if (!src) continue;
+			      ivl_clocking_event_term_s dst;
+			      dst.edge = src->edge;
+			      dst.named = src->named;
+			      dst.expr = 0;
+			      dst.guard = 0;
+			      if (src->expr) {
+				    assert(expr_ == 0);
+				    src->expr->expr_scan(this);
+				    dst.expr = expr_;
+				    expr_ = 0;
+			      }
+			      if (src->guard) {
+				    assert(expr_ == 0);
+				    src->guard->expr_scan(this);
+				    dst.guard = expr_;
+				    expr_ = 0;
+			      }
+			      (*all)[idx][formal].push_back(dst);
+			}
+		  }
+	    }
+	    if (all) scope->ensure_aux_()->sequence_formal_event_terms = all;
+	}
       for (unsigned idx = 0; idx < scope->child_count_; idx += 1)
 	    make_scope_contassigns_(scope->child[idx]);
 }

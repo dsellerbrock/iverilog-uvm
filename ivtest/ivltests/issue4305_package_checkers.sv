@@ -13,13 +13,13 @@ package p2;
 endpackage
 
 package re_a;
-  import p1::*;
-  export p1::*;
+  import p1::c;
+  export p1::c;
 endpackage
 
 package re_b;
-  import p1::*;
-  export p1::*;
+  import p1::c;
+  export p1::c;
 endpackage
 
 module explicit_target;

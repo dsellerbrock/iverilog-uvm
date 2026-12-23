@@ -1,0 +1,8 @@
+count=3
+type=665 line=8 start=8:7 end=12:41 file=ivltests/issue4006_deferred_source_range.sv
+type=665 line=14 start=14:5 end=17:37 file=ivltests/issue4006_deferred_source_range.sv
+type=695 line=18 start=18:5 end=19:37 file=ivltests/issue4006_deferred_source_range.sv
+observed pass 7
+cover pass 11
+final pass 9
+ivltests/issue4006_deferred_source_range.sv:21: $finish called at 1 (1s)

@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4021_fixed_array_typedef_boundaries.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4021_fixed_array_typedef_boundaries"],
+  "vpi-modules": ["issue4021_fixed_array_typedef_boundaries_2017"],
+  "vpi-sources": ["vpi/issue4021_fixed_array_typedef_boundaries.c"],
+  "output-contains": ["PASSED"]
+}

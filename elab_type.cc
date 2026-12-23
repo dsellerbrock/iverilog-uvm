@@ -27,6 +27,7 @@
 # include  "PGenerate.h"
 # include  "compiler.h"
 # include  "pform.h"
+# include  "PConfig.h"
 # include  "parse_api.h"
 # include  "pform_types.h"
 # include  "netlist.h"
@@ -51,6 +52,8 @@
 using namespace std;
 
 extern Module* pform_find_visible_module_type_(const LexicalScope*scope,
+					       perm_string type);
+extern Module* pform_find_nested_module_type_(const LexicalScope*scope,
 					       perm_string type);
 
 namespace {
@@ -2305,7 +2308,21 @@ ivl_type_t interface_type_t::elaborate_type_raw(Design*des, NetScope*scope) cons
 	    else if (cur->module_definition())
 		  lexical_scope = cur->module_definition();
       }
-      Module*mod = pform_find_visible_module_type_(lexical_scope, name);
+      Module*mod = pform_find_nested_module_type_(lexical_scope, name);
+      bool config_handled = false;
+      if (!mod) {
+	    bool handled = false;
+	    Module*cfgmod = config_resolve_interface_cell(scope, name, &handled);
+	    if (handled) {
+		  config_handled = true;
+		  mod = cfgmod;
+	    } else if (!mod) {
+		  map<perm_string,Module*>::const_iterator im =
+			pform_modules.find(name);
+		  if (im != pform_modules.end())
+			mod = im->second;
+	    }
+      }
       if (!mod || !mod->is_interface) {
 	    if (allow_unresolved) {
 		  if (!unresolved_type) {
@@ -2320,6 +2337,16 @@ ivl_type_t interface_type_t::elaborate_type_raw(Design*des, NetScope*scope) cons
 	    cerr << get_fileline() << ": error: "
 		 << "Unknown interface type `" << name << "'." << endl;
 	    des->errors += 1;
+	    if (config_handled) {
+		  if (!unresolved_type) {
+			unresolved_type = new netclass_t(name, 0);
+			unresolved_type->set_interface(true);
+			unresolved_type->set_unresolved_interface(true);
+			unresolved_type->set_scope_ready(true);
+			unresolved_type->set_body_elaborated(true);
+		  }
+		  return unresolved_type;
+	    }
 	    return 0;
       }
 
@@ -2526,7 +2553,15 @@ ivl_type_t parray_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 		des->errors++;
       }
 
-      return new netparray_t(packed, etype);
+      netparray_t*result = new netparray_t(packed, etype);
+      std::vector<perm_string> aliases = typedef_alias_names(base_type.get());
+      if (!aliases.empty()) {
+	    std::vector<std::string> names;
+	    names.reserve(aliases.size());
+	    for (const perm_string&name : aliases) names.push_back(name.str());
+	    result->set_element_typedef_aliases(names);
+      }
+      return result;
 }
 
 static bool struct_has_direct_member_defaults_(const struct_type_t*type)
@@ -3131,7 +3166,17 @@ ivl_type_t uarray_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 {
       ivl_type_t btype = base_type->elaborate_type(des, scope);
 
-      return elaborate_array_type(des, scope, *this, btype, *dims.get());
+      ivl_type_t result = elaborate_array_type(des, scope, *this, btype, *dims.get());
+      if (netuarray_t*array = const_cast<netuarray_t*>(dynamic_cast<const netuarray_t*>(result))) {
+	    std::vector<perm_string> aliases = typedef_alias_names(base_type.get());
+	    if (!aliases.empty()) {
+		  std::vector<std::string> names;
+		  names.reserve(aliases.size());
+		  for (const perm_string&name : aliases) names.push_back(name.str());
+		  array->set_element_typedef_aliases(names);
+	    }
+      }
+      return result;
 }
 
 /* A forward or aliased class typedef can temporarily elaborate to the shared
@@ -3446,6 +3491,21 @@ void typedef_t::record_typename(NetScope*scope, ivl_type_t type) const
 	    if (struct_type->nominal_definition() == data_type.get())
 		  struct_type->set_typedef_type_name(type_name);
       }
+      if (dynamic_cast<const parray_type_t*>(data_type.get())) {
+	    if (const netparray_t*array_type =
+		  dynamic_cast<const netparray_t*>(type))
+		  array_type->set_typedef_type_name(type_name);
+      }
+      if (dynamic_cast<const uarray_type_t*>(data_type.get())) {
+	    if (const netuarray_t*array_type =
+		  dynamic_cast<const netuarray_t*>(type))
+		  array_type->set_typedef_type_name(type_name);
+      }
+      if (dynamic_cast<const vector_type_t*>(data_type.get())) {
+	    if (const netvector_t*vector_type =
+		  dynamic_cast<const netvector_t*>(type))
+		  vector_type->set_typedef_type_name(type_name);
+      }
 }
 
 ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
@@ -3467,6 +3527,7 @@ ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
       }
 
         // Search upwards from where the type was referenced
+      NetScope*use_scope = scope;
       scope = scope->find_typedef_scope(des, this);
       if (!scope) {
 	      // An unresolved type name that names an INTERFACE module
@@ -3477,11 +3538,32 @@ ivl_type_t typedef_t::elaborate_type(Design *des, NetScope *scope)
 	      // `virtual bus_if` produces) instead of degrading the
 	      // port to a 32-bit vector.
 	    {
-		  map<perm_string,Module*>::const_iterator im =
-			pform_modules.find(name);
-		  if (im != pform_modules.end() && im->second->is_interface) {
+		  const LexicalScope*lexical_scope = nullptr;
+		  for (const NetScope*cur = use_scope; cur && !lexical_scope;
+		       cur = cur->parent()) {
+			if (cur->generate_definition())
+			      lexical_scope = cur->generate_definition();
+			else if (cur->module_definition())
+			      lexical_scope = cur->module_definition();
+		  }
+		  Module*interface_mod =
+			pform_find_nested_module_type_(lexical_scope, name);
+		  if (!interface_mod) {
+			bool handled = false;
+			Module*cfgmod = config_resolve_interface_cell(use_scope,
+							       name, &handled);
+			if (handled)
+			      interface_mod = cfgmod;
+			else if (!interface_mod) {
+			      map<perm_string,Module*>::const_iterator im =
+					pform_modules.find(name);
+			      if (im != pform_modules.end())
+					interface_mod = im->second;
+			}
+		  }
+		  if (interface_mod && interface_mod->is_interface) {
 			ivl_type_t itype = elaborate_interface_type_(
-			      des, nullptr, im->second, nullptr,
+			      des, nullptr, interface_mod, nullptr,
 			      perm_string());
 			if (itype)
 			      return itype;

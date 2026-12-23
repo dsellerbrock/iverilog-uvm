@@ -416,8 +416,16 @@ extern void pform_sva_destroy_sequence(std::vector<sva_seq_step_t>*seq);
 extern void pform_sva_destroy_property(sva_property_t*prop);
 /* Preserve an optional source label while the assertion statement itself
    reduces. The enclosing grammar item owns the label token. */
-extern void pform_sva_set_assertion_label(const char*label);
+extern void pform_sva_set_assertion_label(const char*label,
+						  int line = 0, int column = 0,
+						  const char*file = 0);
 extern void pform_sva_clear_assertion_label(void);
+/* Save the label that applies to a simple immediate assertion before its
+   statement (and any nested action statements) reduces. */
+extern void pform_sva_push_immediate_assertion_context(const char*label,
+						       int line, int column,
+						       const char*file = 0);
+extern void pform_sva_pop_immediate_assertion_context(void);
 /* Apply the optional clock/disable prefix of a property_spec without
    discarding a clock already carried by an embedded named sequence. */
 extern sva_property_t* pform_sva_apply_property_context(
@@ -486,6 +494,7 @@ extern void pform_sva_flush_pending_named_properties(void);
    shapes are a loud sorry. Consumes prop, pass_stmt, else_stmt; returns
    the lowered procedural statement (an empty block when diagnosed). */
 extern Statement* pform_make_expect(const struct vlltype&loc,
+				    const struct vlltype&end_loc,
 				    sva_property_t*prop,
 				    Statement*pass_stmt, Statement*else_stmt);
 /* Assertion-local declarations are parsed before their sequence match
@@ -630,6 +639,11 @@ extern void pform_sva_attach_delay(std::vector<sva_seq_step_t>&steps,
    sequence, for the assertion registration channel; empty when the
    property carries no captured cycle delay. */
 extern std::string pform_sva_source_graph(const sva_property_t*prop);
+extern void pform_sva_capture_source_repeat(
+	const std::vector<sva_seq_step_t>&steps, std::string&out, int kind,
+	PExpr*lo, PExpr*hi, bool unbounded);
+extern void pform_sva_capture_source_first_match(
+	const std::vector<sva_seq_step_t>&steps, std::string&out);
 
 /* M9C: `guard throughout seq` (IEEE 1800-2017 16.9.9) — lowered to an
    ordinary unit-delay sequence with `guard` AND-ed into every cycle.
@@ -1372,19 +1386,23 @@ extern PProcess*  pform_make_behavior(ivl_process_type_t, Statement*,
    pass_stmt/fail_stmt may be nil; a nil fail_stmt gets the default $error.
    Unsupported action shapes fail loudly. */
 extern Statement* pform_make_deferred_assertion(const struct vlltype&loc,
+					 const struct vlltype&end_loc,
 					 PExpr*expr,
 					 Statement*pass_stmt,
 					 Statement*fail_stmt,
 					 unsigned assertion_kind,
 					 bool is_final);
 extern Statement* pform_make_deferred_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr,
 				     Statement*pass_stmt,
 				     bool is_final);
 extern Statement* pform_make_immediate_cover(const struct vlltype&loc,
+				     const struct vlltype&end_loc,
 				     PExpr*expr, Statement*pass_stmt);
 extern Statement* pform_make_immediate_assertion(
 					     const struct vlltype&loc,
+					     const struct vlltype&end_loc,
 					     unsigned assertion_kind,
 					     PExpr*expr,
 					     Statement*pass_stmt,

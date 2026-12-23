@@ -1126,10 +1126,18 @@ static void check_checker_temporal_use_(const LineInfo*li, Design*des,
 					const symbol_search_results&result)
 {
       NetNet*net = result.net;
-      if (!net || !net->scope()->claim_checker_temporal_use(net->name())) return;
+      if (!net) return;
+      if (net->scope()->claim_checker_unbounded_use(net->name())) {
+	    cerr << li->get_fileline() << ": error: unbounded actual `$' for checker "
+		 << "formal `" << net->name() << "' is only allowed when the formal "
+		 << "is used as a sequence delay bound (IEEE 1800-2017/2023 17.3)."
+		 << endl;
+	    des->errors += 1;
+	    return;
+      }
+      if (!net->scope()->claim_checker_temporal_use(net->name())) return;
       cerr << li->get_fileline() << ": sorry: temporal actual of checker formal `"
-	   << net->name() << "' is only supported as the whole property of "
-	   << "a static checker assertion." << endl;
+	   << net->name() << "' is not supported in this context." << endl;
       des->errors += 1;
 }
 

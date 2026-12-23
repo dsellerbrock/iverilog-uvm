@@ -219,6 +219,13 @@ NetEEvent* NetEEvent::dup_expr() const
       return tmp;
 }
 
+NetESequenceRef* NetESequenceRef::dup_expr() const
+{
+      NetESequenceRef*tmp = new NetESequenceRef(scope_, index_);
+      tmp->set_line(*this);
+      return tmp;
+}
+
 NetELast* NetELast::dup_expr() const
 {
       NetELast*tmp = new NetELast(sig_);
@@ -249,6 +256,13 @@ NetENull* NetENull::dup_expr() const
 {
       NetENull*tmp = new NetENull(net_type());
       ivl_assert(*this, tmp);
+      tmp->set_line(*this);
+      return tmp;
+}
+
+NetEPropertyRef* NetEPropertyRef::dup_expr() const
+{
+      NetEPropertyRef*tmp = new NetEPropertyRef(scope_, index_);
       tmp->set_line(*this);
       return tmp;
 }

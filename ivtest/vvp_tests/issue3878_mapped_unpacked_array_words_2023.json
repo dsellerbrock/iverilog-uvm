@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3878_mapped_unpacked_array_words.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3878_mapped_unpacked_array_words"],
+  "vpi-modules": ["issue3878_mapped_unpacked_array_words_2023"],
+  "vpi-sources": ["vpi/issue3878_mapped_unpacked_array_words.c"],
+  "output-contains": ["PASSED"]
+}

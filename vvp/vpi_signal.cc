@@ -1134,11 +1134,15 @@ unsigned __vpiSignal::width(void) const
 
 void vpip_trim_packed_base_dimension(__vpiSignal*sig)
 {
-      if (!sig || !sig->typespec || !sig->packed_base_width ||
-          sig->declared_packed_ranges.empty())
+      if (!sig || !sig->typespec || sig->declared_packed_ranges.empty())
 	    return;
 
-      int type = sig->typespec->get_type_code();
+      vpiHandle spec = sig->typespec;
+      int type = spec ? spec->get_type_code() : 0;
+      while (spec && type == vpiPackedArrayTypespec) {
+	    spec = spec->vpi_handle(vpiElemTypespec);
+	    type = spec ? spec->get_type_code() : 0;
+      }
       if (type != vpiStructTypespec && type != vpiUnionTypespec &&
 	  type != vpiEnumTypespec)
 	    return;
@@ -1147,6 +1151,15 @@ void vpip_trim_packed_base_dimension(__vpiSignal*sig)
 	    sig->declared_packed_ranges.back();
       unsigned last_width = static_cast<unsigned>(
 	    labs(static_cast<long>(last.left) - last.right) + 1);
+      if (!sig->packed_base_width) {
+	    if (sig->declared_packed_ranges.size() <= 1)
+		  return;
+	    int leaf_width = spec ? vpi_get(vpiSize, spec) : 0;
+	    if (leaf_width <= 0
+		|| last_width != static_cast<unsigned>(leaf_width))
+		  return;
+	    sig->packed_base_width = static_cast<unsigned>(leaf_width);
+      }
       if (last_width != sig->packed_base_width) return;
 
       sig->declared_packed_ranges.pop_back();
@@ -1448,6 +1461,9 @@ int __vpiSignal::get_vpi_type_code(void) const
 	    object_type = net ? vpiUnionNet : vpiUnionVar;
 	    break;
 	  case vpiEnumTypespec: object_type = vpiEnumVar; break;
+	  case vpiPackedArrayTypespec:
+	    if (packed_depth < packed_ranges.size()) return vpiPackedArrayVar;
+	    return get_type_code();
 	  default: return get_type_code();
       }
       if (packed_depth < packed_ranges.size()) return vpiPackedArrayVar;
@@ -1679,12 +1695,29 @@ static __vpiSignal*make_packed_signal_view_(__vpiSignal*parent, int index,
       obj->packed_depth = next_depth;
       obj->packed_base_width = parent->packed_base_width;
       obj->is_interconnect = parent->interconnect_vpi_type() == vpiInterconnectArray;
-      if (obj->is_interconnect)
+      if (obj->is_interconnect) {
             obj->interconnect_packed_rank = parent->interconnect_packed_rank;
+            obj->interconnect_leaf_types_owner =
+                  parent->interconnect_leaf_types_owner
+                  ? parent->interconnect_leaf_types_owner
+                  : &parent->interconnect_leaf_types;
+      }
       obj->value_base = base;
       obj->value_width = width;
       obj->packed_view_parent = parent;
-      obj->typespec = parent->typespec;
+      if (obj->is_interconnect && next_depth == parent->packed_ranges.size()) {
+            std::map<unsigned,vpiHandle>::const_iterator leaf =
+                  obj->interconnect_leaf_types_owner->find(base);
+            if (leaf != obj->interconnect_leaf_types_owner->end())
+                  obj->typespec = leaf->second;
+      } else if (parent->typespec
+                 && parent->typespec->get_type_code()
+                      == vpiPackedArrayTypespec
+                 && parent->typespec->vpi_handle(vpiElemTypespec)) {
+            obj->typespec = parent->typespec->vpi_handle(vpiElemTypespec);
+      } else {
+            obj->typespec = parent->typespec;
+      }
       obj->packed_index = __vpiDecConst(index);
       obj->has_packed_index = true;
       obj->packed_parent = parent->packed_parent

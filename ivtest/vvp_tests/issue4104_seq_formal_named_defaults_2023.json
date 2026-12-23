@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4104_seq_formal_named_defaults.sv",
+  "iverilog-args": ["-g2023", "-gassertions"],
+  "vpi-modules": ["issue4104_seq_formal_named_defaults_2023"],
+  "vpi-sources": ["vpi/issue4104_seq_formal_named_defaults.c"],
+  "output-contains": ["PASSED"]
+}

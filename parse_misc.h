@@ -239,9 +239,13 @@ struct sva_stree_t {
       sva_stree_t* a = nullptr;   // also the operand of a unary node
       sva_stree_t* b = nullptr;
       PExpr* gexpr = nullptr;    // SEQ_THROUGHOUT invariant (a = the seq)
-      // SEQ_CONCAT: true for a ##0 b (the first tick of b is fused with
-      // a's terminal tick), false for ##1-or-later continuation.
-      bool concat_overlap = false;
+      	// SEQ_CONCAT: true for a ##0 b (the first tick of b is fused with
+	// a's terminal tick), false for ##1-or-later continuation.
+	bool concat_overlap = false;
+	// #4534: source property expression graph text for a composite node
+	// whose structure cannot be reconstructed by walking its child
+	// chains (for example `(a or b) ##2 c').
+	std::string source_graph;
 };
 
 // M9-7 residual: one further clock-flow segment past the first boundary
@@ -334,6 +338,10 @@ struct sva_property_t {
       bool explicit_sequence_strength = false;
       // A grouped property operator can have folded to a sequence chain.
       bool grouped_property_operator = false;
+      // Explicit syntax kind for a cyclic property operator or a sequence
+      // operator whose lowered form alone cannot identify the kind.
+      bool property_operator = false;
+      bool sequence_operator = false;
       // 0=plain sequence, 1=|->, 2=|=>; 4..17 the temporal/liveness/
       // abort operators (see pform_make_temporal_assertion_).
       // IEEE 1800-2017 A.2.10 makes an implication CONSEQUENT a full
@@ -400,6 +408,9 @@ struct vlltype {
 	   faithful column and carries <= 0 here. */
       int first_col;
       int last_col;
+      /* Optional start line of an assertion label, when it differs from
+         the assertion keyword line.  Zero means same as first_line. */
+      int source_start_line;
       unsigned lexical_pos;
       const char*text;
       std::string get_fileline() const;

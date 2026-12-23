@@ -410,11 +410,20 @@ typedef struct t_vpi_delay  {
 #define vpiUnaryCycleDelayOp 53 /* unary cycle delay (##) operator */
 #define vpiCycleDelayOp      54 /* binary cycle delay (##) operator */
 #define vpiUnboundedConst    10 /* $ value used in assertion ranges */
-#define vpiSourceGraphOp     745 /* container of a property's preserved
+#define vpiSourceGraphOp     1000 /* container of a property's preserved
                     source expressions when a chain holds several
                     top-level operands; a vpiOpType value */
-#define vpiSourceGraph       746 /* vpi_handle() relation: the preserved
+#define vpiSourceGraph       1001 /* vpi_handle() relation: the preserved
                     source expression graph of an assertion (37.52/37.54) */
+/* Icarus-private vpiOpType extensions for the #4534 source graph: these
+   stay outside the IEEE-assigned object/relation/operator code ranges. */
+#define vpiSourceOrOp         1002
+#define vpiSourceAndOp        1003
+#define vpiSourceIntersectOp  1004
+#define vpiSourceWithinOp     1005
+#define vpiSourceThroughoutOp 1006
+#define vpiSourceConcatOp     1007
+#define vpiSourceImplicationOp 1008
 #define vpiRepeatLo      781 /* lower repetition bound */
 #define vpiRepeatHi      782 /* upper repetition bound */
 #define vpiExpr        102
@@ -1226,6 +1235,7 @@ extern void vpip_register_assertion(PLI_INT32 idx, const char*name,
 /* IEEE 1800-2023 39.3.2: attach the assertion's source column and end
    position to the identity registered by vpip_register_assertion. */
 extern void vpip_register_assertion_range(PLI_INT32 idx,
+					  PLI_INT32 start_line,
 					  PLI_INT32 start_column,
 					  PLI_INT32 end_line,
 					  PLI_INT32 end_column,
@@ -1249,7 +1259,12 @@ extern void vpip_assertion_report(PLI_INT32 idx, PLI_INT32 reason,
    16.3 / 40.5.3; 2023 16.3 / 40.5.2). */
 extern void vpip_register_immediate_cover(PLI_INT32 source_id,
                                           const char*name, const char*file,
-                                          PLI_INT32 line, vpiHandle scope);
+                                          PLI_INT32 line,
+                                          PLI_INT32 start_line,
+                                          PLI_INT32 start_column,
+                                          PLI_INT32 end_line,
+                                          PLI_INT32 end_column,
+                                          vpiHandle scope);
 extern void vpip_report_immediate_cover(PLI_INT32 source_id,
                                          PLI_INT32 success,
                                          vpiHandle scope);
@@ -1395,7 +1410,7 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
  */
 
 // Increment the version number any time vpip_routines_s is changed.
-static const PLI_UINT32 vpip_routines_version = 25;
+static const PLI_UINT32 vpip_routines_version = 26;
 
 typedef struct {
     vpiHandle   (*register_cb)(p_cb_data);
@@ -1463,6 +1478,8 @@ typedef struct {
                                            vpiHandle);
     void        (*register_immediate_cover)(PLI_INT32, const char*,
                                              const char*, PLI_INT32,
+                                             PLI_INT32, PLI_INT32,
+                                             PLI_INT32, PLI_INT32,
                                              vpiHandle);
     void        (*report_immediate_cover)(PLI_INT32, PLI_INT32, vpiHandle);
     void        (*report_immediate_assertion)(PLI_INT32, PLI_INT32,
@@ -1495,7 +1512,7 @@ typedef struct {
     PLI_INT32   (*assertion_coverage)(PLI_INT32, PLI_INT32, vpiHandle, const char*);
     PLI_INT32   (*coverage_snapshot)(PLI_INT32, PLI_INT32, const char*);
     void        (*register_assertion_range)(PLI_INT32, PLI_INT32, PLI_INT32,
-                                            PLI_INT32, vpiHandle);
+                                            PLI_INT32, PLI_INT32, vpiHandle);
 	/* Appended after the initial table: a module built against an older
 	   header keeps reading the members at their original offsets. */
     void        (*assertion_step_row_expr)(PLI_INT32, vpiHandle, PLI_INT32,

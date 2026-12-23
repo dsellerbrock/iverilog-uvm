@@ -165,6 +165,8 @@ class class_type : public __vpiHandle {
       unsigned property_vec4_width(size_t idx) const;
       const vvp_container_layout_s*property_container_layout(size_t idx) const
       { return properties_.at(idx).container_layout.get(); }
+      const vvp_container_layout_t&property_layout(size_t idx) const
+      { return properties_.at(idx).container_layout; }
       unsigned property_stream_element_width(size_t idx) const
       { return properties_.at(idx).stream_element_width; }
       bool property_stream_element_four_state(size_t idx) const

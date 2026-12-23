@@ -233,6 +233,8 @@ struct dll_target  : public target_t, public expr_scan_t {
       void expr_union_tag(const NetEUnionTag*) override;
       void expr_rparam(const NetECRealParam*) override;
       void expr_event(const NetEEvent*) override;
+      void expr_sequence_ref(const NetESequenceRef*) override;
+      void expr_property_ref(const NetEPropertyRef*) override;
       void expr_scope(const NetEScope*) override;
       void expr_scopy(const NetEShallowCopy*) override;
       void expr_netenum(const NetENetenum*) override;
@@ -455,6 +457,16 @@ struct ivl_expr_s {
 	    struct {
 		  ivl_event_t event;
 	    } event_;
+
+	    struct {
+		  ivl_scope_t scope;
+		  unsigned index;
+	    } sequence_;
+
+	    struct {
+		  ivl_scope_t scope;
+		  unsigned index;
+	    } property_ref_;
 
 	    struct {
 		  ivl_scope_t scope;
@@ -894,6 +906,7 @@ struct ivl_parameter_s {
       bool      is_type;
       perm_string file;
       unsigned lineno;
+      std::vector<perm_string> typedef_aliases;
 };
 /*
  * All we know about a process is its type (initial or always) and the
@@ -976,6 +989,13 @@ struct ivl_class_base_param_s {
       bool by_name;
 };
 
+struct ivl_clocking_event_term_s {
+      int edge;
+      bool named;
+      ivl_expr_t expr;
+      ivl_expr_t guard;
+};
+
 struct ivl_scope_aux_s {
       std::vector<ivl_type_t>*classes;
       std::vector<ivl_enumtype_t>*enumerations_;
@@ -990,8 +1010,15 @@ struct ivl_scope_aux_s {
       std::vector<ivl_expr_t>*port_lowconns;
       std::vector<struct ivl_inst_array_s>*inst_arrays;
       std::vector<ivl_expr_t>*class_chain_args;
+      std::vector<std::vector<ivl_expr_t> >*sequence_formal_exprs = nullptr;
+      std::vector<std::vector<ivl_expr_t> >*property_formal_exprs = nullptr;
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
+      std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
+	property_formal_event_terms = nullptr;
+      std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
+	sequence_formal_event_terms = nullptr;
       ivl_scope_objects_s*objects_;
       ivl_scope_proc_s*proc_;
       struct ivl_attribute_s*attr;
@@ -1130,9 +1157,17 @@ struct ivl_signal_s {
  * is defined by the ivl_statement_type_t enumeration. Given the type,
  * certain information about the statement may be available.
  */
+struct ivl_statement_repeat_s {
+      ivl_expr_t count;
+      const char*repeat_file;
+      const char*event_file;
+      unsigned repeat_line, event_line;
+};
+
 struct ivl_statement_assign_aux_s {
       ivl_expr_t delay;
       ivl_expr_t count;
+      ivl_statement_repeat_s*source_repeat;
       bool clocking_drive;
       union {
 	    ivl_event_t event;
@@ -1145,6 +1180,12 @@ struct ivl_force_lhs_s {
       ivl_lval_t lval; /* null for a concatenation */
       struct ivl_force_lhs_s**children;
       unsigned nchildren;
+};
+
+struct ivl_expect_stmt_s {
+      const char*label;
+      ivl_statement_t pass;
+      ivl_statement_t fail;
 };
 
 struct ivl_statement_s {
@@ -1160,6 +1201,7 @@ struct ivl_statement_s {
       ivl_expr_t vpi_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_lhs_expr_ = nullptr;
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
+      ivl_statement_repeat_s*source_repeat_ = nullptr;
       ivl_expr_t vpi_source_wait_condition_ = nullptr;
 
       union {
@@ -1187,6 +1229,8 @@ struct ivl_statement_s {
 		  ivl_scope_t scope;
 		  ivl_randsequence_block_t randsequence;
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
+		  ivl_expect_stmt_s*expect_info;
+		  struct ivl_statement_s*vpi_source;
 		  bool source_event_control; /* source @ wrapper (37.63/37.65) */
 		  struct ivl_statement_s*source_event_body;
 		  struct ivl_statement_s*source_wait_body;

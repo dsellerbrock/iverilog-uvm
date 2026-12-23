@@ -388,6 +388,15 @@ static void sva_attach_graph_(std::vector<sva_seq_step_t>*steps,
 	(*steps)[0].vpi_graph_span = (unsigned)steps->size();
 }
 
+static void sva_attach_source_graph_(std::vector<sva_seq_step_t>*steps,
+				     const std::string&graph)
+{
+	if (graph.empty() || !steps || steps->empty())
+		    return;
+	(*steps)[0].sva_delay_op = graph;
+	(*steps)[0].sva_delay_span = (unsigned)steps->size();
+}
+
 static void sva_check_first_match_lvalues_(
 	const struct vlltype&loc, const std::vector<sva_seq_step_t>&steps)
 {
@@ -1478,6 +1487,7 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).last_column  = YYRHSLOC (Rhs, N).last_column;	\
 	    (Current).first_col    = YYRHSLOC (Rhs, 1).first_col;	\
 	    (Current).last_col     = YYRHSLOC (Rhs, N).last_col;	\
+	    (Current).source_start_line = 0;				\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 1).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 1).text;		\
       } else {								\
@@ -1487,6 +1497,7 @@ static void pform_check_attribute_instance(const YYLTYPE&loc)
 	    (Current).last_column  = YYRHSLOC (Rhs, 0).last_column;	\
 	    (Current).first_col    = YYRHSLOC (Rhs, 0).last_col;	\
 	    (Current).last_col     = YYRHSLOC (Rhs, 0).last_col;	\
+	    (Current).source_start_line = 0;				\
 	    (Current).lexical_pos  = YYRHSLOC (Rhs, 0).lexical_pos;	\
 	    (Current).text         = YYRHSLOC (Rhs, 0).text;		\
       }									\
@@ -2279,6 +2290,12 @@ static Statement* pform_finish_labeled_statement(
 {
       PBlock*block = pform_finish_procedural_block(scope);
       if (statement) {
+	    if (PBlock*expect = dynamic_cast<PBlock*>(statement)) {
+		  if (expect->is_expect() && expect->expect_label().nil()) {
+			expect->expect_label(block->pscope_name());
+			block->forward_expect(expect);
+		  }
+	    }
 	    std::vector<Statement*> statements(1, statement);
 	    block->set_statement(statements);
       }
@@ -3456,10 +3473,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
 %type <expr> sva_sequence_actual sva_property_actual sva_property_initializer_opt
-%type <expr> assertion_actual property_actual_arg checker_event_expression
-%type <event_expr> checker_event_term checker_event_edge_atom checker_event_operand
-%type <event_exprs> checker_event_edge_list
-%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_expression checker_event_term
+%type <expr> assertion_actual property_actual_arg checker_event_actual
+%destructor { delete $$; } sva_sequence_actual sva_property_actual sva_property_initializer_opt assertion_actual property_actual_arg checker_event_actual
 %type <subroutine_call> sva_match_call
 %type <sva_item> sva_match_item
 %type <sva_items> sva_match_item_list
@@ -3703,10 +3718,10 @@ static Module::port_t *module_declare_explicit_port(
 %type <event_expr> event_expression block_event_expression
 %type <event_expr> explicit_event_expression
 %type <expr> event_actual
-%type <event_exprs> event_actual_list event_actual_operand event_actual_atom
+%type <event_exprs> event_actual_list event_actual_operand event_actual_atom checker_event_actual_list
 %destructor { delete $$; } event_actual
 %destructor { if ($$) { PEEventList events(std::move(*$$)); delete $$; } }
-  event_actual_list event_actual_operand event_actual_atom checker_event_edge_list
+  event_actual_list event_actual_operand event_actual_atom checker_event_actual_list
 %type <event_statement> event_control
 %type <statement> statement statement_item statement_or_null
 %type <statement> compressed_statement
@@ -3964,9 +3979,15 @@ assignment_pattern_named_list
      implements it in a LALR way. */
 block_identifier_opt /* */
   : IDENTIFIER ':'
-      { pform_sva_set_assertion_label($1); $$ = $1; }
+      { pform_sva_set_assertion_label($1, @1.first_line, @1.first_col,
+				      @1.text);
+	pform_sva_push_immediate_assertion_context($1, @1.first_line,
+						   @1.first_col, @1.text);
+	$$ = $1; }
   |
-      { pform_sva_set_assertion_label(0); $$ = 0; }
+      { pform_sva_set_assertion_label(0, 0, 0);
+	pform_sva_push_immediate_assertion_context(0, 0, 0);
+	$$ = 0; }
   ;
 
 class_declaration /* IEEE1800-2017: A.1.2, A.1.2.1 */
@@ -5392,6 +5413,7 @@ concurrent_assertion_item /* IEEE1800-2012 A.2.10 */
   : block_identifier_opt concurrent_assertion_statement
       { pform_sva_release_assertion(false);
 	pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	delete[] $1;
 	delete $2;
       }
@@ -6236,6 +6258,19 @@ bins_item
 	cov_bins_set_ranges_(b, $8);
 	b->with_expr = $10;
 	b->iff_expr = $11;
+	delete[] $3;
+	$$ = b;
+      }
+  | K_wildcard bins_keyword bins_name '[' expression ']' '=' '{' inside_range_list '}' bins_with_opt bins_iff_opt ';'
+      { class_type_t::pform_cov_bins_t* b = new class_type_t::pform_cov_bins_t();
+	b->name = lex_strings.make($3);
+	b->kind = (class_type_t::pform_cov_bins_t::kind_t)$2;
+	b->wildcard = true;
+	b->arrayed = true;
+	b->array_size = $5;
+	cov_bins_set_ranges_(b, $9);
+	b->with_expr = $11;
+	b->iff_expr = $12;
 	delete[] $3;
 	$$ = b;
       }
@@ -7117,7 +7152,9 @@ data_type_or_implicit_or_void
 
 deferred_immediate_assertion_item /* IEEE1800-2012: A.6.10 */
   : block_identifier_opt deferred_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	/* IEEE 1800-2017 16.3: a statement label creates a named
 	   begin-end block around the assertion. Apart from making %m and
 	   hierarchy correct, retaining this distinct scope preserves the
@@ -7147,7 +7184,7 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   : assert_or_assume deferred_mode '(' expression ')' statement_or_null %prec less_than_K_else
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_deferred_assertion(@1, $4, $6, 0, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(@1, @$, $4, $6, 0, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -7170,7 +7207,7 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @6);
 	      }
-	      $$ = pform_make_deferred_assertion(@1, $4, 0, fail, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(@1, @$, $4, 0, fail, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -7192,7 +7229,7 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 		    fail = new PNoop;
 		    FILE_NAME(fail, @7);
 	      }
-	      $$ = pform_make_deferred_assertion(@1, $4, $6, fail, $1, $2 != 0);
+	      $$ = pform_make_deferred_assertion(@1, @$, $4, $6, fail, $1, $2 != 0);
 	} else {
 	      if (gn_unsupported_assertions_flag) {
 		    yyerror(@1, "sorry: Deferred assertions are not supported."
@@ -7208,7 +7245,7 @@ deferred_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | K_cover deferred_mode '(' expression ')' statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_deferred_cover(@1, $4, $6, $2 != 0);
+	      $$ = pform_make_deferred_cover(@1, @$, $4, $6, $2 != 0);
 	} else {
 	      delete $4;
 	      delete $6;
@@ -9993,6 +10030,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	   instance where the procedure reaches it. */
 	Statement*item = pform_sva_release_assertion(true);
 	pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
 	delete $2;
 	bool queues = item != 0;
 	if (!item) {
@@ -10018,7 +10056,9 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt simple_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
 	      FILE_NAME(item, @1);
@@ -10034,7 +10074,9 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
 	$$ = item;
       }
   | block_identifier_opt deferred_immediate_assertion_statement
-      { Statement*item = $2;
+      { pform_sva_clear_assertion_label();
+	pform_sva_pop_immediate_assertion_context();
+	Statement*item = $2;
 	if (!item) {
 	      item = new PBlock(PBlock::BL_SEQ);
 	      FILE_NAME(item, @1);
@@ -10054,12 +10096,12 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      single property attempt, then runs the pass or the else action. */
   | K_expect '(' property_spec ')' statement_or_null %prec less_than_K_else
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, nullptr);
+	      $$ = pform_make_expect(@1, @5, $3, $5, nullptr);
 	else { pform_sva_destroy_property($3); delete $5; $$ = 0; }
       }
   | K_expect '(' property_spec ')' statement_or_null K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, $5, $7);
+	      $$ = pform_make_expect(@1, @7, $3, $5, $7);
 	else { pform_sva_destroy_property($3); delete $5; delete $7; $$ = 0; }
       }
   /* IEEE 1800-2017 A.6.10 action_block also permits an omitted pass
@@ -10069,7 +10111,7 @@ procedural_assertion_statement /* IEEE1800-2012 A.6.10 */
      spelling desynchronized the procedural-statement parser. */
   | K_expect '(' property_spec ')' K_else statement_or_null
       { if (gn_supported_assertions_flag)
-	      $$ = pform_make_expect(@1, $3, nullptr, $6);
+	      $$ = pform_make_expect(@1, @6, $3, nullptr, $6);
 	else { pform_sva_destroy_property($3); delete $6; $$ = 0; }
       }
   ;
@@ -10594,14 +10636,45 @@ sva_mc_tail
    expression atom so ordinary value syntax stays on the expression path. */
 property_actual_arg
   : expression
-      { $$ = $1; }
-  | checker_event_expression
+      { $$ = $1;
+	for (auto it = queue_last_placeholders.begin();
+	     it != queue_last_placeholders.end(); ++it) {
+	  if (it->last != $1) continue;
+	  queue_last_placeholders.erase(it);
+	  pform_requires_sv(@1, "unbounded parameter value");
+	  PEUnbounded*value = new PEUnbounded;
+	  FILE_NAME(value, @1);
+	  $$ = value;
+	  break;
+	}
+      }
+  | checker_event_actual
       { $$ = $1; }
   | event_control property_expr
       { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
         $$ = pform_sva_property_actual_arg(@$, p); }
   | property_expr
       { $$ = pform_sva_property_actual_arg(@$, $1); }
+  ;
+
+checker_event_actual
+  : checker_event_actual_list
+      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
+        FILE_NAME($$, @1);
+        delete $1; }
+  ;
+
+checker_event_actual_list
+  : event_actual_list
+      { $$ = $1; }
+  | event_actual_atom
+      { $$ = $1; }
+  | sva_or_has_op
+      { $$ = pform_sva_take_actual_events(@1, $1); }
+  | '(' checker_event_actual_list ')'
+      { $$ = $2; }
+  | checker_event_actual_list K_or event_actual_operand
+      { $$ = pform_sva_join_actual_events($1, $3); }
   ;
 
 /* An ungrouped implication or followed-by has lower precedence than
@@ -11383,7 +11456,10 @@ sva_seq_temporal_atom
 	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
 	    std::string graph;
 	    pform_sva_capture_first_match(*$3, graph);
+	    std::string sgraph;
+	    pform_sva_capture_source_first_match(*$3, sgraph);
 	    sva_attach_graph_($3, graph);
+	    sva_attach_source_graph_($3, sgraph);
 	    sva_mark_first_match_(*$3);
 	$$ = $3; }
   /* IEEE 1800-2017/2023 16.9.8: match items following the operand
@@ -11401,7 +11477,10 @@ sva_seq_temporal_atom
 	    /* 37.52/37.54 (#3904): preserve the first_match operator. */
 	    std::string graph;
 	    pform_sva_capture_first_match(*$3, graph);
+	    std::string sgraph;
+	    pform_sva_capture_source_first_match(*$3, sgraph);
 	    sva_attach_graph_($3, graph);
+	    sva_attach_source_graph_($3, sgraph);
 	    sva_mark_first_match_(*$3);
 	  } else {
 	    for (size_t i = 0; i < $5->size(); i += 1) {
@@ -11415,40 +11494,58 @@ sva_seq_temporal_atom
       { /* 37.52/37.54 (#3904): capture before the expansion consumes. */
 	std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, 0, false);
 	$$ = pform_sva_repeat(@2, $1, $3, 0);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBSTAR expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, $5, false);
 	$$ = pform_sva_repeat(@2, $1, $3, $5);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* IEEE 1800-2017 16.9.2: unbounded consecutive repetition `e[*m:$]'.
      The goto and nonconsecutive forms already had their `:$' variants;
      the plain star form did not, so `a[*1:$]' was a syntax error. */
   | sva_seq_postfix K_LBSTAR expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 0, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, $3, 0, true);
 	$$ = pform_sva_repeat(@2, $1, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* 16.9.2: [*] and [+] abbreviate [*0:$] and [*1:$]. */
   | sva_seq_postfix K_LBSTAR ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(0));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBSPACESTAR '*' ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(0));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBPLUS '+' ']'
       { std::string graph;
 	PExpr*bound = new PENumber(new verinum(1));
 	pform_sva_capture_repeat(*$1, graph, 0, bound, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 0, bound, 0, true);
 	$$ = pform_sva_repeat(@2, $1, bound, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* M9-NFA stage C.1: goto `b[->n]'/`b[->m:n]' and nonconsecutive
      `b[=n]'/`b[=m:n]' repetition of a boolean (16.9.2). kind 1 = goto,
      2 = nonconsecutive; the trailing bool marks an unbounded `:$' upper.
@@ -11456,33 +11553,51 @@ sva_seq_temporal_atom
   | sva_seq_postfix K_LBGOTO expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, 0, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBGOTO expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, $5, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, $5, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBGOTO expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 1, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 1, $3, 0, true);
 	$$ = pform_sva_goto_repeat(@2, $1, 1, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, 0, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ':' expression ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, $5, false);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, $5, false);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, $5, false);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   | sva_seq_postfix K_LBEQ expression ':' '$' ']'
       { std::string graph;
 	pform_sva_capture_repeat(*$1, graph, 2, $3, 0, true);
+	std::string sgraph;
+	pform_sva_capture_source_repeat(*$1, sgraph, 2, $3, 0, true);
 	$$ = pform_sva_goto_repeat(@2, $1, 2, $3, 0, true);
-	sva_attach_graph_($$, graph); }
+	sva_attach_graph_($$, graph);
+	sva_attach_source_graph_($$, sgraph); }
   /* Parenthesized sub-sequence: `(a ##1 b) |-> c`. Plain
      parenthesized booleans keep the ordinary expression path (the
      reduce/reduce conflict resolves to the earlier expression
@@ -11696,7 +11811,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
 	      std::list<named_pexpr_t> arg_list;
 	      PCallTask*tmp1 = new PCallTask(lex_strings.make("$error"), arg_list);
 	      FILE_NAME(tmp1, @1);
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, tmp1);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, $5, tmp1);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11706,7 +11821,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, 0, $6);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, 0, $6);
 	} else {
 	      delete $3;
 	      delete $6;
@@ -11721,7 +11836,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | assert_or_assume '(' expression ')' statement K_else statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_assertion(@1, $1, $3, $5, $7);
+	      $$ = pform_make_immediate_assertion(@1, @$, $1, $3, $5, $7);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -11732,7 +11847,7 @@ simple_immediate_assertion_statement /* IEEE1800-2012 A.6.10 */
   | K_cover '(' expression ')' statement_or_null
       {
 	if (gn_supported_assertions_flag) {
-	      $$ = pform_make_immediate_cover(@1, $3, $5);
+	      $$ = pform_make_immediate_cover(@1, @$, $3, $5);
 	} else {
 	      delete $3;
 	      delete $5;
@@ -14958,6 +15073,17 @@ assertion_actual
   : event_actual
   | sva_sequence_actual
   | sva_property_actual
+  | event_control property_expr
+      { sva_property_t*p = pform_sva_apply_property_context(@1, $2, $1, nullptr);
+        $$ = pform_sva_property_actual_arg(@$, p); }
+  | sva_multiclock_seq
+      { $$ = pform_sva_property_actual_arg(@$, $1); }
+  | '(' event_control sva_seq_expr ')'
+      { sva_property_t*p = new sva_property_t;
+        p->seq = $3;
+        p->clk_evt = $2;
+        p->grouped_clock = true;
+        $$ = pform_sva_property_actual_arg(@$, p); }
   ;
 
 argument
@@ -15510,6 +15636,7 @@ expr_primary
 	      yyerror(@1, "error: Only $root may prefix a hierarchical path.");
 	}
 	PEIdent*tmp = pform_new_ident(@3, *$3);
+	tmp->set_sva_clocking_scope(nullptr);
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
 	delete[]$1;
@@ -20240,7 +20367,31 @@ port_opt
      looking for the ports of a module declaration. */
 
 port_name
-  : attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
+  : attribute_list_opt '.' IDENTIFIER '(' '$' ')'
+      { pform_requires_sv(@4, "unbounded parameter value");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3);
+	PEUnbounded*value = new PEUnbounded;
+	FILE_NAME(value, @4);
+	tmp->parm = value;
+	delete[]$3;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' TYPE_IDENTIFIER '(' '$' ')'
+      { pform_requires_sv(@4, "unbounded parameter value");
+	named_pexpr_t*tmp = new named_pexpr_t;
+	FILE_NAME(tmp, @$);
+	tmp->name = lex_strings.make($3.text);
+	PEUnbounded*value = new PEUnbounded;
+	FILE_NAME(value, @4);
+	tmp->parm = value;
+	delete[]$3.text;
+	delete $1;
+	$$ = tmp;
+      }
+  | attribute_list_opt '.' IDENTIFIER '(' property_actual_arg ')'
       { named_pexpr_t*tmp = new named_pexpr_t;
 	FILE_NAME(tmp, @$);
 	tmp->name = lex_strings.make($3);
@@ -20352,89 +20503,6 @@ port_conn_expression_list_with_nuls
   | port_conn_expression_list_with_nuls ','
       { std::list<PExpr*>*tmp = $1;
 	tmp->push_back(0);
-	$$ = tmp;
-      }
-  ;
-
-/* Checker event formals use property_actual_arg syntax, which admits an
-   event_expression. Keep the expression-only case on the existing value
-   path; these alternatives cover the event forms that have distinct syntax.
-   An explicit edge term may be followed by an `or' list of event terms. */
-checker_event_expression
-  : checker_event_term
-      { $$ = $1; }
-  | checker_event_edge_list
-      { $$ = $1 ? new PEEventList(std::move(*$1)) : new PEEventList;
-	FILE_NAME($$, @1);
-	delete $1; }
-  ;
-
-checker_event_term
-  : checker_event_edge_atom
-      { $$ = $1; }
-  | expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1, $3);
-	FILE_NAME(tmp, @2);
-	pform_requires_sv(@2, "Conditional event expression");
-	$$ = tmp;
-      }
-  ;
-
-checker_event_edge_atom
-  : K_posedge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2);
-	FILE_NAME(tmp, @1);
-	$$ = tmp;
-      }
-  | K_negedge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::NEGEDGE, $2);
-	FILE_NAME(tmp, @1);
-	$$ = tmp;
-      }
-  | K_edge expression
-      { PEEvent*tmp = new PEEvent(PEEvent::EDGE, $2);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@1, "Edge event");
-	$$ = tmp;
-      }
-  | K_posedge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::POSEDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  | K_negedge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::NEGEDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  | K_edge expression K_iff expression
-      { PEEvent*tmp = new PEEvent(PEEvent::EDGE, $2, $4);
-	FILE_NAME(tmp, @1);
-	pform_requires_sv(@1, "Edge event");
-	pform_requires_sv(@3, "Conditional event expression");
-	$$ = tmp;
-      }
-  ;
-
-checker_event_edge_list
-  : checker_event_edge_atom K_or checker_event_operand
-      { $$ = new std::vector<PEEvent*>(1, $1);
-	$$->push_back($3);
-      }
-  | checker_event_edge_list K_or checker_event_operand
-      { $1->push_back($3);
-	$$ = $1;
-      }
-  ;
-
-checker_event_operand
-  : checker_event_edge_atom
-      { $$ = $1; }
-  | expression
-      { PEEvent*tmp = new PEEvent(PEEvent::ANYEDGE, $1);
-	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
   ;
@@ -22784,11 +22852,13 @@ statement_item /* This is roughly statement_item in the LRM */
   | lpvalue '=' K_repeat '(' expression ')' event_control expression ';'
       { PAssign*tmp = new PAssign($1,$5,$7,$8);
 	FILE_NAME(tmp,@1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
   | parameterized_scoped_identifier '=' K_repeat '(' expression ')' event_control expression ';'
       { PAssign*tmp = new PAssign($1,$5,$7,$8);
 	FILE_NAME(tmp,@1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
   | lpvalue K_LE event_control expression ';'
@@ -22804,11 +22874,13 @@ statement_item /* This is roughly statement_item in the LRM */
   | lpvalue K_LE K_repeat '(' expression ')' event_control expression ';'
       { PAssignNB*tmp = new PAssignNB($1,$5,$7,$8);
 	FILE_NAME(tmp, @1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
   | parameterized_scoped_identifier K_LE K_repeat '(' expression ')' event_control expression ';'
       { PAssignNB*tmp = new PAssignNB($1,$5,$7,$8);
 	FILE_NAME(tmp, @1);
+	FILE_NAME(&tmp->repeat_location(), @3);
 	$$ = tmp;
       }
 

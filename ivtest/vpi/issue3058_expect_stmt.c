@@ -3,8 +3,9 @@
 #include <vpi_user.h>
 
 /* Issue #3058: the VPI statement tree must expose a procedural `expect'
-   as vpiExpectStmt with no implementation children, while sibling and
-   plain nested blocks keep their normal types. */
+   as vpiExpectStmt with only its source action children and no lowered
+   implementation children, while sibling and plain nested blocks keep
+   their normal types. */
 static PLI_INT32 probe_calltf(PLI_BYTE8 *user_data)
 {
       vpiHandle task, root, iter, expect, after, plain, inner;
@@ -13,6 +14,7 @@ static PLI_INT32 probe_calltf(PLI_BYTE8 *user_data)
       int hidden = 0;
       int after_type = 0;
       int plain_type = 0;
+      int action_children = 0;
       (void)user_data;
 
       task = vpi_handle_by_name("top.inspect_me", NULL);
@@ -27,11 +29,16 @@ static PLI_INT32 probe_calltf(PLI_BYTE8 *user_data)
             expect_type = vpi_get(vpiType, expect);
             if (expect_type != vpiExpectStmt) ok = 0;
             inner = vpi_iterate(vpiStmt, expect);
-            hidden = inner == NULL;
-            if (!hidden) {
-                  ok = 0;
-                  vpi_free_object(inner);
+            while (inner && (after = vpi_scan(inner))) {
+                  action_children += 1;
+                  if (vpi_get(vpiType, after) != vpiSysTaskCall
+                      || !vpi_get_str(vpiName, after)
+                      || strcmp(vpi_get_str(vpiName, after), "$display") != 0)
+                        ok = 0;
             }
+            hidden = action_children != 2;
+            if (hidden) ok = 0;
+            after = NULL;
       }
 
       after = iter ? vpi_scan(iter) : NULL;

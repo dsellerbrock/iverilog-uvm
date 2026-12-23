@@ -520,6 +520,13 @@ static const struct opcode_table_s opcode_table[] = {
       { "%free/rs_lane", of_FREE_RS_LANE, 2, {OA_VPI_PTR, OA_BIT1, OA_NONE} },
       { "%function/deferred/check", of_FUNCTION_DEFERRED_CHECK, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%get_randstate", of_GET_RANDSTATE, 0,{OA_NONE, OA_NONE, OA_NONE} },
+      { "%global/past/defer", of_GLOBAL_PAST_DEFER, 1,{OA_CODE_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/real", of_GLOBAL_PAST_LOAD_REAL, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/str", of_GLOBAL_PAST_LOAD_STR, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/load/vec4", of_GLOBAL_PAST_LOAD_VEC4, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
+      { "%global/past/store/real", of_GLOBAL_PAST_STORE_REAL, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
+      { "%global/past/store/str", of_GLOBAL_PAST_STORE_STR, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
+      { "%global/past/store/vec4", of_GLOBAL_PAST_STORE_VEC4, 2,{OA_FUNC_PTR, OA_BIT1, OA_NONE} },
       { "%hist/on", of_HIST_ON, 1, {OA_FUNC_PTR, OA_NONE,    OA_NONE} },
       { "%hist/on/av", of_HIST_ON_AV, 1, {OA_ARR_PTR, OA_NONE,  OA_NONE} },
       { "%inside/arr", of_INSIDE_ARR, 1, {OA_FUNC_PTR, OA_NONE, OA_NONE} },
@@ -2209,20 +2216,58 @@ void compile_cleanup(void)
                   unsigned file_idx = 0;
                   unsigned line = 0;
                   unsigned is_final = 0;
+                  unsigned start_line = 0, start_col = 0;
+                  unsigned end_line = 0, end_col = 0;
                   int consumed = 0;
+                  int fields = 0;
                   /* The optional fifth field (0 = observed, 1 = final)
-                     selects the 20.11 assertion_type bit. */
-                  if (code->text
-                      && sscanf(code->text, "%u,%u,%u,%u,%u%n", &source_id,
-                                &assertion_kind, &file_idx, &line, &is_final,
-                                &consumed) != 5)
+                     selects the 20.11 assertion_type bit. The complete new
+                     form appends start_line,start_col,end_line,end_col. */
+                  if (code->text)
+                        fields = sscanf(
+                              code->text,
+                              "%u,%u,%u,%u,%u,%u,%u,%u,%u%n",
+                              &source_id, &assertion_kind, &file_idx, &line,
+                              &is_final, &start_line, &start_col, &end_line,
+                              &end_col, &consumed);
+                  if (fields != 9) {
+                        start_line = 0;
+                        start_col = 0;
+                        end_line = 0;
+                        end_col = 0;
                         consumed = 0;
-                  if (!code->text
-		      || (!consumed
-			  && sscanf(code->text, "%u,%u,%u,%u%n", &source_id,
-				    &assertion_kind, &file_idx, &line,
-				    &consumed) != 4)
-		      || code->text[consumed] != 0 || is_final > 1
+                        fields = 0;
+                        if (code->text)
+                              fields = sscanf(
+                                    code->text, "%u,%u,%u,%u,%u%n",
+                                    &source_id, &assertion_kind, &file_idx,
+                                    &line, &is_final, &consumed);
+                  }
+                  if (fields != 9 && fields != 5) {
+                        is_final = 0;
+                        consumed = 0;
+                        fields = 0;
+                        if (code->text)
+                              fields = sscanf(
+                                    code->text, "%u,%u,%u,%u%n",
+                                    &source_id, &assertion_kind, &file_idx,
+                                    &line, &consumed);
+                  }
+                  bool range_defined = start_line || start_col
+                        || end_line || end_col;
+                  bool range_ok = !range_defined
+                        || (start_line && start_col && end_line && end_col
+                            && start_line <= end_line
+                            && (start_line < end_line
+                                || start_col <= end_col)
+                            && start_line <= 0x7fffffffU
+                            && start_col <= 0x7fffffffU
+                            && end_line <= 0x7fffffffU
+                            && end_col <= 0x7fffffffU);
+                  if (!code->text || (fields != 9 && fields != 5
+			      && fields != 4)
+		      || !consumed || code->text[consumed] != 0
+                      || is_final > 1 || !range_ok
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
@@ -2234,7 +2279,9 @@ void compile_cleanup(void)
                   }
                   vpip_register_deferred_assertion(
                         static_cast<unsigned long>(source_id),
-			assertion_kind, file_idx, line, scope, is_final != 0);
+			assertion_kind, file_idx, line, scope, is_final != 0,
+			(PLI_INT32)start_line, (PLI_INT32)start_col,
+			(PLI_INT32)end_line, (PLI_INT32)end_col);
             }
       }
       deferred_assertion_registrations.clear();
@@ -2249,14 +2296,33 @@ void compile_cleanup(void)
 		  unsigned assertion_kind = 0;
 		  unsigned file_idx = 0;
 		  unsigned line = 0;
+		  unsigned start_line = 0, start_col = 0;
+		  unsigned end_line = 0, end_col = 0;
 		  int consumed = 0;
-		  if (!code->text
-		      || sscanf(code->text, "%u,%u,%u,%u,%n", &source_id,
-				&assertion_kind, &file_idx, &line,
-				&consumed) != 4
+		  bool marked = code->text && code->text[0] == '@';
+		  int fields = 0;
+		  if (marked)
+			fields = sscanf(code->text,
+				"@%u,%u,%u,%u,%u,%u,%u,%u,%n",
+				&source_id, &assertion_kind, &file_idx, &line,
+				&start_line, &start_col, &end_line, &end_col,
+				&consumed);
+		  else if (code->text)
+			fields = sscanf(code->text, "%u,%u,%u,%u,%n", &source_id,
+				&assertion_kind, &file_idx, &line, &consumed);
+		  bool range_present = start_line || start_col || end_line || end_col;
+		  bool range_ok = !range_present
+			|| (start_line && start_col && end_line && end_col
+			    && start_line <= end_line
+			    && (start_line < end_line || start_col <= end_col));
+		  if (!code->text || fields != (marked ? 8 : 4)
 		      || !source_id || !line || file_idx >= file_names.size()
 		      || (assertion_kind != 1 && assertion_kind != 2
 			  && assertion_kind != 4)
+		      || !range_ok
+		      || source_id > INT32_MAX || line > INT32_MAX
+		      || start_line > INT32_MAX || start_col > INT32_MAX
+		      || end_line > INT32_MAX || end_col > INT32_MAX
 		      || !code->text[consumed] || !scope) {
 			fprintf(stderr,
 				"vvp: invalid immediate assertion registration.\n");
@@ -2274,7 +2340,11 @@ void compile_cleanup(void)
 		  vpip_register_immediate_assertion(
 			static_cast<PLI_INT32>(source_id), assertion_name.c_str(),
 			file_names[file_idx], static_cast<PLI_INT32>(line),
-			static_cast<PLI_INT32>(assertion_kind), scope);
+			static_cast<PLI_INT32>(assertion_kind),
+			static_cast<PLI_INT32>(start_line),
+			static_cast<PLI_INT32>(start_col),
+			static_cast<PLI_INT32>(end_line),
+			static_cast<PLI_INT32>(end_col), scope);
 	    }
       }
       immediate_assertion_registrations.clear();
@@ -2334,6 +2404,12 @@ void compile_vpi_symbol(const char*label, vpiHandle obj)
       symbol_value_t val;
       val.ptr = obj;
       sym_set_value(sym_vpi, label, val);
+}
+
+vpiHandle compile_vpi_symbol_lookup(const char*label)
+{
+      symbol_value_t val = sym_get_value(sym_vpi, label);
+      return static_cast<vpiHandle>(val.ptr);
 }
 
 /*
@@ -3761,6 +3837,14 @@ void compile_code(char*label, char*mnem, comp_operands_t opa)
 		  }
 		  if (opa->argv[idx].numb > UINT32_MAX) {
 			yyerror("numeric operand out of range");
+			compile_errors += 1;
+			break;
+		  }
+		  if ((op->opcode == of_GLOBAL_PAST_STORE_REAL
+		       || op->opcode == of_GLOBAL_PAST_STORE_STR
+		       || op->opcode == of_GLOBAL_PAST_STORE_VEC4)
+		      && opa->argv[idx].numb > 1) {
+			yyerror("global past store requires a zero or one seed flag");
 			compile_errors += 1;
 			break;
 		  }

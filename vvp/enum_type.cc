@@ -192,6 +192,18 @@ void enumconst_s::vpi_get_value(p_vpi_value val)
 }
 
 
+void compile_enum_base_type(char*label, long base_type_code)
+{
+      vpiHandle handle = vvp_lookup_handle(label);
+      auto*spec = dynamic_cast<__vpiEnumTypespec*>(handle);
+      if (!spec) {
+	    yyerror("invalid .enum_base metadata");
+	    compile_errors += 1;
+      } else
+	    spec->base_type_code = static_cast<int>(base_type_code);
+      free(label);
+}
+
 void compile_enum2_type(char*label, long width, bool signed_flag,
                         std::list<struct enum_name_s>*names)
 {
@@ -303,12 +315,54 @@ struct __vpiVectorTypespec : public __vpiHandle {
 		default: return 0;
 	    }
       }
+      int left_bound() const { return left_; }
+      int right_bound() const { return right_; }
+      bool scalar_flag() const { return scalar_; }
       const char*typedef_name = 0;
     private:
       int code_, left_, right_;
       bool signed_;
       vpiHandle element_;
       bool scalar_;
+};
+
+/* A packed array dimension over an element typespec (IEEE 1800-2017/2023
+ * Annex M.2 vpiPackedArrayTypespec). The leftmost range belongs to this
+ * node; vpiElemTypespec removes that range. */
+struct __vpiPackedArrayTypespec : public __vpiHandle {
+      __vpiPackedArrayTypespec(int left, int right, unsigned width,
+                               vpiHandle element)
+      : left_(left), right_(right), width_(width), element_(element) { }
+      int get_type_code(void) const override { return vpiPackedArrayTypespec; }
+      char* vpi_get_str(int code) override
+      { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
+      int vpi_get(int code) override
+      {
+	    switch (code) {
+		case vpiSize: return static_cast<int>(width_);
+		case vpiLeftRange: return left_;
+		case vpiRightRange: return right_;
+		case vpiSigned:
+		  return element_ ? element_->vpi_get(vpiSigned) : 0;
+		case vpiVector: return 1;
+		case vpiScalar: return 0;
+		default: return 0;
+	    }
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiLeftRange: return new __vpiDecConst(left_);
+		case vpiRightRange: return new __vpiDecConst(right_);
+		case vpiElemTypespec: return element_;
+		default: return 0;
+	    }
+      }
+      vpiHandle vpi_iterate(int code) override;
+      const char*typedef_name = 0;
+      int left_, right_;
+      unsigned width_;
+      vpiHandle element_;
 };
 
 class __vpiBuiltinTypespec : public __vpiHandle {
@@ -329,11 +383,15 @@ vpiHandle vpip_make_builtin_typespec(int type_code)
 {
       static __vpiBuiltinTypespec int_typespec(vpiIntTypespec);
       static __vpiBuiltinTypespec real_typespec(vpiRealTypespec);
+      static __vpiBuiltinTypespec shortreal_typespec(vpiShortRealTypespec);
       static __vpiBuiltinTypespec string_typespec(vpiStringTypespec);
+      static __vpiBuiltinTypespec chandle_typespec(vpiChandleTypespec);
       switch (type_code) {
 	  case vpiIntTypespec: return &int_typespec;
 	  case vpiRealTypespec: return &real_typespec;
+	  case vpiShortRealTypespec: return &shortreal_typespec;
 	  case vpiStringTypespec: return &string_typespec;
+	  case vpiChandleTypespec: return &chandle_typespec;
 	  default: return 0;
       }
 }
@@ -360,6 +418,8 @@ struct __vpiTypespecMember : public __vpiHandle {
       vpiHandle typespec = 0;
 };
 
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
+
 class __vpiArrayTypespec : public __vpiHandle {
     public:
       __vpiArrayTypespec(int left, int right, vpiHandle element)
@@ -376,7 +436,9 @@ class __vpiArrayTypespec : public __vpiHandle {
 	    }
       }
       char* vpi_get_str(int code) override
-      { (void)code; return 0; }
+      {
+	    return code == vpiName ? const_cast<char*>(typedef_name) : 0;
+      }
       vpiHandle vpi_handle(int code) override
       {
 	    if (code == vpiLeftRange) return new __vpiDecConst(left_);
@@ -391,7 +453,8 @@ class __vpiArrayTypespec : public __vpiHandle {
 	    const __vpiArrayTypespec*node = this;
 	    while (node) {
 		  ranges.push_back(vpip_make_range(node->left_, node->right_));
-		  node = dynamic_cast<const __vpiArrayTypespec*>(node->element_);
+		  vpiHandle next = unwrap_typespec_alias_(node->element_);
+		  node = dynamic_cast<const __vpiArrayTypespec*>(next);
 	    }
 	    vpiHandle*args = static_cast<vpiHandle*>(
 		  calloc(ranges.size(), sizeof(vpiHandle)));
@@ -403,10 +466,13 @@ class __vpiArrayTypespec : public __vpiHandle {
       unsigned long long dimension_size() const
       { return static_cast<unsigned long long>(llabs(
 	      static_cast<long long>(left_) - right_)) + 1; }
+      const char*typedef_name = 0;
     private:
       int left_, right_;
       vpiHandle element_;
 };
+
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
 
 static bool array_typespec_dimensions_(vpiHandle spec,
 				       unsigned long long*product,
@@ -414,19 +480,23 @@ static bool array_typespec_dimensions_(vpiHandle spec,
 {
       *product = 1;
       *dims = 0;
+      spec = unwrap_typespec_alias_(spec);
       __vpiArrayTypespec*node = dynamic_cast<__vpiArrayTypespec*>(spec);
       while (node) {
 	    unsigned long long size = node->dimension_size();
 	    if (!size || *product > ~0ULL / size) return false;
 	    *product *= size;
 	    *dims += 1;
-	    node = dynamic_cast<__vpiArrayTypespec*>(node->element_handle());
+	    vpiHandle next = unwrap_typespec_alias_(node->element_handle());
+	    node = dynamic_cast<__vpiArrayTypespec*>(next);
       }
       return *dims > 0;
 }
 
 struct __vpiStructTypespec : public __vpiHandle {
-      explicit __vpiStructTypespec(int code) : code_(code) { }
+      explicit __vpiStructTypespec(int code, bool packed = true,
+                                   bool tagged = false)
+      : code_(code), packed_(packed), tagged_(tagged) { }
       int get_type_code(void) const override { return code_; }
       char* vpi_get_str(int code) override
       { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
@@ -434,7 +504,8 @@ struct __vpiStructTypespec : public __vpiHandle {
       {
 	    switch (code) {
 		case vpiSize: return width;
-		case vpiPacked: return 1;
+		case vpiPacked: return packed_ ? 1 : 0;
+		case vpiTagged: return tagged_ ? 1 : 0;
 		default: return 0;
 	    }
       }
@@ -453,6 +524,8 @@ struct __vpiStructTypespec : public __vpiHandle {
       const char*typedef_name = 0;
     private:
       int code_;
+      bool packed_ = true;
+      bool tagged_ = false;
 };
 
 /* A typedef alias (37.25 detail 1): its own name, vpiTypedefAlias to the
@@ -480,6 +553,40 @@ class __vpiTypespecAlias : public __vpiHandle {
       const char*name_;
       vpiHandle aliased_;
 };
+
+static vpiHandle unwrap_typespec_alias_(vpiHandle spec)
+{
+      while (auto*alias = dynamic_cast<__vpiTypespecAlias*>(spec))
+	    spec = alias->vpi_handle(vpiTypedefAlias);
+      return spec;
+}
+
+static void collect_packed_ranges_(vpiHandle spec,
+				   std::vector<vpiHandle>&ranges)
+{
+      while (auto*alias = dynamic_cast<__vpiTypespecAlias*>(spec))
+	    spec = alias->vpi_handle(vpiTypedefAlias);
+      if (auto*array = dynamic_cast<__vpiPackedArrayTypespec*>(spec)) {
+	    ranges.push_back(vpip_make_range(array->left_, array->right_));
+	    collect_packed_ranges_(array->element_, ranges);
+      } else if (auto*vector = dynamic_cast<__vpiVectorTypespec*>(spec)) {
+	    if (!vector->scalar_flag())
+		  ranges.push_back(vpip_make_range(vector->left_bound(),
+						   vector->right_bound()));
+      }
+}
+
+vpiHandle __vpiPackedArrayTypespec::vpi_iterate(int code)
+{
+      if (code != vpiRange) return 0;
+      std::vector<vpiHandle> ranges;
+      collect_packed_ranges_(this, ranges);
+      vpiHandle*args = static_cast<vpiHandle*>(
+			calloc(ranges.size(), sizeof(vpiHandle)));
+      for (size_t idx = 0; idx < ranges.size(); idx += 1)
+	    args[idx] = ranges[idx];
+      return vpip_make_iterator(ranges.size(), args, true);
+}
 
 /* Render the declared type of a packed value for %p. Struct members are
    laid out MSB first. */
@@ -560,10 +667,47 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
       char*end;
       switch (*cp) {
 	  case 'N': {
-		/* N<name>:<type> -- the typedef name of the type (37.25
-		   detail 1). An enum keeps the first name it is given. On a
-		   type that already has a name it is a typedef alias. */
-		size_t len = strcspn(cp + 1, ":");
+		/* N<len>:<name><type> -- a length-delimited typedef name
+		   (37.25 detail 1). The old N<name>:<type> spelling is kept
+		   as a compatibility fallback. An enum keeps the first name
+		   it is given. On a type that already has a name it is a
+		   typedef alias. */
+		size_t len;
+		if (isdigit((unsigned char)cp[1])) {
+		      char*len_end = 0;
+		      len = strtoul(cp + 1, &len_end, 10);
+		      if (len_end == cp + 1 || *len_end != ':' ||
+		          strlen(len_end + 1) < len)
+			    return 0;
+		      const char*name = vpip_name_string(
+		            std::string(len_end + 1, len).c_str());
+		      cp = len_end + 1 + len;
+		      bool inner_named = *cp == 'N';
+		      bool inner_time = *cp == 'T';
+		      bool inner_builtin = *cp == 'A';
+		      vpiHandle type = parse_vartype(cp, width, missing);
+		      if (type && (inner_time || inner_builtin))
+		            return new __vpiTypespecAlias(name, type);
+		      if (type && inner_named && type->vpi_get_str(vpiName))
+		            return new __vpiTypespecAlias(name, type);
+		      if (__vpiStructTypespec*st = dynamic_cast<__vpiStructTypespec*>(type))
+		            st->typedef_name = name;
+		      else if (__vpiVectorTypespec*vt = dynamic_cast<__vpiVectorTypespec*>(type))
+		            vt->typedef_name = name;
+		      else if (__vpiEnumTypespec*et = dynamic_cast<__vpiEnumTypespec*>(type)) {
+		            if (!et->typedef_name) et->typedef_name = name;
+		      }
+		      else if (__vpiPackedArrayTypespec*pt =
+			     dynamic_cast<__vpiPackedArrayTypespec*>(type)) {
+		            if (!pt->typedef_name) pt->typedef_name = name;
+		      }
+		      else if (__vpiArrayTypespec*at =
+			     dynamic_cast<__vpiArrayTypespec*>(type)) {
+		            if (!at->typedef_name) at->typedef_name = name;
+		      }
+		      return type;
+		}
+		len = strcspn(cp + 1, ":");
 		if (len == 0 || cp[1 + len] != ':') return 0;
 		const char*name = vpip_name_string(std::string(cp + 1, len).c_str());
 		cp += len + 2;
@@ -581,6 +725,14 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      vt->typedef_name = name;
 		else if (__vpiEnumTypespec*et = dynamic_cast<__vpiEnumTypespec*>(type)) {
 		      if (!et->typedef_name) et->typedef_name = name;
+		}
+		else if (__vpiPackedArrayTypespec*pt =
+			 dynamic_cast<__vpiPackedArrayTypespec*>(type)) {
+		      if (!pt->typedef_name) pt->typedef_name = name;
+		}
+		else if (__vpiArrayTypespec*at =
+			 dynamic_cast<__vpiArrayTypespec*>(type)) {
+		      if (!at->typedef_name) at->typedef_name = name;
 		}
 		return type;
 	  }
@@ -608,7 +760,7 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		switch (code) {
 		  case vpiIntTypespec:
 			if (size != 32) return 0;
-			return vpip_make_builtin_typespec(vpiIntTypespec);
+			break;
 		  case vpiIntegerTypespec:
 			if (size != 32) return 0;
 			break;
@@ -621,6 +773,22 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		  case vpiLongIntTypespec:
 			if (size != 64) return 0;
 			break;
+		  case vpiRealTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiRealTypespec);
+		  case vpiShortRealTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiShortRealTypespec);
+		  case vpiStringTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiStringTypespec);
+		  case vpiChandleTypespec:
+			if (size != 1 || signed_flag) return 0;
+			width = 1;
+			return vpip_make_builtin_typespec(vpiChandleTypespec);
 		  default:
 			return 0;
 		}
@@ -713,6 +881,28 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		width = size;
 		return enum_type;
 	  }
+	  case 'P': {
+		/* P<left>:<right>;<element> -- one packed array dimension. */
+		++cp;
+		long long left = strtoll(cp, &end, 10);
+		if (end == cp || *end != ':' || left < INT_MIN || left > INT_MAX)
+		      return 0;
+		cp = end + 1;
+		long long right = strtoll(cp, &end, 10);
+		if (end == cp || *end != ';' || right < INT_MIN || right > INT_MAX)
+		      return 0;
+		cp = end + 1;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		unsigned long long dim = llabs(left - right) + 1;
+		if (dim == 0 || elem_width > static_cast<unsigned>(INT_MAX) / dim)
+		      return 0;
+		width = static_cast<unsigned>(dim * elem_width);
+		return new __vpiPackedArrayTypespec(static_cast<int>(left),
+						    static_cast<int>(right),
+						    width, elem);
+	  }
 	  case 'R': {
 		++cp;
 		std::vector<std::pair<int, int> > dims;
@@ -748,12 +938,19 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		return node;
 	  }
 	  case 'S':
-	  case 'U': {
-		bool is_union = *cp == 'U';
+	  case 'U':
+	  case 's':
+	  case 'u':
+	  case 't':
+	  case 'G': {
+		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't' || *cp == 'G';
+		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G';
+		bool tagged = *cp == 't' || *cp == 'G';
 		if (cp[1] != '{') return 0;
 		cp += 2;
 		__vpiStructTypespec*spec = new __vpiStructTypespec(
-		      is_union ? vpiUnionTypespec : vpiStructTypespec);
+		      is_union ? vpiUnionTypespec : vpiStructTypespec,
+		      packed, tagged);
 		while (*cp && *cp != '}') {
 		      __vpiTypespecMember*member = new __vpiTypespecMember;
 		      size_t len = strspn(cp,
@@ -820,8 +1017,20 @@ class vartype_resolv_t : public resolv_list_s {
 	        const char*cp = text_;
     unsigned width = 0;
     bool missing = false;
-    vpiHandle spec = (sig || array || darray)
+    vpiHandle spec = (sig || array || darray || cobject)
 		  ? parse_vartype(cp, width, missing) : 0;
+    if (cobject) {
+	      const int kind = spec ? spec->get_type_code() : 0;
+	      if (!spec || *cp || missing ||
+	          (kind != vpiStructTypespec && kind != vpiUnionTypespec)) {
+		    if (missing && !message_flag) return false;
+		    yyerror("invalid .vartype metadata");
+		    compile_errors += 1;
+		    return true;
+	      }
+	      cobject->set_typespec(spec);
+	      return true;
+    }
     /* A net array can be declared before the drivers of its word nets.
      * Those words attach during link cleanup, so defer width checks until
      * the first word exists instead of calling get_word_size() on an
@@ -835,6 +1044,15 @@ class vartype_resolv_t : public resolv_list_s {
 	          (spec->get_type_code() == vpiStructTypespec ||
 	           spec->get_type_code() == vpiUnionTypespec ||
 	           spec->get_type_code() == vpiEnumTypespec);
+	    vpiHandle leaf_spec = spec;
+	    while (leaf_spec && leaf_spec->get_type_code()
+			  == vpiPackedArrayTypespec)
+		  leaf_spec = leaf_spec->vpi_handle(vpiElemTypespec);
+	    bool leaf_aggregate = leaf_spec &&
+	          (leaf_spec->get_type_code() == vpiStructTypespec ||
+	           leaf_spec->get_type_code() == vpiUnionTypespec ||
+	           leaf_spec->get_type_code() == vpiEnumTypespec);
+	    int leaf_width = leaf_aggregate ? vpi_get(vpiSize, leaf_spec) : 0;
 	    bool signal_width_matches = sig && width == sig->width();
 	    bool packed_aggregate_width_candidate = sig && aggregate_type &&
 	          width > 0 && sig->width() > width && sig->width() % width == 0;
@@ -873,6 +1091,7 @@ class vartype_resolv_t : public resolv_list_s {
 		  }
 		  array->array_typespec = spec;
 		  vpiHandle leaf = spec;
+		  leaf = unwrap_typespec_alias_(leaf);
 		  while (__vpiArrayTypespec*node =
 			 dynamic_cast<__vpiArrayTypespec*>(leaf))
 			leaf = node->element_handle();
@@ -895,10 +1114,22 @@ class vartype_resolv_t : public resolv_list_s {
 	    }
 	    if (sig) {
 		  sig->typespec = spec;
+		  bool packed_array_aggregate = spec &&
+		        spec->get_type_code() == vpiPackedArrayTypespec &&
+		        leaf_aggregate && leaf_width > 0;
 		  if (packed_aggregate_width_matches) {
 			sig->packed_base_width = width;
 			vpip_trim_packed_base_dimension(sig);
+		  } else if (packed_array_aggregate &&
+			     !sig->declared_packed_ranges.empty() &&
+			     (int)(labs(static_cast<long>(
+				   sig->declared_packed_ranges.back().left) -
+				   sig->declared_packed_ranges.back().right) + 1)
+			     == leaf_width) {
+			sig->packed_base_width = leaf_width;
+			vpip_trim_packed_base_dimension(sig);
 		  }
+		  vpip_trim_packed_base_dimension(sig);
 	    } else if (array) array->typespec = spec;
 	    else if (nested_container) darray->packed_leaf_typespec = spec;
 	    else darray->element_typespec = spec;
@@ -954,6 +1185,49 @@ class packed_vartype_resolv_t : public resolv_list_s {
 void compile_packed_vartype(char*label, char*text)
 {
       resolv_submit(new packed_vartype_resolv_t(label, text));
+}
+
+class interconnect_vartype_resolv_t : public resolv_list_s {
+    public:
+      interconnect_vartype_resolv_t(char*label, uint64_t bit, char*text)
+      : resolv_list_s(label), bit_(bit), text_(text) { }
+      ~interconnect_vartype_resolv_t() override { delete[] text_; }
+
+      bool resolve(bool message_flag) override
+      {
+	    __vpiSignal*sig = dynamic_cast<__vpiSignal*>(
+		  vvp_lookup_handle(label()));
+	    if (!sig && !message_flag) return false;
+	    if (sig && !sig->is_interconnect && !message_flag) return false;
+	    const char*cp = text_;
+	    unsigned width = 0;
+	    bool missing = false;
+	    vpiHandle spec = sig ? parse_vartype(cp, width, missing) : 0;
+	    if (spec && *cp == 0 && !missing) {
+		  if (sig->interconnect_packed_rank) {
+			if (width == 1 && bit_ < sig->width()) {
+			      sig->interconnect_leaf_types[(unsigned)bit_] = spec;
+			      return true;
+			}
+		  } else if (width == sig->width() && bit_ == 0) {
+			sig->typespec = spec;
+			return true;
+		  }
+	    }
+	    if (missing && !message_flag) return false;
+	    yyerror("invalid .interconnect_vartype metadata");
+	    compile_errors += 1;
+	    return true;
+      }
+
+    private:
+      uint64_t bit_;
+      char*text_;
+};
+
+void compile_interconnect_vartype(char*label, uint64_t bit, char*text)
+{
+      resolv_submit(new interconnect_vartype_resolv_t(label, bit, text));
 }
 
 class property_vartype_resolv_t : public resolv_list_s {

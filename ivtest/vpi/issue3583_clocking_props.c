@@ -23,11 +23,23 @@ static PLI_INT32 check_all(PLI_BYTE8*ud)
 	    fail("cb", "not found");
       } else {
 	    vpiHandle event = vpi_handle(vpiClockingEvent, cb);
-	    vpiHandle trigger = vpi_handle_by_name(
-		  (PLI_BYTE8*)"issue3583_clocking_props.bif._ivl_cbtrig$cb", 0);
 	    if (!event) fail("vpiClockingEvent", "null");
-	    else if (trigger && !vpi_compare_objects(event, trigger))
-		  fail("vpiClockingEvent", "not the clocking trigger event");
+	    else if (vpi_get(vpiType, event) != vpiEventControl)
+		  fail("vpiClockingEvent", "not a vpiEventControl");
+	    else if (vpi_handle(vpiParent, event) != cb)
+		  fail("vpiClockingEvent", "parent is not the clocking block");
+	    else {
+		  vpiHandle cond = vpi_handle(vpiCondition, event);
+		  vpiHandle clk = vpi_handle_by_name(
+			(PLI_BYTE8*)"issue3583_clocking_props.bif.clk", 0);
+		  vpiHandle it = cond ? vpi_iterate(vpiOperand, cond) : 0;
+		  vpiHandle op = it ? vpi_scan(it) : 0;
+		  if (!cond || vpi_get(vpiType, cond) != vpiOperation
+		      || vpi_get(vpiOpType, cond) != vpiPosedgeOp)
+			fail("vpiCondition", "not a posedge operation");
+		  else if (!op || !clk || op != clk)
+			fail("vpiCondition", "posedge operand is not clk");
+	    }
 	    vpiHandle in_skew = vpi_handle(vpiInputSkew, cb);
 	    if (!in_skew) fail("vpiInputSkew", "null");
 	    else if (vpi_get(vpiType, in_skew) != vpiDelayControl)

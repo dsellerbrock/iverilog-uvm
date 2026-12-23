@@ -65,8 +65,15 @@ struct clocking_io_decl_t {
 
 struct sva_sequence_formal_type_t {
       const data_type_t *type = nullptr;
+      PExpr *default_expr = nullptr;
       int kind = 0; // 0=untyped, 1=data, 2=sequence, 3=event
       bool local_input = false;
+};
+
+struct sva_property_formal_type_t {
+      const data_type_t *type = nullptr;
+      PExpr *default_expr = nullptr;
+      int kind = 0; // 0=untyped, 1=data, 2=property, 3=sequence, 4=event
 };
 
 struct clocking_decl_t {
@@ -74,8 +81,13 @@ struct clocking_decl_t {
       bool named;
       std::vector<clocking_io_decl_t> io_decls;
       std::vector<perm_string> property_decls;
+      std::vector<std::vector<perm_string> > property_decl_formals;
+      std::vector<std::vector<sva_property_formal_type_t> >
+	    property_decl_formal_types;
+      std::vector<perm_string> sequence_decls;
       int input_edge;
       int output_edge;
+      std::vector<PEEvent*> event_terms;
 };
 
 class LexicalScope {
@@ -129,6 +141,8 @@ class LexicalScope {
 	// Formal argument names for each property declaration above, in source
 	// order. Directions are input per IEEE 1800-2017/2023 16.12.19.
       std::vector<std::vector<perm_string> > property_decl_formals;
+      std::vector<std::vector<sva_property_formal_type_t> >
+	property_decl_formal_types;
 	// Clocking block declarations owned by this scope, in declaration
 	// order (VPI vpiClockingBlock, IEEE 1800-2017 37.46 / 2023 37.48).
       std::vector<clocking_decl_t> clocking_decls;
@@ -146,6 +160,15 @@ class LexicalScope {
 	// these packages are referenced, they will be added to the
 	// explicit imports (IEEE 1800-2012 26.3).
       std::list<PPackage*>potential_imports;
+      struct import_position_t {
+	    perm_string file;
+	    unsigned line = 0;
+	    unsigned lexical_pos = 0;
+      };
+        // Source positions of explicit and wildcard imports, so deferred
+        // checker lookups can enforce declaration-before-use (26.3).
+      std::map<PPackage*,import_position_t> potential_import_positions;
+      std::map<perm_string,import_position_t> explicit_import_positions;
 
 	// Names pinned from a wildcard import that were GENUINELY
 	// referenced in this scope (a value use via

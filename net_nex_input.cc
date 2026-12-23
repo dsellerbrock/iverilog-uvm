@@ -165,6 +165,11 @@ NexusSet* NetEEvent::nex_input(bool, bool, bool) const
       return new NexusSet;
 }
 
+NexusSet* NetESequenceRef::nex_input(bool, bool, bool) const
+{
+      return new NexusSet;
+}
+
 NexusSet* NetELast::nex_input(bool, bool, bool) const
 {
       return new NexusSet;

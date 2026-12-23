@@ -1673,6 +1673,14 @@ void schedule_generic(vvp_gen_event_t obj, vvp_time64_t delay,
 	    vthread_delay_delete();
 }
 
+void schedule_postponed_capture(vvp_gen_event_t obj)
+{
+      auto*cur = new generic_event_s;
+      cur->obj = obj;
+      cur->delete_obj_when_done = true;
+      schedule_event_(cur, 0, SEQ_ROSYNC);
+}
+
 void schedule_post_final(vvp_gen_event_t obj)
 {
       struct generic_event_s*cur = new generic_event_s;
@@ -2224,6 +2232,7 @@ void schedule_simulate(void)
 		  }
 		  ctim->delay = 0;
 		  vvp_named_event_triggered_time_advance();
+		  global_past_time_advance();
 
 		  vpiNextSimTime();
 	    // Process the cbAtStartOfSimTime callbacks.

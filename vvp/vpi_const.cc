@@ -762,6 +762,7 @@ struct __vpiRealParam  : public __vpiRealConst {
 	// The run-time value of a specparam that SDF LABEL can annotate
 	// (IEEE 1800 32.4.3), or nil; see compile_param_storage.
       vpiHandle storage = 0;
+      vpiHandle typespec = 0;
 
     private:
       __vpiScope* scope_;
@@ -829,7 +830,8 @@ vpiHandle __vpiRealParam::vpi_handle(int code)
 	    return vpip_module(scope_);
 
 	  case vpiTypespec:
-	    return vpip_make_builtin_typespec(vpiRealTypespec);
+	    return typespec ? typespec
+		    : vpip_make_builtin_typespec(vpiRealTypespec);
 
           default:
             return 0;
@@ -877,19 +879,24 @@ class param_vartype_resolv_t : public resolv_list_s {
 	    __vpiBinaryParam* param = dynamic_cast<__vpiBinaryParam*>(handle);
 	    __vpiStringParam* sparam = param ? nullptr
 		  : dynamic_cast<__vpiStringParam*>(handle);
-	    if (!param && !sparam && !message_flag) return false;
+	    __vpiRealParam* rparam = (param || sparam) ? nullptr
+		  : dynamic_cast<__vpiRealParam*>(handle);
+	    if (!param && !sparam && !rparam)
+		  return message_flag;
 	    unsigned width = 0;
 	    bool missing = false;
 	    vpiHandle spec = vpip_parse_vartype_text(text_, &width, &missing);
 	    if (missing && !message_flag) return false;
 	    if (!spec || (param && param->typespec)
-		|| (sparam && sparam->typespec)) {
+		|| (sparam && sparam->typespec)
+		|| (rparam && rparam->typespec)) {
 		  yyerror("invalid .vpi_param_vartype metadata");
 		  compile_errors += 1;
 		  return true;
 	    }
 	    if (param) param->typespec = spec;
-	    else sparam->typespec = spec;
+	    else if (sparam) sparam->typespec = spec;
+	    else rparam->typespec = spec;
 	    return true;
       }
 

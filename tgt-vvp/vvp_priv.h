@@ -207,6 +207,7 @@ extern void draw_vpi_func_call(ivl_expr_t expr);
 /* A VPI argument handle for EXPR (a label, a constant or a lazily
    evaluated .vpi_expr record), or nil when it cannot be described. */
 extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
+char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx);
 extern char* draw_vpi_force_rhs(ivl_expr_t expr);
 extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
 extern int vpi_stmt_conditions_flag;
@@ -1076,6 +1077,8 @@ static inline char assoc_property_value_kind_(ivl_type_t type)
 
 static inline ivl_type_t assoc_property_packed_leaf_(ivl_type_t type)
 {
+      if (type_is_fixed_uarray_property_(type))
+            type = ivl_type_element(type);
       char kind = assoc_property_value_kind_(type);
       if (kind != 'b' && kind != 'v')
             return 0;

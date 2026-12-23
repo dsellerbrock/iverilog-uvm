@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4539_bind_visibility.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4539_bind_visibility"
+  ],
+  "gold": "issue4539_bind_visibility"
+}

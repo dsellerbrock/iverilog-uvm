@@ -128,6 +128,13 @@ extern void config_instance_scope(Design*des, const PGModule*inst,
 				  std::map<perm_string,PExpr*>&replace);
   /* 33.7: the config that binds this module instance, if any. */
 extern const PConfig* config_scope_binding(const NetScope*scope);
+  /* 33.4.1.5: resolve an interface type name inside a configured scope
+     using the scope's library search order. HANDLED distinguishes a config
+     that found no cell from a scope with no config. */
+extern Module* config_resolve_interface_cell(const NetScope*scope, perm_string name,
+					     bool*handled = nullptr);
+  /* 23.11/33.4.1: resolve a bind target name through the selected config. */
+extern bool config_resolve_bind_target(perm_string type, Module*&mod);
   /* 33.4.3: a config override takes precedence over a defparam. */
 extern bool config_param_locked(const NetScope*scope, perm_string name);
   /* 33.4.3: restrictions on the expressions in config parameter overrides. */

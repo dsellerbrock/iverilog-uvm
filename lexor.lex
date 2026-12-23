@@ -125,7 +125,7 @@ static void lexor_update_columns(void)
       }
 }
 
-# define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; } while (0);
+# define YY_USER_INIT do { reset_lexor(); yylloc.lexical_pos = 0; yylloc.source_start_line = 0; } while (0);
 # define YY_USER_ACTION do { \
       if (pending_source_close_token) { \
             int token__ = pending_source_close_token; \
@@ -402,9 +402,10 @@ TU [munpf]
 			 * and push back the rest of the matches text (=>) in
 			 * the input stream.
 			 */
+			const int token_length = (int)yyleng;
 			yyless(1);
 			if (lexor_column_known)
-			      lexor_column -= (int)yyleng - 1;
+			      lexor_column -= token_length - 1;
 			return yytext[0];
 		}
 "*>" { return K_SG; }

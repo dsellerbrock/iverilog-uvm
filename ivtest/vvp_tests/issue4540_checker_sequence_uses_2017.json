@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4540_checker_sequence_uses_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4540_checker_sequence_uses"],
+  "gold": "issue4540_checker_sequence_uses"
+}

@@ -2132,6 +2132,8 @@ void NetScope::evaluate_parameter_(Design*des, param_ref_t cur)
       // If the parameter type is present, then elaborate it now. Elaborate
       // the type in the current scope, and not the scope of the expression.
       if (cur->second.val_type) {
+	    cur->second.typedef_aliases =
+		  typedef_alias_names(cur->second.val_type);
 	    param_type = cur->second.val_type->elaborate_type(des, this);
 	    cur->second.ivl_type = param_type;
 	    cur->second.val_type = 0;

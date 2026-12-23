@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4551_checker_clock_errors_2017.v",
+  "iverilog-args": ["-g2017", "-gassertions", "-s", "issue4551_multiclock_mismatch", "-s", "issue4551_complex_clock_scope"],
+  "gold": "issue4551_checker_clock_errors"
+}

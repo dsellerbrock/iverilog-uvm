@@ -1928,6 +1928,11 @@ void NetEEvent::dump(ostream&o) const
       o << "<event=" << event_->name() << ">";
 }
 
+void NetESequenceRef::dump(ostream&o) const
+{
+      o << "<sequence=" << scope_path(scope_) << ":" << index_ << ">";
+}
+
 void NetELast::dump(ostream&fd) const
 {
       fd << "<last of " << sig_->name() << ">";

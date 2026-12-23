@@ -279,6 +279,8 @@ typedef enum ivl_expr_type_e {
       IVL_EX_ARRAY_PATTERN  = 26,
       IVL_EX_ARRAY_SLICE = 27,
       IVL_EX_UNION_TAG = 28,
+      IVL_EX_SEQUENCE = 29,
+      IVL_EX_PROPERTY_REF = 30,
       IVL_EX_PROPERTY = 24,
       IVL_EX_REALNUM  = 16,
       IVL_EX_SCOPE  = 6,
@@ -861,6 +863,8 @@ extern const char*ivl_enum_name(ivl_enumtype_t net, unsigned idx);
 extern const char*ivl_enum_bits(ivl_enumtype_t net, unsigned idx);
 extern int ivl_enum_signed(ivl_enumtype_t net);
 extern ivl_variable_type_t ivl_enum_type(ivl_enumtype_t net);
+/* Return the declared base type of an enumeration. */
+extern ivl_type_t ivl_enum_base_type(ivl_enumtype_t net);
 extern unsigned ivl_enum_width(ivl_enumtype_t net);
 
 extern const char*ivl_enum_file(ivl_enumtype_t net);
@@ -1208,6 +1212,14 @@ extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
 extern int ivl_expr_explicit_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
+    /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
+     named sequence reference used as a sequence formal default. */
+  extern ivl_scope_t ivl_expr_sequence_scope(ivl_expr_t net);
+  extern unsigned ivl_expr_sequence_index(ivl_expr_t net);
+  /* IVL_EX_PROPERTY_REF: the declaration scope and declaration index of a
+     named property reference used as a property formal default. */
+  extern ivl_scope_t ivl_expr_property_ref_scope(ivl_expr_t net);
+  extern unsigned ivl_expr_property_ref_index(ivl_expr_t net);
   /* IVL_EX_PROPERTY */
 extern int ivl_expr_property_idx(ivl_expr_t net);
   /* IVL_EX_SCOPE */
@@ -2077,6 +2089,11 @@ extern ivl_type_t  ivl_parameter_type(ivl_parameter_t net);
 /* Return the declared data type of a parameter, or NULL for an associative
  * parameter. */
 extern ivl_type_t  ivl_parameter_declared_type(ivl_parameter_t net);
+/* Typedef aliases on a value parameter's declared type, outermost first
+   (IEEE 1800-2017 37.23 detail 1, 2023 37.25 detail 1). */
+extern unsigned    ivl_parameter_typedef_aliases(ivl_parameter_t net);
+extern const char* ivl_parameter_typedef_alias(ivl_parameter_t net,
+						unsigned idx);
 extern const char* ivl_parameter_file(ivl_parameter_t net);
 extern unsigned    ivl_parameter_lineno(ivl_parameter_t net);
 
@@ -2248,6 +2265,46 @@ extern int             ivl_scope_property_decl_formal_direction(
 							      ivl_scope_t net,
 							      unsigned idx,
 							      unsigned formal_idx);
+  /* Formal kind: 0 untyped, 1 data type, 2 property, 3 sequence, 4 event. */
+extern int             ivl_scope_property_decl_formal_kind(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+extern ivl_type_t      ivl_scope_property_decl_formal_type(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+  /* Declared default expression of an ordinary property formal, in the
+     declaring scope (IEEE 1800-2017 37.49 / 2023 37.51, 16.8). */
+extern ivl_expr_t      ivl_scope_property_decl_formal_default_expr(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+  /* Event-expression default of a property formal: source-ordered terms. */
+  extern unsigned ivl_scope_property_decl_formal_event_count(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx);
+  extern int ivl_scope_property_decl_formal_event_edge(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern int ivl_scope_property_decl_formal_event_named(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern ivl_expr_t ivl_scope_property_decl_formal_event_expr(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
+  extern ivl_expr_t ivl_scope_property_decl_formal_event_guard(
+							      ivl_scope_t net,
+							      unsigned idx,
+							      unsigned formal_idx,
+							      unsigned term_idx);
 
 /*
  * ivl_scope_clocking_decl_count
@@ -2288,8 +2345,34 @@ extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
 extern unsigned        ivl_scope_clocking_decl_property_count(ivl_scope_t net,
 							  unsigned cb_idx);
 extern const char*     ivl_scope_clocking_decl_property_name(ivl_scope_t net,
+							unsigned cb_idx,
+							unsigned prop_idx);
+extern unsigned        ivl_scope_clocking_property_decl_index(ivl_scope_t net,
 							 unsigned cb_idx,
 							 unsigned prop_idx);
+extern unsigned        ivl_scope_clocking_decl_sequence_count(ivl_scope_t net,
+							  unsigned cb_idx);
+extern const char*     ivl_scope_clocking_decl_sequence_name(ivl_scope_t net,
+							 unsigned cb_idx,
+							 unsigned seq_idx);
+/* The source event control of a clocking block (IEEE 1800-2017 14.3/14.10
+   and 37.46, 1800-2023 37.48). Terms are in source order; edge is 0 for a
+   value-change term, 1 for posedge, 2 for negedge, and 3 for explicit edge.
+   A named event has named != 0 and expr is its IVL_EX_EVENT expression. */
+extern unsigned        ivl_scope_clocking_decl_event_count(ivl_scope_t net,
+							   unsigned cb_idx);
+extern int             ivl_scope_clocking_decl_event_edge(ivl_scope_t net,
+							  unsigned cb_idx,
+							  unsigned term_idx);
+extern int             ivl_scope_clocking_decl_event_named(ivl_scope_t net,
+							   unsigned cb_idx,
+							   unsigned term_idx);
+extern ivl_expr_t      ivl_scope_clocking_decl_event_expr(ivl_scope_t net,
+							  unsigned cb_idx,
+							  unsigned term_idx);
+extern ivl_expr_t      ivl_scope_clocking_decl_event_guard(ivl_scope_t net,
+							   unsigned cb_idx,
+							   unsigned term_idx);
 
 extern unsigned        ivl_scope_attr_cnt(ivl_scope_t net);
 extern ivl_attribute_t ivl_scope_attr_val(ivl_scope_t net, unsigned idx);
@@ -2393,6 +2476,36 @@ extern ivl_type_t ivl_scope_sequence_decl_formal_type(ivl_scope_t net,
 extern unsigned ivl_scope_sequence_decl_formal_local_input(ivl_scope_t net,
 							unsigned idx,
 							unsigned formal_idx);
+  /* Declared default expression of an ordinary sequence formal, in the
+     declaring scope (IEEE 1800-2017 37.51 / 2023 37.53, 16.8). */
+extern ivl_expr_t ivl_scope_sequence_decl_formal_default_expr(ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx);
+  /* Event-expression default of a sequence formal: source-ordered terms. */
+  extern unsigned ivl_scope_sequence_decl_formal_event_count(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx);
+  extern int ivl_scope_sequence_decl_formal_event_edge(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern int ivl_scope_sequence_decl_formal_event_named(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern ivl_expr_t ivl_scope_sequence_decl_formal_event_expr(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
+  extern ivl_expr_t ivl_scope_sequence_decl_formal_event_guard(
+								ivl_scope_t net,
+								unsigned idx,
+								unsigned formal_idx,
+								unsigned term_idx);
   /* M12-6: modport port lists — VPI direction codes (vpiInput=1,
      vpiOutput=2, vpiInout=3, vpiNoDirection=5 for ref/import). */
 extern unsigned ivl_scope_modport_ports(ivl_scope_t net, unsigned idx);
@@ -2823,6 +2936,16 @@ extern unsigned    ivl_signal_interconnect_packed_rank(ivl_signal_t net);
 /* Packed bounds as written in the interconnect declaration. */
 extern void        ivl_signal_interconnect_packed_bounds(ivl_signal_t net,
                                  unsigned dim, int*left, int*right);
+/* Connected leaf type metadata for explicitly shaped interconnects. */
+extern unsigned    ivl_signal_interconnect_leaf_types(ivl_signal_t net);
+extern void        ivl_signal_interconnect_leaf_position(ivl_signal_t net,
+                                 unsigned idx, unsigned*word, unsigned*bit);
+extern ivl_type_t  ivl_signal_interconnect_leaf_type(ivl_signal_t net,
+                                 unsigned idx);
+extern unsigned    ivl_signal_interconnect_leaf_typedef_aliases(ivl_signal_t net,
+                                 unsigned idx);
+extern const char* ivl_signal_interconnect_leaf_typedef_alias(ivl_signal_t net,
+                                 unsigned idx, unsigned adx);
 extern ivl_scope_t ivl_signal_resolution_function(ivl_signal_t net);
 extern const char* ivl_signal_name(ivl_signal_t net);
 extern const char* ivl_signal_basename(ivl_signal_t net);
@@ -3060,10 +3183,15 @@ extern ivl_statement_t ivl_stmt_block_source_event_body(ivl_statement_t net);
   /* IVL_ST_BLOCK: the exact child statement that is the source body of a
      source `wait (expr)` statement, or null. */
 extern ivl_statement_t ivl_stmt_block_source_wait_body(ivl_statement_t net);
+  /* IVL_ST_BLOCK: the forwarded source child of a lexical wrapper, or null. */
+extern ivl_statement_t ivl_stmt_block_vpi_source(ivl_statement_t net);
   /* IVL_ST_BLOCK: nonzero when the block is the lowered form of a
    * procedural `expect' statement (IEEE 1800-2017 16.17 / 2023 16.17),
    * which VPI exposes as vpiExpectStmt (IEEE 1800-2017 37.73). */
 extern int ivl_stmt_is_expect(ivl_statement_t net);
+  /* Source expect label and pass/fail action statements. */
+extern const char* ivl_stmt_expect_label(ivl_statement_t net);
+extern ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */
@@ -3231,6 +3359,12 @@ extern ivl_expr_t ivl_stmt_vpi_source_lhs_expr(ivl_statement_t net);
 /* Source repeat count of a repeat(expr) @event intra-assignment control,
    or null when the source assignment had no repeat control. */
 extern ivl_expr_t ivl_stmt_vpi_source_repeat_count(ivl_statement_t net);
+/* The source expression of an explicit intra-assignment repeat on an NBA.
+   Returns null when absent, otherwise fills the file indices and lines
+   of the repeat and event controls. */
+extern ivl_expr_t ivl_stmt_nb_repeat_control(ivl_statement_t net,
+					    unsigned*repeat_file, unsigned*repeat_line,
+					    unsigned*event_file, unsigned*event_line);
 /* Source condition expression of a lowered `wait (expr)` statement block,
    or null when the statement is not a source wait. */
 extern ivl_expr_t ivl_stmt_vpi_source_wait_condition(ivl_statement_t net);
@@ -3344,6 +3478,12 @@ extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);
 extern int ivl_type_packed_msb(ivl_type_t net, unsigned dim);
+/* Packed array nodes (netparray_t) keep their own declared dimensions,
+   separate from the dimensions of an aggregate element type. */
+extern int ivl_type_is_packed_array(ivl_type_t net);
+extern unsigned ivl_type_packed_array_dimensions(ivl_type_t net);
+extern int ivl_type_packed_array_msb(ivl_type_t net, unsigned dim);
+extern int ivl_type_packed_array_lsb(ivl_type_t net, unsigned dim);
 extern unsigned ivl_type_packed_width(ivl_type_t net);
 extern int ivl_type_is_packed_vector(ivl_type_t net);
 /* Return the enumeration descriptor when NET is an enum type, or NULL for
@@ -3362,6 +3502,15 @@ extern const char* ivl_type_name(ivl_type_t net);
  * (IEEE 1800-2023 37.25 detail 1), or NULL when it has none. ivl_type_name
  * stays class-only. */
 extern const char* ivl_type_typedef_name(ivl_type_t net);
+/* The lexical typedef chain carried on the edge from a fixed unpacked
+ * array NODE to its element, outermost first and including the defining
+ * name (IEEE 1800-2023 37.25 detail 1). */
+extern unsigned ivl_type_element_typedef_aliases(ivl_type_t net);
+extern const char* ivl_type_element_typedef_alias(ivl_type_t net,
+                                                  unsigned idx);
+/* Return TRUE when fixed unpacked array NODE is the anonymous outer layer
+ * formed by variable declarator dimensions. */
+extern int ivl_type_static_array_declarator_root(ivl_type_t net);
 /* The typedef aliases a variable was declared with, outermost first, when
  * its typedef names another typedef (`typedef a b; b v;` gives "b"); the
  * aliased typedef's own name is ivl_type_typedef_name() of its type

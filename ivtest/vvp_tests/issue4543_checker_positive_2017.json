@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4543_checker_positive.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4543_checker_positive"],
+  "gold": "issue4543_checker_positive"
+}

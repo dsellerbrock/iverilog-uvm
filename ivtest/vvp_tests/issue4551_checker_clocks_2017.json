@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4551_checker_clocks_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4551_checker_clocks"],
+  "gold": "issue4551_checker_clocks"
+}

@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4098_clocking_property_decls.sv",
+  "iverilog-args": ["-g2023", "-gassertions"],
+  "vpi-modules": ["issue4098_clocking_property_decls_2023"],
+  "vpi-sources": ["vpi/issue4098_clocking_property_decls.c"],
+  "output-contains": ["PASSED"]
+}

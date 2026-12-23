@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4097_property_formal_event_defaults.sv",
+  "iverilog-args": ["-g2023", "-gassertions"],
+  "vpi-modules": ["issue4097_property_formal_event_defaults_2023"],
+  "vpi-sources": ["vpi/issue4097_property_formal_event_defaults.c"],
+  "output-contains": ["PASSED"]
+}

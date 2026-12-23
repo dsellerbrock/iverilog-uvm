@@ -334,6 +334,7 @@ extern void compile_enum2_type(char*label, long width, bool signed_flag,
 			      std::list<struct enum_name_s>*names);
 extern void compile_enum4_type(char*label, long width, bool signed_flag,
 			      std::list<struct enum_name_s>*names);
+extern void compile_enum_base_type(char*label, long base_type_code);
 
 struct __vpiModPath;
 extern __vpiModPath* compile_modpath(char*label,
@@ -404,16 +405,39 @@ extern void compile_modport_decl(char*name);
 extern void compile_modport_port(char*name, uint64_t dir);
 extern void compile_nettype_decl(char*name, char*alias, char*with);
 extern void compile_property_decl(char*name);
+extern void compile_property_decl_label(char*label, char*name);
 extern void compile_property_formal_decl(char*name, int direction);
+extern void compile_property_formal_type(int kind, char*text);
+extern void compile_property_formal_expr(unsigned prop_idx, unsigned formal_idx,
+					 unsigned argc, vpiHandle*argv);
+extern void compile_property_formal_event(unsigned prop_idx, unsigned formal_idx,
+					  char*condition_label);
 extern void compile_seq_formal_decl(char*name, int direction);
 extern void compile_seq_formal_type(int kind, char*text);
-extern void compile_clocking_decl(int named, char*name);
+extern void compile_seq_formal_expr(unsigned seq_idx, unsigned formal_idx,
+				    unsigned argc, vpiHandle*argv);
+extern void compile_seq_formal_event(unsigned seq_idx, unsigned formal_idx,
+				     char*condition_label);
+extern void compile_prop_inst(char*label, char*decl_label);
+extern void compile_clocking_decl(char*label, int named, char*name);
+extern void compile_clocking_event(char*parent_label, char*condition_label);
 extern void compile_clocking_props(int input_edge, int output_edge);
 extern void compile_clocking_property_decl(char*name);
+extern void compile_clocking_property_decl_label(char*label, char*name);
+extern void compile_clocking_property_formal_expr(char*label,
+						    unsigned formal_idx,
+						    unsigned argc,
+						    vpiHandle*argv);
+extern void compile_clocking_property_formal_event(char*label,
+						     unsigned formal_idx,
+						     char*condition_label);
+extern void compile_clocking_prop_inst(char*label, char*decl_label);
+extern void compile_clocking_seq_inst(char*label, char*decl_label);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);
+extern vpiHandle compile_vpi_symbol_lookup(const char*label);
 extern void compile_vpi_lookup(vpiHandle *objref, char*label);
 
 /* The .tchk timing-check record (IEEE 1800-2023 37.40): the object, then
@@ -635,6 +659,7 @@ extern bool vvp_parse_assoc_index_suffix(const char*type, unsigned&width,
 					bool&is_signed, size_t&base_length);
 extern void compile_vartype(char*label, char*text);
 extern void compile_packed_vartype(char*label, char*text);
+extern void compile_interconnect_vartype(char*label, uint64_t bit, char*text);
 extern void compile_packed_typespec_ref(vpiHandle*slot, char*label, unsigned width);
 extern void compile_property_vartype(char*label, uint64_t idx, char*text);
 extern void compile_type_param(char*label, const char*name, char*type,
@@ -753,7 +778,9 @@ extern void compile_scope_decl(char*typ, char*lab, char*nam, char*tnam,
                                long def_file_idx, long def_lineno,
                                long is_cell);
 extern void compile_io_decl(long direction, char*name, char*formal);
-extern void compile_seq_decl(char*name);
+extern void compile_seq_decl(char*name, char*owner = 0);
+extern void compile_seq_decl_label(char*label, char*name);
+extern void compile_seq_inst(char*label, char*decl_label);
 extern void compile_scope_recall(char*sym);
 extern void compile_scope_binding(char*library, char*config);
 extern void compile_scope_defkey(char*key);
@@ -775,12 +802,18 @@ extern void compile_vpi_import(char*package, char*name);
 extern void compile_stmt_node(uint64_t id, uint64_t parent, uint64_t type,
                               char*name, int blocking);
 extern void compile_stmt_at(uint64_t id);
+extern void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
+				uint64_t line, char*file);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
 extern void compile_vpi_3042_operand(uint64_t id, uint64_t code, char*symbol,
 				     vpiHandle expr);
 extern void compile_vpi_3047_repeat(uint64_t id, char*symbol, vpiHandle expr);
+extern void compile_vpi_nba_repeat(uint64_t id, uint64_t repeat_file,
+				   uint64_t repeat_line, uint64_t event_file,
+				   uint64_t event_line, char*symbol, vpiHandle expr,
+				   bool array_word = false, uint64_t word = 0);
 extern void compile_vpi_operand_lookup(vpiHandle*handle, char*label);
 
 /*

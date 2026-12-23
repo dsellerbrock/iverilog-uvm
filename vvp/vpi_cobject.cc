@@ -358,6 +358,7 @@ static std::string format_integral_assoc_(const vvp_assoc_base*assoc,
 			      out += decl.value_kind == 'b' ? "'0" : "'x";
 			}
 			break;
+		      case 'f':
 		      case 'r': out += "0.0"; break;
 		      case 'S': out += "\"\""; break;
 		      case 'o': out += "null"; break;
@@ -715,6 +716,7 @@ vpiHandle __vpiCobjectVar::vpi_handle(int code)
       switch (code) {
 	  case vpiTypespec:
 	    if (virtual_interface_) return interface_typespec_;
+	    if (typespec_) return typespec_;
 	    if (const class_type*defn = get_declared_class_type_(fun)) {
 		  if (!defn->is_struct_type() && !defn->is_union_type())
 			return vpip_declared_class_typespec(defn);
@@ -2960,6 +2962,9 @@ extern "C" const char*vpip_format_packed_p(vpiHandle item)
 	    vpiHandle spec = vpi_handle(vpiTypespec, item);
 	    if (!spec || (spec->get_type_code() != vpiStructTypespec
 	                  && spec->get_type_code() != vpiEnumTypespec))
+		  return nullptr;
+	    if (spec->get_type_code() == vpiStructTypespec
+	        && !vpi_get(vpiPacked, spec))
 		  return nullptr;
 	    int width = vpi_get(vpiSize, item);
 	    if (width <= 0) return nullptr;

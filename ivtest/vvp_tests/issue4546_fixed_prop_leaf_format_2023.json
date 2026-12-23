@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4546_fixed_prop_leaf_format.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue4546_fixed_prop_leaf_format"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

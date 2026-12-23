@@ -262,7 +262,7 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       PLI_INT32 idx = 0, ln = 0, depth = 0, flags = 0, assertion_kind = 1;
       PLI_INT32 inst_kind = 0;
       PLI_INT32 control_type = 1;
-      PLI_INT32 start_col = 0, end_line = 0, end_col = 0;
+      PLI_INT32 start_col = 0, end_line = 0, end_col = 0, start_line = 0;
       ibuf[0] = 0;
       (void)name;
       nbuf[0] = 0; fbuf[0] = 0;
@@ -362,6 +362,10 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 						      if ((a = vpi_scan(argv))) {
 							    vpi_get_value(a, &v);
 							    end_col = v.value.integer;
+							    if ((a = vpi_scan(argv))) {
+								  vpi_get_value(a, &v);
+								  start_line = v.value.integer;
+							    }
 						      }
 						}
 					  }
@@ -381,8 +385,8 @@ static PLI_INT32 sva_reg_assert_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       free(sbuf);
       /* Each component is reported as given; vpiUndefined covers the rest. */
       if (start_col > 0)
-	    vpip_register_assertion_range(idx, start_col, end_line, end_col,
-					  scope);
+	    vpip_register_assertion_range(idx, start_line, start_col, end_line,
+					  end_col, scope);
       return 0;
 }
 
@@ -422,6 +426,7 @@ static PLI_INT32 sva_immediate_cover_register_calltf(
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv = vpi_iterate(vpiArgument, callh);
       PLI_INT32 id = 0, line = 0;
+      PLI_INT32 start_line = 0, start_col = 0, end_line = 0, end_col = 0;
       char nbuf[1024] = "", fbuf[1024] = "";
       (void)name;
       if (argv) {
@@ -453,9 +458,30 @@ static PLI_INT32 sva_immediate_cover_register_calltf(
 		  vpi_get_value(a, &v);
 		  line = v.value.integer;
 	    }
-	    vpi_free_object(argv);
+	    if (a && (a = vpi_scan(argv))) {
+		  v.format = vpiIntVal;
+		  vpi_get_value(a, &v);
+		  start_line = v.value.integer;
+		  if ((a = vpi_scan(argv))) {
+			v.format = vpiIntVal;
+			vpi_get_value(a, &v);
+			start_col = v.value.integer;
+			if ((a = vpi_scan(argv))) {
+			      v.format = vpiIntVal;
+			      vpi_get_value(a, &v);
+			      end_line = v.value.integer;
+			      if ((a = vpi_scan(argv))) {
+				    v.format = vpiIntVal;
+				    vpi_get_value(a, &v);
+				    end_col = v.value.integer;
+			      }
+			}
+		  }
+	    }
+	    if (a) vpi_free_object(argv);
       }
       vpip_register_immediate_cover(id, nbuf, fbuf, line,
+				    start_line, start_col, end_line, end_col,
 				    vpi_handle(vpiScope, callh));
       return 0;
 }
@@ -1155,11 +1181,11 @@ static void sva_src_graph_serial_(vpiHandle node,
 				  struct sva_src_graph_buf_t*b)
 {
       int op = (int)vpi_get(vpiOpType, node);
-      vpiHandle operands[4];
+      vpiHandle operands[32];
       unsigned noperands = 0;
       vpiHandle it = vpi_iterate(vpiOperand, node);
       vpiHandle obj;
-      while (it && (obj = vpi_scan(it)) != 0 && noperands < 4)
+      while (it && (obj = vpi_scan(it)) != 0 && noperands < 32)
 	    operands[noperands++] = obj;
       sva_src_graph_puts_(b, "(");
       if (op == vpiUnaryCycleDelayOp) {
@@ -1174,7 +1200,6 @@ static void sva_src_graph_serial_(vpiHandle node,
       } else if (op == vpiCycleDelayOp) {
 	    sva_src_graph_puts_(b, "B ");
 	    sva_src_graph_bound_(b, operands[2]);
-	    /* The right bound is omitted when it equals the left bound. */
 	    if (noperands > 3) {
 		  sva_src_graph_puts_(b, " ");
 		  sva_src_graph_bound_(b, operands[3]);
@@ -1183,9 +1208,67 @@ static void sva_src_graph_serial_(vpiHandle node,
 	    sva_src_graph_serial_(operands[0], b);
 	    sva_src_graph_puts_(b, " ");
 	    sva_src_graph_serial_(operands[1], b);
-      } else if (op == vpiSourceGraphOp)
+      } else if (op == vpiConsecutiveRepeatOp || op == vpiRepeatOp
+		 || op == vpiGotoRepeatOp) {
+	    char tmp[96];
+	    int kind = op == vpiGotoRepeatOp ? 1
+		     : op == vpiRepeatOp ? 2 : 0;
+	    snprintf(tmp, sizeof tmp, "R %d %ld %ld (Q",
+		     kind, (long)vpi_get(vpiRepeatLo, node),
+		     (long)vpi_get(vpiRepeatHi, node));
+	    sva_src_graph_puts_(b, tmp);
+	    for (unsigned i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+	    sva_src_graph_puts_(b, ")");
+      } else if (op == vpiFirstMatchOp) {
+	    sva_src_graph_puts_(b, "M (Q");
+	    for (unsigned i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+	    sva_src_graph_puts_(b, ")");
+      } else if (op == vpiSourceGraphOp) {
 	    sva_src_graph_puts_(b, "G");
-      else {
+	    for (unsigned i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+      } else if (op == vpiSourceOrOp || op == vpiSourceAndOp
+		 || op == vpiSourceIntersectOp || op == vpiSourceWithinOp
+		 || op == vpiSourceConcatOp || op == vpiSourceImplicationOp) {
+	    const char*tag = op == vpiSourceOrOp ? "O"
+			   : op == vpiSourceAndOp ? "A"
+			   : op == vpiSourceIntersectOp ? "I"
+			   : op == vpiSourceWithinOp ? "W"
+			   : op == vpiSourceConcatOp ? "C" : "P";
+	    sva_src_graph_puts_(b, tag);
+	    if (op == vpiSourceConcatOp || op == vpiSourceImplicationOp)
+		  sva_src_graph_puts_(b, " 0");
+	    for (unsigned i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+      } else if (op == vpiSourceThroughoutOp) {
+	    const char*text = vpi_get_str(vpiDecompile, node);
+	    sva_src_graph_puts_(b, "H \"");
+	    if (text) {
+		  const char*p;
+		  for (p = text; *p; p += 1) {
+			if (*p == '"' || *p == '\\') {
+			      char esc[2] = { '\\', 0 };
+			      sva_src_graph_putn_(b, esc, 1);
+			}
+			sva_src_graph_putn_(b, p, 1);
+		  }
+	    }
+	    sva_src_graph_puts_(b, "\"");
+	    for (unsigned i = 0; i < noperands; i += 1) {
+		  sva_src_graph_puts_(b, " ");
+		  sva_src_graph_serial_(operands[i], b);
+	    }
+      } else {
 	    const char*text = vpi_get_str(vpiDecompile, node);
 	    sva_src_graph_puts_(b, "L \"");
 	    if (text) {
@@ -1200,13 +1283,6 @@ static void sva_src_graph_serial_(vpiHandle node,
 	    }
 	    sva_src_graph_puts_(b, "\"");
       }
-	  if (op == vpiSourceGraphOp) {
-	    unsigned i;
-	    for (i = 0; i < noperands; i += 1) {
-		  sva_src_graph_puts_(b, " ");
-		  sva_src_graph_serial_(operands[i], b);
-	    }
-	  }
       sva_src_graph_puts_(b, ")");
 }
 

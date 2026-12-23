@@ -1,0 +1,10 @@
+./ivltests/issue4540_checker_clock_errors.sv:9: error: concurrent assertion has no clocking event and no default clocking block is declared (IEEE 1800-2017 16.14.6).
+./ivltests/issue4540_checker_clock_errors.sv:18: error: concurrent assertion has no clocking event and no default clocking block is declared (IEEE 1800-2017 16.14.6).
+./ivltests/issue4540_checker_clock_errors.sv:29: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4540_checker_clock_errors.sv:38: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4540_checker_clock_errors.sv:47: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4540_checker_clock_errors.sv:56: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4540_checker_clock_errors.sv:65: sorry: cannot splice a sequence actual with a different leading clock in a static checker assertion.
+./ivltests/issue4540_checker_clock_errors.sv:81: sorry: cannot splice named sequence `s_sub' with this shape or clock in a static checker sequence actual.
+./ivltests/issue4540_checker_clock_errors.sv:92: sorry: temporal actual of checker formal `s' is not supported in this context.
+9 error(s) during elaboration.

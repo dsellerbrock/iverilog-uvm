@@ -503,6 +503,16 @@ static const char* draw_covgrp_count_refs(ivl_expr_t expr)
 
 static void draw_sfunc_real(ivl_expr_t expr)
 {
+      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_read") == 0) {
+	    fprintf(vvp_out, "    %%global/past/load/real v%p_0;\n",
+		    ivl_expr_signal(ivl_expr_parm(expr, 0)));
+	    return;
+      }
+      if (strcmp(ivl_expr_name(expr), "$ivl_global_past_postponed") == 0) {
+	    draw_eval_real(ivl_expr_parm(expr, 0));
+	    return;
+      }
+
       if (strncmp(ivl_expr_name(expr), "$ivl_vif_func$", 14) == 0) {
             vvp_errors += draw_vif_function_call(expr);
             return;

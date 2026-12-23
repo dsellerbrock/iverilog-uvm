@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4548_repeat_runtime_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4548_repeat_runtime"],
+  "gold": "issue4548_repeat_runtime"
+}

@@ -10834,13 +10834,20 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 	   signedness -- it is x, read one region earlier. The argument has
 	   to be width-tested here or elaborate_sfunc_ would size the call
 	   from an expr_width() of 0 and produce a zero-width read. */
-      if (name=="$ivl_clocking_sample") {
+      if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
+	  || name=="$ivl_global_past_current" || name=="$ivl_global_past_default"
+	  || name=="$ivl_global_past_read" || name=="$ivl_global_past_value") {
 	    if (parms_.empty() || parms_[0].parm == 0)
 		  return 0;
 	    PExpr *expr = parms_[0].parm;
-	    expr_width_  = expr->test_width(des, scope, mode);
+	    const bool outer_sample = elaborating_sampled_operand;
+	    if (name != "$ivl_clocking_sample") elaborating_sampled_operand = true;
+	    width_mode_t arg_mode = SIZED;
+	    const bool past_value = name == "$ivl_global_past_value";
+	    expr_width_  = expr->test_width(des, scope, past_value ? arg_mode : mode);
+	    elaborating_sampled_operand = outer_sample;
 	    expr_type_   = expr->expr_type();
-	    min_width_   = expr->min_width();
+	    min_width_   = past_value ? expr_width_ : expr->min_width();
 	    signed_flag_ = expr->has_sign();
 	    return expr_width_;
       }
@@ -14633,11 +14640,69 @@ static NetESFunc* sampled_context_(const char*name, NetExpr*operand,
       return marker;
 }
 
+static bool global_past_triggered_(const NetExpr*expr)
+{
+      const auto*call = dynamic_cast<const NetESFunc*>(expr);
+      if (!call) return false;
+      const char*name = call->name();
+      return strcmp(name, "$ivl_event_method$triggered") == 0
+	  || strcmp(name, "$ivl_event_method$triggered_arr") == 0
+	  || strcmp(name, "$ivl_class_event_method$triggered") == 0;
+}
+
+static bool global_past_active_free_(const NetExpr*expr)
+{
+      while (const auto*sel = dynamic_cast<const NetESelect*>(expr))
+	    expr = sel->sub_expr();
+      const auto*sig = dynamic_cast<const NetESignal*>(expr);
+      return sig && sig->sig()->attribute(
+	    perm_string::literal("_ivl_active_free_checker_var")).len() != 0;
+}
+
 NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
                                           unsigned expr_wid,
                                           unsigned flags) const
 {
       perm_string name = peek_tail_name(path_);
+
+      if (name == "$ivl_global_past_read" || name == "$ivl_global_past_default"
+	  || name == "$ivl_global_past_value") {
+	    const size_t count = name == "$ivl_global_past_read" ? 2 : 1;
+	    if (parms_.size() != count || !parms_[0].parm
+		|| (count == 2 && !parms_[1].parm)) {
+		  cerr << get_fileline() << ": error: invalid global past operand." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    PExpr*arg = parms_[0].parm;
+	    unique_ptr<NetExpr>value(arg->elaborate_expr(des, scope, arg->expr_width(),
+						     flags & ~SYS_TASK_ARG));
+	    if (!value) return nullptr;
+	    if (name == "$ivl_global_past_value") {
+		  if (type_is_vectorable(value->expr_type()) && expr_wid != value->expr_width())
+			return cast_to_width_(value.release(), expr_wid);
+		  return value.release();
+	    }
+	    if (name == "$ivl_global_past_default") {
+		  if (global_past_triggered_(value.get())) {
+			NetEConst*zero = new NetEConst(verinum(verinum::V0));
+			zero->set_line(*this);
+			return zero;
+		  }
+		  return value.release();
+	    }
+	    NetExpr*key = elab_and_eval(des, scope, parms_[1].parm, -1);
+	    if (!key) return nullptr;
+	    NetESFunc*read = value->net_type()
+		  ? new NetESFunc(name, value->net_type(), 1, value->expr_type())
+		  : new NetESFunc(name, value->expr_type(), value->expr_width(), 1);
+	    read->set_line(*this);
+	    read->cast_signed(value->has_sign());
+	    read->parm(0, key);
+	    if (type_is_vectorable(read->expr_type()) && expr_wid != read->expr_width())
+		  return cast_to_width_(read, expr_wid);
+	    return read;
+      }
 
       if (name == "$sampled") {
 	    if (parms_.size() != 1 || !parms_[0].parm || !parms_[0].name.nil()) {
@@ -14927,7 +14992,8 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	   a 32-bit-wide expression with nothing to pad it: the store then
 	   tripped `val_size >= wid' in of_STORE_VEC4. Type it from the
 	   argument and let cast_to_width_ adapt it to the context. */
-      if (name=="$ivl_clocking_sample") {
+      if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
+	  || name=="$ivl_global_past_current") {
 	    if ((parms_.size() != 1) || !parms_[0].parm) {
 		  cerr << get_fileline() << ": error: The " << name
 		       << " function takes exactly one(1) argument." << endl;
@@ -14935,9 +15001,19 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		  return 0;
 	    }
 	    PExpr*arg = parms_[0].parm;
+	    const bool global = name != "$ivl_clocking_sample";
 	    NetExpr*sub = arg->elaborate_expr(des, scope, arg->expr_width(),
-					      flags);
+					      global ? flags & ~SYS_TASK_ARG : flags);
 	    if (sub == 0) return 0;
+	    const perm_string sample_name = perm_string::literal("$ivl_clocking_sample");
+	    if (global && (global_past_triggered_(sub) || global_past_active_free_(sub))) {
+		  if (name == "$ivl_global_past_source")
+			sub = sampled_context_("$ivl_global_past_postponed", sub, *this);
+		  if (type_is_vectorable(sub->expr_type()) && expr_wid != sub->expr_width()
+		      && name == "$ivl_global_past_current")
+			return cast_to_width_(sub, expr_wid);
+		  return sub;
+	    }
 
 	      /* §16.6 prohibits these operand kinds outright. They cannot be
 		made conforming by the live-read fallback below. */
@@ -15010,8 +15086,8 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		  if (sample_source && fixed_indices) {
 			NetExpr*inner = sample_source->dup_expr();
 			NetESFunc*bfun = inner->net_type()
-			      ? new NetESFunc(name, inner->net_type(), 1)
-			      : new NetESFunc(name, inner->expr_type(),
+			      ? new NetESFunc(sample_name, inner->net_type(), 1)
+			      : new NetESFunc(sample_name, inner->expr_type(),
 						 inner->expr_width(), 1);
 			bfun->set_line(*this);
 			bfun->cast_signed(inner->has_sign());
@@ -15070,6 +15146,14 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    if (!samplable) {
 		  if (dynamic_cast<NetEConst*>(sub) == 0
 		      && dynamic_cast<NetECReal*>(sub) == 0) {
+			if (global) {
+			      cerr << get_fileline() << ": sorry: this global past operand "
+				   << "cannot be sampled in the Preponed region "
+				   << "(IEEE 1800-2017/2023 16.5.1)." << endl;
+			      des->errors += 1;
+			      delete sub;
+			      return nullptr;
+			}
 			if (const PEIdent*id = dynamic_cast<const PEIdent*>(arg)) {
 			      if (id->path().lookup_scope) {
 				    cerr << get_fileline() << ": sorry: this checker actual "
@@ -15090,14 +15174,15 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		       to: cast_to_width_ would wrap it in a NetESelect, and
 		       draw_select_real asserts on a select whose signal is
 		       not a darray. Hand the argument back untouched. */
-		  if (sub->expr_type() == IVL_VT_REAL)
+		  if (sub->expr_type() == IVL_VT_REAL
+		      || (global && !type_is_vectorable(sub->expr_type())))
 			return sub;
 		  return cast_to_width_(sub, expr_wid);
 	    }
 
 	    NetESFunc*fun = sub->net_type()
-		  ? new NetESFunc(name, sub->net_type(), 1)
-		  : new NetESFunc(name, sub->expr_type(), sub->expr_width(), 1);
+		  ? new NetESFunc(sample_name, sub->net_type(), 1)
+		  : new NetESFunc(sample_name, sub->expr_type(), sub->expr_width(), 1);
 	    fun->set_line(*this);
 	    fun->cast_signed(sub->has_sign());
 	    fun->parm(0, sub);
@@ -27701,6 +27786,17 @@ static NetExpr* paren_less_class_method_call_(Design*des, NetScope*scope,
 
 unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
 {
+      pform_name_t clocking_path;
+      if (sva_clocking_input_path(clocking_path)) {
+	    PEIdent qualified(clocking_path, lexical_pos_);
+	    qualified.set_line(*this);
+	    unsigned width = qualified.test_width(des, scope, mode);
+	    expr_type_ = qualified.expr_type();
+	    expr_width_ = qualified.expr_width();
+	    min_width_ = qualified.min_width();
+	    signed_flag_ = qualified.has_sign();
+	    return width;
+      }
 	  if (const pform_name_t*root = modport_expression_context()) {
 	    if (!modport_expression_access() && !path_.package
 		&& !path_.name.empty()) {
@@ -28413,6 +28509,12 @@ static bool reject_left_last_in_fixed_unpacked_prefix_(
 NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 				 ivl_type_t ntype, unsigned flags) const
 {
+      pform_name_t clocking_path;
+      if (sva_clocking_input_path(clocking_path)) {
+	    PEIdent qualified(clocking_path, lexical_pos_);
+	    qualified.set_line(*this);
+	    return qualified.elaborate_expr(des, scope, ntype, flags);
+      }
 	  if (reject_static_method_this_(des, scope, this))
 	    return nullptr;
 	  if (const pform_name_t*root = modport_expression_context()) {
@@ -29524,6 +29626,12 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 				 unsigned expr_wid, unsigned flags) const
 {
+      pform_name_t clocking_path;
+      if (sva_clocking_input_path(clocking_path)) {
+	    PEIdent qualified(clocking_path, lexical_pos_);
+	    qualified.set_line(*this);
+	    return qualified.elaborate_expr(des, scope, expr_wid, flags);
+      }
 	  if (reject_static_method_this_(des, scope, this))
 	    return nullptr;
 	  if (const pform_name_t*root = modport_expression_context()) {

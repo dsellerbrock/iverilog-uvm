@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4543_checker_negative.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4543_checker_negative"],
+  "gold": "issue4543_checker_negative"
+}

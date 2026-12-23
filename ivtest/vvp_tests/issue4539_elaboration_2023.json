@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4539_elaboration.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4539_elaboration_fail"
+  ],
+  "gold": "issue4539_elaboration"
+}

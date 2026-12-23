@@ -7241,6 +7241,14 @@ issue3979_sequence_actual_2017 normal,-g2017,-gassertions,-s,issue3979_sequence_
 issue3979_invalid_actual_2017 CE,-g2017,-gassertions,-s,issue3979_invalid_actual ivltests gold=issue3979_invalid_actual.gold
 issue3979_sequence_actual_2023 normal,-g2023,-gassertions,-s,issue3979_sequence_actual ivltests gold=issue3979_sequence_actual.gold
 issue3979_invalid_actual_2023 CE,-g2023,-gassertions,-s,issue3979_invalid_actual ivltests gold=issue3979_invalid_actual.gold
+issue3980_clocked_actual_2017 normal,-g2017,-s,issue3980_clocked_actual ivltests gold=issue3980_clocked_actual.gold
+issue3980_clocked_actual_2023 normal,-g2023,-s,issue3980_clocked_actual ivltests gold=issue3980_clocked_actual.gold
+issue3980_leading_conflict_2017 CE,-g2017,-s,issue3980_leading_conflict ivltests gold=issue3980_leading_conflict.gold
+issue3980_leading_conflict_2023 CE,-g2023,-s,issue3980_leading_conflict ivltests gold=issue3980_leading_conflict.gold
+issue3964_clocked_formal_2017 normal,-g2017,-s,issue3964_clocked_formal ivltests gold=issue3964_clocked_formal.gold
+issue3964_clocked_formal_2023 normal,-g2023,-s,issue3964_clocked_formal ivltests gold=issue3964_clocked_formal.gold
+issue3964_no_global_2017 CE,-g2017,-s,issue3964_no_global ivltests gold=issue3964_no_global.gold
+issue3964_no_global_2023 CE,-g2023,-s,issue3964_no_global ivltests gold=issue3964_no_global.gold
 # Multidimensional module instance arrays (IEEE 1800 23.3.3.5 and 23.6).
 issue4047_2017 normal,-g2017,-s,issue4047 ivltests
 issue4047_2023 normal,-g2023,-s,issue4047 ivltests
@@ -7564,6 +7572,11 @@ issue4312_checker_inline_sequence_implication_2017 normal,-g2017,-s,issue4312_ch
 issue4312_checker_inline_sequence_implication_2023 normal,-g2023,-s,issue4312_checker_inline_sequence_implication ivltests gold=issue4312_checker_inline_sequence_implication.gold
 issue4312_checker_inline_sequence_concatenation_2017 normal,-g2017,-s,issue4312_checker_inline_sequence_concatenation ivltests gold=issue4312_checker_inline_sequence_concatenation.gold
 issue4312_checker_inline_sequence_concatenation_2023 normal,-g2023,-s,issue4312_checker_inline_sequence_concatenation ivltests gold=issue4312_checker_inline_sequence_concatenation.gold
+# Checker sequence actuals: repeated uses, delayed prefix, clock mismatches (#4540).
+issue4540_checker_sequence_uses_2017 normal,-g2017,-s,issue4540_checker_sequence_uses ivltests gold=issue4540_checker_sequence_uses.gold
+issue4540_checker_sequence_uses_2023 normal,-g2023,-s,issue4540_checker_sequence_uses ivltests gold=issue4540_checker_sequence_uses.gold
+issue4540_checker_clock_errors_2017 CE,-g2017,-gassertions,-s,issue4540_parenthesized_unclocked,-s,issue4540_parenthesized_cover,-s,issue4540_default_clocking,-s,issue4540_anyedge_mismatch,-s,issue4540_clock_expr_mismatch,-s,issue4540_iff_expr_mismatch,-s,issue4540_iff_missing,-s,issue4540_cross_scope,-s,issue4540_temporal_value_use ivltests gold=issue4540_checker_clock_errors-iverilog-stderr.gold
+issue4540_checker_clock_errors_2023 CE,-g2023,-gassertions,-s,issue4540_parenthesized_unclocked,-s,issue4540_parenthesized_cover,-s,issue4540_default_clocking,-s,issue4540_anyedge_mismatch,-s,issue4540_clock_expr_mismatch,-s,issue4540_iff_expr_mismatch,-s,issue4540_iff_missing,-s,issue4540_cross_scope,-s,issue4540_temporal_value_use ivltests gold=issue4540_checker_clock_errors-iverilog-stderr.gold
 # Package checker ownership and import resolution (#4305).
 issue4305_package_checkers_2017 normal,-g2017 ivltests gold=issue4305_package_checkers.gold
 issue4305_package_checkers_2023 normal,-g2023 ivltests gold=issue4305_package_checkers.gold
@@ -7631,3 +7644,65 @@ issue4536_wait_order_class_event_2017 normal,-g2017,-s,issue4536_wait_order_clas
 issue4536_wait_order_class_event_2023 normal,-g2023,-s,issue4536_wait_order_class_event ivltests gold=issue4536_wait_order_class_event.gold
 issue4537_event_array_triggered_2017 normal,-g2017,-s,issue4537_event_array_triggered ivltests gold=issue4537_event_array_triggered.gold
 issue4537_event_array_triggered_2023 normal,-g2023,-s,issue4537_event_array_triggered ivltests gold=issue4537_event_array_triggered.gold
+issue3889_fixed_prop_layout_2017 normal,-g2017,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
+issue3889_fixed_prop_layout_2023 normal,-g2023,-s,issue3889_fixed_prop_layout ivltests gold=issue3889_fixed_prop_layout.gold
+issue3421_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue3421/lib.map,-livltests/issue3421/a.v,-livltests/issue3421/b.v ivltests/issue3421 gold=issue3421_2017.gold
+issue3421_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue3421/lib.map,-livltests/issue3421/a.v,-livltests/issue3421/b.v ivltests/issue3421 gold=issue3421_2023.gold
+issue4538_checker_inline_actuals_2017 normal,-g2017,-s,issue4538_checker_inline_actuals ivltests gold=issue4538_checker_inline_actuals.gold
+issue4538_checker_inline_actuals_2023 normal,-g2023,-s,issue4538_checker_inline_actuals ivltests gold=issue4538_checker_inline_actuals.gold
+issue4538_checker_sequence_property_actual_2017 CE,-g2017,-s,issue4538_checker_sequence_property_actual ivltests gold=issue4538_checker_sequence_property_actual_legacy.gold
+issue4538_checker_sequence_property_actual_2023 CE,-g2023,-s,issue4538_checker_sequence_property_actual ivltests gold=issue4538_checker_sequence_property_actual_legacy.gold
+issue4539_parse_2017 CE,-g2017,-s,issue4539_parse_fail ivltests gold=issue4539_parse_legacy.gold
+issue4539_parse_2023 CE,-g2023,-s,issue4539_parse_fail ivltests gold=issue4539_parse_legacy.gold
+issue4539_elaboration_2017 CE,-g2017,-s,issue4539_elaboration_fail ivltests gold=issue4539_elaboration_legacy.gold
+issue4539_elaboration_2023 CE,-g2023,-s,issue4539_elaboration_fail ivltests gold=issue4539_elaboration_legacy.gold
+issue4539_bind_visibility_2017 normal,-g2017,-s,issue4539_bind_visibility ivltests gold=issue4539_bind_visibility.gold
+issue4539_bind_visibility_2023 normal,-g2023,-s,issue4539_bind_visibility ivltests gold=issue4539_bind_visibility.gold
+issue4539_contained_bind_root_2017 normal,-g2017 ivltests gold=issue4539_contained_bind_root.gold
+issue4539_contained_bind_root_2023 normal,-g2023 ivltests gold=issue4539_contained_bind_root.gold
+issue4534_source_graph_2017 normal,-g2017,-s,issue4534_source_graph ivltests gold=issue4534_source_graph.gold
+issue4534_source_graph_2023 normal,-g2023,-s,issue4534_source_graph ivltests gold=issue4534_source_graph.gold
+issue3510_clockvar_fail_2017 CE,-g2017,-s,issue3510_clockvar_fail ivltests gold=issue3510_clockvar_fail.gold
+issue3510_clockvar_fail_2023 CE,-g2023,-s,issue3510_clockvar_fail ivltests gold=issue3510_clockvar_fail.gold
+issue3510_clockvar_scope_2017 normal,-g2017,-s,issue3510_clockvar_scope ivltests gold=issue3510_clockvar_scope-vvp-stdout.gold
+issue3510_clockvar_scope_2023 normal,-g2023,-s,issue3510_clockvar_scope ivltests gold=issue3510_clockvar_scope-vvp-stdout.gold
+issue4049_checker_event_actuals_2017 normal,-g2017,-gassertions,-s,issue4049_checker_event_actuals ivltests gold=issue4049_checker_event_actuals.gold
+issue4049_checker_event_actuals_2023 normal,-g2023,-gassertions,-s,issue4049_checker_event_actuals ivltests gold=issue4049_checker_event_actuals.gold
+issue4049_checker_event_value_port_fail_2017 CE,-g2017,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
+issue4049_checker_event_value_port_fail_2023 CE,-g2023,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
+issue3667_followed_by_2017 normal,-g2017,-gassertions,-s,issue3667_followed_by ivltests gold=issue3667_followed_by.gold
+issue3667_followed_by_2023 normal,-g2023,-gassertions,-s,issue3667_followed_by ivltests gold=issue3667_followed_by.gold
+issue4546_fixed_prop_leaf_format_2017 normal,-g2017,-gassertions,-s,issue4546_fixed_prop_leaf_format ivltests gold=issue4546_fixed_prop_leaf_format.gold
+issue4546_fixed_prop_leaf_format_2023 normal,-g2023,-gassertions,-s,issue4546_fixed_prop_leaf_format ivltests gold=issue4546_fixed_prop_leaf_format.gold
+issue4544_assertion_range_fallback_2017 normal,-g2017,-s,issue4544_assertion_range_fallback ivltests gold=issue4544_assertion_range_fallback.gold
+issue4544_assertion_range_fallback_2023 normal,-g2023,-s,issue4544_assertion_range_fallback ivltests gold=issue4544_assertion_range_fallback.gold
+issue4542_import_module_2017 normal,-g2017,-s,top ivltests gold=issue4542_import_module.gold
+issue4542_import_module_2023 normal,-g2023,-s,top ivltests gold=issue4542_import_module.gold
+issue4542_checker_shadow_2017 CE,-g2017,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold
+issue4542_checker_shadow_2023 CE,-g2023,-s,issue4542_checker_shadow_fail ivltests gold=issue4542_checker_shadow_legacy.gold
+issue4547_cell_rules_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_cell_rules.gold
+issue4547_cell_rules_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_cell_rules.gold
+issue4547_nested_interface_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_nested_interface.gold
+issue4547_nested_interface_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_nested_interface.gold
+issue4547_bind_target_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_bind_target.gold
+issue4547_bind_target_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_bind_target.gold
+issue4547_outside_liblist_2017 CE,-g2017,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold
+issue4547_outside_liblist_2023 CE,-g2023,-s,cfg,--libmap=ivltests/issue4547/lib.map,-livltests/issue4547/a.v,-livltests/issue4547/b.v ivltests/issue4547 gold=issue4547_outside_liblist_legacy.gold
+issue4543_checker_positive_2017 normal,-g2017,-s,issue4543_checker_positive ivltests gold=issue4543_checker_positive.gold
+issue4543_checker_positive_2023 normal,-g2023,-s,issue4543_checker_positive ivltests gold=issue4543_checker_positive.gold
+issue4543_checker_negative_2017 CE,-g2017,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
+issue4543_checker_negative_2023 CE,-g2023,-s,issue4543_checker_negative ivltests gold=issue4543_checker_negative_legacy.gold
+issue3411_wildcard_fixed_bins normal,-g2017 ivltests gold=issue3411_wildcard_fixed_bins.gold
+issue3411_wildcard_fixed_bins_2023 normal,-g2023 ivltests gold=issue3411_wildcard_fixed_bins.gold
+
+# Global past history for Postponed operands (IEEE 1800 16.5.1, 16.9.4).
+gclk_postponed_history_2017 normal,-g2017,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
+gclk_postponed_history_2023 normal,-g2023,-s,gclk_postponed_history_test ivltests gold=gclk_postponed_history.gold
+gclk_postponed_matched_fail_2017 CE,-g2017 ivltests gold=gclk_postponed_matched_fail.gold
+gclk_postponed_matched_fail_2023 CE,-g2023 ivltests gold=gclk_postponed_matched_fail.gold
+issue4548_repeat_runtime_2017 normal,-g2017,-s,issue4548_repeat_runtime ivltests gold=issue4548_repeat_runtime.gold
+issue4548_repeat_runtime_2023 normal,-g2023,-s,issue4548_repeat_runtime ivltests gold=issue4548_repeat_runtime.gold
+issue4551_checker_clocks_2017 normal,-g2017,-s,issue4551_checker_clocks ivltests gold=issue4551_checker_clocks.gold
+issue4551_checker_clocks_2023 normal,-g2023,-s,issue4551_checker_clocks ivltests gold=issue4551_checker_clocks.gold
+issue4551_checker_clock_errors_2017 CE,-g2017,-gassertions,-s,issue4551_multiclock_mismatch,-s,issue4551_complex_clock_scope ivltests gold=issue4551_checker_clock_errors-iverilog-stderr.gold
+issue4551_checker_clock_errors_2023 CE,-g2023,-gassertions,-s,issue4551_multiclock_mismatch,-s,issue4551_complex_clock_scope ivltests gold=issue4551_checker_clock_errors-iverilog-stderr.gold

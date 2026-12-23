@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "issue3964_no_global.sv",
+  "iverilog-args": ["-g2023"]
+}

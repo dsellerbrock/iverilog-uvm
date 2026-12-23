@@ -72,6 +72,7 @@ static uint64_t vpi_stmt_id_(ivl_statement_t stmt)
 }
 
 static int vpi_statement_visible_(ivl_statement_t stmt);
+static int vpi_stmt_has_repeat_control_(ivl_statement_t stmt);
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 			       ivl_scope_t owner, ivl_scope_t scope);
 
@@ -1987,6 +1988,10 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             ivl_stmt_block_randsequence(net);
       unsigned rs_out = 0;
       vvp_randsequence_flow_t saved_rs = { 0, 0 };
+
+	/* Give a preserved empty expect action an entry address of its own. */
+      if (cnt == 0)
+	    fputs("    %noop;\n", vvp_out);
 
       if (rs_kind != IVL_RANDSEQ_BLOCK_NONE) {
             rs_out = local_count++;
@@ -6912,6 +6917,30 @@ static int show_deferred_final_task_marker_(ivl_statement_t net,
       return rc;
 }
 
+static int normalize_assertion_range_(long*start_line, long*start_col,
+				      long*end_line, long*end_col)
+{
+      if (*start_line <= 0 || *start_col <= 0
+	  || *end_line <= 0 || *end_col <= 0
+	  || *start_line > *end_line
+	  || (*start_line == *end_line && *start_col > *end_col)) {
+	    *start_line = *start_col = *end_line = *end_col = 0;
+	    return 0;
+      }
+      return 1;
+}
+
+static int deferred_assert_coord_(ivl_expr_t expr, long*value)
+{
+      *value = -1;
+      if (!expr || ivl_expr_type(expr) != IVL_EX_NUMBER
+          || !number_is_immediate(expr, 32, 0)
+          || number_is_unknown(expr))
+            return 0;
+      *value = get_number_immediate(expr);
+      return 1;
+}
+
 static int show_deferred_assert_enqueue_(ivl_statement_t net,
                                          ivl_scope_t sscope)
 {
@@ -6930,6 +6959,15 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
       long assertion_kind = -1;
       long result = -1;
       long kind = -1;
+      long start_line = -1, start_col = -1;
+      long end_line = -1, end_col = -1;
+      int have_range = parm_count > 8
+            && deferred_assert_coord_(ivl_stmt_parm(net, 5), &start_line)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 6), &start_col)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 7), &end_line)
+            && deferred_assert_coord_(ivl_stmt_parm(net, 8), &end_col);
+      have_range = normalize_assertion_range_(&start_line, &start_col,
+					      &end_line, &end_col);
 
       if (mode_expr && ivl_expr_type(mode_expr) == IVL_EX_NUMBER
           && number_is_immediate(mode_expr, 32, 0)
@@ -6965,13 +7003,10 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
 	    kind = -1;
 
       if (kind == 0) {
-	    if (parm_count != 5)
+	    if (parm_count != 9)
                   kind = -1;
-      } else if (kind == 1) {
-	    if (parm_count < 5)
-                  kind = -1;
-      } else if (kind == 2) {
-	    if (parm_count < 5)
+      } else if (kind == 1 || kind == 2) {
+	    if (parm_count < 9)
                   kind = -1;
       } else {
             kind = -1;
@@ -6990,11 +7025,22 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
             return 1;
       }
 
-      fprintf(vvp_out,
-	      "    %%defer/register \"%ld,%ld,%u,%u,%ld\", S_%p;\n",
-	      source_id, assertion_kind,
-	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
-	      mode, sscope);
+      if (have_range) {
+            fprintf(vvp_out,
+                  "    %%defer/register "
+                  "\"%ld,%ld,%u,%u,%ld,%ld,%ld,%ld,%ld\", S_%p;\n",
+                  source_id, assertion_kind,
+                  ivl_file_table_index(ivl_stmt_file(net)),
+                  ivl_stmt_lineno(net), mode,
+                  start_line, start_col, end_line, end_col, sscope);
+      } else {
+            fprintf(vvp_out,
+                  "    %%defer/register "
+                  "\"%ld,%ld,%u,%u,%ld\", S_%p;\n",
+                  source_id, assertion_kind,
+                  ivl_file_table_index(ivl_stmt_file(net)),
+                  ivl_stmt_lineno(net), mode, sscope);
+      }
 
       /* Action arguments must be evaluated by the source process and captured
        * before either pending report is queued. The shared VPI lowering emits
@@ -7004,7 +7050,7 @@ static int show_deferred_assert_enqueue_(ivl_statement_t net,
             show_stmt_file_line(net,
                   final_marker ? "Final deferred immediate assertion pin."
                                : "Deferred immediate assertion enqueue.");
-            return draw_vpi_deferred_call(net, 5,
+            return draw_vpi_deferred_call(net, 9,
                                           kind == 1 ? "$error" : "$display",
                                           source_id, sscope, final_marker,
                                           (unsigned)result);
@@ -7107,14 +7153,18 @@ static ivl_scope_t immediate_assertion_scope_(ivl_scope_t scope,
 }
 
 static int show_immediate_assertion_register_(ivl_statement_t net,
-					       ivl_scope_t sscope)
+						       ivl_scope_t sscope)
 {
       ivl_expr_t source_expr, name_expr, kind_expr, path_expr;
+      ivl_expr_t start_line_expr = 0, start_col_expr = 0;
+      ivl_expr_t end_line_expr = 0, end_col_expr = 0;
       long source_id, assertion_kind;
+      long start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+      unsigned parm_count = ivl_stmt_parm_count(net);
       ivl_scope_t target_scope;
       const char *name;
       const char *path;
-      if (ivl_stmt_parm_count(net) != 4) goto malformed;
+      if (parm_count != 4 && parm_count != 8) goto malformed;
       source_expr = ivl_stmt_parm(net, 0);
       name_expr = ivl_stmt_parm(net, 1);
       kind_expr = ivl_stmt_parm(net, 2);
@@ -7128,6 +7178,33 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	  || !name_expr || ivl_expr_type(name_expr) != IVL_EX_STRING
 	  || !path_expr || ivl_expr_type(path_expr) != IVL_EX_STRING)
 	    goto malformed;
+      if (parm_count == 8) {
+	    start_line_expr = ivl_stmt_parm(net, 4);
+	    start_col_expr = ivl_stmt_parm(net, 5);
+	    end_line_expr = ivl_stmt_parm(net, 6);
+	    end_col_expr = ivl_stmt_parm(net, 7);
+	    if (!start_line_expr || ivl_expr_type(start_line_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(start_line_expr, 32, 0)
+		|| number_is_unknown(start_line_expr)
+		|| !start_col_expr || ivl_expr_type(start_col_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(start_col_expr, 32, 0)
+		|| number_is_unknown(start_col_expr)
+		|| !end_line_expr || ivl_expr_type(end_line_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(end_line_expr, 32, 0)
+		|| number_is_unknown(end_line_expr)
+		|| !end_col_expr || ivl_expr_type(end_col_expr) != IVL_EX_NUMBER
+		|| !number_is_immediate(end_col_expr, 32, 0)
+		|| number_is_unknown(end_col_expr))
+		  goto malformed;
+	    start_line = get_number_immediate(start_line_expr);
+	    start_col = get_number_immediate(start_col_expr);
+	    end_line = get_number_immediate(end_line_expr);
+	    end_col = get_number_immediate(end_col_expr);
+	    if (start_line < 0 || start_col < 0 || end_line < 0 || end_col < 0)
+		  goto malformed;
+	    normalize_assertion_range_(&start_line, &start_col,
+				 &end_line, &end_col);
+      }
       source_id = get_number_immediate(source_expr);
       assertion_kind = get_number_immediate(kind_expr);
       name = ivl_expr_string(name_expr);
@@ -7145,10 +7222,18 @@ static int show_immediate_assertion_register_(ivl_statement_t net,
 	    vvp_errors += 1;
 	    return 1;
       }
-      fprintf(vvp_out, "    %%assert/register \"%ld,%ld,%u,%u,%s\", S_%p;\n",
-	      source_id, assertion_kind,
-	      ivl_file_table_index(ivl_stmt_file(net)), ivl_stmt_lineno(net),
-	      name, target_scope);
+      if (parm_count == 8)
+	    fprintf(vvp_out,
+		    "    %%assert/register \"@%ld,%ld,%u,%u,%ld,%ld,%ld,%ld,%s\", S_%p;\n",
+		    source_id, assertion_kind,
+		    ivl_file_table_index(ivl_stmt_file(net)),
+		    ivl_stmt_lineno(net), start_line, start_col, end_line, end_col,
+		    name, target_scope);
+      else
+	    fprintf(vvp_out, "    %%assert/register \"%ld,%ld,%u,%u,%s\", S_%p;\n",
+		    source_id, assertion_kind,
+		    ivl_file_table_index(ivl_stmt_file(net)),
+		    ivl_stmt_lineno(net), name, target_scope);
       return 0;
 
 malformed:
@@ -7184,9 +7269,116 @@ static void draw_mailbox_untyped_store_(ivl_statement_t net, int is_peek)
 	      is_peek, sgn, two_state);
 }
 
+enum global_past_source_flags {
+      GLOBAL_PAST_POSTPONED = 1,
+      GLOBAL_PAST_EFFECTFUL = 2
+};
+
+/* Read-only capture recipes may read storage and evaluate selects. They
+ * cannot call user code or a VPI function while the scheduler is read-only. */
+static unsigned global_past_source_flags_(ivl_expr_t expr)
+{
+      unsigned flags = 0;
+      unsigned idx;
+      if (!expr) return 0;
+      switch (ivl_expr_type(expr)) {
+      case IVL_EX_SFUNC: {
+	    const char*name = ivl_expr_name(expr);
+	    if (strcmp(name, "$ivl_global_past_postponed") == 0)
+		  flags = GLOBAL_PAST_POSTPONED;
+	    else if (strcmp(name, "$ivl_clocking_sample") != 0
+		     && strcmp(name, "$ivl_event_method$triggered") != 0
+		     && strcmp(name, "$ivl_event_method$triggered_arr") != 0
+		     && strcmp(name, "$ivl_class_event_method$triggered") != 0)
+		  flags = GLOBAL_PAST_EFFECTFUL;
+	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
+	    return flags;
+      }
+      case IVL_EX_SIGNAL:
+      case IVL_EX_UNARY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr));
+      case IVL_EX_BINARY:
+      case IVL_EX_SELECT:
+      case IVL_EX_PROPERTY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr))
+		 | global_past_source_flags_(ivl_expr_oper2(expr));
+      case IVL_EX_TERNARY:
+	    return global_past_source_flags_(ivl_expr_oper1(expr))
+		 | global_past_source_flags_(ivl_expr_oper2(expr))
+		 | global_past_source_flags_(ivl_expr_oper3(expr));
+      case IVL_EX_CONCAT:
+	    for (idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+		  flags |= global_past_source_flags_(ivl_expr_parm(expr, idx));
+	    return flags;
+      case IVL_EX_EVENT:
+      case IVL_EX_NULL:
+      case IVL_EX_NUMBER:
+      case IVL_EX_REALNUM:
+      case IVL_EX_STRING:
+      case IVL_EX_ULONG:
+	    return 0;
+      default:
+	    return GLOBAL_PAST_EFFECTFUL;
+      }
+}
+
+static int show_global_past_capture_(ivl_statement_t stmt, int seed)
+{
+      ivl_expr_t key = ivl_stmt_parm(stmt, 0);
+      ivl_expr_t source = ivl_stmt_parm(stmt, 1);
+      if (!key || ivl_expr_type(key) != IVL_EX_SIGNAL || !source)
+	    return 1;  /* Elaboration already reported the invalid operand. */
+
+      unsigned flags = seed ? 0 : global_past_source_flags_(source);
+      unsigned label = 0;
+      int deferred = (flags & GLOBAL_PAST_POSTPONED) != 0;
+      if (deferred) {
+	    if (flags & GLOBAL_PAST_EFFECTFUL) {
+		  fprintf(stderr, "%s:%u: sorry: global past capture would call "
+			  "effectful code in Postponed.\n", ivl_stmt_file(stmt),
+			  ivl_stmt_lineno(stmt));
+		  return 1;
+	    }
+	    label = transient_id++;
+	    fprintf(vvp_out, "    %%global/past/defer GP_%u;\n", label);
+	    fprintf(vvp_out, "    %%jmp GP_end_%u;\nGP_%u ;\n", label, label);
+      }
+
+      const char*kind;
+      switch (ivl_expr_value(source)) {
+      case IVL_VT_BOOL:
+      case IVL_VT_LOGIC:
+	    draw_eval_vec4(source);
+	    kind = "vec4";
+	    break;
+      case IVL_VT_REAL:
+	    draw_eval_real(source);
+	    kind = "real";
+	    break;
+      case IVL_VT_STRING:
+	    draw_eval_string(source);
+	    kind = "str";
+	    break;
+      default:
+	    fprintf(stderr, "%s:%u: sorry: unsupported type for global past "
+		    "history.\n", ivl_stmt_file(stmt), ivl_stmt_lineno(stmt));
+	    return 1;
+      }
+      fprintf(vvp_out, "    %%global/past/store/%s v%p_0, %d;\n",
+	      kind, ivl_expr_signal(key), seed);
+      if (deferred) fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
+      return 0;
+}
+
 static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 {
       const char*stmt_name = ivl_stmt_name(net);
+
+      if (strcmp(stmt_name, "$ivl_global_past_capture") == 0)
+	    return show_global_past_capture_(net, 0);
+      if (strcmp(stmt_name, "$ivl_global_past_seed") == 0)
+	    return show_global_past_capture_(net, 1);
 
       if (strcmp(stmt_name, "$ivl_register_immediate_assertion") == 0)
 	    return show_immediate_assertion_register_(net, sscope);
@@ -8938,26 +9130,38 @@ static unsigned is_delayed_or_event_assign(ivl_scope_t scope,
 static unsigned is_repeat_event_assign(ivl_scope_t scope,
                                        ivl_statement_t stmt)
 {
-      ivl_statement_t assign, event, event_assign, repeat;
+      ivl_statement_t assign, event = 0, event_assign, repeat = 0;
       ivl_lval_t lval;
       ivl_expr_t rval;
       ivl_signal_t lsig, rsig;
+      const unsigned nstmt = ivl_stmt_block_count(stmt);
 
       (void)scope; /* Parameter is not used. */
 
-	/* We must have three block elements. */
-      if (ivl_stmt_block_count(stmt) != 3) return 0;
+	/* A zero-count repeat lowers to two assignments; the source repeat
+	   control identifies that shape. One-count repeats have a wait
+	   instead of a repeat statement. */
+      if (nstmt != 3 && !(nstmt == 2
+			  && ivl_stmt_vpi_source_repeat_count(stmt)))
+	return 0;
 	/* The first must be an assign. */
       assign = ivl_stmt_block_stmt(stmt, 0);
       if (ivl_statement_type(assign) != IVL_ST_ASSIGN) return 0;
-	/* The second must be a repeat with an event or an event. */
-      repeat = ivl_stmt_block_stmt(stmt, 1);
-      if (ivl_statement_type(repeat) != IVL_ST_REPEAT) return 0;
-	/* The repeat must have an event statement. */
-      event = ivl_stmt_sub_stmt(repeat);
-      if (ivl_statement_type(event) != IVL_ST_WAIT) return 0;
-	/* The third must be an assign. */
-      event_assign = ivl_stmt_block_stmt(stmt, 2);
+      if (nstmt == 3) {
+	    repeat = ivl_stmt_block_stmt(stmt, 1);
+	    if (ivl_statement_type(repeat) == IVL_ST_REPEAT) {
+		  event = ivl_stmt_sub_stmt(repeat);
+		  if (ivl_statement_type(event) != IVL_ST_WAIT) return 0;
+	    } else if (ivl_statement_type(repeat) == IVL_ST_WAIT) {
+		  event = repeat;
+	    } else {
+		  return 0;
+	    }
+	    event_assign = ivl_stmt_block_stmt(stmt, 2);
+      } else {
+	    event_assign = ivl_stmt_block_stmt(stmt, 1);
+      }
+	/* The last must be an assign. */
       if (ivl_statement_type(event_assign) != IVL_ST_ASSIGN) return 0;
 	/* The L-value must be a single signal. */
       if (ivl_stmt_lvals(assign) != 1) return 0;
@@ -8977,12 +9181,13 @@ static unsigned is_repeat_event_assign(ivl_scope_t scope,
       rsig = ivl_expr_signal(rval);
 	/* The two signals must be the same. */
       if (lsig != rsig) return 0;
-	/* And finally the four statements must have the same line number
-	 * as the block. */
+	/* All lowered statements must have the same line number as the
+	 * block. */
       if ((ivl_stmt_lineno(stmt) != ivl_stmt_lineno(assign)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(repeat)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event)) ||
-          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event_assign))) {
+          (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event_assign)) ||
+          (nstmt == 3
+	   && (ivl_stmt_lineno(stmt) != ivl_stmt_lineno(repeat)
+	       || ivl_stmt_lineno(stmt) != ivl_stmt_lineno(event)))) {
 	    return 0;
       }
 
@@ -9422,6 +9627,7 @@ int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 		  if (show_file_line) {
 			if (is_delayed_or_event_assign(sscope, net) ||
 			    is_repeat_event_assign(sscope, net) ||
+			    vpi_stmt_has_repeat_control_(net) ||
 			    is_wait(sscope, net) ||
 			    is_utask_call_with_args(sscope, net)) {
 			      saved_file_line = show_file_line;
@@ -9947,7 +10153,10 @@ static uint64_t emit_vpi_stmt_node_(ivl_statement_t stmt, uint64_t parent)
       entry->next = active_vpi_stmt_ids_;
       active_vpi_stmt_ids_ = entry;
       type = vpi_statement_type_(stmt);
-      if (ivl_statement_type(stmt) == IVL_ST_STASK && ivl_stmt_name(stmt))
+      if (type == vpiExpectStmt) {
+            const char *label = ivl_stmt_expect_label(stmt);
+            if (label) name = label;
+      } else if (ivl_statement_type(stmt) == IVL_ST_STASK && ivl_stmt_name(stmt))
             name = ivl_stmt_name(stmt);
       else if (ivl_statement_type(stmt) == IVL_ST_UTASK
                && ivl_stmt_call(stmt))
@@ -10054,24 +10263,116 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       free(rhs);
 }
 
-/* IEEE 1800-2017 37.64/37.69, 2023 37.64/37.69: the source count of a
-   repeat(expr) @event intra-assignment control. */
-static void emit_vpi_source_repeat_(ivl_statement_t stmt, uint64_t id,
-                                    ivl_scope_t owner, ivl_scope_t scope)
+static bool nba_repeat_count_handles_ok_(ivl_expr_t expr)
 {
-      ivl_expr_t count = ivl_stmt_vpi_source_repeat_count(stmt);
+      if (!expr) return true;
+      switch (ivl_expr_type(expr)) {
+	  case IVL_EX_SIGNAL: {
+		ivl_signal_t sig = ivl_expr_signal(expr);
+		if (!sig || !signal_has_vpi_handle(sig)) return false;
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr));
+	  }
+	  case IVL_EX_SELECT:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_select_source(expr));
+	  case IVL_EX_UNARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr));
+	  case IVL_EX_BINARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr));
+	  case IVL_EX_TERNARY:
+		return nba_repeat_count_handles_ok_(ivl_expr_oper1(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper2(expr))
+		    && nba_repeat_count_handles_ok_(ivl_expr_oper3(expr));
+	  case IVL_EX_CONCAT:
+	  case IVL_EX_ARRAY_PATTERN:
+	  case IVL_EX_UFUNC:
+	  case IVL_EX_SFUNC:
+	    for (unsigned idx = 0; idx < ivl_expr_parms(expr); idx += 1)
+	      if (!nba_repeat_count_handles_ok_(ivl_expr_parm(expr, idx)))
+		return false;
+	    return true;
+	  default:
+	    return true;
+      }
+}
+
+static char* draw_vpi_nba_repeat_count_(ivl_expr_t count)
+{
+      ivl_expr_t operand = count;
+      if (!nba_repeat_count_handles_ok_(count)) return 0;
+	/* The lazy renderer strips no-index selects. A conversion that
+	   changes the count's type needs a cast object of its own. */
+      while (ivl_expr_type(operand) == IVL_EX_SELECT
+	     && !ivl_expr_explicit_cast(operand)
+	     && !ivl_expr_oper2(operand) && ivl_expr_oper1(operand)) {
+	    operand = ivl_expr_oper1(operand);
+	    if (ivl_expr_width(count) != ivl_expr_width(operand)
+		|| ivl_expr_signed(count) != ivl_expr_signed(operand)
+		|| ivl_expr_value(count) != ivl_expr_value(operand))
+		  return 0;
+      }
+      if (ivl_expr_type(operand) == IVL_EX_SIGNAL) {
+	    ivl_signal_t sig = ivl_expr_signal(operand);
+	    if ((ivl_expr_value(operand) == IVL_VT_BOOL
+		 || ivl_expr_value(operand) == IVL_VT_LOGIC)
+		&& (ivl_expr_width(operand) != ivl_signal_width(sig)
+		    || ivl_expr_signed(operand) != ivl_signal_signed(sig)))
+		  return 0;
+      }
+      return draw_vpi_stmt_condition(count);
+}
+
+static int vpi_stmt_has_repeat_control_(ivl_statement_t stmt)
+{
+      unsigned repeat_file, repeat_line, event_file, event_line;
+      return ivl_stmt_nb_repeat_control(stmt, &repeat_file, &repeat_line,
+					&event_file, &event_line) != 0;
+}
+
+static void emit_vpi_nba_repeat_(ivl_statement_t stmt, uint64_t id,
+			       ivl_scope_t owner, ivl_scope_t scope)
+{
+      unsigned repeat_file, repeat_line, event_file, event_line;
+      ivl_expr_t count = ivl_stmt_nb_repeat_control(stmt, &repeat_file,
+					&repeat_line, &event_file, &event_line);
       char*text;
       if (!count) return;
       if (scope != owner)
 	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
-      text = draw_vpi_stmt_condition(count);
+
+	/* Use statement-mode lazy expressions so calls anywhere in the count
+	   cannot acquire a second call site. Keep the source controls even
+	   when the existing expression machinery cannot describe the count. */
+      text = draw_vpi_nba_repeat_count_(count);
+      fprintf(vvp_out, "    .vpi_nba_repeat %" PRIu64 ", %u, %u, %u, %u",
+	      id, repeat_file, repeat_line, event_file, event_line);
+      if (text)
+	    fprintf(vvp_out, ", %s", text);
+      fputs(";\n", vvp_out);
+      free(text);
       if (scope != owner)
 	    fprintf(vvp_out, "    .scope S_%p;\n", owner);
-      if (text) {
-	    fprintf(vvp_out, "    .vpi_3047_repeat %" PRIu64 ", %s;\n",
-		    id, text);
-	    free(text);
+}
+
+static uint64_t emit_vpi_expect_action_(ivl_statement_t stmt, uint64_t parent,
+					ivl_scope_t owner, ivl_scope_t scope)
+{
+      if (!stmt) return 0;
+      if (ivl_statement_type(stmt) == IVL_ST_NOOP) {
+	    uint64_t id = next_vpi_stmt_id_++;
+	    vpi_stmt_id_entry_t*entry = calloc(1, sizeof *entry);
+	    assert(entry);
+	    entry->stmt = stmt;
+	    entry->id = id;
+	    entry->next = active_vpi_stmt_ids_;
+	    active_vpi_stmt_ids_ = entry;
+	    fprintf(vvp_out, "    .stmt_node %" PRIu64 " %" PRIu64 " %u \"\";\n",
+		    id, parent, (unsigned)vpiNullStmt);
+	    return id;
       }
+      return emit_vpi_stmt_tree_(stmt, parent, owner, scope);
 }
 
 static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
@@ -10096,6 +10397,14 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	    }
 	    return 0;
       }
+      if (ivl_statement_type(stmt) == IVL_ST_BLOCK) {
+	    ivl_statement_t source = ivl_stmt_block_vpi_source(stmt);
+	    if (source) {
+		  if (ivl_stmt_block_scope(stmt))
+			scope = ivl_stmt_block_scope(stmt);
+		  return emit_vpi_stmt_tree_(source, parent, owner, scope);
+	    }
+      }
       wrappers = ivl_stmt_vpi_begin_wrappers(stmt);
       while (wrappers > 0) {
 	    uint64_t wid = emit_vpi_synthetic_begin_node_(node_parent);
@@ -10106,11 +10415,23 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       id = emit_vpi_stmt_node_(stmt, node_parent);
       if (stmt == vpi_source_root_stmt_)
 	vpi_source_root_id_ = outer_id ? outer_id : id;
+      if (ivl_stmt_is_expect(stmt)) {
+	    uint64_t pass = emit_vpi_expect_action_(ivl_stmt_expect_action(stmt, 1),
+						    id, owner, scope);
+	    uint64_t fail = emit_vpi_expect_action_(ivl_stmt_expect_action(stmt, 0),
+						    id, owner, scope);
+	    fprintf(vvp_out, "    .stmt_expect %" PRIu64 " %" PRIu64 " %" PRIu64 " %u ",
+		    id, pass, fail, ivl_stmt_lineno(stmt));
+	    emit_vpi_stmt_name_(ivl_stmt_file(stmt));
+	    fputs(";\n", vvp_out);
+	    return outer_id ? outer_id : id;
+      }
 	/* A rewritten source assignment is one node carrying the original
 	   operands; its lowered children keep delay and event controls visible. */
-      if (ivl_stmt_vpi_source_assign(stmt) && vpi_stmt_conditions_flag) {
-	    emit_vpi_3042_operands_(stmt, id, owner, scope);
-	    emit_vpi_source_repeat_(stmt, id, owner, scope);
+      if (ivl_stmt_vpi_source_assign(stmt)) {
+	    if (vpi_stmt_conditions_flag)
+	      emit_vpi_3042_operands_(stmt, id, owner, scope);
+	    emit_vpi_nba_repeat_(stmt, id, owner, scope);
       }
 	/* A source wait is exposed as one vpiWait node with its condition and
 	   body, not as the lowered retry loop. */
@@ -10137,6 +10458,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_FORK_JOIN_NONE:
             if (ivl_stmt_block_scope(stmt))
                   scope = ivl_stmt_block_scope(stmt);
+	    if (vpi_stmt_has_repeat_control_(stmt)) break;
             count = ivl_stmt_block_count(stmt);
 	  {
 	    ivl_statement_t source_body =
@@ -10253,7 +10575,12 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           }
             break;
           case IVL_ST_ASSIGN:
+            if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
+                  emit_vpi_3042_operands_(stmt, id, owner, scope);
+            break;
           case IVL_ST_ASSIGN_NB:
+            if (!ivl_stmt_vpi_source_assign(stmt))
+                  emit_vpi_nba_repeat_(stmt, id, owner, scope);
             if (vpi_stmt_conditions_flag && !ivl_stmt_vpi_source_assign(stmt))
                   emit_vpi_3042_operands_(stmt, id, owner, scope);
             break;
@@ -10270,7 +10597,9 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
       reset_vpi_stmt_ids_();
       if (!def || !vpi_statement_visible_(def)) return;
       if (ivl_statement_type(def) == IVL_ST_BLOCK && !ivl_stmt_is_expect(def)
-	  && !ivl_stmt_vpi_source_wait_condition(def)) {
+	  && !ivl_stmt_block_vpi_source(def)
+	  && !ivl_stmt_vpi_source_wait_condition(def)
+	  && !vpi_stmt_has_repeat_control_(def)) {
 	    for (idx = 0; idx < ivl_stmt_block_count(def); idx += 1) {
 		  ivl_statement_t stmt = ivl_stmt_block_stmt(def, idx);
 		  if (!vpi_statement_visible_(stmt)) continue;
@@ -10281,14 +10610,19 @@ static void emit_vpi_task_stmt_tree_(ivl_statement_t def, ivl_scope_t owner)
 		  emit_vpi_stmt_node_(def, UINT64_MAX);
 		  return;
             }
-	    if (count == 1) {
+	                if (count == 1) {
 		  ivl_scope_t scope = ivl_stmt_block_scope(def);
+		  if (vpi_stmt_has_repeat_control_(only_stmt)) {
+			emit_vpi_stmt_tree_(only_stmt, 0, owner,
+					    scope ? scope : owner);
+			return;
+		  }
                   /* Preserve the established vpiStmt root while retaining
 		     an execution handle for the enclosing block. */
 		  emit_vpi_stmt_node_(def, UINT64_MAX);
 		  emit_vpi_stmt_tree_(only_stmt, 0, owner, scope ? scope : owner);
 		  return;
-	    }
+            }
       }
       emit_vpi_stmt_tree_(def, 0, owner, owner);
 }

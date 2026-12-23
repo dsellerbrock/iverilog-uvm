@@ -4792,6 +4792,9 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	// Create the type for the unpacked dimensions. If the
 	// unpacked_dimensions are empty this will just return the base type.
       type = elaborate_array_type(des, scope, *this, type, unpacked_);
+      netuarray_t* declarator_array_root = nullptr;
+      if (!unpacked_.empty())
+	    declarator_array_root = const_cast<netuarray_t*>(dynamic_cast<const netuarray_t*>(type));
 
 	// Preserve the resolved direct fixed-array declaration for VPI
 	// typespec metadata before the storage dimensions are flattened.
@@ -4802,12 +4805,10 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
 	    while (const netuarray_t* inner =
 		 dynamic_cast<const netuarray_t*>(leaf))
 		  leaf = inner->element_type();
-	    if (const netvector_t* atom = dynamic_cast<const netvector_t*>(leaf)) {
-		  if ((atom->base_type() == IVL_VT_LOGIC
-		       || atom->base_type() == IVL_VT_BOOL)
-		      && atom->packed_width() > 0)
-			declared_fixed_array = fixed_root;
-	    }
+	    if (leaf && leaf->packed() && leaf->packed_width() > 0
+		&& (leaf->base_type() == IVL_VT_LOGIC
+		    || leaf->base_type() == IVL_VT_BOOL))
+	  declared_fixed_array = fixed_root;
       }
       }
 
@@ -4855,8 +4856,21 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
       if (declared_fixed_array)
 	    sig->set_declared_array_type(declared_fixed_array);
 	/* The typedef aliases of the declared type (37.25 detail 1). */
-      sig->set_typedef_aliases(typedef_alias_names(data_type(),
-            type == &netvector_t::time_signed || type == &netvector_t::time_unsigned));
+      std::vector<perm_string> declared_aliases = typedef_alias_names(data_type(),
+            type == &netvector_t::time_signed || type == &netvector_t::time_unsigned);
+      sig->set_typedef_aliases(declared_aliases);
+	/* Declarator dimensions form an anonymous outer layer whose element
+	 * carries the declared type's typedef chain. */
+      if (declarator_array_root) {
+	    declarator_array_root->mark_declarator_outer();
+	    if (!declared_aliases.empty()) {
+		  std::vector<std::string> names;
+		  names.reserve(declared_aliases.size());
+		  for (const perm_string&name : declared_aliases)
+		        names.push_back(name.str());
+		  declarator_array_root->set_element_typedef_aliases(names);
+	    }
+      }
 	/* #4016 (part 1 of #3566): an ordinary net declared through a
 	   single-level typedef of a plain vector type (e.g. "typedef
 	   logic [3:0] nibble_t; wire nibble_t nib;") carries no alias

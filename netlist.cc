@@ -937,6 +937,9 @@ void NetNet::apply_interconnect_type_(
 
             if (group->user_nettype_)
                   net->set_user_nettype(group->user_nettype_);
+            if (!net->interconnect_declared_shape_ &&
+                !group->typedef_aliases_.empty())
+                  net->set_typedef_aliases(group->typedef_aliases_);
 
             NetNet::Type use_wire_type = static_cast<NetNet::Type>(
                   group->source_wire_type_);
@@ -977,6 +980,7 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
             if (group->selected_element_type_ && !selected_element) {
                   group->resolved_type_ = source->net_type();
                   group->source_ = source;
+                  group->typedef_aliases_ = source->typedef_aliases();
                   group->source_wire_type_ =
                         static_cast<unsigned>(source->type());
                   group->selected_element_type_ = false;
@@ -996,6 +1000,9 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
             }
             if (!group->user_nettype_ && source_udnt)
                   group->user_nettype_ = source_udnt;
+            if (group->typedef_aliases_.empty()
+                && !source->typedef_aliases().empty())
+                  group->typedef_aliases_ = source->typedef_aliases();
             return INTERCONNECT_BIND_OK;
       }
 
@@ -1013,6 +1020,7 @@ NetNet::bind_interconnect_type(NetNet*source, bool selected_element)
       group->resolved_type_ = source->net_type();
       group->user_nettype_ = source_udnt;
       group->source_ = source;
+      group->typedef_aliases_ = source->typedef_aliases();
       group->source_wire_type_ = static_cast<unsigned>(source->type());
       group->selected_element_type_ = selected_element;
       apply_interconnect_type_(group);
@@ -1063,6 +1071,7 @@ NetNet::merge_interconnect_type(NetNet*other)
       if (!left->resolved_type_ && right->resolved_type_) {
             left->resolved_type_ = right->resolved_type_;
             left->source_ = right->source_;
+            left->typedef_aliases_ = right->typedef_aliases_;
             left->source_wire_type_ = right->source_wire_type_;
             left->selected_element_type_ = right->selected_element_type_;
       } else if (left->resolved_type_ && right->resolved_type_
@@ -1071,23 +1080,70 @@ NetNet::merge_interconnect_type(NetNet*other)
             /* Prefer a complete propagated type over an element-only hint. */
             left->resolved_type_ = right->resolved_type_;
             left->source_ = right->source_;
+            left->typedef_aliases_ = right->typedef_aliases_;
             left->source_wire_type_ = right->source_wire_type_;
             left->selected_element_type_ = false;
       }
+      if (left->typedef_aliases_.empty())
+            left->typedef_aliases_ = right->typedef_aliases_;
       if (!left->user_nettype_)
             left->user_nettype_ = right->user_nettype_;
       if (!left->declared_shape_source_)
             left->declared_shape_source_ = right->declared_shape_source_;
       left->invalid_ = left->invalid_ || right->invalid_;
 
+      for (std::map<NetInterconnectType::leaf_key_t,
+		    NetInterconnectLeafType>::const_iterator cur =
+		 right->leaf_types_.begin(); cur != right->leaf_types_.end(); ++cur) {
+            if (left->leaf_types_.count(cur->first)) continue;
+            left->leaf_types_.insert(*cur);
+      }
       for (vector<NetNet*>::iterator cur = right->members_.begin();
            cur != right->members_.end(); ++cur) {
             (*cur)->interconnect_type_ = left;
             left->members_.push_back(*cur);
       }
       right->members_.clear();
+      right->leaf_types_.clear();
       apply_interconnect_type_(left);
       return INTERCONNECT_BIND_OK;
+}
+
+void NetNet::add_interconnect_leaf_type(unsigned long word, unsigned long bit,
+					ivl_type_t type,
+					const std::vector<perm_string>&typedef_aliases)
+{
+      if (!interconnect_type_ || !type)
+            return;
+      NetInterconnectLeafType&entry =
+            interconnect_type_->leaf_types_[NetInterconnectType::leaf_key_t(word, bit)];
+      entry.type = type;
+      entry.typedef_aliases = typedef_aliases;
+}
+
+unsigned NetNet::interconnect_leaf_type_count() const
+{
+      if (!interconnect_type_ || interconnect_type_->invalid_)
+            return 0;
+      return static_cast<unsigned>(interconnect_type_->leaf_types_.size());
+}
+
+bool NetNet::interconnect_leaf_type_at(unsigned idx, unsigned long&word,
+				       unsigned long&bit, ivl_type_t&type,
+				       const std::vector<perm_string>*&typedef_aliases) const
+{
+      if (!interconnect_type_ || interconnect_type_->invalid_
+          || idx >= interconnect_type_->leaf_types_.size())
+            return false;
+      std::map<NetInterconnectType::leaf_key_t,
+	       NetInterconnectLeafType>::const_iterator cur =
+            interconnect_type_->leaf_types_.begin();
+      std::advance(cur, idx);
+      word = cur->first.first;
+      bit = cur->first.second;
+      type = cur->second.type;
+      typedef_aliases = &cur->second.typedef_aliases;
+      return true;
 }
 
 void NetNet::invalidate_interconnect_type()
@@ -1797,10 +1853,15 @@ void NetProc::set_vpi_source_assign(NetAssign_*lval, NetExpr*rval)
       vpi_source_assign_rval_ = rval;
 }
 
-void NetProc::set_vpi_source_repeat_count(NetExpr*count)
+void NetProc::set_vpi_source_repeat_control(NetExpr*count,
+					    const LineInfo&repeat_loc,
+					    const LineInfo&event_loc)
 {
       delete vpi_source_repeat_count_;
       vpi_source_repeat_count_ = count;
+      vpi_source_repeat_loc_.set_line(repeat_loc);
+      vpi_source_event_loc_.set_line(event_loc);
+      vpi_source_repeat_control_ = true;
 }
 
 void NetProc::set_vpi_source_wait(NetExpr*condition, NetProc*body)
@@ -3430,6 +3491,25 @@ NetEEvent::~NetEEvent()
 const NetEvent* NetEEvent::event() const
 {
       return event_;
+}
+
+NetESequenceRef::NetESequenceRef(NetScope*scope, unsigned index)
+: scope_(scope), index_(index)
+{
+}
+
+NetESequenceRef::~NetESequenceRef()
+{
+}
+
+const NetScope* NetESequenceRef::scope() const
+{
+      return scope_;
+}
+
+unsigned NetESequenceRef::index() const
+{
+      return index_;
 }
 
 NetEScope::NetEScope(NetScope*s, ivl_type_t type)

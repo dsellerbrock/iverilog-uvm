@@ -1,0 +1,13 @@
+{
+  "type": "CE",
+  "source": "issue4547_outside_liblist.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4547/lib.map",
+    "-livltests/issue4547/a.v",
+    "-livltests/issue4547/b.v"
+  ],
+  "gold": "issue4547_outside_liblist"
+}

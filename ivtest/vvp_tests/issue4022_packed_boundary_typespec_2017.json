@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4022_packed_boundary_typespec.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4022_packed_boundary_typespec"],
+  "vpi-modules": ["issue4022_packed_boundary_typespec_2017"],
+  "vpi-sources": ["vpi/issue4022_packed_boundary_typespec.c"],
+  "output-contains": ["PASSED"]
+}
