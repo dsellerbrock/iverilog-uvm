@@ -2490,10 +2490,13 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;
@@ -2705,10 +2708,13 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;
@@ -3004,10 +3010,13 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             vvp_object_t obj;
             if (auto*fun = object_fun_()) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;

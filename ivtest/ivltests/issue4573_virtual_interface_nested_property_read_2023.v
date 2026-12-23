@@ -1,0 +1,1 @@
+`include "ivltests/issue4573_virtual_interface_nested_property_read.sv"
