@@ -20940,7 +20940,8 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	    source_if = else_ ? IVL_IF_ELSE : IVL_IF_PLAIN;
       extern bool synthesis;
       const bool keep_source = source_if != IVL_IF_NONE && !synthesis
-	    && strcmp(des->get_flag("ivl-user-vpi"), "1") == 0;
+	    && (preserve_expect_action_
+		|| strcmp(des->get_flag("ivl-user-vpi"), "1") == 0);
 
       if (const PEMatches*match = dynamic_cast<const PEMatches*>(expr_)) {
             NetProc*capture = nullptr;

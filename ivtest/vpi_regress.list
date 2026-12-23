@@ -496,3 +496,5 @@ issue4098_clocking_property_decls_2017 normal,-g2017,-gassertions issue4098_cloc
 issue4098_clocking_property_decls_2023 normal,-g2023,-gassertions issue4098_clocking_property_decls.c issue4098_clocking_property_decls_2023.gold
 issue4548_vpi_repeat_2017 normal,-g2017,-s,top issue4548_vpi_repeat.c issue4548_vpi_repeat_2017.gold
 issue4548_vpi_repeat_2023 normal,-g2023,-s,top issue4548_vpi_repeat.c issue4548_vpi_repeat_2023.gold
+issue4549_vpi_expect_2017 normal,-g2017,-s,top issue4549_vpi_expect.c issue4549_vpi_expect_2017.gold
+issue4549_vpi_expect_2023 normal,-g2023,-s,top issue4549_vpi_expect.c issue4549_vpi_expect_2023.gold

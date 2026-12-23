@@ -10402,7 +10402,17 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	    if (source) {
 		  if (ivl_stmt_block_scope(stmt))
 			scope = ivl_stmt_block_scope(stmt);
-		  return emit_vpi_stmt_tree_(source, parent, owner, scope);
+		  wrappers = ivl_stmt_vpi_begin_wrappers(stmt);
+		  while (wrappers > 0) {
+			uint64_t wid = emit_vpi_synthetic_begin_node_(node_parent);
+			if (!outer_id) outer_id = wid;
+			node_parent = wid;
+			wrappers -= 1;
+		  }
+		  id = emit_vpi_stmt_tree_(source, node_parent, owner, scope);
+		  if (stmt == vpi_source_root_stmt_)
+		    vpi_source_root_id_ = outer_id ? outer_id : id;
+		  return outer_id ? outer_id : id;
 	    }
       }
       wrappers = ivl_stmt_vpi_begin_wrappers(stmt);

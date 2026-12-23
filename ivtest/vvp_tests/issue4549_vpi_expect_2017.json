@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4549_vpi_expect.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4549_vpi_expect_2017"],
+  "vpi-sources": ["vpi/issue4549_vpi_expect.c"],
+  "gold": "issue4549_vpi_expect"
+}
