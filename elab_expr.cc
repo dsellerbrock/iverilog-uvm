@@ -7189,6 +7189,152 @@ static bool fixed_uarray_element_types_equivalent_(ivl_type_t left,
    to word reads. Canonical memory words are row-major; when operand bounds
    run in opposite directions, mirror the right position independently in
    each dimension. */
+struct fixed_uarray_compare_operand_t {
+      bool is_pattern = false;
+      NetNet*signal = nullptr;
+      long canonical_base = 0;
+      netranges_t dims;
+      ivl_type_t element_type = nullptr;
+      unsigned long count = 0;
+      std::unique_ptr<NetExpr> pattern_root;
+      std::vector<const NetExpr*> pattern_items;
+};
+
+static void flatten_fixed_uarray_comparison_type_(ivl_type_t type,
+						  netranges_t&dims,
+						  ivl_type_t&element)
+{
+      while (const netuarray_t*array =
+	     dynamic_cast<const netuarray_t*>(type)) {
+	    const netranges_t&sub_dims = array->static_dimensions();
+	    dims.insert(dims.end(), sub_dims.begin(), sub_dims.end());
+	    type = array->element_type();
+      }
+      element = type;
+}
+
+static bool collect_fixed_uarray_pattern_items_(const NetEArrayPattern*root,
+						const netranges_t&dims,
+						size_t dim,
+						std::vector<const NetExpr*>&items)
+{
+      if (!root || dim >= dims.size())
+	    return false;
+      unsigned width = dims[dim].width();
+      if (root->item_size() != width)
+	    return false;
+      for (unsigned idx = 0 ; idx < width ; idx += 1) {
+	    const NetExpr*item = root->item(idx);
+	    if (dim + 1 == dims.size()) {
+		  if (!item || dynamic_cast<const NetEArrayPattern*>(item))
+			return false;
+		  items.push_back(item);
+	    } else {
+		  const NetEArrayPattern*child =
+			dynamic_cast<const NetEArrayPattern*>(item);
+		  if (!collect_fixed_uarray_pattern_items_(child, dims,
+							   dim + 1, items))
+			return false;
+	    }
+      }
+      return true;
+}
+
+static int build_fixed_uarray_comparison_pattern_operand_(
+      Design*des, NetScope*scope, const PEBComp*pexpr, unsigned flags,
+      const PECastType*cast, const PEAssignPattern*pattern,
+      fixed_uarray_compare_operand_t&out)
+{
+      ivl_type_t target_type = cast->resolve_target_type(des, scope);
+      if (!target_type || !dynamic_cast<const netuarray_t*>(target_type))
+	    return 0;
+
+      flatten_fixed_uarray_comparison_type_(target_type, out.dims,
+					    out.element_type);
+      if (out.dims.empty() || !out.element_type)
+	    return 0;
+      unsigned long count = 1;
+      for (const netrange_t&dim : out.dims) {
+	    if (dim.width() > ULONG_MAX / count)
+		  return 0;
+	    count *= dim.width();
+      }
+      out.is_pattern = true;
+      out.count = count;
+
+      unsigned errors_before = des->errors;
+      NetExpr*root = pattern->elaborate_expr(des, scope, target_type, flags);
+      if (!root)
+	    return -1;
+      if (des->errors != errors_before) {
+	    delete root;
+	    return -1;
+      }
+      const NetEArrayPattern*array_pattern =
+	    dynamic_cast<const NetEArrayPattern*>(root);
+      if (!array_pattern
+	  || !collect_fixed_uarray_pattern_items_(array_pattern, out.dims, 0,
+						  out.pattern_items)) {
+	    cerr << pexpr->get_fileline() << ": error: fixed unpacked array "
+		 << "comparison requires an assignment pattern shaped like "
+		 << "its array target." << endl;
+	    des->errors += 1;
+	    delete root;
+	    return -1;
+      }
+      out.pattern_root.reset(root);
+      return 1;
+}
+
+static int build_fixed_uarray_comparison_slice_operand_(
+      Design*des, NetScope*scope, const PEBComp*pexpr, const PExpr*expr,
+      fixed_uarray_compare_operand_t&out)
+{
+      fixed_uarray_slice_t slice;
+      int rc = decode_fixed_uarray_slice(des, scope, *pexpr, expr, true,
+					 slice);
+      if (rc <= 0)
+	    return rc;
+      out.is_pattern = false;
+      out.signal = slice.signal;
+      out.canonical_base = slice.canonical_base;
+      out.element_type = slice.element_type;
+      out.count = slice.count;
+      out.dims = slice.signal->unpacked_dims();
+      if (!slice.whole) {
+	    out.dims.clear();
+	    out.dims.push_back(slice.selected_range);
+      }
+      return 1;
+}
+
+static NetExpr*make_fixed_uarray_comparison_word_(
+      const fixed_uarray_compare_operand_t&operand, long word,
+      const PEBComp*pexpr)
+{
+      if (operand.is_pattern) {
+	    if (word < 0
+		|| static_cast<unsigned long>(word) >= operand.pattern_items.size())
+		  return nullptr;
+	    NetExpr*result = operand.pattern_items[word]->dup_expr();
+	    if (result)
+		  result->set_line(*pexpr);
+	    return result;
+      }
+      NetExpr*idx = make_const_val_s(word);
+      idx->set_line(*pexpr);
+      NetExpr*result = new NetESignal(operand.signal, idx);
+      result->set_line(*pexpr);
+      return result;
+}
+
+/* Fixed unpacked arrays and slices compare element-by-element (IEEE
+   1800-2017 7.4.3 and 1800-2023 7.4.6). The generic PEIdent r-value path
+   deliberately rejects aggregate array values, so lower equality directly
+   to word reads. Canonical memory words are row-major; when operand bounds
+   run in opposite directions, mirror the right position independently in
+   each dimension. Typed assignment-pattern operands are lowered to their
+   elaborated element expressions and use the same canonical ordering. */
 static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 					       const PEBComp*pexpr,
 					       unsigned flags,
@@ -7198,12 +7344,30 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
       char op = pexpr->get_op();
       if (op != 'e' && op != 'E' && op != 'w'
 	  && op != 'n' && op != 'N' && op != 'W') return false;
-      fixed_uarray_slice_t left;
-      fixed_uarray_slice_t right;
-      int left_rc = decode_fixed_uarray_slice(
-	    des, scope, *pexpr, pexpr->get_left(), true, left);
-      int right_rc = decode_fixed_uarray_slice(
-	    des, scope, *pexpr, pexpr->get_right(), true, right);
+
+      const PECastType*left_cast =
+	    dynamic_cast<const PECastType*>(pexpr->get_left());
+      const PECastType*right_cast =
+	    dynamic_cast<const PECastType*>(pexpr->get_right());
+      const PEAssignPattern*left_pattern = left_cast
+	    ? dynamic_cast<const PEAssignPattern*>(left_cast->cast_base())
+	    : nullptr;
+      const PEAssignPattern*right_pattern = right_cast
+	    ? dynamic_cast<const PEAssignPattern*>(right_cast->cast_base())
+	    : nullptr;
+
+      fixed_uarray_compare_operand_t left;
+      fixed_uarray_compare_operand_t right;
+      int left_rc = left_pattern
+	    ? build_fixed_uarray_comparison_pattern_operand_(
+		  des, scope, pexpr, flags, left_cast, left_pattern, left)
+	    : build_fixed_uarray_comparison_slice_operand_(
+		  des, scope, pexpr, pexpr->get_left(), left);
+      int right_rc = right_pattern
+	    ? build_fixed_uarray_comparison_pattern_operand_(
+		  des, scope, pexpr, flags, right_cast, right_pattern, right)
+	    : build_fixed_uarray_comparison_slice_operand_(
+		  des, scope, pexpr, pexpr->get_right(), right);
       if (left_rc == 0 && right_rc == 0)
 	    return false;
       if (left_rc < 0 || right_rc < 0)
@@ -7215,16 +7379,9 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 	    des->errors += 1;
 	    return true;
       }
-      netranges_t left_dims = left.signal->unpacked_dims();
-      netranges_t right_dims = right.signal->unpacked_dims();
-      if (!left.whole) {
-	    left_dims.clear();
-	    left_dims.push_back(left.selected_range);
-      }
-      if (!right.whole) {
-	    right_dims.clear();
-	    right_dims.push_back(right.selected_range);
-      }
+
+      netranges_t left_dims = left.dims;
+      netranges_t right_dims = right.dims;
       bool same_shape = left_dims.size() == right_dims.size();
       for (size_t dim = 0; same_shape && dim < left_dims.size(); dim += 1)
 	    same_shape = left_dims[dim].width() == right_dims[dim].width();
@@ -7261,14 +7418,21 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 		  right_off = right_off * width + position;
 	    }
 	    long right_word = right.canonical_base + right_off;
-	    NetExpr*lidx = make_const_val_s(left_word);
-	    NetExpr*ridx = make_const_val_s(right_word);
-	    lidx->set_line(*pexpr);
-	    ridx->set_line(*pexpr);
-	    NetExpr*l = new NetESignal(left.signal, lidx);
-	    NetExpr*r = new NetESignal(right.signal, ridx);
-	    l->set_line(*pexpr);
-	    r->set_line(*pexpr);
+	    NetExpr*l = make_fixed_uarray_comparison_word_(left, left_word,
+							   pexpr);
+	    NetExpr*r = make_fixed_uarray_comparison_word_(right, right_word,
+							   pexpr);
+	    if (!l || !r) {
+		  delete l;
+		  delete r;
+		  for (NetExpr*term : terms)
+			delete term;
+		  cerr << pexpr->get_fileline() << ": error: fixed unpacked "
+		       << "array comparison could not lower a pattern element."
+		       << endl;
+		  des->errors += 1;
+		  return true;
+	    }
 	    unsigned wid = std::max(l->expr_width(), r->expr_width());
 	    l = pad_to_width(l, wid, false, *pexpr);
 	    r = pad_to_width(r, wid, false, *pexpr);
@@ -7295,7 +7459,6 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
       if (!terms.empty()) {
 	    result = terms.front();
       }
-      (void)flags;
       return true;
 }
 
