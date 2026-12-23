@@ -2963,6 +2963,9 @@ extern "C" const char*vpip_format_packed_p(vpiHandle item)
 	    if (!spec || (spec->get_type_code() != vpiStructTypespec
 	                  && spec->get_type_code() != vpiEnumTypespec))
 		  return nullptr;
+	    if (spec->get_type_code() == vpiStructTypespec
+	        && !vpi_get(vpiPacked, spec))
+		  return nullptr;
 	    int width = vpi_get(vpiSize, item);
 	    if (width <= 0) return nullptr;
 	    s_vpi_value value = {};
