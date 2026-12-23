@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **23 of 50 verified**.
+Progress: **24 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -33,6 +33,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 21 | #4570 | 894ee6044 | Monitor virtual-interface fixed-array element updates | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4570_virtual_interface_fixed_array_element_monitor_2017`/`issue4570_virtual_interface_fixed_array_element_monitor_2023` fails on the parent build (only three lines `a0=1`, `a0=3`, `a0=4`, missing in-place updates) and passes on the fix with six expected lines `a0=1`, `a0=4`, `a0=3`, `a0=6`, `a0=7`, `a0=4` for writes through `v.a[0]`, `u1.a[0]`, `u2.a[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.a[1]`; nearby legacy 26/26 (`issue4570` through `issue4558` monitor tests, 2017/2023) and JSON 26/26 (the same thirteen tests, 2017/2023) pass; Fast Linux green on `894ee6044` (run 51379606741) |
 | 22 | #4571 | 1f4739deb | Read and monitor virtual-interface real array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4571_virtual_interface_real_array_element_monitor_2017`/`issue4571_virtual_interface_real_array_element_monitor_2023` fails on the parent build (only two lines `disp=0.0`, `r0=0.0` instead of the seven expected) and passes on the fix with seven expected lines `disp=1.5`, `r0=1.5`, `r0=4.5`, `r0=3.5`, `r0=6.5`, `r0=7.5`, `r0=4.5`, reading the selected element and re-printing only on writes to `v.r[0]`, `u1.r[0]`, `u2.r[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.r[1]`; nearby legacy 28/28 (`issue4571` through `issue4558` monitor tests, 2017/2023) and JSON 28/28 (the same fourteen tests, 2017/2023) pass; Fast Linux green on `1f4739deb` (run 51386668036) |
 | 23 | #4572 | 18e8281e6 | Monitor virtual-interface string array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4572_virtual_interface_string_array_element_monitor_2017`/`issue4572_virtual_interface_string_array_element_monitor_2023` fails on the parent build (only four lines `disp=aa`, `s0=aa`, `s0=cc`, `s0=dd` instead of the seven expected) and passes on the fix with seven expected lines `disp=aa`, `s0=aa`, `s0=dd`, `s0=cc`, `s0=ff`, `s0=gg`, `s0=dd`, re-printing only on writes to `v.s[0]`, `u1.s[0]`, `u2.s[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.s[1]`; nearby legacy 30/30 (`issue4572` through `issue4558` monitor tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `18e8281e6` (run 51391202616) |
+| 24 | #4573 | 1a13765f7 | Read nested virtual-interface properties | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4573_virtual_interface_nested_property_read_2017`/`issue4573_virtual_interface_nested_property_read_2023` fails on the parent build (both lines print `x,0,` for the unpacked struct members and nested class properties, `st1=x,0, c1=x,0,` and `st2=x,0, c2=x,0,` instead of the expected values) and passes on the fix with `st1=1,1.5,one c1=11,2.5,two`, `st2=3,3.5,three c2=22,4.5,four`, and `nullcx=x` for a null nested class handle; nearby legacy 30/30 (`issue4573` through `issue4559` tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `1a13765f7` (run 51395787590) |
 
 ## Skipped
 
@@ -60,3 +61,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4570
 - Fixes #4571
 - Fixes #4572
+- Fixes #4573
