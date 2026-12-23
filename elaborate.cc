@@ -39010,6 +39010,8 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		       || pe->type() == PEEvent::POSITIVE)
 		    term.edge = 3;
 	      if (leaf.named_event) {
+		    if (!leaf.named_event->is_declared_event())
+			  continue;
 		    term.named = true;
 		    term.expr = new NetEEvent(leaf.named_event);
 		    term.expr->set_line(*pe);
