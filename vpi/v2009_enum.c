@@ -323,9 +323,17 @@ static PLI_INT32 ivl_enum_method_next_prev_calltf(ICARUS_VPI_CONST PLI_BYTE8*nam
 
 	/* The current value was not found in the list so return X/0. */
       if (cur == 0) {
-	      /* This only works correctly since we don't really define the
-	       * the correct base typespec. */
-	    int is_two_state = vpi_get(vpiBaseTypespec, arg_enum) != vpiReg;
+	    int is_two_state = 1;
+	    switch (vpi_get(vpiBaseTypespec, arg_enum)) {
+		case vpiReg:
+		case vpiLogicTypespec:
+		case vpiIntegerTypespec:
+		case vpiTimeTypespec:
+		  is_two_state = 0;
+		  break;
+		default:
+		  break;
+	    }
 	    fill_handle_with_init(sys, is_two_state);
       } else {
 	    if (strcmp(name, "$ivl_enum_method$next") == 0) {

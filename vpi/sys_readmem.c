@@ -608,7 +608,11 @@ static int readmem_enum_value_valid(vpiHandle typespec, s_vpi_value *value,
       if (!typespec || vpi_get(vpiType, typespec) != vpiEnumTypespec)
 	    return 1;
 
-      two_state = vpi_get(vpiBaseTypespec, typespec) == vpiBitVar;
+      {
+	    int base = vpi_get(vpiBaseTypespec, typespec);
+	    two_state = base != vpiReg && base != vpiLogicTypespec &&
+		  base != vpiIntegerTypespec && base != vpiTimeTypespec;
+	  }
       if (two_state) {
 	    for (idx = 0; idx < nwords; idx += 1) {
 		  value->value.vector[idx].aval &= ~value->value.vector[idx].bval;
