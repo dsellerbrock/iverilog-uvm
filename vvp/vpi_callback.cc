@@ -722,7 +722,8 @@ static value_callback* make_value_change(p_cb_data data)
 	if (target->get_type_code() == vpiMemoryWord)
 	    return vpip_array_word_change_target(data, target);
 
-	if (target->get_type_code() == vpiMemory)
+	if (target->get_type_code() == vpiMemory
+	    || target->get_type_code() == vpiNetArray)
 	    return vpip_array_change_target(data, target);
 
       assert(data->obj);

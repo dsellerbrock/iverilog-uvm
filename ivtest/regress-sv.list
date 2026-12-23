@@ -7724,3 +7724,5 @@ issue4559_packed_monitor_2017 normal,-g2017,-s,issue4559_packed_monitor ivltests
 issue4559_packed_monitor_2023 normal,-g2023,-s,issue4559_packed_monitor ivltests gold=issue4559_packed_monitor-vvp-stdout.gold
 issue4560_class_monitor_2017 normal,-g2017,-s,issue4560_class_monitor ivltests gold=issue4560_class_monitor-vvp-stdout.gold
 issue4560_class_monitor_2023 normal,-g2023,-s,issue4560_class_monitor ivltests gold=issue4560_class_monitor-vvp-stdout.gold
+issue4561_net_array_monitor_2017 normal,-g2017,-s,issue4561_net_array_monitor ivltests gold=issue4561_net_array_monitor-vvp-stdout.gold
+issue4561_net_array_monitor_2023 normal,-g2023,-s,issue4561_net_array_monitor ivltests gold=issue4561_net_array_monitor-vvp-stdout.gold

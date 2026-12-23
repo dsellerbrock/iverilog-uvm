@@ -2149,11 +2149,12 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		  break;
 
 		case vpiMemory:
+		case vpiNetArray:
 		case vpiRegArray:
 		case vpiClassVar:
-		    /* Fixed unpacked arrays, dynamic containers, and class handles
-		       change when an element/size or handle changes (IEEE 1800
-		       21.2.3). */
+		    /* Fixed unpacked arrays, unpacked net arrays, dynamic
+		       containers, and class handles change when an element/size or
+		       handle changes (IEEE 1800 21.2.3). */
 		  cb.obj = monitor->strobe.items[idx];
 		  monitor->callbacks[idx] = vpi_register_cb(&cb);
 		  break;
