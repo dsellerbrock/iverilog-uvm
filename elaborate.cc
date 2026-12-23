@@ -16853,6 +16853,16 @@ static bool checker_procedure_scope_(NetScope*scope)
       return false;
 }
 
+static NetProc*elaborate_clocking_output_drive_(Design*des, NetScope*scope,
+						 const PEIdent*lid,
+						 PExpr*rexpr,
+						 const LineInfo&loc,
+						 bool&handled,
+						 bool identify_only = false);
+static bool clocking_output_lval_target_(Design*des, NetScope*scope,
+						const PExpr*lval,
+						const LineInfo&loc);
+
 NetProc* PAssign::elaborate(Design*des, NetScope*scope) const
 {
 	bool in_checker = false;
@@ -16870,6 +16880,15 @@ NetProc* PAssign::elaborate(Design*des, NetScope*scope) const
 	if (current_procedural_process_type == IVL_PR_ALWAYS_FF && in_checker) {
 	cerr << get_fileline() << ": error: blocking assignment is not allowed "
 	        "in a checker always_ff procedure." << endl;
+	des->errors += 1;
+			return nullptr;
+      }
+
+      if (clocking_output_lval_target_(des, scope, lval(), *this)) {
+	cerr << get_fileline() << ": error: a blocking assignment cannot "
+		     "write an output clockvar; only synchronous nonblocking "
+		     "clocking drives are legal (IEEE 1800-2017/2023 14.16)."
+	     << endl;
 	des->errors += 1;
 	return nullptr;
       }
@@ -18101,7 +18120,8 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 						 const PEIdent*lid,
 						 PExpr*rexpr,
 						 const LineInfo&loc,
-						 bool&handled)
+						 bool&handled,
+						 bool identify_only)
 {
       handled = false;
       if (!gn_system_verilog()) return nullptr;
@@ -18235,6 +18255,7 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 			if (cdir == static_cast<int>(NetNet::POUTPUT)
 			    || cdir == static_cast<int>(NetNet::PINOUT)) {
 			      handled = true;
+			      if (identify_only) return nullptr;
 			      string vbname = string("_ivl_obuf$") + cb_c->name.str()
 				    + "$" + sig_c->name.str();
 			      string vpname = string("_ivl_opend$") + cb_c->name.str()
@@ -18487,6 +18508,10 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
            to the ordinary NBA path: that silently turns a buffered clocking
            drive into an immediate write of an alias or proxy. */
       handled = true;
+      if (identify_only) {
+	    handled = false;
+	    return nullptr;
+      }
 
       string bname = string("_ivl_obuf$") + cb_name.str() + "$" + sig_name.str();
       string pname = string("_ivl_opend$") + cb_name.str() + "$" + sig_name.str();
@@ -18652,6 +18677,18 @@ static NetScope*persistent_event_owner_(NetScope*scope)
       return scope;
 }
 
+static bool clocking_output_lval_target_(Design*des, NetScope*scope,
+						const PExpr*lval,
+						const LineInfo&loc)
+{
+      const PEIdent*lid = dynamic_cast<const PEIdent*>(lval);
+      if (!lid) return false;
+      bool handled = false;
+      elaborate_clocking_output_drive_(des, scope, lid, nullptr, loc,
+					 handled, true);
+      return handled;
+}
+
 NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18707,6 +18744,19 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  des, scope, *this, lval(), rval(), true, handled);
 	    if (handled)
 		  return copy;
+      }
+
+	/* IEEE 1800-2017/2023 14.16 allows only a synchronous nonblocking
+	   clocking drive (with an optional cycle delay). Reject regular
+	   intra-assignment delays and events to an output clockvar. */
+      if (!clocking_drive_ && (delay_ != 0 || event_ != 0)
+	  && clocking_output_lval_target_(des, scope, lval(), *this)) {
+	cerr << get_fileline() << ": error: an output clockvar only accepts "
+		     "a synchronous nonblocking clocking drive without a regular "
+		     "intra-assignment delay or event control "
+		     "(IEEE 1800-2017/2023 14.16)." << endl;
+	des->errors += 1;
+	return 0;
       }
 
 	/* M8-2b: plain drives to output clockvars get the buffered
