@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **22 of 50 verified**.
+Progress: **23 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -32,6 +32,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 20 | #4569 | a98a74268 | Monitor constant class fixed-array property elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4569_fixed_array_property_element_monitor_2017`/`issue4569_fixed_array_property_element_monitor_2023` fails on the parent build (compile-time `SORRY` plus `NOTE`, four lines instead of the three expected) and passes on the fix with three expected lines `a0=1`, `a0=3`, `a0=5`, re-printing only when the monitored `c.a[0]` changes and ignoring a repeated same value and an unchanged write to `c.a[1]`; nearby legacy 24/24 (`issue4569` through `issue4558` monitor tests, 2017/2023) and JSON 24/24 (the same twelve tests, 2017/2023) pass; Fast Linux green on `a98a74268` (run 51373875991) |
 | 21 | #4570 | 894ee6044 | Monitor virtual-interface fixed-array element updates | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4570_virtual_interface_fixed_array_element_monitor_2017`/`issue4570_virtual_interface_fixed_array_element_monitor_2023` fails on the parent build (only three lines `a0=1`, `a0=3`, `a0=4`, missing in-place updates) and passes on the fix with six expected lines `a0=1`, `a0=4`, `a0=3`, `a0=6`, `a0=7`, `a0=4` for writes through `v.a[0]`, `u1.a[0]`, `u2.a[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.a[1]`; nearby legacy 26/26 (`issue4570` through `issue4558` monitor tests, 2017/2023) and JSON 26/26 (the same thirteen tests, 2017/2023) pass; Fast Linux green on `894ee6044` (run 51379606741) |
 | 22 | #4571 | 1f4739deb | Read and monitor virtual-interface real array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4571_virtual_interface_real_array_element_monitor_2017`/`issue4571_virtual_interface_real_array_element_monitor_2023` fails on the parent build (only two lines `disp=0.0`, `r0=0.0` instead of the seven expected) and passes on the fix with seven expected lines `disp=1.5`, `r0=1.5`, `r0=4.5`, `r0=3.5`, `r0=6.5`, `r0=7.5`, `r0=4.5`, reading the selected element and re-printing only on writes to `v.r[0]`, `u1.r[0]`, `u2.r[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.r[1]`; nearby legacy 28/28 (`issue4571` through `issue4558` monitor tests, 2017/2023) and JSON 28/28 (the same fourteen tests, 2017/2023) pass; Fast Linux green on `1f4739deb` (run 51386668036) |
+| 23 | #4572 | 18e8281e6 | Monitor virtual-interface string array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4572_virtual_interface_string_array_element_monitor_2017`/`issue4572_virtual_interface_string_array_element_monitor_2023` fails on the parent build (only four lines `disp=aa`, `s0=aa`, `s0=cc`, `s0=dd` instead of the seven expected) and passes on the fix with seven expected lines `disp=aa`, `s0=aa`, `s0=dd`, `s0=cc`, `s0=ff`, `s0=gg`, `s0=dd`, re-printing only on writes to `v.s[0]`, `u1.s[0]`, `u2.s[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.s[1]`; nearby legacy 30/30 (`issue4572` through `issue4558` monitor tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `18e8281e6` (run 51391202616) |
 
 ## Skipped
 
@@ -58,3 +59,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4569
 - Fixes #4570
 - Fixes #4571
+- Fixes #4572
