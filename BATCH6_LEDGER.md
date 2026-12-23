@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **25 of 50 verified**.
+Progress: **26 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -35,6 +35,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 23 | #4572 | 18e8281e6 | Monitor virtual-interface string array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4572_virtual_interface_string_array_element_monitor_2017`/`issue4572_virtual_interface_string_array_element_monitor_2023` fails on the parent build (only four lines `disp=aa`, `s0=aa`, `s0=cc`, `s0=dd` instead of the seven expected) and passes on the fix with seven expected lines `disp=aa`, `s0=aa`, `s0=dd`, `s0=cc`, `s0=ff`, `s0=gg`, `s0=dd`, re-printing only on writes to `v.s[0]`, `u1.s[0]`, `u2.s[0]`, and interface reassignment, with no re-print for a repeated same value or a write to `u1.s[1]`; nearby legacy 30/30 (`issue4572` through `issue4558` monitor tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `18e8281e6` (run 51391202616) |
 | 24 | #4573 | 1a13765f7 | Read nested virtual-interface properties | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4573_virtual_interface_nested_property_read_2017`/`issue4573_virtual_interface_nested_property_read_2023` fails on the parent build (both lines print `x,0,` for the unpacked struct members and nested class properties, `st1=x,0, c1=x,0,` and `st2=x,0, c2=x,0,` instead of the expected values) and passes on the fix with `st1=1,1.5,one c1=11,2.5,two`, `st2=3,3.5,three c2=22,4.5,four`, and `nullcx=x` for a null nested class handle; nearby legacy 30/30 (`issue4573` through `issue4559` tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `1a13765f7` (run 51395787590) |
 | 25 | #4574 | 5bc0fe5e4 | Monitor class aggregate properties | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4574_class_aggregate_property_monitor_2017`/`issue4574_class_aggregate_property_monitor_2023` fails on the parent build (both editions abort vvp at `$monitor` registration with `make_value_change: sorry: cannot attach a value-change callback to '(null)'.` and no monitor output instead of the expected lines) and passes on the fix with `disp q='{1, 2} d='{5, 6} st='{a:7, b:8}`, the initial monitor line, and re-prints on queue element write, queue growth, dynamic-array element write, dynamic-array resize, and unpacked-struct member write, with no re-print for a repeated same value; nearby legacy 30/30 (`issue4574` through `issue4560` monitor tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `5bc0fe5e4` (run 51402780740) |
+| 26 | #4575 | 45bbb2f6d | Mark whole struct property assignments changed | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4575_class_struct_property_assignment_monitor_2017`/`issue4575_class_struct_property_assignment_monitor_2023` fails on the parent build (both editions miss the line after `c.st = '{3, 4}` because `vvp_cobject::set_object()` sees the same struct object handle after in-place copy) and passes on the fix with `disp st='{a:1, b:2} q='{1, 2}`, the initial monitor line, a re-print on the whole struct assignment `st='{a:3, b:4} q='{1, 2}`, no re-print for the repeated identical struct assignment, then queue assignment `q='{3, 4}`, struct member write `st='{a:5, b:4}`, and queue element write `q='{5, 4}`; nearby legacy 30/30 (`issue4575` through `issue4561` tests, 2017/2023) and JSON 30/30 (the same fifteen tests, 2017/2023) pass; Fast Linux green on `45bbb2f6d` (run 51408391727) |
 
 ## Skipped
 
@@ -64,3 +65,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4572
 - Fixes #4573
 - Fixes #4574
+- Fixes #4575
