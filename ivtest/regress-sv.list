@@ -7722,6 +7722,8 @@ issue4595_queue_last_lval_and_inc_2017 normal,-g2017,-s,issue4595_queue_last_lva
 issue4595_queue_last_lval_and_inc_2023 normal,-g2023,-s,issue4595_queue_last_lval_and_inc ivltests gold=issue4595_queue_last_lval_and_inc-vvp-stdout.gold
 issue4557_selected_row_order_2017 normal,-g2017,-s,issue4557_selected_row_order ivltests gold=issue4557_selected_row_order-vvp-stdout.gold
 issue4557_selected_row_order_2023 normal,-g2023,-s,issue4557_selected_row_order ivltests gold=issue4557_selected_row_order-vvp-stdout.gold
+issue4594_selected_row_order_edges_2017 normal,-g2017,-s,issue4594_selected_row_order_edges ivltests gold=issue4594_selected_row_order_edges-vvp-stdout.gold
+issue4594_selected_row_order_edges_2023 normal,-g2023,-s,issue4594_selected_row_order_edges ivltests gold=issue4594_selected_row_order_edges-vvp-stdout.gold
 issue908_clockvar_write_2017 CE,-g2017,-s,issue908_clockvar_write ivltests gold=issue908_clockvar_write.gold
 issue908_clockvar_write_2023 CE,-g2023,-s,issue908_clockvar_write ivltests gold=issue908_clockvar_write.gold
 issue4558_aggregate_monitor_2017 normal,-g2017,-s,issue4558_aggregate_monitor ivltests gold=issue4558_aggregate_monitor-vvp-stdout.gold

@@ -2542,33 +2542,58 @@ static NetExpr* elaborate_root_indexed_method_target_expr_(const LineInfo*li,
 			return nullptr;
 		  }
 		  const netranges_t&dims = fixed_type->static_dimensions();
-		  list<long> idx_consts;
-		  bool all_const = true;
+		  bool simple_indices = true;
 		  for (list<index_component_t>::const_iterator it =
 			     base_index.begin(); it != base_index.end(); ++it) {
 			if (it->sel != index_component_t::SEL_BIT
 			    || !it->msb || it->lsb) {
-			      all_const = false;
+			      simple_indices = false;
 			      break;
 			}
-			NetExpr*mux = elab_and_eval(des, scope, it->msb, -1, false);
-			NetEConst*cmux = dynamic_cast<NetEConst*>(mux);
-			long value = 0;
-			if (!cmux || !eval_as_long(value, cmux)) {
-			      delete mux;
-			      all_const = false;
-			      break;
-			}
-			delete mux;
-			idx_consts.push_back(value);
 		  }
-		  if (all_const) {
-			NetExpr*canon = normalize_variable_unpacked(rsig, idx_consts);
+		  if (simple_indices) {
+			list<long> idx_consts;
+			list<NetExpr*> idx_exprs;
+			bool all_const = true;
+			for (list<index_component_t>::const_iterator it =
+				     base_index.begin(); it != base_index.end(); ++it) {
+				NetExpr*mux = elab_and_eval(des, scope, it->msb, -1,
+							    false);
+				if (!mux) {
+					all_const = false;
+					continue;
+				}
+				idx_exprs.push_back(mux);
+				NetEConst*cmux = dynamic_cast<NetEConst*>(mux);
+				long value = 0;
+				if (!cmux || !cmux->value().is_defined()
+				    || !eval_as_long(value, cmux)) {
+					all_const = false;
+					continue;
+				}
+				idx_consts.push_back(value);
+			}
+			NetExpr*canon = 0;
+			if (all_const) {
+				canon = normalize_variable_unpacked(rsig, idx_consts);
+				if (canon) {
+					for (list<NetExpr*>::iterator it = idx_exprs.begin();
+					     it != idx_exprs.end(); ++it)
+					      delete *it;
+				}
+			}
 			if (!canon) {
-			      cerr << li->get_fileline() << ": error: fixed-array"
-				   << " method receiver index is outside the declared"
-				   << " range." << endl;
-			      des->errors += 1;
+				/* A runtime row index, or an x/z or out-of-range
+				 * constant: keep the canonical address expression so
+				 * the target can bounds-check and ignore an invalid
+				 * selected row (IEEE 1800-2023 7.4.5). */
+				canon = normalize_variable_unpacked(
+				      *li, fixed_type, idx_exprs);
+			}
+			if (!canon) {
+			      for (list<NetExpr*>::iterator it = idx_exprs.begin();
+				   it != idx_exprs.end(); ++it)
+				    delete *it;
 			      delete base_expr;
 			      return nullptr;
 			}

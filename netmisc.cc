@@ -1468,19 +1468,21 @@ NetExpr* normalize_variable_unpacked(const LineInfo&loc, const netranges_t&dims,
 	      // Now generate the math to calculate the canonical address.
 	    NetExpr*tmp_scaled = 0;
 	    if (const NetEConst*tmp_const = dynamic_cast<NetEConst*> (tmp)) {
-		    // Special case: the index is constant, so this
-		    // iteration can be replaced with a constant
-		    // expression.
-		  int64_t val = tmp_const->value().as_long();
-		  val -= use_base;
-		  val *= use_stride;
-		    // Very special case: the index is zero, so we can
-		    // skip this iteration
-		  if (val == 0)
-			continue;
-		  tmp_scaled = new NetEConst(verinum(val));
-
-	    } else {
+		    // Special case: a defined constant index can be replaced
+		    // with a constant expression. Keep an x/z index in the
+		    // expression path so it cannot fold to address zero.
+		  if (tmp_const->value().is_defined()) {
+			int64_t val = tmp_const->value().as_long();
+			val -= use_base;
+			val *= use_stride;
+			  // Very special case: the index is zero, so we can
+			  // skip this iteration
+			if (val == 0)
+			      continue;
+			tmp_scaled = new NetEConst(verinum(val));
+		  }
+	    }
+	    if (tmp_scaled == 0) {
 		  tmp_scaled = tmp;
 		  if (use_base != 0)
 			tmp_scaled = make_add_expr(tmp_scaled, -use_base);

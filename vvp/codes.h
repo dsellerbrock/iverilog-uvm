@@ -582,6 +582,7 @@ extern bool of_BOX_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_BOX_VEC4_T(vthread_t thr, vvp_code_t code);
 extern bool of_UARR_ORDER(vthread_t thr, vvp_code_t code);
 extern bool of_UARR_ORDER_SLICE(vthread_t thr, vvp_code_t code);
+extern bool of_UARR_ORDER_SLICE_DYN(vthread_t thr, vvp_code_t code);
 extern bool of_UARR_UNIQUE(vthread_t thr, vvp_code_t code);
 extern bool of_UNBOX_REAL(vthread_t thr, vvp_code_t code);
 extern bool of_UNBOX_STR(vthread_t thr, vvp_code_t code);

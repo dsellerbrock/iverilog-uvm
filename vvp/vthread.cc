@@ -4051,21 +4051,16 @@ bool of_UARR_UNIQUE(vthread_t thr, vvp_code_t cp)
  * the queue helpers; everything else moves vec4 words. The slice form
  * applies the same order to one contiguous selected row.
  */
-bool of_UARR_ORDER_SLICE(vthread_t thr, vvp_code_t cp)
+static void uarr_apply_order_slice_(vthread_t thr, vvp_array_t arr,
+				    uint64_t base, uint64_t count,
+				    unsigned mode)
 {
-      vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order/slice");
-      if (!arr) return true;
-      uint64_t packed = ((uint64_t)cp->bit_idx[1] << 32)
-	    | (uint64_t)cp->bit_idx[0];
-      unsigned mode = (unsigned)(packed & 0xf);
       unsigned op = mode & 3;
       bool signed_cmp = (mode & 4) != 0;
-      uint64_t base = packed >> 34;
-      uint64_t count = (packed >> 4) & 0x3fffffffULL;
       uint64_t total = arr->get_size();
-      if (base >= total || count == 0) return true;
+      if (base >= total || count == 0) return;
       if (count > total - base) count = total - base;
-      if (count < 2) return true;
+      if (count < 2) return;
       std::vector<vvp_vector4_t> words((size_t)count);
       for (uint64_t i = 0 ; i < count ; i += 1)
 	    words[(size_t)i] = arr->get_word((unsigned)(base + i));
@@ -4092,6 +4087,36 @@ bool of_UARR_ORDER_SLICE(vthread_t thr, vvp_code_t cp)
       }
       for (uint64_t i = 0 ; i < count ; i += 1)
 	    arr->set_word((unsigned)(base + i), 0, words[(size_t)i]);
+}
+
+bool of_UARR_ORDER_SLICE(vthread_t thr, vvp_code_t cp)
+{
+      vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order/slice");
+      if (!arr) return true;
+      uint64_t packed = ((uint64_t)cp->bit_idx[1] << 32)
+	    | (uint64_t)cp->bit_idx[0];
+      unsigned mode = (unsigned)(packed & 0xf);
+      uint64_t base = packed >> 34;
+      uint64_t count = (packed >> 4) & 0x3fffffffULL;
+      uarr_apply_order_slice_(thr, arr, base, count, mode);
+      return true;
+}
+
+bool of_UARR_ORDER_SLICE_DYN(vthread_t thr, vvp_code_t cp)
+{
+      vvp_vector4_t base_vec = thr->pop_vec4();
+      vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order/slice/dyn");
+      if (!arr) return true;
+      uint64_t packed = ((uint64_t)cp->bit_idx[1] << 32)
+	    | (uint64_t)cp->bit_idx[0];
+      unsigned mode = (unsigned)(packed & 0xf);
+      uint64_t count = (packed >> 4) & 0x3fffffffULL;
+      int64_t base_signed = 0;
+      if (!vector4_to_value(base_vec, base_signed, true, true))
+	    return true;
+      if (base_signed < 0) return true;
+      uarr_apply_order_slice_(thr, arr, (uint64_t)base_signed, count,
+			      mode);
       return true;
 }
 
