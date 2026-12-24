@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4595_queue_last_lval_and_inc.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4595_queue_last_lval_and_inc"],
+  "gold": "issue4595_queue_last_lval_and_inc"
+}

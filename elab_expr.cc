@@ -20219,7 +20219,32 @@ NetExpr* PEIdent::elaborate_expr_class_field_(Design*des, NetScope*scope,
 			if (!canon_index)
 			      return nullptr;
 		  }
-		  } else if (dynamic_cast<const netarray_t*>(tmp_type)
+		  } else if (const netqueue_t*queue =
+			       dynamic_cast<const netqueue_t*>(tmp_type)) {
+			if (comp.index.size() == 1
+			    && comp.index.front().sel == index_component_t::SEL_BIT_LAST
+			    && !queue->assoc_compat()) {
+			      NetExpr*base_expr = nullptr;
+			      if (!sr.path_head.empty()
+				  && !sr.path_head.back().index.empty()) {
+				    ivl_type_t base_type = nullptr;
+				    base_expr = elaborate_root_indexed_class_base_expr_(
+					  this, des, scope, sr.net,
+					  sr.path_head.back().index, base_type);
+				    if (!base_expr)
+					  return nullptr;
+			      } else {
+				    base_expr = new NetESignal(sr.net);
+				    base_expr->set_line(*this);
+			      }
+			      NetEProperty*whole =
+				    new NetEProperty(base_expr, pidx, nullptr);
+			      whole->set_line(*this);
+			      return make_last_queue_element_expr_(*this, whole,
+								   queue);
+			    }
+		  }
+		  if (dynamic_cast<const netarray_t*>(tmp_type)
 			     && !dynamic_cast<const netparray_t*>(tmp_type)) {
 			const index_component_t&idx_comp = comp.index.front();
 			if (idx_comp.sel == index_component_t::SEL_BIT_LAST) {
