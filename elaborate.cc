@@ -39123,12 +39123,19 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 	      scope->clocking_decl_event_pform_terms(cb_idx);
 	if (!pterms || pterms->empty()) continue;
 	std::vector<clocking_event_term_t> terms;
+	bool complete = true;
 	for (PEEvent*pe : *pterms) {
-	      if (!pe || !pe->expr()) continue;
+	      if (!pe || !pe->expr()) {
+		    complete = false;
+		    continue;
+	      }
 	      prepared_event_leaf_t leaf;
 	      unsigned prepare_errors_before = des->errors;
 	      prepare_event_leaf_(des, scope, *pe, pe, leaf);
-	      if (des->errors != prepare_errors_before) break;
+	      if (des->errors != prepare_errors_before) {
+		    complete = false;
+		    break;
+	      }
 	      clocking_event_term_t term;
 	      term.edge = 0;
 	      term.named = false;
@@ -39142,8 +39149,10 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		       || pe->type() == PEEvent::POSITIVE)
 		    term.edge = 3;
 	      if (leaf.named_event) {
-		    if (!leaf.named_event->is_declared_event())
+		    if (!leaf.named_event->is_declared_event()) {
+			  complete = false;
 			  continue;
+		    }
 		    term.named = true;
 		    term.expr = new NetEEvent(leaf.named_event);
 		    term.expr->set_line(*pe);
@@ -39152,6 +39161,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		    term.expr = leaf.expr.release();
 		    term.expr->set_line(*pe);
 	      } else {
+		    complete = false;
 		    continue;
 	      }
 	      if (PExpr*cond = pe->condition()) {
@@ -39164,6 +39174,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 				     << "expression." << endl;
 				des->errors += 1;
 			  }
+			  complete = false;
 			  delete term.expr;
 			  break;
 		    }
@@ -39172,6 +39183,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 				<< "event guard expression has zero width."
 				<< endl;
 			  des->errors += 1;
+			  complete = false;
 			  delete guard;
 			  delete term.expr;
 			  break;
@@ -39181,7 +39193,16 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 	      }
 	      terms.push_back(term);
 	}
-	scope->set_clocking_event_terms(cb_idx, &terms);
+	if (complete) {
+	      scope->set_clocking_event_terms(cb_idx, &terms);
+	} else {
+	      for (clocking_event_term_t&term : terms) {
+		    delete term.expr;
+		    delete term.guard;
+	      }
+	      std::vector<clocking_event_term_t> none;
+	      scope->set_clocking_event_terms(cb_idx, &none);
+	}
       }
 }
 

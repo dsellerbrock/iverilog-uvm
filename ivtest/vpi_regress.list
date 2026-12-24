@@ -500,3 +500,5 @@ issue4549_vpi_expect_2017 normal,-g2017,-s,top issue4549_vpi_expect.c issue4549_
 issue4549_vpi_expect_2023 normal,-g2023,-s,top issue4549_vpi_expect.c issue4549_vpi_expect_2023.gold
 issue4550_source_graph_2017 normal,-g2017,-s,top issue4550_source_graph.c issue4550_source_graph_2017.gold
 issue4550_source_graph_2023 normal,-g2023,-s,top issue4550_source_graph.c issue4550_source_graph_2023.gold
+issue4579_clocking_event_2017 normal,-g2017,-s,issue4579_clocking_event issue4579_clocking_event.c issue4579_clocking_event_2017.gold
+issue4579_clocking_event_2023 normal,-g2023,-s,issue4579_clocking_event issue4579_clocking_event.c issue4579_clocking_event_2023.gold

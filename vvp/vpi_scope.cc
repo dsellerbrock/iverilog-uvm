@@ -2464,21 +2464,50 @@ void compile_clocking_decl(char*label, int named, char*name)
       delete[] name;
 }
 
-void compile_clocking_event(char*parent_label, char*condition_label)
-{
-      vpiHandle parent = compile_vpi_symbol_lookup(parent_label);
-      vpiHandle condition = compile_vpi_symbol_lookup(condition_label);
-      __vpiClockingBlock*block = dynamic_cast<__vpiClockingBlock*>(parent);
-      if (!block || !condition || block->clocking_event()) {
-	    fprintf(stderr, "%s:%u: vvp: invalid clocking event record for %s\n",
-		    yypath, yyline, parent_label ? parent_label : "");
-	    compile_errors += 1;
-      } else {
-	    block->set_clocking_event(new __vpiClockingEvent(
-		  block, block->owning_scope(), condition));
+struct clocking_event_resolv_s : public resolv_list_s {
+      clocking_event_resolv_s(char*lab, __vpiClockingBlock*block,
+			      unsigned argc, vpiHandle*argv)
+      : resolv_list_s(lab), block_(block), argc_(argc), argv_(argv) { }
+      ~clocking_event_resolv_s() override { free(argv_); }
+      bool resolve(bool mes) override
+      {
+	    if (!block_ || block_->clocking_event())
+		  return finish_invalid_(mes);
+	    if (argc_ != 1) {
+		  if (!mes) return false;
+		  return finish_invalid_(true);
+	    }
+	    vpiHandle condition = argv_ && argv_[0] ? argv_[0] : nullptr;
+	    if (!condition) {
+		  if (!mes) return false;
+		  return finish_invalid_(true);
+	    }
+	    block_->set_clocking_event(new __vpiClockingEvent(
+		  block_, block_->owning_scope(), condition));
+	    return true;
       }
+    private:
+      bool finish_invalid_(bool mes)
+      {
+	    if (!mes) return false;
+	    fprintf(stderr, "%s:%u: vvp: invalid clocking event record for %s\n",
+		    yypath, yyline, label());
+	    compile_errors += 1;
+	    return true;
+      }
+      __vpiClockingBlock*block_;
+      unsigned argc_;
+      vpiHandle*argv_;
+};
+
+void compile_clocking_event(char*parent_label, unsigned argc, vpiHandle*argv)
+{
+      vpiHandle parent = parent_label
+	    ? compile_vpi_symbol_lookup(parent_label) : 0;
+      __vpiClockingBlock*block = dynamic_cast<__vpiClockingBlock*>(parent);
+      char*label = strdup(parent_label ? parent_label : "");
       free(parent_label);
-      free(condition_label);
+      resolv_submit(new clocking_event_resolv_s(label, block, argc, argv));
 }
 
 void compile_clocking_props(int input_edge, int output_edge)
