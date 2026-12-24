@@ -8,6 +8,15 @@ static int named_expect_roots;
 static int begin_roots;
 static int named_begin_expect_roots;
 static int folded_if_actions;
+static int folded_else_actions;
+static int repeat_actions;
+static vpiHandle dead_if_action;
+static vpiHandle dead_else_action;
+static vpiHandle repeat_action;
+static unsigned dead_if_hits;
+static unsigned dead_else_hits;
+static unsigned repeat_hits;
+static s_vpi_time callback_time = {vpiSimTime, 0, 0, 0.0};
 
 static void fail(const char *where, const char *message)
 {
@@ -50,6 +59,8 @@ static void check_expect(vpiHandle expect, const char *where,
       }
 }
 
+static PLI_INT32 on_action(p_cb_data cb);
+
 static PLI_INT32 inspect(p_cb_data cb)
 {
       vpiHandle top = vpi_handle_by_name((PLI_BYTE8 *)"top", 0);
@@ -77,6 +88,28 @@ static PLI_INT32 inspect(p_cb_data cb)
                         named_expect_roots += 1;
                         check_expect(root, "always label", "lbl5",
                                      vpiSysTaskCall);
+                  } else if (name && strcmp(name, "lbl6") == 0) {
+                        named_expect_roots += 1;
+                        check_expect(root, "folded failing if action", "lbl6",
+                                     vpiIf);
+                        dead_if_action = vpi_handle(vpiStmt, root);
+                  } else if (name && strcmp(name, "lbl7") == 0) {
+                        vpiHandle otherwise = vpi_handle(vpiElseStmt, root);
+                        named_expect_roots += 1;
+                        check_expect(root, "folded else action", "lbl7",
+                                     vpiNullStmt);
+                        if (!otherwise || vpi_get(vpiType, otherwise) != vpiIf)
+                              fail("expect", "folded else action is missing");
+                        else {
+                              folded_else_actions += 1;
+                              dead_else_action = otherwise;
+                        }
+                  } else if (name && strcmp(name, "lbl8") == 0) {
+                        named_expect_roots += 1;
+                        check_expect(root, "repeat zero action", "lbl8",
+                                     vpiRepeat);
+                        repeat_action = vpi_handle(vpiStmt, root);
+                        if (repeat_action) repeat_actions += 1;
                   } else if (name && name[0]) {
                         fail("expect", "unexpected expect label");
                   } else if (expect_action_type(root) == vpiNullStmt) {
@@ -113,16 +146,52 @@ static PLI_INT32 inspect(p_cb_data cb)
             }
       }
 
-      if (process_count != 9)
+      if (process_count != 12)
             fail("process", "wrong source process count");
-      if (expect_roots != 4 || named_expect_roots != 2)
+      if (expect_roots != 7 || named_expect_roots != 5)
             fail("expect", "wrong direct expect process count");
       if (begin_roots != 3 || named_begin_expect_roots != 1)
             fail("begin", "wrong source begin process count");
       if (folded_if_actions != 1)
             fail("folded if action", "missing preserved conditional action");
-      if (!failed)
+      if (folded_else_actions != 1)
+            fail("folded else action", "missing preserved else action");
+      if (repeat_actions != 1)
+            fail("repeat action", "missing preserved repeat action");
+      if (!failed) {
+            s_cb_data data = {0};
+            vpiHandle handles[] = {dead_if_action, dead_else_action,
+                                   repeat_action};
+            data.reason = cbStmt;
+            data.time = &callback_time;
+            data.cb_rtn = on_action;
+            for (unsigned i = 0; i < sizeof handles / sizeof handles[0]; ++i) {
+                  data.obj = handles[i];
+                  if (!data.obj || !vpi_register_cb(&data))
+                        fail("cbStmt", "registration failed");
+            }
             vpi_printf("issue4549 VPI PASSED\n");
+      }
+      return 0;
+}
+
+static PLI_INT32 on_action(p_cb_data cb)
+{
+      if (cb->obj == dead_if_action) dead_if_hits += 1;
+      else if (cb->obj == dead_else_action) dead_else_hits += 1;
+      else if (cb->obj == repeat_action) repeat_hits += 1;
+      return 0;
+}
+
+static PLI_INT32 finish(p_cb_data cb)
+{
+      (void)cb;
+      if (dead_if_hits != 0)
+            fail("cbStmt", "unrun folded if pass action fired");
+      if (dead_else_hits != 0)
+            fail("cbStmt", "unrun folded else action fired");
+      if (repeat_hits != 1)
+            fail("cbStmt", "repeat zero action did not execute once");
       return 0;
 }
 
@@ -131,6 +200,9 @@ static void register_probe(void)
       s_cb_data cb = {0};
       cb.reason = cbStartOfSimulation;
       cb.cb_rtn = inspect;
+      vpi_register_cb(&cb);
+      cb.reason = cbEndOfSimulation;
+      cb.cb_rtn = finish;
       vpi_register_cb(&cb);
 }
 

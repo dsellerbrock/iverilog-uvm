@@ -40703,6 +40703,8 @@ static PBlock* sva_finish_expect_(const struct vlltype&loc, unsigned inst,
 		  noop->preserve_expect_action();
 	    if (auto*condit = dynamic_cast<PCondit*>(action))
 		  condit->preserve_expect_action();
+	    if (auto*repeat = dynamic_cast<PRepeat*>(action))
+		  repeat->preserve_expect_action();
       }
 
       Statement*pass = sva_action_guard_(loc, SVA_SPACE_EXPECT, inst,

@@ -36483,13 +36483,15 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 	// iteration counts.
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
 	    long val = ce->value().as_long();
-	    if (val <= 0) {
-		  delete expr;
-		  delete stat;
-		  return new NetBlock(NetBlock::SEQU, 0);
-	    } else if (val == 1) {
-		  delete expr;
-		  return stat;
+	    if (!preserve_expect_action_) {
+		  if (val <= 0) {
+			delete expr;
+			delete stat;
+			return new NetBlock(NetBlock::SEQU, 0);
+		  } else if (val == 1) {
+			delete expr;
+			return stat;
+		  }
 	    }
       }
 

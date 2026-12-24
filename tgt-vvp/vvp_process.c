@@ -3249,7 +3249,11 @@ static int show_stmt_condit(ivl_statement_t net, ivl_scope_t sscope)
 {
       if (ivl_stmt_if_is_folded(net)) {
 	    ivl_statement_t arm = folded_if_arm_(net);
-	    return arm ? show_statement(arm, sscope) : 0;
+	    if (!arm) {
+		  fputs("    %noop;\n", vvp_out);
+		  return 0;
+	    }
+	    return show_statement(arm, sscope);
       }
 
       int rc = 0;

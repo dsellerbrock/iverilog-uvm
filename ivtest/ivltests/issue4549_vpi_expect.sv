@@ -13,6 +13,9 @@ module top;
   initial begin
     expect (@(posedge clk) 1'b1) if (0) $display("dead");
   end
+  initial lbl6: expect (@(posedge clk) 1'b0) if (0) $display("dead_if");
+  initial lbl7: expect (@(posedge clk) 1'b1) ; else if (0) $display("dead_else");
+  initial lbl8: expect (@(posedge clk) 1'b1) repeat (0) $display("dead_repeat");
 
   initial #30 $finish(0);
 endmodule
