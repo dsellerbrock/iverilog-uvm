@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4593_modport_clocking_drive.sv:53: $finish called at 96 (1s)

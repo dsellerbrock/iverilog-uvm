@@ -5425,13 +5425,15 @@ bool rewrite_class_clocking_member_path(const PEIdent*ident,
 			      PEIdent reduced_ident(ident->path().package, reduced,
 						    ident->lexical_pos());
 			      reduced_ident.set_line(*ident);
+			      if (ident->is_clocking_drive_lval())
+				    reduced_ident.mark_clocking_drive_lval();
 			      symbol_search_results reduced_sr = sr;
 			      pform_name_t::iterator tail_it = reduced_sr.path_tail.begin();
 			      advance(tail_it, offset);
 			      reduced_sr.path_tail.erase(tail_it);
 			      return rewrite_class_clocking_member_path(&reduced_ident,
 				    reduced_sr, rewritten, as_lvalue, input_write,
-				    clocking_access);
+				    clocking_access, output_read);
 			}
 		  }
 
@@ -5463,6 +5465,16 @@ bool rewrite_class_clocking_member_path(const PEIdent*ident,
 			if (dir_it != clocking->directions.end())
 			      dir = dir_it->second;
 
+			if (as_lvalue && !ident->is_clocking_drive_lval()
+			    && (dir == static_cast<int>(NetNet::POUTPUT)
+				|| dir == static_cast<int>(NetNet::PINOUT))) {
+			      cerr << ident->get_fileline() << ": error: "
+				   << "clocking-block output `"
+				   << clocking_comp.name << "." << next->name
+				   << "' may only be written using synchronous drive "
+				   << "syntax (IEEE 1800-2017 14.16)." << endl;
+			      if (input_write) *input_write = true;
+			}
 			if (as_lvalue && dir == static_cast<int>(NetNet::PINPUT)) {
 			      cerr << ident->get_fileline() << ": error: "
 				   << "clocking-block input `"

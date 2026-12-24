@@ -18222,12 +18222,25 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 		       clockvar and must retain its buffered/NBA semantics. */
 		  const netclass_t*walk = class_type;
 		  bool chain_ok = true;
+		  size_t skipped_modports = 0;
 		  for (pform_name_t::const_iterator it = csr.path_tail.begin()
 			     ; it != csr.path_tail.end() && chain_ok ; ++it) {
 			if (walk->is_interface()) {
 			      if (!it->index.empty()) {
 				    chain_ok = false;
 				    break;
+			      }
+			      if (walk->property_idx_from_name(it->name) < 0) {
+				    const PModport*view =
+					  interface_modport_view(walk, it->name);
+				    pform_name_t::const_iterator next = it;
+				    ++next;
+				    if (view && next != csr.path_tail.end()
+					&& next->index.empty()
+					&& view->clocking_ports.count(next->name)) {
+					  ++skipped_modports;
+					  continue;
+				    }
 			      }
 			      const netclass_t::clocking_block_t*candidate =
 				    walk->find_clocking_block(it->name);
@@ -18306,7 +18319,8 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 			      }
 			      pform_name_t suffix(sel_c, csr.path_tail.cend());
 			      pform_name_t receiver_path = path;
-			      for (size_t idx = 0; idx < suffix.size() + 2; ++idx)
+			      for (size_t idx = 0;
+				   idx < suffix.size() + 2 + skipped_modports; ++idx)
 				    receiver_path.pop_back();
 			      PEIdent receiver_id(receiver_path, lid->lexical_pos());
 			      receiver_id.set_line(loc);
@@ -31013,6 +31027,35 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr())) {
 	    if (event->type() == PEEvent::ANYEDGE && !event->condition()) {
+		    /* A modport-qualified clocking-block event (vif.mp.cb)
+		     * reaches prepare_event_leaf_ for intra-assignment
+		     * controls. Resolve it before the speculative class-event
+		     * prefix elaboration, which would treat the modport name
+		     * as a missing class property. */
+		  unsigned errors_before_pre = des->errors;
+		  symbol_search_results pre_sr;
+		  symbol_search(&loc, des, scope, id->path(),
+				id->lexical_pos(), &pre_sr);
+		  if (des->errors != errors_before_pre) {
+			res.elaborated = true;
+			return;
+		  }
+		  const netclass_t*pre_type =
+			dynamic_cast<const netclass_t*>(pre_sr.type);
+		  if (pre_type && pre_type->is_interface()
+		      && pre_sr.path_tail.size() >= 2) {
+			    size_t pre_components = 0;
+			    if (resolve_interface_clocking_block_from_search_(
+				      id, des, scope, &loc, pre_sr,
+				      pre_components)) {
+				  res.preserve_pform = true;
+				  return;
+			    }
+			    if (des->errors != errors_before_pre) {
+				  res.elaborated = true;
+				  return;
+			    }
+		  }
 		  unsigned errors_before = des->errors;
 		  unsigned slot = 0;
 		  if (NetExpr*obj = elaborate_class_event_target_(
@@ -34175,22 +34218,49 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
           && expr_[0]->type() == PEEvent::ANYEDGE
           && expr_[0]->expr()) {
 	    if (const PEIdent*id = dynamic_cast<const PEIdent*>(expr_[0]->expr())) {
-		  unsigned slot = 0;
-		  const unsigned errors_before_class_event = des->errors;
-		  if (NetExpr*obj = elaborate_class_event_target_(des, scope,
-					*this, id->path(), id->lexical_pos(), slot)) {
-			NetProc*body = 0;
-			if (statement_) {
-			      body = statement_->elaborate(des, scope);
-			      if (body == 0) { delete obj; return 0; }
+		  /* An interface clocking event, including a modport-qualified
+		   * one (vif.mp.cb), is handled by the clocking-event path in
+		   * elaborate_st. Do not let the class-event probe treat a
+		   * modport name as a missing interface property. */
+		  bool vif_clocking_event = false;
+		  if (id->path().size() >= 2) {
+			unsigned errors_before_clocking = des->errors;
+			symbol_search_results clocking_sr;
+			symbol_search(id, des, scope, id->path(), id->lexical_pos(),
+				      &clocking_sr);
+			if (des->errors != errors_before_clocking)
+			      return nullptr;
+			const netclass_t*clocking_type =
+			      dynamic_cast<const netclass_t*>(clocking_sr.type);
+			if (clocking_type && clocking_type->is_interface()
+			    && clocking_sr.net && !clocking_sr.path_tail.empty()) {
+			      size_t clocking_components = 0;
+			      if (resolve_interface_clocking_block_from_search_(
+					id, des, scope, this, clocking_sr,
+					clocking_components))
+				    vif_clocking_event = true;
+			      if (des->errors != errors_before_clocking)
+				    return nullptr;
 			}
-			NetEvWaitObj*wa = new NetEvWaitObj(obj, slot);
-			wa->set_line(*this);
-			wa->set_statement(body);
-			return wa;
 		  }
-		  if (des->errors != errors_before_class_event)
-			return nullptr;
+		  if (!vif_clocking_event) {
+			unsigned slot = 0;
+			const unsigned errors_before_class_event = des->errors;
+			if (NetExpr*obj = elaborate_class_event_target_(des, scope,
+					      *this, id->path(), id->lexical_pos(), slot)) {
+			      NetProc*body = 0;
+			      if (statement_) {
+				    body = statement_->elaborate(des, scope);
+				    if (body == 0) { delete obj; return 0; }
+			      }
+			      NetEvWaitObj*wa = new NetEvWaitObj(obj, slot);
+			      wa->set_line(*this);
+			      wa->set_statement(body);
+			      return wa;
+			}
+			if (des->errors != errors_before_class_event)
+			      return nullptr;
+		  }
 	    }
       }
 
