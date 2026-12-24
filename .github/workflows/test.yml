@@ -36,7 +36,10 @@ jobs:
           - { suite: frontend, name: '🍏 macOS (UVM front-end)' }
     runs-on: macos-15-intel
     name: ${{ matrix.name }}
-    timeout-minutes: 240
+    # Homebrew builds z3 and its Python dependency from source on this
+    # Tier 3 runner, which can delay the regression step by more than an
+    # hour. Keep enough time for the full suites after that install.
+    timeout-minutes: 360
     steps:
 
     - uses: actions/checkout@v4
