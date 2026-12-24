@@ -2438,6 +2438,15 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
       {
 	    if (index_) return {};
 	    vvp_object_t obj = resolve_container_();
+	    if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+		  const class_type*defn = vif->get_defn();
+		  if (!defn) return {};
+		  const size_t prop = prop_path_.back();
+		  const std::vector<std::pair<int,int> >&dims =
+			defn->property_dimensions(prop);
+		  if (dims.empty()) return {};
+		  return format_vinterface_fixed_string_(vif, prop, dims, 0, 0);
+	    }
 	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
 	    if (!cobj) return {};
 	    const class_type*defn = cobj->get_defn();
@@ -2476,6 +2485,31 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
     private:
       std::vector<size_t> prop_path_;
+
+      std::string format_vinterface_fixed_string_(vvp_vinterface*vif, size_t pid,
+				    const std::vector<std::pair<int,int> >&dims,
+				    size_t dim, uint64_t leaf) const
+      {
+	    if (dim == dims.size()) {
+		  std::string out;
+		  append_quoted_string_(out, vif->get_string(pid, leaf));
+		  return out;
+	    }
+	    const int64_t left = dims[dim].first;
+	    const int64_t right = dims[dim].second;
+	    const int64_t low = std::min(left, right);
+	    const uint64_t count = std::max(left, right) - low + 1;
+	    const int step = left <= right ? 1 : -1;
+	    std::string out = "'{";
+	    for (int64_t idx = left;; idx += step) {
+		  if (idx != left) out += ", ";
+		  out += format_vinterface_fixed_string_(vif, pid, dims, dim + 1,
+				    leaf * count + (idx - low));
+		  if (idx == right) break;
+	    }
+	    out += "}";
+	    return out;
+      }
 
       /* Walk every hop but the last as an intermediate object-typed
          property, landing on whatever object owns the leaf string
@@ -2658,6 +2692,15 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
       {
 	    if (index_) return {};
 	    vvp_object_t obj = resolve_container_();
+	    if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+		  const class_type*defn = vif->get_defn();
+		  if (!defn) return {};
+		  const size_t prop = prop_path_.back();
+		  const std::vector<std::pair<int,int> >&dims =
+			defn->property_dimensions(prop);
+		  if (dims.empty()) return {};
+		  return format_vinterface_fixed_real_(vif, prop, dims, 0, 0);
+	    }
 	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
 	    if (!cobj) return {};
 	    const class_type*defn = cobj->get_defn();
@@ -2694,6 +2737,31 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
 
     private:
       std::vector<size_t> prop_path_;
+
+      std::string format_vinterface_fixed_real_(vvp_vinterface*vif, size_t pid,
+				  const std::vector<std::pair<int,int> >&dims,
+				  size_t dim, uint64_t leaf) const
+      {
+	    if (dim == dims.size()) {
+		  char b[64];
+		  snprintf(b, sizeof b, "%g", vif->get_real(pid, leaf));
+		  return b;
+	    }
+	    const int64_t left = dims[dim].first;
+	    const int64_t right = dims[dim].second;
+	    const int64_t low = std::min(left, right);
+	    const uint64_t count = std::max(left, right) - low + 1;
+	    const int step = left <= right ? 1 : -1;
+	    std::string out = "'{";
+	    for (int64_t idx = left;; idx += step) {
+		  if (idx != left) out += ", ";
+		  out += format_vinterface_fixed_real_(vif, pid, dims, dim + 1,
+				  leaf * count + (idx - low));
+		  if (idx == right) break;
+	    }
+	    out += "}";
+	    return out;
+      }
 
       /* Walk every hop but the last as an intermediate object-typed
          property, landing on whatever object owns the leaf string

@@ -1,0 +1,1 @@
+`include "ivltests/issue4578_virtual_interface_real_string_array_value.sv"

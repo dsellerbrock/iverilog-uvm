@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4578_virtual_interface_real_string_array_value.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4578_virtual_interface_real_string_array_value"
+  ],
+  "gold": "issue4578_virtual_interface_real_string_array_value"
+}
