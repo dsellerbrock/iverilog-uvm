@@ -18723,8 +18723,10 @@ static bool clocking_output_lval_target_(Design*des, NetScope*scope,
       const PEIdent*lid = dynamic_cast<const PEIdent*>(lval);
       if (!lid) return false;
       bool handled = false;
+      bool old_quiet = symbol_search_quiet_mode(true);
       elaborate_clocking_output_drive_(des, scope, lid, nullptr, loc,
 					 handled, true);
+      symbol_search_quiet_mode(old_quiet);
       return handled;
 }
 
