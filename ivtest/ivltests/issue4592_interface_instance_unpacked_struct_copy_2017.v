@@ -1,0 +1,1 @@
+`include "ivltests/issue4592_interface_instance_unpacked_struct_copy.sv"

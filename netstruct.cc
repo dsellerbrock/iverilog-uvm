@@ -246,13 +246,25 @@ ivl_variable_type_t netstruct_t::base_type() const
 
 bool netstruct_t::test_compatibility(ivl_type_t that) const
 {
+      if (!packed_)
+	    return test_equivalence(that);
+
       return packed_type_compatible(that);
 }
 
 bool netstruct_t::test_equivalence(ivl_type_t that) const
 {
-      if (!packed_)
-	    return this == that;
+      if (!packed_) {
+	    if (this == that)
+		  return true;
+	    const netstruct_t*other = dynamic_cast<const netstruct_t*>(that);
+	    if (!other || other->packed())
+		  return false;
+	    if (!definition_ || !other->definition_)
+		  return false;
+	    return definition_ == other->definition_
+		  && owner_identity_ == other->owner_identity_;
+      }
 
       return packed_types_equivalent(this, that);
 }

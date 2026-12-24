@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4592_interface_instance_unpacked_struct_copy.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4592_interface_instance_unpacked_struct_copy"],
+  "gold": "issue4592_interface_instance_unpacked_struct_copy"
+}
