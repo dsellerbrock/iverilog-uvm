@@ -1,0 +1,1 @@
+`include "ivltests/issue4590_fixed_struct_array_pattern_assignment.sv"
