@@ -6573,7 +6573,35 @@ static bool randomize_cobject_(randomize_graph_session_t&session,
 	      // them). Pre-fill them here; a constrained solve may subsequently
 	      // replace the tentative value/mark with its authoritative model.
 	    if (rand_prop_is_container_(defn, pid)) {
-		  if (!bt.empty() && (bt[0] == 'D' || bt[0] == 'Q')) {
+		  if (!bt.empty() && (bt[0] == 'D' || bt[0] == 'Q')
+		      && bt.size() > 1 && (bt[1] == 'r' || bt[1] == 'f')) {
+			vvp_object_t object;
+			cobj->get_object(pid, object, 0);
+			vvp_darray_real*darray = object.peek<vvp_darray_real>();
+			vvp_queue_real*queue = object.peek<vvp_queue_real>();
+			if (darray || queue) {
+			      const double max_real = std::numeric_limits<double>::max();
+			      size_t count = darray ? darray->get_size()
+					    : queue->get_size();
+			      bool all_active = sel && pid < sel->size()
+				    && (*sel)[pid];
+			      for (size_t position = 0;
+				   position < count; position += 1) {
+				    if (!all_active
+					&& !cobj->rand_mode(pid, position))
+					  continue;
+				    double unit = randomize_rand_real_(next_random);
+				    double value = (2.0 * unit - 1.0) * max_real;
+				    if (bt[1] == 'f') value = (double)(float)value;
+				    if (darray)
+					  darray->set_word((unsigned)position, value);
+				    else
+					  queue->set_word((unsigned)position, value);
+			      }
+			      if (defn->property_is_static(pid))
+				    defn->static_randomize_transaction_mark_dirty(pid, 0);
+			}
+		  } else if (!bt.empty() && (bt[0] == 'D' || bt[0] == 'Q')) {
 			vvp_object_t object;
 			cobj->get_object(pid, object, 0);
 			if (vvp_darray*array = object.peek<vvp_darray>()) {
