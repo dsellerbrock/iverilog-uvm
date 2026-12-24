@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **46 of 50 verified**.
+Progress: **47 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -55,9 +55,12 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 43 | #4594 | 4c00e22f4 | Handle invalid and runtime selected-row ordering indices | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4594_selected_row_order_edges_2017`/`issue4594_selected_row_order_edges_2023` fails on the parent build (13 elaboration errors: variable row indices are rejected for all ordering methods and out-of-range constant row indices are compile errors) and passes on the fix with rows of three, negative and unsigned elements, a non-zero lower bound, x/z and out-of-range constant/variable row no-ops, and runtime row indices for sort/rsort/reverse/shuffle, while sibling rows stay unchanged; nearby legacy and JSON `issue4557_selected_row_order_2017`/`2023` and the new tests pass 4/4 each; Fast Linux green on `4c00e22f4` (run 51535506016) |
 | 44 | #4593 | 8fe372d55 | Reject illegal modport clocking writes and resolve modport cycle drives | verified: extended paired -g2017/-g2023 legacy and JSON CE regression `issue908_clockvar_write_2017`/`issue908_clockvar_write_2023` now rejects modport writes, force/assign, task output arguments, assignment expressions, and increments on virtual-interface output clockvars with 13 expected errors, and new paired legacy and JSON runtime regression `issue4593_modport_clocking_drive_2017`/`issue4593_modport_clocking_drive_2023` passes direct and modport `<= v` and `<= ##2 v` timing with `PASSED`; nearby legacy 8/8 and JSON 8/8 plus JSON 7/7 modport/lvalue tests pass; Fast Linux green on `8fe372d55` (run 51541262321) |
 | 45 | #4582 | 899db349b | Preserve folded expect actions and avoid spurious callbacks | verified: extended paired -g2017/-g2023 VPI JSON regression `issue4549_vpi_expect_2017`/`issue4549_vpi_expect_2023` checks failing folded `if` and `else` pass actions keep their `vpiIf` handles without firing `cbStmt`, and `repeat (0)` keeps a non-null `vpiRepeat` handle and fires `cbStmt` once; nearby JSON `issue3901_vpi_expect_2017`/`issue3901_vpi_expect_2023` pass 4/4 total; Fast Linux green on `899db349b` (run 51545752223) |
-| 46 | #4581 | 9f17145c4 | Restore nested, eventually, strong-until and named-operand source graphs | verified: extended paired -g2017/-g2023 VPI legacy and JSON regression `issue4550_source_graph_2017`/`issue4550_source_graph_2023` checks nested `|->`/`|=>` keep their implication operators, `s_eventually` yields strong `vpiEventuallyOp`, `vpiOpStrong` distinguishes `s_until`/`s_until_with` from `until`/`until_with`, property-level `#-#` keeps both property operands, and named property arguments substitute actual operands in plain and tree chains; nearby VPI legacy/JSON `issue3903_source_delay_2017`/`issue3903_source_delay_2023` pass; Fast Linux green on `9f17145c4` (run 51553245458) |
+| 46 | #4581 (items 1-5,7) | 9f17145c4 | Restore nested, eventually, strong-until and named-operand source graphs | verified: extended paired -g2017/-g2023 VPI legacy and JSON regression `issue4550_source_graph_2017`/`issue4550_source_graph_2023` checks nested `|->`/`|=>` keep their implication operators, `s_eventually` yields strong `vpiEventuallyOp`, `vpiOpStrong` distinguishes `s_until`/`s_until_with` from `until`/`until_with`, property-level `#-#` keeps both property operands, and named property arguments substitute actual operands in plain and tree chains; nearby VPI legacy/JSON `issue3903_source_delay_2017`/`issue3903_source_delay_2023` pass; item 6 remains open (parameter-valued bounded cycle-delay composition still hits the unsupported sorry, and Boolean source operands remain `vpiConstant`); Fast Linux green on `9f17145c4` (run 51553245458) |
+| 47 | #3536 (unconstrained containers) | 7d2d7aad1 | Support unconstrained rand real dynamic arrays and queues | verified: new -g2023 legacy and JSON regression `issue3536_dynamic_real_2023` fails on the parent build with four "this rand real/shortreal shape is not currently supported in IEEE 1800-2023 mode" sorry diagnostics for rand real/shortreal dynamic arrays and queues, and passes on the fix with stable container sizes, finite random draws, seeded replay parity, and element `rand_mode(0)` preservation; nearby legacy 16/16 and JSON 17/17 real-constraint/randomization tests pass; constraints iterating these containers still report the existing unsupported constraint diagnostic; Fast Linux green on `7d2d7aad1` (run 51562350500) |
 
 ## Skipped
+- #4581 item 6: parameter-valued bounded cycle-delay composition still reports "sorry: this parameter-valued bounded cycle-delay composition is not supported by the instance-elaborated assertion engine yet"; Boolean source operand leaves remain `vpiConstant`. Not fixed in row 46.
+- #3536 remaining scope: constraints that iterate rand real/shortreal dynamic arrays or queues (for example `foreach (da[i]) da[i] inside {[0.25:0.75]}`) still report the existing unsupported constraint diagnostic; only unconstrained container randomization is fixed in row 47.
 
 ## Fixes
 - Fixes #4549
@@ -105,4 +108,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4594
 - Fixes #4593
 - Fixes #4582
-- Fixes #4581
+- Fixes #3536
