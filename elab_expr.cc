@@ -25288,6 +25288,8 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
           ivl_type_t use_type = target_
                 ? target_->elaborate_type(des, scope) : nullptr;
           if (type && use_type && !type->packed()
+              && dynamic_cast<const netuarray_t*>(type)
+              && dynamic_cast<const netuarray_t*>(use_type)
               && type->type_compatible(use_type)) {
                 target_type_ = type;
                 return pat->elaborate_expr(des, scope, type, flags);
