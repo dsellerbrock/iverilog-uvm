@@ -5900,8 +5900,7 @@ NetExpr* PEAssignPattern::elaborate_expr_uarray_(Design *des, NetScope *scope,
 			e = elaborate_expr_uarray_(des, scope, uarray_type,
 						   dims, cur_dim + 1, need_const);
 		  else if (!array_default
-			   && (dynamic_cast<const netuarray_t*>(default_element_type)
-			       || dynamic_cast<const netstruct_t*>(default_element_type)))
+			   && dynamic_cast<const netuarray_t*>(default_element_type))
 			e = elaborate_expr_default_(des, scope,
 						    default_element_type,
 						    dflt, need_const);
