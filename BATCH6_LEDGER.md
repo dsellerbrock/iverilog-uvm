@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **45 of 50 verified**.
+Progress: **46 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -55,6 +55,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 43 | #4594 | 4c00e22f4 | Handle invalid and runtime selected-row ordering indices | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4594_selected_row_order_edges_2017`/`issue4594_selected_row_order_edges_2023` fails on the parent build (13 elaboration errors: variable row indices are rejected for all ordering methods and out-of-range constant row indices are compile errors) and passes on the fix with rows of three, negative and unsigned elements, a non-zero lower bound, x/z and out-of-range constant/variable row no-ops, and runtime row indices for sort/rsort/reverse/shuffle, while sibling rows stay unchanged; nearby legacy and JSON `issue4557_selected_row_order_2017`/`2023` and the new tests pass 4/4 each; Fast Linux green on `4c00e22f4` (run 51535506016) |
 | 44 | #4593 | 8fe372d55 | Reject illegal modport clocking writes and resolve modport cycle drives | verified: extended paired -g2017/-g2023 legacy and JSON CE regression `issue908_clockvar_write_2017`/`issue908_clockvar_write_2023` now rejects modport writes, force/assign, task output arguments, assignment expressions, and increments on virtual-interface output clockvars with 13 expected errors, and new paired legacy and JSON runtime regression `issue4593_modport_clocking_drive_2017`/`issue4593_modport_clocking_drive_2023` passes direct and modport `<= v` and `<= ##2 v` timing with `PASSED`; nearby legacy 8/8 and JSON 8/8 plus JSON 7/7 modport/lvalue tests pass; Fast Linux green on `8fe372d55` (run 51541262321) |
 | 45 | #4582 | 899db349b | Preserve folded expect actions and avoid spurious callbacks | verified: extended paired -g2017/-g2023 VPI JSON regression `issue4549_vpi_expect_2017`/`issue4549_vpi_expect_2023` checks failing folded `if` and `else` pass actions keep their `vpiIf` handles without firing `cbStmt`, and `repeat (0)` keeps a non-null `vpiRepeat` handle and fires `cbStmt` once; nearby JSON `issue3901_vpi_expect_2017`/`issue3901_vpi_expect_2023` pass 4/4 total; Fast Linux green on `899db349b` (run 51545752223) |
+| 46 | #4581 | 9f17145c4 | Restore nested, eventually, strong-until and named-operand source graphs | verified: extended paired -g2017/-g2023 VPI legacy and JSON regression `issue4550_source_graph_2017`/`issue4550_source_graph_2023` checks nested `|->`/`|=>` keep their implication operators, `s_eventually` yields strong `vpiEventuallyOp`, `vpiOpStrong` distinguishes `s_until`/`s_until_with` from `until`/`until_with`, property-level `#-#` keeps both property operands, and named property arguments substitute actual operands in plain and tree chains; nearby VPI legacy/JSON `issue3903_source_delay_2017`/`issue3903_source_delay_2023` pass; Fast Linux green on `9f17145c4` (run 51553245458) |
 
 ## Skipped
 
@@ -104,3 +105,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4594
 - Fixes #4593
 - Fixes #4582
+- Fixes #4581
