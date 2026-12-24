@@ -2408,7 +2408,6 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
           ivl_expr_type(expr) == IVL_EX_PROPERTY
           && !ivl_expr_oper1(expr)
           && ivl_expr_value(expr) == IVL_VT_NO_TYPE
-          && ivl_type_is_interface(property_receiver_class_type_(expr))
           && type_is_fixed_uarray_property_(property_expr_type_(expr));
       if ((cpv_elem_live_sample_ || whole_struct_fixed_uarray)
           && ivl_expr_type(expr) == IVL_EX_PROPERTY
