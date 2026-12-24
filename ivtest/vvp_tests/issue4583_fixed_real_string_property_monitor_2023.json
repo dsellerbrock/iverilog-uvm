@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4583_fixed_real_string_property_monitor.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4583_fixed_real_string_property_monitor"
+  ],
+  "gold": "issue4583_fixed_real_string_property_monitor"
+}

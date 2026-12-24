@@ -3208,6 +3208,16 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
 static std::string class_property_snapshot(vpiHandle obj)
 {
+      if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {
+            std::string packed = prop->format_packed_p();
+            if (!packed.empty()) return packed;
+      }
+      if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(obj)) {
+            std::string packed = prop->format_packed_p();
+            if (!packed.empty()) return packed;
+      }
       s_vpi_value value;
       switch (vpi_get(vpiType, obj)) {
 	  case vpiStringVar:
