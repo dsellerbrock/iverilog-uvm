@@ -2671,6 +2671,26 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
 	    ivl_expr_t wexpr;
 	    int indexed = ivl_expr_sel_type(expr) != IVL_SEL_OTHER;
 
+	    /* An element of a local dynamic array or queue needs a persistent
+	       word handle when it is a live-sampled argument. Otherwise it is
+	       passed as a stack value and $monitor refuses the argument. */
+	    if (cpv_elem_live_sample_ && vexpr
+	        && ivl_expr_type(vexpr) == IVL_EX_SIGNAL) {
+	      ivl_signal_t base_sig = ivl_expr_signal(vexpr);
+	      ivl_expr_t index_expr = ivl_expr_oper2(expr);
+	      if (base_sig && !ivl_signal_dimensions(base_sig)
+	          && (ivl_signal_data_type(base_sig) == IVL_VT_DARRAY
+	              || ivl_signal_data_type(base_sig) == IVL_VT_QUEUE)
+	          && index_expr && number_is_immediate(index_expr, IMM_WID, 0)
+	          && !number_is_unknown(index_expr)
+	          && get_number_immediate64(index_expr) >= 0) {
+	        snprintf(buffer, sizeof buffer, "&APV<v%p_0, %" PRId64 ">",
+	                 base_sig, get_number_immediate64(index_expr));
+	        result->text = strdup(buffer);
+	        return 1;
+	      }
+	    }
+
 	    /* #2745: an element of a dynamic-array or queue property reached
 	     * through a nested chain (c.in.q[i]) arrives as a select over the
 	     * unindexed container property, with the element index as its

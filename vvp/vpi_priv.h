@@ -1723,6 +1723,28 @@ extern vpiHandle vpip_make_darray_var(const char*name, vvp_net_t*net,
                                       bool element_signed = false,
                                       unsigned element_width = 0);
 
+/* A persistent VPI word handle for a constant element of a local
+ * dynamic array or queue. */
+class __vpiDarrayVthrW : public __vpiHandle {
+    public:
+      __vpiDarrayVthrW(char*label, unsigned index);
+      int get_type_code(void) const override { return vpiMemoryWord; }
+      int vpi_get(int code) override;
+      char* vpi_get_str(int code) override;
+      void vpi_get_value(p_vpi_value val) override;
+      vpiHandle vpi_put_value(p_vpi_value val, int flags) override;
+      vpiHandle vpi_handle(int code) override;
+      __vpiDarrayVar* container() const;
+      unsigned word_index() const { return index_; }
+    private:
+      vpiHandle word_handle_() const;
+      vpiHandle container_;
+      unsigned index_;
+      mutable vpiHandle word_;
+};
+
+extern vpiHandle vpip_make_vthr_DW(char*label, unsigned index);
+
 /* M12: queues (and associative arrays declared through the queue
  * path) share the full darray element-access machinery. */
 class __vpiQueueVar : public __vpiDarrayVar {

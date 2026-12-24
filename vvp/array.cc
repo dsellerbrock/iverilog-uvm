@@ -3587,6 +3587,19 @@ value_callback*vpip_array_word_change_target(p_cb_data data, vpiHandle target)
 {
       struct __vpiArray*parent = 0;
       array_word_value_callback*cbh = 0;
+      if (__vpiDarrayVthrW*dword = dynamic_cast<__vpiDarrayVthrW*>(target)) {
+	    __vpiDarrayVar*base = dword->container();
+	    vvp_fun_signal_base*fun = base ? base->get_callback_functor() : 0;
+	    if (!fun) {
+		  fprintf(stderr, "vpi error: cannot attach value-change "
+			  "callback to this dynamic-array word.\n");
+		  return 0;
+	    }
+	    value_callback*runtime_cbh =
+		  new runtime_array_word_value_callback(data);
+	    fun->add_vpi_callback(runtime_cbh);
+	    return runtime_cbh;
+      }
       if (const struct __vpiArrayWord*word = array_var_word_from_handle(target)) {
 	    __vpiArrayBase*base = word->get_parent();
 	    parent = dynamic_cast<__vpiArray*>(base);

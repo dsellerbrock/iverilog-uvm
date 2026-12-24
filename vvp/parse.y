@@ -2265,6 +2265,8 @@ symbol_access
       { $$ = vpip_make_PV($3, $5, $7); }
   | K_PV '<' T_SYMBOL ',' symbol_access ',' T_NUMBER ',' T_NUMBER '>'
       { $$ = vpip_make_PV($3, $5, $7, $9 != 0); }
+  | K_APV '<' T_SYMBOL ',' T_NUMBER '>'
+      { $$ = vpip_make_vthr_DW($3, $5); }
   | K_APV '<' T_SYMBOL ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER '>'
       { $$ = vpip_make_vthr_APV($3, $5, $7, $9); }
   | K_PS '<' symbol_access ',' T_SYMBOL '>'
