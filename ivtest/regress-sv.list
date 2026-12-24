@@ -7795,3 +7795,5 @@ issue4579_clocking_event_load_2023 normal,-g2023,-s,issue4579_clocking_event_loa
 issue3536_dynamic_real_2023 normal,-g2023,-s,test ivltests gold=issue3536_dynamic_real_2023-vvp-stdout.gold
 issue4596_local_container_element_monitor_2017 normal,-g2017,-s,issue4596_local_container_element_monitor ivltests gold=issue4596_local_container_element_monitor-vvp-stdout.gold
 issue4596_local_container_element_monitor_2023 normal,-g2023,-s,issue4596_local_container_element_monitor ivltests gold=issue4596_local_container_element_monitor-vvp-stdout.gold
+issue4597_fixed_array_sort_with_2017 normal,-g2017,-s,issue4597_fixed_array_sort_with ivltests gold=issue4597_fixed_array_sort_with-vvp-stdout.gold
+issue4597_fixed_array_sort_with_2023 normal,-g2023,-s,issue4597_fixed_array_sort_with ivltests gold=issue4597_fixed_array_sort_with-vvp-stdout.gold

@@ -4120,6 +4120,69 @@ bool of_UARR_ORDER_SLICE_DYN(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+static bool uarr_order_by_keys_(vvp_array_t arr, vvp_darray*keys_arr,
+				bool reverse)
+{
+      if (!arr || !keys_arr) return false;
+      unsigned sz = arr->get_size();
+      if (sz < 2 || keys_arr->get_size() != sz) return false;
+      std::vector<size_t> perm(sz);
+      for (unsigned i = 0 ; i < sz ; i += 1) perm[i] = i;
+      if (dynamic_cast<vvp_queue_string*>(keys_arr)
+	  || dynamic_cast<vvp_darray_string*>(keys_arr)) {
+	    std::vector<string> keys(sz);
+	    for (unsigned i = 0 ; i < sz ; i += 1)
+		  keys_arr->get_word(i, keys[i]);
+	    std::sort(perm.begin(), perm.end(),
+		      [&](size_t a, size_t b) {
+			return reverse ? keys[b] < keys[a]
+			               : keys[a] < keys[b];
+		      });
+      } else if (dynamic_cast<vvp_queue_real*>(keys_arr)
+		 || dynamic_cast<vvp_darray_real*>(keys_arr)) {
+	    std::vector<double> keys(sz, 0.0);
+	    for (unsigned i = 0 ; i < sz ; i += 1)
+		  keys_arr->get_word(i, keys[i]);
+	    std::sort(perm.begin(), perm.end(),
+		      [&](size_t a, size_t b) {
+			return reverse ? keys[b] < keys[a]
+			               : keys[a] < keys[b];
+		      });
+      } else {
+	    std::vector<int32_t> keys(sz, 0);
+	    for (unsigned i = 0 ; i < sz ; i += 1) {
+		  vvp_vector4_t kv;
+		  keys_arr->get_word(i, kv);
+		  uint64_t u = 0;
+		  bool overflow = false;
+		  vector4_to_value(kv, overflow, u);
+		  keys[i] = (int32_t)u;
+	    }
+	    std::sort(perm.begin(), perm.end(),
+		      [&](size_t a, size_t b) {
+			return reverse ? keys[b] < keys[a]
+			               : keys[a] < keys[b];
+		      });
+      }
+      std::vector<vvp_vector4_t> words(sz);
+      for (unsigned i = 0 ; i < sz ; i += 1)
+	    words[i] = arr->get_word(i);
+      for (unsigned i = 0 ; i < sz ; i += 1)
+	    arr->set_word(i, 0, words[perm[i]]);
+      return true;
+}
+
+bool of_UARR_ORDER_KEYS(vthread_t thr, vvp_code_t cp)
+{
+      vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order/keys");
+      vvp_object_t keys_obj;
+      thr->pop_object(keys_obj);
+      vvp_darray*keys_arr = keys_obj.peek<vvp_darray>();
+      unsigned mode = cp->bit_idx[0];
+      uarr_order_by_keys_(arr, keys_arr, (mode & 1) != 0);
+      return true;
+}
+
 bool of_UARR_ORDER(vthread_t thr, vvp_code_t cp)
 {
       vvp_array_t arr = resolve_runtime_array_(cp, "%uarr/order");

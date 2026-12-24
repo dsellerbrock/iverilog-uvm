@@ -7936,6 +7936,102 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
        *   parm[3]=idx NetNet (loop counter)
        *   parm[4]=predicate NetExpr (yielding the key, vec4 32-bit)
        */
+      /* Keyed ordering on a fixed-size integral unpacked array. Build a
+       * parallel keys queue by walking storage order, then sort the array
+       * words by those keys.
+       *   parm[0]=array signal, parm[1]=mode (0=sort,1=rsort)
+       *   parm[2]=iter NetNet, parm[3]=keys queue NetNet,
+       *   parm[4]=idx NetNet, parm[5]=predicate NetExpr. */
+      if (strcmp(stmt_name,"$ivl_uarray_method$order_with") == 0) {
+	    if (ivl_stmt_parm_count(net) < 6) return 0;
+	    ivl_expr_t arr_arg = ivl_stmt_parm(net, 0);
+	    ivl_expr_t mode_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t iter_arg = ivl_stmt_parm(net, 2);
+	    ivl_expr_t keys_arg = ivl_stmt_parm(net, 3);
+	    ivl_expr_t idx_arg = ivl_stmt_parm(net, 4);
+	    ivl_expr_t pred = ivl_stmt_parm(net, 5);
+	    ivl_signal_t arr_sig = 0;
+	    if (!arr_arg || (ivl_expr_type(arr_arg) != IVL_EX_SIGNAL
+			&& ivl_expr_type(arr_arg) != IVL_EX_ARRAY))
+		  return 0;
+	    arr_sig = ivl_expr_signal(arr_arg);
+	    if (!arr_sig || !mode_arg
+		|| ivl_expr_type(mode_arg) != IVL_EX_NUMBER
+		|| !iter_arg || ivl_expr_type(iter_arg) != IVL_EX_SIGNAL
+		|| !keys_arg || ivl_expr_type(keys_arg) != IVL_EX_SIGNAL
+		|| !idx_arg || ivl_expr_type(idx_arg) != IVL_EX_SIGNAL
+		|| !pred) return 0;
+	    ivl_signal_t iter_sig = ivl_expr_signal(iter_arg);
+	    ivl_signal_t keys_sig = ivl_expr_signal(keys_arg);
+	    ivl_signal_t idx_sig = ivl_expr_signal(idx_arg);
+	    if (!iter_sig || !keys_sig || !idx_sig) return 0;
+	    unsigned count = ivl_signal_array_count(arr_sig);
+	    if (count == 0) return 0;
+	    unsigned mode = ivl_expr_uvalue(mode_arg) & 1;
+	    ivl_type_t iter_type = ivl_signal_net_type(iter_sig);
+	    unsigned iter_wid = ivl_type_packed_width(iter_type);
+	    if (iter_wid == 0) iter_wid = 32;
+
+	    note_array_signal_use(arr_sig);
+	    ivl_variable_type_t key_vt = ivl_expr_value(pred);
+	    const char*keys_enc =
+		  (key_vt == IVL_VT_STRING) ? "S" :
+		  (key_vt == IVL_VT_REAL)   ? "r" : "sb32";
+	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", keys_enc);
+	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", keys_sig);
+
+	    fprintf(vvp_out, "    %%pushi/vec4 0, 0, 32;\n");
+	    fprintf(vvp_out, "    %%store/vec4 v%p_0, 0, 32;\n", idx_sig);
+
+	    unsigned outer_top = local_count++;
+	    unsigned outer_end = local_count++;
+	    fprintf(vvp_out, "T_%u.%u ;\n", thread_count, outer_top);
+	    fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", idx_sig);
+	    fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n", count);
+	    fprintf(vvp_out, "    %%cmp/s;\n");
+	    fprintf(vvp_out, "    %%jmp/0xz T_%u.%u, 5;\n",
+		    thread_count, outer_end);
+
+	    fprintf(vvp_out, "    %%ix/getv/s 3, v%p_0;\n", idx_sig);
+	    fprintf(vvp_out, "    %%load/vec4a v%p, 3;\n", arr_sig);
+	    if (ivl_signal_data_type(arr_sig) == IVL_VT_BOOL)
+		  fprintf(vvp_out, "    %%cast2; fixed array element read\n");
+	    fprintf(vvp_out, "    %%store/vec4 v%p_0, 0, %u;\n",
+		    iter_sig, iter_wid);
+
+	    if (key_vt == IVL_VT_STRING) {
+		  draw_eval_string(pred);
+		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+		  fprintf(vvp_out, "    %%store/qb/str v%p_0, 5;\n", keys_sig);
+	    } else if (key_vt == IVL_VT_REAL) {
+		  draw_eval_real(pred);
+		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
+	    } else {
+		  unsigned pred_wid = ivl_expr_width(pred);
+		  draw_eval_vec4(pred);
+		  if (pred_wid != 32) {
+			fprintf(vvp_out, "    %%pad/%s 32;\n",
+				ivl_expr_signed(pred) ? "s" : "u");
+		  }
+		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n", keys_sig);
+	    }
+
+	    fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", idx_sig);
+	    fprintf(vvp_out, "    %%pushi/vec4 1, 0, 32;\n");
+	    fprintf(vvp_out, "    %%add;\n");
+	    fprintf(vvp_out, "    %%store/vec4 v%p_0, 0, 32;\n", idx_sig);
+	    fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, outer_top);
+
+	    fprintf(vvp_out, "T_%u.%u ;\n", thread_count, outer_end);
+	    fprintf(vvp_out, "    %%load/obj v%p_0;\n", keys_sig);
+	    fprintf(vvp_out, "    %%uarr/order/keys v%p, %u;\n",
+		    arr_sig, mode);
+	    return 0;
+      }
+
       if (strcmp(stmt_name,"$ivl_queue_method$sort_with") == 0
 	  || strcmp(stmt_name,"$ivl_queue_method$rsort_with") == 0
 	  || strcmp(stmt_name,"$ivl_queue_method$unique_with_kx") == 0) {

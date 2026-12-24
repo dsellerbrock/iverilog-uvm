@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4597_fixed_array_sort_with.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4597_fixed_array_sort_with"],
+  "gold": "issue4597_fixed_array_sort_with"
+}

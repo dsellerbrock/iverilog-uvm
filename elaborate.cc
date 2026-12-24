@@ -26039,7 +26039,91 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 		  ur_elem = net->net_type();
 	    }
 	    if (ur_dims) {
+		  const netvector_t*uvec =
+			dynamic_cast<const netvector_t*>(ur_elem);
+		  const netenum_t*uenum =
+			dynamic_cast<const netenum_t*>(ur_elem);
 		  if (!with_constraints().empty()) {
+			NetESignal*whole_sig =
+			      dynamic_cast<NetESignal*>(obj_expr);
+			if ((method_name == "sort" || method_name == "rsort")
+			    && ur_dims->size() == 1 && (uvec || uenum)
+			    && whole_sig && whole_sig->word_index() == 0) {
+			      perm_string iter_name =
+				    perm_string::literal("item");
+			      if (!parms_.empty() && parms_[0].parm) {
+				    if (auto ip =
+					dynamic_cast<const PEIdent*>(parms_[0].parm))
+					  if (ip->path().size() == 1)
+						iter_name = ip->path().back().name;
+			      }
+			      NetNet*iter_net = new NetNet(scope,
+							   scope->local_symbol(),
+							   NetNet::REG, ur_elem);
+			      iter_net->set_line(*this);
+			      iter_net->local_flag(true);
+			      NetNet*idx_net = new NetNet(scope,
+							  scope->local_symbol(),
+							  NetNet::REG,
+							  &netvector_t::atom2s32);
+			      idx_net->set_line(*this);
+			      idx_net->local_flag(true);
+			      PExpr*pred_pe = with_constraints().front();
+			      NetExpr*pred_expr = nullptr;
+			      if (pred_pe) {
+				    NetNet*prev_bind =
+					  scope->set_signal_alias(iter_name,
+								  iter_net);
+				    push_array_method_iter_ctx(iter_net,
+							       idx_net);
+				    pred_expr = elab_and_eval(des, scope,
+							      pred_pe, -1, false);
+				    pop_array_method_iter_ctx();
+				    scope->restore_signal_alias(iter_name,
+								prev_bind);
+			      }
+			      if (!pred_expr) {
+				    cerr << get_fileline() << ": sorry: '"
+					 << method_name
+					 << "() with (...)' on a fixed-size array is not"
+					 << " yet supported." << endl;
+				    des->errors += 1;
+				    delete obj_expr;
+				    return 0;
+			      }
+			      ivl_type_t key_elem =
+				    &netvector_t::atom2s32;
+			      if (pred_expr->expr_type() == IVL_VT_STRING)
+				    key_elem = &netstring_t::type_string;
+			      else if (pred_expr->expr_type() == IVL_VT_REAL)
+				    key_elem = &netreal_t::type_real;
+			      netqueue_t*keys_qtype =
+				    new netqueue_t(key_elem, -1, false);
+			      NetNet*keys_net = new NetNet(scope,
+							   scope->local_symbol(),
+							   NetNet::REG, keys_qtype);
+			      keys_net->set_line(*this);
+			      keys_net->local_flag(true);
+			      vector<NetExpr*> argv(6);
+			      argv[0] = obj_expr;
+			      argv[1] = make_const_val(
+				    method_name == "rsort" ? 1UL : 0UL);
+			      NetESignal*iter_e = new NetESignal(iter_net);
+			      iter_e->set_line(*this);
+			      argv[2] = iter_e;
+			      NetESignal*keys_e = new NetESignal(keys_net);
+			      keys_e->set_line(*this);
+			      argv[3] = keys_e;
+			      NetESignal*idx_e = new NetESignal(idx_net);
+			      idx_e->set_line(*this);
+			      argv[4] = idx_e;
+			      argv[5] = pred_expr;
+			      NetSTask*sys = new NetSTask(
+				    "$ivl_uarray_method$order_with",
+				    IVL_SFUNC_AS_TASK_IGNORE, argv);
+			      sys->set_line(*this);
+			      return sys;
+			}
 			cerr << get_fileline() << ": sorry: '" << method_name
 			     << "() with (...)' on a fixed-size array is not"
 			     << " yet supported." << endl;
@@ -26047,10 +26131,6 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 			delete obj_expr;
 			return 0;
 		  }
-		  const netvector_t*uvec =
-			dynamic_cast<const netvector_t*>(ur_elem);
-		  const netenum_t*uenum =
-			dynamic_cast<const netenum_t*>(ur_elem);
 		  if (ur_dims->size() != 1 || (!uvec && !uenum)) {
 			cerr << get_fileline() << ": sorry: '" << method_name
 			     << "()' is only supported on one-dimensional"
