@@ -172,6 +172,10 @@ extern bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 			  struct symbol_search_results*res,
 			  NetScope*start_scope = nullptr, bool prefix_scope = false);
 
+// Suppress diagnostics emitted by symbol_search() while probing a candidate
+// resolution. Returns the previous quiet-mode setting.
+extern bool symbol_search_quiet_mode(bool quiet);
+
 extern bool symbol_search(const LineInfo *li, Design *des, NetScope *scope,
 			  const pform_scoped_name_t &path, unsigned lexical_pos,
 			  struct symbol_search_results*res);

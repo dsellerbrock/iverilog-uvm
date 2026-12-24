@@ -1,0 +1,7 @@
+disp a0=5 a1=6
+disp d1=11 d0=22 m10=3 m01=2
+mon a0=5 a1=6 d1=11 m10=3
+mon a0=8 a1=6 d1=11 m10=3
+mon a0=8 a1=9 d1=11 m10=3
+mon a0=8 a1=9 d1=33 m10=3
+mon a0=8 a1=9 d1=33 m10=7

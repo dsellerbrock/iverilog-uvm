@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4589_class_fixed_struct_array_value.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4589_class_fixed_struct_array_value"],
+  "gold": "issue4589_class_fixed_struct_array_value"
+}

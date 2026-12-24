@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4556_queue_last_indexed_receiver.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4556_queue_last_indexed_receiver"],
+  "gold": "issue4556_queue_last_indexed_receiver"
+}

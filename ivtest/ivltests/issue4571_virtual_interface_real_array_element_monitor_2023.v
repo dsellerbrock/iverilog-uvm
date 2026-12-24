@@ -1,0 +1,1 @@
+`include "ivltests/issue4571_virtual_interface_real_array_element_monitor.sv"

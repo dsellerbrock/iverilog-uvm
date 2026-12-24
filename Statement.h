@@ -782,6 +782,8 @@ class PCondit  : public Statement {
 	{ immediate_assertion_ = flag; }
       bool is_immediate_assertion() const
 	{ return immediate_assertion_; }
+      void preserve_expect_action()
+	{ preserve_expect_action_ = true; }
 
       virtual NetProc* elaborate(Design*des, NetScope*scope) const override;
       virtual void elaborate_scope(Design*des, NetScope*scope) const override;
@@ -795,6 +797,7 @@ class PCondit  : public Statement {
       Statement*else_;
       bool parsed_if_statement_ = false;
       bool immediate_assertion_ = false;
+      bool preserve_expect_action_ = false;
 
     private: // not implemented
       PCondit(const PCondit&);
@@ -1179,12 +1182,14 @@ class PRepeat : public Statement {
       void replace_count_expr(PExpr*expr) { delete expr_; expr_ = expr; }
       Statement* body() const { return statement_; }
       void randsequence_dispatch() { randsequence_dispatch_ = true; }
+      void preserve_expect_action() { preserve_expect_action_ = true; }
 
     private:
       friend class pform_constructor_order_audit_t;
       PExpr*expr_;
       Statement*statement_;
       bool randsequence_dispatch_ = false;
+      bool preserve_expect_action_ = false;
 };
 
 class PRelease  : public Statement {

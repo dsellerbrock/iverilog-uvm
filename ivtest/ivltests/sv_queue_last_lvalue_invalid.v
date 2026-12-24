@@ -13,6 +13,5 @@ module test;
     dynamic_values[$]=1;
     associative_values[$]=2;
     vector_value[$]=1'b1;
-    rec[pick()].q[$]=3;
   end
 endmodule

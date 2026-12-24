@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4553_nested_typedef_typed_pattern.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4553_nested_typedef_typed_pattern"],
+  "gold": "issue4553_nested_typedef_typed_pattern"
+}

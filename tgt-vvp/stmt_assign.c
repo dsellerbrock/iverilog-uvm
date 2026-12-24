@@ -111,6 +111,26 @@ static ivl_expr_t prop_lval_index_expr_(ivl_lval_t lval)
       return ivl_lval_idx(lval);
 }
 
+static int queue_last_lval_index_expr_(ivl_expr_t expr)
+{
+      return expr && ivl_expr_type(expr) == IVL_EX_SFUNC
+          && ivl_expr_name(expr)
+          && strcmp(ivl_expr_name(expr), "$ivl_queue$last_index") == 0;
+}
+
+/* Compute size()-1 for a queue-last l-value from the class receiver
+ * already on top of the object stack. %prop/obj peeks that receiver, so
+ * it stays for the following load or store. */
+static void draw_queue_last_lval_index_(unsigned prop_idx, int reg)
+{
+      fprintf(vvp_out, "    %%prop/obj %u, 0; queue-last l-value index\n",
+              prop_idx);
+      fprintf(vvp_out, "    %%qsize/o;\n");
+      fprintf(vvp_out, "    %%subi 1, 0, 32;\n");
+      fprintf(vvp_out, "    %%ix/vec4/s %d; signed index keeps empty queue negative\n",
+              reg);
+}
+
 /*
  * Select the part of the array word on top of the vec4 stack that a
  * compound-assignment l-value addresses with the run-time base part_off_ex
@@ -4926,6 +4946,7 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
       ivl_expr_t rval = ivl_stmt_rval(net);
       ivl_expr_t idx_expr = prop_lval_index_expr_(lval);
       ivl_type_t element_type;
+      int last_index = queue_last_lval_index_expr_(idx_expr);
 
       if (!prop_is_numeric_queue_index_(prop_type, idx_expr))
 	    return -1;
@@ -4948,7 +4969,10 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 			   draw_lval_expr() instead of loading a null placeholder. */
 			fprintf(vvp_out, "    %%dup/obj/ref; retain nested property receiver\n");
 		  }
-		  draw_eval_expr_into_integer(idx_expr, 3);
+		  if (last_index)
+			draw_queue_last_lval_index_(prop_idx, 3);
+		  else
+			draw_eval_expr_into_integer(idx_expr, 3);
 		  fprintf(vvp_out, "    %%ix/mov %d, 3;\n", mux_word);
 		  fprintf(vvp_out, "    %%flag_mov %d, 4;\n", flag);
 		  fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
@@ -4967,8 +4991,11 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 		  clr_word(mux_word);
 	    } else {
 		  int idx_word = allocate_word();
+		  if (last_index)
+			draw_queue_last_lval_index_(prop_idx, idx_word);
 		  draw_eval_real(rval);
-		  draw_eval_expr_into_integer(idx_expr, idx_word);
+		  if (!last_index)
+			draw_eval_expr_into_integer(idx_expr, idx_word);
 		  fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
 		  fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
 		  fprintf(vvp_out, "    %%set/dar/obj/real %d;\n", idx_word);
@@ -4983,8 +5010,11 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 		  return -1;
 	    {
 		  int idx_word = allocate_word();
+		  if (last_index)
+			draw_queue_last_lval_index_(prop_idx, idx_word);
 		  draw_eval_string(rval);
-		  draw_eval_expr_into_integer(idx_expr, idx_word);
+		  if (!last_index)
+			draw_eval_expr_into_integer(idx_expr, idx_word);
 		  fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
 		  fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
 		  fprintf(vvp_out, "    %%set/dar/obj/str %d;\n", idx_word);
@@ -5012,7 +5042,10 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 			   draw_lval_expr() instead of loading a null placeholder. */
 			fprintf(vvp_out, "    %%dup/obj/ref; retain nested property receiver\n");
 		      }
-		      draw_eval_expr_into_integer(idx_expr, 3);
+		      if (last_index)
+			draw_queue_last_lval_index_(prop_idx, 3);
+		      else
+			draw_eval_expr_into_integer(idx_expr, 3);
 		      fprintf(vvp_out, "    %%ix/mov %d, 3;\n", mux_word);
 		      fprintf(vvp_out, "    %%flag_mov %d, 4;\n", flag);
 		      fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
@@ -5030,9 +5063,12 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 		      clr_word(mux_word);
 		} else {
 		      int idx_word = allocate_word();
+		      if (last_index)
+			draw_queue_last_lval_index_(prop_idx, idx_word);
 		      draw_eval_vec4(rval);
 		      resize_vec4_wid(rval, ivl_stmt_lwidth(net));
-		      draw_eval_expr_into_integer(idx_expr, idx_word);
+		      if (!last_index)
+			draw_eval_expr_into_integer(idx_expr, idx_word);
 		      fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
 		      fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
 		      fprintf(vvp_out, "    %%set/dar/obj/vec4 %d;\n", idx_word);
@@ -5051,7 +5087,10 @@ static int show_stmt_assign_sig_prop_queue_index(ivl_statement_t net,
 		  return -1;
 	    {
 		  int idx_word = allocate_word();
-		  draw_eval_expr_into_integer(idx_expr, idx_word);
+		  if (last_index)
+			draw_queue_last_lval_index_(prop_idx, idx_word);
+		  else
+			draw_eval_expr_into_integer(idx_expr, idx_word);
 		  fprintf(vvp_out, "    %%prop/obj %d, 0;\n", prop_idx);
 		  fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
 		    /* An object-backed unpacked struct is a VALUE (7.2):

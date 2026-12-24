@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue908_clockvar_write.sv",
+  "iverilog-args": ["-g2017", "-s", "issue908_clockvar_write"],
+  "gold": "issue908_clockvar_write"
+}

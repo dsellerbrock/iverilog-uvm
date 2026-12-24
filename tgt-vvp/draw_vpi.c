@@ -1022,19 +1022,53 @@ static char* draw_event_op_(ivl_expr_t meta_expr, ivl_expr_t eval_expr,
 				    text ? strlen(text) : 0, nops, ops, 0);
 }
 
-static char* draw_event_edge_op_(ivl_expr_t expr, int op_type,
-				 const char*opname, const char*operand)
+static char* event_edge_text_(ivl_expr_t expr, const char*opname)
 {
       char*optext = event_operand_text_(expr);
       size_t len = strlen(opname) + strlen(optext) + 2;
       char*text = malloc(len);
       snprintf(text, len, "%s %s", opname, optext);
+      free(optext);
+      return text;
+}
+
+static char* draw_event_edge_op_(ivl_expr_t expr, int op_type,
+				 const char*opname, const char*operand)
+{
+      char*text = event_edge_text_(expr, opname);
       char*ops[1];
       ops[0] = (char*)operand;
       char*result = draw_event_op_(expr, expr, op_type, text, 1, ops);
       free(text);
-      free(optext);
       return result;
+}
+
+static char* event_join_text_(const char*op, unsigned count,
+			      char*const*texts, const unsigned char*wrap)
+{
+      struct lazy_text_ t = {0, 0, 0};
+      for (unsigned idx = 0 ; idx < count ; idx += 1) {
+	    if (idx) {
+		  lazy_puts_(&t, " ");
+		  lazy_puts_(&t, op);
+		  lazy_puts_(&t, " ");
+	    }
+	    if (wrap && wrap[idx]) lazy_puts_(&t, "(");
+	    lazy_puts_(&t, texts[idx]);
+	    if (wrap && wrap[idx]) lazy_puts_(&t, ")");
+      }
+      return t.buf ? t.buf : strdup("");
+}
+
+static char* event_iff_text_(const char*term, const char*guard, int wrap_term)
+{
+      struct lazy_text_ t = {0, 0, 0};
+      if (wrap_term) lazy_puts_(&t, "(");
+      lazy_puts_(&t, term);
+      lazy_puts_(&t, " iff ");
+      lazy_puts_(&t, guard);
+      if (wrap_term) lazy_puts_(&t, ")");
+      return t.buf ? t.buf : strdup("");
 }
 
 /* Emit the complete VPI condition graph of clocking block CB_IDX in SCOPE.
@@ -1048,6 +1082,8 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
       unsigned count = ivl_scope_clocking_decl_event_count(scope, cb_idx);
       if (count == 0) return 0;
       char**terms = calloc(count, sizeof *terms);
+      char**texts = calloc(count, sizeof *texts);
+      unsigned char*iff_terms = calloc(count, sizeof *iff_terms);
       ivl_expr_t*evals = calloc(count, sizeof *evals);
       unsigned idx;
       char*result = 0;
@@ -1059,21 +1095,30 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 	    ivl_expr_t guard =
 		  ivl_scope_clocking_decl_event_guard(scope, cb_idx, idx);
 	    char*term = 0;
+	    char*term_text = 0;
 	    ivl_expr_t eval = 0;
 	    if (named) {
 		  if (!expr || ivl_expr_type(expr) != IVL_EX_EVENT) goto cleanup;
 		  char buffer[64];
 		  snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(expr));
 		  term = strdup(buffer);
+		  ivl_event_t ev = ivl_expr_event(expr);
+		  const char*name = ev ? ivl_event_basename(ev) : 0;
+		  term_text = strdup(name && *name ? name : "event");
 	    } else {
 		  if (!expr) goto cleanup;
 		  char*operand = draw_vpi_lazy_expr(expr);
 		  if (!operand) goto cleanup;
+		  char*operand_text = event_operand_text_(expr);
 		  if (edge == 1 || edge == 2) {
+			const char*opname = edge == 1 ? "posedge" : "negedge";
 			term = draw_event_edge_op_(expr,
 			      edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
-			      edge == 1 ? "posedge" : "negedge", operand);
-			if (term) eval = expr;
+			      opname, operand);
+			if (term) {
+			      eval = expr;
+			      term_text = event_edge_text_(expr, opname);
+			}
 		  } else if (edge == 3) {
 			char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
 						       "posedge", operand);
@@ -1081,9 +1126,21 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 						       "negedge", operand);
 			if (pos && neg) {
 			      char*ops[2] = {pos, neg};
-			      term = draw_event_op_(expr, expr,
-						    vpiEventOrOp, "event or", 2, ops);
-			      if (term) eval = expr;
+			      char*postext = event_edge_text_(expr, "posedge");
+			      char*negtext = event_edge_text_(expr, "negedge");
+			      char*childtexts[2] = {postext, negtext};
+			      char*uniontext = event_join_text_("or", 2,
+							childtexts, 0);
+			      term = draw_event_op_(expr, expr, vpiEventOrOp,
+						    uniontext, 2, ops);
+			      if (term) {
+				    eval = expr;
+				    term_text = uniontext;
+				    uniontext = 0;
+			      }
+			      free(uniontext);
+			      free(postext);
+			      free(negtext);
 			}
 			free(pos);
 			free(neg);
@@ -1091,28 +1148,47 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 			term = operand;
 			operand = 0;
 			eval = expr;
+			term_text = operand_text;
+			operand_text = 0;
 		  }
+		  free(operand_text);
 		  free(operand);
-		  if (!term) goto cleanup;
+		  if (!term) {
+			free(term_text);
+			goto cleanup;
+		  }
 	    }
 	    if (guard) {
 		  char*gh = draw_vpi_lazy_expr(guard);
 		  if (!gh) {
+			free(term_text);
 			free(term);
 			goto cleanup;
 		  }
+		  char*guard_text = event_operand_text_(guard);
+		  int wrap_term = strstr(term_text, " or ") != 0;
+		  char*wrapped_text = event_iff_text_(term_text, guard_text,
+						      wrap_term);
 		  ivl_expr_t meta = named ? guard : expr;
 		  ivl_expr_t gev = guard;
 		  char*ops[2] = {term, gh};
 		  char*wrapped = draw_event_op_(meta, gev, vpiIffOp,
-						"iff", 2, ops);
+						wrapped_text, 2, ops);
 		  free(term);
 		  free(gh);
-		  if (!wrapped) goto cleanup;
+		  free(term_text);
+		  free(guard_text);
+		  if (!wrapped) {
+			free(wrapped_text);
+			goto cleanup;
+		  }
 		  term = wrapped;
+		  term_text = wrapped_text;
 		  eval = gev;
+		  iff_terms[idx] = 1;
 	    }
 	    terms[idx] = term;
+	    texts[idx] = term_text;
 	    evals[idx] = eval;
       }
       if (count == 1) {
@@ -1125,8 +1201,10 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 			eval = evals[idx];
 			break;
 		  }
+	    char*ortext = event_join_text_("or", count, texts, iff_terms);
 	    result = draw_event_op_(eval, eval, vpiEventOrOp,
-				    "event or", count, terms);
+				    ortext, count, terms);
+	    free(ortext);
 	    if (result) {
 		  for (idx = 0 ; idx < count ; idx += 1) {
 			free(terms[idx]);
@@ -1135,8 +1213,13 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 	    }
       }
 cleanup:
-      for (idx = 0 ; idx < count ; idx += 1) free(terms[idx]);
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    free(terms[idx]);
+	    free(texts[idx]);
+      }
       free(terms);
+      free(texts);
+      free(iff_terms);
       free(evals);
       return result;
 }
@@ -1154,6 +1237,8 @@ static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
 							 formal_idx);
       if (count == 0) return 0;
       char**terms = calloc(count, sizeof *terms);
+      char**texts = calloc(count, sizeof *texts);
+      unsigned char*iff_terms = calloc(count, sizeof *iff_terms);
       ivl_expr_t*evals = calloc(count, sizeof *evals);
       unsigned idx;
       char*result = 0;
@@ -1179,21 +1264,30 @@ static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
 		  : ivl_scope_sequence_decl_formal_event_guard(scope, decl_idx,
 							 formal_idx, idx);
 	    char*term = 0;
+	    char*term_text = 0;
 	    ivl_expr_t eval = 0;
 	    if (named) {
 		  if (!expr || ivl_expr_type(expr) != IVL_EX_EVENT) goto cleanup;
 		  char buffer[64];
 		  snprintf(buffer, sizeof buffer, "E_%p", ivl_expr_event(expr));
 		  term = strdup(buffer);
+		  ivl_event_t ev = ivl_expr_event(expr);
+		  const char*name = ev ? ivl_event_basename(ev) : 0;
+		  term_text = strdup(name && *name ? name : "event");
 	    } else {
 		  if (!expr) goto cleanup;
 		  char*operand = draw_vpi_lazy_expr(expr);
 		  if (!operand) goto cleanup;
+		  char*operand_text = event_operand_text_(expr);
 		  if (edge == 1 || edge == 2) {
+			const char*opname = edge == 1 ? "posedge" : "negedge";
 			term = draw_event_edge_op_(expr,
 			      edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
-			      edge == 1 ? "posedge" : "negedge", operand);
-			if (term) eval = expr;
+			      opname, operand);
+			if (term) {
+			      eval = expr;
+			      term_text = event_edge_text_(expr, opname);
+			}
 		  } else if (edge == 3) {
 			char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
 						       "posedge", operand);
@@ -1201,41 +1295,68 @@ static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
 						       "negedge", operand);
 			if (pos && neg) {
 			      char*ops[2] = {pos, neg};
-			      term = draw_event_op_(expr, expr,
-						    vpiEventOrOp, "event or", 2, ops);
-			      if (term) eval = expr;
+			      char*postext = event_edge_text_(expr, "posedge");
+			      char*negtext = event_edge_text_(expr, "negedge");
+			      char*childtexts[2] = {postext, negtext};
+			      char*uniontext = event_join_text_("or", 2,
+							childtexts, 0);
+			      term = draw_event_op_(expr, expr, vpiEventOrOp,
+						    uniontext, 2, ops);
+			      if (term) {
+				    eval = expr;
+				    term_text = uniontext;
+				    uniontext = 0;
+			      }
+			      free(uniontext);
+			      free(postext);
+			      free(negtext);
 			}
 			free(pos);
 			free(neg);
-		  } else if (edge == 4) {
-			term = operand;
-			operand = 0;
-			eval = expr;
 		  } else {
 			term = operand;
 			operand = 0;
 			eval = expr;
+			term_text = operand_text;
+			operand_text = 0;
 		  }
+		  free(operand_text);
 		  free(operand);
-		  if (!term) goto cleanup;
+		  if (!term) {
+			free(term_text);
+			goto cleanup;
+		  }
 	    }
 	    if (guard) {
 		  char*gh = draw_vpi_lazy_expr(guard);
 		  if (!gh) {
+			free(term_text);
 			free(term);
 			goto cleanup;
 		  }
+		  char*guard_text = event_operand_text_(guard);
+		  int wrap_term = strstr(term_text, " or ") != 0;
+		  char*wrapped_text = event_iff_text_(term_text, guard_text,
+						      wrap_term);
 		  ivl_expr_t meta = named ? guard : expr;
 		  char*ops[2] = {term, gh};
 		  char*wrapped = draw_event_op_(meta, guard, vpiIffOp,
-						"iff", 2, ops);
+						wrapped_text, 2, ops);
 		  free(term);
 		  free(gh);
-		  if (!wrapped) goto cleanup;
+		  free(term_text);
+		  free(guard_text);
+		  if (!wrapped) {
+			free(wrapped_text);
+			goto cleanup;
+		  }
 		  term = wrapped;
+		  term_text = wrapped_text;
 		  eval = guard;
+		  iff_terms[idx] = 1;
 	    }
 	    terms[idx] = term;
+	    texts[idx] = term_text;
 	    evals[idx] = eval;
       }
       if (count == 1) {
@@ -1248,8 +1369,10 @@ static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
 			eval = evals[idx];
 			break;
 		  }
+	    char*ortext = event_join_text_("or", count, texts, iff_terms);
 	    result = draw_event_op_(eval, eval, vpiEventOrOp,
-				    "event or", count, terms);
+				    ortext, count, terms);
+	    free(ortext);
 	    if (result) {
 		  for (idx = 0 ; idx < count ; idx += 1) {
 			free(terms[idx]);
@@ -1258,8 +1381,13 @@ static char* draw_vpi_formal_event_(ivl_scope_t scope, int property,
 	    }
       }
 cleanup:
-      for (idx = 0 ; idx < count ; idx += 1) free(terms[idx]);
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    free(terms[idx]);
+	    free(texts[idx]);
+      }
       free(terms);
+      free(texts);
+      free(iff_terms);
       free(evals);
       return result;
 }
@@ -2261,13 +2389,28 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
                          ivl_expr_t elem, ivl_expr_t value)
 {
       char buffer[4096];
+      char const_index[70];
       ivl_signal_t root_sig = 0;
       long chain[16];
       unsigned chain_len = 0, idx;
       int n;
+      int live_const_elem = 0;
 
-      if (elem && cpv_elem_live_sample_)
-            return 0;
+      if (elem && cpv_elem_live_sample_) {
+            if (!number_is_immediate(elem, 64, 1)
+                || number_is_unknown(elem))
+                  return 0;
+            uint64_t index = get_number_immediate64(elem);
+            const_index[0] = 'C';
+            const_index[1] = '4';
+            const_index[2] = '<';
+            for (int bit = 63 ; bit >= 0 ; --bit)
+                  const_index[3 + (63 - bit)] =
+                        (index >> bit) & 1 ? '1' : '0';
+            const_index[67] = '>';
+            const_index[68] = 0;
+            live_const_elem = 1;
+      }
       if (!collect_property_chain_(prop, &root_sig, chain, &chain_len,
                                    sizeof chain/sizeof chain[0], elem != 0))
             return 0;
@@ -2276,15 +2419,23 @@ static int draw_cpv_arg_(struct args_info*result, ivl_expr_t prop,
             n = snprintf(buffer, sizeof buffer, "&CPS<v%p_0", (void*)root_sig);
       else if (ivl_expr_value(value) == IVL_VT_REAL)
             n = snprintf(buffer, sizeof buffer, "&CPR<v%p_0", (void*)root_sig);
-      else
+      else {
+            unsigned cpv_width = ivl_expr_width(value);
+            unsigned value_type = ivl_expr_value(value);
+            if (value_type == IVL_VT_NO_TYPE || value_type == IVL_VT_QUEUE
+                || value_type == IVL_VT_DARRAY)
+                  cpv_width = 1;
             n = snprintf(buffer, sizeof buffer, "&CPV<v%p_0, %u, %u",
-                         (void*)root_sig, ivl_expr_width(value),
+                         (void*)root_sig, cpv_width,
                          (ivl_expr_signed(value) ? 1 : 0)
-                         | (ivl_expr_value(value) == IVL_VT_BOOL ? 2 : 0));
+                         | (value_type == IVL_VT_BOOL ? 2 : 0));
+      }
       for (idx = 0 ; idx < chain_len && n > 0 && (size_t)n < sizeof buffer
            ; idx += 1)
             n += snprintf(buffer+n, sizeof buffer-n, ", %ld", chain[idx]);
-      if (elem) {
+      if (live_const_elem) {
+            snprintf(buffer+n, sizeof buffer-n, ", %s>", const_index);
+      } else if (elem) {
             draw_eval_vec4(elem);
             result->cpv_index = 1;
             result->cpv_index_sign = ivl_expr_signed(elem) ? 's' : 'u';
@@ -2367,6 +2518,35 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
             if (draw_cpv_arg_(result, expr, elem, expr))
                   return 1;
       }
+      /* Whole aggregate class properties (unpacked structs, queues and
+         dynamic arrays), and scalar or fixed-array-element class-handle
+         properties, need a property handle too: $monitor cannot attach a
+         change callback to an object-stack temporary. */
+      ivl_expr_t class_elem = 0;
+      if (cpv_elem_live_sample_
+          && ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && ivl_expr_value(expr) == IVL_VT_CLASS
+          && property_selects_fixed_uarray_slot_(expr))
+            class_elem = ivl_expr_oper1(expr);
+      /* A whole fixed-array unpacked-struct property has NO_TYPE at the
+         scalar ABI, so the ordinary value path warns and prints a handle
+         boolean ("1") instead of the array pattern. Give it a property
+         handle for $display too, not only for live-sampled $monitor. */
+      int whole_struct_fixed_uarray =
+          ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && !ivl_expr_oper1(expr)
+          && ivl_expr_value(expr) == IVL_VT_NO_TYPE
+          && type_is_fixed_uarray_property_(property_expr_type_(expr));
+      if ((cpv_elem_live_sample_ || whole_struct_fixed_uarray)
+          && ivl_expr_type(expr) == IVL_EX_PROPERTY
+          && (ivl_expr_value(expr) == IVL_VT_NO_TYPE
+              || ivl_expr_value(expr) == IVL_VT_QUEUE
+              || ivl_expr_value(expr) == IVL_VT_DARRAY
+              || (ivl_expr_value(expr) == IVL_VT_CLASS
+                  && !property_is_indexed_darray_expr_(expr)
+                  && !property_is_indexed_queue_expr_(expr)))
+          && draw_cpv_arg_(result, expr, class_elem, expr))
+            return 1;
       sig = expr_signal_base_(expr);
 	      if (!sig)
 		    return 0;
@@ -2490,6 +2670,26 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
 	    ivl_expr_t bexpr;
 	    ivl_expr_t wexpr;
 	    int indexed = ivl_expr_sel_type(expr) != IVL_SEL_OTHER;
+
+	    /* An element of a local dynamic array or queue needs a persistent
+	       word handle when it is a live-sampled argument. Otherwise it is
+	       passed as a stack value and $monitor refuses the argument. */
+	    if (cpv_elem_live_sample_ && vexpr
+	        && ivl_expr_type(vexpr) == IVL_EX_SIGNAL) {
+	      ivl_signal_t base_sig = ivl_expr_signal(vexpr);
+	      ivl_expr_t index_expr = ivl_expr_oper2(expr);
+	      if (base_sig && !ivl_signal_dimensions(base_sig)
+	          && (ivl_signal_data_type(base_sig) == IVL_VT_DARRAY
+	              || ivl_signal_data_type(base_sig) == IVL_VT_QUEUE)
+	          && index_expr && number_is_immediate(index_expr, IMM_WID, 0)
+	          && !number_is_unknown(index_expr)
+	          && get_number_immediate64(index_expr) >= 0) {
+	        snprintf(buffer, sizeof buffer, "&APV<v%p_0, %" PRId64 ">",
+	                 base_sig, get_number_immediate64(index_expr));
+	        result->text = strdup(buffer);
+	        return 1;
+	      }
+	    }
 
 	    /* #2745: an element of a dynamic-array or queue property reached
 	     * through a nested chain (c.in.q[i]) arrives as a select over the

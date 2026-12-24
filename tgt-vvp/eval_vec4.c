@@ -3013,6 +3013,54 @@ static bool draw_assoc_elem_inc_dec_(ivl_expr_t sub, bool incr, bool pre)
       return true;
 }
 
+/* Increment or decrement the last element of a queue property. The
+ * `$ivl_queue$last' marker already evaluates the receiver expression once;
+ * keep one queue reference for the element load and another for the store
+ * so a side-effecting receiver is never evaluated twice. */
+static int draw_queue_last_inc_dec_(ivl_expr_t sub, bool incr, bool pre)
+{
+      ivl_variable_type_t vt;
+      unsigned wid;
+      const char*cmd;
+
+      if (!sub || ivl_expr_type(sub) != IVL_EX_SFUNC || !ivl_expr_name(sub)
+          || strcmp(ivl_expr_name(sub), "$ivl_queue$last") != 0
+          || ivl_expr_parms(sub) != 1 || !ivl_expr_parm(sub, 0))
+	return 0;
+
+      vt = ivl_expr_value(sub);
+      if (vt != IVL_VT_BOOL && vt != IVL_VT_LOGIC)
+	return 0;
+      wid = ivl_expr_width(sub);
+      if (wid == 0)
+	wid = 32;
+
+      /* %load/qo and %set/dar/obj use word register 3 as the index. */
+      draw_eval_object(ivl_expr_parm(sub, 0));
+      fprintf(vvp_out, "    %%dup/obj/ref; queue-last increment receiver\n");
+      fprintf(vvp_out, "    %%qsize/o;\n");
+      fprintf(vvp_out, "    %%pushi/vec4 1, 0, 32;\n");
+      fprintf(vvp_out, "    %%sub;\n");
+      fprintf(vvp_out, "    %%ix/vec4/s 3; signed index keeps empty queue negative\n");
+      fprintf(vvp_out, "    %%dup/obj/ref; preserve queue for store\n");
+      fprintf(vvp_out, "    %%load/qo/v %u;\n", wid);
+      if (vt == IVL_VT_BOOL)
+	fprintf(vvp_out, "    %%cast2; queue-last increment element\n");
+
+      cmd = incr ? "%add" : "%sub";
+      if (!pre)
+	fprintf(vvp_out, "    %%dup/vec4;\n");
+      fprintf(vvp_out, "    %si 1, 0, %u;\n", cmd, wid);
+      if (vt == IVL_VT_BOOL)
+	fprintf(vvp_out, "    %%cast2; queue-last increment result\n");
+      if (pre)
+	fprintf(vvp_out, "    %%dup/vec4;\n");
+      fprintf(vvp_out, "    %%set/dar/obj/vec4 3;\n");
+      fprintf(vvp_out, "    %%pop/vec4 1;\n");
+      fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+      return 1;
+}
+
 static void draw_unary_inc_dec(ivl_expr_t expr, bool incr, bool pre)
 {
       ivl_expr_t sub = ivl_expr_oper1(expr);
@@ -3031,6 +3079,9 @@ static void draw_unary_inc_dec(ivl_expr_t expr, bool incr, bool pre)
 	    sub = ivl_expr_oper1(sub);
 
       if (draw_assoc_elem_inc_dec_(sub, incr, pre))
+	    return;
+
+      if (draw_queue_last_inc_dec_(sub, incr, pre))
 	    return;
 
       ivl_signal_t sig = 0;
@@ -3328,9 +3379,10 @@ static void draw_unary_inc_dec(ivl_expr_t expr, bool incr, bool pre)
 	    break;
 
 		  default:
-		    fprintf(stderr, "%s:%u: vvp.tgt sorry: ++/-- on expression type %d "
-		                    "not fully supported; using read-only fallback.\n",
+		    fprintf(stderr, "%s:%u: vvp.tgt error: ++/-- on expression "
+			    "type %d is not supported.\n",
 			    ivl_expr_file(sub), ivl_expr_lineno(sub), ivl_expr_type(sub));
+		    vvp_errors += 1;
 		    draw_eval_vec4(sub);
 		    return;
 	      }

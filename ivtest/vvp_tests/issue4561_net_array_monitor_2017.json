@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4561_net_array_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4561_net_array_monitor"],
+  "gold": "issue4561_net_array_monitor"
+}

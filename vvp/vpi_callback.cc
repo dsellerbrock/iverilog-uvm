@@ -491,9 +491,9 @@ static value_callback*make_value_change_part(p_cb_data data)
 extern bool vvp_object_value_equal(const vvp_object_t&left,
                                   const vvp_object_t&right);
 
-class tagged_union_value_callback : public value_callback {
+class object_value_callback : public value_callback {
     public:
-      tagged_union_value_callback(p_cb_data data, vvp_fun_signal_object*signal)
+      object_value_callback(p_cb_data data, vvp_fun_signal_object*signal)
       : value_callback(data), signal_(signal),
         previous_(signal->get_object().value_copy_element())
       {
@@ -722,8 +722,13 @@ static value_callback* make_value_change(p_cb_data data)
 	if (target->get_type_code() == vpiMemoryWord)
 	    return vpip_array_word_change_target(data, target);
 
-	if (target->get_type_code() == vpiMemory)
+	if (target->get_type_code() == vpiMemory
+	    || target->get_type_code() == vpiNetArray)
 	    return vpip_array_change_target(data, target);
+
+	if (value_callback*prop_cb =
+	    vpip_class_property_change_target(data, target))
+	    return prop_cb;
 
       assert(data->obj);
 	/* A continuous assignment reports its driver's output (37.47). */
@@ -758,9 +763,11 @@ static value_callback* make_value_change(p_cb_data data)
 			  vvp_fun_signal_object*signal = fun->as_signal_object();
 			  const class_type*type = signal ? signal->declared_type() : 0;
 			  value_callback*obj;
-			  if (dynamic_cast<__vpiCobjectVar*>(target)
-			      && type && type->is_tagged_union_type())
-				obj = new tagged_union_value_callback(data, signal);
+			  if (target->get_type_code() == vpiVirtualInterfaceVar
+			      || (dynamic_cast<__vpiCobjectVar*>(target)
+				  && type && (type->is_tagged_union_type()
+					      || type->is_struct_type())))
+				obj = new object_value_callback(data, signal);
 			  else
 				obj = new value_callback(data);
 			  fun->add_vpi_callback(obj);
@@ -849,6 +856,12 @@ static value_callback* make_value_change(p_cb_data data)
 			      vpi_get_str(vpiName, data->obj));
 		      delete obj;
 		      return 0;
+		}
+		if (vvp_fun_signal_object*signal = fun->as_signal_object()) {
+		      if (target->get_type_code() != vpiStringVar) {
+			    delete obj;
+			    obj = new object_value_callback(data, signal);
+		      }
 		}
 		fun->add_vpi_callback(obj);
 		break;

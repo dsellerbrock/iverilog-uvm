@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4557_selected_row_order.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4557_selected_row_order"],
+  "gold": "issue4557_selected_row_order"
+}

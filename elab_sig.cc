@@ -3027,11 +3027,22 @@ void netclass_t::elaborate_sig(Design*des, PClass*pclass)
 	    if (cur->second.qual.test_rand() || cur->second.qual.test_randc()) {
 	      ivl_type_t elem_type = use_type;
 	      bool fixed_shape = true;
+	      bool dynamic_shape = false;
+	      bool supported_shape = true;
 		  while (elem_type) {
 			const netarray_t*arr = dynamic_cast<const netarray_t*>(elem_type);
 			if (!arr) break;
-			if (!dynamic_cast<const netuarray_t*>(arr))
+			if (dynamic_cast<const netuarray_t*>(arr)) {
+			      // A fixed unpacked-array layer.
+			} else if (dynamic_cast<const netdarray_t*>(arr)
+				   && !dynamic_shape && fixed_shape) {
+			    // One dynamic-array or queue layer of a real leaf.
+			    dynamic_shape = true;
+			    fixed_shape = false;
+			} else {
+			      supported_shape = false;
 			      fixed_shape = false;
+			}
 			elem_type = arr->element_type();
 		  }
 	      const char*what = 0;
@@ -3042,7 +3053,7 @@ void netclass_t::elaborate_sig(Design*des, PClass*pclass)
 		    bool real_shape_ok = cur->second.qual.test_rand()
 			  && !cur->second.qual.test_randc()
 			  && generation_flag >= GN_VER2023
-			  && fixed_shape
+			  && supported_shape && (fixed_shape || dynamic_shape)
 			  && (elem_type == &netreal_t::type_real
 			      || elem_type == &netreal_t::type_shortreal);
 		    if (!real_shape_ok) {

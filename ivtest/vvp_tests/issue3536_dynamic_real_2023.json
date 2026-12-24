@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3536_dynamic_real_2023.v",
+  "iverilog-args": ["-g2023", "-s", "test"],
+  "gold": "issue3536_dynamic_real_2023"
+}

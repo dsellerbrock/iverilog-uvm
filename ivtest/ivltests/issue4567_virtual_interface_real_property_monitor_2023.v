@@ -1,0 +1,1 @@
+`include "ivltests/issue4567_virtual_interface_real_property_monitor.sv"

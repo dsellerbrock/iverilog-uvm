@@ -1,0 +1,14 @@
+ivltests/issue908_clockvar_write.sv:32: error: a blocking assignment cannot write an output clockvar; only synchronous nonblocking clocking drives are legal (IEEE 1800-2017/2023 14.16).
+ivltests/issue908_clockvar_write.sv:33: error: an output clockvar only accepts a synchronous nonblocking clocking drive without a regular intra-assignment delay or event control (IEEE 1800-2017/2023 14.16).
+ivltests/issue908_clockvar_write.sv:34: error: clocking-block output `cb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:35: error: clocking-block output `lcb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:36: error: clocking-block output `lcb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:37: error: a blocking assignment cannot write an output clockvar; only synchronous nonblocking clocking drives are legal (IEEE 1800-2017/2023 14.16).
+ivltests/issue908_clockvar_write.sv:38: error: an output clockvar only accepts a synchronous nonblocking clocking drive without a regular intra-assignment delay or event control (IEEE 1800-2017/2023 14.16).
+ivltests/issue908_clockvar_write.sv:39: error: clocking-block output `cb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:40: error: clocking-block output `cb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:41: error: clocking-block output `cb.data' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:42: error: clocking-block output `cb.io' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+ivltests/issue908_clockvar_write.sv:42: sorry: Assignment expressions currently require an integral or real variable l-value.
+ivltests/issue908_clockvar_write.sv:43: error: clocking-block output `cb.io' may only be written using synchronous drive syntax (IEEE 1800-2017 14.16).
+13 error(s) during elaboration.

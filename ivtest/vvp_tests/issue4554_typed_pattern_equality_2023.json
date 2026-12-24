@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4554_typed_pattern_equality.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4554_typed_pattern_equality"],
+  "gold": "issue4554_typed_pattern_equality"
+}

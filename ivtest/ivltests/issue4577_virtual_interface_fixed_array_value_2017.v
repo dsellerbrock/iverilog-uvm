@@ -1,0 +1,1 @@
+`include "ivltests/issue4577_virtual_interface_fixed_array_value.sv"

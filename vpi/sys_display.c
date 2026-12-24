@@ -1681,6 +1681,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		  }
 #endif
 	      case vpiClassVar:
+	      case vpiVirtualInterfaceVar:
 	      case vpiSysFuncCall:
 	      case vpiRegArray:   /* e.g. string[$] queue — %p will format it */
 	      case vpiNetArray:
@@ -2139,16 +2140,25 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		  monitor->callbacks[idx] = vpi_register_cb(&cb);
 		  break;
 
+		case vpiStructVar:
 		case vpiUnionVar:
 		case vpiUnionNet:
-		    /* A whole unpacked tagged-union value changes on any tag or
-		       active-payload update (IEEE 1800 21.2.3). Untagged and
-		       packed unions keep their display-only path. */
-		  if (vpi_get(vpiPacked, monitor->strobe.items[idx]) == 0
-		      && vpi_get(vpiTagged, monitor->strobe.items[idx])) {
-			cb.obj = monitor->strobe.items[idx];
-			monitor->callbacks[idx] = vpi_register_cb(&cb);
-		  }
+		    /* Whole packed and unpacked aggregates change on any member
+		       or active-payload update (IEEE 1800 21.2.3). */
+		  cb.obj = monitor->strobe.items[idx];
+		  monitor->callbacks[idx] = vpi_register_cb(&cb);
+		  break;
+
+		case vpiMemory:
+		case vpiNetArray:
+		case vpiRegArray:
+		case vpiClassVar:
+		case vpiVirtualInterfaceVar:
+		    /* Fixed unpacked arrays, unpacked net arrays, dynamic
+		       containers, and class handles change when an element/size or
+		       handle changes (IEEE 1800 21.2.3). */
+		  cb.obj = monitor->strobe.items[idx];
+		  monitor->callbacks[idx] = vpi_register_cb(&cb);
 		  break;
 
 	    }

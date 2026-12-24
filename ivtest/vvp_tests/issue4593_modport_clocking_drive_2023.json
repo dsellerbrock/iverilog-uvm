@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4593_modport_clocking_drive.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4593_modport_clocking_drive"],
+  "gold": "issue4593_modport_clocking_drive"
+}

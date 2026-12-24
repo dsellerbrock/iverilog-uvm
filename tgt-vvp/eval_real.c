@@ -864,6 +864,35 @@ static void change_real(ivl_expr_t e, bool pre, bool incr)
 	    }
       }
 
+      if (ivl_expr_type(e) == IVL_EX_SFUNC && ivl_expr_name(e)
+          && strcmp(ivl_expr_name(e), "$ivl_queue$last") == 0
+          && ivl_expr_parms(e) == 1 && ivl_expr_parm(e, 0)) {
+	    ivl_expr_t queue_expr = ivl_expr_parm(e, 0);
+	    ivl_type_t queue_type = ivl_expr_net_type(queue_expr);
+	    ivl_type_t elem_type = queue_type
+		  ? ivl_type_element(queue_type) : 0;
+	    bool shortreal = elem_type && ivl_type_is_shortreal(elem_type);
+
+	    /* %load/qo and %set/dar/obj use word register 3 as the index. */
+	    draw_eval_object(queue_expr);
+	    fprintf(vvp_out, "    %%dup/obj/ref; queue-last real increment receiver\n");
+	    fprintf(vvp_out, "    %%qsize/o;\n");
+	    fprintf(vvp_out, "    %%pushi/vec4 1, 0, 32;\n");
+	    fprintf(vvp_out, "    %%sub;\n");
+	    fprintf(vvp_out, "    %%ix/vec4/s 3; signed index keeps empty queue negative\n");
+	    fprintf(vvp_out, "    %%dup/obj/ref; preserve queue for store\n");
+	    fprintf(vvp_out, "    %%load/qo/r;\n");
+	    if (!pre) fprintf(vvp_out, "    %%dup/real;\n");
+	    fprintf(vvp_out, "    %%pushi/real 1, 0x1000;\n");
+	    fprintf(vvp_out, incr ? "    %%add/wr;\n" : "    %%sub/wr;\n");
+	    if (shortreal) fprintf(vvp_out, "    %%cvt/r32;\n");
+	    if (pre) fprintf(vvp_out, "    %%dup/real;\n");
+	    fprintf(vvp_out, "    %%set/dar/obj/real 3;\n");
+	    fprintf(vvp_out, "    %%pop/real 1;\n");
+	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+	    return;
+      }
+
       ivl_signal_t sig = ivl_expr_signal(e);
       bool is_property = ivl_expr_type(e) == IVL_EX_PROPERTY;
       unsigned pidx = is_property ? ivl_expr_property_idx(e) : 0;

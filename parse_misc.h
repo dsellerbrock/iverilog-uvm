@@ -378,6 +378,9 @@ struct sva_property_t {
       sva_property_t* pa = nullptr;
       sva_property_t* pb = nullptr;
       PExpr* pcond = nullptr;
+      // Preserved source property graph for a rewritten operator whose
+      // original shape is no longer recoverable from the fields above.
+      std::string source_graph;
 };
 
 /*

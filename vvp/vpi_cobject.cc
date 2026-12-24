@@ -27,6 +27,7 @@
 # include  "vvp_darray.h"
 # include  "vvp_assoc.h"
 # include  "vvp_net_sig.h"
+# include  "vvp_vpi_callback.h"
 # include  "array_common.h"
 # include  "config.h"
 #ifdef CHECK_WITH_VALGRIND
@@ -38,6 +39,7 @@
 # include  <string>
 # include  <cstdlib>
 # include  <map>
+# include  <memory>
 # include  <vector>
 
 namespace {
@@ -2284,10 +2286,15 @@ static const vvp_vector4_t* property_element_index_bits_(vpiHandle index)
 {
       vpip_vthr_stack_kind_t kind;
       unsigned depth;
-      if (!vpip_get_vthr_stack_ref(index, &kind, &depth)
-          || kind != VPIP_VTHR_STACK_VEC4 || !vpip_current_vthread)
-            return nullptr;
-      return &vthread_get_vec4_stack(vpip_current_vthread, depth);
+      if (vpip_get_vthr_stack_ref(index, &kind, &depth)) {
+            if (kind != VPIP_VTHR_STACK_VEC4 || !vpip_current_vthread)
+                  return nullptr;
+            return &vthread_get_vec4_stack(vpip_current_vthread, depth);
+      }
+      if (__vpiBinaryConst*constant =
+            dynamic_cast<__vpiBinaryConst*>(index))
+            return &constant->bits;
+      return nullptr;
 }
 
 /* The compiler supplies a flattened word index. Read its full width without
@@ -2377,6 +2384,37 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiStringVar; }
 
+      vvp_fun_signal_object*callback_signal() const
+      {
+            if (!cobj_net_) return nullptr;
+            vvp_fun_signal_object*fun =
+                  vvp_fun_as_signal_object(cobj_net_->fun);
+            return fun ? fun : vvp_fil_as_signal_object(cobj_net_->fil);
+      }
+
+      vvp_fun_signal_base*callback_member_signal()
+      {
+            if (index_) return nullptr;
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            vvp_fun_signal_base*fun =
+                  dynamic_cast<vvp_fun_signal_base*>(net->fun);
+            if (!fun)
+                  fun = dynamic_cast<vvp_fun_signal_base*>(net->fil);
+            return fun;
+      }
+
+      __vpiArray*callback_member_array()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            return vif->member_array(prop_path_.back());
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2400,6 +2438,15 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
       {
 	    if (index_) return {};
 	    vvp_object_t obj = resolve_container_();
+	    if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+		  const class_type*defn = vif->get_defn();
+		  if (!defn) return {};
+		  const size_t prop = prop_path_.back();
+		  const std::vector<std::pair<int,int> >&dims =
+			defn->property_dimensions(prop);
+		  if (dims.empty()) return {};
+		  return format_vinterface_fixed_string_(vif, prop, dims, 0, 0);
+	    }
 	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
 	    if (!cobj) return {};
 	    const class_type*defn = cobj->get_defn();
@@ -2439,6 +2486,31 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
     private:
       std::vector<size_t> prop_path_;
 
+      std::string format_vinterface_fixed_string_(vvp_vinterface*vif, size_t pid,
+				    const std::vector<std::pair<int,int> >&dims,
+				    size_t dim, uint64_t leaf) const
+      {
+	    if (dim == dims.size()) {
+		  std::string out;
+		  append_quoted_string_(out, vif->get_string(pid, leaf));
+		  return out;
+	    }
+	    const int64_t left = dims[dim].first;
+	    const int64_t right = dims[dim].second;
+	    const int64_t low = std::min(left, right);
+	    const uint64_t count = std::max(left, right) - low + 1;
+	    const int step = left <= right ? 1 : -1;
+	    std::string out = "'{";
+	    for (int64_t idx = left;; idx += step) {
+		  if (idx != left) out += ", ";
+		  out += format_vinterface_fixed_string_(vif, pid, dims, dim + 1,
+				    leaf * count + (idx - low));
+		  if (idx == right) break;
+	    }
+	    out += "}";
+	    return out;
+      }
+
       /* Walk every hop but the last as an intermediate object-typed
          property, landing on whatever object owns the leaf string
          property (prop_path_.back()). An empty result means either the
@@ -2452,10 +2524,13 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;
@@ -2567,6 +2642,33 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiRealVar; }
 
+      vvp_fun_signal_object*callback_signal() const
+      {
+            if (!cobj_net_) return nullptr;
+            vvp_fun_signal_object*fun =
+                  vvp_fun_as_signal_object(cobj_net_->fun);
+            return fun ? fun : vvp_fil_as_signal_object(cobj_net_->fil);
+      }
+
+      vvp_vpi_callback*callback_member_signal()
+      {
+            if (index_) return nullptr;
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            return dynamic_cast<vvp_vpi_callback*>(net->fil);
+      }
+
+      __vpiArray*callback_member_array()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            return vif->member_array(prop_path_.back());
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2590,6 +2692,15 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
       {
 	    if (index_) return {};
 	    vvp_object_t obj = resolve_container_();
+	    if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+		  const class_type*defn = vif->get_defn();
+		  if (!defn) return {};
+		  const size_t prop = prop_path_.back();
+		  const std::vector<std::pair<int,int> >&dims =
+			defn->property_dimensions(prop);
+		  if (dims.empty()) return {};
+		  return format_vinterface_fixed_real_(vif, prop, dims, 0, 0);
+	    }
 	    vvp_cobject*cobj = obj.peek<vvp_cobject>();
 	    if (!cobj) return {};
 	    const class_type*defn = cobj->get_defn();
@@ -2627,6 +2738,31 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
     private:
       std::vector<size_t> prop_path_;
 
+      std::string format_vinterface_fixed_real_(vvp_vinterface*vif, size_t pid,
+				  const std::vector<std::pair<int,int> >&dims,
+				  size_t dim, uint64_t leaf) const
+      {
+	    if (dim == dims.size()) {
+		  char b[64];
+		  snprintf(b, sizeof b, "%g", vif->get_real(pid, leaf));
+		  return b;
+	    }
+	    const int64_t left = dims[dim].first;
+	    const int64_t right = dims[dim].second;
+	    const int64_t low = std::min(left, right);
+	    const uint64_t count = std::max(left, right) - low + 1;
+	    const int step = left <= right ? 1 : -1;
+	    std::string out = "'{";
+	    for (int64_t idx = left;; idx += step) {
+		  if (idx != left) out += ", ";
+		  out += format_vinterface_fixed_real_(vif, pid, dims, dim + 1,
+				  leaf * count + (idx - low));
+		  if (idx == right) break;
+	    }
+	    out += "}";
+	    return out;
+      }
+
       /* Walk every hop but the last as an intermediate object-typed
          property, landing on whatever object owns the leaf string
          property (prop_path_.back()). An empty result means either the
@@ -2640,10 +2776,13 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;
@@ -2665,10 +2804,18 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                         }
                         return cobj->get_real(prop_path_.back(), elem);
                   }
+                  if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+                        const size_t pid = prop_path_.back();
+                        if (vinterface_property_element_index_(index_, elem)
+                            && vif->has_array_word(pid, elem))
+                              return vif->get_real(pid, elem);
+                  }
                   return 0.0;
             }
             if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
                   return cobj->get_real(prop_path_.back());
+            if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                  return vif->get_real(prop_path_.back());
             return 0.0;
       }
 
@@ -2740,6 +2887,43 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiReg; }
 
+      bool has_index() const { return index_ != nullptr; }
+
+      vvp_fun_signal_object*callback_signal() const { return object_fun_(); }
+
+      vvp_vpi_callback*callback_member_signal()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            return dynamic_cast<vvp_vpi_callback*>(net->fil);
+      }
+
+      vvp_fun_signal_base*callback_member_fun()
+      {
+            if (index_) return nullptr;
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            vvp_fun_signal_base*fun =
+                  dynamic_cast<vvp_fun_signal_base*>(net->fun);
+            if (!fun)
+                  fun = dynamic_cast<vvp_fun_signal_base*>(net->fil);
+            return fun;
+      }
+
+      __vpiArray*callback_member_array()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            return vif->member_array(prop_path_.back());
+      }
+
       int vpi_get(int code) override
       {
             switch (code) {
@@ -2756,12 +2940,19 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
       std::string format_packed_p()
       {
             vvp_object_t obj = resolve_container_();
+            if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+                  std::string result;
+                  return format_vinterface_property_(vif, result)
+                        ? result : std::string();
+            }
             vvp_cobject*cobj = obj.peek<vvp_cobject>();
             if (!cobj) return {};
             const class_type*defn = cobj->get_defn();
             size_t prop = prop_path_.back();
             vpiHandle spec = defn->property_typespec(prop);
-            if (!spec) return {};
+            const std::string& bt = defn->property_base_type(prop);
+            if (!spec && !defn->property_container_layout(prop)
+                && (bt.empty() || bt[0] != 'o')) return {};
             if (!index_) {
                   std::string result;
                   format_packed_property_(result, cobj, defn, prop);
@@ -2779,6 +2970,19 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
       {
             vvp_object_t obj = resolve_container_();
             vvp_cobject*cobj = obj.peek<vvp_cobject>();
+            if (!cobj && !index_) {
+                  if (vvp_vinterface*vif = obj.peek<vvp_vinterface>()) {
+                        std::string result;
+                        if (val->format == vpiDecStrVal
+                            && format_vinterface_property_(vif, result)) {
+                              char*rbuf = static_cast<char *>(
+                                    need_result_buf(result.size()+1, RBUF_VAL));
+                              strcpy(rbuf, result.c_str());
+                              val->value.str = rbuf;
+                              return;
+                        }
+                  }
+            }
             if (index_) {
                   vvp_vector4_t current(width_, two_state_? BIT4_0 : BIT4_X);
                   size_t elem;
@@ -2804,6 +3008,18 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   const std::vector<std::pair<int,int> >&dims =
                         defn->property_dimensions(pid);
                   if (!dims.empty()) {
+                        const std::string& bt =
+                              defn->property_base_type(pid);
+                        if (defn->property_container_layout(pid)
+                            || (!bt.empty() && bt[0] == 'o')) {
+                              std::string result;
+                              format_packed_property_(result, cobj, defn, pid);
+                              char*rbuf = static_cast<char *>(
+                                    need_result_buf(result.size()+1, RBUF_VAL));
+                              strcpy(rbuf, result.c_str());
+                              val->value.str = rbuf;
+                              return;
+                        }
                         const unsigned elem_width =
                               defn->property_vec4_width(pid);
                         const bool elem_signed =
@@ -2822,6 +3038,17 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                               result += element_value.value.str;
                         }
                         result += "}";
+                        char*rbuf = static_cast<char *>(
+                              need_result_buf(result.size()+1, RBUF_VAL));
+                        strcpy(rbuf, result.c_str());
+                        val->value.str = rbuf;
+                        return;
+                  }
+                  const std::string& bt = defn->property_base_type(pid);
+                  if (defn->property_container_layout(pid)
+                      || (!bt.empty() && bt[0] == 'o')) {
+                        std::string result;
+                        format_packed_property_(result, cobj, defn, pid);
                         char*rbuf = static_cast<char *>(
                               need_result_buf(result.size()+1, RBUF_VAL));
                         strcpy(rbuf, result.c_str());
@@ -2894,6 +3121,134 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
       bool two_state_;
       std::vector<size_t> prop_path_;
 
+      bool format_vinterface_property_(vvp_vinterface*vif) const
+      {
+            std::string out;
+            return format_vinterface_property_(vif, out);
+      }
+
+      void format_vinterface_fixed_(std::string&out, vvp_vinterface*vif,
+                                    size_t pid,
+                                    const std::vector<std::pair<int,int> >&dims,
+                                    size_t dim, uint64_t leaf,
+                                    unsigned elem_width,
+                                    bool elem_signed) const
+      {
+            if (dim == dims.size()) {
+                  vvp_vector4_t current(elem_width,
+                                        two_state_ ? BIT4_0 : BIT4_X);
+                  vif->get_vec4(pid, current, leaf);
+                  s_vpi_value element_value;
+                  element_value.format = vpiDecStrVal;
+                  vpip_vec4_get_value(current, elem_width, elem_signed,
+                                      &element_value);
+                  if (element_value.value.str)
+                        out += element_value.value.str;
+                  return;
+            }
+            const int64_t left = dims[dim].first;
+            const int64_t right = dims[dim].second;
+            const int64_t low = std::min(left, right);
+            const uint64_t count = std::max(left, right) - low + 1;
+            const int step = left <= right ? 1 : -1;
+            out += "'{";
+            for (int64_t idx = left;; idx += step) {
+                  if (idx != left) out += ", ";
+                  format_vinterface_fixed_(out, vif, pid, dims, dim + 1,
+                                           leaf * count + (idx - low),
+                                           elem_width, elem_signed);
+                  if (idx == right) break;
+            }
+            out += "}";
+      }
+
+      void format_vinterface_object_fixed_(std::string&out,
+                                           vvp_vinterface*vif,
+                                           const class_type*defn,
+                                           size_t pid,
+                                           const std::vector<std::pair<int,int> >&dims,
+                                           size_t dim, uint64_t leaf) const
+      {
+            if (dim == dims.size()) {
+                  vvp_object_t sub;
+                  vif->get_object(pid, sub, static_cast<size_t>(leaf));
+                  out += vvp_format_cobject_p(sub, 0, false,
+                        defn->property_container_layout(pid),
+                        defn->property_typespec(pid),
+                        defn->property_assoc_index_signed(pid));
+                  return;
+            }
+            const int64_t left = dims[dim].first;
+            const int64_t right = dims[dim].second;
+            const int64_t low = std::min(left, right);
+            const uint64_t count = std::max(left, right) - low + 1;
+            const int step = left <= right ? 1 : -1;
+            out += "'{";
+            for (int64_t idx = left;; idx += step) {
+                  if (idx != left) out += ", ";
+                  format_vinterface_object_fixed_(out, vif, defn, pid, dims,
+                                                  dim + 1,
+                                                  leaf * count + (idx - low));
+                  if (idx == right) break;
+            }
+            out += "}";
+      }
+
+      bool format_vinterface_property_(vvp_vinterface*vif,
+                                       std::string&out) const
+      {
+            const size_t pid = prop_path_.back();
+            const class_type*defn = vif->get_defn();
+            if (!defn) return false;
+            const auto& dims = defn->property_dimensions(pid);
+            const unsigned elem_width = defn->property_vec4_width(pid);
+            if (!dims.empty() && elem_width) {
+                  const std::string& bt = defn->property_base_type(pid);
+                  const bool elem_signed = !bt.empty() && bt[0] == 's';
+                  if (index_) {
+                        vvp_vector4_t current(elem_width,
+                                              two_state_ ? BIT4_0 : BIT4_X);
+                        size_t elem;
+                        if (vinterface_property_element_index_(index_, elem)
+                            && vif->has_array_word(pid, elem))
+                              vif->get_vec4(pid, current, elem);
+                        s_vpi_value element_value;
+                        element_value.format = vpiDecStrVal;
+                        vpip_vec4_get_value(current, elem_width, elem_signed,
+                                            &element_value);
+                        if (element_value.value.str)
+                              out += element_value.value.str;
+                        return true;
+                  }
+                  format_vinterface_fixed_(out, vif, pid, dims, 0, 0,
+                                           elem_width, elem_signed);
+                  return true;
+            }
+            const vvp_container_layout_s*layout =
+                  defn->property_container_layout(pid);
+            const std::string& bt = defn->property_base_type(pid);
+            if (!layout && (bt.empty() || bt[0] != 'o'))
+                  return false;
+            if (!dims.empty() && !index_) {
+                  format_vinterface_object_fixed_(out, vif, defn, pid, dims,
+                                                  0, 0);
+                  return true;
+            }
+            vvp_object_t sub;
+            size_t leaf = 0;
+            if (index_) {
+                  if (!vinterface_property_element_index_(index_, leaf)
+                      || !vif->has_array_word(pid, leaf))
+                        leaf = static_cast<size_t>(-1);
+            }
+            if (leaf != static_cast<size_t>(-1))
+                  vif->get_object(pid, sub, leaf);
+            out = vvp_format_cobject_p(sub, 0, false, layout,
+                  defn->property_typespec(pid),
+                  defn->property_assoc_index_signed(pid));
+            return true;
+      }
+
       vvp_fun_signal_object*object_fun_() const
       {
             if (!cobj_net_) return nullptr;
@@ -2911,15 +3266,186 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             vvp_object_t obj;
             if (auto*fun = object_fun_()) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
-                  vvp_cobject*cobj = obj.peek<vvp_cobject>();
-                  if (!cobj) return vvp_object_t();
                   vvp_object_t next;
-                  cobj->get_object(prop_path_[i], next, 0);
+                  if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+                        cobj->get_object(prop_path_[i], next, 0);
+                  else if (vvp_vinterface*vif = obj.peek<vvp_vinterface>())
+                        vif->get_object(prop_path_[i], next, 0);
+                  else
+                        return vvp_object_t();
                   obj = next;
             }
             return obj;
       }
 };
+
+static std::string class_property_snapshot(vpiHandle obj)
+{
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(obj)) {
+            if (prop->has_index()) {
+                  std::string packed = prop->format_packed_p();
+                  if (!packed.empty()) return packed;
+            }
+      }
+      if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {
+            std::string packed = prop->format_packed_p();
+            if (!packed.empty()) return packed;
+      }
+      if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(obj)) {
+            std::string packed = prop->format_packed_p();
+            if (!packed.empty()) return packed;
+      }
+      s_vpi_value value;
+      switch (vpi_get(vpiType, obj)) {
+	  case vpiStringVar:
+	    value.format = vpiStringVal;
+	    obj->vpi_get_value(&value);
+	    return value.value.str ? value.value.str : "";
+	  case vpiRealVar: {
+	    value.format = vpiRealVal;
+	    obj->vpi_get_value(&value);
+	    char buf[64];
+	    snprintf(buf, sizeof buf, "%a", value.value.real);
+	    return buf;
+	  }
+	  default:
+	    /* DecStrVal also covers fixed unpacked-array properties, which
+	       __vpiClassPropertyVecVar formats only for this format. */
+	    value.format = vpiDecStrVal;
+	    obj->vpi_get_value(&value);
+	    return value.value.str ? value.value.str : "";
+      }
+}
+
+struct class_property_monitor_state {
+      std::string previous;
+};
+
+class class_property_member_callback : public value_callback {
+    public:
+      class_property_member_callback(p_cb_data data, vpiHandle prop,
+                                     std::shared_ptr<class_property_monitor_state> state)
+      : value_callback(data), prop_(prop), state_(state) { }
+
+      bool test_value_callback_ready() override
+      {
+            std::string current = class_property_snapshot(prop_);
+            if (current == state_->previous) return false;
+            state_->previous = current;
+            return true;
+      }
+
+    private:
+      vpiHandle prop_;
+      std::shared_ptr<class_property_monitor_state> state_;
+};
+
+struct class_property_member_target {
+      vvp_vpi_callback*filter = nullptr;
+      vvp_fun_signal_base*fun = nullptr;
+      __vpiArray*array = nullptr;
+};
+
+static class_property_member_target class_property_member_filter(vpiHandle obj)
+{
+      class_property_member_target target;
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(obj)) {
+            target.filter = prop->callback_member_signal();
+            if (!target.filter)
+                  target.fun = prop->callback_member_fun();
+            if (!target.filter && !target.fun)
+                  target.array = prop->callback_member_array();
+      } else if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(obj)) {
+            target.filter = prop->callback_member_signal();
+            if (!target.filter)
+                  target.array = prop->callback_member_array();
+      }       else if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {
+            target.fun = prop->callback_member_signal();
+            if (!target.fun)
+                  target.array = prop->callback_member_array();
+      }
+      return target;
+}
+
+class class_property_callback : public value_callback {
+    public:
+      explicit class_property_callback(p_cb_data data)
+      : value_callback(data),
+        state_(std::make_shared<class_property_monitor_state>())
+      {
+            state_->previous = class_property_snapshot(data->obj);
+            bind_member_();
+      }
+
+      bool test_value_callback_ready() override
+      {
+            bind_member_();
+            std::string current = class_property_snapshot(cb_data.obj);
+            if (current == state_->previous) return false;
+            state_->previous = current;
+            return true;
+      }
+
+    private:
+      void bind_member_()
+      {
+            class_property_member_target target =
+                  class_property_member_filter(cb_data.obj);
+            if (target.filter == member_filter_
+                && target.fun == member_fun_
+                && target.array == member_array_) return;
+            if (member_cb_) member_cb_->remove();
+            member_filter_ = target.filter;
+            member_fun_ = target.fun;
+            member_array_ = target.array;
+            member_cb_ = nullptr;
+            if (target.filter || target.fun || target.array) {
+                  member_cb_ = new class_property_member_callback(
+                        &cb_data, cb_data.obj, state_);
+                  if (target.filter)
+                        target.filter->add_vpi_callback(member_cb_);
+                  else if (target.fun)
+                        target.fun->add_vpi_callback(member_cb_);
+                  else {
+                        member_cb_->next = target.array->vpi_callbacks;
+                        target.array->vpi_callbacks = member_cb_;
+                  }
+            }
+      }
+
+      std::shared_ptr<class_property_monitor_state> state_;
+      vvp_vpi_callback*member_filter_ = nullptr;
+      vvp_fun_signal_base*member_fun_ = nullptr;
+      __vpiArray*member_array_ = nullptr;
+      class_property_member_callback*member_cb_ = nullptr;
+};
+
+value_callback*vpip_class_property_change_target(p_cb_data data,
+                                                 vpiHandle target)
+{
+      vvp_fun_signal_object*object = nullptr;
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(target))
+            object = prop->callback_signal();
+      else if (__vpiClassPropertyStringVar*prop =
+            dynamic_cast<__vpiClassPropertyStringVar*>(target))
+            object = prop->callback_signal();
+      else if (__vpiClassPropertyRealVar*prop =
+            dynamic_cast<__vpiClassPropertyRealVar*>(target))
+            object = prop->callback_signal();
+      else
+            return 0;
+      if (!object) return 0;
+      class_property_callback*cb = new class_property_callback(data);
+      object->add_vpi_callback(cb);
+      return cb;
+}
 
 vpiHandle vpip_make_cobject_property_vec_var(char*label, unsigned width,
                                              unsigned flags,

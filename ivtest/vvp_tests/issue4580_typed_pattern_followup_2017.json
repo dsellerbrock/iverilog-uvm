@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4580_typed_pattern_followup.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4580_typed_pattern_followup"],
+  "gold": "issue4580_typed_pattern_followup"
+}

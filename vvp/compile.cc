@@ -959,6 +959,9 @@ static const struct opcode_table_s opcode_table[] = {
       { "%test_nul/obj/prop", of_TEST_NUL_OBJ_PROP, 0,{OA_NONE, OA_NONE, OA_NONE} },
       { "%test_nul/prop",of_TEST_NUL_PROP,2,{OA_NUMBER,  OA_BIT1,    OA_NONE} },
       { "%uarr/order", of_UARR_ORDER,2,{OA_ARR_PTR, OA_BIT1,    OA_NONE} },
+      { "%uarr/order/keys", of_UARR_ORDER_KEYS,2,{OA_ARR_PTR, OA_BIT1, OA_NONE} },
+      { "%uarr/order/slice", of_UARR_ORDER_SLICE,3,{OA_ARR_PTR, OA_BIT1, OA_BIT2} },
+      { "%uarr/order/slice/dyn", of_UARR_ORDER_SLICE_DYN,3,{OA_ARR_PTR, OA_BIT1, OA_BIT2} },
       { "%uarr/unique",of_UARR_UNIQUE,2,{OA_ARR_PTR,OA_BIT1,    OA_NONE} },
       { "%unbox/real", of_UNBOX_REAL,0,{OA_NONE,    OA_NONE,    OA_NONE} },
       { "%unbox/str",  of_UNBOX_STR, 0,{OA_NONE,    OA_NONE,    OA_NONE} },
@@ -1505,6 +1508,10 @@ bool vpi_handle_resolv_list_s::resolve(bool mes)
       if (!val.ptr && strncmp(label(), "Cr<m", 4) == 0) {
 	    *handle = vpip_make_real_const(crstring_to_double(label()));
 	    return true;
+      }
+      if (!val.ptr && c4string_test(label())) {
+	    val.ptr = vpip_make_binary_const(c4string_to_vector4(label()), false);
+	    sym_set_value(sym_vpi, label(), val);
       }
       if (!val.ptr) {
 	    // check for thread access symbols

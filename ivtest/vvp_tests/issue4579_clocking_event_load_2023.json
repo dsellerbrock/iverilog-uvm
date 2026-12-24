@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4579_clocking_event_load.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4579_clocking_event_load"
+  ],
+  "gold": "issue4579_clocking_event_load"
+}

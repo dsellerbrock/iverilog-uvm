@@ -1407,8 +1407,8 @@ statement
 		{ compile_clocking_decl(0, $2, $3); }
 	|         K_VPI_CLOCKING_PROPS T_NUMBER T_NUMBER ';'
 		{ compile_clocking_props($2, $3); }
-	|         K_VPI_CLOCKING_EVENT T_SYMBOL ',' T_SYMBOL ';'
-		{ compile_clocking_event($2, $4); }
+	|         K_VPI_CLOCKING_EVENT T_SYMBOL argument_opt ';'
+		{ compile_clocking_event($2, $3.argc, $3.argv); }
 	|         K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
 		{ compile_clocking_property_decl($2); }
 	|         T_LABEL K_VPI_CLOCKING_PROPERTY_DECL T_STRING ';'
@@ -2265,6 +2265,8 @@ symbol_access
       { $$ = vpip_make_PV($3, $5, $7); }
   | K_PV '<' T_SYMBOL ',' symbol_access ',' T_NUMBER ',' T_NUMBER '>'
       { $$ = vpip_make_PV($3, $5, $7, $9 != 0); }
+  | K_APV '<' T_SYMBOL ',' T_NUMBER '>'
+      { $$ = vpip_make_vthr_DW($3, $5); }
   | K_APV '<' T_SYMBOL ',' T_NUMBER ',' T_NUMBER ',' T_NUMBER '>'
       { $$ = vpip_make_vthr_APV($3, $5, $7, $9); }
   | K_PS '<' symbol_access ',' T_SYMBOL '>'

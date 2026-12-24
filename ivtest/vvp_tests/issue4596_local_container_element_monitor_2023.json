@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4596_local_container_element_monitor.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4596_local_container_element_monitor"],
+  "gold": "issue4596_local_container_element_monitor"
+}

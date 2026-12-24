@@ -81,14 +81,38 @@ netranges_t netuarray_t::slice_dimensions() const
       return static_dimensions();
 }
 
+static void flatten_fixed_uarray_type_(ivl_type_t type, netranges_t&dims,
+				       ivl_type_t&element)
+{
+      while (const netuarray_t*array =
+		     dynamic_cast<const netuarray_t*>(type)) {
+	    const netranges_t&sub_dims = array->static_dimensions();
+	    dims.insert(dims.end(), sub_dims.begin(), sub_dims.end());
+	    type = array->element_type();
+      }
+      element = type;
+}
+
 bool netuarray_t::test_equivalence(ivl_type_t that) const
 {
       const netuarray_t *that_a = dynamic_cast<const netuarray_t *>(that);
       if (!that_a)
 	    return false;
 
-      if (!netrange_equivalent(static_dimensions(), that_a->static_dimensions()))
+	/* A typedef alias for a fixed unpacked array keeps its dimensions
+	 * nested as a netuarray_t element type, while a direct declaration of
+	 * the same shape stores all dimensions at the top level. Compare the
+	 * flattened shapes so the two spellings remain the same type. */
+      netranges_t lhs_dims;
+      netranges_t rhs_dims;
+      ivl_type_t lhs_element = nullptr;
+      ivl_type_t rhs_element = nullptr;
+      flatten_fixed_uarray_type_(this, lhs_dims, lhs_element);
+      flatten_fixed_uarray_type_(that_a, rhs_dims, rhs_element);
+      if (!netrange_equivalent(lhs_dims, rhs_dims))
+	    return false;
+      if (!lhs_element || !rhs_element)
 	    return false;
 
-      return element_type()->type_equivalent(that_a->element_type());
+      return lhs_element->type_equivalent(rhs_element);
 }

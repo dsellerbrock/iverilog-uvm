@@ -66,6 +66,15 @@ struct symbol_search_cache_key_t {
 static std::map<symbol_search_cache_key_t,symbol_search_results>
       symbol_search_cache_;
 
+static bool symbol_search_quiet_flag = false;
+
+bool symbol_search_quiet_mode(bool quiet)
+{
+      bool old = symbol_search_quiet_flag;
+      symbol_search_quiet_flag = quiet;
+      return old;
+}
+
 // See the declaration in netmisc.h: NetScope::set_signal_alias() /
 // restore_signal_alias() call this so a transient name rebinding
 // (IEEE 1800-2017 7.12.4 array-manipulation-method iterator names)
@@ -444,7 +453,8 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 			child_scope = scope->child_byname(path_tail.name);
 		  bool automatic_item = lifetime == IVL_VLT_AUTOMATIC
 			|| (lifetime == IVL_VLT_INHERITED && scope->is_auto());
-		  if (automatic_item && !child_scope) {
+		  if (automatic_item && !child_scope
+		      && !symbol_search_quiet_flag) {
 			cerr << li->get_fileline() << ": error: Hierarchical "
 			      "reference to automatically allocated item "
 			      "`" << path_tail.name << "' in path `" << path << "'" << endl;
@@ -802,9 +812,11 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 				    ? dynamic_cast<const netclass_t*>(method_handle->net_type()) : nullptr;
 			      if (this_class && this_class != clsnet
 				  && !clsnet->get_prop_qual(pidx).test_static()) {
-				    cerr << li->get_fileline() << ": error: Nested class cannot access non-static containing-class property `"
-					 << path_tail.name << "' without an explicit object handle (IEEE 1800-2017/2023 8.23)." << endl;
-				    des->errors += 1;
+				    if (!symbol_search_quiet_flag) {
+					  cerr << li->get_fileline() << ": error: Nested class cannot access non-static containing-class property `"
+					       << path_tail.name << "' without an explicit object handle (IEEE 1800-2017/2023 8.23)." << endl;
+					  des->errors += 1;
+				    }
 				    return false;
 			      }
 			      // This is a class property being accessed in a
@@ -910,12 +922,14 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 		  }
 
 		  if (LineInfo*genvar = scope->find_genvar(path_tail.name)) {
-			cerr << li->get_fileline() << ": error: Genvar `"
-			     << path_tail.name
-			     << "' cannot be referenced outside a loop generate scheme "
-			 << (gn_system_verilog()
-			     ? "(IEEE 1800 clause 27.4)." : ".") << endl;
-			des->errors += 1;
+			if (!symbol_search_quiet_flag) {
+			      cerr << li->get_fileline() << ": error: Genvar `"
+				   << path_tail.name
+				   << "' cannot be referenced outside a loop generate scheme "
+				   << (gn_system_verilog()
+				       ? "(IEEE 1800 clause 27.4)." : ".") << endl;
+			      des->errors += 1;
+			}
 			res->genvar_outside_loop = true;
 			return false;
 		  }
@@ -951,7 +965,8 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 		     * name usable in a source hierarchical name. genblk<n> exists
 		     * only for external interfaces (VPI), so a source path may
 		     * not descend through it. */
-		  if (chld->unnamed_generate() && gn_system_verilog()) {
+		  if (chld->unnamed_generate() && gn_system_verilog()
+		      && !symbol_search_quiet_flag) {
 			/* One source reference can be elaborated more than once;
 			 * report each reference once (same pattern as the
 			 * package/unit checks above). */
@@ -976,9 +991,11 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 			res->path_head = path;
 			return true;
 		  } else if (!path_tail.index.empty()) {
-			cerr << li->get_fileline() << ": error: Scope index for `"
-			     << path_tail.name << "' is out of range." << endl;
-			des->errors += 1;
+			if (!symbol_search_quiet_flag) {
+			      cerr << li->get_fileline() << ": error: Scope index for `"
+				   << path_tail.name << "' is out of range." << endl;
+			      des->errors += 1;
+			}
 			res->scope_index_error = true;
 			return false;
 		  }
@@ -1005,10 +1022,12 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 				    const PTaskFunc*proc = caller->func_pform();
 				    if (!proc) proc = caller->task_pform();
 				    if (proc && proc->method_qualifiers().test_static()) {
-					  cerr << li->get_fileline()
-					       << ": error: Static method cannot call inherited non-static method `"
-					       << path_tail.name << "' without an object." << endl;
-					  des->errors += 1;
+					  if (!symbol_search_quiet_flag) {
+						cerr << li->get_fileline()
+						     << ": error: Static method cannot call inherited non-static method `"
+						     << path_tail.name << "' without an object." << endl;
+						des->errors += 1;
+					  }
 					  break;
 				    }
 			      }
@@ -1125,6 +1144,7 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 static void check_checker_temporal_use_(const LineInfo*li, Design*des,
 					const symbol_search_results&result)
 {
+      if (symbol_search_quiet_flag) return;
       NetNet*net = result.net;
       if (!net) return;
       if (net->scope()->claim_checker_unbounded_use(net->name())) {

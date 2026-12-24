@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4558_aggregate_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4558_aggregate_monitor"],
+  "gold": "issue4558_aggregate_monitor"
+}

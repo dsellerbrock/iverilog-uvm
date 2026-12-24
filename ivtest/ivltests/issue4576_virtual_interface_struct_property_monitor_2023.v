@@ -1,0 +1,1 @@
+`include "ivltests/issue4576_virtual_interface_struct_property_monitor.sv"

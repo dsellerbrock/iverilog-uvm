@@ -1163,6 +1163,16 @@ static void sva_src_graph_puts_(struct sva_src_graph_buf_t*b,
       sva_src_graph_putn_(b, text, strlen(text));
 }
 
+static long sva_src_graph_bound_val_(vpiHandle h)
+{
+      s_vpi_value value;
+      if (vpi_get(vpiConstType, h) == vpiUnboundedConst)
+	    return -1;
+      value.format = vpiIntVal;
+      vpi_get_value(h, &value);
+      return (long)value.value.integer;
+}
+
 static void sva_src_graph_bound_(struct sva_src_graph_buf_t*b, vpiHandle h)
 {
       char tmp[32];
@@ -1213,11 +1223,18 @@ static void sva_src_graph_serial_(vpiHandle node,
 	    char tmp[96];
 	    int kind = op == vpiGotoRepeatOp ? 1
 		     : op == vpiRepeatOp ? 2 : 0;
-	    snprintf(tmp, sizeof tmp, "R %d %ld %ld (Q",
-		     kind, (long)vpi_get(vpiRepeatLo, node),
-		     (long)vpi_get(vpiRepeatHi, node));
+	    unsigned nbounds = 0;
+	    while (nbounds < noperands
+		   && vpi_get(vpiConstType, operands[noperands - 1 - nbounds])
+			!= vpiUndefined)
+		  nbounds += 1;
+	    unsigned nseq = noperands - nbounds;
+	    long lo = nbounds ? sva_src_graph_bound_val_(operands[nseq]) : 0;
+	    long hi = nbounds > 1 ? sva_src_graph_bound_val_(operands[nseq + 1])
+				  : lo;
+	    snprintf(tmp, sizeof tmp, "R %d %ld %ld (Q", kind, lo, hi);
 	    sva_src_graph_puts_(b, tmp);
-	    for (unsigned i = 0; i < noperands; i += 1) {
+	    for (unsigned i = 0; i < nseq; i += 1) {
 		  sva_src_graph_puts_(b, " ");
 		  sva_src_graph_serial_(operands[i], b);
 	    }
@@ -1235,23 +1252,35 @@ static void sva_src_graph_serial_(vpiHandle node,
 		  sva_src_graph_puts_(b, " ");
 		  sva_src_graph_serial_(operands[i], b);
 	    }
-      } else if (op == vpiSourceOrOp || op == vpiSourceAndOp
-		 || op == vpiSourceIntersectOp || op == vpiSourceWithinOp
-		 || op == vpiSourceConcatOp || op == vpiSourceImplicationOp) {
-	    const char*tag = op == vpiSourceOrOp ? "O"
-			   : op == vpiSourceAndOp ? "A"
-			   : op == vpiSourceIntersectOp ? "I"
-			   : op == vpiSourceWithinOp ? "W"
-			   : op == vpiSourceConcatOp ? "C" : "P";
+      } else if (op == vpiCompOrOp || op == vpiCompAndOp
+		 || op == vpiIntersectOp || op == vpiWithinOp
+		 || op == vpiOverlapFollowedByOp || op == vpiNonOverlapFollowedByOp
+		 || op == vpiOverlapImplyOp || op == vpiNonOverlapImplyOp
+		 || op == vpiUntilOp || op == vpiUntilWithOp) {
+	    const char*tag = op == vpiCompOrOp ? "O"
+			   : op == vpiCompAndOp ? "A"
+			   : op == vpiIntersectOp ? "I"
+			   : op == vpiWithinOp ? "W"
+			   : (op == vpiOverlapFollowedByOp
+			      || op == vpiNonOverlapFollowedByOp) ? "C" : "P";
 	    sva_src_graph_puts_(b, tag);
-	    if (op == vpiSourceConcatOp || op == vpiSourceImplicationOp)
+	    if (op == vpiOverlapFollowedByOp)
 		  sva_src_graph_puts_(b, " 0");
+	    else if (op == vpiNonOverlapFollowedByOp)
+		  sva_src_graph_puts_(b, " 1");
+	    else if (op == vpiOverlapImplyOp || op == vpiNonOverlapImplyOp
+		     || op == vpiUntilOp || op == vpiUntilWithOp) {
+		  char num[32];
+		  snprintf(num, sizeof num, " %d", op);
+		  sva_src_graph_puts_(b, num);
+	    }
 	    for (unsigned i = 0; i < noperands; i += 1) {
 		  sva_src_graph_puts_(b, " ");
 		  sva_src_graph_serial_(operands[i], b);
 	    }
-      } else if (op == vpiSourceThroughoutOp) {
-	    const char*text = vpi_get_str(vpiDecompile, node);
+      } else if (op == vpiThroughoutOp) {
+	    const char*text = noperands
+		  ? vpi_get_str(vpiDecompile, operands[0]) : 0;
 	    sva_src_graph_puts_(b, "H \"");
 	    if (text) {
 		  const char*p;
@@ -1264,7 +1293,7 @@ static void sva_src_graph_serial_(vpiHandle node,
 		  }
 	    }
 	    sva_src_graph_puts_(b, "\"");
-	    for (unsigned i = 0; i < noperands; i += 1) {
+	    for (unsigned i = 1; i < noperands; i += 1) {
 		  sva_src_graph_puts_(b, " ");
 		  sva_src_graph_serial_(operands[i], b);
 	    }

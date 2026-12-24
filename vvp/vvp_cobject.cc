@@ -32,6 +32,8 @@
 
 using namespace std;
 
+extern bool vvp_object_value_equal(const vvp_object_t&left,
+                                   const vvp_object_t&right);
 extern void vvp_covgrp_finalize_parent_bins(vvp_cobject*cobj);
 extern void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
 					       unsigned property);
@@ -1313,6 +1315,7 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
 	    return;
       vvp_object_t old;
       defn_->get_object(properties_, pid, old, idx);
+      vvp_object_t old_copy = old.value_copy_element();
       int old_active = union_active_member_;
       defn_->set_object(properties_, pid, val, idx);
       if (defn_->is_union_type())
@@ -1354,7 +1357,7 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
             touch();
             return;
       }
-      if (old != stored) {
+      if (old != stored || !vvp_object_value_equal(old_copy, stored)) {
 	    touch((unsigned)pid, (unsigned)idx);
 	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
       }

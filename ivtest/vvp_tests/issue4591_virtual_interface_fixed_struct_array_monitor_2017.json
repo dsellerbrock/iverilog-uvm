@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4591_virtual_interface_fixed_struct_array_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4591_virtual_interface_fixed_struct_array_monitor"],
+  "gold": "issue4591_virtual_interface_fixed_struct_array_monitor"
+}

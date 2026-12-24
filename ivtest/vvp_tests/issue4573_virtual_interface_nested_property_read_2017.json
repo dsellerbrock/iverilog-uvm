@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4573_virtual_interface_nested_property_read.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4573_virtual_interface_nested_property_read"],
+  "gold": "issue4573_virtual_interface_nested_property_read"
+}

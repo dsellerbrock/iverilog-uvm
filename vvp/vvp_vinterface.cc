@@ -214,6 +214,34 @@ bool vvp_vinterface::get_vec4_source(size_t pid, size_t word,
       return true;
 }
 
+__vpiArray* vvp_vinterface::member_array(size_t pid) const
+{
+      slot_t slot = get_slot_(pid);
+      if (slot.kind != SLOT_ARRAY)
+            return nullptr;
+      return dynamic_cast<__vpiArray*>(slot.handle);
+}
+
+vvp_net_t* vvp_vinterface::member_signal_net(size_t pid, size_t word) const
+{
+      slot_t slot = get_slot_(pid);
+      if (slot.kind == SLOT_SIGNAL) {
+            size_t index = word == static_cast<size_t>(-1) ? 0 : word;
+            __vpiSignal*sig = resolve_signal_index_(
+                  dynamic_cast<__vpiSignal*>(slot.handle), index);
+            return sig ? sig->node : 0;
+      }
+      if (slot.kind == SLOT_REAL) {
+            __vpiRealVar*var = dynamic_cast<__vpiRealVar*>(slot.handle);
+            return var ? var->net : 0;
+      }
+      if (slot.kind == SLOT_STRING || slot.kind == SLOT_OBJECT) {
+            __vpiBaseVar*var = dynamic_cast<__vpiBaseVar*>(slot.handle);
+            return var ? var->get_net() : 0;
+      }
+      return 0;
+}
+
 void vvp_vinterface::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 {
       slot_t slot = get_slot_(pid);

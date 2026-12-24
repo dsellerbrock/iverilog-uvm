@@ -415,15 +415,22 @@ typedef struct t_vpi_delay  {
                     top-level operands; a vpiOpType value */
 #define vpiSourceGraph       1001 /* vpi_handle() relation: the preserved
                     source expression graph of an assertion (37.52/37.54) */
-/* Icarus-private vpiOpType extensions for the #4534 source graph: these
-   stay outside the IEEE-assigned object/relation/operator code ranges. */
-#define vpiSourceOrOp         1002
-#define vpiSourceAndOp        1003
-#define vpiSourceIntersectOp  1004
-#define vpiSourceWithinOp     1005
-#define vpiSourceThroughoutOp 1006
-#define vpiSourceConcatOp     1007
-#define vpiSourceImplicationOp 1008
+/* IEEE 1800-2017 / 1800-2023 Annex M.2 property/sequence operators. */
+#define vpiOverlapImplyOp      52 /* |-> overlapped implication */
+#define vpiNonOverlapImplyOp   51 /* |=> nonoverlapped implication */
+#define vpiOverlapFollowedByOp 87 /* #-# overlapped followed_by */
+#define vpiNonOverlapFollowedByOp 88 /* #=# nonoverlapped followed_by */
+#define vpiCompAndOp           79 /* composite and operator */
+#define vpiCompOrOp            80 /* composite or operator */
+#define vpiImplyOp             50 /* -> implication operator */
+#define vpiIffOp               68 /* iff operator */
+#define vpiNexttimeOp          89 /* nexttime operator */
+#define vpiAlwaysOp            90 /* always operator */
+#define vpiEventuallyOp        91 /* eventually operator */
+#define vpiUntilOp             92 /* until operator */
+#define vpiUntilWithOp         93 /* until_with operator */
+#define vpiImpliesOp           94 /* implies operator */
+#define vpiOpStrong         656 /* strength of temporal operator */
 #define vpiRepeatLo      781 /* lower repetition bound */
 #define vpiRepeatHi      782 /* upper repetition bound */
 #define vpiExpr        102
@@ -523,12 +530,15 @@ typedef struct t_vpi_delay  {
 #define vpiArithRShiftOp  42
 #define vpiPowerOp        43
 #define vpiCastOp         67 /* type'() operator */
-/* IEEE 1800-2017 37.52 / 1800-2023 37.54: sequence repetition and
-   first_match operators in the property expression graph (#3904). */
-#define vpiConsecutiveRepeatOp 44 /* e[*m:n] */
-#define vpiRepeatOp      45 /* generic repetition operator */
-#define vpiGotoRepeatOp  46 /* e[->m:n] */
-#define vpiFirstMatchOp  47 /* first_match(s) */
+/* IEEE 1800-2017 37.52 / 1800-2023 37.54: sequence repetition,
+   first_match, and combinator operators in the property expression graph. */
+#define vpiConsecutiveRepeatOp 60 /* e[*m:n] */
+#define vpiRepeatOp      59 /* e[=m:n] */
+#define vpiGotoRepeatOp  61 /* e[->m:n] */
+#define vpiFirstMatchOp  56 /* first_match(s) */
+#define vpiIntersectOp   55 /* intersection operator */
+#define vpiThroughoutOp  57 /* throughout operator */
+#define vpiWithinOp      58 /* within operator */
 /* #3904: the root of a preserved property graph that concatenates more
    than one top-level item (e.g. `a[->2] ##1 b'); its operands are the
    top-level items in order. */

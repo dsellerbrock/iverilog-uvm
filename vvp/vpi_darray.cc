@@ -559,6 +559,71 @@ vpiHandle __vpiDarrayVar::vpi_handle(int code)
       return 0;
 }
 
+__vpiDarrayVthrW::__vpiDarrayVthrW(char*label, unsigned index)
+: container_(0), index_(index), word_(0)
+{
+      compile_vpi_lookup(&container_, label);
+}
+
+__vpiDarrayVar*__vpiDarrayVthrW::container() const
+{
+      return dynamic_cast<__vpiDarrayVar*>(container_);
+}
+
+vpiHandle __vpiDarrayVthrW::word_handle_() const
+{
+      if (word_) return word_;
+      __vpiDarrayVar*base = container();
+      if (!base) return 0;
+      word_ = base->vpi_index((int)index_);
+      return word_;
+}
+
+int __vpiDarrayVthrW::vpi_get(int code)
+{
+      if (code == vpiConstantSelect) return 1;
+      if (code == vpiIndex) return (int)index_;
+#if defined(CHECK_WITH_VALGRIND) || defined(BR916_STOPGAP_FIX)
+      if (code == _vpiFromThr) return _vpi_at_A;
+#endif
+      vpiHandle word = word_handle_();
+      return word ? word->vpi_get(code) : 0;
+}
+
+char*__vpiDarrayVthrW::vpi_get_str(int code)
+{
+      vpiHandle word = word_handle_();
+      return word ? word->vpi_get_str(code) : 0;
+}
+
+void __vpiDarrayVthrW::vpi_get_value(p_vpi_value val)
+{
+      vpiHandle word = word_handle_();
+      if (word) {
+            word->vpi_get_value(val);
+            return;
+      }
+      val->format = vpiSuppressVal;
+}
+
+vpiHandle __vpiDarrayVthrW::vpi_put_value(p_vpi_value val, int flags)
+{
+      vpiHandle word = word_handle_();
+      return word ? word->vpi_put_value(val, flags) : 0;
+}
+
+vpiHandle __vpiDarrayVthrW::vpi_handle(int code)
+{
+      if (code == vpiParent) return container_;
+      vpiHandle word = word_handle_();
+      return word ? word->vpi_handle(code) : 0;
+}
+
+vpiHandle vpip_make_vthr_DW(char*label, unsigned index)
+{
+      return new __vpiDarrayVthrW(label, index);
+}
+
 vpiHandle __vpiDarrayVar::vpi_index(int index)
 {
       if (index >= (long) get_size())

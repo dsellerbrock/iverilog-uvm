@@ -2522,6 +2522,92 @@ static NetExpr* elaborate_root_indexed_method_target_expr_(const LineInfo*li,
 	      // Note base_type may already be the ELEMENT type (symbol
 	      // search resolves it), so key off the signal's dimensions.
 	    NetESignal*base_sig = dynamic_cast<NetESignal*>(base_expr);
+	    if (base_sig && base_sig->word_index() == 0
+		&& base_sig->sig()->unpacked_dimensions() > base_index.size()) {
+		  /* A fixed unpacked array row selected as a method receiver:
+		   * `a[0].sort()` on `int a[2][2]`. The selected words remain a
+		   * contiguous canonical range; keep the row type and base word
+		   * so the ordering target can act on that range only. */
+		  NetNet*rsig = base_sig->sig();
+		  const size_t ndims = rsig->unpacked_dimensions();
+		  const netsarray_t*fixed_type =
+			dynamic_cast<const netsarray_t*>(rsig->array_type());
+		  if (!fixed_type
+		      || fixed_type->static_dimensions().size() != ndims) {
+			cerr << li->get_fileline() << ": internal error: fixed-array "
+			     << "method receiver `" << rsig->name()
+			     << "' has inconsistent dimension metadata." << endl;
+			des->errors += 1;
+			delete base_expr;
+			return nullptr;
+		  }
+		  const netranges_t&dims = fixed_type->static_dimensions();
+		  bool simple_indices = true;
+		  for (list<index_component_t>::const_iterator it =
+			     base_index.begin(); it != base_index.end(); ++it) {
+			if (it->sel != index_component_t::SEL_BIT
+			    || !it->msb || it->lsb) {
+			      simple_indices = false;
+			      break;
+			}
+		  }
+		  if (simple_indices) {
+			list<long> idx_consts;
+			list<NetExpr*> idx_exprs;
+			bool all_const = true;
+			for (list<index_component_t>::const_iterator it =
+				     base_index.begin(); it != base_index.end(); ++it) {
+				NetExpr*mux = elab_and_eval(des, scope, it->msb, -1,
+							    false);
+				if (!mux) {
+					all_const = false;
+					continue;
+				}
+				idx_exprs.push_back(mux);
+				NetEConst*cmux = dynamic_cast<NetEConst*>(mux);
+				long value = 0;
+				if (!cmux || !cmux->value().is_defined()
+				    || !eval_as_long(value, cmux)) {
+					all_const = false;
+					continue;
+				}
+				idx_consts.push_back(value);
+			}
+			NetExpr*canon = 0;
+			if (all_const) {
+				canon = normalize_variable_unpacked(rsig, idx_consts);
+				if (canon) {
+					for (list<NetExpr*>::iterator it = idx_exprs.begin();
+					     it != idx_exprs.end(); ++it)
+					      delete *it;
+				}
+			}
+			if (!canon) {
+				/* A runtime row index, or an x/z or out-of-range
+				 * constant: keep the canonical address expression so
+				 * the target can bounds-check and ignore an invalid
+				 * selected row (IEEE 1800-2023 7.4.5). */
+				canon = normalize_variable_unpacked(
+				      *li, fixed_type, idx_exprs);
+			}
+			if (!canon) {
+			      for (list<NetExpr*>::iterator it = idx_exprs.begin();
+				   it != idx_exprs.end(); ++it)
+				    delete *it;
+			      delete base_expr;
+			      return nullptr;
+			}
+			canon->set_line(*li);
+			netranges_t remaining(
+			      dims.begin() + base_index.size(), dims.end());
+			out_type = new netuarray_t(
+			      remaining, fixed_type->element_type());
+			NetESignal*tmp = new NetESignal(rsig, canon);
+			tmp->set_line(*li);
+			delete base_expr;
+			return tmp;
+		  }
+	    }
 	    if (base_sig
 		&& base_sig->sig()->unpacked_dimensions() == 1
 		&& base_sig->word_index() == 0
@@ -16792,6 +16878,16 @@ static bool checker_procedure_scope_(NetScope*scope)
       return false;
 }
 
+static NetProc*elaborate_clocking_output_drive_(Design*des, NetScope*scope,
+						 const PEIdent*lid,
+						 PExpr*rexpr,
+						 const LineInfo&loc,
+						 bool&handled,
+						 bool identify_only = false);
+static bool clocking_output_lval_target_(Design*des, NetScope*scope,
+						const PExpr*lval,
+						const LineInfo&loc);
+
 NetProc* PAssign::elaborate(Design*des, NetScope*scope) const
 {
 	bool in_checker = false;
@@ -16809,6 +16905,15 @@ NetProc* PAssign::elaborate(Design*des, NetScope*scope) const
 	if (current_procedural_process_type == IVL_PR_ALWAYS_FF && in_checker) {
 	cerr << get_fileline() << ": error: blocking assignment is not allowed "
 	        "in a checker always_ff procedure." << endl;
+	des->errors += 1;
+			return nullptr;
+      }
+
+      if (clocking_output_lval_target_(des, scope, lval(), *this)) {
+	cerr << get_fileline() << ": error: a blocking assignment cannot "
+		     "write an output clockvar; only synchronous nonblocking "
+		     "clocking drives are legal (IEEE 1800-2017/2023 14.16)."
+	     << endl;
 	des->errors += 1;
 	return nullptr;
       }
@@ -18040,7 +18145,8 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 						 const PEIdent*lid,
 						 PExpr*rexpr,
 						 const LineInfo&loc,
-						 bool&handled)
+						 bool&handled,
+						 bool identify_only)
 {
       handled = false;
       if (!gn_system_verilog()) return nullptr;
@@ -18116,12 +18222,25 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 		       clockvar and must retain its buffered/NBA semantics. */
 		  const netclass_t*walk = class_type;
 		  bool chain_ok = true;
+		  size_t skipped_modports = 0;
 		  for (pform_name_t::const_iterator it = csr.path_tail.begin()
 			     ; it != csr.path_tail.end() && chain_ok ; ++it) {
 			if (walk->is_interface()) {
 			      if (!it->index.empty()) {
 				    chain_ok = false;
 				    break;
+			      }
+			      if (walk->property_idx_from_name(it->name) < 0) {
+				    const PModport*view =
+					  interface_modport_view(walk, it->name);
+				    pform_name_t::const_iterator next = it;
+				    ++next;
+				    if (view && next != csr.path_tail.end()
+					&& next->index.empty()
+					&& view->clocking_ports.count(next->name)) {
+					  ++skipped_modports;
+					  continue;
+				    }
 			      }
 			      const netclass_t::clocking_block_t*candidate =
 				    walk->find_clocking_block(it->name);
@@ -18174,6 +18293,7 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 			if (cdir == static_cast<int>(NetNet::POUTPUT)
 			    || cdir == static_cast<int>(NetNet::PINOUT)) {
 			      handled = true;
+			      if (identify_only) return nullptr;
 			      string vbname = string("_ivl_obuf$") + cb_c->name.str()
 				    + "$" + sig_c->name.str();
 			      string vpname = string("_ivl_opend$") + cb_c->name.str()
@@ -18199,7 +18319,8 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
 			      }
 			      pform_name_t suffix(sel_c, csr.path_tail.cend());
 			      pform_name_t receiver_path = path;
-			      for (size_t idx = 0; idx < suffix.size() + 2; ++idx)
+			      for (size_t idx = 0;
+				   idx < suffix.size() + 2 + skipped_modports; ++idx)
 				    receiver_path.pop_back();
 			      PEIdent receiver_id(receiver_path, lid->lexical_pos());
 			      receiver_id.set_line(loc);
@@ -18426,6 +18547,10 @@ static NetProc* elaborate_clocking_output_drive_(Design*des, NetScope*scope,
            to the ordinary NBA path: that silently turns a buffered clocking
            drive into an immediate write of an alias or proxy. */
       handled = true;
+      if (identify_only) {
+	    handled = false;
+	    return nullptr;
+      }
 
       string bname = string("_ivl_obuf$") + cb_name.str() + "$" + sig_name.str();
       string pname = string("_ivl_opend$") + cb_name.str() + "$" + sig_name.str();
@@ -18591,6 +18716,20 @@ static NetScope*persistent_event_owner_(NetScope*scope)
       return scope;
 }
 
+static bool clocking_output_lval_target_(Design*des, NetScope*scope,
+						const PExpr*lval,
+						const LineInfo&loc)
+{
+      const PEIdent*lid = dynamic_cast<const PEIdent*>(lval);
+      if (!lid) return false;
+      bool handled = false;
+      bool old_quiet = symbol_search_quiet_mode(true);
+      elaborate_clocking_output_drive_(des, scope, lid, nullptr, loc,
+					 handled, true);
+      symbol_search_quiet_mode(old_quiet);
+      return handled;
+}
+
 NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, scope);
@@ -18646,6 +18785,19 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  des, scope, *this, lval(), rval(), true, handled);
 	    if (handled)
 		  return copy;
+      }
+
+	/* IEEE 1800-2017/2023 14.16 allows only a synchronous nonblocking
+	   clocking drive (with an optional cycle delay). Reject regular
+	   intra-assignment delays and events to an output clockvar. */
+      if (!clocking_drive_ && (delay_ != 0 || event_ != 0)
+	  && clocking_output_lval_target_(des, scope, lval(), *this)) {
+	cerr << get_fileline() << ": error: an output clockvar only accepts "
+		     "a synchronous nonblocking clocking drive without a regular "
+		     "intra-assignment delay or event control "
+		     "(IEEE 1800-2017/2023 14.16)." << endl;
+	des->errors += 1;
+	return 0;
       }
 
 	/* M8-2b: plain drives to output clockvars get the buffered
@@ -20940,7 +21092,8 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	    source_if = else_ ? IVL_IF_ELSE : IVL_IF_PLAIN;
       extern bool synthesis;
       const bool keep_source = source_if != IVL_IF_NONE && !synthesis
-	    && strcmp(des->get_flag("ivl-user-vpi"), "1") == 0;
+	    && (preserve_expect_action_
+		|| strcmp(des->get_flag("ivl-user-vpi"), "1") == 0);
 
       if (const PEMatches*match = dynamic_cast<const PEMatches*>(expr_)) {
             NetProc*capture = nullptr;
@@ -25888,7 +26041,91 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 		  ur_elem = net->net_type();
 	    }
 	    if (ur_dims) {
+		  const netvector_t*uvec =
+			dynamic_cast<const netvector_t*>(ur_elem);
+		  const netenum_t*uenum =
+			dynamic_cast<const netenum_t*>(ur_elem);
 		  if (!with_constraints().empty()) {
+			NetESignal*whole_sig =
+			      dynamic_cast<NetESignal*>(obj_expr);
+			if ((method_name == "sort" || method_name == "rsort")
+			    && ur_dims->size() == 1 && (uvec || uenum)
+			    && whole_sig && whole_sig->word_index() == 0) {
+			      perm_string iter_name =
+				    perm_string::literal("item");
+			      if (!parms_.empty() && parms_[0].parm) {
+				    if (auto ip =
+					dynamic_cast<const PEIdent*>(parms_[0].parm))
+					  if (ip->path().size() == 1)
+						iter_name = ip->path().back().name;
+			      }
+			      NetNet*iter_net = new NetNet(scope,
+							   scope->local_symbol(),
+							   NetNet::REG, ur_elem);
+			      iter_net->set_line(*this);
+			      iter_net->local_flag(true);
+			      NetNet*idx_net = new NetNet(scope,
+							  scope->local_symbol(),
+							  NetNet::REG,
+							  &netvector_t::atom2s32);
+			      idx_net->set_line(*this);
+			      idx_net->local_flag(true);
+			      PExpr*pred_pe = with_constraints().front();
+			      NetExpr*pred_expr = nullptr;
+			      if (pred_pe) {
+				    NetNet*prev_bind =
+					  scope->set_signal_alias(iter_name,
+								  iter_net);
+				    push_array_method_iter_ctx(iter_net,
+							       idx_net);
+				    pred_expr = elab_and_eval(des, scope,
+							      pred_pe, -1, false);
+				    pop_array_method_iter_ctx();
+				    scope->restore_signal_alias(iter_name,
+								prev_bind);
+			      }
+			      if (!pred_expr) {
+				    cerr << get_fileline() << ": sorry: '"
+					 << method_name
+					 << "() with (...)' on a fixed-size array is not"
+					 << " yet supported." << endl;
+				    des->errors += 1;
+				    delete obj_expr;
+				    return 0;
+			      }
+			      ivl_type_t key_elem =
+				    &netvector_t::atom2s32;
+			      if (pred_expr->expr_type() == IVL_VT_STRING)
+				    key_elem = &netstring_t::type_string;
+			      else if (pred_expr->expr_type() == IVL_VT_REAL)
+				    key_elem = &netreal_t::type_real;
+			      netqueue_t*keys_qtype =
+				    new netqueue_t(key_elem, -1, false);
+			      NetNet*keys_net = new NetNet(scope,
+							   scope->local_symbol(),
+							   NetNet::REG, keys_qtype);
+			      keys_net->set_line(*this);
+			      keys_net->local_flag(true);
+			      vector<NetExpr*> argv(6);
+			      argv[0] = obj_expr;
+			      argv[1] = make_const_val(
+				    method_name == "rsort" ? 1UL : 0UL);
+			      NetESignal*iter_e = new NetESignal(iter_net);
+			      iter_e->set_line(*this);
+			      argv[2] = iter_e;
+			      NetESignal*keys_e = new NetESignal(keys_net);
+			      keys_e->set_line(*this);
+			      argv[3] = keys_e;
+			      NetESignal*idx_e = new NetESignal(idx_net);
+			      idx_e->set_line(*this);
+			      argv[4] = idx_e;
+			      argv[5] = pred_expr;
+			      NetSTask*sys = new NetSTask(
+				    "$ivl_uarray_method$order_with",
+				    IVL_SFUNC_AS_TASK_IGNORE, argv);
+			      sys->set_line(*this);
+			      return sys;
+			}
 			cerr << get_fileline() << ": sorry: '" << method_name
 			     << "() with (...)' on a fixed-size array is not"
 			     << " yet supported." << endl;
@@ -25896,11 +26133,17 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 			delete obj_expr;
 			return 0;
 		  }
-		  const netvector_t*uvec =
-			dynamic_cast<const netvector_t*>(ur_elem);
-		  const netenum_t*uenum =
-			dynamic_cast<const netenum_t*>(ur_elem);
-		  if (ur_dims->size() != 1 || (!uvec && !uenum)) {
+		  const bool u_integral = (uvec != nullptr) || (uenum != nullptr);
+		  const bool u_real =
+			dynamic_cast<const netreal_t*>(ur_elem) != nullptr;
+		  const bool u_string =
+			dynamic_cast<const netstring_t*>(ur_elem) != nullptr;
+		  const bool whole_signal = !obj_darray && net
+			&& net->unpacked_dimensions() == 1
+			&& dynamic_cast<NetESignal*>(obj_expr) != nullptr;
+		  if (ur_dims->size() != 1
+		      || (!u_integral
+			  && !(whole_signal && (u_real || u_string)))) {
 			cerr << get_fileline() << ": sorry: '" << method_name
 			     << "()' is only supported on one-dimensional"
 			     << " fixed-size arrays of integral elements."
@@ -25918,6 +26161,20 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 		  vector<NetExpr*> argv(2);
 		  argv[0] = obj_expr;
 		  argv[1] = make_const_val(mode);
+		  /* A fixed-array row selected from a multidimensional signal
+		   * carries the base word in its word index and keeps the row
+		   * type. Pass the selected word count so the target reorders
+		   * only that contiguous row. */
+		  if (NetESignal*sel = dynamic_cast<NetESignal*>(obj_expr)) {
+			if (sel->word_index()
+			    && sel->sig()->unpacked_dimensions()
+				 > obj_uarray->static_dimensions().size()
+			    && obj_uarray->static_dimensions().size() == 1) {
+			      unsigned long count = netrange_width(
+				    obj_uarray->static_dimensions());
+			      argv.push_back(make_const_val(count));
+			}
+		  }
 		  NetSTask*sys = new NetSTask("$ivl_uarray_method$order",
 					      IVL_SFUNC_AS_TASK_IGNORE, argv);
 		  sys->set_line(*this);
@@ -30862,6 +31119,35 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr())) {
 	    if (event->type() == PEEvent::ANYEDGE && !event->condition()) {
+		    /* A modport-qualified clocking-block event (vif.mp.cb)
+		     * reaches prepare_event_leaf_ for intra-assignment
+		     * controls. Resolve it before the speculative class-event
+		     * prefix elaboration, which would treat the modport name
+		     * as a missing class property. */
+		  unsigned errors_before_pre = des->errors;
+		  symbol_search_results pre_sr;
+		  symbol_search(&loc, des, scope, id->path(),
+				id->lexical_pos(), &pre_sr);
+		  if (des->errors != errors_before_pre) {
+			res.elaborated = true;
+			return;
+		  }
+		  const netclass_t*pre_type =
+			dynamic_cast<const netclass_t*>(pre_sr.type);
+		  if (pre_type && pre_type->is_interface()
+		      && pre_sr.path_tail.size() >= 2) {
+			    size_t pre_components = 0;
+			    if (resolve_interface_clocking_block_from_search_(
+				      id, des, scope, &loc, pre_sr,
+				      pre_components)) {
+				  res.preserve_pform = true;
+				  return;
+			    }
+			    if (des->errors != errors_before_pre) {
+				  res.elaborated = true;
+				  return;
+			    }
+		  }
 		  unsigned errors_before = des->errors;
 		  unsigned slot = 0;
 		  if (NetExpr*obj = elaborate_class_event_target_(
@@ -34024,22 +34310,49 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
           && expr_[0]->type() == PEEvent::ANYEDGE
           && expr_[0]->expr()) {
 	    if (const PEIdent*id = dynamic_cast<const PEIdent*>(expr_[0]->expr())) {
-		  unsigned slot = 0;
-		  const unsigned errors_before_class_event = des->errors;
-		  if (NetExpr*obj = elaborate_class_event_target_(des, scope,
-					*this, id->path(), id->lexical_pos(), slot)) {
-			NetProc*body = 0;
-			if (statement_) {
-			      body = statement_->elaborate(des, scope);
-			      if (body == 0) { delete obj; return 0; }
+		  /* An interface clocking event, including a modport-qualified
+		   * one (vif.mp.cb), is handled by the clocking-event path in
+		   * elaborate_st. Do not let the class-event probe treat a
+		   * modport name as a missing interface property. */
+		  bool vif_clocking_event = false;
+		  if (id->path().size() >= 2) {
+			unsigned errors_before_clocking = des->errors;
+			symbol_search_results clocking_sr;
+			symbol_search(id, des, scope, id->path(), id->lexical_pos(),
+				      &clocking_sr);
+			if (des->errors != errors_before_clocking)
+			      return nullptr;
+			const netclass_t*clocking_type =
+			      dynamic_cast<const netclass_t*>(clocking_sr.type);
+			if (clocking_type && clocking_type->is_interface()
+			    && clocking_sr.net && !clocking_sr.path_tail.empty()) {
+			      size_t clocking_components = 0;
+			      if (resolve_interface_clocking_block_from_search_(
+					id, des, scope, this, clocking_sr,
+					clocking_components))
+				    vif_clocking_event = true;
+			      if (des->errors != errors_before_clocking)
+				    return nullptr;
 			}
-			NetEvWaitObj*wa = new NetEvWaitObj(obj, slot);
-			wa->set_line(*this);
-			wa->set_statement(body);
-			return wa;
 		  }
-		  if (des->errors != errors_before_class_event)
-			return nullptr;
+		  if (!vif_clocking_event) {
+			unsigned slot = 0;
+			const unsigned errors_before_class_event = des->errors;
+			if (NetExpr*obj = elaborate_class_event_target_(des, scope,
+					      *this, id->path(), id->lexical_pos(), slot)) {
+			      NetProc*body = 0;
+			      if (statement_) {
+				    body = statement_->elaborate(des, scope);
+				    if (body == 0) { delete obj; return 0; }
+			      }
+			      NetEvWaitObj*wa = new NetEvWaitObj(obj, slot);
+			      wa->set_line(*this);
+			      wa->set_statement(body);
+			      return wa;
+			}
+			if (des->errors != errors_before_class_event)
+			      return nullptr;
+		  }
 	    }
       }
 
@@ -36262,13 +36575,15 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 	// iteration counts.
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
 	    long val = ce->value().as_long();
-	    if (val <= 0) {
-		  delete expr;
-		  delete stat;
-		  return new NetBlock(NetBlock::SEQU, 0);
-	    } else if (val == 1) {
-		  delete expr;
-		  return stat;
+	    if (!preserve_expect_action_) {
+		  if (val <= 0) {
+			delete expr;
+			delete stat;
+			return new NetBlock(NetBlock::SEQU, 0);
+		  } else if (val == 1) {
+			delete expr;
+			return stat;
+		  }
 	    }
       }
 
@@ -38997,12 +39312,19 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 	      scope->clocking_decl_event_pform_terms(cb_idx);
 	if (!pterms || pterms->empty()) continue;
 	std::vector<clocking_event_term_t> terms;
+	bool complete = true;
 	for (PEEvent*pe : *pterms) {
-	      if (!pe || !pe->expr()) continue;
+	      if (!pe || !pe->expr()) {
+		    complete = false;
+		    continue;
+	      }
 	      prepared_event_leaf_t leaf;
 	      unsigned prepare_errors_before = des->errors;
 	      prepare_event_leaf_(des, scope, *pe, pe, leaf);
-	      if (des->errors != prepare_errors_before) break;
+	      if (des->errors != prepare_errors_before) {
+		    complete = false;
+		    break;
+	      }
 	      clocking_event_term_t term;
 	      term.edge = 0;
 	      term.named = false;
@@ -39016,8 +39338,10 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		       || pe->type() == PEEvent::POSITIVE)
 		    term.edge = 3;
 	      if (leaf.named_event) {
-		    if (!leaf.named_event->is_declared_event())
+		    if (!leaf.named_event->is_declared_event()) {
+			  complete = false;
 			  continue;
+		    }
 		    term.named = true;
 		    term.expr = new NetEEvent(leaf.named_event);
 		    term.expr->set_line(*pe);
@@ -39026,6 +39350,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 		    term.expr = leaf.expr.release();
 		    term.expr->set_line(*pe);
 	      } else {
+		    complete = false;
 		    continue;
 	      }
 	      if (PExpr*cond = pe->condition()) {
@@ -39038,6 +39363,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 				     << "expression." << endl;
 				des->errors += 1;
 			  }
+			  complete = false;
 			  delete term.expr;
 			  break;
 		    }
@@ -39046,6 +39372,7 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 				<< "event guard expression has zero width."
 				<< endl;
 			  des->errors += 1;
+			  complete = false;
 			  delete guard;
 			  delete term.expr;
 			  break;
@@ -39055,7 +39382,16 @@ static void elaborate_clocking_event_sources_(Design*des, NetScope*scope)
 	      }
 	      terms.push_back(term);
 	}
-	scope->set_clocking_event_terms(cb_idx, &terms);
+	if (complete) {
+	      scope->set_clocking_event_terms(cb_idx, &terms);
+	} else {
+	      for (clocking_event_term_t&term : terms) {
+		    delete term.expr;
+		    delete term.guard;
+	      }
+	      std::vector<clocking_event_term_t> none;
+	      scope->set_clocking_event_terms(cb_idx, &none);
+	}
       }
 }
 

@@ -5899,6 +5899,11 @@ NetExpr* PEAssignPattern::elaborate_expr_uarray_(Design *des, NetScope *scope,
 		  if (inner && !array_default)
 			e = elaborate_expr_uarray_(des, scope, uarray_type,
 						   dims, cur_dim + 1, need_const);
+		  else if (!array_default
+			   && dynamic_cast<const netuarray_t*>(default_element_type))
+			e = elaborate_expr_default_(des, scope,
+						    default_element_type,
+						    dflt, need_const);
 		  else
 			e = elaborate_rval_expr(des, scope, default_element_type,
 					 dflt, need_const);
@@ -7189,6 +7194,415 @@ static bool fixed_uarray_element_types_equivalent_(ivl_type_t left,
    to word reads. Canonical memory words are row-major; when operand bounds
    run in opposite directions, mirror the right position independently in
    each dimension. */
+struct fixed_uarray_compare_operand_t {
+      ~fixed_uarray_compare_operand_t() {
+	    for (NetExpr*expr : actual_items)
+		  delete expr;
+      }
+      bool is_pattern = false;
+      NetNet*signal = nullptr;
+      long canonical_base = 0;
+      netranges_t dims;
+      ivl_type_t element_type = nullptr;
+      unsigned long count = 0;
+      std::unique_ptr<NetExpr> pattern_root;
+      std::vector<const NetExpr*> pattern_items;
+      std::vector<NetExpr*> actual_items;
+};
+
+static void flatten_fixed_uarray_comparison_type_(ivl_type_t type,
+						  netranges_t&dims,
+						  ivl_type_t&element)
+{
+      while (const netuarray_t*array =
+	     dynamic_cast<const netuarray_t*>(type)) {
+	    const netranges_t&sub_dims = array->static_dimensions();
+	    dims.insert(dims.end(), sub_dims.begin(), sub_dims.end());
+	    type = array->element_type();
+      }
+      element = type;
+}
+
+static bool collect_fixed_uarray_pattern_items_(const NetEArrayPattern*root,
+						const netranges_t&dims,
+						size_t dim,
+						std::vector<const NetExpr*>&items)
+{
+      if (!root || dim >= dims.size())
+	    return false;
+      unsigned width = dims[dim].width();
+      if (root->item_size() != width)
+	    return false;
+      for (unsigned idx = 0 ; idx < width ; idx += 1) {
+	    const NetExpr*item = root->item(idx);
+	    if (dim + 1 == dims.size()) {
+		  if (!item)
+			return false;
+		  items.push_back(item);
+	    } else {
+		  const NetEArrayPattern*child =
+			dynamic_cast<const NetEArrayPattern*>(item);
+		  if (!collect_fixed_uarray_pattern_items_(child, dims,
+							   dim + 1, items))
+			return false;
+	    }
+      }
+      return true;
+}
+
+static int build_fixed_uarray_comparison_pattern_operand_(
+      Design*des, NetScope*scope, const PEBComp*pexpr, unsigned flags,
+      const PECastType*cast, const PEAssignPattern*pattern,
+      fixed_uarray_compare_operand_t&out)
+{
+	/* The cast parse tree is shared by every instance of a parameterized
+	 * module, so resolve its type in this scope instead of reusing the
+	 * cached answer from the first instance. */
+      ivl_type_t target_type = cast->cast_target()
+	    ? cast->cast_target()->elaborate_type(des, scope) : nullptr;
+      if (!target_type || !dynamic_cast<const netuarray_t*>(target_type))
+	    return 0;
+
+      flatten_fixed_uarray_comparison_type_(target_type, out.dims,
+					    out.element_type);
+      if (out.dims.empty() || !out.element_type)
+	    return 0;
+      unsigned long count = 1;
+      for (const netrange_t&dim : out.dims) {
+	    if (dim.width() > ULONG_MAX / count)
+		  return 0;
+	    count *= dim.width();
+      }
+      out.is_pattern = true;
+      out.count = count;
+
+      unsigned errors_before = des->errors;
+      NetExpr*root = pattern->elaborate_expr(des, scope, target_type, flags);
+      if (!root)
+	    return -1;
+      if (des->errors != errors_before) {
+	    delete root;
+	    return -1;
+      }
+      const NetEArrayPattern*array_pattern =
+	    dynamic_cast<const NetEArrayPattern*>(root);
+      if (!array_pattern
+	  || !collect_fixed_uarray_pattern_items_(array_pattern, out.dims, 0,
+						  out.pattern_items)) {
+	    cerr << pexpr->get_fileline() << ": error: fixed unpacked array "
+		 << "comparison requires an assignment pattern shaped like "
+		 << "its array target." << endl;
+	    des->errors += 1;
+	    delete root;
+	    return -1;
+      }
+      out.pattern_root.reset(root);
+      return 1;
+}
+
+static int build_fixed_uarray_comparison_slice_operand_(
+      Design*des, NetScope*scope, const PEBComp*pexpr, const PExpr*expr,
+      fixed_uarray_compare_operand_t&out)
+{
+      fixed_uarray_slice_t slice;
+      int rc = decode_fixed_uarray_slice(des, scope, *pexpr, expr, true,
+					 slice);
+      if (rc <= 0)
+	    return rc;
+      out.is_pattern = false;
+      out.signal = slice.signal;
+      out.canonical_base = slice.canonical_base;
+      out.element_type = slice.element_type;
+      out.count = slice.count;
+      out.dims = slice.signal->unpacked_dims();
+      if (!slice.whole) {
+	    out.dims.clear();
+	    out.dims.push_back(slice.selected_range);
+      }
+      return 1;
+}
+
+static NetExpr*make_fixed_uarray_comparison_word_(
+      const fixed_uarray_compare_operand_t&operand, long word,
+      const PEBComp*pexpr, bool&is_pattern)
+{
+      is_pattern = operand.is_pattern;
+      if (operand.is_pattern) {
+	    if (word < 0
+		|| static_cast<unsigned long>(word) >= operand.pattern_items.size())
+		  return nullptr;
+	    NetExpr*result = operand.pattern_items[word]->dup_expr();
+	    if (result)
+		  result->set_line(*pexpr);
+	    return result;
+      }
+      if (!operand.actual_items.empty()) {
+	    if (word < 0
+		|| static_cast<unsigned long>(word) >= operand.actual_items.size())
+		  return nullptr;
+	    NetExpr*result = operand.actual_items[word]->dup_expr();
+	    if (result)
+		  result->set_line(*pexpr);
+	    return result;
+      }
+      NetExpr*idx = make_const_val_s(word);
+      idx->set_line(*pexpr);
+      NetExpr*result = new NetESignal(operand.signal, idx);
+      result->set_line(*pexpr);
+      return result;
+}
+
+static bool fixed_comparison_read_word_(
+      Design*des, NetScope*scope, const PEBComp*pexpr,
+      const pform_scoped_name_t&base_path, unsigned lexical_pos,
+      const netranges_t&source_dims, long source_base,
+      unsigned long count, ivl_type_t element_type,
+      std::vector<NetExpr*>&items)
+{
+      if (!element_type || source_dims.empty())
+	    return false;
+      std::vector<long> strides(source_dims.size(), 1);
+      for (size_t dim = source_dims.size() ; dim-- > 1 ; )
+	    strides[dim - 1] = strides[dim]
+		  * static_cast<long>(source_dims[dim].width());
+      for (unsigned long k = 0 ; k < count ; k += 1) {
+	    pform_name_t name = base_path.name;
+	    if (name.empty())
+		  return false;
+	    long offset = source_base + static_cast<long>(k);
+	    std::vector<PExpr*> owned_indices;
+	    for (size_t dim = 0 ; dim < source_dims.size() ; dim += 1) {
+		  long position = offset / strides[dim];
+		  offset %= strides[dim];
+		  long low = std::min(source_dims[dim].get_msb(),
+				      source_dims[dim].get_lsb());
+		  long index = low + position;
+		  index_component_t select;
+		  select.sel = index_component_t::SEL_BIT;
+		  select.msb = new PENumber(new verinum((int64_t)index, 32U));
+		  select.msb->set_line(*pexpr);
+		  owned_indices.push_back(select.msb);
+		  name.back().index.push_back(select);
+	    }
+	    PEIdent*read = base_path.package
+		  ? new PEIdent(base_path.package, name, lexical_pos)
+		  : new PEIdent(name, lexical_pos);
+	    read->set_line(*pexpr);
+	    NetExpr*word = elaborate_rval_expr(des, scope, element_type,
+					       read, false);
+	    delete read;
+	    for (PExpr*index_expr : owned_indices)
+		  delete index_expr;
+	    if (!word)
+		  return false;
+	    items.push_back(word);
+      }
+      return true;
+}
+
+static int build_fixed_uarray_comparison_path_operand_(
+      Design*des, NetScope*scope, const PEBComp*pexpr, const PExpr*expr,
+      fixed_uarray_compare_operand_t&out)
+{
+      const PEIdent*id = dynamic_cast<const PEIdent*>(expr);
+      if (!id || id->path().name.empty())
+	    return 0;
+      symbol_search_results sr;
+      if (!symbol_search(id, des, scope, id->path(), id->lexical_pos(), &sr))
+	    return 0;
+
+      pform_scoped_name_t base_path = id->path();
+      netranges_t source_dims;
+      netranges_t out_dims;
+      ivl_type_t element_type = nullptr;
+      long source_base = 0;
+      unsigned long count = 1;
+      perm_string tail_name = base_path.name.back().name;
+
+      if (sr.scope && sr.path_tail.empty()
+	  && base_path.name.back().index.empty()
+	  && sr.scope->is_array_parameter(tail_name)) {
+	    std::map<perm_string,NetScope::param_expr_t>::const_iterator pit =
+		  sr.scope->parameters.find(tail_name);
+	    if (pit == sr.scope->parameters.end()
+		|| pit->second.is_assoc_param
+		|| !pit->second.array_bounds_known
+		|| pit->second.array_dims.empty())
+		  return 0;
+	    source_dims = pit->second.array_dims;
+	    out_dims = source_dims;
+	    element_type = pit->second.ivl_type
+		  ? pit->second.ivl_type : sr.type;
+      } else if (sr.net && !sr.path_tail.empty()) {
+	    if (!sr.path_head.empty() && !sr.path_head.back().index.empty())
+		  return 0;
+	    ivl_type_t cur = sr.net->net_type();
+	    for (const name_component_t&comp : sr.path_tail) {
+		  if (const netclass_t*cls = dynamic_cast<const netclass_t*>(cur)) {
+			int pidx = cls->property_idx_from_name(comp.name);
+			if (pidx < 0)
+			      return 0;
+			cur = cls->get_prop_type((size_t)pidx);
+		  } else if (const netstruct_t*st =
+			     dynamic_cast<const netstruct_t*>(cur)) {
+			if (st->packed())
+			      return 0;
+			ivl_type_t found = nullptr;
+			for (const netstruct_t::member_t&member : st->members())
+			      if (member.name == comp.name)
+				    found = member.net_type;
+			if (!found)
+			      return 0;
+			cur = found;
+		  } else {
+			return 0;
+		  }
+	    }
+	    if (!dynamic_cast<const netuarray_t*>(cur))
+		  return 0;
+	    if (!base_path.name.back().index.empty())
+		  return 0;
+	    flatten_fixed_uarray_comparison_type_(cur, source_dims,
+						 element_type);
+	    out_dims = source_dims;
+      } else if (sr.net && sr.path_tail.empty()
+		&& !base_path.name.back().index.empty()) {
+	    ivl_type_t array_type = sr.net->array_type();
+	    if (!array_type)
+		  array_type = sr.net->net_type();
+	    if (!dynamic_cast<const netuarray_t*>(array_type))
+		  return 0;
+	    netranges_t all_dims;
+	    flatten_fixed_uarray_comparison_type_(array_type, all_dims,
+						 element_type);
+	    if (all_dims.empty() || !element_type)
+		  return 0;
+	    for (const index_component_t&select
+		   : base_path.name.back().index)
+		  if (select.sel != index_component_t::SEL_BIT)
+		    return 0;
+	    size_t consumed = base_path.name.back().index.size();
+	    if (consumed >= all_dims.size())
+		  return 0;
+	    source_dims.assign(all_dims.begin() + consumed, all_dims.end());
+	    out_dims = source_dims;
+      } else {
+	    return 0;
+      }
+
+      if (source_dims.empty() || !element_type)
+	    return 0;
+      for (const netrange_t&dim : source_dims) {
+	    if (dim.width() == 0 || dim.width() > ULONG_MAX / count)
+		  return 0;
+	    count *= dim.width();
+      }
+      out.is_pattern = false;
+      out.signal = nullptr;
+      out.canonical_base = 0;
+      out.dims = out_dims;
+      out.element_type = element_type;
+      out.count = count;
+      if (!fixed_comparison_read_word_(des, scope, pexpr, base_path,
+					   id->lexical_pos(), source_dims,
+					   source_base, count, element_type,
+					   out.actual_items))
+	    return -1;
+      return 1;
+}
+
+static bool fixed_comparison_integral_type_(ivl_type_t type)
+{
+      if (!type || !type->packed() || type->packed_width() <= 0)
+	    return false;
+      return type->base_type() == IVL_VT_BOOL
+	    || type->base_type() == IVL_VT_LOGIC;
+}
+
+static NetExpr* fixed_comparison_field_read_(NetExpr*base, size_t index,
+					     const PEBComp*pexpr)
+{
+      NetExpr*copy = base ? base->dup_expr() : nullptr;
+      if (!copy)
+	    return nullptr;
+      NetEProperty*prop = new NetEProperty(copy, index, nullptr);
+      prop->set_line(*pexpr);
+      return prop;
+}
+
+static bool append_fixed_element_terms_(
+      const PEBComp*pexpr, char op, ivl_type_t type,
+      NetExpr*left, bool left_is_pattern,
+      NetExpr*right, bool right_is_pattern,
+      std::vector<NetExpr*>&terms)
+{
+      if (const netstruct_t*st = dynamic_cast<const netstruct_t*>(type)) {
+	    if (!st->packed()) {
+		  const NetEArrayPattern*lp = left_is_pattern
+			? dynamic_cast<const NetEArrayPattern*>(left) : nullptr;
+		  const NetEArrayPattern*rp = right_is_pattern
+			? dynamic_cast<const NetEArrayPattern*>(right) : nullptr;
+		  if ((left_is_pattern && !lp) || (right_is_pattern && !rp)
+		      || (lp && lp->item_size() != st->members().size())
+		      || (rp && rp->item_size() != st->members().size())) {
+			delete left;
+			delete right;
+			return false;
+		  }
+		  bool ok = true;
+		  for (size_t idx = 0 ; ok && idx < st->members().size() ; idx += 1) {
+			NetExpr*field_left = nullptr;
+			NetExpr*field_right = nullptr;
+			if (left_is_pattern) {
+			      field_left = lp ? lp->item(idx)->dup_expr() : nullptr;
+			} else {
+			      field_left = fixed_comparison_field_read_(left, idx, pexpr);
+			}
+			if (right_is_pattern) {
+			      field_right = rp ? rp->item(idx)->dup_expr() : nullptr;
+			} else {
+			      field_right = fixed_comparison_field_read_(right, idx, pexpr);
+			}
+			if (!field_left || !field_right
+			    || !append_fixed_element_terms_(
+				  pexpr, op, st->members()[idx].net_type,
+				  field_left, left_is_pattern,
+				  field_right, right_is_pattern, terms)) {
+			      delete field_left;
+			      delete field_right;
+			      ok = false;
+			}
+		  }
+		  delete left;
+		  delete right;
+		  return ok;
+	    }
+      }
+
+      if (fixed_comparison_integral_type_(type)) {
+	    unsigned wid = type->packed_width();
+	    bool sgn = type->get_signed();
+	    left = cast_to_width(left, wid, sgn, *pexpr);
+	    right = cast_to_width(right, wid, sgn, *pexpr);
+      }
+      if (!left || !right) {
+	    delete left;
+	    delete right;
+	    return false;
+      }
+      NetEBComp*cmp = new NetEBComp(op, left, right);
+      cmp->set_line(*pexpr);
+      terms.push_back(cmp);
+      return true;
+}
+
+/* Fixed unpacked arrays and slices compare element-by-element (IEEE
+   1800-2017 7.4.3 and 1800-2023 7.4.6). The generic PEIdent r-value path
+   deliberately rejects aggregate array values, so lower equality directly
+   to word reads. Canonical memory words are row-major; when operand bounds
+   run in opposite directions, mirror the right position independently in
+   each dimension. Typed assignment-pattern operands are lowered to their
+   elaborated element expressions and use the same canonical ordering. */
 static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 					       const PEBComp*pexpr,
 					       unsigned flags,
@@ -7198,12 +7612,42 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
       char op = pexpr->get_op();
       if (op != 'e' && op != 'E' && op != 'w'
 	  && op != 'n' && op != 'N' && op != 'W') return false;
-      fixed_uarray_slice_t left;
-      fixed_uarray_slice_t right;
-      int left_rc = decode_fixed_uarray_slice(
-	    des, scope, *pexpr, pexpr->get_left(), true, left);
-      int right_rc = decode_fixed_uarray_slice(
-	    des, scope, *pexpr, pexpr->get_right(), true, right);
+
+      const PECastType*left_cast =
+	    dynamic_cast<const PECastType*>(pexpr->get_left());
+      const PECastType*right_cast =
+	    dynamic_cast<const PECastType*>(pexpr->get_right());
+      const PEAssignPattern*left_pattern = left_cast
+	    ? dynamic_cast<const PEAssignPattern*>(left_cast->cast_base())
+	    : nullptr;
+      const PEAssignPattern*right_pattern = right_cast
+	    ? dynamic_cast<const PEAssignPattern*>(right_cast->cast_base())
+	    : nullptr;
+
+      fixed_uarray_compare_operand_t left;
+      fixed_uarray_compare_operand_t right;
+      int left_rc;
+      if (left_pattern) {
+	    left_rc = build_fixed_uarray_comparison_pattern_operand_(
+		  des, scope, pexpr, flags, left_cast, left_pattern, left);
+      } else {
+	    left_rc = build_fixed_uarray_comparison_slice_operand_(
+		  des, scope, pexpr, pexpr->get_left(), left);
+	    if (left_rc == 0)
+		  left_rc = build_fixed_uarray_comparison_path_operand_(
+			     des, scope, pexpr, pexpr->get_left(), left);
+      }
+      int right_rc;
+      if (right_pattern) {
+	    right_rc = build_fixed_uarray_comparison_pattern_operand_(
+		  des, scope, pexpr, flags, right_cast, right_pattern, right);
+      } else {
+	    right_rc = build_fixed_uarray_comparison_slice_operand_(
+		  des, scope, pexpr, pexpr->get_right(), right);
+	    if (right_rc == 0)
+		  right_rc = build_fixed_uarray_comparison_path_operand_(
+			     des, scope, pexpr, pexpr->get_right(), right);
+      }
       if (left_rc == 0 && right_rc == 0)
 	    return false;
       if (left_rc < 0 || right_rc < 0)
@@ -7215,16 +7659,9 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 	    des->errors += 1;
 	    return true;
       }
-      netranges_t left_dims = left.signal->unpacked_dims();
-      netranges_t right_dims = right.signal->unpacked_dims();
-      if (!left.whole) {
-	    left_dims.clear();
-	    left_dims.push_back(left.selected_range);
-      }
-      if (!right.whole) {
-	    right_dims.clear();
-	    right_dims.push_back(right.selected_range);
-      }
+
+      netranges_t left_dims = left.dims;
+      netranges_t right_dims = right.dims;
       bool same_shape = left_dims.size() == right_dims.size();
       for (size_t dim = 0; same_shape && dim < left_dims.size(); dim += 1)
 	    same_shape = left_dims[dim].width() == right_dims[dim].width();
@@ -7261,20 +7698,30 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
 		  right_off = right_off * width + position;
 	    }
 	    long right_word = right.canonical_base + right_off;
-	    NetExpr*lidx = make_const_val_s(left_word);
-	    NetExpr*ridx = make_const_val_s(right_word);
-	    lidx->set_line(*pexpr);
-	    ridx->set_line(*pexpr);
-	    NetExpr*l = new NetESignal(left.signal, lidx);
-	    NetExpr*r = new NetESignal(right.signal, ridx);
-	    l->set_line(*pexpr);
-	    r->set_line(*pexpr);
-	    unsigned wid = std::max(l->expr_width(), r->expr_width());
-	    l = pad_to_width(l, wid, false, *pexpr);
-	    r = pad_to_width(r, wid, false, *pexpr);
-	    NetEBComp*cmp = new NetEBComp(op, l, r);
-	    cmp->set_line(*pexpr);
-	    terms.push_back(cmp);
+	    bool left_pattern_word = false;
+	    bool right_pattern_word = false;
+	    NetExpr*l = make_fixed_uarray_comparison_word_(left, left_word,
+							   pexpr, left_pattern_word);
+	    NetExpr*r = make_fixed_uarray_comparison_word_(right, right_word,
+							   pexpr, right_pattern_word);
+	    bool lowered = false;
+	    if (l && r)
+		  lowered = append_fixed_element_terms_(
+			pexpr, op, left.element_type,
+			l, left_pattern_word, r, right_pattern_word, terms);
+	    else {
+		  delete l;
+		  delete r;
+	    }
+	    if (!lowered) {
+		  for (NetExpr*term : terms)
+			delete term;
+		  cerr << pexpr->get_fileline() << ": error: fixed unpacked "
+		       << "array comparison could not lower a pattern element."
+		       << endl;
+		  des->errors += 1;
+		  return true;
+	    }
       }
       /* Balance the reduction so VVP can reuse condition flags. */
       std::size_t active = terms.size();
@@ -7295,7 +7742,6 @@ static bool elaborate_fixed_uarray_comparison_(Design*des, NetScope*scope,
       if (!terms.empty()) {
 	    result = terms.front();
       }
-      (void)flags;
       return true;
 }
 
@@ -20058,6 +20504,31 @@ NetExpr* PEIdent::elaborate_expr_class_field_(Design*des, NetScope*scope,
 		  }
 		  } else if (dynamic_cast<const netarray_t*>(tmp_type)
 			     && !dynamic_cast<const netparray_t*>(tmp_type)) {
+			if (const netqueue_t*queue =
+			      dynamic_cast<const netqueue_t*>(tmp_type)) {
+			      if (comp.index.size() == 1
+				  && comp.index.front().sel == index_component_t::SEL_BIT_LAST
+				  && !queue->assoc_compat()) {
+				    NetExpr*base_expr = nullptr;
+				    if (!sr.path_head.empty()
+					&& !sr.path_head.back().index.empty()) {
+					  ivl_type_t base_type = nullptr;
+					  base_expr = elaborate_root_indexed_class_base_expr_(
+						this, des, scope, sr.net,
+						sr.path_head.back().index, base_type);
+					  if (!base_expr)
+						return nullptr;
+				    } else {
+					  base_expr = new NetESignal(sr.net);
+					  base_expr->set_line(*this);
+				    }
+				    NetEProperty*whole =
+					  new NetEProperty(base_expr, pidx, nullptr);
+				    whole->set_line(*this);
+				    return make_last_queue_element_expr_(*this, whole,
+									 queue);
+				  }
+			    }
 			const index_component_t&idx_comp = comp.index.front();
 			if (idx_comp.sel == index_component_t::SEL_BIT_LAST) {
 			      NetESignal*base_expr = new NetESignal(sr.net);
@@ -24807,8 +25278,24 @@ NetExpr* PECastType::elaborate_expr(Design*des, NetScope*scope,
     // must shape the pattern. In particular, do this before the generic
     // packed-vector-to-darray conversion below tries the pattern's width-only
     // elaborator.
-    if (dynamic_cast<const PEAssignPattern*>(base_))
+    if (const PEAssignPattern*pat =
+          dynamic_cast<const PEAssignPattern*>(base_)) {
+          /* When the surrounding assignment already supplies an equivalent
+             unpacked target type, shape the pattern with that type. A
+             typedef alias keeps nested dimensions while the declaration type
+             may be flattened; using the context type keeps the resulting
+             aggregate's dimensions aligned with the destination. */
+          ivl_type_t use_type = target_
+                ? target_->elaborate_type(des, scope) : nullptr;
+          if (type && use_type && !type->packed()
+              && dynamic_cast<const netuarray_t*>(type)
+              && dynamic_cast<const netuarray_t*>(use_type)
+              && type->type_compatible(use_type)) {
+                target_type_ = type;
+                return pat->elaborate_expr(des, scope, type, flags);
+          }
           return elaborate_expr(des, scope, (unsigned) 0, flags);
+    }
 
     /* An associative-array cast is an object-valued cast. In particular,
        aa_t'(aa_t'{default:v}) must preserve the inner typed marker as one

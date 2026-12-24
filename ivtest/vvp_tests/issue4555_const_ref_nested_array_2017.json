@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4555_const_ref_nested_array.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4555_const_ref_nested_array"],
+  "gold": "issue4555_const_ref_nested_array"
+}

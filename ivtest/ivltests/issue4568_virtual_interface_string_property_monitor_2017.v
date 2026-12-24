@@ -1,0 +1,1 @@
+`include "ivltests/issue4568_virtual_interface_string_property_monitor.sv"

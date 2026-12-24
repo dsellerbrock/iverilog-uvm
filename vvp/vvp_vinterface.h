@@ -62,6 +62,8 @@ class vvp_vinterface : public vvp_object {
       bool has_array_word(size_t M, size_t word) const;
       bool get_vec4_source(size_t M, size_t word, vvp_net_t*&source,
                            vvp_vector4_t&value) const;
+      vvp_net_t* member_signal_net(size_t M, size_t word = 0) const;
+      __vpiArray* member_array(size_t M) const;
 
       void shallow_copy(const vvp_object*that) override;
       vvp_object* duplicate(void) const override;

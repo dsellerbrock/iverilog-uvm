@@ -3306,51 +3306,58 @@ void __vpiArray::word_change_local_(unsigned long addr)
 
       while (next) {
 	    array_word_value_callback*cur = dynamic_cast<array_word_value_callback*>(next);
-	    next = cur->next;
+	    value_callback*vcb = cur;
+	    if (!vcb) vcb = dynamic_cast<value_callback*>(next);
+	    if (!vcb) {
+		  prev = next;
+		  next = next->next;
+		  continue;
+	    }
+	    next = vcb->next;
 
 	      // Skip callbacks that are not for me. -1 is for every element.
-	    if (cur->word_addr != (long)addr && cur->word_addr != -1) {
-		  prev = cur;
+	    if (cur && cur->word_addr != (long)addr && cur->word_addr != -1) {
+		  prev = vcb;
 		  continue;
 	    }
 
 	      // For whole array callbacks we need to set the index.
-	    if (cur->word_addr == -1) {
-		  cur->cb_data.index = (PLI_INT32) ((int)addr +
+	    if (cur && cur->word_addr == -1) {
+		  vcb->cb_data.index = (PLI_INT32) ((int)addr +
 						    first_addr.get_value());
 	    }
 
-	    if (cur->cb_data.cb_rtn != 0) {
-		  if (cur->test_value_callback_ready()) {
-			if (cur->cb_data.value
-			    && cur->cb_data.value->format != vpiSuppressVal) {
+	    if (vcb->cb_data.cb_rtn != 0) {
+		  if (vcb->test_value_callback_ready()) {
+			if (vcb->cb_data.value
+			    && vcb->cb_data.value->format != vpiSuppressVal) {
 			      __vpiArrayPackedView*view =
-			            dynamic_cast<__vpiArrayPackedView*>(cur->cb_data.obj);
+			            dynamic_cast<__vpiArrayPackedView*>(vcb->cb_data.obj);
 			      vpiHandle changed_word = word_handle((unsigned)addr);
 			      if (view)
-			            view->vpi_get_value(cur->cb_data.value);
+			            view->vpi_get_value(vcb->cb_data.value);
 			      else if (changed_word)
-				    changed_word->vpi_get_value(cur->cb_data.value);
+				    changed_word->vpi_get_value(vcb->cb_data.value);
 			      else
-				    cur->cb_data.value->format = vpiSuppressVal;
+				    vcb->cb_data.value->format = vpiSuppressVal;
 			}
 
-			callback_execute(cur);
+			callback_execute(vcb);
 		  }
 
-		  prev = cur;
+		  prev = vcb;
 
 	    } else if (prev == 0) {
 
 		  vpi_callbacks = next;
-		  cur->next = 0;
-		  delete cur;
+		  vcb->next = 0;
+		  delete vcb;
 
 	    } else {
-		  assert(prev->next == cur);
+		  assert(prev->next == vcb);
 		  prev->next = next;
-		  cur->next = 0;
-		  delete cur;
+		  vcb->next = 0;
+		  delete vcb;
 	    }
       }
 }
@@ -3580,6 +3587,19 @@ value_callback*vpip_array_word_change_target(p_cb_data data, vpiHandle target)
 {
       struct __vpiArray*parent = 0;
       array_word_value_callback*cbh = 0;
+      if (__vpiDarrayVthrW*dword = dynamic_cast<__vpiDarrayVthrW*>(target)) {
+	    __vpiDarrayVar*base = dword->container();
+	    vvp_fun_signal_base*fun = base ? base->get_callback_functor() : 0;
+	    if (!fun) {
+		  fprintf(stderr, "vpi error: cannot attach value-change "
+			  "callback to this dynamic-array word.\n");
+		  return 0;
+	    }
+	    value_callback*runtime_cbh =
+		  new runtime_array_word_value_callback(data);
+	    fun->add_vpi_callback(runtime_cbh);
+	    return runtime_cbh;
+      }
       if (const struct __vpiArrayWord*word = array_var_word_from_handle(target)) {
 	    __vpiArrayBase*base = word->get_parent();
 	    parent = dynamic_cast<__vpiArray*>(base);

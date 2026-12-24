@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4574_class_aggregate_property_monitor.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4574_class_aggregate_property_monitor"],
+  "gold": "issue4574_class_aggregate_property_monitor"
+}
