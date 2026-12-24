@@ -1,0 +1,3 @@
+./ivltests/issue4580_typed_pattern_followup_fail.sv:13: error: fixed unpacked array comparison requires compatible array shapes and equivalent element types.
+./ivltests/issue4580_typed_pattern_followup_fail.sv:14: error: fixed unpacked array comparison requires compatible array shapes and equivalent element types.
+2 error(s) during elaboration.

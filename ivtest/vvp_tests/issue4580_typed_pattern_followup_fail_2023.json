@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4580_typed_pattern_followup_fail.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4580_typed_pattern_followup_fail"],
+  "gold": "issue4580_typed_pattern_followup_fail"
+}
