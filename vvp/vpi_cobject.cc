@@ -3392,6 +3392,15 @@ class class_property_callback : public value_callback {
             return true;
       }
 
+      PLI_INT32 remove() override
+      {
+            if (member_cb_) {
+                  member_cb_->remove();
+                  member_cb_ = nullptr;
+            }
+            return value_callback::remove();
+      }
+
     private:
       void bind_member_()
       {
@@ -3400,7 +3409,10 @@ class class_property_callback : public value_callback {
             if (target.filter == member_filter_
                 && target.fun == member_fun_
                 && target.array == member_array_) return;
-            if (member_cb_) member_cb_->remove();
+            if (member_cb_) {
+                  member_cb_->remove();
+                  member_cb_ = nullptr;
+            }
             member_filter_ = target.filter;
             member_fun_ = target.fun;
             member_array_ = target.array;
