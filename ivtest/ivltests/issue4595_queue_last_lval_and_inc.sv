@@ -21,6 +21,10 @@ module issue4595_queue_last_lval_and_inc;
     end
   endtask
 
+  function int pick_box();
+    return 1;
+  endfunction
+
   function int replace_queue_slot();
     boxes[1] = b2;
     return 99;
@@ -62,6 +66,12 @@ module issue4595_queue_last_lval_and_inc;
     check("item1-b1-second", b1.values[1], 5);
     check("item1-b1-last", b1.values[2], 99);
     check("item1-b2-first", b2.values[0], 40);
+
+    // A function-call receiver index still permits a queue `$' store.
+    b1.values = {4, 5, 6};
+    boxes = {b0, b1};
+    boxes[pick_box()].values[$] = 88;
+    check("func-receiver-last", b1.values[2], 88);
 
     // Item 2: ++/-- must write the queue element back.
     b1.values = {4, 5, 6};
