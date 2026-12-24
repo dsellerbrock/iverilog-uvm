@@ -2391,13 +2391,18 @@ static int get_vpi_taskfunc_signal_arg(struct args_info *result,
                   return 1;
       }
       /* Whole aggregate class properties (unpacked structs, queues and
-         dynamic arrays) need a property handle too: $monitor cannot
-         attach a change callback to an object-stack temporary. */
+         dynamic arrays), and scalar class-handle properties, need a
+         property handle too: $monitor cannot attach a change callback to
+         an object-stack temporary. */
       if (cpv_elem_live_sample_
           && ivl_expr_type(expr) == IVL_EX_PROPERTY
           && (ivl_expr_value(expr) == IVL_VT_NO_TYPE
               || ivl_expr_value(expr) == IVL_VT_QUEUE
-              || ivl_expr_value(expr) == IVL_VT_DARRAY)
+              || ivl_expr_value(expr) == IVL_VT_DARRAY
+              || (ivl_expr_value(expr) == IVL_VT_CLASS
+                  && !property_selects_fixed_uarray_slot_(expr)
+                  && !property_is_indexed_darray_expr_(expr)
+                  && !property_is_indexed_queue_expr_(expr)))
           && draw_cpv_arg_(result, expr, 0, expr))
             return 1;
       sig = expr_signal_base_(expr);
