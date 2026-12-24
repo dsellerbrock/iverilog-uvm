@@ -2887,6 +2887,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       int get_type_code(void) const override { return vpiReg; }
 
+      bool has_index() const { return index_ != nullptr; }
+
       vvp_fun_signal_object*callback_signal() const { return object_fun_(); }
 
       vvp_vpi_callback*callback_member_signal()
@@ -3184,7 +3186,14 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             if (!layout && (bt.empty() || bt[0] != 'o'))
                   return false;
             vvp_object_t sub;
-            vif->get_object(pid, sub, 0);
+            size_t leaf = 0;
+            if (index_) {
+                  if (!vinterface_property_element_index_(index_, leaf)
+                      || !vif->has_array_word(pid, leaf))
+                        leaf = static_cast<size_t>(-1);
+            }
+            if (leaf != static_cast<size_t>(-1))
+                  vif->get_object(pid, sub, leaf);
             out = vvp_format_cobject_p(sub, 0, false, layout,
                   defn->property_typespec(pid),
                   defn->property_assoc_index_signed(pid));
@@ -3223,6 +3232,13 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
 static std::string class_property_snapshot(vpiHandle obj)
 {
+      if (__vpiClassPropertyVecVar*prop =
+            dynamic_cast<__vpiClassPropertyVecVar*>(obj)) {
+            if (prop->has_index()) {
+                  std::string packed = prop->format_packed_p();
+                  if (!packed.empty()) return packed;
+            }
+      }
       if (__vpiClassPropertyStringVar*prop =
             dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {
             std::string packed = prop->format_packed_p();
