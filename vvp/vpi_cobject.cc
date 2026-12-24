@@ -3159,6 +3159,21 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             if (!dims.empty() && elem_width) {
                   const std::string& bt = defn->property_base_type(pid);
                   const bool elem_signed = !bt.empty() && bt[0] == 's';
+                  if (index_) {
+                        vvp_vector4_t current(elem_width,
+                                              two_state_ ? BIT4_0 : BIT4_X);
+                        size_t elem;
+                        if (vinterface_property_element_index_(index_, elem)
+                            && vif->has_array_word(pid, elem))
+                              vif->get_vec4(pid, current, elem);
+                        s_vpi_value element_value;
+                        element_value.format = vpiDecStrVal;
+                        vpip_vec4_get_value(current, elem_width, elem_signed,
+                                            &element_value);
+                        if (element_value.value.str)
+                              out += element_value.value.str;
+                        return true;
+                  }
                   format_vinterface_fixed_(out, vif, pid, dims, 0, 0,
                                            elem_width, elem_signed);
                   return true;
