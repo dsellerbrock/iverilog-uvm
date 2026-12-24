@@ -19594,6 +19594,66 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
       return out;
 }
 
+static void sva_src_text_(std::ostream&out, const PExpr*e);
+static void sva_graph_escape_(std::string&out, const std::string&text);
+
+/* Substitute formal names inside the quoted source text operands of a
+   preserved source property graph. Operators and bounds are untouched. */
+static std::string sva_substitute_graph_text_(
+		const std::string&graph,
+		const std::map<perm_string,PExpr*>&subst)
+{
+      if (graph.empty() || subst.empty())
+	    return graph;
+      std::map<std::string,std::string> repl;
+      for (const auto&entry : subst) {
+	    if (!entry.second) continue;
+	    std::ostringstream buf;
+	    sva_src_text_(buf, entry.second);
+	    repl[entry.first.str()] = buf.str();
+      }
+      if (repl.empty())
+	    return graph;
+      auto id_char = [](char c) {
+	    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		  || (c >= '0' && c <= '9') || c == '_' || c == '$';
+      };
+      std::string out;
+      size_t pos = 0;
+      while (pos < graph.size()) {
+	    if (graph[pos] != '"') {
+		  out += graph[pos++];
+		  continue;
+	    }
+	    std::string text;
+	    pos += 1;
+	    while (pos < graph.size()) {
+		  char c = graph[pos++];
+		  if (c == '\\' && pos < graph.size()) {
+			text += graph[pos++];
+			continue;
+		  }
+		  if (c == '"') break;
+		  text += c;
+	    }
+	    std::string mapped;
+	    for (size_t i = 0 ; i < text.size() ; ) {
+		  if (!id_char(text[i])) {
+			mapped += text[i++];
+			continue;
+		  }
+		  size_t j = i + 1;
+		  while (j < text.size() && id_char(text[j])) j += 1;
+		  std::string token = text.substr(i, j - i);
+		  auto found = repl.find(token);
+		  mapped += found == repl.end() ? token : found->second;
+		  i = j;
+	    }
+	    sva_graph_escape_(out, mapped);
+      }
+      return out;
+}
+
 /* M9D: clone a step list with a substitution applied (for property
    antecedent/consequent instantiation). Returns nullptr on failure. */
 static std::vector<sva_seq_step_t>*
@@ -19606,6 +19666,11 @@ sva_clone_steps_subst_(const struct vlltype&loc,
       for (size_t k = 0 ; k < in->size() ; k += 1) {
 	    sva_seq_step_t st = (*in)[k];
 	    st.items.clear();
+	    if (!subst.empty()) {
+		  st.sva_delay_op = sva_substitute_graph_text_(
+				st.sva_delay_op, subst);
+		  st.vpi_graph = sva_substitute_graph_text_(st.vpi_graph, subst);
+	    }
 	    st.expr = sva_clone_subst_((*in)[k].expr, &subst);
 	    st.delay_lo_expr = (*in)[k].delay_lo_expr
 		? sva_clone_subst_((*in)[k].delay_lo_expr, &subst) : nullptr;
@@ -21827,6 +21892,34 @@ std::string pform_sva_source_graph(const sva_property_t*prop)
 {
       if (!prop)
 	    return "";
+      if (!prop->source_graph.empty())
+	    return prop->source_graph;
+      auto binary = [](int opcode, int strong, const std::string&a,
+		       const std::string&b) {
+	    std::ostringstream buf;
+	    buf << "(P " << opcode << ' ' << strong << ' ' << a << ' '
+		<< b << ')';
+	    return buf.str();
+      };
+      if (prop->pa && prop->pb) {
+	    int opcode = 0;
+	    switch (prop->op_type) {
+		case 20: opcode = vpiCompAndOp; break;
+		case 21: opcode = vpiCompOrOp; break;
+		case 23: opcode = vpiOverlapImplyOp; break;
+		case 24: opcode = vpiNonOverlapImplyOp; break;
+		case 25: opcode = vpiOverlapFollowedByOp; break;
+		case 29: opcode = vpiImpliesOp; break;
+		case 30: opcode = vpiIffOp; break;
+		default: break;
+	    }
+	    if (opcode) {
+		  std::string ga = pform_sva_source_graph(prop->pa);
+		  std::string gb = pform_sva_source_graph(prop->pb);
+		  if (!ga.empty() && !gb.empty())
+			return binary(opcode, 0, ga, gb);
+	    }
+      }
       std::string conseq;
       if (prop->tree)
 	    conseq = sva_tree_source_graph_(prop->tree);
@@ -21838,20 +21931,29 @@ std::string pform_sva_source_graph(const sva_property_t*prop)
       else if (prop->antecedent && !prop->antecedent->empty())
 	    ante = sva_source_chain_graph_(*prop->antecedent);
       if (!ante.empty() && !conseq.empty()) {
-	    int opcode;
+	    if (prop->op_type == 18 || prop->op_type == 19) {
+		  std::string eventually = "(E 1 " + conseq + ')';
+		  return binary(prop->op_type == 18
+				? vpiOverlapImplyOp : vpiNonOverlapImplyOp,
+				0, ante, eventually);
+	    }
+	    int opcode = 0;
+	    int strong = 0;
 	    switch (prop->op_type) {
-		case 1: case 18: case 23: opcode = 52; break; /* |-> */
-		case 2: case 19: case 24: opcode = 51; break; /* |=> */
-		case 4: case 6: opcode = 92; break; /* until */
-		case 5: case 7: opcode = 93; break; /* until_with */
-		case 8: opcode = 58; break; /* within */
+		case 1: opcode = vpiOverlapImplyOp; break;
+		case 2: opcode = vpiNonOverlapImplyOp; break;
+		case 4: opcode = vpiUntilOp; strong = 0; break;
+		case 5: opcode = vpiUntilWithOp; strong = 0; break;
+		case 6: opcode = vpiUntilOp; strong = 1; break;
+		case 7: opcode = vpiUntilWithOp; strong = 1; break;
+		case 8: opcode = vpiWithinOp; break;
+		case 23: opcode = vpiOverlapImplyOp; break;
+		case 24: opcode = vpiNonOverlapImplyOp; break;
 		default: opcode = 0; break;
 	    }
 	    if (opcode)
-		return "(P " + std::to_string(opcode) + ' '
-		      + ante + ' ' + conseq + ')';
-	    return "(P " + std::to_string(prop->op_type) + ' '
-		 + ante + ' ' + conseq + ')';
+		return binary(opcode, strong, ante, conseq);
+	    return binary(prop->op_type, 0, ante, conseq);
       }
       if (!ante.empty())
 	    return ante;
@@ -29883,7 +29985,9 @@ static sva_stree_t* sva_tree_clone_(const struct vlltype&loc,
       if (!src) return nullptr;
       sva_stree_t*out = new sva_stree_t;
       out->kind = src->kind;
-      out->source_graph = src->source_graph;
+      out->source_graph = (subst && !subst->empty())
+	    ? sva_substitute_graph_text_(src->source_graph, *subst)
+	    : src->source_graph;
       out->known_empty = src->known_empty;
       out->deferred_combine = src->deferred_combine;
       out->concat_overlap = src->concat_overlap;
@@ -30866,6 +30970,8 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
       if ((op_type == 1 || op_type == 2) && nested_impl
 	  && !conseq->clk_evt && !conseq->seq_clk_evt
 	  && !conseq->mc_prefix && !conseq->disable_iff_expr) {
+	    std::string outer_graph = sva_source_chain_graph_(*ante);
+	    std::string conseq_graph = pform_sva_source_graph(conseq);
 	    sva_stree_t*outer = sva_chain_take_tree_(ante);
 	    sva_stree_t*inner_ante = conseq->ante_tree;
 	    conseq->ante_tree = nullptr;
@@ -30918,6 +31024,12 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 	    p->op_type = nested_op;
 	    p->strength = strength;
 	    p->forbidden_consequent = conseq->forbidden_consequent;
+	    if (!outer_graph.empty() && !conseq_graph.empty()) {
+		  std::ostringstream graph;
+		  graph << "(P " << (op_type == 1 ? 52 : 51) << " 0 "
+			<< outer_graph << ' ' << conseq_graph << ')';
+		  p->source_graph = graph.str();
+	    }
 	    pform_sva_destroy_property(conseq);
 	    return p;
       }
@@ -31657,6 +31769,8 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
 		  && sva_chain_fixed_len_(*suffix, suffix_len)
 		  && !sva_chain_has_match_calls_(left_chain)
 		  && !sva_chain_has_match_calls_(suffix)) {
+		    std::string left_graph = sva_source_chain_graph_(*left_chain);
+		    std::string suffix_graph = sva_source_chain_graph_(*suffix);
 		    if (prefix->seq) {
 			  prefix->seq = nullptr;
 			  delete prefix;
@@ -31668,6 +31782,14 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
 		    suffix->front().delay_hi += cycles;
 		    left_chain->insert(left_chain->end(), suffix->begin(),
 				       suffix->end());
+		    if (!left_graph.empty() && !suffix_graph.empty()) {
+			  std::ostringstream graph;
+			  graph << "(B " << cycles << ' ' << left_graph << ' '
+				<< suffix_graph << ')';
+			  (*left_chain)[0].sva_delay_op = graph.str();
+			  (*left_chain)[0].sva_delay_span =
+				(unsigned)left_chain->size();
+		    }
 		    delete suffix;
 		    sva_property_t*out = new sva_property_t;
 		    out->seq = left_chain;
@@ -31831,8 +31953,10 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 	   to the sequence and use the overlapping form; the existing
 	   concatenation then starts the consequent on the next tick for a
 	   consuming match and on the current tick for an empty match. */
-      if (is_sequence(ante) && !is_sequence(conseq)
+      	if (is_sequence(ante) && !is_sequence(conseq)
 	  && (op_type == 1 || op_type == 2)) {
+	std::string ante_graph = pform_sva_source_graph(ante);
+	std::string conseq_graph = pform_sva_source_graph(conseq);
 	if (op_type == 2) {
 	  sva_seq_step_t wait;
 	  wait.expr = sva_bit_(loc, 1);
@@ -31870,6 +31994,12 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 	node->pa = ante;
 	node->pb = conseq;
 	node->property_operator = true;
+	if (!ante_graph.empty() && !conseq_graph.empty()) {
+	      std::ostringstream graph;
+	      graph << "(P " << (op_type == 1 ? 87 : 88) << " 0 "
+		    << ante_graph << ' ' << conseq_graph << ')';
+	      node->source_graph = graph.str();
+	}
 	return node;
       }
 
@@ -44071,6 +44201,9 @@ static sva_property_t* sva_clone_property_(const struct vlltype&loc,
       p->explicit_sequence_strength = src->explicit_sequence_strength;
       p->grouped_property_operator = src->grouped_property_operator;
       p->op_type = src->op_type;
+      p->source_graph = !src->source_graph.empty()
+	    ? sva_substitute_graph_text_(src->source_graph, steps_subst)
+	    : std::string();
       p->forbidden_consequent = src->forbidden_consequent;
       p->win_lo = src->win_lo;
       p->win_hi = src->win_hi;

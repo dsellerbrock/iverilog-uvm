@@ -4999,16 +4999,19 @@ class __vpiSourceNode : public __vpiHandle {
       __vpiSourceNode(kind_t kind, std::string text, long lo, long hi,
                       bool unbounded,
                       std::vector<__vpiSourceNode*>operands,
-                      int opcode = 0, bool repeat_bounds = false)
+                      int opcode = 0, bool repeat_bounds = false,
+                      bool strong = false)
       : kind_(kind), text_(std::move(text)), lo_(lo), hi_(hi),
         unbounded_(unbounded), operands_(std::move(operands)),
-        opcode_(opcode), repeat_bounds_(repeat_bounds) { }
+        opcode_(opcode), repeat_bounds_(repeat_bounds), strong_(strong) { }
       int get_type_code(void) const override
       {
 	    return kind_ == LEAF || kind_ == BOUND ? vpiConstant : vpiOperation;
       }
       int vpi_get(int code) override
       {
+	    if (code == vpiOpStrong)
+		  return strong_ ? 1 : 0;
 	    if (kind_ == BOUND && code == vpiConstType)
 		  return unbounded_ ? vpiUnboundedConst : vpiDecConst;
 	    switch (code) {
@@ -5061,6 +5064,7 @@ class __vpiSourceNode : public __vpiHandle {
       std::vector<__vpiSourceNode*> operands_;
       int opcode_;
       bool repeat_bounds_;
+      bool strong_;
 };
 
 /* Recursive-descent parse of the preserved source-graph vocabulary
@@ -5102,8 +5106,8 @@ class sva_graph_parser_t {
       }
       const char* parse_tag(void)
       {
-	    static const char*tags[] = { "L", "U", "B", "R", "M",
-	      "O", "A", "I", "W", "H", "C", "P" };
+	          static const char*tags[] = { "L", "U", "B", "R", "M",
+	      "O", "A", "I", "W", "H", "C", "P", "E" };
 	    for (size_t i = 0; i < sizeof tags / sizeof *tags ; i += 1) {
 		  size_t n = strlen(tags[i]);
 		  if (strncmp(p_, tags[i], n) == 0
@@ -5296,6 +5300,7 @@ class sva_graph_parser_t {
 		  }
 	    } else if (strcmp(tag, "P") == 0) {
 		  long optype = parse_long();
+		  long strong = parse_long();
 		  skip_ws();
 		  __vpiSourceNode*l = ok_ ? parse_item() : 0;
 		  __vpiSourceNode*r = ok_ ? parse_item() : 0;
@@ -5307,7 +5312,21 @@ class sva_graph_parser_t {
 			kids.push_back(l);
 			kids.push_back(r);
 			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
-						   false, kids, (int)optype);
+						   false, kids, (int)optype,
+						   false, strong != 0);
+		  }
+	    } else if (strcmp(tag, "E") == 0) {
+		  long strong = parse_long();
+		  skip_ws();
+		  __vpiSourceNode*operand = ok_ ? parse_item() : 0;
+		  if (!ok_)
+			delete operand;
+		  else {
+			std::vector<__vpiSourceNode*>kids;
+			kids.push_back(operand);
+			node = new __vpiSourceNode(__vpiSourceNode::OP, "", 0, 0,
+						   false, kids, vpiEventuallyOp,
+						   false, strong != 0);
 		  }
 	    } else if (strcmp(tag, "C") == 0) {
 		  long overlap = parse_long();

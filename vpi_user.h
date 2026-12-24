@@ -422,8 +422,15 @@ typedef struct t_vpi_delay  {
 #define vpiNonOverlapFollowedByOp 88 /* #=# nonoverlapped followed_by */
 #define vpiCompAndOp           79 /* composite and operator */
 #define vpiCompOrOp            80 /* composite or operator */
+#define vpiImplyOp             50 /* -> implication operator */
+#define vpiIffOp               68 /* iff operator */
+#define vpiNexttimeOp          89 /* nexttime operator */
+#define vpiAlwaysOp            90 /* always operator */
+#define vpiEventuallyOp        91 /* eventually operator */
 #define vpiUntilOp             92 /* until operator */
 #define vpiUntilWithOp         93 /* until_with operator */
+#define vpiImpliesOp           94 /* implies operator */
+#define vpiOpStrong         656 /* strength of temporal operator */
 #define vpiRepeatLo      781 /* lower repetition bound */
 #define vpiRepeatHi      782 /* upper repetition bound */
 #define vpiExpr        102

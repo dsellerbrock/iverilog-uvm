@@ -148,6 +148,16 @@ static void check_binary_delays(const char *label, const char *name,
     check_delay(label, ops[1], lo2, lo2, l2, r2);
 }
 
+static void check_strong(const char *label, vpiHandle node, int want)
+{
+    int got = (int)vpi_get(vpiOpStrong, node);
+    if (got != want) {
+        vpi_printf("FAIL %s: strong flag %d, expected %d\n",
+                   label, got, want);
+        failures++;
+    }
+}
+
 static void check_repeat(const char *label, const char *name, int want_op)
 {
     vpiHandle g = get_graph(name);
@@ -203,9 +213,97 @@ static PLI_INT32 probe_calltf(p_cb_data user_data)
         vpiHandle ops[8];
         if (g) {
             check_op("ap_until", g, vpiUntilOp, 2);
+            check_strong("ap_until", g, 0);
             if (get_operands(g, ops) >= 2) {
                 check_leaf("ap_until", ops[0], "a");
                 check_leaf("ap_until", ops[1], "b");
+            }
+        }
+    }
+    {
+        vpiHandle g = get_graph("ap_s_until");
+        vpiHandle ops[8];
+        if (g) {
+            check_op("ap_s_until", g, vpiUntilOp, 2);
+            check_strong("ap_s_until", g, 1);
+            if (get_operands(g, ops) >= 2) {
+                check_leaf("ap_s_until", ops[0], "a");
+                check_leaf("ap_s_until", ops[1], "b");
+            }
+        }
+    }
+    {
+        vpiHandle g = get_graph("ap_s_until_with");
+        vpiHandle g2 = get_graph("ap_until_with");
+        if (g) {
+            check_op("ap_s_until_with", g, vpiUntilWithOp, 2);
+            check_strong("ap_s_until_with", g, 1);
+        }
+        if (g2) {
+            check_op("ap_until_with", g2, vpiUntilWithOp, 2);
+            check_strong("ap_until_with", g2, 0);
+        }
+    }
+    {
+        vpiHandle g = get_graph("ap_nested");
+        vpiHandle g2 = get_graph("ap_nested2");
+        vpiHandle ops[8];
+        if (g) {
+            check_op("ap_nested", g, vpiOverlapImplyOp, 2);
+            if (get_operands(g, ops) >= 2) {
+                check_leaf("ap_nested.left", ops[0], "a");
+                check_op("ap_nested.right", ops[1],
+                         vpiNonOverlapImplyOp, 2);
+                if (get_operands(ops[1], ops) >= 2) {
+                    check_leaf("ap_nested.b", ops[0], "b");
+                    check_leaf("ap_nested.c", ops[1], "c");
+                }
+            }
+        }
+        if (g2) {
+            check_op("ap_nested2", g2, vpiNonOverlapImplyOp, 2);
+            if (get_operands(g2, ops) >= 2) {
+                check_leaf("ap_nested2.left", ops[0], "a");
+                check_op("ap_nested2.right", ops[1],
+                         vpiOverlapImplyOp, 2);
+                if (get_operands(ops[1], ops) >= 2) {
+                    check_leaf("ap_nested2.b", ops[0], "b");
+                    check_leaf("ap_nested2.c", ops[1], "c");
+                }
+            }
+        }
+    }
+    {
+        const char *names[2] = { "ap_se", "ap_se_nov" };
+        int outer[2] = { vpiOverlapImplyOp, vpiNonOverlapImplyOp };
+        int i;
+        for (i = 0; i < 2; i++) {
+            vpiHandle g = get_graph(names[i]);
+            vpiHandle ops[8];
+            if (!g) continue;
+            check_op(names[i], g, outer[i], 2);
+            if (get_operands(g, ops) >= 2) {
+                check_leaf(names[i], ops[0], "a");
+                check_op(names[i], ops[1], vpiEventuallyOp, 1);
+                check_strong(names[i], ops[1], 1);
+                if (get_operands(ops[1], ops) >= 1)
+                    check_leaf(names[i], ops[0], "b");
+            }
+        }
+    }
+    {
+        vpiHandle g = get_graph("ap_prop_follow");
+        vpiHandle ops[8];
+        if (g) {
+            check_op("ap_prop_follow", g, vpiOverlapFollowedByOp, 2);
+            if (get_operands(g, ops) >= 2) {
+                check_delay("ap_prop_follow.left", ops[0], 1, 1, "a", "b");
+                check_op("ap_prop_follow.right", ops[1],
+                         vpiOverlapImplyOp, 2);
+                if (get_operands(ops[1], ops) >= 2) {
+                    check_leaf("ap_prop_follow.c", ops[0], "c");
+                    check_leaf("ap_prop_follow.d", ops[1], "d");
+                }
             }
         }
     }
@@ -224,6 +322,28 @@ static PLI_INT32 probe_calltf(p_cb_data user_data)
                     fail("ap_named", "delay bound is not 2");
                 }
             }
+        }
+    }
+    {
+        vpiHandle g = get_graph("ap_named_args");
+        vpiHandle ops[8];
+        if (g) {
+            check_op("ap_named_args", g, vpiCycleDelayOp, 3);
+            if (get_operands(g, ops) >= 3) {
+                vpiHandle ors[8];
+                check_op("ap_named_args.or", ops[0], vpiCompOrOp, 2);
+                if (get_operands(ops[0], ors) >= 2) {
+                    check_leaf("ap_named_args.x", ors[0], "a");
+                    check_leaf("ap_named_args.y", ors[1], "b");
+                }
+                check_leaf("ap_named_args.right", ops[1], "c");
+                if (bound_value(ops[2]) != 2)
+                    fail("ap_named_args", "delay bound is not 2");
+            }
+        }
+        g = get_graph("ap_named_plain");
+        if (g) {
+            check_delay("ap_named_plain", g, 2, 2, "a", "b");
         }
     }
 
