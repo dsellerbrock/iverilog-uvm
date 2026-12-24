@@ -120,7 +120,9 @@ static void resume_joining_parent_(vthread_t parent, vthread_t child);
 static void notify_mutated_object_signal_(vthread_t thr, vvp_net_t*net, const char*where);
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where, bool receiver_touched = false);
+                                        const char*where, bool receiver_touched = false,
+                                        __vpiArray*root_array = nullptr,
+                                        int64_t root_array_addr = -1);
 static void vif_wait_notify_net_(vvp_net_t*net);
 static void vif_wait_notify_prop_(vvp_object*receiver, unsigned pid);
 static bool container_opcode_runtime_fatal_();
@@ -766,6 +768,8 @@ struct vthread_s {
       deque<vvp_object_t> stack_obj_;
       deque<vvp_object_t> stack_obj_root_;
       deque<vvp_net_t*> stack_obj_net_;
+      deque<__vpiArray*> stack_obj_array_;
+      deque<int64_t> stack_obj_array_addr_;
       unsigned stack_obj_size_;
     public:
       inline vvp_object_t& peek_object(void)
@@ -793,6 +797,16 @@ struct vthread_s {
             assert(depth < stack_obj_size_);
             return stack_obj_root_[stack_obj_size_-1-depth];
       }
+      inline __vpiArray* peek_object_array(unsigned depth) const
+      {
+            assert(depth < stack_obj_size_);
+            return stack_obj_array_[stack_obj_size_-1-depth];
+      }
+      inline int64_t peek_object_array_addr(unsigned depth) const
+      {
+            assert(depth < stack_obj_size_);
+            return stack_obj_array_addr_[stack_obj_size_-1-depth];
+      }
       inline void pop_object(vvp_object_t&obj)
       {
 	    assert(stack_obj_size_ > 0);
@@ -801,6 +815,8 @@ struct vthread_s {
 	    stack_obj_.pop_back();
             stack_obj_root_.pop_back();
             stack_obj_net_.pop_back();
+            stack_obj_array_.pop_back();
+            stack_obj_array_addr_.pop_back();
       }
       inline void pop_object(unsigned cnt, unsigned skip =0)
       {
@@ -813,18 +829,24 @@ struct vthread_s {
 		  stack_obj_[dst + idx] = stack_obj_[src + idx];
                   stack_obj_root_[dst + idx] = stack_obj_root_[src + idx];
                   stack_obj_net_[dst + idx] = stack_obj_net_[src + idx];
+                  stack_obj_array_[dst + idx] = stack_obj_array_[src + idx];
+                  stack_obj_array_addr_[dst + idx] = stack_obj_array_addr_[src + idx];
             }
 
 	    stack_obj_size_ = old_size - cnt;
 	    stack_obj_.resize(stack_obj_size_);
             stack_obj_root_.resize(stack_obj_size_);
             stack_obj_net_.resize(stack_obj_size_);
+            stack_obj_array_.resize(stack_obj_size_);
+            stack_obj_array_addr_.resize(stack_obj_size_);
       }
       inline void push_object(const vvp_object_t&obj)
       {
 	    stack_obj_.push_back(obj);
             stack_obj_root_.push_back(vvp_object_t());
             stack_obj_net_.push_back(0);
+            stack_obj_array_.push_back(nullptr);
+            stack_obj_array_addr_.push_back(-1);
 	    stack_obj_size_ += 1;
       }
       inline size_t object_stack_size(void) const
@@ -839,6 +861,8 @@ struct vthread_s {
             std::swap(stack_obj_[top], stack_obj_[below]);
             std::swap(stack_obj_root_[top], stack_obj_root_[below]);
             std::swap(stack_obj_net_[top], stack_obj_net_[below]);
+            std::swap(stack_obj_array_[top], stack_obj_array_[below]);
+            std::swap(stack_obj_array_addr_[top], stack_obj_array_addr_[below]);
       }
       inline void push_object(const vvp_object_t&obj, vvp_net_t*root_net,
                               const vvp_object_t&root_obj)
@@ -846,6 +870,19 @@ struct vthread_s {
             stack_obj_.push_back(obj);
             stack_obj_root_.push_back(root_obj);
             stack_obj_net_.push_back(root_net);
+            stack_obj_array_.push_back(nullptr);
+            stack_obj_array_addr_.push_back(-1);
+            stack_obj_size_ += 1;
+      }
+      inline void push_object(const vvp_object_t&obj, vvp_net_t*root_net,
+                              const vvp_object_t&root_obj,
+                              __vpiArray*root_array, int64_t root_array_addr)
+      {
+            stack_obj_.push_back(obj);
+            stack_obj_root_.push_back(root_obj);
+            stack_obj_net_.push_back(root_net);
+            stack_obj_array_.push_back(root_array);
+            stack_obj_array_addr_.push_back(root_array_addr);
             stack_obj_size_ += 1;
       }
 
@@ -26697,7 +26734,9 @@ static vvp_context_t store_target_context_(vthread_t thr, vvp_net_t*net)
 
 static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                                         vvp_net_t*root_net, const vvp_object_t&root_obj,
-                                        const char*where, bool receiver_touched)
+                                        const char*where, bool receiver_touched,
+                                        __vpiArray*root_array,
+                                        int64_t root_array_addr)
 {
       static int trace_mut = -1;
       if (trace_mut < 0) {
@@ -26716,6 +26755,9 @@ static void notify_mutated_object_root_(vthread_t thr, const vvp_object_t&recv,
                     root_obj.peek<vvp_object>(),
                     root_obj.test_nil() ? 1 : 0);
       }
+
+      if (root_array && root_array_addr >= 0)
+            root_array->word_change(static_cast<unsigned long>(root_array_addr));
 
       auto send_root = [&](const vvp_object_t&root) {
             vvp_cobject*class_root = root.peek<vvp_cobject>();
@@ -29674,11 +29716,19 @@ bool of_LOAD_OBJA(vthread_t thr, vvp_code_t cp)
 	/* Legacy images use %ix/load for a constant object-array address without
 	 * clearing flag 4. A fresh thread initializes that flag to X, so only the
 	 * explicit BIT4_1 invalid-address marker may suppress this load. */
+	__vpiArray*root_array = nullptr;
+	int64_t root_addr = -1;
 	if (thr->flags[4] != BIT4_1
-	    && container_index_fits_runtime_api_(adr))
+	    && container_index_fits_runtime_api_(adr)) {
 	      array->get_word_obj(static_cast<unsigned>(adr), word);
+	      root_array = array;
+	      root_addr = adr;
+	}
 
-      thr->push_object(word);
+	/* Keep the fixed-array word as the mutation root, like %load/obj keeps
+	 * the object signal's net. An in-place struct member write then wakes
+	 * callbacks attached to the array element as well as the object. */
+      thr->push_object(word, nullptr, vvp_object_t(), root_array, root_addr);
       return true;
 }
 
@@ -29691,10 +29741,15 @@ bool of_LOAD_OBJA_PEEK(vthread_t thr, vvp_code_t cp)
 
       vvp_object_t word;
       int64_t index = thr->words[reg].w_int;
-      if (thr->flags[4] == BIT4_0 && container_index_fits_runtime_api_(index)
-	  && !array->peek_word_obj(static_cast<unsigned>(index), word))
-	    return stream_class_error_(thr, "%load/obja/peek requires an object array.");
-      thr->push_object(word);
+      __vpiArray*root_array = nullptr;
+      int64_t root_addr = -1;
+      if (thr->flags[4] == BIT4_0 && container_index_fits_runtime_api_(index)) {
+	    if (!array->peek_word_obj(static_cast<unsigned>(index), word))
+		  return stream_class_error_(thr, "%load/obja/peek requires an object array.");
+	    root_array = array;
+	    root_addr = index;
+      }
+      thr->push_object(word, nullptr, vvp_object_t(), root_array, root_addr);
       return true;
 }
 
@@ -35549,7 +35604,8 @@ bool of_PROP_OBJ(vthread_t thr, vvp_code_t cp)
             event_expr_record_property_read_(
                   thr, val, UINT_MAX, UINT_MAX);
 
-      thr->push_object(val, thr->peek_object_source_net(0), thr->peek_object_root(0));
+      thr->push_object(val, thr->peek_object_source_net(0), thr->peek_object_root(0),
+                       thr->peek_object_array(0), thr->peek_object_array_addr(0));
 
       return true;
 }
@@ -38795,7 +38851,8 @@ bool of_STORE_PROP_REF(vthread_t thr, vvp_code_t cp)
       prop_trace_log_(thr, "%store/prop/ref", pid, 0, obj, true);
       cobj->set_ref_binding(pid, binding);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-				  thr->peek_object_root(0), "store-prop-ref");
+				  thr->peek_object_root(0), "store-prop-ref", false,
+				  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -38871,7 +38928,8 @@ bool of_STORE_PROP_OBJ(vthread_t thr, vvp_code_t cp)
       }
       vif_wait_notify_prop_(obj.peek<vvp_object>(), (unsigned)pid);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop-obj");
+                                  thr->peek_object_root(0), "store-prop-obj", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
 
       return true;
 }
@@ -38911,7 +38969,8 @@ bool of_STORE_PROP_ARR_DAR(vthread_t thr, vvp_code_t cp)
 			    defn->property_dimensions(pid), 0, flat);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
 				  thr->peek_object_root(0),
-				  "store-prop-arr-dar");
+				  "store-prop-arr-dar", false,
+				  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -39023,7 +39082,8 @@ static bool store_prop(vthread_t thr, vvp_code_t cp, unsigned wid=0)
       else
 	    set_val(vif, pid, val);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop");
+                                  thr->peek_object_root(0), "store-prop", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
 
       return true;
 }
@@ -39091,7 +39151,8 @@ static bool store_prop_i(vthread_t thr, vvp_code_t cp)
       else
 	    set_val(vif, pid, val, idx);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop-idx");
+                                  thr->peek_object_root(0), "store-prop-idx", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -39170,7 +39231,8 @@ bool of_PUTC_PROP_STR_VEC4(vthread_t thr, vvp_code_t cp)
       else
 	    vif->set_string(pid, current);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-				  thr->peek_object_root(0), "putc-prop-str");
+				  thr->peek_object_root(0), "putc-prop-str", false,
+				  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -39217,7 +39279,8 @@ bool of_STORE_PROP_V_I(vthread_t thr, vvp_code_t cp)
       else
 	    set_val(vif, pid, val, idx);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop-idx");
+                                  thr->peek_object_root(0), "store-prop-idx", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -39294,7 +39357,8 @@ bool of_STORE_PROP_V_BITS(vthread_t thr, vvp_code_t cp)
 
       recv.set_vec4(pid, current, 0);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop-bits");
+                                  thr->peek_object_root(0), "store-prop-bits", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
@@ -39608,7 +39672,8 @@ static bool store_prop_v_bitsx_(vthread_t thr, vvp_code_t cp,
 
       recv.set_vec4(pid, current, idx);
       notify_mutated_object_root_(thr, obj, thr->peek_object_source_net(0),
-                                  thr->peek_object_root(0), "store-prop-bits-x");
+                                  thr->peek_object_root(0), "store-prop-bits-x", false,
+                                  thr->peek_object_array(0), thr->peek_object_array_addr(0));
       return true;
 }
 
