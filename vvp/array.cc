@@ -3226,6 +3226,45 @@ class array_word_value_callback : public value_callback {
       long word_addr;
 };
 
+extern bool vvp_object_value_equal(const vvp_object_t&left,
+                                   const vvp_object_t&right);
+
+/* Object elements (class handles, virtual interfaces, object-backed structs)
+   compare by stored object identity/value, not by the rendered text. */
+class object_array_word_value_callback : public array_word_value_callback {
+    public:
+      explicit object_array_word_value_callback(p_cb_data data, long addr,
+                                                __vpiArray*array)
+      : array_word_value_callback(data, addr), array_(array),
+        previous_(word_object_(array, addr))
+      { }
+
+      bool test_value_callback_ready() override
+      {
+	    if (!array_ || word_addr < 0
+		|| (uint64_t)word_addr >= array_->get_size())
+		  return true;
+	    vvp_object_t current;
+	    array_->get_word_obj((unsigned)word_addr, current);
+	    if (vvp_object_value_equal(previous_, current))
+	      return false;
+	    previous_ = current.value_copy_element();
+	    return true;
+      }
+
+    private:
+      static vvp_object_t word_object_(__vpiArray*array, long addr)
+      {
+	    vvp_object_t obj;
+	    if (array && addr >= 0 && (uint64_t)addr < array->get_size())
+	      array->get_word_obj((unsigned)addr, obj);
+	    return obj.value_copy_element();
+      }
+
+      __vpiArray*const array_;
+      vvp_object_t previous_;
+};
+
 void __vpiArray::notify_word_change_(unsigned long addr, vvp_context_t frame,
                                     const vvp_vector4_t*sample)
 {
@@ -3616,11 +3655,18 @@ value_callback*vpip_array_word_change_target(p_cb_data data, vpiHandle target)
 		  return runtime_cbh;
 	    }
 	    unsigned addr = word->get_index();
-	    cbh = new array_word_value_callback(data, addr);
+	    if (vpi_array_is_object(parent))
+	      cbh = new object_array_word_value_callback(data, addr, parent);
+	    else
+	      cbh = new array_word_value_callback(data, addr);
 
 	  } else if (struct __vpiArrayVthrA*tword = dynamic_cast<__vpiArrayVthrA*>(target)) {
 	    parent = tword->array;
-	    cbh = new array_word_value_callback(data, tword->address);
+	    if (vpi_array_is_object(parent))
+	      cbh = new object_array_word_value_callback(data, tword->address,
+							 parent);
+	    else
+	      cbh = new array_word_value_callback(data, tword->address);
 
 	  } else if (struct __vpiArrayVthrAPV*apvword = dynamic_cast<__vpiArrayVthrAPV*>(target)) {
 	    parent = apvword->array;

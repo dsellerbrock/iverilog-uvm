@@ -464,10 +464,12 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
 
       vvp_cobject*cobj = obj.peek<vvp_cobject>();
       if (!cobj)
-	    return std::string("null");
+	    return obj.test_nil() ? std::string("null")
+	                          : std::string("<object>");
       const class_type*defn = cobj->get_defn();
       if (!defn)
-	    return std::string("null");
+	    return obj.test_nil() ? std::string("null")
+	                          : std::string("<object>");
 	// Bound recursion so a cyclic object graph (a class handle that
 	// references itself, directly or transitively) cannot loop forever.
       if (depth > 32)

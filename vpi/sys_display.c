@@ -480,7 +480,7 @@ static char* format_p_value(vpiHandle item)
      of an object array (which would otherwise fall through to the integral
      path below and, for an array element, abort the decimal formatter). A
      null handle has no live members and prints "null". */
-  if (itype == vpiClassVar) {
+  if (itype == vpiClassVar || itype == vpiVirtualInterfaceVar) {
     /* A null handle still enumerates its member *declarations*, so the member
        iterator alone cannot distinguish null from a live object. Query the
        handle's truth value first: vpiIntVal is 0 for a null class handle and 1
@@ -504,6 +504,11 @@ static char* format_p_value(vpiHandle item)
     if (value.format == vpiStringVal && value.value.str
         && strcmp(value.value.str, "null") == 0)
       return strdup("null");
+    /* A live virtual interface handle is also a handle value, not a
+       string literal; print its description without quotes. */
+    if (itype == vpiVirtualInterfaceVar
+        && value.format == vpiStringVal && value.value.str)
+      return strdup(value.value.str);
 
     vpiHandle iter = vpi_iterate(vpiMember, item);
     if (iter) {
@@ -1481,7 +1486,13 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiIntVar:
       case vpiLongIntVar:
       case vpiIntegerVar:
+      case vpiEnumVar:
       case vpiTimeVar:
+      case vpiPackedArrayVar:
+      case vpiStructVar:
+      case vpiUnionVar:
+      case vpiStructNet:
+      case vpiUnionNet:
       case vpiMemoryWord:
       case vpiBitSelect:
       case vpiPartSelect:
@@ -2123,6 +2134,9 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiNet:
 		case vpiReg:
 		case vpiIntegerVar:
+		case vpiEnumVar:
+		case vpiTimeVar:
+		case vpiPackedArrayVar:
 		case vpiBitVar:
 		case vpiByteVar:
 		case vpiShortIntVar:
@@ -2142,6 +2156,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
 		case vpiUnionNet:
 		    /* Whole packed and unpacked aggregates change on any member
 		       or active-payload update (IEEE 1800 21.2.3). */
@@ -2159,6 +2174,18 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		       handle changes (IEEE 1800 21.2.3). */
 		  cb.obj = monitor->strobe.items[idx];
 		  monitor->callbacks[idx] = vpi_register_cb(&cb);
+		  break;
+
+		case vpiConstant:
+		case vpiParameter:
+		case vpiSysFuncCall:
+		  /* Constants and function calls have no signal to watch. */
+		  break;
+
+		default:
+		  vpi_printf("ERROR: %s:%d: %s cannot watch argument type (%s).\n",
+		             monitor->strobe.filename, monitor->strobe.lineno,
+		             name, vpi_get_str(vpiType, monitor->strobe.items[idx]));
 		  break;
 
 	    }

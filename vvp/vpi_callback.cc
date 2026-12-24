@@ -645,6 +645,9 @@ static value_callback* make_force_release(p_cb_data data)
 	  case vpiReg:
 	  case vpiNet:
 	  case vpiIntegerVar:
+	  case vpiEnumVar:
+	  case vpiTimeVar:
+	  case vpiPackedArrayVar:
 	  case vpiBitVar:
 	  case vpiByteVar:
 	  case vpiShortIntVar:
@@ -781,6 +784,9 @@ static value_callback* make_value_change(p_cb_data data)
 	  case vpiReg:
 	  case vpiNet:
 	  case vpiIntegerVar:
+	  case vpiEnumVar:
+	  case vpiTimeVar:
+	  case vpiPackedArrayVar:
 	  case vpiBitVar:
 	  case vpiByteVar:
 	  case vpiShortIntVar:

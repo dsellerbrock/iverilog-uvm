@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4604_display_monitor_types.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4604_display_monitor_types"],
+  "gold": "issue4604_display_monitor_types"
+}
