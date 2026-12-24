@@ -3008,6 +3008,18 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   const std::vector<std::pair<int,int> >&dims =
                         defn->property_dimensions(pid);
                   if (!dims.empty()) {
+                        const std::string& bt =
+                              defn->property_base_type(pid);
+                        if (defn->property_container_layout(pid)
+                            || (!bt.empty() && bt[0] == 'o')) {
+                              std::string result;
+                              format_packed_property_(result, cobj, defn, pid);
+                              char*rbuf = static_cast<char *>(
+                                    need_result_buf(result.size()+1, RBUF_VAL));
+                              strcpy(rbuf, result.c_str());
+                              val->value.str = rbuf;
+                              return;
+                        }
                         const unsigned elem_width =
                               defn->property_vec4_width(pid);
                         const bool elem_signed =
@@ -3150,6 +3162,38 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             out += "}";
       }
 
+      void format_vinterface_object_fixed_(std::string&out,
+                                           vvp_vinterface*vif,
+                                           const class_type*defn,
+                                           size_t pid,
+                                           const std::vector<std::pair<int,int> >&dims,
+                                           size_t dim, uint64_t leaf) const
+      {
+            if (dim == dims.size()) {
+                  vvp_object_t sub;
+                  vif->get_object(pid, sub, static_cast<size_t>(leaf));
+                  out += vvp_format_cobject_p(sub, 0, false,
+                        defn->property_container_layout(pid),
+                        defn->property_typespec(pid),
+                        defn->property_assoc_index_signed(pid));
+                  return;
+            }
+            const int64_t left = dims[dim].first;
+            const int64_t right = dims[dim].second;
+            const int64_t low = std::min(left, right);
+            const uint64_t count = std::max(left, right) - low + 1;
+            const int step = left <= right ? 1 : -1;
+            out += "'{";
+            for (int64_t idx = left;; idx += step) {
+                  if (idx != left) out += ", ";
+                  format_vinterface_object_fixed_(out, vif, defn, pid, dims,
+                                                  dim + 1,
+                                                  leaf * count + (idx - low));
+                  if (idx == right) break;
+            }
+            out += "}";
+      }
+
       bool format_vinterface_property_(vvp_vinterface*vif,
                                        std::string&out) const
       {
@@ -3185,6 +3229,11 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             const std::string& bt = defn->property_base_type(pid);
             if (!layout && (bt.empty() || bt[0] != 'o'))
                   return false;
+            if (!dims.empty() && !index_) {
+                  format_vinterface_object_fixed_(out, vif, defn, pid, dims,
+                                                  0, 0);
+                  return true;
+            }
             vvp_object_t sub;
             size_t leaf = 0;
             if (index_) {
