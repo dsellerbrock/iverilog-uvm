@@ -1,6 +1,6 @@
 # Batch 6: Freebuff compiler fixes
 
-Progress: **47 of 50 verified**.
+Progress: **48 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -57,6 +57,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 45 | #4582 | 899db349b | Preserve folded expect actions and avoid spurious callbacks | verified: extended paired -g2017/-g2023 VPI JSON regression `issue4549_vpi_expect_2017`/`issue4549_vpi_expect_2023` checks failing folded `if` and `else` pass actions keep their `vpiIf` handles without firing `cbStmt`, and `repeat (0)` keeps a non-null `vpiRepeat` handle and fires `cbStmt` once; nearby JSON `issue3901_vpi_expect_2017`/`issue3901_vpi_expect_2023` pass 4/4 total; Fast Linux green on `899db349b` (run 51545752223) |
 | 46 | #4581 (items 1-5,7) | 9f17145c4 | Restore nested, eventually, strong-until and named-operand source graphs | verified: extended paired -g2017/-g2023 VPI legacy and JSON regression `issue4550_source_graph_2017`/`issue4550_source_graph_2023` checks nested `|->`/`|=>` keep their implication operators, `s_eventually` yields strong `vpiEventuallyOp`, `vpiOpStrong` distinguishes `s_until`/`s_until_with` from `until`/`until_with`, property-level `#-#` keeps both property operands, and named property arguments substitute actual operands in plain and tree chains; nearby VPI legacy/JSON `issue3903_source_delay_2017`/`issue3903_source_delay_2023` pass; item 6 remains open (parameter-valued bounded cycle-delay composition still hits the unsupported sorry, and Boolean source operands remain `vpiConstant`); Fast Linux green on `9f17145c4` (run 51553245458) |
 | 47 | #3536 (unconstrained containers) | 7d2d7aad1 | Support unconstrained rand real dynamic arrays and queues | verified: new -g2023 legacy and JSON regression `issue3536_dynamic_real_2023` fails on the parent build with four "this rand real/shortreal shape is not currently supported in IEEE 1800-2023 mode" sorry diagnostics for rand real/shortreal dynamic arrays and queues, and passes on the fix with stable container sizes, finite random draws, seeded replay parity, and element `rand_mode(0)` preservation; nearby legacy 16/16 and JSON 17/17 real-constraint/randomization tests pass; constraints iterating these containers still report the existing unsupported constraint diagnostic; Fast Linux green on `7d2d7aad1` (run 51562350500) |
+| 48 | #4596 | c703a84e9 | Monitor local queue and dynamic-array elements | verified: new paired -g2017/-g2023 legacy and JSON regression `issue4596_local_container_element_monitor_2017`/`issue4596_local_container_element_monitor_2023` fails on the parent compiler with three `$monitor` SORRY messages and no output (local dynamic-array/queue elements are passed as stack arguments) and passes on the fix with four expected lines `da=1 q=10 sd=aa`, `da=4 q=10 sd=aa`, `da=4 q=30 sd=aa`, `da=4 q=30 sd=cc`, re-printing only when a monitored element changes and ignoring unmonitored dynamic-array/string elements and repeated values; nearby legacy 16/16 and JSON 16/16 monitor tests pass; Fast Linux green on `c703a84e9` (run 51570647983) |
 
 ## Skipped
 - #4581 item 6: parameter-valued bounded cycle-delay composition still reports "sorry: this parameter-valued bounded cycle-delay composition is not supported by the instance-elaborated assertion engine yet"; Boolean source operand leaves remain `vpiConstant`. Not fixed in row 46.
@@ -109,3 +110,4 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - Fixes #4593
 - Fixes #4582
 - Fixes #3536
+- Fixes #4596
