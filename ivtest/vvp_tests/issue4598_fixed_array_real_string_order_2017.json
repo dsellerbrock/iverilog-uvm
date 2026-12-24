@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4598_fixed_array_real_string_order.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4598_fixed_array_real_string_order"],
+  "gold": "issue4598_fixed_array_real_string_order"
+}

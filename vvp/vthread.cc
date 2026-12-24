@@ -4193,6 +4193,32 @@ bool of_UARR_ORDER(vthread_t thr, vvp_code_t cp)
       unsigned op = mode & 3;
       bool signed_cmp = (mode & 4) != 0;
 
+      if (arr->vals && !arr->vals4
+	  && arr->value_kind == __vpiArray::ARRAY_VALUE_REAL) {
+	    if (op == 0 || op == 1)
+		  qsort_helper_<double>(arr->vals, op == 1, false,
+			double_lt_, double_eq_);
+	    else if (op == 2)
+		  qreverse_helper_<double>(arr->vals);
+	    else
+		  qshuffle_helper_<double>(arr->vals,
+			logical_process_thread_(thr));
+	    return true;
+      }
+
+      if (arr->vals && !arr->vals4
+	  && arr->value_kind == __vpiArray::ARRAY_VALUE_STRING) {
+	    if (op == 0 || op == 1)
+		  qsort_helper_<string>(arr->vals, op == 1, false,
+			str_lt_, str_eq_);
+	    else if (op == 2)
+		  qreverse_helper_<string>(arr->vals);
+	    else
+		  qshuffle_helper_<string>(arr->vals,
+			logical_process_thread_(thr));
+	    return true;
+      }
+
       if (arr->vals && !arr->vals4) {
 	      /* The fixed-array automatic adapter deliberately hides its
 	       * concrete integral darray flavor, so the generic dynamic-cast

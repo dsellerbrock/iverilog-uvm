@@ -26131,7 +26131,17 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 			delete obj_expr;
 			return 0;
 		  }
-		  if (ur_dims->size() != 1 || (!uvec && !uenum)) {
+		  const bool u_integral = (uvec != nullptr) || (uenum != nullptr);
+		  const bool u_real =
+			dynamic_cast<const netreal_t*>(ur_elem) != nullptr;
+		  const bool u_string =
+			dynamic_cast<const netstring_t*>(ur_elem) != nullptr;
+		  const bool whole_signal = !obj_darray && net
+			&& net->unpacked_dimensions() == 1
+			&& dynamic_cast<NetESignal*>(obj_expr) != nullptr;
+		  if (ur_dims->size() != 1
+		      || (!u_integral
+			  && !(whole_signal && (u_real || u_string)))) {
 			cerr << get_fileline() << ": sorry: '" << method_name
 			     << "()' is only supported on one-dimensional"
 			     << " fixed-size arrays of integral elements."
