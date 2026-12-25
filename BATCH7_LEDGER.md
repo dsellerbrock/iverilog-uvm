@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **12 of 50 verified**.
+Progress: **13 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -20,6 +20,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 10 | #4609 | 6a154f38c | Restore vif member monitor callbacks and reject unpacked display values | verified |
 | 11 | #4610 | f6f340f73 | Keep queue and associative containers when storing null into an element | verified |
 | 12 | #4611 | f2c40c401 | Stop %p recursion when a cyclic class is reached through a container | verified |
+| 13 | #4612 | 734edbd34 | Escape strings in all %p formatting paths | verified |
 
 ## Tested scope
 
@@ -42,6 +43,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4611 and paired 2017/2023 regression `issue4611_cyclic_container_percent_p` cover `%p` on a class reachable through queue, associative-array, and dynamic-array elements when those containers contain the same class handle cyclically. Before the fix, the pre-fix runtime hung on the three-container reproducer and was killed with exit 137 and no output; after the fix it prints `Q '{'{x:1, q:..., a:'{self:...}, d:'{...}}}`, `A '{self:'{x:1, q:'{...}, a:..., d:'{...}}}`, `D '{'{x:1, q:'{...}, a:'{self:...}, d:...}}`, and `DONE` in both editions. The root cause was that the shared runtime renderer `vvp_format_cobject_p()` in `vvp/vpi_cobject.cc` had only a depth guard and no active-object stack, so recursive class handles reached through container elements grew exponentially; it now tracks active class/queue/dynamic-array/associative-array object pointers and renders `...` at the first repeated object on the current path. Local focused JSON passed 42/42 and legacy SV passed 38/38; Fast Linux run `51731391753` job `159921019316` passed for `f2c40c401`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
+- New issue #4612 and paired 2017/2023 regression `issue4612_p_string_escaping` cover string escaping in `%p` output for standalone strings, queues, dynamic arrays, associative arrays, and class string properties. Before the fix, quotes, backslashes, and newlines were printed raw in queue/dynamic-array/class/standalone string values (`S "x"y"`, `Q '{"a"b", "c\d", "e\nf", "g h"}`), while associative entries were already escaped; after the fix all paths print legal escaped string literals (`S "x\"y"`, `Q '{"a\"b", "c\\d", "e\012f", "g h"}`, `D '{"q\"r", "s\\t"}`, and `C '{s:"x\"y", q:'{"a\"b", "c\\d", "e\012f", "g h"}, a:'{"k\"1":"v\0122"}}`). The root cause was raw quote concatenation in the leaf string path of `format_p_value_depth()` in `vpi/sys_display.c` and in class-property/queue-string paths of `vvp/vpi_cobject.cc`; both now use the existing quote-and-escape formatting rules. Local focused JSON passed 54/54 and legacy SV passed 46/46, including associative/string `%p` neighbors `issue2591`, `issue3784`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; Fast Linux run `51734758810` job `159931728265` passed for `734edbd34`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -60,3 +63,4 @@ Fixes #4608
 Fixes #4609
 Fixes #4610
 Fixes #4611
+Fixes #4612
