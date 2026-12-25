@@ -1450,11 +1450,6 @@ void vpip_string_get_value(const string&val, s_vpi_value*vp)
       char *rbuf = 0;
 
       switch (vp->format) {
-	  default:
-	    fprintf(stderr, "sorry: Format %d not implemented for "
-	                    "getting string values.\n", (int)vp->format);
-	    assert(0);
-
 	  case vpiSuppressVal:
 	    break;
 
@@ -1466,6 +1461,13 @@ void vpip_string_get_value(const string&val, s_vpi_value*vp)
 	    rbuf = static_cast<char *>(need_result_buf(val.size() + 1, RBUF_VAL));
 	    strcpy(rbuf, val.c_str());
 	    vp->value.str = rbuf;
+	    break;
+
+	  default:
+	    /* Non-string formats are not defined for a string value; suppress
+	       the format so callers such as $display warn instead of aborting. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
 	    break;
       }
 }

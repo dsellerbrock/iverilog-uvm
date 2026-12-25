@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4635_string_format_getters.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4635_string_format_getters"
+  ],
+  "gold": "issue4635_string_format_getters"
+}
