@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **9 of 50 verified**.
+Progress: **10 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -17,6 +17,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 7 | #4606 | b2aae0f0a | Guard cyclic class formatting in %p recursion | verified |
 | 8 | #4607 | 933130e58 | Expose non-static fixed class arrays and indexed paths through VPI | verified |
 | 9 | #4608 | f4e46a969 | Operate on live virtual-interface containers | verified |
+| 10 | #4609 | 6a154f38c | Restore vif member monitor callbacks and reject unpacked display values | verified |
 
 ## Tested scope
 
@@ -33,6 +34,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New paired 2017/2023 `issue4607_class_vpi_array_handles` regression covers #4607. Before the fix, `top.c.a` was exposed as scalar `vpiIntVar` type 612 with size 32 (slot 0 only), `vpi_handle_by_index` returned null, and `top.c.a[1]`/`top.c.q[1]` name lookups returned null; the rebuilt pre-fix JSON run failed both modes on all four output markers. After the fix, the test checks fixed-array class properties as `vpiArrayVar` with declared `[4:5]` range, word handles by index and indexed name (`top.c.a[4]`, `top.c.a[5]`), reads/writes of integer, real, string and nested-object fixed-array properties, queue and dynamic-array indexed names, out-of-range rejection, and rejection of positional associative-array lookup. Local focused JSON passed 42/42 and VPI legacy passed 32/32; Fast Linux run `51714916735` job `159867533402` passed for `933130e58`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 - New paired 2017/2023 regression `issue4608_virtual_interface_containers` covers #4608. Before the fix, the issue reproducer printed `A 6 0`, `B 2`, `C 0 null`, `D 0 0` and emitted `get_word`/`set_word` and null-queue warnings; the expanded test aborted at the `vthread.cc` `of_SET_DAR_OBJ_OBJ` `darray` assertion. After the fix, procedural dynamic-array/queue/associative-array operations work through a virtual interface for int, real, string, class-handle and packed-struct elements, including `delete`, `pop_front`, `pop_back`, `insert`, `foreach`, whole-container copies in both directions, and a virtual interface held in a class (`c.v.q.push_back(1)`). Local focused JSON `issue460*` passed 36/36, legacy focused SV passed 32/32, and nearby VPI legacy passed 32/32; Fast Linux run `51719221892` job `159881588161` passed for `f4e46a969`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
+- New paired 2017/2023 regression `issue4609_monitor_display_vif` covers #4609. Before the fix, the JSON run failed both modes: whole virtual-interface array `%p` printed `'{null, null}`, unformatted unpacked struct/union `$display` printed values with no warning instead of the warning and `<?>`, `$monitor` of a class-held virtual-interface real member and of dynamic/queue/string/real members missed later changes, and queue-of-virtual-interface `%p` monitor missed swaps between distinct instances. After the fix, all four confirmed items and the suspected queue `%p` item pass in both editions, including `$monitor(c.v.r)`, dynamic-array/queue/associative-array element monitors, unpacked struct/union warning plus `<?>`, whole fixed/dynamic/queue virtual-interface array `%p` rendering as `'<object>`, and identity-aware `%p` monitoring of a queue-of-virtual-interface element. Local focused JSON `issue460*` passed 38/38, legacy focused SV passed 34/34, and nearby VPI legacy passed 32/32; Fast Linux run `51723789729` job `159896483864` passed for `6a154f38c`. Also strengthened `issue4604_display_monitor_types` so enum, time, packed struct net and packed array each change in separate time steps, and extended `issue4600_virtual_interface_monitor_cancel` with real, string and array members. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -48,3 +51,4 @@ Fixes #4605
 Fixes #4606
 Fixes #4607
 Fixes #4608
+Fixes #4609
