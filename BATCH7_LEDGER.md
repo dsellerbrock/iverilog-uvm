@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **3 of 50 verified**.
+Progress: **4 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -11,6 +11,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 1 | #4600 | d731fb2f3 | Remove hidden class-property member callbacks on monitor cancel | verified |
 | 2 | #4604 | 96ba9d835 | Format and monitor enum, aggregate and virtual-interface array values | verified |
 | 3 | #4601 | 417cc167d | Handle nested virtual-interface writes, monitors and dynamic members | verified |
+| 4 | #4603 | b4de6e322 | Compare monitor values and reject object-stack expressions | verified |
 
 ## Tested scope
 
@@ -18,6 +19,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New paired 2017/2023 regression `issue4604_display_monitor_types` failed before the fix (wrong `$display` output for enum/packed struct/union/packed array, dead `$monitor` for enum/time/struct net/packed array, `%p` null for virtual-interface array elements) and passed after locally in both modes and on Fast Linux run `51689207901` for `96ba9d835`; it also checks same-instance monitor suppression and class virtual-interface member formatting.
 - New paired 2017/2023 regression `issue4601_virtual_interface_nested_modport` failed before the fix (dynamic-array/queue reads returned defaults, `$monitor(v.st.a)` did not reprint, and `$sscanf`/`$value$plusargs` wrote nested struct and struct-inside-struct fields through an input-only modport plus allowed/plain interfaces) and passed after locally in both modes and on Fast Linux run `51693033853` job `159795874191` for `417cc167d`.
 - Focused local runs of `issue4565`, `issue4566`, `issue4567`, `issue4570`, `issue4571`, `issue4572`, `issue4573`, `issue4574`, `issue4575`, `issue4576`, `issue4577`, `issue4578`, `issue4600`, `issue4604`, and `issue4601` virtual-interface display/monitor/nested-property regressions passed 34/34 in the JSON runner in both 2017 and 2023 on the fixed build. The legacy focused run passed the new paired `issue4601` tests and all neighbors except the two pre-existing `issue4604` $finish path mismatches (`./ivltests/...` vs `ivltests/...`) untouched by this change.
+- New paired 2017/2023 regressions `issue4603_monitor_stability`, `issue4603_class_handle_expression`, and `issue4603_net_array_percent_p` cover the four #4603 fixes. Pre-fix probes reproduced false `$monitor` reprints for same-value queue, dynamic-array, class-handle/null and fixed real/string/class array writes, the vvp `vthread_s::peek_object` assertion abort for a class-handle ternary in `$strobe`, and net-array `%p` index order for 1-D and 2-D arrays. The new tests passed after the fix locally in both editions (JSON 20/20 and 32/32 focused suites; legacy new tests 6/6, with only the two pre-existing #4604 path-prefix mismatches in the wider legacy neighbor run) and on Fast Linux run `51696502901` job `159807343321` for `b4de6e322`. The tests pin handle-identity monitor behavior (`c.x = 7` does not reprint `%p` of `c`), SORRY rejection for class-handle expressions, and declared-order `%p` for plain and multidimensional net arrays. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
 ## Skipped
 
@@ -28,3 +30,4 @@ None yet.
 Fixes #4600
 Fixes #4604
 Fixes #4601
+Fixes #4603
