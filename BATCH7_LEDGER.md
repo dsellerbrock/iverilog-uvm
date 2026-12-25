@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **26 of 50 verified**.
+Progress: **27 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -34,6 +34,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 24 | #4623 | 07f820ba9 | Display fixed byte net arrays as strings | verified |
 | 25 | #4624 | 21b1fcbc0 | Treat %s on real values as incompatible | verified |
 | 26 | #4625 | 4df2bee8d | Treat %v on real values as incompatible | verified |
+| 27 | #4626 | 0ea964744 | Suppress vvp error for %v on integral constants | verified |
 
 ## Tested scope
 
@@ -82,6 +83,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4624 and paired 2017/2023 regression `issue4624_real_string_format` cover `%s` with a real variable, real literal, real parameter and real fixed-array element, plus `$write` with a real variable. Before the fix both editions wrote raw bytes for the variable, hit a vvp assertion abort at `vpip_real_get_value` for the parameter and array element, and printed an unsupported-format error for the literal; after the fix both editions take the normal incompatible-value warning path, print `<%s>` for every case with no raw bytes and no abort, and exit 0. The root cause was that the real VPI value getters (`vpip_real_get_value()`, `real_signal_value()` and `vthr_real_get_value()`) did not map `vpiStringVal` to `vpiSuppressVal`; each now reports the invalid real string format as suppressed so `$display`/`$write` warn and leave the format literal. Local focused JSON passed 93/93 and legacy focused SV passed 81/81, including `issue4612`–`issue4624`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51776650073` job `160066243215` passed for `21b1fcbc0`.
 - New issue #4625 and paired 2017/2023 regression `issue4625_real_strength_format` cover `%v` with a real variable, real literal, real parameter and real fixed-array element, plus `$write` with a real variable. Before the fix both editions aborted vvp for the variable at `vpip_format_strength`, aborted with an assertion at `vpip_real_get_value` for the parameter and array element, and printed an unsupported-format error for the literal. After the fix both editions take the normal incompatible-value warning path, print `<%v>` for every case with no abort and no stderr error, and exit 0. The root cause was that the real VPI value getters (`vpip_real_get_value()`, `real_signal_value()` and `vthr_real_get_value()`) did not map `vpiStrengthVal` to `vpiSuppressVal`; each now reports the invalid real strength format as suppressed. Local focused JSON passed 95/95 and legacy focused SV passed 83/83, including `issue4612`–`issue4625`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51779355993` job `160074922258` passed for `4df2bee8d`.
+- New issue #4626 and paired 2017/2023 regression `issue4626_const_strength_format` cover `%v` with an integral literal, an x-valued literal, a sized vector parameter, an integer parameter and `$write` with a literal. Before the fix both editions printed the normal incompatible warning on stdout but also wrote `vvp error: format 10 not supported by vpiBinaryConst` to stderr for every formatted argument. After the fix both editions print the warning and `<%v>` with an empty stderr and exit 0. The root cause was that `__vpiBinaryConst::vpi_get_value()` had no `vpiStrengthVal` case, so its default branch printed the vvp error before suppressing the format; it now suppresses `vpiStrengthVal` without an error. Local focused JSON passed 97/97 and legacy focused SV passed 85/85, including `issue4612`–`issue4626`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51781843134` job `160082857073` passed for `0ea964744`.
 
 ## Skipped
 
@@ -115,3 +117,4 @@ Fixes #4622
 Fixes #4623
 Fixes #4624
 Fixes #4625
+Fixes #4626
