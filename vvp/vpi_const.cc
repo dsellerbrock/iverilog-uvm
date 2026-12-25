@@ -235,8 +235,9 @@ void __vpiStringConst::vpi_get_value(p_vpi_value vp)
               break;
 
 	  case vpiStrengthVal:
-	    /* A string has no strength; suppress the format so callers
-	       such as $display warn instead of aborting. */
+	  case vpiRealVal:
+	    /* A string has no strength or real value; suppress the format so
+	       callers such as $display warn instead of aborting. */
 	    vp->format = vpiSuppressVal;
 	    break;
 

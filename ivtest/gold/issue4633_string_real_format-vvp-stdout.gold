@@ -1,0 +1,20 @@
+WARNING: ivltests/issue4633_string_real_format.sv:10: incompatible value for $display<%e>.
+var=[<%e>]
+WARNING: ivltests/issue4633_string_real_format.sv:11: incompatible value for $display<%e>.
+lit=[<%e>]
+WARNING: ivltests/issue4633_string_real_format.sv:12: incompatible value for $display<%e>.
+param=[<%e>]
+WARNING: ivltests/issue4633_string_real_format.sv:13: incompatible value for $display<%f>.
+varf=[<%f>]
+WARNING: ivltests/issue4633_string_real_format.sv:14: incompatible value for $display<%f>.
+litf=[<%f>]
+WARNING: ivltests/issue4633_string_real_format.sv:15: incompatible value for $display<%f>.
+paramf=[<%f>]
+WARNING: ivltests/issue4633_string_real_format.sv:16: incompatible value for $display<%g>.
+varg=[<%g>]
+WARNING: ivltests/issue4633_string_real_format.sv:17: incompatible value for $display<%g>.
+litg=[<%g>]
+WARNING: ivltests/issue4633_string_real_format.sv:18: incompatible value for $display<%g>.
+paramg=[<%g>]
+WARNING: ivltests/issue4633_string_real_format.sv:19: incompatible value for $write<%f>.
+[<%f>]
