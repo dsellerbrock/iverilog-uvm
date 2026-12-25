@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4603_monitor_stability.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4603_monitor_stability"],
+  "gold": "issue4603_monitor_stability"
+}

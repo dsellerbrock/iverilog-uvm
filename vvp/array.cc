@@ -43,6 +43,10 @@
 
 using namespace std;
 
+extern bool vvp_object_value_equal(const vvp_object_t&left,
+                                   const vvp_object_t&right);
+extern bool bits_equal(double a, double b);
+
 unsigned long count_net_arrays = 0;
 unsigned long count_net_array_words = 0;
 unsigned long count_var_arrays = 0;
@@ -2178,6 +2182,10 @@ void __vpiArray::set_word(unsigned address, double val)
       if (address >= vals->get_size())
 	    return;
 
+      double old;
+      vals->get_word(address, old);
+      if (bits_equal(old, val))
+	    return;
       vals->set_word(address, val);
       word_change(address);
 }
@@ -2196,6 +2204,10 @@ void __vpiArray::set_word(unsigned address, const string&val)
       if (address >= vals->get_size())
 	    return;
 
+      std::string old;
+      vals->get_word(address, old);
+      if (old == val)
+	    return;
       vals->set_word(address, val);
       word_change(address);
 }
@@ -2220,6 +2232,10 @@ void __vpiArray::set_word(unsigned address, const vvp_object_t&val)
 	    stored.peek<vvp_object>()->set_declared_container_layout(
 		  element_container_layout_);
       }
+      vvp_object_t old;
+      vals->get_word(address, old);
+      if (vvp_object_value_equal(old, stored))
+	    return;
       vals->set_word(address, stored);
       word_change(address);
 }
@@ -3225,9 +3241,6 @@ class array_word_value_callback : public value_callback {
     public:
       long word_addr;
 };
-
-extern bool vvp_object_value_equal(const vvp_object_t&left,
-                                   const vvp_object_t&right);
 
 /* Object elements (class handles, virtual interfaces, object-backed structs)
    compare by stored object identity/value, not by the rendered text. */

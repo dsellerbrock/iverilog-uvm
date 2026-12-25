@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4603_net_array_percent_p.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4603_net_array_percent_p"],
+  "gold": "issue4603_net_array_percent_p"
+}

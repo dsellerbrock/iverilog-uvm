@@ -390,7 +390,7 @@ static char* format_p_value(vpiHandle item)
     /* VPI memory iteration is in numeric index order. A fixed array's
        assignment-pattern order is instead its declared left-to-right
        order, which is descending for a range such as [2:0]. */
-    if (itype == vpiMemory && !is_assoc) {
+    if ((itype == vpiMemory || itype == vpiNetArray) && !is_assoc) {
       vpiHandle range_iter = vpi_iterate(vpiRange, item);
       struct p_array_range *ranges = 0;
       unsigned dimensions = 0;
@@ -1663,6 +1663,8 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 	      case vpiTimeVar:
 	      case vpiRealVar:
 	      case vpiStringVar:
+	      case vpiClassVar:
+	      case vpiVirtualInterfaceVar:
 #ifdef BR916_STOPGAP_FIX
 		    // no_auto implies either $strobe or $monitor
 	          if (no_auto) {
@@ -1670,6 +1672,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		      case _vpiVThr:
 		      case _vpiWord:
 		      case _vpiString:
+		      case _vpiObj:
 	                vpi_printf("SORRY: %s:%d: ",
 				   vpi_get_str(vpiFile, callh),
 	                           (int)vpi_get(vpiLineNo, callh));
@@ -1691,8 +1694,6 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		    }
 		  }
 #endif
-	      case vpiClassVar:
-	      case vpiVirtualInterfaceVar:
 	      case vpiSysFuncCall:
 	      case vpiRegArray:   /* e.g. string[$] queue — %p will format it */
 	      case vpiNetArray:

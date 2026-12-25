@@ -767,6 +767,8 @@ static value_callback* make_value_change(p_cb_data data)
 			  const class_type*type = signal ? signal->declared_type() : 0;
 			  value_callback*obj;
 			  if (target->get_type_code() == vpiVirtualInterfaceVar
+			      || target->get_type_code() == vpiClassVar
+			      || target->get_type_code() == vpiArrayVar
 			      || (dynamic_cast<__vpiCobjectVar*>(target)
 				  && type && (type->is_tagged_union_type()
 					      || type->is_struct_type())))
