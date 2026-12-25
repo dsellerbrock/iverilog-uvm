@@ -940,7 +940,23 @@ extern "C" int vpip_assoc_string_index(vpiHandle array)
       const vvp_container_layout_s*layout = obj->container_layout();
       if (layout && layout->assoc.index_width != 0)
 	    return 0;
-      return 1;
+      /* An index width of zero also covers class-handle and unpacked-struct
+	 keys, which are stored in the object-key map, not the string-key
+	 map. Ask the first entry which key map is actually in use. */
+      vvp_fun_signal_object*fun =
+		dynamic_cast<vvp_fun_signal_object*>(obj->get_net()->fun);
+      if (!fun) return 0;
+      vvp_object_t objval = fun->get_object();
+      const vvp_assoc_base*assoc = objval.peek<vvp_assoc_base>();
+      if (!assoc || assoc->size() == 0) return 0;
+      std::string key, sv;
+      vvp_vector4_t vv;
+      double r = 0.0;
+      int kind = -1;
+      bool string_key = false;
+      if (!assoc->peek_entry(0, key, vv, r, sv, kind, false, &string_key))
+	    return 0;
+      return string_key ? 1 : 0;
 }
 
 static void append_assoc_default_quoted_(std::string&out,

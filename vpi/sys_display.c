@@ -471,6 +471,7 @@ static char* format_p_value_depth(vpiHandle item, int depth,
                                   int64_t *active_ids)
 {
   if (depth > 32) return strdup("...");
+  active_ids[depth] = 0;
   s_vpi_value value;
   PLI_INT32 itype = sys_object_vpi_type(item);
 
@@ -628,19 +629,23 @@ static char* format_p_value_depth(vpiHandle item, int depth,
       return strdup(value.value.str);
 
     int64_t object_id = vpi_get64(vpiObjId, item);
-    if (object_id == 0) {
-      s_vpi_value id_value;
+    if (object_id <= 0) {
+      s_vpi_value id_value = {};
       id_value.format = vpiObjTypeVal;
       vpi_get_value(item, &id_value);
       if (id_value.format == vpiObjTypeVal && id_value.value.misc)
         object_id = (int64_t)(uintptr_t)id_value.value.misc;
     }
-    if (object_id != 0) {
+    int pushed_id = 0;
+    if (object_id > 0) {
       for (int i = 0; i < depth; i += 1) {
         if (active_ids[i] == object_id)
           return strdup("...");
       }
+      if (!vpip_format_p_push_id((long long)object_id))
+        return strdup("...");
       active_ids[depth] = object_id;
+      pushed_id = 1;
     }
 
     vpiHandle iter = vpi_iterate(vpiMember, item);
@@ -667,8 +672,12 @@ static char* format_p_value_depth(vpiHandle item, int depth,
       }
       acc = realloc(acc, used + 2);
       strcpy(acc + used, "}");
+      active_ids[depth] = 0;
+      if (pushed_id) vpip_format_p_pop_id();
       return acc;
     }
+    active_ids[depth] = 0;
+    if (pushed_id) vpip_format_p_pop_id();
     /* The object is live (the null test above already returned "null") but
        this handle does not support member iteration — e.g. a thread
        object-stack handle for a dynamic-array / queue element `da[i]`. Fall

@@ -31,8 +31,13 @@ module issue4606_cyclic_class_percent_p;
     s = $sformatf("%p", a);
     $display("fmt=%s", s);
     c = new; c.v = 4; c.arr[0] = c; c.arr[1] = null;
+    $display("array=%p", c);
     s = $sformatf("%p", c);
     $display("array_cycle_bounded=%0d", s.len() > 0 && s.len() < 10000);
+    c.arr[1] = c;
+    $display("array_two=%p", c);
+    s = $sformatf("%p", c);
+    $display("array_two_bounded=%0d", s.len() > 0 && s.len() < 10000);
     $display("PASSED");
   end
 endmodule

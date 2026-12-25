@@ -49,6 +49,8 @@ vpip_assoc_readmem_legal
 vpip_assoc_readmem_width
 vpip_assoc_readmem_index_width
 vpip_assoc_string_index
+vpip_format_p_push_id
+vpip_format_p_pop_id
 vpip_assoc_default_p
 vpip_assoc_readmem_typespec
 vpip_assoc_readmem_in_range

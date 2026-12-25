@@ -465,13 +465,32 @@ static std::string format_integral_assoc_(const vvp_assoc_base*assoc,
  * stops at its first repeat instead of growing exponentially through the
  * depth guard. */
 static std::vector<const void*> format_p_active_;
+static std::vector<uint64_t> format_p_active_ids_;
+
+extern "C" int vpip_format_p_push_id(long long id)
+{
+      if (id <= 0) return 1;
+      uint64_t uid = (uint64_t)id;
+      for (uint64_t active : format_p_active_ids_) {
+	    if (active == uid) return 0;
+      }
+      format_p_active_ids_.push_back(uid);
+      return 1;
+}
+
+extern "C" void vpip_format_p_pop_id(void)
+{
+      if (!format_p_active_ids_.empty())
+	    format_p_active_ids_.pop_back();
+}
 
 struct format_p_active_guard_ {
       explicit format_p_active_guard_(const vvp_object_t&obj)
       {
-	    if (const vvp_cobject*cobj = obj.peek<vvp_cobject>())
+	    if (const vvp_cobject*cobj = obj.peek<vvp_cobject>()) {
 		  key_ = cobj;
-	    else if (const vvp_darray*da = obj.peek<vvp_darray>())
+		  object_id_ = cobj->object_id();
+	    } else if (const vvp_darray*da = obj.peek<vvp_darray>())
 		  key_ = da;
 	    else if (const vvp_assoc_base*assoc = obj.peek<vvp_assoc_base>())
 		  key_ = assoc;
@@ -482,19 +501,34 @@ struct format_p_active_guard_ {
 			return;
 		  }
 	    }
+	    if (object_id_ != 0) {
+		  for (uint64_t active : format_p_active_ids_) {
+			if (active == object_id_) {
+			      cycle_ = true;
+			      return;
+			}
+		  }
+	    }
 	    format_p_active_.push_back(key_);
 	    pushed_ = true;
+	    if (object_id_ != 0) {
+		  format_p_active_ids_.push_back(object_id_);
+		  pushed_id_ = true;
+	    }
       }
       ~format_p_active_guard_()
       {
+	    if (pushed_id_) format_p_active_ids_.pop_back();
 	    if (pushed_) format_p_active_.pop_back();
       }
       bool cycle() const { return cycle_; }
 
     private:
       const void*key_ = nullptr;
+      uint64_t object_id_ = 0;
       bool cycle_ = false;
       bool pushed_ = false;
+      bool pushed_id_ = false;
 };
 
 static std::string vvp_format_cobject_p_inner(const vvp_object_t&obj, int depth,

@@ -1,0 +1,20 @@
+{
+  "type": "normal",
+  "source": "issue4637_percent_p_tracking.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4637_percent_p_tracking"
+  ],
+  "output-contains": [
+    "shared_struct='{first:'{v:7}, second:'{item:'{v:7}}}",
+    "queue_cycle='{x:1, q:'{...}}",
+    "indirect_cycle='{v:1, b:'{v:2, q:'{...}}}",
+    "shared_pair='{v:1, next:'{v:9, next:null}}",
+    "shared_queue='{'{v:9, next:null}, '{v:9, next:null}}",
+    "shared_map='{1:'{v:9, next:null}, 2:'{v:9, next:null}}",
+    "struct_key='{<object>:2}",
+    "class_key='{<object>:3}",
+    "PASSED"
+  ]
+}

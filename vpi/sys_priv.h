@@ -95,6 +95,8 @@ extern int vpip_assoc_readmem_legal(vpiHandle array);
 extern unsigned vpip_assoc_readmem_width(vpiHandle array);
 extern unsigned vpip_assoc_readmem_index_width(vpiHandle array);
 extern int vpip_assoc_string_index(vpiHandle array);
+extern int vpip_format_p_push_id(long long id);
+extern void vpip_format_p_pop_id(void);
 extern const char* vpip_assoc_default_p(vpiHandle array);
 extern vpiHandle vpip_assoc_readmem_typespec(vpiHandle array);
 extern int vpip_assoc_readmem_in_range(vpiHandle array,
