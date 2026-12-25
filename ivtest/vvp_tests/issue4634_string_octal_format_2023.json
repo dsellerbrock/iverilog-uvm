@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4634_string_octal_format.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4634_string_octal_format"
+  ],
+  "gold": "issue4634_string_octal_format"
+}

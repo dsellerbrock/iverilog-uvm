@@ -203,10 +203,27 @@ void __vpiStringConst::vpi_get_value(p_vpi_value vp)
 	      vp->value.str = rbuf;
 	      break;
 
-          case vpiOctStrVal:
-	      fprintf(stderr, "ERROR (vpi_const.cc): %%o display of constant strings not yet implemented\n");
-	      assert(0);
+          case vpiOctStrVal: {
+	      unsigned digits = (8 * size + 2) / 3;
+	      rbuf = static_cast<char *>(need_result_buf(digits + 1, RBUF_VAL));
+	      cp = rbuf;
+	      for (unsigned d = 0; d < digits; d += 1) {
+		  unsigned shift = 3 * (digits - d - 1);
+		  unsigned val = 0;
+		  for (unsigned bit = 0; bit < 3; bit += 1) {
+		      unsigned pos = shift + bit;
+		      if (pos < 8 * size) {
+			  unsigned byte_idx = size - 1 - pos / 8;
+			  val |= ((static_cast<unsigned char>(value_[byte_idx])
+				   >> (pos % 8)) & 1) << bit;
+		      }
+		  }
+		  *cp++ = "01234567"[val];
+	      }
+	      *cp = 0;
+	      vp->value.str = rbuf;
 	      break;
+	  }
 
           case vpiIntVal:
 	      vp->value.integer = 0;
