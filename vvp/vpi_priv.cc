@@ -168,7 +168,11 @@ char* __vpiHandle::vpi_get_str(int)
 
 void __vpiHandle::vpi_get_value(p_vpi_value val)
 {
-      if (interconnect_vpi_type() == vpiInterconnectArray)
+      /* Handles that do not override this method provide no strength
+	 data; suppress the request so callers such as $display warn
+	 instead of reading an uninitialized value. */
+      if (val->format == vpiStrengthVal
+	  || interconnect_vpi_type() == vpiInterconnectArray)
 	    val->format = vpiSuppressVal;
 }
 

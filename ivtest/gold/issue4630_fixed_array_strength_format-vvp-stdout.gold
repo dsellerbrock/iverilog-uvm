@@ -1,0 +1,10 @@
+WARNING: ivltests/issue4630_fixed_array_strength_format.sv:11: incompatible value for $display<%v>.
+int=[<%v>]
+WARNING: ivltests/issue4630_fixed_array_strength_format.sv:12: incompatible value for $display<%v>.
+byte=[<%v>]
+WARNING: ivltests/issue4630_fixed_array_strength_format.sv:13: incompatible value for $display<%v>.
+string=[<%v>]
+WARNING: ivltests/issue4630_fixed_array_strength_format.sv:14: incompatible value for $display<%v>.
+real=[<%v>]
+WARNING: ivltests/issue4630_fixed_array_strength_format.sv:15: incompatible value for $write<%v>.
+[<%v>]
