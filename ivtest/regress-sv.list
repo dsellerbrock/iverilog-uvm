@@ -7827,3 +7827,5 @@ issue4602_whole_array_display_2017 normal,-g2017,-s,issue4602_whole_array_displa
 issue4602_whole_array_display_2023 normal,-g2023,-s,issue4602_whole_array_display ivltests gold=issue4602_whole_array_display_legacy.gold
 issue4602_queue_packed_2017 normal,-g2017,-s,issue4602_queue_packed ivltests gold=issue4602_queue_packed-vvp-stdout.gold
 issue4602_queue_packed_2023 normal,-g2023,-s,issue4602_queue_packed ivltests gold=issue4602_queue_packed-vvp-stdout.gold
+issue4606_cyclic_class_percent_p_2017 normal,-g2017,-s,issue4606_cyclic_class_percent_p ivltests gold=issue4606_cyclic_class_percent_p-vvp-stdout.gold
+issue4606_cyclic_class_percent_p_2023 normal,-g2023,-s,issue4606_cyclic_class_percent_p ivltests gold=issue4606_cyclic_class_percent_p-vvp-stdout.gold

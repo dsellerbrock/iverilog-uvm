@@ -1,0 +1,7 @@
+self='{v:1, next:...}
+chain='{v:2, next:'{v:1, next:...}}
+two='{v:1, next:'{v:2, next:...}}
+sibling='{v:5, left:'{v:6, next:null}, right:'{v:6, next:null}}
+fmt='{v:1, next:'{v:2, next:...}}
+array_cycle_bounded=1
+PASSED

@@ -311,13 +311,20 @@ struct p_array_range {
   int right;
 };
 
-static char* format_p_value(vpiHandle item);
+static char* format_p_value_depth(vpiHandle item, int depth,
+                                  int64_t *active_ids);
+static char* format_p_value(vpiHandle item)
+{
+  int64_t active_ids[64] = {0};
+  return format_p_value_depth(item, 0, active_ids);
+}
 
 static void format_p_memory_dimension(vpiHandle item,
                                       const struct p_array_range *ranges,
                                       unsigned dimensions, unsigned dimension,
                                       size_t offset, char **acc, size_t *used,
-                                      int *first)
+                                      int *first, int depth,
+                                      int64_t *active_ids)
 {
   int left = ranges[dimension].left;
   int right = ranges[dimension].right;
@@ -333,7 +340,8 @@ static void format_p_memory_dimension(vpiHandle item,
       if (!*first) { strcpy(*acc + *used, ", "); *used += 2; }
       strcpy(*acc + *used, "'{"); *used += 2;
       format_p_memory_dimension(item, ranges, dimensions, dimension + 1,
-                                next, acc, used, &sub_first);
+                                next, acc, used, &sub_first, depth,
+                                active_ids);
       *acc = realloc(*acc, *used + 2);
       strcpy(*acc + *used, "}"); *used += 1;
       *first = 0;
@@ -341,7 +349,7 @@ static void format_p_memory_dimension(vpiHandle item,
       /* NEXT is the row-major flat position (IEEE 1800-2023 21.4.3). */
       vpiHandle word = sys_array_word(item, (PLI_INT32)next);
       if (word) {
-        char *value = format_p_value(word);
+        char *value = format_p_value_depth(word, depth + 1, active_ids);
         size_t value_length = strlen(value);
         *acc = realloc(*acc, *used + (*first ? 0 : 2) + value_length + 2);
         if (!*first) { strcpy(*acc + *used, ", "); *used += 2; }
@@ -367,8 +375,10 @@ static void format_p_memory_dimension(vpiHandle item,
  * unimplemented get_word(string) path for queue/dynamic-array elements,
  * so integral aggregates printed empty or garbage.
  */
-static char* format_p_value(vpiHandle item)
+static char* format_p_value_depth(vpiHandle item, int depth,
+                                  int64_t *active_ids)
 {
+  if (depth > 32) return strdup("...");
   s_vpi_value value;
   PLI_INT32 itype = sys_object_vpi_type(item);
 
@@ -410,7 +420,7 @@ static char* format_p_value(vpiHandle item)
       }
       if (dimensions > 1) {
         format_p_memory_dimension(item, ranges, dimensions, 0, 0,
-                                  &acc, &used, &first);
+                                  &acc, &used, &first, depth, active_ids);
         free(ranges);
         acc = realloc(acc, used + 2);
         strcpy(acc + used, "}");
@@ -441,7 +451,7 @@ static char* format_p_value(vpiHandle item)
           char *kn = vpi_get_str(vpiName, word);
           if (kn) key = strdup(kn);
         }
-        char *ev = format_p_value(word);
+        char *ev = format_p_value_depth(word, depth + 1, active_ids);
         size_t klen = key ? strlen(key) + 1 /* ':' */ : 0;
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + klen + elen + 2);
@@ -457,7 +467,7 @@ static char* format_p_value(vpiHandle item)
       for (;;) {
         vpiHandle word = vpi_handle_by_index(item, index);
         if (!word) break;
-        char *ev = format_p_value(word);
+        char *ev = format_p_value_depth(word, depth + 1, active_ids);
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + elen + 2);
         if (!first) { strcpy(acc + used, ", "); used += 2; }
@@ -510,6 +520,22 @@ static char* format_p_value(vpiHandle item)
         && value.format == vpiStringVal && value.value.str)
       return strdup(value.value.str);
 
+    int64_t object_id = vpi_get64(vpiObjId, item);
+    if (object_id == 0) {
+      s_vpi_value id_value;
+      id_value.format = vpiObjTypeVal;
+      vpi_get_value(item, &id_value);
+      if (id_value.format == vpiObjTypeVal && id_value.value.misc)
+        object_id = (int64_t)(uintptr_t)id_value.value.misc;
+    }
+    if (object_id != 0) {
+      for (int i = 0; i < depth; i += 1) {
+        if (active_ids[i] == object_id)
+          return strdup("...");
+      }
+      active_ids[depth] = object_id;
+    }
+
     vpiHandle iter = vpi_iterate(vpiMember, item);
     if (iter) {
       char *acc = strdup("'{");
@@ -521,7 +547,7 @@ static char* format_p_value(vpiHandle item)
            (an associative array's keys, for one) overwrites; copy it. */
         char *nm = vpi_get_str(vpiName, mem);
         if (nm) nm = strdup(nm);
-        char *ev = format_p_value(mem);
+        char *ev = format_p_value_depth(mem, depth + 1, active_ids);
         size_t nlen = nm ? strlen(nm) + 1 /* ':' */ : 0;
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + nlen + elen + 2);
