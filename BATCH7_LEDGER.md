@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **45 of 50 verified**.
+Progress: **49 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -53,6 +53,10 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 43 | #3894 | 5064c5f4f | Evaluate a conditional match subject once | verified; new paired -g2017/-g2023 legacy and JSON regressions cover expression-subject conditional matches with side-effecting function calls, guards, nested/right-associative conditionals, if predicates, recursive captures, packed/four-state/string/array bindings and fixed unpacked array result diagnostics; baseline match_subject failed with a syntax error at the ternary inside an if predicate; after the fix focused legacy 4/4 and JSON 4/4 pass, plus nearby #3477/#3478/#4333/#4334 legacy 18/18 and JSON 22/22 pass; `ivl_target.h` unchanged; Fast Linux run `51833679288` job `160248097623` green on fix commit |
 | 44 | #3378 | 42bd05783 | Support large distribute-first and wildcard fixed bin arrays | verified; new paired -g2017/-g2023 legacy and JSON regressions cover distribute-first `with` filters on 70000-bin fixed arrays, ignore-bin carving, filtered-out samples staying out of coverage, and wildcard fixed bin arrays over 65536 bins; baseline failed with the arrayed-bin 65536-counter sorry; after the fix focused legacy 4/4 and JSON 8/8 pass, including nearby #3303/#3306/#3411 cases; `ivl_target.h` unchanged; Fast Linux run `51838436766` job `160263355336` green on fix commit |
 | 45 | #3877 | dec75538c | Project multidimensional packed actuals to instance-array ports | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3877_packed_instance_array_highconn` cover split `logic [2:3][5:4]` rows, partial row slices, row-spanning concatenation slice `{n}[3:2]`, reversed instance range and four-state values; baseline failed with null vpiHighConn for all split ports; focused legacy VPI 6/6 and JSON new/nearby #3876/#3179/#1279 8/8 pass; `ivl_target.h` unchanged; Fast Linux run `51843252128` job `160278671983` green on fix commit |
+| 46 | #780 | e0fee8ed3 | Support ordered &&& pattern predicates in conditional expressions | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue780_cond_tand_patterns` cover ordered `&&&` predicate patterns in conditional expressions; focused legacy 2/2 and JSON 2/2 pass; `ivl_target.h` unchanged; Fast Linux run `51848748883` job `160296353483` green on fix commit |
+| 47 | #4639 | fb1c9fc36 | Keep automatic fixed-array arguments across recursive calls | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4639_recursive_auto_uarray_args` cover real, string, int, unpacked-struct and class-handle fixed array arguments at depths 0/1/2, copy mutation and caller preservation; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on batch head `b8d6ed609` (includes `fb1c9fc36`) |
+| 48 | #4641 | c57469af3 | Keep hidden array-copy loop counters static | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4641_recursive_uarray_args` cover void functions, tasks and class methods with int/real/string/class-handle/logic-8 array arguments, input/output/inout/ref/const-ref formals, depths 0/2, mutation and caller preservation; focused legacy 16/16 and JSON 16/16 pass; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on batch head `b8d6ed609` (includes `c57469af3`) |
+| 49 | #4640 | b8d6ed609 | Size %p decimal output and fix associative defaults | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4640_assoc_default_wide_p` cover module/class int/string-key defaults for negative, enum, packed struct, real, 1024-bit and nested values, 1024-bit queue/dynamic/associative entries, and empty/one-entry fixed arrays; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on fix commit |
 
 ## Tested scope
 
@@ -120,6 +124,14 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New paired 2017/2023 VPI legacy and JSON regressions `issue3877_packed_instance_array_highconn` cover #3877 split multidimensional packed actuals on one-dimensional module instance arrays: aligned rows `m[3][5:4]`/`m[2][5:4]`, partial row slices `n[4][1:2]`/`n[5][0:1]`, row-spanning concat slice `{n}[3:2]`, reversed instance range `rev[0:1]`, declared row indices/bounds, child formals and four-state values. Baseline left every high connection null; focused legacy VPI passed 6/6 including #3179/#3876 and JSON passed new 2/2 plus #3876/#3179/#1279 8/8; `ivl_target.h` unchanged; Fast Linux run `51843252128` job `160278671983` passed for `dec75538c`.
 
+- New paired 2017/2023 legacy and JSON regression `issue780_cond_tand_patterns` covers #780 ordered `&&&` predicate patterns in conditional expressions; focused legacy 2/2 and JSON 2/2 pass; Fast Linux run `51848748883` job `160296353483` green for `e0fee8ed3`; `ivl_target.h` unchanged.
+
+- New paired 2017/2023 legacy and JSON regressions `issue4639_recursive_auto_uarray_args` cover #4639 recursive automatic functions with real, string, int, unpacked-struct and class-handle fixed array arguments at depths 0/1/2, copy mutation inside the callee and caller-array preservation; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` passed on batch head `b8d6ed609` including `fb1c9fc36`.
+
+- New paired 2017/2023 legacy and JSON regressions `issue4641_recursive_uarray_args` cover #4641 recursive void functions, tasks and class methods with int/real/string/class-handle/logic-8 fixed array arguments, input/output/inout/ref/const-ref formals, depths 0/2, mutation and caller-array preservation; focused legacy 16/16 and JSON 16/16 pass; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` passed on batch head `b8d6ed609` including `c57469af3`.
+
+- New paired 2017/2023 legacy and JSON regressions `issue4640_assoc_default_wide_p` cover #4640 module and class int/string-key associative defaults for negative, enum, packed-struct, real, 1024-bit and nested container values, 1024-bit queue/dynamic/associative entries, and empty/one-entry fixed arrays; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; the new test reproduced the stack-smashing abort and wrong default formatting before the fix; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` passed for `b8d6ed609`.
+
 ## Skipped
 
 None yet.
@@ -171,3 +183,7 @@ Fixes #3831
 Fixes #3894
 Fixes #3378
 Fixes #3877
+Fixes #780
+Fixes #4639
+Fixes #4641
+Fixes #4640
