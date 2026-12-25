@@ -410,6 +410,9 @@ static char* quote_p_string(const char*value)
 static int assoc_string_key_is_bare(const char*key)
 {
   if (!key || !key[0]) return 0;
+  /* `default' is the special keyed entry in an assignment pattern, so a
+     string key with that text must stay quoted. */
+  if (strcmp(key, "default") == 0) return 0;
   for (size_t i = 0; key[i]; i += 1) {
     unsigned char ch = (unsigned char)key[i];
     int alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');

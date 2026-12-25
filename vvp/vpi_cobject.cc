@@ -234,6 +234,9 @@ static void append_quoted_string_(std::string&out, const std::string&value)
 static bool string_key_is_bare_(const std::string&key)
 {
       if (key.empty()) return false;
+      /* `default' is the special keyed entry in an assignment pattern, so a
+         string key with that text must stay quoted. */
+      if (key == "default") return false;
       for (size_t i = 0; i < key.size(); i += 1) {
 	    unsigned char ch = key[i];
 	    bool alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
