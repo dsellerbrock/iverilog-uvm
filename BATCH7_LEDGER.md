@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **17 of 50 verified**.
+Progress: **18 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -25,6 +25,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 15 | #4614 | 823614298 | Include explicit defaults in associative array %p output | verified |
 | 16 | #4615 | bbd212c2c | Quote the associative string key "default" in %p | verified |
 | 17 | #4616 | 901895ae6 | Store lazy empty containers in fixed-array slots | verified |
+| 18 | #4617 | 86025aa2d | Quote reserved keyword string keys in %p | verified |
 
 ## Tested scope
 
@@ -57,6 +58,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4616 and paired 2017/2023 regression `issue4616_fixed_container_lazy_init` cover the first element write into a nil fixed-array slot containing a queue or associative array. Before the fix, module fixed arrays dropped the lazy empty container and printed `FA='{'{}, '{}} FM='{'{default:'0}, '{default:'0}} FQ='{'{}, '{}}` with `N=0 0 0` and a null-queue warning, while class fixed-array properties already printed `CA='{'{b:5}, '{}} CF='{'{8:6}, '{default:'0}} CQ='{'{7}, '{}}`; after the fix both module and class fixed arrays print their entries and `N=1 1 1 1 1 1`. The root cause was the new value-equality early return in `__vpiArray::set_word()` from #4603: `vvp_object_value_equal()` treats nil as equal to an empty container, so the freshly materialized empty queue/associative array was not stored and the reload returned nil. `set_word()` now stores whenever the object identity differs and only suppresses `word_change()` when the values are equal. Local focused JSON passed 18/18 and legacy focused SV passed 18/18, including the previously failing `issue3888_fixed_array_map_p_2017/2023` and `issue4514_p_assoc_signed_keys_nested_2017/2023`, plus the new test and `issue4603`/`issue4613`/`issue4614`/`issue4615` neighbors; an extra JSON run of `issue3889`, `issue4515`, `issue4591`, `issue4596`, `issue4570`, `issue4610`, `issue4611`, and `issue4612` passed 16/16. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51749973766` job `159980377799` passed for `901895ae6`. `ivl_target.h` and exported symbols did not change.
 
+- New issue #4617 and paired 2017/2023 regression `issue4617_assoc_keyword_key_p` cover SystemVerilog keyword string keys other than `"default"` in `%p`. Before the fix both editions printed module and class maps as `M '{"default":8, function:2, int:4, local:5, module:6, new:1, simple:7, static:3}` and `C '{m:'{"default":8, function:2, int:4, local:5, module:6, new:1, simple:7, static:3}}`, leaving keyword keys unquoted; after the fix all keyword keys are quoted (`M '{"default":8, "function":2, "int":4, "local":5, "module":6, "new":1, simple:7, "static":3}` and matching class output) while the ordinary key `simple` stays bare. The root cause was that the string-key bare-identifier checks in `vpi/sys_display.c` and `vvp/vpi_cobject.cc` only rejected `default`; both now reject the reserved Verilog/SystemVerilog keyword set derived from `lexor_keyword.gperf`. Local focused JSON passed 27/27 and legacy focused SV passed 27/27, including the new test and `issue4614`, `issue4615`, `issue4616`, `issue3888`, `issue3889`, `issue3910`, `issue4514`, `sv_assoc_function_output`, `sv_assoc_default_expression_contexts`, `sv_assoc_missing_key_warning`, `sv_positional_assoc_element_same_type`, and `sv_container_stacked_member_access` neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51753097289` passed for `86025aa2d`.
+
 ## Skipped
 
 None yet.
@@ -80,3 +83,4 @@ Fixes #4613
 Fixes #4614
 Fixes #4615
 Fixes #4616
+Fixes #4617
