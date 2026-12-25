@@ -3389,6 +3389,105 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             out += "}";
       }
 
+      bool format_vinterface_container_element_(std::string&out,
+                                           vvp_vinterface*vif,
+                                           size_t pid, size_t elem,
+                                           const class_type*defn,
+                                           const vvp_container_layout_s*layout,
+                                           vpiHandle spec) const
+      {
+            vvp_object_t container;
+            vif->get_object(pid, container, 0);
+            if (vvp_darray*dar = container.peek<vvp_darray>()) {
+                  if (elem >= dar->get_size()) return false;
+                  if (dynamic_cast<vvp_darray_real*>(dar)
+                      || dynamic_cast<vvp_queue_real*>(dar)) {
+                        double value = 0;
+                        dar->get_word((unsigned)elem, value);
+                        char buf[64];
+                        snprintf(buf, sizeof buf, "%g", value);
+                        out += buf;
+                        return true;
+                  }
+                  if (dynamic_cast<vvp_darray_string*>(dar)
+                      || dynamic_cast<vvp_queue_string*>(dar)) {
+                        std::string value;
+                        dar->get_word((unsigned)elem, value);
+                        append_quoted_string_(out, value);
+                        return true;
+                  }
+                  if (dynamic_cast<vvp_darray_object*>(dar)
+                      || dynamic_cast<vvp_queue_object*>(dar)) {
+                        vvp_object_t value;
+                        dar->get_word((unsigned)elem, value);
+                        out += vvp_format_cobject_p(value, 0, false,
+                              layout ? layout->element.get() : nullptr, spec,
+                              defn->property_assoc_index_signed(pid));
+                        return true;
+                  }
+                  vvp_vector4_t value;
+                  dar->get_word((unsigned)elem, value);
+                  if (layout && layout->packed_leaf_width && spec) {
+                        out += vpip_format_packed_value(spec,
+                              std::move(value));
+                  } else {
+                        char buf[256];
+                        vpip_vec4_to_dec_str(value, buf, sizeof buf,
+                              layout && layout->queue_element_signed);
+                        out += buf;
+                  }
+                  return true;
+            }
+            if (const vvp_assoc_base*assoc = container.peek<vvp_assoc_base>()) {
+                  if (elem >= assoc->size()) return false;
+                  std::string key, text;
+                  vvp_vector4_t value;
+                  vvp_object_t object;
+                  double real = 0;
+                  int kind = -1;
+                  bool string_key = false;
+                  const bool signed_index = layout
+                        ? layout->assoc.index_signed
+                        : defn->property_assoc_index_signed(pid);
+                  if (!assoc->peek_entry(elem, key, value, real, text,
+                                         kind, signed_index, &string_key,
+                                         &object))
+                        return false;
+                  const bool value_signed = layout
+                        ? layout->assoc.value_signed : false;
+                  switch (kind) {
+                    case 1: {
+                          char buf[64];
+                          snprintf(buf, sizeof buf, "%g", real);
+                          out += buf;
+                          break;
+                    }
+                    case 2:
+                          append_quoted_string_(out, text);
+                          break;
+                    case 3:
+                          out += vvp_format_cobject_p(object, 0,
+                                value_signed,
+                                layout ? layout->element.get() : nullptr,
+                                spec);
+                          break;
+                    default:
+                          if (layout && layout->packed_leaf_width && spec)
+                                out += vpip_format_packed_value(spec,
+                                      std::move(value));
+                          else {
+                                char buf[256];
+                                vpip_vec4_to_dec_str(value, buf,
+                                      sizeof buf, value_signed);
+                                out += buf;
+                          }
+                          break;
+                  }
+                  return true;
+            }
+            return false;
+      }
+
       bool format_vinterface_property_(vvp_vinterface*vif,
                                        std::string&out) const
       {
@@ -3430,6 +3529,16 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   return true;
             }
             vvp_object_t sub;
+            if (index_ && layout && layout->kind != VVP_CONTAINER_FIXED) {
+                  size_t elem;
+                  if (vinterface_property_element_index_(index_, elem)
+                      && format_vinterface_container_element_(out, vif,
+                              pid, elem, defn, layout,
+                              defn->property_typespec(pid)))
+                        return true;
+                  out = "null";
+                  return true;
+            }
             size_t leaf = 0;
             if (index_) {
                   if (!vinterface_property_element_index_(index_, leaf)

@@ -126,6 +126,15 @@ static vvp_fun_signal_object* get_object_fun_(__vpiBaseVar*var)
       return fun;
 }
 
+static vvp_object_t get_container_object_(vpiHandle handle)
+{
+      __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(handle);
+      if (!var)
+	    return vvp_object_t();
+      vvp_fun_signal_object*fun = get_object_fun_(var);
+      return fun ? fun->get_object() : vvp_object_t();
+}
+
 static vvp_fun_signal_string* get_string_fun_(__vpiBaseVar*var)
 {
       if (!var || !var->get_net())
@@ -209,7 +218,10 @@ bool vvp_vinterface::has_array_word(size_t pid, size_t word) const
       slot_t slot = get_slot_(pid);
       if (slot.kind == SLOT_DARRAY) {
 	    vvp_darray*dar = darray_value_(slot.handle);
-	    return dar && word < dar->get_size();
+	    if (dar)
+		  return word < dar->get_size();
+	    __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+	    return var && word < var->get_size();
       }
       if (slot.kind != SLOT_ARRAY)
 	    return false;
@@ -574,17 +586,12 @@ void vvp_vinterface::set_object(size_t pid, const vvp_object_t&val, size_t idx)
       }
 
       if (slot.kind == SLOT_DARRAY) {
-	    vvp_darray*dar = darray_value_(slot.handle);
-	    if (!dar) return;
-	    const size_t size = dar->get_size();
-	    if (idx == size) {
-		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
-		  if (!q) return;
-		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
-		  q->set_word_max((unsigned)idx, val, max_size);
-	    } else if (idx < size) {
-		  dar->set_word((unsigned)idx, val);
-	    }
+	    __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+	    if (!var || !var->get_net())
+		  return;
+
+	    vvp_net_ptr_t dest(var->get_net(), 0);
+	    vvp_send_object(dest, val, vthread_get_wt_context());
 	    return;
       }
 
@@ -617,11 +624,7 @@ void vvp_vinterface::get_object(size_t pid, vvp_object_t&val, size_t idx) const
       }
 
       if (slot.kind == SLOT_DARRAY) {
-	    vvp_darray*dar = darray_value_(slot.handle);
-	    if (dar && idx < dar->get_size())
-		  dar->get_word((unsigned)idx, val);
-	    else
-		  val.reset();
+	    val = get_container_object_(slot.handle);
 	    return;
       }
 

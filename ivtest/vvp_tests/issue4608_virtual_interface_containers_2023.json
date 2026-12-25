@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4608_virtual_interface_containers.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4608_virtual_interface_containers"],
+  "gold": "issue4608_virtual_interface_containers"
+}
