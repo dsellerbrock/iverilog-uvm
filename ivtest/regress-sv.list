@@ -7803,3 +7803,5 @@ issue4600_virtual_interface_monitor_cancel_2017 normal,-g2017,-s,issue4600_virtu
 issue4600_virtual_interface_monitor_cancel_2023 normal,-g2023,-s,issue4600_virtual_interface_monitor_cancel ivltests gold=issue4600_virtual_interface_monitor_cancel-vvp-stdout.gold
 issue4604_display_monitor_types_2017 normal,-g2017,-s,issue4604_display_monitor_types ivltests gold=issue4604_display_monitor_types-vvp-stdout.gold
 issue4604_display_monitor_types_2023 normal,-g2023,-s,issue4604_display_monitor_types ivltests gold=issue4604_display_monitor_types-vvp-stdout.gold
+issue4601_virtual_interface_nested_modport_2017 RE,-g2017,-sissue4601_virtual_interface_nested_modport,+VA=7,+VR=4.25,+VS=vv,+VI=13 ivltests gold=issue4601_virtual_interface_nested_modport.gold
+issue4601_virtual_interface_nested_modport_2023 RE,-g2023,-sissue4601_virtual_interface_nested_modport,+VA=7,+VR=4.25,+VS=vv,+VI=13 ivltests gold=issue4601_virtual_interface_nested_modport.gold

@@ -2397,10 +2397,11 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
       vvp_fun_signal_base*callback_member_signal()
       {
             if (index_) return nullptr;
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            vvp_net_t*net = vif->member_signal_net(prop_path_.front());
             if (!net) return nullptr;
             vvp_fun_signal_base*fun =
                   dynamic_cast<vvp_fun_signal_base*>(net->fun);
@@ -2411,10 +2412,11 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       __vpiArray*callback_member_array()
       {
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            return vif->member_array(prop_path_.back());
+            return vif->member_array(prop_path_.front());
       }
 
       int vpi_get(int code) override
@@ -2517,8 +2519,9 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
          property, landing on whatever object owns the leaf string
          property (prop_path_.back()). An empty result means either the
          root signal has no object yet or a hop mid-chain is null. */
-      vvp_object_t resolve_container_()
+      vvp_object_t resolve_container_(bool*via_vif = nullptr)
       {
+            if (via_vif) *via_vif = false;
             vvp_object_t obj;
             vvp_fun_signal_object*fun =
                   cobj_net_ ? vvp_fun_as_signal_object(cobj_net_->fun) : nullptr;
@@ -2526,6 +2529,8 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
+                  if (via_vif && obj.peek<vvp_vinterface>())
+                        *via_vif = true;
                   vvp_object_t next;
                   if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
                         cobj->get_object(prop_path_[i], next, 0);
@@ -2535,6 +2540,8 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
                         return vvp_object_t();
                   obj = next;
             }
+            if (via_vif && obj.peek<vvp_vinterface>())
+                  *via_vif = true;
             return obj;
       }
 
@@ -2569,7 +2576,12 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       void write_property_string_(const char*s)
       {
-            vvp_object_t obj = resolve_container_();
+            bool via_vif = false;
+            vvp_object_t obj = resolve_container_(&via_vif);
+            if (via_vif) {
+                  report_vinterface_property_write_();
+                  return;
+            }
             size_t elem = 0;
             vvp_darray*dar = nullptr;
             if (vvp_cobject*cobj = obj.peek<vvp_cobject>()) {
@@ -2655,20 +2667,22 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
       vvp_vpi_callback*callback_member_signal()
       {
             if (index_) return nullptr;
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            vvp_net_t*net = vif->member_signal_net(prop_path_.front());
             if (!net) return nullptr;
             return dynamic_cast<vvp_vpi_callback*>(net->fil);
       }
 
       __vpiArray*callback_member_array()
       {
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            return vif->member_array(prop_path_.back());
+            return vif->member_array(prop_path_.front());
       }
 
       int vpi_get(int code) override
@@ -2769,8 +2783,9 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
          property, landing on whatever object owns the leaf string
          property (prop_path_.back()). An empty result means either the
          root signal has no object yet or a hop mid-chain is null. */
-      vvp_object_t resolve_container_()
+      vvp_object_t resolve_container_(bool*via_vif = nullptr)
       {
+            if (via_vif) *via_vif = false;
             vvp_object_t obj;
             vvp_fun_signal_object*fun =
                   cobj_net_ ? vvp_fun_as_signal_object(cobj_net_->fun) : nullptr;
@@ -2778,6 +2793,8 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                   fun = cobj_net_ ? vvp_fil_as_signal_object(cobj_net_->fil) : nullptr;
             if (fun) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
+                  if (via_vif && obj.peek<vvp_vinterface>())
+                        *via_vif = true;
                   vvp_object_t next;
                   if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
                         cobj->get_object(prop_path_[i], next, 0);
@@ -2787,6 +2804,8 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
                         return vvp_object_t();
                   obj = next;
             }
+            if (via_vif && obj.peek<vvp_vinterface>())
+                  *via_vif = true;
             return obj;
       }
 
@@ -2823,7 +2842,12 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
 
       void write_property_real_(double v)
       {
-            vvp_object_t obj = resolve_container_();
+            bool via_vif = false;
+            vvp_object_t obj = resolve_container_(&via_vif);
+            if (via_vif) {
+                  report_vinterface_property_write_();
+                  return;
+            }
             size_t elem = 0;
             vvp_darray*dar = nullptr;
             if (vvp_cobject*cobj = obj.peek<vvp_cobject>()) {
@@ -2895,10 +2919,11 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       vvp_vpi_callback*callback_member_signal()
       {
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            vvp_net_t*net = vif->member_signal_net(prop_path_.front());
             if (!net) return nullptr;
             return dynamic_cast<vvp_vpi_callback*>(net->fil);
       }
@@ -2906,10 +2931,11 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
       vvp_fun_signal_base*callback_member_fun()
       {
             if (index_) return nullptr;
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            vvp_net_t*net = vif->member_signal_net(prop_path_.front());
             if (!net) return nullptr;
             vvp_fun_signal_base*fun =
                   dynamic_cast<vvp_fun_signal_base*>(net->fun);
@@ -2920,10 +2946,11 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       __vpiArray*callback_member_array()
       {
-            vvp_object_t obj = resolve_container_();
-            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            vvp_fun_signal_object*root_fun = callback_signal();
+            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
+            vvp_vinterface*vif = root.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            return vif->member_array(prop_path_.back());
+            return vif->member_array(prop_path_.front());
       }
 
       int vpi_get(int code) override
@@ -3071,7 +3098,12 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             /* Convert first: reading the index reuses the VPI result
                buffer that a vector or string VAL may point into. */
             vvp_vector4_t value = vec4_from_vpi_value(val, width_);
-            vvp_object_t obj = resolve_container_();
+            bool via_vif = false;
+            vvp_object_t obj = resolve_container_(&via_vif);
+            if (via_vif) {
+                  report_vinterface_property_write_();
+                  return 0;
+            }
             size_t elem = 0;
             vvp_darray*dar = nullptr;
             if (vvp_cobject*cobj = obj.peek<vvp_cobject>()) {
@@ -3263,11 +3295,14 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
          landing on whatever object owns the leaf integral property
          (prop_path_.back()). An empty result means either the root signal
          has no object yet or a hop mid-chain is null. */
-      vvp_object_t resolve_container_()
+      vvp_object_t resolve_container_(bool*via_vif = nullptr)
       {
+            if (via_vif) *via_vif = false;
             vvp_object_t obj;
             if (auto*fun = object_fun_()) obj = fun->get_object();
             for (size_t i = 0 ; i + 1 < prop_path_.size() ; i += 1) {
+                  if (via_vif && obj.peek<vvp_vinterface>())
+                        *via_vif = true;
                   vvp_object_t next;
                   if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
                         cobj->get_object(prop_path_[i], next, 0);
@@ -3277,6 +3312,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                         return vvp_object_t();
                   obj = next;
             }
+            if (via_vif && obj.peek<vvp_vinterface>())
+                  *via_vif = true;
             return obj;
       }
 };

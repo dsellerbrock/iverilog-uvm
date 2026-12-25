@@ -23,11 +23,29 @@
 # include  "vthread.h"
 # include  "vvp_net.h"
 # include  "vvp_net_sig.h"
+# include  "vvp_darray.h"
 # include  "schedule.h"
 # include  <cassert>
 # include  <cstddef>
 
 namespace {
+
+static vvp_darray* darray_value_(vpiHandle handle)
+{
+      __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(handle);
+      return var ? var->get_vvp_darray_value() : nullptr;
+}
+
+static vvp_vector4_t resize_vec4_(const vvp_vector4_t&val, unsigned wid)
+{
+      if (!wid || wid == val.size())
+	    return val;
+      vvp_vector4_t tmp(wid, BIT4_0);
+      unsigned n = val.size() < wid ? val.size() : wid;
+      for (unsigned b = 0 ; b < n ; b += 1)
+	    tmp.set_bit(b, val.value(b));
+      return tmp;
+}
 
 static vpiHandle find_named_item_(__vpiScope*scope, const std::string&name)
 {
@@ -157,6 +175,8 @@ void vvp_vinterface::resolve_slots_(void)
 
 	    if (dynamic_cast<__vpiArray*>(item)) {
 		  slot.kind = SLOT_ARRAY;
+    } else if (dynamic_cast<__vpiDarrayVar*>(item)) {
+		  slot.kind = SLOT_DARRAY;
 	    } else if (dynamic_cast<__vpiSignal*>(item)) {
 		  slot.kind = SLOT_SIGNAL;
 	    } else if (dynamic_cast<__vpiRealVar*>(item)) {
@@ -187,6 +207,10 @@ vvp_vinterface::slot_t vvp_vinterface::get_slot_(size_t pid) const
 bool vvp_vinterface::has_array_word(size_t pid, size_t word) const
 {
       slot_t slot = get_slot_(pid);
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    return dar && word < dar->get_size();
+      }
       if (slot.kind != SLOT_ARRAY)
 	    return false;
       __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
@@ -231,6 +255,10 @@ vvp_net_t* vvp_vinterface::member_signal_net(size_t pid, size_t word) const
                   dynamic_cast<__vpiSignal*>(slot.handle), index);
             return sig ? sig->node : 0;
       }
+      if (slot.kind == SLOT_DARRAY) {
+            __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+            return var ? var->get_net() : 0;
+      }
       if (slot.kind == SLOT_REAL) {
             __vpiRealVar*var = dynamic_cast<__vpiRealVar*>(slot.handle);
             return var ? var->net : 0;
@@ -264,6 +292,24 @@ void vvp_vinterface::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 		  arr->set_word((unsigned)idx, 0, tmp);
 	    } else {
 		  arr->set_word((unsigned)idx, 0, val);
+	    }
+	    return;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx > size) return;
+	    unsigned wid = defn_ ? defn_->property_vec4_width(pid) : 0;
+	    vvp_vector4_t tmp = resize_vec4_(val, wid);
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, tmp, max_size);
+	    } else {
+		  dar->set_word((unsigned)idx, tmp);
 	    }
 	    return;
       }
@@ -353,6 +399,13 @@ void vvp_vinterface::get_vec4(size_t pid, vvp_vector4_t&val, size_t idx) const
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (dar && idx < dar->get_size())
+		  dar->get_word((unsigned)idx, val);
+	    return;
+      }
+
       if (slot.kind != SLOT_SIGNAL) {
 	    val = vvp_vector4_t();
 	    return;
@@ -379,6 +432,21 @@ void vvp_vinterface::set_real(size_t pid, double val, size_t idx)
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, val, max_size);
+	    } else if (idx < size) {
+		  dar->set_word((unsigned)idx, val);
+	    }
+	    return;
+      }
+
       if (slot.kind != SLOT_REAL)
 	    return;
 
@@ -398,6 +466,16 @@ double vvp_vinterface::get_real(size_t pid, size_t idx) const
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  return arr->get_word_r((unsigned)idx);
+	    return 0.0;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    double val = 0.0;
+	    if (dar && idx < dar->get_size()) {
+		  dar->get_word((unsigned)idx, val);
+		  return val;
+	    }
 	    return 0.0;
       }
 
@@ -423,6 +501,21 @@ void vvp_vinterface::set_string(size_t pid, const std::string&val, size_t idx)
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, val, max_size);
+	    } else if (idx < size) {
+		  dar->set_word((unsigned)idx, val);
+	    }
+	    return;
+      }
+
       if (slot.kind != SLOT_STRING)
 	    return;
 
@@ -442,6 +535,16 @@ std::string vvp_vinterface::get_string(size_t pid, size_t idx) const
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  return arr->get_word_str((unsigned)idx);
+	    return std::string();
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    std::string val;
+	    if (dar && idx < dar->get_size()) {
+		  dar->get_word((unsigned)idx, val);
+		  return val;
+	    }
 	    return std::string();
       }
 
@@ -470,6 +573,21 @@ void vvp_vinterface::set_object(size_t pid, const vvp_object_t&val, size_t idx)
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, val, max_size);
+	    } else if (idx < size) {
+		  dar->set_word((unsigned)idx, val);
+	    }
+	    return;
+      }
+
       if (slot.kind != SLOT_OBJECT)
 	    return;
 
@@ -493,6 +611,15 @@ void vvp_vinterface::get_object(size_t pid, vvp_object_t&val, size_t idx) const
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  arr->get_word_obj((unsigned)idx, val);
+	    else
+		  val.reset();
+	    return;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (dar && idx < dar->get_size())
+		  dar->get_word((unsigned)idx, val);
 	    else
 		  val.reset();
 	    return;

@@ -1,0 +1,7 @@
+{
+  "type": "RE",
+  "source": "issue4601_virtual_interface_nested_modport.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4601_virtual_interface_nested_modport"],
+  "vvp-args-extended": ["+VA=7", "+VR=4.25", "+VS=vv", "+VI=13"],
+  "gold": "issue4601_virtual_interface_nested_modport"
+}
