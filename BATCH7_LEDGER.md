@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **40 of 50 verified**.
+Progress: **41 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -48,6 +48,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 38 | #4637 | 628279bb9 | Share %p cycle tracking and stop quoting object keys | verified |
 | 39 | #4638 | be1e773c4 | Support vif container element waits and fix %p/monitor formatting | verified |
 | 40 | #3069 | 3d6370594 | Evaluate module instance attributes after defparams | verified; new paired -g2017/-g2023 VPI legacy and JSON regressions cover module definition/instantiation attributes, defparam-resolved values, duplicate names with distinct origins, instance arrays and source locations; baseline exposed shared attribute value 1 instead of 17; focused legacy VPI 5/5 and JSON 10/10 pass; `ci/check-def-exports.py` passes with `ivl_target.h` unchanged; Fast Linux run `51818831792` job `160200756083` green on fix commit |
+| 41 | #3836 | 0abb329b0 | Preserve storage across disjoint continuous updates | verified; new paired -g2017/-g2023 legacy and JSON regressions cover mixed continuous/procedural storage on coerced variables, packed observations, force and delayed updates; baseline exposed `m[0]=zz01` instead of `xx01`; focused legacy 9/9 and JSON 8/8 pass with uwire neighbors; `ci/check-def-exports.py` passes (`830 exports match ivl_target.h`); Fast Linux run `51823197682` job `160214705267` green on fix commit |
 
 ## Tested scope
 
@@ -159,3 +160,4 @@ Fixes #4636
 Fixes #4637
 Fixes #4638
 Fixes #3069
+Fixes #3836
