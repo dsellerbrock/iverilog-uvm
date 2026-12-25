@@ -234,6 +234,12 @@ void __vpiStringConst::vpi_get_value(p_vpi_value vp)
               }
               break;
 
+	  case vpiStrengthVal:
+	    /* A string has no strength; suppress the format so callers
+	       such as $display warn instead of aborting. */
+	    vp->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "ERROR (vpi_const.cc): vp->format: %d\n",
 	            (int)vp->format);
