@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4605_queue_property_copy.sv",
+  "iverilog-args": ["-g2023", "-s", "tb"],
+  "vpi-modules": ["issue4605_queue_property_copy_2023"],
+  "vpi-sources": ["vpi/issue4605_queue_property_copy.c"],
+  "output-contains": ["BENCH PASS", "sizes 100000 100000 last 99999 99999", "PASSED"]
+}
