@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4618_fixed_string_array_display.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4618_fixed_string_array_display"
+  ],
+  "gold": "issue4618_fixed_string_array_display"
+}

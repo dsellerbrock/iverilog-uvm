@@ -1,0 +1,6 @@
+A=alpha %0d
+alpha %0d200
+beta|alpha %0d
+'{"alpha %0d", "beta"}
+"alpha %0d"
+beta

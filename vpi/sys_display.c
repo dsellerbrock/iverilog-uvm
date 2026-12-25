@@ -1624,10 +1624,29 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiEnumVar:
       case vpiTimeVar:
       case vpiPackedArrayVar:
-      case vpiMemoryWord:
       case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
+        width = get_numeric(&result, info, item);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, result, width);
+        free(result);
+        break;
+
+      case vpiMemoryWord:
+	/* A fixed array of strings exposes its elements as vpiMemoryWord.
+	   Print such a word as string data instead of sending it through the
+	   numeric formatter, which requests a decimal value the string VPI
+	   implementation cannot provide. */
+        value.format = vpiObjTypeVal;
+        vpi_get_value(item, &value);
+        if (value.format == vpiStringVal) {
+          cresult = value.value.str ? value.value.str : "";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
         width = get_numeric(&result, info, item);
         rtn = realloc(rtn, (size+width)*sizeof(char));
         memcpy(rtn+size-1, result, width);
