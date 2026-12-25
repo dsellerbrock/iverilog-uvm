@@ -94,6 +94,7 @@ extern int vpip_pla_start(vpiHandle input, struct vpip_pla_writer*writer,
 extern int vpip_assoc_readmem_legal(vpiHandle array);
 extern unsigned vpip_assoc_readmem_width(vpiHandle array);
 extern unsigned vpip_assoc_readmem_index_width(vpiHandle array);
+extern int vpip_assoc_string_index(vpiHandle array);
 extern vpiHandle vpip_assoc_readmem_typespec(vpiHandle array);
 extern int vpip_assoc_readmem_in_range(vpiHandle array,
 				      const struct t_vpi_vecval*key,

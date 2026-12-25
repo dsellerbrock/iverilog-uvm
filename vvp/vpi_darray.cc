@@ -930,6 +930,19 @@ extern "C" unsigned vpip_assoc_readmem_index_width(vpiHandle array)
 	    ? obj->assoc_readmem_index_width() : 0;
 }
 
+extern "C" int vpip_assoc_string_index(vpiHandle array)
+{
+      __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);
+      if (!obj || obj->vpi_get(vpiArrayType) != vpiAssocArray)
+	    return 0;
+      if (obj->assoc_readmem_index_width() != 0)
+	    return 0;
+      const vvp_container_layout_s*layout = obj->container_layout();
+      if (layout && layout->assoc.index_width != 0)
+	    return 0;
+      return 1;
+}
+
 extern "C" vpiHandle vpip_assoc_readmem_typespec(vpiHandle array)
 {
       __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);

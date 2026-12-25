@@ -7839,3 +7839,5 @@ issue4611_cyclic_container_percent_p_2017 normal,-g2017,-s,issue4611_cyclic_cont
 issue4611_cyclic_container_percent_p_2023 normal,-g2023,-s,issue4611_cyclic_container_percent_p ivltests gold=issue4611_cyclic_container_percent_p-vvp-stdout.gold
 issue4612_p_string_escaping_2017 normal,-g2017,-s,issue4612_p_string_escaping ivltests gold=issue4612_p_string_escaping-vvp-stdout.gold
 issue4612_p_string_escaping_2023 normal,-g2023,-s,issue4612_p_string_escaping ivltests gold=issue4612_p_string_escaping-vvp-stdout.gold
+issue4613_assoc_string_key_p_2017 normal,-g2017,-s,issue4613_assoc_string_key_p ivltests gold=issue4613_assoc_string_key_p-vvp-stdout.gold
+issue4613_assoc_string_key_p_2023 normal,-g2023,-s,issue4613_assoc_string_key_p ivltests gold=issue4613_assoc_string_key_p-vvp-stdout.gold

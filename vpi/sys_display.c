@@ -405,6 +405,21 @@ static char* quote_p_string(const char*value)
   return out;
 }
 
+/* A string index is printed bare only when it is a simple identifier; other
+   string keys need quotes and escapes to form an assignment pattern. */
+static int assoc_string_key_is_bare(const char*key)
+{
+  if (!key || !key[0]) return 0;
+  for (size_t i = 0; key[i]; i += 1) {
+    unsigned char ch = (unsigned char)key[i];
+    int alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    int digit = ch >= '0' && ch <= '9';
+    if (i == 0 ? !(alpha || ch == '_') : !(alpha || digit || ch == '_'))
+      return 0;
+  }
+  return 1;
+}
+
 static char* format_p_value_depth(vpiHandle item, int depth,
                                   int64_t *active_ids)
 {
@@ -479,7 +494,12 @@ static char* format_p_value_depth(vpiHandle item, int depth,
         if (is_assoc) {
           /* The element's vpiName is its associative key text. */
           char *kn = vpi_get_str(vpiName, word);
-          if (kn) key = strdup(kn);
+          if (kn) {
+            if (vpip_assoc_string_index(item) && !assoc_string_key_is_bare(kn))
+              key = quote_p_string(kn);
+            else
+              key = strdup(kn);
+          }
         }
         char *ev = format_p_value_depth(word, depth + 1, active_ids);
         size_t klen = key ? strlen(key) + 1 /* ':' */ : 0;
