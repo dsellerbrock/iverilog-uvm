@@ -1,0 +1,12 @@
+WARNING: ivltests/issue4602_whole_array_display.sv:22: incompatible value for $display<%h>.
+
+WARNING: ivltests/issue4602_whole_array_display.sv:23: incompatible value for $displayh.
+
+WARNING: ivltests/issue4602_whole_array_display.sv:24: incompatible value for $display<%h>.
+
+WARNING: ivltests/issue4602_whole_array_display.sv:25: incompatible value for $displayh.
+
+WARNING: ivltests/issue4602_whole_array_display.sv:26: incompatible value for $display<%h>.
+
+WARNING: ivltests/issue4602_whole_array_display.sv:27: incompatible value for $displayh.
+

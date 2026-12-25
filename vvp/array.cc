@@ -3958,6 +3958,7 @@ void vpip_bind_part_typespec(vpiHandle item, char*label)
 	    compile_packed_typespec_ref(&part->typespec, label, part->width);
       } else if (auto*array_part = dynamic_cast<__vpiArrayVthrAPV*>(item)) {
 	    compile_packed_typespec_ref(&array_part->typespec, label, array_part->part_wid);
+      } else if (vpip_bind_item_typespec(item, label)) {
       } else {
 	    fprintf(stderr, "vvp: packed typespec %s requires a part-select handle\n", label);
 	    compile_errors += 1;

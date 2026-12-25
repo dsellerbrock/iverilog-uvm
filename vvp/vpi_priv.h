@@ -1736,6 +1736,7 @@ class __vpiDarrayVthrW : public __vpiHandle {
       vpiHandle vpi_handle(int code) override;
       __vpiDarrayVar* container() const;
       unsigned word_index() const { return index_; }
+      vpiHandle typespec = nullptr;
     private:
       vpiHandle word_handle_() const;
       vpiHandle container_;
@@ -2035,6 +2036,7 @@ vpiHandle vpip_make_vthr_str_stack(unsigned depth);
 vpiHandle vpip_make_vthr_vec4_stack(unsigned depth, bool signed_flag, unsigned wid,
                                    vpiHandle typespec = nullptr);
 void vpip_bind_part_typespec(vpiHandle item, char*label);
+extern bool vpip_bind_item_typespec(vpiHandle item, char*label);
 vpiHandle vpip_make_vthr_obj_stack(unsigned depth, char*type = 0);
 
 /* Identify the direct typed-stack handles accepted as deferred VPI action

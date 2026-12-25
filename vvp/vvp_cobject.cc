@@ -1269,7 +1269,14 @@ void vvp_cobject::set_real(size_t pid, double val, size_t idx)
             touch();
             return;
       }
-      if (old != stored) {
+      bool changed = old != stored;
+      if (!changed) {
+            uint64_t old_bits = 0, stored_bits = 0;
+            memcpy(&old_bits, &old, sizeof old_bits);
+            memcpy(&stored_bits, &stored, sizeof stored_bits);
+            changed = old_bits != stored_bits;
+      }
+      if (changed) {
 	    touch((unsigned)pid, (unsigned)idx);
 	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
       }

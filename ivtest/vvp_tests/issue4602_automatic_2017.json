@@ -1,0 +1,10 @@
+{
+  "type": "RE",
+  "source": "issue4602_automatic.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4602_automatic"
+  ],
+  "gold": "issue4602_automatic"
+}

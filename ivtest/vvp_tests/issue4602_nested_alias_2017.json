@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4602_nested_alias.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4602_nested_alias"
+  ],
+  "gold": "issue4602_nested_alias"
+}

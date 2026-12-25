@@ -615,6 +615,7 @@ vpiHandle __vpiDarrayVthrW::vpi_put_value(p_vpi_value val, int flags)
 vpiHandle __vpiDarrayVthrW::vpi_handle(int code)
 {
       if (code == vpiParent) return container_;
+      if (code == vpiTypespec && typespec) return typespec;
       vpiHandle word = word_handle_();
       return word ? word->vpi_handle(code) : 0;
 }

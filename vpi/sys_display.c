@@ -648,6 +648,8 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
         if (value.format == vpiSuppressVal) {
           vpi_printf("WARNING: %s:%d: incompatible value for %s%s.\n",
                      info->filename, info->lineno, info->name, fmtb);
+          result[0] = '\0';
+          size = 1;
         } else {
           unsigned free_flag = 0;
           char *cp = value.value.str;
@@ -1399,6 +1401,12 @@ static unsigned int get_numeric(char **rtn, const struct strobe_cb_info *info,
 
   val.format = info->default_format;
   vpi_get_value(item, &val);
+  if (val.format == vpiSuppressVal) {
+    vpi_printf("WARNING: %s:%d: incompatible value for %s.\n",
+               info->filename, info->lineno, info->name);
+    *rtn = strdup("");
+    return 0;
+  }
 
   switch(info->default_format){
     case vpiDecStrVal:

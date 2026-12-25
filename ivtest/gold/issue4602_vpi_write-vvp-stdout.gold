@@ -1,0 +1,5 @@
+vpi 1 1 a 2 2 b
+st1=3
+vpi 5 2.5 hi 2 2 b
+st2=3
+vpi 5 2.5 hi 7 3.5 yo

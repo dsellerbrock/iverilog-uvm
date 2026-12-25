@@ -1466,8 +1466,9 @@ static bool resolve_packed_typespec_(const char*label, unsigned width,
       vpiHandle type = vvp_lookup_handle(label);
       if (!type && !message_flag) return false;
       if (type && type->get_type_code() == vpiStructTypespec
-          && type->vpi_get(vpiPacked) == 1 && width
-          && width <= INT_MAX && type->vpi_get(vpiSize) == static_cast<int>(width)) {
+          && type->vpi_get(vpiPacked) == 1
+          && (!width || (width <= INT_MAX
+                         && type->vpi_get(vpiSize) == static_cast<int>(width)))) {
 	    spec = type;
       } else {
 	    fprintf(stderr, "vvp: invalid packed typespec reference %s for width %u\n",
