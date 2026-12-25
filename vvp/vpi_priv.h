@@ -2161,6 +2161,8 @@ extern std::string vpip_format_packed_value(vpiHandle typespec,
                                             bool assignment_pattern = false);
 extern std::string vpip_format_integral_literal(const vvp_vector4_t&value,
                                                bool is_signed);
+extern std::string vpip_format_integral_decimal(const vvp_vector4_t&value,
+                                               bool is_signed);
 
 /*
  * Render an object-backed struct/class instance as `'{name:value, ...}` for

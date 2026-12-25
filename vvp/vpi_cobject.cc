@@ -149,9 +149,7 @@ static std::string format_cobject_property_(vvp_cobject* cobj,
 		}
 	}
 	bool is_signed = !bt.empty() && bt[0] == 's';
-	char b[256];
-	vpip_vec4_to_dec_str(v, b, sizeof b, is_signed);
-	return b;
+	return vpip_format_integral_decimal(v, is_signed);
 }
 
 /* Declared fixed dimensions of a scalar class property (real, string,
@@ -339,11 +337,8 @@ static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
 		default:
 		  if (leaf)
 			out += vpip_format_packed_value(leaf, std::move(value));
-		  else {
-			char buf[256];
-			vpip_vec4_to_dec_str(value, buf, sizeof buf, value_signed);
-			out += buf;
-		  }
+		  else
+			out += vpip_format_integral_decimal(value, value_signed);
 		  break;
 	    }
       }
@@ -373,12 +368,8 @@ static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
 		default:
 		  if (leaf)
 			out += vpip_format_packed_value(leaf, std::move(def_value));
-		  else {
-			char buf[256];
-			vpip_vec4_to_dec_str(def_value, buf, sizeof buf,
-					      value_signed);
-			out += buf;
-		  }
+		  else
+			out += vpip_format_integral_decimal(def_value, value_signed);
 		  break;
 	    }
       }
@@ -605,9 +596,7 @@ static std::string vvp_format_cobject_p_inner(const vvp_object_t&obj, int depth,
 			if (packed_leaf && layout && layout->packed_leaf_width) {
 			      out += vpip_format_packed_value(packed_leaf, std::move(v));
 			            } else {
-			      char b[256];
-			      vpip_vec4_to_dec_str(v, b, sizeof b, value_signed);
-			      out += b;
+			      out += vpip_format_integral_decimal(v, value_signed);
 			  }
 		  }
 	    }
@@ -3828,9 +3817,7 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                         }
                   }
             }
-            char buf[256];
-            vpip_vec4_to_dec_str(value, buf, sizeof buf, is_signed);
-            out += buf;
+            out += vpip_format_integral_decimal(value, is_signed);
       }
 
       void format_vinterface_default_element_(std::string&out,

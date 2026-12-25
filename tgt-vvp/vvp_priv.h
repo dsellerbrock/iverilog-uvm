@@ -1074,11 +1074,11 @@ static inline char assoc_layout_value_kind_(ivl_type_t type)
       }
 }
 
-/* Formatting metadata for scalar values of a class's integral-key map. */
+/* Formatting metadata for scalar values of a class associative map.
+   String-keyed maps also need their packed leaf metadata so %p keeps enum
+   names and packed-struct members. */
 static inline char assoc_property_value_kind_(ivl_type_t type)
 {
-      if (!integral_assoc_index_type_(type))
-            return 0;
       return assoc_layout_value_kind_(type);
 }
 

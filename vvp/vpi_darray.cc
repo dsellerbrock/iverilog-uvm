@@ -997,7 +997,8 @@ extern "C" const char* vpip_assoc_default_p(vpiHandle array)
       const vvp_container_layout_s*layout = obj->container_layout();
       const vvp_container_layout_s*value_layout = layout
 	    ? layout->element.get() : nullptr;
-      const bool value_signed = layout ? layout->assoc.value_signed : false;
+      const bool value_signed = (layout && layout->assoc.value_signed)
+	    || obj->element_signed();
       vpiHandle leaf = obj->element_typespec;
       std::string out;
       switch (kind) {
@@ -1015,13 +1016,14 @@ extern "C" const char* vpip_assoc_default_p(vpiHandle array)
 				      leaf);
 	  break;
 	default:
-	  if (leaf && layout && layout->packed_leaf_width)
-		out += vpip_format_packed_value(leaf, std::move(vec));
-	  else {
-		char buf[256];
-		vpip_vec4_to_dec_str(vec, buf, sizeof buf, value_signed);
-		out += buf;
+	  if (leaf) {
+		std::string formatted = vpip_format_packed_value(leaf, vec);
+		if (!formatted.empty()) {
+		      out += formatted;
+		      break;
+		}
 	  }
+	  out += vpip_format_integral_decimal(vec, value_signed);
 	  break;
       }
       char*rbuf = (char*)need_result_buf(out.size()+1, RBUF_VAL);

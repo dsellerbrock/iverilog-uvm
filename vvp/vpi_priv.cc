@@ -1101,9 +1101,9 @@ void vpip_vec4_get_value(const vvp_vector4_t&word_val, unsigned width,
 	  }
 
 	  case vpiDecStrVal: {
-// HERE need a better estimate.
-		rbuf = static_cast<char *>(need_result_buf(width+1, RBUF_VAL));
-		vpip_vec4_to_dec_str(word_val, rbuf, width+1, signed_flag);
+		unsigned dwid = width * 30103ULL / 100000 + 3;
+		rbuf = static_cast<char *>(need_result_buf(dwid, RBUF_VAL));
+		vpip_vec4_to_dec_str(word_val, rbuf, dwid, signed_flag);
 		vp->value.str = rbuf;
 		break;
 	  }
