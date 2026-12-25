@@ -454,6 +454,12 @@ void __vpiVThrObjStack::vpi_get_value(p_vpi_value vp)
 	    vp->value.real = val.test_nil() ? 0.0 : 1.0;
 	    break;
 
+	  case vpiStrengthVal:
+	    /* An array parameter has no strength; suppress the format so
+	       callers such as $display warn without a vvp error on stderr. */
+	    vp->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vvp error: get %d not supported "
 		      "by thread object stack handle\n", (int)vp->format);
