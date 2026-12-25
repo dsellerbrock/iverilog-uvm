@@ -1642,7 +1642,8 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
         free(result);
         break;
 
-      case vpiMemory: {
+      case vpiMemory:
+      case vpiRegArray: {
         char *array_string = format_byte_array(item);
         if (array_string == 0) {
           vpi_printf("WARNING: %s:%d: unknown argument type (%s) given to %s!\n",
