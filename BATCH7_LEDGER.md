@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **7 of 50 verified**.
+Progress: **8 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -15,6 +15,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 5 | #4602 | a9997a5fe | Compare class monitor values and notify VPI property writes | verified |
 | 6 | #4605 | 8704c4842 | Skip old-container deep copy on container property assignment | verified |
 | 7 | #4606 | b2aae0f0a | Guard cyclic class formatting in %p recursion | verified |
+| 8 | #4607 | 933130e58 | Expose non-static fixed class arrays and indexed paths through VPI | verified |
 
 ## Tested scope
 
@@ -28,6 +29,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New paired 2017/2023 `issue4605_queue_property_copy` regression covers #4605 with a calibrated CPU-time ratio of whole-queue property assignment against direct queue assignment (100,000 elements, 200 assignments per loop, three rounds). The rebuilt pre-fix vvp failed both JSON entries (`BENCH prop=0.741 local=0.925 ratio=0.802`, missing `BENCH PASS`); the fixed vvp passed both (`ratio=0.259` to `0.340`, limit `0.60`). Nearby JSON `issue4574`–`issue4576`, `issue4596`, `issue4559`, and `issue4600`–`issue4605` regressions passed 40/40; nearby legacy regressions passed 38/38. Also passed on Fast Linux run `51707385883` job `159843015960` for `8704c4842`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
 - New paired 2017/2023 regressions `issue4606_cyclic_class_percent_p` cover cyclic class-handle `%p` formatting. The pre-fix `vvp` hung inside `format_p_value()` and was killed by a 3-second timeout with exit 137 and no output; the fixed build prints `self='{v:1, next:...}`, the two-node cycle, shared non-cyclic sibling handles, `$sformatf("%p", ...)`, and bounded array-of-self output. Both variants passed locally in the JSON focused suite (32/32) and legacy focused suite (30/30), and passed on Fast Linux run `51711908281` job `159857814986` for `b2aae0f0a`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+- New paired 2017/2023 `issue4607_class_vpi_array_handles` regression covers #4607. Before the fix, `top.c.a` was exposed as scalar `vpiIntVar` type 612 with size 32 (slot 0 only), `vpi_handle_by_index` returned null, and `top.c.a[1]`/`top.c.q[1]` name lookups returned null; the rebuilt pre-fix JSON run failed both modes on all four output markers. After the fix, the test checks fixed-array class properties as `vpiArrayVar` with declared `[4:5]` range, word handles by index and indexed name (`top.c.a[4]`, `top.c.a[5]`), reads/writes of integer, real, string and nested-object fixed-array properties, queue and dynamic-array indexed names, out-of-range rejection, and rejection of positional associative-array lookup. Local focused JSON passed 42/42 and VPI legacy passed 32/32; Fast Linux run `51714916735` job `159867533402` passed for `933130e58`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
 ## Skipped
 
@@ -42,3 +44,4 @@ Fixes #4603
 Fixes #4602
 Fixes #4605
 Fixes #4606
+Fixes #4607
