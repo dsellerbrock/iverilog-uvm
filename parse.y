@@ -2203,6 +2203,51 @@ static cond_clause_t* pform_statement_match(const struct vlltype&loc,
       return clause;
 }
 
+static cond_clause_t* pform_boolean_clause(PExpr*expr)
+{
+      cond_clause_t*clause = new cond_clause_t;
+      clause->cond = expr;
+      return clause;
+}
+
+static PExpr* pform_finish_cond_predicate(const struct vlltype&loc,
+					  std::vector<cond_clause_t*>*clauses)
+{
+      bool has_pattern = false;
+      for (auto it = clauses->rbegin(); it != clauses->rend(); ++it) {
+	    cond_clause_t*clause = *it;
+	    if (clause->scope) {
+		  assert(clause->scope->active);
+		  assert(pform_peek_scope() == clause->block);
+		  pform_pop_scope();
+		  pform_release_pattern_scope(clause->scope);
+		  clause->scope = nullptr;
+		  has_pattern = true;
+	    }
+      }
+
+      PExpr*condition = nullptr;
+      if (has_pattern) {
+	    PECondPredicate*cp = new PECondPredicate(std::move(*clauses));
+	    FILE_NAME(cp, loc);
+	    condition = cp;
+      } else {
+	    for (cond_clause_t*clause : *clauses) {
+		  if (condition) {
+			PEBLogic*both = new PEBLogic('a', condition,
+							 clause->cond);
+			FILE_NAME(both, loc);
+			condition = both;
+		  } else {
+			condition = clause->cond;
+		  }
+		  delete clause;
+	    }
+      }
+      delete clauses;
+      return condition;
+}
+
 /* IEEE 1800-2017/2023 12.6.1: a case-matches item's pattern scope opens
    before its filter and statement parse. Carry it in a typed midrule so a
    syntax error that discards the item also closes and frees the scope. */
@@ -3072,6 +3117,7 @@ static Module::port_t *module_declare_explicit_port(
       std::list<sva_sequence_formal_t>*sva_formals;
       cond_clause_t*cond_clause;
       std::vector<cond_clause_t*>*cond_clauses;
+      PExpr*closed_cond_predicate;
       std::list<sva_property_formal_t>*sva_property_formals;
 
       std::list<pform_ident_t>*identifiers;
@@ -3561,11 +3607,10 @@ static Module::port_t *module_declare_explicit_port(
 %type <expr> pattern_subject
 %type <statement> pattern_if_prefix tand_if_prefix
 %type <cond_clause> pattern_condition tand_clause
-%type <cond_clauses> tand_chain
-%type <cond_clause> pattern_expr_predicate
-%type <expr> conditional_tand_tail
+%type <cond_clauses> tand_chain scoped_conditional_head
 %destructor { pform_destroy_pattern_clause($$); } <cond_clause>
 %destructor { pform_destroy_pattern_clauses($$); } <cond_clauses>
+%destructor { delete $$; } <closed_cond_predicate>
 %destructor { delete $$; } match_pattern match_pattern_item
 %destructor {
       if ($$) {
@@ -3776,12 +3821,12 @@ static Module::port_t *module_declare_explicit_port(
 %right K_TRIGGER K_LEQUIV
 %precedence K_dist
 %precedence pattern_subject_identifier
-%left K_TAND
 %right '?' ':'
-/* Shift into a match before completing a ternary's false operand, but
-   finish the subject's ordinary operators before shifting matches. */
-%precedence K_matches
+/* Continue a predicate inside an alternative before reducing the outer
+   ternary. End a &&& clause before '?', unless a matches pattern follows. */
+%left K_TAND
 %precedence COND_TAND_PREC
+%precedence K_matches
 %left K_LOR
 %left K_LAND
 %left '|'
@@ -13552,18 +13597,28 @@ pattern_condition
    clause's scope stays open for the later clauses and the true arm. */
 tand_clause
   : expression %prec COND_TAND_PREC
-      { $$ = new cond_clause_t; $$->cond = $1; }
+      { $$ = pform_boolean_clause($1); }
   | pattern_condition %prec COND_TAND_PREC
       { $$ = $1; }
   ;
 
 tand_chain
-  : tand_clause K_TAND tand_clause
-      { pform_requires_sv(@2, "&&& in an if predicate");
+  : expression K_TAND tand_clause
+      { pform_requires_sv(@2, "&&& in a conditional predicate");
 	$$ = new std::vector<cond_clause_t*>;
+	$$->push_back(pform_boolean_clause($1)); $$->push_back($3); }
+  | pattern_condition K_TAND tand_clause
+      { $$ = new std::vector<cond_clause_t*>;
 	$$->push_back($1); $$->push_back($3); }
   | tand_chain K_TAND tand_clause
       { $1->push_back($3); $$ = $1; }
+  ;
+
+scoped_conditional_head
+  : tand_chain '?'
+      { $$ = $1; @$ = @2; }
+  | pattern_condition '?'
+      { $$ = new std::vector<cond_clause_t*>(1, $1); @$ = @2; }
   ;
 
 tand_if_prefix
@@ -14487,101 +14542,19 @@ expression
 	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
-  | expression K_TAND conditional_tand_tail '?' attribute_list_opt expression ':' expression
-      { PEBLogic*condition = new PEBLogic('a', $1, $3);
-	FILE_NAME(condition, @2);
-	PETernary*tmp = new PETernary(condition, $6, $8);
-	FILE_NAME(tmp, @4);
+  | scoped_conditional_head attribute_list_opt expression
+      <closed_cond_predicate>{
+	$$ = pform_finish_cond_predicate(@1, $1);
+	$1 = nullptr;
+      }
+    ':' expression
+      { PETernary*tmp = new PETernary($4, $3, $6, true);
+	FILE_NAME(tmp, @1);
 	$$ = tmp;
       }
-    /* IEEE 1800-2017/2023 12.4: a cond_predicate clause may be a pattern
-       match in any position, not only as the first clause. The match here
-       follows a plain expression clause; its bindings stay in scope for the
-       clauses that follow and for the consequent. */
-  | expression K_TAND pattern_condition '?' attribute_list_opt expression
-      { pform_pop_scope(); }
-    ':' expression
-      { cond_clause_t*clause = $3;
-	PBlock*block = clause->block;
-	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
-	assert(matches);
-	matches->set_prefix($1);
-	PETernary*tmp = new PETernary(matches, $6, $9);
-	tmp->set_pattern_scope(block);
-	pform_release_pattern_scope(clause->scope);
-	clause->scope = nullptr;
-	clause->block = nullptr;
-	clause->cond = nullptr;
-	delete clause;
-	FILE_NAME(tmp, @4);
-	$$ = tmp;
-      }
-  | expression K_TAND pattern_condition K_TAND conditional_tand_tail
-    '?' attribute_list_opt expression
-      { pform_pop_scope(); }
-    ':' expression
-      { cond_clause_t*clause = $3;
-	PBlock*block = clause->block;
-	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
-	assert(matches);
-	matches->set_prefix($1);
-	matches->set_conditional_tail($5);
-	PETernary*tmp = new PETernary(matches, $8, $11);
-	tmp->set_pattern_scope(block);
-	pform_release_pattern_scope(clause->scope);
-	clause->scope = nullptr;
-	clause->block = nullptr;
-	clause->cond = nullptr;
-	delete clause;
-	FILE_NAME(tmp, @6);
-	$$ = tmp;
-      }
-  | expression K_TAND pattern_condition K_TAND pattern_condition
-    '?' attribute_list_opt expression
-      { pform_pop_scope();
-	pform_pop_scope(); }
-    ':' expression
-      { cond_clause_t*outer_clause = $3;
-	cond_clause_t*inner_clause = $5;
-	PBlock*inner = inner_clause->block;
-	PBlock*outer = outer_clause->block;
-	PEMatches*first = dynamic_cast<PEMatches*>(outer_clause->cond);
-	assert(first);
-	PEMatches*second = dynamic_cast<PEMatches*>(inner_clause->cond);
-	assert(second);
-	first->set_prefix($1);
-	first->set_conditional_tail(second);
-	PETernary*tmp = new PETernary(first, $8, $11);
-	tmp->set_pattern_scope(inner);
-	tmp->set_outer_pattern_scope(outer);
-	pform_release_pattern_scope(outer_clause->scope);
-	outer_clause->scope = nullptr;
-	outer_clause->block = nullptr;
-	outer_clause->cond = nullptr;
-	delete outer_clause;
-	pform_release_pattern_scope(inner_clause->scope);
-	inner_clause->scope = nullptr;
-	inner_clause->block = nullptr;
-	inner_clause->cond = nullptr;
-	delete inner_clause;
-	FILE_NAME(tmp, @6);
-	$$ = tmp;
-      }
-  | pattern_expr_predicate '?' attribute_list_opt expression
-      { pform_pop_scope(); }
-    ':' expression
-      { cond_clause_t*clause = $1;
-	PBlock*block = clause->block;
-	PExpr*condition = clause->cond;
-	PETernary*tmp = new PETernary(condition, $4, $7);
-	tmp->set_pattern_scope(block);
-	pform_release_pattern_scope(clause->scope);
-	clause->scope = nullptr;
-	clause->block = nullptr;
-	clause->cond = nullptr;
-	delete clause;
-	FILE_NAME(tmp, @2);
-	$$ = tmp;
+  | scoped_conditional_head attribute_list_opt error
+      { pform_destroy_pattern_clauses($1);
+	YYERROR;
       }
   | pattern_condition error
       { cond_clause_t*clause = $1;
@@ -14589,28 +14562,6 @@ expression
 	clause->cond = nullptr;
 	pform_destroy_pattern_clause(clause);
 	$$ = result;
-      }
-  ;
-
-pattern_expr_predicate
-  : pattern_condition %prec K_dist
-      { $$ = $1; }
-  | pattern_condition K_TAND conditional_tand_tail %prec K_dist
-      { cond_clause_t*clause = $1;
-	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
-	assert(matches);
-	matches->set_conditional_tail($3);
-	$$ = clause;
-      }
-  ;
-
-conditional_tand_tail
-  : expression %prec COND_TAND_PREC
-      { $$ = $1; }
-  | conditional_tand_tail K_TAND expression %prec COND_TAND_PREC
-      { PEBLogic*tmp = new PEBLogic('a', $1, $3);
-	FILE_NAME(tmp, @2);
-	$$ = tmp;
       }
   ;
 

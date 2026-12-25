@@ -129,119 +129,35 @@ static ivl_type_t elab_expr_cast_real_pair_(NetExpr*&left, NetExpr*&right)
       return common;
 }
 
-extern NetScope* elaborate_pattern_expression_scope(Design*des,
-						   NetScope*scope,
-						   const PBlock*block);
-extern NetExpr* elaborate_pattern_expression_capture(const PEMatches*matches,
-						       Design*des,
-						       NetScope*scope,
-						       NetScope*expression_scope);
-extern NetExpr* elaborate_pattern_expression_match(const PEMatches*matches,
-						     Design*des,
-						     NetScope*scope,
-						     NetScope*expression_scope,
-						     unsigned flags);
 extern bool pattern_expression_uses_subject_capture(const PEMatches*matches);
 
-static NetScope* ternary_pattern_scope_(Design*des, NetScope*scope,
-					const PETernary*ternary)
+static bool ternary_has_subject_capture_(const PExpr*predicate)
 {
-      if (!ternary->pattern_scope())
-	    return scope;
-      NetScope*outer = scope;
-      if (ternary->outer_pattern_scope())
-	    outer = elaborate_pattern_expression_scope(
-	      des, scope, ternary->outer_pattern_scope());
-      return elaborate_pattern_expression_scope(
-	    des, outer, ternary->pattern_scope());
+      if (const PEMatches*matches = dynamic_cast<const PEMatches*>(predicate))
+	    return pattern_expression_uses_subject_capture(matches);
+      if (const PECondPredicate*cond = dynamic_cast<const PECondPredicate*>(predicate)) {
+	    for (const cond_clause_t*clause : cond->clauses())
+		  if (const PEMatches*matches =
+				dynamic_cast<const PEMatches*>(clause->cond))
+			if (pattern_expression_uses_subject_capture(matches))
+			      return true;
+      }
+      return false;
 }
 
-static NetScope* ternary_outer_pattern_scope_(Design*des, NetScope*scope,
-					      const PETernary*ternary)
+NetScope* PETernary::consequent_scope_(Design*des, NetScope*scope) const
 {
-      if (!ternary->outer_pattern_scope())
-	    return nullptr;
-      return elaborate_pattern_expression_scope(
-	    des, scope, ternary->outer_pattern_scope());
+      const auto*predicate = dynamic_cast<const PECondPredicate*>(expr_);
+      return predicate ? predicate->consequent_scope(des, scope) : scope;
 }
 
-static NetExpr* elaborate_ternary_predicate_(Design*des, NetScope*scope,
-					    const PETernary*ternary,
-					    NetScope*true_scope, unsigned flags)
+NetExpr* PETernary::elaborate_predicate_(Design*des, NetScope*scope,
+					 unsigned flags) const
 {
       // The condition is self-determined (IEEE 1800-2017/2023 11.4.11).
-      PExpr*predicate = ternary->get_cond();
-      const PEMatches*matches = dynamic_cast<const PEMatches*>(predicate);
-      bool capture_subject = matches
-	    && pattern_expression_uses_subject_capture(matches);
-      NetScope*capture_scope = true_scope;
-      if (matches
-	  && dynamic_cast<const PEMatches*>(matches->conditional_tail())) {
-	    if (NetScope*outer = ternary_outer_pattern_scope_(des, scope, ternary))
-		  capture_scope = outer;
-      }
-      NetExpr*condition;
-      if (capture_subject) {
-	    condition = elaborate_pattern_expression_match(matches, des, scope,
-							    capture_scope, flags);
-      } else {
-	    condition = elab_and_eval(des, scope, predicate, -1,
-				      PExpr::NEED_CONST & flags);
-      }
-      if (!condition)
-	    return nullptr;
-      condition = condition_reduce(condition);
-
-      if (!matches)
-	    return condition;
-      if (!capture_subject && ternary->pattern_scope()) {
-	    unsigned errors = des->errors;
-	    NetExpr*capture = elaborate_pattern_expression_capture(
-		  matches, des, scope, capture_scope);
-	    if (des->errors != errors) {
-		  delete condition;
-		  return nullptr;
-	    }
-	    if (capture) {
-		  NetEBLogic*guarded = new NetEBLogic('a', condition, capture);
-		  guarded->set_line(*ternary);
-		  condition = condition_reduce(guarded);
-	    }
-      }
-      if (matches->prefix()) {
-	    NetExpr*pre = elab_and_eval(des, scope, matches->prefix(), -1,
-					PExpr::NEED_CONST & flags);
-	    if (!pre) {
-		  delete condition;
-		  return nullptr;
-	    }
-	    NetEBLogic*guarded = new NetEBLogic('a', pre, condition);
-	    guarded->set_line(*ternary);
-	    condition = condition_reduce(guarded);
-      }
-      if (PExpr*tail_expr = matches->conditional_tail()) {
-	    NetExpr*tail = elab_and_eval(des, true_scope, tail_expr, -1,
-					 PExpr::NEED_CONST & flags);
-	    if (!tail) {
-		  delete condition;
-		  return nullptr;
-	    }
-	    if (const PEMatches*second = dynamic_cast<const PEMatches*>(tail_expr)) {
-		  NetScope*name_scope = ternary_outer_pattern_scope_(des, scope, ternary);
-		  if (!name_scope) name_scope = scope;
-		  NetExpr*capture2 = elaborate_pattern_expression_capture(
-		    second, des, name_scope, true_scope);
-		  if (!capture2) {
-		  delete condition;
-		  return nullptr;
-		  }
-		  tail = new NetEBLogic('a', tail, capture2);
-	    }
-	    NetEBLogic*guarded = new NetEBLogic('a', condition, tail);
-	    guarded->set_line(*ternary);
-	    condition = condition_reduce(guarded);
-      }
-      return condition;
+      NetExpr*condition = elab_and_eval(des, scope, expr_, -1,
+					flags & NEED_CONST);
+      return condition ? condition_reduce(condition) : nullptr;
 }
 
 /* IEEE 1800-2017 6.24.2 requires $cast arguments to be singular. In
@@ -37323,7 +37239,7 @@ unsigned PETernary::test_width(Design*des, NetScope*scope, width_mode_t&mode)
 
 	// A pattern conditional gives its implicitly declared variables only to
 	// the consequent. Elaborate that lexical scope before sizing the true arm.
-      NetScope*true_scope = ternary_pattern_scope_(des, scope, this);
+      NetScope*true_scope = consequent_scope_(des, scope);
       if (!true_scope)
 	    return 0;
 
@@ -37510,8 +37426,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
       if (type == 0)
 	    return elaborate_expr(des, scope, 1u, flags);
 
-      const PEMatches*matches = dynamic_cast<const PEMatches*>(expr_);
-      if (matches && pattern_expression_uses_subject_capture(matches)
+      if (ternary_has_subject_capture_(expr_)
 	  && dynamic_cast<const netuarray_t*>(type)) {
 	    // The fixed-array lowering below would call the predicate per element.
 	    cerr << get_fileline() << ": sorry: a conditional with an "
@@ -37521,7 +37436,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    return nullptr;
       }
 
-      NetScope*true_scope = ternary_pattern_scope_(des, scope, this);
+      NetScope*true_scope = consequent_scope_(des, scope);
       if (!true_scope)
 	    return nullptr;
 
@@ -37561,8 +37476,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 
       ivl_assert(*this, expr_ && tru_ && fal_);
 
-      NetExpr*con = elaborate_ternary_predicate_(des, scope, this,
-						true_scope, flags);
+      NetExpr*con = elaborate_predicate_(des, scope, flags);
       if (!con)
 	    return nullptr;
 
@@ -37903,7 +37817,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
       ivl_assert(*this, tru_);
       ivl_assert(*this, fal_);
 
-      NetScope*true_scope = ternary_pattern_scope_(des, scope, this);
+      NetScope*true_scope = consequent_scope_(des, scope);
       if (!true_scope)
 	    return nullptr;
 
@@ -37919,8 +37833,7 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
 	    return nullptr;
       }
 
-      NetExpr*con = elaborate_ternary_predicate_(des, scope, this,
-						true_scope, flags);
+      NetExpr*con = elaborate_predicate_(des, scope, flags);
       if (!con)
 	    return nullptr;
 

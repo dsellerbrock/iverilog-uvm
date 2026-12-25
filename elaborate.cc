@@ -1545,6 +1545,98 @@ NetExpr* elaborate_pattern_expression_match(const PEMatches*matches,
       return call;
 }
 
+NetScope* PECondPredicate::consequent_scope(Design*des, NetScope*scope) const
+{
+      for (const cond_clause_t*clause : clauses_) {
+	    if (clause->block) {
+		  scope = elaborate_pattern_expression_scope(des, scope,
+							     clause->block);
+		  if (!scope) return nullptr;
+	    }
+      }
+      return scope;
+}
+
+bool PECondPredicate::has_aa_term(Design*des, NetScope*scope,
+				  bool event_context) const
+{
+      for (const cond_clause_t*clause : clauses_) {
+	    if (clause->cond->has_aa_term(des, scope, event_context))
+		  return true;
+	    if (clause->block) {
+		  scope = elaborate_pattern_expression_scope(des, scope,
+							     clause->block);
+		  if (!scope) return false;
+	    }
+      }
+      return false;
+}
+
+unsigned PECondPredicate::test_width(Design*, NetScope*, width_mode_t&)
+{
+      expr_type_ = IVL_VT_LOGIC;
+      expr_width_ = 1;
+      min_width_ = 1;
+      signed_flag_ = false;
+      return 1;
+}
+
+NetExpr* PECondPredicate::elaborate_expr(Design*des, NetScope*scope,
+					 unsigned, unsigned flags) const
+{
+      std::unique_ptr<NetExpr> predicate;
+      for (const cond_clause_t*clause : clauses_) {
+	    unsigned errors = des->errors;
+	    const PEMatches*matches = dynamic_cast<const PEMatches*>(clause->cond);
+	    NetScope*binding_scope = nullptr;
+	    if (clause->block) {
+		  binding_scope = elaborate_pattern_expression_scope(
+			des, scope, clause->block);
+		  if (!binding_scope || des->errors != errors)
+			return nullptr;
+	    }
+
+	    std::unique_ptr<NetExpr> term;
+	    if (matches && binding_scope
+		&& pattern_expression_uses_subject_capture(matches)) {
+		  /* Evaluate an expression subject once and copy its bindings only
+		   * when the pattern matches, before any later clause runs. */
+		  term.reset(elaborate_pattern_expression_match(
+			matches, des, scope, binding_scope, flags));
+		  if (!term || des->errors != errors)
+			return nullptr;
+		  term.reset(condition_reduce(term.release()));
+	    } else {
+		  NetExpr*value = elab_and_eval(des, scope, clause->cond, -1,
+					 flags & NEED_CONST);
+		  if (!value || des->errors != errors) {
+			delete value;
+			return nullptr;
+		  }
+		  term.reset(condition_reduce(value));
+		  if (matches && binding_scope) {
+			std::unique_ptr<NetExpr> capture(
+			      elaborate_pattern_expression_capture(
+				    matches, des, scope, binding_scope));
+			if (des->errors != errors)
+				  return nullptr;
+			term.reset(pattern_and_(matches, term.release(),
+						capture.release()));
+		  }
+	    }
+	    if (!term)
+		  return nullptr;
+
+	      /* Each clause is Boolean. Keep X so a later zero can resolve the
+	       * predicate to false, or the ternary can merge its alternatives. */
+	    predicate.reset(pattern_and_(clause->cond, predicate.release(),
+					 term.release()));
+	    if (binding_scope)
+		  scope = binding_scope;
+      }
+      return predicate.release();
+}
+
 static bool elaboration_perf_trace_enabled_()
 {
       static bool initialized = false;

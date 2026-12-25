@@ -7900,3 +7900,5 @@ issue3894_fixed_result_2017 CE,-g2017,-s,issue3894_fixed_result ivltests gold=is
 issue3894_fixed_result_2023 CE,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
 issue3378_cover_distribute_first_with_2017 normal,-g2017,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
 issue3378_cover_distribute_first_with_2023 normal,-g2023,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
+issue780_cond_tand_patterns_2017 normal,-g2017,-s,issue780_cond_tand_patterns ivltests gold=issue780_cond_tand_patterns.gold
+issue780_cond_tand_patterns_2023 normal,-g2023,-s,issue780_cond_tand_patterns ivltests gold=issue780_cond_tand_patterns.gold
