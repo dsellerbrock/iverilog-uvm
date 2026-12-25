@@ -702,6 +702,66 @@ static char* format_p_value_depth(vpiHandle item, int depth,
   return strdup(numeric);
 }
 
+/* Convert a one-dimensional array of 8-bit elements to its byte string in
+   declared range order. Returns NULL when ARG is not such an array. */
+static char *format_byte_array(vpiHandle arg)
+{
+  vpiHandle left = vpi_handle(vpiLeftRange, arg);
+  vpiHandle right = vpi_handle(vpiRightRange, arg);
+  if (!left || !right) {
+    if (left) vpi_free_object(left);
+    if (right) vpi_free_object(right);
+    return 0;
+  }
+  int is_byte_array = 1;
+  struct sys_flat_array flat;
+  sys_flat_array_init(&flat, arg);
+  if (flat.ndims) is_byte_array = 0;
+  sys_flat_array_free(&flat);
+  if (!is_byte_array) {
+    vpi_free_object(left);
+    vpi_free_object(right);
+    return 0;
+  }
+  s_vpi_value bound;
+  bound.format = vpiIntVal;
+  vpi_get_value(left, &bound);
+  PLI_INT32 left_index = bound.value.integer;
+  bound.format = vpiIntVal;
+  vpi_get_value(right, &bound);
+  PLI_INT32 right_index = bound.value.integer;
+  vpi_free_object(left);
+  vpi_free_object(right);
+  PLI_INT32 step = left_index <= right_index ? 1 : -1;
+  PLI_INT32 count = vpi_get(vpiSize, arg);
+  size_t used = 0;
+  size_t capacity = 1;
+  char *array_string = malloc(capacity);
+  array_string[0] = '\0';
+  for (PLI_INT32 offset = 0; offset < count; ++offset) {
+    PLI_INT32 index = left_index + offset * step;
+    vpiHandle word = vpi_handle_by_index(arg, index);
+    if (!word || vpi_get(vpiSize, word) != 8) {
+      free(array_string);
+      return 0;
+    }
+    s_vpi_value value;
+    value.format = vpiIntVal;
+    vpi_get_value(word, &value);
+    if (value.format != vpiIntVal) {
+      free(array_string);
+      return 0;
+    }
+    if (used + 2 > capacity) {
+      capacity *= 2;
+      array_string = realloc(array_string, capacity);
+    }
+    array_string[used++] = (char)value.value.integer;
+    array_string[used] = '\0';
+  }
+  return array_string;
+}
+
 static unsigned int get_format_char(char **rtn, int ljust, int plus,
                                     int ld_zero, int width, int prec,
                                     char fmt, const struct strobe_cb_info *info,
@@ -1103,63 +1163,12 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
             break;
         }
         if (type == vpiRegArray || type == vpiNetArray || type == vpiMemory) {
-          vpiHandle left = vpi_handle(vpiLeftRange, arg);
-          vpiHandle right = vpi_handle(vpiRightRange, arg);
-          size_t used = 0;
-          size_t capacity = 1;
-          char *array_string = malloc(capacity);
-          array_string[0] = '\0';
-          int is_byte_array = left && right;
-          if (is_byte_array) {
-            /* A multidimensional array is never a byte string. */
-            struct sys_flat_array flat;
-            sys_flat_array_init(&flat, arg);
-            if (flat.ndims) is_byte_array = 0;
-            sys_flat_array_free(&flat);
-          }
-          if (is_byte_array) {
-            s_vpi_value bound;
-            bound.format = vpiIntVal;
-            vpi_get_value(left, &bound);
-            PLI_INT32 left_index = bound.value.integer;
-            bound.format = vpiIntVal;
-            vpi_get_value(right, &bound);
-            PLI_INT32 right_index = bound.value.integer;
-            PLI_INT32 step = left_index <= right_index ? 1 : -1;
-            PLI_INT32 count = vpi_get(vpiSize, arg);
-            for (PLI_INT32 offset = 0; offset < count; ++offset) {
-              PLI_INT32 index = left_index + offset * step;
-              vpiHandle word = vpi_handle_by_index(arg, index);
-              if (!word) {
-                is_byte_array = 0;
-                break;
-              }
-              if (vpi_get(vpiSize, word) != 8) {
-                is_byte_array = 0;
-                break;
-              }
-              value.format = vpiIntVal;
-              vpi_get_value(word, &value);
-              if (value.format != vpiIntVal) {
-                is_byte_array = 0;
-                break;
-              }
-              if (used + 2 > capacity) {
-                capacity *= 2;
-                array_string = realloc(array_string, capacity);
-              }
-              array_string[used++] = (char)value.value.integer;
-              array_string[used] = '\0';
-            }
-          }
-          if (left) vpi_free_object(left);
-          if (right) vpi_free_object(right);
-          if (is_byte_array) {
+          char *array_string = format_byte_array(arg);
+          if (array_string) {
             value.format = vpiStringVal;
             value.value.str = array_string;
             owned_string = array_string;
           } else {
-            free(array_string);
             value.format = vpiSuppressVal;
           }
         } else {
@@ -1632,6 +1641,25 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
         memcpy(rtn+size-1, result, width);
         free(result);
         break;
+
+      case vpiMemory: {
+        char *array_string = format_byte_array(item);
+        if (array_string == 0) {
+          vpi_printf("WARNING: %s:%d: unknown argument type (%s) given to %s!\n",
+                     info->filename, info->lineno, vpi_get_str(vpiType, item),
+                     info->name);
+          cresult = "<?>";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
+        width = strlen(array_string);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, array_string, width);
+        free(array_string);
+        break;
+      }
 
       case vpiMemoryWord:
 	/* A fixed array of strings exposes its elements as vpiMemoryWord.
