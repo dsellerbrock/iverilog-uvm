@@ -1080,6 +1080,8 @@ static inline char assoc_layout_value_kind_(ivl_type_t type)
    names and packed-struct members. */
 static inline char assoc_property_value_kind_(ivl_type_t type)
 {
+      if (!ivl_type_queue_assoc_compat(type))
+            return 0;
       return assoc_layout_value_kind_(type);
 }
 
