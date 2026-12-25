@@ -2220,11 +2220,21 @@ void __vpiArray::set_word(unsigned address, double val)
       if (address >= vals->get_size())
 	    return;
 
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
       double old;
       vals->get_word(address, old);
-      if (bits_equal(old, val))
+      if (bits_equal(old, val)) {
+	    if (frame) vthread_pop_ref_context(&saved);
 	    return;
+      }
       vals->set_word(address, val);
+      if (frame) vthread_pop_ref_context(&saved);
       word_change(address);
 }
 
@@ -2242,11 +2252,21 @@ void __vpiArray::set_word(unsigned address, const string&val)
       if (address >= vals->get_size())
 	    return;
 
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
       std::string old;
       vals->get_word(address, old);
-      if (old == val)
+      if (old == val) {
+	    if (frame) vthread_pop_ref_context(&saved);
 	    return;
+      }
       vals->set_word(address, val);
+      if (frame) vthread_pop_ref_context(&saved);
       word_change(address);
 }
 
@@ -2270,15 +2290,26 @@ void __vpiArray::set_word(unsigned address, const vvp_object_t&val)
 	    stored.peek<vvp_object>()->set_declared_container_layout(
 		  element_container_layout_);
       }
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
       vvp_object_t old;
       vals->get_word(address, old);
 	/* A nil word and a fresh empty container have equal values, but the
 	 * container must still be stored so later writes mutate the slot's
 	 * object. Only skip the store when both sides name the same object. */
-      if (old.peek<vvp_object>() == stored.peek<vvp_object>())
+      if (old.peek<vvp_object>() == stored.peek<vvp_object>()) {
+	    if (frame) vthread_pop_ref_context(&saved);
 	    return;
+      }
       vals->set_word(address, stored);
-      if (!vvp_object_value_equal(old, stored))
+      bool changed = !vvp_object_value_equal(old, stored);
+      if (frame) vthread_pop_ref_context(&saved);
+      if (changed)
 	    word_change(address);
 }
 
