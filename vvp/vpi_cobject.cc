@@ -1043,16 +1043,8 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    }
       }
 
-      void vpi_get_value(p_vpi_value val) override
+      void read_member_value_(size_t leaf, p_vpi_value val)
       {
-	    if (is_fixed_array_() || is_container_()) {
-		  __vpiDarrayVar::vpi_get_value(val);
-		  return;
-	    }
-	    if (defn_->property_is_static(idx_)) {
-		  canonical_storage_()->vpi_get_value(val);
-		  return;
-	    }
 	    vvp_cobject*cobj = live_object_();
 	    if (!cobj) {
 		  val->format = vpiSuppressVal;
@@ -1061,7 +1053,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    switch (kind_) {
 		case 'v': {
 		      vvp_vector4_t vec;
-		      cobj->get_vec4(idx_, vec);
+		      cobj->get_vec4(idx_, vec, leaf);
 		      if (val->format == vpiObjTypeVal)
 			    val->format = (width_ <= 32) ? vpiIntVal
 							 : vpiVectorVal;
@@ -1073,14 +1065,14 @@ class __vpiClassMember : public __vpiDarrayVar {
 		      if (val->format == vpiObjTypeVal)
 			    val->format = vpiRealVal;
 		      if (val->format == vpiRealVal) {
-			    val->value.real = cobj->get_real(idx_);
+			    val->value.real = cobj->get_real(idx_, leaf);
 			    return;
 		      }
-		      vpip_real_get_value(cobj->get_real(idx_), val);
+		      vpip_real_get_value(cobj->get_real(idx_, leaf), val);
 		      return;
 		}
 		case 'S': {
-		      std::string s = cobj->get_string(idx_);
+		      std::string s = cobj->get_string(idx_, leaf);
 		      val->format = vpiStringVal;
 		      char*rbuf = (char*)need_result_buf(s.size()+1, RBUF_VAL);
 		      memcpy(rbuf, s.c_str(), s.size()+1);
@@ -1089,7 +1081,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		}
 		case 'o': {
 		      vvp_object_t obj;
-		      cobj->get_object(idx_, obj, 0);
+		      cobj->get_object(idx_, obj, leaf);
 		      val->format = vpiStringVal;
 		      const char*desc = describe_class_object_(obj);
 		      char*rbuf = (char*)need_result_buf(strlen(desc)+1, RBUF_VAL);
@@ -1107,15 +1099,8 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    }
       }
 
-      vpiHandle vpi_put_value(p_vpi_value val, int) override
+      vpiHandle write_member_value_(size_t leaf, p_vpi_value val)
       {
-	    if (is_fixed_array_() || is_container_()) {
-		  fprintf(stderr, "vpi sorry: writing a whole runtime-container "
-			  "class property is not supported; write an element.\n");
-		  return 0;
-	    }
-	    if (defn_->property_is_static(idx_))
-		  return canonical_storage_()->vpi_put_value(val, vpiNoDelay);
 	    vvp_cobject*cobj = live_object_();
 	    if (!cobj)
 		  return 0;
@@ -1159,14 +1144,14 @@ class __vpiClassMember : public __vpiDarrayVar {
 				    (int)val->format);
 			    return 0;
 		      }
-		      cobj->set_vec4(idx_, vec);
+		      cobj->set_vec4(idx_, vec, leaf);
 		      return 0;
 		}
 		case 'r':
 		  if (val->format == vpiRealVal) {
-			cobj->set_real(idx_, val->value.real);
+			cobj->set_real(idx_, val->value.real, leaf);
 		  } else if (val->format == vpiIntVal) {
-			cobj->set_real(idx_, (double)val->value.integer);
+			cobj->set_real(idx_, (double)val->value.integer, leaf);
 		  } else {
 			fprintf(stderr, "vpi sorry: format %d not supported "
 				"for real class member writes.\n",
@@ -1175,7 +1160,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  return 0;
 		case 'S':
 		  if (val->format == vpiStringVal && val->value.str) {
-			cobj->set_string(idx_, std::string(val->value.str));
+			cobj->set_string(idx_, std::string(val->value.str), leaf);
 		  } else {
 			fprintf(stderr, "vpi sorry: format %d not supported "
 				"for string class member writes.\n",
@@ -1189,6 +1174,31 @@ class __vpiClassMember : public __vpiDarrayVar {
 			  defn_->property_base_type(idx_).c_str());
 		  return 0;
 	    }
+      }
+
+      void vpi_get_value(p_vpi_value val) override
+      {
+	    if (is_fixed_array_() || is_container_()) {
+		  __vpiDarrayVar::vpi_get_value(val);
+		  return;
+	    }
+	    if (defn_->property_is_static(idx_)) {
+		  canonical_storage_()->vpi_get_value(val);
+		  return;
+	    }
+	    read_member_value_(0, val);
+      }
+
+      vpiHandle vpi_put_value(p_vpi_value val, int) override
+      {
+	    if (is_fixed_array_() || is_container_()) {
+		  fprintf(stderr, "vpi sorry: writing a whole runtime-container "
+			  "class property is not supported; write an element.\n");
+		  return 0;
+	    }
+	    if (defn_->property_is_static(idx_))
+		  return canonical_storage_()->vpi_put_value(val, vpiNoDelay);
+	    return write_member_value_(0, val);
       }
 
       vpiHandle vpi_handle(int code) override
@@ -1328,8 +1338,11 @@ class __vpiClassMember : public __vpiDarrayVar {
 
       int get_word_size() const override
       {
-	    return is_fixed_array_() ? canonical_array_()->get_word_size()
-				     : __vpiDarrayVar::get_word_size();
+	    if (!is_fixed_array_())
+		  return __vpiDarrayVar::get_word_size();
+	    if (defn_->property_is_static(idx_))
+		  return canonical_array_()->get_word_size();
+	    return (int)width_;
       }
 
       int get_word_has_actual() override { return vpi_get(vpiHasActual); }
@@ -1338,8 +1351,12 @@ class __vpiClassMember : public __vpiDarrayVar {
       void get_word_value(struct __vpiArrayWord*word,
 			  p_vpi_value value) override
       {
-	    if (is_fixed_array_()) {
+	    if (is_fixed_array_() && defn_->property_is_static(idx_)) {
 		  canonical_array_()->get_word_value(word, value);
+		  return;
+	    }
+	    if (is_fixed_array_()) {
+		  read_member_value_(word->get_index(), value);
 		  return;
 	    }
 	    __vpiDarrayVar::get_word_value(word, value);
@@ -1348,8 +1365,12 @@ class __vpiClassMember : public __vpiDarrayVar {
       void put_word_value(struct __vpiArrayWord*word, p_vpi_value value,
 			  int flags) override
       {
-	    if (is_fixed_array_()) {
+	    if (is_fixed_array_() && defn_->property_is_static(idx_)) {
 		  canonical_array_()->put_word_value(word, value, flags);
+		  return;
+	    }
+	    if (is_fixed_array_()) {
+		  write_member_value_(word->get_index(), value);
 		  return;
 	    }
 	    __vpiDarrayVar::put_word_value(word, value, flags);
@@ -1397,8 +1418,11 @@ class __vpiClassMember : public __vpiDarrayVar {
 
       unsigned get_size() const override
       {
-	    if (is_fixed_array_())
-		  return canonical_array_()->get_size();
+	    if (is_fixed_array_()) {
+		  if (defn_->property_is_static(idx_))
+			return canonical_array_()->get_size();
+		  return (unsigned)defn_->property_array_size(idx_);
+	    }
 	    if (const vvp_darray*array = get_vvp_darray())
 		  return (unsigned)array->get_size();
 	    if (const vvp_assoc_base*assoc = get_vvp_assoc())
@@ -1465,8 +1489,7 @@ class __vpiClassMember : public __vpiDarrayVar {
     private:
       bool is_fixed_array_() const
       {
-	    return defn_->property_is_static(idx_)
-		&& !defn_->property_dimensions(idx_).empty();
+	    return !defn_->property_dimensions(idx_).empty();
       }
 
       vpiHandle canonical_storage_() const
@@ -1953,7 +1976,7 @@ vpiHandle vpip_class_member_static_storage(vpiHandle obj)
 /* M12-5: dotted-path descent helper — resolve one member name on
    either a class VARIABLE handle or a (nested) class MEMBER handle,
    so vpi_handle_by_name walks object chains of any depth. */
-vpiHandle vpip_class_member_by_name(vpiHandle base, const char*name)
+static vpiHandle class_member_exact_by_name_(vpiHandle base, const char*name)
 {
       if (__vpiCobjectVar*cv = dynamic_cast<__vpiCobjectVar*>(base))
 	    return cv->member_by_name(name);
@@ -1963,6 +1986,32 @@ vpiHandle vpip_class_member_by_name(vpiHandle base, const char*name)
 		  dynamic_cast<__vpiClassPackedMember*>(base))
 	    return pm->member_by_name(name);
       return vpip_packed_member_by_name(base, name);
+}
+
+vpiHandle vpip_class_member_by_name(vpiHandle base, const char*name)
+{
+      const char*br = strchr(name, '[');
+      if (!br)
+	    return class_member_exact_by_name_(base, name);
+      if (br == name)
+	    return 0;
+      std::string property(name, br - name);
+      vpiHandle current = class_member_exact_by_name_(base, property.c_str());
+      const char*p = br;
+      while (current && *p) {
+	    if (*p != '[')
+		  return 0;
+	    char*end = 0;
+	    long index = strtol(p + 1, &end, 0);
+	    if (end == p + 1 || *end != ']'
+		|| index < -2147483647L || index > 2147483647L)
+		  return 0;
+	    if (vpi_get(vpiArrayType, current) == vpiAssocArray)
+		  return 0;
+	    current = current->vpi_index((int)index);
+	    p = end + 1;
+      }
+      return current;
 }
 
 /* M12-7: covergroup drill-down handles. The root is the class

@@ -1,0 +1,6 @@
+Compiling vpi/issue4607_class_vpi_array_handles.c...
+Making issue4607_class_vpi_array_handles_2023.vpi from  issue4607_class_vpi_array_handles.o...
+CASE top.c.a type=116 size=2
+PASSED
+after a='{14, 15} q='{20, 25} d='{35, 31} x='{50, 51} r='{3.75, 2.5} s='{"cc", "bb"}
+./ivltests/issue4607_class_vpi_array_handles.sv:31: $finish called at 0 (1s)
