@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **23 of 50 verified**.
+Progress: **24 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -31,6 +31,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 21 | #4620 | 4dc9cee9c | Support radix formats for real values | verified |
 | 22 | #4621 | 9c861dba1 | Display fixed byte arrays as strings | verified |
 | 23 | #4622 | 2e2a1dbf3 | Display queue and dynamic byte arrays as strings | verified |
+| 24 | #4623 | 07f820ba9 | Display fixed byte net arrays as strings | verified |
 
 ## Tested scope
 
@@ -75,6 +76,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4622 and paired 2017/2023 regression `issue4622_byte_container_display` cover unformatted `$display`/`$write` of a queue and a dynamic array of byte elements, plus `%s` and `%p` on each. Before the fix both editions warned `unknown argument type (vpiRegArray) given to $display`/`$write` and printed `<?>` plus `<?>|<?>` for the container arguments; after the fix both editions print `AB`, `Q=AB`, `AB|CD`, `CD`, `D=CD`, `'{65, 66}`, and `'{67, 68}` with no warning. The root cause was that `get_display()` handled `vpiMemory` byte arrays but not `vpiRegArray`, which is the VPI type of queues and dynamic arrays; the existing `format_byte_array()` conversion is now also used for `vpiRegArray`. Local focused JSON passed 75/75 and legacy focused SV passed 67/67, including `issue4612`–`issue4622`, byte-array string tests, `swrite`/`sformat` tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51769220490` job `160042317845` passed for `2e2a1dbf3`.
 
+- New issue #4623 and paired 2017/2023 regression `issue4623_net_byte_array_display` cover unformatted `$display`/`$write` of fixed unpacked net arrays of 8-bit elements in ascending and descending declared order, plus `%s` and `%p` on the net array. Before the fix both editions warned `unknown argument type (vpiNetArray) given to $display`/`$write` and printed `<?>` plus `<?>|<?>`; after the fix both editions print `AB`, `N=AB`, `AB|CD`, `CD`, `D=CD`, and `'{65, 66}` with no warning. The root cause was that `get_display()` handled `vpiMemory` and `vpiRegArray` byte arrays but not the separate `vpiNetArray` type of fixed unpacked net arrays; the existing `format_byte_array()` conversion is now also used for `vpiNetArray`. Local focused JSON passed 91/91 and legacy focused SV passed 79/79, including `issue4612`–`issue4623`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51772182098` job `160051930475` passed for `07f820ba9`.
+
 ## Skipped
 
 None yet.
@@ -104,3 +107,4 @@ Fixes #4619
 Fixes #4620
 Fixes #4621
 Fixes #4622
+Fixes #4623
