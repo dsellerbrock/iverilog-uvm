@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **36 of 50 verified**.
+Progress: **39 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -44,6 +44,9 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 34 | #4633 | 2572cf456 | Treat %e, %f and %g on string constants as incompatible | verified |
 | 35 | #4634 | e200092ea | Implement %o for string constants | verified |
 | 36 | #4635 | 653ca6d59 | Treat non-string formats on string values as incompatible | verified |
+| 37 | #4636 | 5c7c16bd1 | Support fixed arrays of class handles through VPI | verified |
+| 38 | #4637 | 628279bb9 | Share %p cycle tracking and stop quoting object keys | verified |
+| 39 | #4638 | be1e773c4 | Support vif container element waits and fix %p/monitor formatting | verified |
 
 ## Tested scope
 
@@ -103,6 +106,10 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New issue #4634 and paired 2017/2023 regression `issue4634_string_octal_format` cover `%o` with string literals of one, two and three bytes and with string parameters, plus `$write` with a one-byte literal. Before the fix the first string literal or parameter aborted vvp with `ERROR (vpi_const.cc): %o display of constant strings not yet implemented` and an assertion in `__vpiStringConst::vpi_get_value`. After the fix `%o` converts the packed string bytes to octal digits padded to `ceil(8*size/3)` digits, matching an equivalent integral of the same width (`"a"` -> `141`, `"ab"` -> `060542`, `"abc"` -> `30261143`), with no stderr error and no abort. The root cause was the unimplemented `vpiOctStrVal` case in `__vpiStringConst::vpi_get_value()`; it now derives each 3-bit group from the packed bytes like the existing `%b`, `%h` and `%d` conversions. Local focused JSON passed 117/117 and legacy focused SV passed 105/105, including all `issue4600`–`issue4639` tests, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51803370490` job `160151511746` passed for `e200092ea`.
 - New issue #4635 and paired 2017/2023 regression `issue4635_string_format_getters` cover `%h`, `%d`, `%b`, `%o`, `%c`, `%t`, `%e`, `%f`, `%g`, `%v`, `%u` and `%z` with both a string variable and a fixed string-array element, plus `%s` and `%p` controls and `$write` with a string variable and array element. Before the fix `%s` and `%p` worked, then the first `%h` aborted vvp with `sorry: Format 4 not implemented for getting string values.` and an assertion in `vpip_string_get_value`. After the fix every case takes the normal incompatible-value warning path with no stderr error and no abort: `%h`, `%b` and `%o` print the warning and an empty item (matching the existing radix warning path), the other non-string formats print the warning and leave `<%...>` in the output, and `%s`/`%p` keep printing string data. The root cause was that `vpip_string_get_value()` in `vvp/vpi_priv.cc` only handled string, object-type and suppress formats and its default branch asserted; it now maps every unsupported format to `vpiSuppressVal` like the other value getters. Local focused JSON passed 119/119 and legacy focused SV passed 107/107, including all `issue4600`–`issue4639` tests, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51805838394` job `160159317493` passed for `653ca6d59`.
 
+- New paired 2017/2023 `issue4636_class_fixed_array_vpi` regression covers non-static fixed-array class properties, multidimensional indexing, `.member` access on fixed-array words, queue-of-fixed-array `%p`, signed scalar words, and VPI value/callback behavior in both editions. It passed locally through the focused JSON run and Fast Linux run `51813227070` job `160182844608` for `be1e773c4`; `ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 50 vpi-called runtime functions all exported or forwarded`).
+- New paired 2017/2023 `issue4637_percent_p_tracking` regression covers shared object-ID tracking between VPI and runtime, array cycles, struct/class associative keys, shared handles in queues/maps, and indirect cycles. Existing `issue4605`, `issue4606`, and `issue4612` tests were updated for the shared tracker and value-copy/escaping behavior. Focused local JSON `issue4608`/`issue4609`/`issue4636`–`issue4638` passed 12/12 and legacy `issue4600`–`issue4609` neighbors passed 34/34; Fast Linux run `51813227070` job `160182844608` passed for `be1e773c4`.
+- New paired 2017/2023 regressions `issue4638_vif_wait_element_monitor` and `issue4638_unpacked_display_error` cover waiting on dynamic-array and queue virtual-interface elements (`anyedge`, `posedge`, `negedge`), `%p` defaults for empty/out-of-range/X indices, signed dynamic-array elements, enum and packed-struct elements, virtual-interface arrays with a null element, exact X/Z `$monitor` comparisons for indexed virtual-interface and class elements, and compile-time rejection of never-run unformatted unpacked struct/union display calls. The suspected unpacked-struct dynamic-array monitor reprint was confirmed on the pre-fix build (`sd[0] = '{s:"",i:0}` replaced nil with a default object and reprinted) and fixed. Existing `issue4609_monitor_display_vif` was updated to the compile-time rejection expectation. Local focused JSON passed 12/12 and legacy `issue4600`–`issue4609` neighbors passed 34/34; Fast Linux run `51813227070` job `160182844608` passed for `be1e773c4`.
+
 ## Skipped
 
 None yet.
@@ -145,3 +152,6 @@ Fixes #4632
 Fixes #4633
 Fixes #4634
 Fixes #4635
+Fixes #4636
+Fixes #4637
+Fixes #4638
