@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4611_cyclic_container_percent_p.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4611_cyclic_container_percent_p"
+  ],
+  "gold": "issue4611_cyclic_container_percent_p"
+}

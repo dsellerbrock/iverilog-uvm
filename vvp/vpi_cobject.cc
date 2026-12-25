@@ -377,10 +377,48 @@ static std::string format_integral_assoc_(const vvp_assoc_base*assoc,
    value fetches (see vpi_priv.h). Used by the static-array element path
    (array.cc), the dynamic-array/queue element path (the thread object stack
    handle in vpi_vthr_vector.cc), and any other object string fetch. */
-std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
-                                 bool element_signed,
-                                 const vvp_container_layout_s*layout,
-                                 vpiHandle packed_leaf, bool assoc_index_signed)
+/* Track the active object/container rendering path so a cycle that runs
+ * through a queue, dynamic array, associative array, or class member
+ * stops at its first repeat instead of growing exponentially through the
+ * depth guard. */
+static std::vector<const void*> format_p_active_;
+
+struct format_p_active_guard_ {
+      explicit format_p_active_guard_(const vvp_object_t&obj)
+      {
+	    if (const vvp_cobject*cobj = obj.peek<vvp_cobject>())
+		  key_ = cobj;
+	    else if (const vvp_darray*da = obj.peek<vvp_darray>())
+		  key_ = da;
+	    else if (const vvp_assoc_base*assoc = obj.peek<vvp_assoc_base>())
+		  key_ = assoc;
+	    if (!key_) return;
+	    for (const void*active : format_p_active_) {
+		  if (active == key_) {
+			cycle_ = true;
+			return;
+		  }
+	    }
+	    format_p_active_.push_back(key_);
+	    pushed_ = true;
+      }
+      ~format_p_active_guard_()
+      {
+	    if (pushed_) format_p_active_.pop_back();
+      }
+      bool cycle() const { return cycle_; }
+
+    private:
+      const void*key_ = nullptr;
+      bool cycle_ = false;
+      bool pushed_ = false;
+};
+
+static std::string vvp_format_cobject_p_inner(const vvp_object_t&obj, int depth,
+                                              bool element_signed,
+                                              const vvp_container_layout_s*layout,
+                                              vpiHandle packed_leaf,
+                                              bool assoc_index_signed)
 {
       if (layout && layout->assoc.index_width) {
 	    const auto*assoc = obj.peek<vvp_assoc_base>();
@@ -522,6 +560,19 @@ std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
       }
       out += "}";
       return out;
+}
+
+std::string vvp_format_cobject_p(const vvp_object_t&obj, int depth,
+                                 bool element_signed,
+                                 const vvp_container_layout_s*layout,
+                                 vpiHandle packed_leaf, bool assoc_index_signed)
+{
+      format_p_active_guard_ guard(obj);
+      if (guard.cycle())
+	    return std::string("...");
+      return vvp_format_cobject_p_inner(obj, depth, element_signed,
+                                        layout, packed_leaf,
+                                        assoc_index_signed);
 }
 
 __vpiCobjectVar::__vpiCobjectVar(__vpiScope*sc, const char*na, vvp_net_t*ne,
