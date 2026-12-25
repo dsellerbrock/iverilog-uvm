@@ -2258,10 +2258,14 @@ void __vpiArray::set_word(unsigned address, const vvp_object_t&val)
       }
       vvp_object_t old;
       vals->get_word(address, old);
-      if (vvp_object_value_equal(old, stored))
+	/* A nil word and a fresh empty container have equal values, but the
+	 * container must still be stored so later writes mutate the slot's
+	 * object. Only skip the store when both sides name the same object. */
+      if (old.peek<vvp_object>() == stored.peek<vvp_object>())
 	    return;
       vals->set_word(address, stored);
-      word_change(address);
+      if (!vvp_object_value_equal(old, stored))
+	    word_change(address);
 }
 
 vvp_vector4_t __vpiArray::get_word_raw_(unsigned address)
