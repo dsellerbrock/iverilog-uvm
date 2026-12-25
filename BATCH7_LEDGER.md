@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **30 of 50 verified**.
+Progress: **31 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -38,6 +38,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 28 | #4627 | 5c3003ba1 | Treat %v on string values as incompatible | verified |
 | 29 | #4628 | d62e43dd3 | Treat %v on class properties as incompatible | verified |
 | 30 | #4629 | ddfa600de | Suppress vvp error for %v on class handles | verified |
+| 31 | #4630 | 76e83b429 | Treat %v on fixed unpacked arrays as incompatible | verified |
 
 ## Tested scope
 
@@ -90,6 +91,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New issue #4627 and paired 2017/2023 regression `issue4627_string_strength_format` cover `%v` with a string literal, a string localparam, a string parameter, a string variable and `$write` with a string literal. Before the fix both editions aborted vvp with an assertion in `__vpiStringConst::vpi_get_value` for the literal and parameters; after the fix both editions take the normal incompatible-value warning path, print `<%v>` for every case with no abort and no stderr error, and exit 0. The root cause was that `__vpiStringConst::vpi_get_value()` had no `vpiStrengthVal` case, so its default branch printed an error and asserted before suppressing the format; it now maps `vpiStrengthVal` to `vpiSuppressVal`. Local focused JSON passed 99/99 and legacy focused SV passed 87/87, including `issue4612`–`issue4627`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51784470669` job `160091285194` passed for `5c3003ba1`.
 - New issue #4628 and paired 2017/2023 regression `issue4628_class_property_strength_format` cover `%v` with class properties of type `int`, `bit` and `logic [3:0]`, plus `$write` with an `int` property. Before the fix both editions aborted vvp with an assertion in `vpip_vec4_get_value` on the first property. After the fix both editions take the normal incompatible-value warning path, print `<%v>` for every case with no abort and no stderr error, and exit 0. The root cause was that `vpip_vec4_get_value()` had no `vpiStrengthVal` case, so its default branch asserted when a class property getter passed the strength format; it now maps `vpiStrengthVal` to `vpiSuppressVal`. Local focused JSON passed 101/101 and legacy focused SV passed 89/89, including `issue4612`–`issue4628`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51786818825` job `160098755722` passed for `d62e43dd3`.
 - New issue #4629 and paired 2017/2023 regression `issue4629_class_handle_strength_format` cover `%v` with a class handle variable, a null class handle, a static class handle and `$write` with a class handle variable. Before the fix both editions printed the normal incompatible warning and `<%v>` but also wrote `vvp error: format 10 not supported by vpiClassVar` to stderr for every formatted argument. After the fix both editions print the warning and `<%v>` with an empty stderr and exit 0. The root cause was that `__vpiCobjectVar::vpi_get_value()` had no `vpiStrengthVal` case, so its default branch printed the vvp error before suppressing the format; it now suppresses `vpiStrengthVal` without an error. Local focused JSON passed 103/103 and legacy focused SV passed 91/91, including `issue4612`–`issue4629`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51789923649` job `160108657807` passed for `ddfa600de`.
+- New issue #4630 and paired 2017/2023 regression `issue4630_fixed_array_strength_format` cover `%v` with fixed unpacked arrays of `int`, `byte`, `string` and `real`, plus `$write` with an `int` array. Before the fix both editions aborted vvp with an assertion in `vpip_format_strength` on the first array. After the fix both editions take the normal incompatible-value warning path, print `<%v>` for every case with no abort and no stderr error, and exit 0. The root cause was that `__vpiArray` and `__vpiSubArray` inherit `__vpiHandle::vpi_get_value()`, which left `vpiStrengthVal` set without filling strength data; the base getter now maps `vpiStrengthVal` to `vpiSuppressVal` for handles that do not provide strength. Local focused JSON passed 109/109 and legacy focused SV passed 97/97, including all `issue4600`–`issue4639` tests, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51792288889` job `160116216201` passed for `76e83b429`.
 
 ## Skipped
 
@@ -127,3 +129,4 @@ Fixes #4626
 Fixes #4627
 Fixes #4628
 Fixes #4629
+Fixes #4630
