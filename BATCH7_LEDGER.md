@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **18 of 50 verified**.
+Progress: **19 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -26,6 +26,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 16 | #4615 | bbd212c2c | Quote the associative string key "default" in %p | verified |
 | 17 | #4616 | 901895ae6 | Store lazy empty containers in fixed-array slots | verified |
 | 18 | #4617 | 86025aa2d | Quote reserved keyword string keys in %p | verified |
+| 19 | #4618 | 0ca950f8b | Print fixed string-array display elements as string data | verified |
 
 ## Tested scope
 
@@ -60,6 +61,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4617 and paired 2017/2023 regression `issue4617_assoc_keyword_key_p` cover SystemVerilog keyword string keys other than `"default"` in `%p`. Before the fix both editions printed module and class maps as `M '{"default":8, function:2, int:4, local:5, module:6, new:1, simple:7, static:3}` and `C '{m:'{"default":8, function:2, int:4, local:5, module:6, new:1, simple:7, static:3}}`, leaving keyword keys unquoted; after the fix all keyword keys are quoted (`M '{"default":8, "function":2, "int":4, "local":5, "module":6, "new":1, simple:7, "static":3}` and matching class output) while the ordinary key `simple` stays bare. The root cause was that the string-key bare-identifier checks in `vpi/sys_display.c` and `vvp/vpi_cobject.cc` only rejected `default`; both now reject the reserved Verilog/SystemVerilog keyword set derived from `lexor_keyword.gperf`. Local focused JSON passed 27/27 and legacy focused SV passed 27/27, including the new test and `issue4614`, `issue4615`, `issue4616`, `issue3888`, `issue3889`, `issue3910`, `issue4514`, `sv_assoc_function_output`, `sv_assoc_default_expression_contexts`, `sv_assoc_missing_key_warning`, `sv_positional_assoc_element_same_type`, and `sv_container_stacked_member_access` neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51753097289` passed for `86025aa2d`.
 
+- New issue #4618 and paired 2017/2023 regression `issue4618_fixed_string_array_display` cover default `$display`/`$write` of a fixed string-array element. Before the fix both editions aborted with `sorry: Format 3 not implemented for getting string values.` and the `vpip_string_get_value` assertion on `$display(fa[0], x)`; after the fix both editions print `A=alpha %0d`, `alpha %0d200`, `beta|alpha %0d`, `'{"alpha %0d", "beta"}`, `"alpha %0d"`, and `beta` without error, while `%s`, `%p`, and string variables continue to work. The root cause was that `get_display()` in `vpi/sys_display.c` grouped `vpiMemoryWord` with numeric signals, so fixed string-array words went through `get_numeric()` with `vpiDecStrVal` instead of being handled as string values; the new `vpiMemoryWord` case checks `vpiObjTypeVal` and prints string data directly. Local focused JSON passed 30/30 and legacy focused SV passed 28/28, including `issue4612`–`issue4618`, `issue3910_assoc`, `issue3889`, `issue4359`, `issue4392`, `issue801_assoc_struct_p`, `sv_assoc_function_output`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display` neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51757239987` job `160003792662` passed for `0ca950f8b`.
+
 ## Skipped
 
 None yet.
@@ -84,3 +87,4 @@ Fixes #4614
 Fixes #4615
 Fixes #4616
 Fixes #4617
+Fixes #4618
