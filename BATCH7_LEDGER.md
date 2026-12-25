@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **39 of 50 verified**.
+Progress: **40 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -47,6 +47,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 37 | #4636 | 5c7c16bd1 | Support fixed arrays of class handles through VPI | verified |
 | 38 | #4637 | 628279bb9 | Share %p cycle tracking and stop quoting object keys | verified |
 | 39 | #4638 | be1e773c4 | Support vif container element waits and fix %p/monitor formatting | verified |
+| 40 | #3069 | 3d6370594 | Evaluate module instance attributes after defparams | verified; new paired -g2017/-g2023 VPI legacy and JSON regressions cover module definition/instantiation attributes, defparam-resolved values, duplicate names with distinct origins, instance arrays and source locations; baseline exposed shared attribute value 1 instead of 17; focused legacy VPI 5/5 and JSON 10/10 pass; `ci/check-def-exports.py` passes with `ivl_target.h` unchanged; Fast Linux run `51818831792` job `160200756083` green on fix commit |
 
 ## Tested scope
 
@@ -110,6 +111,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New paired 2017/2023 `issue4637_percent_p_tracking` regression covers shared object-ID tracking between VPI and runtime, array cycles, struct/class associative keys, shared handles in queues/maps, and indirect cycles. Existing `issue4605`, `issue4606`, and `issue4612` tests were updated for the shared tracker and value-copy/escaping behavior. Focused local JSON `issue4608`/`issue4609`/`issue4636`–`issue4638` passed 12/12 and legacy `issue4600`–`issue4609` neighbors passed 34/34; Fast Linux run `51813227070` job `160182844608` passed for `be1e773c4`.
 - New paired 2017/2023 regressions `issue4638_vif_wait_element_monitor` and `issue4638_unpacked_display_error` cover waiting on dynamic-array and queue virtual-interface elements (`anyedge`, `posedge`, `negedge`), `%p` defaults for empty/out-of-range/X indices, signed dynamic-array elements, enum and packed-struct elements, virtual-interface arrays with a null element, exact X/Z `$monitor` comparisons for indexed virtual-interface and class elements, and compile-time rejection of never-run unformatted unpacked struct/union display calls. The suspected unpacked-struct dynamic-array monitor reprint was confirmed on the pre-fix build (`sd[0] = '{s:"",i:0}` replaced nil with a default object and reprinted) and fixed. Existing `issue4609_monitor_display_vif` was updated to the compile-time rejection expectation. Local focused JSON passed 12/12 and legacy `issue4600`–`issue4609` neighbors passed 34/34; Fast Linux run `51813227070` job `160182844608` passed for `be1e773c4`.
 
+- New paired 2017/2023 VPI legacy and JSON regressions `issue3069_vpi_module_attribute_2017`/`issue3069_vpi_module_attribute_2023` cover #3069 with module definition and instantiation attributes, defparam-resolved values, duplicate attribute names with distinct `vpiDefAttribute` origins, instance arrays, compile-time attributes and source locations. The baseline failed because module instantiation attributes were evaluated before defparams and cached the parameter default, so `shared = TUNE` exposed 1 instead of 17; the fix defers both the legacy and typed attribute maps to the post-defparam work list. Focused legacy VPI passed 5/5 and JSON passed 10/10 including #3052, #4402 and #4403 neighbors; `ci/check-def-exports.py` passed; Fast Linux run `51818831792` job `160200756083` passed for `3d6370594`.
+
 ## Skipped
 
 None yet.
@@ -155,3 +158,4 @@ Fixes #4635
 Fixes #4636
 Fixes #4637
 Fixes #4638
+Fixes #3069
