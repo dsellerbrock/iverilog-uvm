@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **16 of 50 verified**.
+Progress: **17 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -24,6 +24,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 14 | #4613 | 50f6359c3 | Quote and escape string keys in top-level associative %p | verified |
 | 15 | #4614 | 823614298 | Include explicit defaults in associative array %p output | verified |
 | 16 | #4615 | bbd212c2c | Quote the associative string key "default" in %p | verified |
+| 17 | #4616 | 901895ae6 | Store lazy empty containers in fixed-array slots | verified |
 
 ## Tested scope
 
@@ -54,6 +55,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4615 and paired 2017/2023 regression `issue4615_assoc_default_key_p` cover quoting the associative string key `"default"` in `%p`. Before the fix both editions printed duplicate default labels such as `M '{default:1, simple:2, default:7}`, `CM '{default:3, simple:4, default:9}`, and `C '{m:'{default:3, simple:4, default:9}}` for a map that has both a `"default"` entry and an explicit default; after the fix the entry key is quoted and stays distinct (`M '{"default":1, simple:2, default:7}`, `SM '{1:'{"default":8, simple:9}}`, `X '{"a b":3, "default":4}`, `CM '{"default":3, simple:4, default:9}`, and `C '{m:'{"default":3, simple:4, default:9}}`), while simple keys remain bare. The root cause was that the string-key bare-identifier checks in `vpi/sys_display.c` and `vvp/vpi_cobject.cc` accepted the reserved assignment-pattern label `default`; both now force quoting for that key. Local focused JSON passed 20/20 and legacy focused SV passed 16/16, including `issue2591`, `issue3784`, `issue3889`, `issue4612`, `issue4613`, `issue4614`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51745649774` job `159966571067` passed for `bbd212c2c`. `ivl_target.h` and exported symbols did not change.
 
+- New issue #4616 and paired 2017/2023 regression `issue4616_fixed_container_lazy_init` cover the first element write into a nil fixed-array slot containing a queue or associative array. Before the fix, module fixed arrays dropped the lazy empty container and printed `FA='{'{}, '{}} FM='{'{default:'0}, '{default:'0}} FQ='{'{}, '{}}` with `N=0 0 0` and a null-queue warning, while class fixed-array properties already printed `CA='{'{b:5}, '{}} CF='{'{8:6}, '{default:'0}} CQ='{'{7}, '{}}`; after the fix both module and class fixed arrays print their entries and `N=1 1 1 1 1 1`. The root cause was the new value-equality early return in `__vpiArray::set_word()` from #4603: `vvp_object_value_equal()` treats nil as equal to an empty container, so the freshly materialized empty queue/associative array was not stored and the reload returned nil. `set_word()` now stores whenever the object identity differs and only suppresses `word_change()` when the values are equal. Local focused JSON passed 18/18 and legacy focused SV passed 18/18, including the previously failing `issue3888_fixed_array_map_p_2017/2023` and `issue4514_p_assoc_signed_keys_nested_2017/2023`, plus the new test and `issue4603`/`issue4613`/`issue4614`/`issue4615` neighbors; an extra JSON run of `issue3889`, `issue4515`, `issue4591`, `issue4596`, `issue4570`, `issue4610`, `issue4611`, and `issue4612` passed 16/16. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51749973766` job `159980377799` passed for `901895ae6`. `ivl_target.h` and exported symbols did not change.
+
 ## Skipped
 
 None yet.
@@ -76,3 +79,4 @@ Fixes #4612
 Fixes #4613
 Fixes #4614
 Fixes #4615
+Fixes #4616
