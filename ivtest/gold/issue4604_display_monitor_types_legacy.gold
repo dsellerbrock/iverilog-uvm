@@ -1,0 +1,15 @@
+0
+  258
+0102
+       772
+00000304
+ 2571
+0a0b
+p=<object>
+h='{v:<object>}
+m st=0 t=0 w=258 arr=772
+m st=1 t=5 w=259 arr=772
+m st=2 t=5 w=259 arr=1286
+m vif=<object>
+m vif=<object>
+./ivltests/issue4604_display_monitor_types.sv:47: $finish called at 6 (1s)
