@@ -7885,3 +7885,5 @@ issue4634_string_octal_format_2017 normal,-g2017,-s,issue4634_string_octal_forma
 issue4634_string_octal_format_2023 normal,-g2023,-s,issue4634_string_octal_format ivltests gold=issue4634_string_octal_format_legacy.gold
 issue4635_string_format_getters_2017 normal,-g2017,-s,issue4635_string_format_getters ivltests gold=issue4635_string_format_getters_legacy.gold
 issue4635_string_format_getters_2023 normal,-g2023,-s,issue4635_string_format_getters ivltests gold=issue4635_string_format_getters_legacy.gold
+issue3836_mixed_storage_2017 normal,-g2017,-s,issue3836_mixed_storage ivltests gold=issue3836_mixed_storage.gold
+issue3836_mixed_storage_2023 normal,-g2023,-s,issue3836_mixed_storage ivltests gold=issue3836_mixed_storage.gold
