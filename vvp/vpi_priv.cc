@@ -1064,6 +1064,12 @@ void vpip_vec4_get_value(const vvp_vector4_t&word_val, unsigned width,
       char *rbuf = 0;
 
       switch (vp->format) {
+	  case vpiStrengthVal:
+	    /* A vector value converted here has no strength; suppress the
+	       format so callers such as $display warn instead of aborting. */
+	    vp->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "sorry: Format %d not implemented for "
 	                    "getting vector values.\n", (int)vp->format);

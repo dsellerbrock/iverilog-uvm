@@ -1,0 +1,8 @@
+WARNING: ivltests/issue4628_class_property_strength_format.sv:14: incompatible value for $display<%v>.
+int=[<%v>]
+WARNING: ivltests/issue4628_class_property_strength_format.sv:15: incompatible value for $display<%v>.
+bit=[<%v>]
+WARNING: ivltests/issue4628_class_property_strength_format.sv:16: incompatible value for $display<%v>.
+vec=[<%v>]
+WARNING: ivltests/issue4628_class_property_strength_format.sv:17: incompatible value for $write<%v>.
+[<%v>]
