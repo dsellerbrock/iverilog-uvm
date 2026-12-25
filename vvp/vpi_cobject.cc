@@ -1055,6 +1055,9 @@ static int class_typespec_aggregate_code_(vpiHandle spec)
       return 0;
 }
 
+class __vpiClassMember;
+class __vpiClassSubArray;
+
 class __vpiClassMember : public __vpiDarrayVar {
     public:
       __vpiClassMember(__vpiCobjectVar*parent, const class_type*defn,
@@ -1074,6 +1077,18 @@ class __vpiClassMember : public __vpiDarrayVar {
       : __vpiDarrayVar(0, defn->property_name(idx).c_str(),
 		       parent_member ? parent_member->get_net() : 0),
 	parent_(0), parent_member_(parent_member), defn_(defn), idx_(idx)
+      {
+	    decode_type_();
+      }
+	/* A member of the object held in one word of a fixed array of
+	   class handles. The containing object is re-fetched through the
+	   owning array member on every access. */
+      __vpiClassMember(__vpiClassMember*parent_array, const class_type*defn,
+		       unsigned idx, unsigned leaf)
+      : __vpiDarrayVar(0, defn->property_name(idx).c_str(),
+		       parent_array ? parent_array->get_net() : 0),
+	parent_(0), parent_member_(parent_array), parent_leaf_(leaf),
+	parent_array_word_(true), defn_(defn), idx_(idx)
       {
 	    decode_type_();
       }
@@ -1261,6 +1276,39 @@ class __vpiClassMember : public __vpiDarrayVar {
 		      val->value.str = rbuf;
 		      return;
 		}
+		case 'q':
+		case 'd': {
+		      vvp_object_t obj;
+		      cobj->get_object(idx_, obj, leaf);
+		      if (val->format == vpiObjTypeVal) {
+			    val->value.misc = reinterpret_cast<char*>(
+				  obj.peek<vvp_object>());
+			    return;
+		      }
+		      switch (val->format) {
+			  case vpiBinStrVal:
+			  case vpiOctStrVal:
+			  case vpiDecStrVal:
+			  case vpiHexStrVal:
+			  case vpiStringVal: {
+				std::string text = vvp_format_cobject_p(
+				      obj, 0, false,
+				      defn_->property_container_layout(idx_),
+				      defn_->property_typespec(idx_),
+				      defn_->property_assoc_index_signed(idx_));
+				char*rbuf = (char*)need_result_buf(
+				      text.size()+1, RBUF_VAL);
+				strcpy(rbuf, text.c_str());
+				val->format = vpiStringVal;
+				val->value.str = rbuf;
+				return;
+			  }
+			  default:
+				break;
+		      }
+		      val->format = vpiSuppressVal;
+		      return;
+		}
 		default:
 		  fprintf(stderr, "vpi sorry: reading class member '%s' "
 			  "(type '%s') through VPI is not supported.\n",
@@ -1445,9 +1493,34 @@ class __vpiClassMember : public __vpiDarrayVar {
 	/* The object stored IN this member (nil-safe). */
       vvp_cobject* member_object_()
       {
-	    if (kind_ != 'o' || is_container_()) return 0;
+	    if (kind_ != 'o' || is_container_() || is_fixed_array_()) return 0;
 	    vvp_object_t obj = live_member_value_();
 	    return obj.peek<vvp_cobject>();
+      }
+
+      vvp_cobject* member_object_at_(unsigned leaf) const
+      {
+	    if (!is_fixed_array_()) return 0;
+	    vvp_object_t obj;
+	    if (defn_->property_is_static(idx_)) {
+		  defn_->get_object(0, idx_, obj, leaf);
+	    } else {
+		  vvp_cobject*cobj = live_object_();
+		  if (!cobj) return 0;
+		  cobj->get_object(idx_, obj, leaf);
+	    }
+	    return get_class_object_(obj);
+      }
+
+      vpiHandle member_by_word(const char*name, unsigned leaf)
+      {
+	    vvp_cobject*obj = member_object_at_(leaf);
+	    if (!obj || !obj->get_defn()) return 0;
+	    const class_type*row = obj->get_defn();
+	    for (size_t i = 0 ; i < row->property_count() ; i += 1)
+		  if (row->property_name(i) == name)
+			return new __vpiClassMember(this, row, (unsigned)i, leaf);
+	    return 0;
       }
 
       unsigned property_width_() const { return width_; }
@@ -1468,25 +1541,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  cobj->set_vec4(idx_, vec);
       }
 
-      vpiHandle vpi_index(int index) override
-      {
-	    if (is_fixed_array_()) {
-		  const std::vector<std::pair<int,int> >&dims =
-			defn_->property_dimensions(idx_);
-		  if (dims.size() != 1)
-			return 0;
-		  int low = dims[0].first < dims[0].second
-			  ? dims[0].first : dims[0].second;
-		  int word = index - low;
-		  if (word < 0 || (unsigned)word >= get_size())
-			return 0;
-		  make_vals_words();
-		  return &vals_words[word].as_word;
-	    }
-	    if (!is_container_())
-		  return 0;
-	    return __vpiDarrayVar::vpi_index(index);
-      }
+      vpiHandle vpi_index(int index) override;
 
       vpiHandle get_left_range() override
       {
@@ -1567,9 +1622,53 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  defn_->property_dimensions(idx_);
 	    if (dims.empty())
 		  return (int)index;
-	    int low = dims[0].first < dims[0].second
-		  ? dims[0].first : dims[0].second;
-	    return low + (int)index;
+	    if (dims.size() == 1) {
+		  int low = dims[0].first < dims[0].second
+			  ? dims[0].first : dims[0].second;
+		  return low + (int)index;
+	    }
+	    std::vector<int> indices;
+	    get_fixed_word_indices_(index, indices);
+	    return indices.empty() ? (int)index : indices.back();
+      }
+
+      void get_fixed_word_indices_(unsigned flat,
+				   std::vector<int>&out) const
+      {
+	    out.clear();
+	    const std::vector<std::pair<int,int> >&dims =
+		  defn_->property_dimensions(idx_);
+	    if (dims.empty()) { out.push_back((int)flat); return; }
+	    out.assign(dims.size(), 0);
+	    for (size_t d = dims.size() ; d-- > 0 ; ) {
+		  int64_t left = dims[d].first, right = dims[d].second;
+		  int64_t low = std::min(left, right);
+		  uint64_t count = (uint64_t)(std::max(left, right) - low + 1);
+		  out[d] = (int)(low + flat % count);
+		  flat /= (unsigned)count;
+	    }
+      }
+
+      std::string fixed_leaf_suffix_(unsigned flat) const
+      {
+	    std::vector<int> indices;
+	    get_fixed_word_indices_(flat, indices);
+	    std::string out;
+	    for (int idx : indices)
+		  out += "[" + std::to_string(idx) + "]";
+	    return out;
+      }
+
+      vpiHandle fixed_word_handle_(unsigned flat)
+      {
+	    if (flat >= get_size()) return 0;
+	    make_vals_words();
+	    return &vals_words[flat].as_word;
+      }
+
+      const std::vector<std::pair<int,int> >&fixed_dimensions_() const
+      {
+	    return defn_->property_dimensions(idx_);
       }
 
       vvp_fun_signal_base*get_callback_functor() const override
@@ -1616,15 +1715,15 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    if (is_fixed_array_()) {
 		  if (code == vpiFile)
 			return simple_set_rbuf_str(file_names[0]);
-		  char ibuf[32];
-		  snprintf(ibuf, sizeof ibuf, "%d",
-			   get_word_declared_index(index));
+		  std::string suffix = fixed_leaf_suffix_(index);
+		  std::string word_name = suffix.size() >= 2
+			? suffix.substr(1, suffix.size() - 2) : suffix;
 		  if (code == vpiName)
-			return simple_set_rbuf_str(ibuf);
+			return simple_set_rbuf_str(word_name.c_str());
 		  if (code == vpiFullName) {
 			const char*parent_name = vpi_get_str(vpiFullName);
 			std::string full = std::string(parent_name ? parent_name : "?")
-				     + "[" + ibuf + "]";
+				     + suffix;
 			return simple_set_rbuf_str(full.c_str());
 		  }
 		  return 0;
@@ -1693,6 +1792,9 @@ class __vpiClassMember : public __vpiDarrayVar {
 
       vvp_cobject* live_object_() const
       {
+	    if (parent_array_word_)
+		  return parent_member_ ? parent_member_->member_object_at_(parent_leaf_)
+		                        : 0;
 	    if (parent_member_)
 		  return parent_member_->member_object_();
 	    vvp_fun_signal_object*fun = get_object_fun_(parent_);
@@ -1704,7 +1806,7 @@ class __vpiClassMember : public __vpiDarrayVar {
       vvp_object_t live_member_value_() const
       {
 	    vvp_object_t value;
-	    if (defn_->property_is_static(idx_))
+	    if (defn_->property_is_static(idx_) && !parent_array_word_)
 		  defn_->get_object(0, idx_, value, 0);
 	    else if (vvp_cobject*cobj = live_object_())
 		  cobj->get_object(idx_, value, 0);
@@ -1872,6 +1974,7 @@ class __vpiClassMember : public __vpiDarrayVar {
 		  unsigned w = (unsigned)strtoul(base+1, 0, 0);
 		  if (w == 0) w = 1;
 		  signed_ = sgn;
+		  set_element_signed(signed_);
 		  width_ = w;
 		  kind_ = 'v';
 		  if (logic) {
@@ -1898,6 +2001,8 @@ class __vpiClassMember : public __vpiDarrayVar {
 
       __vpiCobjectVar*parent_;
       __vpiClassMember*parent_member_;
+      unsigned parent_leaf_ = 0;
+      bool parent_array_word_ = false;
       const class_type*defn_;
       unsigned idx_;
       int type_code_;
@@ -1912,7 +2017,160 @@ class __vpiClassMember : public __vpiDarrayVar {
       vpiHandle children_packed_spec_ = nullptr;
 
       friend vpiHandle vpip_class_member_static_storage(vpiHandle obj);
+      friend class __vpiClassSubArray;
 };
+
+class __vpiClassSubArray : public __vpiHandle {
+    public:
+      __vpiClassSubArray(__vpiClassMember*parent,
+			 const std::vector<int>&indices,
+			 unsigned base, unsigned count)
+      : parent_(parent), indices_(indices), base_(base), count_(count)
+      {
+	    const auto&dims = parent_->fixed_dimensions_();
+	    size_t depth = indices_.size();
+	    if (depth < dims.size()) {
+		  left_.set_value(dims[depth].first);
+		  right_.set_value(dims[depth].second);
+	    }
+	    if (!indices_.empty()) index_.set_value(indices_.back());
+      }
+
+      int get_type_code(void) const override { return vpiArrayVar; }
+
+      int vpi_get(int code) override
+      {
+	    switch (code) {
+		case vpiSize: return (int)count_;
+		case vpiArrayMember: return 1;
+		case vpiIndex: return indices_.empty() ? 0 : indices_.back();
+		case vpiArrayType: return parent_->vpi_get(vpiArrayType);
+		case vpiSigned: return parent_->vpi_get(vpiSigned);
+		case vpiAutomatic: return parent_->vpi_get(vpiAutomatic);
+		case vpiHasActual: return parent_->vpi_get(vpiHasActual);
+		case vpiLeftRange: return left_.get_value();
+		case vpiRightRange: return right_.get_value();
+		default: return vpiUndefined;
+	    }
+      }
+
+      char* vpi_get_str(int code) override
+      {
+	    if (code != vpiName && code != vpiFullName) return 0;
+	    const char*pn = parent_->vpi_get_str(code);
+	    std::string name = pn ? pn : "";
+	    for (int idx : indices_)
+		  name += "[" + std::to_string(idx) + "]";
+	    return simple_set_rbuf_str(name.c_str());
+      }
+
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiParent: return parent_;
+		case vpiLeftRange: return &left_;
+		case vpiRightRange: return &right_;
+		case vpiIndex: return &index_;
+		case vpiScope: return parent_->vpi_handle(vpiScope);
+		default: return 0;
+	    }
+      }
+
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code == vpiMemoryWord || code == vpiReg || code == vpiMember) {
+		  std::vector<vpiHandle> words;
+		  for (unsigned i = 0 ; i < count_ ; i += 1) {
+			vpiHandle word = parent_->fixed_word_handle_(base_ + i);
+			if (word) words.push_back(word);
+		  }
+		  if (words.empty()) return 0;
+		  vpiHandle*args = (vpiHandle*)malloc(words.size()
+						      * sizeof(vpiHandle));
+		  for (size_t i = 0 ; i < words.size() ; i += 1)
+			args[i] = words[i];
+		  return vpip_make_iterator(words.size(), args, true);
+	    }
+	    if (code == vpiIndex) {
+		  std::vector<vpiHandle> indices;
+		  for (size_t i = indices_.size() ; i-- > 0 ; ) {
+			__vpiDecConst*value = new __vpiDecConst(indices_[i]);
+			indices.push_back(value);
+		  }
+		  vpiHandle*args = (vpiHandle*)malloc(indices.size()
+						      * sizeof(vpiHandle));
+		  for (size_t i = 0 ; i < indices.size() ; i += 1)
+			args[i] = indices[i];
+		  return vpip_make_iterator(indices.size(), args, true);
+	    }
+	    return 0;
+      }
+
+      vpiHandle vpi_index(int idx) override
+      {
+	    const auto&dims = parent_->fixed_dimensions_();
+	    size_t depth = indices_.size();
+	    if (depth >= dims.size()) return 0;
+	    int64_t left = dims[depth].first, right = dims[depth].second;
+	    int64_t low = std::min(left, right);
+	    int64_t count = std::max(left, right) - low + 1;
+	    if (idx < low || (int64_t)idx >= low + count) return 0;
+	    std::vector<int> next = indices_;
+	    next.push_back(idx);
+	    uint64_t flat = 0;
+	    for (size_t d = 0 ; d < next.size() ; d += 1) {
+		  int64_t l = dims[d].first, r = dims[d].second;
+		  int64_t lo = std::min(l, r);
+		  uint64_t sz = (uint64_t)(std::max(l, r) - lo + 1);
+		  flat = flat * sz + (uint64_t)(next[d] - lo);
+	    }
+	    uint64_t rem = 1;
+	    for (size_t d = next.size() ; d < dims.size() ; d += 1) {
+		  int64_t l = dims[d].first, r = dims[d].second;
+		  int64_t lo = std::min(l, r);
+		  rem *= (uint64_t)(std::max(l, r) - lo + 1);
+	    }
+	    flat *= rem;
+	    if (next.size() == dims.size())
+		  return parent_->fixed_word_handle_((unsigned)flat);
+	    return new __vpiClassSubArray(parent_, next,
+					  (unsigned)flat, (unsigned)rem);
+      }
+
+    private:
+      __vpiClassMember*parent_;
+      std::vector<int> indices_;
+      unsigned base_, count_;
+      __vpiDecConst left_, right_, index_;
+};
+
+vpiHandle __vpiClassMember::vpi_index(int index)
+{
+      if (is_fixed_array_()) {
+	    const std::vector<std::pair<int,int> >&dims =
+		  defn_->property_dimensions(idx_);
+	    if (dims.empty()) return 0;
+	    int64_t left = dims[0].first, right = dims[0].second;
+	    int64_t low = std::min(left, right);
+	    int64_t count = std::max(left, right) - low + 1;
+	    if (index < low || (int64_t)index >= low + count) return 0;
+	    uint64_t flat = (uint64_t)(index - low);
+	    if (dims.size() == 1)
+		  return fixed_word_handle_((unsigned)flat);
+	    uint64_t rem = 1;
+	    for (size_t d = 1 ; d < dims.size() ; d += 1) {
+		  int64_t l = dims[d].first, r = dims[d].second;
+		  int64_t lo = std::min(l, r);
+		  rem *= (uint64_t)(std::max(l, r) - lo + 1);
+	    }
+	    std::vector<int> indices(1, index);
+	    return new __vpiClassSubArray(this, indices,
+					  (unsigned)(flat * rem), (unsigned)rem);
+      }
+      if (!is_container_())
+	    return 0;
+      return __vpiDarrayVar::vpi_index(index);
+}
 
 class __vpiClassPackedMember : public __vpiHandle {
     public:
@@ -2140,7 +2398,8 @@ vpiHandle vpip_class_member_static_storage(vpiHandle obj)
 	    return 0;
       __vpiClassMember*member =
 	    dynamic_cast<__vpiClassMember*>(word->get_parent());
-      if (!member || !member->is_fixed_array_())
+      if (!member || !member->is_fixed_array_()
+	  || !member->defn_->property_is_static(member->idx_))
 	    return 0;
       return member->canonical_word_storage_(word->get_index());
 }
@@ -2154,6 +2413,11 @@ static vpiHandle class_member_exact_by_name_(vpiHandle base, const char*name)
 	    return cv->member_by_name(name);
       if (__vpiClassMember*cm = dynamic_cast<__vpiClassMember*>(base))
 	    return cm->member_by_name(name);
+      if (__vpiArrayWord*word = array_var_word_from_handle(base)) {
+	    if (__vpiClassMember*cm =
+		  dynamic_cast<__vpiClassMember*>(word->get_parent()))
+		  return cm->member_by_word(name, word->get_index());
+      }
       if (__vpiClassPackedMember*pm =
 		  dynamic_cast<__vpiClassPackedMember*>(base))
 	    return pm->member_by_name(name);
@@ -2174,11 +2438,13 @@ vpiHandle vpip_class_member_by_name(vpiHandle base, const char*name)
 	    if (*p != '[')
 		  return 0;
 	    char*end = 0;
-	    long index = strtol(p + 1, &end, 0);
+	    long index = strtol(p + 1, &end, 10);
 	    if (end == p + 1 || *end != ']'
 		|| index < -2147483647L || index > 2147483647L)
 		  return 0;
-	    if (vpi_get(vpiArrayType, current) == vpiAssocArray)
+	    int current_type = current->get_type_code();
+	    if ((current_type == vpiArrayVar || current_type == vpiNetArray)
+		&& vpi_get(vpiArrayType, current) == vpiAssocArray)
 		  return 0;
 	    current = current->vpi_index((int)index);
 	    p = end + 1;
