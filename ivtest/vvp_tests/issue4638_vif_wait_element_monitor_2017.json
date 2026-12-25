@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4638_vif_wait_element_monitor.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4638_vif_wait_element_monitor"
+  ],
+  "gold": "issue4638_vif_wait_element_monitor"
+}

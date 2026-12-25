@@ -1,7 +1,8 @@
 // Issue #4609: $monitor of a real member through a class-held virtual
 // interface, of dynamic-array/queue/associative-array elements, and of a
 // queue-of-virtual-interface element; $display rejects unpacked struct and
-// union arguments; %p of a whole virtual-interface array shows set elements.
+// union arguments at compile time (#4638); %p of a whole virtual-interface
+// array shows set elements.
 interface issue4609_iface;
   int x;
   real r;
@@ -38,8 +39,6 @@ module issue4609_monitor_display_vif;
     $display("PD %p", vd);
     vq.push_back(u); vq.push_back(w);
     $display("PQ %p", vq);
-    $display(us);
-    $display(uu);
     $display("US %0d %0d", us.a, us.b);
     $monitor("MR %g", c.v.r);
     #1 u.r = 2.5;

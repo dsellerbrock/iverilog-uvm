@@ -1,0 +1,3 @@
+ivltests/issue4638_unpacked_display_error.sv:10: error: unpacked struct/union argument to $display requires %p formatting.
+ivltests/issue4638_unpacked_display_error.sv:11: error: unpacked struct/union argument to $display requires %p formatting.
+2 error(s) during elaboration.

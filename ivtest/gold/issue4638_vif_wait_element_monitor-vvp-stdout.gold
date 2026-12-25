@@ -1,0 +1,23 @@
+VA '{<object>, null}
+VD '{<object>, null}
+VQ '{<object>, null}
+DEF 0 0 x 0
+XIDX 0 x
+DSET -5 15 A '{a:1, b:2}
+QSET -5 15 A '{a:1, b:2}
+OOB 0 x
+ANY_D 2
+POS_D 7
+NEG_D 8
+ANY_Q 10
+POS_Q 12
+NEG_Q 16
+MBASE
+MON 17 000x 0000 000x
+MON 18 001x 0000 000x
+MON 21 001x 0000 001x
+MON 23 000z 0000 001x
+MS 24 '{s:"", i:0}
+MS 26 '{s:"x", i:1}
+MS 29 '{s:"", i:0}
+PASSED

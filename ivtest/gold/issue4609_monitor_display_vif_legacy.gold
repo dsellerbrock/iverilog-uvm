@@ -1,10 +1,6 @@
 PA '{<object>, <object>}
 PD '{<object>, <object>}
 PQ '{<object>, <object>}
-WARNING: ./ivltests/issue4609_monitor_display_vif.sv:41: unknown argument type (vpiStructVar) given to $display!
-<?>
-WARNING: ./ivltests/issue4609_monitor_display_vif.sv:42: unknown argument type (vpiUnionVar) given to $display!
-<?>
 US 1 2
 MR 1
 MR 2.5
@@ -17,4 +13,4 @@ MX 2.5 bb
 MQ <object>
 MQ <object>
 MQ <object>
-./ivltests/issue4609_monitor_display_vif.sv:55: $finish called at 11 (1s)
+./ivltests/issue4609_monitor_display_vif.sv:54: $finish called at 11 (1s)

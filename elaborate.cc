@@ -21707,6 +21707,53 @@ static bool display_role_task_(const char*name)
 	    && (stem[len] == 'b' || stem[len] == 'h' || stem[len] == 'o');
 }
 
+static const netstruct_t* unpacked_struct_operand_(const NetExpr*expr)
+{
+      if (!expr) return nullptr;
+      const netstruct_t*record =
+            dynamic_cast<const netstruct_t*>(expr->net_type());
+      if (!record) {
+            if (const NetESignal*sig =
+                  dynamic_cast<const NetESignal*>(expr)) {
+                  if (sig->sig() && !sig->word_index()
+                      && !sig->sig()->unpacked_dimensions())
+                        record = dynamic_cast<const netstruct_t*>(
+                              sig->sig()->net_type());
+            }
+      }
+      if (!record || record->packed()) return nullptr;
+      return record;
+}
+
+static void collect_display_format_specs_(const std::string&fmt,
+                                          std::vector<char>&specs)
+{
+      for (size_t i = 0; i < fmt.size(); i += 1) {
+            if (fmt[i] != '%') continue;
+            i += 1;
+            if (i >= fmt.size()) break;
+            if (fmt[i] == '%') {
+                  i += 1;
+                  continue;
+            }
+            while (i < fmt.size() && strchr("+- 0#", fmt[i])) i += 1;
+            if (i < fmt.size() && fmt[i] == '*') i += 1;
+            while (i < fmt.size()
+                   && isdigit(static_cast<unsigned char>(fmt[i]))) i += 1;
+            if (i < fmt.size() && fmt[i] == '.') {
+                  i += 1;
+                  while (i < fmt.size()
+                         && isdigit(static_cast<unsigned char>(fmt[i])))
+                        i += 1;
+            }
+            if (i >= fmt.size()) break;
+            const char spec = fmt[i];
+            if (spec != 'm' && spec != 'M'
+                && spec != 'l' && spec != 'L')
+                  specs.push_back(spec);
+      }
+}
+
 /*
  * A call to a system task involves elaborating all the parameters,
  * then passing the list to the NetSTask object.
@@ -21975,6 +22022,32 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			     << name << " must be a string." << endl;
 			des->errors += 1;
 		  }
+		}
+      }
+
+      if (display_roles) {
+	    std::vector<char>format_specs;
+	    size_t next_spec = 0;
+	    for (unsigned idx = 0; idx < parm_count
+		 && idx < roles.size(); idx += 1) {
+		  if (roles[idx] == 'f') {
+			const PEString*literal =
+			      dynamic_cast<const PEString*>(parms_[idx].parm);
+			if (literal)
+			      collect_display_format_specs_(literal->value(),
+							    format_specs);
+			continue;
+		  }
+		  if (!eparms[idx]) continue;
+		  char spec = 0;
+		  if (next_spec < format_specs.size())
+			spec = format_specs[next_spec++];
+		  if (!unpacked_struct_operand_(eparms[idx])) continue;
+		  if (spec == 'p' || spec == 'P') continue;
+		  cerr << parms_[idx].get_fileline() << ": error: unpacked "
+		       << "struct/union argument to " << name
+		       << " requires %p formatting." << endl;
+		  des->errors += 1;
 	    }
       }
 

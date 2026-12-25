@@ -1167,6 +1167,14 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             fputc(emitted ? ',' : '!', vvp_out);
             if (base == IVL_VT_DARRAY) {
                   fputc('D', vvp_out);
+                  /* Mark a signed integral element, like a queue layer, so
+                     %p of one dynamic-array element keeps its sign. */
+                  ivl_type_t elem = ivl_type_element(cur);
+                  if (elem && !ivl_type_element(elem)
+                      && (ivl_type_base(elem) == IVL_VT_BOOL
+                          || ivl_type_base(elem) == IVL_VT_LOGIC)
+                      && ivl_type_signed(elem))
+                        fputc('s', vvp_out);
                   if (container_direct_shortreal_(cur))
                         fputc('f', vvp_out);
             } else if (ivl_type_queue_assoc_compat(cur)) {

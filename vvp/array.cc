@@ -3651,15 +3651,35 @@ class runtime_array_word_value_callback : public value_callback {
 	    }
 
 	    if (natural.format == vpiObjTypeVal) {
-		  const void*next_object = natural.value.misc;
+		  const void*next_raw = natural.value.misc;
+		  vvp_object_t next_object(
+			reinterpret_cast<vvp_object*>(const_cast<void*>(next_raw)));
 		  s_vpi_value text = {};
 		  text.format = vpiBinStrVal;
 		  cb_data.obj->vpi_get_value(&text);
 		  std::string next_text = text.value.str ? text.value.str : "";
+		  bool object_changed =
+			!vvp_object_value_equal(object_value_, next_object);
+		  if (object_changed && next_text == text_value_) {
+			const vvp_cobject*prev =
+			      object_value_.peek<vvp_cobject>();
+			const vvp_cobject*curr = next_object.peek<vvp_cobject>();
+			auto is_value_struct = [](const vvp_cobject*obj) {
+			      return obj && obj->get_defn()
+				    && (obj->get_defn()->is_struct_type()
+					|| obj->get_defn()->is_union_type());
+			};
+			/* A nil unpacked-struct element renders as the default value.
+			   Assigning that same default value replaces the nil with a
+			   real object, but the value did not change. */
+			if ((object_value_.test_nil() && is_value_struct(curr))
+			    || (next_object.test_nil() && is_value_struct(prev)))
+			      object_changed = false;
+		  }
 		  bool changed = !compare || value_kind_ != vpiObjTypeVal
-			      || next_object != object_value_
+			      || object_changed
 			      || next_text != text_value_;
-		  object_value_ = next_object;
+		  object_value_ = next_object.value_copy_element();
 		  value_kind_ = vpiObjTypeVal;
 		  text_value_ = next_text;
 		  return changed;
@@ -3682,7 +3702,7 @@ class runtime_array_word_value_callback : public value_callback {
 
       int value_kind_ = vpiSuppressVal;
       double real_value_ = 0.0;
-      const void*object_value_ = nullptr;
+      vvp_object_t object_value_;
       std::string text_value_;
 };
 

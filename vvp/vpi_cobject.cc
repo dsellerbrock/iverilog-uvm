@@ -3545,7 +3545,6 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       std::string snapshot_bits()
       {
-            if (index_) return {};
             vvp_object_t obj = resolve_container_();
             vvp_cobject*cobj = obj.peek<vvp_cobject>();
             vvp_vinterface*vif = obj.peek<vvp_vinterface>();
@@ -3553,6 +3552,30 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                                           : vif ? vif->get_defn() : nullptr;
             if (!defn) return {};
             const size_t prop = prop_path_.back();
+            if (index_) {
+                  vvp_vector4_t current(width_,
+                                        two_state_ ? BIT4_0 : BIT4_X);
+                  size_t elem = 0;
+                  vvp_darray*dar = nullptr;
+                  if (cobj && cobject_property_element_(cobj, prop, index_,
+                                                        elem, dar)) {
+                        if (dar) {
+                              if (elem < dar->get_size())
+                                    dar->get_word(elem, current);
+                        } else {
+                              cobj->get_vec4(prop, current, elem);
+                        }
+                  } else if (vif && vinterface_property_element_index_(
+                                          index_, elem)
+                             && vif->has_array_word(prop, elem)) {
+                        vif->get_vec4(prop, current, elem);
+                  }
+                  s_vpi_value bv;
+                  bv.format = vpiBinStrVal;
+                  vpip_vec4_get_value(current, width_, false, &bv);
+                  if (bv.format != vpiBinStrVal || !bv.value.str) return {};
+                  return bv.value.str;
+            }
             const auto&dims = defn->property_dimensions(prop);
             if (dims.empty() || defn->property_container_layout(prop))
                   return {};
@@ -3771,6 +3794,81 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             return format_vinterface_property_(vif, out);
       }
 
+      void append_vinterface_integral_(std::string&out,
+                                       const vvp_vector4_t&value,
+                                       const class_type*defn, size_t pid,
+                                       vpiHandle spec,
+                                       bool is_signed) const
+      {
+            if (spec) {
+                  std::string formatted =
+                        vpip_format_packed_value(spec, value);
+                  if (!formatted.empty()) {
+                        out += formatted;
+                        return;
+                  }
+            }
+            if (defn && defn->property_is_enum(pid)) {
+                  const std::vector<vvp_vector4_t>&values =
+                        defn->property_enum_values(pid);
+                  const std::vector<std::string>&names =
+                        defn->property_enum_names(pid);
+                  for (size_t ei = 0; ei < values.size(); ei += 1) {
+                        if (values[ei].size() != value.size()) continue;
+                        bool equal = true;
+                        for (unsigned bit = 0; bit < value.size(); bit += 1)
+                              if (value.value(bit) != values[ei].value(bit)) {
+                                    equal = false;
+                                    break;
+                              }
+                        if (equal && ei < names.size()
+                            && !names[ei].empty()) {
+                              out += names[ei];
+                              return;
+                        }
+                  }
+            }
+            char buf[256];
+            vpip_vec4_to_dec_str(value, buf, sizeof buf, is_signed);
+            out += buf;
+      }
+
+      void format_vinterface_default_element_(std::string&out,
+                                              const class_type*defn,
+                                              size_t pid,
+                                              const vvp_container_layout_s*layout,
+                                              vpiHandle spec) const
+      {
+            const std::string&bt = defn
+                  ? defn->property_base_type(pid) : std::string();
+            if (bt == "r"
+                || (layout && layout->queue_element_shortreal)
+                || (layout && layout->kind == VVP_CONTAINER_ASSOC
+                    && layout->assoc.value_kind == 'f')) {
+                  out += "0";
+                  return;
+            }
+            if (bt == "S") {
+                  append_quoted_string_(out, "");
+                  return;
+            }
+            unsigned width = width_ ? width_
+                  : (defn ? defn->property_vec4_width(pid) : 0);
+            if (width) {
+                  const bool is_signed = layout
+                        ? (layout->kind == VVP_CONTAINER_ASSOC
+                              ? layout->assoc.value_signed
+                              : layout->queue_element_signed)
+                        : false;
+                  vvp_vector4_t value(width,
+                                      two_state_ ? BIT4_0 : BIT4_X);
+                  append_vinterface_integral_(out, value, defn, pid, spec,
+                                              is_signed);
+                  return;
+            }
+            out += "null";
+      }
+
       void format_vinterface_fixed_(std::string&out, vvp_vinterface*vif,
                                     size_t pid,
                                     const std::vector<std::pair<int,int> >&dims,
@@ -3876,15 +3974,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                   }
                   vvp_vector4_t value;
                   dar->get_word((unsigned)elem, value);
-                  if (layout && layout->packed_leaf_width && spec) {
-                        out += vpip_format_packed_value(spec,
-                              std::move(value));
-                  } else {
-                        char buf[256];
-                        vpip_vec4_to_dec_str(value, buf, sizeof buf,
-                              layout && layout->queue_element_signed);
-                        out += buf;
-                  }
+                  append_vinterface_integral_(out, value, defn, pid, spec,
+                        layout && layout->queue_element_signed);
                   return true;
             }
             if (const vvp_assoc_base*assoc = container.peek<vvp_assoc_base>()) {
@@ -3921,15 +4012,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                                 spec);
                           break;
                     default:
-                          if (layout && layout->packed_leaf_width && spec)
-                                out += vpip_format_packed_value(spec,
-                                      std::move(value));
-                          else {
-                                char buf[256];
-                                vpip_vec4_to_dec_str(value, buf,
-                                      sizeof buf, value_signed);
-                                out += buf;
-                          }
+                          append_vinterface_integral_(out, value, defn, pid,
+                                spec, value_signed);
                           break;
                   }
                   return true;
@@ -3985,7 +4069,8 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
                               pid, elem, defn, layout,
                               defn->property_typespec(pid)))
                         return true;
-                  out = "null";
+                  format_vinterface_default_element_(out, defn, pid, layout,
+                        defn->property_typespec(pid));
                   return true;
             }
             size_t leaf = 0;
@@ -4042,6 +4127,8 @@ static std::string class_property_snapshot(vpiHandle obj)
       if (__vpiClassPropertyVecVar*prop =
             dynamic_cast<__vpiClassPropertyVecVar*>(obj)) {
             if (prop->has_index()) {
+                  std::string exact = prop->snapshot_bits();
+                  if (!exact.empty()) return exact;
                   std::string packed = prop->format_packed_p();
                   if (!packed.empty()) return packed;
             }
