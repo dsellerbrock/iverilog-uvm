@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **20 of 50 verified**.
+Progress: **21 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -28,6 +28,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 18 | #4617 | 86025aa2d | Quote reserved keyword string keys in %p | verified |
 | 19 | #4618 | 0ca950f8b | Print fixed string-array display elements as string data | verified |
 | 20 | #4619 | a309fa758 | Display fixed real-array elements as real values | verified |
+| 21 | #4620 | 4dc9cee9c | Support radix formats for real values | verified |
 
 ## Tested scope
 
@@ -66,6 +67,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4619 and paired 2017/2023 regression `issue4619_fixed_real_array_display` cover default and radix display of fixed `real` and `shortreal` array elements. Before the fix default `$display` rounded `1.5`, `-0.25`, and `2.5` to `2`, `0`, and `3`, and `$displayh`/`$displayb`/`$displayo` aborted on both editions with `sorry: Format 4 not implemented for getting real values.` and the `vpip_real_get_value` assertion; after the fix both editions print `1.50000`, `-0.250000`, `2.50000`, the same value for `$displayh`/`$displayb`/`$displayo` on both element kinds, and `'{1.5, -0.25}` for `%p` on the array. The root cause was the numeric fallback in `get_display()`'s `vpiMemoryWord` case for real-valued fixed-array words; it now detects `vpiObjTypeVal` `vpiRealVal` and uses the same real formatting as `vpiRealVar`. Local focused JSON passed 32/32 and legacy focused SV passed 30/30, including `issue4612`–`issue4619` and the existing display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51759970980` job `160012645264` passed for `a309fa758`.
 
+- New issue #4620 and paired 2017/2023 regression `issue4620_real_radix_format` cover explicit `%h`, `%b`, and `%o` on fixed `real`/`shortreal` array elements and `%o` on a plain `real` variable. Before the fix plain `%o` crashed with signal 11 (`vpi_callback: value format 2 not supported (fun_signal_real)`), and fixed real-array `%h`/`%b`/`%o` aborted on both editions with `sorry: Format 4/1/2 not implemented for getting real values.` and the `vpip_real_get_value` assertion; after the fix both editions print `2`, `2 fffffffffffffffe 3`, `10 1111111111111111111111111111111111111111111111111111111111111110 11`, and `2 1777777777777777777776 3` with exit 0. The root cause was missing binary/octal/hex conversion in `vpip_real_get_value()` used by fixed-array VPI reads and missing octal conversion in `real_signal_value()` for plain real variables; `vpip_real_get_value()` now supports `vpiBinStrVal`, `vpiOctStrVal`, and `vpiHexStrVal` with the same `vlg_round_to_u64` conversion, `real_signal_value()` supports octal, and `get_word_value()` routes real array words through `vpip_real_get_value()` for every format. Local focused JSON passed 34/34 and legacy focused SV passed 32/32, including `issue4612`–`issue4620` and the existing display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51763289574` job `160023289791` passed for `4dc9cee9c`.
+
 ## Skipped
 
 None yet.
@@ -92,3 +95,4 @@ Fixes #4616
 Fixes #4617
 Fixes #4618
 Fixes #4619
+Fixes #4620
