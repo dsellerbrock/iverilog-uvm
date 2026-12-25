@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **49 of 50 verified**.
+Progress: **50 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -57,6 +57,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 47 | #4639 | fb1c9fc36 | Keep automatic fixed-array arguments across recursive calls | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4639_recursive_auto_uarray_args` cover real, string, int, unpacked-struct and class-handle fixed array arguments at depths 0/1/2, copy mutation and caller preservation; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on batch head `b8d6ed609` (includes `fb1c9fc36`) |
 | 48 | #4641 | c57469af3 | Keep hidden array-copy loop counters static | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4641_recursive_uarray_args` cover void functions, tasks and class methods with int/real/string/class-handle/logic-8 array arguments, input/output/inout/ref/const-ref formals, depths 0/2, mutation and caller preservation; focused legacy 16/16 and JSON 16/16 pass; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on batch head `b8d6ed609` (includes `c57469af3`) |
 | 49 | #4640 | b8d6ed609 | Size %p decimal output and fix associative defaults | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4640_assoc_default_wide_p` cover module/class int/string-key defaults for negative, enum, packed struct, real, 1024-bit and nested values, 1024-bit queue/dynamic/associative entries, and empty/one-entry fixed arrays; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` green on fix commit |
+| 50 | #3748 | 7cf794a8c | Expose class member declarations through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3748_class_member_decls_2017`/`issue3748_class_member_decls_2023` cover unfixed class variable, event and event-array declarations with static, automatic, const, visibility, rand/randc, fixed/dynamic/queue/associative arrays and virtual interfaces, plus live instance access; baseline probe iterated 0 declarations for `vpiVariables`, `vpiNamedEvent` and `vpiNamedEventArray`; focused legacy VPI 10/10 and JSON 10/10 pass including #3745/#3746/#3747/#3750 neighbors; `ci/check-def-exports.py` passes (`834 exports match ivl_target.h`); Fast Linux run `51856189052` job `160320290130` green on fix commit `7cf794a8c` |
 
 ## Tested scope
 
@@ -132,6 +133,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New paired 2017/2023 legacy and JSON regressions `issue4640_assoc_default_wide_p` cover #4640 module and class int/string-key associative defaults for negative, enum, packed-struct, real, 1024-bit and nested container values, 1024-bit queue/dynamic/associative entries, and empty/one-entry fixed arrays; focused legacy 16/16 and JSON 16/16 pass including #4603/#4614/#4616 neighbors; the new test reproduced the stack-smashing abort and wrong default formatting before the fix; `ivl_target.h` unchanged; Fast Linux run `51851600058` job `160305522652` passed for `b8d6ed609`.
 
+- New paired 2017/2023 legacy VPI and JSON regressions `issue3748_class_member_decls_2017`/`issue3748_class_member_decls_2023` cover #3748 with class variable, event and event-array declarations exposed through `vpiVariables`, `vpiNamedEvent` and `vpiNamedEventArray` as unfixed declarations on the lexical class definition, including static, automatic, const, visibility, rand/randc, fixed/dynamic/queue/associative arrays and virtual interfaces, while live object access still reads and writes instance storage. Before the fix the probe iterated 0 declarations for all three selectors; after the fix focused legacy VPI passed 10/10 and JSON passed 10/10 including #3745/#3746/#3747/#3750 neighbors; `ci/check-def-exports.py` passed (`834 exports match ivl_target.h`); Fast Linux run `51856189052` job `160320290130` passed for `7cf794a8c`.
+
 ## Skipped
 
 None yet.
@@ -187,3 +190,4 @@ Fixes #780
 Fixes #4639
 Fixes #4641
 Fixes #4640
+Fixes #3748
