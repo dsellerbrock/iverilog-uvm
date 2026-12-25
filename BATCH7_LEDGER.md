@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **19 of 50 verified**.
+Progress: **20 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -27,6 +27,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 17 | #4616 | 901895ae6 | Store lazy empty containers in fixed-array slots | verified |
 | 18 | #4617 | 86025aa2d | Quote reserved keyword string keys in %p | verified |
 | 19 | #4618 | 0ca950f8b | Print fixed string-array display elements as string data | verified |
+| 20 | #4619 | a309fa758 | Display fixed real-array elements as real values | verified |
 
 ## Tested scope
 
@@ -63,6 +64,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4618 and paired 2017/2023 regression `issue4618_fixed_string_array_display` cover default `$display`/`$write` of a fixed string-array element. Before the fix both editions aborted with `sorry: Format 3 not implemented for getting string values.` and the `vpip_string_get_value` assertion on `$display(fa[0], x)`; after the fix both editions print `A=alpha %0d`, `alpha %0d200`, `beta|alpha %0d`, `'{"alpha %0d", "beta"}`, `"alpha %0d"`, and `beta` without error, while `%s`, `%p`, and string variables continue to work. The root cause was that `get_display()` in `vpi/sys_display.c` grouped `vpiMemoryWord` with numeric signals, so fixed string-array words went through `get_numeric()` with `vpiDecStrVal` instead of being handled as string values; the new `vpiMemoryWord` case checks `vpiObjTypeVal` and prints string data directly. Local focused JSON passed 30/30 and legacy focused SV passed 28/28, including `issue4612`–`issue4618`, `issue3910_assoc`, `issue3889`, `issue4359`, `issue4392`, `issue801_assoc_struct_p`, `sv_assoc_function_output`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display` neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51757239987` job `160003792662` passed for `0ca950f8b`.
 
+- New issue #4619 and paired 2017/2023 regression `issue4619_fixed_real_array_display` cover default and radix display of fixed `real` and `shortreal` array elements. Before the fix default `$display` rounded `1.5`, `-0.25`, and `2.5` to `2`, `0`, and `3`, and `$displayh`/`$displayb`/`$displayo` aborted on both editions with `sorry: Format 4 not implemented for getting real values.` and the `vpip_real_get_value` assertion; after the fix both editions print `1.50000`, `-0.250000`, `2.50000`, the same value for `$displayh`/`$displayb`/`$displayo` on both element kinds, and `'{1.5, -0.25}` for `%p` on the array. The root cause was the numeric fallback in `get_display()`'s `vpiMemoryWord` case for real-valued fixed-array words; it now detects `vpiObjTypeVal` `vpiRealVal` and uses the same real formatting as `vpiRealVar`. Local focused JSON passed 32/32 and legacy focused SV passed 30/30, including `issue4612`–`issue4619` and the existing display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51759970980` job `160012645264` passed for `a309fa758`.
+
 ## Skipped
 
 None yet.
@@ -88,3 +91,4 @@ Fixes #4615
 Fixes #4616
 Fixes #4617
 Fixes #4618
+Fixes #4619
