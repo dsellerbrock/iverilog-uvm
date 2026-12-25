@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **21 of 50 verified**.
+Progress: **22 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -29,6 +29,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 19 | #4618 | 0ca950f8b | Print fixed string-array display elements as string data | verified |
 | 20 | #4619 | a309fa758 | Display fixed real-array elements as real values | verified |
 | 21 | #4620 | 4dc9cee9c | Support radix formats for real values | verified |
+| 22 | #4621 | 9c861dba1 | Display fixed byte arrays as strings | verified |
 
 ## Tested scope
 
@@ -69,6 +70,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4620 and paired 2017/2023 regression `issue4620_real_radix_format` cover explicit `%h`, `%b`, and `%o` on fixed `real`/`shortreal` array elements and `%o` on a plain `real` variable. Before the fix plain `%o` crashed with signal 11 (`vpi_callback: value format 2 not supported (fun_signal_real)`), and fixed real-array `%h`/`%b`/`%o` aborted on both editions with `sorry: Format 4/1/2 not implemented for getting real values.` and the `vpip_real_get_value` assertion; after the fix both editions print `2`, `2 fffffffffffffffe 3`, `10 1111111111111111111111111111111111111111111111111111111111111110 11`, and `2 1777777777777777777776 3` with exit 0. The root cause was missing binary/octal/hex conversion in `vpip_real_get_value()` used by fixed-array VPI reads and missing octal conversion in `real_signal_value()` for plain real variables; `vpip_real_get_value()` now supports `vpiBinStrVal`, `vpiOctStrVal`, and `vpiHexStrVal` with the same `vlg_round_to_u64` conversion, `real_signal_value()` supports octal, and `get_word_value()` routes real array words through `vpip_real_get_value()` for every format. Local focused JSON passed 34/34 and legacy focused SV passed 32/32, including `issue4612`–`issue4620` and the existing display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51763289574` job `160023289791` passed for `4dc9cee9c`.
 
+- New issue #4621 and paired 2017/2023 regression `issue4621_byte_array_display` cover unformatted `$display`/`$write` of fixed one-dimensional 8-bit unpacked arrays in ascending and descending declared order. Before the fix both editions warned `unknown argument type (vpiMemory) given to $display`/`$write` and printed `<?>` plus `<?>|<?>`; after the fix both editions print `ABC`, `A=ABC`, `ABC|XY`, and `'{65, 66, 67}` with no warning. The root cause was that `get_display()` had no `vpiMemory` case and fell to the unknown-argument default while the `%s` path already converted 8-bit arrays; the conversion is now shared by a `format_byte_array()` helper used by both paths, with no change to non-byte arrays. Local focused JSON passed 73/73 and legacy focused SV passed 65/65, including `issue4612`–`issue4621`, byte-array string tests, `swrite`/`sformat` tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51766299060` job `160032943702` passed for `9c861dba1`.
+
 ## Skipped
 
 None yet.
@@ -96,3 +99,4 @@ Fixes #4617
 Fixes #4618
 Fixes #4619
 Fixes #4620
+Fixes #4621
