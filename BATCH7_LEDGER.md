@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **6 of 50 verified**.
+Progress: **7 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -14,6 +14,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 4 | #4603 | b4de6e322 | Compare monitor values and reject object-stack expressions | verified |
 | 5 | #4602 | a9997a5fe | Compare class monitor values and notify VPI property writes | verified |
 | 6 | #4605 | 8704c4842 | Skip old-container deep copy on container property assignment | verified |
+| 7 | #4606 | b2aae0f0a | Guard cyclic class formatting in %p recursion | verified |
 
 ## Tested scope
 
@@ -25,6 +26,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 - New paired 2017/2023 regressions `issue4602_monitor_xz`, `issue4602_nested_alias`, `issue4602_vpi_write`, `issue4602_automatic`, `issue4602_automatic_vif`, `issue4602_wide_index`, `issue4602_whole_array_display`, and `issue4602_queue_packed` cover the seven confirmed #4602 items and both suspected items. Pre-fix probes reproduced missed X/Z-only `$monitor` changes, missed nested alias and `$sscanf` writes, accepted automatic class/virtual-interface property handles, 32-bit truncation of a 64-bit dynamic-array index, whole fixed-array `%h` assertion/segfault including `$displayh`, the `&CPV`/`&APV` packed-typespec load errors for queue-of-packed-struct elements, stale `-0.0` reprints, and the `&APV` local queue load error. The new tests passed after the fix locally in both editions: JSON 16/16 new and 60/60 focused neighbors; legacy 16/16 new and 58/60 focused neighbors with only the two pre-existing `issue4604` path-prefix mismatches (`./ivltests/...` vs `ivltests/...`) untouched by this change. Also passed on Fast Linux run `51702893817` job `159828300601` for `a9997a5fe`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 - Follow-up repair `b981482e2` fixed the real `issue4604` legacy gold-path bug by adding `issue4604_display_monitor_types_legacy.gold` with the `./ivltests/...` `$finish` prefix used by the legacy runner; the JSON runner keeps the `ivltests/...` gold. Both focused JSON and legacy runs passed 2/2, and the wider legacy nearby run now passes 38/38 with no path-prefix failures.
 - New paired 2017/2023 `issue4605_queue_property_copy` regression covers #4605 with a calibrated CPU-time ratio of whole-queue property assignment against direct queue assignment (100,000 elements, 200 assignments per loop, three rounds). The rebuilt pre-fix vvp failed both JSON entries (`BENCH prop=0.741 local=0.925 ratio=0.802`, missing `BENCH PASS`); the fixed vvp passed both (`ratio=0.259` to `0.340`, limit `0.60`). Nearby JSON `issue4574`–`issue4576`, `issue4596`, `issue4559`, and `issue4600`–`issue4605` regressions passed 40/40; nearby legacy regressions passed 38/38. Also passed on Fast Linux run `51707385883` job `159843015960` for `8704c4842`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+
+- New paired 2017/2023 regressions `issue4606_cyclic_class_percent_p` cover cyclic class-handle `%p` formatting. The pre-fix `vvp` hung inside `format_p_value()` and was killed by a 3-second timeout with exit 137 and no output; the fixed build prints `self='{v:1, next:...}`, the two-node cycle, shared non-cyclic sibling handles, `$sformatf("%p", ...)`, and bounded array-of-self output. Both variants passed locally in the JSON focused suite (32/32) and legacy focused suite (30/30), and passed on Fast Linux run `51711908281` job `159857814986` for `b2aae0f0a`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
 ## Skipped
 
@@ -38,3 +41,4 @@ Fixes #4601
 Fixes #4603
 Fixes #4602
 Fixes #4605
+Fixes #4606
