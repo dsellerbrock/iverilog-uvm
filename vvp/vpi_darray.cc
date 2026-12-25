@@ -943,6 +943,76 @@ extern "C" int vpip_assoc_string_index(vpiHandle array)
       return 1;
 }
 
+static void append_assoc_default_quoted_(std::string&out,
+					 const std::string&value)
+{
+      out += '"';
+      for (unsigned char ch : value) {
+	    if (ch == '"' || ch == '\\') out += '\\';
+	    if (ch >= 32 && ch <= 126) {
+		  out += static_cast<char>(ch);
+	    } else {
+		  char escaped[5];
+		  snprintf(escaped, sizeof escaped, "\\%03o",
+			   static_cast<unsigned>(ch));
+		  out += escaped;
+	    }
+      }
+      out += '"';
+}
+
+extern "C" const char* vpip_assoc_default_p(vpiHandle array)
+{
+      __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);
+      if (!obj || obj->vpi_get(vpiArrayType) != vpiAssocArray)
+	    return nullptr;
+      vvp_fun_signal_object*fun =
+		dynamic_cast<vvp_fun_signal_object*>(obj->get_net()->fun);
+      if (!fun) return nullptr;
+      vvp_object_t objval = fun->get_object();
+      const vvp_assoc_base*assoc = objval.peek<vvp_assoc_base>();
+      if (!assoc) return nullptr;
+      vvp_vector4_t vec;
+      vvp_object_t object;
+      double real = 0;
+      std::string text;
+      int kind = assoc->peek_default(vec, real, text, object);
+      if (kind < 0) return nullptr;
+      const vvp_container_layout_s*layout = obj->container_layout();
+      const vvp_container_layout_s*value_layout = layout
+	    ? layout->element.get() : nullptr;
+      const bool value_signed = layout ? layout->assoc.value_signed : false;
+      vpiHandle leaf = obj->element_typespec;
+      std::string out;
+      switch (kind) {
+	case 1: {
+	      char buf[64];
+	      snprintf(buf, sizeof buf, "%g", real);
+	      out += buf;
+	      break;
+	}
+	case 2:
+	  append_assoc_default_quoted_(out, text);
+	  break;
+	case 3:
+	  out += vvp_format_cobject_p(object, 1, value_signed, value_layout,
+				      leaf);
+	  break;
+	default:
+	  if (leaf && layout && layout->packed_leaf_width)
+		out += vpip_format_packed_value(leaf, std::move(vec));
+	  else {
+		char buf[256];
+		vpip_vec4_to_dec_str(vec, buf, sizeof buf, value_signed);
+		out += buf;
+	  }
+	  break;
+      }
+      char*rbuf = (char*)need_result_buf(out.size()+1, RBUF_VAL);
+      strcpy(rbuf, out.c_str());
+      return rbuf;
+}
+
 extern "C" vpiHandle vpip_assoc_readmem_typespec(vpiHandle array)
 {
       __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);

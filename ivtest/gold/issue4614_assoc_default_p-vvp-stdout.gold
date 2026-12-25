@@ -1,0 +1,10 @@
+AI0 '{default:7}
+AS0 '{default:9}
+A00 '{default:42}
+AI1 '{3:4, default:7}
+AS1 '{k:5, default:9}
+H '{ai:'{default:7}, as:'{default:9}, ss:'{default:"z\"q"}}
+HAI '{default:7}
+HAS '{default:9}
+HSS '{default:"z\"q"}
+DONE

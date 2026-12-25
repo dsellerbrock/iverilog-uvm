@@ -528,6 +528,16 @@ static char* format_p_value_depth(vpiHandle item, int depth,
         index += step;
       }
     }
+    if (is_assoc) {
+      const char *def = vpip_assoc_default_p(item);
+      if (def) {
+        size_t dlen = strlen(def) + 8 /* "default:" */;
+        acc = realloc(acc, used + (first ? 0 : 2) + dlen + 2);
+        if (!first) { strcpy(acc + used, ", "); used += 2; }
+        used += (size_t)sprintf(acc + used, "default:%s", def);
+        first = 0;
+      }
+    }
     /* Ensure room for the closing brace and NUL — for an empty container no
        in-loop realloc ran, so acc is still just the "'{" from strdup. */
     acc = realloc(acc, used + 2);

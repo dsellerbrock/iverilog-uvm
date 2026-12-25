@@ -300,6 +300,41 @@ static std::string format_packed_assoc_(const vvp_assoc_base&assoc,
 		  break;
 	    }
       }
+      vvp_vector4_t def_value;
+      vvp_object_t def_object;
+      double def_real = 0;
+      std::string def_text;
+      int def_kind = assoc.peek_default(def_value, def_real, def_text,
+					def_object);
+      if (def_kind >= 0) {
+	    if (count) out += ", ";
+	    out += "default:";
+	    switch (def_kind) {
+		case 1: {
+		  char buf[64];
+		  snprintf(buf, sizeof buf, "%g", def_real);
+		  out += buf;
+		  break;
+		}
+		case 2:
+		  append_quoted_string_(out, def_text);
+		  break;
+		case 3:
+		  out += vvp_format_cobject_p(def_object, depth + 1, value_signed,
+					      value_layout, leaf);
+		  break;
+		default:
+		  if (leaf)
+			out += vpip_format_packed_value(leaf, std::move(def_value));
+		  else {
+			char buf[256];
+			vpip_vec4_to_dec_str(def_value, buf, sizeof buf,
+					      value_signed);
+			out += buf;
+		  }
+		  break;
+	    }
+      }
       out += '}';
       return out;
 }

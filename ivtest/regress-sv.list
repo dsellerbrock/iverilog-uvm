@@ -7841,3 +7841,5 @@ issue4612_p_string_escaping_2017 normal,-g2017,-s,issue4612_p_string_escaping iv
 issue4612_p_string_escaping_2023 normal,-g2023,-s,issue4612_p_string_escaping ivltests gold=issue4612_p_string_escaping-vvp-stdout.gold
 issue4613_assoc_string_key_p_2017 normal,-g2017,-s,issue4613_assoc_string_key_p ivltests gold=issue4613_assoc_string_key_p-vvp-stdout.gold
 issue4613_assoc_string_key_p_2023 normal,-g2023,-s,issue4613_assoc_string_key_p ivltests gold=issue4613_assoc_string_key_p-vvp-stdout.gold
+issue4614_assoc_default_p_2017 normal,-g2017,-s,issue4614_assoc_default_p ivltests gold=issue4614_assoc_default_p-vvp-stdout.gold
+issue4614_assoc_default_p_2023 normal,-g2023,-s,issue4614_assoc_default_p ivltests gold=issue4614_assoc_default_p-vvp-stdout.gold
