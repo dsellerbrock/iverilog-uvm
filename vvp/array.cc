@@ -925,6 +925,13 @@ void __vpiArray::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
               vp->format = vpiIntVal;
       }
 
+      if (vpi_array_is_real(this)) {
+          double d;
+          vals->get_word(index, d);
+          vpip_real_get_value(d, vp);
+          return;
+      }
+
       if(vals4) {
           vpip_vec4_get_value(get_word(index),
                               vals4->width(), signed_flag, vp);

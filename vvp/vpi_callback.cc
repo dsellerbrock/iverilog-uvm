@@ -2015,6 +2015,11 @@ static void real_signal_value(struct t_vpi_value*vp, double rval)
 	    vp->value.str = rbuf;
 	    break;
 
+	  case vpiOctStrVal:
+	    snprintf(rbuf, RBUF_SIZE, "%" PRIo64, vlg_round_to_u64(rval));
+	    vp->value.str = rbuf;
+	    break;
+
 	  case vpiBinStrVal: {
 		uint64_t val = vlg_round_to_u64(rval);
 		unsigned len = 0;

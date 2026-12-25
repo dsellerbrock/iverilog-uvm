@@ -1301,6 +1301,42 @@ void vpip_real_get_value(double real, s_vpi_value*vp)
 	    vpip_vec4_to_dec_str(vvp_vector4_t(1024, real), rbuf, 1025, true);
 	    vp->value.str = rbuf;
 	    break;
+
+	  case vpiBinStrVal: {
+	    uint64_t val = vlg_round_to_u64(real);
+	    unsigned len = 0;
+
+	    while (val > 0) {
+		  len += 1;
+		  val /= 2;
+	    }
+
+	    val = vlg_round_to_u64(real);
+	    rbuf = static_cast<char *>(need_result_buf(len + 2, RBUF_VAL));
+	    for (unsigned idx = 0 ;  idx < len ;  idx += 1) {
+		  rbuf[len-idx-1] = (val & 1)? '1' : '0';
+		  val /= 2;
+	    }
+	    rbuf[len] = 0;
+	    if (len == 0) {
+		  rbuf[0] = '0';
+		  rbuf[1] = 0;
+	    }
+	    vp->value.str = rbuf;
+	    break;
+	  }
+
+	  case vpiOctStrVal:
+	    rbuf = static_cast<char *>(need_result_buf(23, RBUF_VAL));
+	    snprintf(rbuf, 23, "%" PRIo64, vlg_round_to_u64(real));
+	    vp->value.str = rbuf;
+	    break;
+
+	  case vpiHexStrVal:
+	    rbuf = static_cast<char *>(need_result_buf(17, RBUF_VAL));
+	    snprintf(rbuf, 17, "%" PRIx64, vlg_round_to_u64(real));
+	    vp->value.str = rbuf;
+	    break;
       }
 }
 
