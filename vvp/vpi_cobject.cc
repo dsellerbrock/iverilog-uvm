@@ -791,6 +791,12 @@ void __vpiCobjectVar::vpi_get_value(p_vpi_value val)
 	    val->value.real = obj.test_nil() ? 0.0 : 1.0;
 	    break;
 
+	case vpiStrengthVal:
+	    /* A class handle has no strength; suppress the format so callers
+	       such as $display warn without a vvp error on stderr. */
+	    val->format = vpiSuppressVal;
+	    break;
+
 	default:
 	    fprintf(stderr, "vvp error: format %d not supported "
 	                    "by vpiClassVar\n", (int)val->format);

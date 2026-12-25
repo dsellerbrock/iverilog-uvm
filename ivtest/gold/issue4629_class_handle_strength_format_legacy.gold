@@ -1,0 +1,8 @@
+WARNING: ./ivltests/issue4629_class_handle_strength_format.sv:17: incompatible value for $display<%v>.
+var=[<%v>]
+WARNING: ./ivltests/issue4629_class_handle_strength_format.sv:18: incompatible value for $display<%v>.
+unset=[<%v>]
+WARNING: ./ivltests/issue4629_class_handle_strength_format.sv:19: incompatible value for $display<%v>.
+static=[<%v>]
+WARNING: ./ivltests/issue4629_class_handle_strength_format.sv:20: incompatible value for $write<%v>.
+[<%v>]
