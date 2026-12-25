@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **14 of 50 verified**.
+Progress: **15 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -22,6 +22,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 12 | #4611 | f2c40c401 | Stop %p recursion when a cyclic class is reached through a container | verified |
 | 13 | #4612 | 734edbd34 | Escape strings in all %p formatting paths | verified |
 | 14 | #4613 | 50f6359c3 | Quote and escape string keys in top-level associative %p | verified |
+| 15 | #4614 | 823614298 | Include explicit defaults in associative array %p output | verified |
 
 ## Tested scope
 
@@ -48,6 +49,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4613 and paired 2017/2023 regression `issue4613_assoc_string_key_p` cover quoting and escaping string keys in top-level associative-array `%p` output. Before the fix, top-level `string a[string]` printed raw keys such as `A '{:"empty", 123:"num", a b:"w", k"1:"v", simple:"x"}` while class-member associative arrays already escaped them; after the fix non-identifier string keys are quoted and escaped, simple identifier keys remain bare, and integral keys stay bare (`A '{"":"empty", "123":"num", "a b":"w", "k\"1":"v", simple:"x"}`, `AI '{"a b":2, "k\"1":1, simple:3}`, `AN '{2:4}`, `NEG '{-3:5}`). The root cause was the associative-key copy in the array branch of `format_p_value_depth()` in `vpi/sys_display.c`; it now asks a new VVP runtime helper `vpip_assoc_string_index()` whether the associative index type is string and applies the same bare-key/escaped-quote rules as class-member formatting. The helper was exported in `vvp/vvp.def` by follow-up commit `36002d75d` after the Windows export-list check failed on `50f6359c3`. Local focused JSON run had the new paired tests pass and 4 pre-existing failures (`issue3888_fixed_array_map_p_2017/2023` and `issue4514_p_assoc_signed_keys_nested_2017/2023`) that fail identically with the pre-change runtime; legacy focused SV had the same 4 pre-existing failures, and the new tests passed 64-test run with 60 passed. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 47 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51738262318` job `159942912604` passed for `36002d75d`. `ivl_target.h` did not change.
 
+- New issue #4614 and paired 2017/2023 regression `issue4614_assoc_default_p` cover explicit associative-array default values in `%p`. Before the fix both editions printed `AI0 '{}`, `AS0 '{}`, `A00 '{}`, `AI1 '{3:4}`, `AS1 '{k:5}`, `H '{ai:'{default:7}, as:'{}, ss:'{}}`, `HAS '{}`, and `HSS '{}` even though reads of missing keys returned the stored defaults; after the fix they print `AI0 '{default:7}`, `AS0 '{default:9}`, `A00 '{default:42}`, `AI1 '{3:4, default:7}`, `AS1 '{k:5, default:9}`, `H '{ai:'{default:7}, as:'{default:9}, ss:'{default:"z\"q"}}`, `HAS '{default:9}`, and `HSS '{default:"z\"q"}`. The root cause was that the string-keyed associative renderer `format_packed_assoc_()` in `vvp/vpi_cobject.cc` never appended `peek_default()`, and the top-level array renderer in `vpi/sys_display.c` had no VVP default query; a new exported helper `vpip_assoc_default_p()` in `vvp/vpi_darray.cc` formats the stored default for top-level arrays, and the class string-key path now appends explicit defaults after its entries. Local focused JSON passed 18/18 and legacy focused SV passed 14/14, including `issue2591`, `issue3784`, `issue3889`, `issue4612`, `issue4613`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) after adding the helper to `vvp/vvp.def`; Fast Linux run `51741446371` job `159953065539` passed for `823614298`. `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -68,3 +71,4 @@ Fixes #4610
 Fixes #4611
 Fixes #4612
 Fixes #4613
+Fixes #4614
