@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **42 of 50 verified**.
+Progress: **43 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -50,6 +50,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 40 | #3069 | 3d6370594 | Evaluate module instance attributes after defparams | verified; new paired -g2017/-g2023 VPI legacy and JSON regressions cover module definition/instantiation attributes, defparam-resolved values, duplicate names with distinct origins, instance arrays and source locations; baseline exposed shared attribute value 1 instead of 17; focused legacy VPI 5/5 and JSON 10/10 pass; `ci/check-def-exports.py` passes with `ivl_target.h` unchanged; Fast Linux run `51818831792` job `160200756083` green on fix commit |
 | 41 | #3836 | 0abb329b0 | Preserve storage across disjoint continuous updates | verified; new paired -g2017/-g2023 legacy and JSON regressions cover mixed continuous/procedural storage on coerced variables, packed observations, force and delayed updates; baseline exposed `m[0]=zz01` instead of `xx01`; focused legacy 9/9 and JSON 8/8 pass with uwire neighbors; `ci/check-def-exports.py` passes (`830 exports match ivl_target.h`); Fast Linux run `51823197682` job `160214705267` green on fix commit |
 | 42 | #3831 | 71292cf79 | Diagnose solve-before cycles and omit cyclic edges in compatibility mode | verified; new paired -g2017/-g2023 strict and compatibility regressions cover dynamic-element cycles, inherited and overridden solve-before cycles, restored empty named overrides, packed-struct members and compatibility-mode distribution constraints; baseline strict tests compiled without a cycle diagnostic and compatibility tests failed with a cyclic solve-before sampling error; focused legacy 11/11 and JSON 14/14 pass, plus #4186 paired tests 2/2 in both runners; `ivl_target.h` unchanged; Fast Linux run `51826707270` job `160225864783` green on fix commit |
+| 43 | #3894 | 5064c5f4f | Evaluate a conditional match subject once | verified; new paired -g2017/-g2023 legacy and JSON regressions cover expression-subject conditional matches with side-effecting function calls, guards, nested/right-associative conditionals, if predicates, recursive captures, packed/four-state/string/array bindings and fixed unpacked array result diagnostics; baseline match_subject failed with a syntax error at the ternary inside an if predicate; after the fix focused legacy 4/4 and JSON 4/4 pass, plus nearby #3477/#3478/#4333/#4334 legacy 18/18 and JSON 22/22 pass; `ivl_target.h` unchanged; Fast Linux run `51833679288` job `160248097623` green on fix commit |
 
 ## Tested scope
 
@@ -163,3 +164,4 @@ Fixes #4638
 Fixes #3069
 Fixes #3836
 Fixes #3831
+Fixes #3894
