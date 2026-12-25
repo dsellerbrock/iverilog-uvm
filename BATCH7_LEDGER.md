@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **10 of 50 verified**.
+Progress: **11 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -18,6 +18,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 8 | #4607 | 933130e58 | Expose non-static fixed class arrays and indexed paths through VPI | verified |
 | 9 | #4608 | f4e46a969 | Operate on live virtual-interface containers | verified |
 | 10 | #4609 | 6a154f38c | Restore vif member monitor callbacks and reject unpacked display values | verified |
+| 11 | #4610 | f6f340f73 | Keep queue and associative containers when storing null into an element | verified |
 
 ## Tested scope
 
@@ -36,6 +37,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New paired 2017/2023 regression `issue4609_monitor_display_vif` covers #4609. Before the fix, the JSON run failed both modes: whole virtual-interface array `%p` printed `'{null, null}`, unformatted unpacked struct/union `$display` printed values with no warning instead of the warning and `<?>`, `$monitor` of a class-held virtual-interface real member and of dynamic/queue/string/real members missed later changes, and queue-of-virtual-interface `%p` monitor missed swaps between distinct instances. After the fix, all four confirmed items and the suspected queue `%p` item pass in both editions, including `$monitor(c.v.r)`, dynamic-array/queue/associative-array element monitors, unpacked struct/union warning plus `<?>`, whole fixed/dynamic/queue virtual-interface array `%p` rendering as `'<object>`, and identity-aware `%p` monitoring of a queue-of-virtual-interface element. Local focused JSON `issue460*` passed 38/38, legacy focused SV passed 34/34, and nearby VPI legacy passed 32/32; Fast Linux run `51723789729` job `159896483864` passed for `6a154f38c`. Also strengthened `issue4604_display_monitor_types` so enum, time, packed struct net and packed array each change in separate time steps, and extended `issue4600_virtual_interface_monitor_cancel` with real, string and array members. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
+- New issue #4610 and paired 2017/2023 regression `issue4610_null_element_assignment` cover storing `null` into one element of a queue or associative array of handles. Before the fix, the pre-fix compiler generated `%store/obj` for the whole container and the regression printed `VQ 0 1 0`, `AA 0 1 0`, `CQ 0 1 0` with missing-entry warnings; after the fix it prints `VQ 2 1 22`, `AA 2 1 32`, `CQ 2 1 32`, keeps `WH 0` for whole-container null assignment, and prints `PASSED`. The root cause was the `IVL_EX_NULL` whole-container branch in `tgt-vvp/stmt_assign.c:show_stmt_assign_sig_queue` taking precedence over `ivl_lval_idx(lval)`; it now applies only when there is no indexed or nested l-value. Local nearby JSON passed 60/60 and legacy SV passed 76/76; Fast Linux run `51727000192` job `159906883936` passed for `f6f340f73`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -52,3 +55,4 @@ Fixes #4606
 Fixes #4607
 Fixes #4608
 Fixes #4609
+Fixes #4610
