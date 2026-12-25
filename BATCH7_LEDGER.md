@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **15 of 50 verified**.
+Progress: **16 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -23,6 +23,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 13 | #4612 | 734edbd34 | Escape strings in all %p formatting paths | verified |
 | 14 | #4613 | 50f6359c3 | Quote and escape string keys in top-level associative %p | verified |
 | 15 | #4614 | 823614298 | Include explicit defaults in associative array %p output | verified |
+| 16 | #4615 | bbd212c2c | Quote the associative string key "default" in %p | verified |
 
 ## Tested scope
 
@@ -51,6 +52,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4614 and paired 2017/2023 regression `issue4614_assoc_default_p` cover explicit associative-array default values in `%p`. Before the fix both editions printed `AI0 '{}`, `AS0 '{}`, `A00 '{}`, `AI1 '{3:4}`, `AS1 '{k:5}`, `H '{ai:'{default:7}, as:'{}, ss:'{}}`, `HAS '{}`, and `HSS '{}` even though reads of missing keys returned the stored defaults; after the fix they print `AI0 '{default:7}`, `AS0 '{default:9}`, `A00 '{default:42}`, `AI1 '{3:4, default:7}`, `AS1 '{k:5, default:9}`, `H '{ai:'{default:7}, as:'{default:9}, ss:'{default:"z\"q"}}`, `HAS '{default:9}`, and `HSS '{default:"z\"q"}`. The root cause was that the string-keyed associative renderer `format_packed_assoc_()` in `vvp/vpi_cobject.cc` never appended `peek_default()`, and the top-level array renderer in `vpi/sys_display.c` had no VVP default query; a new exported helper `vpip_assoc_default_p()` in `vvp/vpi_darray.cc` formats the stored default for top-level arrays, and the class string-key path now appends explicit defaults after its entries. Local focused JSON passed 18/18 and legacy focused SV passed 14/14, including `issue2591`, `issue3784`, `issue3889`, `issue4612`, `issue4613`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) after adding the helper to `vvp/vvp.def`; Fast Linux run `51741446371` job `159953065539` passed for `823614298`. `ivl_target.h` did not change.
 
+- New issue #4615 and paired 2017/2023 regression `issue4615_assoc_default_key_p` cover quoting the associative string key `"default"` in `%p`. Before the fix both editions printed duplicate default labels such as `M '{default:1, simple:2, default:7}`, `CM '{default:3, simple:4, default:9}`, and `C '{m:'{default:3, simple:4, default:9}}` for a map that has both a `"default"` entry and an explicit default; after the fix the entry key is quoted and stays distinct (`M '{"default":1, simple:2, default:7}`, `SM '{1:'{"default":8, simple:9}}`, `X '{"a b":3, "default":4}`, `CM '{"default":3, simple:4, default:9}`, and `C '{m:'{"default":3, simple:4, default:9}}`), while simple keys remain bare. The root cause was that the string-key bare-identifier checks in `vpi/sys_display.c` and `vvp/vpi_cobject.cc` accepted the reserved assignment-pattern label `default`; both now force quoting for that key. Local focused JSON passed 20/20 and legacy focused SV passed 16/16, including `issue2591`, `issue3784`, `issue3889`, `issue4612`, `issue4613`, `issue4614`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51745649774` job `159966571067` passed for `bbd212c2c`. `ivl_target.h` and exported symbols did not change.
+
 ## Skipped
 
 None yet.
@@ -72,3 +75,4 @@ Fixes #4611
 Fixes #4612
 Fixes #4613
 Fixes #4614
+Fixes #4615
