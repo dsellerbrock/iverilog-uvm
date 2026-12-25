@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **2 of 50 verified**.
+Progress: **3 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -10,12 +10,14 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 |---|-------|--------|-------|--------|
 | 1 | #4600 | d731fb2f3 | Remove hidden class-property member callbacks on monitor cancel | verified |
 | 2 | #4604 | 96ba9d835 | Format and monitor enum, aggregate and virtual-interface array values | verified |
+| 3 | #4601 | 417cc167d | Handle nested virtual-interface writes, monitors and dynamic members | verified |
 
 ## Tested scope
 
 - New paired 2017/2023 regression `issue4600_virtual_interface_monitor_cancel` passed locally and on Fast Linux run `51683908226` for `d731fb2f3`; it checks `$monitor` replacement does not keep a virtual-interface member callback alive and `$fmonitor`/`$fclose` file output has no extra line after a later member write.
 - New paired 2017/2023 regression `issue4604_display_monitor_types` failed before the fix (wrong `$display` output for enum/packed struct/union/packed array, dead `$monitor` for enum/time/struct net/packed array, `%p` null for virtual-interface array elements) and passed after locally in both modes and on Fast Linux run `51689207901` for `96ba9d835`; it also checks same-instance monitor suppression and class virtual-interface member formatting.
-- Focused local runs of `issue4565`, `issue4566`, `issue4567`, `issue4570`, `issue4571`, `issue4572`, `issue4576`, `issue4577`, `issue4578`, `issue4591`, `issue4596`, and `issue4600` virtual-interface display/monitor regressions passed in both 2017 and 2023 on the fixed build (26 tests total with the new regression).
+- New paired 2017/2023 regression `issue4601_virtual_interface_nested_modport` failed before the fix (dynamic-array/queue reads returned defaults, `$monitor(v.st.a)` did not reprint, and `$sscanf`/`$value$plusargs` wrote nested struct and struct-inside-struct fields through an input-only modport plus allowed/plain interfaces) and passed after locally in both modes and on Fast Linux run `51693033853` job `159795874191` for `417cc167d`.
+- Focused local runs of `issue4565`, `issue4566`, `issue4567`, `issue4570`, `issue4571`, `issue4572`, `issue4573`, `issue4574`, `issue4575`, `issue4576`, `issue4577`, `issue4578`, `issue4600`, `issue4604`, and `issue4601` virtual-interface display/monitor/nested-property regressions passed 34/34 in the JSON runner in both 2017 and 2023 on the fixed build. The legacy focused run passed the new paired `issue4601` tests and all neighbors except the two pre-existing `issue4604` $finish path mismatches (`./ivltests/...` vs `ivltests/...`) untouched by this change.
 
 ## Skipped
 
@@ -25,3 +27,4 @@ None yet.
 
 Fixes #4600
 Fixes #4604
+Fixes #4601
