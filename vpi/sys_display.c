@@ -1647,6 +1647,27 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
           memcpy(rtn+size-1, cresult, width);
           break;
         }
+	/* A fixed array of real or shortreal elements also uses vpiMemoryWord.
+	   The default display formats do not apply to a real value; print it
+	   the same way as a real variable. */
+        if (value.format == vpiRealVal) {
+#if !defined(__GNUC__)
+		if (compatible_flag)
+			sprintf(buf, "%g", value.value.real);
+		else {
+			if (value.value.real == 0.0 || value.value.real == -0.0)
+				sprintf(buf, "%.05f", value.value.real);
+			else
+				sprintf(buf, "%#g", value.value.real);
+		}
+#else
+          sprintf(buf, compatible_flag ? "%g" : "%#g", value.value.real);
+#endif
+          width = strlen(buf);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, buf, width);
+          break;
+        }
         width = get_numeric(&result, info, item);
         rtn = realloc(rtn, (size+width)*sizeof(char));
         memcpy(rtn+size-1, result, width);
