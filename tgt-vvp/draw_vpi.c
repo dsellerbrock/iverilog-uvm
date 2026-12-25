@@ -275,6 +275,83 @@ struct lazy_expr_select_ {
       long left, right;
 };
 
+struct lazy_packed_select_ {
+      ivl_signal_t sig;
+      int inside_row;
+      long left, right;
+      unsigned nindices;
+      long indices[32];
+};
+
+/* A constant select of a multidimensional packed signal.  Translate the
+   canonical LSB-first offset through the declared ranges.  A slice inside
+   one rightmost row keeps its declared row prefix and bounds; any other
+   slice is a select of the one-dimensional concatenation of the actual. */
+static int lazy_packed_select_(ivl_expr_t expr,
+			       struct lazy_packed_select_*sel)
+{
+      ivl_expr_t base = ivl_expr_oper1(expr);
+      ivl_expr_t off = ivl_expr_oper2(expr);
+      unsigned wid = ivl_expr_width(expr);
+      long first;
+      unsigned dims;
+      unsigned long total, prod = 1, leaf, row_size;
+      long msb[32], lsb[32];
+      unsigned long counts[32];
+
+      if (!base || ivl_expr_type(base) != IVL_EX_SIGNAL || !off || !wid
+	  || !number_is_immediate(off, 32, 0) || number_is_unknown(off)
+	  || ivl_expr_oper1(base))
+	    return 0;
+      sel->sig = ivl_expr_signal(base);
+      if (ivl_signal_dimensions(sel->sig) != 0) return 0;
+      dims = ivl_signal_packed_dimensions(sel->sig);
+      if (dims < 2 || dims > 32) return 0;
+      first = get_number_immediate(off);
+      total = ivl_signal_width(sel->sig);
+      if (first < 0 || (unsigned long)first >= total
+	  || wid > total - (unsigned long)first)
+	    return 0;
+      for (unsigned d = 0; d < dims; d += 1) {
+	    long diff;
+	    msb[d] = ivl_signal_packed_msb(sel->sig, d);
+	    lsb[d] = ivl_signal_packed_lsb(sel->sig, d);
+	    diff = msb[d] >= lsb[d] ? msb[d] - lsb[d] : lsb[d] - msb[d];
+	    counts[d] = (unsigned long)diff + 1;
+	    if (prod > total / counts[d]) return 0;
+	    prod *= counts[d];
+      }
+      if (!prod || total % prod) return 0;
+      leaf = total / prod;
+      row_size = counts[dims - 1] * leaf;
+      if (leaf == 1 && row_size && wid <= row_size
+	  && first / (long)row_size
+	       == (first + (long)wid - 1) / (long)row_size) {
+	    unsigned long row_flat = (unsigned long)first / row_size;
+	    unsigned long local_first = (unsigned long)first % row_size;
+	    long lm = msb[dims - 1], ll = lsb[dims - 1];
+	    long rights = lm >= ll ? ll + (long)local_first
+		  : ll - (long)local_first;
+	    sel->inside_row = 1;
+	    sel->nindices = dims - 1;
+	    for (int d = (int)dims - 2; d >= 0; d -= 1) {
+		  unsigned long k = row_flat % counts[d];
+		  row_flat /= counts[d];
+		  sel->indices[d] = msb[d] >= lsb[d]
+			? lsb[d] + (long)k : lsb[d] - (long)k;
+	    }
+	    sel->right = rights;
+	    sel->left = lm >= ll ? rights + (long)wid - 1
+		  : rights - (long)wid + 1;
+	    return 1;
+      }
+      sel->inside_row = 0;
+      sel->nindices = 0;
+      sel->left = first + (long)wid - 1;
+      sel->right = first;
+      return 1;
+}
+
 /* Convert a canonical packed offset to the parent's declared range. */
 static int lazy_select_(ivl_expr_t expr, enum lazy_expr_mode_ mode,
 			struct lazy_select_*sel)
@@ -498,14 +575,40 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 		  free(s.buf);
 		  return 100;
 	    }
-	    if (lazy_select_(expr, mode, &sel)) {
-	  if (!lazy_decompile_(sel.base, t, mode)) return 0;
-	  if (wid == 1)
-		snprintf(buf, sizeof buf, "[%ld]", sel.right);
-	  else
-		snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
-	  lazy_puts_(t, buf);
-	  return 100;
+	        if (lazy_select_(expr, mode, &sel)) {
+  if (!lazy_decompile_(sel.base, t, mode)) return 0;
+  if (wid == 1)
+	snprintf(buf, sizeof buf, "[%ld]", sel.right);
+  else
+	snprintf(buf, sizeof buf, "[%ld:%ld]", sel.left, sel.right);
+  lazy_puts_(t, buf);
+  return 100;
+    }
+    struct lazy_packed_select_ psel;
+    if (lazy_packed_select_(expr, &psel)) {
+  struct lazy_text_ b = {0, 0, 0};
+  if (!lazy_decompile_(ivl_expr_oper1(expr), &b, mode) || !b.buf) {
+	free(b.buf);
+	return 0;
+  }
+  if (psel.inside_row) {
+	lazy_puts_(t, b.buf);
+	for (unsigned i = 0; i < psel.nindices; i += 1) {
+	      snprintf(buf, sizeof buf, "[%ld]", psel.indices[i]);
+	      lazy_puts_(t, buf);
+	}
+  } else {
+	lazy_puts_(t, "{");
+	lazy_puts_(t, b.buf);
+	lazy_puts_(t, "}");
+  }
+  if (wid == 1)
+	snprintf(buf, sizeof buf, "[%ld]", psel.left);
+  else
+	snprintf(buf, sizeof buf, "[%ld:%ld]", psel.left, psel.right);
+  lazy_puts_(t, buf);
+  free(b.buf);
+  return 100;
     }
     struct lazy_expr_select_ esel;
     if (lazy_expr_select_(expr, &esel)) {
@@ -764,7 +867,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 			  || ivl_expr_value(expr) == IVL_VT_QUEUE))
 	    kind = 'o';
       char**ops = calloc(node_type == IVL_EX_CONCAT
-			 ? ivl_expr_parms(node) + 1 : 3, sizeof(char*));
+			 ? ivl_expr_parms(node) + 1 : 64, sizeof(char*));
       unsigned nops = 0, idx;
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
@@ -924,8 +1027,61 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  }
 		  break;
 	    }
-	    struct lazy_select_ sel;
+	    struct lazy_packed_select_ psel;
 	    unsigned wid = ivl_expr_width(node);
+	    if (lazy_packed_select_(node, &psel)) {
+		  char*base_arg = lazy_signal_arg_(ivl_expr_oper1(node), mode);
+		  if (base_arg && psel.inside_row) {
+			type = wid == 1 ? LAZY_vpiBitSelect : LAZY_vpiPartSelect;
+			ops[nops++] = base_arg;
+			if (wid == 1) {
+			      ops[nops++] = lazy_int_const_(psel.left);
+			} else {
+			      ops[nops++] = lazy_int_const_(psel.left);
+			      ops[nops++] = lazy_int_const_(psel.right);
+			}
+			for (unsigned i = 0; i < psel.nindices; i += 1)
+			      ops[nops++] = lazy_int_const_(psel.indices[i]);
+			break;
+		  }
+		  if (base_arg) {
+			struct lazy_text_ b = {0, 0, 0}, ct = {0, 0, 0};
+			char kind_inner = lazy_value_kind_(ivl_expr_oper1(node));
+			if (kind_inner
+			    && lazy_decompile_(ivl_expr_oper1(node), &b, mode)
+			    && b.buf) {
+			      char*inner_ops[1] = { base_arg };
+			      char*concat_label;
+			      lazy_puts_(&ct, "{");
+			      lazy_puts_(&ct, b.buf);
+			      lazy_puts_(&ct, "}");
+			      concat_label = draw_lazy_expr_record_(
+				ivl_expr_oper1(node), ivl_expr_oper1(node),
+				LAZY_vpiOperation, 33,
+				(unsigned)ivl_signal_width(psel.sig), kind_inner,
+				ct.buf, ct.len, 1, inner_ops, 0);
+			      free(b.buf);
+			      free(ct.buf);
+			      if (concat_label) {
+				type = wid == 1 ? LAZY_vpiBitSelect : LAZY_vpiPartSelect;
+				ops[nops++] = concat_label;
+				if (wid == 1) {
+				      ops[nops++] = lazy_int_const_(psel.left);
+				} else {
+				      ops[nops++] = lazy_int_const_(psel.left);
+				      ops[nops++] = lazy_int_const_(psel.right);
+				}
+				free(base_arg);
+				break;
+			      }
+			} else {
+			      free(b.buf);
+			      free(ct.buf);
+			}
+			free(base_arg);
+		  }
+	    }
+	    struct lazy_select_ sel;
 	    if (!lazy_select_(node, mode, &sel)) {
 		  struct lazy_expr_select_ esel;
 		  if (lazy_expr_select_(node, &esel)) {

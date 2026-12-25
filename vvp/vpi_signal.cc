@@ -613,7 +613,7 @@ static int signal_get(int code, vpiHandle ref)
 	    return rfp->get_vpi_type_code() == vpiPackedArrayVar;
 
 	  case vpiIndex: // The rightmost index of a multidimensional array.
-	    if (rfp->is_interconnect && rfp->has_packed_index)
+	    if (rfp->has_packed_index)
 		  return rfp->packed_index.get_value();
 	    if (rfp->is_netarray) {
 		  s_vpi_value vp;
