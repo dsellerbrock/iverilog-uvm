@@ -4667,7 +4667,8 @@ static int show_stmt_assign_sig_queue(ivl_statement_t net, int staged_pattern)
 	    clr_word(idx);
 	    return errors;
 
-      } else if (ivl_expr_type(rval) == IVL_EX_NULL) {
+      } else if (ivl_expr_type(rval) == IVL_EX_NULL
+		 && !ivl_lval_idx(lval) && !ivl_lval_nest(lval)) {
 	    assert(ivl_stmt_opcode(net) == 0);
 	    errors += draw_eval_object(rval);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", var);
