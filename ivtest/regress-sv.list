@@ -7894,3 +7894,7 @@ issue3831_unsafe_2017 normal,-g2017,-gcommercial-unsafe,-DISSUE3831_UNSAFE,-s,te
 issue3831_ce_2023 CE,-g2023,-s,test ivltests gold=issue3831_ce-iverilog-stderr.gold
 issue3831_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-DISSUE3831_UNSAFE,-s,test ivltests gold=issue3831_unsafe.gold
 sv_constraint_order_unsafe normal,-g2017,-gcommercial-unsafe,-s,sv_constraint_order_unsafe ivltests gold=sv_constraint_order_unsafe.gold
+issue3894_match_subject_2017 normal,-g2017,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
+issue3894_match_subject_2023 normal,-g2023,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
+issue3894_fixed_result_2017 CE,-g2017,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
+issue3894_fixed_result_2023 CE,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold

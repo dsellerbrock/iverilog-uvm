@@ -3562,7 +3562,7 @@ static Module::port_t *module_declare_explicit_port(
 %type <statement> pattern_if_prefix tand_if_prefix
 %type <cond_clause> pattern_condition tand_clause
 %type <cond_clauses> tand_chain
-%type <cond_clause> pattern_expr_head pattern_expr_predicate
+%type <cond_clause> pattern_expr_predicate
 %type <expr> conditional_tand_tail
 %destructor { pform_destroy_pattern_clause($$); } <cond_clause>
 %destructor { pform_destroy_pattern_clauses($$); } <cond_clauses>
@@ -3776,9 +3776,11 @@ static Module::port_t *module_declare_explicit_port(
 %right K_TRIGGER K_LEQUIV
 %precedence K_dist
 %precedence pattern_subject_identifier
-%precedence K_matches
 %left K_TAND
 %right '?' ':'
+/* Shift into a match before completing a ternary's false operand, but
+   finish the subject's ordinary operators before shifting matches. */
+%precedence K_matches
 %precedence COND_TAND_PREC
 %left K_LOR
 %left K_LAND
@@ -13530,17 +13532,12 @@ case_matches_items
       }
   ;
 
-/* Share the bare-identifier prefix between statement and ternary matches.
-   Shift K_matches before reducing hierarchy_identifier so these two uses
-   can still be distinguished by the token after the pattern. */
+/* Shift the delimiter in the shared rule. Reducing a bare expression to
+   pattern_subject on K_matches would compete with completing a binary
+   expression on that same lookahead. */
 pattern_subject
-  : IDENTIFIER K_matches
-      { PEIdent*tmp = new PEIdent(lex_strings.make($1), @1.lexical_pos);
-	FILE_NAME(tmp, @1);
-	delete[] $1;
-	@$ = @2;
-	$$ = tmp;
-      }
+  : expression K_matches
+      { @$ = @2; $$ = $1; }
   ;
 
 /* A conditional statement's true arm owns the pattern variables. Push its
@@ -13549,8 +13546,6 @@ pattern_subject
 pattern_condition
   : pattern_subject match_pattern
       { $$ = pform_statement_match(@1, $1, $2); }
-  | expression K_matches match_pattern
-      { $$ = pform_statement_match(@2, $1, $3); }
   ;
 
 /* IEEE 1800-2017/2023 12.4 cond_predicate: clauses joined by &&&. A pattern
@@ -14588,7 +14583,7 @@ expression
 	FILE_NAME(tmp, @2);
 	$$ = tmp;
       }
-  | pattern_expr_head error
+  | pattern_condition error
       { cond_clause_t*clause = $1;
 	PExpr*result = clause->cond;
 	clause->cond = nullptr;
@@ -14598,9 +14593,9 @@ expression
   ;
 
 pattern_expr_predicate
-  : pattern_expr_head %prec COND_TAND_PREC
+  : pattern_condition %prec K_dist
       { $$ = $1; }
-  | pattern_expr_head K_TAND conditional_tand_tail %prec COND_TAND_PREC
+  | pattern_condition K_TAND conditional_tand_tail %prec K_dist
       { cond_clause_t*clause = $1;
 	PEMatches*matches = dynamic_cast<PEMatches*>(clause->cond);
 	assert(matches);
@@ -14621,29 +14616,6 @@ conditional_tand_tail
 
 /* Keep the pattern declarations active only while parsing the consequent;
    its elaborator owns the block through expression lowering. */
-pattern_expr_head
-  : pattern_subject match_pattern
-      { pform_requires_sv(@1, "pattern-matching conditional expression");
-	PEMatches*condition = new PEMatches($1, $2, NetCase::EQ);
-	FILE_NAME(condition, @1);
-	cond_clause_t*clause = new cond_clause_t;
-	clause->cond = condition;
-	clause->scope = pform_start_pattern_scope(@1, $1, $2, false);
-	clause->block = clause->scope->block;
-	$$ = clause;
-      }
-  | expression K_matches match_pattern %prec COND_TAND_PREC
-      { pform_requires_sv(@2, "pattern-matching conditional expression");
-	PEMatches*condition = new PEMatches($1, $3, NetCase::EQ);
-	FILE_NAME(condition, @2);
-	cond_clause_t*clause = new cond_clause_t;
-	clause->cond = condition;
-	clause->scope = pform_start_pattern_scope(@1, $1, $3, true);
-	clause->block = clause->scope->block;
-	$$ = clause;
-      }
-  ;
-
 expression_opt
   : expression { $$ = $1; }
   | { $$ = nullptr; }
