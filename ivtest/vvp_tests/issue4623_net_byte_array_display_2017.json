@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4623_net_byte_array_display.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4623_net_byte_array_display"
+  ],
+  "gold": "issue4623_net_byte_array_display"
+}
