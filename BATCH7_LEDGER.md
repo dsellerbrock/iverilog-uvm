@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **24 of 50 verified**.
+Progress: **25 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -32,6 +32,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 22 | #4621 | 9c861dba1 | Display fixed byte arrays as strings | verified |
 | 23 | #4622 | 2e2a1dbf3 | Display queue and dynamic byte arrays as strings | verified |
 | 24 | #4623 | 07f820ba9 | Display fixed byte net arrays as strings | verified |
+| 25 | #4624 | 21b1fcbc0 | Treat %s on real values as incompatible | verified |
 
 ## Tested scope
 
@@ -78,6 +79,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4623 and paired 2017/2023 regression `issue4623_net_byte_array_display` cover unformatted `$display`/`$write` of fixed unpacked net arrays of 8-bit elements in ascending and descending declared order, plus `%s` and `%p` on the net array. Before the fix both editions warned `unknown argument type (vpiNetArray) given to $display`/`$write` and printed `<?>` plus `<?>|<?>`; after the fix both editions print `AB`, `N=AB`, `AB|CD`, `CD`, `D=CD`, and `'{65, 66}` with no warning. The root cause was that `get_display()` handled `vpiMemory` and `vpiRegArray` byte arrays but not the separate `vpiNetArray` type of fixed unpacked net arrays; the existing `format_byte_array()` conversion is now also used for `vpiNetArray`. Local focused JSON passed 91/91 and legacy focused SV passed 79/79, including `issue4612`–`issue4623`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51772182098` job `160051930475` passed for `07f820ba9`.
 
+- New issue #4624 and paired 2017/2023 regression `issue4624_real_string_format` cover `%s` with a real variable, real literal, real parameter and real fixed-array element, plus `$write` with a real variable. Before the fix both editions wrote raw bytes for the variable, hit a vvp assertion abort at `vpip_real_get_value` for the parameter and array element, and printed an unsupported-format error for the literal; after the fix both editions take the normal incompatible-value warning path, print `<%s>` for every case with no raw bytes and no abort, and exit 0. The root cause was that the real VPI value getters (`vpip_real_get_value()`, `real_signal_value()` and `vthr_real_get_value()`) did not map `vpiStringVal` to `vpiSuppressVal`; each now reports the invalid real string format as suppressed so `$display`/`$write` warn and leave the format literal. Local focused JSON passed 93/93 and legacy focused SV passed 81/81, including `issue4612`–`issue4624`, byte-array string tests, `swrite`/`sformat` tests, net-array tests, and the display/p aggregation neighbors. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 48 vpi-called runtime functions all exported or forwarded`) though `ivl_target.h` and exported symbols did not change; Fast Linux run `51776650073` job `160066243215` passed for `21b1fcbc0`.
+
 ## Skipped
 
 None yet.
@@ -108,3 +111,4 @@ Fixes #4620
 Fixes #4621
 Fixes #4622
 Fixes #4623
+Fixes #4624
