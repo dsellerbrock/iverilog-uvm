@@ -1285,9 +1285,10 @@ void vpip_real_get_value(double real, s_vpi_value*vp)
 	    break;
 
 	  case vpiStringVal:
-	    /* A string format is not defined for a real value; report it as
-	       suppressed so callers such as $display can warn instead of
-	       aborting or returning an uninitialized buffer. */
+	  case vpiStrengthVal:
+	    /* String and strength formats are not defined for a real value;
+	       report them as suppressed so callers such as $display can warn
+	       instead of aborting or returning an uninitialized buffer. */
 	    vp->format = vpiSuppressVal;
 	    vp->value.str = 0;
 	    break;

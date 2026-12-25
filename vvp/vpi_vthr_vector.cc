@@ -216,9 +216,10 @@ static void vthr_real_get_value(vpiHandle ref, s_vpi_value*vp)
 	  }
 
 	  case vpiStringVal:
-	    /* A string format is not defined for a real value; report it as
-	       suppressed so callers such as $display can warn instead of
-	       reporting an unsupported format. */
+	  case vpiStrengthVal:
+	    /* String and strength formats are not defined for a real value;
+	       report them as suppressed so callers such as $display can warn
+	       instead of reporting an unsupported format. */
 	    vp->format = vpiSuppressVal;
 	    vp->value.str = 0;
 	    break;

@@ -2048,9 +2048,10 @@ static void real_signal_value(struct t_vpi_value*vp, double rval)
 	    break;
 
 	  case vpiStringVal:
-	    /* A string format is not defined for a real value; report it as
-	       suppressed so callers such as $display can warn instead of
-	       returning the raw default buffer. */
+	  case vpiStrengthVal:
+	    /* String and strength formats are not defined for a real value;
+	       report them as suppressed so callers such as $display can warn
+	       instead of returning the raw default buffer. */
 	    vp->format = vpiSuppressVal;
 	    vp->value.str = 0;
 	    break;
