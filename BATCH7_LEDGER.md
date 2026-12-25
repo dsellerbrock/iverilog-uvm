@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **13 of 50 verified**.
+Progress: **14 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -21,6 +21,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 11 | #4610 | f6f340f73 | Keep queue and associative containers when storing null into an element | verified |
 | 12 | #4611 | f2c40c401 | Stop %p recursion when a cyclic class is reached through a container | verified |
 | 13 | #4612 | 734edbd34 | Escape strings in all %p formatting paths | verified |
+| 14 | #4613 | 50f6359c3 | Quote and escape string keys in top-level associative %p | verified |
 
 ## Tested scope
 
@@ -45,6 +46,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4612 and paired 2017/2023 regression `issue4612_p_string_escaping` cover string escaping in `%p` output for standalone strings, queues, dynamic arrays, associative arrays, and class string properties. Before the fix, quotes, backslashes, and newlines were printed raw in queue/dynamic-array/class/standalone string values (`S "x"y"`, `Q '{"a"b", "c\d", "e\nf", "g h"}`), while associative entries were already escaped; after the fix all paths print legal escaped string literals (`S "x\"y"`, `Q '{"a\"b", "c\\d", "e\012f", "g h"}`, `D '{"q\"r", "s\\t"}`, and `C '{s:"x\"y", q:'{"a\"b", "c\\d", "e\012f", "g h"}, a:'{"k\"1":"v\0122"}}`). The root cause was raw quote concatenation in the leaf string path of `format_p_value_depth()` in `vpi/sys_display.c` and in class-property/queue-string paths of `vvp/vpi_cobject.cc`; both now use the existing quote-and-escape formatting rules. Local focused JSON passed 54/54 and legacy SV passed 46/46, including associative/string `%p` neighbors `issue2591`, `issue3784`, `issue801_assoc_struct_p`, `sv_display_p_aggregates`, and `sv_nested_assoc_struct_display`; Fast Linux run `51734758810` job `159931728265` passed for `734edbd34`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
+- New issue #4613 and paired 2017/2023 regression `issue4613_assoc_string_key_p` cover quoting and escaping string keys in top-level associative-array `%p` output. Before the fix, top-level `string a[string]` printed raw keys such as `A '{:"empty", 123:"num", a b:"w", k"1:"v", simple:"x"}` while class-member associative arrays already escaped them; after the fix non-identifier string keys are quoted and escaped, simple identifier keys remain bare, and integral keys stay bare (`A '{"":"empty", "123":"num", "a b":"w", "k\"1":"v", simple:"x"}`, `AI '{"a b":2, "k\"1":1, simple:3}`, `AN '{2:4}`, `NEG '{-3:5}`). The root cause was the associative-key copy in the array branch of `format_p_value_depth()` in `vpi/sys_display.c`; it now asks a new VVP runtime helper `vpip_assoc_string_index()` whether the associative index type is string and applies the same bare-key/escaped-quote rules as class-member formatting. The helper was exported in `vvp/vvp.def` by follow-up commit `36002d75d` after the Windows export-list check failed on `50f6359c3`. Local focused JSON run had the new paired tests pass and 4 pre-existing failures (`issue3888_fixed_array_map_p_2017/2023` and `issue4514_p_assoc_signed_keys_nested_2017/2023`) that fail identically with the pre-change runtime; legacy focused SV had the same 4 pre-existing failures, and the new tests passed 64-test run with 60 passed. `python3 ci/check-def-exports.py` passed locally (`828 exports match ivl_target.h; vvp: 47 vpi-called runtime functions all exported or forwarded`); Fast Linux run `51738262318` job `159942912604` passed for `36002d75d`. `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -64,3 +67,4 @@ Fixes #4609
 Fixes #4610
 Fixes #4611
 Fixes #4612
+Fixes #4613
