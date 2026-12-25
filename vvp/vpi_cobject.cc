@@ -3542,6 +3542,7 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             if (!defn) return {};
             const size_t prop = prop_path_.back();
             if (index_) {
+                  if (!defn->property_vec4_width(prop)) return {};
                   vvp_vector4_t current(width_,
                                         two_state_ ? BIT4_0 : BIT4_X);
                   size_t elem = 0;
