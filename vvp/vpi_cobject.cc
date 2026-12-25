@@ -108,6 +108,8 @@ static void report_null_property_container_write_()
 
 }
 
+static void append_quoted_string_(std::string&out, const std::string&value);
+
 static std::string format_cobject_property_(vvp_cobject* cobj,
 					    const class_type* defn,
 					    size_t prop, size_t leaf, int depth)
@@ -119,9 +121,8 @@ static std::string format_cobject_property_(vvp_cobject* cobj,
 		return b;
 	}
 	if (bt == "S") {
-		std::string out = "\"";
-		out += cobj->get_string(prop, leaf);
-		out += "\"";
+		std::string out;
+		append_quoted_string_(out, cobj->get_string(prop, leaf));
 		return out;
 	}
 	const vvp_container_layout_s*layout = defn->property_container_layout(prop);
@@ -476,9 +477,7 @@ static std::string vvp_format_cobject_p_inner(const vvp_object_t&obj, int depth,
 		  } else if (is_str) {
 			std::string s;
 			da->get_word(i, s);
-			out += "\"";
-			out += s;
-			out += "\"";
+			append_quoted_string_(out, s);
 		            } else if (is_obj) {
 			vvp_object_t sub;
 			da->get_word(i, sub);

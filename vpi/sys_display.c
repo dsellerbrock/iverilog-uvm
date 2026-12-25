@@ -375,6 +375,36 @@ static void format_p_memory_dimension(vpiHandle item,
  * unimplemented get_word(string) path for queue/dynamic-array elements,
  * so integral aggregates printed empty or garbage.
  */
+/* Quote a string as a legal SystemVerilog string literal for %p. The
+   associative-array renderer in vvp uses the same escaping rules. */
+static char* quote_p_string(const char*value)
+{
+  size_t len = 0;
+  const unsigned char *p;
+  for (p = (const unsigned char *)value; *p; p += 1) {
+    if (*p == '"' || *p == '\\') len += 2;
+    else if (*p >= 32 && *p <= 126) len += 1;
+    else len += 4;
+  }
+  char *out = malloc(len + 3);
+  char *q = out;
+  *q++ = '"';
+  for (p = (const unsigned char *)value; *p; p += 1) {
+    if (*p == '"' || *p == '\\') {
+      *q++ = '\\';
+      *q++ = (char)*p;
+    } else if (*p >= 32 && *p <= 126) {
+      *q++ = (char)*p;
+    } else {
+      snprintf(q, 5, "\\%03o", (unsigned)*p);
+      q += 4;
+    }
+  }
+  *q++ = '"';
+  *q = '\0';
+  return out;
+}
+
 static char* format_p_value_depth(vpiHandle item, int depth,
                                   int64_t *active_ids)
 {
@@ -582,13 +612,7 @@ static char* format_p_value_depth(vpiHandle item, int depth,
 
   if (value.format == vpiStringVal) {
     const char *sv = value.value.str ? value.value.str : "";
-    size_t n = strlen(sv);
-    char *out = malloc(n + 3);
-    out[0] = '"';
-    memcpy(out + 1, sv, n);
-    out[n + 1] = '"';
-    out[n + 2] = '\0';
-    return out;
+    return quote_p_string(sv);
   }
 
   /* Integral (or anything else): print in decimal. vpiDecStrVal is
