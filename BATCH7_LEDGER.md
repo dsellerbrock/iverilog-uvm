@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **11 of 50 verified**.
+Progress: **12 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -19,6 +19,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 9 | #4608 | f4e46a969 | Operate on live virtual-interface containers | verified |
 | 10 | #4609 | 6a154f38c | Restore vif member monitor callbacks and reject unpacked display values | verified |
 | 11 | #4610 | f6f340f73 | Keep queue and associative containers when storing null into an element | verified |
+| 12 | #4611 | f2c40c401 | Stop %p recursion when a cyclic class is reached through a container | verified |
 
 ## Tested scope
 
@@ -39,6 +40,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New issue #4610 and paired 2017/2023 regression `issue4610_null_element_assignment` cover storing `null` into one element of a queue or associative array of handles. Before the fix, the pre-fix compiler generated `%store/obj` for the whole container and the regression printed `VQ 0 1 0`, `AA 0 1 0`, `CQ 0 1 0` with missing-entry warnings; after the fix it prints `VQ 2 1 22`, `AA 2 1 32`, `CQ 2 1 32`, keeps `WH 0` for whole-container null assignment, and prints `PASSED`. The root cause was the `IVL_EX_NULL` whole-container branch in `tgt-vvp/stmt_assign.c:show_stmt_assign_sig_queue` taking precedence over `ivl_lval_idx(lval)`; it now applies only when there is no indexed or nested l-value. Local nearby JSON passed 60/60 and legacy SV passed 76/76; Fast Linux run `51727000192` job `159906883936` passed for `f6f340f73`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
 
+- New issue #4611 and paired 2017/2023 regression `issue4611_cyclic_container_percent_p` cover `%p` on a class reachable through queue, associative-array, and dynamic-array elements when those containers contain the same class handle cyclically. Before the fix, the pre-fix runtime hung on the three-container reproducer and was killed with exit 137 and no output; after the fix it prints `Q '{'{x:1, q:..., a:'{self:...}, d:'{...}}}`, `A '{self:'{x:1, q:'{...}, a:..., d:'{...}}}`, `D '{'{x:1, q:'{...}, a:'{self:...}, d:...}}`, and `DONE` in both editions. The root cause was that the shared runtime renderer `vvp_format_cobject_p()` in `vvp/vpi_cobject.cc` had only a depth guard and no active-object stack, so recursive class handles reached through container elements grew exponentially; it now tracks active class/queue/dynamic-array/associative-array object pointers and renders `...` at the first repeated object on the current path. Local focused JSON passed 42/42 and legacy SV passed 38/38; Fast Linux run `51731391753` job `159921019316` passed for `f2c40c401`. `ci/check-def-exports.py` was not needed because `ivl_target.h` did not change.
+
 ## Skipped
 
 None yet.
@@ -56,3 +59,4 @@ Fixes #4607
 Fixes #4608
 Fixes #4609
 Fixes #4610
+Fixes #4611
