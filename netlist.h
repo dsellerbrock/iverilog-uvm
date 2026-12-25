@@ -7576,6 +7576,7 @@ class Design {
 	// scope; every concrete instance receives a private copy.
       struct scope_inst_attr_job_t {
 	    const std::map<perm_string,named_pexpr_t>* source = nullptr;
+	    const std::map<perm_string,PExpr*>* legacy_source = nullptr;
 	    NetScope* eval_scope = nullptr;
 	    std::vector<NetScope*> owners;
       };

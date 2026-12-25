@@ -201,21 +201,36 @@ void Design::elaborate_scope_attributes()
       scope_attr_work_list.clear();
 
 	// An instantiation statement evaluates its attributes once in the
-	// enclosing scope, then each instance keeps a private copy.
+	// enclosing scope, after defparams, then each instance keeps a private
+	// copy. The legacy attribute map must also wait: evaluating a parameter
+	// reference here before defparams locks that parameter's default value
+	// and prevents the later override from taking effect.
       for (const scope_inst_attr_job_t&job : scope_inst_attr_work_list) {
-	    if (!job.source || !job.eval_scope)
+	    if (!job.eval_scope)
 		  continue;
-	    std::vector<NetNet::decl_attribute_t> attrs =
-		  evaluate_decl_attributes_(*job.source, this, job.eval_scope, 0);
+	    std::vector<NetNet::decl_attribute_t> attrs;
+	    if (job.source)
+		  attrs = evaluate_decl_attributes_(*job.source, this,
+						   job.eval_scope, 0);
+	    struct attrib_list_t*legacy = nullptr;
+	    unsigned legacy_n = 0;
+	    if (job.legacy_source)
+		  legacy = evaluate_attributes(*job.legacy_source, legacy_n, this,
+					       job.eval_scope);
 	    for (NetScope*owner : job.owners) {
 		  if (!owner)
 			continue;
-		  std::vector<NetNet::decl_attribute_t> copy;
-		  copy.reserve(attrs.size());
-		  for (const auto&attr : attrs)
-			copy.push_back(copy_decl_attribute_(attr));
-		  owner->set_inst_attributes(std::move(copy));
+		  if (job.source) {
+			std::vector<NetNet::decl_attribute_t> copy;
+			copy.reserve(attrs.size());
+			for (const auto&attr : attrs)
+			      copy.push_back(copy_decl_attribute_(attr));
+			owner->set_inst_attributes(std::move(copy));
+		  }
+		  for (unsigned idx = 0 ; idx < legacy_n ; idx += 1)
+			owner->attribute(legacy[idx].key, legacy[idx].val);
 	    }
+	    delete[]legacy;
       }
       scope_inst_attr_work_list.clear();
 }
