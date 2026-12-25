@@ -7847,3 +7847,5 @@ issue4615_assoc_default_key_p_2017 normal,-g2017,-s,issue4615_assoc_default_key_
 issue4615_assoc_default_key_p_2023 normal,-g2023,-s,issue4615_assoc_default_key_p ivltests gold=issue4615_assoc_default_key_p-vvp-stdout.gold
 issue4616_fixed_container_lazy_init_2017 normal,-g2017,-s,issue4616_fixed_container_lazy_init ivltests gold=issue4616_fixed_container_lazy_init-vvp-stdout.gold
 issue4616_fixed_container_lazy_init_2023 normal,-g2023,-s,issue4616_fixed_container_lazy_init ivltests gold=issue4616_fixed_container_lazy_init-vvp-stdout.gold
+issue4617_assoc_keyword_key_p_2017 normal,-g2017,-s,issue4617_assoc_keyword_key_p ivltests gold=issue4617_assoc_keyword_key_p-vvp-stdout.gold
+issue4617_assoc_keyword_key_p_2023 normal,-g2023,-s,issue4617_assoc_keyword_key_p ivltests gold=issue4617_assoc_keyword_key_p-vvp-stdout.gold
