@@ -883,6 +883,18 @@ void __vpiArray::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
 			oval.peek<vvp_object>());
 		  return;
 		}
+		case vpiIntVal: {
+		  vvp_object_t oval;
+		  get_word_obj(index, oval);
+		  vp->value.integer = oval.test_nil() ? 0 : 1;
+		  return;
+		}
+		case vpiScalarVal: {
+		  vvp_object_t oval;
+		  get_word_obj(index, oval);
+		  vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
+		  return;
+		}
 		case vpiBinStrVal:
 		case vpiOctStrVal:
 		case vpiDecStrVal:
@@ -1460,6 +1472,18 @@ void __vpiArrayVthrA::vpi_get_value(p_vpi_value vp)
 		  array->get_word_obj(index, oval);
 		  vp->value.misc = reinterpret_cast<char*>(
 		      oval.peek<vvp_object>());
+		  return;
+		}
+		case vpiIntVal: {
+		  vvp_object_t oval;
+		  array->get_word_obj(index, oval);
+		  vp->value.integer = oval.test_nil() ? 0 : 1;
+		  return;
+		}
+		case vpiScalarVal: {
+		  vvp_object_t oval;
+		  array->get_word_obj(index, oval);
+		  vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
 		  return;
 		}
 		case vpiBinStrVal:
@@ -3615,6 +3639,21 @@ class runtime_array_word_value_callback : public value_callback {
 		  return changed;
 	    }
 
+	    if (natural.format == vpiObjTypeVal) {
+		  const void*next_object = natural.value.misc;
+		  s_vpi_value text = {};
+		  text.format = vpiBinStrVal;
+		  cb_data.obj->vpi_get_value(&text);
+		  std::string next_text = text.value.str ? text.value.str : "";
+		  bool changed = !compare || value_kind_ != vpiObjTypeVal
+			      || next_object != object_value_
+			      || next_text != text_value_;
+		  object_value_ = next_object;
+		  value_kind_ = vpiObjTypeVal;
+		  text_value_ = next_text;
+		  return changed;
+	    }
+
 	    s_vpi_value text = {};
 	    if (natural.format == vpiStringVal) {
 		  text.format = vpiStringVal;
@@ -3632,6 +3671,7 @@ class runtime_array_word_value_callback : public value_callback {
 
       int value_kind_ = vpiSuppressVal;
       double real_value_ = 0.0;
+      const void*object_value_ = nullptr;
       std::string text_value_;
 };
 

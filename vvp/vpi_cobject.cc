@@ -2474,7 +2474,6 @@ class __vpiClassPropertyStringVar : public __vpiHandle {
 
       vvp_fun_signal_base*callback_member_signal()
       {
-            if (index_) return nullptr;
             vvp_vinterface*vif = resolve_container_().peek<vvp_vinterface>();
             if (!vif) return nullptr;
             vvp_net_t*net = vif->member_signal_net(prop_path_.back());
@@ -2744,13 +2743,26 @@ class __vpiClassPropertyRealVar : public __vpiHandle {
       vvp_vpi_callback*callback_member_signal()
       {
             if (index_) return nullptr;
-            vvp_fun_signal_object*root_fun = callback_signal();
-            vvp_object_t root = root_fun ? root_fun->get_object() : vvp_object_t();
-            vvp_vinterface*vif = root.peek<vvp_vinterface>();
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
             if (!vif) return nullptr;
-            vvp_net_t*net = vif->member_signal_net(prop_path_.front());
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
             if (!net) return nullptr;
             return dynamic_cast<vvp_vpi_callback*>(net->fil);
+      }
+
+      vvp_fun_signal_base*callback_member_fun()
+      {
+            vvp_object_t obj = resolve_container_();
+            vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+            if (!vif) return nullptr;
+            vvp_net_t*net = vif->member_signal_net(prop_path_.back());
+            if (!net) return nullptr;
+            vvp_fun_signal_base*fun =
+                  dynamic_cast<vvp_fun_signal_base*>(net->fun);
+            if (!fun)
+                  fun = dynamic_cast<vvp_fun_signal_base*>(net->fil);
+            return fun;
       }
 
       __vpiArray*callback_member_array()
@@ -3007,7 +3019,6 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
 
       vvp_fun_signal_base*callback_member_fun()
       {
-            if (index_) return nullptr;
             vvp_vinterface*vif = resolve_container_().peek<vvp_vinterface>();
             if (!vif) return nullptr;
             vvp_net_t*net = vif->member_signal_net(prop_path_.back());
@@ -3694,8 +3705,10 @@ static class_property_member_target class_property_member_filter(vpiHandle obj)
             dynamic_cast<__vpiClassPropertyRealVar*>(obj)) {
             target.filter = prop->callback_member_signal();
             if (!target.filter)
+                  target.fun = prop->callback_member_fun();
+            if (!target.filter && !target.fun)
                   target.array = prop->callback_member_array();
-            if (!target.filter && !target.array)
+            if (!target.filter && !target.fun && !target.array)
                   target.object = prop->callback_leaf_object().peek<vvp_cobject>();
       }       else if (__vpiClassPropertyStringVar*prop =
             dynamic_cast<__vpiClassPropertyStringVar*>(obj)) {

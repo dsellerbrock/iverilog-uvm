@@ -1523,14 +1523,30 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiEnumVar:
       case vpiTimeVar:
       case vpiPackedArrayVar:
-      case vpiStructVar:
-      case vpiUnionVar:
-      case vpiStructNet:
-      case vpiUnionNet:
       case vpiMemoryWord:
       case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
+        width = get_numeric(&result, info, item);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, result, width);
+        free(result);
+        break;
+
+      case vpiStructVar:
+      case vpiUnionVar:
+      case vpiStructNet:
+      case vpiUnionNet:
+        if (vpi_get(vpiPacked, item) == 0) {
+          vpi_printf("WARNING: %s:%d: unknown argument type (%s) given to %s!\n",
+                     info->filename, info->lineno, vpi_get_str(vpiType, item),
+                     info->name);
+          cresult = "<?>";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
         width = get_numeric(&result, info, item);
         rtn = realloc(rtn, (size+width)*sizeof(char));
         memcpy(rtn+size-1, result, width);

@@ -8,8 +8,11 @@
 p=<object>
 h='{v:<object>}
 m st=0 t=0 w=258 arr=772
+m st=1 t=0 w=258 arr=772
+m st=1 t=5 w=258 arr=772
 m st=1 t=5 w=259 arr=772
+m st=1 t=5 w=259 arr=1286
 m st=2 t=5 w=259 arr=1286
 m vif=<object>
 m vif=<object>
-ivltests/issue4604_display_monitor_types.sv:47: $finish called at 6 (1s)
+ivltests/issue4604_display_monitor_types.sv:50: $finish called at 9 (1s)

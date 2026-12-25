@@ -223,10 +223,25 @@ void __vpiDarrayVar::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
       if (dynamic_cast<vvp_darray_object*>(aobj)
 	  || dynamic_cast<vvp_queue_object*>(aobj)) {
 	    switch (vp->format) {
-		case vpiObjTypeVal:
-		  vp->format = vpiIntVal;
-		  vp->value.integer = 0;
-		  return;
+		case vpiObjTypeVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.misc = reinterpret_cast<char*>(
+				oval.peek<vvp_object>());
+		      return;
+		}
+		case vpiIntVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.integer = oval.test_nil() ? 0 : 1;
+		      return;
+		}
+		case vpiScalarVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
+		      return;
+		}
 		case vpiBinStrVal:
 		case vpiOctStrVal:
 		case vpiDecStrVal:
