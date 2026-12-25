@@ -1,6 +1,6 @@
 # Batch 7: Freebuff compiler fixes
 
-Progress: **44 of 50 verified**.
+Progress: **45 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -52,6 +52,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 42 | #3831 | 71292cf79 | Diagnose solve-before cycles and omit cyclic edges in compatibility mode | verified; new paired -g2017/-g2023 strict and compatibility regressions cover dynamic-element cycles, inherited and overridden solve-before cycles, restored empty named overrides, packed-struct members and compatibility-mode distribution constraints; baseline strict tests compiled without a cycle diagnostic and compatibility tests failed with a cyclic solve-before sampling error; focused legacy 11/11 and JSON 14/14 pass, plus #4186 paired tests 2/2 in both runners; `ivl_target.h` unchanged; Fast Linux run `51826707270` job `160225864783` green on fix commit |
 | 43 | #3894 | 5064c5f4f | Evaluate a conditional match subject once | verified; new paired -g2017/-g2023 legacy and JSON regressions cover expression-subject conditional matches with side-effecting function calls, guards, nested/right-associative conditionals, if predicates, recursive captures, packed/four-state/string/array bindings and fixed unpacked array result diagnostics; baseline match_subject failed with a syntax error at the ternary inside an if predicate; after the fix focused legacy 4/4 and JSON 4/4 pass, plus nearby #3477/#3478/#4333/#4334 legacy 18/18 and JSON 22/22 pass; `ivl_target.h` unchanged; Fast Linux run `51833679288` job `160248097623` green on fix commit |
 | 44 | #3378 | 42bd05783 | Support large distribute-first and wildcard fixed bin arrays | verified; new paired -g2017/-g2023 legacy and JSON regressions cover distribute-first `with` filters on 70000-bin fixed arrays, ignore-bin carving, filtered-out samples staying out of coverage, and wildcard fixed bin arrays over 65536 bins; baseline failed with the arrayed-bin 65536-counter sorry; after the fix focused legacy 4/4 and JSON 8/8 pass, including nearby #3303/#3306/#3411 cases; `ivl_target.h` unchanged; Fast Linux run `51838436766` job `160263355336` green on fix commit |
+| 45 | #3877 | dec75538c | Project multidimensional packed actuals to instance-array ports | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3877_packed_instance_array_highconn` cover split `logic [2:3][5:4]` rows, partial row slices, row-spanning concatenation slice `{n}[3:2]`, reversed instance range and four-state values; baseline failed with null vpiHighConn for all split ports; focused legacy VPI 6/6 and JSON new/nearby #3876/#3179/#1279 8/8 pass; `ivl_target.h` unchanged; Fast Linux run `51843252128` job `160278671983` green on fix commit |
 
 ## Tested scope
 
@@ -117,6 +118,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 - New paired 2017/2023 VPI legacy and JSON regressions `issue3069_vpi_module_attribute_2017`/`issue3069_vpi_module_attribute_2023` cover #3069 with module definition and instantiation attributes, defparam-resolved values, duplicate attribute names with distinct `vpiDefAttribute` origins, instance arrays, compile-time attributes and source locations. The baseline failed because module instantiation attributes were evaluated before defparams and cached the parameter default, so `shared = TUNE` exposed 1 instead of 17; the fix defers both the legacy and typed attribute maps to the post-defparam work list. Focused legacy VPI passed 5/5 and JSON passed 10/10 including #3052, #4402 and #4403 neighbors; `ci/check-def-exports.py` passed; Fast Linux run `51818831792` job `160200756083` passed for `3d6370594`.
 
+- New paired 2017/2023 VPI legacy and JSON regressions `issue3877_packed_instance_array_highconn` cover #3877 split multidimensional packed actuals on one-dimensional module instance arrays: aligned rows `m[3][5:4]`/`m[2][5:4]`, partial row slices `n[4][1:2]`/`n[5][0:1]`, row-spanning concat slice `{n}[3:2]`, reversed instance range `rev[0:1]`, declared row indices/bounds, child formals and four-state values. Baseline left every high connection null; focused legacy VPI passed 6/6 including #3179/#3876 and JSON passed new 2/2 plus #3876/#3179/#1279 8/8; `ivl_target.h` unchanged; Fast Linux run `51843252128` job `160278671983` passed for `dec75538c`.
+
 ## Skipped
 
 None yet.
@@ -167,3 +170,4 @@ Fixes #3836
 Fixes #3831
 Fixes #3894
 Fixes #3378
+Fixes #3877
