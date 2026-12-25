@@ -215,6 +215,14 @@ static void vthr_real_get_value(vpiHandle ref, s_vpi_value*vp)
 		break;
 	  }
 
+	  case vpiStringVal:
+	    /* A string format is not defined for a real value; report it as
+	       suppressed so callers such as $display can warn instead of
+	       reporting an unsupported format. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vvp error: get %d not supported "
 		      "by vpiConstant (Real)\n", (int)vp->format);

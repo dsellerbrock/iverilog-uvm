@@ -7861,3 +7861,5 @@ issue4622_byte_container_display_2017 normal,-g2017,-s,issue4622_byte_container_
 issue4622_byte_container_display_2023 normal,-g2023,-s,issue4622_byte_container_display ivltests gold=issue4622_byte_container_display-vvp-stdout.gold
 issue4623_net_byte_array_display_2017 normal,-g2017,-s,issue4623_net_byte_array_display ivltests gold=issue4623_net_byte_array_display-vvp-stdout.gold
 issue4623_net_byte_array_display_2023 normal,-g2023,-s,issue4623_net_byte_array_display ivltests gold=issue4623_net_byte_array_display-vvp-stdout.gold
+issue4624_real_string_format_2017 normal,-g2017,-s,issue4624_real_string_format ivltests gold=issue4624_real_string_format_legacy.gold
+issue4624_real_string_format_2023 normal,-g2023,-s,issue4624_real_string_format ivltests gold=issue4624_real_string_format_legacy.gold

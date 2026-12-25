@@ -2047,6 +2047,14 @@ static void real_signal_value(struct t_vpi_value*vp, double rval)
 	  case vpiSuppressVal:
 	    break;
 
+	  case vpiStringVal:
+	    /* A string format is not defined for a real value; report it as
+	       suppressed so callers such as $display can warn instead of
+	       returning the raw default buffer. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vpi_callback: value "
 		    "format %d not supported (fun_signal_real)\n",

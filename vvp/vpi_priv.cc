@@ -1284,6 +1284,14 @@ void vpip_real_get_value(double real, s_vpi_value*vp)
 	  case vpiSuppressVal:
 	    break;
 
+	  case vpiStringVal:
+	    /* A string format is not defined for a real value; report it as
+	       suppressed so callers such as $display can warn instead of
+	       aborting or returning an uninitialized buffer. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
+
 	  case vpiObjTypeVal:
 	    // Use the following case to actually set the value!
 	    vp->format = vpiRealVal;

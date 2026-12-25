@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4624_real_string_format.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4624_real_string_format"
+  ],
+  "gold": "issue4624_real_string_format"
+}
