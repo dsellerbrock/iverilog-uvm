@@ -425,6 +425,12 @@ void __vpiBinaryConst::vpi_get_value(p_vpi_value val)
 	    vpip_vec4_get_value(bits, bits.size(), signed_flag, val);
 	    break;
 
+	  case vpiStrengthVal:
+	    /* A constant has no strength; suppress the format so callers
+	       such as $display warn without a vvp error on stderr. */
+	    val->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vvp error: format %d not supported "
 		    "by vpiBinaryConst\n", (int)val->format);
