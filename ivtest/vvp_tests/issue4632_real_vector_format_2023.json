@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4632_real_vector_format.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4632_real_vector_format"
+  ],
+  "gold": "issue4632_real_vector_format"
+}
