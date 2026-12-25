@@ -13922,6 +13922,11 @@ static NetProc* make_uarray_copy_loop_(Design*des, NetScope*scope,
       NetNet*idx_sig = new NetNet(scope, scope->local_symbol(),
 				  NetNet::REG, &netvector_t::atom2s32);
       idx_sig->local_flag(true);
+      /* Keep hidden loop counters out of an automatic activation frame.
+         Copy-in runs after %alloc has installed a new frame for a recursive
+         call, so an automatic counter would be read and written in different
+         frames and the loop would never terminate. */
+      idx_sig->lifetime_override(IVL_VLT_STATIC);
       idx_sig->set_line(loc);
 
       NetEConst*init_expr = make_const_val_s(0);
@@ -14099,6 +14104,7 @@ static NetProc* make_fixed_uarray_signal_copy_(Design*des, NetScope*scope,
 	    NetNet*ordinal = new NetNet(scope, scope->local_symbol(),
 					 NetNet::REG, &netvector_t::atom2s32);
 	    ordinal->local_flag(true);
+	    ordinal->lifetime_override(IVL_VLT_STATIC);
 	    ordinal->set_line(loc);
 	    ordinals[dim] = ordinal;
 	    dst_indices.push_back(make_uarray_declared_index_(
@@ -14440,6 +14446,7 @@ static NetProc* make_uarray_dynamic_prefix_copy_loop_(
 	NetNet*ordinal = new NetNet(scope, scope->local_symbol(), NetNet::REG,
 				   ordinal_type);
 	ordinal->local_flag(true);
+	ordinal->lifetime_override(IVL_VLT_STATIC);
 	ordinal->set_line(loc);
 
 	NetEConst*init = make_const_val_s(0);
@@ -14553,6 +14560,11 @@ static NetProc* make_uarray_signal_slice_copy_loop_(NetScope*scope,
       NetNet*idx_sig = new NetNet(scope, scope->local_symbol(),
 				  NetNet::REG, &netvector_t::atom2s32);
       idx_sig->local_flag(true);
+      /* Keep hidden loop counters out of an automatic activation frame.
+         Copy-in runs after %alloc has installed a new frame for a recursive
+         call, so an automatic counter would be read and written in different
+         frames and the loop would never terminate. */
+      idx_sig->lifetime_override(IVL_VLT_STATIC);
       idx_sig->set_line(loc);
 
       NetEConst*init_expr = make_const_val_s(0);
