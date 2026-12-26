@@ -1706,9 +1706,10 @@ class subroutine_fork_context_guard_t {
 
 class loop_context_guard_t {
     public:
-      explicit loop_context_guard_t(Design*des) : des_(des)
+      explicit loop_context_guard_t(Design*des, const NetScope*scope = nullptr)
+      : des_(des)
       {
-	    if (des_) des_->loop_enter();
+	    if (des_) des_->loop_enter(scope);
       }
       ~loop_context_guard_t() { if (des_) des_->loop_exit(); }
     private:
@@ -20011,6 +20012,35 @@ NetProc* PNoop::elaborate(Design*, NetScope*) const
       return res;
 }
 
+static NetProc* elaborate_loop_jump_(Design*des, NetScope*scope,
+				     const LineInfo&line, NetProc*jump)
+{
+      const NetScope*loop_scope = des ? des->loop_scope() : nullptr;
+      if (!loop_scope || !scope) return jump;
+      bool inside = false;
+      for (const NetScope*cur = scope; cur; cur = cur->parent())
+	    if (cur == loop_scope) {
+		  inside = true;
+		  break;
+	    }
+      if (!inside) return jump;
+      std::vector<NetProc*> samples;
+      for (NetScope*cur = scope; cur && cur != loop_scope;
+	   cur = cur->parent()) {
+	    if (cur->type() != NetScope::BEGIN_END
+		&& cur->type() != NetScope::FORK_JOIN) continue;
+	    std::vector<NetProc*> part =
+		  elaborate_block_samples_for_scope_(des, cur, line, false);
+	    samples.insert(samples.end(), part.begin(), part.end());
+      }
+      if (samples.empty()) return jump;
+      NetBlock*res = new NetBlock(NetBlock::SEQU, nullptr);
+      res->set_line(line);
+      for (NetProc*sample : samples) res->append(sample);
+      res->append(jump);
+      return res;
+}
+
 NetProc* PBreak::elaborate(Design*des, NetScope*scope) const
 {
       if (!gn_system_verilog()) {
@@ -20051,7 +20081,7 @@ NetProc* PBreak::elaborate(Design*des, NetScope*scope) const
 
       NetBreak*res = new NetBreak(kind_);
       res->set_line(*this);
-      return res;
+      return elaborate_loop_jump_(des, scope, *this, res);
 }
 
 static int test_case_width(Design*des, NetScope*scope, PExpr*pe,
@@ -21524,7 +21554,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
       return res;
 }
 
-NetProc* PContinue::elaborate(Design*des, NetScope*) const
+NetProc* PContinue::elaborate(Design*des, NetScope*scope) const
 {
       if (!gn_system_verilog()) {
 	    cerr << get_fileline() << ": error: "
@@ -21543,7 +21573,7 @@ NetProc* PContinue::elaborate(Design*des, NetScope*) const
 
       NetContinue*res = new NetContinue;
       res->set_line(*this);
-      return res;
+      return elaborate_loop_jump_(des, scope, *this, res);
 }
 
 enum type_parameter_receiver_state_t {
@@ -30353,7 +30383,7 @@ NetProc* PDisable::elaborate(Design*des, NetScope*scope) const
  */
 NetProc* PDoWhile::elaborate(Design*des, NetScope*scope) const
 {
-      loop_context_guard_t loop_context(des);
+      loop_context_guard_t loop_context(des, scope);
       NetExpr*ce = nullptr;
       if (gn_system_verilog()) {
 	    PExpr::width_mode_t mode = PExpr::SIZED;
@@ -34856,7 +34886,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
  */
 NetProc* PForever::elaborate(Design*des, NetScope*scope) const
 {
-      loop_context_guard_t loop_context(des);
+      loop_context_guard_t loop_context(des, scope);
       NetProc*stat;
       if (statement_)
 	    stat = statement_->elaborate(des, scope);
@@ -35549,7 +35579,7 @@ static NetProc* prepend_foreach_path_selector_evaluation_(Design*des,
  */
 NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 {
-      loop_context_guard_t loop_context(des);
+      loop_context_guard_t loop_context(des, scope);
       if (!array_path_.empty()) {
 	    perm_string array_name = array_path_.back().name;
 	    for (perm_string loop_var : index_vars_) {
@@ -36549,7 +36579,7 @@ NetProc* PForeach::elaborate_assoc_array_(Design*des, NetScope*scope,
  */
 NetProc* PForStatement::elaborate(Design*des, NetScope*scope) const
 {
-      loop_context_guard_t loop_context(des);
+      loop_context_guard_t loop_context(des, scope);
       NetExpr*initial_expr = nullptr;
       NetNet*sig = nullptr;
       NetProc*initial_statement = nullptr;
@@ -36859,7 +36889,8 @@ NetProc* PRelease::elaborate(Design*des, NetScope*scope) const
 NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 {
       // The generated lane dispatcher must not intercept a source break.
-      loop_context_guard_t loop_context(randsequence_dispatch_ ? nullptr : des);
+      loop_context_guard_t loop_context(randsequence_dispatch_ ? nullptr : des,
+					scope);
       ivl_assert(*this, scope);
 
       NetExpr*expr = nullptr;
@@ -37074,7 +37105,8 @@ NetProc* PReturn::elaborate(Design*des, NetScope*scope) const
    selects with block events (IEEE 1800-2023 19.3). A repeated reference to
    the same edge samples once per entry or exit, not once per reference. */
 static void covergroup_subroutine_edges_(
-	const class_type_t::pform_covergroup_t*cgdef, perm_string name,
+	const class_type_t::pform_covergroup_t*cgdef,
+	const std::vector<perm_string>&path,
 	bool&begin_edge, bool&end_edge)
 {
 	begin_edge = false;
@@ -37085,8 +37117,16 @@ static void covergroup_subroutine_edges_(
 		if (event->type() != PEEvent::BLOCK_BEGIN
 		    && event->type() != PEEvent::BLOCK_END) continue;
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
-		if (!id || id->path().name.size() != 1) continue;
-		if (id->path().name.front().name != name) continue;
+		if (!id || id->path().package) continue;
+		if (id->path().name.size() != path.size()) continue;
+		bool match = true;
+		pform_name_t::const_iterator id_it = id->path().name.begin();
+		for (size_t idx = 0; idx < path.size(); idx += 1, ++id_it)
+		      if (id_it->name != path[idx]) {
+			    match = false;
+			    break;
+		      }
+		if (!match) continue;
 		if (event->type() == PEEvent::BLOCK_BEGIN) begin_edge = true;
 		else end_edge = true;
 	}
@@ -37103,9 +37143,22 @@ static std::vector<NetProc*> elaborate_block_samples_for_scope_(
 	std::vector<NetProc*> result;
 	if (!sub || !sub->parent()) return result;
 	NetScope*owner_scope = sub->parent();
-	if (owner_scope->type() != NetScope::MODULE
-	    && owner_scope->type() != NetScope::PACKAGE)
-		return result;
+	while (owner_scope && owner_scope->type() != NetScope::MODULE
+	       && owner_scope->type() != NetScope::PACKAGE) {
+		if (owner_scope->type() == NetScope::CLASS) return result;
+		owner_scope = owner_scope->parent();
+	}
+	if (!owner_scope) return result;
+	std::vector<perm_string> event_path;
+	for (NetScope*cur = sub; cur && cur != owner_scope;
+	     cur = cur->parent())
+		event_path.push_back(cur->basename());
+	for (size_t left = 0, right = event_path.size(); left < right / 2;
+	     left += 1) {
+		perm_string tmp = event_path[left];
+		event_path[left] = event_path[right - 1 - left];
+		event_path[right - 1 - left] = tmp;
+	}
 
 	for (const auto&sig_item : owner_scope->signals_map()) {
 		NetNet*sig = sig_item.second;
@@ -37120,7 +37173,7 @@ static std::vector<NetProc*> elaborate_block_samples_for_scope_(
 		const class_type_t::pform_covergroup_t*cgdef =
 			pcl->type->covergroups.front();
 		bool has_begin = false, has_end = false;
-		covergroup_subroutine_edges_(cgdef, sub->basename(),
+		covergroup_subroutine_edges_(cgdef, event_path,
 					     has_begin, has_end);
 		if (begin_edge ? !has_begin : !has_end) continue;
 
@@ -37479,7 +37532,7 @@ NetProc* PNBTrigger::elaborate(Design*des, NetScope*scope) const
  */
 NetProc* PWhile::elaborate(Design*des, NetScope*scope) const
 {
-      loop_context_guard_t loop_context(des);
+      loop_context_guard_t loop_context(des, scope);
       NetExpr*ce = nullptr;
       if (gn_system_verilog()) {
 	    PExpr::width_mode_t mode = PExpr::SIZED;
@@ -39035,6 +39088,24 @@ static NetScope* resolve_block_event_method_target_(
    method. A function elaborates before the module's variables, so its
    covergroup instances do not exist yet: reject them until a deferred
    binding exists instead of installing a sampler that never fires. */
+static NetScope*resolve_block_event_block_scope_(NetScope*scope,
+						  const PEIdent*id)
+{
+	if (!scope || !id || id->path().package || id->path().name.empty())
+		return nullptr;
+	NetScope*cur = scope;
+	for (const name_component_t&comp : id->path().name) {
+		if (!comp.index.empty()) return nullptr;
+		cur = cur->child(hname_t(comp.name));
+		if (!cur) return nullptr;
+	}
+	if (!(cur->task_pform() || cur->func_pform()
+	      || cur->type() == NetScope::BEGIN_END
+	      || cur->type() == NetScope::FORK_JOIN))
+		return nullptr;
+	return cur;
+}
+
 static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
 					 const class_type_t::pform_covergroup_t*cgdef,
 					 bool*target_error_reported)
@@ -39049,6 +39120,7 @@ static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
 			return false;
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 		if (!id) return false;
+		if (resolve_block_event_block_scope_(scope, id)) continue;
 		if (id->path().name.size() == 2) {
 			pform_name_t type_path(1, id->path().name.front());
 			bool illegal_nonstatic = false;

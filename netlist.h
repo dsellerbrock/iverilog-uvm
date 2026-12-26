@@ -7660,8 +7660,20 @@ class Design {
 	// detected. It prevents code being emitted.
       unsigned errors;
 
-      void loop_enter() { loop_depth++; }
-      void loop_exit() { loop_depth--; }
+      void loop_enter(const NetScope*scope = nullptr)
+      {
+            loop_depth++;
+            loop_scopes.push_back(scope);
+      }
+      void loop_exit()
+      {
+            loop_depth--;
+            if (!loop_scopes.empty()) loop_scopes.pop_back();
+      }
+      const NetScope* loop_scope() const
+      {
+            return loop_scopes.empty() ? nullptr : loop_scopes.back();
+      }
       void fork_enter() { fork_loop_depths.push_back(loop_depth); }
       void fork_exit() { fork_loop_depths.pop_back(); }
       bool is_in_fork() const { return !fork_loop_depths.empty(); }
@@ -7680,6 +7692,7 @@ class Design {
       }
 
       unsigned loop_depth = 0;
+      std::vector<const NetScope*> loop_scopes;
       std::vector<unsigned> fork_loop_depths;
 
 	/* Unpacked-struct member defaults are validated when their declaring

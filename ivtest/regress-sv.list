@@ -7912,3 +7912,5 @@ issue863_assertoff_unique_if_2017 normal,-g2017,-s,issue863_assertoff_unique_if 
 issue863_assertoff_unique_if_2023 normal,-g2023,-s,issue863_assertoff_unique_if ivltests gold=issue863_assertoff_unique_if.gold
 issue3688_event_triggered_always_2017 normal,-g2017,-s,issue3688_event_triggered_always ivltests gold=issue3688_event_triggered_always.gold
 issue3688_event_triggered_always_2023 normal,-g2023,-s,issue3688_event_triggered_always ivltests gold=issue3688_event_triggered_always.gold
+issue4083_nested_block_events_2017 normal,-g2017,-s,issue4083_nested_block_events ivltests gold=issue4083_nested_block_events.gold
+issue4083_nested_block_events_2023 normal,-g2023,-s,issue4083_nested_block_events ivltests gold=issue4083_nested_block_events.gold
