@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **8 of 50 verified**.
+Progress: **9 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -23,6 +23,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 8 | #3815 | 5439f9ec3 | Dispatch Boolean until verdicts per attempt | verified; new paired -g2017/-g2023 legacy, JSON, and VPI regressions `issue3815_until_first` and `issue3815_until_cohort` cover first-tick verdicts for all four until forms, per-attempt Reactive dispatch with original start times, multi-attempt cohorts, sampled wide four-state operands, disable/assertoff/assertkill/finish behavior, and VPI callbacks; baseline rejected the legal pass action with `sorry` and failed first-tick until handling; after the fix focused legacy 4/4 and JSON 4/4 pass, and nearby until-continuation legacy 16/16 and JSON 16/16 pass; `ivl_target.h` unchanged; Fast Linux run `51963610535` job `160662245724` green on fix commit |
 
+| 9 | #3793 | c77630b24 | Evaluate goto and nonconsecutive nexttime repetitions | verified; new paired -g2017/-g2023 legacy, JSON, and VPI callback regressions `issue3793_nexttime_control`, `issue3793_nexttime_finish`, and `issue3793_nexttime_repetition` cover nexttime with goto and nonconsecutive repetition operands, pass/fail actions, strong and weak end-of-simulation failures, disable and assertion control, and per-attempt verdict start times through VPI callbacks; baseline failed all three new sources with `sorry: 'nexttime' is supported only with a boolean operand`; after the fix focused legacy 10/10 and JSON 12/12 pass including named-Boolean and nexttime-actions neighbors, and the updated `issue2672_sva_repetition_boolean_operand` CE tests pass legacy 2/2 and JSON 2/2; `ivl_target.h` unchanged; Fast Linux run `51968009049` job `160676177739` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -37,4 +39,5 @@ Fixes #4086
 Fixes #4087
 Fixes #3005
 Fixes #3815
+Fixes #3793
 
