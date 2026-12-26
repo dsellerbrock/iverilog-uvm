@@ -28692,8 +28692,10 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       bool strong = (op == 6 || op == 7);
 
 	/* 16.14.1: The pass statement runs on a definite success.
-	   Until, within, nexttime and always supply success verdicts here. */
-      bool pass_supported = is_until || is_within || is_nexttime || is_always;
+	   Until, within, nexttime, always and bounded eventually supply
+	   success verdicts here. */
+      bool pass_supported = is_until || is_within || is_nexttime || is_always
+			 || op == 13;
       if (pass_stmt && !pass_supported) {
 	    cerr << loc << ": sorry: a pass action on this property "
 		 << "operator is not supported (IEEE 1800-2017 16.14.6). "
@@ -28977,15 +28979,12 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  delete fail_stmt; delete pass_stmt; delete clk; delete disable;
 		  return;
 	    }
-	      /* Bounded eventually (op 13) samples p across a window, so it
-		 needs the raw operand; keep a clone before rewrite consumes it. */
-	    PExpr*p_win_src = (op == 13)
-		  ? sva_clone_expr_((*prop->seq)[0].expr) : nullptr;
 	    PExpr*pe = sva_rewrite_sampled_(loc, (*prop->seq)[0].expr, inst,
 					    hist_idx, pre, post, init_zero);
 	    perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
 	    pre.push_back(sva_assign_(loc, r_p,
-		  (is_nexttime || is_always) ? sva_booleanize_(loc, pe) : pe));
+		  (is_nexttime || is_always || op == 13)
+			  ? sva_booleanize_(loc, pe) : pe));
 
 	    Statement*action = fail_stmt;
 	    if (!action) {
@@ -29177,50 +29176,114 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
 		  sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
 	    } else if (op == 13) {
-		    /* eventually[m:n] / s_eventually[m:n] (16.12.6): p must hold at
-		       SOME cycle in the window. Checked at the window end (cycle T for
-		       the attempt that started n cycles ago): that attempt fails iff p
-		       held at NONE of its window cycles [T-(n-m) .. T]. Guard with
-		       $past(1,n) so a window predating time 0 imposes nothing. */
-		  long lo = (prop->win_lo >= 0) ? prop->win_lo : 0;
-		  long hi = (prop->win_hi >= 0) ? prop->win_hi : lo;
-		  if (hi < lo) hi = lo;
-		    /* A true sample discharges all eligible attempts. The gap
-		       since the preceding true sample identifies which ages
-		       were too young to have already succeeded there. */
-		  perm_string gap = sva_make_reg_(loc, inst, "gap", 0, true);
-		  init_zero.push_back(sva_assign_(loc, gap, sva_num32_(loc, hi - lo)));
-		  attempt_state.push_back(gap);
-		  std::vector<PExpr*> pending;
-		  for (long age = lo ; age <= hi ; ++age) {
-			PExpr*fresh = new PEBComp('G', sva_id_(loc, gap),
-						 sva_num32_(loc, age - lo));
-			pending.push_back(sva_logic_(loc, 'a', mature_attempt(age), fresh));
+		    /* eventually[m:n] / s_eventually[m:n] (16.12.6): each enabled
+		       start waits m ticks, then its attempt is open through tick n.
+		       A true sample passes and retires every open attempt at the
+		       first match; a non-true sample fails only the attempt whose
+		       last eligible tick is now. At finish, unfinished weak
+		       attempts pass vacuously and unfinished strong attempts fail. */
+		  long lo_lit = (prop->win_lo >= 0) ? prop->win_lo : 0;
+		  long hi_lit = (prop->win_hi >= 0) ? prop->win_hi : lo_lit;
+		  if (hi_lit < lo_lit) hi_lit = lo_lit;
+		  std::shared_ptr<PExpr> lo_bound = prop->always_lo;
+		  std::shared_ptr<PExpr> hi_bound = prop->always_hi;
+		  if (!lo_bound) lo_bound.reset(sva_num32_(loc, lo_lit));
+		  if (!hi_bound) hi_bound.reset(sva_num32_(loc, hi_lit));
+		  perm_string pass_req = sva_make_reg_(loc, inst, "passreq", 0, true);
+		  perm_string vac_req = sva_make_reg_(loc, inst, "vacreq", 0, true);
+		  perm_string fail_req = sva_make_reg_(loc, inst, "failreq", 0, true);
+		  for (perm_string req : {pass_req, vac_req, fail_req})
+			init_zero.push_back(sva_assign_(loc, req, sva_num32_(loc, 0)));
+		  auto add = [&](perm_string reg, PExpr*count) -> Statement* {
+			PEBinary*expr = new PEBinary('+', sva_id_(loc, reg), count);
+			FILE_NAME(expr, loc);
+			return sva_assign_(loc, reg, expr);
+		  };
+		  auto sum = [&](PExpr*left, PExpr*right) -> PExpr* {
+			PEBinary*expr = new PEBinary('+', left, right);
+			FILE_NAME(expr, loc);
+			return expr;
+		  };
+		  auto publish = [&](perm_string req, PExpr*count) -> Statement* {
+			if (req != fail_req)
+			      return sva_publish_success_(loc, inst, req, count);
+			return add(req, count);
+		  };
+		  auto make_cohorts = [&](const char*name) {
+			perm_string map = sva_make_assoc_reg_(loc, inst, name, 0, 1);
+			attempt_cohorts.push_back(map);
+			return map;
+		  };
+		  auto method = [&](perm_string map, const char*name,
+				    PExpr*key = nullptr) -> PExpr* {
+			pform_name_t path;
+			path.push_back(name_component_t(map));
+			path.push_back(name_component_t(lex_strings.make(name)));
+			std::vector<named_pexpr_t> args;
+			if (key) {
+			      named_pexpr_t arg;
+			      arg.parm = key;
+			      args.push_back(arg);
+			}
+			PECallFunction*call = new PECallFunction(path, args);
+			FILE_NAME(call, loc);
+			return call;
+		  };
+		  perm_string tick = sva_make_reg_(loc, inst, "tick", 0, true);
+		  init_zero.push_back(sva_assign_(loc, tick, sva_num32_(loc, 0)));
+		  body.push_back(add(tick, sva_num32_(loc, 1)));
+		  perm_string waiting = make_cohorts("waiting");
+		  perm_string open = make_cohorts("open");
+		  PExpr*lo_off = new PEAlwaysWindowBound(lo_bound);
+		  FILE_NAME(lo_off, loc);
+		  PExpr*span = new PEAlwaysWindowBound(hi_bound, lo_bound);
+		  FILE_NAME(span, loc);
+		  body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+			sva_assign_index_(loc, waiting,
+					sum(sva_id_(loc, tick), lo_off),
+					sva_bit_(loc, 1)), nullptr));
+		  body.push_back(sva_if_(loc,
+			method(waiting, "exists", sva_id_(loc, tick)),
+			sva_block_(loc, {
+			    sva_assign_index_(loc, open,
+				    sum(sva_id_(loc, tick), span),
+				    sva_bit_(loc, 1)),
+			    sva_assoc_delete_(loc, waiting, sva_id_(loc, tick))
+			}), nullptr));
+		  auto open_count = [&]() -> PExpr* {
+			return method(open, "num");
+		  };
+		  Statement*expire = sva_if_(loc,
+			method(open, "exists", sva_id_(loc, tick)),
+			sva_block_(loc, {
+			    publish(fail_req, sva_num32_(loc, 1)),
+			    sva_assoc_delete_(loc, open, sva_id_(loc, tick))
+			}), nullptr);
+		  body.push_back(sva_if_(loc, open_count(),
+			sva_if_(loc, sva_id_(loc, r_p),
+			    sva_block_(loc, {
+				publish(pass_req, open_count()),
+				sva_assoc_delete_(loc, open, nullptr)
+			    }),
+			    expire), nullptr));
+		  auto unfinished = [&]() -> PExpr* {
+			return sum(method(waiting, "num"), open_count());
+		  };
+		  Statement*finish = prop->strength
+			? publish(fail_req, unfinished())
+			: publish(vac_req, unfinished());
+		  if (disable) {
+			PExpr*level = sva_clone_expr_(disable);
+			if (level) {
+			      PExpr*enabled = new PEBComp('N', sva_booleanize_(loc, level),
+							 sva_bit_(loc, 1));
+			      FILE_NAME(enabled, loc);
+			      finish = sva_if_(loc, enabled, finish, nullptr);
+			}
 		  }
-		  Statement*record = sva_coverage_success_(loc, inst,
-			sva_logic_reduce_(loc, 'o', pending));
-		  PExpr*short_gap = new PEBComp('<', sva_id_(loc, gap),
-							 sva_num32_(loc, hi - lo));
-		  Statement*advance = sva_if_(loc, short_gap,
-			sva_assign_(loc, gap, new PEBinary('+', sva_id_(loc, gap),
-							    sva_num32_(loc, 1))), nullptr);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_p), sva_block_(loc,
-			{record, sva_assign_(loc, gap, sva_num32_(loc, 0))}), advance));
-		  PExpr*anyp = sva_clone_expr_(p_win_src);   /* p@T */
-		  for (long k = 1 ; k <= hi - lo ; k += 1) {
-			PExpr*pk = sva_past_(loc, sva_clone_expr_(p_win_src), k);
-			anyp = sva_logic_(loc, 'o', anyp, pk);
-		  }
-		  PExpr*valid = mature_attempt(hi);
-		  PExpr*failexpr = sva_logic_(loc, 'a', valid, sva_not_(loc, anyp));
-		  PExpr*fs = sva_rewrite_sampled_(loc, failexpr, inst, hist_idx,
-						  pre, post, init_zero);
-		  perm_string r_ff = sva_make_reg_(loc, inst, "ff", 0);
-		  pre.push_back(sva_assign_(loc, r_ff, fs));
-		  attempt_state.push_back(r_ff);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_ff),
-					 sva_fail_action_(loc, inst, action), nullptr));
-		  delete p_win_src;
+		  sva_finish_publisher_(loc, inst, r_kill, finish);
+		  sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
+		  sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
 	    } else {
 		    /* 16.12.10: the attempt at age n consumes this tick's
 		       sample. The conditional sends 0, X and Z to failure. */

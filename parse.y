@@ -187,7 +187,7 @@ static bool eventually_range_literal_(const PExpr*expr, long&value)
 static sva_property_t* make_eventually_range_(const struct vlltype&loc,
 		bool strong, PExpr*lo, PExpr*hi, sva_property_t*sub)
 {
-      std::unique_ptr<PExpr> lower(lo), upper(hi);
+      std::shared_ptr<PExpr> lower(lo), upper(hi);
       bool lo_dollar = take_always_dollar_(lo);
       bool hi_dollar = take_always_dollar_(hi);
       long mm = 0, nn = 0;
@@ -225,7 +225,12 @@ static sva_property_t* make_eventually_range_(const struct vlltype&loc,
       }
       if (hi_dollar)
 	    return pform_sva_unprop(loc, 11, sub);
-      return pform_sva_unprop(loc, 13, sub, mm, nn, strong);
+      sva_property_t*prop = pform_sva_unprop(loc, 13, sub, mm, nn, strong);
+      if (prop) {
+	    prop->always_lo = lower;
+	    prop->always_hi = upper;
+      }
+      return prop;
 }
 
 /* A slice upper bound that is exactly `$ - e' keeps the SEL_PART_LAST form,

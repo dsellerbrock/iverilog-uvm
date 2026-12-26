@@ -7935,3 +7935,6 @@ issue3793_nexttime_control_2017 normal,-g2017,-gassertions,-s,main ivltests gold
 issue3793_nexttime_control_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_control.gold
 issue3793_nexttime_finish_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold
 issue3793_nexttime_finish_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold
+
+issue3816_bounded_boolean_eventually_2017 normal,-g2017,-gassertions,-s,issue3816_bounded_boolean_eventually ivltests gold=issue3816_eventually-vvp-stdout.gold
+issue3816_bounded_boolean_eventually_2023 normal,-g2023,-gassertions,-s,issue3816_bounded_boolean_eventually ivltests gold=issue3816_eventually-vvp-stdout.gold
