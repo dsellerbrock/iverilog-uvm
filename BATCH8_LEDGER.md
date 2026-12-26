@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **6 of 50 verified**.
+Progress: **7 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -19,6 +19,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 5 | #4086 | d4c6a11f1 | Sample embedded covergroup block events on the owning object | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4086_embedded_block_events` cover two objects where only the called object's bins advance, guarded `iff (en == 1)` expression coverpoint sampling, a method invocation with no constructed group, normal task flow/return versus explicit `disable` end-sample suppression, inherited and overridden virtual method calls through a base handle, and a static target sampling all constructed groups; baseline failed with six unsupported block-event compile errors; after the fix focused legacy 16/16 and JSON 16/16 pass including #3620/#4082/#4083/#4084/#4085/#625 neighbors; `ivl_target.h` unchanged; Fast Linux run `51945175701` job `160604395987` green on fix commit |
 
 | 6 | #4087 | 5bd7c3464 | Bind receiver-qualified class method block events | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4087_receiver_block_events` cover two instances with aliased selector handles, selected alias versus unselected object, coalesced `or` aliases evaluating one sample, null selector with no match, reassigning the selector between calls, virtual override dispatch through a base handle, explicit `disable` end-sample suppression, embedded receiver properties filtered by owner object and alias mask with an independent disabled task, and receiverless binding for a static target; baseline failed with unsupported receiver-qualified block-event compile errors; after the fix focused legacy 18/18 and JSON 18/18 pass including #3620/#4082/#4083/#4084/#4085/#4086/#625 neighbors; `ivl_target.h` unchanged; Fast Linux run `51954095801` job `160632377239` green on fix commit |
+| 7 | #3005 | 22952ddf1 | Validate eventually ranges and lower unbounded s_eventually | verified; new paired -g2017/-g2023 JSON regressions `issue3005_property_range` and `issue3005_property_range_fail` keep legal `always [2:$]`, `always [2:3]`, `eventually [1:2]`, and `s_eventually [0:$]` code compiling and running, reject invalid `eventually [2:$]`, `eventually [-1:2]`, `eventually [3:2]`, and `eventually [$:2]` ranges with exact diagnostics, and lower `s_eventually [0:$]` to the unbounded strong form; baseline accepted all four invalid eventually forms; focused JSON 4/4 and nearby legacy 3/3 pass; `ivl_target.h` unchanged; Fast Linux run `51958905918` job `160647429552` green on fix commit |
 
 ## Skipped
 
@@ -32,4 +33,5 @@ Fixes #4083
 Fixes #4084
 Fixes #4086
 Fixes #4087
+Fixes #3005
 
