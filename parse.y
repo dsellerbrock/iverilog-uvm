@@ -514,6 +514,17 @@ static void sva_apply_bin_delay_(const struct vlltype&loc,
 }
 
 /* The leading-delay forms: `##d s' with no operand in front of it. */
+static sva_concat_delay_t* sva_make_concat_delay_(PExpr*lo, PExpr*hi,
+						  bool exact, bool unbounded_hi)
+{
+      sva_concat_delay_t*d = new sva_concat_delay_t;
+      d->lo = lo;
+      d->hi = hi;
+      d->exact = exact;
+      d->unbounded_hi = unbounded_hi;
+      return d;
+}
+
 static void sva_apply_unary_delay_(const struct vlltype&loc,
 				   std::vector<sva_seq_step_t>*tail,
 				   PExpr*lo, PExpr*hi, bool unbounded_hi)
@@ -3271,7 +3282,11 @@ static Module::port_t *module_declare_explicit_port(
 
       // M9-7 residual: extra clock-flow segments after the first
       // boundary (`@(c2) b ##1 @(c3) c ...').
-      std::vector<sva_mc_seg_t>* sva_mc_ext;
+      std::vector<sva_mc_seg_t>*       sva_mc_ext;
+
+      /* Composite-sequence concatenation cycle-delay range. */
+      sva_concat_delay_t*sva_concat_delay;
+
 
       // M9-3: `case (...) ... endcase' property branches.
       sva_prop_case_item_t* sva_case_item;
@@ -3714,6 +3729,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <spec_optional_args> timeskew_fullskew_opt_remain_active_flag
 
 %type <expr>  sva_cycle_delay_value
+%type <sva_concat_delay> sva_concat_range_value
+%destructor { delete $$->lo; delete $$->hi; delete $$; } sva_concat_range_value
 %type <expr>  assignment_pattern expression expression_opt expr_mintypmax
 %type <expr>  sva_bool_atom sva_dist_expr
 %type <for_var_decl> for_typed_variable_initializer
@@ -11252,15 +11269,21 @@ sva_seq_comb
 sva_seq_comb_concat
   : sva_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 sva_grouped_seq_concat
   : sva_grouped_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_grouped_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 /* A linear sequence prefix followed by a grouped sequence combinator, and
-   any fixed-delay continuations after it.  Kept separate from the linear
+   any delay-range continuations after it.  Kept separate from the linear
    chain grammar so ordinary `sva_seq_expr ## ...' productions stay free of
    combinator-tree ambiguities. */
 sva_seq_prefix_comb
@@ -11272,6 +11295,27 @@ sva_seq_prefix_comb
   | sva_seq_prefix_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
       { $$ = pform_sva_tree_concat_spec(@2, $1, $3,
 					pform_sva_leaf_prop($4)); }
+  | sva_seq_expr K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, pform_sva_leaf_prop($1),
+					$3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_postfix
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+					pform_sva_leaf_prop($4)); }
+  ;
+
+sva_concat_range_value
+  : '[' expression ':' expression ']'
+      { $$ = sva_make_concat_delay_($2, $4, false, false); }
+  | '[' expression ':' '$' ']'
+      { $$ = sva_make_concat_delay_($2, nullptr, false, true); }
+  | K_LBSTAR ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(0)),
+				    nullptr, false, true); }
+  | K_LBPLUS '+' ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(1)),
+				    nullptr, false, true); }
   ;
 
 /* IEEE 1800-2017 16.11 sequence_match_item subroutine calls. This bounded

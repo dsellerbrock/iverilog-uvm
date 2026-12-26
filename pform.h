@@ -721,6 +721,10 @@ pform_sva_tree_concat(const struct vlltype&loc, sva_property_t*prefix,
 extern sva_property_t*
 pform_sva_tree_concat_spec(const struct vlltype&loc, sva_property_t*prefix,
 			   PExpr*delay, sva_property_t*suffix);
+struct sva_concat_delay_t;
+extern sva_property_t*
+pform_sva_tree_concat_delay(const struct vlltype&loc, sva_property_t*prefix,
+			    sva_concat_delay_t*delay, sva_property_t*suffix);
 /* IEEE 1800-2017/2023 16.12.9: followed-by is an existential sequence
    concatenation for sequence consequents, not an implication (a missing
    antecedent match is false, not vacuously true). Consumes both operands. */

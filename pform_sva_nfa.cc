@@ -1532,6 +1532,20 @@ bool pform_sva_nfa_build_implication(
 					be.guards.end());
 			nfa.edges.push_back(e);
 		  }
+	    /* A suffix empty match ends on the antecedent's terminal tick
+	       for ##0 concatenation as well.  Keep each terminal endpoint
+	       as an acceptance path instead of dropping the epsilon-only
+	       suffix after folding. */
+	    if (B.empty_matches)
+		  for (const auto&ae : terminal) {
+			if (path_budget && nfa.edges.size() >= path_budget) return false;
+			sva_nfa_edge_t e = ae;
+			e.to = boff + B.accept;
+			nfa.edges.push_back(e);
+		  }
+	        /* An antecedent empty match starts the suffix on this tick too. */
+    if (A.empty_matches)
+		  nfa.eps(A.start, boff + B.start);
       }
 
       if (path_budget) {

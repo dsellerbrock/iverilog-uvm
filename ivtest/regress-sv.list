@@ -7941,3 +7941,9 @@ issue3816_bounded_boolean_eventually_2023 normal,-g2023,-gassertions,-s,issue381
 
 issue3817_unbounded_eventually_2017 normal,-g2017,-gassertions,-s,sv_assert_liveness_real_action_fail ivltests gold=issue3817_unbounded_eventually-vvp-stdout.gold
 issue3817_unbounded_eventually_2023 normal,-g2023,-gassertions,-s,sv_assert_liveness_real_action_fail ivltests gold=issue3817_unbounded_eventually-vvp-stdout.gold
+
+# IEEE 1800-2017/2023 16.7/16.9.1: ranged delays at composite concatenation boundaries.
+issue3852_sequence_comb_concat_range_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range.gold
+issue3852_sequence_comb_concat_range_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range.gold
+issue3852_sequence_comb_concat_range_bad_2017 CE,-g2017,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold
+issue3852_sequence_comb_concat_range_bad_2023 CE,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold

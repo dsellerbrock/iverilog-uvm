@@ -32257,12 +32257,149 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
       return p;
 }
 
+sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
+					   sva_property_t*prefix,
+					   sva_concat_delay_t*delay,
+					   sva_property_t*suffix)
+{
+      if (!delay)
+	return nullptr;
+      if (delay->exact) {
+	    PExpr*exact = delay->lo;
+	    delay->lo = nullptr;
+	    delete delay;
+	    return pform_sva_tree_concat_spec(loc, prefix, exact, suffix);
+      }
+      PExpr*lo_expr = delay->lo;
+      PExpr*hi_expr = delay->hi;
+      bool unbounded = delay->unbounded_hi;
+      delete delay;
+      if (!prefix || !suffix) {
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (prefix->clk_evt || suffix->clk_evt
+	  || prefix->disable_iff_expr || suffix->disable_iff_expr) {
+	    cerr << loc << ": sorry: a clock or disable condition on a composite "
+		 << "sequence operand of `##' is not supported yet." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      long lo = 0, hi = 0;
+      bool lo_ok = pform_sva_const_long(lo_expr, lo);
+      bool hi_ok = unbounded || pform_sva_const_long(hi_expr, hi);
+      if (!lo_ok || !hi_ok) {
+	    cerr << loc << ": sorry: an instance-dependent cycle-delay range "
+		 << "after a composite sequence is not supported yet; the "
+		 << "assertion is dropped." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (lo < 0 || (!unbounded && (hi < 0 || hi < lo))) {
+	    cerr << loc << ": error: invalid SVA cycle-delay range ["
+		 << lo << ":" << (unbounded ? "$" : std::to_string(hi))
+		 << "]; bounds must be nonnegative and the upper bound "
+		 << "must be greater than or equal to the lower bound "
+		 << "(IEEE 1800-2017/2023 16.7)." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      delete lo_expr;
+      delete hi_expr;
+      int tree_sorry = prefix->tree_sorry ? prefix->tree_sorry
+					: suffix->tree_sorry;
+      sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
+      sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
+      if (!left || !right) {
+	    sva_tree_delete_(left, true);
+	    sva_tree_delete_(right, true);
+	    return nullptr;
+      }
+      const bool has_zero = lo == 0;
+      const bool has_positive = unbounded || hi > 0;
+      auto make_wait = [&](long wait_lo, long wait_hi) -> sva_stree_t* {
+	    sva_seq_step_t wait;
+	    wait.delay_lo = wait_lo;
+	    wait.delay_hi = wait_hi;
+	    wait.expr = new PENumber(new verinum(verinum::V1, 1));
+	    FILE_NAME(wait.expr, loc);
+	    sva_stree_t*wait_leaf = new sva_stree_t;
+	    wait_leaf->chain = new std::vector<sva_seq_step_t>;
+	    wait_leaf->chain->push_back(wait);
+	    return wait_leaf;
+      };
+      auto make_concat = [&](sva_stree_t*a, sva_stree_t*b,
+			     bool overlap) -> sva_stree_t* {
+	    sva_stree_t*out = new sva_stree_t;
+	    out->kind = sva_stree_t::SEQ_CONCAT;
+	    out->a = a;
+	    out->b = b;
+	    out->concat_overlap = overlap;
+	    return out;
+      };
+      sva_stree_t*result = nullptr;
+      if (has_zero && !has_positive) {
+	    result = make_concat(left, right, true);
+	    left = nullptr;
+	    right = nullptr;
+      } else if (!has_zero) {
+	    long wait_lo = lo - 1;
+	    long wait_hi = unbounded ? -1 : hi - 1;
+	    sva_stree_t*wrapper = make_concat(make_wait(wait_lo, wait_hi),
+					      right, true);
+	    right = nullptr;
+	    result = make_concat(left, wrapper, false);
+	    left = nullptr;
+      } else {
+	    sva_stree_t*left_pos = sva_tree_clone_(loc, left);
+	    sva_stree_t*right_pos = sva_tree_clone_(loc, right);
+	    if (!left_pos || !right_pos) {
+		  sva_tree_delete_(left_pos, true);
+		  sva_tree_delete_(right_pos, true);
+		  sva_tree_delete_(left, true);
+		  sva_tree_delete_(right, true);
+		  return nullptr;
+	    }
+	    sva_stree_t*zero = make_concat(left, right, true);
+	    left = nullptr;
+	    right = nullptr;
+	    long wait_hi = unbounded ? -1 : hi - 1;
+	    sva_stree_t*pos_wrapper = make_concat(make_wait(0, wait_hi),
+						   right_pos, true);
+	    sva_stree_t*pos = make_concat(left_pos, pos_wrapper, false);
+	    result = new sva_stree_t;
+	    result->kind = sva_stree_t::SEQ_OR;
+	    result->a = zero;
+	    result->b = pos;
+      }
+      sva_property_t*p = new sva_property_t;
+      p->tree = result;
+      p->tree_sorry = tree_sorry;
+      p->op_type = 0;
+      return p;
+}
+
 /* IEEE 1800-2017/2023 16.12.9: for sequence consequents, followed-by is
-   the sequence composition that requires an antecedent match and then a
-   consequent match at that endpoint (or the following tick). This keeps
-   the required existential, non-vacuous semantics in the sequence NFA.
-   The property IR has no recursive evaluator for arbitrary temporal
-   consequents, so retain a focused diagnostic for those legal forms. */
+	the sequence composition that requires an antecedent match and then a
+	consequent match at that endpoint (or the following tick). This keeps
+	the required existential, non-vacuous semantics in the sequence NFA.
+	The property IR has no recursive evaluator for arbitrary temporal
+	consequents, so retain a focused diagnostic for those legal forms. */
 sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 				      sva_property_t*ante,
 				      sva_property_t*conseq)

@@ -225,6 +225,17 @@ struct sva_property_formal_t {
  * (IVL_SVA_NFA=1) lowers trees; without it the assertion is a loud
  * sorry. Chains and expressions inside are OWNED by the tree.
  */
+/* A cycle-delay range carried to a composite-sequence concatenation.
+   `exact' is true for `##N'; otherwise `lo' and `hi' are the inclusive
+   bounds and `unbounded_hi' represents `$'.  Owned by the parser until
+   pform_sva_tree_concat_delay() consumes it. */
+struct sva_concat_delay_t {
+      PExpr* lo = nullptr;
+      PExpr* hi = nullptr;
+      bool exact = false;
+      bool unbounded_hi = false;
+};
+
 struct sva_stree_t {
       enum kind_t { LEAF = 0, SEQ_OR = 1, SEQ_AND = 2, SEQ_INTERSECT = 3,
 		    SEQ_WITHIN = 4, SEQ_THROUGHOUT = 5,
