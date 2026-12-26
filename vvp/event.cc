@@ -2451,8 +2451,7 @@ void vvp_named_event_sa::collect_waiting_threads(
 /* Resolve a static alias once, then sample and register on that owner. A
  * waiter armed while the property is already true is parked: end-of-slot
  * expiration is not a reevaluation point (IEEE 1800-2017/2023 15.5.3), so
- * only a later 0->1 trigger can release a parked waiter, and by then the
- * event has already triggered again without an observed change. */
+ * only a later 0->1 trigger can release a parked waiter. */
 vthread_t vvp_named_event_sa::add_triggered_change_waiter(vthread_t thread)
 {
       vvp_named_event_sa*owner = queue_owner_(alias_);
@@ -2534,6 +2533,7 @@ void vvp_named_event_sa::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&bit)
       if (first_trigger) {
             triggered_in_slot.insert(this);
             vthread_schedule_event_waiters(triggered_change_threads_);
+            vthread_schedule_event_waiters(triggered_parked_threads_);
             notify_triggered_observers();
       }
       std::vector<vvp_named_event_sa*> watchers(alias_watchers_.begin(),
@@ -2905,8 +2905,10 @@ void vvp_named_event_aa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
       state->last_trigger_time = schedule_simtime();
       state->ever_triggered = true;
       notify_wait_order_observers(context);
-      if (first_trigger)
+      if (first_trigger) {
             vthread_schedule_event_waiters(state->triggered_change_threads);
+            vthread_schedule_event_waiters(state->triggered_parked_threads);
+      }
       run_waiting_threads_(state->threads);
       vvp_net_t*net = port.ptr();
       net->send_vec4(bit, context);

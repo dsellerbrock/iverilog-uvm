@@ -1,1 +1,1 @@
-PASS expiration wake suppressed: low=1 fresh=1 high=0 cancelled=0
+PASS expiration wake suppressed until next trigger: low=1 fresh=1 high=1 cancelled=0
