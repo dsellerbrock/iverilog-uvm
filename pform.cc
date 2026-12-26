@@ -32280,7 +32280,7 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    sva_tree_delete_(right, true);
 	    return nullptr;
       }
-      if (cycles > 0 && left->kind == sva_stree_t::LEAF && left->chain
+      if (left->kind == sva_stree_t::LEAF && left->chain
 	  && sva_chain_local_assignment_count_(left->chain) == 1
 	  && !sva_chain_has_match_calls_(left->chain)) {
 	    long prefix_len = 0;
@@ -32412,6 +32412,43 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 	    sva_tree_delete_(right, true);
 	    return nullptr;
       }
+      if (left->kind == sva_stree_t::LEAF && left->chain
+	  && sva_chain_local_assignment_count_(left->chain) == 1
+	  && !sva_chain_has_match_calls_(left->chain)
+	  && !unbounded && hi >= lo && hi <= 1024) {
+	    long prefix_len = 0;
+	    if (sva_chain_fixed_len_(*left->chain, prefix_len)) {
+	      sva_stree_t*combined = nullptr;
+	      bool ok = true;
+	      for (long d = lo; d <= hi; d += 1) {
+		sva_stree_t*piece =
+		      sva_distribute_prefix_local_tree_(loc, left->chain, d, right);
+		if (!piece) {
+		  ok = false;
+		  break;
+		}
+		if (!combined) {
+		  combined = piece;
+		  continue;
+		}
+		sva_stree_t*branch = new sva_stree_t;
+		branch->kind = sva_stree_t::SEQ_OR;
+		branch->a = combined;
+		branch->b = piece;
+		combined = branch;
+	      }
+	      if (ok && combined) {
+		sva_tree_delete_(left, true);
+		sva_tree_delete_(right, true);
+		sva_property_t*p = new sva_property_t;
+		p->tree = combined;
+		p->tree_sorry = tree_sorry;
+		p->op_type = 0;
+		return p;
+	      }
+	      if (combined) sva_tree_delete_(combined, true);
+	    }
+	  }
       const bool has_zero = lo == 0;
       const bool has_positive = unbounded || hi > 0;
       auto make_wait = [&](long wait_lo, long wait_hi) -> sva_stree_t* {

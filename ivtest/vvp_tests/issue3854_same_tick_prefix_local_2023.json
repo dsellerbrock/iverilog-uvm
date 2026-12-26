@@ -1,0 +1,11 @@
+{
+    "type": "normal",
+    "source": "issue3854_same_tick_prefix_local_2023.v",
+    "iverilog-args": [
+        "-g2023",
+        "-gassertions",
+        "-s",
+        "top"
+    ],
+    "gold": "issue3854_same_tick_prefix_local"
+}
