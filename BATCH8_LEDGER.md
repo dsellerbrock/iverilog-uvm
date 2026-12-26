@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **9 of 50 verified**.
+Progress: **10 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -25,6 +25,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 9 | #3793 | c77630b24 | Evaluate goto and nonconsecutive nexttime repetitions | verified; new paired -g2017/-g2023 legacy, JSON, and VPI callback regressions `issue3793_nexttime_control`, `issue3793_nexttime_finish`, and `issue3793_nexttime_repetition` cover nexttime with goto and nonconsecutive repetition operands, pass/fail actions, strong and weak end-of-simulation failures, disable and assertion control, and per-attempt verdict start times through VPI callbacks; baseline failed all three new sources with `sorry: 'nexttime' is supported only with a boolean operand`; after the fix focused legacy 10/10 and JSON 12/12 pass including named-Boolean and nexttime-actions neighbors, and the updated `issue2672_sva_repetition_boolean_operand` CE tests pass legacy 2/2 and JSON 2/2; `ivl_target.h` unchanged; Fast Linux run `51968009049` job `160676177739` green on fix commit |
 
+| 10 | #4050 | e725aaf9f | Resolve live checker always_ff leaves after binding actuals | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4050_checker_event_actual_bindings` cover singleton and forwarded checker event formals with live/sampled compound actuals `{rst,d}` and `{d,rst}`, a compound actual mixing a live event operand with sampled data, and an `or` event-list case checking `11` then `00`; the original `ev=posedge rst` reproduction prints `q1=10 q2=01` and `PASS` on both editions; baseline gave `q1=00 q2=00`; after the fix focused legacy 6/6 and JSON 8/8 pass including #3387, #4049, and #3142 checker event neighbors; `ivl_target.h` unchanged; Fast Linux run `51973994389` job `160695088042` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -40,4 +42,5 @@ Fixes #4087
 Fixes #3005
 Fixes #3815
 Fixes #3793
+Fixes #4050
 
