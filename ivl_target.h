@@ -2557,6 +2557,10 @@ extern ivl_expr_t ivl_scope_mod_module_port_lowconn(ivl_scope_t net, unsigned id
 extern unsigned ivl_scope_inst_arrays(ivl_scope_t net);
 extern const char* ivl_scope_inst_array_name(ivl_scope_t net, unsigned idx,
 					     long*left, long*right);
+extern unsigned ivl_scope_inst_array_rank(ivl_scope_t net, unsigned idx);
+extern unsigned ivl_scope_inst_array_count(ivl_scope_t net, unsigned idx);
+extern void ivl_scope_inst_array_range(ivl_scope_t net, unsigned idx,
+					unsigned range, long*left, long*right);
 extern ivl_scope_t ivl_scope_inst_array_element(ivl_scope_t net, unsigned idx,
 						unsigned elem);
 extern unsigned ivl_scope_inst_array_conns(ivl_scope_t net, unsigned idx);

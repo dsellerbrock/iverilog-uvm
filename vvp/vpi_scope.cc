@@ -1451,12 +1451,28 @@ class __vpiInstArrayConns : public __vpiHandle {
       vpiHandle*ops_;
 };
 
+static long inst_array_const_int_(vpiHandle h)
+{
+      s_vpi_value val;
+      val.format = vpiIntVal;
+      h->vpi_get_value(&val);
+      return val.value.integer;
+}
+
 class __vpiInstArray : public __vpiHandle {
     public:
       __vpiInstArray(__vpiScope*scope, char*name, unsigned nconn,
-		     unsigned argc, vpiHandle*argv)
-      : scope_(scope), name_(name), nconn_(nconn), argc_(argc), argv_(argv),
-	conns_(0) { }
+		     unsigned rank, unsigned argc, vpiHandle*argv)
+      : scope_(scope), name_(name), nconn_(nconn), rank_(rank), argc_(argc),
+	argv_(argv), conns_(0), elem_start_(2 * rank), element_count_(0)
+      {
+	    for (unsigned idx = 0; idx < rank_; idx += 1)
+		  ranges_.push_back(std::make_pair(
+			inst_array_const_int_(argv_[2 * idx]),
+			inst_array_const_int_(argv_[2 * idx + 1])));
+	    if (argc_ >= elem_start_ + nconn_)
+		  element_count_ = argc_ - elem_start_ - nconn_;
+      }
 
       int get_type_code(void) const override
       {
@@ -1487,7 +1503,7 @@ class __vpiInstArray : public __vpiHandle {
 		  if (!nconn_) return 0;
 		  if (!conns_)
 			conns_ = new __vpiInstArrayConns(nconn_,
-							 argv_ + 2 + count_());
+							 argv_ + elem_start_ + count_());
 		  return conns_;
 		default:
 		  return 0;
@@ -1495,56 +1511,191 @@ class __vpiInstArray : public __vpiHandle {
       }
       vpiHandle vpi_iterate(int code) override
       {
-	    if (code == vpiRange)
-		  return vpip_make_iterator(1, new vpiHandle[1]{
-			vpip_make_range(left_(), right_()) }, true);
+	    if (code == vpiRange) {
+		  vpiHandle*list = new vpiHandle[rank_];
+		  for (unsigned idx = 0; idx < rank_; idx += 1)
+			list[idx] = vpip_make_range(ranges_[idx].first,
+						    ranges_[idx].second);
+		  return vpip_make_iterator(rank_, list, true);
+	    }
 	    if (code != vpiModule && code != vpiInterface && code != vpiProgram
 		&& code != vpiInstance)
 		  return 0;
-	    return vpip_make_iterator(count_(), argv_ + 2, false);
+	    return vpip_make_iterator(count_(), argv_ + elem_start_, false);
       }
       vpiHandle vpi_index(int idx) override
       {
+	    if (rank_ != 1) return 0;
 	    long pos = left_() <= right_() ? (long)idx - left_()
 					   : left_() - (long)idx;
 	    if (pos < 0 || (unsigned long)pos >= count_()) return 0;
 	    return element((unsigned)pos);
       }
+      unsigned vpi_inst_array_rank() const override { return rank_; }
+      vpiHandle vpi_inst_array_lookup(const PLI_INT32*indices,
+				      unsigned n) const override
+      {
+	    if (rank_ <= 1 || n != rank_) return 0;
+	    uint64_t offset = 0;
+	    for (unsigned dim = 0; dim < rank_; dim += 1) {
+		  const long left = ranges_[dim].first;
+		  const long right = ranges_[dim].second;
+		  uint64_t width = static_cast<uint64_t>(
+			left <= right ? (int64_t)right - left : (int64_t)left - right)
+			+ 1;
+		  const int64_t pos = left <= right
+			? (int64_t)indices[dim] - left
+			: (int64_t)left - indices[dim];
+		  if (pos < 0 || static_cast<uint64_t>(pos) >= width) return 0;
+		  uint64_t stride = 1;
+		  for (unsigned tail = dim + 1; tail < rank_; tail += 1) {
+			const long tleft = ranges_[tail].first;
+			const long tright = ranges_[tail].second;
+			const uint64_t twidth = static_cast<uint64_t>(
+			      tleft <= tright ? (int64_t)tright - tleft
+					      : (int64_t)tleft - tright) + 1;
+			if (stride > ~uint64_t(0) / twidth) return 0;
+			stride *= twidth;
+		  }
+		  const uint64_t upos = static_cast<uint64_t>(pos);
+		  if (upos && stride > ~uint64_t(0) / upos) return 0;
+		  const uint64_t add = upos * stride;
+		  if (offset > ~uint64_t(0) - add) return 0;
+		  offset += add;
+		  if (offset >= count_()) return 0;
+	    }
+	    if (offset >= count_()) return 0;
+	    return element((unsigned)offset);
+      }
 
-      unsigned count_(void) const { return argc_ - 2 - nconn_; }
-      vpiHandle element(unsigned idx) const { return argv_[2 + idx]; }
+      unsigned count_(void) const { return element_count_; }
+      vpiHandle element(unsigned idx) const { return argv_[elem_start_ + idx]; }
 
     private:
-      long left_(void) const { return const_int_(argv_[0]); }
-      long right_(void) const { return const_int_(argv_[1]); }
-      static long const_int_(vpiHandle h)
-      {
-	    s_vpi_value val;
-	    val.format = vpiIntVal;
-	    h->vpi_get_value(&val);
-	    return val.value.integer;
-      }
+      long left_(void) const { return ranges_.front().first; }
+      long right_(void) const { return ranges_.front().second; }
       __vpiScope*scope_;
       char*name_;
-      unsigned nconn_, argc_;
+      unsigned nconn_, rank_, argc_;
       vpiHandle*argv_;
       vpiHandle conns_;
+      unsigned elem_start_, element_count_;
+      std::vector<std::pair<long,long> > ranges_;
 };
 
 static std::vector<__vpiInstArray*> inst_arrays_;
+static std::vector<vpiHandle*> deferred_inst_array_args_;
 
 void compile_vpi_inst_array(char*name, unsigned long nconn, unsigned argc,
 			    vpiHandle*argv)
 {
       if (argc < 3 + nconn) {
 	    free(name);
-	    free(argv);
+	    deferred_inst_array_args_.push_back(argv);
 	    return;
       }
       __vpiInstArray*obj = new __vpiInstArray(vpip_peek_current_scope(), name,
-					      (unsigned)nconn, argc, argv);
+					      (unsigned)nconn, 1, argc, argv);
       inst_arrays_.push_back(obj);
       vpip_attach_to_current_scope(obj);
+}
+
+struct pending_inst_array_s {
+      __vpiScope*scope;
+      char*name;
+      unsigned long nconn, rank;
+      unsigned argc;
+      vpiHandle*argv;
+};
+
+static std::vector<pending_inst_array_s> pending_inst_arrays_;
+
+void compile_vpi_inst_array_rank(char*name, unsigned long nconn,
+				 unsigned long rank, unsigned argc,
+				 vpiHandle*argv)
+{
+      pending_inst_array_s pending;
+      pending.scope = vpip_peek_current_scope();
+      pending.name = name;
+      pending.nconn = nconn;
+      pending.rank = rank;
+      pending.argc = argc;
+      pending.argv = argv;
+      pending_inst_arrays_.push_back(pending);
+}
+
+void compile_vpi_inst_array_finish(void)
+{
+      for (size_t pidx = 0; pidx < pending_inst_arrays_.size();
+	   pidx += 1) {
+	    const pending_inst_array_s&pending = pending_inst_arrays_[pidx];
+	    const unsigned long rank = pending.rank;
+	    const unsigned long nconn = pending.nconn;
+	    const unsigned argc = pending.argc;
+	    vpiHandle*argv = pending.argv;
+	    bool valid = rank >= 2 && rank <= 64;
+	    uint64_t elements = 1;
+	    const uint64_t base_args = static_cast<uint64_t>(rank) * 2 + nconn;
+	    if (!valid || argc < base_args) valid = false;
+	    if (valid) {
+		  for (unsigned long idx = 0; idx < rank; idx += 1) {
+			vpiHandle lh = argv[2 * idx];
+			vpiHandle rh = argv[2 * idx + 1];
+			if (!lh || !rh || lh->get_type_code() != vpiConstant
+			    || rh->get_type_code() != vpiConstant) {
+			      valid = false;
+			      break;
+			}
+			const int64_t left = inst_array_const_int_(lh);
+			const int64_t right = inst_array_const_int_(rh);
+			const uint64_t width = static_cast<uint64_t>(
+			      left <= right ? right - left : left - right) + 1;
+			if (elements > static_cast<uint64_t>((unsigned)-1) / width) {
+			      valid = false;
+			      break;
+			}
+			elements *= width;
+		  }
+	    }
+	    if (valid && static_cast<uint64_t>(argc) != base_args + elements)
+		  valid = false;
+	    int leaf_type = 0;
+	    if (valid) {
+		  for (uint64_t idx = 0; idx < elements; idx += 1) {
+			vpiHandle elem = argv[2 * rank + idx];
+			if (!elem) {
+			      valid = false;
+			      break;
+			}
+			const int type = elem->get_type_code();
+			if (type != vpiModule && type != vpiInterface
+			    && type != vpiProgram) {
+			      valid = false;
+			      break;
+			}
+			if (idx == 0) leaf_type = type;
+			else if (type != leaf_type) {
+			      valid = false;
+			      break;
+			}
+		  }
+	    }
+	    if (!valid) {
+		  fprintf(stderr, "vvp: invalid .vpi_inst_array_rank: %s\n",
+			  pending.name);
+		  compile_errors += 1;
+		  free(pending.name);
+		  free(argv);
+		  continue;
+	    }
+	    __vpiInstArray*obj = new __vpiInstArray(pending.scope, pending.name,
+						    (unsigned)nconn,
+						    (unsigned)rank,
+						    argc, argv);
+	    inst_arrays_.push_back(obj);
+	    vpip_attach_to_scope(pending.scope, obj);
+      }
+      pending_inst_arrays_.clear();
 }
 
 /* The instance array an element scope belongs to, or nil. */

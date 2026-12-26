@@ -2413,6 +2413,7 @@ class NetScope : public Definitions, public Attrib {
       struct vpi_inst_array_t {
 	    perm_string name;
 	    long left, right;
+	    std::vector<std::pair<long,long> > ranges;
 	    std::vector<NetScope*> elements;
 	    std::vector<NetExpr*> conns;
       };

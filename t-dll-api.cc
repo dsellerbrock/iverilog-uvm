@@ -3963,6 +3963,37 @@ extern "C" const char* ivl_scope_inst_array_name(ivl_scope_t net,
       return arr->name;
 }
 
+extern "C" unsigned ivl_scope_inst_array_rank(ivl_scope_t net,
+						unsigned idx)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      if (!arr) return 0;
+      return arr->ranges.empty() ? 1 : static_cast<unsigned>(arr->ranges.size());
+}
+
+extern "C" unsigned ivl_scope_inst_array_count(ivl_scope_t net,
+						unsigned idx)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      return arr ? static_cast<unsigned>(arr->elements.size()) : 0;
+}
+
+extern "C" void ivl_scope_inst_array_range(ivl_scope_t net, unsigned idx,
+						unsigned range,
+						long*left, long*right)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      if (!arr) return;
+      if (!arr->ranges.empty()) {
+	    if (range >= arr->ranges.size()) return;
+	    if (left) *left = arr->ranges[range].first;
+	    if (right) *right = arr->ranges[range].second;
+      } else if (range == 0) {
+	    if (left) *left = arr->left;
+	    if (right) *right = arr->right;
+      }
+}
+
 extern "C" ivl_scope_t ivl_scope_inst_array_element(ivl_scope_t net,
 						    unsigned idx,
 						    unsigned elem)

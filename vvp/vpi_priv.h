@@ -174,6 +174,9 @@ class __vpiHandle {
       virtual vpiHandle vpi_handle(int code);
       virtual vpiHandle vpi_iterate(int code);
       virtual vpiHandle vpi_index(int idx);
+      virtual unsigned vpi_inst_array_rank() const { return 0; }
+      virtual vpiHandle vpi_inst_array_lookup(const PLI_INT32*, unsigned) const
+      { return 0; }
       virtual void vpi_get_delays(p_vpi_delay del);
       virtual void vpi_put_delays(p_vpi_delay del);
 

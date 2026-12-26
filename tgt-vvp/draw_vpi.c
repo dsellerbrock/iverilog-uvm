@@ -1638,9 +1638,13 @@ static void draw_inst_array_(ivl_scope_t scope, unsigned idx)
 {
       long left, right;
       const char*name = ivl_scope_inst_array_name(scope, idx, &left, &right);
+      unsigned rank = ivl_scope_inst_array_rank(scope, idx);
+      if (rank < 1) rank = 1;
       unsigned nconn = ivl_scope_inst_array_conns(scope, idx);
-      unsigned count = (unsigned)(left <= right ? right - left : left - right) + 1;
-      char**conns = calloc(nconn + 1, sizeof(char*));
+      unsigned count = ivl_scope_inst_array_count(scope, idx);
+      if (rank == 1 && count == 0)
+	    count = (unsigned)(left <= right ? right - left : left - right) + 1;
+      char** conns = calloc(nconn + 1, sizeof(char*));
       unsigned cdx;
 
       for (cdx = 0; cdx < nconn; cdx += 1)
@@ -1650,9 +1654,20 @@ static void draw_inst_array_(ivl_scope_t scope, unsigned idx)
 	    for (cdx = 0; cdx < nconn; cdx += 1) free(conns[cdx]);
 	    nconn = 0;
       }
-      fprintf(vvp_out, " .vpi_inst_array \"%s\", %u", name, nconn);
-      draw_sconst_(left);
-      draw_sconst_(right);
+      if (rank == 1) {
+	    fprintf(vvp_out, " .vpi_inst_array \"%s\", %u", name, nconn);
+	    draw_sconst_(left);
+	    draw_sconst_(right);
+      } else {
+	    fprintf(vvp_out, " .vpi_inst_array_rank \"%s\", %u, %u",
+		    name, nconn, rank);
+	    for (unsigned ridx = 0; ridx < rank; ridx += 1) {
+		  long rleft = 0, rright = 0;
+		  ivl_scope_inst_array_range(scope, idx, ridx, &rleft, &rright);
+		  draw_sconst_(rleft);
+		  draw_sconst_(rright);
+	    }
+      }
       for (cdx = 0; cdx < count; cdx += 1)
 	    fprintf(vvp_out, ", S_%p", ivl_scope_inst_array_element(scope, idx, cdx));
       for (cdx = 0; cdx < nconn; cdx += 1) {

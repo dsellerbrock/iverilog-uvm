@@ -2213,6 +2213,8 @@ void compile_cleanup(void)
 
       compile_errors += nerrs;
 
+      compile_vpi_inst_array_finish();
+
       link_evcd_endpoints();
       link_evcd_components();
       compile_link_vpi_aliases();

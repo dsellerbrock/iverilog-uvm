@@ -981,6 +981,7 @@ struct ivl_tchk_s {
 struct ivl_inst_array_s {
       const char*name;
       long left, right;
+      std::vector<std::pair<long,long> > ranges;
       std::vector<ivl_scope_t> elements;
       std::vector<ivl_expr_t> conns;
 };
