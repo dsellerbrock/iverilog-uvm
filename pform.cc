@@ -32176,6 +32176,69 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       return out;
 }
 
+static int sva_lower_local_vars_(const struct vlltype&loc,
+				 std::vector<sva_seq_step_t>&steps,
+				 const std::vector<perm_string>&initial_locals);
+
+/* Distribute a deterministic prefix that assigns one local variable into
+   read-only deterministic branches of a fixed sequence tree.  Lowering the
+   merged fixed chains turns the branch reads into $past() of the assigned
+   RHS, so the automaton no longer needs branch-local local storage. */
+static sva_stree_t* sva_distribute_prefix_local_tree_(
+	const struct vlltype&loc, const std::vector<sva_seq_step_t>*prefix,
+	long cycles, const sva_stree_t*right)
+{
+      if (!prefix || !right) return nullptr;
+      if (right->kind == sva_stree_t::SEQ_AND
+	  || right->kind == sva_stree_t::SEQ_OR
+	  || right->kind == sva_stree_t::SEQ_INTERSECT) {
+	    sva_stree_t*left = sva_distribute_prefix_local_tree_(
+		  loc, prefix, cycles, right->a);
+	    if (!left) return nullptr;
+	    sva_stree_t*rbranch = sva_distribute_prefix_local_tree_(
+		  loc, prefix, cycles, right->b);
+	    if (!rbranch) {
+		  sva_tree_delete_(left, true);
+		  return nullptr;
+	    }
+	    sva_stree_t*out = new sva_stree_t;
+	    out->kind = right->kind;
+	    out->a = left;
+	    out->b = rbranch;
+	    out->source_graph = right->source_graph;
+	    return out;
+      }
+      if (right->kind != sva_stree_t::LEAF || !right->chain) return nullptr;
+      if (sva_chain_local_assignment_count_(right->chain) != 0
+	  || sva_chain_has_match_calls_(right->chain)) return nullptr;
+      long prefix_len = 0, branch_len = 0;
+      if (!sva_chain_fixed_len_(*prefix, prefix_len)
+	  || !sva_chain_fixed_len_(*right->chain, branch_len)
+	  || right->chain->empty()) return nullptr;
+      const std::map<perm_string,PExpr*> no_subst;
+      std::vector<sva_seq_step_t>*merged =
+	    sva_clone_steps_subst_(loc, prefix, no_subst);
+      if (!merged) return nullptr;
+      auto branch = sva_clone_steps_subst_(loc, right->chain, no_subst);
+      if (!branch) {
+	    delete merged;
+	    return nullptr;
+      }
+      branch->front().delay_lo += cycles;
+      branch->front().delay_hi += cycles;
+      merged->insert(merged->end(), branch->begin(), branch->end());
+      delete branch;
+      const std::vector<perm_string> no_initial;
+      if (sva_lower_local_vars_(loc, *merged, no_initial) != 0) {
+	    delete merged;
+	    return nullptr;
+      }
+      sva_stree_t*out = new sva_stree_t;
+      out->kind = sva_stree_t::LEAF;
+      out->chain = merged;
+      return out;
+}
+
 sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 					   sva_property_t*prefix,
 					   PExpr*delay,
@@ -32212,10 +32275,29 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 					: suffix->tree_sorry;
       sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
       sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
-      if (!left || !right) {
+	if (!left || !right) {
 	    sva_tree_delete_(left, true);
 	    sva_tree_delete_(right, true);
 	    return nullptr;
+      }
+      if (cycles > 0 && left->kind == sva_stree_t::LEAF && left->chain
+	  && sva_chain_local_assignment_count_(left->chain) == 1
+	  && !sva_chain_has_match_calls_(left->chain)) {
+	    long prefix_len = 0;
+	    if (sva_chain_fixed_len_(*left->chain, prefix_len)) {
+	      sva_stree_t*distributed =
+		    sva_distribute_prefix_local_tree_(loc, left->chain,
+						      cycles, right);
+	      if (distributed) {
+		    sva_tree_delete_(left, true);
+		    sva_tree_delete_(right, true);
+		    sva_property_t*p = new sva_property_t;
+		    p->tree = distributed;
+		    p->tree_sorry = tree_sorry;
+		    p->op_type = 0;
+		    return p;
+	      }
+	  }
       }
       std::string left_graph = sva_tree_source_graph_(left);
       std::string right_graph = sva_tree_source_graph_(right);

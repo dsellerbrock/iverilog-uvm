@@ -7947,3 +7947,5 @@ issue3852_sequence_comb_concat_range_2017 normal,-g2017,-gassertions,-s,top ivlt
 issue3852_sequence_comb_concat_range_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range.gold
 issue3852_sequence_comb_concat_range_bad_2017 CE,-g2017,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold
 issue3852_sequence_comb_concat_range_bad_2023 CE,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold
+issue3853_deterministic_prefix_branch_locals_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3853_deterministic_prefix_branch_locals.gold
+issue3853_deterministic_prefix_branch_locals_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3853_deterministic_prefix_branch_locals.gold

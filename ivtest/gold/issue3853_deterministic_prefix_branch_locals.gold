@@ -1,0 +1,2 @@
+PASS
+./ivltests/issue3853_deterministic_prefix_branch_locals.sv:60: $finish called at 51 (1s)
