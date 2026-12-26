@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **4 of 50 verified**.
+Progress: **5 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -16,6 +16,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 4 | #4084 | cdf7c2d29 | Sample named fork block events and suppress cancelled ends | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4084_fork_block_events` cover normal `fork : b ... join` with two delayed branches and exact begin/end values and ticks, `join_any` parent exit versus detached branch completion, `join_none` immediate parent exit versus detached branch completion, external `disable b` suppression, and branch self-disable suppression; baseline sampled at spawn with end coverage 0.0; after the fix focused legacy 14/14 and JSON 14/14 pass including #3620/#4082/#4083/#4085/#625 block-event neighbors; `ivl_target.h` changed for the completion guard accessor and `ci/check-def-exports.py` passes with the `ivl.def` export; Fast Linux run `51939514720` job `160586614813` green on fix commit |
 
+| 5 | #4086 | d4c6a11f1 | Sample embedded covergroup block events on the owning object | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4086_embedded_block_events` cover two objects where only the called object's bins advance, guarded `iff (en == 1)` expression coverpoint sampling, a method invocation with no constructed group, normal task flow/return versus explicit `disable` end-sample suppression, inherited and overridden virtual method calls through a base handle, and a static target sampling all constructed groups; baseline failed with six unsupported block-event compile errors; after the fix focused legacy 16/16 and JSON 16/16 pass including #3620/#4082/#4083/#4084/#4085/#625 neighbors; `ivl_target.h` unchanged; Fast Linux run `51945175701` job `160604395987` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -26,4 +28,5 @@ Fixes #863
 Fixes #3688
 Fixes #4083
 Fixes #4084
+Fixes #4086
 
