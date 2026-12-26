@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **15 of 50 verified**.
+Progress: **16 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -34,6 +34,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 13 | #3817 | d63106030 | Dispatch unbounded strong eventually cohorts | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3817_unbounded_eventually` use a default-clock pass-action test covering 40 false ticks followed by an Off drain of exactly 40 passing attempts, re-arm drain, exact finish failures for unmatched starts, `s_eventually[2:$]` true samples before and inside the window, and the same-tick `|->` versus `|=>` distinction; the obsolete `sv_assert_liveness_real_action_fail` CE test is now a normal passing test, and `sva_s_eventually_liveness` now requires exactly five finish failures for both spellings and zero for the satisfied control; baseline rejected the pass arms and `s_eventually[2:$]`; after the fix focused legacy 19/19 and JSON 13/13 pass including #3816, #3815, #3793, #3005, `sv_assert_impl_s_eventually`, `sv_assert_liveness_no_action`, and `sv_assert_eventually_not` neighbors; `ivl_target.h` unchanged; Fast Linux run `51990121397` job `160746194654` green on fix commit |
 | 14 | #3852 | 0d6fa8e7f | Support ranged delays after composite sequence concatenation | verified; new paired -g2017/-g2023 legacy, JSON, and CE regressions `issue3852_sequence_comb_concat_range` cover `##[1:2]`, `##[0:1]`, `##[1:$]`, `##[*]`, `##[+]`, a zero-inclusive grouped OR, a fixed-delay empty suffix alternative (`a ##2 (b[*0] or c) ##1 d`), exact failure when the only candidate falls outside the window, and reversed/negative bound diagnostics; baseline rejected all ranged forms at parse time; after the fix focused legacy 12/12 and JSON 14/14 pass including #3200 grouped concat, cycle-delay composition, empty/override, and ranged-cover neighbors; `ivl_target.h` unchanged; Bison conflicts 705 shift/reduce and 1193 reduce/reduce; Fast Linux run `51998628189` job `160773336300` green on fix commit |
 | 15 | #3853 | d80e7bad9 | Carry deterministic prefix locals into read-only sequence branches | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3853_deterministic_prefix_branch_locals` cover fixed-delay deterministic-prefix local assignments read in `and`, `or`, and `intersect` branches under implication, with a wrong-value failing branch and a positive cover count while sampled data changes after the assignment; baseline rejected the source with `sorry: an NFA implication local-variable assignment must occur exactly once on a deterministic leaf prefix`; after the fix focused legacy 10/10 and JSON 10/10 pass including #1373 local-flow, #3200 sequence-comb, and #3852 ranged-concat neighbors; `ivl_target.h` unchanged; Fast Linux run `52005474034` job `160795322966` green on fix commit |
+| 16 | #3854 | 7c7b51f49 | Make same-tick composite continuations see prefix locals | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3854_same_tick_prefix_local` cover `##0` deterministic-prefix local reads in `and`, `or`, and `intersect` branches, the inverse old-slot value failing, and a zero-inclusive `##[0:1]` delayed continuation that succeeds from the captured value after sampled data changes; baseline rejected the same-tick composite reproducer with `sorry` on the deterministic-prefix local shape; after the fix focused legacy 12/12 and JSON 12/12 pass including #1373, #3200, #3852, and #3853 neighbors; `ivl_target.h` unchanged; Fast Linux run `52008863498` job `160806252321` green on fix commit |
 
 ## Skipped
 
@@ -56,4 +57,5 @@ Fixes #3816
 Fixes #3817
 Fixes #3852
 Fixes #3853
+Fixes #3854
 
