@@ -12492,6 +12492,41 @@ bool of_COVGRP_SAMPLE_ALL(vthread_t, vvp_code_t cp)
       return true;
 }
 
+/* %covgrp/sample/embedded <class>, <receiver-prop>:
+ * Stack on entry: object-stack top = activation receiver (`this`).
+ * Sample live embedded covergroup instances whose owner's receiver
+ * property selects that same object. */
+bool of_COVGRP_SAMPLE_EMBEDDED(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      uint64_t receiver_mask = cp->bit_idx[0]
+	    | ((uint64_t)cp->bit_idx[1] << 32);
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner) continue;
+	    bool selected = false;
+	    for (unsigned prop = 0; prop < 64 && !selected; prop += 1) {
+		  if ((receiver_mask & (1ULL << prop)) == 0) continue;
+		  if (prop >= owner->get_defn()->property_count()) continue;
+		  vvp_object_t selected_obj;
+		  owner->get_object(prop, selected_obj, 0);
+		  selected = selected_obj.peek<vvp_cobject>() == recv;
+	    }
+	    if (!selected) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
+      return true;
+}
+
 /* Defer an event-triggered strobe covergroup process until the end of
  * this time slot, before sample operands are evaluated. */
 bool of_COVGRP_STROBE_WAIT(vthread_t thr, vvp_code_t)

@@ -8987,6 +8987,26 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
+      /* Receiver-qualified sampling of a class-embedded covergroup:
+       * argv[0] is the covergroup type carrier, argv[1] is the
+       * activation receiver (`this`), argv[2] is the owner's receiver
+       * property index. */
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  uint64_t mask = (uint64_t)ivl_expr_uvalue(prop_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded C%p, %" PRIu32 ", %" PRIu32 ";\n",
+			  ctype, (uint32_t)mask, (uint32_t)(mask >> 32));
+	    }
+	    return 0;
+      }
+
       /* M11: covergroup start()/stop() — per-instance sampling enable. */
       if (strcmp(stmt_name, "$ivl_class_method$covgrp_start") == 0
 	  || strcmp(stmt_name, "$ivl_class_method$covgrp_stop") == 0) {

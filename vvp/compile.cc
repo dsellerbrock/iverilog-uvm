@@ -389,6 +389,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%covgrp/sample",  of_COVGRP_SAMPLE,   2,{OA_NUMBER, OA_BIT1,OA_NONE} },
       { "%covgrp/sample/all", of_COVGRP_SAMPLE_ALL, 1,{OA_VPI_PTR,OA_NONE,OA_NONE} },
       { "%covgrp/sample/dyn", of_COVGRP_SAMPLE_DYN, 3,{OA_BIT1,OA_VPI_PTR,OA_BIT2} },
+      { "%covgrp/sample/embedded", of_COVGRP_SAMPLE_EMBEDDED, 3,{OA_VPI_PTR,OA_BIT1,OA_BIT2} },
       { "%covgrp/start",   of_COVGRP_START,    0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/stop",    of_COVGRP_STOP,     0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/strobe/wait", of_COVGRP_STROBE_WAIT, 0,{OA_NONE,OA_NONE,OA_NONE} },

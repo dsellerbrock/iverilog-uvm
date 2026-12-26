@@ -39161,9 +39161,192 @@ static bool covergroup_has_block_event_(
 	return false;
 }
 
+static bool class_derives_from_(const netclass_t*ct, const netclass_t*base)
+{
+	for (const netclass_t*cur = ct; cur; cur = cur->get_super())
+		if (cur == base) return true;
+	return false;
+}
+
+static bool method_scope_is_static_(NetScope*method)
+{
+	if (!method || !method->parent()
+	    || method->parent()->type() != NetScope::CLASS) return false;
+	bool found = false;
+	return class_scope_method_is_static_(method->parent(),
+					     method->basename(), found) && found;
+}
+
+static void collect_derived_class_types_(const NetScope*root,
+					 const netclass_t*recv_ct,
+					 std::vector<const netclass_t*>&out)
+{
+	if (!root) return;
+	if (root->type() == NetScope::CLASS) {
+		const netclass_t*ct = root->class_def();
+		if (ct && ct != recv_ct && class_derives_from_(ct, recv_ct))
+			out.push_back(ct);
+		return;
+	}
+	for (const auto& item : root->children())
+		collect_derived_class_types_(item.second, recv_ct, out);
+}
+
+static void collect_receiver_method_targets_(Design*des, NetScope*scope,
+					     const netclass_t*recv_ct,
+					     perm_string name,
+					     const std::vector<PClass*>&classes_lexical,
+					     std::vector<NetScope*>&targets)
+{
+	if (!recv_ct || !scope) return;
+	std::vector<NetScope*> seen;
+	auto add_from_class = [&](const netclass_t*ct) {
+		if (!ct) return;
+		const NetScope*cs = ct->class_scope();
+		if (!cs || cs->type() != NetScope::CLASS) return;
+		for (unsigned idx = 0; idx < cs->class_method_count(); idx += 1) {
+			const NetScope::class_method_t&m = cs->class_method(idx);
+			if (m.name != name) continue;
+			NetScope*ms = const_cast<NetScope*>(cs)->child(hname_t(name));
+			if (!ms || (ms->type() != NetScope::TASK
+				    && ms->type() != NetScope::FUNC)) continue;
+			if ((ms->type() == NetScope::TASK && !ms->task_def())
+			    || (ms->type() == NetScope::FUNC && !ms->func_def()))
+				continue;
+			bool dup = false;
+			for (NetScope*old : seen) dup = dup || old == ms;
+			if (!dup) {
+				seen.push_back(ms);
+				targets.push_back(ms);
+			}
+		}
+	};
+	for (const netclass_t*base = recv_ct; base; base = base->get_super())
+		add_from_class(base);
+	std::vector<const netclass_t*> derived;
+	NetScope*container = scope;
+	while (container->parent()
+	       && container->parent()->type() != NetScope::PACKAGE
+	       && container->parent() != scope->unit())
+		container = container->parent();
+	collect_derived_class_types_(container, recv_ct, derived);
+	if (scope->unit() && scope->unit() != container)
+		collect_derived_class_types_(scope->unit(), recv_ct, derived);
+	for (PClass*pcl : classes_lexical) {
+		if (!pcl || !pcl->type || pcl->type->is_covergroup_standalone)
+			continue;
+		netclass_t*ct = scope->find_class(des, pcl->pscope_name());
+		if (ct && ct != recv_ct && class_derives_from_(ct, recv_ct))
+			derived.push_back(ct);
+	}
+	for (const netclass_t*ct : derived)
+		add_from_class(ct);
+}
+
+/* Resolve `obj.m` or `a.b.m` in a standalone covergroup's lexical scope.
+   The receiver expression is elaborated in that scope and evaluated at
+   each activation of the target method. */
+static bool resolve_standalone_receiver_block_event_(Design*des,
+						     NetScope*scope,
+						     const std::vector<PClass*>&classes_lexical,
+						     const PEIdent*id,
+						     bool check_access,
+						     NetExpr*&receiver,
+						     std::vector<NetScope*>&targets)
+{
+	receiver = nullptr;
+	if (!scope || !id || id->path().package
+	    || id->path().name.size() < 2) return false;
+	pform_name_t recv_path = id->path().name;
+	perm_string method_name = recv_path.back().name;
+	recv_path.pop_back();
+	if (recv_path.empty()) return false;
+	PEIdent recv_id(recv_path, id->lexical_pos());
+	recv_id.set_line(*id);
+	recv_id.set_quiet_bind();
+	symbol_search_results binding;
+	bool old_quiet = symbol_search_quiet_mode(true);
+	bool found = symbol_search(&recv_id, des, scope, recv_id.path(),
+				   id->lexical_pos(), &binding);
+	symbol_search_quiet_mode(old_quiet);
+	if (!found || !binding.net) return false;
+	unsigned errors_before = des->errors;
+	NetExpr*expr = elab_and_eval(des, scope, &recv_id, -1);
+	if (!expr || des->errors != errors_before) {
+		delete expr;
+		des->errors = errors_before;
+		return false;
+	}
+	const netclass_t*recv_ct =
+		dynamic_cast<const netclass_t*>(expr->net_type());
+	if (!recv_ct) {
+		delete expr;
+		return false;
+	}
+	collect_receiver_method_targets_(des, scope, recv_ct, method_name,
+					 classes_lexical, targets);
+	if (targets.empty()) {
+		delete expr;
+		return false;
+	}
+	if (check_access) {
+		for (NetScope*method : targets)
+			if (!protected_method_accessible_(des, *id, scope, method)) {
+				delete expr;
+				targets.clear();
+				return false;
+			}
+	}
+	receiver = expr;
+	return true;
+}
+
+/* Resolve `other.m` in an embedded covergroup's owner class. The
+   receiver is the owner's property, checked against the activation
+   receiver at runtime, so the method is bound to the receiver's class. */
+static bool resolve_embedded_receiver_block_event_(Design*des,
+						   NetScope*scope,
+						   const PClass*owner_pcl,
+						   const std::vector<PClass*>&classes_lexical,
+						   const PEIdent*id,
+						   bool check_access,
+						   int&receiver_prop,
+						   std::vector<NetScope*>&targets)
+{
+	receiver_prop = -1;
+	if (!scope || !owner_pcl || !owner_pcl->type || !id
+	    || id->path().package || id->path().name.size() != 2)
+		return false;
+	const name_component_t&prop_comp = id->path().name.front();
+	const name_component_t&meth_comp = id->path().name.back();
+	if (!prop_comp.index.empty() || !meth_comp.index.empty())
+		return false;
+	netclass_t*owner_ct = scope->find_class(des, owner_pcl->pscope_name());
+	if (!owner_ct) return false;
+	int pidx = owner_ct->property_idx_from_name(prop_comp.name);
+	if (pidx < 0) return false;
+	const netclass_t*recv_ct =
+		dynamic_cast<const netclass_t*>(owner_ct->get_prop_type(pidx));
+	if (!recv_ct) return false;
+	collect_receiver_method_targets_(des, scope, recv_ct, meth_comp.name,
+					 classes_lexical, targets);
+	if (targets.empty()) return false;
+	if (check_access) {
+		for (NetScope*method : targets)
+			if (!protected_method_accessible_(des, *id, scope, method)) {
+				targets.clear();
+				return false;
+			}
+	}
+	receiver_prop = pidx;
+	return true;
+}
+
 static bool embedded_block_events_instance_bindable_(
 	const PClass*pcl, const NetScope*cls,
-	const class_type_t::pform_covergroup_t*cgdef)
+	const class_type_t::pform_covergroup_t*cgdef,
+	Design*des, NetScope*scope,
+	const std::vector<PClass*>&classes_lexical)
 {
 	if (!pcl || !pcl->type || pcl->type->is_covergroup_standalone
 	    || !cls || cls->type() != NetScope::CLASS) return false;
@@ -39173,8 +39356,17 @@ static bool embedded_block_events_instance_bindable_(
 		  if (event->type() != PEEvent::BLOCK_BEGIN
 		      && event->type() != PEEvent::BLOCK_END) continue;
 		  const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
-		  if (!id || id->path().package
-		      || id->path().name.size() != 1) return false;
+		  if (!id) return false;
+		  if (id->path().name.size() >= 2) {
+			int rprop = -1;
+			std::vector<NetScope*> targets;
+			if (resolve_embedded_receiver_block_event_(des, scope, pcl,
+					classes_lexical, id, true, rprop, targets))
+				continue;
+			return false;
+		  }
+		  if (id->path().package || id->path().name.size() != 1)
+			return false;
 		  const name_component_t&comp = id->path().name.front();
 		  if (!comp.index.empty()) return false;
 		  bool found = false;
@@ -39245,6 +39437,7 @@ static NetScope*resolve_block_event_block_scope_(NetScope*scope,
 }
 
 static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
+					 const std::vector<PClass*>&classes_lexical,
 					 const class_type_t::pform_covergroup_t*cgdef,
 					 bool*target_error_reported)
 {
@@ -39259,6 +39452,15 @@ static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
 		const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 		if (!id) return false;
 		if (resolve_block_event_block_scope_(scope, id)) continue;
+		if (id->path().name.size() >= 2 && !id->path().package) {
+			NetExpr*receiver = nullptr;
+			std::vector<NetScope*> targets;
+			if (resolve_standalone_receiver_block_event_(des, scope,
+				classes_lexical, id, true, receiver, targets)) {
+				delete receiver;
+				continue;
+			}
+		}
 		if (id->path().name.size() == 2) {
 			pform_name_t type_path(1, id->path().name.front());
 			bool illegal_nonstatic = false;
@@ -39323,16 +39525,64 @@ static bool covergroup_block_events_supported_(Design*des, NetScope*scope,
    class. Wrap the already-built method body so a begin sample runs
    before its first statement and an end sample runs only on normal
    completion (`return` unwinds the block and skips it). */
-static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
+static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope,
+						      const std::vector<PClass*>&classes_lexical)
 {
 	if (!scope) return;
 
+	struct guarded_sample_t {
+		NetProc*sample = nullptr;
+		NetExpr*guard = nullptr;
+	};
 	struct pending_samples_t {
 		std::vector<NetProc*> begins;
 		std::vector<NetProc*> ends;
+		std::vector<guarded_sample_t> guarded_begins;
+		std::vector<guarded_sample_t> guarded_ends;
 		const LineInfo*line = nullptr;
 	};
 	std::map<NetScope*, pending_samples_t> pending;
+
+	struct standalone_key_t {
+		NetScope*method = nullptr;
+		NetNet*sig = nullptr;
+		int edge = 0;
+		bool operator<(const standalone_key_t&other) const
+		{
+			if (method != other.method) return method < other.method;
+			if (sig != other.sig) return sig < other.sig;
+			return edge < other.edge;
+		}
+	};
+	struct standalone_entry_t {
+		NetExpr*guard = nullptr;
+		bool unconditional = false;
+		const PEEvent*event = nullptr;
+	};
+	std::map<standalone_key_t, standalone_entry_t> standalone;
+
+	auto push_guard = [&](const standalone_key_t&key, const PEEvent*event,
+			      NetExpr*guard, bool unconditional) {
+		standalone_entry_t&entry = standalone[key];
+		if (!entry.event) entry.event = event;
+		if (unconditional) {
+			delete entry.guard;
+			entry.guard = nullptr;
+			entry.unconditional = true;
+			return;
+		}
+		if (entry.unconditional) {
+			delete guard;
+			return;
+		}
+		if (!entry.guard) {
+			entry.guard = guard;
+			return;
+		}
+		NetEBLogic*combined = new NetEBLogic('o', entry.guard, guard);
+		combined->set_line(*event);
+		entry.guard = combined;
+	};
 
 	for (const auto&sig_item : scope->signals_map()) {
 		NetNet*sig = sig_item.second;
@@ -39367,34 +39617,200 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
 				method = resolve_block_event_method_target_(
 					des, *event, scope, id, false);
 			}
-			if (!method) continue;
-
-			pform_name_t call_path;
-			call_path.push_back(name_component_t(sig->name()));
-			call_path.push_back(name_component_t(
-			  perm_string::literal("sample")));
-			std::list<named_pexpr_t> no_parms;
-			PCallTask call(call_path, no_parms);
-			call.set_line(*event);
-			PExprProceduralContextGuard procedural_context(true);
-			NetProc*sample = call.elaborate(des, scope);
-			if (!sample) {
-				std::cerr << event->get_fileline()
-					  << ": error: Unable to elaborate "
-					  << "block-event sampling call for "
-					  << "covergroup instance `"
-					  << sig->name() << "`." << std::endl;
-				++des->errors;
+			if (method) {
+				standalone_key_t key;
+				key.method = method;
+				key.sig = sig;
+				key.edge = (int)edge;
+				push_guard(key, event, nullptr, true);
 				continue;
 			}
-			pending_samples_t&slot = pending[method];
+			if (id->path().name.size() < 2 || id->path().package)
+				continue;
+			NetExpr*receiver = nullptr;
+			std::vector<NetScope*> targets;
+			if (!resolve_standalone_receiver_block_event_(des, scope,
+				classes_lexical, id, false, receiver, targets))
+				continue;
+			for (NetScope*target : targets) {
+				standalone_key_t key;
+				key.method = target;
+				key.sig = sig;
+				key.edge = (int)edge;
+				if (method_scope_is_static_(target)) {
+					push_guard(key, event, nullptr, true);
+					continue;
+				}
+				NetNet*this_net =
+					find_implicit_this_handle(des, target);
+				if (!this_net) continue;
+				NetESignal*this_expr = new NetESignal(this_net);
+				this_expr->set_line(*event);
+				NetExpr*recv_expr = receiver->dup_expr();
+				if (recv_expr) recv_expr->set_line(*event);
+				NetEBComp*guard = new NetEBComp('E', this_expr, recv_expr);
+				guard->set_line(*event);
+				push_guard(key, event, guard, false);
+			}
+			delete receiver;
+		}
+	}
+
+	for (const auto&entry : standalone) {
+		const standalone_key_t&key = entry.first;
+		standalone_entry_t&sample_entry =
+			const_cast<standalone_entry_t&>(entry.second);
+		NetProc*sample = nullptr;
+		NetScope*method = key.method;
+		NetNet*sig = key.sig;
+		PEEvent::edge_t edge = (PEEvent::edge_t)key.edge;
+		pform_name_t call_path;
+		call_path.push_back(name_component_t(sig->name()));
+		call_path.push_back(name_component_t(
+		  perm_string::literal("sample")));
+		std::list<named_pexpr_t> no_parms;
+		PCallTask call(call_path, no_parms);
+		call.set_line(*sample_entry.event);
+		PExprProceduralContextGuard procedural_context(true);
+		sample = call.elaborate(des, scope);
+		if (!sample) {
+			std::cerr << sample_entry.event->get_fileline()
+				  << ": error: Unable to elaborate "
+				  << "block-event sampling call for "
+				  << "covergroup instance `"
+				  << sig->name() << "`." << std::endl;
+			++des->errors;
+			delete sample_entry.guard;
+			continue;
+		}
+		pending_samples_t&slot = pending[method];
+		if (sample_entry.unconditional) {
 			if (edge == PEEvent::BLOCK_BEGIN)
 				slot.begins.push_back(sample);
 			else
 				slot.ends.push_back(sample);
-			if (!slot.line)
-				slot.line = event;
+		} else {
+			guarded_sample_t gs;
+			gs.sample = sample;
+			gs.guard = sample_entry.guard;
+			sample_entry.guard = nullptr;
+			if (edge == PEEvent::BLOCK_BEGIN)
+				slot.guarded_begins.push_back(gs);
+			else
+				slot.guarded_ends.push_back(gs);
 		}
+		if (!slot.line)
+			slot.line = sample_entry.event;
+	}
+
+	struct embedded_key_t {
+		NetScope*method = nullptr;
+		const netclass_t*cgct = nullptr;
+		int edge = 0;
+		bool operator<(const embedded_key_t&other) const
+		{
+			if (method != other.method) return method < other.method;
+			if (cgct != other.cgct) return cgct < other.cgct;
+			return edge < other.edge;
+		}
+	};
+	struct embedded_entry_t {
+		std::vector<int> props;
+		const PEEvent*event = nullptr;
+		bool static_target = false;
+	};
+	std::map<embedded_key_t, embedded_entry_t> embedded_seen;
+	for (PClass*pcl : classes_lexical) {
+		if (!pcl || !pcl->type || pcl->type->is_covergroup_standalone)
+			continue;
+		netclass_t*parent_ct = scope->find_class(des, pcl->pscope_name());
+		if (!parent_ct) continue;
+		for (const class_type_t::pform_covergroup_t*cgdef
+			     : pcl->type->covergroups) {
+			if (!cgdef) continue;
+			int cgp = parent_ct->property_idx_from_name(cgdef->name);
+			if (cgp < 0) continue;
+			const netclass_t*cgct = dynamic_cast<const netclass_t*>(
+				parent_ct->get_prop_type(cgp));
+			if (!cgct || cgct->covgrp_parent_prop() < 0) continue;
+			for (const PEEvent*event : cgdef->sample_events) {
+				if (!event) continue;
+				PEEvent::edge_t edge = event->type();
+				if (edge != PEEvent::BLOCK_BEGIN
+				    && edge != PEEvent::BLOCK_END)
+					continue;
+				const PEIdent*id =
+					dynamic_cast<const PEIdent*>(event->expr());
+				if (!id || id->path().name.size() < 2) continue;
+				int receiver_prop = -1;
+				std::vector<NetScope*> targets;
+				if (!resolve_embedded_receiver_block_event_(des,
+					scope, pcl, classes_lexical, id, false,
+					receiver_prop, targets))
+					continue;
+				for (NetScope*target : targets) {
+					embedded_key_t key;
+					key.method = target;
+					key.cgct = cgct;
+					key.edge = (int)edge;
+					embedded_entry_t&ent = embedded_seen[key];
+					if (!ent.event) ent.event = event;
+					if (method_scope_is_static_(target)) {
+						ent.static_target = true;
+						continue;
+					}
+					bool have = false;
+					for (int old : ent.props)
+						have = have || old == receiver_prop;
+					if (!have) ent.props.push_back(receiver_prop);
+				}
+			}
+		}
+	}
+
+	for (const auto&entry : embedded_seen) {
+		const embedded_key_t&key = entry.first;
+		const embedded_entry_t&ent = entry.second;
+		if (!ent.event) continue;
+		NetSTask*st = nullptr;
+		if (ent.static_target) {
+			NetENew*carrier = new NetENew(key.cgct);
+			carrier->set_line(*ent.event);
+			vector<NetExpr*> argv(1);
+			argv[0] = carrier;
+			st = new NetSTask("$ivl_class_method$covgrp_sample_all",
+				IVL_SFUNC_AS_TASK_IGNORE, argv);
+		} else {
+			if (ent.props.empty()) continue;
+			uint64_t mask = 0;
+			for (int prop : ent.props)
+				if (prop >= 0 && prop < 64) mask |= (1ULL << prop);
+			if (mask == 0) continue;
+			NetNet*this_net =
+				find_implicit_this_handle(des, key.method);
+			if (!this_net) continue;
+			NetENew*carrier = new NetENew(key.cgct);
+			carrier->set_line(*ent.event);
+			NetESignal*this_expr = new NetESignal(this_net);
+			this_expr->set_line(*ent.event);
+			NetEConst*prop_arg = new NetEConst(verinum(mask, 64));
+			prop_arg->set_line(*ent.event);
+			vector<NetExpr*> argv(3);
+			argv[0] = carrier;
+			argv[1] = this_expr;
+			argv[2] = prop_arg;
+			st = new NetSTask(
+				"$ivl_class_method$covgrp_sample_embedded",
+				IVL_SFUNC_AS_TASK_IGNORE, argv);
+		}
+		st->set_line(*ent.event);
+		pending_samples_t&slot = pending[key.method];
+		if ((PEEvent::edge_t)key.edge == PEEvent::BLOCK_BEGIN)
+			slot.begins.push_back(st);
+		else
+			slot.ends.push_back(st);
+		if (!slot.line)
+			slot.line = ent.event;
 	}
 
 	for (const auto&entry : pending) {
@@ -39411,9 +39827,19 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope)
 		      blk->set_line(*entry.second.line);
 		for (NetProc*sample : entry.second.begins)
 		      blk->append(sample);
+		for (const guarded_sample_t&gs : entry.second.guarded_begins) {
+			NetCondit*cond = new NetCondit(gs.guard, gs.sample, nullptr);
+			if (entry.second.line) cond->set_line(*entry.second.line);
+			blk->append(cond);
+		}
 		blk->append(body);
 		for (NetProc*sample : entry.second.ends)
 		      blk->append(sample);
+		for (const guarded_sample_t&gs : entry.second.guarded_ends) {
+			NetCondit*cond = new NetCondit(gs.guard, gs.sample, nullptr);
+			if (entry.second.line) cond->set_line(*entry.second.line);
+			blk->append(cond);
+		}
 		def->replace_proc(blk);
 	}
 }
@@ -39504,7 +39930,7 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 		  if (covergroup_has_block_event_(cgdef)) {
 			const NetScope*class_scope = parent_ct->class_scope();
 			if (embedded_block_events_instance_bindable_(
-				pcl, class_scope, cgdef))
+				pcl, class_scope, cgdef, des, scope, classes_lexical))
 			  continue;
 			report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
 			++des->errors;
@@ -39589,8 +40015,8 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    if (!cgdef || cgdef->sample_events.empty()) continue;
 	    if (covergroup_has_block_event_(cgdef)) {
 		bool target_error_reported = false;
-		if (!covergroup_block_events_supported_(des, scope, cgdef,
-							&target_error_reported)) {
+		if (!covergroup_block_events_supported_(des, scope, classes_lexical,
+							cgdef, &target_error_reported)) {
 		      if (!target_error_reported)
 			    report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
 		      ++des->errors;
@@ -39715,7 +40141,7 @@ bool PPackage::elaborate(Design*des, NetScope*scope) const
 
 	// IEEE 1800-2017/2023 19.3: bind class-qualified begin/end block
 	// events after every class body has been elaborated.
-      elaborate_qualified_block_event_samples_(des, scope);
+      elaborate_qualified_block_event_samples_(des, scope, classes_lexical);
 
 	// Elaborate the variable initialization statements, making a
 	// single initial process out of them.
@@ -40804,7 +41230,7 @@ bool Module::elaborate(Design*des, NetScope*scope) const
 
 		// IEEE 1800-2017/2023 19.3: bind class-qualified begin/end
 		// block events after every class body has been elaborated.
-	    elaborate_qualified_block_event_samples_(des, scope);
+	    elaborate_qualified_block_event_samples_(des, scope, classes_lexical);
 
 	      // Get all the gates of the module and elaborate them by
 	      // connecting them to the signals. The gate may be simple or
@@ -63392,7 +63818,7 @@ bool PGenerate::elaborate_(Design*des, NetScope*scope) const
 	    elaborate_functions(des, scope, funcs);
 	    elaborate_tasks(des, scope, tasks);
 	    elaborate_standalone_cg_samplers_(des, scope, classes_lexical);
-	    elaborate_qualified_block_event_samples_(des, scope);
+	    elaborate_qualified_block_event_samples_(des, scope, classes_lexical);
 
 	    for (const auto gt : gates) gt->elaborate(des, scope);
 
