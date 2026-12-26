@@ -170,9 +170,9 @@ static const struct {
       const char*name;
       PLI_INT32 ctl, atype;
 } sva_control_tasks[] = {
-      { "$asserton",          3, 15 },
-      { "$assertoff",         4, 15 },
-      { "$assertkill",        5, 15 },
+      { "$asserton",          3, 255 },
+      { "$assertoff",         4, 255 },
+      { "$assertkill",        5, 255 },
       { "$assertpasson",      6, 31 },
       { "$assertpassoff",     7, 31 },
       { "$assertfailon",      8, 31 },

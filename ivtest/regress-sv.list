@@ -7908,3 +7908,5 @@ issue4641_recursive_uarray_args_2017 normal,-g2017,-s,issue4641_recursive_uarray
 issue4641_recursive_uarray_args_2023 normal,-g2023,-s,issue4641_recursive_uarray_args ivltests gold=issue4641_recursive_uarray_args.gold
 issue4640_assoc_default_wide_p_2017 normal,-g2017,-s,issue4640_assoc_default_wide_p ivltests gold=issue4640_assoc_default_wide_p.gold
 issue4640_assoc_default_wide_p_2023 normal,-g2023,-s,issue4640_assoc_default_wide_p ivltests gold=issue4640_assoc_default_wide_p.gold
+issue863_assertoff_unique_if_2017 normal,-g2017,-s,issue863_assertoff_unique_if ivltests gold=issue863_assertoff_unique_if.gold
+issue863_assertoff_unique_if_2023 normal,-g2023,-s,issue863_assertoff_unique_if ivltests gold=issue863_assertoff_unique_if.gold

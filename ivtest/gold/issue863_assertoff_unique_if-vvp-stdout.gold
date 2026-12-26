@@ -1,0 +1,3 @@
+WARNING: ivltests/issue863_assertoff_unique_if.sv:8: no condition matches for priority or unique if statement
+         Time: 1  Scope: issue863_assertoff_unique_if
+ivltests/issue863_assertoff_unique_if.sv:11: $finish called at 3 (1s)
