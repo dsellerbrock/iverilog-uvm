@@ -165,6 +165,69 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       return prop;
 }
 
+/* Read a literal eventually range bound, including a negated literal. */
+static bool eventually_range_literal_(const PExpr*expr, long&value)
+{
+      if (const PENumber*num = dynamic_cast<const PENumber*>(expr)) {
+	    value = num->value().as_long();
+	    return true;
+      }
+      const PEUnary*neg = dynamic_cast<const PEUnary*>(expr);
+      if (neg && neg->get_op() == '-')
+	    if (const PENumber*num = dynamic_cast<const PENumber*>(neg->get_expr())) {
+		  value = -num->value().as_long();
+		  return true;
+	    }
+      return false;
+}
+
+/* IEEE 1800-2017/2023 16.12.13: eventually[m:n] has a bounded range;
+   s_eventually[0:$] is the unbounded s_eventually, while a non-zero
+   lower bound with an unbounded maximum is not lowered yet. */
+static sva_property_t* make_eventually_range_(const struct vlltype&loc,
+		bool strong, PExpr*lo, PExpr*hi, sva_property_t*sub)
+{
+      std::unique_ptr<PExpr> lower(lo), upper(hi);
+      bool lo_dollar = take_always_dollar_(lo);
+      bool hi_dollar = take_always_dollar_(hi);
+      long mm = 0, nn = 0;
+      bool lo_known = !lo_dollar && eventually_range_literal_(lo, mm);
+      bool hi_known = !hi_dollar && eventually_range_literal_(hi, nn);
+      if (!lo_known) mm = 0;
+      if (!hi_known) nn = mm;
+      bool bad = false;
+      if (lo_dollar) {
+	    yyerror(loc, "error: the minimum of an eventually range cannot be "
+		    "'$' (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if ((lo_known && mm < 0) || (hi_known && nn < 0)) {
+	    yyerror(loc, "error: eventually range bounds must be non-negative "
+		    "(IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (lo_known && hi_known && !hi_dollar && mm > nn) {
+	    yyerror(loc, "error: the minimum of an eventually range must not "
+		    "exceed its maximum (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (hi_dollar) {
+	    if (!strong) {
+		  yyerror(loc, "error: `eventually' requires a bounded range; "
+			  "`$' is not allowed (IEEE 1800 16.12.13).");
+		  bad = true;
+	    } else if (mm > 0) {
+		  yyerror(loc, "sorry: `s_eventually [m:$]' with m > 0 is not "
+			  "supported yet; the assertion is dropped.");
+		  bad = true;
+	    }
+      }
+      if (bad) {
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (hi_dollar)
+	    return pform_sva_unprop(loc, 11, sub);
+      return pform_sva_unprop(loc, 13, sub, mm, nn, strong);
+}
+
 /* A slice upper bound that is exactly `$ - e' keeps the SEL_PART_LAST form,
    which evaluates the receiver once and treats e as an unsigned offset
    from the last index. Returns e, or null for any other bound (including
@@ -11018,19 +11081,9 @@ sva_property_term_operator
      cycle in the window; strong `s_eventually [m:n]' adds the end-of-sim
      obligation. Unbounded `eventually' is illegal (must carry a range). */
   | K_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 0); }
+      { $$ = make_eventually_range_(@1, false, $3, $5, $7); }
   | K_s_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 1); }
+      { $$ = make_eventually_range_(@1, true, $3, $5, $7); }
   | K_eventually property_expr %prec sva_property_low
       { yyerror(@1, "error: unbounded `eventually' is not legal; use "
 		    "`s_eventually' (or a bounded `eventually [m:n]').");
