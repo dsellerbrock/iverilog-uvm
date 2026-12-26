@@ -7920,3 +7920,9 @@ issue4086_embedded_block_events_2017 normal,-g2017,-s,issue4086_embedded_block_e
 issue4086_embedded_block_events_2023 normal,-g2023,-s,issue4086_embedded_block_events ivltests gold=issue4086_embedded_block_events.gold
 issue4087_receiver_block_events_2017 normal,-g2017,-s,issue4087_receiver_block_events ivltests gold=issue4087_receiver_block_events.gold
 issue4087_receiver_block_events_2023 normal,-g2023,-s,issue4087_receiver_block_events ivltests gold=issue4087_receiver_block_events.gold
+
+# IEEE 1800-2017/2023 16.12.12: individual Boolean-until verdicts.
+issue3815_until_first_2017 normal,-g2017,-gassertions,-s,issue3815_until_first ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_first_2023 normal,-g2023,-gassertions,-s,issue3815_until_first ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_cohort_2017 normal,-g2017,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_cohort_2023 normal,-g2023,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold

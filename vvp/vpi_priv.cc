@@ -4017,5 +4017,6 @@ vpip_routines_s vpi_routines = {
     .register_assertion_range   = vpip_register_assertion_range,
     .assertion_step_row_expr    = vpip_assertion_step_row_expr,
     .assertion_nfa_guard        = vpip_assertion_nfa_guard,
+    .assertion_cohort           = vpip_assertion_cohort,
 };
 #endif
