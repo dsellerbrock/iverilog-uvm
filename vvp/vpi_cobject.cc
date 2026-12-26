@@ -3542,7 +3542,13 @@ class __vpiClassPropertyVecVar : public __vpiHandle {
             if (!defn) return {};
             const size_t prop = prop_path_.back();
             if (index_) {
-                  if (!defn->property_vec4_width(prop)) return {};
+                  const std::string& bt = defn->property_base_type(prop);
+                  const bool object_element = bt == "o"
+                        || bt.compare(0, 3, "oc:") == 0
+                        || (bt.size() >= 2
+                            && (bt[0] == 'D' || bt[0] == 'Q' || bt[0] == 'M')
+                            && bt[1] == 'o');
+                  if (object_element) return {};
                   vvp_vector4_t current(width_,
                                         two_state_ ? BIT4_0 : BIT4_X);
                   size_t elem = 0;
