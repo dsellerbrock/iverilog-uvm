@@ -7926,3 +7926,10 @@ issue3815_until_first_2017 normal,-g2017,-gassertions,-s,issue3815_until_first i
 issue3815_until_first_2023 normal,-g2023,-gassertions,-s,issue3815_until_first ivltests gold=issue3815_until-vvp-stdout.gold
 issue3815_until_cohort_2017 normal,-g2017,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold
 issue3815_until_cohort_2023 normal,-g2023,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold
+
+issue3793_nexttime_repetition_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_repetition.gold
+issue3793_nexttime_repetition_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_repetition.gold
+issue3793_nexttime_control_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_control.gold
+issue3793_nexttime_control_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_control.gold
+issue3793_nexttime_finish_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold
+issue3793_nexttime_finish_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold

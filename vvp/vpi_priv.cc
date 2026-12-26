@@ -4018,5 +4018,6 @@ vpip_routines_s vpi_routines = {
     .assertion_step_row_expr    = vpip_assertion_step_row_expr,
     .assertion_nfa_guard        = vpip_assertion_nfa_guard,
     .assertion_cohort           = vpip_assertion_cohort,
+    .assertion_nexttime         = vpip_assertion_nexttime,
 };
 #endif

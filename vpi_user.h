@@ -1299,6 +1299,12 @@ enum {
 };
 extern PLI_UINT64 vpip_assertion_cohort(PLI_INT32 idx, vpiHandle scope,
                                       PLI_INT32 op, PLI_INT32 reason);
+/* Private task operations for nexttime over a standalone repetition. */
+enum vpip_sva_nexttime_op {
+      vpipSvaNexttimeTick, vpipSvaNexttimeClear,
+      vpipSvaNexttimeFinish, vpipSvaNexttimeDispatch
+};
+extern void vpip_assertion_nexttime(vpiHandle callh, PLI_INT32 op);
 /* M12B-cb: non-zero iff any assertion callback is registered (lets the
    synthesized checkers skip reporting when nothing is watching). */
 extern PLI_INT32 vpip_assertion_cb_active(void);
@@ -1541,6 +1547,7 @@ typedef struct {
     void        (*assertion_nfa_guard)(PLI_INT32, vpiHandle, PLI_INT32,
                                        vpiHandle);
     PLI_UINT64  (*assertion_cohort)(PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32);
+    void        (*assertion_nexttime)(vpiHandle, PLI_INT32);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);
