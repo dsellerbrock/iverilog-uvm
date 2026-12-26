@@ -3185,6 +3185,9 @@ extern unsigned ivl_stmt_lineno(ivl_statement_t net);
 extern unsigned ivl_stmt_block_count(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
+  /* IVL_ST_BLOCK: scope of a monitored fork whose end block events guard
+     this synthetic completion wrapper, or null. */
+extern ivl_scope_t ivl_stmt_block_event_scope(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */

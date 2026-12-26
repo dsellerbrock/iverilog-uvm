@@ -508,6 +508,11 @@ struct static_call_setup_s {
       { }
 };
 
+struct fork_block_event_s {
+      __vpiScope*scope;
+      bool canceled;
+};
+
 struct vthread_s {
       vthread_s();
       ~vthread_s();
@@ -1064,6 +1069,8 @@ struct vthread_s {
 	   signal stores without disturbing that result on the vec4 stack. */
       std::vector<vvp_vector4_t> std_randomize_results;
       vvp_object_t std_randomize_queue_result;
+	/* Monitored named-fork activations awaiting their guarded end samples. */
+      std::vector<fork_block_event_s> fork_block_events;
 	/* This points to the children of the thread. */
       set<struct vthread_s*>children;
 	/* This points to the detached children of the thread. */
@@ -22296,9 +22303,16 @@ bool of_DISABLE(vthread_t thr, vvp_code_t cp)
 	    vthread_t cur = *std::min_element(scope->threads.begin(), scope->threads.end(),
 		  [](vthread_t a, vthread_t b) { return a->serial < b->serial; });
 
-	    if (disable_fork_detached_descendants_(cur, thr))
+	        if (cur->parent && cur->parent_scope == scope) {
+	    for (fork_block_event_s&event : cur->parent->fork_block_events)
+		  if (event.scope == scope)
+			event.canceled = true;
+    }
+
+    if (disable_fork_detached_descendants_(cur, thr))
 		  disabled_myself_flag = true;
-	    if (do_disable(cur, thr))
+    if (do_disable(cur, thr))
+
 		  disabled_myself_flag = true;
       }
 
@@ -24536,6 +24550,38 @@ bool of_FORK(vthread_t thr, vvp_code_t cp)
 bool of_FORK_P(vthread_t thr, vvp_code_t cp)
 {
       return do_fork_(thr, cp, true);
+}
+
+/*
+ * %fork/event_begin <scope>
+ * %fork/event_end <scope>, <pc>
+ *
+ * Track a monitored named-fork activation on its spawning parent. A
+ * disabling of the fork scope marks the activation cancelled, and the
+ * guarded end sample wrapper branches over its work.
+ */
+bool of_FORK_EVENT_BEGIN(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      thr->fork_block_events.push_back({scope, false});
+      return true;
+}
+
+bool of_FORK_EVENT_END(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      bool canceled = false;
+      for (size_t idx = thr->fork_block_events.size() ; idx > 0 ; idx -= 1) {
+	    if (thr->fork_block_events[idx-1].scope == scope) {
+		  canceled = thr->fork_block_events[idx-1].canceled;
+		  thr->fork_block_events.erase(
+			thr->fork_block_events.begin() + (idx - 1));
+		  break;
+	    }
+      }
+      if (canceled)
+	    thr->pc = cp->cptr2;
+      return true;
 }
 
 bool of_FORK_V(vthread_t thr, vvp_code_t cp)

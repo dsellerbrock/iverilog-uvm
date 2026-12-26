@@ -359,6 +359,8 @@ extern bool of_FORCE_VEC4_OFF(vthread_t thr, vvp_code_t code);
 extern bool of_FORCE_VEC4_OFF_D(vthread_t thr, vvp_code_t code);
 extern bool of_FORCE_WR(vthread_t thr, vvp_code_t code);
 extern bool of_FORK(vthread_t thr, vvp_code_t code);
+extern bool of_FORK_EVENT_BEGIN(vthread_t thr, vvp_code_t code);
+extern bool of_FORK_EVENT_END(vthread_t thr, vvp_code_t code);
 extern bool of_FORK_P(vthread_t thr, vvp_code_t code);
 extern bool of_FORK_V(vthread_t thr, vvp_code_t code);
 extern bool of_FREE(vthread_t thr, vvp_code_t code);

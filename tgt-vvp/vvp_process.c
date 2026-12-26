@@ -1988,6 +1988,14 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             ivl_stmt_block_randsequence(net);
       unsigned rs_out = 0;
       vvp_randsequence_flow_t saved_rs = { 0, 0 };
+      ivl_scope_t event_scope = ivl_stmt_block_event_scope(net);
+      unsigned event_out = 0;
+
+      if (event_scope) {
+            event_out = transient_id++;
+            fprintf(vvp_out, "    %%fork/event_end S_%p, t_%u;\n",
+                    event_scope, event_out);
+      }
 
 	/* Give a preserved empty expect action an entry address of its own. */
       if (cnt == 0)
@@ -2006,6 +2014,9 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             fprintf(vvp_out, "T_%u.%u ;\n", thread_count, rs_out);
             vvp_randsequence_flow_pop(saved_rs);
       }
+
+      if (event_scope)
+            fprintf(vvp_out, "t_%u ;\n", event_out);
 
       return rc;
 }
@@ -3660,6 +3671,19 @@ static int fork_child_hoist_split_(ivl_statement_t child)
       return call_idx;
 }
 
+static int scope_block_event_end_(ivl_scope_t scope)
+{
+      if (!scope)
+	    return 0;
+      for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
+	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
+	    if (attr && attr->key
+		&& strcmp(attr->key, "_ivl_block_event_end") == 0)
+		  return 1;
+      }
+      return 0;
+}
+
 static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
 {
       unsigned idx;
@@ -3720,6 +3744,11 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
       bool is_detaching = (ivl_statement_type(net) == IVL_ST_FORK_JOIN_NONE)
 	    && ((join_count + join_detach_count) == 1);
       int *child_split = calloc(join_count + join_detach_count, sizeof(int));
+
+	/* A monitored named fork records this parent activation so a later
+	   disable of the fork scope can suppress the guarded end samples. */
+      if (is_named && scope_block_event_end_(scope))
+	    fprintf(vvp_out, "    %%fork/event_begin S_%p;\n", scope);
 
 	/* Draw a fork statement for all but one of the threads of the
 	   fork/join. Send the threads off to a bit of code where they

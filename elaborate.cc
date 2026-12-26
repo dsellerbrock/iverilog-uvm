@@ -19900,8 +19900,9 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 		      elaborate_block_samples_for_scope_(des, nscope, *this, true);
 		named_end_samples =
 		      elaborate_block_samples_for_scope_(des, nscope, *this, false);
-		for (NetProc*sample : named_begin_samples)
-		      cur->append(sample);
+		if (type == NetBlock::SEQU)
+		  for (NetProc*sample : named_begin_samples)
+			cur->append(sample);
       }
 
       if (type != NetBlock::SEQU)
@@ -19961,8 +19962,9 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 		  cur->vpi_source_stmt(tmp);
       }
 
-      for (NetProc*sample : named_end_samples)
-	    cur->append(sample);
+      if (type == NetBlock::SEQU)
+	    for (NetProc*sample : named_end_samples)
+		  cur->append(sample);
 
       if (type != NetBlock::SEQU)
 	    des->fork_exit();
@@ -19980,19 +19982,48 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    if (NetBlock*block = dynamic_cast<NetBlock*>(cur))
 		  block->set_source_event_control(source_event_body);
       }
+
+	/* For a named fork, begin samples run in the spawning activation
+	   before any branch is forked, and end samples run after the join
+	   keyword has released the parent. The runtime guard skips the end
+	   samples when an external disable cancelled the fork activation. */
+      NetBlock*body_block = cur;
+      if (type != NetBlock::SEQU
+	  && (!named_begin_samples.empty() || !named_end_samples.empty())) {
+	    NetBlock*seq = new NetBlock(NetBlock::SEQU, nullptr);
+	    seq->set_line(*this);
+	    for (NetProc*sample : named_begin_samples)
+		  seq->append(sample);
+	    seq->append(cur);
+	    if (!named_end_samples.empty()) {
+		  if (nscope)
+			nscope->attribute(
+			      perm_string::literal("_ivl_block_event_end"),
+			      verinum(1));
+		  NetBlock*end_block = new NetBlock(NetBlock::SEQU, nullptr);
+		  end_block->set_line(*this);
+		  end_block->block_event_scope(nscope);
+		  for (NetProc*sample : named_end_samples)
+			end_block->append(sample);
+		  seq->append(end_block);
+	    }
+	    body_block = seq;
+      }
+
       const bool needs_function_background_guard =
 	    type == NetBlock::PARA_JOIN_NONE
-	    && scope_is_within_function_(scope) && cur->proc_first();
+	    && scope_is_within_function_(scope) && body_block->proc_first();
       if (prefix) {
 	    prefix->set_line(*this);
-	    if (cur->proc_first() || preserve_expect_action_) {
+	    if (body_block->proc_first() || preserve_expect_action_) {
 		  NetProc*body = needs_function_background_guard
-			? guard_function_background_event_(scope, *this, cur) : cur;
+			? guard_function_background_event_(scope, *this, body_block)
+			: body_block;
 		  prefix->append(body);
 		  if (is_expect() || expect_child_ || preserve_expect_action_)
 			prefix->vpi_source_stmt(body);
 	    } else {
-		  delete cur;
+		  delete body_block;
 	    }
 	    NetFree*fp = new NetFree(nscope);
 	    fp->set_line(*this);
@@ -20000,7 +20031,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	    return prefix;
       }
       return needs_function_background_guard
-	    ? guard_function_background_event_(scope, *this, cur) : cur;
+	    ? guard_function_background_event_(scope, *this, body_block) : body_block;
 }
 
 NetProc* PNoop::elaborate(Design*, NetScope*) const
@@ -39096,8 +39127,9 @@ static NetScope*resolve_block_event_block_scope_(NetScope*scope,
 	NetScope*cur = scope;
 	for (const name_component_t&comp : id->path().name) {
 		if (!comp.index.empty()) return nullptr;
+		if (cur->type() == NetScope::CLASS) return nullptr;
 		cur = cur->child(hname_t(comp.name));
-		if (!cur) return nullptr;
+		if (!cur || cur->type() == NetScope::CLASS) return nullptr;
 	}
 	if (!(cur->task_pform() || cur->func_pform()
 	      || cur->type() == NetScope::BEGIN_END

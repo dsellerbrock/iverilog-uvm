@@ -5032,6 +5032,14 @@ extern "C" ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net)
       }
 }
 
+extern "C" ivl_scope_t ivl_stmt_block_event_scope(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK)
+	    return 0;
+      return net->u_.block_.block_event_scope;
+}
+
 extern "C" ivl_randsequence_block_t
 ivl_stmt_block_randsequence(ivl_statement_t net)
 {

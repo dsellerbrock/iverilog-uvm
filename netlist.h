@@ -4677,6 +4677,10 @@ class NetBlock  : public NetProc {
       Type type() const    { return type_; }
       NetScope* subscope() const { return subscope_; }
       void automatic_task_call(const NetScope*scope) { automatic_task_call_ = scope; }
+	// A synthetic sequential wrapper whose completion block must be skipped
+	// when the named fork activation it follows is cancelled by `disable'.
+      void block_event_scope(NetScope*scope) { block_event_scope_ = scope; }
+      NetScope* block_event_scope() const { return block_event_scope_; }
       void add_call_external(NexusSet&out, const NexusSet&in) const;
       void randsequence_block(ivl_randsequence_block_t kind)
       { randsequence_block_ = kind; }
@@ -4758,6 +4762,7 @@ class NetBlock  : public NetProc {
       const Type type_;
       NetScope*subscope_;
       const NetScope*automatic_task_call_ = nullptr;
+      NetScope*block_event_scope_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
       bool expect_stmt_ = false;
       bool source_event_control_ = false;
