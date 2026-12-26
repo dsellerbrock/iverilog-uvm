@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **12 of 50 verified**.
+Progress: **13 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -31,6 +31,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 12 | #3816 | 3e07bf853 | Resolve bounded Boolean eventually on first match | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3816_bounded_boolean_eventually` cover the `s_eventually[0:0]` pass arm, `[1:3]` first true on the third tick with two aged starts passing together and no duplicate on a later true sample, parameter-resolved bounds, last-tick hit, fully elapsed miss, X/Z and wide nonzero Boolean conversion, clock ending before the upper bound for weak vacuous pass and strong fail, and kill/disable finish suppression; baseline rejected the legal pass action with `sorry`; after the fix focused legacy 12/12 plus 5/5 nearby liveness/eventually and JSON 11/11 pass including #3005, #3815, and #3793 neighbors; `ivl_target.h` unchanged; Fast Linux run `51985045137` job `160730072573` green on fix commit |
 
+| 13 | #3817 | d63106030 | Dispatch unbounded strong eventually cohorts | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3817_unbounded_eventually` use a default-clock pass-action test covering 40 false ticks followed by an Off drain of exactly 40 passing attempts, re-arm drain, exact finish failures for unmatched starts, `s_eventually[2:$]` true samples before and inside the window, and the same-tick `|->` versus `|=>` distinction; the obsolete `sv_assert_liveness_real_action_fail` CE test is now a normal passing test, and `sva_s_eventually_liveness` now requires exactly five finish failures for both spellings and zero for the satisfied control; baseline rejected the pass arms and `s_eventually[2:$]`; after the fix focused legacy 19/19 and JSON 13/13 pass including #3816, #3815, #3793, #3005, `sv_assert_impl_s_eventually`, `sv_assert_liveness_no_action`, and `sv_assert_eventually_not` neighbors; `ivl_target.h` unchanged; Fast Linux run `51990121397` job `160746194654` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -49,4 +51,5 @@ Fixes #3793
 Fixes #4050
 Fixes #4048
 Fixes #3816
+Fixes #3817
 
