@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **10 of 50 verified**.
+Progress: **11 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -27,6 +27,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 10 | #4050 | e725aaf9f | Resolve live checker always_ff leaves after binding actuals | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4050_checker_event_actual_bindings` cover singleton and forwarded checker event formals with live/sampled compound actuals `{rst,d}` and `{d,rst}`, a compound actual mixing a live event operand with sampled data, and an `or` event-list case checking `11` then `00`; the original `ev=posedge rst` reproduction prints `q1=10 q2=01` and `PASS` on both editions; baseline gave `q1=00 q2=00`; after the fix focused legacy 6/6 and JSON 8/8 pass including #3387, #4049, and #3142 checker event neighbors; `ivl_target.h` unchanged; Fast Linux run `51973994389` job `160695088042` green on fix commit |
 
+| 11 | #4048 | 746c861a2 | Expose multidimensional module arrays and ranges through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue4048_vpi_multidim_instance_array` cover `inst[3:2][-1:1]` ranges in order, direct leftmost bounds, size six, all six element names/handles and array back-links, mixed-index and full-name lookups including rejected inner/outer/partial tuples, a packed connection list, and a portless control; baseline failed both legacy VPI and JSON editions because multidimensional arrays were skipped; after the fix focused legacy VPI 2/2 and JSON 6/6 pass including #1261 and #1264 instance-array neighbors; `ivl_target.h` changed for rank/range/count accessors and `ci/check-def-exports.py` passes (838 exports match); Bison conflict signature 17 shift/reduce, 6 reduce/reduce; Fast Linux run `51980307337` job `160715003783` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -43,4 +45,5 @@ Fixes #3005
 Fixes #3815
 Fixes #3793
 Fixes #4050
+Fixes #4048
 
