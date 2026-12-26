@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4086_embedded_block_events.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4086_embedded_block_events"],
+  "gold": "issue4086_embedded_block_events"
+}

@@ -7916,3 +7916,5 @@ issue4083_nested_block_events_2017 normal,-g2017,-s,issue4083_nested_block_event
 issue4083_nested_block_events_2023 normal,-g2023,-s,issue4083_nested_block_events ivltests gold=issue4083_nested_block_events.gold
 issue4084_fork_block_events_2017 normal,-g2017,-s,issue4084_fork_block_events ivltests gold=issue4084_fork_block_events.gold
 issue4084_fork_block_events_2023 normal,-g2023,-s,issue4084_fork_block_events ivltests gold=issue4084_fork_block_events.gold
+issue4086_embedded_block_events_2017 normal,-g2017,-s,issue4086_embedded_block_events ivltests gold=issue4086_embedded_block_events.gold
+issue4086_embedded_block_events_2023 normal,-g2023,-s,issue4086_embedded_block_events ivltests gold=issue4086_embedded_block_events.gold

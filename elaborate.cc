@@ -37163,6 +37163,20 @@ static void covergroup_subroutine_edges_(
 	}
 }
 
+static bool class_scope_method_is_static_(const NetScope*cls,
+					  perm_string name, bool&found)
+{
+	found = false;
+	if (!cls || cls->type() != NetScope::CLASS) return false;
+	for (unsigned idx = 0; idx < cls->class_method_count(); idx += 1) {
+		  const NetScope::class_method_t&method = cls->class_method(idx);
+		  if (method.name != name) continue;
+		  found = true;
+		  return method.is_static;
+	    }
+	return false;
+}
+
 /* A same-scope task's normal fall-through is the end block event's
    completion point. Put the sample call in that path so a `disable` or
    `return` that unwinds the task skips it, as required by 19.3. A begin
@@ -37174,6 +37188,69 @@ static std::vector<NetProc*> elaborate_block_samples_for_scope_(
 	std::vector<NetProc*> result;
 	if (!sub || !sub->parent()) return result;
 	NetScope*owner_scope = sub->parent();
+	if (owner_scope->type() == NetScope::CLASS
+	    && (sub->type() == NetScope::TASK || sub->type() == NetScope::FUNC)) {
+	      const PClass*pcl = owner_scope->class_pform();
+	      bool method_found = false;
+	      bool method_static = class_scope_method_is_static_(
+		owner_scope, sub->basename(), method_found);
+	      if (pcl && pcl->type && method_found
+		  && !pcl->type->is_covergroup_standalone) {
+		    std::vector<perm_string> event_path;
+		    event_path.push_back(sub->basename());
+		    for (const class_type_t::pform_covergroup_t*cgdef
+			   : pcl->type->covergroups) {
+			  if (!cgdef) continue;
+			  bool has_begin = false, has_end = false;
+			  covergroup_subroutine_edges_(cgdef, event_path,
+						       has_begin, has_end);
+			  if (begin_edge ? !has_begin : !has_end) continue;
+			  if (method_static) {
+				const netclass_t*parent_ct =
+					owner_scope->class_def();
+				if (!parent_ct) continue;
+				int cgp = parent_ct->property_idx_from_name(
+					cgdef->name);
+				if (cgp < 0) continue;
+				const netclass_t*cgct =
+					dynamic_cast<const netclass_t*>(
+						parent_ct->get_prop_type(cgp));
+				if (!cgct || cgct->covgrp_parent_prop() < 0)
+					continue;
+				NetENew*carrier = new NetENew(cgct);
+				carrier->set_line(line);
+				vector<NetExpr*> argv(1);
+				argv[0] = carrier;
+				NetSTask*st = new NetSTask(
+					"$ivl_class_method$covgrp_sample_all",
+					IVL_SFUNC_AS_TASK_IGNORE, argv);
+				st->set_line(line);
+				result.push_back(st);
+				continue;
+			  }
+			  pform_name_t path;
+			  path.push_back(name_component_t(cgdef->name));
+			  path.push_back(name_component_t(
+				perm_string::literal("sample")));
+			  std::list<named_pexpr_t> no_parms;
+			  PCallTask call(path, no_parms);
+			  call.set_line(line);
+			  PExprProceduralContextGuard procedural_context(true);
+			  NetProc*sample = call.elaborate(des, sub);
+			  if (sample)
+				result.push_back(sample);
+			  else {
+				std::cerr << line.get_fileline()
+					  << ": error: Unable to elaborate "
+					  << "block-event sampling call for "
+					  << "embedded covergroup `"
+					  << cgdef->name << "`." << std::endl;
+				++des->errors;
+			  }
+		    }
+		  }
+	      return result;
+	}
 	while (owner_scope && owner_scope->type() != NetScope::MODULE
 	       && owner_scope->type() != NetScope::PACKAGE) {
 		if (owner_scope->type() == NetScope::CLASS) return result;
@@ -39084,6 +39161,35 @@ static bool covergroup_has_block_event_(
 	return false;
 }
 
+static bool embedded_block_events_instance_bindable_(
+	const PClass*pcl, const NetScope*cls,
+	const class_type_t::pform_covergroup_t*cgdef)
+{
+	if (!pcl || !pcl->type || pcl->type->is_covergroup_standalone
+	    || !cls || cls->type() != NetScope::CLASS) return false;
+	if (!covergroup_has_block_event_(cgdef)) return false;
+	for (const PEEvent*event : cgdef->sample_events) {
+		  if (!event) continue;
+		  if (event->type() != PEEvent::BLOCK_BEGIN
+		      && event->type() != PEEvent::BLOCK_END) continue;
+		  const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
+		  if (!id || id->path().package
+		      || id->path().name.size() != 1) return false;
+		  const name_component_t&comp = id->path().name.front();
+		  if (!comp.index.empty()) return false;
+		  bool found = false;
+		  class_scope_method_is_static_(cls, comp.name, found);
+		  if (!found) return false;
+		  NetScope*method = const_cast<NetScope*>(cls)->child(hname_t(comp.name));
+		  if (!method || (method->type() != NetScope::TASK
+			  && method->type() != NetScope::FUNC)) return false;
+		  if ((method->type() == NetScope::TASK && !method->task_def())
+		      || (method->type() == NetScope::FUNC && !method->func_def()))
+			return false;
+	    }
+	return true;
+}
+
 /* IEEE 1800-2017/2023 19.3: resolve `C::m` in a block event to the
    static class method it names. The expression belongs to the scope
    that declares the covergroup instance. */
@@ -39391,15 +39497,19 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    if (pcl->type->is_covergroup_standalone) continue;
 	    for (auto*cgdef : pcl->type->covergroups) {
 		  if (!cgdef || cgdef->sample_events.empty()) continue;
-		  if (covergroup_has_block_event_(cgdef)) {
-			report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
-			++des->errors;
-			continue;
-		  }
 		  perm_string observed_trigger =
 			covergroup_observed_clocking_event_(des, scope, cgdef);
 		  netclass_t*parent_ct = scope->find_class(des, pcl->pscope_name());
 		  if (!parent_ct) continue;
+		  if (covergroup_has_block_event_(cgdef)) {
+			const NetScope*class_scope = parent_ct->class_scope();
+			if (embedded_block_events_instance_bindable_(
+				pcl, class_scope, cgdef))
+			  continue;
+			report_unsupported_covergroup_block_event_(scope, pcl, cgdef);
+			++des->errors;
+			continue;
+		  }
 		  int cgp = parent_ct->property_idx_from_name(cgdef->name);
 		  if (cgp < 0) continue;
 		  const netclass_t*cgct = dynamic_cast<const netclass_t*>(
