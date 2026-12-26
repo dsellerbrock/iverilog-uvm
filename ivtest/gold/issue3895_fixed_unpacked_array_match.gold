@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3895_fixed_unpacked_array_match.sv:59: $finish called at 0 (1s)

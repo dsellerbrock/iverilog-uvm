@@ -37387,6 +37387,139 @@ static NetExpr* ternary_uarray_declared_word_(const netuarray_t*type,
       return word;
 }
 
+/* Build the element-by-element conditional for two direct fixed unpacked
+   array operands. The condition is read from a caller-provided expression;
+   a subject-capture conditional supplies it from a saved local so the
+   predicate is evaluated once for all elements (IEEE 1800-2017/2023
+   11.4.11 and 12.6.3). */
+static NetEArrayPattern* ternary_uarray_pattern_if_(const LineInfo&loc,
+					       const netuarray_t*array_type,
+					       const netuarray_t*true_type,
+					       const netuarray_t*false_type,
+					       NetExpr*condition,
+					       const NetESignal*true_array,
+					       const NetESignal*false_array)
+{
+      const netranges_t& dims = array_type->static_dimensions();
+      bool valid = !dims.empty();
+      unsigned long count = 1;
+      for (const netrange_t&dim : dims) {
+	unsigned long width = dim.width();
+	if (width == 0 || count > ULONG_MAX / width) {
+	      valid = false;
+	      break;
+	}
+	count *= width;
+      }
+      std::vector<NetExpr*>merge_leaves;
+      std::vector<NetExpr*>true_leaves;
+      std::vector<NetExpr*>false_leaves;
+      if (valid) {
+	merge_leaves.resize(count, nullptr);
+	true_leaves.resize(count, nullptr);
+	false_leaves.resize(count, nullptr);
+	ivl_type_t leaf_type = array_type->element_type();
+	for (unsigned long ordinal = 0; ordinal < count && valid;
+	     ordinal += 1) {
+	  NetExpr*dest_word = ternary_uarray_declared_word_(
+		array_type, ordinal);
+	  const NetEConst*dest_const =
+		dynamic_cast<const NetEConst*>(dest_word);
+	  bool dest_defined = dest_const
+		&& dest_const->value().is_defined();
+	  long offset = dest_defined ? dest_const->value().as_long() : -1;
+	  delete dest_word;
+	  if (!dest_defined || offset < 0
+	      || (unsigned long)offset >= count
+	      || merge_leaves[offset] != nullptr) {
+		valid = false;
+		break;
+	  }
+	  NetExpr*true_index = ternary_uarray_declared_word_(
+		true_type, ordinal);
+	  NetExpr*false_index = ternary_uarray_declared_word_(
+		false_type, ordinal);
+	  if (!true_index || !false_index) {
+		delete true_index;
+		delete false_index;
+		valid = false;
+		break;
+	  }
+	  NetESignal*true_value = new NetESignal(
+		const_cast<NetNet*>(true_array->sig()), true_index);
+	  true_value->set_line(loc);
+	  NetESignal*false_value = new NetESignal(
+		const_cast<NetNet*>(false_array->sig()), false_index);
+	  false_value->set_line(loc);
+	  NetExpr*true_plain = true_value->dup_expr();
+	  NetExpr*false_plain = false_value->dup_expr();
+	  NetEConst*ambiguous = make_const_x(1);
+	  ambiguous->set_line(loc);
+	  merge_leaves[offset] = unpacked_conditional_word(
+		loc, leaf_type, ambiguous, true_value, false_value);
+	  delete ambiguous;
+	  true_leaves[offset] = true_plain;
+	  false_leaves[offset] = false_plain;
+	  if (!merge_leaves[offset]) {
+		valid = false;
+		break;
+	  }
+	}
+      }
+      if (valid) {
+	function<NetExpr*(size_t, vector<NetExpr*>&, size_t&)>build_pattern =
+	      [&](size_t dimension, vector<NetExpr*>& leaves,
+		  size_t& cursor) -> NetExpr* {
+	  unsigned long width = dims[dimension].width();
+	  vector<NetExpr*>items;
+	  items.reserve(width);
+	  for (unsigned long idx = 0; idx < width; idx += 1) {
+	    if (dimension + 1 == dims.size())
+	      items.push_back(leaves[cursor++]);
+	    else
+	      items.push_back(build_pattern(
+		    dimension + 1, leaves, cursor));
+	  }
+	  ivl_type_t pattern_type = array_type;
+	  if (dimension != 0) {
+	    netranges_t subdims(dims.begin() + dimension,
+				dims.end());
+	    pattern_type = new netuarray_t(
+		  subdims, array_type->element_type());
+	  }
+	  NetEArrayPattern*pattern =
+	    new NetEArrayPattern(pattern_type, items);
+	  pattern->set_line(loc);
+	  return pattern;
+	};
+	size_t merge_cursor = 0;
+	size_t true_cursor = 0;
+	size_t false_cursor = 0;
+	NetEArrayPattern*merge_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, merge_leaves, merge_cursor));
+	NetEArrayPattern*true_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, true_leaves, true_cursor));
+	NetEArrayPattern*false_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, false_leaves, false_cursor));
+	if (merge_pattern && true_pattern && false_pattern) {
+	      merge_pattern->set_conditional(condition, true_pattern,
+				     false_pattern);
+	      return merge_pattern;
+	}
+	delete merge_pattern;
+	delete true_pattern;
+	delete false_pattern;
+      }
+      for (NetExpr*item : merge_leaves)
+	if (item) delete item;
+      for (NetExpr*item : true_leaves)
+	if (item) delete item;
+      for (NetExpr*item : false_leaves)
+	if (item) delete item;
+      delete condition;
+      return nullptr;
+}
+
 /*
  * Elaborate the Ternary operator. I know that the expressions were
  * parsed so I can presume that they exist, and call elaboration
@@ -37426,14 +37559,97 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
       if (type == 0)
 	    return elaborate_expr(des, scope, 1u, flags);
 
-      if (ternary_has_subject_capture_(expr_)
-	  && dynamic_cast<const netuarray_t*>(type)) {
-	    // The fixed-array lowering below would call the predicate per element.
-	    cerr << get_fileline() << ": sorry: a conditional with an "
-		 << "expression match subject and a fixed unpacked array "
-		 << "result is not yet supported." << endl;
-	    des->errors += 1;
-	    return nullptr;
+      const netuarray_t*subject_array_type =
+	    dynamic_cast<const netuarray_t*>(type);
+      if (ternary_has_subject_capture_(expr_) && subject_array_type) {
+	if (generation_flag < GN_VER2017) {
+	  cerr << get_fileline() << ": sorry: a conditional with whole "
+	       << "unpacked array operands is only supported when the "
+	       << "condition is a constant." << endl;
+	  des->errors += 1;
+	  return nullptr;
+	}
+	NetScope*true_scope = consequent_scope_(des, scope);
+	if (!true_scope)
+	  return nullptr;
+	unsigned local_flags = flags & ~SYS_TASK_ARG;
+	perm_string name = scope->local_symbol();
+	NetScope*wrapper = new NetScope(scope, hname_t(name),
+					NetScope::FUNC);
+	wrapper->is_auto(true);
+	wrapper->set_line(this);
+	wrapper->set_elab_stage(3);
+	netranges_t unpacked_dimensions;
+	ivl_type_t element_type = type;
+	while (const netuarray_t*array =
+		 dynamic_cast<const netuarray_t*>(element_type)) {
+	  const netranges_t&dimensions = array->static_dimensions();
+	  unpacked_dimensions.insert(unpacked_dimensions.end(),
+				     dimensions.begin(), dimensions.end());
+	  element_type = array->element_type();
+	}
+	NetNet*result = new NetNet(wrapper, name, NetNet::REG,
+				  unpacked_dimensions, element_type);
+	result->set_line(*this);
+	NetNet*saved_predicate = new NetNet(wrapper, wrapper->local_symbol(),
+					     NetNet::REG,
+					     &netvector_t::scalar_logic);
+	saved_predicate->set_line(*this);
+	NetExpr*condition = elaborate_predicate_(
+	      des, wrapper, local_flags);
+	if (!condition)
+	  return nullptr;
+	NetBlock*body = new NetBlock(NetBlock::SEQU, nullptr);
+	body->set_line(*this);
+	NetAssign*save = new NetAssign(
+	      new NetAssign_(saved_predicate), condition);
+	save->set_line(*this);
+	body->append(save);
+	NetExpr*tru = tru_->elaborate_expr(des, true_scope, type,
+					   local_flags);
+	if (!tru) return nullptr;
+	NetExpr*fal = fal_->elaborate_expr(des, scope, type, local_flags);
+	if (!fal) { delete tru; return nullptr; }
+	const NetESignal*true_array = dynamic_cast<const NetESignal*>(tru);
+	const NetESignal*false_array = dynamic_cast<const NetESignal*>(fal);
+	const netuarray_t*true_type = direct_ternary_uarray_type_(tru);
+	const netuarray_t*false_type = direct_ternary_uarray_type_(fal);
+	if (true_array && false_array && true_type && false_type
+	    && ternary_uarray_types_equivalent_(subject_array_type, true_type)
+	    && ternary_uarray_types_equivalent_(subject_array_type, false_type)) {
+	  NetESignal*condition_signal = new NetESignal(saved_predicate);
+	  condition_signal->set_line(*this);
+	  NetEArrayPattern*pattern = ternary_uarray_pattern_if_(
+		*this, subject_array_type, true_type, false_type,
+		condition_signal, true_array, false_array);
+	  if (!pattern) {
+		delete tru;
+		delete fal;
+		des->errors += 1;
+		return nullptr;
+	  }
+	  NetAssign*assign = new NetAssign(new NetAssign_(result), pattern);
+	  assign->set_line(*this);
+	  body->append(assign);
+	  vector<NetNet*> ports;
+	  vector<NetExpr*> defaults;
+	  NetFuncDef*def = new NetFuncDef(wrapper, result, ports, defaults);
+	  def->set_proc(body);
+	  wrapper->set_func_def(def);
+	  vector<NetExpr*> args;
+	  NetEUFunc*call = new NetEUFunc(scope, wrapper,
+					new NetESignal(result), args, false);
+	  call->set_line(*this);
+	  delete tru;
+	  delete fal;
+	  return call;
+	}
+	delete tru;
+	delete fal;
+	cerr << get_fileline() << ": sorry: a whole unpacked-array "
+	     << "conditional requires direct, equivalent array operands." << endl;
+	des->errors += 1;
+	return nullptr;
       }
 
       NetScope*true_scope = consequent_scope_(des, scope);

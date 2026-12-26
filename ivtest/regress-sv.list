@@ -7898,8 +7898,8 @@ issue3831_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-DISSUE3831_UNSAFE,-s,te
 sv_constraint_order_unsafe normal,-g2017,-gcommercial-unsafe,-s,sv_constraint_order_unsafe ivltests gold=sv_constraint_order_unsafe.gold
 issue3894_match_subject_2017 normal,-g2017,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
 issue3894_match_subject_2023 normal,-g2023,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
-issue3894_fixed_result_2017 CE,-g2017,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
-issue3894_fixed_result_2023 CE,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
+issue3894_fixed_result_2017 normal,-g2017,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
+issue3894_fixed_result_2023 normal,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
 issue3378_cover_distribute_first_with_2017 normal,-g2017,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
 issue3378_cover_distribute_first_with_2023 normal,-g2023,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
 issue780_cond_tand_patterns_2017 normal,-g2017,-s,issue780_cond_tand_patterns ivltests gold=issue780_cond_tand_patterns.gold
@@ -7951,3 +7951,5 @@ issue3853_deterministic_prefix_branch_locals_2017 normal,-g2017,-gassertions,-s,
 issue3853_deterministic_prefix_branch_locals_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3853_deterministic_prefix_branch_locals.gold
 issue3854_same_tick_prefix_local_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3854_same_tick_prefix_local.gold
 issue3854_same_tick_prefix_local_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3854_same_tick_prefix_local.gold
+issue3895_fixed_unpacked_array_match_2017 normal,-g2017,-s,issue3895_fixed_unpacked_array_match ivltests gold=issue3895_fixed_unpacked_array_match.gold
+issue3895_fixed_unpacked_array_match_2023 normal,-g2023,-s,issue3895_fixed_unpacked_array_match ivltests gold=issue3895_fixed_unpacked_array_match.gold
