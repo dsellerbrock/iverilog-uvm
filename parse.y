@@ -182,8 +182,7 @@ static bool eventually_range_literal_(const PExpr*expr, long&value)
 }
 
 /* IEEE 1800-2017/2023 16.12.13: eventually[m:n] has a bounded range;
-   s_eventually[0:$] is the unbounded s_eventually, while a non-zero
-   lower bound with an unbounded maximum is not lowered yet. */
+   s_eventually[m:$] keeps its real lower bound on the unbounded path. */
 static sva_property_t* make_eventually_range_(const struct vlltype&loc,
 		bool strong, PExpr*lo, PExpr*hi, sva_property_t*sub)
 {
@@ -213,18 +212,19 @@ static sva_property_t* make_eventually_range_(const struct vlltype&loc,
 		  yyerror(loc, "error: `eventually' requires a bounded range; "
 			  "`$' is not allowed (IEEE 1800 16.12.13).");
 		  bad = true;
-	    } else if (mm > 0) {
-		  yyerror(loc, "sorry: `s_eventually [m:$]' with m > 0 is not "
-			  "supported yet; the assertion is dropped.");
-		  bad = true;
 	    }
       }
       if (bad) {
 	    pform_sva_destroy_property(sub);
 	    return nullptr;
       }
-      if (hi_dollar)
-	    return pform_sva_unprop(loc, 11, sub);
+      if (hi_dollar) {
+	    sva_property_t*prop = pform_sva_unprop(
+		  loc, 11, sub, lo_known ? mm : 0, -1, 1);
+	    if (prop)
+		  prop->always_lo = lower;
+	    return prop;
+      }
       sva_property_t*prop = pform_sva_unprop(loc, 13, sub, mm, nn, strong);
       if (prop) {
 	    prop->always_lo = lower;
@@ -11065,7 +11065,7 @@ sva_property_term_operator
   | K_s_nexttime sva_property_term %prec sva_property_unary
       { $$ = pform_sva_unprop(@1, 10, $2); }
   | K_s_eventually property_expr %prec sva_property_low
-      { $$ = pform_sva_unprop(@1, 11, $2); }
+      { $$ = pform_sva_unprop(@1, 11, $2, -1, -1, 1); }
   /* Bounded `nexttime[n]' / `s_nexttime[n]' (16.12.10): p must hold n
      cycles from the attempt; n is a non-negative constant expression. */
   | K_nexttime '[' expression ']' sva_property_term %prec sva_property_unary

@@ -9141,3 +9141,7 @@ issue4048_vpi_multidim_instance_array_2023 vvp_tests/issue4048_vpi_multidim_inst
 # IEEE 1800-2017/2023 16.12.6: bounded Boolean eventually first-match verdicts.
 issue3816_bounded_boolean_eventually_2017 vvp_tests/issue3816_bounded_boolean_eventually_2017.json
 issue3816_bounded_boolean_eventually_2023 vvp_tests/issue3816_bounded_boolean_eventually_2023.json
+
+# IEEE 1800-2017/2023 16.12.13: unbounded strong eventually cohorts.
+issue3817_unbounded_eventually_2017 vvp_tests/issue3817_unbounded_eventually_2017.json
+issue3817_unbounded_eventually_2023 vvp_tests/issue3817_unbounded_eventually_2023.json

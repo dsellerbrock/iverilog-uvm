@@ -28692,10 +28692,10 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       bool strong = (op == 6 || op == 7);
 
 	/* 16.14.1: The pass statement runs on a definite success.
-	   Until, within, nexttime, always and bounded eventually supply
-	   success verdicts here. */
+	   Until, within, nexttime, always, bounded eventually and the
+	   compact unbounded eventually forms supply success verdicts here. */
       bool pass_supported = is_until || is_within || is_nexttime || is_always
-			 || op == 13;
+			 || op == 11 || op == 13 || op == 18 || op == 19;
       if (pass_stmt && !pass_supported) {
 	    cerr << loc << ": sorry: a pass action on this property "
 		 << "operator is not supported (IEEE 1800-2017 16.14.6). "
@@ -28771,26 +28771,122 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       };
       bool bad = false;
 
+	/* Unbounded strong eventually over a cohort of starts. Each enabled
+	   start waits its real lower bound (plus the non-overlapped antecedent
+	   one-tick delay), then joins the open count. The first true sample
+	   drains every open start once; later starts form a new cohort. The
+	   waiting map is keyed by tick, so quiet ticks do no scan, and the
+	   open count retains exact multiplicity without a fixed NFA pool. */
+      auto lower_unbounded_eventually = [&](perm_string r_sample,
+					    PExpr*start_cond,
+					    PExpr*miss_cond,
+					    unsigned start_delay,
+					    Statement*action) {
+	    perm_string pass_req = sva_make_reg_(loc, inst, "passreq", 0, true);
+	    perm_string vac_req = sva_make_reg_(loc, inst, "vacreq", 0, true);
+	    perm_string fail_req = sva_make_reg_(loc, inst, "failreq", 0, true);
+	    for (perm_string req : {pass_req, vac_req, fail_req})
+		  init_zero.push_back(sva_assign_(loc, req, sva_num32_(loc, 0)));
+	    auto add = [&](perm_string reg, PExpr*count) -> Statement* {
+		  PEBinary*expr = new PEBinary('+', sva_id_(loc, reg), count);
+		  FILE_NAME(expr, loc);
+		  return sva_assign_(loc, reg, expr);
+	    };
+	    auto sum = [&](PExpr*left, PExpr*right) -> PExpr* {
+		  PEBinary*expr = new PEBinary('+', left, right);
+		  FILE_NAME(expr, loc);
+		  return expr;
+	    };
+	    auto publish = [&](perm_string req, PExpr*count) -> Statement* {
+		  if (req != fail_req)
+			return sva_publish_success_(loc, inst, req, count);
+		  return add(req, count);
+	    };
+	    auto method = [&](perm_string map, const char*name,
+			      PExpr*key = nullptr) -> PExpr* {
+		  pform_name_t path;
+		  path.push_back(name_component_t(map));
+		  path.push_back(name_component_t(lex_strings.make(name)));
+		  std::vector<named_pexpr_t> args;
+		  if (key) {
+			named_pexpr_t arg;
+			arg.parm = key;
+			args.push_back(arg);
+		  }
+		  PECallFunction*call = new PECallFunction(path, args);
+		  FILE_NAME(call, loc);
+		  return call;
+	    };
+	    perm_string tick = sva_make_reg_(loc, inst, "tick", 0, true);
+	    init_zero.push_back(sva_assign_(loc, tick, sva_num32_(loc, 0)));
+	    body.push_back(add(tick, sva_num32_(loc, 1)));
+	    perm_string waiting = sva_make_assoc_reg_(loc, inst, "waiting", 0, 1);
+	    attempt_cohorts.push_back(waiting);
+	    perm_string open = sva_make_reg_(loc, inst, "open", 0, true);
+	    init_zero.push_back(sva_assign_(loc, open, sva_num32_(loc, 0)));
+	    attempt_state.push_back(open);
+	    PExpr*delay = nullptr;
+	    if (prop->always_lo) {
+		  PExpr*bound = new PEAlwaysWindowBound(prop->always_lo);
+		  FILE_NAME(bound, loc);
+		  if (start_delay) {
+			PEBinary*offset = new PEBinary('+',
+			      sva_num32_(loc, start_delay), bound);
+			FILE_NAME(offset, loc);
+			delay = offset;
+		  } else {
+			delay = bound;
+		  }
+	    } else {
+		  delay = sva_num32_(loc, start_delay);
+	    }
+	    body.push_back(sva_if_(loc, start_cond,
+		  sva_assign_index_(loc, waiting,
+			sum(sva_id_(loc, tick), delay), sva_bit_(loc, 1)),
+		  nullptr));
+	    body.push_back(sva_if_(loc,
+		  method(waiting, "exists", sva_id_(loc, tick)),
+		  sva_block_(loc, {
+		      add(open, sva_num32_(loc, 1)),
+		      sva_assoc_delete_(loc, waiting, sva_id_(loc, tick))
+		  }), nullptr));
+	    body.push_back(sva_if_(loc,
+		  sva_logic_(loc, 'a', sva_id_(loc, open),
+			     sva_id_(loc, r_sample)),
+		  sva_block_(loc, {
+		      publish(pass_req, sva_id_(loc, open)),
+		      sva_assign_(loc, open, sva_num32_(loc, 0))
+		  }), nullptr));
+	    if (miss_cond)
+		  body.push_back(sva_if_(loc, miss_cond,
+			sva_publish_success_(loc, inst, vac_req,
+					     sva_num32_(loc, 1)), nullptr));
+	    Statement*finish = publish(fail_req,
+		  sum(sva_id_(loc, open), method(waiting, "num")));
+	    if (disable) {
+		  PExpr*level = sva_clone_expr_(disable);
+		  if (level) {
+			PExpr*enabled = new PEBComp('N',
+			      sva_booleanize_(loc, level), sva_bit_(loc, 1));
+			FILE_NAME(enabled, loc);
+			finish = sva_if_(loc, enabled, finish, nullptr);
+		  }
+	    }
+	    sva_finish_publisher_(loc, inst, r_kill, finish);
+	    sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
+	    sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
+      };
+
       if (is_impl_live) {
 	      /* ---- `a |-> s_eventually(b)' / `a |=> s_eventually(b)'.
 
 		 For every match of the antecedent, b must hold at some
-		 cycle at or after that match (`|=>': strictly after).
-		 Under overlapping-attempt semantics the aggregate
-		 collapses to a single pending bit: the obligation from
-		 the LAST antecedent match is the strongest, because a b
-		 that discharges it also discharges every earlier one. So
-		 track one `pend' flag -- set by the antecedent, cleared
-		 by b -- and report at end of simulation if it is still
-		 set. `a' never matching leaves pend clear, which passes,
-		 as it must (vacuous truth).
-
-		 The two forms differ only in the ORDER of the set and
-		 clear within a cycle:
-		   |->  clear-else-set: a b in the SAME cycle as the
-			antecedent match discharges it.
-		   |=>  clear-then-set: b at the match cycle discharges
-			only OLDER obligations; the new one needs a later b. */
+		 cycle in the consequent's lower-bound window or later.
+		 Keep a cohort of waiting and open starts: a true b drains
+		 every eligible start once and later starts form a new
+		 cohort; remaining starts fail at finish. An antecedent
+		 miss succeeds vacuously. The overlapped form starts at the
+		 match tick, and the non-overlapped form one tick later. */
 	    if (kind == 2) {
 		  cerr << loc << ": sorry: `cover property' of an "
 		       << "implication with an `s_eventually' consequent is "
@@ -28805,7 +28901,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  error_count += 1;
 		  bad = true;
 	    }
-	    if (bad) { delete fail_stmt; delete clk; delete disable; return; }
+	    if (bad) { delete fail_stmt; delete pass_stmt; delete clk; delete disable; return; }
 
 	    std::vector<sva_seq_step_t>&Aa = *prop->antecedent;
 	    std::vector<sva_seq_step_t>&Bb = *prop->seq;
@@ -28819,10 +28915,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  error_count += 1;
 		  bad = true;
 	    }
-	    if (bad) { delete fail_stmt; delete clk; delete disable; return; }
-
-	      /* A pass action is already refused out loud above
-		 (pass_supported is false for every operator here). */
+	    if (bad) { delete fail_stmt; delete pass_stmt; delete clk; delete disable; return; }
 
 	    PExpr*ae = sva_rewrite_sampled_(loc, Aa[0].expr, inst, hist_idx,
 					    pre, post, init_zero);
@@ -28830,37 +28923,11 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 					    pre, post, init_zero);
 	    perm_string r_a = sva_make_reg_(loc, inst, "a", 0);
 	    perm_string r_b = sva_make_reg_(loc, inst, "b", 0);
-	    pre.push_back(sva_assign_(loc, r_a, ae));
-	    pre.push_back(sva_assign_(loc, r_b, be));
+	    pre.push_back(sva_assign_(loc, r_a, sva_booleanize_(loc, ae)));
+	    pre.push_back(sva_assign_(loc, r_b, sva_booleanize_(loc, be)));
 
-	    perm_string r_pend = sva_make_reg_(loc, inst, "pend", 0);
-	    init_zero.push_back(sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-	    attempt_state.push_back(r_pend);
-
-	    Statement*set_pend = sva_assign_(loc, r_pend, sva_bit_(loc, 1));
-	    Statement*clr_pend = sva_assign_(loc, r_pend, sva_bit_(loc, 0));
-	    PExpr*open_cond = sva_logic_(
-		  loc, 'a', sva_id_(loc, r_a), sva_enabled_expr_(loc, inst));
-	    PExpr*vacuous = sva_logic_(loc, 'a', sva_enabled_expr_(loc, inst),
-		  new PEBComp('N', sva_id_(loc, r_a), sva_bit_(loc, 1)));
-	    PExpr*ready = sva_id_(loc, r_pend);
-	    if (op == 18)
-		  ready = sva_logic_(loc, 'o', ready, sva_clone_expr_(open_cond));
-	    body.push_back(sva_coverage_success_(loc, inst,
-		  sva_logic_(loc, 'o', vacuous,
-			sva_logic_(loc, 'a', ready, sva_id_(loc, r_b)))));
-	    if (op == 18) {
-		    /* Overlapped: if (b) pend = 0; else if (a) pend = 1; */
-		  Statement*open = sva_if_(loc, open_cond, set_pend, nullptr);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_b), clr_pend, open));
-	    } else {
-		    /* Non-overlapped: if (b) pend = 0;  then  if (a) pend = 1; */
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_b), clr_pend, nullptr));
-		  body.push_back(sva_if_(loc, open_cond, set_pend, nullptr));
-	    }
-
-	      /* End-of-simulation obligation: s_eventually is STRONG, so a
-		 still-pending obligation is a failure. */
+	      /* End-of-simulation obligation: s_eventually is STRONG, so every
+		 remaining start fails, including starts still waiting for lo. */
 	    Statement*action = fail_stmt;
 	    if (!action) {
 		  std::list<named_pexpr_t> dargs;
@@ -28873,13 +28940,12 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  FILE_NAME(warn, loc);
 		  action = warn;
 	    }
-	    PExpr*pending = sva_logic_(
-		  loc, 'a', sva_id_(loc, r_pend),
-		  sva_kill_generation_current_(loc, inst, r_kill));
-	    Statement*fc = sva_if_(loc, pending,
-				   sva_fail_action_(loc, inst, action), nullptr);
-	    PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-	    FILE_NAME(fp, loc);
+	    PExpr*start_cond = sva_logic_(loc, 'a', sva_id_(loc, r_a),
+		  sva_enabled_expr_(loc, inst));
+	    PExpr*miss_cond = sva_logic_(loc, 'a', sva_enabled_expr_(loc, inst),
+		  new PEBComp('N', sva_id_(loc, r_a), sva_bit_(loc, 1)));
+	    lower_unbounded_eventually(r_b, start_cond, miss_cond,
+				       (op == 19) ? 1 : 0, action);
 
       } else if (is_until) {
 	      /* ---- until family (boolean operands only). ---- */
@@ -28981,9 +29047,9 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	    }
 	    PExpr*pe = sva_rewrite_sampled_(loc, (*prop->seq)[0].expr, inst,
 					    hist_idx, pre, post, init_zero);
-	    perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
-	    pre.push_back(sva_assign_(loc, r_p,
-		  (is_nexttime || is_always || op == 13)
+	        perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
+    pre.push_back(sva_assign_(loc, r_p,
+		  (is_nexttime || is_always || op == 11 || op == 13)
 			  ? sva_booleanize_(loc, pe) : pe));
 
 	    Statement*action = fail_stmt;
@@ -28995,49 +29061,13 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	    }
 
 	    if (op == 11) {
-		    /* s_eventually p (16.12.5): a STRONG obligation, and
-		       `assert property' starts a fresh attempt on every
-		       tick. An attempt beginning at tick t needs p at some
-		       tick >= t, so the obligation window SHRINKS: later
-		       attempts are strictly harder, never implied by an
-		       earlier one.
-
-		       This used to track "was p EVER seen" and report only
-		       if it never was -- the cycle-0 attempt treated as
-		       canonical. That silently under-reported: with p true
-		       once early and never again, every later attempt is
-		       undischargeable, yet the latch stayed set and NO
-		       failure was reported. The identical property written
-		       `1'b1 |-> s_eventually(p)' (op 18) did report it, so
-		       two spellings of one property disagreed.
-
-		       The collapse that IS valid: p holding at tick t
-		       discharges every attempt started at or before t, so
-		       one pending bit suffices -- set it whenever p is
-		       absent (the attempt starting now is outstanding),
-		       clear it whenever p holds. A trace ending with the
-		       bit set has an attempt that can never complete.
-		       (The same collapse is invalid for `always'-style
-		       SAFETY operators, whose obligations do not shrink;
-		       those keep their own per-cycle check below.) */
-		  perm_string r_pend = sva_make_reg_(loc, inst, "pend", 0);
-		  init_zero.push_back(sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-		  attempt_state.push_back(r_pend);
-		  Statement*open = sva_if_(loc, sva_enabled_expr_(loc, inst),
-			sva_assign_(loc, r_pend, sva_bit_(loc, 1)), nullptr);
-		  PExpr*active = sva_logic_(loc, 'o', sva_id_(loc, r_pend),
-						  sva_enabled_expr_(loc, inst));
-		  body.push_back(sva_coverage_success_(loc, inst,
-			sva_logic_(loc, 'a', active, sva_id_(loc, r_p))));
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_p),
-			sva_assign_(loc, r_pend, sva_bit_(loc, 0)), open));
-		  PExpr*pending = sva_logic_(
-			loc, 'a', sva_id_(loc, r_pend),
-			sva_kill_generation_current_(loc, inst, r_kill));
-		  Statement*fc = sva_if_(loc, pending,
-					 sva_fail_action_(loc, inst, action), nullptr);
-		  PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-		  FILE_NAME(fp, loc);
+		    /* s_eventually / s_eventually[lo:$] (16.12.5): strong
+		       obligations start on every enabled tick, wait lo ticks,
+		       then join the open cohort until the first true sample
+		       drains every open attempt once. Unfinished starts fail
+		       at finish, including starts still waiting for lo. */
+		  PExpr*start_cond = sva_enabled_expr_(loc, inst);
+		  lower_unbounded_eventually(r_p, start_cond, nullptr, 0, action);
 	    } else if (op == 12) {
 		    /* 16.12.11: `always', `always[m:n]', `s_always[m:n]' over a
 		       boolean. Each start is an attempt: it waits `m' ticks to
@@ -31043,12 +31073,16 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 	  && !conseq->disable_iff_expr) {
 	    std::vector<sva_seq_step_t>*chain = conseq->seq;
 	    conseq->seq = nullptr;
-	    pform_sva_destroy_property(conseq);
 	    sva_property_t*p = new sva_property_t;
 	    p->antecedent = ante;
 	    p->seq = chain;
 	    p->op_type = (op_type == 1) ? 18 : 19;
 	    p->strength = 1;
+	    p->win_lo = conseq->win_lo;
+	    p->win_hi = conseq->win_hi;
+	    p->always_lo = conseq->always_lo;
+	    p->always_hi = conseq->always_hi;
+	    pform_sva_destroy_property(conseq);
 	    return p;
       }
 
