@@ -10482,42 +10482,27 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
       }
 
 	// IEEE 1800-2017/2023 17.5: a checker always_ff reads live the
-	// variables used in its event control. When the event control is a
-	// formal event, map the actual event terms back to the formal data
-	// ports of this instance so the deferred always_ff reads can select
-	// live values for exactly those formals.
+	// Keep each checker instance's port bindings and the scope where the
+	// actual was written. Checker always_ff reads are resolved per leaf
+	// against the live variables of event controls (IEEE 1800-2023 17.5).
       if (rmod->is_checker && !instance.empty()) {
-	    std::vector<const PEEvent*> event_terms;
 	    for (unsigned idx = 0; idx < pins.size(); idx += 1) {
-		  if (!rmod->is_event_port(idx) || !pins[idx]) continue;
-		  if (const PEEvent*term = dynamic_cast<const PEEvent*>(pins[idx]))
-			event_terms.push_back(term);
-		  else if (const PEEventList*list =
-			     dynamic_cast<const PEEventList*>(pins[idx]))
-			for (const PEEvent*term : list->events())
-			      if (term) event_terms.push_back(term);
-	    }
-	    if (!event_terms.empty()) {
-		  for (unsigned idx = 0; idx < pins.size(); idx += 1) {
-			if (rmod->is_event_port(idx) || !pins[idx]) continue;
-			const PEIdent*actual = dynamic_cast<const PEIdent*>(pins[idx]);
-			if (!actual || actual->path().package
-			    || actual->path().name.empty()) continue;
-			perm_string actual_name = peek_tail_name(actual->path().name);
-			bool used = false;
-			for (const PEEvent*term : event_terms) {
-			      if ((term->expr() && term->expr()->refs_name(actual_name))
-				  || (term->condition()
-				      && term->condition()->refs_name(actual_name))) {
-				    used = true;
-				    break;
-			      }
-			}
-			if (!used) continue;
-			perm_string formal = rmod->get_port_name(idx);
-			for (NetScope*inst_scope : instance)
-			      inst_scope->add_checker_live_formal(formal);
+		  perm_string formal = rmod->get_port_name(idx);
+		  bool is_event = rmod->is_event_port(idx);
+		  bool is_input = false;
+		  PWire*wire = rmod->wires_find(formal);
+		  if (wire)
+			is_input = wire->get_port_type() == NetNet::PINPUT
+				  || wire->get_port_type() == NetNet::PINOUT;
+		  if (!wire && !is_event) {
+			NetNet*sig = instance[0]->find_signal(formal);
+			if (sig)
+			      is_input = sig->port_type() == NetNet::PINPUT
+					  || sig->port_type() == NetNet::PINOUT;
 		  }
+		  for (NetScope*inst_scope : instance)
+			inst_scope->set_checker_port_binding(formal, pins[idx],
+						     scope, is_event, is_input);
 	    }
       }
 
@@ -10747,6 +10732,30 @@ void PGModule::elaborate_mod_(Design*des, Module*rmod, NetScope*scope) const
       for (unsigned inst = 0 ;  inst < instance.size() ;  inst += 1) {
 	    rmod->elaborate(des, instance[inst]);
 	    instance[inst]->set_num_ports( rmod->port_count() );
+      }
+      if (rmod->is_checker) {
+	    for (NetScope*inst_scope : instance) {
+		  const std::set<const NetNet*>&hist =
+			inst_scope->checker_ff_history_nets();
+		  for (const NetNet*cnet : hist) {
+			if (!cnet) continue;
+			NetNet*net = const_cast<NetNet*>(cnet);
+			NetESignal*hist_arg = new NetESignal(net);
+			hist_arg->set_line(*this);
+			std::vector<NetExpr*> hist_parms(1, hist_arg);
+			NetSTask*hist_on = new NetSTask("$ivl_clocking_hist_on",
+					  IVL_SFUNC_AS_TASK_IGNORE, hist_parms);
+			hist_on->set_line(*this);
+			NetScope*hist_scope = net->scope();
+			if (!hist_scope) hist_scope = inst_scope;
+			NetProcTop*top = new NetProcTop(hist_scope, IVL_PR_INITIAL,
+						        hist_on);
+			top->set_line(*this);
+			top->attribute(perm_string::literal("_ivl_schedule_init"),
+				       verinum(1));
+			des->add_process(top);
+		  }
+	    }
       }
       if (debug_elaborate) cerr << get_fileline() << ": debug: ...done." << endl;
 
@@ -37718,7 +37727,14 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
       {
 	    procedural_process_type_guard_t process_type(type());
 	    PExprProceduralContextGuard procedural_context(true);
+	    bool checker_ff_live = false;
+	    std::set<const NetNet*> checker_ff_nets;
+	    if (type() == IVL_PR_ALWAYS_FF)
+		  checker_ff_live = pform_checker_ff_prepare_process(des, scope,
+						statement_, checker_ff_nets);
+	    if (checker_ff_live) scope->set_checker_ff_live_nets(checker_ff_nets);
 	    cur = statement_->elaborate(des, scope);
+	    if (checker_ff_live) scope->clear_checker_ff_live_nets();
       }
       scope->in_final(false);
       if (cur == 0) {

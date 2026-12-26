@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4050_checker_event_actual_bindings.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue4050_checker_event_actual_bindings"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

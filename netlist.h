@@ -1994,6 +1994,50 @@ class NetScope : public Definitions, public Attrib {
 	          if (scope->checker_live_formals_.count(name)) return true;
 	    return false;
       }
+	/* IEEE 1800-2023 17.5 checker input port binding recorded before
+	   the checker body is elaborated. The actual expression keeps the
+	   scope where it was written so variable identities can be matched
+	   through event-formal forwarding. */
+      struct checker_port_binding_t {
+	    PExpr*actual;
+	    NetScope*caller;
+	    bool event;
+	    bool input;
+      };
+      void set_checker_port_binding(perm_string name, PExpr*actual,
+				    NetScope*caller, bool event, bool input)
+      {
+	    checker_port_bindings_[name] = checker_port_binding_t{
+		  actual, caller, event, input};
+      }
+      const checker_port_binding_t*checker_port_binding(
+	    perm_string name) const
+      {
+	    auto it = checker_port_bindings_.find(name);
+	    return it == checker_port_bindings_.end() ? nullptr : &it->second;
+      }
+      bool has_checker_port_bindings() const
+      { return !checker_port_bindings_.empty(); }
+      void set_checker_ff_live_nets(const std::set<const NetNet*>&nets)
+      {
+	    checker_ff_live_nets_ = nets;
+	    checker_ff_live_active_ = true;
+      }
+      void clear_checker_ff_live_nets()
+      {
+	    checker_ff_live_nets_.clear();
+	    checker_ff_live_active_ = false;
+      }
+      bool checker_ff_live_active() const
+      { return checker_ff_live_active_; }
+      const std::set<const NetNet*>&checker_ff_live_nets() const
+      { return checker_ff_live_nets_; }
+      void add_checker_ff_history_net(const NetNet*net)
+      {
+	    if (net) checker_ff_history_nets_.insert(net);
+      }
+      const std::set<const NetNet*>&checker_ff_history_nets() const
+      { return checker_ff_history_nets_; }
       void add_active_generate(const PGenerate*def)
             { active_generate_definitions_.insert(def); }
       bool has_active_generate(const PGenerate*def) const
@@ -2509,6 +2553,10 @@ class NetScope : public Definitions, public Attrib {
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
       std::unique_ptr<std::set<perm_string>> checker_unbounded_formals_;
       std::set<perm_string> checker_live_formals_;
+      std::map<perm_string,checker_port_binding_t> checker_port_bindings_;
+      std::set<const NetNet*> checker_ff_live_nets_;
+      bool checker_ff_live_active_ = false;
+      std::set<const NetNet*> checker_ff_history_nets_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;

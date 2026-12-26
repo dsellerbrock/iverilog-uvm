@@ -459,6 +459,11 @@ extern void pform_sva_hold_assertion(const struct vlltype&loc,
 extern Statement* pform_sva_release_assertion(bool procedural);
 extern bool pform_sva_checker_sequence_actual(const LineInfo&, Design*,
 					     NetScope*, perm_string);
+extern bool pform_checker_ff_prepare_process(Design*, NetScope*, Statement*,
+					     std::set<const NetNet*>&);
+extern PExpr*pform_checker_ff_actual_expr(Design*, NetScope*, perm_string,
+					 const std::set<const NetNet*>&,
+					 NetScope*&, std::set<const NetNet*>&);
 extern void pform_sva_elaborate_checker(Design*, Module*, NetScope*caller,
 				       NetScope*instance, const std::vector<PExpr*>&,
 				       std::vector<bool>&temporal);

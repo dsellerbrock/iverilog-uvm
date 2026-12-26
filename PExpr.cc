@@ -690,6 +690,27 @@ unsigned PECheckerLiveSelect::test_width(Design*des, NetScope*scope,
 NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 					     ivl_type_t type, unsigned flags) const
 {
+      if (scope && scope->checker_ff_live_active()
+	  && scope->checker_port_binding(name_)) {
+	    NetScope*actual_scope = nullptr;
+	    std::set<const NetNet*> sampled;
+	    PExpr*actual = pform_checker_ff_actual_expr(des, scope, name_,
+			  scope->checker_ff_live_nets(), actual_scope, sampled);
+	    if (actual) {
+		  for (const NetNet*net : sampled)
+			scope->add_checker_ff_history_net(net);
+		  if (!type) {
+			if (NetNet*sig = scope->find_signal(name_))
+			      type = sig->net_type();
+		  }
+		  NetExpr*res = type
+			? elaborate_rval_expr(des, actual_scope, type, actual,
+					      false, false, flags)
+			: nullptr;
+		  delete actual;
+		  return res;
+	    }
+      }
       PExpr*child = selected_(scope);
       return child ? child->elaborate_expr(des, scope, type, flags) : nullptr;
 }
@@ -697,6 +718,26 @@ NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 					     unsigned expr_wid, unsigned flags) const
 {
+      if (scope && scope->checker_ff_live_active()
+	  && scope->checker_port_binding(name_)) {
+	    NetScope*actual_scope = nullptr;
+	    std::set<const NetNet*> sampled;
+	    PExpr*actual = pform_checker_ff_actual_expr(des, scope, name_,
+			  scope->checker_ff_live_nets(), actual_scope, sampled);
+	    if (actual) {
+		  for (const NetNet*net : sampled)
+			scope->add_checker_ff_history_net(net);
+		  ivl_type_t type = nullptr;
+		  if (NetNet*sig = scope->find_signal(name_))
+			type = sig->net_type();
+		  NetExpr*res = type
+			? elaborate_rval_expr(des, actual_scope, type, actual,
+					      false, false, flags)
+			: actual->elaborate_expr(des, actual_scope, expr_wid, flags);
+		  delete actual;
+		  return res;
+	    }
+      }
       PExpr*child = selected_(scope);
       return child ? child->elaborate_expr(des, scope, expr_wid, flags) : nullptr;
 }

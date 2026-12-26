@@ -17595,6 +17595,21 @@ struct sva_const_reads_scope_t {
  * nullptr for a shape this cannot copy -- the caller then keeps the
  * original expression, reading live.
  */
+struct checker_ff_actual_context_t {
+      Design*des;
+      NetScope*scope;
+      const std::set<const NetNet*>*live_nets;
+      std::set<const NetNet*>*sampled_nets;
+      std::set<const NetNet*>*collected_nets;
+      bool collect_only;
+      unsigned depth;
+};
+static checker_ff_actual_context_t*checker_ff_actual_context_ = nullptr;
+static PExpr*sva_checker_ff_actual_ident_(PEIdent*, sva_sampled_names_t&,
+	    unsigned&, const std::map<perm_string,unsigned>*, bool&);
+static void checker_ff_collect_event_actual_(Design*, NetScope*, PExpr*,
+	    std::set<const NetNet*>&, unsigned);
+
 static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 				 sva_sampled_names_t&sampled,
 				 unsigned&live_operands,
@@ -17641,6 +17656,13 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	}
 
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    if (checker_ff_actual_context_ && !global_past_context_) {
+		  bool handled = false;
+		  PExpr*res = sva_checker_ff_actual_ident_(id, sampled,
+						live_operands, unsampled_locals,
+						handled);
+		  if (handled) return res;
+	    }
 	    if (global_past_context_) {
 		  global_past_context_t&ctx = *global_past_context_;
 		  if (global_past_sequence_matched_(id->path())) {
@@ -18416,6 +18438,184 @@ static PExpr* sva_wrap_preponed_(PExpr*expr, sva_sampled_names_t&sampled,
       if (sva_checker_design_ && expr && (!copy || live_operands != before))
 	    sva_checker_sampling_failed_ = true;
       return copy;
+}
+
+static PExpr* sva_checker_ff_ident_clone_(const PEIdent*id,
+					   const pform_name_t&path,
+					   NetScope*scope)
+{
+      PEIdent*cp = id->path().package
+	    ? new PEIdent(id->path().package, path, id->lexical_pos())
+	    : new PEIdent(path, id->lexical_pos());
+      cp->set_lookup_scope(scope);
+      cp->reloc_lexical_pos_bind(false);
+      cp->set_line(*id);
+      cp->set_sva_let_free_name(id->sva_let_free_name());
+      return cp;
+}
+
+static NetNet* sva_checker_ff_resolve_net_(Design*des, NetScope*scope,
+					    const PEIdent*id)
+{
+      if (!des || !scope || !id) return nullptr;
+      symbol_search_results res;
+      if (symbol_search(id, des, scope, id->path(), id->lexical_pos(), &res)
+	  && res.net)
+	    return res.net;
+      pform_name_t base = id->path().name;
+      bool had_index = false;
+      for (pform_name_t::iterator it = base.begin(); it != base.end(); ++it) {
+	    if (!it->index.empty()) {
+		  it->index.clear();
+		  had_index = true;
+	    }
+      }
+      if (!had_index) return nullptr;
+      PEIdent bid(base, id->lexical_pos());
+      bid.set_lookup_scope(scope);
+      if (symbol_search(&bid, des, scope, bid.path(), id->lexical_pos(), &res)
+	  && res.net)
+	    return res.net;
+      return nullptr;
+}
+
+static PExpr* sva_checker_ff_actual_ident_(PEIdent*id,
+					   sva_sampled_names_t&sampled,
+					   unsigned&live_operands,
+					   const std::map<perm_string,unsigned>*unsampled_locals,
+					   bool&handled)
+{
+      handled = true;
+      checker_ff_actual_context_t&ctx = *checker_ff_actual_context_;
+      if (!id || !ctx.scope) return nullptr;
+      if (!id->path().package && id->path().name.size() == 1
+	  && id->path().name.front().index.empty()) {
+	    perm_string name = id->path().name.front().name;
+	    const NetScope::checker_port_binding_t*b =
+		  ctx.scope->checker_port_binding(name);
+	    if (b && b->actual && b->caller) {
+		  if (dynamic_cast<PEEvent*>(b->actual)
+		      || dynamic_cast<PEEventList*>(b->actual)) {
+			if (ctx.collect_only && ctx.collected_nets)
+			      checker_ff_collect_event_actual_(ctx.des, b->caller,
+						     b->actual,
+						     *ctx.collected_nets,
+						     ctx.depth + 1);
+			return sva_checker_ff_ident_clone_(id, id->path().name,
+							  ctx.scope);
+		  }
+		  if (ctx.depth < 64) {
+			NetScope*old_scope = ctx.scope;
+			ctx.scope = b->caller;
+			ctx.depth += 1;
+			PExpr*res = sva_wrap_preponed_(b->actual, sampled,
+						      live_operands,
+						      unsampled_locals);
+			ctx.depth -= 1;
+			ctx.scope = old_scope;
+			return res;
+		  }
+	    }
+      }
+      NetNet*net = sva_checker_ff_resolve_net_(ctx.des, ctx.scope, id);
+      pform_name_t path = id->path().name;
+      if (!sva_wrap_name_indices_(id->path().name, path, sampled,
+				  live_operands, unsampled_locals))
+	    return nullptr;
+      if (ctx.collect_only) {
+	    if (net && ctx.collected_nets) ctx.collected_nets->insert(net);
+	    return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      }
+      if (!net) return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      if (ctx.live_nets && ctx.live_nets->count(net))
+	    return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      if (ctx.sampled_nets) ctx.sampled_nets->insert(net);
+      PExpr*cp = sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      std::list<named_pexpr_t> args;
+      named_pexpr_t arg;
+      arg.parm = cp;
+      args.push_back(arg);
+      PExpr*call = new PECallFunction(
+	    lex_strings.make("$ivl_clocking_sample"), args);
+      call->set_line(*id);
+      return call;
+}
+
+static void checker_ff_collect_event_actual_(Design*des, NetScope*scope,
+					     PExpr*actual,
+					     std::set<const NetNet*>&out,
+					     unsigned depth)
+{
+      if (!des || !scope || !actual || depth > 64) return;
+      if (PEEventList*list = dynamic_cast<PEEventList*>(actual)) {
+	    for (const PEEvent*ev : list->events())
+		  if (ev) checker_ff_collect_event_actual_(des, scope,
+				const_cast<PEEvent*>(ev), out, depth + 1);
+	    return;
+      }
+      PExpr*exprs[2] = {nullptr, nullptr};
+      if (PEEvent*ev = dynamic_cast<PEEvent*>(actual)) {
+	    exprs[0] = ev->expr();
+	    exprs[1] = ev->condition();
+      } else {
+	    exprs[0] = actual;
+      }
+      checker_ff_actual_context_t ctx{des, scope, nullptr, nullptr, &out,
+					true, depth + 1};
+      checker_ff_actual_context_t*saved = checker_ff_actual_context_;
+      checker_ff_actual_context_ = &ctx;
+      for (PExpr*expr : exprs) {
+	    if (!expr) continue;
+	    sva_sampled_names_t ignored;
+	    unsigned live_operands = 0;
+	    PExpr*copy = sva_wrap_preponed_(expr, ignored, live_operands, nullptr);
+	    delete copy;
+      }
+      checker_ff_actual_context_ = saved;
+}
+
+bool pform_checker_ff_prepare_process(Design*des, NetScope*scope,
+				      Statement*st,
+				      std::set<const NetNet*>&live)
+{
+      if (!des || !scope || !scope->has_checker_port_bindings()) return false;
+      PEventStatement*ev = dynamic_cast<PEventStatement*>(st);
+      if (!ev) return false;
+      Design*saved_design = sva_checker_design_;
+      sva_checker_design_ = des;
+      const std::vector<PEEvent*>&events = ev->event_expressions();
+      for (size_t idx = 0; idx < events.size(); ++idx)
+	    if (events[idx])
+		  checker_ff_collect_event_actual_(des, scope, events[idx],
+						   live, 0);
+      sva_checker_design_ = saved_design;
+      return true;
+}
+
+PExpr*pform_checker_ff_actual_expr(Design*des, NetScope*scope,
+				   perm_string formal,
+				   const std::set<const NetNet*>&live,
+				   NetScope*&root_scope,
+				   std::set<const NetNet*>&sampled)
+{
+      if (!des || !scope) return nullptr;
+      const NetScope::checker_port_binding_t*b =
+	    scope->checker_port_binding(formal);
+      if (!b || !b->input || !b->actual || !b->caller) return nullptr;
+      root_scope = b->caller;
+      Design*saved_design = sva_checker_design_;
+      sva_checker_design_ = des;
+      checker_ff_actual_context_t ctx{des, b->caller, &live, &sampled,
+				      nullptr, false, 0};
+      checker_ff_actual_context_t*saved = checker_ff_actual_context_;
+      checker_ff_actual_context_ = &ctx;
+      sva_sampled_names_t ignored;
+      unsigned live_operands = 0;
+      PExpr*res = sva_wrap_preponed_(b->actual, ignored,
+				     live_operands, nullptr);
+      checker_ff_actual_context_ = saved;
+      sva_checker_design_ = saved_design;
+      return res;
 }
 
 /* Build `$ivl_clocking_hist_on(sig);' — turns on the 1-deep driven-value
@@ -25841,29 +26041,16 @@ static void pform_bind_checker_ff_sampled_(ivl_process_type_t type,
 	      sva_sampled_names_t sampled;
 	      std::vector<Statement*> init;
 	      unsigned live_operands = 0;
-	      std::set<perm_string> deferred_formals;
-	      const Module*checker = pform_module_is_checker()
+	            std::set<perm_string> deferred_formals;
+      const Module*checker = pform_module_is_checker()
 		? pform_cur_module.front() : nullptr;
-	      bool formal_event_control = false;
-	      if (checker) {
-		for (const Module::port_t*port : checker->ports) {
-		      if (!port || !port->event_port) continue;
-		      for (const PEEvent*event : events)
-			if (event && event->expr()
-			    && event->expr()->refs_name(port->name)) {
-			      formal_event_control = true;
-			      break;
-			}
-		      if (formal_event_control) break;
-		}
-		if (formal_event_control) {
-		      for (const Module::port_t*port : checker->ports)
-			if (port && !port->event_port)
-			      deferred_formals.insert(port->name);
-		}
-	      }
-	      checker_ff_event_names_ = &event_names;
-	      checker_ff_deferred_formals_ = formal_event_control
+      if (checker) {
+		for (const Module::port_t*port : checker->ports)
+		      if (port && !port->event_port)
+			deferred_formals.insert(port->name);
+      }
+      checker_ff_event_names_ = &event_names;
+      checker_ff_deferred_formals_ = checker
 		    ? &deferred_formals : nullptr;
 	      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
 						      live_operands);
