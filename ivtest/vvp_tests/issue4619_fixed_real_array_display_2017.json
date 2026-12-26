@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4619_fixed_real_array_display.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4619_fixed_real_array_display"
+  ],
+  "gold": "issue4619_fixed_real_array_display"
+}

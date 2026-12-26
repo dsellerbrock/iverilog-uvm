@@ -919,7 +919,9 @@ static NetExpr* select_pattern_value_(const LineInfo*loc,
                                       const pform_pattern_path_t&path,
                                       Design*des, ivl_type_t&selected_type)
 {
-      NetExpr*value = new NetESignal(subject.net);
+      NetExpr*value = subject.net->array_type()
+            ? new NetESignal(subject.net, nullptr)
+            : new NetESignal(subject.net);
       value->set_line(*loc);
       selected_type = subject.type;
 
@@ -1316,8 +1318,12 @@ NetScope* elaborate_pattern_expression_scope(Design*des, NetScope*scope,
       if (!expression_scope) {
             block->elaborate_scope(des, scope);
             expression_scope = scope->child(name);
-            if (expression_scope)
+            if (expression_scope) {
+                  // Expression evaluation does not enter a separate block.
+                  // Bindings ride the caller's activation in automatic code.
+                  expression_scope->auto_frame(false);
                   block->elaborate_sig(des, scope);
+            }
       }
       if (!expression_scope) {
             cerr << block->get_fileline()
@@ -1407,6 +1413,228 @@ NetExpr* elaborate_pattern_expression_capture(const PEMatches*matches,
             result = pattern_and_(matches, result, captured);
       }
       return result;
+}
+
+bool pattern_expression_uses_subject_capture(const PEMatches*matches)
+{
+      const PEIdent*ident = dynamic_cast<const PEIdent*>(matches->subject());
+      // Preserve the existing lowering for a plain identifier. Selections
+      // and qualified names now parse through the ordinary expression rules.
+      return !ident || ident->leading_type_args() || ident->path().package
+            || ident->path().name.size() != 1
+            || !ident->path().name.front().index.empty();
+}
+
+NetExpr* elaborate_pattern_expression_match(const PEMatches*matches,
+                                             Design*des, NetScope*scope,
+                                             NetScope*expression_scope,
+                                             unsigned flags)
+{
+      // Passing the subject by value evaluates it exactly once at the
+      // predicate, even if the pattern never reads the captured value.
+      PExpr*subject_expr = matches->subject();
+      PExpr::width_mode_t mode = PExpr::SIZED;
+      subject_expr->test_width(des, scope, mode);
+      unique_ptr<NetExpr> value(subject_expr->elaborate_expr(
+            des, scope, subject_expr->expr_width(), flags & PExpr::NEED_CONST));
+      if (!value)
+            return nullptr;
+      ivl_type_t type = netexpr_type_for_equivalence(value.get());
+      if (!type) {
+            cerr << matches->get_fileline()
+                 << ": error: Unable to determine the type of the "
+                    "pattern-matching subject expression." << endl;
+            des->errors += 1;
+            return nullptr;
+      }
+      perm_string name = expression_scope->local_symbol();
+      NetScope*helper = new NetScope(expression_scope, hname_t(name),
+                                    NetScope::FUNC);
+      helper->is_auto(true);
+      helper->set_line(matches);
+      helper->set_elab_stage(3);
+      NetNet*result = new NetNet(helper, name, NetNet::REG,
+                                &netvector_t::scalar_bool);
+      result->set_line(*matches);
+      netranges_t unpacked_dimensions;
+      ivl_type_t element_type = type;
+      while (const netuarray_t*array =
+                   dynamic_cast<const netuarray_t*>(element_type)) {
+            const netranges_t&dimensions = array->static_dimensions();
+            unpacked_dimensions.insert(unpacked_dimensions.end(),
+                                       dimensions.begin(), dimensions.end());
+            element_type = array->element_type();
+      }
+      NetNet*input = new NetNet(helper, helper->local_symbol(), NetNet::REG,
+                                unpacked_dimensions, element_type);
+      input->set_line(*matches);
+      input->port_type(NetNet::PINPUT);
+      pattern_subject_t subject;
+      subject.net = input;
+      subject.type = type;
+      subject.use_object_tag = true;
+
+      unique_ptr<NetExpr> condition(elaborate_pattern_match_(
+            matches, subject, matches->pattern(), matches->case_type(),
+            des, scope));
+      if (!condition)
+            return nullptr;
+
+      unique_ptr<NetBlock> success(new NetBlock(NetBlock::SEQU, nullptr));
+      success->set_line(*matches);
+      vector<pattern_capture_t> captures;
+      pform_pattern_path_t path;
+      collect_pattern_captures_(matches->pattern(), path, captures);
+      for (const pattern_capture_t&capture : captures) {
+            NetNet*destination = expression_scope->find_signal(capture.name);
+            if (!destination) {
+                  cerr << matches->get_fileline()
+                       << ": internal error: Pattern variable '"
+                       << capture.name
+                       << "' was not declared in its expression scope."
+                       << endl;
+                  des->errors += 1;
+                  return nullptr;
+            }
+            ivl_type_t selected_type = nullptr;
+            NetExpr*source = select_pattern_value_(matches, subject,
+                                                   capture.path, des,
+                                                   selected_type);
+            if (!source)
+                  return nullptr;
+            NetAssign*copy = new NetAssign(new NetAssign_(destination), source);
+            copy->set_line(*matches);
+            success->append(copy);
+
+            // A subsequent identifier match on this binding reads its
+            // companion tag. Keep it in sync with the copied object value.
+            const netstruct_t*record =
+                  dynamic_cast<const netstruct_t*>(selected_type);
+            if (record && record->tagged_flag() && !record->packed()) {
+                  perm_string companion_name = lex_strings.make(
+                        string(destination->name().str()) + "__tag_companion");
+                  NetNet*companion = expression_scope->find_signal(companion_name);
+                  ivl_assert(*matches, companion);
+                  NetEUnionTag*tag = new NetEUnionTag(new NetESignal(destination));
+                  tag->set_line(*matches);
+                  NetAssign*save_tag = new NetAssign(new NetAssign_(companion), tag);
+                  save_tag->set_line(*matches);
+                  success->append(save_tag);
+            }
+      }
+
+      NetAssign*matched = new NetAssign(new NetAssign_(result),
+                                       pattern_true_(matches));
+      matched->set_line(*matches);
+      success->append(matched);
+      NetEConst*zero = new NetEConst(verinum(verinum::V0, 1));
+      zero->set_line(*matches);
+      NetAssign*missed = new NetAssign(new NetAssign_(result), zero);
+      missed->set_line(*matches);
+      NetCondit*body = new NetCondit(condition.release(), success.release(),
+                                    missed);
+      body->set_line(*matches);
+      NetFuncDef*def = new NetFuncDef(helper, result, {input}, {nullptr});
+      def->set_proc(body);
+      helper->set_func_def(def);
+
+      vector<NetExpr*> args(1, value.release());
+      NetEUFunc*call = new NetEUFunc(scope, helper, new NetESignal(result),
+                                    args, false);
+      call->set_line(*matches);
+      return call;
+}
+
+NetScope* PECondPredicate::consequent_scope(Design*des, NetScope*scope) const
+{
+      for (const cond_clause_t*clause : clauses_) {
+	    if (clause->block) {
+		  scope = elaborate_pattern_expression_scope(des, scope,
+							     clause->block);
+		  if (!scope) return nullptr;
+	    }
+      }
+      return scope;
+}
+
+bool PECondPredicate::has_aa_term(Design*des, NetScope*scope,
+				  bool event_context) const
+{
+      for (const cond_clause_t*clause : clauses_) {
+	    if (clause->cond->has_aa_term(des, scope, event_context))
+		  return true;
+	    if (clause->block) {
+		  scope = elaborate_pattern_expression_scope(des, scope,
+							     clause->block);
+		  if (!scope) return false;
+	    }
+      }
+      return false;
+}
+
+unsigned PECondPredicate::test_width(Design*, NetScope*, width_mode_t&)
+{
+      expr_type_ = IVL_VT_LOGIC;
+      expr_width_ = 1;
+      min_width_ = 1;
+      signed_flag_ = false;
+      return 1;
+}
+
+NetExpr* PECondPredicate::elaborate_expr(Design*des, NetScope*scope,
+					 unsigned, unsigned flags) const
+{
+      std::unique_ptr<NetExpr> predicate;
+      for (const cond_clause_t*clause : clauses_) {
+	    unsigned errors = des->errors;
+	    const PEMatches*matches = dynamic_cast<const PEMatches*>(clause->cond);
+	    NetScope*binding_scope = nullptr;
+	    if (clause->block) {
+		  binding_scope = elaborate_pattern_expression_scope(
+			des, scope, clause->block);
+		  if (!binding_scope || des->errors != errors)
+			return nullptr;
+	    }
+
+	    std::unique_ptr<NetExpr> term;
+	    if (matches && binding_scope
+		&& pattern_expression_uses_subject_capture(matches)) {
+		  /* Evaluate an expression subject once and copy its bindings only
+		   * when the pattern matches, before any later clause runs. */
+		  term.reset(elaborate_pattern_expression_match(
+			matches, des, scope, binding_scope, flags));
+		  if (!term || des->errors != errors)
+			return nullptr;
+		  term.reset(condition_reduce(term.release()));
+	    } else {
+		  NetExpr*value = elab_and_eval(des, scope, clause->cond, -1,
+					 flags & NEED_CONST);
+		  if (!value || des->errors != errors) {
+			delete value;
+			return nullptr;
+		  }
+		  term.reset(condition_reduce(value));
+		  if (matches && binding_scope) {
+			std::unique_ptr<NetExpr> capture(
+			      elaborate_pattern_expression_capture(
+				    matches, des, scope, binding_scope));
+			if (des->errors != errors)
+				  return nullptr;
+			term.reset(pattern_and_(matches, term.release(),
+						capture.release()));
+		  }
+	    }
+	    if (!term)
+		  return nullptr;
+
+	      /* Each clause is Boolean. Keep X so a later zero can resolve the
+	       * predicate to false, or the ternary can merge its alternatives. */
+	    predicate.reset(pattern_and_(clause->cond, predicate.release(),
+					 term.release()));
+	    if (binding_scope)
+		  scope = binding_scope;
+      }
+      return predicate.release();
 }
 
 static bool elaboration_perf_trace_enabled_()
@@ -13694,6 +13922,11 @@ static NetProc* make_uarray_copy_loop_(Design*des, NetScope*scope,
       NetNet*idx_sig = new NetNet(scope, scope->local_symbol(),
 				  NetNet::REG, &netvector_t::atom2s32);
       idx_sig->local_flag(true);
+      /* Keep hidden loop counters out of an automatic activation frame.
+         Copy-in runs after %alloc has installed a new frame for a recursive
+         call, so an automatic counter would be read and written in different
+         frames and the loop would never terminate. */
+      idx_sig->lifetime_override(IVL_VLT_STATIC);
       idx_sig->set_line(loc);
 
       NetEConst*init_expr = make_const_val_s(0);
@@ -13871,6 +14104,7 @@ static NetProc* make_fixed_uarray_signal_copy_(Design*des, NetScope*scope,
 	    NetNet*ordinal = new NetNet(scope, scope->local_symbol(),
 					 NetNet::REG, &netvector_t::atom2s32);
 	    ordinal->local_flag(true);
+	    ordinal->lifetime_override(IVL_VLT_STATIC);
 	    ordinal->set_line(loc);
 	    ordinals[dim] = ordinal;
 	    dst_indices.push_back(make_uarray_declared_index_(
@@ -14212,6 +14446,7 @@ static NetProc* make_uarray_dynamic_prefix_copy_loop_(
 	NetNet*ordinal = new NetNet(scope, scope->local_symbol(), NetNet::REG,
 				   ordinal_type);
 	ordinal->local_flag(true);
+	ordinal->lifetime_override(IVL_VLT_STATIC);
 	ordinal->set_line(loc);
 
 	NetEConst*init = make_const_val_s(0);
@@ -14325,6 +14560,11 @@ static NetProc* make_uarray_signal_slice_copy_loop_(NetScope*scope,
       NetNet*idx_sig = new NetNet(scope, scope->local_symbol(),
 				  NetNet::REG, &netvector_t::atom2s32);
       idx_sig->local_flag(true);
+      /* Keep hidden loop counters out of an automatic activation frame.
+         Copy-in runs after %alloc has installed a new frame for a recursive
+         call, so an automatic counter would be read and written in different
+         frames and the loop would never terminate. */
+      idx_sig->lifetime_override(IVL_VLT_STATIC);
       idx_sig->set_line(loc);
 
       NetEConst*init_expr = make_const_val_s(0);
@@ -14995,6 +15235,11 @@ static const PExpr* see_through_const_ternary_(Design*des, NetScope*scope,
       for (unsigned guard = 0 ; guard < 32 ; guard += 1) {
 	    const PETernary*ter = dynamic_cast<const PETernary*>(pe);
 	    if (!ter) break;
+
+	    const PEMatches*matches = dynamic_cast<const PEMatches*>(ter->get_cond());
+	    // Leave expression-subject matches to the typed ternary elaborator.
+	    if (matches && pattern_expression_uses_subject_capture(matches))
+		  break;
 
 	    NetExpr*c = elab_and_eval(des, scope, ter->get_cond(), -1, false);
 	    const NetEConst*cc = dynamic_cast<NetEConst*>(c);
@@ -21707,6 +21952,53 @@ static bool display_role_task_(const char*name)
 	    && (stem[len] == 'b' || stem[len] == 'h' || stem[len] == 'o');
 }
 
+static const netstruct_t* unpacked_struct_operand_(const NetExpr*expr)
+{
+      if (!expr) return nullptr;
+      const netstruct_t*record =
+            dynamic_cast<const netstruct_t*>(expr->net_type());
+      if (!record) {
+            if (const NetESignal*sig =
+                  dynamic_cast<const NetESignal*>(expr)) {
+                  if (sig->sig() && !sig->word_index()
+                      && !sig->sig()->unpacked_dimensions())
+                        record = dynamic_cast<const netstruct_t*>(
+                              sig->sig()->net_type());
+            }
+      }
+      if (!record || record->packed()) return nullptr;
+      return record;
+}
+
+static void collect_display_format_specs_(const std::string&fmt,
+                                          std::vector<char>&specs)
+{
+      for (size_t i = 0; i < fmt.size(); i += 1) {
+            if (fmt[i] != '%') continue;
+            i += 1;
+            if (i >= fmt.size()) break;
+            if (fmt[i] == '%') {
+                  i += 1;
+                  continue;
+            }
+            while (i < fmt.size() && strchr("+- 0#", fmt[i])) i += 1;
+            if (i < fmt.size() && fmt[i] == '*') i += 1;
+            while (i < fmt.size()
+                   && isdigit(static_cast<unsigned char>(fmt[i]))) i += 1;
+            if (i < fmt.size() && fmt[i] == '.') {
+                  i += 1;
+                  while (i < fmt.size()
+                         && isdigit(static_cast<unsigned char>(fmt[i])))
+                        i += 1;
+            }
+            if (i >= fmt.size()) break;
+            const char spec = fmt[i];
+            if (spec != 'm' && spec != 'M'
+                && spec != 'l' && spec != 'L')
+                  specs.push_back(spec);
+      }
+}
+
 /*
  * A call to a system task involves elaborating all the parameters,
  * then passing the list to the NetSTask object.
@@ -21975,6 +22267,32 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 			     << name << " must be a string." << endl;
 			des->errors += 1;
 		  }
+		}
+      }
+
+      if (display_roles) {
+	    std::vector<char>format_specs;
+	    size_t next_spec = 0;
+	    for (unsigned idx = 0; idx < parm_count
+		 && idx < roles.size(); idx += 1) {
+		  if (roles[idx] == 'f') {
+			const PEString*literal =
+			      dynamic_cast<const PEString*>(parms_[idx].parm);
+			if (literal)
+			      collect_display_format_specs_(literal->value(),
+							    format_specs);
+			continue;
+		  }
+		  if (!eparms[idx]) continue;
+		  char spec = 0;
+		  if (next_spec < format_specs.size())
+			spec = format_specs[next_spec++];
+		  if (!unpacked_struct_operand_(eparms[idx])) continue;
+		  if (spec == 'p' || spec == 'P') continue;
+		  cerr << parms_[idx].get_fileline() << ": error: unpacked "
+		       << "struct/union argument to " << name
+		       << " requires %p formatting." << endl;
+		  des->errors += 1;
 	    }
       }
 
@@ -40635,19 +40953,23 @@ static bool constraint_flatten_member_path_(const PExpr*expr,
 static bool constraint_packed_solve_before_refs_(
 	  const PExpr*item, const netclass_t*cls, vector<string>&refs)
 {
-      pform_name_t path;
+      pform_scoped_name_t scoped;
+      pform_name_t&path = scoped.name;
       if (!cls || !constraint_flatten_member_path_(item, path)
 	  || path.empty()) return false;
       for (const name_component_t&component : path)
 	  if (component.local_scope || !component.index.empty()) return false;
-      if (!constraint_inline_target_name_(path.front().name)) return false;
+      const netclass_t*owner;
+      pform_name_t::const_iterator root_name;
+      if (!constraint_target_path_begin_(scoped, cls, owner, root_name))
+	    return false;
 
-      int property = cls->property_idx_from_name(path.front().name);
+      int property = owner->property_idx_from_name(root_name->name);
       if (property < 0) return false;
-      property_qualifier_t qual = cls->get_prop_qual((size_t)property);
+      property_qualifier_t qual = owner->get_prop_qual((size_t)property);
       if (!qual.test_rand() || qual.test_randc()) return false;
       const netstruct_t*root = dynamic_cast<const netstruct_t*>(
-	    cls->get_prop_type((size_t)property));
+	    owner->get_prop_type((size_t)property));
       long root_width = root ? root->packed_width() : 0;
       if (!root || !root->packed() || root->union_flag()
 	  || root->tagged_flag() || root_width <= 0
@@ -40702,16 +41024,14 @@ static bool constraint_packed_solve_before_refs_(
 	    return true;
       };
 
-      if (path.size() == 1) {
+      auto component = std::next(root_name);
+      if (component == path.end()) {
 	    if (!append_struct(root, 0)) return false;
       } else {
 	    const netstruct_t*record = root;
 	    unsigned offset = 0;
 	    ivl_type_t selected_type = nullptr;
-	    pform_name_t::const_iterator component = path.begin();
-	    ++component;
-	    for (size_t index = 1; component != path.end();
-		  ++index, ++component) {
+	    for (; component != path.end(); ++component) {
 		  long record_width = record ? record->packed_width() : 0;
 		  if (!record || !record->packed() || record->union_flag()
 		      || record->tagged_flag() || record_width <= 0) return false;
@@ -40731,7 +41051,7 @@ static bool constraint_packed_solve_before_refs_(
 		  if (offset > (unsigned)root_width
 		      || (unsigned long)width > (unsigned)root_width - offset)
 			return false;
-		  if (index + 1 < path.size()) {
+		  if (std::next(component) != path.end()) {
 			record = dynamic_cast<const netstruct_t*>(selected_type);
 			if (!record) return false;
 		  }
@@ -42501,13 +42821,18 @@ static void constraint_order_nonrandom_error_(const PExpr*site)
       constraint_ir_design_ctx_->errors += 1;
 }
 
-/* The before -> after edges of every 'solve before' in the class whose
-   constraints are being elaborated (18.5.9 forbids a circular ordering). */
-struct constraint_order_edge_t {
-      std::string from, to, from_name, to_name, where;
+struct constraint_order_operand_t {
+      string key, ir, name;
+};
+
+/* Keep the bound operands and their emitted form together so a class can
+   filter individual pairs without changing the IR inherited by subclasses. */
+struct constraint_order_form_t {
+      vector<constraint_order_operand_t> before, after;
+      string ir, where;
       perm_string constraint;
 };
-static std::vector<constraint_order_edge_t>*constraint_order_edges_ctx_ = nullptr;
+static vector<constraint_order_form_t>*constraint_order_forms_ctx_ = nullptr;
 
 /* The source spelling of an ordering operand for a diagnostic: constant
    indices print as decimals ("values[1]", not "values['sd1]"). */
@@ -48075,6 +48400,68 @@ static string constraint_local_indexed_ir_(
 	    + (element->get_signed() ? ":s" : "") + " " + index_ir + ")";
 }
 
+/* Use the bound property/member path and the selected leaf or slice as
+   the graph vertex. Width and signedness describe the IR value, except
+   for the width of a packed slice, which is part of its identity. */
+static string constraint_order_operand_key_(const string&ir)
+{
+      size_t pos = ir[0] == '(' ? 7 : 2;
+      auto field = [&]() {
+	    size_t start = pos;
+	    pos = ir.find_first_of(": )", start);
+	    string value = ir.substr(start, pos - start);
+	    if (pos != string::npos) ++pos;
+	    return value;
+      };
+      string path = field();
+      switch (ir[0]) {
+	  case 'm':
+	    return "p:" + path + "." + field();
+	  case 'r':
+	  case 'p':
+	    return "p:" + path;
+	  case 'u': {
+	    string offset = field();
+	    return "u:" + path + ":" + offset + ":" + field();
+	  }
+	  case 's':
+	    return "s:" + path + ":" + (ir[pos] == '#' ? field() : "#0");
+	  case 'a':
+	    path += "." + field();
+	    // Fall through to the element and optional row fields.
+	    [[fallthrough]];
+	  case 'e':
+	  case 'x': {
+	    field(); // Element width.
+	    string element = field();
+	    if (element == "d") element = field();
+	    if (element == "dd") element = field();
+	    if (pos != string::npos && isdigit((unsigned char)ir[pos])) {
+		  string leaf = to_string(stoull(element) + 1);
+		  return "n:" + path + ":#" + leaf + ":" + field();
+	    }
+	    return "e:" + path + ":" + element;
+	  }
+	  case '(': {
+	    // VVP reads the numerical payload of the constant index up to
+	    // its first colon. Keep the full value to avoid aliasing wide
+	    // invalid indices with live unsigned element positions.
+	    string leaf;
+	    if (ir[pos] == '#') leaf = field();
+	    size_t start = ir.find(' ', pos) + 1;
+	    constraint_const_ir_t index;
+	    bool ok = constraint_parse_const_ir_(
+		  ir.substr(start, ir.size() - start - 1), index);
+	    assert(ok);
+	    return leaf.empty()
+		  ? "e:" + path + ":" + to_string(index.value)
+		  : "n:" + path + ":" + leaf + ":" + to_string(index.value);
+	  }
+      }
+      assert(false);
+      return ir;
+}
+
 string pexpr_to_constraint_ir(const PExpr*expr,
 			      const netclass_t*cls,
 			      vector<const PExpr*>*value_slots,
@@ -52577,9 +52964,9 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 		  }
 	    };
 	    bool omitted_operand = false;
-	    std::vector<std::pair<string,string> > bef_ops, aft_ops;
-	    std::vector<std::pair<string,string> >*ops = nullptr;
-	    auto vars_to_ir = [&](const std::list<PExpr*>&items) -> string {
+	    constraint_order_form_t form;
+	    auto vars_to_ir = [&](const std::list<PExpr*>&items,
+				  vector<constraint_order_operand_t>&ops) -> string {
 		  string acc;
 		  for (const PExpr*item : items) {
 			if (!item) continue;
@@ -52722,9 +53109,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			    && !constraint_nested_element_is_random_(
 				  s.c_str() + 2, cls))
 			      nonrandom(item);
-			if (ops)
-			      ops->push_back(std::make_pair(s,
-				    constraint_order_operand_name_(item)));
+			if (constraint_order_forms_ctx_) {
+			      string name = constraint_order_operand_name_(item);
+			      if (packed_order) {
+				    for (const string&ref : packed_refs)
+					  ops.push_back({
+						constraint_order_operand_key_(ref), ref, name});
+			      } else {
+				    ops.push_back({
+					  constraint_order_operand_key_(s), s, name});
+			      }
+			}
 			acc += acc.empty() ? s : (" " + s);
 		  }
 		  return acc;
@@ -52841,26 +53236,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    std::list<PExpr*> before_items = expand_fixed_arrays(co->before_items());
 	    std::list<PExpr*> after_items = expand_fixed_arrays(co->after_items());
 	    if (!expand_ok || nonrandom_operand) return "";
-	    ops = &bef_ops;
-	    string bef = vars_to_ir(before_items);
-	    ops = &aft_ops;
-	    string aft = vars_to_ir(after_items);
-	    ops = nullptr;
+	    string bef = vars_to_ir(before_items, form.before);
+	    string aft = vars_to_ir(after_items, form.after);
 	    if (nonrandom_operand) return "";
 	    if (bef.empty() || aft.empty())
 		  return omitted_operand ? "c:1:1" : "";
 	    string result = "(order (vars " + bef + ") (vars " + aft + "))";
-	    if (constraint_order_edges_ctx_)
-		  for (const auto&b : bef_ops)
-			for (const auto&a : aft_ops) {
-			      constraint_order_edge_t edge;
-			      edge.from = b.first;
-			      edge.to = a.first;
-			      edge.from_name = b.second;
-			      edge.to_name = a.second;
-			      edge.where = co->get_fileline();
-			      constraint_order_edges_ctx_->push_back(edge);
-			}
+	    if (constraint_order_forms_ctx_) {
+		  form.ir = result;
+		  form.where = co->get_fileline();
+		  constraint_order_forms_ctx_->push_back(std::move(form));
+	    }
 	    if (constraint_ir_references_randc_(result, cls))
 		  constraint_randc_reference_error_(co, "solve before");
 	    return result;
@@ -55237,35 +55623,37 @@ static int64_t cov_with_item_value_(uint64_t value, unsigned width,
       return (int64_t)value;
 }
 
-/* Every 'solve before' edge of each class, inherited ones included, and
-   whether that graph has a cycle (reported once, in the class that closes
-   it). IEEE 1800-2023 18.5.9: "There shall be no circular dependencies in
-   the ordering". The ordering is declared, so a cycle through a block that
-   is later disabled with constraint_mode(0) is still one. */
-static std::map<const netclass_t*, std::vector<constraint_order_edge_t> >
-      class_order_edges_;
+/* Effective source forms, before any cycle filtering. A subclass can
+   override one block of a cycle and retain the other blocks' edges. */
+static map<const netclass_t*, vector<constraint_order_form_t>> class_order_forms_;
 static std::set<const netclass_t*> class_order_cycle_;
 
+struct constraint_order_edge_t {
+      const constraint_order_operand_t*from;
+      const constraint_order_operand_t*to;
+      const constraint_order_form_t*form;
+};
+using constraint_order_graph_t = map<string, vector<const constraint_order_edge_t*>>;
+
 static bool constraint_order_find_cycle_(
-      const std::vector<constraint_order_edge_t>&edges,
-      std::vector<const constraint_order_edge_t*>&cycle)
+      const vector<constraint_order_edge_t>&edges,
+      const constraint_order_graph_t&out,
+      vector<const constraint_order_edge_t*>&cycle)
 {
-      std::map<string, std::vector<const constraint_order_edge_t*> > out;
-      for (const constraint_order_edge_t&edge : edges)
-	    out[edge.from].push_back(&edge);
       std::map<string, int> color; // 0 new, 1 on the path, 2 done
       std::vector<const constraint_order_edge_t*> path;
       std::function<bool(const string&)> visit = [&](const string&node) {
 	    color[node] = 1;
-	    for (const constraint_order_edge_t*edge : out[node]) {
+	    for (const constraint_order_edge_t*edge : out.at(node)) {
 		  path.push_back(edge);
-		  if (color[edge->to] == 1) {
+		  const string&next = edge->to->key;
+		  if (color[next] == 1) {
 			size_t first = path.size() - 1;
-			while (path[first]->from != edge->to) first -= 1;
+			while (path[first]->from->key != next) first -= 1;
 			cycle.assign(path.begin() + first, path.end());
 			return true;
 		  }
-		  if (color[edge->to] == 0 && visit(edge->to))
+		  if (color[next] == 0 && visit(next))
 			return true;
 		  path.pop_back();
 	    }
@@ -55273,34 +55661,126 @@ static bool constraint_order_find_cycle_(
 	    return false;
       };
       for (const constraint_order_edge_t&edge : edges)
-	    if (color[edge.from] == 0 && visit(edge.from))
+	    if (color[edge.from->key] == 0 && visit(edge.from->key))
 		  return true;
       return false;
 }
 
-static void constraint_order_check_cycles_(Design*des, const netclass_t*cls,
-					   const netclass_t*super,
-					   const PClass*pclass,
-					   std::vector<constraint_order_edge_t>&own)
+/* Tarjan's algorithm assigns one component to every vertex. An edge whose
+   endpoints are in the same component is cyclic, including a self-edge in
+   a singleton component. */
+static map<string, size_t> constraint_order_components_(
+      const constraint_order_graph_t&out)
 {
-      std::vector<constraint_order_edge_t>&edges = class_order_edges_[cls];
-      edges = own;
-      if (super) {
-	    for (const constraint_order_edge_t&edge : class_order_edges_[super])
-		  if (pclass->type->constraints.find(edge.constraint)
-		      == pclass->type->constraints.end())
-			edges.push_back(edge);
+      map<string, size_t> discovered, component;
+      vector<string> pending;
+      function<size_t(const string&)> visit = [&](const string&node) {
+	    size_t index = discovered.size();
+	    discovered.emplace(node, index);
+	    size_t low = index;
+	    pending.push_back(node);
+	    for (const constraint_order_edge_t*edge : out.at(node)) {
+		  const string&next = edge->to->key;
+		  auto found = discovered.find(next);
+		  if (found == discovered.end())
+			low = min(low, visit(next));
+		  else if (!component.count(next))
+			low = min(low, found->second);
+	    }
+	    if (low == index) {
+		  while (pending.back() != node) {
+			component.emplace(pending.back(), index);
+			pending.pop_back();
+		  }
+		  component.emplace(node, index);
+		  pending.pop_back();
+	    }
+	    return low;
+      };
+      for (const auto&vertex : out)
+	    if (!discovered.count(vertex.first))
+		  visit(vertex.first);
+      return component;
+}
+
+static string constraint_order_filter_form_(
+      const constraint_order_form_t&form, const map<string, size_t>&component)
+{
+      vector<string> terms;
+      bool removed = false;
+      for (const auto&before : form.before) {
+	    string after_ir;
+	    size_t before_component = component.at(before.key);
+	    for (const auto&after : form.after) {
+		  if (before_component == component.at(after.key))
+			removed = true;
+		  else
+			after_ir += " " + after.ir;
+	    }
+	    if (!after_ir.empty())
+		  terms.push_back("(order (vars " + before.ir
+				  + ") (vars" + after_ir + "))");
       }
-      std::vector<const constraint_order_edge_t*> cycle;
-      if (!constraint_order_find_cycle_(edges, cycle))
+      if (!removed) return "";
+      if (terms.empty()) return "c:1:1";
+
+      // Keep each replacement a single expression, including in a nested
+      // constraint set. Balance binary conjunctions for long operand lists.
+      string ir;
+      function<void(size_t, size_t)> append = [&](size_t first, size_t end) {
+	    if (first + 1 == end) {
+		  ir += terms[first];
+		  return;
+	    }
+	    size_t mid = first + (end - first) / 2;
+	    ir += "(and ";
+	    append(first, mid);
+	    ir += " ";
+	    append(mid, end);
+	    ir += ")";
+      };
+      append(0, terms.size());
+      return ir;
+}
+
+void netclass_t::constraint_order_check_cycles_(
+      Design*des, const PClass*pclass, size_t own_count)
+{
+      auto&forms = class_order_forms_[this];
+      if (super_) {
+	    for (const auto&form : class_order_forms_[super_])
+		  if (!pclass->type->constraints.count(form.constraint))
+			forms.push_back(form);
+      }
+      vector<constraint_order_edge_t> edges;
+      for (const auto&form : forms)
+	    for (const auto&before : form.before)
+		  for (const auto&after : form.after)
+			edges.push_back({&before, &after, &form});
+      constraint_order_graph_t out;
+      for (const auto&edge : edges) {
+	    out[edge.from->key].push_back(&edge);
+	    out[edge.to->key]; // Include vertices with no outgoing edges.
+      }
+      vector<const constraint_order_edge_t*> cycle;
+      if (!constraint_order_find_cycle_(edges, out, cycle))
 	    return;
-      class_order_cycle_.insert(cls);
-      if (super && class_order_cycle_.count(super))
+      if (gn_commercial_unsafe_flag) {
+	    auto component = constraint_order_components_(out);
+	    for (const auto&form : forms) {
+		  string replacement = constraint_order_filter_form_(form, component);
+		  if (!replacement.empty())
+			constraint_order_replacements_.emplace(form.ir, std::move(replacement));
+	    }
+      }
+
+      class_order_cycle_.insert(this);
+      if (super_ && class_order_cycle_.count(super_))
 	    return;
 
       std::vector<string> names;
       for (const constraint_order_edge_t*edge : cycle)
-	    names.push_back(edge->from_name);
+	    names.push_back(edge->from->name);
       string between;
       if (names.size() == 1) {
 	    between = "'" + names[0] + "' and itself";
@@ -55314,16 +55794,16 @@ static void constraint_order_check_cycles_(Design*des, const netclass_t*cls,
 	// Point at an edge this class declares: it closes the cycle.
       const constraint_order_edge_t*site = cycle.back();
       for (const constraint_order_edge_t*edge : cycle)
-	    if (edge < edges.data() + own.size()) {
+	    if (edge->form < forms.data() + own_count) {
 		  site = edge;
 		  break;
 	    }
-      const string&where = site->where;
+      const string&where = site->form->where;
       if (!reported.insert(where + between).second)
 	    return;
       cerr << where << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
 	   << "circular 'solve before' ordering between " << between
-	   << " in class " << cls->get_name() << " (IEEE 1800 18.5.9)";
+	   << " in class " << get_name() << " (IEEE 1800 18.5.9)";
       if (gn_commercial_unsafe_flag)
 	    cerr << "; nonstandard compatibility behavior";
       cerr << "." << endl;
@@ -55350,15 +55830,13 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 
       /* Convert every source constraint block to solver IR after property
 	 types and specialization parameters are final. */
-      std::vector<constraint_order_edge_t> order_edges;
-      std::vector<constraint_order_edge_t>*save_order_edges =
-	    constraint_order_edges_ctx_;
+      vector<constraint_order_form_t> order_forms;
+      auto*save_order_forms = constraint_order_forms_ctx_;
+      constraint_order_forms_ctx_ = &order_forms;
       for (perm_string name : pclass->type->constraint_order) {
             auto found = pclass->type->constraints.find(name);
             if (found == pclass->type->constraints.end()) continue;
 	    const auto&cit = *found;
-	    size_t edges_before = order_edges.size();
-	    constraint_order_edges_ctx_ = &order_edges;
 	    string ir;
 	    vector<constraint_state_call_t> state_calls;
 	    vector<constraint_state_call_t>*save_state_calls =
@@ -55368,9 +55846,19 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 		  if (!item) continue;
 		  unsigned errors_before = des->errors;
 		  size_t calls_before = state_calls.size();
+		  size_t forms_before = order_forms.size();
 		            string s = pexpr_to_class_constraint_ir_(
 			item, this, nullptr, des, class_scope_, true,
 			nullptr, nullptr, nullptr, nullptr, true);
+		  // Nested lowering can discard a subtree after collecting a
+		  // form. Only graph directives present in the emitted item.
+		  auto first = order_forms.begin() + forms_before;
+		  order_forms.erase(remove_if(first, order_forms.end(),
+			[&](const constraint_order_form_t&form) {
+			      return s.find(form.ir) == string::npos;
+			}), order_forms.end());
+		  for (size_t idx = forms_before; idx < order_forms.size(); ++idx)
+			order_forms[idx].constraint = cit.first;
 		  if (s.empty()) state_calls.resize(calls_before);
 		  if (!s.empty()) {
 			if (!ir.empty()) ir += " ";
@@ -55405,8 +55893,6 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 		  }
 	    }
 	    constraint_ir_state_calls_ctx_ = save_state_calls;
-	    for (size_t idx = edges_before; idx < order_edges.size(); idx += 1)
-		  order_edges[idx].constraint = cit.first;
 	    const auto decl = pclass->type->constraint_declarations.find(cit.first);
 	    const bool is_static = decl != pclass->type->constraint_declarations.end()
 		  && decl->second.is_static;
@@ -55416,12 +55902,17 @@ void netclass_t::elaborate_constraints(Design*des, PClass*pclass)
 	     * an implicit empty constraint block, so it is a real constraint.
 	     * Registering it keeps constraint_mode() resolvable and lets a derived
 	     * prototype replace the inherited constraint of the same name (§18.5.2).
-	     * A block that produced no IR for another reason stays unregistered. */
-	    if (!ir.empty() || prototype)
+	     * An empty named override also replaces its inherited block. A block
+	     * that produced no IR for another reason stays unregistered. */
+	    if (!ir.empty() || prototype || cit.second.empty()) {
+		  if (ir.empty()) ir = "c:1:1";
 		  add_constraint_ir(string(cit.first), ir, state_calls, is_static);
+	    }
       }
-      constraint_order_edges_ctx_ = save_order_edges;
-      constraint_order_check_cycles_(des, this, super_, pclass, order_edges);
+      constraint_order_forms_ctx_ = save_order_forms;
+      size_t own_count = order_forms.size();
+      class_order_forms_[this] = std::move(order_forms);
+      constraint_order_check_cycles_(des, pclass, own_count);
 
       constraints_elaborating_ = false;
       constraints_elaborated_ = true;
@@ -60455,9 +60946,19 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				        // an implementation guard on the number of counters,
 				        // not on the number of values represented by them.
 				      static const uint64_t array_bin_limit = 65536;
+					// A distribute-first `with` filter is applied
+					// after distribution: its kept values become
+					// KEEP ranges of the family (#3378).
+				      bool keep_filter = bin.with_expr && cg_distribute_first;
+				      std::vector<std::pair<uint64_t,uint64_t>> keep;
+				      bool keep_ok = !keep_filter;
+				      if (keep_filter && nbins > array_bin_limit) {
+					    keep = rr;
+					    keep_ok = apply_range_filter(bin.with_expr, keep,
+						  cp_value_width, cp_value_signed) == 1;
+				      }
 				      if (nbins > array_bin_limit && bin.array_size
-					  && !bin.wildcard
-					  && !(bin.with_expr && cg_distribute_first)) {
+					  && keep_ok) {
 					      // 19.5.1 sets no limit on the number of
 					      // bins. A larger fixed-size array becomes a
 					      // value family of NBINS bins, distributed by
@@ -60473,6 +60974,12 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    for (auto&range : rr)
 						  cg_class->add_covgrp_dyn_bin(cp_idx, cp_idx,
 							kindval, family, (uint64_t)nbins,
+							bin.name.str(), endpoint(range.first),
+							endpoint(range.second), cp_value_width,
+							cp_value_signed, bin_guard);
+					    for (auto&range : keep)
+						  cg_class->add_covgrp_dyn_bin(cp_idx, cp_idx,
+							kindval | 8192u, family, (uint64_t)nbins,
 							bin.name.str(), endpoint(range.first),
 							endpoint(range.second), cp_value_width,
 							cp_value_signed, bin_guard);

@@ -912,6 +912,9 @@ extern const char* ivl_event_name(ivl_event_t net);
 extern const char* ivl_event_basename(ivl_event_t net);
 extern ivl_scope_t ivl_event_scope(ivl_event_t net);
 extern ivl_lifetime_t ivl_event_lifetime(ivl_event_t net);
+/* True for a source-declared class event. An event retained solely for
+   declaration queries also sets *declaration_only. */
+extern int ivl_event_class_declaration(ivl_event_t net, int*declaration_only);
 
   /* A named-event array's group event (IEEE 1800-2017 6.20, e.g.
      `event arr[3];`) -- each element is its own independent named
@@ -2421,6 +2424,10 @@ extern ivl_parameter_t ivl_scope_class_base_param(ivl_scope_t net, unsigned idx,
 extern ivl_scope_t ivl_scope_class_chain(ivl_scope_t net);
 extern unsigned ivl_scope_class_chain_argc(ivl_scope_t net);
 extern ivl_expr_t ivl_scope_class_chain_arg(ivl_scope_t net, unsigned idx);
+extern unsigned ivl_scope_class_properties(ivl_scope_t net);
+/* Get a source declaration by ordinal. Return its index in *layout. */
+extern int ivl_scope_class_property(ivl_scope_t net, unsigned ordinal,
+				    ivl_type_t*layout, const char**name, int*qual);
 extern ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net);
 extern unsigned       ivl_scope_enumerates(ivl_scope_t net);
 extern ivl_enumtype_t ivl_scope_enumerate(ivl_scope_t net, unsigned idx);
@@ -2919,6 +2926,11 @@ extern int         ivl_signal_comb_driven(ivl_signal_t net);
 extern ivl_drive_t ivl_signal_charge_strength(ivl_signal_t net);
 extern ivl_lifetime_t ivl_signal_lifetime(ivl_signal_t net);
 extern unsigned    ivl_signal_forced_net(ivl_signal_t net);
+/* True if elaboration converted a variable to an unresolved wire. */
+extern int         ivl_signal_coerced_to_uwire(ivl_signal_t net);
+/* Test for a recorded continuous driver on a canonical word and bit. */
+extern int         ivl_signal_word_bit_driven(ivl_signal_t net, unsigned word,
+                                               unsigned bit);
 extern unsigned    ivl_signal_npath(ivl_signal_t net);
 extern ivl_delaypath_t ivl_signal_path(ivl_signal_t net, unsigned idx);
 extern ivl_signal_type_t ivl_signal_type(ivl_signal_t net);
@@ -3548,6 +3560,10 @@ extern ivl_signal_t ivl_type_prop_signal(ivl_type_t net, int idx);
  * Bit 0: static, Bit 1: protected, Bit 2: local,
  * Bit 3: rand,   Bit 4: randc,     Bit 5: const */
 extern int         ivl_type_prop_qual(ivl_type_t net, int idx);
+/* VPI variable shape for a non-array or packed array type. SHAPE is
+   0 for neither scalar nor vector, 1 for scalar, and 2 for vector. */
+extern int ivl_type_vpi_variable(ivl_type_t net, unsigned*packed_ranges,
+				 int*shape);
 
 extern int         ivl_type_constraints(ivl_type_t net);
 extern const char* ivl_type_constraint_name(ivl_type_t net, int idx);

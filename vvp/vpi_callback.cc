@@ -645,6 +645,9 @@ static value_callback* make_force_release(p_cb_data data)
 	  case vpiReg:
 	  case vpiNet:
 	  case vpiIntegerVar:
+	  case vpiEnumVar:
+	  case vpiTimeVar:
+	  case vpiPackedArrayVar:
 	  case vpiBitVar:
 	  case vpiByteVar:
 	  case vpiShortIntVar:
@@ -764,6 +767,8 @@ static value_callback* make_value_change(p_cb_data data)
 			  const class_type*type = signal ? signal->declared_type() : 0;
 			  value_callback*obj;
 			  if (target->get_type_code() == vpiVirtualInterfaceVar
+			      || target->get_type_code() == vpiClassVar
+			      || target->get_type_code() == vpiArrayVar
 			      || (dynamic_cast<__vpiCobjectVar*>(target)
 				  && type && (type->is_tagged_union_type()
 					      || type->is_struct_type())))
@@ -781,6 +786,9 @@ static value_callback* make_value_change(p_cb_data data)
 	  case vpiReg:
 	  case vpiNet:
 	  case vpiIntegerVar:
+	  case vpiEnumVar:
+	  case vpiTimeVar:
+	  case vpiPackedArrayVar:
 	  case vpiBitVar:
 	  case vpiByteVar:
 	  case vpiShortIntVar:
@@ -1544,6 +1552,8 @@ vpiHandle vpi_register_cb(p_cb_data data)
       switch (data->reason) {
 
 	  case cbValueChange:
+	    if (data->obj && data->obj->class_member_declaration_scope())
+		  return 0;
 	    obj = make_value_change(data);
 	    break;
 
@@ -2007,6 +2017,11 @@ static void real_signal_value(struct t_vpi_value*vp, double rval)
 	    vp->value.str = rbuf;
 	    break;
 
+	  case vpiOctStrVal:
+	    snprintf(rbuf, RBUF_SIZE, "%" PRIo64, vlg_round_to_u64(rval));
+	    vp->value.str = rbuf;
+	    break;
+
 	  case vpiBinStrVal: {
 		uint64_t val = vlg_round_to_u64(rval);
 		unsigned len = 0;
@@ -2032,6 +2047,16 @@ static void real_signal_value(struct t_vpi_value*vp, double rval)
 	  }
 
 	  case vpiSuppressVal:
+	    break;
+
+	  case vpiStringVal:
+	  case vpiStrengthVal:
+	  case vpiVectorVal:
+	    /* String, strength and vector formats are not defined for a real
+	       value; report them as suppressed so callers such as $display can
+	       warn instead of returning the raw default buffer. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
 	    break;
 
 	  default:

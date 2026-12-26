@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4640_assoc_default_wide_p.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4640_assoc_default_wide_p"
+  ],
+  "gold": "issue4640_assoc_default_wide_p"
+}

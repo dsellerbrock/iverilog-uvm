@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4602_wide_index.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4602_wide_index"
+  ],
+  "gold": "issue4602_wide_index"
+}

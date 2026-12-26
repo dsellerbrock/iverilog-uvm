@@ -215,6 +215,7 @@ extern void draw_vpi_rfunc_call(ivl_expr_t expr);
 extern void draw_vpi_sfunc_call(ivl_expr_t expr);
 
 extern void draw_class_in_scope(ivl_type_t classtype);
+extern void draw_class_properties(ivl_scope_t scope);
 /* Emit the .class definition for a scope-less class type (parameterized
  * specialization, synthesized covergroup class) exactly once. */
 extern void ensure_class_type_emitted(ivl_type_t class_type);
@@ -254,6 +255,7 @@ struct vvp_nexus_data {
       unsigned net_word;
 };
 #define VVP_NEXUS_DATA_STR 0x0001
+#define VVP_NEXUS_DATA_MIXED_VAR 0x0002
 
 
 /*
@@ -317,6 +319,12 @@ extern int signal_is_return_value(ivl_signal_t sig);
 extern int signal_has_vpi_handle(ivl_signal_t sig);
 extern int signal_is_function_result(ivl_signal_t sig);
 extern int signal_is_materialized_return(ivl_signal_t sig);
+
+static inline int signal_is_uwire_net(ivl_signal_t sig)
+{
+      return ivl_signal_type(sig) == IVL_SIT_UWIRE
+	  && !ivl_signal_coerced_to_uwire(sig);
+}
 
 extern int number_is_unknown(ivl_expr_t ex);
 extern int number_is_immediate(ivl_expr_t ex, unsigned lim_wid, int negative_is_ok);
@@ -1067,10 +1075,12 @@ static inline char assoc_layout_value_kind_(ivl_type_t type)
       }
 }
 
-/* Formatting metadata for scalar values of a class's integral-key map. */
+/* Formatting metadata for scalar values of a class associative map.
+   String-keyed maps also need their packed leaf metadata so %p keeps enum
+   names and packed-struct members. */
 static inline char assoc_property_value_kind_(ivl_type_t type)
 {
-      if (!integral_assoc_index_type_(type))
+      if (!ivl_type_queue_assoc_compat(type))
             return 0;
       return assoc_layout_value_kind_(type);
 }
@@ -1167,6 +1177,14 @@ static inline void emit_container_layout_suffix_(ivl_type_t type,
             fputc(emitted ? ',' : '!', vvp_out);
             if (base == IVL_VT_DARRAY) {
                   fputc('D', vvp_out);
+                  /* Mark a signed integral element, like a queue layer, so
+                     %p of one dynamic-array element keeps its sign. */
+                  ivl_type_t elem = ivl_type_element(cur);
+                  if (elem && !ivl_type_element(elem)
+                      && (ivl_type_base(elem) == IVL_VT_BOOL
+                          || ivl_type_base(elem) == IVL_VT_LOGIC)
+                      && ivl_type_signed(elem))
+                        fputc('s', vvp_out);
                   if (container_direct_shortreal_(cur))
                         fputc('f', vvp_out);
             } else if (ivl_type_queue_assoc_compat(cur)) {

@@ -28,6 +28,7 @@
 # include  "event.h"
 
 class __vpiScope;
+class __vpiDarrayVar;
 class class_type;
 class vvp_vector4_t;
 class vvp_net_t;
@@ -94,7 +95,10 @@ class vvp_vinterface : public vvp_object {
 	      // slot at all: `vif.arr[i]' read x and writes to it were
 	      // discarded, silently. The property index selects the array
 	      // and the element index selects the word within it.
-	    SLOT_ARRAY
+	    SLOT_ARRAY,
+	    // A dynamic-array or queue member. Its VPI handle is an
+	    // __vpiDarrayVar (not __vpiArray), so it needs its own kind.
+	    SLOT_DARRAY
       };
 
       struct slot_t {

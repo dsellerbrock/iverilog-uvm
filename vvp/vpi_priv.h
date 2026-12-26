@@ -55,6 +55,7 @@
 
 
 class class_type;
+class __vpiScope;
 class vvp_darray;
 class vvp_fun_arrayport;
 class vvp_fun_force_array;
@@ -160,6 +161,7 @@ class __vpiHandle {
       virtual int get_vpi_type_code(void) const { return get_type_code(); }
       virtual int interconnect_vpi_type(void) const { return 0; }
       virtual bool is_typedef_typespec(void) const { return false; }
+      virtual __vpiScope* class_member_declaration_scope() const { return nullptr; }
 	// The net that holds this object's value, for the signal-like
 	// handles (__vpiSignal, __vpiRealVar and __vpiBaseVar), or nil.
       virtual vvp_net_t*backing_net() { return 0; }
@@ -258,13 +260,16 @@ class __vpiDecConst : public __vpiHandle {
 /* A declared range returned by vpi_iterate(vpiRange, ...). */
 class __vpiRange : public __vpiHandle {
     public:
+      __vpiRange() : empty(true) { }
       __vpiRange(int left, int right) : left(left), right(right) { }
       int get_type_code(void) const override { return vpiRange; }
+      int vpi_get(int code) override;
       vpiHandle vpi_handle(int code) override;
 
     private:
       __vpiDecConst left;
       __vpiDecConst right;
+      const bool empty = false;
 };
 
 extern vpiHandle vpip_make_range(int left, int right);
@@ -1736,6 +1741,7 @@ class __vpiDarrayVthrW : public __vpiHandle {
       vpiHandle vpi_handle(int code) override;
       __vpiDarrayVar* container() const;
       unsigned word_index() const { return index_; }
+      vpiHandle typespec = nullptr;
     private:
       vpiHandle word_handle_() const;
       vpiHandle container_;
@@ -2035,6 +2041,7 @@ vpiHandle vpip_make_vthr_str_stack(unsigned depth);
 vpiHandle vpip_make_vthr_vec4_stack(unsigned depth, bool signed_flag, unsigned wid,
                                    vpiHandle typespec = nullptr);
 void vpip_bind_part_typespec(vpiHandle item, char*label);
+extern bool vpip_bind_item_typespec(vpiHandle item, char*label);
 vpiHandle vpip_make_vthr_obj_stack(unsigned depth, char*type = 0);
 
 /* Identify the direct typed-stack handles accepted as deferred VPI action
@@ -2158,6 +2165,8 @@ extern std::string vpip_format_packed_value(vpiHandle typespec,
                                             vvp_vector4_t value,
                                             bool assignment_pattern = false);
 extern std::string vpip_format_integral_literal(const vvp_vector4_t&value,
+                                               bool is_signed);
+extern std::string vpip_format_integral_decimal(const vvp_vector4_t&value,
                                                bool is_signed);
 
 /*

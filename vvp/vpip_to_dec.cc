@@ -97,7 +97,9 @@ static inline int write_digits(unsigned long v, char **buf,
 	}
 	for (i=0; i<BDIGITS; ++i) {
 		if (!(zero_suppress&=(segment[i]=='0'))) {
-			*(*buf)++=segment[i]; --(*nbuf);
+			if (*nbuf > 1) {
+				*(*buf)++=segment[i]; --(*nbuf);
+			}
 		}
 	}
 	return zero_suppress;
@@ -127,6 +129,12 @@ unsigned vpip_vec4_to_dec_str(const vvp_vector4_t&vec4,
 
       unsigned long val=0;
       int comp=0;
+      if (nbuf == 0)
+            return 0;
+      if (nbuf == 1) {
+            buf[0] = 0;
+            return 0;
+      }
       if (signed_flag) {
 	    switch (vec4.value(vec4.size()-1)) {
 		case BIT4_X:
@@ -201,7 +209,7 @@ unsigned vpip_vec4_to_dec_str(const vvp_vector4_t&vec4,
 	} else {
 	      int i;
 	      int zero_suppress=1;
-	      if (comp) {
+	      if (comp && nbuf > 1) {
 		    *buf++='-';
 		    nbuf--;
 		      /* printf("-"); */
@@ -216,7 +224,7 @@ unsigned vpip_vec4_to_dec_str(const vvp_vector4_t&vec4,
 		 * way we can still have zero_suppress on in the
 		 * comp=1 case is if mbits==0, and therefore vlen==0.
 		 * We represent 1'sb1 as "-1". */
-	      if (zero_suppress) *buf++='0'+comp;
+	      if (zero_suppress && nbuf > 1) *buf++='0'+comp;
 		/* printf("\n"); */
 	      *buf='\0';
 	}

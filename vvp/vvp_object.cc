@@ -255,6 +255,11 @@ static bool parse_strict_container_layout_(
             } else if (*cur == 'D') {
                   if (seen_fixed) return false;
                   ++cur;
+                  bool element_signed = false;
+                  if (*cur == 's') {
+                        element_signed = true;
+                        ++cur;
+                  }
                   bool element_shortreal = false;
                   if (*cur == 'f') {
                         element_shortreal = true;
@@ -263,7 +268,7 @@ static bool parse_strict_container_layout_(
                   kinds.push_back(VVP_CONTAINER_DARRAY);
                   queue_bounds.push_back(0);
                   layer_assoc.push_back(vvp_assoc_layout_t());
-                  layer_signed.push_back(false);
+                  layer_signed.push_back(element_signed);
                   layer_shortreal.push_back(element_shortreal);
                   layer_fixed_lefts.push_back(0);
                   layer_fixed_rights.push_back(0);

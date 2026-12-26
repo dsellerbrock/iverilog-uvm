@@ -586,7 +586,8 @@ bool NetScope::emit_defs(struct target_t*tgt) const
 		 << "Emit definitions for " << scope_path(this) << endl;
       }
 
-      // Recursive randsequence productions can be nested under subroutines.
+      // Recursive randsequence productions and generated expression helpers
+      // can be nested under subroutines.
       for (const auto&child : children_)
 	    flag &= child.second->emit_defs(tgt);
 

@@ -303,7 +303,7 @@ static void format_vpiHexStrVal(const vvp_signal_value*sig, int base, unsigned w
 static void format_vpiDecStrVal(const vvp_signal_value*sig, int base, unsigned wid,
                                 int signed_flag, s_vpi_value*vp)
 {
-      unsigned hwid = (sig->value_size()+2) / 3 + 1;
+      unsigned hwid = wid * 30103ULL / 100000 + 3;
       char *rbuf = static_cast<char *>(need_result_buf(hwid, RBUF_VAL));
       long ssize = (signed)sig->value_size();
       long end = base + (signed)wid;
@@ -613,7 +613,7 @@ static int signal_get(int code, vpiHandle ref)
 	    return rfp->get_vpi_type_code() == vpiPackedArrayVar;
 
 	  case vpiIndex: // The rightmost index of a multidimensional array.
-	    if (rfp->is_interconnect && rfp->has_packed_index)
+	    if (rfp->has_packed_index)
 		  return rfp->packed_index.get_value();
 	    if (rfp->is_netarray) {
 		  s_vpi_value vp;

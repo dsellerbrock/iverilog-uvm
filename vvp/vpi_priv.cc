@@ -168,7 +168,11 @@ char* __vpiHandle::vpi_get_str(int)
 
 void __vpiHandle::vpi_get_value(p_vpi_value val)
 {
-      if (interconnect_vpi_type() == vpiInterconnectArray)
+      /* Handles that do not override this method provide no strength
+	 data; suppress the request so callers such as $display warn
+	 instead of reading an uninitialized value. */
+      if (val->format == vpiStrengthVal
+	  || interconnect_vpi_type() == vpiInterconnectArray)
 	    val->format = vpiSuppressVal;
 }
 
@@ -566,6 +570,10 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiPackedArrayVar";
 	  case vpiByteVar:
 	    return "vpiByteVar";
+	  case vpiShortRealVar:
+	    return "vpiShortRealVar";
+	  case vpiChandleVar:
+	    return "vpiChandleVar";
 	  case vpiClassVar:
 	    return "vpiClassVar";
 	  case vpiConstraint:
@@ -808,6 +816,8 @@ char* vpi_get_str(PLI_INT32 property, vpiHandle ref)
 
 __vpiScope*vpip_timescale_scope_from_handle(vpiHandle obj)
 {
+      if (auto*scope = obj->class_member_declaration_scope()) return scope;
+
       const struct __vpiSysTaskCall*task;
       struct __vpiSignal*signal;
       struct __vpiRealVar*real;
@@ -1064,6 +1074,12 @@ void vpip_vec4_get_value(const vvp_vector4_t&word_val, unsigned width,
       char *rbuf = 0;
 
       switch (vp->format) {
+	  case vpiStrengthVal:
+	    /* A vector value converted here has no strength; suppress the
+	       format so callers such as $display warn instead of aborting. */
+	    vp->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "sorry: Format %d not implemented for "
 	                    "getting vector values.\n", (int)vp->format);
@@ -1091,9 +1107,9 @@ void vpip_vec4_get_value(const vvp_vector4_t&word_val, unsigned width,
 	  }
 
 	  case vpiDecStrVal: {
-// HERE need a better estimate.
-		rbuf = static_cast<char *>(need_result_buf(width+1, RBUF_VAL));
-		vpip_vec4_to_dec_str(word_val, rbuf, width+1, signed_flag);
+		unsigned dwid = width * 30103ULL / 100000 + 3;
+		rbuf = static_cast<char *>(need_result_buf(dwid, RBUF_VAL));
+		vpip_vec4_to_dec_str(word_val, rbuf, dwid, signed_flag);
 		vp->value.str = rbuf;
 		break;
 	  }
@@ -1284,6 +1300,16 @@ void vpip_real_get_value(double real, s_vpi_value*vp)
 	  case vpiSuppressVal:
 	    break;
 
+	  case vpiStringVal:
+	  case vpiStrengthVal:
+	  case vpiVectorVal:
+	    /* String, strength and vector formats are not defined for a real
+	       value; report them as suppressed so callers such as $display can
+	       warn instead of aborting or returning an uninitialized buffer. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
+
 	  case vpiObjTypeVal:
 	    // Use the following case to actually set the value!
 	    vp->format = vpiRealVal;
@@ -1299,6 +1325,42 @@ void vpip_real_get_value(double real, s_vpi_value*vp)
 	  case vpiDecStrVal:
 	    rbuf = static_cast<char *>(need_result_buf(1025, RBUF_VAL));
 	    vpip_vec4_to_dec_str(vvp_vector4_t(1024, real), rbuf, 1025, true);
+	    vp->value.str = rbuf;
+	    break;
+
+	  case vpiBinStrVal: {
+	    uint64_t val = vlg_round_to_u64(real);
+	    unsigned len = 0;
+
+	    while (val > 0) {
+		  len += 1;
+		  val /= 2;
+	    }
+
+	    val = vlg_round_to_u64(real);
+	    rbuf = static_cast<char *>(need_result_buf(len + 2, RBUF_VAL));
+	    for (unsigned idx = 0 ;  idx < len ;  idx += 1) {
+		  rbuf[len-idx-1] = (val & 1)? '1' : '0';
+		  val /= 2;
+	    }
+	    rbuf[len] = 0;
+	    if (len == 0) {
+		  rbuf[0] = '0';
+		  rbuf[1] = 0;
+	    }
+	    vp->value.str = rbuf;
+	    break;
+	  }
+
+	  case vpiOctStrVal:
+	    rbuf = static_cast<char *>(need_result_buf(23, RBUF_VAL));
+	    snprintf(rbuf, 23, "%" PRIo64, vlg_round_to_u64(real));
+	    vp->value.str = rbuf;
+	    break;
+
+	  case vpiHexStrVal:
+	    rbuf = static_cast<char *>(need_result_buf(17, RBUF_VAL));
+	    snprintf(rbuf, 17, "%" PRIx64, vlg_round_to_u64(real));
 	    vp->value.str = rbuf;
 	    break;
       }
@@ -1394,11 +1456,6 @@ void vpip_string_get_value(const string&val, s_vpi_value*vp)
       char *rbuf = 0;
 
       switch (vp->format) {
-	  default:
-	    fprintf(stderr, "sorry: Format %d not implemented for "
-	                    "getting string values.\n", (int)vp->format);
-	    assert(0);
-
 	  case vpiSuppressVal:
 	    break;
 
@@ -1411,6 +1468,13 @@ void vpip_string_get_value(const string&val, s_vpi_value*vp)
 	    strcpy(rbuf, val.c_str());
 	    vp->value.str = rbuf;
 	    break;
+
+	  default:
+	    /* Non-string formats are not defined for a string value; suppress
+	       the format so callers such as $display warn instead of aborting. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
       }
 }
 
@@ -1420,6 +1484,12 @@ void vpi_get_value(vpiHandle expr, s_vpi_value*vp)
       vpip_clear_error();
       assert(expr);
       assert(vp);
+
+      if (expr->class_member_declaration_scope()) {
+	    vp->format = vpiSuppressVal;
+	    vpip_set_error(vpiError, "vpi_get_value: class member declaration has no value");
+	    return;
+      }
 
 	// Never bother with suppressed values. All the derived
 	// classes can ignore this type.
@@ -1583,6 +1653,11 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
 		  event->canceled = true;
 		  event->scheduled = false;
 	    }
+	    return 0;
+      }
+
+      if (obj->class_member_declaration_scope()) {
+	    vpip_set_error(vpiError, "vpi_put_value: class member declaration has no value");
 	    return 0;
       }
 

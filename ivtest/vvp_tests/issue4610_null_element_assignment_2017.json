@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4610_null_element_assignment.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4610_null_element_assignment"],
+  "gold": "issue4610_null_element_assignment"
+}

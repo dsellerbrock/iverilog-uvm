@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4641_recursive_uarray_args.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4641_recursive_uarray_args"
+  ],
+  "gold": "issue4641_recursive_uarray_args"
+}

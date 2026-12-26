@@ -1,0 +1,21 @@
+{
+  "type": "normal",
+  "source": "issue4606_cyclic_class_percent_p.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4606_cyclic_class_percent_p"
+  ],
+  "output-contains": [
+    "self='{v:1, next:...}",
+    "chain='{v:2, next:'{v:1, next:...}}",
+    "two='{v:1, next:'{v:2, next:...}}",
+    "sibling='{v:5, left:'{v:6, next:null}, right:'{v:6, next:null}}",
+    "fmt='{v:1, next:'{v:2, next:...}}",
+    "array='{v:4, arr:'{..., null}}",
+    "array_cycle_bounded=1",
+    "array_two='{v:4, arr:'{..., ...}}",
+    "array_two_bounded=1",
+    "PASSED"
+  ]
+}

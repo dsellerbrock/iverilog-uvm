@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4620_real_radix_format.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4620_real_radix_format"
+  ],
+  "gold": "issue4620_real_radix_format"
+}

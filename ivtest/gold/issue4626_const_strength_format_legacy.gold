@@ -1,0 +1,10 @@
+WARNING: ./ivltests/issue4626_const_strength_format.sv:9: incompatible value for $display<%v>.
+lit=[<%v>]
+WARNING: ./ivltests/issue4626_const_strength_format.sv:10: incompatible value for $display<%v>.
+xlit=[<%v>]
+WARNING: ./ivltests/issue4626_const_strength_format.sv:11: incompatible value for $display<%v>.
+param=[<%v>]
+WARNING: ./ivltests/issue4626_const_strength_format.sv:12: incompatible value for $display<%v>.
+intparam=[<%v>]
+WARNING: ./ivltests/issue4626_const_strength_format.sv:13: incompatible value for $write<%v>.
+[<%v>]

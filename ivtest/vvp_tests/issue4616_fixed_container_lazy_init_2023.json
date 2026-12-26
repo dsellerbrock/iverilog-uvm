@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4616_fixed_container_lazy_init.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4616_fixed_container_lazy_init"
+  ],
+  "gold": "issue4616_fixed_container_lazy_init"
+}

@@ -1,0 +1,10 @@
+{
+  "type": "CE",
+  "source": "issue4638_unpacked_display_error.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4638_unpacked_display_error"
+  ],
+  "gold": "issue4638_unpacked_display_error"
+}

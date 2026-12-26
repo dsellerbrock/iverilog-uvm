@@ -34,6 +34,7 @@
 # include  "statistics.h"
 # include  "class_type.h"
 # include  "vvp_darray.h"
+# include  "vvp_net_sig.h"
 # include  "array.h"
 # include  "schedule.h"
 # include  <iostream>
@@ -1466,8 +1467,9 @@ static bool resolve_packed_typespec_(const char*label, unsigned width,
       vpiHandle type = vvp_lookup_handle(label);
       if (!type && !message_flag) return false;
       if (type && type->get_type_code() == vpiStructTypespec
-          && type->vpi_get(vpiPacked) == 1 && width
-          && width <= INT_MAX && type->vpi_get(vpiSize) == static_cast<int>(width)) {
+          && type->vpi_get(vpiPacked) == 1
+          && (!width || (width <= INT_MAX
+                         && type->vpi_get(vpiSize) == static_cast<int>(width)))) {
 	    spec = type;
       } else {
 	    fprintf(stderr, "vvp: invalid packed typespec reference %s for width %u\n",
@@ -3623,6 +3625,32 @@ struct trireg_feedback_resolv_s : public resolv_list_s {
     private:
       vvp_net_t*trireg_;
 };
+
+void compile_mixed_var(char*label, uint64_t width, uint64_t two_state,
+                       char*mask, char*input)
+{
+      if (width == 0 || width > UINT_MAX || two_state > 1
+	  || strlen(mask) != width || strspn(mask, "01") != width) {
+	    yyerror("invalid .var/mixed width, state or driver mask");
+	    compile_errors += 1;
+	    free(input);
+      } else {
+	    vvp_vector2_t driven(vvp_vector2_t::FILL0, width);
+	    for (unsigned bit = 0; bit < width; bit += 1)
+		  driven.set_bit(bit, mask[width-1-bit] == '1');
+
+	    vvp_net_t*net = new vvp_net_t;
+	    net->fun = new vvp_fun_mixed_var(driven);
+	    auto*fil = new vvp_wire_vec4(width, two_state ? BIT4_0 : BIT4_X);
+	    if (two_state)
+		  fil->set_two_state();
+	    net->fil = fil;
+	    define_functor_symbol(label, net);
+	    input_connect(net, 1, input);
+      }
+      free(mask);
+      free(label);
+}
 
 void compile_trireg(char*label, unsigned wid, unsigned charge, unsigned mode,
 		    vvp_time64_t decay, vvp_time64_t rise, vvp_time64_t fall,

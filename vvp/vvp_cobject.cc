@@ -1269,7 +1269,14 @@ void vvp_cobject::set_real(size_t pid, double val, size_t idx)
             touch();
             return;
       }
-      if (old != stored) {
+      bool changed = old != stored;
+      if (!changed) {
+            uint64_t old_bits = 0, stored_bits = 0;
+            memcpy(&old_bits, &old, sizeof old_bits);
+            memcpy(&stored_bits, &stored, sizeof stored_bits);
+            changed = old_bits != stored_bits;
+      }
+      if (changed) {
 	    touch((unsigned)pid, (unsigned)idx);
 	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
       }
@@ -1315,7 +1322,19 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
 	    return;
       vvp_object_t old;
       defn_->get_object(properties_, pid, old, idx);
-      vvp_object_t old_copy = old.value_copy_element();
+      /* Queue, dynamic-array and associative-array properties replace their
+         container object on assignment, so the old handle stays intact and
+         needs no deep copy for the change check.  In-place updates (fixed
+         arrays and struct objects) still require a value snapshot. */
+      bool replaces_container = false;
+      if (pid < defn_->property_count()) {
+            const std::string&bt = defn_->property_base_type(pid);
+            replaces_container = !bt.empty()
+                  && (bt[0] == 'Q' || bt[0] == 'D' || bt[0] == 'M');
+      }
+      vvp_object_t old_copy;
+      if (!replaces_container)
+            old_copy = old.value_copy_element();
       int old_active = union_active_member_;
       defn_->set_object(properties_, pid, val, idx);
       if (defn_->is_union_type())
@@ -1357,7 +1376,8 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
             touch();
             return;
       }
-      if (old != stored || !vvp_object_value_equal(old_copy, stored)) {
+      if (old != stored
+	  || (!replaces_container && !vvp_object_value_equal(old_copy, stored))) {
 	    touch((unsigned)pid, (unsigned)idx);
 	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
       }

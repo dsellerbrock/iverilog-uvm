@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4629_class_handle_strength_format.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4629_class_handle_strength_format"
+  ],
+  "gold": "issue4629_class_handle_strength_format"
+}

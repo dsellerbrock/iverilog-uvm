@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4600_virtual_interface_monitor_cancel.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4600_virtual_interface_monitor_cancel"],
+  "gold": "issue4600_virtual_interface_monitor_cancel"
+}

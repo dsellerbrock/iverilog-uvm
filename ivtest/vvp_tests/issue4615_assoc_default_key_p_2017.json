@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4615_assoc_default_key_p.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4615_assoc_default_key_p"
+  ],
+  "gold": "issue4615_assoc_default_key_p"
+}

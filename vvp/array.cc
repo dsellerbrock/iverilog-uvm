@@ -43,6 +43,10 @@
 
 using namespace std;
 
+extern bool vvp_object_value_equal(const vvp_object_t&left,
+                                   const vvp_object_t&right);
+extern bool bits_equal(double a, double b);
+
 unsigned long count_net_arrays = 0;
 unsigned long count_net_array_words = 0;
 unsigned long count_var_arrays = 0;
@@ -879,6 +883,18 @@ void __vpiArray::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
 			oval.peek<vvp_object>());
 		  return;
 		}
+		case vpiIntVal: {
+		  vvp_object_t oval;
+		  get_word_obj(index, oval);
+		  vp->value.integer = oval.test_nil() ? 0 : 1;
+		  return;
+		}
+		case vpiScalarVal: {
+		  vvp_object_t oval;
+		  get_word_obj(index, oval);
+		  vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
+		  return;
+		}
 		case vpiBinStrVal:
 		case vpiOctStrVal:
 		case vpiDecStrVal:
@@ -907,6 +923,13 @@ void __vpiArray::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
               vp->format = vpiStringVal;
           else
               vp->format = vpiIntVal;
+      }
+
+      if (vpi_array_is_real(this)) {
+          double d;
+          vals->get_word(index, d);
+          vpip_real_get_value(d, vp);
+          return;
       }
 
       if(vals4) {
@@ -1456,6 +1479,18 @@ void __vpiArrayVthrA::vpi_get_value(p_vpi_value vp)
 		  array->get_word_obj(index, oval);
 		  vp->value.misc = reinterpret_cast<char*>(
 		      oval.peek<vvp_object>());
+		  return;
+		}
+		case vpiIntVal: {
+		  vvp_object_t oval;
+		  array->get_word_obj(index, oval);
+		  vp->value.integer = oval.test_nil() ? 0 : 1;
+		  return;
+		}
+		case vpiScalarVal: {
+		  vvp_object_t oval;
+		  array->get_word_obj(index, oval);
+		  vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
 		  return;
 		}
 		case vpiBinStrVal:
@@ -2160,6 +2195,13 @@ void __vpiArray::set_word(unsigned address, unsigned part_off, const vvp_vector4
       struct __vpiSignal*vsig = dynamic_cast<__vpiSignal*>(word);
       assert(vsig);
 
+      if (auto*storage = dynamic_cast<vvp_fun_mixed_var*>(vsig->node->fun)) {
+	      // The storage filter notifies the array through its word callback.
+	    storage->recv_vec4_pv(vvp_net_ptr_t(vsig->node, 0), val,
+	                          part_off, vsig->width(), 0);
+	    return;
+      }
+
       vsig->node->send_vec4_pv(val, part_off, vsig->width(), 0);
       word_change(address);
 }
@@ -2178,7 +2220,21 @@ void __vpiArray::set_word(unsigned address, double val)
       if (address >= vals->get_size())
 	    return;
 
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
+      double old;
+      vals->get_word(address, old);
+      if (bits_equal(old, val)) {
+	    if (frame) vthread_pop_ref_context(&saved);
+	    return;
+      }
       vals->set_word(address, val);
+      if (frame) vthread_pop_ref_context(&saved);
       word_change(address);
 }
 
@@ -2196,7 +2252,21 @@ void __vpiArray::set_word(unsigned address, const string&val)
       if (address >= vals->get_size())
 	    return;
 
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
+      std::string old;
+      vals->get_word(address, old);
+      if (old == val) {
+	    if (frame) vthread_pop_ref_context(&saved);
+	    return;
+      }
       vals->set_word(address, val);
+      if (frame) vthread_pop_ref_context(&saved);
       word_change(address);
 }
 
@@ -2220,8 +2290,27 @@ void __vpiArray::set_word(unsigned address, const vvp_object_t&val)
 	    stored.peek<vvp_object>()->set_declared_container_layout(
 		  element_container_layout_);
       }
+      vvp_context_t frame = nullptr;
+      vthread_ref_ctx_save saved;
+      if (automatic_storage) {
+	    frame = vthread_get_wt_context_for_scope(word_context_scope());
+	    if (!frame) return;
+	    vthread_push_ref_context(frame, &saved);
+      }
+      vvp_object_t old;
+      vals->get_word(address, old);
+	/* A nil word and a fresh empty container have equal values, but the
+	 * container must still be stored so later writes mutate the slot's
+	 * object. Only skip the store when both sides name the same object. */
+      if (old.peek<vvp_object>() == stored.peek<vvp_object>()) {
+	    if (frame) vthread_pop_ref_context(&saved);
+	    return;
+      }
       vals->set_word(address, stored);
-      word_change(address);
+      bool changed = !vvp_object_value_equal(old, stored);
+      if (frame) vthread_pop_ref_context(&saved);
+      if (changed)
+	    word_change(address);
 }
 
 vvp_vector4_t __vpiArray::get_word_raw_(unsigned address)
@@ -3226,6 +3315,42 @@ class array_word_value_callback : public value_callback {
       long word_addr;
 };
 
+/* Object elements (class handles, virtual interfaces, object-backed structs)
+   compare by stored object identity/value, not by the rendered text. */
+class object_array_word_value_callback : public array_word_value_callback {
+    public:
+      explicit object_array_word_value_callback(p_cb_data data, long addr,
+                                                __vpiArray*array)
+      : array_word_value_callback(data, addr), array_(array),
+        previous_(word_object_(array, addr))
+      { }
+
+      bool test_value_callback_ready() override
+      {
+	    if (!array_ || word_addr < 0
+		|| (uint64_t)word_addr >= array_->get_size())
+		  return true;
+	    vvp_object_t current;
+	    array_->get_word_obj((unsigned)word_addr, current);
+	    if (vvp_object_value_equal(previous_, current))
+	      return false;
+	    previous_ = current.value_copy_element();
+	    return true;
+      }
+
+    private:
+      static vvp_object_t word_object_(__vpiArray*array, long addr)
+      {
+	    vvp_object_t obj;
+	    if (array && addr >= 0 && (uint64_t)addr < array->get_size())
+	      array->get_word_obj((unsigned)addr, obj);
+	    return obj.value_copy_element();
+      }
+
+      __vpiArray*const array_;
+      vvp_object_t previous_;
+};
+
 void __vpiArray::notify_word_change_(unsigned long addr, vvp_context_t frame,
                                     const vvp_vector4_t*sample)
 {
@@ -3563,6 +3688,41 @@ class runtime_array_word_value_callback : public value_callback {
 		  return changed;
 	    }
 
+	    if (natural.format == vpiObjTypeVal) {
+		  const void*next_raw = natural.value.misc;
+		  vvp_object_t next_object(
+			reinterpret_cast<vvp_object*>(const_cast<void*>(next_raw)));
+		  s_vpi_value text = {};
+		  text.format = vpiBinStrVal;
+		  cb_data.obj->vpi_get_value(&text);
+		  std::string next_text = text.value.str ? text.value.str : "";
+		  bool object_changed =
+			!vvp_object_value_equal(object_value_, next_object);
+		  if (object_changed && next_text == text_value_) {
+			const vvp_cobject*prev =
+			      object_value_.peek<vvp_cobject>();
+			const vvp_cobject*curr = next_object.peek<vvp_cobject>();
+			auto is_value_struct = [](const vvp_cobject*obj) {
+			      return obj && obj->get_defn()
+				    && (obj->get_defn()->is_struct_type()
+					|| obj->get_defn()->is_union_type());
+			};
+			/* A nil unpacked-struct element renders as the default value.
+			   Assigning that same default value replaces the nil with a
+			   real object, but the value did not change. */
+			if ((object_value_.test_nil() && is_value_struct(curr))
+			    || (next_object.test_nil() && is_value_struct(prev)))
+			      object_changed = false;
+		  }
+		  bool changed = !compare || value_kind_ != vpiObjTypeVal
+			      || object_changed
+			      || next_text != text_value_;
+		  object_value_ = next_object.value_copy_element();
+		  value_kind_ = vpiObjTypeVal;
+		  text_value_ = next_text;
+		  return changed;
+	    }
+
 	    s_vpi_value text = {};
 	    if (natural.format == vpiStringVal) {
 		  text.format = vpiStringVal;
@@ -3580,6 +3740,7 @@ class runtime_array_word_value_callback : public value_callback {
 
       int value_kind_ = vpiSuppressVal;
       double real_value_ = 0.0;
+      vvp_object_t object_value_;
       std::string text_value_;
 };
 
@@ -3616,11 +3777,18 @@ value_callback*vpip_array_word_change_target(p_cb_data data, vpiHandle target)
 		  return runtime_cbh;
 	    }
 	    unsigned addr = word->get_index();
-	    cbh = new array_word_value_callback(data, addr);
+	    if (vpi_array_is_object(parent))
+	      cbh = new object_array_word_value_callback(data, addr, parent);
+	    else
+	      cbh = new array_word_value_callback(data, addr);
 
 	  } else if (struct __vpiArrayVthrA*tword = dynamic_cast<__vpiArrayVthrA*>(target)) {
 	    parent = tword->array;
-	    cbh = new array_word_value_callback(data, tword->address);
+	    if (vpi_array_is_object(parent))
+	      cbh = new object_array_word_value_callback(data, tword->address,
+							 parent);
+	    else
+	      cbh = new array_word_value_callback(data, tword->address);
 
 	  } else if (struct __vpiArrayVthrAPV*apvword = dynamic_cast<__vpiArrayVthrAPV*>(target)) {
 	    parent = apvword->array;
@@ -3899,6 +4067,7 @@ void vpip_bind_part_typespec(vpiHandle item, char*label)
 	    compile_packed_typespec_ref(&part->typespec, label, part->width);
       } else if (auto*array_part = dynamic_cast<__vpiArrayVthrAPV*>(item)) {
 	    compile_packed_typespec_ref(&array_part->typespec, label, array_part->part_wid);
+      } else if (vpip_bind_item_typespec(item, label)) {
       } else {
 	    fprintf(stderr, "vvp: packed typespec %s requires a part-select handle\n", label);
 	    compile_errors += 1;

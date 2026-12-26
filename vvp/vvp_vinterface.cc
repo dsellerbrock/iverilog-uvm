@@ -23,11 +23,29 @@
 # include  "vthread.h"
 # include  "vvp_net.h"
 # include  "vvp_net_sig.h"
+# include  "vvp_darray.h"
 # include  "schedule.h"
 # include  <cassert>
 # include  <cstddef>
 
 namespace {
+
+static vvp_darray* darray_value_(vpiHandle handle)
+{
+      __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(handle);
+      return var ? var->get_vvp_darray_value() : nullptr;
+}
+
+static vvp_vector4_t resize_vec4_(const vvp_vector4_t&val, unsigned wid)
+{
+      if (!wid || wid == val.size())
+	    return val;
+      vvp_vector4_t tmp(wid, BIT4_0);
+      unsigned n = val.size() < wid ? val.size() : wid;
+      for (unsigned b = 0 ; b < n ; b += 1)
+	    tmp.set_bit(b, val.value(b));
+      return tmp;
+}
 
 static vpiHandle find_named_item_(__vpiScope*scope, const std::string&name)
 {
@@ -108,6 +126,15 @@ static vvp_fun_signal_object* get_object_fun_(__vpiBaseVar*var)
       return fun;
 }
 
+static vvp_object_t get_container_object_(vpiHandle handle)
+{
+      __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(handle);
+      if (!var)
+	    return vvp_object_t();
+      vvp_fun_signal_object*fun = get_object_fun_(var);
+      return fun ? fun->get_object() : vvp_object_t();
+}
+
 static vvp_fun_signal_string* get_string_fun_(__vpiBaseVar*var)
 {
       if (!var || !var->get_net())
@@ -128,6 +155,99 @@ static vvp_signal_value* get_real_value_(__vpiRealVar*var)
       if (!vsig)
 	    vsig = vvp_fil_signal_value(var->net->fil);
       return vsig;
+}
+
+static PLI_INT32 vif_darray_unused_cb(p_cb_data)
+{
+      return 0;
+}
+
+static s_cb_data* vif_darray_dummy_cb_data()
+{
+      static s_cb_data data = {};
+      static bool initialized = false;
+      if (!initialized) {
+            data.cb_rtn = vif_darray_unused_cb;
+            initialized = true;
+      }
+      return &data;
+}
+
+/* A dynamic-array or queue member is a container object, so its element
+   changes arrive as object-mutation notifications on the member's root
+   signal. Compare the live element bits and drive the same edge functor a
+   fixed-array word probe uses. The callback always returns false so the VPI
+   callback walker keeps it attached without invoking a user callback. */
+class vif_darray_edge_callback : public value_callback {
+    public:
+      vif_darray_edge_callback(__vpiDarrayVar*var, unsigned word,
+                               vvp_net_fun_t*fun, vvp_net_t*probe_net)
+      : value_callback(vif_darray_dummy_cb_data()), var_(var), word_(word),
+        fun_(fun), probe_net_(probe_net), have_(false), toggle_(false)
+      {
+            if (word_ == static_cast<unsigned>(-1)) {
+                  vvp_vector4_t initial(1, BIT4_0);
+                  fun_->recv_vec4(vvp_net_ptr_t(probe_net_, 0), initial, 0);
+            } else {
+                  vvp_vector4_t initial;
+                  if (read_word_(initial)) {
+                        last_ = initial;
+                        have_ = true;
+                        fun_->recv_vec4(vvp_net_ptr_t(probe_net_, 0),
+                                        initial, 0);
+                  }
+            }
+      }
+
+      bool test_value_callback_ready() override
+      {
+            if (word_ == static_cast<unsigned>(-1)) {
+                  toggle_ = !toggle_;
+                  vvp_vector4_t bit(1, toggle_ ? BIT4_1 : BIT4_0);
+                  fun_->recv_vec4(vvp_net_ptr_t(probe_net_, 0), bit, 0);
+                  return false;
+            }
+            vvp_vector4_t current;
+            if (!read_word_(current)) return false;
+            if (!have_) {
+                  last_ = current;
+                  have_ = true;
+                  fun_->recv_vec4(vvp_net_ptr_t(probe_net_, 0), current, 0);
+                  return false;
+            }
+            if (last_.eeq(current)) return false;
+            last_ = current;
+            fun_->recv_vec4(vvp_net_ptr_t(probe_net_, 0), current, 0);
+            return false;
+      }
+
+    private:
+      bool read_word_(vvp_vector4_t&out) const
+      {
+            vvp_darray*array = var_ ? var_->get_vvp_darray_value() : 0;
+            if (!array || word_ >= array->get_size()) return false;
+            array->get_word(word_, out);
+            return out.size() > 0;
+      }
+
+      __vpiDarrayVar*const var_;
+      unsigned word_;
+      vvp_net_fun_t*const fun_;
+      vvp_net_t*const probe_net_;
+      vvp_vector4_t last_;
+      bool have_;
+      bool toggle_;
+};
+
+static void attach_darray_edge_callback_(vpiHandle handle, size_t word,
+                                         vvp_net_fun_t*fun,
+                                         vvp_net_t*probe_net)
+{
+      __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(handle);
+      vvp_fun_signal_base*sig = var ? var->get_callback_functor() : 0;
+      if (!sig) return;
+      sig->add_vpi_callback(new vif_darray_edge_callback(
+            var, static_cast<unsigned>(word), fun, probe_net));
 }
 
 }
@@ -157,6 +277,8 @@ void vvp_vinterface::resolve_slots_(void)
 
 	    if (dynamic_cast<__vpiArray*>(item)) {
 		  slot.kind = SLOT_ARRAY;
+    } else if (dynamic_cast<__vpiDarrayVar*>(item)) {
+		  slot.kind = SLOT_DARRAY;
 	    } else if (dynamic_cast<__vpiSignal*>(item)) {
 		  slot.kind = SLOT_SIGNAL;
 	    } else if (dynamic_cast<__vpiRealVar*>(item)) {
@@ -187,6 +309,13 @@ vvp_vinterface::slot_t vvp_vinterface::get_slot_(size_t pid) const
 bool vvp_vinterface::has_array_word(size_t pid, size_t word) const
 {
       slot_t slot = get_slot_(pid);
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (dar)
+		  return word < dar->get_size();
+	    __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+	    return var && word < var->get_size();
+      }
       if (slot.kind != SLOT_ARRAY)
 	    return false;
       __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
@@ -231,6 +360,10 @@ vvp_net_t* vvp_vinterface::member_signal_net(size_t pid, size_t word) const
                   dynamic_cast<__vpiSignal*>(slot.handle), index);
             return sig ? sig->node : 0;
       }
+      if (slot.kind == SLOT_DARRAY) {
+            __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+            return var ? var->get_net() : 0;
+      }
       if (slot.kind == SLOT_REAL) {
             __vpiRealVar*var = dynamic_cast<__vpiRealVar*>(slot.handle);
             return var ? var->net : 0;
@@ -264,6 +397,24 @@ void vvp_vinterface::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 		  arr->set_word((unsigned)idx, 0, tmp);
 	    } else {
 		  arr->set_word((unsigned)idx, 0, val);
+	    }
+	    return;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx > size) return;
+	    unsigned wid = defn_ ? defn_->property_vec4_width(pid) : 0;
+	    vvp_vector4_t tmp = resize_vec4_(val, wid);
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, tmp, max_size);
+	    } else {
+		  dar->set_word((unsigned)idx, tmp);
 	    }
 	    return;
       }
@@ -353,6 +504,13 @@ void vvp_vinterface::get_vec4(size_t pid, vvp_vector4_t&val, size_t idx) const
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (dar && idx < dar->get_size())
+		  dar->get_word((unsigned)idx, val);
+	    return;
+      }
+
       if (slot.kind != SLOT_SIGNAL) {
 	    val = vvp_vector4_t();
 	    return;
@@ -379,6 +537,21 @@ void vvp_vinterface::set_real(size_t pid, double val, size_t idx)
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, val, max_size);
+	    } else if (idx < size) {
+		  dar->set_word((unsigned)idx, val);
+	    }
+	    return;
+      }
+
       if (slot.kind != SLOT_REAL)
 	    return;
 
@@ -398,6 +571,16 @@ double vvp_vinterface::get_real(size_t pid, size_t idx) const
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  return arr->get_word_r((unsigned)idx);
+	    return 0.0;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    double val = 0.0;
+	    if (dar && idx < dar->get_size()) {
+		  dar->get_word((unsigned)idx, val);
+		  return val;
+	    }
 	    return 0.0;
       }
 
@@ -423,6 +606,21 @@ void vvp_vinterface::set_string(size_t pid, const std::string&val, size_t idx)
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    if (!dar) return;
+	    const size_t size = dar->get_size();
+	    if (idx == size) {
+		  vvp_queue*q = dynamic_cast<vvp_queue*>(dar);
+		  if (!q) return;
+		  uint64_t max_size = defn_ ? defn_->property_queue_max_size(pid) : 0;
+		  q->set_word_max((unsigned)idx, val, max_size);
+	    } else if (idx < size) {
+		  dar->set_word((unsigned)idx, val);
+	    }
+	    return;
+      }
+
       if (slot.kind != SLOT_STRING)
 	    return;
 
@@ -442,6 +640,16 @@ std::string vvp_vinterface::get_string(size_t pid, size_t idx) const
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  return arr->get_word_str((unsigned)idx);
+	    return std::string();
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    vvp_darray*dar = darray_value_(slot.handle);
+	    std::string val;
+	    if (dar && idx < dar->get_size()) {
+		  dar->get_word((unsigned)idx, val);
+		  return val;
+	    }
 	    return std::string();
       }
 
@@ -467,6 +675,16 @@ void vvp_vinterface::set_object(size_t pid, const vvp_object_t&val, size_t idx)
 	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
 	    if (arr && idx < arr->get_size())
 		  arr->set_word((unsigned)idx, val);
+	    return;
+      }
+
+      if (slot.kind == SLOT_DARRAY) {
+	    __vpiDarrayVar*var = dynamic_cast<__vpiDarrayVar*>(slot.handle);
+	    if (!var || !var->get_net())
+		  return;
+
+	    vvp_net_ptr_t dest(var->get_net(), 0);
+	    vvp_send_object(dest, val, vthread_get_wt_context());
 	    return;
       }
 
@@ -498,6 +716,11 @@ void vvp_vinterface::get_object(size_t pid, vvp_object_t&val, size_t idx) const
 	    return;
       }
 
+      if (slot.kind == SLOT_DARRAY) {
+	    val = get_container_object_(slot.handle);
+	    return;
+      }
+
       if (slot.kind != SLOT_OBJECT) {
 	    val.reset();
 	    return;
@@ -516,7 +739,7 @@ void vvp_vinterface::get_object(size_t pid, vvp_object_t&val, size_t idx) const
 vvp_fun_edge_sa* vvp_vinterface::get_posedge_functor(size_t M, size_t word)
 {
       slot_t slot = get_slot_(M);
-      if (slot.kind == SLOT_ARRAY) {
+      if (slot.kind == SLOT_ARRAY || slot.kind == SLOT_DARRAY) {
 	    std::pair<size_t, size_t>key(M, word);
 	    std::map<std::pair<size_t, size_t>, vvp_fun_edge_sa*>::iterator found =
 		  array_posedge_functors_.find(key);
@@ -525,9 +748,13 @@ vvp_fun_edge_sa* vvp_vinterface::get_posedge_functor(size_t M, size_t word)
 	    vvp_fun_edge_sa*fun = new vvp_fun_edge_sa(vvp_edge_posedge);
 	    vvp_net_t*edge_net = new vvp_net_t;
 	    edge_net->fun = fun;
-	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
-	    if (arr && word < arr->get_size())
-		  arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    if (slot.kind == SLOT_DARRAY) {
+		  attach_darray_edge_callback_(slot.handle, word, fun, edge_net);
+	    } else {
+		  __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
+		  if (arr && word < arr->get_size())
+			arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    }
 	    array_posedge_functors_[key] = fun;
 	    return fun;
       }
@@ -555,7 +782,7 @@ vvp_fun_edge_sa* vvp_vinterface::get_posedge_functor(size_t M, size_t word)
 vvp_fun_edge_sa* vvp_vinterface::get_negedge_functor(size_t M, size_t word)
 {
       slot_t slot = get_slot_(M);
-      if (slot.kind == SLOT_ARRAY) {
+      if (slot.kind == SLOT_ARRAY || slot.kind == SLOT_DARRAY) {
 	    std::pair<size_t, size_t>key(M, word);
 	    std::map<std::pair<size_t, size_t>, vvp_fun_edge_sa*>::iterator found =
 		  array_negedge_functors_.find(key);
@@ -564,9 +791,13 @@ vvp_fun_edge_sa* vvp_vinterface::get_negedge_functor(size_t M, size_t word)
 	    vvp_fun_edge_sa*fun = new vvp_fun_edge_sa(vvp_edge_negedge);
 	    vvp_net_t*edge_net = new vvp_net_t;
 	    edge_net->fun = fun;
-	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
-	    if (arr && word < arr->get_size())
-		  arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    if (slot.kind == SLOT_DARRAY) {
+		  attach_darray_edge_callback_(slot.handle, word, fun, edge_net);
+	    } else {
+		  __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
+		  if (arr && word < arr->get_size())
+			arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    }
 	    array_negedge_functors_[key] = fun;
 	    return fun;
       }
@@ -594,7 +825,7 @@ vvp_fun_edge_sa* vvp_vinterface::get_negedge_functor(size_t M, size_t word)
 vvp_fun_anyedge_sa* vvp_vinterface::get_anyedge_functor(size_t M, size_t word)
 {
       slot_t slot = get_slot_(M);
-      if (slot.kind == SLOT_ARRAY) {
+      if (slot.kind == SLOT_ARRAY || slot.kind == SLOT_DARRAY) {
 	    std::pair<size_t, size_t>key(M, word);
 	    std::map<std::pair<size_t, size_t>, vvp_fun_anyedge_sa*>::iterator found =
 		  array_anyedge_functors_.find(key);
@@ -603,10 +834,14 @@ vvp_fun_anyedge_sa* vvp_vinterface::get_anyedge_functor(size_t M, size_t word)
 	    vvp_fun_anyedge_sa*fun = new vvp_fun_anyedge_sa;
 	    vvp_net_t*edge_net = new vvp_net_t;
 	    edge_net->fun = fun;
-	    __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
-	    if (arr && (word == static_cast<size_t>(-1)
-			|| word < arr->get_size()))
-		  arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    if (slot.kind == SLOT_DARRAY) {
+		  attach_darray_edge_callback_(slot.handle, word, fun, edge_net);
+	    } else {
+		  __vpiArray*arr = dynamic_cast<__vpiArray*>(slot.handle);
+		  if (arr && (word == static_cast<size_t>(-1)
+			  || word < arr->get_size()))
+			arr->attach_word_edge_probe((unsigned)word, edge_net);
+	    }
 	    array_anyedge_functors_[key] = fun;
 	    return fun;
       }

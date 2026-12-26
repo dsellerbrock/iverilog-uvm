@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4603_class_handle_expression.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4603_class_handle_expression"],
+  "gold": "issue4603_class_handle_expression"
+}

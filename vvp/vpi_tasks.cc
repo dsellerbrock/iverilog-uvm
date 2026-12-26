@@ -1109,8 +1109,10 @@ static int lazy_int_value_(vpiHandle h)
 
 int __vpiLazyExpr::vpi_get(int code)
 {
-      bool bit = type_ == vpiBitSelect && nops_ == 2;
-      bool part = type_ == vpiPartSelect && nops_ == 3;
+      bool packed_bit = type_ == vpiBitSelect && nops_ > 2;
+      bool packed_part = type_ == vpiPartSelect && nops_ > 3;
+      bool bit = type_ == vpiBitSelect && (nops_ == 2 || packed_bit);
+      bool part = type_ == vpiPartSelect && (nops_ == 3 || packed_part);
       switch (code) {
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
@@ -1160,14 +1162,27 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	/* A select carries its parent signal, then its declared index or
 	   bounds. An indexed part-select carries the source base and width
 	   expressions instead (37.59). */
-      bool bit = type_ == vpiBitSelect && nops_ == 2;
-      bool part = type_ == vpiPartSelect && nops_ == 3;
+      bool packed_bit = type_ == vpiBitSelect && nops_ > 2;
+      bool packed_part = type_ == vpiPartSelect && nops_ > 3;
+      bool bit = type_ == vpiBitSelect && (nops_ == 2 || packed_bit);
+      bool part = type_ == vpiPartSelect && (nops_ == 3 || packed_part);
       bool indexed = type_ == vpiIndexedPartSelect && nops_ == 3;
       switch (code) {
 	  case vpiScope:
 	    return scope_;
 	  case vpiParent:
 	    if (vpiHandle word = select_array_word()) return word;
+	    if (packed_bit || packed_part) {
+		  vpiHandle parent = ops_[0];
+		  unsigned first = packed_part ? 3 : 2;
+		  for (unsigned idx = first; idx < nops_; idx += 1) {
+			__vpiSignal*sig = dynamic_cast<__vpiSignal*>(parent);
+			if (!sig) return 0;
+			parent = sig->get_index(lazy_int_value_(ops_[idx]));
+			if (!parent) return 0;
+		  }
+		  return parent;
+	    }
 	    return bit || part || indexed ? ops_[0] : 0;
 	  case vpiIndex:
 	    return bit ? ops_[1] : 0;

@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4630_fixed_array_strength_format.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4630_fixed_array_strength_format"
+  ],
+  "gold": "issue4630_fixed_array_strength_format"
+}

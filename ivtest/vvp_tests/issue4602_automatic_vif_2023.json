@@ -1,0 +1,10 @@
+{
+  "type": "RE",
+  "source": "issue4602_automatic_vif.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4602_automatic_vif"
+  ],
+  "gold": "issue4602_automatic_vif"
+}

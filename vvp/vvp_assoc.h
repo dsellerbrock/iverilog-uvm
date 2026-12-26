@@ -315,7 +315,8 @@ static inline void assoc_round_real_value_(double&value, bool shortreal)
 template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
     public:
       explicit inline vvp_assoc_map(bool shortreal = false)
-            : shortreal_(shortreal), has_default_(false), default_value_(),
+            : shortreal_(shortreal), has_default_(false),
+            has_explicit_default_(false), default_value_(),
             vec_unsigned_index_(vec_entry_less_t(false)),
             vec_signed_index_(vec_entry_less_t(true)),
             vec_unsigned_index_built_(false), vec_signed_index_built_(false) { }
@@ -449,6 +450,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
             default_value_ = assoc_value_copy_element_(value);
             assoc_round_real_value_(default_value_, shortreal_);
             has_default_ = true;
+            has_explicit_default_ = true;
       }
 
 	// IEEE 1800-2017 7.9.11: assigning `'{default: value}' to an
@@ -629,6 +631,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
             }
 
             has_default_ = that.has_default_;
+            has_explicit_default_ = that.has_explicit_default_;
             default_value_ = assoc_value_copy_element_(that.default_value_);
             assoc_round_real_value_(default_value_, shortreal_);
       }
@@ -927,8 +930,8 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
       int peek_default(vvp_vector4_t&vec, double&real, std::string&str,
                        vvp_object_t&object) const override
       {
-	    return has_default_ ? assign_entry_val_(default_value_, vec, real,
-						    str, &object) : -1;
+	    return has_explicit_default_ ? assign_entry_val_(
+		  default_value_, vec, real, str, &object) : -1;
       }
 
       bool poke_entry(size_t pos, const vvp_vector4_t&val_vec,
@@ -1070,6 +1073,7 @@ template <class TYPE> class vvp_assoc_map : public vvp_assoc_base {
     protected:
       bool shortreal_;
       bool has_default_;
+      bool has_explicit_default_;
       TYPE default_value_;
       std::map<std::string, TYPE> str_map_;
       // Object identity and ordering use the raw pointer, while this parallel

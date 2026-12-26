@@ -384,6 +384,8 @@ extern void compile_reduce_xnor(char*label, const struct symb_s&arg, bool signed
 
 extern void compile_extend_signed(char*label, long width, struct symb_s arg);
 extern void compile_sample(char*label, struct symb_s arg);
+extern void compile_mixed_var(char*label, uint64_t width, uint64_t two_state,
+                              char*mask, char*input);
 extern void compile_reactive(char*label, struct symb_s arg);
 
 extern void compile_sfunc(char*label, char*name, char*format_string,
@@ -792,6 +794,17 @@ extern void compile_vpi_class_method(char*name, uint64_t is_task,
 				     uint64_t is_static);
 extern void compile_vpi_class_constraint(char*name, uint64_t is_static,
 					 uint64_t is_pure, uint64_t is_external);
+struct class_member_range {
+      bool empty;
+      int left;
+      int right;
+};
+using class_member_ranges = std::vector<class_member_range>;
+extern void compile_vpi_class_member(char*name, int64_t kind, uint64_t qual,
+				     uint64_t is_signed, uint64_t shape,
+				     uint64_t size, uint64_t array_kind,
+				     char*layout, uint64_t slot,
+				     class_member_ranges*ranges);
 extern void compile_vpi_class_typespec(char*label, uint64_t concrete);
 extern void compile_vpi_class_runtime(char*label, char*scope);
 extern void compile_vpi_class_extends(char*base, char*name);

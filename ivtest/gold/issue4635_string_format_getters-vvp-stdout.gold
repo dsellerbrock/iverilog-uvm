@@ -1,0 +1,56 @@
+vs=[abc]
+as=[ab]
+vp=["abc"]
+ap=["cd"]
+WARNING: ivltests/issue4635_string_format_getters.sv:13: incompatible value for $display<%h>.
+vh=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:14: incompatible value for $display<%h>.
+ah=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:15: incompatible value for $display<%d>.
+vd=[<%d>]
+WARNING: ivltests/issue4635_string_format_getters.sv:16: incompatible value for $display<%d>.
+ad=[<%d>]
+WARNING: ivltests/issue4635_string_format_getters.sv:17: incompatible value for $display<%b>.
+vb=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:18: incompatible value for $display<%b>.
+ab=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:19: incompatible value for $display<%o>.
+vo=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:20: incompatible value for $display<%o>.
+ao=[]
+WARNING: ivltests/issue4635_string_format_getters.sv:21: incompatible value for $display<%c>.
+vc=[<%c>]
+WARNING: ivltests/issue4635_string_format_getters.sv:22: incompatible value for $display<%c>.
+ac=[<%c>]
+WARNING: ivltests/issue4635_string_format_getters.sv:23: incompatible value for $display<%t>.
+vt=[<%t>]
+WARNING: ivltests/issue4635_string_format_getters.sv:24: incompatible value for $display<%t>.
+at=[<%t>]
+WARNING: ivltests/issue4635_string_format_getters.sv:25: incompatible value for $display<%e>.
+ve=[<%e>]
+WARNING: ivltests/issue4635_string_format_getters.sv:26: incompatible value for $display<%e>.
+ae=[<%e>]
+WARNING: ivltests/issue4635_string_format_getters.sv:27: incompatible value for $display<%f>.
+vf=[<%f>]
+WARNING: ivltests/issue4635_string_format_getters.sv:28: incompatible value for $display<%f>.
+af=[<%f>]
+WARNING: ivltests/issue4635_string_format_getters.sv:29: incompatible value for $display<%g>.
+vg=[<%g>]
+WARNING: ivltests/issue4635_string_format_getters.sv:30: incompatible value for $display<%g>.
+ag=[<%g>]
+WARNING: ivltests/issue4635_string_format_getters.sv:31: incompatible value for $display<%v>.
+vv=[<%v>]
+WARNING: ivltests/issue4635_string_format_getters.sv:32: incompatible value for $display<%v>.
+av=[<%v>]
+WARNING: ivltests/issue4635_string_format_getters.sv:33: incompatible value for $display<%u>.
+vu=[<%u>]
+WARNING: ivltests/issue4635_string_format_getters.sv:34: incompatible value for $display<%u>.
+au=[<%u>]
+WARNING: ivltests/issue4635_string_format_getters.sv:35: incompatible value for $display<%z>.
+vz=[<%z>]
+WARNING: ivltests/issue4635_string_format_getters.sv:36: incompatible value for $display<%z>.
+az=[<%z>]
+WARNING: ivltests/issue4635_string_format_getters.sv:37: incompatible value for $write<%h>.
+[]
+WARNING: ivltests/issue4635_string_format_getters.sv:39: incompatible value for $write<%d>.
+[<%d>]

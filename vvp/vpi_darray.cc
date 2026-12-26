@@ -223,10 +223,25 @@ void __vpiDarrayVar::get_word_value(struct __vpiArrayWord*word, p_vpi_value vp)
       if (dynamic_cast<vvp_darray_object*>(aobj)
 	  || dynamic_cast<vvp_queue_object*>(aobj)) {
 	    switch (vp->format) {
-		case vpiObjTypeVal:
-		  vp->format = vpiIntVal;
-		  vp->value.integer = 0;
-		  return;
+		case vpiObjTypeVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.misc = reinterpret_cast<char*>(
+				oval.peek<vvp_object>());
+		      return;
+		}
+		case vpiIntVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.integer = oval.test_nil() ? 0 : 1;
+		      return;
+		}
+		case vpiScalarVal: {
+		      vvp_object_t oval;
+		      aobj->get_word(index, oval);
+		      vp->value.scalar = oval.test_nil() ? vpi0 : vpi1;
+		      return;
+		}
 		case vpiBinStrVal:
 		case vpiOctStrVal:
 		case vpiDecStrVal:
@@ -615,6 +630,7 @@ vpiHandle __vpiDarrayVthrW::vpi_put_value(p_vpi_value val, int flags)
 vpiHandle __vpiDarrayVthrW::vpi_handle(int code)
 {
       if (code == vpiParent) return container_;
+      if (code == vpiTypespec && typespec) return typespec;
       vpiHandle word = word_handle_();
       return word ? word->vpi_handle(code) : 0;
 }
@@ -912,6 +928,107 @@ extern "C" unsigned vpip_assoc_readmem_index_width(vpiHandle array)
       __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);
       return obj && obj->assoc_readmem_legal()
 	    ? obj->assoc_readmem_index_width() : 0;
+}
+
+extern "C" int vpip_assoc_string_index(vpiHandle array)
+{
+      __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);
+      if (!obj || obj->vpi_get(vpiArrayType) != vpiAssocArray)
+	    return 0;
+      if (obj->assoc_readmem_index_width() != 0)
+	    return 0;
+      const vvp_container_layout_s*layout = obj->container_layout();
+      if (layout && layout->assoc.index_width != 0)
+	    return 0;
+      /* An index width of zero also covers class-handle and unpacked-struct
+	 keys, which are stored in the object-key map, not the string-key
+	 map. Ask the first entry which key map is actually in use. */
+      vvp_fun_signal_object*fun =
+		dynamic_cast<vvp_fun_signal_object*>(obj->get_net()->fun);
+      if (!fun) return 0;
+      vvp_object_t objval = fun->get_object();
+      const vvp_assoc_base*assoc = objval.peek<vvp_assoc_base>();
+      if (!assoc || assoc->size() == 0) return 0;
+      std::string key, sv;
+      vvp_vector4_t vv;
+      double r = 0.0;
+      int kind = -1;
+      bool string_key = false;
+      if (!assoc->peek_entry(0, key, vv, r, sv, kind, false, &string_key))
+	    return 0;
+      return string_key ? 1 : 0;
+}
+
+static void append_assoc_default_quoted_(std::string&out,
+					 const std::string&value)
+{
+      out += '"';
+      for (unsigned char ch : value) {
+	    if (ch == '"' || ch == '\\') out += '\\';
+	    if (ch >= 32 && ch <= 126) {
+		  out += static_cast<char>(ch);
+	    } else {
+		  char escaped[5];
+		  snprintf(escaped, sizeof escaped, "\\%03o",
+			   static_cast<unsigned>(ch));
+		  out += escaped;
+	    }
+      }
+      out += '"';
+}
+
+extern "C" const char* vpip_assoc_default_p(vpiHandle array)
+{
+      __vpiDarrayVar*obj = dynamic_cast<__vpiDarrayVar*>(array);
+      if (!obj || obj->vpi_get(vpiArrayType) != vpiAssocArray)
+	    return nullptr;
+      vvp_fun_signal_object*fun =
+		dynamic_cast<vvp_fun_signal_object*>(obj->get_net()->fun);
+      if (!fun) return nullptr;
+      vvp_object_t objval = fun->get_object();
+      const vvp_assoc_base*assoc = objval.peek<vvp_assoc_base>();
+      if (!assoc) return nullptr;
+      vvp_vector4_t vec;
+      vvp_object_t object;
+      double real = 0;
+      std::string text;
+      int kind = assoc->peek_default(vec, real, text, object);
+      if (kind < 0) return nullptr;
+      const vvp_container_layout_s*layout = obj->container_layout();
+      const vvp_container_layout_s*value_layout = layout
+	    ? layout->element.get() : nullptr;
+      const bool value_signed = (layout && layout->assoc.value_signed)
+	    || obj->element_signed();
+      vpiHandle leaf = obj->element_typespec;
+      std::string out;
+      switch (kind) {
+	case 1: {
+	      char buf[64];
+	      snprintf(buf, sizeof buf, "%g", real);
+	      out += buf;
+	      break;
+	}
+	case 2:
+	  append_assoc_default_quoted_(out, text);
+	  break;
+	case 3:
+	  out += vvp_format_cobject_p(object, 1, value_signed, value_layout,
+				      leaf);
+	  break;
+	default:
+	  if (leaf) {
+		std::string formatted = vpip_format_packed_value(leaf, vec);
+		if (!formatted.empty()) {
+		      out += formatted;
+		      break;
+		}
+	  }
+	  out += vpip_format_integral_decimal(vec, value_signed);
+	  break;
+      }
+      char*rbuf = (char*)need_result_buf(out.size()+1, RBUF_VAL);
+      strcpy(rbuf, out.c_str());
+      return rbuf;
 }
 
 extern "C" vpiHandle vpip_assoc_readmem_typespec(vpiHandle array)

@@ -654,6 +654,12 @@ std::string vpip_format_integral_literal(const vvp_vector4_t&value, bool is_sign
 	    return out;
       }
 
+      return vpip_format_integral_decimal(value, is_signed);
+}
+
+std::string vpip_format_integral_decimal(const vvp_vector4_t&value, bool is_signed)
+{
+      // log10(2) < 0.30103. Leave space for the sign and the terminator.
       unsigned cap = value.size() * 30103ULL / 100000 + 3;
       std::vector<char> decimal(cap);
       vpip_vec4_to_dec_str(value, decimal.data(), cap, is_signed);
@@ -1250,7 +1256,7 @@ class property_vartype_resolv_t : public resolv_list_s {
 		  const auto*layout = defn->property_container_layout(idx_);
 		  const int kind = spec ? spec->get_type_code() : 0;
 		  if (spec && !*cp && (kind == vpiStructTypespec
-		      || (layout && layout->assoc.index_width
+		      || (layout && layout->kind == VVP_CONTAINER_ASSOC
 			  && (kind == vpiEnumTypespec || kind == vpiUnionTypespec)))
 		      && width == defn->property_typespec_width(idx_)
 		      && !defn->property_typespec(idx_)) {

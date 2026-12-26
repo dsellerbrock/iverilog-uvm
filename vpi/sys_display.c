@@ -311,13 +311,20 @@ struct p_array_range {
   int right;
 };
 
-static char* format_p_value(vpiHandle item);
+static char* format_p_value_depth(vpiHandle item, int depth,
+                                  int64_t *active_ids);
+static char* format_p_value(vpiHandle item)
+{
+  int64_t active_ids[64] = {0};
+  return format_p_value_depth(item, 0, active_ids);
+}
 
 static void format_p_memory_dimension(vpiHandle item,
                                       const struct p_array_range *ranges,
                                       unsigned dimensions, unsigned dimension,
                                       size_t offset, char **acc, size_t *used,
-                                      int *first)
+                                      int *first, int depth,
+                                      int64_t *active_ids)
 {
   int left = ranges[dimension].left;
   int right = ranges[dimension].right;
@@ -333,7 +340,8 @@ static void format_p_memory_dimension(vpiHandle item,
       if (!*first) { strcpy(*acc + *used, ", "); *used += 2; }
       strcpy(*acc + *used, "'{"); *used += 2;
       format_p_memory_dimension(item, ranges, dimensions, dimension + 1,
-                                next, acc, used, &sub_first);
+                                next, acc, used, &sub_first, depth,
+                                active_ids);
       *acc = realloc(*acc, *used + 2);
       strcpy(*acc + *used, "}"); *used += 1;
       *first = 0;
@@ -341,7 +349,7 @@ static void format_p_memory_dimension(vpiHandle item,
       /* NEXT is the row-major flat position (IEEE 1800-2023 21.4.3). */
       vpiHandle word = sys_array_word(item, (PLI_INT32)next);
       if (word) {
-        char *value = format_p_value(word);
+        char *value = format_p_value_depth(word, depth + 1, active_ids);
         size_t value_length = strlen(value);
         *acc = realloc(*acc, *used + (*first ? 0 : 2) + value_length + 2);
         if (!*first) { strcpy(*acc + *used, ", "); *used += 2; }
@@ -367,8 +375,103 @@ static void format_p_memory_dimension(vpiHandle item,
  * unimplemented get_word(string) path for queue/dynamic-array elements,
  * so integral aggregates printed empty or garbage.
  */
-static char* format_p_value(vpiHandle item)
+/* Quote a string as a legal SystemVerilog string literal for %p. The
+   associative-array renderer in vvp uses the same escaping rules. */
+static char* quote_p_string(const char*value)
 {
+  size_t len = 0;
+  const unsigned char *p;
+  for (p = (const unsigned char *)value; *p; p += 1) {
+    if (*p == '"' || *p == '\\') len += 2;
+    else if (*p >= 32 && *p <= 126) len += 1;
+    else len += 4;
+  }
+  char *out = malloc(len + 3);
+  char *q = out;
+  *q++ = '"';
+  for (p = (const unsigned char *)value; *p; p += 1) {
+    if (*p == '"' || *p == '\\') {
+      *q++ = '\\';
+      *q++ = (char)*p;
+    } else if (*p >= 32 && *p <= 126) {
+      *q++ = (char)*p;
+    } else {
+      snprintf(q, 5, "\\%03o", (unsigned)*p);
+      q += 4;
+    }
+  }
+  *q++ = '"';
+  *q = '\0';
+  return out;
+}
+
+/* Return true when KEY is a reserved Verilog or SystemVerilog keyword. */
+static int sv_keyword_is_reserved(const char*key)
+{
+  static const char kw[] =
+    " accept_on alias always always_comb always_ff always_latch and assert assign"
+    " assume automatic before begin bind bins binsof bit break buf bufif0 bufif1 "
+    "byte case casex casez cell chandle checker class clocking cmos config const "
+    "constraint context continue cover covergroup coverpoint cross deassign "
+    "default defparam design disable dist do edge else end endcase endchecker "
+    "endconfig endclass endclocking endfunction endgenerate endgroup endinterface"
+    " endmodule endpackage endprimitive endprogram endproperty endspecify "
+    "endsequence endtable endtask enum event eventually expect export extends "
+    "extern final first_match for foreach force forever fork forkjoin function "
+    "generate genvar global highz0 highz1 if iff ifnone ignore_bins illegal_bins "
+    "implies implements import incdir include initial inout input inside instance"
+    " int integer interconnect interface intersect join join_any join_none large "
+    "let liblist library local localparam logic longint macromodule matches "
+    "medium modport module nand negedge nettype new nexttime nmos nor "
+    "noshowcancelled not notif0 notif1 null or output package packed parameter "
+    "pmos posedge primitive priority program property protected pull0 pull1 "
+    "pulldown pullup pulsestyle_onevent pulsestyle_ondetect pure rand randc "
+    "randcase randsequence rcmos real realtime ref reg reject_on release repeat "
+    "restrict return rnmos rpmos rtran rtranif0 rtranif1 s_always s_eventually "
+    "s_nexttime s_until s_until_with scalared sequence shortint shortreal "
+    "showcancelled signed small soft solve specify specparam static string strong"
+    " strong0 strong1 super supply0 supply1 sync_accept_on sync_reject_on table "
+    "tagged task this throughout time timeprecision timeunit tran tranif0 tranif1"
+    " tri tri0 tri1 triand trior trireg type typedef union unique unique0 "
+    "unsigned until until_with untyped use uwire var vectored virtual void wait "
+    "wait_order wand weak weak0 weak1 while wildcard wire with within wone wor "
+    "xnor xor ";
+  size_t n;
+  const char *p;
+  if (!key || !key[0]) return 0;
+  n = strlen(key);
+  p = kw;
+  while ((p = strstr(p, key)) != 0) {
+    if (p > kw && p[-1] == ' ' && p[n] == ' ') return 1;
+    p += n;
+  }
+  return 0;
+}
+
+/* A string index is printed bare only when it is a simple identifier that
+   is not a reserved keyword; other string keys need quotes and escapes to
+   form a legal assignment pattern. */
+static int assoc_string_key_is_bare(const char*key)
+{
+  if (!key || !key[0]) return 0;
+  /* Reserved words, including the assignment-pattern `default' label, must
+     stay quoted so they cannot be confused with syntax. */
+  if (sv_keyword_is_reserved(key)) return 0;
+  for (size_t i = 0; key[i]; i += 1) {
+    unsigned char ch = (unsigned char)key[i];
+    int alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    int digit = ch >= '0' && ch <= '9';
+    if (i == 0 ? !(alpha || ch == '_') : !(alpha || digit || ch == '_'))
+      return 0;
+  }
+  return 1;
+}
+
+static char* format_p_value_depth(vpiHandle item, int depth,
+                                  int64_t *active_ids)
+{
+  if (depth > 32) return strdup("...");
+  active_ids[depth] = 0;
   s_vpi_value value;
   PLI_INT32 itype = sys_object_vpi_type(item);
 
@@ -390,7 +493,7 @@ static char* format_p_value(vpiHandle item)
     /* VPI memory iteration is in numeric index order. A fixed array's
        assignment-pattern order is instead its declared left-to-right
        order, which is descending for a range such as [2:0]. */
-    if (itype == vpiMemory && !is_assoc) {
+    if ((itype == vpiMemory || itype == vpiNetArray) && !is_assoc) {
       vpiHandle range_iter = vpi_iterate(vpiRange, item);
       struct p_array_range *ranges = 0;
       unsigned dimensions = 0;
@@ -410,7 +513,7 @@ static char* format_p_value(vpiHandle item)
       }
       if (dimensions > 1) {
         format_p_memory_dimension(item, ranges, dimensions, 0, 0,
-                                  &acc, &used, &first);
+                                  &acc, &used, &first, depth, active_ids);
         free(ranges);
         acc = realloc(acc, used + 2);
         strcpy(acc + used, "}");
@@ -439,9 +542,14 @@ static char* format_p_value(vpiHandle item)
         if (is_assoc) {
           /* The element's vpiName is its associative key text. */
           char *kn = vpi_get_str(vpiName, word);
-          if (kn) key = strdup(kn);
+          if (kn) {
+            if (vpip_assoc_string_index(item) && !assoc_string_key_is_bare(kn))
+              key = quote_p_string(kn);
+            else
+              key = strdup(kn);
+          }
         }
-        char *ev = format_p_value(word);
+        char *ev = format_p_value_depth(word, depth + 1, active_ids);
         size_t klen = key ? strlen(key) + 1 /* ':' */ : 0;
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + klen + elen + 2);
@@ -457,7 +565,7 @@ static char* format_p_value(vpiHandle item)
       for (;;) {
         vpiHandle word = vpi_handle_by_index(item, index);
         if (!word) break;
-        char *ev = format_p_value(word);
+        char *ev = format_p_value_depth(word, depth + 1, active_ids);
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + elen + 2);
         if (!first) { strcpy(acc + used, ", "); used += 2; }
@@ -466,6 +574,16 @@ static char* format_p_value(vpiHandle item)
         first = 0;
         if (index == right_index) break;
         index += step;
+      }
+    }
+    if (is_assoc) {
+      const char *def = vpip_assoc_default_p(item);
+      if (def) {
+        size_t dlen = strlen(def) + 8 /* "default:" */;
+        acc = realloc(acc, used + (first ? 0 : 2) + dlen + 2);
+        if (!first) { strcpy(acc + used, ", "); used += 2; }
+        used += (size_t)sprintf(acc + used, "default:%s", def);
+        first = 0;
       }
     }
     /* Ensure room for the closing brace and NUL — for an empty container no
@@ -480,7 +598,7 @@ static char* format_p_value(vpiHandle item)
      of an object array (which would otherwise fall through to the integral
      path below and, for an array element, abort the decimal formatter). A
      null handle has no live members and prints "null". */
-  if (itype == vpiClassVar) {
+  if (itype == vpiClassVar || itype == vpiVirtualInterfaceVar) {
     /* A null handle still enumerates its member *declarations*, so the member
        iterator alone cannot distinguish null from a live object. Query the
        handle's truth value first: vpiIntVal is 0 for a null class handle and 1
@@ -504,6 +622,31 @@ static char* format_p_value(vpiHandle item)
     if (value.format == vpiStringVal && value.value.str
         && strcmp(value.value.str, "null") == 0)
       return strdup("null");
+    /* A live virtual interface handle is also a handle value, not a
+       string literal; print its description without quotes. */
+    if (itype == vpiVirtualInterfaceVar
+        && value.format == vpiStringVal && value.value.str)
+      return strdup(value.value.str);
+
+    int64_t object_id = vpi_get64(vpiObjId, item);
+    if (object_id <= 0) {
+      s_vpi_value id_value = {};
+      id_value.format = vpiObjTypeVal;
+      vpi_get_value(item, &id_value);
+      if (id_value.format == vpiObjTypeVal && id_value.value.misc)
+        object_id = (int64_t)(uintptr_t)id_value.value.misc;
+    }
+    int pushed_id = 0;
+    if (object_id > 0) {
+      for (int i = 0; i < depth; i += 1) {
+        if (active_ids[i] == object_id)
+          return strdup("...");
+      }
+      if (!vpip_format_p_push_id((long long)object_id))
+        return strdup("...");
+      active_ids[depth] = object_id;
+      pushed_id = 1;
+    }
 
     vpiHandle iter = vpi_iterate(vpiMember, item);
     if (iter) {
@@ -516,7 +659,7 @@ static char* format_p_value(vpiHandle item)
            (an associative array's keys, for one) overwrites; copy it. */
         char *nm = vpi_get_str(vpiName, mem);
         if (nm) nm = strdup(nm);
-        char *ev = format_p_value(mem);
+        char *ev = format_p_value_depth(mem, depth + 1, active_ids);
         size_t nlen = nm ? strlen(nm) + 1 /* ':' */ : 0;
         size_t elen = strlen(ev);
         acc = realloc(acc, used + (first ? 0 : 2) + nlen + elen + 2);
@@ -529,8 +672,12 @@ static char* format_p_value(vpiHandle item)
       }
       acc = realloc(acc, used + 2);
       strcpy(acc + used, "}");
+      active_ids[depth] = 0;
+      if (pushed_id) vpip_format_p_pop_id();
       return acc;
     }
+    active_ids[depth] = 0;
+    if (pushed_id) vpip_format_p_pop_id();
     /* The object is live (the null test above already returned "null") but
        this handle does not support member iteration — e.g. a thread
        object-stack handle for a dynamic-array / queue element `da[i]`. Fall
@@ -551,13 +698,7 @@ static char* format_p_value(vpiHandle item)
 
   if (value.format == vpiStringVal) {
     const char *sv = value.value.str ? value.value.str : "";
-    size_t n = strlen(sv);
-    char *out = malloc(n + 3);
-    out[0] = '"';
-    memcpy(out + 1, sv, n);
-    out[n + 1] = '"';
-    out[n + 2] = '\0';
-    return out;
+    return quote_p_string(sv);
   }
 
   /* Integral (or anything else): print in decimal. vpiDecStrVal is
@@ -568,6 +709,66 @@ static char* format_p_value(vpiHandle item)
                       ? value.value.str : "?";
   while (*numeric == ' ') numeric += 1;
   return strdup(numeric);
+}
+
+/* Convert a one-dimensional array of 8-bit elements to its byte string in
+   declared range order. Returns NULL when ARG is not such an array. */
+static char *format_byte_array(vpiHandle arg)
+{
+  vpiHandle left = vpi_handle(vpiLeftRange, arg);
+  vpiHandle right = vpi_handle(vpiRightRange, arg);
+  if (!left || !right) {
+    if (left) vpi_free_object(left);
+    if (right) vpi_free_object(right);
+    return 0;
+  }
+  int is_byte_array = 1;
+  struct sys_flat_array flat;
+  sys_flat_array_init(&flat, arg);
+  if (flat.ndims) is_byte_array = 0;
+  sys_flat_array_free(&flat);
+  if (!is_byte_array) {
+    vpi_free_object(left);
+    vpi_free_object(right);
+    return 0;
+  }
+  s_vpi_value bound;
+  bound.format = vpiIntVal;
+  vpi_get_value(left, &bound);
+  PLI_INT32 left_index = bound.value.integer;
+  bound.format = vpiIntVal;
+  vpi_get_value(right, &bound);
+  PLI_INT32 right_index = bound.value.integer;
+  vpi_free_object(left);
+  vpi_free_object(right);
+  PLI_INT32 step = left_index <= right_index ? 1 : -1;
+  PLI_INT32 count = vpi_get(vpiSize, arg);
+  size_t used = 0;
+  size_t capacity = 1;
+  char *array_string = malloc(capacity);
+  array_string[0] = '\0';
+  for (PLI_INT32 offset = 0; offset < count; ++offset) {
+    PLI_INT32 index = left_index + offset * step;
+    vpiHandle word = vpi_handle_by_index(arg, index);
+    if (!word || vpi_get(vpiSize, word) != 8) {
+      free(array_string);
+      return 0;
+    }
+    s_vpi_value value;
+    value.format = vpiIntVal;
+    vpi_get_value(word, &value);
+    if (value.format != vpiIntVal) {
+      free(array_string);
+      return 0;
+    }
+    if (used + 2 > capacity) {
+      capacity *= 2;
+      array_string = realloc(array_string, capacity);
+    }
+    array_string[used++] = (char)value.value.integer;
+    array_string[used] = '\0';
+  }
+  return array_string;
 }
 
 static unsigned int get_format_char(char **rtn, int ljust, int plus,
@@ -643,6 +844,8 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
         if (value.format == vpiSuppressVal) {
           vpi_printf("WARNING: %s:%d: incompatible value for %s%s.\n",
                      info->filename, info->lineno, info->name, fmtb);
+          result[0] = '\0';
+          size = 1;
         } else {
           unsigned free_flag = 0;
           char *cp = value.value.str;
@@ -969,63 +1172,12 @@ static unsigned int get_format_char(char **rtn, int ljust, int plus,
             break;
         }
         if (type == vpiRegArray || type == vpiNetArray || type == vpiMemory) {
-          vpiHandle left = vpi_handle(vpiLeftRange, arg);
-          vpiHandle right = vpi_handle(vpiRightRange, arg);
-          size_t used = 0;
-          size_t capacity = 1;
-          char *array_string = malloc(capacity);
-          array_string[0] = '\0';
-          int is_byte_array = left && right;
-          if (is_byte_array) {
-            /* A multidimensional array is never a byte string. */
-            struct sys_flat_array flat;
-            sys_flat_array_init(&flat, arg);
-            if (flat.ndims) is_byte_array = 0;
-            sys_flat_array_free(&flat);
-          }
-          if (is_byte_array) {
-            s_vpi_value bound;
-            bound.format = vpiIntVal;
-            vpi_get_value(left, &bound);
-            PLI_INT32 left_index = bound.value.integer;
-            bound.format = vpiIntVal;
-            vpi_get_value(right, &bound);
-            PLI_INT32 right_index = bound.value.integer;
-            PLI_INT32 step = left_index <= right_index ? 1 : -1;
-            PLI_INT32 count = vpi_get(vpiSize, arg);
-            for (PLI_INT32 offset = 0; offset < count; ++offset) {
-              PLI_INT32 index = left_index + offset * step;
-              vpiHandle word = vpi_handle_by_index(arg, index);
-              if (!word) {
-                is_byte_array = 0;
-                break;
-              }
-              if (vpi_get(vpiSize, word) != 8) {
-                is_byte_array = 0;
-                break;
-              }
-              value.format = vpiIntVal;
-              vpi_get_value(word, &value);
-              if (value.format != vpiIntVal) {
-                is_byte_array = 0;
-                break;
-              }
-              if (used + 2 > capacity) {
-                capacity *= 2;
-                array_string = realloc(array_string, capacity);
-              }
-              array_string[used++] = (char)value.value.integer;
-              array_string[used] = '\0';
-            }
-          }
-          if (left) vpi_free_object(left);
-          if (right) vpi_free_object(right);
-          if (is_byte_array) {
+          char *array_string = format_byte_array(arg);
+          if (array_string) {
             value.format = vpiStringVal;
             value.value.str = array_string;
             owned_string = array_string;
           } else {
-            free(array_string);
             value.format = vpiSuppressVal;
           }
         } else {
@@ -1394,6 +1546,12 @@ static unsigned int get_numeric(char **rtn, const struct strobe_cb_info *info,
 
   val.format = info->default_format;
   vpi_get_value(item, &val);
+  if (val.format == vpiSuppressVal) {
+    vpi_printf("WARNING: %s:%d: incompatible value for %s.\n",
+               info->filename, info->lineno, info->name);
+    *rtn = strdup("");
+    return 0;
+  }
 
   switch(info->default_format){
     case vpiDecStrVal:
@@ -1481,11 +1639,94 @@ static char *get_display(unsigned int *rtnsz, const struct strobe_cb_info *info)
       case vpiIntVar:
       case vpiLongIntVar:
       case vpiIntegerVar:
+      case vpiEnumVar:
       case vpiTimeVar:
-      case vpiMemoryWord:
+      case vpiPackedArrayVar:
       case vpiBitSelect:
       case vpiPartSelect:
       case vpiIndexedPartSelect:
+        width = get_numeric(&result, info, item);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, result, width);
+        free(result);
+        break;
+
+      case vpiMemory:
+      case vpiRegArray:
+      case vpiNetArray: {
+        char *array_string = format_byte_array(item);
+        if (array_string == 0) {
+          vpi_printf("WARNING: %s:%d: unknown argument type (%s) given to %s!\n",
+                     info->filename, info->lineno, vpi_get_str(vpiType, item),
+                     info->name);
+          cresult = "<?>";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
+        width = strlen(array_string);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, array_string, width);
+        free(array_string);
+        break;
+      }
+
+      case vpiMemoryWord:
+	/* A fixed array of strings exposes its elements as vpiMemoryWord.
+	   Print such a word as string data instead of sending it through the
+	   numeric formatter, which requests a decimal value the string VPI
+	   implementation cannot provide. */
+        value.format = vpiObjTypeVal;
+        vpi_get_value(item, &value);
+        if (value.format == vpiStringVal) {
+          cresult = value.value.str ? value.value.str : "";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
+	/* A fixed array of real or shortreal elements also uses vpiMemoryWord.
+	   The default display formats do not apply to a real value; print it
+	   the same way as a real variable. */
+        if (value.format == vpiRealVal) {
+#if !defined(__GNUC__)
+		if (compatible_flag)
+			sprintf(buf, "%g", value.value.real);
+		else {
+			if (value.value.real == 0.0 || value.value.real == -0.0)
+				sprintf(buf, "%.05f", value.value.real);
+			else
+				sprintf(buf, "%#g", value.value.real);
+		}
+#else
+          sprintf(buf, compatible_flag ? "%g" : "%#g", value.value.real);
+#endif
+          width = strlen(buf);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, buf, width);
+          break;
+        }
+        width = get_numeric(&result, info, item);
+        rtn = realloc(rtn, (size+width)*sizeof(char));
+        memcpy(rtn+size-1, result, width);
+        free(result);
+        break;
+
+      case vpiStructVar:
+      case vpiUnionVar:
+      case vpiStructNet:
+      case vpiUnionNet:
+        if (vpi_get(vpiPacked, item) == 0) {
+          vpi_printf("WARNING: %s:%d: unknown argument type (%s) given to %s!\n",
+                     info->filename, info->lineno, vpi_get_str(vpiType, item),
+                     info->name);
+          cresult = "<?>";
+          width = strlen(cresult);
+          rtn = realloc(rtn, (size+width)*sizeof(char));
+          memcpy(rtn+size-1, cresult, width);
+          break;
+        }
         width = get_numeric(&result, info, item);
         rtn = realloc(rtn, (size+width)*sizeof(char));
         memcpy(rtn+size-1, result, width);
@@ -1652,6 +1893,8 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 	      case vpiTimeVar:
 	      case vpiRealVar:
 	      case vpiStringVar:
+	      case vpiClassVar:
+	      case vpiVirtualInterfaceVar:
 #ifdef BR916_STOPGAP_FIX
 		    // no_auto implies either $strobe or $monitor
 	          if (no_auto) {
@@ -1659,6 +1902,7 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		      case _vpiVThr:
 		      case _vpiWord:
 		      case _vpiString:
+		      case _vpiObj:
 	                vpi_printf("SORRY: %s:%d: ",
 				   vpi_get_str(vpiFile, callh),
 	                           (int)vpi_get(vpiLineNo, callh));
@@ -1680,8 +1924,6 @@ static int sys_check_args(vpiHandle callh, vpiHandle argv, const PLI_BYTE8*name,
 		    }
 		  }
 #endif
-	      case vpiClassVar:
-	      case vpiVirtualInterfaceVar:
 	      case vpiSysFuncCall:
 	      case vpiRegArray:   /* e.g. string[$] queue — %p will format it */
 	      case vpiNetArray:
@@ -2123,6 +2365,9 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		case vpiNet:
 		case vpiReg:
 		case vpiIntegerVar:
+		case vpiEnumVar:
+		case vpiTimeVar:
+		case vpiPackedArrayVar:
 		case vpiBitVar:
 		case vpiByteVar:
 		case vpiShortIntVar:
@@ -2142,6 +2387,7 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
 		case vpiUnionNet:
 		    /* Whole packed and unpacked aggregates change on any member
 		       or active-payload update (IEEE 1800 21.2.3). */
@@ -2159,6 +2405,18 @@ static PLI_INT32 sys_monitor_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 		       handle changes (IEEE 1800 21.2.3). */
 		  cb.obj = monitor->strobe.items[idx];
 		  monitor->callbacks[idx] = vpi_register_cb(&cb);
+		  break;
+
+		case vpiConstant:
+		case vpiParameter:
+		case vpiSysFuncCall:
+		  /* Constants and function calls have no signal to watch. */
+		  break;
+
+		default:
+		  vpi_printf("ERROR: %s:%d: %s cannot watch argument type (%s).\n",
+		             monitor->strobe.filename, monitor->strobe.lineno,
+		             name, vpi_get_str(vpiType, monitor->strobe.items[idx]));
 		  break;
 
 	    }

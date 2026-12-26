@@ -1,0 +1,7 @@
+N '{"default":5, simple:6}
+M '{"default":1, simple:2, default:7}
+SM '{1:'{"default":8, simple:9}}
+X '{"a b":3, "default":4}
+CM '{"default":3, simple:4, default:9}
+C '{m:'{"default":3, simple:4, default:9}}
+DONE

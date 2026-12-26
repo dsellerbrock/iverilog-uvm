@@ -215,6 +215,16 @@ static void vthr_real_get_value(vpiHandle ref, s_vpi_value*vp)
 		break;
 	  }
 
+	  case vpiStringVal:
+	  case vpiStrengthVal:
+	  case vpiVectorVal:
+	    /* String, strength and vector formats are not defined for a real
+	       value; report them as suppressed so callers such as $display can
+	       warn instead of reporting an unsupported format. */
+	    vp->format = vpiSuppressVal;
+	    vp->value.str = 0;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vvp error: get %d not supported "
 		      "by vpiConstant (Real)\n", (int)vp->format);
@@ -445,6 +455,12 @@ void __vpiVThrObjStack::vpi_get_value(p_vpi_value vp)
 	    vp->value.real = val.test_nil() ? 0.0 : 1.0;
 	    break;
 
+	  case vpiStrengthVal:
+	    /* An array parameter has no strength; suppress the format so
+	       callers such as $display warn without a vvp error on stderr. */
+	    vp->format = vpiSuppressVal;
+	    break;
+
 	  default:
 	    fprintf(stderr, "vvp error: get %d not supported "
 		      "by thread object stack handle\n", (int)vp->format);
@@ -651,7 +667,7 @@ void __vpiVThrVec4Stack::vpi_get_value_binstr_(p_vpi_value vp, const vvp_vector4
 void __vpiVThrVec4Stack::vpi_get_value_decstr_(p_vpi_value vp, const vvp_vector4_t&val)
 {
       unsigned wid = val.size();
-      int nbuf = (wid+2)/3 + 1;
+      unsigned nbuf = wid * 30103ULL / 100000 + 3;
       char *rbuf = static_cast<char*>(need_result_buf(nbuf, RBUF_VAL));
 
       vpip_vec4_to_dec_str(val, rbuf, nbuf, signed_flag_);

@@ -6670,10 +6670,6 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
       for (size_t dim = 0; dim < dims.size(); ++dim)
 	    indices[dim] = dims[dim].right;
 
-      struct attrib_list_t*attrib_list;
-      unsigned attrib_list_n = 0;
-      attrib_list = evaluate_attributes(attributes, attrib_list_n, des, sc);
-
       bool nested_module = module_is_lexically_nested_(mod);
 
 	// Run through the module instances, and make scopes out of
@@ -6706,9 +6702,6 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
 	                       get_lineno(), mod->get_lineno());
 	    my_scope->set_module_name(mod->mod_name());
 	    my_scope->add_imports(&mod->explicit_imports);
-
-	    for (unsigned adx = 0 ;  adx < attrib_list_n ;  adx += 1)
-	      my_scope->attribute(attrib_list[adx].key, attrib_list[adx].val);
 
 	    instances[idx] = my_scope;
 
@@ -6806,14 +6799,16 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
 		  index = right;
 	    }
       }
-	    delete[]attrib_list;
-
-	// Defer the typed instantiation attributes until parameters and
-	// defparams are final. The expressions belong to the enclosing
-	// scope, not to the child module.
-      if (!inst_attributes_.empty() && !instances.empty()) {
+	// Defer the instantiation attributes until parameters and defparams
+	// are final. The expressions belong to the enclosing scope, not to
+	// the child module.
+      if ((!inst_attributes_.empty() || !attributes.empty())
+	  && !instances.empty()) {
 	    Design::scope_inst_attr_job_t job;
-	    job.source = &inst_attributes_;
+	    if (!inst_attributes_.empty())
+		  job.source = &inst_attributes_;
+	    if (!attributes.empty())
+		  job.legacy_source = &attributes;
 	    job.eval_scope = sc;
 	    job.owners = instances;
 	    des->scope_inst_attr_work_list.push_back(std::move(job));

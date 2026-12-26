@@ -1,0 +1,26 @@
+{
+  "type": "normal",
+  "source": "issue4636_class_fixed_array_vpi.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "top",
+    "-L",
+    "work",
+    "-m",
+    "issue4636_class_fixed_array_vpi_2017"
+  ],
+  "vpi-modules": [
+    "issue4636_class_fixed_array_vpi_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4636_class_fixed_array_vpi.c"
+  ],
+  "output-contains": [
+    "BIT type=49",
+    "Q0='{7, 8}",
+    "SIGNED=1",
+    "CALLBACKS=2 2 2",
+    "PASSED"
+  ]
+}

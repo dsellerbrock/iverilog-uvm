@@ -1,0 +1,5 @@
+A '{"":"empty", "123":"num", "a b":"w", "k\"1":"v", simple:"x"}
+AI '{"a b":2, "k\"1":1, simple:3}
+AN '{2:4}
+NEG '{-3:5}
+DONE

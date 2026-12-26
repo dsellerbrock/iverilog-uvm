@@ -1,0 +1,14 @@
+{
+  "type": "normal",
+  "source": "issue4605_queue_property_copy.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "tb"
+  ],
+  "output-contains": [
+    "copy_independent=1",
+    "sizes 10000 10000 last 9999 9999",
+    "PASSED"
+  ]
+}

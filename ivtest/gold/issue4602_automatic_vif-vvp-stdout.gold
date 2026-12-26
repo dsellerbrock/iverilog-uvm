@@ -1,0 +1,1 @@
+ERROR: ivltests/issue4602_automatic_vif.sv:11: $monitor argument "(null)" is an automatic variable.

@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4612_p_string_escaping.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4612_p_string_escaping"
+  ],
+  "gold": "issue4612_p_string_escaping"
+}
