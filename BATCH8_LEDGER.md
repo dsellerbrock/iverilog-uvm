@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **11 of 50 verified**.
+Progress: **12 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -29,6 +29,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 11 | #4048 | 746c861a2 | Expose multidimensional module arrays and ranges through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue4048_vpi_multidim_instance_array` cover `inst[3:2][-1:1]` ranges in order, direct leftmost bounds, size six, all six element names/handles and array back-links, mixed-index and full-name lookups including rejected inner/outer/partial tuples, a packed connection list, and a portless control; baseline failed both legacy VPI and JSON editions because multidimensional arrays were skipped; after the fix focused legacy VPI 2/2 and JSON 6/6 pass including #1261 and #1264 instance-array neighbors; `ivl_target.h` changed for rank/range/count accessors and `ci/check-def-exports.py` passes (838 exports match); Bison conflict signature 17 shift/reduce, 6 reduce/reduce; Fast Linux run `51980307337` job `160715003783` green on fix commit |
 
+| 12 | #3816 | 3e07bf853 | Resolve bounded Boolean eventually on first match | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3816_bounded_boolean_eventually` cover the `s_eventually[0:0]` pass arm, `[1:3]` first true on the third tick with two aged starts passing together and no duplicate on a later true sample, parameter-resolved bounds, last-tick hit, fully elapsed miss, X/Z and wide nonzero Boolean conversion, clock ending before the upper bound for weak vacuous pass and strong fail, and kill/disable finish suppression; baseline rejected the legal pass action with `sorry`; after the fix focused legacy 12/12 plus 5/5 nearby liveness/eventually and JSON 11/11 pass including #3005, #3815, and #3793 neighbors; `ivl_target.h` unchanged; Fast Linux run `51985045137` job `160730072573` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -46,4 +48,5 @@ Fixes #3815
 Fixes #3793
 Fixes #4050
 Fixes #4048
+Fixes #3816
 
