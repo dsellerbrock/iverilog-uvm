@@ -573,7 +573,8 @@ extern void pform_sva_sorry(const struct vlltype&loc, const char*what);
 /* Evaluate the integral constant-expression subset used by SVA
    repetition and cycle-delay bounds while the module is being parsed. */
 extern bool pform_sva_const_long(PExpr*expr, long&value);
-extern bool pform_sva_const_bound(PExpr*expr, long&value);
+extern bool pform_sva_const_bound(PExpr*expr, unsigned long long&value,
+				  bool&negative);
 extern long pform_sva_nexttime_index(const struct vlltype&loc, PExpr*expr,
 				     const char*op);
 extern bool pform_sva_overridable_bound(PExpr*expr);

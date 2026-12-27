@@ -152,21 +152,31 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       /* Keep the literal value for the lowerings that still read the
 	 resolved window, and the expression for the instance-time evaluator. */
       long mm = -1, nn = -1;
-      bool lo_known = lo && pform_sva_const_bound(lo, mm);
-      bool hi_known = !hi_dollar && hi && pform_sva_const_bound(hi, nn);
-      if (!invalid_dollar && ((lo_known && mm < 0)
-			      || (hi_known && nn < 0))) {
-	    yyerror(loc, "error: always range bounds must be non-negative "
-		    "(IEEE 1800-2017/2023 16.12.11).");
-	    pform_sva_destroy_property(sub);
-	    return nullptr;
-      }
-      if (!invalid_dollar && lo_known && hi_known && mm > nn) {
+      unsigned long long lo_v = 0, hi_v = 0;
+      bool lo_neg = false, hi_neg = false;
+      bool lo_known = lo && pform_sva_const_bound(lo, lo_v, lo_neg);
+      bool hi_known = !hi_dollar && hi && pform_sva_const_bound(hi, hi_v, hi_neg);
+      if (!invalid_dollar && ((lo_known && lo_neg)
+					      || (hi_known && hi_neg))) {
+		    yyerror(loc, "error: always range bounds must be non-negative "
+			    "(IEEE 1800-2017/2023 16.12.11).");
+		    pform_sva_destroy_property(sub);
+		    return nullptr;
+	      }
+      if (!invalid_dollar && lo_known && hi_known && lo_v > hi_v) {
 	    yyerror(loc, "error: the minimum of an always range must not "
 		    "exceed its maximum (IEEE 1800-2017/2023 16.12.11).");
 	    pform_sva_destroy_property(sub);
 	    return nullptr;
       }
+      if (lo_known && lo_v <= (unsigned long long)LONG_MAX)
+	    mm = (long)lo_v;
+      else if (lo_known)
+	    mm = LONG_MAX;
+      if (hi_known && hi_v <= (unsigned long long)LONG_MAX)
+	    nn = (long)hi_v;
+      else if (hi_known)
+	    nn = LONG_MAX;
       sva_property_t*prop = pform_sva_unprop(loc, 12, sub, mm, nn, strong);
       if (prop) {
 	    prop->always_lo = lower;

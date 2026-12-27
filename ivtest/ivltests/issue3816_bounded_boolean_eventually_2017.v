@@ -190,7 +190,7 @@ module issue3816_bounded_boolean_eventually;
 
   final begin
     if (weak_end_passes != 2 || weak_end_fails != 0 ||
-        weak_masked_passes != 0 || weak_masked_fails != 0 ||
+        weak_masked_passes != 1 || weak_masked_fails != 0 ||
         strong_end_passes != 0 || strong_end_fails != 2 ||
         kill_passes != 0 || kill_fails != 0 ||
         disabled_passes != 0 || disabled_fails != 0)
