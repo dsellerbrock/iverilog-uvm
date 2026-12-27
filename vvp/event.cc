@@ -2533,7 +2533,6 @@ void vvp_named_event_sa::deliver_(vvp_net_ptr_t port, const vvp_vector4_t&bit)
       if (first_trigger) {
             triggered_in_slot.insert(this);
             vthread_schedule_event_waiters(triggered_change_threads_);
-            vthread_schedule_event_waiters(triggered_parked_threads_);
             notify_triggered_observers();
       }
       std::vector<vvp_named_event_sa*> watchers(alias_watchers_.begin(),
@@ -2907,7 +2906,6 @@ void vvp_named_event_aa::recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,
       notify_wait_order_observers(context);
       if (first_trigger) {
             vthread_schedule_event_waiters(state->triggered_change_threads);
-            vthread_schedule_event_waiters(state->triggered_parked_threads);
       }
       run_waiting_threads_(state->threads);
       vvp_net_t*net = port.ptr();

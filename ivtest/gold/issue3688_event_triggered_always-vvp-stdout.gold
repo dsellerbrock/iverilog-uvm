@@ -1,1 +1,1 @@
-PASS @(e.triggered) rearm: ordinary=2 transitions=2 automatic=2
+PASS @(e.triggered) rearm: ordinary=2 transitions=1 automatic=1

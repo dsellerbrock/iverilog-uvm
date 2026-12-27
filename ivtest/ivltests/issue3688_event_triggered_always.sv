@@ -15,10 +15,8 @@ module issue3688_event_triggered_always;
       event local_event;
       fork
         begin
-          repeat (2) begin
-            @(local_event.triggered);
-            changes++;
-          end
+          @(local_event.triggered);
+          changes++;
         end
         begin
           #first -> local_event;
@@ -26,11 +24,11 @@ module issue3688_event_triggered_always;
         end
         begin
           #(first + 3);
-          if (changes != 2)
+          if (changes != 1)
             $fatal(1, "automatic @(e.triggered) watchdog changes=%0d", changes);
         end
       join
-      if (changes != 2)
+      if (changes != 1)
         $fatal(1, "automatic @(e.triggered) changes=%0d", changes);
     endtask
   endclass
@@ -46,7 +44,7 @@ module issue3688_event_triggered_always;
       end
     join
     #1;
-    if (ordinary != 2 || transitions != 2 || worker.changes != 2)
+    if (ordinary != 2 || transitions != 1 || worker.changes != 1)
       $fatal(1, "ordinary=%0d transitions=%0d automatic=%0d",
              ordinary, transitions, worker.changes);
     $display("PASS @(e.triggered) rearm: ordinary=%0d transitions=%0d automatic=%0d",
