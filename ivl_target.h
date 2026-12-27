@@ -2429,6 +2429,8 @@ extern unsigned ivl_scope_class_properties(ivl_scope_t net);
 extern int ivl_scope_class_property(ivl_scope_t net, unsigned ordinal,
 				    ivl_type_t*layout, const char**name, int*qual);
 extern ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net);
+/* Lexical class declaration scope, including non-concrete specializations. */
+extern ivl_scope_t ivl_type_class_decl_scope(ivl_type_t net);
 extern unsigned       ivl_scope_enumerates(ivl_scope_t net);
 extern ivl_enumtype_t ivl_scope_enumerate(ivl_scope_t net, unsigned idx);
 /* Explicit user typedef declarations owned by this lexical scope. */

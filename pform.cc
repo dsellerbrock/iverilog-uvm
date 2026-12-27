@@ -8245,7 +8245,7 @@ void pform_set_parameter(const struct vlltype&loc,
           scope->has_parameter_port_list)
 	    overridable = false;
 
-      if (pform_in_class())
+      if (pform_in_class() && !pform_in_parameter_port_list)
 	    overridable = false;
 
       Module::param_expr_t*parm = new Module::param_expr_t();

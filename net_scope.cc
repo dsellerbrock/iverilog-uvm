@@ -2095,7 +2095,7 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    }
 	    vpi_inst_arrays.push_back(arr);
       }
-      if (!class_def() && type_ != TASK && type_ != FUNC) {
+      if (type_ != TASK && type_ != FUNC) {
 	    for (map<perm_string,param_expr_t>::iterator cur = parameters.begin()
 		       ; cur != parameters.end() ; ++cur) {
 		  param_expr_t&ref = cur->second;

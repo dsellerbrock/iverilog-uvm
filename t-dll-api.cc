@@ -3014,6 +3014,15 @@ extern "C" int ivl_scope_class_property(ivl_scope_t net, unsigned ordinal,
 	   ? index : -1;
 }
 
+extern "C" ivl_scope_t ivl_type_class_decl_scope(ivl_type_t net)
+{
+      const netclass_t*type = dynamic_cast<const netclass_t*>(net);
+      if (!type || !type->class_scope())
+            return 0;
+      ivl_scope_t scope = type->class_scope()->target_scope();
+      return scope && scope->net_->class_pform() ? scope : 0;
+}
+
 extern "C" ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net)
 {
       const netclass_t*type = dynamic_cast<const netclass_t*>(net);

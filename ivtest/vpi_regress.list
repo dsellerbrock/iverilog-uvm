@@ -514,3 +514,5 @@ issue3748_class_member_decls_2017 normal,-g2017,-s,top issue3748_class_member_de
 issue3748_class_member_decls_2023 normal,-g2023,-s,top issue3748_class_member_decls.c issue3748_class_member_decls_2023.gold
 issue4048_vpi_multidim_instance_array_2017 normal,-g2017,-s,top issue4048_vpi_multidim_instance_array.c issue4048_vpi_multidim_instance_array_2017.gold
 issue4048_vpi_multidim_instance_array_2023 normal,-g2023,-s,top issue4048_vpi_multidim_instance_array.c issue4048_vpi_multidim_instance_array_2023.gold
+issue3749_class_param_typedef_2017 normal,-g2017,-s,top issue3749_class_param_typedef.c issue3749_class_param_typedef_2017.gold
+issue3749_class_param_typedef_2023 normal,-g2023,-s,top issue3749_class_param_typedef.c issue3749_class_param_typedef_2023.gold

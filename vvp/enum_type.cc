@@ -742,6 +742,24 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		}
 		return type;
 	  }
+	  case 'D': {
+		/* D<len>:<label> -- a class typespec scope. */
+		if (!isdigit((unsigned char)cp[1])) return 0;
+		char*len_end = 0;
+		size_t len = strtoul(cp + 1, &len_end, 10);
+		if (len_end == cp + 1 || *len_end != ':' ||
+		    strlen(len_end + 1) < len)
+		      return 0;
+		std::string label(len_end + 1, len);
+		cp = len_end + 1 + len;
+		vpiHandle handle = vvp_lookup_handle(label.c_str());
+		if (!handle) {
+		      missing = true;
+		      return 0;
+		}
+		if (handle->get_type_code() != vpiClassTypespec) return 0;
+		return handle;
+	  }
 	  case 'T': {
 		++cp;
 		bool signed_flag = *cp == 's';

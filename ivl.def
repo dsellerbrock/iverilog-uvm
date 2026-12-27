@@ -705,6 +705,7 @@ ivl_type_interface_modport
 ivl_type_interface_defname
 ivl_type_method_prefix
 ivl_type_class_typespec_scope
+ivl_type_class_decl_scope
 ivl_type_class_builtin
 ivl_type_queue_assoc_compat
 ivl_type_queue_max_size

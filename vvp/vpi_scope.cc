@@ -2152,17 +2152,42 @@ class __vpiTypedefTypespec : public __vpiHandle {
       }
       vpiHandle vpi_handle(int code) override
       {
+	    if (class_target_ && code == vpiTypedefAlias) return class_target_;
+	    if (class_target_ && code == vpiClassDefn)
+		  return class_target_->vpi_handle(vpiClassDefn);
 	    if (type_ == vpiInterfaceTypespec && code == vpiParent && modport_
 		&& *modport_ && !parent_)
 		  return new __vpiTypedefTypespec(type_, 0, defname_, 0, true);
 	    return __vpiHandle::vpi_handle(code);
       }
+      void set_class_target(vpiHandle target) { class_target_ = target; }
     private:
       int type_;
       const char*name_;
       const char*defname_;
       const char*modport_;
       bool parent_;
+      vpiHandle class_target_ = nullptr;
+};
+
+class class_typedef_link : public resolv_list_s {
+    public:
+      class_typedef_link(char*label, __vpiTypedefTypespec*obj)
+      : resolv_list_s(label), obj_(obj) { }
+      bool resolve(bool last) override
+      {
+	    vpiHandle target = vvp_lookup_handle(label());
+	    if (!target && !last) return false;
+	    if (!target || target->get_type_code() != vpiClassTypespec) {
+		  yyerror("invalid class typedef target");
+		  compile_errors += 1;
+		  return true;
+	    }
+	    obj_->set_class_target(target);
+	    return true;
+      }
+    private:
+      __vpiTypedefTypespec*obj_;
 };
 
 vpiHandle vpip_make_interface_typespec(const char*defname, const char*modport)
@@ -2177,8 +2202,11 @@ void compile_typedef(char*name, long type, char*defname, char*modport)
       __vpiTypedefTypespec*obj = new __vpiTypedefTypespec(
 	    static_cast<int>(type), name, defname, modport);
       vpip_attach_to_current_scope(obj);
+      if (static_cast<int>(type) == vpiClassTypespec && defname && *defname)
+	    resolv_submit(new class_typedef_link(defname, obj));
+      else
+	    delete[] defname;
       delete[] name;
-      delete[] defname;
       delete[] modport;
 }
 
@@ -4042,6 +4070,9 @@ class vpiClassDefinition : public __vpiHandle {
 	    if (code == vpiConstraint)
 		  return constraints_.empty() ? nullptr
 			: vpip_make_iterator(constraints_.size(), constraints_.data(), false);
+	    if (code == vpiParameter || code == vpiTypeParameter
+		|| code == vpiTypedef)
+		  return make_subset_iterator_(code, decl_->intern);
 	    if (code == vpiVariables || code == vpiNamedEvent || code == vpiNamedEventArray) {
 		  vector<vpiHandle> members;
 		  for (const auto&member : members_) {
