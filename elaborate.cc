@@ -34239,44 +34239,20 @@ NetProc* PEventStatement::elaborate_wait(Design*des, NetScope*scope,
 	    for (NetEvent*tev : trig_events)
 		  wait->add_event(tev);
 
-	      if (wait_set == 0 && trig_events.empty()
-		  && trig_obj_targets.empty() && trig_arr_targets.empty()
-		  && trig_handle_targets.empty()) {
-		    if (gn_system_verilog()) {
-			  if (!warned_wait_no_event_sources) {
-				cerr << get_fileline() << ": warning: wait expression has no event "
-				     << "sources; ignoring wait (compile-progress fallback, "
-				     << "further similar warnings suppressed)." << endl;
-				warned_wait_no_event_sources = true;
-			  }
-			  delete expr;
-			  return enet;
-		    }
-	    cerr << get_fileline() << ": internal error: No NexusSet"
-		 << " from wait expression." << endl;
-	    des->errors += 1;
-	    return 0;
-      }
-
-	      if (wait_set != 0 && wait_set->size() == 0
+	      if ((wait_set == 0 || wait_set->size() == 0)
 		  && trig_events.empty() && trig_obj_targets.empty()
 		  && trig_arr_targets.empty() && trig_handle_targets.empty()) {
-		    if (gn_system_verilog()) {
-			  if (!warned_wait_empty_event_set) {
-				cerr << get_fileline() << ": warning: wait expression has empty event "
-				     << "set; ignoring wait (compile-progress fallback, "
-				     << "further similar warnings suppressed)." << endl;
-				warned_wait_empty_event_set = true;
-			  }
+		    /* A call such as wait(f(0)) has no event sources, but the
+		       condition must still run once at statement entry and block
+		       forever when it is false. Wait on a local event that is
+		       never triggered so the retry loop evaluates the source
+		       condition once and then suspends. */
+		    wait->add_event(wait_event);
+		    trig_events.push_back(wait_event);
+		    if (wait_set != 0)
 			  delete wait_set;
-			  delete expr;
-			  return enet;
-	    }
-	    cerr << get_fileline() << ": internal error: Empty NexusSet"
-		 << " from wait expression." << endl;
-	    des->errors += 1;
-	    return 0;
-      }
+		    wait_set = 0;
+	      }
 
       /* Ordinary/named, virtual-interface, and dynamic object-mutation waits
          are distinct VVP waiter families. Partition the expression's sources

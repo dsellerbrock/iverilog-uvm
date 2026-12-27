@@ -2114,6 +2114,7 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 				     const char*display_roles = 0);
 
 extern vthread_t vpip_current_vthread;
+extern vthread_t vpip_lazy_callback_vthread;
 
 extern void vpip_execute_vpi_call(vthread_t thr, vpiHandle obj);
 

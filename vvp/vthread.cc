@@ -14620,7 +14620,7 @@ void vthread_run(vthread_t thr)
 			      cp = thr->pc;
 			      thr->pc += 1;
 			      if (vpip_statement_callbacks_active)
-				    vpip_run_statement_callbacks(cp);
+				    vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
                               if (stats_last_thread != thr)
                                     stats_last_opcode = 0;
@@ -14639,7 +14639,7 @@ void vthread_run(vthread_t thr)
 			}
 			thr->pc += 1;
 			if (vpip_statement_callbacks_active)
-			      vpip_run_statement_callbacks(cp);
+			      vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
                         if (stats_last_thread != thr)
                               stats_last_opcode = 0;

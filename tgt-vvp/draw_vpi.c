@@ -129,8 +129,38 @@ static int vpi_args_are_lazy_(const char*name)
 enum {
       LAZY_vpiFuncCall = 19, LAZY_vpiOperation = 39, LAZY_vpiPartSelect = 42,
       LAZY_vpiSysFuncCall = 56, LAZY_vpiCastOp = 67, LAZY_vpiBitSelect = 106,
-      LAZY_vpiIndexedPartSelect = 130
+      LAZY_vpiIndexedPartSelect = 130, LAZY_vpiMember = 742
 };
+
+/* A class or interface method call carries its receiver as the first
+   argument of the lowered user function. The method scope's first port is
+   the implicit `this' handle. */
+static int lazy_call_method_(ivl_expr_t expr)
+{
+      ivl_scope_t def = ivl_expr_type(expr) == IVL_EX_UFUNC
+	    ? ivl_expr_def(expr) : 0;
+      ivl_signal_t port;
+      const char*name;
+      if (!def || ivl_scope_type(def) != IVL_SCT_FUNCTION
+	  || ivl_scope_ports(def) == 0)
+	    return 0;
+      for (unsigned idx = 0; idx < ivl_scope_ports(def); idx += 1) {
+	    port = ivl_scope_port(def, idx);
+	    name = port ? ivl_signal_basename(port) : 0;
+	    if (name && strcmp(name, "@") == 0) return 1;
+      }
+      return 0;
+}
+
+/* The method suffix of an internal system-function lowering, such as
+   $ivl_string_method$len -> len. */
+static const char*lazy_method_suffix_(const char*name)
+{
+      const char*mark;
+      if (!name) return 0;
+      mark = strstr(name, "method$");
+      return mark ? mark + 7 : 0;
+}
 
 struct lazy_op_ {
       char code;
@@ -201,6 +231,10 @@ static char lazy_value_kind_(ivl_expr_t expr)
 	    return 'r';
 	  case IVL_VT_STRING:
 	    return 'S';
+	  case IVL_VT_CLASS:
+	  case IVL_VT_DARRAY:
+	  case IVL_VT_QUEUE:
+	    return 'o';
 	  default:
 	    return 0;
       }
@@ -465,7 +499,8 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 {
       char buf[128];
       int statement = mode == LAZY_STATEMENT;
-      if (statement && !lazy_value_kind_(expr)) return 0;
+      if (statement && !lazy_value_kind_(expr)
+	  && ivl_expr_type(expr) != IVL_EX_EVENT) return 0;
       expr = lazy_strip_pad_(expr);
       switch (ivl_expr_type(expr)) {
 	  case IVL_EX_SIGNAL: {
@@ -720,20 +755,101 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    lazy_puts_(t, rep != 1 ? "}}" : "}");
 	    return ok ? 100 : 0;
 	  }
+	  case IVL_EX_PROPERTY: {
+	    ivl_expr_t base = ivl_expr_oper2(expr);
+	    ivl_expr_t index = ivl_expr_oper1(expr);
+	    ivl_signal_t root = ivl_expr_signal(expr);
+	    const char*name = ivl_expr_name(expr);
+	    struct lazy_text_ b = {0, 0, 0};
+	    if (!name) return 0;
+	    if (base) {
+		  if (!lazy_decompile_(base, &b, mode) || !b.buf) {
+			free(b.buf);
+			return 0;
+		  }
+		  lazy_puts_(t, b.buf);
+		  free(b.buf);
+	    } else if (root) {
+		  lazy_puts_(t, ivl_signal_basename(root));
+	    } else {
+		  return 0;
+	    }
+	    lazy_puts_(t, ".");
+	    lazy_puts_(t, name);
+	    if (index) {
+		  struct lazy_text_ ix = {0, 0, 0};
+		  if (!lazy_decompile_(index, &ix, LAZY_ARGUMENT) || !ix.buf) {
+			free(ix.buf);
+			return 0;
+		  }
+		  lazy_puts_(t, "[");
+		  lazy_puts_(t, ix.buf);
+		  lazy_puts_(t, "]");
+		  free(ix.buf);
+	    }
+	    return 100;
+	  }
+	  case IVL_EX_EVENT: {
+	    ivl_event_t ev = ivl_expr_event(expr);
+	    const char*name = ev ? ivl_event_basename(ev) : 0;
+	    if (!name) return 0;
+	    lazy_puts_(t, name);
+	    return 100;
+	  }
 	  case IVL_EX_UFUNC:
 	  case IVL_EX_SFUNC: {
-	    unsigned idx;
-	    int ok = 1;
-	      /* A system function's thunk would register a second call site.
-		 Function calls also need their own operand representation. */
-	    if (statement) return 0;
-	    lazy_puts_(t, ivl_expr_type(expr) == IVL_EX_UFUNC
-		       ? ivl_scope_basename(ivl_expr_def(expr))
-		       : ivl_expr_name(expr));
-	    if (ivl_expr_parms(expr)) {
+	    unsigned idx, first = 0;
+	    int ok = 1, method = 0;
+	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
+		  ? ivl_scope_basename(ivl_expr_def(expr))
+		  : ivl_expr_name(expr);
+	    if (!name) return 0;
+	    if (ivl_expr_type(expr) == IVL_EX_SFUNC) {
+		  if (strcmp(name, "$ivl_event_method$triggered") == 0
+		      || strcmp(name, "$ivl_event_method$handle_triggered") == 0
+		      || strcmp(name, "$ivl_class_event_method$triggered") == 0) {
+			if (ivl_expr_parms(expr) < 1
+			    || !lazy_decompile_(ivl_expr_parm(expr, 0), t, mode))
+			      return 0;
+			lazy_puts_(t, ".triggered");
+			return 100;
+		  }
+		  if (strcmp(name, "$ivl_event_method$triggered_arr") == 0) {
+			struct lazy_text_ ix = {0, 0, 0};
+			if (ivl_expr_parms(expr) < 2
+			    || !lazy_decompile_(ivl_expr_parm(expr, 0), t, mode)
+			    || !lazy_decompile_(ivl_expr_parm(expr, 1), &ix,
+						LAZY_ARGUMENT)
+			    || !ix.buf) {
+			      free(ix.buf);
+			      return 0;
+			}
+			lazy_puts_(t, "[");
+			lazy_puts_(t, ix.buf);
+			lazy_puts_(t, "].triggered");
+			free(ix.buf);
+			return 100;
+		  }
+		  if (lazy_method_suffix_(name)) method = 1;
+	    } else if (lazy_call_method_(expr)) {
+		  method = 1;
+	    }
+	    if (method) {
+		  if (ivl_expr_parms(expr) < 1
+		      || !lazy_decompile_(ivl_expr_parm(expr, 0), t, mode))
+			return 0;
+		  lazy_puts_(t, ".");
+		  lazy_puts_(t, ivl_expr_type(expr) == IVL_EX_SFUNC
+			     ? lazy_method_suffix_(name) : name);
+		  first = 1;
+	    } else {
+		  lazy_puts_(t, name);
+		  first = 0;
+	    }
+	    if (method || ivl_expr_parms(expr) > 0) {
 		  lazy_puts_(t, "(");
-		  for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
-			if (idx) lazy_puts_(t, ", ");
+		  for (idx = first; ok && idx < ivl_expr_parms(expr); idx += 1) {
+			if (idx != first) lazy_puts_(t, ", ");
 			ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
 		  }
 		  lazy_puts_(t, ")");
@@ -992,12 +1108,40 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
 		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx), mode);
 	    break;
-	  case IVL_EX_UFUNC:
+	  case IVL_EX_PROPERTY: {
+	    ivl_expr_t base = ivl_expr_oper2(node);
+	    ivl_signal_t root = ivl_expr_signal(node);
+	    type = LAZY_vpiMember;
+	    if (base) {
+		  ops[nops++] = draw_lazy_expr_mode_(base, LAZY_ARGUMENT);
+	    } else if (root && ivl_signal_dimensions(root) == 0) {
+		  snprintf(buffer, sizeof buffer, "v%p_0", root);
+		  ops[nops++] = strdup(buffer);
+	    }
+	    break;
+	  }
+	  case IVL_EX_UFUNC: {
 	    type = LAZY_vpiFuncCall;
+	    if (lazy_call_method_(node)) op_type = 1;
+	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx), mode);
 	    break;
-	  case IVL_EX_SFUNC:
+	  }
+	  case IVL_EX_SFUNC: {
+	    const char*name = ivl_expr_name(node);
 	    type = LAZY_vpiSysFuncCall;
+	    if (name && (strcmp(name, "$ivl_event_method$triggered") == 0
+			|| strcmp(name, "$ivl_event_method$handle_triggered") == 0
+			|| strcmp(name, "$ivl_class_event_method$triggered") == 0
+			|| strcmp(name, "$ivl_event_method$triggered_arr") == 0)) {
+		  type = LAZY_vpiMember;
+		  break;
+	    }
+	    if (lazy_method_suffix_(name)) op_type = 1;
+	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx), mode);
 	    break;
+	  }
 	  case IVL_EX_SELECT: {
 	    ivl_expr_t src = ivl_expr_select_source(node);
 	    if (ivl_expr_explicit_cast(node)) {

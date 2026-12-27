@@ -1496,7 +1496,7 @@ static statement_callback* make_statement_callback(p_cb_data data)
 }
 
 static void execute_statement_callback_(statement_callback*callback,
-					__vpiStmtNode*statement)
+					__vpiStmtNode*statement, vthread_t thr)
 {
       if (!callback->cb_data.cb_rtn) return;
 
@@ -1522,12 +1522,15 @@ static void execute_statement_callback_(statement_callback*callback,
       }
 
       const vpi_mode_t save_mode = vpi_mode_flag;
+      vthread_t save_thread = vpip_lazy_callback_vthread;
       vpi_mode_flag = VPI_MODE_RWSYNC;
+      vpip_lazy_callback_vthread = thr;
       callback->cb_data.cb_rtn(&call_data);
+      vpip_lazy_callback_vthread = save_thread;
       vpi_mode_flag = save_mode;
 }
 
-void vpip_run_statement_callbacks(vvp_code_t code)
+void vpip_run_statement_callbacks(vvp_code_t code, vthread_t thr)
 {
       if (!vpip_statement_callbacks_active) return;
       std::unordered_map<vvp_code_t,
@@ -1540,8 +1543,8 @@ void vpip_run_statement_callbacks(vvp_code_t code)
       std::vector<statement_dispatch_s> dispatch = found->second;
       for (size_t idx = 0; idx < dispatch.size(); idx += 1)
 	    if (dispatch[idx].callback->cb_data.cb_rtn)
-		  execute_statement_callback_(dispatch[idx].callback,
-					      dispatch[idx].statement);
+		            execute_statement_callback_(dispatch[idx].callback,
+					      dispatch[idx].statement, thr);
 }
 
 vpiHandle vpi_register_cb(p_cb_data data)
