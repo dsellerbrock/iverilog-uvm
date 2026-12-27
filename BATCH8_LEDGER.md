@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **45 of 50 verified**.
+Progress: **46 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -74,6 +74,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 43 | #2672 | 12069d60b | Lower always properties over goto and nonconsecutive repetitions | verified; converted the paired -g2017/-g2023 legacy and JSON regressions `issue2672_sva_repetition_boolean_operand` (source `issue2672_sva_repetition_property_operand.sv`) from the old refusal check into runtime checks of `if (go) put[->2]`, `always put[->1]`, `nexttime put[->1]` and `reject_on(stop) put[->2]`; baseline failed iverilog with the boolean-operand sorry, after the fix focused legacy 2/2 and JSON 2/2 pass, nearby legacy 10/10 and JSON 10/10 pass including #3793 nexttime, abort-temporal and if-consequent neighbors, and the negative suite passes 153/153 after follow-up `5574ff992` retargets `sva_goto_operand_not_boolean` to nested concatenation; `ivl_target.h` unchanged; Fast Linux run `52100082160` job `161098724772` green on fix head `5574ff992` |
 | 44 | #3905 | b98cf8973 | Preserve compound expect operators in VPI property graphs | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3905_expect_graph` cover compound inline expect `intersect`, `or` with delayed operands, `first_match` and ordered source children in `vpiPropertyGraph`; baseline flattened the graph and lacked the operators; after the fix focused legacy VPI 2/2 and JSON 8/8 pass including #3904/#4534/#4550 source-graph neighbors; `ivl_target.h` unchanged; Fast Linux run `52105928496` job `161117542990` green on fix commit |
 | 45 | #3953 | 17c79e243 | Support $future_gclk in single-step properties | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3953` and `issue3953_bad` cover static single-step assert/assume/cover properties using `$future_gclk`, typed and X/Z real/integer operands, captured source and global values, attempt state across disable and assertion control, pass/fail action timing at the next strictly global clock tick with original attempt times, and rejection of free-checker, event-triggered, and non-single-step uses with `sorry` diagnostics; baseline rejected `$future_gclk` as unsupported; after the fix focused new tests legacy 4/4 and JSON 4/4 pass, nearby legacy 24/24 and JSON 34/34 pass including global clocking/past, nexttime repetition, and vacuity neighbors; `ivl_target.h` unchanged; Fast Linux run `52111583331` job `161135610857` green on fix commit `17c79e243` |
+| 46 | #3549 | e05347df5 | Support $steady_gclk and $changing_gclk in single-step properties | verified; new paired -g2017/-g2023 legacy and JSON regression `issue3549` covers static single-step `$steady_gclk` and `$changing_gclk` assertions using the shared future-sampling path and pass-action timing at the next strictly global tick; baseline rejected both functions as unsupported; after the fix focused legacy 2/2 and JSON 2/2 pass, nearby legacy 12/12 and JSON 18/18 pass including `$future_gclk`, global clocking past/strict, and postponed-history neighbors; also checked 4-state vector and real operands; `ivl_target.h` unchanged; Fast Linux run `52116623276` job `161151611757` green on fix commit `e05347df5` |
 
 ## Skipped
 
@@ -126,3 +127,4 @@ Fixes #3749
 Fixes #2672
 Fixes #3905
 Fixes #3953
+Fixes #3549
