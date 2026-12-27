@@ -21992,7 +21992,20 @@ static std::string sva_stree_graph_(const sva_stree_t*tree)
 		buf << "(M (Q " << a << "))";
 		return buf.str();
 	  }
+	  case sva_stree_t::SEQ_OR:
+	  case sva_stree_t::SEQ_AND:
+	  case sva_stree_t::SEQ_INTERSECT:
+	  case sva_stree_t::SEQ_WITHIN:
+	  case sva_stree_t::SEQ_THROUGHOUT:
+		/* #3905: preserve the compound source operator and its ordered
+		   children before the fixed-width optimizers lower the tree. */
+		return sva_tree_source_graph_(tree);
 	  case sva_stree_t::SEQ_CONCAT: {
+		/* A positive fixed delay is a source cycle-delay operator even
+		   when either side is compound; an overlapped ##0 keeps the
+		   historical flat step-chain shape. */
+		if (!tree->concat_overlap && !tree->source_graph.empty())
+		      return tree->source_graph;
 		std::string a = sva_stree_graph_(tree->a);
 		std::string b = sva_stree_graph_(tree->b);
 		if (a.empty() || b.empty())
@@ -22000,15 +22013,29 @@ static std::string sva_stree_graph_(const sva_stree_t*tree)
 		return a + ' ' + b;
 	  }
 	  default:
-		/* and/intersect/within/throughout are not flattened here. */
 		return "";
       }
 }
+
+std::string pform_sva_source_graph(const sva_property_t*prop);
 
 std::string pform_sva_property_graph(const sva_property_t*prop)
 {
       if (!prop)
 	    return "";
+      /* #3905: a compound sequence/property source graph must survive
+	 the fixed-width optimizers and NFA lowering, including their
+	 source operators, ordered children and delay bounds. */
+      std::string src = pform_sva_source_graph(prop);
+      if (!src.empty()
+	  && (src.find("(O ") != std::string::npos
+	      || src.find("(A ") != std::string::npos
+	      || src.find("(I ") != std::string::npos
+	      || src.find("(W ") != std::string::npos
+	      || src.find("(H ") != std::string::npos
+	      || src.find("(C ") != std::string::npos
+	      || src.find("(P ") != std::string::npos))
+	    return src;
       if (prop->seq && !prop->seq->empty())
 	    return sva_chain_graph_(*prop->seq);
       if (prop->ante_tree)

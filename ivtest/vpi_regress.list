@@ -516,3 +516,5 @@ issue4048_vpi_multidim_instance_array_2017 normal,-g2017,-s,top issue4048_vpi_mu
 issue4048_vpi_multidim_instance_array_2023 normal,-g2023,-s,top issue4048_vpi_multidim_instance_array.c issue4048_vpi_multidim_instance_array_2023.gold
 issue3749_class_param_typedef_2017 normal,-g2017,-s,top issue3749_class_param_typedef.c issue3749_class_param_typedef_2017.gold
 issue3749_class_param_typedef_2023 normal,-g2023,-s,top issue3749_class_param_typedef.c issue3749_class_param_typedef_2023.gold
+issue3905_expect_graph_2017 normal,-g2017,-s,issue3905_expect_graph issue3905_expect_graph.c issue3905_expect_graph_2017.gold
+issue3905_expect_graph_2023 normal,-g2023,-s,issue3905_expect_graph issue3905_expect_graph.c issue3905_expect_graph_2023.gold

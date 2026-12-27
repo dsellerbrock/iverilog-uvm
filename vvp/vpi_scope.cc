@@ -5168,19 +5168,46 @@ class __vpiAssertion;
 class __vpiPropNode : public __vpiHandle {
     public:
       __vpiPropNode(int optype, long lo, long hi)
-	: optype_(optype), lo_(lo), hi_(hi) { }
+	: optype_(optype), lo_(lo), hi_(hi), value_(0), bound_(false),
+	  unbounded_(false), strong_(false) { }
+      __vpiPropNode(long value, bool unbounded)
+	: optype_(vpiUndefined), lo_(value), hi_(value), value_(value),
+	  bound_(true), unbounded_(unbounded), strong_(false) { }
 
-      int get_type_code(void) const override { return vpiOperation; }
+      int get_type_code(void) const override
+      {
+	    return bound_ ? vpiConstant : vpiOperation;
+      }
       int vpi_get(int code) override
       {
+	    if (bound_) {
+		  if (code == vpiConstType)
+			return unbounded_ ? vpiUnboundedConst : vpiDecConst;
+		  return vpiUndefined;
+	    }
 	    if (code == vpiOpType) return optype_;
 	    if (code == vpiRepeatLo) return lo_;
 	    if (code == vpiRepeatHi) return hi_;
+	    if (code == vpiOpStrong) return strong_ ? 1 : 0;
 	    return vpiUndefined;
+      }
+      void vpi_get_value(p_vpi_value value) override
+      {
+	    if (!bound_ || unbounded_) return;
+	    value->format = vpiIntVal;
+	    value->value.integer = (PLI_INT32)value_;
       }
       char* vpi_get_str(int code) override
       {
-	    if (code != 54 /* vpiDecompile */ || text_.empty()) return 0;
+	    if (code != 54 /* vpiDecompile */) return 0;
+	    if (bound_) {
+		  std::string shown = unbounded_ ? "$"
+					 : std::to_string(value_);
+		  char*rbuf = (char*)need_result_buf(shown.size()+1, RBUF_STR);
+		  strcpy(rbuf, shown.c_str());
+		  return rbuf;
+	    }
+	    if (text_.empty()) return 0;
 	    char*rbuf = (char*)need_result_buf(text_.size()+1, RBUF_STR);
 	    strcpy(rbuf, text_.c_str());
 	    return rbuf;
@@ -5197,11 +5224,16 @@ class __vpiPropNode : public __vpiHandle {
 
       void add_kid(__vpiPropNode*node) { kids_.push_back(node); }
       void set_text(const std::string&t) { text_ = t; }
+      void set_strong(bool strong) { strong_ = strong; }
 
     private:
       std::vector<__vpiPropNode*>kids_;
       int optype_;
       long lo_, hi_;
+      long value_;
+      bool bound_;
+      bool unbounded_;
+      bool strong_;
       std::string text_;
 };
 
@@ -5244,6 +5276,25 @@ static bool vpip_g_str_(const char*&p, std::string&out)
       return true;
 }
 
+static bool vpip_g_try_int_(const char*&p, long&out)
+{
+      const char*save = p;
+      if (!vpip_g_space_(p)
+	  || !(*p == '-' || (*p >= '0' && *p <= '9'))) {
+	    p = save;
+	    return false;
+      }
+      char*end = 0;
+      long v = strtol(p, &end, 10);
+      if (end == p) {
+	    p = save;
+	    return false;
+      }
+      out = v;
+      p = end;
+      return true;
+}
+
 static __vpiPropNode* vpip_g_node_(const char*&p)
 {
       if (!vpip_g_space_(p) || *p != '(') return 0;
@@ -5260,6 +5311,112 @@ static __vpiPropNode* vpip_g_node_(const char*&p)
 	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
 	    __vpiPropNode*node = new __vpiPropNode(vpiUndefined, dlo, dhi);
 	    node->set_text(text);
+	    return node;
+      }
+      if (*p == 'L') {
+	    p += 1;
+	    std::string text;
+	    if (!vpip_g_str_(p, text)) return 0;
+	    if (!vpip_g_space_(p) || *p++ != ')') return 0;
+	    __vpiPropNode*node = new __vpiPropNode(vpiUndefined, 0, 0);
+	    node->set_text(text);
+	    return node;
+      }
+      if (*p == 'U' || *p == 'B') {
+	    bool unary = *p == 'U';
+	    p += 1;
+	    long lo = 0, hi = 0;
+	    if (!vpip_g_int_(p, lo)) return 0;
+	    hi = lo;
+	    bool has_hi = vpip_g_try_int_(p, hi);
+	    __vpiPropNode*l = vpip_g_node_(p);
+	    __vpiPropNode*r = unary ? 0 : vpip_g_node_(p);
+	    if (!l || (!unary && !r)) {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    if (!vpip_g_space_(p) || *p++ != ')') {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    __vpiPropNode*node = new __vpiPropNode(unary ? vpiUnaryCycleDelayOp
+								   : vpiCycleDelayOp, lo, hi);
+	    node->add_kid(l);
+	    if (r) node->add_kid(r);
+	    node->add_kid(new __vpiPropNode(lo, lo == -1));
+	    if (has_hi)
+		  node->add_kid(new __vpiPropNode(hi, hi == -1));
+	    return node;
+      }
+      if (*p == 'C' || *p == 'O' || *p == 'A' || *p == 'I' || *p == 'W') {
+	    char tag = *p++;
+	    long overlap = 0;
+	    if (tag == 'C' && !vpip_g_int_(p, overlap)) return 0;
+	    __vpiPropNode*l = vpip_g_node_(p);
+	    __vpiPropNode*r = vpip_g_node_(p);
+	    if (!l || !r) {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    if (!vpip_g_space_(p) || *p++ != ')') {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    int op = tag == 'O' ? vpiCompOrOp
+		   : tag == 'A' ? vpiCompAndOp
+		   : tag == 'I' ? vpiIntersectOp
+		   : tag == 'W' ? vpiWithinOp
+		   : (overlap ? vpiNonOverlapFollowedByOp
+			      : vpiOverlapFollowedByOp);
+	    __vpiPropNode*node = new __vpiPropNode(op, 0, 0);
+	    node->add_kid(l);
+	    node->add_kid(r);
+	    return node;
+      }
+      if (*p == 'H') {
+	    p += 1;
+	    std::string text;
+	    if (!vpip_g_str_(p, text)) return 0;
+	    __vpiPropNode*item = vpip_g_node_(p);
+	    if (!item) return 0;
+	    if (!vpip_g_space_(p) || *p++ != ')') {
+		  delete item;
+		  return 0;
+	    }
+	    __vpiPropNode*node = new __vpiPropNode(vpiThroughoutOp, 0, 0);
+	    __vpiPropNode*guard = new __vpiPropNode(vpiUndefined, 0, 0);
+	    guard->set_text(text);
+	    node->add_kid(guard);
+	    node->add_kid(item);
+	    return node;
+      }
+      if (*p == 'P' || *p == 'E') {
+	    bool unary = *p == 'E';
+	    p += 1;
+	    long optype = vpiEventuallyOp;
+	    if (!unary && !vpip_g_int_(p, optype)) return 0;
+	    long strong = 0;
+	    vpip_g_try_int_(p, strong);
+	    __vpiPropNode*l = vpip_g_node_(p);
+	    __vpiPropNode*r = unary ? 0 : vpip_g_node_(p);
+	    if (!l || (!unary && !r)) {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    if (!vpip_g_space_(p) || *p++ != ')') {
+		  delete l;
+		  delete r;
+		  return 0;
+	    }
+	    __vpiPropNode*node = new __vpiPropNode((int)optype, 0, 0);
+	    node->set_strong(strong != 0);
+	    node->add_kid(l);
+	    if (r) node->add_kid(r);
 	    return node;
       }
       if (*p != 'R' && *p != 'M') return 0;

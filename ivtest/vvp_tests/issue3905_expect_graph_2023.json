@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue3905_expect_graph.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue3905_expect_graph"
+  ],
+  "vpi-modules": [
+    "issue3905_expect_graph_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue3905_expect_graph.c"
+  ],
+  "output-contains": [
+    "PASSED",
+    "ISSUE3905 PASSED"
+  ],
+  "output-not-contains": [
+    "FAIL"
+  ]
+}
