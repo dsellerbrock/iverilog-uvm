@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **41 of 50 verified**.
+Progress: **42 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -70,6 +70,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 40 | #3860 | f04ede060 | Expose member, event and call expressions used as wait conditions | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3860_vpi_wait_condition_member_call` cover class and virtual-interface member names, decompile text, parent/prefix handles and live values across handle rebind; named-event `.triggered` before and after triggering; function-call and method-call decompile/name/operands with the method receiver excluded; metadata inspection without predicate calls versus explicit `vpi_get_value` side effects; no-source `wait(pred(0))` metadata and blocking; and two simultaneous automatic activations read from a `cbStmt` callback with distinct values; baseline returned null `vpiCondition` for member, event and call forms and ignored the no-source wait; after the fix full VPI 423/423 non-fst tests pass (4 fst builds require local zlib headers absent here), focused JSON 10/10 pass including #3044/#3858/#3859/#4427 wait neighbors, and follow-up `f04ede060` preserves non-wait while/repeat/clocking-event assignment metadata (`issue3872`, `issue3892`, `issue4548`, `issue4579`, `br_ml20191013`, `pr1693971` all pass); `ivl_target.h` unchanged; Fast Linux run `52082406347` job `161042033793` green on fix head `f04ede060` (commit `d6744d023` plus follow-up `f04ede060`) |
 
 | 41 | #3555 | 5241a9f21 | Support parameter-valued delays and sequence repetition in standalone cover | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3555_parameter_sequence_cover` cover a named sequence with `$` upper bound, a finite named range, and an inline module-parameter `[*L:$]` repetition with parameter-valued delays and pass actions; baseline emitted the parameter-delay sorry and dropped the assertion; after the fix focused legacy 13/13 and JSON 4/4 pass including parameter-repeat neighbors; `ivl_target.h` unchanged; Fast Linux run `52089324679` job `161064114956` green on fix commit `5241a9f21` |
+| 42 | #3749 | 654cc6353 | Expose class parameter and typedef declarations through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3749_class_param_typedef` cover value and type parameters on the lexical class definition and concrete specializations, body parameter/localparam flags and defaults, exact source typedef names and kinds, class typedef alias targets to part 1 class definitions, and two specializations with distinct overrides; baseline returned empty definition parameter/type-parameter/typedef iterators; after the fix focused legacy VPI 16/16 and JSON 24/24 pass including #1289/#1290/#1294/#1295/#3745-#3750/#4426/#4427 class neighbors; `ivl_target.h` changed for the class declaration scope accessor and `ci/check-def-exports.py` passes with the `ivl.def` export; Fast Linux run `52095342403` job `161083515830` green on fix commit `654cc6353` |
 
 ## Skipped
 
@@ -118,3 +119,4 @@ Fixes #3898
 Fixes #3899
 Fixes #3860
 Fixes #3555
+Fixes #3749
