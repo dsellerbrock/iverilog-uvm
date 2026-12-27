@@ -4534,9 +4534,15 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
       NetNet*sig = 0;
       bool sig_predeclared = false;
       if (set_data_type_ && port_.empty() && net_.empty() && unpacked_.empty()) {
-	    if (ivl_type_t placeholder_type =
+	    ivl_type_t placeholder_type =
 			resolve_class_handle_placeholder_type_weak_(des, scope,
-							    set_data_type_.get())) {
+							    set_data_type_.get());
+	    /* A typedef can hide a fixed array wrapper (`typedef C A[2]`).
+	       That resolves to a netuarray_t, which needs the unpacked
+	       dimensions extracted into the NetNet below, not a scalar
+	       predeclared signal. */
+	    if (placeholder_type
+		&& !dynamic_cast<const netuarray_t*>(placeholder_type)) {
 		  sig = new NetNet(scope, name_, wtype, placeholder_type);
 		  sig->set_line(*this);
 		  sig->port_type(port_type_);
@@ -4697,9 +4703,11 @@ NetNet* PWire::elaborate_sig(Design*des, NetScope*scope)
       }
 
       if (!sig_predeclared && set_data_type_ && packed_dimensions.empty() && unpacked_.empty()) {
-	    if (ivl_type_t placeholder_type =
+	    ivl_type_t placeholder_type =
 			resolve_class_handle_placeholder_type_weak_(des, scope,
-							    set_data_type_.get())) {
+							    set_data_type_.get());
+	    if (placeholder_type
+		&& !dynamic_cast<const netuarray_t*>(placeholder_type)) {
 		  if (debug_elaborate) {
 			cerr << get_fileline() << ": PWire::elaborate_sig: "
 			     << "predeclare class-handle signal " << name_

@@ -37140,6 +37140,27 @@ NetProc* PReturn::elaborate(Design*des, NetScope*scope) const
 
       NetNet*res = const_cast<NetNet*>(target->func_def()->return_sig());
       ivl_assert(*this, res);
+
+	/* An unpacked-array return has no scalar %ret representation the
+	   same way a vector return does. Lower `return arr_expr;` as an
+	   ordinary whole-array assignment to the return signal so the
+	   standard array-copy path fills it before the function exits. */
+      if (res->unpacked_dimensions() > 0) {
+	    PAssign assign(new PEIdent(res->name(), UINT_MAX), expr_,
+			   false, false, false);
+	    assign.set_line(*this);
+	    NetProc*store = assign.elaborate(des, scope);
+	    if (!store) return 0;
+	    NetBlock*proc = new NetBlock(NetBlock::SEQU, 0);
+	    proc->set_line(*this);
+	    proc->append(store);
+	    NetDisable*disa = new NetDisable(target, true);
+	    disa->set_line(*this);
+	    proc->append(add_return_block_samples_(des, scope, target, *this,
+						   disa));
+	    return proc;
+      }
+
       NetAssign_*lv = new NetAssign_(res);
 
       NetExpr*val = elaborate_return_enum_literal_fallback_(des, scope, res->net_type(), expr_);

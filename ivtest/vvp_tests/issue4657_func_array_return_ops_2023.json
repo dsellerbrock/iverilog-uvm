@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4657_func_array_return_ops.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4657_func_array_return_ops"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

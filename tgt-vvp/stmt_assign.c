@@ -303,8 +303,6 @@ static void get_vec_from_lval_slice(ivl_lval_t lval, struct vec_slice_info*slice
 
       } else if (ivl_signal_dimensions(sig) > 0 && word_ix == 0) {
 
-	    assert(!signal_is_return_value(sig)); // NOT IMPLEMENTED
-
 	    slice->type = SLICE_MEMORY_WORD_STATIC;
 	    slice->u_.memory_word_static.use_word = use_word;
 	    slice->u_.memory_word_static.part_off = part_off;
@@ -354,7 +352,6 @@ static void get_vec_from_lval_slice(ivl_lval_t lval, struct vec_slice_info*slice
 
       } else if (ivl_signal_dimensions(sig) > 0 && word_ix != 0) {
 
-	    assert(!signal_is_return_value(sig)); // NOT IMPLEMENTED
 	    slice->type = SLICE_MEMORY_WORD_DYNAMIC;
 
 	    slice->u_.memory_word_dynamic.word_idx_reg = allocate_word();
@@ -513,7 +510,7 @@ static void put_vec_to_lval_slice(ivl_lval_t lval, struct vec_slice_info*slice,
 	/* Special Case: If the l-value signal is named after its scope,
 	   and the scope is a function, then this is an assign to a return
 	   value and should be handled differently. */
-      if (signal_is_return_value(sig)) {
+      if (signal_is_return_value(sig) && ivl_signal_dimensions(sig) == 0) {
 	    put_vec_to_ret_slice(sig, slice, wid);
 	    return;
       }
@@ -3183,7 +3180,9 @@ static int show_stmt_assign_sig_string(ivl_statement_t net)
 
       assert(ivl_stmt_lvals(net) == 1);
       if (ivl_stmt_opcode(net) != 0) {
-	    if (part && aidx && !signal_is_return_value(var)) {
+	    if (part && aidx
+	        && (!signal_is_return_value(var)
+	            || ivl_signal_dimensions(var) > 0)) {
 		  int word_index = allocate_word();
 		  int word_flag = allocate_flag();
 		  int character_index = allocate_word();
