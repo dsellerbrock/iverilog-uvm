@@ -11191,8 +11191,18 @@ static bool z3_draw_real_product_key_(Z3_context ctx, uint64_t first_key,
 	    Z3_mk_unsigned_int64(ctx, upper_bits, bv64), fp);
       Z3_ast lower_real = Z3_mk_fpa_to_real(ctx, lower_fp);
       Z3_ast upper_real = Z3_mk_fpa_to_real(ctx, upper_fp);
-      Z3_ast fraction = Z3_mk_real_int64(ctx, (int64_t)sample,
-	    (int64_t)(UINT64_C(1) << 53));
+      char numerator_text[32];
+      char denominator_text[32];
+      snprintf(numerator_text, sizeof(numerator_text), "%llu",
+	    (unsigned long long)sample);
+      snprintf(denominator_text, sizeof(denominator_text), "%llu",
+	    (unsigned long long)(UINT64_C(1) << 53));
+      Z3_sort real_sort = Z3_mk_real_sort(ctx);
+      Z3_ast numerator_real = Z3_mk_numeral(ctx, numerator_text,
+	    real_sort);
+      Z3_ast denominator_real = Z3_mk_numeral(ctx, denominator_text,
+	    real_sort);
+      Z3_ast fraction = Z3_mk_div(ctx, numerator_real, denominator_real);
       Z3_ast difference_args[2] = {upper_real, lower_real};
       Z3_ast difference = Z3_mk_sub(ctx, 2, difference_args);
       Z3_ast product_args[2] = {difference, fraction};
