@@ -152,19 +152,8 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       /* Keep the literal value for the lowerings that still read the
 	 resolved window, and the expression for the instance-time evaluator. */
       long mm = -1, nn = -1;
-      bool lo_known = false, hi_known = false;
-      if (PENumber*m = dynamic_cast<PENumber*>(lo)) {
-	    mm = m->value().as_long();
-	    lo_known = true;
-      } else if (lo)
-	    lo_known = pform_sva_const_long(lo, mm);
-      if (!hi_dollar) {
-	    if (PENumber*n = dynamic_cast<PENumber*>(hi)) {
-		  nn = n->value().as_long();
-		  hi_known = true;
-	    } else if (hi)
-		  hi_known = pform_sva_const_long(hi, nn);
-      }
+      bool lo_known = lo && pform_sva_const_bound(lo, mm);
+      bool hi_known = !hi_dollar && hi && pform_sva_const_bound(hi, nn);
       if (!invalid_dollar && ((lo_known && mm < 0)
 			      || (hi_known && nn < 0))) {
 	    yyerror(loc, "error: always range bounds must be non-negative "

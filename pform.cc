@@ -12442,8 +12442,9 @@ void pform_sva_sorry(const struct vlltype&loc, const char*what)
 }
 
 static bool pform_sva_const_long_(PExpr*expr, long&value,
-				  std::set<const PExpr*>&visiting,
-				  LexicalScope*lookup_scope);
+					  std::set<const PExpr*>&visiting,
+					  LexicalScope*lookup_scope,
+					  bool quiet_wide = false);
 
 /* A repetition bound that reaches an overridable module parameter cannot be
    structurally expanded while the module is parsed: the value in the parse
@@ -12743,17 +12744,43 @@ static bool pform_sva_ident_base_is_constant_(const PEIdent*id)
       return false;
 }
 
+static bool pform_sva_const_number_long_(const verinum&num, long&value,
+					 bool quiet_wide)
+{
+      if (!num.is_defined())
+	    return false;
+      if (!quiet_wide) {
+	    value = num.as_long();
+	    return true;
+      }
+      /* Bounds validation must not turn a wide positive constant into a
+	 truncation warning or a negative value.  Report only values that
+	 fit the signed long range; a signed negative value stays negative. */
+      if (num.len() > 0 && num.has_sign() && num.get(num.len()-1) == verinum::V1) {
+	    value = -1;
+	    return true;
+      }
+      const unsigned limit = 8 * sizeof(long) - 1;
+      for (unsigned idx = limit; idx < num.len(); idx += 1)
+	    if (num.get(idx) == verinum::V1)
+		  return false;
+      value = static_cast<long>(num.as_ulong64());
+      return true;
+}
+
 static bool pform_sva_const_long_(PExpr*expr, long&value,
 				  std::set<const PExpr*>&visiting,
-				  LexicalScope*lookup_scope)
+				  LexicalScope*lookup_scope,
+				  bool quiet_wide)
 {
       if (!expr || expr->is_clocking_value_ref() || visiting.count(expr))
 	    return false;
       visiting.insert(expr);
       if (PENumber*num = dynamic_cast<PENumber*>(expr)) {
-	    value = num->value().as_long();
+	    bool ok = pform_sva_const_number_long_(num->value(), value,
+						    quiet_wide);
 	    visiting.erase(expr);
-	    return true;
+	    return ok;
       }
       if (PEIdent*id = dynamic_cast<PEIdent*>(expr)) {
 	    if (id->path().sva_lookup_scope) lookup_scope = id->path().sva_lookup_scope;
@@ -12763,7 +12790,8 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
 			std::unique_ptr<NetExpr> folded(
 			      elab_and_eval(sva_checker_design_, scope, id, -1, true));
 			if (const auto*number = dynamic_cast<const NetEConst*>(folded.get()))
-			      ok = number->value().is_defined() && eval_as_long(value, number);
+			      ok = pform_sva_const_number_long_(number->value(),
+									value, quiet_wide);
 		  }
 		  visiting.erase(expr);
 		  return ok;
@@ -12787,7 +12815,7 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
 			if (!parm || parm->type_flag || !parm->expr) return false;
 			if (members.empty())
 			      return pform_sva_const_long_(parm->expr, value,
-						   visiting, parm_scope);
+						   visiting, parm_scope, quiet_wide);
 			/* A selected overridable parameter cannot be frozen at its
 			   declaration default.  The same holds for a localparam whose
 			   assignment pattern depends on an overridable parameter. */
@@ -12879,7 +12907,7 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
       if (PEUnary*un = dynamic_cast<PEUnary*>(expr)) {
 	    long a = 0;
 	    bool ok = pform_sva_const_long_(un->get_expr(), a, visiting,
-					 lookup_scope);
+						 lookup_scope, quiet_wide);
 	    if (ok) switch (un->get_op()) {
 		case '+': value = a; break;
 		case '-': value = -a; break;
@@ -12893,9 +12921,9 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
       if (PEBinary*bin = dynamic_cast<PEBinary*>(expr)) {
 	    long a = 0, b = 0;
 	    bool ok = pform_sva_const_long_(bin->get_left(), a, visiting,
-					 lookup_scope)
+						 lookup_scope, quiet_wide)
 		   && pform_sva_const_long_(bin->get_right(), b, visiting,
-						lookup_scope);
+							lookup_scope, quiet_wide);
 	    if (ok) switch (bin->get_op()) {
 		case '+': value = a + b; break;
 		case '-': value = a - b; break;
@@ -12956,11 +12984,12 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
       if (PETernary*ter = dynamic_cast<PETernary*>(expr)) {
 	    long cond = 0;
 	    bool ok = pform_sva_const_long_(ter->get_cond(), cond, visiting,
-					 lookup_scope);
+						 lookup_scope, quiet_wide);
 	    if (ok)
 		  ok = pform_sva_const_long_(cond ? ter->get_true()
-					     : ter->get_false(),
-					     value, visiting, lookup_scope);
+						     : ter->get_false(),
+						     value, visiting, lookup_scope,
+						     quiet_wide);
 	    visiting.erase(expr);
 	    return ok;
       }
@@ -12981,7 +13010,8 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
 	    }
 	    long a = 0;
 	    bool ok = width && pform_sva_const_long_(cast->cast_base(), a,
-						      visiting, lookup_scope);
+							      visiting, lookup_scope,
+							      quiet_wide);
 	    if (ok) {
 		  uint64_t bits = (uint64_t)a;
 		  if (width < 64) {
@@ -13002,7 +13032,15 @@ static bool pform_sva_const_long_(PExpr*expr, long&value,
 bool pform_sva_const_long(PExpr*expr, long&value)
 {
       std::set<const PExpr*> visiting;
-      return pform_sva_const_long_(expr, value, visiting, lexical_scope);
+      return pform_sva_const_long_(expr, value, visiting, lexical_scope,
+				   false);
+}
+
+bool pform_sva_const_bound(PExpr*expr, long&value)
+{
+      std::set<const PExpr*> visiting;
+      return pform_sva_const_long_(expr, value, visiting, lexical_scope,
+				   true);
 }
 
 bool pform_sva_deferred_genvar(PExpr*expr, perm_string&name)
