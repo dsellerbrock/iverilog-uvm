@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **37 of 50 verified**.
+Progress: **38 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -65,6 +65,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 37 | #4365 | e57908ad9 | Sample real products in solve-before stages | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4365_real_product_solve_before` cover three solve-before ranks (`solve select_upper before a; solve a before selected;`), 128 fixed-seed draws exercising both branches with product membership, chosen half, and selected checked on every draw (`upper=63 lower=65`), conflicting inline bound rollback checked with `$realtobits`, an explicit empty-preimage staged failure, and the distinct 2017 rand-real compile error; baseline current head failed the reducer with `no feasible binary64 value satisfies the finite real solve-before interval`; after the fix focused solve-before/real-product legacy 27/27 and JSON 29/29 pass including #4364/#3538/#3539/#3204/#2563 solve-before and dist neighbors; `ivl_target.h` unchanged; Fast Linux run `52066270460` job `160990473228` green on fix commit `e57908ad9` |
 
+| 38 | #3898 | da658a634 | Reevaluate call-bearing procedural RHS expressions once per change | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3898_proc_cont_rhs_call` cover singleton force, unequal-width concatenated force, and procedural assign/deassign with `b + f(c)`; baseline failed call counts (no call on isolated `b` change and two extra calls on `c` change); after the fix the full RHS and call run once on activation and once per isolated operand change while any destination link remains, and stop on release or deassign; focused force/solve neighbors legacy 20/20 and JSON 10/10 pass including #3493/#3494/#3649/#3896/#3897/#4288; `ivl_target.h` unchanged; Fast Linux run `52071759966` job `161007984770` green on fix commit `da658a634` |
+
 ## Skipped
 
 None yet.
@@ -108,3 +110,4 @@ Fixes #4193
 Fixes #3897
 Fixes #4364
 Fixes #4365
+Fixes #3898
