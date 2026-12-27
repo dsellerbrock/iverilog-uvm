@@ -32288,6 +32288,12 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    sva_tree_delete_(right, true);
 	    return nullptr;
       }
+      bool right_empty = false;
+      {
+	    sva_nfa_t probe;
+	    if (pform_sva_nfa_build_from_tree(probe, right))
+		  right_empty = probe.empty_matches != 0;
+      }
       if (left->kind == sva_stree_t::LEAF && left->chain
 	  && sva_chain_local_assignment_count_(left->chain) == 1
 	  && !sva_chain_has_match_calls_(left->chain)) {
@@ -32339,6 +32345,40 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    out->a = left;
 	    out->b = wrapper;
 	    out->concat_overlap = false;
+	      /* seq ##n empty ends after n-1 clocks (16.9.2.1); keep that
+		 endpoint because the ##0 wrapper drops an empty suffix. */
+	    if (right_empty) {
+		  sva_stree_t*empty_alt = nullptr;
+		  if (cycles == 1) {
+			empty_alt = sva_tree_clone_(loc, left);
+		  } else {
+			sva_stree_t*cl = sva_tree_clone_(loc, left);
+			sva_seq_step_t ew;
+			ew.delay_lo = cycles - 2;
+			ew.delay_hi = cycles - 2;
+			ew.expr = new PENumber(new verinum(verinum::V1, 1));
+			FILE_NAME(ew.expr, loc);
+			sva_stree_t*wleaf = new sva_stree_t;
+			wleaf->chain = new std::vector<sva_seq_step_t>;
+			wleaf->chain->push_back(ew);
+			if (cl) {
+			      empty_alt = new sva_stree_t;
+			      empty_alt->kind = sva_stree_t::SEQ_CONCAT;
+			      empty_alt->a = cl;
+			      empty_alt->b = wleaf;
+			      empty_alt->concat_overlap = false;
+			} else {
+			      delete wleaf;
+			}
+		  }
+		  if (empty_alt) {
+			sva_stree_t*joined = new sva_stree_t;
+			joined->kind = sva_stree_t::SEQ_OR;
+			joined->a = out;
+			joined->b = empty_alt;
+			out = joined;
+		  }
+	    }
       }
       sva_property_t*p = new sva_property_t;
       p->tree = out;
@@ -32375,6 +32415,18 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 	  || prefix->disable_iff_expr || suffix->disable_iff_expr) {
 	    cerr << loc << ": sorry: a clock or disable condition on a composite "
 		 << "sequence operand of `##' is not supported yet." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (pform_sva_overridable_bound(lo_expr)
+	  || (!unbounded && pform_sva_overridable_bound(hi_expr))) {
+	    cerr << loc << ": sorry: an instance-dependent cycle-delay range "
+		 << "after a composite sequence is not supported yet; the "
+		 << "assertion is dropped." << endl;
 	    error_count += 1;
 	    delete lo_expr;
 	    delete hi_expr;
@@ -32419,6 +32471,12 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 	    sva_tree_delete_(left, true);
 	    sva_tree_delete_(right, true);
 	    return nullptr;
+      }
+      bool right_empty = false;
+      {
+	    sva_nfa_t probe;
+	    if (pform_sva_nfa_build_from_tree(probe, right))
+		  right_empty = probe.empty_matches != 0;
       }
       if (left->kind == sva_stree_t::LEAF && left->chain
 	  && sva_chain_local_assignment_count_(left->chain) == 1
@@ -32479,6 +32537,49 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 	    out->concat_overlap = overlap;
 	    return out;
       };
+      /* IEEE 1800-2017/2023 16.9.2.1: seq ##n empty ends after n-1
+	 ticks.  The positive-delay wrapper below composes wait(lo-1) with
+	 the suffix through ##0, where an empty suffix is not a match, so
+	 preserve the empty-suffix endpoint range as its own alternative. */
+      auto make_empty_delay = [&](long low, long high, bool unb,
+				  const sva_stree_t*source) -> sva_stree_t* {
+	    sva_stree_t*alt = nullptr;
+	    if (low <= 1) {
+		  alt = sva_tree_clone_(loc, source);
+		  if (!alt) return nullptr;
+	    }
+	    bool has_wait = unb || high >= (low <= 1 ? 2 : low);
+	    if (has_wait) {
+		  long wlo = low <= 1 ? 0 : low - 2;
+		  long whi = unb ? -1 : high - 2;
+		  sva_stree_t*cl = sva_tree_clone_(loc, source);
+		  if (!cl) {
+			sva_tree_delete_(alt, true);
+			return nullptr;
+		  }
+		  sva_stree_t*wbranch = make_concat(cl, make_wait(wlo, whi), false);
+		  if (!alt) {
+			alt = wbranch;
+		  } else {
+			sva_stree_t*joined = new sva_stree_t;
+			joined->kind = sva_stree_t::SEQ_OR;
+			joined->a = alt;
+			joined->b = wbranch;
+			alt = joined;
+		  }
+	    }
+	    return alt;
+      };
+      auto add_empty_alt = [&](sva_stree_t*base,
+			       sva_stree_t*empty_alt) -> sva_stree_t* {
+	    if (!empty_alt) return base;
+	    if (!base) return empty_alt;
+	    sva_stree_t*joined = new sva_stree_t;
+	    joined->kind = sva_stree_t::SEQ_OR;
+	    joined->a = base;
+	    joined->b = empty_alt;
+	    return joined;
+      };
       sva_stree_t*result = nullptr;
       if (has_zero && !has_positive) {
 	    result = make_concat(left, right, true);
@@ -32487,11 +32588,22 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
       } else if (!has_zero) {
 	    long wait_lo = lo - 1;
 	    long wait_hi = unbounded ? -1 : hi - 1;
+	    sva_stree_t*empty_alt = nullptr;
+	    if (right_empty) {
+		  empty_alt = make_empty_delay(lo, unbounded ? -1 : hi,
+					       unbounded, left);
+		  if (!empty_alt) {
+			sva_tree_delete_(left, true);
+			sva_tree_delete_(right, true);
+			return nullptr;
+		  }
+	    }
 	    sva_stree_t*wrapper = make_concat(make_wait(wait_lo, wait_hi),
 					      right, true);
 	    right = nullptr;
 	    result = make_concat(left, wrapper, false);
 	    left = nullptr;
+	    result = add_empty_alt(result, empty_alt);
       } else {
 	    sva_stree_t*left_pos = sva_tree_clone_(loc, left);
 	    sva_stree_t*right_pos = sva_tree_clone_(loc, right);
@@ -32501,6 +32613,18 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 		  sva_tree_delete_(left, true);
 		  sva_tree_delete_(right, true);
 		  return nullptr;
+	    }
+	    sva_stree_t*empty_alt = nullptr;
+	    if (right_empty) {
+		  empty_alt = make_empty_delay(1, unbounded ? -1 : hi,
+					       unbounded, left);
+		  if (!empty_alt) {
+			sva_tree_delete_(left_pos, true);
+			sva_tree_delete_(right_pos, true);
+			sva_tree_delete_(left, true);
+			sva_tree_delete_(right, true);
+			return nullptr;
+		  }
 	    }
 	    sva_stree_t*zero = make_concat(left, right, true);
 	    left = nullptr;
@@ -32513,6 +32637,7 @@ sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
 	    result->kind = sva_stree_t::SEQ_OR;
 	    result->a = zero;
 	    result->b = pos;
+	    result = add_empty_alt(result, empty_alt);
       }
       sva_property_t*p = new sva_property_t;
       p->tree = result;
