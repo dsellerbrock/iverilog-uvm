@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **32 of 50 verified**.
+Progress: **33 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -55,6 +55,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 32 | #4657 | 870a66ad2 | Handle operations on function array return values | verified; fixed reads, compound writes, post-increment, dynamic-index and part-select updates of unpacked-array function return elements, local-array `return x;`, and class-array typedef variables; new paired -g2017/-g2023 legacy and JSON regression `issue4657_func_array_return_ops` covers constant and variable index updates, direct element read/write, `++`, part select, recursive function, `return x`, and real/string/class-handle elements; baseline aborted at `stmt_assign.c:306` and `eval_vec4.c:2729`; focused function-array/string-character legacy 37/37 and JSON 37/37 pass, nearby class fixed-array legacy 21/21 and JSON 22/22 pass including `sv_array_string_character_incdec_return_fail` expected CE; `ivl_target.h` unchanged; Fast Linux run `52037009233` job `160896709468` green on fix commit `870a66ad2` |
 
+| 33 | #4192 | 28275e908 | Parse composable throughout sequence operands | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4192_throughout_composition` covers composite OR throughout with guard false on delay tick, named tree body used twice, right-nested guards, and fixed standalone/ungrouped/grouped implication controls; baseline failed composite/chained throughout with syntax errors; focused legacy 11/11 and JSON 12/12 pass including #2994/#3801/#2876/#863 neighbors; `ivl_target.h` unchanged; Fast Linux run `52045091051` job `160922684305` green on fix commit `28275e908` |
+
 ## Skipped
 
 None yet.
@@ -93,3 +95,4 @@ Fixes #4654
 Fixes #4655
 Fixes #4656
 Fixes #4657
+Fixes #4192
