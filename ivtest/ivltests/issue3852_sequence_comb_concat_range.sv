@@ -89,7 +89,6 @@ module top;
     // The empty alternative matches after the fixed leading delay.
     @(negedge clk); a4 = 1; b4 = 0; c4 = 0; d4 = 0;
     @(negedge clk); a4 = 0;
-    @(negedge clk);
     @(negedge clk); d4 = 1;
     @(posedge clk); #1;
     check(p4 == 1, "empty alternative after fixed delay");
