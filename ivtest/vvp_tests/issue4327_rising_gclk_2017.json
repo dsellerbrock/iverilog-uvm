@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue4327_rising_gclk.sv",
+    "iverilog-args": ["-g2017", "-s", "issue4327_rising_gclk"],
+    "gold": "issue4327_rising_gclk"
+}

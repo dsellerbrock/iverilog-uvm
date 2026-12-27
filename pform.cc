@@ -17597,6 +17597,7 @@ static bool sva_expr_has_call_(const PExpr*expr, perm_string name)
 }
 
 static const auto sva_future_function_ = perm_string::literal("$future_gclk");
+static const auto sva_rising_function_ = perm_string::literal("$rising_gclk");
 static const auto sva_steady_function_ = perm_string::literal("$steady_gclk");
 static const auto sva_changing_function_ = perm_string::literal("$changing_gclk");
 static const auto sva_const_cast_ = perm_string::literal("$ivl_const_cast");
@@ -17604,6 +17605,7 @@ static const auto sva_const_cast_ = perm_string::literal("$ivl_const_cast");
 static bool sva_future_call_named_(const PECallFunction*call)
 {
       return sva_call_named_(call, sva_future_function_)
+	  || sva_call_named_(call, sva_rising_function_)
 	  || sva_call_named_(call, sva_steady_function_)
 	  || sva_call_named_(call, sva_changing_function_);
 }
@@ -17611,6 +17613,7 @@ static bool sva_future_call_named_(const PECallFunction*call)
 static bool sva_expr_has_future_call_(const PExpr*expr)
 {
       return sva_expr_has_call_(expr, sva_future_function_)
+	  || sva_expr_has_call_(expr, sva_rising_function_)
 	  || sva_expr_has_call_(expr, sva_steady_function_)
 	  || sva_expr_has_call_(expr, sva_changing_function_);
 }
@@ -17744,6 +17747,9 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
 		sva_clone_expr_(arg));
 	    if (!current || !next) return nullptr;
+	    if (fname == sva_rising_function_)
+		  return sva_future_compare_(perm_string::literal("$ivl_sva_gclk_rising"),
+				   current, next, *e);
 	    return sva_future_compare_(fname == sva_steady_function_
 		  ? perm_string::literal("$ivl_sva_gclk_steady")
 		  : perm_string::literal("$ivl_sva_gclk_changing"),

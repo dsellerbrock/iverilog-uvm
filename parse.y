@@ -16593,7 +16593,7 @@ expr_primary
 	      pform_bind_sampled_call_to_event(@1, tmp, ev);
 	      delete ev;
 	} else if (tn == "$future_gclk" || tn == "$steady_gclk"
-		   || tn == "$changing_gclk") {
+		   || tn == "$changing_gclk" || tn == "$rising_gclk") {
 	      if ($2->size() != 1 || !$2->front().parm || !$2->front().name.nil())
 		    yyerror(@1, "error: %s takes exactly one expression "
 			    "argument (IEEE 1800-2017/2023 16.9.4).", $1);
