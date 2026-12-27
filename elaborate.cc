@@ -35113,7 +35113,108 @@ static bool proc_cont_rhs_is_observable_(const NetExpr*expr)
 	    }
 	    return true;
       }
+      if (const auto*prop = dynamic_cast<const NetEProperty*>(expr)) {
+	    if (const NetExpr*base = prop->get_base()) {
+		  if (const auto*sig = dynamic_cast<const NetESignal*>(base)) {
+			  if (sig->sig()->unpacked_dimensions())
+				return false;
+			  if (sig->word_index()
+			      && !proc_cont_rhs_is_observable_(sig->word_index()))
+				return false;
+		  } else if (!proc_cont_rhs_is_observable_(base)) {
+			return false;
+		  }
+	    }
+	    if (const NetExpr*idx = prop->get_index()) {
+		  if (!proc_cont_rhs_is_observable_(idx)
+		      || expr_has_user_function_call_(idx))
+			return false;
+	    }
+	    return true;
+      }
       return false;
+}
+
+/* Build a side-effect-free observer expression from the dependency leaves
+ * of a guarded procedural RHS. Class/virtual-interface property leaves keep
+ * their complete selected read so the runtime can capture and rebind the
+ * concrete path. Call nodes are traversed only through their explicit
+ * operands: arming the observer must not execute a call a second time. */
+static void proc_cont_observer_leaves_(const NetExpr*expr,
+				       vector<NetExpr*>&leaves)
+{
+      if (!expr)
+	    return;
+      if (dynamic_cast<const NetEConst*>(expr))
+	    return;
+      if (const auto*prop = dynamic_cast<const NetEProperty*>(expr)) {
+	    NetExpr*copy = prop->dup_expr();
+	    if (copy) {
+		  copy->set_line(*prop);
+		  leaves.push_back(copy);
+	    }
+	    return;
+      }
+      if (const auto*sig = dynamic_cast<const NetESignal*>(expr)) {
+	    if (type_is_vectorable(sig->expr_type())) {
+		  NetExpr*copy = sig->dup_expr();
+		  if (copy) {
+			copy->set_line(*sig);
+			leaves.push_back(copy);
+		  }
+	    }
+	    return;
+      }
+      if (const auto*sel = dynamic_cast<const NetESelect*>(expr)) {
+	    proc_cont_observer_leaves_(sel->sub_expr(), leaves);
+	    proc_cont_observer_leaves_(sel->select(), leaves);
+	    return;
+      }
+      if (const auto*un = dynamic_cast<const NetEUnary*>(expr)) {
+	    proc_cont_observer_leaves_(un->expr(), leaves);
+	    return;
+      }
+      if (const auto*bin = dynamic_cast<const NetEBinary*>(expr)) {
+	    proc_cont_observer_leaves_(bin->left(), leaves);
+	    proc_cont_observer_leaves_(bin->right(), leaves);
+	    return;
+      }
+      if (const auto*mux = dynamic_cast<const NetETernary*>(expr)) {
+	    proc_cont_observer_leaves_(mux->cond_expr(), leaves);
+	    proc_cont_observer_leaves_(mux->true_expr(), leaves);
+	    proc_cont_observer_leaves_(mux->false_expr(), leaves);
+	    return;
+      }
+      if (const auto*cat = dynamic_cast<const NetEConcat*>(expr)) {
+	    for (unsigned idx = 0; idx < cat->nparms(); idx += 1)
+		  proc_cont_observer_leaves_(cat->parm(idx), leaves);
+	    return;
+      }
+      if (const auto*call = dynamic_cast<const NetEUFunc*>(expr)) {
+	    for (unsigned idx = 0; idx < call->parm_count(); idx += 1)
+		  proc_cont_observer_leaves_(call->parm(idx), leaves);
+	    return;
+      }
+      if (const auto*call = dynamic_cast<const NetESFunc*>(expr)) {
+	    for (unsigned idx = 0; idx < call->nparms(); idx += 1)
+		  proc_cont_observer_leaves_(call->parm(idx), leaves);
+	    return;
+      }
+}
+
+static NetExpr*proc_cont_observer_expr_(const NetExpr*expr)
+{
+      vector<NetExpr*> leaves;
+      proc_cont_observer_leaves_(expr, leaves);
+      if (leaves.empty())
+	    return nullptr;
+      if (leaves.size() == 1)
+	    return leaves.front();
+      NetEConcat*cat = new NetEConcat(leaves.size(), 1, IVL_VT_LOGIC);
+      cat->set_line(*expr);
+      for (unsigned idx = 0; idx < leaves.size(); idx += 1)
+	    cat->set(idx, leaves[idx]);
+      return cat;
 }
 
 static NetNet* make_proc_cont_reg_(NetScope*scope, ivl_variable_type_t type,
@@ -35160,8 +35261,12 @@ static NetExpr* elaborate_proc_cont_rhs_(Design*des, NetScope*scope,
 	    count += 1;
       }
 
+      vector<vif_member_path_t> vif_paths;
+      collect_vif_member_paths_(rval, vif_paths);
+      bool dynamic_rhs = has_class_property_mutation_dep_(rval)
+	    || !vif_paths.empty();
       unique_ptr<NexusSet>inputs(rval->nex_input(false));
-      if (inputs->size() == 0)
+      if (inputs->size() == 0 && !dynamic_rhs)
 	    return nullptr;
 
       // This is design infrastructure, even for a statement in a task.
@@ -35190,6 +35295,67 @@ static NetExpr* elaborate_proc_cont_rhs_(Design*des, NetScope*scope,
 		  link_rval = link;
       }
 
+      NetProc*observer_wait = nullptr;
+      NetExpr*root_ready = nullptr;
+      if (dynamic_rhs) {
+	    unique_ptr<NetExpr> witness(proc_cont_observer_expr_(rval));
+	    if (!witness)
+		  return nullptr;
+	    unique_ptr<NexusSet> source_set(witness->nex_input(
+		  true, expr_has_user_function_call_(witness.get())));
+	    if (!source_set || source_set->size() == 0)
+		  return nullptr;
+	    NetEvent*observer_event = new NetEvent(scope->local_symbol());
+	    observer_event->set_line(*rval);
+	    observer_event->local_flag(true);
+	    scope->add_event(observer_event);
+	    NetEvProbe*observer_probe = new NetEvProbe(scope,
+		  scope->local_symbol(), observer_event,
+		  NetEvProbe::ANYEDGE, source_set->size());
+	    observer_probe->set_line(*rval);
+	    for (unsigned pin = 0; pin < source_set->size(); pin += 1)
+		  connect(source_set->at(pin).lnk, observer_probe->pin(pin));
+	    observer_probe->set_event_observer_expr(witness.release());
+	    des->add_node(observer_probe);
+	    NetEvWait*observer_ev = new NetEvWait(nullptr);
+	    observer_ev->set_line(*rval);
+	    observer_ev->add_event(observer_event);
+	    observer_wait = observer_ev;
+
+	    vector<const NetNet*> roots;
+	    vector<class_property_mutation_dep_t> deps;
+	    collect_class_property_mutation_deps_(rval, deps);
+	    for (const class_property_mutation_dep_t&dep : deps)
+		  if (dep.root && dep.root->pin_count() > 0)
+			roots.push_back(dep.root);
+	    for (const vif_member_path_t&path : vif_paths)
+		  if (path.root && path.root->pin_count() > 0)
+			roots.push_back(path.root);
+	    for (unsigned idx = 0; idx < roots.size(); idx += 1) {
+		  for (unsigned prev_idx = 0; prev_idx < idx; prev_idx += 1)
+			if (roots[idx] == roots[prev_idx]) {
+			      roots.erase(roots.begin() + idx);
+			      idx -= 1;
+			      break;
+			}
+	    }
+	    for (const NetNet*root : roots) {
+		  NetESignal*read = new NetESignal(const_cast<NetNet*>(root));
+		  read->set_line(*rval);
+		  NetENull*null_value = new NetENull(root->net_type());
+		  null_value->set_line(*rval);
+		  NetEBComp*not_null = new NetEBComp('N', read, null_value);
+		  not_null->set_line(*rval);
+		  if (!root_ready)
+			root_ready = not_null;
+		  else {
+			NetEBLogic*all_ready = new NetEBLogic('a', root_ready, not_null);
+			all_ready->set_line(*rval);
+			root_ready = all_ready;
+		  }
+	    }
+      }
+
       NetEvent*event = new NetEvent(scope->local_symbol());
       event->set_line(*rval);
       event->local_flag(true);
@@ -35200,13 +35366,47 @@ static NetExpr* elaborate_proc_cont_rhs_(Design*des, NetScope*scope,
       for (unsigned pin = 0; pin < inputs->size(); pin += 1)
 	    connect(inputs->at(pin).lnk, probe->pin(pin));
       des->add_node(probe);
+      NetProc*wait = nullptr;
+      if (observer_wait) {
+	    NetEvWait*observer_ev = dynamic_cast<NetEvWait*>(observer_wait);
+	    if (observer_ev) {
+		  if (root_ready) {
+			NetEvWait*fallback_wait = new NetEvWait(nullptr);
+			fallback_wait->set_line(*rval);
+			fallback_wait->add_event(event);
+			NetCondit*guard_wait = new NetCondit(root_ready,
+							     observer_wait,
+							     fallback_wait);
+			guard_wait->set_line(*rval);
+			wait = guard_wait;
+		  } else {
+			wait = observer_wait;
+		  }
+	    } else {
+		  NetEvWait*event_wait = new NetEvWait(nullptr);
+		  event_wait->set_line(*rval);
+		  event_wait->add_event(event);
+		  if (root_ready) {
+			NetCondit*guard_wait = new NetCondit(root_ready,
+							     observer_wait,
+							     event_wait);
+			guard_wait->set_line(*rval);
+			wait = guard_wait;
+		  } else {
+			delete event_wait;
+			wait = observer_wait;
+		  }
+	    }
+      } else {
+	    NetEvWait*event_wait = new NetEvWait(nullptr);
+	    event_wait->set_line(*rval);
+	    event_wait->add_event(event);
+	    wait = event_wait;
+      }
 
       NetAssign*reeval = new NetAssign(carriers, rval->dup_expr());
       reeval->set_line(*rval);
       reeval->set_proc_cont_previous(previous);
-      NetEvWait*wait = new NetEvWait(nullptr);
-      wait->set_line(*rval);
-      wait->add_event(event);
       // A declaration initializer can activate the statement before this
       // process first runs. Check live links at startup as well as on wakes.
       NetBlock*cycle = new NetBlock(NetBlock::SEQU, nullptr);

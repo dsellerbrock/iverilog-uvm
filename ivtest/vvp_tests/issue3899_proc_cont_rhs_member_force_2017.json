@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue3899_proc_cont_rhs_member_force.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3899_proc_cont_rhs_member_force"
+  ],
+  "gold": "issue3899_proc_cont_rhs_member_force"
+}

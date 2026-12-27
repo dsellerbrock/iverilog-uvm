@@ -1,0 +1,7 @@
+vif init x=1 y=0
+vif write x=0 y=1
+vif rebind x=2 y=3
+vif newwrite x=4 y=5
+vif oldwrite x=4 y=5
+vif deassigned x=4 y=5
+PASSED
