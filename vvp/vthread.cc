@@ -12385,11 +12385,27 @@ static void covgrp_sample_embedded_instance_(const class_type*defn,
 		    else
 			  read_u64(parent, (unsigned)sp, v, low, &wide_vals[ci]);
 		    vals[ci] = v;
+	      } else if (!defn->covgrp_sample_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_sample_ir(ci), eval, wide)) {
+		      vals[ci] = eval;
+		      wide_vals[ci] = wide;
+		    }
 	      }
 	      int gp = defn->covgrp_guardsrc(ci);
 	      if (gp >= 0) {
 		    read_u64(parent, (unsigned)gp, v, low);
 		    guards[ci] = low ? 1 : 0;
+	      } else if (!defn->covgrp_guard_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_guard_ir(ci), eval, wide))
+		      guards[ci] = (eval & 1) ? 1 : 0;
+		    else
+		      guards[ci] = 0;
 	      }
 	}
 	size_t nitems = defn->covgrp_item_count();
@@ -12522,6 +12538,32 @@ bool of_COVGRP_SAMPLE_EMBEDDED(vthread_t thr, vvp_code_t cp)
 		  selected = selected_obj.peek<vvp_cobject>() == recv;
 	    }
 	    if (!selected) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
+      return true;
+}
+
+/* Receiver-qualified sampling by one parent property index. Unlike the
+ * 64-bit mask form this supports receiver properties at any index. */
+bool of_COVGRP_SAMPLE_EMBEDDED_PROP(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      unsigned prop = cp->bit_idx[0];
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner || prop >= owner->get_defn()->property_count()) continue;
+	    vvp_object_t selected_obj;
+	    owner->get_object(prop, selected_obj, 0);
+	    if (selected_obj.peek<vvp_cobject>() != recv) continue;
 	    covgrp_sample_embedded_instance_(defn, cg);
       }
       return true;

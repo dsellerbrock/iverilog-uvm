@@ -119,8 +119,8 @@ module issue4086_embedded_block_events;
     d1 = new;
     h = d1;
     h.run();
-    if (d1.cg.get_inst_coverage() != 50.0)
-      $fatal(1, "overridden base-handle coverage %0.1f, expected 50", d1.cg.get_inst_coverage());
+    if (d1.cg.get_inst_coverage() != 100.0)
+      $fatal(1, "overridden base-handle coverage %0.1f, expected 100", d1.cg.get_inst_coverage());
 
     s1 = new; s2 = new;
     S::run();

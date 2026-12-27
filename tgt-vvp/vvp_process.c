@@ -9007,6 +9007,21 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded_prop") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded_prop C%p, %" PRIu64 ";\n",
+			  ctype, (uint64_t)ivl_expr_uvalue(prop_arg));
+	    }
+	    return 0;
+      }
+
       /* M11: covergroup start()/stop() — per-instance sampling enable. */
       if (strcmp(stmt_name, "$ivl_class_method$covgrp_start") == 0
 	  || strcmp(stmt_name, "$ivl_class_method$covgrp_stop") == 0) {
