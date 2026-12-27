@@ -7558,6 +7558,9 @@ issue2994_nested_within_throughout_2017 normal,-g2017,-s,top ivltests gold=issue
 issue2994_nested_within_throughout_2023 normal,-g2023,-s,top ivltests gold=issue2994_nested_within_throughout.gold
 issue4192_throughout_composition_2017 normal,-g2017,-s,issue4192_throughout_composition ivltests gold=issue4192_throughout_composition.gold
 issue4192_throughout_composition_2023 normal,-g2023,-s,issue4192_throughout_composition ivltests gold=issue4192_throughout_composition.gold
+# within composes with throughout, named trees, and implication endpoints (#4193).
+issue4193_within_composition_2017 normal,-g2017,-s,issue4193_within_composition ivltests gold=issue4193_within_composition.gold
+issue4193_within_composition_2023 normal,-g2023,-s,issue4193_within_composition ivltests gold=issue4193_within_composition.gold
 # Derived covergroup coverpoints and iff guards over 4-state or wide sample() arguments (#3408).
 issue3408_covergroup_extends_sample_arg_2023 normal,-g2023,-s,top ivltests gold=issue3408_covergroup_extends_sample_arg.gold
 # Parenthesized sequence and/or/intersect combinations inside ## concatenation (#3200).

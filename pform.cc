@@ -32941,99 +32941,263 @@ sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
       return p;
 }
 
-/* M9-NFA stage B.4: `within` (16.9.6). Both-fixed operands keep the
-   legacy $past-sampled combinational lowering (op 8), identical under
-   both engines. Any non-fixed operand builds a SEQ_WITHIN tree for the
-   automaton engine (s1 padded with arbitrary prefix/suffix, then
-   intersected with s2), with the legacy fixed-length sorry deferred to
-   lowering when IVL_SVA_NFA is off. Consumes both chains. */
-sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
-				     std::vector<sva_seq_step_t>*s1,
-				     std::vector<sva_seq_step_t>*s2)
+/*--- IEEE 1800-2017/2023 16.9.6 `within' --------------------------------
+  A within expression is always represented as an op-0 SEQ_WITHIN tree so a
+  containing within/throughout or implication keeps the containing operand's
+  endpoint. A plain leaf chain named by a declaration is cloned, never
+  consumed, so the same named sequence remains usable elsewhere. */
+static bool sva_within_simple_name_(const std::vector<sva_seq_step_t>*chain,
+				    perm_string&name)
 {
-      if (!s1 || !s2 || s1->empty() || s2->empty()) {
-	    delete s1; delete s2;
+      if (!chain || chain->size() != 1) return false;
+      const sva_seq_step_t&step = chain->front();
+      if (step.delay_lo != 0 || step.delay_hi != 0 || step.rep_tail != 0
+	  || step.rep_kind != 0 || sva_step_has_assignment_(step))
+	return false;
+      const PEIdent*id = dynamic_cast<const PEIdent*>(step.expr);
+      if (!id || id->is_clocking_value_ref() || id->path().package
+	  || id->path().name.size() != 1
+	  || !id->path().name.front().index.empty())
+	return false;
+      name = id->path().name.front().name;
+      return true;
+}
+
+static void sva_within_splice_tree_(const struct vlltype&loc,
+				    sva_stree_t*t,
+				    std::vector<perm_string>*caller_locals)
+{
+      if (!t) return;
+      if (t->chain && !t->chain->empty())
+	sva_splice_sequences_(loc, *t->chain, pform_cur_generate, nullptr,
+			      nullptr, false, caller_locals);
+      sva_within_splice_tree_(loc, t->a, caller_locals);
+      sva_within_splice_tree_(loc, t->b, caller_locals);
+}
+
+static sva_property_t* sva_within_resolve_operand_(const struct vlltype&loc,
+						    sva_property_t*p)
+{
+      if (!p) return nullptr;
+      if (sva_prop_is_property_shaped_(p) || sva_leaf_names_property_(p)
+	  || sva_seq_names_property_(p)) {
+	    cerr << loc << ": error: within requires sequence operands "
+		 << "(IEEE 1800-2017/2023 16.9.6)." << endl;
+	    error_count += 1;
+	    pform_sva_destroy_property(p);
 	    return nullptr;
       }
-      std::vector<perm_string> caller_locals =
-	    sva_current_local_decl_names_();
-      sva_splice_sequences_(loc, *s1, pform_cur_generate, nullptr, nullptr, false,
-			    &caller_locals);
-      sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
-			    &caller_locals);
-      long l1 = 0, l2 = 0;
-      if (sva_chain_fixed_len_(*s1, l1) && sva_chain_fixed_len_(*s2, l2)) {
-	    sva_property_t*p = pform_sva_binprop(loc, 8, s1, s2);
-	    if (p) p->sequence_operator = true;
-	    return p;
+
+      PEventStatement*wrapper_clk = p->clk_evt;
+      p->clk_evt = nullptr;
+      bool grouped = p->grouped_clock;
+      p->grouped_clock = false;
+      bool leaf = p->tree && p->tree->kind == sva_stree_t::LEAF
+	    && p->tree->chain && !p->tree->a && !p->tree->b;
+      std::vector<sva_seq_step_t>*chain = leaf ? p->tree->chain
+	    : (!p->tree ? p->seq : nullptr);
+
+      perm_string name;
+      if (chain && sva_within_simple_name_(chain, name)) {
+	std::map<sva_scoped_name_t,
+		 std::vector<sva_seq_step_t>*>::iterator sit =
+	      sva_resolve_(sva_module_sequences, name);
+	if (sit != sva_module_sequences.end() && sit->second) {
+	      std::map<perm_string,PExpr*> no_subst;
+	      std::vector<sva_seq_step_t>*body =
+		    sva_clone_steps_subst_(loc, sit->second, no_subst);
+	      if (!body) {
+		    cerr << loc << ": sorry: named sequence `" << name
+			 << "' cannot be cloned as a `within' operand; the "
+			 << "assertion is dropped." << endl;
+		    error_count += 1;
+		    delete wrapper_clk;
+		    pform_sva_destroy_property(p);
+		    return nullptr;
+	      }
+	      pform_sva_destroy_sequence(chain);
+	      if (leaf) p->tree->chain = body;
+	      else p->seq = body;
+	      chain = body;
+	} else {
+	      std::map<sva_scoped_name_t,sva_property_t*>::iterator pit =
+		    sva_resolve_(sva_module_properties, name);
+	      bool is_sequence = pit != sva_module_properties.end()
+		    && sva_property_shaped_sequences.count(pit->first);
+	      if (is_sequence) {
+		    sva_property_t*decl = pit->second;
+		    if (!decl) {
+			  cerr << loc << ": sorry: named sequence `" << name
+			       << "' was already consumed by an unsupported "
+			       << "single-use expansion; the assertion is dropped."
+			       << endl;
+			  error_count += 1;
+			  delete wrapper_clk;
+			  pform_sva_destroy_property(p);
+			  return nullptr;
+		    }
+		    if (decl->seq_clk_evt || decl->mc_prefix
+			|| (decl->mc_more && !decl->mc_more->empty())
+			|| decl->antecedent || decl->ante_tree
+			|| (!decl->tree && !decl->seq)) {
+			  cerr << loc << ": sorry: multiclocked named sequence `"
+			       << name << "' as a `within' operand is not "
+			       << "supported yet (IEEE 1800-2017 16.13); the "
+			       << "assertion is dropped." << endl;
+			  error_count += 1;
+			  delete wrapper_clk;
+			  pform_sva_destroy_property(p);
+			  return nullptr;
+		    }
+		    sva_stree_t*body_tree = decl->tree
+			  ? sva_tree_clone_(loc, decl->tree) : nullptr;
+		    std::map<perm_string,PExpr*> no_subst;
+		    std::vector<sva_seq_step_t>*body_seq = decl->seq
+			  ? sva_clone_steps_subst_(loc, decl->seq, no_subst)
+			  : nullptr;
+		    PEventStatement*body_clk = decl->clk_evt
+			  ? sva_clone_event_control_(decl->clk_evt, loc) : nullptr;
+		    if ((decl->tree && !body_tree)
+			|| (decl->seq && !body_seq)
+			|| (decl->clk_evt && !body_clk)) {
+			  sva_tree_delete_(body_tree, true);
+			  pform_sva_destroy_sequence(body_seq);
+			  delete body_clk;
+			  cerr << loc << ": sorry: named sequence `" << name
+			       << "' cannot be cloned as a `within' operand; the "
+			       << "assertion is dropped." << endl;
+			  error_count += 1;
+			  delete wrapper_clk;
+			  pform_sva_destroy_property(p);
+			  return nullptr;
+		    }
+		    if (body_clk && wrapper_clk
+			&& !sva_event_controls_identical_(body_clk, wrapper_clk)) {
+			  ostringstream inner, outer;
+			  body_clk->dump_inline(inner);
+			  wrapper_clk->dump_inline(outer);
+			  cerr << loc << ": error: named sequence `" << name
+			       << "' with clock `" << inner.str()
+			       << "' is used as a `within' operand under the "
+			       << "incompatible clock `" << outer.str()
+			       << "' (IEEE 1800-2017/2023 16.13.1-16.13.3)."
+			       << endl;
+			  error_count += 1;
+			  sva_tree_delete_(body_tree, true);
+			  pform_sva_destroy_sequence(body_seq);
+			  delete body_clk;
+			  delete wrapper_clk;
+			  pform_sva_destroy_property(p);
+			  return nullptr;
+		    }
+		    if (body_clk && wrapper_clk) {
+			  delete body_clk;
+			  body_clk = nullptr;
+		    } else if (body_clk) {
+			  wrapper_clk = body_clk;
+			  body_clk = nullptr;
+		    }
+		    grouped = grouped || decl->grouped_clock;
+		    sva_property_t*q = new sva_property_t;
+		    q->op_type = 0;
+		    q->sequence_operator = true;
+		    q->clk_evt = wrapper_clk;
+		    q->grouped_clock = grouped;
+		    q->local_names = decl->local_names;
+		    q->local_input_actual_names = decl->local_input_actual_names;
+		    if (body_tree) {
+			  pform_sva_destroy_sequence(body_seq);
+			  std::vector<perm_string> caller_locals =
+				sva_current_local_decl_names_();
+			  sva_within_splice_tree_(loc, body_tree,
+						  &caller_locals);
+			  q->tree = body_tree;
+		    } else {
+			  q->seq = body_seq;
+		    }
+		    pform_sva_destroy_property(p);
+		    return q;
+	      }
+	}
       }
 
-      sva_stree_t*la = new sva_stree_t;
-      la->chain = s1;
-      sva_stree_t*lb = new sva_stree_t;
-      lb->chain = s2;
-      sva_stree_t*t = new sva_stree_t;
-      t->kind = sva_stree_t::SEQ_WITHIN;
-      t->a = la;
-      t->b = lb;
-      sva_property_t*p = new sva_property_t;
-      p->tree = t;
-      p->tree_sorry = 2;
-      p->op_type = 0;
-      p->sequence_operator = true;
+      p->clk_evt = wrapper_clk;
+      p->grouped_clock = grouped;
+      std::vector<perm_string> caller_locals =
+	    sva_current_local_decl_names_();
+      if (p->tree)
+	    sva_within_splice_tree_(loc, p->tree, &caller_locals);
+      else if (p->seq)
+	    sva_splice_sequences_(loc, *p->seq, pform_cur_generate, nullptr,
+				  nullptr, false, &caller_locals);
       return p;
 }
 
-/* Tree form of `within' when the left operand is a composite sequence
-   property (for example `a throughout (...)' with lower precedence than
-   `within'). A plain chain keeps the exact legacy lowering above. */
-sva_property_t* pform_sva_tree_within(const struct vlltype&loc,
-				      sva_property_t*left,
-				      std::vector<sva_seq_step_t>*s2)
+sva_property_t* pform_sva_seq_within(const struct vlltype&loc,
+				     sva_property_t*left,
+				     sva_property_t*right)
 {
-      if (!left || !s2 || s2->empty()) {
+      left = sva_within_resolve_operand_(loc, left);
+      right = sva_within_resolve_operand_(loc, right);
+      if (!left || !right) {
 	    pform_sva_destroy_property(left);
-	    delete s2;
+	    pform_sva_destroy_property(right);
 	    return nullptr;
       }
-      if ((left->seq && !left->tree)
-	  || (left->tree && left->tree->kind == sva_stree_t::LEAF
-	      && left->tree->chain && !left->seq)) {
-	    std::vector<sva_seq_step_t>*s1 = nullptr;
-	    if (left->seq) {
-		  s1 = left->seq;
-		  left->seq = nullptr;
-		  delete left;
-	    } else {
-		  s1 = left->tree->chain;
-		  left->tree->chain = nullptr;
-		  sva_tree_delete_(left->tree, true);
-		  left->tree = nullptr;
-		  delete left;
+
+      PEventStatement*clk = nullptr;
+      bool grouped = left->grouped_clock || right->grouped_clock;
+      if (left->clk_evt && right->clk_evt) {
+	    if (!sva_event_controls_identical_(left->clk_evt, right->clk_evt)) {
+		  ostringstream lc, rc;
+		  left->clk_evt->dump_inline(lc);
+		  right->clk_evt->dump_inline(rc);
+		  cerr << loc << ": error: `within' operands have incompatible "
+		       << "clocks `" << lc.str() << "' and `" << rc.str()
+		       << "'; one sequence cannot combine distinct clock domains "
+		       << "(IEEE 1800-2017/2023 16.13.1-16.13.3)." << endl;
+		  error_count += 1;
+		  pform_sva_destroy_property(left);
+		  pform_sva_destroy_property(right);
+		  return nullptr;
 	    }
-	    return pform_sva_seq_within(loc, s1, s2);
+	    clk = left->clk_evt;
+	    left->clk_evt = nullptr;
+	    delete right->clk_evt;
+	    right->clk_evt = nullptr;
+      } else if (left->clk_evt) {
+	    clk = left->clk_evt;
+	    left->clk_evt = nullptr;
+      } else if (right->clk_evt) {
+	    clk = right->clk_evt;
+	    right->clk_evt = nullptr;
       }
-      int tree_sorry = left->tree_sorry ? left->tree_sorry : 2;
-      std::vector<perm_string> caller_locals =
-	    sva_current_local_decl_names_();
-      sva_splice_sequences_(loc, *s2, pform_cur_generate, nullptr, nullptr, false,
-			    &caller_locals);
+
+      int tree_sorry = left->tree_sorry ? left->tree_sorry
+	    : (right->tree_sorry ? right->tree_sorry : 2);
       sva_stree_t*la = sva_prop_take_tree_(loc, left);
-      if (!la) {
-	    delete s2;
+      sva_stree_t*lb = sva_prop_take_tree_(loc, right);
+      if (!la || !lb) {
+	    delete clk;
+	    sva_tree_delete_(la, true);
+	    sva_tree_delete_(lb, true);
 	    return nullptr;
       }
-      sva_stree_t*lb = new sva_stree_t;
-      lb->chain = s2;
       sva_stree_t*t = new sva_stree_t;
       t->kind = sva_stree_t::SEQ_WITHIN;
       t->a = la;
       t->b = lb;
+      std::string ga = sva_tree_source_graph_(la);
+      std::string gb = sva_tree_source_graph_(lb);
+      if (!ga.empty() && !gb.empty())
+	    t->source_graph = "(W " + ga + ' ' + gb + ')';
       sva_property_t*p = new sva_property_t;
       p->tree = t;
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
       p->sequence_operator = true;
+      p->clk_evt = clk;
+      p->grouped_clock = grouped;
       return p;
 }
 
@@ -51413,6 +51577,46 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 		  prop->seq = nullptr;
 		  if (parameter_repeat) prop->tree_sorry = 5;
 	    }
+      }
+
+	/* IEEE 1800-2017/2023 16.9.6: a fixed standalone `within' root keeps
+	   the existing op-8 fixed-window lowering. Resolve named leaf chains
+	   and require both operands to be plain fixed chains; nested uses,
+	   implication operands and submonitors keep their trees. */
+      if (!sva_sub_request_ && prop && prop->op_type == 0 && !endpoint
+	  && !prop->ante_tree && prop->tree && !prop->antecedent
+	  && !prop->pa && !prop->pb
+	  && prop->tree->kind == sva_stree_t::SEQ_WITHIN
+	  && prop->tree->a && prop->tree->b
+	  && prop->tree->a->kind == sva_stree_t::LEAF
+	  && prop->tree->b->kind == sva_stree_t::LEAF
+	  && prop->tree->a->chain && prop->tree->b->chain
+	  && !prop->tree->a->a && !prop->tree->a->b
+	  && !prop->tree->b->a && !prop->tree->b->b) {
+	std::vector<perm_string> caller_locals = prop->local_names;
+	for (perm_string local : prop->local_input_actual_names)
+	  if (std::find(caller_locals.begin(), caller_locals.end(), local)
+	      == caller_locals.end())
+	    caller_locals.push_back(local);
+	sva_splice_sequences_(loc, *prop->tree->a->chain, pform_cur_generate,
+			      nullptr, nullptr, false, &caller_locals);
+	sva_splice_sequences_(loc, *prop->tree->b->chain, pform_cur_generate,
+			      nullptr, nullptr, false, &caller_locals);
+	long l1 = 0, l2 = 0;
+	if (sva_chain_plain_fixed_(*prop->tree->a->chain, l1)
+	    && sva_chain_plain_fixed_(*prop->tree->b->chain, l2)) {
+	      std::vector<sva_seq_step_t>*s1 = prop->tree->a->chain;
+	      std::vector<sva_seq_step_t>*s2 = prop->tree->b->chain;
+	      prop->tree->a->chain = nullptr;
+	      prop->tree->b->chain = nullptr;
+	      sva_tree_delete_(prop->tree, true);
+	      prop->tree = nullptr;
+	      prop->antecedent = s1;
+	      prop->seq = s2;
+	      prop->op_type = 8;
+	      prop->sequence_operator = true;
+	      prop->tree_sorry = 0;
+	}
       }
 
 	/* Stage B combinator trees (sequence or/and): only the

@@ -3619,7 +3619,8 @@ static Module::port_t *module_declare_explicit_port(
   sva_property_sequence_operator
 %type <sva_prop> sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
   sva_grouped_seq_concat sva_seq_prefix_comb
-  sva_throughout_has_op sva_throughout_rhs sva_intersect_atom
+  sva_throughout_has_op sva_throughout_rhs
+  sva_within_atom sva_within_has_op sva_intersect_atom
   sva_intersect_has_op sva_and_operand
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
@@ -5656,7 +5657,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, true);
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
-	      $4->sequence_cover = true;
+	      if ($4) $4->sequence_cover = true;
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
@@ -10884,12 +10885,8 @@ sva_property_sequence
   /* IEEE 1800-2017 16.9.6: `intersect' â€” both operands match over the
      same interval. For equal-length fixed operands this lowers to a
      per-cycle AND chain the linear engine handles directly. */
-  /* IEEE 1800-2017 16.9.6: `within' â€” s1 occurs inside s2's interval.
-     Lowered to a $past-sampled combinational match indicator. */
-  | sva_seq_expr K_within sva_seq_expr
-      { $$ = pform_sva_seq_within(@2, $1, $3); }
-  | sva_property_sequence K_within sva_seq_expr
-      { $$ = pform_sva_tree_within(@2, $1, $3); }
+  /* IEEE 1800-2017/2023 16.9.1 Table 16-1: `within' is a sequence tier
+     below `throughout' and above `intersect', left-associative. */
   | sva_seq_comb %prec sva_seq_comb_done
       { $$ = $1; }
   | sva_seq_prefix_comb
@@ -11289,10 +11286,24 @@ sva_throughout_has_op
       { $$ = $2; }
   ;
 
-sva_intersect_atom
+sva_within_atom
   : sva_comb_atom
       { $$ = $1; }
   | sva_throughout_has_op
+      { $$ = $1; }
+  ;
+
+sva_within_has_op
+  : sva_within_atom K_within sva_within_atom
+      { $$ = pform_sva_seq_within(@2, $1, $3); }
+  | sva_within_has_op K_within sva_within_atom
+      { $$ = pform_sva_seq_within(@2, $1, $3); }
+  ;
+
+sva_intersect_atom
+  : sva_within_atom
+      { $$ = $1; }
+  | sva_within_has_op
       { $$ = $1; }
   ;
 
@@ -11332,7 +11343,9 @@ sva_or_has_op
   ;
 
 sva_seq_comb
-  : sva_intersect_has_op
+  : sva_within_has_op
+      { $$ = $1; }
+  | sva_intersect_has_op
       { $$ = $1; }
   | sva_and_has_op
       { $$ = $1; }

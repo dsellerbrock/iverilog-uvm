@@ -733,17 +733,13 @@ extern sva_property_t*
 pform_sva_followed_by(const struct vlltype&loc, int op_type,
 		      sva_property_t*ante, sva_property_t*conseq);
 
-/* M9-NFA stage B.4: `within`. Both-fixed operands keep the legacy op-8
-   lowering; a non-fixed operand builds a SEQ_WITHIN tree for the
-   automaton engine. Consumes both chains. */
+/* M9-NFA stage B.4: `within` (IEEE 1800-2017/2023 16.9.6). Consumes both
+   sequence-property wrappers and returns an op-0 SEQ_WITHIN tree. A fixed
+   standalone root is routed to the legacy op-8 lowering by
+   pform_make_assertion after operand validation. */
 extern sva_property_t*
-pform_sva_seq_within(const struct vlltype&loc,
-		     std::vector<sva_seq_step_t>*s1,
-		     std::vector<sva_seq_step_t>*s2);
-
-extern sva_property_t*
-pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
-		      std::vector<sva_seq_step_t>*s2);
+pform_sva_seq_within(const struct vlltype&loc, sva_property_t*left,
+		     sva_property_t*right);
 
 /* M9-NFA stage B.5: `throughout`. A fixed-length sequence keeps the
    legacy source-level lowering; a variable-length sequence builds a
