@@ -573,14 +573,30 @@ static PLI_INT32 sva_report_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
       vpiHandle argv  = vpi_iterate(vpiArgument, callh);
       vpiHandle a = argv;
-      PLI_INT32 idx, reason, age, row;
+      PLI_INT32 idx, reason, age, row = 0;
+      s_vpi_time source;
+      int have_source = 0;
       (void)name;
       idx = sva_step_int_(argv, &a, 0);
       reason = sva_step_int_(argv, &a, 0);
       age = sva_step_int_(argv, &a, -1);
-      row = sva_step_int_(argv, &a, 0);
+      if (a && vpi_get(vpiSize, a) == 64) {
+	    s_vpi_value v;
+	    v.format = vpiVectorVal;
+	    vpi_get_value(a, &v);
+	    source.type = vpiSimTime;
+	    source.low = v.value.vector[0].aval;
+	    source.high = v.value.vector[1].aval;
+	    source.real = 0.0;
+	    have_source = 1;
+      } else {
+	    row = sva_step_int_(argv, &a, 0);
+      }
       if (a) vpi_free_object(argv);
-      if (age >= 0)
+      if (have_source)
+	    vpip_assertion_report_at(idx, reason, vpi_handle(vpiScope, callh),
+				     &source);
+      else if (age >= 0)
 	    vpip_assertion_report_age(idx, reason,
 				      vpi_handle(vpiScope, callh), age, row);
       else

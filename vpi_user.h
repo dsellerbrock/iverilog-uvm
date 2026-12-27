@@ -1289,6 +1289,8 @@ extern void vpip_assertion_clock(PLI_INT32 idx, vpiHandle scope);
 extern void vpip_assertion_report_age(PLI_INT32 idx, PLI_INT32 reason,
                                       vpiHandle scope, PLI_INT32 age,
                                       PLI_INT32 row);
+extern void vpip_assertion_report_at(PLI_INT32 idx, PLI_INT32 reason,
+				     vpiHandle scope, const s_vpi_time* source);
 /* Internal Boolean-until attempt cohort. Publish returns the number of
    attempts transferred to the verdict dispatcher for reason. */
 enum {
@@ -1548,6 +1550,8 @@ typedef struct {
                                        vpiHandle);
     PLI_UINT64  (*assertion_cohort)(PLI_INT32, vpiHandle, PLI_INT32, PLI_INT32);
     void        (*assertion_nexttime)(vpiHandle, PLI_INT32);
+    void        (*assertion_report_at)(PLI_INT32, PLI_INT32, vpiHandle,
+				       const s_vpi_time*);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);
