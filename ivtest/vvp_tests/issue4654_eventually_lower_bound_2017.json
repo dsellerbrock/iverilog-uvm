@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4654_eventually_lower_bound.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4654_eventually_lower_bound"
+  ],
+  "output-contains": [
+    "PASS"
+  ]
+}

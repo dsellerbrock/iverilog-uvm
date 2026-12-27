@@ -120,6 +120,7 @@ extern void vthread_resume_resource_wait(vthread_t thr, void*owner_id,
  * 4.4.2.5, clause 24).
  */
 extern int vthread_is_reactive(vthread_t thr);
+extern void vthread_mark_reactive(vthread_t thr);
 /* Mark synthesized clocking scheduler infrastructure as a design process,
  * even when its lexical scope is a program. */
 extern void vthread_mark_clocking_sync(vthread_t thr);
