@@ -37209,7 +37209,17 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 	    }
       }
 
-
+	/* A begin block event samples the function's initial state. */
+      std::vector<NetProc*> begin_samples =
+	    elaborate_subroutine_block_samples_(this, des, scope, true);
+      if (!begin_samples.empty()) {
+	    NetBlock*blk = new NetBlock(NetBlock::SEQU, scope);
+	    blk->set_line(*this);
+	    blk->append(st);
+	    for (size_t idx = begin_samples.size(); idx > 0; idx -= 1)
+	      blk->prepend(begin_samples[idx-1]);
+	    st = blk;
+      }
 
 	/* Split declaration initializers by effective lifetime. This mirrors
 	   task initialization: an explicit automatic inside a static function
@@ -37249,7 +37259,18 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 	    }
       }
 
-
+	/* An end block event samples after the function's last statement on
+	   normal completion; early returns are handled by PReturn. */
+      std::vector<NetProc*> end_samples =
+		elaborate_subroutine_block_samples_(this, des, scope, false);
+      if (!end_samples.empty()) {
+	    NetBlock*blk = new NetBlock(NetBlock::SEQU, scope);
+	    blk->set_line(*this);
+	    blk->append(st);
+	    for (NetProc*sample : end_samples)
+	      blk->append(sample);
+	    st = blk;
+      }
 
       if (!one_shot_inits.empty()) {
 	    NetProc*proc = 0;
@@ -37377,12 +37398,8 @@ static NetProc* add_return_block_samples_(Design*des, NetScope*scope,
 {
       std::vector<NetProc*> samples;
       for (NetScope*cur = scope; cur; cur = cur->parent()) {
-	    /* A function's explicit return skips its end function event,
-	       while a task return still samples the end task event (19.3). */
-	    const bool sample_target = cur == target
-		  && target->type() == NetScope::TASK;
 	    if (cur->type() == NetScope::BEGIN_END
-		|| cur->type() == NetScope::FORK_JOIN || sample_target) {
+		|| cur->type() == NetScope::FORK_JOIN || cur == target) {
 		  std::vector<NetProc*> part =
 			elaborate_block_samples_for_scope_(des, cur, line, false);
 		  samples.insert(samples.end(), part.begin(), part.end());

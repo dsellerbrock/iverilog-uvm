@@ -72,13 +72,14 @@ module issue3620_block_events;
     if (fn_end.get_inst_coverage() != 100.0)
       $fatal(1, "end function event did not sample the exit state");
 
-    // An explicit return unwinds the function and skips its end event.
+    // An explicit return is a normal function end and samples its end event
+    // (IEEE 1800-2023 19.3 only skips it when the function is disabled).
     mode = 0;
     r = read_early(7);
     if (r != 7)
       $fatal(1, "read_early returned %0d", r);
-    if (fn_ret.get_inst_coverage() != 50.0)
-      $fatal(1, "explicit return did not skip the end function event");
+    if (fn_ret.get_inst_coverage() != 100.0)
+      $fatal(1, "explicit return did not sample the end function event");
 
     // A named block samples at entry and normal completion.
     mode = 0;
