@@ -231,10 +231,6 @@ static char lazy_value_kind_(ivl_expr_t expr)
 	    return 'r';
 	  case IVL_VT_STRING:
 	    return 'S';
-	  case IVL_VT_CLASS:
-	  case IVL_VT_DARRAY:
-	  case IVL_VT_QUEUE:
-	    return 'o';
 	  default:
 	    return 0;
       }
@@ -244,7 +240,7 @@ static char lazy_value_kind_(ivl_expr_t expr)
 struct lazy_text_ { char*buf; size_t len, cap; };
 
 enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
-			     LAZY_FORCE_RHS, LAZY_FORMAL };
+			     LAZY_FORCE_RHS, LAZY_FORMAL, LAZY_WAIT };
 
 static void lazy_puts_(struct lazy_text_*t, const char*s)
 {
@@ -498,9 +494,21 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 			  enum lazy_expr_mode_ mode)
 {
       char buf[128];
-      int statement = mode == LAZY_STATEMENT;
-      if (statement && !lazy_value_kind_(expr)
-	  && ivl_expr_type(expr) != IVL_EX_EVENT) return 0;
+      int statement = mode == LAZY_STATEMENT || mode == LAZY_WAIT;
+      int wait_statement = mode == LAZY_WAIT;
+      if (mode == LAZY_STATEMENT
+	  && (ivl_expr_value(expr) == IVL_VT_CLASS
+	      || ivl_expr_value(expr) == IVL_VT_DARRAY
+	      || ivl_expr_value(expr) == IVL_VT_QUEUE))
+	    return 0;
+      char kind = lazy_value_kind_(expr);
+      if (wait_statement && (ivl_expr_value(expr) == IVL_VT_CLASS
+			     || ivl_expr_value(expr) == IVL_VT_DARRAY
+			     || ivl_expr_value(expr) == IVL_VT_QUEUE))
+	    kind = 'o';
+      if (statement && !kind
+	  && !(wait_statement && ivl_expr_type(expr) == IVL_EX_EVENT))
+	    return 0;
       expr = lazy_strip_pad_(expr);
       switch (ivl_expr_type(expr)) {
 	  case IVL_EX_SIGNAL: {
@@ -756,6 +764,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    return ok ? 100 : 0;
 	  }
 	  case IVL_EX_PROPERTY: {
+	    if (mode == LAZY_STATEMENT) return 0;
 	    ivl_expr_t base = ivl_expr_oper2(expr);
 	    ivl_expr_t index = ivl_expr_oper1(expr);
 	    ivl_signal_t root = ivl_expr_signal(expr);
@@ -790,6 +799,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    return 100;
 	  }
 	  case IVL_EX_EVENT: {
+	    if (mode != LAZY_WAIT) return 0;
 	    ivl_event_t ev = ivl_expr_event(expr);
 	    const char*name = ev ? ivl_event_basename(ev) : 0;
 	    if (!name) return 0;
@@ -800,6 +810,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	  case IVL_EX_SFUNC: {
 	    unsigned idx, first = 0;
 	    int ok = 1, method = 0;
+	    if (mode == LAZY_STATEMENT) return 0;
 	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
 		  ? ivl_scope_basename(ivl_expr_def(expr))
 		  : ivl_expr_name(expr);
@@ -978,6 +989,10 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	      return strdup(buffer);
 	}
       char kind = lazy_value_kind_(expr);
+      if (mode == LAZY_WAIT && (ivl_expr_value(expr) == IVL_VT_CLASS
+				|| ivl_expr_value(expr) == IVL_VT_DARRAY
+				|| ivl_expr_value(expr) == IVL_VT_QUEUE))
+	    kind = 'o';
       if (declaration && (ivl_expr_value(expr) == IVL_VT_CLASS
 			  || ivl_expr_value(expr) == IVL_VT_DARRAY
 			  || ivl_expr_value(expr) == IVL_VT_QUEUE))
@@ -1748,16 +1763,26 @@ static unsigned static_thunk_count_ = 1u << 30;
 
 /* Draw a fully described condition before the enclosing thread's entry
    point, using the same labels as the scope-level expression thunks. */
-char* draw_vpi_stmt_condition(ivl_expr_t expr)
+static char* draw_vpi_condition_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 {
       unsigned save_local = local_count, save_thread = thread_count;
       char*text;
       thread_count = static_thunk_count_++;
       local_count = 0;
-      text = draw_lazy_expr_mode_(expr, LAZY_STATEMENT);
+      text = draw_lazy_expr_mode_(expr, mode);
       local_count = save_local;
       thread_count = save_thread;
       return text;
+}
+
+char* draw_vpi_stmt_condition(ivl_expr_t expr)
+{
+      return draw_vpi_condition_mode_(expr, LAZY_STATEMENT);
+}
+
+char* draw_vpi_wait_condition(ivl_expr_t expr)
+{
+      return draw_vpi_condition_mode_(expr, LAZY_WAIT);
 }
 
 /* Emit the VPI objects of SCOPE that describe source expressions: a

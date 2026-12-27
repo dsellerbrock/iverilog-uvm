@@ -10459,7 +10459,8 @@ static uint64_t emit_vpi_synthetic_begin_node_(uint64_t parent)
 }
 
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
-				     ivl_scope_t owner, ivl_scope_t scope)
+				     ivl_scope_t owner, ivl_scope_t scope,
+				     int wait_condition)
 {
       char*text;
       if (!expr) return;
@@ -10467,7 +10468,8 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 	   thunk uses the condition's own lexical scope. */
       if (scope != owner)
 	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
-      text = draw_vpi_stmt_condition(expr);
+      text = wait_condition ? draw_vpi_wait_condition(expr)
+			    : draw_vpi_stmt_condition(expr);
       if (text) {
 	    fprintf(vvp_out, "    .vpi_3041_condition %" PRIu64 ", %s;\n", id, text);
 	    free(text);
@@ -10710,7 +10712,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       source_wait_condition = ivl_stmt_vpi_source_wait_condition(stmt);
       if (source_wait_condition) {
 	    if (vpi_stmt_conditions_flag)
-		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope);
+		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope, 1);
 	    source_wait_body = ivl_stmt_block_source_wait_body(stmt);
 	    source_wait_body_id = emit_vpi_stmt_tree_(source_wait_body, id,
 						      owner, scope);
@@ -10764,7 +10766,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_if_source_expr(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
             emit_vpi_stmt_tree_(ivl_stmt_cond_true(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_cond_false(stmt), id, owner, scope);
             break;
@@ -10776,7 +10778,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 		   constant-true selector; that is not a source case. */
             if (vpi_stmt_conditions_flag && !ivl_stmt_case_is_quality_if(stmt))
                   emit_vpi_stmt_condition_(ivl_stmt_case_cond(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
             count = ivl_stmt_case_count(stmt);
             for (idx = 0; idx < count; idx += 1)
                   emit_vpi_stmt_tree_(ivl_stmt_case_stmt(stmt, idx), id, owner, scope);
@@ -10784,7 +10786,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_WHILE:
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_cond_expr(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
 	  {
 	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
 						owner, scope);
