@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **30 of 50 verified**.
+Progress: **31 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -51,6 +51,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 29 | #4654 | 73934e52d (with b75195e75) | Honor s_eventually lower bounds for composite operands and resume finish failures | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4654_eventually_lower_bound` covers composite lower bound; nested implication, literal opposite, and parameter lower bound reproductions also checked; finish-time Reactive failure actions resumed; focused legacy 40/40 and JSON 44/44 pass including #3688/#3793 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
 | 30 | #4655 | a4d31b59c (with bb6ae1884) | Do not let ##0 concatenation match an empty sequence | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4655_seq_empty_concat` and `issue4655_seq_delayed_empty_concat` cover empty branch rejection and delayed empty-suffix endpoint; corrected `issue3852_sequence_comb_concat_range` t4 clock; overridable composite delay range emits existing sorry diagnostic; focused legacy 40/40 and JSON 44/44 pass including #3852/#3200 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
 
+| 31 | #4656 | 58e3db5a9 | Copy constant-function array arguments as array patterns | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4656_const_func_array_arg` covers passing a local one-dimensional array, a 2D array, and a packed-struct array to another constant function, plus copy semantics when the callee changes its input array; baseline aborted at `net_func_eval.cc:1852: failed assertion word_`; focused new tests legacy 2/2 and JSON 2/2 pass, nearby constant-function legacy 16/16 and JSON 21/21 pass including `constfunc*`, `constfunccall*`, `localparam*`, `recursive_func_const*`, and `sv_const_function_formal*` output/ref diagnostics; `ivl_target.h` unchanged; Fast Linux run `52034970701` job `160886473050` green on fix commit |
+
 ## Skipped
 
 None yet.
@@ -87,3 +89,4 @@ Fixes #4652
 Fixes #4653
 Fixes #4654
 Fixes #4655
+Fixes #4656
