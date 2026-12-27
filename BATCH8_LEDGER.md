@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **44 of 50 verified**.
+Progress: **45 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -73,6 +73,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 42 | #3749 | 654cc6353 | Expose class parameter and typedef declarations through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3749_class_param_typedef` cover value and type parameters on the lexical class definition and concrete specializations, body parameter/localparam flags and defaults, exact source typedef names and kinds, class typedef alias targets to part 1 class definitions, and two specializations with distinct overrides; baseline returned empty definition parameter/type-parameter/typedef iterators; after the fix focused legacy VPI 16/16 and JSON 24/24 pass including #1289/#1290/#1294/#1295/#3745-#3750/#4426/#4427 class neighbors; `ivl_target.h` changed for the class declaration scope accessor and `ci/check-def-exports.py` passes with the `ivl.def` export; Fast Linux run `52095342403` job `161083515830` green on fix commit `654cc6353` |
 | 43 | #2672 | 12069d60b | Lower always properties over goto and nonconsecutive repetitions | verified; converted the paired -g2017/-g2023 legacy and JSON regressions `issue2672_sva_repetition_boolean_operand` (source `issue2672_sva_repetition_property_operand.sv`) from the old refusal check into runtime checks of `if (go) put[->2]`, `always put[->1]`, `nexttime put[->1]` and `reject_on(stop) put[->2]`; baseline failed iverilog with the boolean-operand sorry, after the fix focused legacy 2/2 and JSON 2/2 pass, nearby legacy 10/10 and JSON 10/10 pass including #3793 nexttime, abort-temporal and if-consequent neighbors, and the negative suite passes 153/153 after follow-up `5574ff992` retargets `sva_goto_operand_not_boolean` to nested concatenation; `ivl_target.h` unchanged; Fast Linux run `52100082160` job `161098724772` green on fix head `5574ff992` |
 | 44 | #3905 | b98cf8973 | Preserve compound expect operators in VPI property graphs | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3905_expect_graph` cover compound inline expect `intersect`, `or` with delayed operands, `first_match` and ordered source children in `vpiPropertyGraph`; baseline flattened the graph and lacked the operators; after the fix focused legacy VPI 2/2 and JSON 8/8 pass including #3904/#4534/#4550 source-graph neighbors; `ivl_target.h` unchanged; Fast Linux run `52105928496` job `161117542990` green on fix commit |
+| 45 | #3953 | 17c79e243 | Support $future_gclk in single-step properties | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3953` and `issue3953_bad` cover static single-step assert/assume/cover properties using `$future_gclk`, typed and X/Z real/integer operands, captured source and global values, attempt state across disable and assertion control, pass/fail action timing at the next strictly global clock tick with original attempt times, and rejection of free-checker, event-triggered, and non-single-step uses with `sorry` diagnostics; baseline rejected `$future_gclk` as unsupported; after the fix focused new tests legacy 4/4 and JSON 4/4 pass, nearby legacy 24/24 and JSON 34/34 pass including global clocking/past, nexttime repetition, and vacuity neighbors; `ivl_target.h` unchanged; Fast Linux run `52111583331` job `161135610857` green on fix commit `17c79e243` |
 
 ## Skipped
 
@@ -124,3 +125,4 @@ Fixes #3555
 Fixes #3749
 Fixes #2672
 Fixes #3905
+Fixes #3953
