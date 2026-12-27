@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **42 of 50 verified**.
+Progress: **43 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -71,6 +71,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 41 | #3555 | 5241a9f21 | Support parameter-valued delays and sequence repetition in standalone cover | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3555_parameter_sequence_cover` cover a named sequence with `$` upper bound, a finite named range, and an inline module-parameter `[*L:$]` repetition with parameter-valued delays and pass actions; baseline emitted the parameter-delay sorry and dropped the assertion; after the fix focused legacy 13/13 and JSON 4/4 pass including parameter-repeat neighbors; `ivl_target.h` unchanged; Fast Linux run `52089324679` job `161064114956` green on fix commit `5241a9f21` |
 | 42 | #3749 | 654cc6353 | Expose class parameter and typedef declarations through VPI | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3749_class_param_typedef` cover value and type parameters on the lexical class definition and concrete specializations, body parameter/localparam flags and defaults, exact source typedef names and kinds, class typedef alias targets to part 1 class definitions, and two specializations with distinct overrides; baseline returned empty definition parameter/type-parameter/typedef iterators; after the fix focused legacy VPI 16/16 and JSON 24/24 pass including #1289/#1290/#1294/#1295/#3745-#3750/#4426/#4427 class neighbors; `ivl_target.h` changed for the class declaration scope accessor and `ci/check-def-exports.py` passes with the `ivl.def` export; Fast Linux run `52095342403` job `161083515830` green on fix commit `654cc6353` |
+| 43 | #2672 | 12069d60b | Lower always properties over goto and nonconsecutive repetitions | verified; converted the paired -g2017/-g2023 legacy and JSON regressions `issue2672_sva_repetition_boolean_operand` (source `issue2672_sva_repetition_property_operand.sv`) from the old refusal check into runtime checks of `if (go) put[->2]`, `always put[->1]`, `nexttime put[->1]` and `reject_on(stop) put[->2]`; baseline failed iverilog with the boolean-operand sorry, after the fix focused legacy 2/2 and JSON 2/2 pass, nearby legacy 10/10 and JSON 10/10 pass including #3793 nexttime, abort-temporal and if-consequent neighbors, and the negative suite passes 153/153 after follow-up `5574ff992` retargets `sva_goto_operand_not_boolean` to nested concatenation; `ivl_target.h` unchanged; Fast Linux run `52100082160` job `161098724772` green on fix head `5574ff992` |
 
 ## Skipped
 
@@ -120,3 +121,4 @@ Fixes #3899
 Fixes #3860
 Fixes #3555
 Fixes #3749
+Fixes #2672
