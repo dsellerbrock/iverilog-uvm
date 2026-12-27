@@ -31341,7 +31341,14 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 			pform_sva_destroy_property(conseq);
 			return nullptr;
 		  }
-		  (*inner_seq->chain)[0].delay_lo = 0;
+		  long inner_lo = conseq->win_lo >= 0 ? conseq->win_lo : 0;
+		  if (inner_lo == 0 && conseq->always_lo) {
+			long folded = 0;
+			if (pform_sva_const_long(conseq->always_lo.get(), folded)
+			    && folded >= 0)
+			  inner_lo = folded;
+		  }
+		  (*inner_seq->chain)[0].delay_lo = inner_lo;
 		  (*inner_seq->chain)[0].delay_hi = -1;
 		  nested_op = (nested_op == 18) ? 1 : 2;
 		  strength = 1;
@@ -46913,6 +46920,8 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
       const long whi = p->win_hi;
       const bool strong = (op == 10 || op == 11
 			   || ((op == 12 || op == 13) && p->strength));
+      std::shared_ptr<PExpr> always_lo = p->always_lo;
+      const bool dynamic_lo = (op == 11 && always_lo);
       sva_property_t*sub = p->pa;
       p->pa = nullptr;
       pform_sva_destroy_property(p);
@@ -46928,10 +46937,13 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	   finishes: always one per cycle while the window is open, eventually
 	   after a failed evaluation while the window is still open. */
       long offset = 0, last = 0;
-      bool restart = op == 12 || op == 13;
+      bool restart = op == 11 || op == 12 || op == 13;
       if (op == 9 || op == 10)
 	    offset = wlo >= 0 ? wlo : 1;
-      else if (op == 13) {
+      else if (op == 11) {
+	    offset = wlo >= 0 ? wlo : 0;
+	    last = -1;
+      } else if (op == 13) {
 	    offset = wlo >= 0 ? wlo : 0;
 	    last = whi > offset ? whi : offset;
 		/* An open-ended window is unbounded in cycles, not in ticks:
@@ -46943,6 +46955,11 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	    last = whi >= 0 ? (whi > offset ? whi : offset) : -1;
       }
 
+      auto offset_expr = [&]() -> PExpr* {
+	    if (dynamic_lo)
+		  return new PEAlwaysWindowBound(always_lo);
+	    return sva_num32_(loc, (unsigned)offset);
+      };
       m.vd.resize(K);
       m.inject.resize(K);
       m.kill.resize(K);
@@ -46983,7 +47000,7 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	    m.init.push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 0)));
 	    m.init.push_back(sva_assign_(loc, ovls[k], sva_bit_(loc, 0)));
 	    m.init.push_back(sva_assign_(loc, starts[k], sva_num32_(loc, 0)));
-	    if (offset == 0)
+	    if (offset == 0 && !dynamic_lo)
 		  sva_comp_append_(m.inject[k], ma.inject[k]);
 	    m.inject[k].push_back(sva_assign_(loc, m.vd[k], sva_num32_(loc, 0)));
 	    m.inject[k].push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 0)));
@@ -47007,30 +47024,32 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 		   set here. A restart (below) runs after the operand
 		   advanced, so a restarted evaluation samples the next tick. */
 	    std::vector<Statement*>marks;
-	    if (offset != 0) {
+	    if (offset != 0 || dynamic_lo) {
 		  for (Statement*s : protos[k]) {
 			Statement*c = sva_clone_stmt_(s);
 			assert(c);
 			marks.push_back(c);
 		  }
 	    }
-	    marks.push_back(sva_assign_(loc, starts[k],
-		  sva_num32_(loc, (unsigned)offset)));
+	    marks.push_back(sva_assign_(loc, starts[k], offset_expr()));
 	    marks.push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 1)));
 	    Statement*arm_blk = sva_block_(loc, marks);
 	    PEBinary*bump = new PEBinary('+', sva_id_(loc, ages[k]),
 					  sva_num32_(loc, 1));
 	    FILE_NAME(bump, loc);
+	    PExpr*at_offset = dynamic_lo
+		  ? (PExpr*)new PEBComp('E', sva_id_(loc, ages[k]), offset_expr())
+		  : (PExpr*)sva_comp_eq_(loc, ages[k], (int)offset);
 	    m.body.push_back(sva_if_(loc, sva_id_(loc, alives[k]),
 		  sva_if_(loc, sva_not_(loc, sva_id_(loc, arms[k])),
-			sva_if_(loc, sva_comp_eq_(loc, ages[k], (int)offset),
+			sva_if_(loc, at_offset,
 			   arm_blk, sva_assign_(loc, ages[k], bump)),
 			sva_assign_(loc, ages[k], bump)),
 		  nullptr));
       }
       sva_comp_append_(m.body, ma.body);
       for (long k = 0 ; k < K ; k += 1) {
-	    if (op == 9 || op == 10 || op == 11) {
+	    if (op == 9 || op == 10) {
 		  /* Forward the operand's verdict as the attempt's; the root
 		     retires the slot with it. */
 		  sva_comp_body_and_recompute_(m, sva_if_(loc, sva_id_(loc, arms[k]),
