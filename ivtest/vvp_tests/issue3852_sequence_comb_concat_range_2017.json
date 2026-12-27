@@ -1,0 +1,11 @@
+{
+    "type": "normal",
+    "source": "issue3852_sequence_comb_concat_range_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-gassertions",
+        "-s",
+        "top"
+    ],
+    "gold": "issue3852_sequence_comb_concat_range"
+}

@@ -2208,6 +2208,25 @@ static vpiHandle find_indexed_name_(const string&leaf, vpiHandle scope,
       vpiHandle obj = find_name(base.c_str(), scope);
       if (!obj) return 0;
 
+      unsigned inst_rank = obj->vpi_inst_array_rank();
+      if (inst_rank > 1) {
+            vector<PLI_INT32> indices;
+            const char*scan = suffix;
+            while (*scan) {
+                  PLI_INT32 index;
+                  if (!parse_index_(scan, index)) return 0;
+                  indices.push_back(index);
+            }
+            multidim_owner = true;
+            if (indices.size() < inst_rank) return 0;
+            vpiHandle out = obj->vpi_inst_array_lookup(indices.data(),
+                                                       inst_rank);
+            for (size_t dim = inst_rank; out && dim < indices.size();
+                 dim += 1)
+                  out = vpi_handle_by_index(out, indices[dim]);
+            return out;
+      }
+
       __vpiArray*array = dynamic_cast<__vpiArray*>(obj);
       const size_t dims = array ? array->unpacked_ranges.size() : 0;
       if (array && !array->interconnect_vpi_type()
@@ -3623,6 +3642,13 @@ extern "C" vpiHandle vpi_handle_by_multi_index(vpiHandle ref,
                                                  PLI_INT32 *index_array)
 {
       if (num_index < 0 || (num_index && !index_array)) return 0;
+      if (ref) {
+            unsigned rank = ref->vpi_inst_array_rank();
+            if (rank > 1) {
+                  if (num_index != static_cast<PLI_INT32>(rank)) return 0;
+                  return ref->vpi_inst_array_lookup(index_array, rank);
+            }
+      }
       for (PLI_INT32 idx = 0; idx < num_index; idx++) {
             ref = vpi_handle_by_index(ref, index_array[idx]);
             if (!ref) return 0;
@@ -4017,5 +4043,7 @@ vpip_routines_s vpi_routines = {
     .register_assertion_range   = vpip_register_assertion_range,
     .assertion_step_row_expr    = vpip_assertion_step_row_expr,
     .assertion_nfa_guard        = vpip_assertion_nfa_guard,
+    .assertion_cohort           = vpip_assertion_cohort,
+    .assertion_nexttime         = vpip_assertion_nexttime,
 };
 #endif

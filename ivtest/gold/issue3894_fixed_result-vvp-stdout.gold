@@ -1,0 +1,2 @@
+PASSED
+ivltests/issue3894_fixed_result.sv:13: $finish called at 0 (1s)

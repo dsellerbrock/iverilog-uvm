@@ -656,6 +656,56 @@ PExpr* PECheckerLiveSelect::selected_(NetScope*scope) const
       return scope && scope->checker_live_formal(name_) ? live_ : sampled_;
 }
 
+static NetScope* checker_ff_live_scope_(NetScope*scope, perm_string name)
+{
+      for (NetScope*s = scope; s; s = s->parent())
+	    if (s->checker_ff_live_active() && s->checker_port_binding(name))
+		  return s;
+      return nullptr;
+}
+
+static NetExpr* checker_ff_apply_formal_type_(NetExpr*expr, ivl_type_t type,
+					      const LineInfo&line)
+{
+      if (!expr || !type) return expr;
+      unsigned width = (unsigned)type->packed_width();
+      if (width == 0 || width == expr->expr_width()) {
+	    expr->cast_signed(type->get_signed());
+	    return expr;
+      }
+      if (width > expr->expr_width())
+	    return pad_to_width(expr, width, type->get_signed(), line, type);
+      return cast_to_width(expr, width, type->get_signed(), line);
+}
+
+static NetExpr* checker_ff_elaborate_actual_(Design*des, NetScope*actual_scope,
+					     PExpr*actual, ivl_type_t formal_type,
+					     std::vector<ivl_type_t>&forwarded,
+					     unsigned width, unsigned flags,
+					     const LineInfo&line)
+{
+      std::vector<ivl_type_t> types;
+      for (size_t k = forwarded.size(); k > 0; k -= 1)
+	    types.push_back(forwarded[k - 1]);
+      if (formal_type) types.push_back(formal_type);
+      NetExpr*res = nullptr;
+      if (!types.empty() && types.front()) {
+	    res = elaborate_rval_expr(des, actual_scope, types.front(), actual,
+				      false, false, flags);
+	    for (size_t k = 1; res && k < types.size(); k += 1)
+		  res = checker_ff_apply_formal_type_(res, types[k], line);
+      } else if (actual) {
+	    res = actual->elaborate_expr(des, actual_scope, width, flags);
+      }
+      if (res && width && res->expr_width() != width) {
+	    if (width > res->expr_width())
+		  res = pad_to_width(res, width, res->has_sign(), line);
+	    else
+		  res = cast_to_width(res, width, res->has_sign(), line);
+      }
+      return res;
+}
+
 bool PECheckerLiveSelect::refs_name(perm_string name) const
 {
       return (live_ && live_->refs_name(name))
@@ -690,6 +740,29 @@ unsigned PECheckerLiveSelect::test_width(Design*des, NetScope*scope,
 NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 					     ivl_type_t type, unsigned flags) const
 {
+      if (NetScope*checker = checker_ff_live_scope_(scope, name_)) {
+	    NetScope*actual_scope = nullptr;
+	    std::set<const NetNet*> sampled;
+	    std::vector<ivl_type_t> forwarded;
+	    PExpr*actual = pform_checker_ff_actual_expr(des, checker, name_,
+			  checker->checker_ff_live_nets(), actual_scope, sampled,
+			  &forwarded);
+	    if (actual) {
+		  for (const NetNet*net : sampled)
+			checker->add_checker_ff_history_net(net);
+		  ivl_type_t formal_type = nullptr;
+		  if (NetNet*sig = checker->find_signal(name_))
+			formal_type = sig->net_type();
+		  if (!type) type = formal_type;
+		  NetExpr*res = checker_ff_elaborate_actual_(des, actual_scope,
+							actual, formal_type, forwarded,
+							0, flags, *this);
+		  if (res && type && !formal_type)
+			res = checker_ff_apply_formal_type_(res, type, *this);
+		  delete actual;
+		  return res;
+	    }
+      }
       PExpr*child = selected_(scope);
       return child ? child->elaborate_expr(des, scope, type, flags) : nullptr;
 }
@@ -697,6 +770,26 @@ NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 					     unsigned expr_wid, unsigned flags) const
 {
+      if (NetScope*checker = checker_ff_live_scope_(scope, name_)) {
+	    NetScope*actual_scope = nullptr;
+	    std::set<const NetNet*> sampled;
+	    std::vector<ivl_type_t> forwarded;
+	    PExpr*actual = pform_checker_ff_actual_expr(des, checker, name_,
+			  checker->checker_ff_live_nets(), actual_scope, sampled,
+			  &forwarded);
+	    if (actual) {
+		  for (const NetNet*net : sampled)
+			checker->add_checker_ff_history_net(net);
+		  ivl_type_t type = nullptr;
+		  if (NetNet*sig = checker->find_signal(name_))
+			type = sig->net_type();
+		  NetExpr*res = checker_ff_elaborate_actual_(des, actual_scope,
+							actual, type, forwarded,
+							expr_wid, flags, *this);
+		  delete actual;
+		  return res;
+	    }
+      }
       PExpr*child = selected_(scope);
       return child ? child->elaborate_expr(des, scope, expr_wid, flags) : nullptr;
 }

@@ -17595,6 +17595,22 @@ struct sva_const_reads_scope_t {
  * nullptr for a shape this cannot copy -- the caller then keeps the
  * original expression, reading live.
  */
+struct checker_ff_actual_context_t {
+      Design*des;
+      NetScope*scope;
+      const std::set<const NetNet*>*live_nets;
+      std::set<const NetNet*>*sampled_nets;
+      std::set<const NetNet*>*collected_nets;
+      bool collect_only;
+      unsigned depth;
+      std::vector<ivl_type_t>*forwarded_types;
+};
+static checker_ff_actual_context_t*checker_ff_actual_context_ = nullptr;
+static PExpr*sva_checker_ff_actual_ident_(PEIdent*, sva_sampled_names_t&,
+	    unsigned&, const std::map<perm_string,unsigned>*, bool&);
+static void checker_ff_collect_event_actual_(Design*, NetScope*, PExpr*,
+	    std::set<const NetNet*>&, unsigned);
+
 static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 				 sva_sampled_names_t&sampled,
 				 unsigned&live_operands,
@@ -17641,6 +17657,13 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	}
 
       if (PEIdent*id = dynamic_cast<PEIdent*>(e)) {
+	    if (checker_ff_actual_context_ && !global_past_context_) {
+		  bool handled = false;
+		  PExpr*res = sva_checker_ff_actual_ident_(id, sampled,
+						live_operands, unsampled_locals,
+						handled);
+		  if (handled) return res;
+	    }
 	    if (global_past_context_) {
 		  global_past_context_t&ctx = *global_past_context_;
 		  if (global_past_sequence_matched_(id->path())) {
@@ -17854,7 +17877,6 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 so elaboration can select the 17.5 semantics for the instance. */
 	    if (checker_ff_deferred_formals_ && !id->path().package
 		&& id->path().name.size() == 1
-		&& id->path().name.front().index.empty()
 		&& checker_ff_deferred_formals_->count(id->path().name.front().name)) {
 		  PExpr*live = sva_clone_expr_(id);
 		  if (!live) return nullptr;
@@ -18416,6 +18438,190 @@ static PExpr* sva_wrap_preponed_(PExpr*expr, sva_sampled_names_t&sampled,
       if (sva_checker_design_ && expr && (!copy || live_operands != before))
 	    sva_checker_sampling_failed_ = true;
       return copy;
+}
+
+static PExpr* sva_checker_ff_ident_clone_(const PEIdent*id,
+					   const pform_name_t&path,
+					   NetScope*scope)
+{
+      PEIdent*cp = id->path().package
+	    ? new PEIdent(id->path().package, path, id->lexical_pos())
+	    : new PEIdent(path, id->lexical_pos());
+      cp->set_lookup_scope(scope);
+      cp->reloc_lexical_pos_bind(false);
+      cp->set_line(*id);
+      cp->set_sva_let_free_name(id->sva_let_free_name());
+      return cp;
+}
+
+static NetNet* sva_checker_ff_resolve_net_(Design*des, NetScope*scope,
+					    const PEIdent*id)
+{
+      if (!des || !scope || !id) return nullptr;
+      symbol_search_results res;
+      if (symbol_search(id, des, scope, id->path(), id->lexical_pos(), &res)
+	  && res.net)
+	    return res.net;
+      pform_name_t base = id->path().name;
+      bool had_index = false;
+      for (pform_name_t::iterator it = base.begin(); it != base.end(); ++it) {
+	    if (!it->index.empty()) {
+		  it->index.clear();
+		  had_index = true;
+	    }
+      }
+      if (!had_index) return nullptr;
+      PEIdent bid(base, id->lexical_pos());
+      bid.set_lookup_scope(scope);
+      if (symbol_search(&bid, des, scope, bid.path(), id->lexical_pos(), &res)
+	  && res.net)
+	    return res.net;
+      return nullptr;
+}
+
+static PExpr* sva_checker_ff_actual_ident_(PEIdent*id,
+					   sva_sampled_names_t&sampled,
+					   unsigned&live_operands,
+					   const std::map<perm_string,unsigned>*unsampled_locals,
+					   bool&handled)
+{
+      handled = true;
+      checker_ff_actual_context_t&ctx = *checker_ff_actual_context_;
+      if (!id || !ctx.scope) return nullptr;
+      if (!id->path().package && id->path().name.size() == 1
+	  && id->path().name.front().index.empty()) {
+	    perm_string name = id->path().name.front().name;
+	    const NetScope::checker_port_binding_t*b =
+		  ctx.scope->checker_port_binding(name);
+	    if (b && b->actual && b->caller) {
+		  if (dynamic_cast<PEEvent*>(b->actual)
+		      || dynamic_cast<PEEventList*>(b->actual)) {
+			if (ctx.collect_only && ctx.collected_nets)
+			      checker_ff_collect_event_actual_(ctx.des, b->caller,
+						     b->actual,
+						     *ctx.collected_nets,
+						     ctx.depth + 1);
+			return sva_checker_ff_ident_clone_(id, id->path().name,
+							  ctx.scope);
+		  }
+		  if (ctx.depth < 64) {
+			if (ctx.forwarded_types) {
+			      if (NetNet*formal = ctx.scope->find_signal(name))
+				if (formal->net_type())
+				      ctx.forwarded_types->push_back(formal->net_type());
+			}
+			NetScope*old_scope = ctx.scope;
+			ctx.scope = b->caller;
+			ctx.depth += 1;
+			PExpr*res = sva_wrap_preponed_(b->actual, sampled,
+						      live_operands,
+						      unsampled_locals);
+			ctx.depth -= 1;
+			ctx.scope = old_scope;
+			return res;
+		  }
+	    }
+      }
+      NetNet*net = sva_checker_ff_resolve_net_(ctx.des, ctx.scope, id);
+      pform_name_t path = id->path().name;
+      if (!sva_wrap_name_indices_(id->path().name, path, sampled,
+				  live_operands, unsampled_locals))
+	    return nullptr;
+      if (ctx.collect_only) {
+	    if (net && ctx.collected_nets) ctx.collected_nets->insert(net);
+	    return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      }
+      if (!net) return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      if (ctx.live_nets && ctx.live_nets->count(net))
+	    return sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      if (ctx.sampled_nets) ctx.sampled_nets->insert(net);
+      PExpr*cp = sva_checker_ff_ident_clone_(id, path, ctx.scope);
+      std::list<named_pexpr_t> args;
+      named_pexpr_t arg;
+      arg.parm = cp;
+      args.push_back(arg);
+      PExpr*call = new PECallFunction(
+	    lex_strings.make("$ivl_clocking_sample"), args);
+      call->set_line(*id);
+      return call;
+}
+
+static void checker_ff_collect_event_actual_(Design*des, NetScope*scope,
+					     PExpr*actual,
+					     std::set<const NetNet*>&out,
+					     unsigned depth)
+{
+      if (!des || !scope || !actual || depth > 64) return;
+      if (PEEventList*list = dynamic_cast<PEEventList*>(actual)) {
+	    for (const PEEvent*ev : list->events())
+		  if (ev) checker_ff_collect_event_actual_(des, scope,
+				const_cast<PEEvent*>(ev), out, depth + 1);
+	    return;
+      }
+      PExpr*exprs[2] = {nullptr, nullptr};
+      if (PEEvent*ev = dynamic_cast<PEEvent*>(actual)) {
+	    exprs[0] = ev->expr();
+	    exprs[1] = ev->condition();
+      } else {
+	    exprs[0] = actual;
+      }
+      checker_ff_actual_context_t ctx{des, scope, nullptr, nullptr, &out,
+					true, depth + 1};
+      checker_ff_actual_context_t*saved = checker_ff_actual_context_;
+      checker_ff_actual_context_ = &ctx;
+      for (PExpr*expr : exprs) {
+	    if (!expr) continue;
+	    sva_sampled_names_t ignored;
+	    unsigned live_operands = 0;
+	    PExpr*copy = sva_wrap_preponed_(expr, ignored, live_operands, nullptr);
+	    delete copy;
+      }
+      checker_ff_actual_context_ = saved;
+}
+
+bool pform_checker_ff_prepare_process(Design*des, NetScope*scope,
+				      Statement*st,
+				      std::set<const NetNet*>&live)
+{
+      if (!des || !scope || !scope->has_checker_port_bindings()) return false;
+      PEventStatement*ev = dynamic_cast<PEventStatement*>(st);
+      if (!ev) return false;
+      Design*saved_design = sva_checker_design_;
+      sva_checker_design_ = des;
+      const std::vector<PEEvent*>&events = ev->event_expressions();
+      for (size_t idx = 0; idx < events.size(); ++idx)
+	    if (events[idx])
+		  checker_ff_collect_event_actual_(des, scope, events[idx],
+						   live, 0);
+      sva_checker_design_ = saved_design;
+      return true;
+}
+
+PExpr*pform_checker_ff_actual_expr(Design*des, NetScope*scope,
+				   perm_string formal,
+				   const std::set<const NetNet*>&live,
+				   NetScope*&root_scope,
+				   std::set<const NetNet*>&sampled,
+				   std::vector<ivl_type_t>*forwarded_types)
+{
+      if (!des || !scope) return nullptr;
+      const NetScope::checker_port_binding_t*b =
+	    scope->checker_port_binding(formal);
+      if (!b || !b->input || !b->actual || !b->caller) return nullptr;
+      root_scope = b->caller;
+      Design*saved_design = sva_checker_design_;
+      sva_checker_design_ = des;
+      checker_ff_actual_context_t ctx{des, b->caller, &live, &sampled,
+				      nullptr, false, 0, forwarded_types};
+      checker_ff_actual_context_t*saved = checker_ff_actual_context_;
+      checker_ff_actual_context_ = &ctx;
+      sva_sampled_names_t ignored;
+      unsigned live_operands = 0;
+      PExpr*res = sva_wrap_preponed_(b->actual, ignored,
+				     live_operands, nullptr);
+      checker_ff_actual_context_ = saved;
+      sva_checker_design_ = saved_design;
+      return res;
 }
 
 /* Build `$ivl_clocking_hist_on(sig);' — turns on the 1-deep driven-value
@@ -22136,7 +22342,48 @@ static void sva_pass_dispatcher_(const struct vlltype&loc, unsigned inst,
 				 Statement*action);
 static void sva_verdict_dispatcher_(const struct vlltype&loc, unsigned inst,
 				    perm_string req, perm_string vac_req,
-				    Statement*action);
+				    Statement*action, bool until_cohort = false);
+
+static Statement* sva_cohort_stmt_(const struct vlltype&loc, unsigned inst,
+				    int op, int reason = 0,
+				    perm_string request = perm_string())
+{
+      std::list<named_pexpr_t> args;
+      named_pexpr_t arg;
+      for (unsigned value : {inst, (unsigned)op, (unsigned)reason}) {
+	    arg.parm = sva_num32_(loc, value);
+	    args.push_back(arg);
+      }
+      if (!request.nil()) {
+	    arg.parm = sva_id_(loc, request);
+	    args.push_back(arg);
+      }
+      PCallTask*call = new PCallTask(
+	    perm_string::literal("$ivl_assert_cohort"), args);
+      FILE_NAME(call, loc);
+      return call;
+}
+
+static void sva_finish_publisher_(const struct vlltype&loc, unsigned inst,
+				  perm_string kill, Statement*publish,
+				  PExpr*disable = nullptr)
+{
+      if (disable) {
+	    PExpr*level = sva_clone_expr_(disable);
+	    if (level) {
+		  PExpr*enabled = new PEBComp('N',
+			sva_booleanize_(loc, level), sva_bit_(loc, 1));
+		  FILE_NAME(enabled, loc);
+		  publish = sva_if_(loc, enabled, publish, nullptr);
+	    }
+      }
+      Statement*guarded = sva_if_(loc,
+	    sva_kill_generation_current_(loc, inst, kill), publish, nullptr);
+      PProcess*fp = pform_make_behavior(IVL_PR_FINAL, guarded, nullptr);
+      FILE_NAME(fp, loc);
+      fp->attributes[perm_string::literal("_ivl_sva_finish")]
+	    = new PENumber(new verinum((uint64_t)1, 1));
+}
 
 
 /* $past(e, d) as a sampled-value function call the SVA rewrite pass
@@ -25810,29 +26057,16 @@ static void pform_bind_checker_ff_sampled_(ivl_process_type_t type,
 	      sva_sampled_names_t sampled;
 	      std::vector<Statement*> init;
 	      unsigned live_operands = 0;
-	      std::set<perm_string> deferred_formals;
-	      const Module*checker = pform_module_is_checker()
+	            std::set<perm_string> deferred_formals;
+      const Module*checker = pform_module_is_checker()
 		? pform_cur_module.front() : nullptr;
-	      bool formal_event_control = false;
-	      if (checker) {
-		for (const Module::port_t*port : checker->ports) {
-		      if (!port || !port->event_port) continue;
-		      for (const PEEvent*event : events)
-			if (event && event->expr()
-			    && event->expr()->refs_name(port->name)) {
-			      formal_event_control = true;
-			      break;
-			}
-		      if (formal_event_control) break;
-		}
-		if (formal_event_control) {
-		      for (const Module::port_t*port : checker->ports)
-			if (port && !port->event_port)
-			      deferred_formals.insert(port->name);
-		}
-	      }
-	      checker_ff_event_names_ = &event_names;
-	      checker_ff_deferred_formals_ = formal_event_control
+      if (checker) {
+		for (const Module::port_t*port : checker->ports)
+		      if (port && !port->event_port)
+			deferred_formals.insert(port->name);
+      }
+      checker_ff_event_names_ = &event_names;
+      checker_ff_deferred_formals_ = checker
 		    ? &deferred_formals : nullptr;
 	      bool ok = pform_sample_checker_ff_stmt_(ev->statement(), sampled,
 						      live_operands);
@@ -27567,6 +27801,8 @@ pform_sva_goto_repeat(const struct vlltype&loc,
       bool have_lo = pform_sva_const_long(lo, lov);
       bool have_hi = hi && pform_sva_const_long(hi, hiv_eval);
       long hiv = unbounded ? -1 : (hi ? (have_hi ? hiv_eval : -1) : lov);
+      bool overridable = pform_sva_overridable_bound(lo)
+	  || pform_sva_overridable_bound(hi);
       delete lo;
       delete hi;
 
@@ -27596,6 +27832,7 @@ pform_sva_goto_repeat(const struct vlltype&loc,
       (*steps)[0].rep_kind = kind;
       (*steps)[0].rep_lo = lov;
       (*steps)[0].rep_hi = hiv;   // -1 when unbounded
+      (*steps)[0].rep_bound_overridable = overridable;
       return steps;
 }
 
@@ -27914,6 +28151,28 @@ static bool sva_step_is_single_boolean_(const sva_seq_step_t&st)
 	  && st.group_repeat_opens.empty() && !st.fm;
 }
 
+static bool sva_nexttime_repeat_operand_(const sva_property_t*p);
+
+static bool sva_nexttime_repetition_(const sva_property_t*p)
+{
+      return p && (p->op_type == 9 || p->op_type == 10) && p->pa
+	  && sva_nexttime_repeat_operand_(p->pa);
+}
+
+static bool sva_nexttime_repeat_operand_(const sva_property_t*p)
+{
+      if (p->op_type != 0 || p->antecedent || p->ante_tree || p->tree
+	  || p->pa || !p->seq || p->seq->size() != 1
+	  || p->mc_prefix || p->mc_boundary != -1
+	  || (p->mc_more && !p->mc_more->empty()) || p->disable_iff_expr)
+	    return false;
+      const sva_seq_step_t&st = p->seq->front();
+      return st.expr && (st.rep_kind == 1 || st.rep_kind == 2)
+	  && st.rep_lo > 0 && st.delay_lo == 0 && st.delay_hi == 0
+	  && !st.rep_tail && !st.grouped_repeat && !st.group_repeat_start
+	  && st.group_repeat_opens.empty() && !st.fm && st.items.empty();
+}
+
 /*
  * M9C: package a binary temporal/sequence property operator whose
  * semantics do not fit the linear token pipeline (`within` and the
@@ -27944,10 +28203,9 @@ pform_sva_binprop(const struct vlltype&loc, int op_type,
 
 /*
  * M9C-live: package a unary liveness operator (nexttime / s_nexttime /
- * s_eventually). The operand must be a plain boolean property; the
- * boolean is moved onto a fresh sva_property_t with the dedicated
- * op_type and lowered by pform_make_assertion. op_type: 9 nexttime,
- * 10 s_nexttime, 11 s_eventually.
+ * s_eventually). The Boolean path moves the step list onto the operator.
+ * A nexttime repetition keeps its full child property, including strength.
+ * op_type: 9 nexttime, 10 s_nexttime, 11 s_eventually.
  */
 sva_property_t*
 pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
@@ -28009,7 +28267,8 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 			return nullptr;
 		  }
 		  sub = body;
-		  if (!sub->local_names.empty() || sub->strength) {
+		  if ((!sub->local_names.empty() || sub->strength)
+		      && !sva_nexttime_repeat_operand_(sub)) {
 			cerr << loc << ": sorry: named property operands with local variables or explicit strength of `"
 			     << w << "' are not supported yet." << endl;
 			error_count += 1;
@@ -28023,6 +28282,29 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 		  "inside a unary property operator are not supported yet");
 	    pform_sva_destroy_property(sub);
 	    return nullptr;
+      }
+      if ((op_type == 9 || op_type == 10)
+	  && sva_nexttime_repeat_operand_(sub)) {
+	    if (sub->clk_evt && sub->seq_clk_evt
+		&& !sva_event_controls_identical_(sub->clk_evt, sub->seq_clk_evt)) {
+		  cerr << loc << ": sorry: a nexttime repetition with "
+		       << "different clocks is not supported." << endl;
+		  error_count += 1;
+		  pform_sva_destroy_property(sub);
+		  return nullptr;
+	    }
+	    sva_property_t*p = new sva_property_t;
+	    p->op_type = op_type;
+	    p->win_lo = win_lo;
+	    p->win_hi = win_hi;
+	    p->pa = sub;
+	    p->clk_evt = sub->clk_evt;
+	    p->clocking_scope = sub->clocking_scope;
+	    sub->clk_evt = nullptr;
+	    if (!p->clk_evt) std::swap(p->clk_evt, sub->seq_clk_evt);
+	    delete sub->seq_clk_evt;
+	    sub->seq_clk_evt = nullptr;
+	    return p;
       }
 	/* A one-cycle `not(boolean)' is itself a one-cycle Boolean property.
 	   Preserve property truth rather than applying Verilog's ordinary !:
@@ -28043,7 +28325,8 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 	    PExpr*operand = st.expr;
 	    if (!st.explicit_sequence && st.items.empty())
 		  operand->mark_sva_property_operand();
-	    if (op_type == 9 || op_type == 10 || op_type == 12)
+	    if (op_type == 9 || op_type == 10 || op_type == 11 || op_type == 12
+		|| op_type == 13)
 		  operand = sva_booleanize_(loc, operand);
 	    PEBComp*not_true = new PEBComp('N', operand, sva_bit_(loc, 1));
 	    FILE_NAME(not_true, loc);
@@ -28321,17 +28604,12 @@ pform_sva_case(const struct vlltype&loc, PExpr*sel,
  * M9C: lower the temporal/sequence property operators that do not fit
  * the linear token pipeline.
  *
- *   until family (booleans; op 4/5/6/7): `p until q` holds iff, at every
- *   attempt, p holds at each cycle before q first holds (until_with:
- *   through the q cycle too). Under the overlapping-attempt semantics a
- *   fresh attempt starts every clock, and the aggregate obligation
- *   collapses to a per-cycle boolean check:
- *       until       — fail at any cycle with !p && !q
- *       until_with  — fail at any cycle with !p
- *   The strong forms (s_until/s_until_with) add a liveness obligation:
- *   q must eventually hold. A `pend` flag tracks an outstanding attempt
- *   still waiting for q; if it survives to end-of-simulation, that is a
- *   strong-until failure.
+ *   until family (booleans; op 4/5/6/7): p holds at each tick before q
+ *   first holds (until_with: through the q tick too). Every enabled
+ *   tick contributes a start to the live cohort. All live attempts see
+ *   the same verdict on a terminating tick, but dispatch independently.
+ *   At finish the remaining attempts pass for weak forms and fail for
+ *   strong forms.
  *
  *   within (fixed-length sequences; op 8): `s1 within s2` matches over
  *   s2's interval iff s2 matches and s1 matches at some embedded offset.
@@ -28420,6 +28698,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 					   Statement*pass_stmt, int kind)
 {
       int op = prop->op_type;
+      bool is_until    = (op >= 4 && op <= 7);
       bool is_within   = (op == 8);
       bool is_nexttime = (op == 9 || op == 10);
       bool is_always   = (op == 12);
@@ -28433,8 +28712,10 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       bool strong = (op == 6 || op == 7);
 
 	/* 16.14.1: The pass statement runs on a definite success.
-	   Within, nexttime and always supply success verdicts here. */
-      bool pass_supported = is_within || is_nexttime || is_always;
+	   Until, within, nexttime, always, bounded eventually and the
+	   compact unbounded eventually forms supply success verdicts here. */
+      bool pass_supported = is_until || is_within || is_nexttime || is_always
+			 || op == 11 || op == 13 || op == 18 || op == 19;
       if (pass_stmt && !pass_supported) {
 	    cerr << loc << ": sorry: a pass action on this property "
 		 << "operator is not supported (IEEE 1800-2017 16.14.6). "
@@ -28481,12 +28762,8 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init_zero, body;
 
-	/* The fail flag / dispatch is shared by both forms. */
-      perm_string r_f = sva_make_reg_(loc, inst, "f", 0);
-      init_zero.push_back(sva_assign_(loc, r_f, sva_bit_(loc, 0)));
       perm_string r_kill = sva_kill_seen_reg_(loc, inst, 0, init_zero);
       std::vector<perm_string> attempt_state;
-      attempt_state.push_back(r_f);
       std::vector<perm_string> attempt_pipe;
       std::vector<perm_string> attempt_cohorts;
 
@@ -28514,26 +28791,122 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
       };
       bool bad = false;
 
+	/* Unbounded strong eventually over a cohort of starts. Each enabled
+	   start waits its real lower bound (plus the non-overlapped antecedent
+	   one-tick delay), then joins the open count. The first true sample
+	   drains every open start once; later starts form a new cohort. The
+	   waiting map is keyed by tick, so quiet ticks do no scan, and the
+	   open count retains exact multiplicity without a fixed NFA pool. */
+      auto lower_unbounded_eventually = [&](perm_string r_sample,
+					    PExpr*start_cond,
+					    PExpr*miss_cond,
+					    unsigned start_delay,
+					    Statement*action) {
+	    perm_string pass_req = sva_make_reg_(loc, inst, "passreq", 0, true);
+	    perm_string vac_req = sva_make_reg_(loc, inst, "vacreq", 0, true);
+	    perm_string fail_req = sva_make_reg_(loc, inst, "failreq", 0, true);
+	    for (perm_string req : {pass_req, vac_req, fail_req})
+		  init_zero.push_back(sva_assign_(loc, req, sva_num32_(loc, 0)));
+	    auto add = [&](perm_string reg, PExpr*count) -> Statement* {
+		  PEBinary*expr = new PEBinary('+', sva_id_(loc, reg), count);
+		  FILE_NAME(expr, loc);
+		  return sva_assign_(loc, reg, expr);
+	    };
+	    auto sum = [&](PExpr*left, PExpr*right) -> PExpr* {
+		  PEBinary*expr = new PEBinary('+', left, right);
+		  FILE_NAME(expr, loc);
+		  return expr;
+	    };
+	    auto publish = [&](perm_string req, PExpr*count) -> Statement* {
+		  if (req != fail_req)
+			return sva_publish_success_(loc, inst, req, count);
+		  return add(req, count);
+	    };
+	    auto method = [&](perm_string map, const char*name,
+			      PExpr*key = nullptr) -> PExpr* {
+		  pform_name_t path;
+		  path.push_back(name_component_t(map));
+		  path.push_back(name_component_t(lex_strings.make(name)));
+		  std::vector<named_pexpr_t> args;
+		  if (key) {
+			named_pexpr_t arg;
+			arg.parm = key;
+			args.push_back(arg);
+		  }
+		  PECallFunction*call = new PECallFunction(path, args);
+		  FILE_NAME(call, loc);
+		  return call;
+	    };
+	    perm_string tick = sva_make_reg_(loc, inst, "tick", 0, true);
+	    init_zero.push_back(sva_assign_(loc, tick, sva_num32_(loc, 0)));
+	    body.push_back(add(tick, sva_num32_(loc, 1)));
+	    perm_string waiting = sva_make_assoc_reg_(loc, inst, "waiting", 0, 1);
+	    attempt_cohorts.push_back(waiting);
+	    perm_string open = sva_make_reg_(loc, inst, "open", 0, true);
+	    init_zero.push_back(sva_assign_(loc, open, sva_num32_(loc, 0)));
+	    attempt_state.push_back(open);
+	    PExpr*delay = nullptr;
+	    if (prop->always_lo) {
+		  PExpr*bound = new PEAlwaysWindowBound(prop->always_lo);
+		  FILE_NAME(bound, loc);
+		  if (start_delay) {
+			PEBinary*offset = new PEBinary('+',
+			      sva_num32_(loc, start_delay), bound);
+			FILE_NAME(offset, loc);
+			delay = offset;
+		  } else {
+			delay = bound;
+		  }
+	    } else {
+		  delay = sva_num32_(loc, start_delay);
+	    }
+	    body.push_back(sva_if_(loc, start_cond,
+		  sva_assign_index_(loc, waiting,
+			sum(sva_id_(loc, tick), delay), sva_bit_(loc, 1)),
+		  nullptr));
+	    body.push_back(sva_if_(loc,
+		  method(waiting, "exists", sva_id_(loc, tick)),
+		  sva_block_(loc, {
+		      add(open, sva_num32_(loc, 1)),
+		      sva_assoc_delete_(loc, waiting, sva_id_(loc, tick))
+		  }), nullptr));
+	    body.push_back(sva_if_(loc,
+		  sva_logic_(loc, 'a', sva_id_(loc, open),
+			     sva_id_(loc, r_sample)),
+		  sva_block_(loc, {
+		      publish(pass_req, sva_id_(loc, open)),
+		      sva_assign_(loc, open, sva_num32_(loc, 0))
+		  }), nullptr));
+	    if (miss_cond)
+		  body.push_back(sva_if_(loc, miss_cond,
+			sva_publish_success_(loc, inst, vac_req,
+					     sva_num32_(loc, 1)), nullptr));
+	    Statement*finish = publish(fail_req,
+		  sum(sva_id_(loc, open), method(waiting, "num")));
+	    if (disable) {
+		  PExpr*level = sva_clone_expr_(disable);
+		  if (level) {
+			PExpr*enabled = new PEBComp('N',
+			      sva_booleanize_(loc, level), sva_bit_(loc, 1));
+			FILE_NAME(enabled, loc);
+			finish = sva_if_(loc, enabled, finish, nullptr);
+		  }
+	    }
+	    sva_finish_publisher_(loc, inst, r_kill, finish);
+	    sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
+	    sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
+      };
+
       if (is_impl_live) {
 	      /* ---- `a |-> s_eventually(b)' / `a |=> s_eventually(b)'.
 
 		 For every match of the antecedent, b must hold at some
-		 cycle at or after that match (`|=>': strictly after).
-		 Under overlapping-attempt semantics the aggregate
-		 collapses to a single pending bit: the obligation from
-		 the LAST antecedent match is the strongest, because a b
-		 that discharges it also discharges every earlier one. So
-		 track one `pend' flag -- set by the antecedent, cleared
-		 by b -- and report at end of simulation if it is still
-		 set. `a' never matching leaves pend clear, which passes,
-		 as it must (vacuous truth).
-
-		 The two forms differ only in the ORDER of the set and
-		 clear within a cycle:
-		   |->  clear-else-set: a b in the SAME cycle as the
-			antecedent match discharges it.
-		   |=>  clear-then-set: b at the match cycle discharges
-			only OLDER obligations; the new one needs a later b. */
+		 cycle in the consequent's lower-bound window or later.
+		 Keep a cohort of waiting and open starts: a true b drains
+		 every eligible start once and later starts form a new
+		 cohort; remaining starts fail at finish. An antecedent
+		 miss succeeds vacuously. The overlapped form starts at the
+		 match tick, and the non-overlapped form one tick later. */
 	    if (kind == 2) {
 		  cerr << loc << ": sorry: `cover property' of an "
 		       << "implication with an `s_eventually' consequent is "
@@ -28548,7 +28921,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  error_count += 1;
 		  bad = true;
 	    }
-	    if (bad) { delete fail_stmt; delete clk; delete disable; return; }
+	    if (bad) { delete fail_stmt; delete pass_stmt; delete clk; delete disable; return; }
 
 	    std::vector<sva_seq_step_t>&Aa = *prop->antecedent;
 	    std::vector<sva_seq_step_t>&Bb = *prop->seq;
@@ -28562,10 +28935,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  error_count += 1;
 		  bad = true;
 	    }
-	    if (bad) { delete fail_stmt; delete clk; delete disable; return; }
-
-	      /* A pass action is already refused out loud above
-		 (pass_supported is false for every operator here). */
+	    if (bad) { delete fail_stmt; delete pass_stmt; delete clk; delete disable; return; }
 
 	    PExpr*ae = sva_rewrite_sampled_(loc, Aa[0].expr, inst, hist_idx,
 					    pre, post, init_zero);
@@ -28573,37 +28943,11 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 					    pre, post, init_zero);
 	    perm_string r_a = sva_make_reg_(loc, inst, "a", 0);
 	    perm_string r_b = sva_make_reg_(loc, inst, "b", 0);
-	    pre.push_back(sva_assign_(loc, r_a, ae));
-	    pre.push_back(sva_assign_(loc, r_b, be));
+	    pre.push_back(sva_assign_(loc, r_a, sva_booleanize_(loc, ae)));
+	    pre.push_back(sva_assign_(loc, r_b, sva_booleanize_(loc, be)));
 
-	    perm_string r_pend = sva_make_reg_(loc, inst, "pend", 0);
-	    init_zero.push_back(sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-	    attempt_state.push_back(r_pend);
-
-	    Statement*set_pend = sva_assign_(loc, r_pend, sva_bit_(loc, 1));
-	    Statement*clr_pend = sva_assign_(loc, r_pend, sva_bit_(loc, 0));
-	    PExpr*open_cond = sva_logic_(
-		  loc, 'a', sva_id_(loc, r_a), sva_enabled_expr_(loc, inst));
-	    PExpr*vacuous = sva_logic_(loc, 'a', sva_enabled_expr_(loc, inst),
-		  new PEBComp('N', sva_id_(loc, r_a), sva_bit_(loc, 1)));
-	    PExpr*ready = sva_id_(loc, r_pend);
-	    if (op == 18)
-		  ready = sva_logic_(loc, 'o', ready, sva_clone_expr_(open_cond));
-	    body.push_back(sva_coverage_success_(loc, inst,
-		  sva_logic_(loc, 'o', vacuous,
-			sva_logic_(loc, 'a', ready, sva_id_(loc, r_b)))));
-	    if (op == 18) {
-		    /* Overlapped: if (b) pend = 0; else if (a) pend = 1; */
-		  Statement*open = sva_if_(loc, open_cond, set_pend, nullptr);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_b), clr_pend, open));
-	    } else {
-		    /* Non-overlapped: if (b) pend = 0;  then  if (a) pend = 1; */
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_b), clr_pend, nullptr));
-		  body.push_back(sva_if_(loc, open_cond, set_pend, nullptr));
-	    }
-
-	      /* End-of-simulation obligation: s_eventually is STRONG, so a
-		 still-pending obligation is a failure. */
+	      /* End-of-simulation obligation: s_eventually is STRONG, so every
+		 remaining start fails, including starts still waiting for lo. */
 	    Statement*action = fail_stmt;
 	    if (!action) {
 		  std::list<named_pexpr_t> dargs;
@@ -28616,15 +28960,14 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  FILE_NAME(warn, loc);
 		  action = warn;
 	    }
-	    PExpr*pending = sva_logic_(
-		  loc, 'a', sva_id_(loc, r_pend),
-		  sva_kill_generation_current_(loc, inst, r_kill));
-	    Statement*fc = sva_if_(loc, pending,
-				   sva_fail_action_(loc, inst, action), nullptr);
-	    PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-	    FILE_NAME(fp, loc);
+	    PExpr*start_cond = sva_logic_(loc, 'a', sva_id_(loc, r_a),
+		  sva_enabled_expr_(loc, inst));
+	    PExpr*miss_cond = sva_logic_(loc, 'a', sva_enabled_expr_(loc, inst),
+		  new PEBComp('N', sva_id_(loc, r_a), sva_bit_(loc, 1)));
+	    lower_unbounded_eventually(r_b, start_cond, miss_cond,
+				       (op == 19) ? 1 : 0, action);
 
-      } else if (!is_within && !is_liveness && !is_abort) {
+      } else if (is_until) {
 	      /* ---- until family (boolean operands only). ---- */
 	    if (kind == 2) {
 		  cerr << loc << ": sorry: `cover property' of an `until' "
@@ -28644,56 +28987,61 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  error_count += 1;
 		  bad = true;
 	    }
-	    if (bad) { delete fail_stmt; delete clk; delete disable; return; }
-
-	    PExpr*pe = sva_rewrite_sampled_(loc, Pp[0].expr, inst, hist_idx,
-					   pre, post, init_zero);
-	    PExpr*qe = sva_rewrite_sampled_(loc, Qq[0].expr, inst, hist_idx,
-					   pre, post, init_zero);
-	    perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
-	    perm_string r_q = sva_make_reg_(loc, inst, "q", 0);
-	    pre.push_back(sva_assign_(loc, r_p, pe));
-	    pre.push_back(sva_assign_(loc, r_q, qe));
-
-	    perm_string r_pend = sva_make_reg_(loc, inst, "pend", 0);
-	    init_zero.push_back(sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-	    attempt_state.push_back(r_pend);
-	    PExpr*active = sva_logic_(loc, 'o', sva_id_(loc, r_pend),
-				      sva_enabled_expr_(loc, inst));
-
-	      /* Per-cycle weak check. */
-	    PExpr*fcond;
-	    if (with) {
-		  fcond = sva_logic_(loc, 'a', sva_clone_expr_(active),
-				 sva_not_(loc, sva_id_(loc, r_p)));
-	    } else {
-		  PExpr*bad_value = sva_logic_(
-			loc, 'a', sva_not_(loc, sva_id_(loc, r_q)),
-			sva_not_(loc, sva_id_(loc, r_p)));
-		  fcond = sva_logic_(loc, 'a', sva_clone_expr_(active),
-				 bad_value);
+	    if (bad) {
+		  delete fail_stmt; delete pass_stmt; delete clk; delete disable;
+		  return;
 	    }
-	    body.push_back(sva_if_(loc, fcond,
-				   sva_assign_(loc, r_f, sva_bit_(loc, 1)),
-				   nullptr));
-	    PExpr*matched = sva_logic_(loc, 'a', sva_clone_expr_(active),
-					 sva_id_(loc, r_q));
+
+	    sva_sampled_names_t sampled;
+	    unsigned live_operands = 0;
+	    auto capture = [&](PExpr*expr, const char*name) {
+		  PExpr*prep = sva_wrap_preponed_(expr, sampled, live_operands);
+		  if (!prep) live_operands += 1;
+		  PExpr*value = sva_rewrite_sampled_(loc, prep ? prep : expr,
+			inst, hist_idx, pre, post, init_zero);
+		  perm_string reg = sva_make_reg_(loc, inst, name, 0);
+		  PEBComp*truth = new PEBComp('E', sva_not_(loc, value),
+					      sva_bit_(loc, 0));
+		  FILE_NAME(truth, loc);
+		  pre.push_back(sva_assign_(loc, reg, truth));
+		  return reg;
+	    };
+	    perm_string r_p = capture(Pp[0].expr, "p");
+	    perm_string r_q = capture(Qq[0].expr, "q");
+	    for (const auto&entry : sampled)
+		  init_zero.push_back(sva_hist_on_stmt_(loc, entry.second));
+	    if (live_operands)
+		  cerr << loc << ": warning: this assertion has " << live_operands
+		       << " operand(s) read live instead of sampled in the "
+		       << "Preponed region (IEEE 1800-2017 16.5.1)." << endl;
+
+	    perm_string pass_req = sva_make_reg_(loc, inst, "passreq", 0, true);
+	    perm_string vac_req = sva_make_reg_(loc, inst, "vacreq", 0, true);
+	    perm_string fail_req = sva_make_reg_(loc, inst, "failreq", 0, true);
+	    for (perm_string req : {pass_req, vac_req, fail_req})
+		  init_zero.push_back(sva_assign_(loc, req, sva_num32_(loc, 0)));
+	    auto publish = [&](int reason, perm_string req) {
+		  return sva_cohort_stmt_(loc, inst, vpipAssertCohortPublish,
+					  reason, req);
+	    };
+
+	      /* The enabled start is already in the cohort. A non-overlapping
+		 until tests q before testing p on this tick (16.12.12). */
+	    PExpr*success = sva_id_(loc, r_q);
 	    if (with)
-		  matched = sva_logic_(loc, 'a', matched, sva_id_(loc, r_p));
-	    body.push_back(sva_coverage_success_(loc, inst, matched));
+		  success = sva_logic_(loc, 'a', sva_id_(loc, r_p), success);
+	        body.push_back(sva_if_(loc, success,
+		  sva_block_(loc, {sva_coverage_success_(loc, inst),
+			  publish(SVA_CB_SUCCESS, pass_req)}),
+		  sva_if_(loc, sva_not_(loc, sva_id_(loc, r_p)),
+			  publish(SVA_CB_FAILURE, fail_req), nullptr)));
 
-	      /* q releases every pending attempt. A valid p keeps the collapsed
-		 live set open; a failed cycle kills those attempts after their
-		 failure is recorded. This state is needed for `$assertoff' even on
-		 weak until: old attempts continue, but off starts no new one. */
-	    Statement*open = sva_if_(loc,
-		  sva_logic_(loc, 'a', active, sva_id_(loc, r_p)),
-		  sva_assign_(loc, r_pend, sva_bit_(loc, 1)),
-		  sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-	    body.push_back(sva_if_(loc, sva_id_(loc, r_q),
-		  sva_assign_(loc, r_pend, sva_bit_(loc, 0)), open));
+	      /* A surviving Boolean weak-until attempt already evaluated p
+		 nonvacuously. Exhausting the trace succeeds (16.12.15, 16.14.8). */
+    sva_finish_publisher_(loc, inst, r_kill, strong
+		  ? publish(SVA_CB_FAILURE, fail_req)
+		  : publish(SVA_CB_SUCCESS, pass_req), disable);
 
-	      /* Fail dispatch (assert/assume). */
 	    Statement*action = fail_stmt;
 	    if (!action) {
 		  std::list<named_pexpr_t> no_args;
@@ -28701,30 +29049,8 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  FILE_NAME(err, loc);
 		  action = err;
 	    }
-	    std::vector<Statement*> hit;
-	    hit.push_back(sva_assign_(loc, r_f, sva_bit_(loc, 0)));
-	    hit.push_back(sva_fail_action_(loc, inst, action));
-	    body.push_back(sva_if_(loc, sva_id_(loc, r_f),
-				   sva_block_(loc, hit), nullptr));
-
-	      /* End-of-simulation strong check. */
-	    if (strong) {
-		  std::list<named_pexpr_t> dargs;
-		  named_pexpr_t darg;
-		  darg.parm = new PEString(strdup(
-			"SVA: strong until obligation not met — the awaited "
-			"condition never asserted"));
-		  dargs.push_back(darg);
-		  PCallTask*warn = new PCallTask(lex_strings.make("$error"), dargs);
-		  FILE_NAME(warn, loc);
-		  PExpr*pending = sva_logic_(
-			loc, 'a', sva_id_(loc, r_pend),
-			sva_kill_generation_current_(loc, inst, r_kill));
-		  Statement*fc = sva_if_(loc, pending,
-					 sva_fail_action_(loc, inst, warn), nullptr);
-		  PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-		  FILE_NAME(fp, loc);
-	    }
+	    sva_verdict_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt, true);
+	    sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action, true);
       } else if (is_liveness) {
 	      /* ---- liveness/safety: nexttime / s_nexttime / s_eventually /
 		 always / bounded eventually. The boolean operand p is in
@@ -28741,15 +29067,12 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  delete fail_stmt; delete pass_stmt; delete clk; delete disable;
 		  return;
 	    }
-	      /* Bounded eventually (op 13) samples p across a window, so it
-		 needs the raw operand; keep a clone before rewrite consumes it. */
-	    PExpr*p_win_src = (op == 13)
-		  ? sva_clone_expr_((*prop->seq)[0].expr) : nullptr;
 	    PExpr*pe = sva_rewrite_sampled_(loc, (*prop->seq)[0].expr, inst,
 					    hist_idx, pre, post, init_zero);
-	    perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
-	    pre.push_back(sva_assign_(loc, r_p,
-		  (is_nexttime || is_always) ? sva_booleanize_(loc, pe) : pe));
+	        perm_string r_p = sva_make_reg_(loc, inst, "p", 0);
+    pre.push_back(sva_assign_(loc, r_p,
+		  (is_nexttime || is_always || op == 11 || op == 13)
+			  ? sva_booleanize_(loc, pe) : pe));
 
 	    Statement*action = fail_stmt;
 	    if (!action) {
@@ -28760,49 +29083,13 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	    }
 
 	    if (op == 11) {
-		    /* s_eventually p (16.12.5): a STRONG obligation, and
-		       `assert property' starts a fresh attempt on every
-		       tick. An attempt beginning at tick t needs p at some
-		       tick >= t, so the obligation window SHRINKS: later
-		       attempts are strictly harder, never implied by an
-		       earlier one.
-
-		       This used to track "was p EVER seen" and report only
-		       if it never was -- the cycle-0 attempt treated as
-		       canonical. That silently under-reported: with p true
-		       once early and never again, every later attempt is
-		       undischargeable, yet the latch stayed set and NO
-		       failure was reported. The identical property written
-		       `1'b1 |-> s_eventually(p)' (op 18) did report it, so
-		       two spellings of one property disagreed.
-
-		       The collapse that IS valid: p holding at tick t
-		       discharges every attempt started at or before t, so
-		       one pending bit suffices -- set it whenever p is
-		       absent (the attempt starting now is outstanding),
-		       clear it whenever p holds. A trace ending with the
-		       bit set has an attempt that can never complete.
-		       (The same collapse is invalid for `always'-style
-		       SAFETY operators, whose obligations do not shrink;
-		       those keep their own per-cycle check below.) */
-		  perm_string r_pend = sva_make_reg_(loc, inst, "pend", 0);
-		  init_zero.push_back(sva_assign_(loc, r_pend, sva_bit_(loc, 0)));
-		  attempt_state.push_back(r_pend);
-		  Statement*open = sva_if_(loc, sva_enabled_expr_(loc, inst),
-			sva_assign_(loc, r_pend, sva_bit_(loc, 1)), nullptr);
-		  PExpr*active = sva_logic_(loc, 'o', sva_id_(loc, r_pend),
-						  sva_enabled_expr_(loc, inst));
-		  body.push_back(sva_coverage_success_(loc, inst,
-			sva_logic_(loc, 'a', active, sva_id_(loc, r_p))));
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_p),
-			sva_assign_(loc, r_pend, sva_bit_(loc, 0)), open));
-		  PExpr*pending = sva_logic_(
-			loc, 'a', sva_id_(loc, r_pend),
-			sva_kill_generation_current_(loc, inst, r_kill));
-		  Statement*fc = sva_if_(loc, pending,
-					 sva_fail_action_(loc, inst, action), nullptr);
-		  PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-		  FILE_NAME(fp, loc);
+		    /* s_eventually / s_eventually[lo:$] (16.12.5): strong
+		       obligations start on every enabled tick, wait lo ticks,
+		       then join the open cohort until the first true sample
+		       drains every open attempt once. Unfinished starts fail
+		       at finish, including starts still waiting for lo. */
+		  PExpr*start_cond = sva_enabled_expr_(loc, inst);
+		  lower_unbounded_eventually(r_p, start_cond, nullptr, 0, action);
 	    } else if (op == 12) {
 		    /* 16.12.11: `always', `always[m:n]', `s_always[m:n]' over a
 		       boolean. Each start is an attempt: it waits `m' ticks to
@@ -28941,50 +29228,114 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		  sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
 		  sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
 	    } else if (op == 13) {
-		    /* eventually[m:n] / s_eventually[m:n] (16.12.6): p must hold at
-		       SOME cycle in the window. Checked at the window end (cycle T for
-		       the attempt that started n cycles ago): that attempt fails iff p
-		       held at NONE of its window cycles [T-(n-m) .. T]. Guard with
-		       $past(1,n) so a window predating time 0 imposes nothing. */
-		  long lo = (prop->win_lo >= 0) ? prop->win_lo : 0;
-		  long hi = (prop->win_hi >= 0) ? prop->win_hi : lo;
-		  if (hi < lo) hi = lo;
-		    /* A true sample discharges all eligible attempts. The gap
-		       since the preceding true sample identifies which ages
-		       were too young to have already succeeded there. */
-		  perm_string gap = sva_make_reg_(loc, inst, "gap", 0, true);
-		  init_zero.push_back(sva_assign_(loc, gap, sva_num32_(loc, hi - lo)));
-		  attempt_state.push_back(gap);
-		  std::vector<PExpr*> pending;
-		  for (long age = lo ; age <= hi ; ++age) {
-			PExpr*fresh = new PEBComp('G', sva_id_(loc, gap),
-						 sva_num32_(loc, age - lo));
-			pending.push_back(sva_logic_(loc, 'a', mature_attempt(age), fresh));
+		    /* eventually[m:n] / s_eventually[m:n] (16.12.6): each enabled
+		       start waits m ticks, then its attempt is open through tick n.
+		       A true sample passes and retires every open attempt at the
+		       first match; a non-true sample fails only the attempt whose
+		       last eligible tick is now. At finish, unfinished weak
+		       attempts pass vacuously and unfinished strong attempts fail. */
+		  long lo_lit = (prop->win_lo >= 0) ? prop->win_lo : 0;
+		  long hi_lit = (prop->win_hi >= 0) ? prop->win_hi : lo_lit;
+		  if (hi_lit < lo_lit) hi_lit = lo_lit;
+		  std::shared_ptr<PExpr> lo_bound = prop->always_lo;
+		  std::shared_ptr<PExpr> hi_bound = prop->always_hi;
+		  if (!lo_bound) lo_bound.reset(sva_num32_(loc, lo_lit));
+		  if (!hi_bound) hi_bound.reset(sva_num32_(loc, hi_lit));
+		  perm_string pass_req = sva_make_reg_(loc, inst, "passreq", 0, true);
+		  perm_string vac_req = sva_make_reg_(loc, inst, "vacreq", 0, true);
+		  perm_string fail_req = sva_make_reg_(loc, inst, "failreq", 0, true);
+		  for (perm_string req : {pass_req, vac_req, fail_req})
+			init_zero.push_back(sva_assign_(loc, req, sva_num32_(loc, 0)));
+		  auto add = [&](perm_string reg, PExpr*count) -> Statement* {
+			PEBinary*expr = new PEBinary('+', sva_id_(loc, reg), count);
+			FILE_NAME(expr, loc);
+			return sva_assign_(loc, reg, expr);
+		  };
+		  auto sum = [&](PExpr*left, PExpr*right) -> PExpr* {
+			PEBinary*expr = new PEBinary('+', left, right);
+			FILE_NAME(expr, loc);
+			return expr;
+		  };
+		  auto publish = [&](perm_string req, PExpr*count) -> Statement* {
+			if (req != fail_req)
+			      return sva_publish_success_(loc, inst, req, count);
+			return add(req, count);
+		  };
+		  auto make_cohorts = [&](const char*name) {
+			perm_string map = sva_make_assoc_reg_(loc, inst, name, 0, 1);
+			attempt_cohorts.push_back(map);
+			return map;
+		  };
+		  auto method = [&](perm_string map, const char*name,
+				    PExpr*key = nullptr) -> PExpr* {
+			pform_name_t path;
+			path.push_back(name_component_t(map));
+			path.push_back(name_component_t(lex_strings.make(name)));
+			std::vector<named_pexpr_t> args;
+			if (key) {
+			      named_pexpr_t arg;
+			      arg.parm = key;
+			      args.push_back(arg);
+			}
+			PECallFunction*call = new PECallFunction(path, args);
+			FILE_NAME(call, loc);
+			return call;
+		  };
+		  perm_string tick = sva_make_reg_(loc, inst, "tick", 0, true);
+		  init_zero.push_back(sva_assign_(loc, tick, sva_num32_(loc, 0)));
+		  body.push_back(add(tick, sva_num32_(loc, 1)));
+		  perm_string waiting = make_cohorts("waiting");
+		  perm_string open = make_cohorts("open");
+		  PExpr*lo_off = new PEAlwaysWindowBound(lo_bound);
+		  FILE_NAME(lo_off, loc);
+		  PExpr*span = new PEAlwaysWindowBound(hi_bound, lo_bound);
+		  FILE_NAME(span, loc);
+		  body.push_back(sva_if_(loc, sva_enabled_expr_(loc, inst),
+			sva_assign_index_(loc, waiting,
+					sum(sva_id_(loc, tick), lo_off),
+					sva_bit_(loc, 1)), nullptr));
+		  body.push_back(sva_if_(loc,
+			method(waiting, "exists", sva_id_(loc, tick)),
+			sva_block_(loc, {
+			    sva_assign_index_(loc, open,
+				    sum(sva_id_(loc, tick), span),
+				    sva_bit_(loc, 1)),
+			    sva_assoc_delete_(loc, waiting, sva_id_(loc, tick))
+			}), nullptr));
+		  auto open_count = [&]() -> PExpr* {
+			return method(open, "num");
+		  };
+		  Statement*expire = sva_if_(loc,
+			method(open, "exists", sva_id_(loc, tick)),
+			sva_block_(loc, {
+			    publish(fail_req, sva_num32_(loc, 1)),
+			    sva_assoc_delete_(loc, open, sva_id_(loc, tick))
+			}), nullptr);
+		  body.push_back(sva_if_(loc, open_count(),
+			sva_if_(loc, sva_id_(loc, r_p),
+			    sva_block_(loc, {
+				publish(pass_req, open_count()),
+				sva_assoc_delete_(loc, open, nullptr)
+			    }),
+			    expire), nullptr));
+		  auto unfinished = [&]() -> PExpr* {
+			return sum(method(waiting, "num"), open_count());
+		  };
+		  Statement*finish = prop->strength
+			? publish(fail_req, unfinished())
+			: publish(vac_req, unfinished());
+		  if (disable) {
+			PExpr*level = sva_clone_expr_(disable);
+			if (level) {
+			      PExpr*enabled = new PEBComp('N', sva_booleanize_(loc, level),
+							 sva_bit_(loc, 1));
+			      FILE_NAME(enabled, loc);
+			      finish = sva_if_(loc, enabled, finish, nullptr);
+			}
 		  }
-		  Statement*record = sva_coverage_success_(loc, inst,
-			sva_logic_reduce_(loc, 'o', pending));
-		  PExpr*short_gap = new PEBComp('<', sva_id_(loc, gap),
-							 sva_num32_(loc, hi - lo));
-		  Statement*advance = sva_if_(loc, short_gap,
-			sva_assign_(loc, gap, new PEBinary('+', sva_id_(loc, gap),
-							    sva_num32_(loc, 1))), nullptr);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_p), sva_block_(loc,
-			{record, sva_assign_(loc, gap, sva_num32_(loc, 0))}), advance));
-		  PExpr*anyp = sva_clone_expr_(p_win_src);   /* p@T */
-		  for (long k = 1 ; k <= hi - lo ; k += 1) {
-			PExpr*pk = sva_past_(loc, sva_clone_expr_(p_win_src), k);
-			anyp = sva_logic_(loc, 'o', anyp, pk);
-		  }
-		  PExpr*valid = mature_attempt(hi);
-		  PExpr*failexpr = sva_logic_(loc, 'a', valid, sva_not_(loc, anyp));
-		  PExpr*fs = sva_rewrite_sampled_(loc, failexpr, inst, hist_idx,
-						  pre, post, init_zero);
-		  perm_string r_ff = sva_make_reg_(loc, inst, "ff", 0);
-		  pre.push_back(sva_assign_(loc, r_ff, fs));
-		  attempt_state.push_back(r_ff);
-		  body.push_back(sva_if_(loc, sva_id_(loc, r_ff),
-					 sva_fail_action_(loc, inst, action), nullptr));
-		  delete p_win_src;
+		  sva_finish_publisher_(loc, inst, r_kill, finish);
+		  sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
+		  sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
 	    } else {
 		    /* 16.12.10: the attempt at age n consumes this tick's
 		       sample. The conditional sends 0, X and Z to failure. */
@@ -29015,13 +29366,8 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 			      pending = new PEBinary('+', pending, sva_id_(loc, token));
 			      FILE_NAME(pending, loc);
 			}
-			Statement*fc = sva_if_(loc,
-			      sva_kill_generation_current_(loc, inst, r_kill),
-			      publish(op == 9 ? vac_req : fail_req, pending), nullptr);
-			PProcess*fp = pform_make_behavior(IVL_PR_FINAL, fc, nullptr);
-			FILE_NAME(fp, loc);
-			fp->attributes[perm_string::literal("_ivl_sva_finish")]
-			      = new PENumber(new verinum((uint64_t)1, 1));
+			sva_finish_publisher_(loc, inst, r_kill,
+			      publish(op == 9 ? vac_req : fail_req, pending));
 		  }
 		  sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
 		  sva_verdict_dispatcher_(loc, inst, fail_req, perm_string(), action);
@@ -29227,10 +29573,13 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	 (39.5.1/39.5.3). */
       Statement*start_stmt = sva_if_(loc,
 	    sva_enabled_expr_(loc, inst),
-	    sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
+	    is_until ? sva_cohort_stmt_(loc, inst, vpipAssertCohortStart)
+		     : sva_report_stmt_(loc, inst, SVA_CB_START), nullptr);
 
       auto clear_temporal_state = [&]() -> Statement* {
 	    std::vector<Statement*> clear;
+	    if (is_until)
+		  clear.push_back(sva_cohort_stmt_(loc, inst, vpipAssertCohortClear));
 	    for (size_t k = 0 ; k < attempt_state.size() ; k += 1)
 		  clear.push_back(sva_assign_(
 			loc, attempt_state[k], sva_bit_(loc, 0)));
@@ -29253,13 +29602,13 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		     core, nullptr);
       if (disable) {
 	    sva_disable_abort_(loc, inst, disable, clear_temporal_state(),
-			       !(is_nexttime || is_always));
+			       !(is_liveness || is_until || is_always));
 	    std::vector<Statement*>chain;
 	    chain.push_back(start_stmt);
 	    chain.push_back(core);
 	    full.push_back(new PCondit(disable, clear_temporal_state(),
 				       sva_block_(loc, chain)));
-      } else {
+	  } else {
 	    full.push_back(start_stmt);
 	    full.push_back(core);
       }
@@ -30746,17 +31095,23 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 	  && !conseq->disable_iff_expr) {
 	    std::vector<sva_seq_step_t>*chain = conseq->seq;
 	    conseq->seq = nullptr;
-	    pform_sva_destroy_property(conseq);
 	    sva_property_t*p = new sva_property_t;
 	    p->antecedent = ante;
 	    p->seq = chain;
 	    p->op_type = (op_type == 1) ? 18 : 19;
 	    p->strength = 1;
+	    p->win_lo = conseq->win_lo;
+	    p->win_hi = conseq->win_hi;
+	    p->always_lo = conseq->always_lo;
+	    p->always_hi = conseq->always_hi;
+	    pform_sva_destroy_property(conseq);
 	    return p;
       }
 
-	/* nexttime/s_nexttime and bounded eventually are regular sequence
-	   consequences once their contextual starting point is known. */
+	/* Boolean nexttime/s_nexttime and bounded eventually are regular
+	   sequence consequences once their contextual start is known.
+	   A repetition child has no seq on the wrapper and is handled as a
+	   composite operand, where the standalone lowering is diagnosed. */
       if ((conseq->op_type == 9 || conseq->op_type == 10
 	   || conseq->op_type == 13)
 	  && conseq->seq && conseq->seq->size() == 1
@@ -31007,7 +31362,14 @@ sva_property_t* pform_sva_paren_conseq(const struct vlltype&loc,
 			pform_sva_destroy_property(conseq);
 			return nullptr;
 		  }
-		  (*inner_seq->chain)[0].delay_lo = 0;
+		  long inner_lo = conseq->win_lo >= 0 ? conseq->win_lo : 0;
+		  if (inner_lo == 0 && conseq->always_lo) {
+			long folded = 0;
+			if (pform_sva_const_long(conseq->always_lo.get(), folded)
+			    && folded >= 0)
+			  inner_lo = folded;
+		  }
+		  (*inner_seq->chain)[0].delay_lo = inner_lo;
 		  (*inner_seq->chain)[0].delay_hi = -1;
 		  nested_op = (nested_op == 18) ? 1 : 2;
 		  strength = 1;
@@ -31324,7 +31686,9 @@ sva_property_t* pform_sva_apply_property_context(
 	    prop->clk_evt->dump_inline(inner);
 	    clk->dump_inline(outer);
 	    if (inner.str() != outer.str()) {
-		  cerr << loc << ": error: an embedded named sequence with clock `"
+		  const char*subject = sva_nexttime_repetition_(prop)
+			? "a nexttime repetition" : "an embedded named sequence";
+		  cerr << loc << ": error: " << subject << " with clock `"
 		       << inner.str() << "' is used under the incompatible clock `"
 		       << outer.str() << "'; this sequence operator cannot silently "
 		       << "collapse a multiclocked expression (IEEE 1800-2017 "
@@ -31841,6 +32205,69 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
       return out;
 }
 
+static int sva_lower_local_vars_(const struct vlltype&loc,
+				 std::vector<sva_seq_step_t>&steps,
+				 const std::vector<perm_string>&initial_locals);
+
+/* Distribute a deterministic prefix that assigns one local variable into
+   read-only deterministic branches of a fixed sequence tree.  Lowering the
+   merged fixed chains turns the branch reads into $past() of the assigned
+   RHS, so the automaton no longer needs branch-local local storage. */
+static sva_stree_t* sva_distribute_prefix_local_tree_(
+	const struct vlltype&loc, const std::vector<sva_seq_step_t>*prefix,
+	long cycles, const sva_stree_t*right)
+{
+      if (!prefix || !right) return nullptr;
+      if (right->kind == sva_stree_t::SEQ_AND
+	  || right->kind == sva_stree_t::SEQ_OR
+	  || right->kind == sva_stree_t::SEQ_INTERSECT) {
+	    sva_stree_t*left = sva_distribute_prefix_local_tree_(
+		  loc, prefix, cycles, right->a);
+	    if (!left) return nullptr;
+	    sva_stree_t*rbranch = sva_distribute_prefix_local_tree_(
+		  loc, prefix, cycles, right->b);
+	    if (!rbranch) {
+		  sva_tree_delete_(left, true);
+		  return nullptr;
+	    }
+	    sva_stree_t*out = new sva_stree_t;
+	    out->kind = right->kind;
+	    out->a = left;
+	    out->b = rbranch;
+	    out->source_graph = right->source_graph;
+	    return out;
+      }
+      if (right->kind != sva_stree_t::LEAF || !right->chain) return nullptr;
+      if (sva_chain_local_assignment_count_(right->chain) != 0
+	  || sva_chain_has_match_calls_(right->chain)) return nullptr;
+      long prefix_len = 0, branch_len = 0;
+      if (!sva_chain_fixed_len_(*prefix, prefix_len)
+	  || !sva_chain_fixed_len_(*right->chain, branch_len)
+	  || right->chain->empty()) return nullptr;
+      const std::map<perm_string,PExpr*> no_subst;
+      std::vector<sva_seq_step_t>*merged =
+	    sva_clone_steps_subst_(loc, prefix, no_subst);
+      if (!merged) return nullptr;
+      auto branch = sva_clone_steps_subst_(loc, right->chain, no_subst);
+      if (!branch) {
+	    delete merged;
+	    return nullptr;
+      }
+      branch->front().delay_lo += cycles;
+      branch->front().delay_hi += cycles;
+      merged->insert(merged->end(), branch->begin(), branch->end());
+      delete branch;
+      const std::vector<perm_string> no_initial;
+      if (sva_lower_local_vars_(loc, *merged, no_initial) != 0) {
+	    delete merged;
+	    return nullptr;
+      }
+      sva_stree_t*out = new sva_stree_t;
+      out->kind = sva_stree_t::LEAF;
+      out->chain = merged;
+      return out;
+}
+
 sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 					   sva_property_t*prefix,
 					   PExpr*delay,
@@ -31877,10 +32304,35 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 					: suffix->tree_sorry;
       sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
       sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
-      if (!left || !right) {
+	if (!left || !right) {
 	    sva_tree_delete_(left, true);
 	    sva_tree_delete_(right, true);
 	    return nullptr;
+      }
+      bool right_empty = false;
+      {
+	    sva_nfa_t probe;
+	    if (pform_sva_nfa_build_from_tree(probe, right))
+		  right_empty = probe.empty_matches != 0;
+      }
+      if (left->kind == sva_stree_t::LEAF && left->chain
+	  && sva_chain_local_assignment_count_(left->chain) == 1
+	  && !sva_chain_has_match_calls_(left->chain)) {
+	    long prefix_len = 0;
+	    if (sva_chain_fixed_len_(*left->chain, prefix_len)) {
+	      sva_stree_t*distributed =
+		    sva_distribute_prefix_local_tree_(loc, left->chain,
+						      cycles, right);
+	      if (distributed) {
+		    sva_tree_delete_(left, true);
+		    sva_tree_delete_(right, true);
+		    sva_property_t*p = new sva_property_t;
+		    p->tree = distributed;
+		    p->tree_sorry = tree_sorry;
+		    p->op_type = 0;
+		    return p;
+	      }
+	  }
       }
       std::string left_graph = sva_tree_source_graph_(left);
       std::string right_graph = sva_tree_source_graph_(right);
@@ -31914,6 +32366,40 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
 	    out->a = left;
 	    out->b = wrapper;
 	    out->concat_overlap = false;
+	      /* seq ##n empty ends after n-1 clocks (16.9.2.1); keep that
+		 endpoint because the ##0 wrapper drops an empty suffix. */
+	    if (right_empty) {
+		  sva_stree_t*empty_alt = nullptr;
+		  if (cycles == 1) {
+			empty_alt = sva_tree_clone_(loc, left);
+		  } else {
+			sva_stree_t*cl = sva_tree_clone_(loc, left);
+			sva_seq_step_t ew;
+			ew.delay_lo = cycles - 2;
+			ew.delay_hi = cycles - 2;
+			ew.expr = new PENumber(new verinum(verinum::V1, 1));
+			FILE_NAME(ew.expr, loc);
+			sva_stree_t*wleaf = new sva_stree_t;
+			wleaf->chain = new std::vector<sva_seq_step_t>;
+			wleaf->chain->push_back(ew);
+			if (cl) {
+			      empty_alt = new sva_stree_t;
+			      empty_alt->kind = sva_stree_t::SEQ_CONCAT;
+			      empty_alt->a = cl;
+			      empty_alt->b = wleaf;
+			      empty_alt->concat_overlap = false;
+			} else {
+			      delete wleaf;
+			}
+		  }
+		  if (empty_alt) {
+			sva_stree_t*joined = new sva_stree_t;
+			joined->kind = sva_stree_t::SEQ_OR;
+			joined->a = out;
+			joined->b = empty_alt;
+			out = joined;
+		  }
+	    }
       }
       sva_property_t*p = new sva_property_t;
       p->tree = out;
@@ -31922,12 +32408,271 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
       return p;
 }
 
+sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
+					   sva_property_t*prefix,
+					   sva_concat_delay_t*delay,
+					   sva_property_t*suffix)
+{
+      if (!delay)
+	return nullptr;
+      if (delay->exact) {
+	    PExpr*exact = delay->lo;
+	    delay->lo = nullptr;
+	    delete delay;
+	    return pform_sva_tree_concat_spec(loc, prefix, exact, suffix);
+      }
+      PExpr*lo_expr = delay->lo;
+      PExpr*hi_expr = delay->hi;
+      bool unbounded = delay->unbounded_hi;
+      delete delay;
+      if (!prefix || !suffix) {
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (prefix->clk_evt || suffix->clk_evt
+	  || prefix->disable_iff_expr || suffix->disable_iff_expr) {
+	    cerr << loc << ": sorry: a clock or disable condition on a composite "
+		 << "sequence operand of `##' is not supported yet." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (pform_sva_overridable_bound(lo_expr)
+	  || (!unbounded && pform_sva_overridable_bound(hi_expr))) {
+	    cerr << loc << ": sorry: an instance-dependent cycle-delay range "
+		 << "after a composite sequence is not supported yet; the "
+		 << "assertion is dropped." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      long lo = 0, hi = 0;
+      bool lo_ok = pform_sva_const_long(lo_expr, lo);
+      bool hi_ok = unbounded || pform_sva_const_long(hi_expr, hi);
+      if (!lo_ok || !hi_ok) {
+	    cerr << loc << ": sorry: an instance-dependent cycle-delay range "
+		 << "after a composite sequence is not supported yet; the "
+		 << "assertion is dropped." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      if (lo < 0 || (!unbounded && (hi < 0 || hi < lo))) {
+	    cerr << loc << ": error: invalid SVA cycle-delay range ["
+		 << lo << ":" << (unbounded ? "$" : std::to_string(hi))
+		 << "]; bounds must be nonnegative and the upper bound "
+		 << "must be greater than or equal to the lower bound "
+		 << "(IEEE 1800-2017/2023 16.7)." << endl;
+	    error_count += 1;
+	    delete lo_expr;
+	    delete hi_expr;
+	    pform_sva_destroy_property(prefix);
+	    pform_sva_destroy_property(suffix);
+	    return nullptr;
+      }
+      delete lo_expr;
+      delete hi_expr;
+      int tree_sorry = prefix->tree_sorry ? prefix->tree_sorry
+					: suffix->tree_sorry;
+      sva_stree_t*left = sva_prop_take_tree_(loc, prefix);
+      sva_stree_t*right = sva_prop_take_tree_(loc, suffix);
+      if (!left || !right) {
+	    sva_tree_delete_(left, true);
+	    sva_tree_delete_(right, true);
+	    return nullptr;
+      }
+      bool right_empty = false;
+      {
+	    sva_nfa_t probe;
+	    if (pform_sva_nfa_build_from_tree(probe, right))
+		  right_empty = probe.empty_matches != 0;
+      }
+      if (left->kind == sva_stree_t::LEAF && left->chain
+	  && sva_chain_local_assignment_count_(left->chain) == 1
+	  && !sva_chain_has_match_calls_(left->chain)
+	  && !unbounded && hi >= lo && hi <= 1024) {
+	    long prefix_len = 0;
+	    if (sva_chain_fixed_len_(*left->chain, prefix_len)) {
+	      sva_stree_t*combined = nullptr;
+	      bool ok = true;
+	      for (long d = lo; d <= hi; d += 1) {
+		sva_stree_t*piece =
+		      sva_distribute_prefix_local_tree_(loc, left->chain, d, right);
+		if (!piece) {
+		  ok = false;
+		  break;
+		}
+		if (!combined) {
+		  combined = piece;
+		  continue;
+		}
+		sva_stree_t*branch = new sva_stree_t;
+		branch->kind = sva_stree_t::SEQ_OR;
+		branch->a = combined;
+		branch->b = piece;
+		combined = branch;
+	      }
+	      if (ok && combined) {
+		sva_tree_delete_(left, true);
+		sva_tree_delete_(right, true);
+		sva_property_t*p = new sva_property_t;
+		p->tree = combined;
+		p->tree_sorry = tree_sorry;
+		p->op_type = 0;
+		return p;
+	      }
+	      if (combined) sva_tree_delete_(combined, true);
+	    }
+	  }
+      const bool has_zero = lo == 0;
+      const bool has_positive = unbounded || hi > 0;
+      auto make_wait = [&](long wait_lo, long wait_hi) -> sva_stree_t* {
+	    sva_seq_step_t wait;
+	    wait.delay_lo = wait_lo;
+	    wait.delay_hi = wait_hi;
+	    wait.expr = new PENumber(new verinum(verinum::V1, 1));
+	    FILE_NAME(wait.expr, loc);
+	    sva_stree_t*wait_leaf = new sva_stree_t;
+	    wait_leaf->chain = new std::vector<sva_seq_step_t>;
+	    wait_leaf->chain->push_back(wait);
+	    return wait_leaf;
+      };
+      auto make_concat = [&](sva_stree_t*a, sva_stree_t*b,
+			     bool overlap) -> sva_stree_t* {
+	    sva_stree_t*out = new sva_stree_t;
+	    out->kind = sva_stree_t::SEQ_CONCAT;
+	    out->a = a;
+	    out->b = b;
+	    out->concat_overlap = overlap;
+	    return out;
+      };
+      /* IEEE 1800-2017/2023 16.9.2.1: seq ##n empty ends after n-1
+	 ticks.  The positive-delay wrapper below composes wait(lo-1) with
+	 the suffix through ##0, where an empty suffix is not a match, so
+	 preserve the empty-suffix endpoint range as its own alternative. */
+      auto make_empty_delay = [&](long low, long high, bool unb,
+				  const sva_stree_t*source) -> sva_stree_t* {
+	    sva_stree_t*alt = nullptr;
+	    if (low <= 1) {
+		  alt = sva_tree_clone_(loc, source);
+		  if (!alt) return nullptr;
+	    }
+	    bool has_wait = unb || high >= (low <= 1 ? 2 : low);
+	    if (has_wait) {
+		  long wlo = low <= 1 ? 0 : low - 2;
+		  long whi = unb ? -1 : high - 2;
+		  sva_stree_t*cl = sva_tree_clone_(loc, source);
+		  if (!cl) {
+			sva_tree_delete_(alt, true);
+			return nullptr;
+		  }
+		  sva_stree_t*wbranch = make_concat(cl, make_wait(wlo, whi), false);
+		  if (!alt) {
+			alt = wbranch;
+		  } else {
+			sva_stree_t*joined = new sva_stree_t;
+			joined->kind = sva_stree_t::SEQ_OR;
+			joined->a = alt;
+			joined->b = wbranch;
+			alt = joined;
+		  }
+	    }
+	    return alt;
+      };
+      auto add_empty_alt = [&](sva_stree_t*base,
+			       sva_stree_t*empty_alt) -> sva_stree_t* {
+	    if (!empty_alt) return base;
+	    if (!base) return empty_alt;
+	    sva_stree_t*joined = new sva_stree_t;
+	    joined->kind = sva_stree_t::SEQ_OR;
+	    joined->a = base;
+	    joined->b = empty_alt;
+	    return joined;
+      };
+      sva_stree_t*result = nullptr;
+      if (has_zero && !has_positive) {
+	    result = make_concat(left, right, true);
+	    left = nullptr;
+	    right = nullptr;
+      } else if (!has_zero) {
+	    long wait_lo = lo - 1;
+	    long wait_hi = unbounded ? -1 : hi - 1;
+	    sva_stree_t*empty_alt = nullptr;
+	    if (right_empty) {
+		  empty_alt = make_empty_delay(lo, unbounded ? -1 : hi,
+					       unbounded, left);
+		  if (!empty_alt) {
+			sva_tree_delete_(left, true);
+			sva_tree_delete_(right, true);
+			return nullptr;
+		  }
+	    }
+	    sva_stree_t*wrapper = make_concat(make_wait(wait_lo, wait_hi),
+					      right, true);
+	    right = nullptr;
+	    result = make_concat(left, wrapper, false);
+	    left = nullptr;
+	    result = add_empty_alt(result, empty_alt);
+      } else {
+	    sva_stree_t*left_pos = sva_tree_clone_(loc, left);
+	    sva_stree_t*right_pos = sva_tree_clone_(loc, right);
+	    if (!left_pos || !right_pos) {
+		  sva_tree_delete_(left_pos, true);
+		  sva_tree_delete_(right_pos, true);
+		  sva_tree_delete_(left, true);
+		  sva_tree_delete_(right, true);
+		  return nullptr;
+	    }
+	    sva_stree_t*empty_alt = nullptr;
+	    if (right_empty) {
+		  empty_alt = make_empty_delay(1, unbounded ? -1 : hi,
+					       unbounded, left);
+		  if (!empty_alt) {
+			sva_tree_delete_(left_pos, true);
+			sva_tree_delete_(right_pos, true);
+			sva_tree_delete_(left, true);
+			sva_tree_delete_(right, true);
+			return nullptr;
+		  }
+	    }
+	    sva_stree_t*zero = make_concat(left, right, true);
+	    left = nullptr;
+	    right = nullptr;
+	    long wait_hi = unbounded ? -1 : hi - 1;
+	    sva_stree_t*pos_wrapper = make_concat(make_wait(0, wait_hi),
+						   right_pos, true);
+	    sva_stree_t*pos = make_concat(left_pos, pos_wrapper, false);
+	    result = new sva_stree_t;
+	    result->kind = sva_stree_t::SEQ_OR;
+	    result->a = zero;
+	    result->b = pos;
+	    result = add_empty_alt(result, empty_alt);
+      }
+      sva_property_t*p = new sva_property_t;
+      p->tree = result;
+      p->tree_sorry = tree_sorry;
+      p->op_type = 0;
+      return p;
+}
+
 /* IEEE 1800-2017/2023 16.12.9: for sequence consequents, followed-by is
-   the sequence composition that requires an antecedent match and then a
-   consequent match at that endpoint (or the following tick). This keeps
-   the required existential, non-vacuous semantics in the sequence NFA.
-   The property IR has no recursive evaluator for arbitrary temporal
-   consequents, so retain a focused diagnostic for those legal forms. */
+	the sequence composition that requires an antecedent match and then a
+	consequent match at that endpoint (or the following tick). This keeps
+	the required existential, non-vacuous semantics in the sequence NFA.
+	The property IR has no recursive evaluator for arbitrary temporal
+	consequents, so retain a focused diagnostic for those legal forms. */
 sva_property_t* pform_sva_followed_by(const struct vlltype&loc, int op_type,
 				      sva_property_t*ante,
 				      sva_property_t*conseq)
@@ -36860,7 +37605,7 @@ static Statement* sva_repeat_(const struct vlltype&loc, PExpr*count,
    so detached Reactive actions can suspend independently of the checker. */
 static void sva_verdict_dispatcher_(const struct vlltype&loc, unsigned inst,
 				    perm_string req, perm_string vac_req,
-				    Statement*action)
+				    Statement*action, bool until_cohort)
 {
       bool pass = !vac_req.nil();
       perm_string ack = sva_make_reg_(loc, inst, pass ? "passack" : "failack",
@@ -36891,9 +37636,11 @@ static void sva_verdict_dispatcher_(const struct vlltype&loc, unsigned inst,
 	    loop.push_back(sva_assign_(loc, vac_ack, sva_id_(loc, vac_req)));
       }
       loop.push_back(sva_reactive_wait_(loc));
-      loop.push_back(sva_repeat_(loc, sva_id_(loc, due),
-	    sva_report_stmt_(loc, inst,
-			     pass ? vpipAssertReportDispatchSuccess : SVA_CB_FAILURE)));
+      int reason = pass ? SVA_CB_SUCCESS : SVA_CB_FAILURE;
+      Statement*report = until_cohort
+	    ? sva_cohort_stmt_(loc, inst, vpipAssertCohortReport, reason)
+	    : sva_report_stmt_(loc, inst, reason);
+      loop.push_back(sva_repeat_(loc, sva_id_(loc, due), report));
       if (pass)
 	    loop.push_back(sva_repeat_(loc, sva_id_(loc, vac_due),
 		  sva_report_stmt_(loc, inst, vpipAssertReportDispatchVacuousSuccess)));
@@ -44145,7 +44892,7 @@ static sva_nfa_sub_t*sva_sub_request_ = nullptr;
 
 static bool sva_prop_is_composite_(const sva_property_t*p)
 {
-      return p && p->pa;
+      return p && p->pa && !sva_nexttime_repetition_(p);
 }
 
 static bool sva_comp_binary_boolean_(int op)
@@ -46163,8 +46910,8 @@ static sva_property_t* sva_inst_expand_(const struct vlltype&loc,
 static bool sva_rec_mark_calls_(const struct vlltype&loc, sva_property_t*&p,
 				bool root, const PEventStatement*clock = nullptr)
 {
-      if (!p) return false;
-      if (p->clk_evt) clock = p->clk_evt;
+	      if (!p || sva_nexttime_repetition_(p)) return false;
+	      if (p->clk_evt) clock = p->clk_evt;
       if (p->op_type == 28) return true;
       if (p->pa) {
 	    bool implication = p->op_type == 23 || p->op_type == 24
@@ -46319,6 +47066,8 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
       const long whi = p->win_hi;
       const bool strong = (op == 10 || op == 11
 			   || ((op == 12 || op == 13) && p->strength));
+      std::shared_ptr<PExpr> always_lo = p->always_lo;
+      const bool dynamic_lo = (op == 11 && always_lo);
       sva_property_t*sub = p->pa;
       p->pa = nullptr;
       pform_sva_destroy_property(p);
@@ -46334,10 +47083,13 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	   finishes: always one per cycle while the window is open, eventually
 	   after a failed evaluation while the window is still open. */
       long offset = 0, last = 0;
-      bool restart = op == 12 || op == 13;
+      bool restart = op == 11 || op == 12 || op == 13;
       if (op == 9 || op == 10)
 	    offset = wlo >= 0 ? wlo : 1;
-      else if (op == 13) {
+      else if (op == 11) {
+	    offset = wlo >= 0 ? wlo : 0;
+	    last = -1;
+      } else if (op == 13) {
 	    offset = wlo >= 0 ? wlo : 0;
 	    last = whi > offset ? whi : offset;
 		/* An open-ended window is unbounded in cycles, not in ticks:
@@ -46349,6 +47101,11 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	    last = whi >= 0 ? (whi > offset ? whi : offset) : -1;
       }
 
+      auto offset_expr = [&]() -> PExpr* {
+	    if (dynamic_lo)
+		  return new PEAlwaysWindowBound(always_lo);
+	    return sva_num32_(loc, (unsigned)offset);
+      };
       m.vd.resize(K);
       m.inject.resize(K);
       m.kill.resize(K);
@@ -46389,7 +47146,7 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 	    m.init.push_back(sva_assign_(loc, oks[k], sva_bit_(loc, 0)));
 	    m.init.push_back(sva_assign_(loc, ovls[k], sva_bit_(loc, 0)));
 	    m.init.push_back(sva_assign_(loc, starts[k], sva_num32_(loc, 0)));
-	    if (offset == 0)
+	    if (offset == 0 && !dynamic_lo)
 		  sva_comp_append_(m.inject[k], ma.inject[k]);
 	    m.inject[k].push_back(sva_assign_(loc, m.vd[k], sva_num32_(loc, 0)));
 	    m.inject[k].push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 0)));
@@ -46413,30 +47170,32 @@ static bool sva_comp_emit_temporal_(const sva_comp_ctx_t&ctx, sva_property_t*p,
 		   set here. A restart (below) runs after the operand
 		   advanced, so a restarted evaluation samples the next tick. */
 	    std::vector<Statement*>marks;
-	    if (offset != 0) {
+	    if (offset != 0 || dynamic_lo) {
 		  for (Statement*s : protos[k]) {
 			Statement*c = sva_clone_stmt_(s);
 			assert(c);
 			marks.push_back(c);
 		  }
 	    }
-	    marks.push_back(sva_assign_(loc, starts[k],
-		  sva_num32_(loc, (unsigned)offset)));
+	    marks.push_back(sva_assign_(loc, starts[k], offset_expr()));
 	    marks.push_back(sva_assign_(loc, arms[k], sva_bit_(loc, 1)));
 	    Statement*arm_blk = sva_block_(loc, marks);
 	    PEBinary*bump = new PEBinary('+', sva_id_(loc, ages[k]),
 					  sva_num32_(loc, 1));
 	    FILE_NAME(bump, loc);
+	    PExpr*at_offset = dynamic_lo
+		  ? (PExpr*)new PEBComp('E', sva_id_(loc, ages[k]), offset_expr())
+		  : (PExpr*)sva_comp_eq_(loc, ages[k], (int)offset);
 	    m.body.push_back(sva_if_(loc, sva_id_(loc, alives[k]),
 		  sva_if_(loc, sva_not_(loc, sva_id_(loc, arms[k])),
-			sva_if_(loc, sva_comp_eq_(loc, ages[k], (int)offset),
+			sva_if_(loc, at_offset,
 			   arm_blk, sva_assign_(loc, ages[k], bump)),
 			sva_assign_(loc, ages[k], bump)),
 		  nullptr));
       }
       sva_comp_append_(m.body, ma.body);
       for (long k = 0 ; k < K ; k += 1) {
-	    if (op == 9 || op == 10 || op == 11) {
+	    if (op == 9 || op == 10) {
 		  /* Forward the operand's verdict as the attempt's; the root
 		     retires the slot with it. */
 		  sva_comp_body_and_recompute_(m, sva_if_(loc, sva_id_(loc, arms[k]),
@@ -48214,6 +48973,212 @@ static void sva_sub_refuse_(const struct vlltype&loc, sva_property_t*prop,
       delete fail_stmt;
       delete pass_stmt;
       pform_sva_destroy_property(prop);
+}
+
+/* Same-clock nexttime of a positive-count goto/nonconsecutive sequence
+   property (16.9.2, 16.12.2, 16.12.10). The runtime holds each start
+   until the target tick and then until the first possible match. */
+static void sva_lower_nexttime_repetition_(const struct vlltype&loc,
+	    sva_property_t*prop, Statement*fail_stmt, Statement*pass_stmt,
+	    int kind)
+{
+      std::unique_ptr<sva_property_t, decltype(&pform_sva_destroy_property)>
+	    owner(prop, pform_sva_destroy_property);
+      std::unique_ptr<Statement> fail(fail_stmt), pass(pass_stmt);
+      sva_property_t*child = prop->pa;
+      const auto*captures = sva_active_captures_();
+      if (captures) sva_proc_capture_sets_[sva_active_proc_id_].claimed = true;
+      if (kind > 1 || prop->seq_clk_evt || prop->mc_prefix
+	  || prop->mc_boundary != -1 || (prop->mc_more && !prop->mc_more->empty())
+	  || prop->antecedent || prop->ante_tree || prop->seq || prop->tree || prop->pb
+	  || !prop->local_names.empty() || !child->local_names.empty()
+	  || !prop->local_input_actual_names.empty()
+	  || !child->local_input_actual_names.empty() || captures
+	  || !sva_nexttime_repeat_operand_(child)) {
+	    cerr << loc << ": sorry: a nexttime repetition requires a standalone "
+		 << "same-clock assert or assume property without saved values "
+		 << "or assertion locals." << endl;
+	    error_count += 1;
+	    return;
+      }
+      if (child->seq->front().rep_bound_overridable) {
+	    cerr << loc << ": sorry: nexttime repetition bounds that depend "
+		 << "on an overridable parameter require instance elaboration." << endl;
+	    error_count += 1;
+	    return;
+      }
+
+      std::unique_ptr<PEventStatement> clk(prop->clk_evt);
+      prop->clk_evt = nullptr;
+      if (!clk) {
+	      /* Clockless assertions have already been retried with the
+		 enclosing procedural clock or the default clocking block. */
+	    if (!sva_default_clocking_owner_(lexical_scope)) {
+		  cerr << loc << ": error: concurrent assertion has no "
+		       << "clocking event and no default clocking block "
+		       << "is declared (IEEE 1800-2017 16.14.6)." << endl;
+		  error_count += 1;
+		  return;
+	    }
+	    std::list<named_pexpr_t> no_args;
+	    auto*mark = new PECallFunction(
+		  perm_string::literal("$ivl_default_clock"), no_args);
+	    FILE_NAME(mark, loc);
+	    clk.reset(new PEventStatement(new PEEvent(PEEvent::ANYEDGE, mark)));
+	    FILE_NAME(clk.get(), loc);
+      }
+      std::unique_ptr<PExpr> disable(prop->disable_iff_expr);
+      prop->disable_iff_expr = nullptr;
+      if (!disable) {
+	    PExpr*dflt = sva_default_disable_for_scope_(lexical_scope);
+	    disable.reset(sva_clone_expr_(dflt));
+	    if (dflt && !disable) {
+		  cerr << loc << ": sorry: cannot copy the default disable iff "
+		       << "for a nexttime repetition." << endl;
+		  error_count += 1;
+		  return;
+	    }
+      }
+
+      bool endpoints_ok = sva_lower_endpoint_methods_(loc, *child->seq,
+							clk.get());
+      if (!endpoints_ok) return;
+      auto&step = child->seq->front();
+      sva_sampled_names_t sampled;
+      unsigned live = 0;
+      std::unique_ptr<PExpr> src(sva_wrap_preponed_(step.expr, sampled, live));
+      if (!src || live) {
+	    cerr << loc << ": sorry: cannot sample this nexttime repetition "
+		 << "operand in Preponed." << endl;
+	    error_count += 1;
+	    return;
+      }
+
+      const long offset = prop->win_lo < 0 ? 1 : prop->win_lo;
+      const bool outer_strong = prop->op_type == 10 && offset != 0;
+      const bool child_strong = child->strength == 1;
+      if (!fail) {
+	    std::list<named_pexpr_t> no_args;
+	    fail.reset(new PCallTask(perm_string::literal("$error"), no_args));
+	    FILE_NAME(fail.get(), loc);
+      }
+      std::unique_ptr<Statement> eos;
+      if (outer_strong || child_strong) {
+	    eos.reset(sva_clone_stmt_(fail.get()));
+	    if (!eos) {
+		  cerr << loc << ": sorry: cannot reproduce this nexttime "
+		       << "repetition's failure action at end of simulation." << endl;
+		  error_count += 1;
+		  return;
+	    }
+      }
+
+      unsigned inst = sva_gensym_counter++;
+      auto task = [&](const char*name, std::initializer_list<PExpr*> operands) {
+	    std::list<named_pexpr_t> args;
+	    named_pexpr_t arg;
+	    arg.parm = sva_num32_(loc, inst);
+	    args.push_back(arg);
+	    for (PExpr*operand : operands) {
+		  arg.parm = operand;
+		  args.push_back(arg);
+	    }
+	    auto*call = new PCallTask(perm_string::literal(name), args);
+	    FILE_NAME(call, loc);
+	    return call;
+      };
+      auto spawn = [&](Statement*stmt) {
+	    auto*block = new PBlock(PBlock::BL_JOIN_NONE);
+	    FILE_NAME(block, loc);
+	    std::vector<Statement*> branch{stmt};
+	    block->set_statement(branch);
+	    return block;
+      };
+      auto process = [&](ivl_process_type_t type, Statement*stmt) {
+	    PProcess*p = pform_make_behavior(type, stmt, nullptr);
+	    FILE_NAME(p, loc);
+      };
+
+      unsigned hist = 0;
+      std::vector<Statement*> pre, post, init;
+      for (const auto&entry : sampled)
+	    init.push_back(sva_hist_on_stmt_(loc, entry.second));
+      perm_string sample = sva_make_reg_(loc, inst, "ntsample", 0);
+      perm_string ready = sva_make_reg_(loc, inst, "ntready", 0);
+      perm_string passes = sva_make_reg_(loc, inst, "ntpass", 0, true);
+      perm_string failures = sva_make_reg_(loc, inst, "ntfail", 0, true);
+      PExpr*value = sva_rewrite_sampled_(loc, src.release(), inst, hist,
+					pre, post, init);
+      pre.push_back(sva_assign_(loc, sample, sva_booleanize_(loc, value)));
+
+      PExpr*starts = sva_num32_(loc, 1);
+      if (sva_active_proc_id_) {
+	    auto*is_static = new PEBComp('E', sva_id_(loc,
+		  sva_proc_static_reg_(loc, sva_active_proc_id_)), sva_bit_(loc, 1));
+	    FILE_NAME(is_static, loc);
+	    starts = new PETernary(is_static, starts,
+				   sva_id_(loc, sva_proc_take_reg_(loc)));
+	    FILE_NAME(starts, loc);
+      }
+	/* The sequence property needs only its first match (16.12.2).
+	   Both kinds can end at the lower-bound occurrence because the
+	   nonconsecutive tail can be empty (F.3.4.2.3). */
+      auto tick = task("$ivl_sva_nexttime_tick", {
+	    sva_id_(loc, sample), starts,
+	    new PENumber(new verinum(uint64_t(offset), 64)),
+	    new PENumber(new verinum(uint64_t(step.rep_lo), 64)),
+	    sva_id_(loc, ready)});
+      auto dispatch = [&]() {
+	    return task("$ivl_sva_nexttime_dispatch",
+			{sva_id_(loc, passes), sva_id_(loc, failures)});
+      };
+      std::vector<Statement*> reactive{
+	    sva_reactive_process_(loc), sva_reactive_wait_(loc), dispatch()};
+      if (pass) {
+	    reactive.push_back(sva_repeat_(loc, sva_id_(loc, passes), spawn(
+		  sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
+				    SVA_STATE_PASS_ACTION, pass.release()))));
+      }
+      reactive.push_back(sva_repeat_(loc, sva_id_(loc, failures), spawn(
+	    sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
+			      SVA_STATE_FAIL_ACTION, fail.release()))));
+      Statement*core = sva_block_(loc, {tick, sva_if_(loc, sva_id_(loc, ready),
+					       spawn(sva_block_(loc, reactive)), nullptr)});
+      PExpr*disable_expr = disable.get();
+      std::unique_ptr<PExpr> disable_final(sva_clone_expr_(disable_expr));
+      if (disable) {
+	    auto clear = [&]() { return task("$ivl_sva_nexttime_clear", {}); };
+	    sva_disable_abort_(loc, inst, disable.get(), clear());
+	    core = sva_if_(loc, disable.release(), clear(), core);
+      }
+      std::vector<Statement*> body =
+	    sva_captures_then_observed_(loc, pre, disable_expr);
+      body.push_back(core);
+      body.insert(body.end(), post.begin(), post.end());
+      clk->set_statement(sva_block_(loc, body));
+      process(IVL_PR_ALWAYS, clk.release());
+
+      bool saved_proc_each = sva_proc_each_;
+      sva_proc_each_ = true;
+      init.push_back(sva_register_stmt_(loc, inst));
+      sva_proc_each_ = saved_proc_each;
+      process(IVL_PR_INITIAL, sva_block_(loc, init));
+
+      if (eos) {
+	    auto finish = task("$ivl_sva_nexttime_finish",
+			       {sva_bit_(loc, outer_strong), sva_bit_(loc, child_strong)});
+	    auto action = sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
+					    SVA_STATE_FAIL_ACTION, eos.release());
+	    Statement*fbody = sva_block_(loc, {finish, sva_reactive_wait_(loc),
+		  dispatch(), sva_repeat_(loc, sva_id_(loc, failures), action)});
+	    if (disable_final) {
+		  PExpr*enabled = new PEBComp('N',
+			sva_booleanize_(loc, disable_final.release()), sva_bit_(loc, 1));
+		  FILE_NAME(enabled, loc);
+		  fbody = sva_if_(loc, enabled, fbody, nullptr);
+	    }
+	    process(IVL_PR_FINAL, fbody);
+      }
 }
 
 /* IEEE 1800-2023 16.14.6. concurrent_assertion_statement is reduced before
@@ -50108,6 +51073,14 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 	    sva_lower_legacy_boolean_iff_(loc, prop);
 
 	/* Property operators whose operands have per-attempt verdicts. */
+      if (sva_nexttime_repetition_(prop)) {
+	    if (sva_sub_request_)
+		  sva_sub_refuse_(loc, prop, fail_stmt, pass_stmt);
+	    else
+		  sva_lower_nexttime_repetition_(loc, prop, fail_stmt, pass_stmt, kind);
+	    return;
+      }
+	/* IEEE 1800-2023 16.12.4/16.12.5: property-level and/or. */
       if (sva_prop_is_composite_(prop)) {
 	    pform_make_composite_assertion_(loc, prop, fail_stmt, pass_stmt,
 					    kind);
@@ -50573,7 +51546,8 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 					  pit->second = nullptr;  /* consume once */
 				    }
 				    if (outer_clk && inst->clk_evt
-					&& outer_clocking_scope
+					&& (outer_clocking_scope
+					    || sva_nexttime_repetition_(inst))
 					&& sva_event_controls_identical_(outer_clk,
 									inst->clk_evt)) {
 					  delete outer_clk;

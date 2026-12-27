@@ -1994,6 +1994,50 @@ class NetScope : public Definitions, public Attrib {
 	          if (scope->checker_live_formals_.count(name)) return true;
 	    return false;
       }
+	/* IEEE 1800-2023 17.5 checker input port binding recorded before
+	   the checker body is elaborated. The actual expression keeps the
+	   scope where it was written so variable identities can be matched
+	   through event-formal forwarding. */
+      struct checker_port_binding_t {
+	    PExpr*actual;
+	    NetScope*caller;
+	    bool event;
+	    bool input;
+      };
+      void set_checker_port_binding(perm_string name, PExpr*actual,
+				    NetScope*caller, bool event, bool input)
+      {
+	    checker_port_bindings_[name] = checker_port_binding_t{
+		  actual, caller, event, input};
+      }
+      const checker_port_binding_t*checker_port_binding(
+	    perm_string name) const
+      {
+	    auto it = checker_port_bindings_.find(name);
+	    return it == checker_port_bindings_.end() ? nullptr : &it->second;
+      }
+      bool has_checker_port_bindings() const
+      { return !checker_port_bindings_.empty(); }
+      void set_checker_ff_live_nets(const std::set<const NetNet*>&nets)
+      {
+	    checker_ff_live_nets_ = nets;
+	    checker_ff_live_active_ = true;
+      }
+      void clear_checker_ff_live_nets()
+      {
+	    checker_ff_live_nets_.clear();
+	    checker_ff_live_active_ = false;
+      }
+      bool checker_ff_live_active() const
+      { return checker_ff_live_active_; }
+      const std::set<const NetNet*>&checker_ff_live_nets() const
+      { return checker_ff_live_nets_; }
+      void add_checker_ff_history_net(const NetNet*net)
+      {
+	    if (net) checker_ff_history_nets_.insert(net);
+      }
+      const std::set<const NetNet*>&checker_ff_history_nets() const
+      { return checker_ff_history_nets_; }
       void add_active_generate(const PGenerate*def)
             { active_generate_definitions_.insert(def); }
       bool has_active_generate(const PGenerate*def) const
@@ -2369,6 +2413,7 @@ class NetScope : public Definitions, public Attrib {
       struct vpi_inst_array_t {
 	    perm_string name;
 	    long left, right;
+	    std::vector<std::pair<long,long> > ranges;
 	    std::vector<NetScope*> elements;
 	    std::vector<NetExpr*> conns;
       };
@@ -2509,6 +2554,10 @@ class NetScope : public Definitions, public Attrib {
       std::unique_ptr<std::set<perm_string>> checker_temporal_formals_;
       std::unique_ptr<std::set<perm_string>> checker_unbounded_formals_;
       std::set<perm_string> checker_live_formals_;
+      std::map<perm_string,checker_port_binding_t> checker_port_bindings_;
+      std::set<const NetNet*> checker_ff_live_nets_;
+      bool checker_ff_live_active_ = false;
+      std::set<const NetNet*> checker_ff_history_nets_;
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;
@@ -4677,6 +4726,10 @@ class NetBlock  : public NetProc {
       Type type() const    { return type_; }
       NetScope* subscope() const { return subscope_; }
       void automatic_task_call(const NetScope*scope) { automatic_task_call_ = scope; }
+	// A synthetic sequential wrapper whose completion block must be skipped
+	// when the named fork activation it follows is cancelled by `disable'.
+      void block_event_scope(NetScope*scope) { block_event_scope_ = scope; }
+      NetScope* block_event_scope() const { return block_event_scope_; }
       void add_call_external(NexusSet&out, const NexusSet&in) const;
       void randsequence_block(ivl_randsequence_block_t kind)
       { randsequence_block_ = kind; }
@@ -4758,6 +4811,7 @@ class NetBlock  : public NetProc {
       const Type type_;
       NetScope*subscope_;
       const NetScope*automatic_task_call_ = nullptr;
+      NetScope*block_event_scope_ = nullptr;
       ivl_randsequence_block_t randsequence_block_;
       bool expect_stmt_ = false;
       bool source_event_control_ = false;
@@ -7660,8 +7714,20 @@ class Design {
 	// detected. It prevents code being emitted.
       unsigned errors;
 
-      void loop_enter() { loop_depth++; }
-      void loop_exit() { loop_depth--; }
+      void loop_enter(const NetScope*scope = nullptr)
+      {
+            loop_depth++;
+            loop_scopes.push_back(scope);
+      }
+      void loop_exit()
+      {
+            loop_depth--;
+            if (!loop_scopes.empty()) loop_scopes.pop_back();
+      }
+      const NetScope* loop_scope() const
+      {
+            return loop_scopes.empty() ? nullptr : loop_scopes.back();
+      }
       void fork_enter() { fork_loop_depths.push_back(loop_depth); }
       void fork_exit() { fork_loop_depths.pop_back(); }
       bool is_in_fork() const { return !fork_loop_depths.empty(); }
@@ -7680,6 +7746,7 @@ class Design {
       }
 
       unsigned loop_depth = 0;
+      std::vector<const NetScope*> loop_scopes;
       std::vector<unsigned> fork_loop_depths;
 
 	/* Unpacked-struct member defaults are validated when their declaring

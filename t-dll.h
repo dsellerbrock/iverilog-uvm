@@ -981,6 +981,7 @@ struct ivl_tchk_s {
 struct ivl_inst_array_s {
       const char*name;
       long left, right;
+      std::vector<std::pair<long,long> > ranges;
       std::vector<ivl_scope_t> elements;
       std::vector<ivl_expr_t> conns;
 };
@@ -1229,6 +1230,7 @@ struct ivl_statement_s {
 		  struct ivl_statement_s*stmt_;
 		  unsigned nstmt_;
 		  ivl_scope_t scope;
+		  ivl_scope_t block_event_scope;
 		  ivl_randsequence_block_t randsequence;
 		  bool expect;   /* lowered `expect' statement (IEEE 1800 16.17) */
 		  ivl_expect_stmt_s*expect_info;

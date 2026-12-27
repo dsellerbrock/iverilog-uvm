@@ -23,10 +23,10 @@ module sva_s_eventually_liveness;
   s1: assert property (@(posedge clk) s_eventually c)          else s1_f++;
 
   final begin
-    if (v1_f == v2_f && v1_f > 0 && s1_f == 0)
+    if (v1_f == 5 && v2_f == 5 && s1_f == 0)
       $display("PASSED");
     else
-      $display("FAILED v1_f=%0d v2_f=%0d s1_f=%0d (want v1_f==v2_f>0, s1_f==0)",
+      $display("FAILED v1_f=%0d v2_f=%0d s1_f=%0d (want 5, 5, 0)",
                v1_f, v2_f, s1_f);
   end
 

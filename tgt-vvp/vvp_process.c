@@ -1988,6 +1988,14 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             ivl_stmt_block_randsequence(net);
       unsigned rs_out = 0;
       vvp_randsequence_flow_t saved_rs = { 0, 0 };
+      ivl_scope_t event_scope = ivl_stmt_block_event_scope(net);
+      unsigned event_out = 0;
+
+      if (event_scope) {
+            event_out = transient_id++;
+            fprintf(vvp_out, "    %%fork/event_end S_%p, t_%u;\n",
+                    event_scope, event_out);
+      }
 
 	/* Give a preserved empty expect action an entry address of its own. */
       if (cnt == 0)
@@ -2006,6 +2014,9 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             fprintf(vvp_out, "T_%u.%u ;\n", thread_count, rs_out);
             vvp_randsequence_flow_pop(saved_rs);
       }
+
+      if (event_scope)
+            fprintf(vvp_out, "t_%u ;\n", event_out);
 
       return rc;
 }
@@ -3660,6 +3671,19 @@ static int fork_child_hoist_split_(ivl_statement_t child)
       return call_idx;
 }
 
+static int scope_block_event_end_(ivl_scope_t scope)
+{
+      if (!scope)
+	    return 0;
+      for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
+	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
+	    if (attr && attr->key
+		&& strcmp(attr->key, "_ivl_block_event_end") == 0)
+		  return 1;
+      }
+      return 0;
+}
+
 static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
 {
       unsigned idx;
@@ -3720,6 +3744,11 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
       bool is_detaching = (ivl_statement_type(net) == IVL_ST_FORK_JOIN_NONE)
 	    && ((join_count + join_detach_count) == 1);
       int *child_split = calloc(join_count + join_detach_count, sizeof(int));
+
+	/* A monitored named fork records this parent activation so a later
+	   disable of the fork scope can suppress the guarded end samples. */
+      if (is_named && scope_block_event_end_(scope))
+	    fprintf(vvp_out, "    %%fork/event_begin S_%p;\n", scope);
 
 	/* Draw a fork statement for all but one of the threads of the
 	   fork/join. Send the threads off to a bit of code where they
@@ -8954,6 +8983,41 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    if (ctype) {
 		  ensure_class_type_emitted(ctype);
 		  fprintf(vvp_out, "    %%covgrp/sample/all C%p;\n", ctype);
+	    }
+	    return 0;
+      }
+
+      /* Receiver-qualified sampling of a class-embedded covergroup:
+       * argv[0] is the covergroup type carrier, argv[1] is the
+       * activation receiver (`this`), argv[2] is the owner's receiver
+       * property index. */
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  uint64_t mask = (uint64_t)ivl_expr_uvalue(prop_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded C%p, %" PRIu32 ", %" PRIu32 ";\n",
+			  ctype, (uint32_t)mask, (uint32_t)(mask >> 32));
+	    }
+	    return 0;
+      }
+
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded_prop") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded_prop C%p, %" PRIu64 ";\n",
+			  ctype, (uint64_t)ivl_expr_uvalue(prop_arg));
 	    }
 	    return 0;
       }

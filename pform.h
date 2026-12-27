@@ -459,6 +459,12 @@ extern void pform_sva_hold_assertion(const struct vlltype&loc,
 extern Statement* pform_sva_release_assertion(bool procedural);
 extern bool pform_sva_checker_sequence_actual(const LineInfo&, Design*,
 					     NetScope*, perm_string);
+extern bool pform_checker_ff_prepare_process(Design*, NetScope*, Statement*,
+					     std::set<const NetNet*>&);
+extern PExpr*pform_checker_ff_actual_expr(Design*, NetScope*, perm_string,
+					 const std::set<const NetNet*>&,
+					 NetScope*&, std::set<const NetNet*>&,
+					 std::vector<ivl_type_t>* = nullptr);
 extern void pform_sva_elaborate_checker(Design*, Module*, NetScope*caller,
 				       NetScope*instance, const std::vector<PExpr*>&,
 				       std::vector<bool>&temporal);
@@ -716,6 +722,10 @@ pform_sva_tree_concat(const struct vlltype&loc, sva_property_t*prefix,
 extern sva_property_t*
 pform_sva_tree_concat_spec(const struct vlltype&loc, sva_property_t*prefix,
 			   PExpr*delay, sva_property_t*suffix);
+struct sva_concat_delay_t;
+extern sva_property_t*
+pform_sva_tree_concat_delay(const struct vlltype&loc, sva_property_t*prefix,
+			    sva_concat_delay_t*delay, sva_property_t*suffix);
 /* IEEE 1800-2017/2023 16.12.9: followed-by is an existential sequence
    concatenation for sequence consequents, not an implication (a missing
    antecedent match is false, not vacuously true). Consumes both operands. */

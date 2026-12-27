@@ -1,0 +1,2 @@
+PASS
+./ivltests/issue3854_same_tick_prefix_local.sv:93: $finish called at 81 (1s)

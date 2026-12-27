@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4083_nested_block_events.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4083_nested_block_events"],
+  "gold": "issue4083_nested_block_events"
+}

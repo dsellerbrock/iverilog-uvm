@@ -32,6 +32,9 @@
 # include  "config.h"
 # include  "coverage_hash.h"
 # include  <algorithm>
+# include  <deque>
+# include  <limits>
+# include  <list>
 # include  <map>
 # include  <memory>
 # include  <set>
@@ -1448,12 +1451,28 @@ class __vpiInstArrayConns : public __vpiHandle {
       vpiHandle*ops_;
 };
 
+static long inst_array_const_int_(vpiHandle h)
+{
+      s_vpi_value val;
+      val.format = vpiIntVal;
+      h->vpi_get_value(&val);
+      return val.value.integer;
+}
+
 class __vpiInstArray : public __vpiHandle {
     public:
       __vpiInstArray(__vpiScope*scope, char*name, unsigned nconn,
-		     unsigned argc, vpiHandle*argv)
-      : scope_(scope), name_(name), nconn_(nconn), argc_(argc), argv_(argv),
-	conns_(0) { }
+		     unsigned rank, unsigned argc, vpiHandle*argv)
+      : scope_(scope), name_(name), nconn_(nconn), rank_(rank), argc_(argc),
+	argv_(argv), conns_(0), elem_start_(2 * rank), element_count_(0)
+      {
+	    for (unsigned idx = 0; idx < rank_; idx += 1)
+		  ranges_.push_back(std::make_pair(
+			inst_array_const_int_(argv_[2 * idx]),
+			inst_array_const_int_(argv_[2 * idx + 1])));
+	    if (argc_ >= elem_start_ + nconn_)
+		  element_count_ = argc_ - elem_start_ - nconn_;
+      }
 
       int get_type_code(void) const override
       {
@@ -1484,7 +1503,7 @@ class __vpiInstArray : public __vpiHandle {
 		  if (!nconn_) return 0;
 		  if (!conns_)
 			conns_ = new __vpiInstArrayConns(nconn_,
-							 argv_ + 2 + count_());
+							 argv_ + elem_start_ + count_());
 		  return conns_;
 		default:
 		  return 0;
@@ -1492,56 +1511,191 @@ class __vpiInstArray : public __vpiHandle {
       }
       vpiHandle vpi_iterate(int code) override
       {
-	    if (code == vpiRange)
-		  return vpip_make_iterator(1, new vpiHandle[1]{
-			vpip_make_range(left_(), right_()) }, true);
+	    if (code == vpiRange) {
+		  vpiHandle*list = new vpiHandle[rank_];
+		  for (unsigned idx = 0; idx < rank_; idx += 1)
+			list[idx] = vpip_make_range(ranges_[idx].first,
+						    ranges_[idx].second);
+		  return vpip_make_iterator(rank_, list, true);
+	    }
 	    if (code != vpiModule && code != vpiInterface && code != vpiProgram
 		&& code != vpiInstance)
 		  return 0;
-	    return vpip_make_iterator(count_(), argv_ + 2, false);
+	    return vpip_make_iterator(count_(), argv_ + elem_start_, false);
       }
       vpiHandle vpi_index(int idx) override
       {
+	    if (rank_ != 1) return 0;
 	    long pos = left_() <= right_() ? (long)idx - left_()
 					   : left_() - (long)idx;
 	    if (pos < 0 || (unsigned long)pos >= count_()) return 0;
 	    return element((unsigned)pos);
       }
+      unsigned vpi_inst_array_rank() const override { return rank_; }
+      vpiHandle vpi_inst_array_lookup(const PLI_INT32*indices,
+				      unsigned n) const override
+      {
+	    if (rank_ <= 1 || n != rank_) return 0;
+	    uint64_t offset = 0;
+	    for (unsigned dim = 0; dim < rank_; dim += 1) {
+		  const long left = ranges_[dim].first;
+		  const long right = ranges_[dim].second;
+		  uint64_t width = static_cast<uint64_t>(
+			left <= right ? (int64_t)right - left : (int64_t)left - right)
+			+ 1;
+		  const int64_t pos = left <= right
+			? (int64_t)indices[dim] - left
+			: (int64_t)left - indices[dim];
+		  if (pos < 0 || static_cast<uint64_t>(pos) >= width) return 0;
+		  uint64_t stride = 1;
+		  for (unsigned tail = dim + 1; tail < rank_; tail += 1) {
+			const long tleft = ranges_[tail].first;
+			const long tright = ranges_[tail].second;
+			const uint64_t twidth = static_cast<uint64_t>(
+			      tleft <= tright ? (int64_t)tright - tleft
+					      : (int64_t)tleft - tright) + 1;
+			if (stride > ~uint64_t(0) / twidth) return 0;
+			stride *= twidth;
+		  }
+		  const uint64_t upos = static_cast<uint64_t>(pos);
+		  if (upos && stride > ~uint64_t(0) / upos) return 0;
+		  const uint64_t add = upos * stride;
+		  if (offset > ~uint64_t(0) - add) return 0;
+		  offset += add;
+		  if (offset >= count_()) return 0;
+	    }
+	    if (offset >= count_()) return 0;
+	    return element((unsigned)offset);
+      }
 
-      unsigned count_(void) const { return argc_ - 2 - nconn_; }
-      vpiHandle element(unsigned idx) const { return argv_[2 + idx]; }
+      unsigned count_(void) const { return element_count_; }
+      vpiHandle element(unsigned idx) const { return argv_[elem_start_ + idx]; }
 
     private:
-      long left_(void) const { return const_int_(argv_[0]); }
-      long right_(void) const { return const_int_(argv_[1]); }
-      static long const_int_(vpiHandle h)
-      {
-	    s_vpi_value val;
-	    val.format = vpiIntVal;
-	    h->vpi_get_value(&val);
-	    return val.value.integer;
-      }
+      long left_(void) const { return ranges_.front().first; }
+      long right_(void) const { return ranges_.front().second; }
       __vpiScope*scope_;
       char*name_;
-      unsigned nconn_, argc_;
+      unsigned nconn_, rank_, argc_;
       vpiHandle*argv_;
       vpiHandle conns_;
+      unsigned elem_start_, element_count_;
+      std::vector<std::pair<long,long> > ranges_;
 };
 
 static std::vector<__vpiInstArray*> inst_arrays_;
+static std::vector<vpiHandle*> deferred_inst_array_args_;
 
 void compile_vpi_inst_array(char*name, unsigned long nconn, unsigned argc,
 			    vpiHandle*argv)
 {
       if (argc < 3 + nconn) {
 	    free(name);
-	    free(argv);
+	    deferred_inst_array_args_.push_back(argv);
 	    return;
       }
       __vpiInstArray*obj = new __vpiInstArray(vpip_peek_current_scope(), name,
-					      (unsigned)nconn, argc, argv);
+					      (unsigned)nconn, 1, argc, argv);
       inst_arrays_.push_back(obj);
       vpip_attach_to_current_scope(obj);
+}
+
+struct pending_inst_array_s {
+      __vpiScope*scope;
+      char*name;
+      unsigned long nconn, rank;
+      unsigned argc;
+      vpiHandle*argv;
+};
+
+static std::vector<pending_inst_array_s> pending_inst_arrays_;
+
+void compile_vpi_inst_array_rank(char*name, unsigned long nconn,
+				 unsigned long rank, unsigned argc,
+				 vpiHandle*argv)
+{
+      pending_inst_array_s pending;
+      pending.scope = vpip_peek_current_scope();
+      pending.name = name;
+      pending.nconn = nconn;
+      pending.rank = rank;
+      pending.argc = argc;
+      pending.argv = argv;
+      pending_inst_arrays_.push_back(pending);
+}
+
+void compile_vpi_inst_array_finish(void)
+{
+      for (size_t pidx = 0; pidx < pending_inst_arrays_.size();
+	   pidx += 1) {
+	    const pending_inst_array_s&pending = pending_inst_arrays_[pidx];
+	    const unsigned long rank = pending.rank;
+	    const unsigned long nconn = pending.nconn;
+	    const unsigned argc = pending.argc;
+	    vpiHandle*argv = pending.argv;
+	    bool valid = rank >= 2;
+	    uint64_t elements = 1;
+	    const uint64_t base_args = static_cast<uint64_t>(rank) * 2 + nconn;
+	    if (!valid || argc < base_args) valid = false;
+	    if (valid) {
+		  for (unsigned long idx = 0; idx < rank; idx += 1) {
+			vpiHandle lh = argv[2 * idx];
+			vpiHandle rh = argv[2 * idx + 1];
+			if (!lh || !rh || lh->get_type_code() != vpiConstant
+			    || rh->get_type_code() != vpiConstant) {
+			      valid = false;
+			      break;
+			}
+			const int64_t left = inst_array_const_int_(lh);
+			const int64_t right = inst_array_const_int_(rh);
+			const uint64_t width = static_cast<uint64_t>(
+			      left <= right ? right - left : left - right) + 1;
+			if (elements > static_cast<uint64_t>((unsigned)-1) / width) {
+			      valid = false;
+			      break;
+			}
+			elements *= width;
+		  }
+	    }
+	    if (valid && static_cast<uint64_t>(argc) != base_args + elements)
+		  valid = false;
+	    int leaf_type = 0;
+	    if (valid) {
+		  for (uint64_t idx = 0; idx < elements; idx += 1) {
+			vpiHandle elem = argv[2 * rank + idx];
+			if (!elem) {
+			      valid = false;
+			      break;
+			}
+			const int type = elem->get_type_code();
+			if (type != vpiModule && type != vpiInterface
+			    && type != vpiProgram) {
+			      valid = false;
+			      break;
+			}
+			if (idx == 0) leaf_type = type;
+			else if (type != leaf_type) {
+			      valid = false;
+			      break;
+			}
+		  }
+	    }
+	    if (!valid) {
+		  fprintf(stderr, "vvp: invalid .vpi_inst_array_rank: %s\n",
+			  pending.name);
+		  compile_errors += 1;
+		  free(pending.name);
+		  free(argv);
+		  continue;
+	    }
+	    __vpiInstArray*obj = new __vpiInstArray(pending.scope, pending.name,
+						    (unsigned)nconn,
+						    (unsigned)rank,
+						    argc, argv);
+	    inst_arrays_.push_back(obj);
+	    vpip_attach_to_scope(pending.scope, obj);
+      }
+      pending_inst_arrays_.clear();
 }
 
 /* The instance array an element scope belongs to, or nil. */
@@ -5576,6 +5730,23 @@ enum sva_step_wait_op { SVA_STEP_WAIT_ENTER = -1, SVA_STEP_WAIT_TICK = -2,
 			SVA_STEP_WAIT_CLEAR = -3 };
 
 class __vpiAssertion : public __vpiHandle {
+      struct nexttime_attempt_t {
+	    uint64_t due;
+	    vvp_time64_t start;
+      };
+      struct nexttime_verdict_t {
+	    int reason;
+	    vvp_time64_t start;
+      };
+      struct nexttime_state_t {
+	    uint64_t tick = 0;
+	    uint64_t ordinal = 0;
+	    unsigned kill_generation = 0;
+	    std::deque<nexttime_attempt_t> targets;
+	    std::deque<nexttime_attempt_t> searching;
+	    std::vector<nexttime_verdict_t> verdicts;
+      };
+
     public:
       __vpiAssertion(int idx, const char*nam, const char*file, int line,
 		     __vpiScope*scope, int depth_arg, int flags,
@@ -5850,6 +6021,81 @@ class __vpiAssertion : public __vpiHandle {
 	    return n;
 	}
 
+      void nexttime_clear()
+	{
+	    if (!nexttime_) return;
+	    nexttime_->targets.clear();
+	    nexttime_->searching.clear();
+	    nexttime_->tick = nexttime_->ordinal = 0;
+	    nexttime_->kill_generation = kill_generation_;
+	}
+
+      bool nexttime_tick(int sample, uint64_t starts, uint64_t offset,
+			 uint64_t lower)
+	{
+	    if (!nexttime_) nexttime_.reset(new nexttime_state_t);
+	    nexttime_state_t&s = *nexttime_;
+	    if (s.kill_generation != kill_generation_) nexttime_clear();
+
+	    const uint64_t max = std::numeric_limits<uint64_t>::max();
+	    if (s.tick == max) return nexttime_overflow_("tick");
+	    ++s.tick;
+	    for (uint64_t k = 0 ; k < starts && enabled_ ; ++k) {
+		  if (offset > max - s.tick) return nexttime_overflow_("target tick");
+		  s.targets.push_back({s.tick + offset, schedule_simtime()});
+		  fire(cbAssertionStart);
+		  if (s.kill_generation != kill_generation_) {
+			nexttime_clear();
+			return !s.verdicts.empty();
+		  }
+	    }
+
+	      /* All starts use the same offset and lower bound. Both due
+		 keys are monotonic, so only the due prefix needs processing.
+		 Mature before sampling to include the target tick itself. */
+	    while (!s.targets.empty() && s.targets.front().due == s.tick) {
+		  if (lower > max - s.ordinal)
+			return nexttime_overflow_("match ordinal");
+		  s.searching.push_back({s.ordinal + lower, s.targets.front().start});
+		  s.targets.pop_front();
+	    }
+	    if (!s.searching.empty()) {
+		  if (sample == vpi1) {
+			if (s.ordinal == max) return nexttime_overflow_("sample ordinal");
+			++s.ordinal;
+			while (!s.searching.empty() && s.searching.front().due == s.ordinal) {
+			      s.verdicts.push_back({cbAssertionSuccess, s.searching.front().start});
+			      s.searching.pop_front();
+			}
+		  } else if (sample != vpi0) {
+			/* Neither b nor !b matches an unknown sample. */
+			nexttime_fail_(s.searching);
+		  }
+	    }
+	    if (s.searching.empty()) s.ordinal = 0;
+	    return !s.verdicts.empty();
+	}
+
+      void nexttime_finish(bool outer_strong, bool child_strong)
+	{
+	    if (!nexttime_) return;
+	    if (nexttime_->kill_generation != kill_generation_) nexttime_clear();
+	    if (child_strong) nexttime_fail_(nexttime_->searching);
+	    if (outer_strong) nexttime_fail_(nexttime_->targets);
+	    nexttime_clear();
+	}
+
+      void nexttime_dispatch(uint64_t&passes, uint64_t&failures)
+	{
+	    if (!nexttime_) return;
+	    for (const nexttime_verdict_t&verdict : nexttime_->verdicts) {
+		  fire_(verdict.reason, -1, nullptr, nullptr, &verdict.start);
+		  if (verdict.reason == cbAssertionSuccess) ++passes;
+		  else ++failures;
+	    }
+	    nexttime_->verdicts.clear();
+	}
+
 	/* IEEE 1800-2023 20.11: a rule selects this assertion by its
 	   assertion_type (Table 20-6) and directive_type (Table 20-7)
 	   bits, then by the hierarchical selector. A selector names either
@@ -5932,6 +6178,7 @@ class __vpiAssertion : public __vpiHandle {
 		  enabled_ = false;
 		  kill_generation_ += 1;
 		  if (step_wait_) clear_wait_steps_();
+		  if (until_cohort_) until_cohort_->live.clear();
 		    /* 20.11 Kill flushes the pending procedural instances;
 		       matured ones still waiting for their clock are
 		       discarded too (default pending a ruling). */
@@ -6406,11 +6653,12 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    switch (reason) {
 		case vpipAssertReportCoverageSuccess:
+		  coverage_explicit_ = true;
 		  coverage_success();
 		  return;
 		case cbAssertionSuccess:
 		case cbAssertionVacuousSuccess:
-		  coverage_success();
+		  if (!coverage_explicit_) coverage_success();
 		  break;
 		case vpipAssertReportDispatchSuccess:
 		  reason = cbAssertionSuccess;
@@ -6453,15 +6701,51 @@ class __vpiAssertion : public __vpiHandle {
 	    if (coverage_enabled_) coverage_hit_ = true;
       }
 
+    public:
       struct nfa_failure_t {
 	    vvp_time64_t start, verdict;
 	    vpiHandle expr;
       };
 
+	/* All live Boolean-until attempts see the same verdict. Transfer their
+	   start times as a group, then consume them one at a time in Reactive. */
+      PLI_UINT64 until_cohort(int op, int reason)
+      {
+	    if (op == vpipAssertCohortStart) {
+		  if (!until_cohort_) until_cohort_.reset(new until_cohort_t);
+		  until_cohort_->live.push_back(schedule_simtime());
+		  fire(cbAssertionStart);
+		  return 0;
+	    }
+	    if (!until_cohort_) return 0;
+	    if (op == vpipAssertCohortClear) {
+		  until_cohort_->live.clear();
+		  return 0;
+	    }
+	    if (reason != cbAssertionSuccess && reason != cbAssertionFailure)
+		  return 0;
+	    auto&due = reason == cbAssertionSuccess ? until_cohort_->passed
+						  : until_cohort_->failed;
+	    if (op == vpipAssertCohortPublish) {
+		  auto&live = until_cohort_->live;
+		  const auto count = live.size();
+		  due.splice(due.end(), live);
+		  return count;
+	    }
+	    if (op == vpipAssertCohortReport && !due.empty()) {
+		  const vvp_time64_t start = due.front();
+		  due.pop_front();
+		  fire_(reason, -1, nullptr, nullptr, &start);
+	    }
+	    return 0;
+      }
+
+    private:
 	/* Fire every registered callback whose reason matches. age < 0 keeps
 	   the established two-argument report behavior for other checkers. */
       void fire_(int reason, int age, vpiHandle fail_expr = nullptr,
-		 const nfa_failure_t*failure = nullptr)
+		 const nfa_failure_t*failure = nullptr,
+		 const vvp_time64_t*start = nullptr)
       {
 	      /* A passing deferred immediate cover is reported only after its
 	         result survives the assertion report queue. A failing cover's
@@ -6512,6 +6796,8 @@ class __vpiAssertion : public __vpiHandle {
 	    vvp_time64_t start_raw = now_raw;
 	    if (failure) {
 		  start_raw = failure->start;
+	    } else if (start) {
+		  start_raw = *start;
 	    } else if (age >= 0) {
 		  if ((size_t)age < clocks_.size())
 			start_raw = clocks_[clocks_.size() - 1 - age];
@@ -6552,6 +6838,25 @@ class __vpiAssertion : public __vpiHandle {
 	    }
       }
 
+    private:
+      bool nexttime_overflow_(const char*counter)
+	{
+	    vpi_printf("SVA runtime error: nexttime repetition %s overflow in %s.\n",
+		       counter, vpi_get_str(vpiFullName));
+	    nexttime_clear();
+	    vpip_set_return_value(1);
+	    schedule_finish(0);
+	    return false;
+	}
+
+      void nexttime_fail_(std::deque<nexttime_attempt_t>&attempts)
+	{
+	    for (const nexttime_attempt_t&attempt : attempts)
+		  nexttime_->verdicts.push_back({cbAssertionFailure, attempt.start});
+	    attempts.clear();
+	}
+
+      std::unique_ptr<nexttime_state_t> nexttime_;
       int idx_;
       std::string name_;
       std::string file_;
@@ -6563,6 +6868,7 @@ class __vpiAssertion : public __vpiHandle {
       int failures_ = 0;
       bool coverage_enabled_ = true;
       bool coverage_hit_ = false;
+      bool coverage_explicit_ = false;
       int latency_;                    // M12-2: fixed tick latency, or -1
       bool fail_full_latency_;         // M12-1: failures run full latency
       int assertion_type_ = vpiAssert;
@@ -6601,6 +6907,10 @@ class __vpiAssertion : public __vpiHandle {
       bool pass_vacuous_ = true;
       std::vector<vvp_time64_t> starts_;  // M12-2: recent attempt starts
       std::vector<vvp_time64_t> clocks_;  // Raw sampled times, including off gaps
+      struct until_cohort_t {
+	    std::list<vvp_time64_t> live, passed, failed;
+      };
+      std::unique_ptr<until_cohort_t> until_cohort_;
 	/* 39.5.2 per-attempt stepping. Linear final waits retire requests
 	   at handoff or when the clock history ages out. Serial callers
 	   retain the existing start records for the run. */
@@ -7585,6 +7895,16 @@ void vpip_assertion_report(PLI_INT32 idx, PLI_INT32 reason, vpiHandle scope)
 	    obj->fire((int)reason);
 }
 
+PLI_UINT64 vpip_assertion_cohort(PLI_INT32 idx, vpiHandle scope,
+                                PLI_INT32 op, PLI_INT32 reason)
+{
+      __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
+      if (__vpiAssertion*obj = find_assertion_up_(assertion_by_key,
+				    sva_action_parent_(sc), (int)idx, false))
+	    return obj->until_cohort(op, reason);
+      return 0;
+}
+
 void vpip_assertion_clock(PLI_INT32 idx, vpiHandle scope)
 {
       __vpiScope*sc = dynamic_cast<__vpiScope*>(scope);
@@ -7600,6 +7920,78 @@ void vpip_assertion_report_age(PLI_INT32 idx, PLI_INT32 reason,
       if (!sc) return;
       auto it = assertion_by_key.find(std::make_pair(sc, (int)idx));
       if (it != assertion_by_key.end()) it->second->fire(reason, age, row);
+}
+
+static uint64_t nexttime_read_uint_(vpiHandle arg)
+{
+      s_vpi_value value;
+      value.format = vpiVectorVal;
+      const bool wide = vpi_get(vpiSize, arg) > 32;
+      vpi_get_value(arg, &value);
+      uint64_t number = PLI_UINT32(value.value.vector[0].aval);
+      if (wide) number |= uint64_t(PLI_UINT32(value.value.vector[1].aval)) << 32;
+      return number;
+}
+
+static void nexttime_write_uint_(vpiHandle arg, uint64_t number)
+{
+      s_vpi_vecval words[2] = {{PLI_INT32(number), 0},
+			    {PLI_INT32(number >> 32), 0}};
+      s_vpi_value value;
+      value.format = vpiVectorVal;
+      value.value.vector = words;
+      vpi_put_value(arg, &value, nullptr, vpiNoDelay);
+}
+
+void vpip_assertion_nexttime(vpiHandle callh, PLI_INT32 op)
+{
+      unsigned nargs;
+      switch (op) {
+	  case vpipSvaNexttimeTick:     nargs = 6; break;
+	  case vpipSvaNexttimeClear:    nargs = 1; break;
+	  case vpipSvaNexttimeFinish:   nargs = 3; break;
+	  case vpipSvaNexttimeDispatch: nargs = 3; break;
+	  default: return;
+      }
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      if (!argv) return;
+      vpiHandle args[6];
+      for (unsigned k = 0 ; k < nargs ; ++k) {
+	    args[k] = vpi_scan(argv);
+	    if (!args[k]) return;
+      }
+      vpi_free_object(argv);
+      __vpiScope*scope = dynamic_cast<__vpiScope*>(vpi_handle(vpiScope, callh));
+      auto it = assertion_by_key.find({scope, int(nexttime_read_uint_(args[0]))});
+      if (it == assertion_by_key.end()) return;
+      __vpiAssertion*obj = it->second;
+
+      switch (op) {
+	  case vpipSvaNexttimeTick: {
+	    s_vpi_value sample;
+	    sample.format = vpiScalarVal;
+	    vpi_get_value(args[1], &sample);
+	    bool ready = obj->nexttime_tick(sample.value.scalar,
+			nexttime_read_uint_(args[2]), nexttime_read_uint_(args[3]),
+			nexttime_read_uint_(args[4]));
+	    nexttime_write_uint_(args[5], ready);
+	    break;
+	  }
+	  case vpipSvaNexttimeClear:
+	    obj->nexttime_clear();
+	    break;
+	  case vpipSvaNexttimeFinish:
+	    obj->nexttime_finish(nexttime_read_uint_(args[1]),
+				 nexttime_read_uint_(args[2]));
+	    break;
+	  case vpipSvaNexttimeDispatch: {
+	    uint64_t passes = 0, failures = 0;
+	    obj->nexttime_dispatch(passes, failures);
+	    nexttime_write_uint_(args[1], passes);
+	    nexttime_write_uint_(args[2], failures);
+	    break;
+	  }
+      }
 }
 
 void vpip_assertion_step_row(PLI_INT32 idx, vpiHandle scope, PLI_INT32 row,

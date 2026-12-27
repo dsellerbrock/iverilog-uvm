@@ -2557,6 +2557,10 @@ extern ivl_expr_t ivl_scope_mod_module_port_lowconn(ivl_scope_t net, unsigned id
 extern unsigned ivl_scope_inst_arrays(ivl_scope_t net);
 extern const char* ivl_scope_inst_array_name(ivl_scope_t net, unsigned idx,
 					     long*left, long*right);
+extern unsigned ivl_scope_inst_array_rank(ivl_scope_t net, unsigned idx);
+extern unsigned ivl_scope_inst_array_count(ivl_scope_t net, unsigned idx);
+extern void ivl_scope_inst_array_range(ivl_scope_t net, unsigned idx,
+					unsigned range, long*left, long*right);
 extern ivl_scope_t ivl_scope_inst_array_element(ivl_scope_t net, unsigned idx,
 						unsigned elem);
 extern unsigned ivl_scope_inst_array_conns(ivl_scope_t net, unsigned idx);
@@ -3185,6 +3189,9 @@ extern unsigned ivl_stmt_lineno(ivl_statement_t net);
 extern unsigned ivl_stmt_block_count(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
+  /* IVL_ST_BLOCK: scope of a monitored fork whose end block events guard
+     this synthetic completion wrapper, or null. */
+extern ivl_scope_t ivl_stmt_block_event_scope(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */

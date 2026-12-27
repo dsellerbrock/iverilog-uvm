@@ -2334,7 +2334,7 @@ sv_edition_iter_index_neighbour normal,-g2009 ivltests
 sv_edition_stacktrace_2017 CE,-g2017 ivltests gold=sv_edition_stacktrace_2017.gold
 sva_s_eventually_liveness normal,-g2012 ivltests
 sv_assert_liveness_no_action normal,-g2012 ivltests
-sv_assert_liveness_real_action_fail CE,-g2012 ivltests gold=sv_assert_liveness_real_action_fail.gold
+sv_assert_liveness_real_action_fail normal,-g2012 ivltests gold=sv_assert_liveness_real_action_fail.gold
 sv_assert_named_property_forward_ref normal,-g2012 ivltests
 sv_assert_named_property_undefined_fail CE,-g2012 ivltests gold=sv_assert_named_property_undefined_fail.gold
 sv_assert_property_local_multi_ident_decl normal,-g2012 ivltests
@@ -7668,6 +7668,8 @@ issue3510_clockvar_scope_2017 normal,-g2017,-s,issue3510_clockvar_scope ivltests
 issue3510_clockvar_scope_2023 normal,-g2023,-s,issue3510_clockvar_scope ivltests gold=issue3510_clockvar_scope-vvp-stdout.gold
 issue4049_checker_event_actuals_2017 normal,-g2017,-gassertions,-s,issue4049_checker_event_actuals ivltests gold=issue4049_checker_event_actuals.gold
 issue4049_checker_event_actuals_2023 normal,-g2023,-gassertions,-s,issue4049_checker_event_actuals ivltests gold=issue4049_checker_event_actuals.gold
+issue4050_checker_event_actual_bindings_2017 normal,-g2017,-gassertions,-s,issue4050_checker_event_actual_bindings ivltests gold=issue4050_checker_event_actual_bindings.gold
+issue4050_checker_event_actual_bindings_2023 normal,-g2023,-gassertions,-s,issue4050_checker_event_actual_bindings ivltests gold=issue4050_checker_event_actual_bindings.gold
 issue4049_checker_event_value_port_fail_2017 CE,-g2017,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
 issue4049_checker_event_value_port_fail_2023 CE,-g2023,-gassertions,-s,issue4049_checker_event_value_port_fail ivltests gold=issue4049_checker_event_value_port_fail.gold
 issue3667_followed_by_2017 normal,-g2017,-gassertions,-s,issue3667_followed_by ivltests gold=issue3667_followed_by.gold
@@ -7896,8 +7898,8 @@ issue3831_unsafe_2023 normal,-g2023,-gcommercial-unsafe,-DISSUE3831_UNSAFE,-s,te
 sv_constraint_order_unsafe normal,-g2017,-gcommercial-unsafe,-s,sv_constraint_order_unsafe ivltests gold=sv_constraint_order_unsafe.gold
 issue3894_match_subject_2017 normal,-g2017,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
 issue3894_match_subject_2023 normal,-g2023,-s,issue3894_match_subject ivltests gold=issue3894_match_subject.gold
-issue3894_fixed_result_2017 CE,-g2017,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
-issue3894_fixed_result_2023 CE,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
+issue3894_fixed_result_2017 normal,-g2017,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
+issue3894_fixed_result_2023 normal,-g2023,-s,issue3894_fixed_result ivltests gold=issue3894_fixed_result.gold
 issue3378_cover_distribute_first_with_2017 normal,-g2017,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
 issue3378_cover_distribute_first_with_2023 normal,-g2023,-s,top ivltests gold=issue3378_cover_distribute_first_with.gold
 issue780_cond_tand_patterns_2017 normal,-g2017,-s,issue780_cond_tand_patterns ivltests gold=issue780_cond_tand_patterns.gold
@@ -7908,3 +7910,54 @@ issue4641_recursive_uarray_args_2017 normal,-g2017,-s,issue4641_recursive_uarray
 issue4641_recursive_uarray_args_2023 normal,-g2023,-s,issue4641_recursive_uarray_args ivltests gold=issue4641_recursive_uarray_args.gold
 issue4640_assoc_default_wide_p_2017 normal,-g2017,-s,issue4640_assoc_default_wide_p ivltests gold=issue4640_assoc_default_wide_p.gold
 issue4640_assoc_default_wide_p_2023 normal,-g2023,-s,issue4640_assoc_default_wide_p ivltests gold=issue4640_assoc_default_wide_p.gold
+issue863_assertoff_unique_if_2017 normal,-g2017,-s,issue863_assertoff_unique_if ivltests gold=issue863_assertoff_unique_if.gold
+issue863_assertoff_unique_if_2023 normal,-g2023,-s,issue863_assertoff_unique_if ivltests gold=issue863_assertoff_unique_if.gold
+issue3688_event_triggered_always_2017 normal,-g2017,-s,issue3688_event_triggered_always ivltests gold=issue3688_event_triggered_always.gold
+issue3688_event_triggered_always_2023 normal,-g2023,-s,issue3688_event_triggered_always ivltests gold=issue3688_event_triggered_always.gold
+issue4083_nested_block_events_2017 normal,-g2017,-s,issue4083_nested_block_events ivltests gold=issue4083_nested_block_events.gold
+issue4083_nested_block_events_2023 normal,-g2023,-s,issue4083_nested_block_events ivltests gold=issue4083_nested_block_events.gold
+issue4084_fork_block_events_2017 normal,-g2017,-s,issue4084_fork_block_events ivltests gold=issue4084_fork_block_events.gold
+issue4084_fork_block_events_2023 normal,-g2023,-s,issue4084_fork_block_events ivltests gold=issue4084_fork_block_events.gold
+issue4086_embedded_block_events_2017 normal,-g2017,-s,issue4086_embedded_block_events ivltests gold=issue4086_embedded_block_events.gold
+issue4086_embedded_block_events_2023 normal,-g2023,-s,issue4086_embedded_block_events ivltests gold=issue4086_embedded_block_events.gold
+issue4087_receiver_block_events_2017 normal,-g2017,-s,issue4087_receiver_block_events ivltests gold=issue4087_receiver_block_events.gold
+issue4087_receiver_block_events_2023 normal,-g2023,-s,issue4087_receiver_block_events ivltests gold=issue4087_receiver_block_events.gold
+
+# IEEE 1800-2017/2023 16.12.12: individual Boolean-until verdicts.
+issue3815_until_first_2017 normal,-g2017,-gassertions,-s,issue3815_until_first ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_first_2023 normal,-g2023,-gassertions,-s,issue3815_until_first ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_cohort_2017 normal,-g2017,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold
+issue3815_until_cohort_2023 normal,-g2023,-gassertions,-s,issue3815_until_cohort ivltests gold=issue3815_until-vvp-stdout.gold
+
+issue3793_nexttime_repetition_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_repetition.gold
+issue3793_nexttime_repetition_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_repetition.gold
+issue3793_nexttime_control_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_control.gold
+issue3793_nexttime_control_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_control.gold
+issue3793_nexttime_finish_2017 normal,-g2017,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold
+issue3793_nexttime_finish_2023 normal,-g2023,-gassertions,-s,main ivltests gold=issue3793_nexttime_finish.gold
+
+issue3816_bounded_boolean_eventually_2017 normal,-g2017,-gassertions,-s,issue3816_bounded_boolean_eventually ivltests gold=issue3816_eventually-vvp-stdout.gold
+issue3816_bounded_boolean_eventually_2023 normal,-g2023,-gassertions,-s,issue3816_bounded_boolean_eventually ivltests gold=issue3816_eventually-vvp-stdout.gold
+
+issue3817_unbounded_eventually_2017 normal,-g2017,-gassertions,-s,sv_assert_liveness_real_action_fail ivltests gold=issue3817_unbounded_eventually-vvp-stdout.gold
+issue3817_unbounded_eventually_2023 normal,-g2023,-gassertions,-s,sv_assert_liveness_real_action_fail ivltests gold=issue3817_unbounded_eventually-vvp-stdout.gold
+
+# IEEE 1800-2017/2023 16.7/16.9.1: ranged delays at composite concatenation boundaries.
+issue3852_sequence_comb_concat_range_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range.gold
+issue3852_sequence_comb_concat_range_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range.gold
+issue3852_sequence_comb_concat_range_bad_2017 CE,-g2017,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold
+issue3852_sequence_comb_concat_range_bad_2023 CE,-g2023,-gassertions,-s,top ivltests gold=issue3852_sequence_comb_concat_range_bad.gold
+issue3853_deterministic_prefix_branch_locals_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3853_deterministic_prefix_branch_locals.gold
+issue3853_deterministic_prefix_branch_locals_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3853_deterministic_prefix_branch_locals.gold
+issue3854_same_tick_prefix_local_2017 normal,-g2017,-gassertions,-s,top ivltests gold=issue3854_same_tick_prefix_local.gold
+issue3854_same_tick_prefix_local_2023 normal,-g2023,-gassertions,-s,top ivltests gold=issue3854_same_tick_prefix_local.gold
+issue3895_fixed_unpacked_array_match_2017 normal,-g2017,-s,issue3895_fixed_unpacked_array_match ivltests gold=issue3895_fixed_unpacked_array_match.gold
+issue3895_fixed_unpacked_array_match_2023 normal,-g2023,-s,issue3895_fixed_unpacked_array_match ivltests gold=issue3895_fixed_unpacked_array_match.gold
+issue4653_assert_control_wide_2017 normal,-g2017,-s,issue4653_assert_control_wide ivltests gold=issue4653_assert_control_wide.gold
+issue4653_assert_control_wide_2023 normal,-g2023,-s,issue4653_assert_control_wide ivltests gold=issue4653_assert_control_wide.gold
+issue4654_eventually_lower_bound_2017 normal,-g2017,-s,issue4654_eventually_lower_bound ivltests gold=issue4654_eventually_lower_bound.gold
+issue4654_eventually_lower_bound_2023 normal,-g2023,-s,issue4654_eventually_lower_bound ivltests gold=issue4654_eventually_lower_bound.gold
+issue4655_seq_empty_concat_2017 normal,-g2017,-s,issue4655_seq_empty_concat ivltests gold=issue4655_seq_empty_concat.gold
+issue4655_seq_empty_concat_2023 normal,-g2023,-s,issue4655_seq_empty_concat ivltests gold=issue4655_seq_empty_concat.gold
+issue4655_seq_delayed_empty_concat_2017 normal,-g2017,-s,issue4655_seq_delayed_empty_concat ivltests gold=issue4655_seq_delayed_empty_concat.gold
+issue4655_seq_delayed_empty_concat_2023 normal,-g2023,-s,issue4655_seq_delayed_empty_concat ivltests gold=issue4655_seq_delayed_empty_concat.gold

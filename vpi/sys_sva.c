@@ -164,6 +164,21 @@ static PLI_INT32 sva_proc_cap_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       return 0;
 }
 
+static PLI_INT32 sva_nexttime_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      PLI_INT32 op;
+      if (strcmp(name, "$ivl_sva_nexttime_tick") == 0)
+	    op = vpipSvaNexttimeTick;
+      else if (strcmp(name, "$ivl_sva_nexttime_clear") == 0)
+	    op = vpipSvaNexttimeClear;
+      else if (strcmp(name, "$ivl_sva_nexttime_finish") == 0)
+	    op = vpipSvaNexttimeFinish;
+      else
+	    op = vpipSvaNexttimeDispatch;
+      vpip_assertion_nexttime(vpi_handle(vpiSysTfCall, 0), op);
+      return 0;
+}
+
 /* Each assertion control task is the 20.11 $assertcontrol call it is
    defined as: control_type, assertion_type, directive_type. */
 static const struct {
@@ -580,6 +595,42 @@ static char* sva_scan_str_(vpiHandle argv, vpiHandle*a, PLI_INT32 format)
       v.format = format;
       vpi_get_value(*a, &v);
       return strdup(v.value.str);
+}
+
+/* $ivl_assert_cohort(idx, op, reason [, request]). Publication moves the
+   cohort's identities before waking the Reactive dispatcher. */
+static PLI_INT32 sva_cohort_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
+{
+      vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
+      vpiHandle argv = vpi_iterate(vpiArgument, callh);
+      vpiHandle arg = argv;
+      PLI_INT32 idx = sva_step_int_(argv, &arg, -1);
+      PLI_INT32 op = sva_step_int_(argv, &arg, -1);
+      PLI_INT32 reason = sva_step_int_(argv, &arg, 0);
+      vpiHandle request = arg ? vpi_scan(argv) : 0;
+      PLI_UINT64 count;
+      (void)name;
+      if (request) vpi_free_object(argv);
+      if (op == vpipAssertCohortPublish
+	  && (!request || vpi_get(vpiType, request) != vpiReg
+	       || vpi_get(vpiSize, request) != 64))
+	    return 0;
+      count = vpip_assertion_cohort(idx, vpi_handle(vpiScope, callh), op, reason);
+      if (request && count) {
+	    s_vpi_vecval words[2] = {{0, 0}, {0, 0}};
+	    s_vpi_value v;
+	    PLI_UINT64 total;
+	    v.format = vpiVectorVal;
+	    vpi_get_value(request, &v);
+	    total = (PLI_UINT32)v.value.vector[0].aval
+		  | ((PLI_UINT64)(PLI_UINT32)v.value.vector[1].aval << 32);
+	    total += count;
+	    words[0].aval = (PLI_UINT32)total;
+	    words[1].aval = (PLI_UINT32)(total >> 32);
+	    v.value.vector = words;
+	    vpi_put_value(request, &v, 0, vpiNoDelay);
+      }
+      return 0;
 }
 
 static char* sva_step_str_(vpiHandle argv, vpiHandle*a)
@@ -1462,6 +1513,10 @@ void sys_sva_register(void)
 				    sva_proc_register_calltf,
 				    sva_proc_register_compiletf);
       register_task_("$ivl_sva_proc_cap", sva_proc_cap_calltf);
+      register_task_("$ivl_sva_nexttime_tick", sva_nexttime_calltf);
+      register_task_("$ivl_sva_nexttime_clear", sva_nexttime_calltf);
+      register_task_("$ivl_sva_nexttime_finish", sva_nexttime_calltf);
+      register_task_("$ivl_sva_nexttime_dispatch", sva_nexttime_calltf);
       register_task_("$assertcontrol", sva_control_calltf);
       {
 	    size_t t;
@@ -1482,6 +1537,7 @@ void sys_sva_register(void)
       register_task_("$ivl_report_immediate_assertion",
 		     sva_immediate_assertion_report_calltf);
       register_task_("$ivl_assert_report", sva_report_calltf);
+      register_task_("$ivl_assert_cohort", sva_cohort_calltf);
       register_task_("$ivl_assert_clock", sva_clock_calltf);
       register_task_("$ivl_assert_step_row", sva_step_row_calltf);
       register_task_("$ivl_assert_step", sva_step_calltf);

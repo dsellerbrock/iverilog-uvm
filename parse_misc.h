@@ -156,6 +156,8 @@ struct sva_seq_step_t {
       int rep_kind = 0;
       long rep_lo = 0;
       long rep_hi = 0;
+      // The parse-time values may be defaults of overridable parameters.
+      bool rep_bound_overridable = false;
       // rep_kind 4 is a consecutive repetition whose bound depends on an
       // overridable module parameter.  Parse-time numeric folding would use
       // the declaration default, before an instance parameter override has
@@ -223,6 +225,17 @@ struct sva_property_formal_t {
  * (IVL_SVA_NFA=1) lowers trees; without it the assertion is a loud
  * sorry. Chains and expressions inside are OWNED by the tree.
  */
+/* A cycle-delay range carried to a composite-sequence concatenation.
+   `exact' is true for `##N'; otherwise `lo' and `hi' are the inclusive
+   bounds and `unbounded_hi' represents `$'.  Owned by the parser until
+   pform_sva_tree_concat_delay() consumes it. */
+struct sva_concat_delay_t {
+      PExpr* lo = nullptr;
+      PExpr* hi = nullptr;
+      bool exact = false;
+      bool unbounded_hi = false;
+};
+
 struct sva_stree_t {
       enum kind_t { LEAF = 0, SEQ_OR = 1, SEQ_AND = 2, SEQ_INTERSECT = 3,
 		    SEQ_WITHIN = 4, SEQ_THROUGHOUT = 5,
@@ -375,6 +388,8 @@ struct sva_property_t {
       // (op_type 21) or `pa and pb' (op_type 20) whose operands are full
       // properties. Owned. Lowered per attempt by the slot synthesizer's
       // sub-monitor mode (pform_make_composite_assertion_).
+      // A nexttime (9/10) over a repetition owns its sequence property
+      // in pa, keeping the child's strength independent of the operator.
       sva_property_t* pa = nullptr;
       sva_property_t* pb = nullptr;
       PExpr* pcond = nullptr;

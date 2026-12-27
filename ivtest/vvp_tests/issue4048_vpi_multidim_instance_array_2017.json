@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4048_vpi_multidim_instance_array.v",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4048_vpi_multidim_instance_array_2017"],
+  "vpi-sources": ["vpi/issue4048_vpi_multidim_instance_array.c"],
+  "output-contains": ["VPI MULTIDIM INSTANCE ARRAYS PASS"]
+}

@@ -508,6 +508,11 @@ struct static_call_setup_s {
       { }
 };
 
+struct fork_block_event_s {
+      __vpiScope*scope;
+      bool canceled;
+};
+
 struct vthread_s {
       vthread_s();
       ~vthread_s();
@@ -1064,6 +1069,8 @@ struct vthread_s {
 	   signal stores without disturbing that result on the vec4 stack. */
       std::vector<vvp_vector4_t> std_randomize_results;
       vvp_object_t std_randomize_queue_result;
+	/* Monitored named-fork activations awaiting their guarded end samples. */
+      std::vector<fork_block_event_s> fork_block_events;
 	/* This points to the children of the thread. */
       set<struct vthread_s*>children;
 	/* This points to the detached children of the thread. */
@@ -12378,11 +12385,27 @@ static void covgrp_sample_embedded_instance_(const class_type*defn,
 		    else
 			  read_u64(parent, (unsigned)sp, v, low, &wide_vals[ci]);
 		    vals[ci] = v;
+	      } else if (!defn->covgrp_sample_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_sample_ir(ci), eval, wide)) {
+		      vals[ci] = eval;
+		      wide_vals[ci] = wide;
+		    }
 	      }
 	      int gp = defn->covgrp_guardsrc(ci);
 	      if (gp >= 0) {
 		    read_u64(parent, (unsigned)gp, v, low);
 		    guards[ci] = low ? 1 : 0;
+	      } else if (!defn->covgrp_guard_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_guard_ir(ci), eval, wide))
+		      guards[ci] = (eval & 1) ? 1 : 0;
+		    else
+		      guards[ci] = 0;
 	      }
 	}
 	size_t nitems = defn->covgrp_item_count();
@@ -12482,6 +12505,67 @@ bool of_COVGRP_SAMPLE_ALL(vthread_t, vvp_code_t cp)
 	std::vector<vvp_cobject*> live = defn->covgrp_live();
 	for (vvp_cobject*cg : live)
 	      covgrp_sample_embedded_instance_(defn, cg);
+      return true;
+}
+
+/* %covgrp/sample/embedded <class>, <receiver-prop>:
+ * Stack on entry: object-stack top = activation receiver (`this`).
+ * Sample live embedded covergroup instances whose owner's receiver
+ * property selects that same object. */
+bool of_COVGRP_SAMPLE_EMBEDDED(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      uint64_t receiver_mask = cp->bit_idx[0]
+	    | ((uint64_t)cp->bit_idx[1] << 32);
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner) continue;
+	    bool selected = false;
+	    for (unsigned prop = 0; prop < 64 && !selected; prop += 1) {
+		  if ((receiver_mask & (1ULL << prop)) == 0) continue;
+		  if (prop >= owner->get_defn()->property_count()) continue;
+		  vvp_object_t selected_obj;
+		  owner->get_object(prop, selected_obj, 0);
+		  selected = selected_obj.peek<vvp_cobject>() == recv;
+	    }
+	    if (!selected) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
+      return true;
+}
+
+/* Receiver-qualified sampling by one parent property index. Unlike the
+ * 64-bit mask form this supports receiver properties at any index. */
+bool of_COVGRP_SAMPLE_EMBEDDED_PROP(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      unsigned prop = cp->bit_idx[0];
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner || prop >= owner->get_defn()->property_count()) continue;
+	    vvp_object_t selected_obj;
+	    owner->get_object(prop, selected_obj, 0);
+	    if (selected_obj.peek<vvp_cobject>() != recv) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
       return true;
 }
 
@@ -14061,6 +14145,12 @@ void vthread_cancel_mutation_wait(vthread_t thr)
 int vthread_is_reactive(vthread_t thr)
 {
       return (thr && thr->is_reactive_process) ? 1 : 0;
+}
+
+void vthread_mark_reactive(vthread_t thr)
+{
+      if (thr)
+	    thr->is_reactive_process = 1;
 }
 
 void vthread_mark_clocking_sync(vthread_t thr)
@@ -22296,9 +22386,16 @@ bool of_DISABLE(vthread_t thr, vvp_code_t cp)
 	    vthread_t cur = *std::min_element(scope->threads.begin(), scope->threads.end(),
 		  [](vthread_t a, vthread_t b) { return a->serial < b->serial; });
 
-	    if (disable_fork_detached_descendants_(cur, thr))
+	        if (cur->parent && cur->parent_scope == scope) {
+	    for (fork_block_event_s&event : cur->parent->fork_block_events)
+		  if (event.scope == scope)
+			event.canceled = true;
+    }
+
+    if (disable_fork_detached_descendants_(cur, thr))
 		  disabled_myself_flag = true;
-	    if (do_disable(cur, thr))
+    if (do_disable(cur, thr))
+
 		  disabled_myself_flag = true;
       }
 
@@ -24536,6 +24633,38 @@ bool of_FORK(vthread_t thr, vvp_code_t cp)
 bool of_FORK_P(vthread_t thr, vvp_code_t cp)
 {
       return do_fork_(thr, cp, true);
+}
+
+/*
+ * %fork/event_begin <scope>
+ * %fork/event_end <scope>, <pc>
+ *
+ * Track a monitored named-fork activation on its spawning parent. A
+ * disabling of the fork scope marks the activation cancelled, and the
+ * guarded end sample wrapper branches over its work.
+ */
+bool of_FORK_EVENT_BEGIN(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      thr->fork_block_events.push_back({scope, false});
+      return true;
+}
+
+bool of_FORK_EVENT_END(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      bool canceled = false;
+      for (size_t idx = thr->fork_block_events.size() ; idx > 0 ; idx -= 1) {
+	    if (thr->fork_block_events[idx-1].scope == scope) {
+		  canceled = thr->fork_block_events[idx-1].canceled;
+		  thr->fork_block_events.erase(
+			thr->fork_block_events.begin() + (idx - 1));
+		  break;
+	    }
+      }
+      if (canceled)
+	    thr->pc = cp->cptr2;
+      return true;
 }
 
 bool of_FORK_V(vthread_t thr, vvp_code_t cp)

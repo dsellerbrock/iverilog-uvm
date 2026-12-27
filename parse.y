@@ -152,15 +152,104 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       /* Keep the literal value for the lowerings that still read the
 	 resolved window, and the expression for the instance-time evaluator. */
       long mm = -1, nn = -1;
-      if (PENumber*m = dynamic_cast<PENumber*>(lo))
+      bool lo_known = false, hi_known = false;
+      if (PENumber*m = dynamic_cast<PENumber*>(lo)) {
 	    mm = m->value().as_long();
-      if (!hi_dollar)
-	    if (PENumber*n = dynamic_cast<PENumber*>(hi))
+	    lo_known = true;
+      } else if (lo)
+	    lo_known = pform_sva_const_long(lo, mm);
+      if (!hi_dollar) {
+	    if (PENumber*n = dynamic_cast<PENumber*>(hi)) {
 		  nn = n->value().as_long();
+		  hi_known = true;
+	    } else if (hi)
+		  hi_known = pform_sva_const_long(hi, nn);
+      }
+      if (!invalid_dollar && ((lo_known && mm < 0)
+			      || (hi_known && nn < 0))) {
+	    yyerror(loc, "error: always range bounds must be non-negative "
+		    "(IEEE 1800-2017/2023 16.12.11).");
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (!invalid_dollar && lo_known && hi_known && mm > nn) {
+	    yyerror(loc, "error: the minimum of an always range must not "
+		    "exceed its maximum (IEEE 1800-2017/2023 16.12.11).");
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
       sva_property_t*prop = pform_sva_unprop(loc, 12, sub, mm, nn, strong);
       if (prop) {
 	    prop->always_lo = lower;
 	    if (!hi_dollar) prop->always_hi = upper;
+      }
+      return prop;
+}
+
+/* Read a literal eventually range bound, including a negated literal. */
+static bool eventually_range_literal_(const PExpr*expr, long&value)
+{
+      if (const PENumber*num = dynamic_cast<const PENumber*>(expr)) {
+	    value = num->value().as_long();
+	    return true;
+      }
+      const PEUnary*neg = dynamic_cast<const PEUnary*>(expr);
+      if (neg && neg->get_op() == '-')
+	    if (const PENumber*num = dynamic_cast<const PENumber*>(neg->get_expr())) {
+		  value = -num->value().as_long();
+		  return true;
+	    }
+      return false;
+}
+
+/* IEEE 1800-2017/2023 16.12.13: eventually[m:n] has a bounded range;
+   s_eventually[m:$] keeps its real lower bound on the unbounded path. */
+static sva_property_t* make_eventually_range_(const struct vlltype&loc,
+		bool strong, PExpr*lo, PExpr*hi, sva_property_t*sub)
+{
+      std::shared_ptr<PExpr> lower(lo), upper(hi);
+      bool lo_dollar = take_always_dollar_(lo);
+      bool hi_dollar = take_always_dollar_(hi);
+      long mm = 0, nn = 0;
+      bool lo_known = !lo_dollar && eventually_range_literal_(lo, mm);
+      bool hi_known = !hi_dollar && eventually_range_literal_(hi, nn);
+      if (!lo_known) mm = 0;
+      if (!hi_known) nn = mm;
+      bool bad = false;
+      if (lo_dollar) {
+	    yyerror(loc, "error: the minimum of an eventually range cannot be "
+		    "'$' (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if ((lo_known && mm < 0) || (hi_known && nn < 0)) {
+	    yyerror(loc, "error: eventually range bounds must be non-negative "
+		    "(IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (lo_known && hi_known && !hi_dollar && mm > nn) {
+	    yyerror(loc, "error: the minimum of an eventually range must not "
+		    "exceed its maximum (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (hi_dollar) {
+	    if (!strong) {
+		  yyerror(loc, "error: `eventually' requires a bounded range; "
+			  "`$' is not allowed (IEEE 1800 16.12.13).");
+		  bad = true;
+	    }
+      }
+      if (bad) {
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (hi_dollar) {
+	    sva_property_t*prop = pform_sva_unprop(
+		  loc, 11, sub, lo_known ? mm : 0, -1, 1);
+	    if (prop)
+		  prop->always_lo = lower;
+	    return prop;
+      }
+      sva_property_t*prop = pform_sva_unprop(loc, 13, sub, mm, nn, strong);
+      if (prop) {
+	    prop->always_lo = lower;
+	    prop->always_hi = upper;
       }
       return prop;
 }
@@ -446,6 +535,17 @@ static void sva_apply_bin_delay_(const struct vlltype&loc,
 }
 
 /* The leading-delay forms: `##d s' with no operand in front of it. */
+static sva_concat_delay_t* sva_make_concat_delay_(PExpr*lo, PExpr*hi,
+						  bool exact, bool unbounded_hi)
+{
+      sva_concat_delay_t*d = new sva_concat_delay_t;
+      d->lo = lo;
+      d->hi = hi;
+      d->exact = exact;
+      d->unbounded_hi = unbounded_hi;
+      return d;
+}
+
 static void sva_apply_unary_delay_(const struct vlltype&loc,
 				   std::vector<sva_seq_step_t>*tail,
 				   PExpr*lo, PExpr*hi, bool unbounded_hi)
@@ -3203,7 +3303,11 @@ static Module::port_t *module_declare_explicit_port(
 
       // M9-7 residual: extra clock-flow segments after the first
       // boundary (`@(c2) b ##1 @(c3) c ...').
-      std::vector<sva_mc_seg_t>* sva_mc_ext;
+      std::vector<sva_mc_seg_t>*       sva_mc_ext;
+
+      /* Composite-sequence concatenation cycle-delay range. */
+      sva_concat_delay_t*sva_concat_delay;
+
 
       // M9-3: `case (...) ... endcase' property branches.
       sva_prop_case_item_t* sva_case_item;
@@ -3646,6 +3750,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <spec_optional_args> timeskew_fullskew_opt_remain_active_flag
 
 %type <expr>  sva_cycle_delay_value
+%type <sva_concat_delay> sva_concat_range_value
+%destructor { delete $$->lo; delete $$->hi; delete $$; } sva_concat_range_value
 %type <expr>  assignment_pattern expression expression_opt expr_mintypmax
 %type <expr>  sva_bool_atom sva_dist_expr
 %type <for_var_decl> for_typed_variable_initializer
@@ -10997,7 +11103,7 @@ sva_property_term_operator
   | K_s_nexttime sva_property_term %prec sva_property_unary
       { $$ = pform_sva_unprop(@1, 10, $2); }
   | K_s_eventually property_expr %prec sva_property_low
-      { $$ = pform_sva_unprop(@1, 11, $2); }
+      { $$ = pform_sva_unprop(@1, 11, $2, -1, -1, 1); }
   /* Bounded `nexttime[n]' / `s_nexttime[n]' (16.12.10): p must hold n
      cycles from the attempt; n is a non-negative constant expression. */
   | K_nexttime '[' expression ']' sva_property_term %prec sva_property_unary
@@ -11018,19 +11124,9 @@ sva_property_term_operator
      cycle in the window; strong `s_eventually [m:n]' adds the end-of-sim
      obligation. Unbounded `eventually' is illegal (must carry a range). */
   | K_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 0); }
+      { $$ = make_eventually_range_(@1, false, $3, $5, $7); }
   | K_s_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 1); }
+      { $$ = make_eventually_range_(@1, true, $3, $5, $7); }
   | K_eventually property_expr %prec sva_property_low
       { yyerror(@1, "error: unbounded `eventually' is not legal; use "
 		    "`s_eventually' (or a bounded `eventually [m:n]').");
@@ -11194,15 +11290,21 @@ sva_seq_comb
 sva_seq_comb_concat
   : sva_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 sva_grouped_seq_concat
   : sva_grouped_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_grouped_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 /* A linear sequence prefix followed by a grouped sequence combinator, and
-   any fixed-delay continuations after it.  Kept separate from the linear
+   any delay-range continuations after it.  Kept separate from the linear
    chain grammar so ordinary `sva_seq_expr ## ...' productions stay free of
    combinator-tree ambiguities. */
 sva_seq_prefix_comb
@@ -11214,6 +11316,27 @@ sva_seq_prefix_comb
   | sva_seq_prefix_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
       { $$ = pform_sva_tree_concat_spec(@2, $1, $3,
 					pform_sva_leaf_prop($4)); }
+  | sva_seq_expr K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, pform_sva_leaf_prop($1),
+					$3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_postfix
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+					pform_sva_leaf_prop($4)); }
+  ;
+
+sva_concat_range_value
+  : '[' expression ':' expression ']'
+      { $$ = sva_make_concat_delay_($2, $4, false, false); }
+  | '[' expression ':' '$' ']'
+      { $$ = sva_make_concat_delay_($2, nullptr, false, true); }
+  | K_LBSTAR ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(0)),
+				    nullptr, false, true); }
+  | K_LBPLUS '+' ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(1)),
+				    nullptr, false, true); }
   ;
 
 /* IEEE 1800-2017 16.11 sequence_match_item subroutine calls. This bounded
