@@ -17786,7 +17786,8 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		  error_count += 1;
 		  return nullptr;
 	    }
-	    if (fname == sva_future_function_) {
+	    const bool event_triggered = sva_expr_has_event_triggered_(arg);
+    if (fname == sva_future_function_ && !event_triggered) {
 		  if (!sva_expr_has_call_(arg, sva_const_cast_))
 			return slots->add(slots->global, "future", *e,
 				sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
@@ -17794,13 +17795,106 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		  return slots->add(slots->replay, "value", *e,
 			prepare(arg, slots_t::GLOBAL), sva_clone_expr_(arg));
 	    }
-	        PExpr*current = slots->add(slots->source, "source", *e,
-		  prepare(arg, slots_t::SOURCE_VALUE), sva_clone_expr_(arg));
+    PExpr*current = nullptr;
+    if (fname != sva_future_function_) {
+	  current = slots->add(slots->source, "source", *e,
+			       prepare(arg, slots_t::SOURCE_VALUE),
+			       sva_clone_expr_(arg));
+    }
     const bool edge_call = fname == sva_rising_function_
 	  || fname == sva_falling_function_;
-    const bool postponed = edge_call && sva_expr_has_event_triggered_(arg);
+    const bool postponed = (edge_call || fname == sva_future_function_)
+	  && event_triggered;
     PExpr*next = nullptr;
     if (postponed) {
+	  /* Capture the non-event parts of a mixed operand in the global
+	     tick's sampled region.  Only event-triggered leaves remain for
+	     the deferred Postponed evaluation. */
+	  std::function<PExpr*(PExpr*)> mixed = [&](PExpr*x) -> PExpr* {
+		if (!x) return nullptr;
+		if (!sva_expr_has_event_triggered_(x))
+			  return slots->add(slots->global, "future", *x,
+				sva_future_operand_(prepare(x, slots_t::GLOBAL_VALUE)),
+				sva_clone_expr_(x));
+		if (const auto*id = dynamic_cast<const PEIdent*>(x))
+		  if (id->path().name.size() > 1
+		      && id->path().name.back().name == perm_string::literal("triggered"))
+			return sva_clone_expr_(x);
+		if (const auto*call = dynamic_cast<const PECallFunction*>(x))
+		  if (!call->receiver_expr() && call->get_parms().empty()
+		      && call->path().name.size() > 1
+		      && call->path().name.back().name == perm_string::literal("triggered"))
+			return sva_clone_expr_(x);
+		if (const auto*member = dynamic_cast<const PEMemberAccess*>(x)) {
+		  if (member->member_name() == perm_string::literal("triggered"))
+			return sva_clone_expr_(x);
+		  PExpr*base = mixed(member->base());
+		  if (!base) return nullptr;
+		  PEMemberAccess*copy = new PEMemberAccess(base, member->member_name());
+		  copy->set_line(*x);
+		  return copy;
+		}
+		if (const auto*un = dynamic_cast<const PEUnary*>(x)) {
+		  PExpr*sub = mixed(un->get_expr());
+		  if (!sub) return nullptr;
+		  PEUnary*copy = new PEUnary(un->get_op(), sub);
+		  copy->set_line(*x);
+		  return copy;
+		}
+		if (const auto*bin = dynamic_cast<const PEBinary*>(x)) {
+		  PExpr*l = mixed(bin->get_left());
+		  PExpr*r = mixed(bin->get_right());
+		  if (!l || !r) { delete l; delete r; return nullptr; }
+		  PEBinary*copy;
+		  if (dynamic_cast<const PEBComp*>(x))
+			copy = new PEBComp(bin->get_op(), l, r);
+		  else if (dynamic_cast<const PEBLogic*>(x))
+			copy = new PEBLogic(bin->get_op(), l, r);
+		  else if (dynamic_cast<const PEBPower*>(x))
+			copy = new PEBPower(bin->get_op(), l, r);
+		  else if (dynamic_cast<const PEBShift*>(x))
+			copy = new PEBShift(bin->get_op(), l, r);
+		  else if (typeid(*x) == typeid(PEBinary))
+			copy = new PEBinary(bin->get_op(), l, r);
+		  else { delete l; delete r; return nullptr; }
+		  copy->set_line(*x);
+		  return copy;
+		}
+		if (const auto*ter = dynamic_cast<const PETernary*>(x)) {
+		  PExpr*c = mixed(ter->get_cond());
+		  PExpr*t = mixed(ter->get_true());
+		  PExpr*f = mixed(ter->get_false());
+		  if (!c || !t || !f) { delete c; delete t; delete f; return nullptr; }
+		  PETernary*copy = new PETernary(c, t, f);
+		  copy->set_line(*x);
+		  return copy;
+		}
+		if (const auto*post = dynamic_cast<const PEPostSelect*>(x)) {
+		  PExpr*base = mixed(post->base());
+		  index_component_t index;
+		  index.sel = post->index().sel;
+		  index.msb = mixed(post->index().msb);
+		  index.lsb = mixed(post->index().lsb);
+		  if (!base || (post->index().msb && !index.msb)
+		      || (post->index().lsb && !index.lsb)) {
+			delete base; delete index.msb; delete index.lsb;
+			return nullptr;
+		  }
+		  PEPostSelect*copy = new PEPostSelect(base, index);
+		  copy->set_line(*x);
+		  return copy;
+		}
+		if (const auto*cast = dynamic_cast<const PECastType*>(x)) {
+		  PExpr*base = mixed(cast->cast_base());
+		  if (!base) return nullptr;
+		  PECastType*copy = new PECastType(cast->cast_target(), base);
+		  copy->copy_property_formal_actual(*cast);
+		  copy->set_line(*x);
+		  return copy;
+		}
+		return sva_clone_expr_(x);
+	  };
+	  std::unique_ptr<PExpr> mixed_source(mixed(arg));
 	  const unsigned index = slots->global.size();
 	  const perm_string key = sva_capture_name_(slots->inst, index, "futurekey");
 	  const perm_string value = sva_capture_name_(slots->inst, index, "futurevalue");
@@ -17823,7 +17917,7 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 	  slot.type_expr.reset(sva_clone_expr_(arg));
 	  slot.postponed = true;
 	  slot.postponed_key = key;
-	  slot.postponed_source.reset(sva_clone_expr_(arg));
+	  slot.postponed_source = std::move(mixed_source);
 	  if (!type || !slot.type_expr || !slot.postponed_source) return nullptr;
 	  slots->global.push_back(std::move(slot));
 	  next = new PEIdent(value, UINT_MAX);
@@ -17833,7 +17927,8 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
 		sva_clone_expr_(arg));
     }
-    if (!current || !next) return nullptr;
+    if ((fname != sva_future_function_ && !current) || !next) return nullptr;
+    if (fname == sva_future_function_) return next;
 	        if (fname == sva_rising_function_ || fname == sva_falling_function_)
 		  return sva_future_compare_(fname == sva_rising_function_
 				  ? perm_string::literal("$ivl_sva_gclk_rising")

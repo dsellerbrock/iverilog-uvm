@@ -3,7 +3,7 @@ module issue3953_bad;
   event ready;
   global clocking gc @(posedge clk); endclocking
 
-  assert property (@($global_clock) $future_gclk(ready.triggered));
+  // Event-triggered $future_gclk is supported by a Postponed sample.
   initial $display("%b", $future_gclk(clk));
 
   issue3953_free_checker check_free(clk);

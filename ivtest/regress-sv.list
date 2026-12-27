@@ -8008,3 +8008,5 @@ issue4328_edge_overlap_2017 normal,-g2017,-s,issue4328_edge_overlap ivltests gol
 issue4328_edge_overlap_2023 normal,-g2023,-s,issue4328_edge_overlap ivltests gold=issue4328_edge_overlap.gold
 issue4328_falling_postponed_2017 normal,-g2017,-s,issue4328_falling_postponed ivltests gold=issue4328_falling_postponed.gold
 issue4328_falling_postponed_2023 normal,-g2023,-s,issue4328_falling_postponed ivltests gold=issue4328_falling_postponed.gold
+issue3958_future_postponed_2017 normal,-g2017,-s,issue3958_future_postponed ivltests gold=issue3958_future_postponed.gold
+issue3958_future_postponed_2023 normal,-g2023,-s,issue3958_future_postponed ivltests gold=issue3958_future_postponed.gold

@@ -1,0 +1,7 @@
+future PASS 15
+trigger 15
+postponed PASS 16
+kill PASS 16
+future PASS 35
+postponed FAIL 36
+ivltests/issue3958_future_postponed.sv:47: $finish called at 50 (1ns)
