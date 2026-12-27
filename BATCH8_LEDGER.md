@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **49 of 50 verified**.
+Progress: **50 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -78,6 +78,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 47 | #3856 | 4688364c4 | Share instance initialization RNG with declaration initializer wrappers | verified; new paired -g2017/-g2023 legacy and JSON regression `issue3856_decl_initializer_rng` compares two declaration-initializer `new` object seeds against reference direct initialization `$urandom` draws with the same real static process prefix; baseline used separate wrapper seeds and mismatched the reference pair; after the fix focused legacy 2/2 and JSON 2/2 pass, nearby initialization/source-static RNG tests legacy 4/4 and JSON 4/4 pass including #3354 and #3855 neighbors; `ivl_target.h` unchanged; Fast Linux run `52121003250` job `161165615628` green on fix commit `4688364c4` |
 | 48 | #4327 | f421c32f6 | Support $rising_gclk in single-step properties | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4327_rising_gclk` covers the reported rising-edge assertion, scalar 0->1/X/Z transitions and 1->X/Z/0 transitions, and an ascending packed range where only the LSB (rightmost index) counts while an MSB-only change does not; baseline rejected `$rising_gclk` as unsupported; after the fix focused legacy 2/2 and JSON 2/2 pass, nearby `$future_gclk` legacy 4/4 and JSON 4/4 and `$steady_gclk`/`$changing_gclk` legacy 2/2 and JSON 2/2 pass; `ivl_target.h` unchanged; Fast Linux run `52127897175` job `161187632265` green on fix commit `f421c32f6` |
 | 49 | #4328 | 62f077b05 | Support $falling_gclk and overlapping Postponed edge sampling | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4328_falling_basic`, `issue4328_falling_edges`, `issue4328_edge_overlap`, and `issue4328_falling_postponed` cover the supplied falling case with five PASS actions at 15/25/35/45/55, scalar 1/X/Z->0 positives and transitions into X/Z negatives, an ascending packed range rejecting an MSB-only change, overlapping rising/falling evaluations with global ticks 5/25/45 and assertion ticks 10/15/25 giving two PASS actions at 25 and one at 45 with a disable iff pulse strictly between earlier attempts, and a Postponed event-triggered operand triggered by an ordinary assertion action at global tick 35 with falling PASS at 16 and fail at 36; baseline rejected `$falling_gclk` as unsupported; after the fix focused legacy 16/16 and JSON 20/20 pass including #4327, #3549, #3953, and `issue712_past_gclk` neighbors; `ivl_target.h` unchanged; Fast Linux run `52134915020` job `161210109514` green on fix commit `62f077b05` |
+| 50 | #3958 | cecb5e854 | Honor Postponed sampling for event-triggered $future_gclk | verified; new paired -g2017/-g2023 legacy and JSON regression `issue3958_future_postponed` covers a global tick at 15 with an event triggered only by an ordinary assertion's Reactive action giving `$future_gclk(e.triggered)` PASS at 16, a second global tick at 35 with no trigger giving FAIL at 36, ordinary `$future_gclk(1'b1)` PASS actions at 15 and 35, and an earlier endpoint surviving `$assertkill` at 15 before its delayed action; mixed operands capture non-event parts in the global sampled region while event-triggered leaves remain Postponed; existing `issue3953_bad` now checks only active free-checker and procedural rejections; baseline rejected event-triggered `$future_gclk` for lack of a Postponed sample; after the fix focused legacy 18/18 and JSON 22/22 pass including #3953, #4327, #4328, #3549, and `issue712_past_gclk` neighbors; `ivl_target.h` unchanged; Fast Linux run `52139443373` job `161224679590` green on fix commit `cecb5e854` |
 
 ## Skipped
 
@@ -134,3 +135,4 @@ Fixes #3549
 Fixes #3856
 Fixes #4327
 Fixes #4328
+Fixes #3958
