@@ -8,6 +8,9 @@ module issue863_assertoff_unique_if;
     unique if (a) $display("unreachable");
     #1 $assertkill;
     unique case (2) 0: ; 1: ; endcase
+    #1 $assertcontrol(4);
+    unique if (a) $display("unreachable");
+    unique case (2) 0: ; 1: ; endcase
     #1 $finish;
   end
 endmodule

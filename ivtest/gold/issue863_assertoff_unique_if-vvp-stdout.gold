@@ -1,3 +1,9 @@
+WARNING: ivltests/issue863_assertoff_unique_if.sv:5: no condition matches for priority or unique if statement
+         Time: 0  Scope: issue863_assertoff_unique_if
+WARNING: ivltests/issue863_assertoff_unique_if.sv:6: value is unhandled for priority or unique case statement
+         Time: 0  Scope: issue863_assertoff_unique_if
 WARNING: ivltests/issue863_assertoff_unique_if.sv:8: no condition matches for priority or unique if statement
          Time: 1  Scope: issue863_assertoff_unique_if
-ivltests/issue863_assertoff_unique_if.sv:11: $finish called at 3 (1s)
+WARNING: ivltests/issue863_assertoff_unique_if.sv:10: value is unhandled for priority or unique case statement
+         Time: 2  Scope: issue863_assertoff_unique_if
+ivltests/issue863_assertoff_unique_if.sv:14: $finish called at 4 (1s)
