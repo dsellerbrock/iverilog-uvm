@@ -1,5 +1,6 @@
 {
-  "type": "CE",
-  "source": "issue2672_sva_repetition_boolean_operand_2023.v",
-  "iverilog-args": ["-g2023", "-gsupported-assertions"]
+  "type": "normal",
+  "source": "issue2672_sva_repetition_property_operand.sv",
+  "iverilog-args": ["-g2023", "-s", "issue2672_sva_repetition_property_operand"],
+  "output-contains": ["fails=0"]
 }

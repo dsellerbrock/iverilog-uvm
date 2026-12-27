@@ -28319,6 +28319,16 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 	    sub->seq_clk_evt = nullptr;
 	    return p;
       }
+	if ((op_type == 12 || op_type == 13)
+	    && sva_nexttime_repeat_operand_(sub)) {
+	    sva_property_t*p = new sva_property_t;
+	    p->op_type = op_type;
+	    p->win_lo = win_lo;
+	    p->win_hi = win_hi;
+	    p->strength = strength;
+	    p->pa = sub;
+	    return p;
+	}
 	/* A one-cycle `not(boolean)' is itself a one-cycle Boolean property.
 	   Preserve property truth rather than applying Verilog's ordinary !:
 	   an X/Z boolean does not match, so `not(p)' succeeds. The case
