@@ -1,0 +1,4 @@
+PASS 16
+trigger 35
+FAIL 36
+ivltests/issue4328_falling_gclk.sv:149: $finish called at 50 (1ns)

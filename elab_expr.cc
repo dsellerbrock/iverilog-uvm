@@ -11184,7 +11184,7 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
       perm_string name = peek_tail_name(path_);
 
 	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing"
-	    || name == "$ivl_sva_gclk_rising") {
+	    || name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
 	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
 		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
 		  des->errors += 1;
@@ -11200,7 +11200,8 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 	    return 1;
 	}
 	if (name == "$future_gclk" || name == "$steady_gclk"
-	    || name == "$changing_gclk" || name == "$rising_gclk") {
+	    || name == "$changing_gclk" || name == "$rising_gclk"
+	    || name == "$falling_gclk") {
 	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
 	    expr_type_ = IVL_VT_VOID;
 	    return 0;
@@ -15126,7 +15127,7 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
       perm_string name = peek_tail_name(path_);
 
 	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing"
-	    || name == "$ivl_sva_gclk_rising") {
+	    || name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
 	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
 		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
 		  des->errors += 1;
@@ -15141,7 +15142,9 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		  delete rp;
 		  return nullptr;
 	    }
-	    if (name == "$ivl_sva_gclk_rising") {
+	    if (name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
+		  const verinum::V target = name == "$ivl_sva_gclk_rising"
+		    ? verinum::V1 : verinum::V0;
 		  NetEConst*zero = new NetEConst(verinum(static_cast<uint64_t>(0), 32u));
 		  zero->set_line(*this);
 		  NetESelect*cur_lsb = new NetESelect(lp, zero, 1);
@@ -15150,15 +15153,15 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		  zero2->set_line(*this);
 		  NetESelect*next_lsb = new NetESelect(rp, zero2, 1);
 		  next_lsb->set_line(*this);
-		  NetEConst*one_a = new NetEConst(verinum(verinum::V1, 1));
-		  one_a->set_line(*this);
-		  NetEBComp*not_one = new NetEBComp('N', cur_lsb, one_a);
-		  not_one->set_line(*this);
-		  NetEConst*one_b = new NetEConst(verinum(verinum::V1, 1));
-		  one_b->set_line(*this);
-		  NetEBComp*is_one = new NetEBComp('E', next_lsb, one_b);
-		  is_one->set_line(*this);
-		  NetEBLogic*edge = new NetEBLogic('a', not_one, is_one);
+		  NetEConst*target_a = new NetEConst(verinum(target, 1));
+		  target_a->set_line(*this);
+		  NetEBComp*not_target = new NetEBComp('N', cur_lsb, target_a);
+		  not_target->set_line(*this);
+		  NetEConst*target_b = new NetEConst(verinum(target, 1));
+		  target_b->set_line(*this);
+		  NetEBComp*is_target = new NetEBComp('E', next_lsb, target_b);
+		  is_target->set_line(*this);
+		  NetEBLogic*edge = new NetEBLogic('a', not_target, is_target);
 		  edge->set_line(*this);
 		  return pad_to_width(edge, expr_wid, false, *this);
 	    }
@@ -15180,7 +15183,8 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    return pad_to_width(cmp, expr_wid, false, *this);
 	}
 	if (name == "$future_gclk" || name == "$steady_gclk"
-	    || name == "$changing_gclk" || name == "$rising_gclk") {
+	    || name == "$changing_gclk" || name == "$rising_gclk"
+	    || name == "$falling_gclk") {
 	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
 	    return nullptr;
 	}

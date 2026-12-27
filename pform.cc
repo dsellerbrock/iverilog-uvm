@@ -17598,6 +17598,7 @@ static bool sva_expr_has_call_(const PExpr*expr, perm_string name)
 
 static const auto sva_future_function_ = perm_string::literal("$future_gclk");
 static const auto sva_rising_function_ = perm_string::literal("$rising_gclk");
+static const auto sva_falling_function_ = perm_string::literal("$falling_gclk");
 static const auto sva_steady_function_ = perm_string::literal("$steady_gclk");
 static const auto sva_changing_function_ = perm_string::literal("$changing_gclk");
 static const auto sva_const_cast_ = perm_string::literal("$ivl_const_cast");
@@ -17606,6 +17607,7 @@ static bool sva_future_call_named_(const PECallFunction*call)
 {
       return sva_call_named_(call, sva_future_function_)
 	  || sva_call_named_(call, sva_rising_function_)
+	  || sva_call_named_(call, sva_falling_function_)
 	  || sva_call_named_(call, sva_steady_function_)
 	  || sva_call_named_(call, sva_changing_function_);
 }
@@ -17614,8 +17616,53 @@ static bool sva_expr_has_future_call_(const PExpr*expr)
 {
       return sva_expr_has_call_(expr, sva_future_function_)
 	  || sva_expr_has_call_(expr, sva_rising_function_)
+	  || sva_expr_has_call_(expr, sva_falling_function_)
 	  || sva_expr_has_call_(expr, sva_steady_function_)
 	  || sva_expr_has_call_(expr, sva_changing_function_);
+}
+
+static bool sva_expr_has_event_triggered_(const PExpr*expr)
+{
+      if (!expr) return false;
+      auto has = [](const PExpr*e) { return sva_expr_has_event_triggered_(e); };
+      auto has_index = [&](const index_component_t&idx) {
+	    return has(idx.msb) || has(idx.lsb);
+      };
+      if (const auto*id = dynamic_cast<const PEIdent*>(expr)) {
+	    if (id->path().name.size() > 1
+	        && id->path().name.back().name == perm_string::literal("triggered"))
+		  return true;
+	    for (const auto&part : id->path().name)
+		  for (const auto&idx : part.index)
+			if (has_index(idx)) return true;
+      } else if (const auto*call = dynamic_cast<const PECallFunction*>(expr)) {
+	    if (!call->receiver_expr() && call->get_parms().empty()
+	        && call->path().name.size() > 1
+	        && call->path().name.back().name == perm_string::literal("triggered"))
+		  return true;
+	    if (has(call->receiver_expr())) return true;
+	    for (const auto&arg : call->get_parms())
+		  if (has(arg.parm)) return true;
+      } else if (const auto*sel = dynamic_cast<const PEPostSelect*>(expr)) {
+	    return has(sel->base()) || has_index(sel->index());
+      } else if (const auto*member = dynamic_cast<const PEMemberAccess*>(expr)) {
+	    return member->member_name() == perm_string::literal("triggered")
+	        || has(member->base());
+      } else if (const auto*un = dynamic_cast<const PEUnary*>(expr)) {
+	    return has(un->get_expr());
+      } else if (const auto*bin = dynamic_cast<const PEBinary*>(expr)) {
+	    return has(bin->get_left()) || has(bin->get_right());
+      } else if (const auto*ter = dynamic_cast<const PETernary*>(expr)) {
+	    return has(ter->get_cond()) || has(ter->get_true())
+	        || has(ter->get_false());
+      } else if (const auto*cast = dynamic_cast<const PECastType*>(expr)) {
+	    return has(cast->cast_base());
+      } else if (const auto*cat = dynamic_cast<const PEConcat*>(expr)) {
+	    for (const auto*part : cat->stream_parms())
+	      if (has(part)) return true;
+	    return has(cat->repeat_expr());
+      }
+      return false;
 }
 
 static PExpr* sva_future_compare_(perm_string name, PExpr*current,
@@ -17661,6 +17708,9 @@ struct sva_future_slots_t {
 	    perm_string name;
 	    std::unique_ptr<PExpr> value;
 	    std::unique_ptr<PExpr> type_expr;
+	    bool postponed = false;
+	    perm_string postponed_key;
+	    std::unique_ptr<PExpr> postponed_source;
       };
       unsigned inst;
       perm_string source_row;
@@ -17677,8 +17727,11 @@ struct sva_future_slots_t {
 		  return nullptr;
 	    }
 	    perm_string name = sva_capture_name_(inst, slots.size(), tag);
-	    slots.push_back({name, std::unique_ptr<PExpr>(value),
-			     std::unique_ptr<PExpr>(type_expr)});
+	    slot_t slot;
+	    slot.name = name;
+	    slot.value.reset(value);
+	    slot.type_expr.reset(type_expr);
+	    slots.push_back(std::move(slot));
 	    PEIdent*id = &slots == &source ? sva_future_member_(source_row, name)
 					 : new PEIdent(name, UINT_MAX);
 	    id->set_line(origin);
@@ -17741,16 +17794,52 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		  return slots->add(slots->replay, "value", *e,
 			prepare(arg, slots_t::GLOBAL), sva_clone_expr_(arg));
 	    }
-	    PExpr*current = slots->add(slots->source, "source", *e,
+	        PExpr*current = slots->add(slots->source, "source", *e,
 		  prepare(arg, slots_t::SOURCE_VALUE), sva_clone_expr_(arg));
-	    PExpr*next = slots->add(slots->global, "future", *e,
+    const bool edge_call = fname == sva_rising_function_
+	  || fname == sva_falling_function_;
+    const bool postponed = edge_call && sva_expr_has_event_triggered_(arg);
+    PExpr*next = nullptr;
+    if (postponed) {
+	  const unsigned index = slots->global.size();
+	  const perm_string key = sva_capture_name_(slots->inst, index, "futurekey");
+	  const perm_string value = sva_capture_name_(slots->inst, index, "futurevalue");
+	  PExpr*type = sva_clone_expr_(arg);
+	  auto*key_id = new PEIdent(key, UINT_MAX);
+	  key_id->set_line(*e);
+	  std::list<named_pexpr_t> read_args;
+	  named_pexpr_t ta;
+	  ta.parm = type;
+	  read_args.push_back(ta);
+	  named_pexpr_t ka;
+	  ka.parm = key_id;
+	  read_args.push_back(ka);
+	  auto*read = new PECallFunction(
+		perm_string::literal("$ivl_global_past_read"), read_args);
+	  read->set_line(*e);
+	  slots_t::slot_t slot;
+	  slot.name = value;
+	  slot.value.reset(read);
+	  slot.type_expr.reset(sva_clone_expr_(arg));
+	  slot.postponed = true;
+	  slot.postponed_key = key;
+	  slot.postponed_source.reset(sva_clone_expr_(arg));
+	  if (!type || !slot.type_expr || !slot.postponed_source) return nullptr;
+	  slots->global.push_back(std::move(slot));
+	  next = new PEIdent(value, UINT_MAX);
+	  next->set_line(*e);
+    } else {
+	  next = slots->add(slots->global, "future", *e,
 		sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
 		sva_clone_expr_(arg));
-	    if (!current || !next) return nullptr;
-	    if (fname == sva_rising_function_)
-		  return sva_future_compare_(perm_string::literal("$ivl_sva_gclk_rising"),
-				   current, next, *e);
-	    return sva_future_compare_(fname == sva_steady_function_
+    }
+    if (!current || !next) return nullptr;
+	        if (fname == sva_rising_function_ || fname == sva_falling_function_)
+		  return sva_future_compare_(fname == sva_rising_function_
+				  ? perm_string::literal("$ivl_sva_gclk_rising")
+				  : perm_string::literal("$ivl_sva_gclk_falling"),
+				  current, next, *e);
+    return sva_future_compare_(fname == sva_steady_function_
 		  ? perm_string::literal("$ivl_sva_gclk_steady")
 		  : perm_string::literal("$ivl_sva_gclk_changing"),
 		  current, next, *e);
@@ -52176,9 +52265,40 @@ static bool sva_future_try_single_step_(const struct vlltype&loc,
 	    body.push_back(sva_assign_(loc, slot.name, slot.value.release()));
 	    return true;
       };
-      for (auto&slot : slots.global)
-	    if (!bind(slot, at_global)) return reject("could not determine a future capture type");
+      bool has_postponed = false;
+      perm_string first_postponed_key;
+      std::vector<Statement*> postponed_capture, late_assigns;
+      for (auto&slot : slots.global) {
+	    if (!slot.postponed) {
+		  if (!bind(slot, at_global))
+			return reject("could not determine a future capture type");
+		  continue;
+	    }
+	    has_postponed = true;
+	    if (first_postponed_key.nil()) first_postponed_key = slot.postponed_key;
+	    /* The edge functions use only the four-state LSB.  Event-triggered
+	   operands need a Postponed sample and cannot supply a type through
+	   the ordinary sampled-expression path, so keep the captured value
+	   as one bit. */
+	    declare(slot.name, new vector_type_t(IVL_VT_BOOL, false, nullptr));
+	    declare(slot.postponed_key,
+		new vector_type_t(IVL_VT_LOGIC, false, nullptr));
+	    named_pexpr_t key_arg;
+	    key_arg.parm = sva_id_(loc, slot.postponed_key);
+	    named_pexpr_t source_arg;
+	    source_arg.parm = sva_clone_expr_(slot.postponed_source.get());
+	    if (!source_arg.parm)
+		return reject("could not copy a postponed capture source");
+	    auto*cap = new PCallTask(
+		perm_string::literal("$ivl_sva_future_postponed_capture"),
+		{key_arg, source_arg});
+	    FILE_NAME(cap, loc);
+	    postponed_capture.push_back(cap);
+	    late_assigns.push_back(sva_assign_(loc, slot.name,
+					       slot.value.release()));
+      }
       resolve.push_back(sva_assign_(loc, out, query(fifo, "pop_front")));
+      resolve.insert(resolve.end(), late_assigns.begin(), late_assigns.end());
       for (auto&slot : slots.replay)
 	    if (!bind(slot, resolve)) return reject("could not determine a future result type");
       auto*word = new PEConcat(
@@ -52239,7 +52359,7 @@ static bool sva_future_try_single_step_(const struct vlltype&loc,
       FILE_NAME(dispatcher, loc);
       process(IVL_PR_INITIAL, sva_block_(loc, {sva_reactive_process_(loc), dispatcher}));
 
-      auto due = [&]() {
+      auto fifo_head_tick = [&]() {
 	    pform_name_t path;
 	    path.push_back(name_component_t(fifo));
 	    index_component_t index;
@@ -52249,14 +52369,41 @@ static bool sva_future_try_single_step_(const struct vlltype&loc,
 	    path.push_back(name_component_t(tick));
 	    auto*head = new PEIdent(path, UINT_MAX);
 	    FILE_NAME(head, loc);
-	    auto*older = new PEBComp('<', head, simtime());
+	    return head;
+      };
+      auto due = [&]() {
+	    auto*older = new PEBComp('<', fifo_head_tick(), simtime());
 	    FILE_NAME(older, loc);
 	    return older;
       };
-      at_global.push_back(sva_repeat_(loc, query(fifo, "size"),
-	    sva_if_(loc, due(), sva_block_(loc, resolve), nullptr)));
-      at_global.push_back(sva_assign_(loc, published,
-				       sva_not_(loc, sva_id_(loc, published))));
+      const perm_string postponed_tick = name("postponed_tick");
+      auto due_postponed = [&]() {
+	    auto*older = new PEBComp('<', fifo_head_tick(),
+				      sva_id_(loc, postponed_tick));
+	    FILE_NAME(older, loc);
+	    return older;
+      };
+      if (has_postponed) {
+	    declare(postponed_tick, new atom_type_t(atom_type_t::TIME, false));
+	    at_global.push_back(sva_assign_(loc, postponed_tick, simtime()));
+	    for (Statement*cap : postponed_capture) at_global.push_back(cap);
+	    Statement*late = sva_block_(loc, {
+	      sva_repeat_(loc, query(fifo, "size"),
+		sva_if_(loc, due_postponed(), sva_block_(loc, resolve), nullptr)),
+	      sva_assign_(loc, published,
+			sva_not_(loc, sva_id_(loc, published)))});
+	    auto*wake = new PEventStatement(new PEEvent(PEEvent::ANYEDGE,
+						    sva_id_(loc, first_postponed_key)));
+	    FILE_NAME(wake, loc);
+	    wake->set_statement(sva_if_(loc, query(fifo, "size"),
+	      sva_if_(loc, due_postponed(), late, nullptr), nullptr));
+	    process(IVL_PR_ALWAYS, wake);
+      } else {
+	    at_global.push_back(sva_repeat_(loc, query(fifo, "size"),
+		sva_if_(loc, due(), sva_block_(loc, resolve), nullptr)));
+	    at_global.push_back(sva_assign_(loc, published,
+					 sva_not_(loc, sva_id_(loc, published))));
+      }
       PEventStatement*global_clock = clock_with("$global_clock");
       global_clock->set_statement(sva_if_(loc, query(fifo, "size"),
 	    sva_if_(loc, due(), sva_block_(loc, at_global), nullptr), nullptr));

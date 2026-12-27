@@ -8000,3 +8000,11 @@ issue3856_decl_initializer_rng_2017 normal,-g2017,-s,issue3856_decl_initializer_
 issue3856_decl_initializer_rng_2023 normal,-g2023,-s,issue3856_decl_initializer_rng ivltests gold=issue3856_decl_initializer_rng.gold
 issue4327_rising_gclk_2017 normal,-g2017,-s,issue4327_rising_gclk ivltests gold=issue4327_rising_gclk.gold
 issue4327_rising_gclk_2023 normal,-g2023,-s,issue4327_rising_gclk ivltests gold=issue4327_rising_gclk.gold
+issue4328_falling_basic_2017 normal,-g2017,-s,issue4328_falling_basic ivltests gold=issue4328_falling_basic.gold
+issue4328_falling_basic_2023 normal,-g2023,-s,issue4328_falling_basic ivltests gold=issue4328_falling_basic.gold
+issue4328_falling_edges_2017 normal,-g2017,-s,issue4328_falling_edges ivltests gold=issue4328_falling_edges.gold
+issue4328_falling_edges_2023 normal,-g2023,-s,issue4328_falling_edges ivltests gold=issue4328_falling_edges.gold
+issue4328_edge_overlap_2017 normal,-g2017,-s,issue4328_edge_overlap ivltests gold=issue4328_edge_overlap.gold
+issue4328_edge_overlap_2023 normal,-g2023,-s,issue4328_edge_overlap ivltests gold=issue4328_edge_overlap.gold
+issue4328_falling_postponed_2017 normal,-g2017,-s,issue4328_falling_postponed ivltests gold=issue4328_falling_postponed.gold
+issue4328_falling_postponed_2023 normal,-g2023,-s,issue4328_falling_postponed ivltests gold=issue4328_falling_postponed.gold

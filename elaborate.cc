@@ -22134,7 +22134,8 @@ NetProc* PCallTask::elaborate_sys(Design*des, NetScope*scope) const
 	    return wait;
       }
       if (name == "$future_gclk" || name == "$steady_gclk"
-	  || name == "$changing_gclk" || name == "$rising_gclk") {
+	  || name == "$changing_gclk" || name == "$rising_gclk"
+	  || name == "$falling_gclk") {
 	    cerr << get_fileline() << ": error: " << name << " may only be "
 		 << "invoked in a property or sequence expression "
 		 << "(IEEE 1800-2017/2023 16.9.4)." << endl;

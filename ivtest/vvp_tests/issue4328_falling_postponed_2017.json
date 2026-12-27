@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue4328_falling_gclk.sv",
+    "iverilog-args": ["-g2017", "-s", "issue4328_falling_postponed"],
+    "gold": "issue4328_falling_postponed"
+}

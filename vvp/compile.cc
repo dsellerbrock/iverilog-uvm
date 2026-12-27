@@ -956,6 +956,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%subi",   of_SUBI,   3,  {OA_BIT1,     OA_BIT2,     OA_NUMBER} },
       { "%substr",     of_SUBSTR,     2,{OA_BIT1,    OA_BIT2, OA_NONE} },
       { "%substr/vec4",of_SUBSTR_VEC4,2,{OA_BIT1,    OA_BIT2, OA_NONE} },
+      { "%sva/future/postponed/defer", of_SVA_FUTURE_POSTPONED_DEFER, 1,{OA_CODE_PTR, OA_NONE, OA_NONE} },
+      { "%sva/future/postponed/store/vec4", of_SVA_FUTURE_POSTPONED_STORE_VEC4, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
       { "%swap/obj",of_SWAP_OBJ,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%sxz/check", of_SXZ_CHECK, 2, {OA_BIT1, OA_NUMBER, OA_NONE} },
       { "%sxz/result", of_SXZ_RESULT, 2, {OA_NUMBER, OA_BIT1, OA_NONE} },

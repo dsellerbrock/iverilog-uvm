@@ -375,6 +375,8 @@ extern bool of_GLOBAL_PAST_LOAD_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t code);
 extern bool of_GLOBAL_PAST_STORE_STR(vthread_t thr, vvp_code_t code);
 extern bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t code);
+extern bool of_SVA_FUTURE_POSTPONED_DEFER(vthread_t thr, vvp_code_t code);
+extern bool of_SVA_FUTURE_POSTPONED_STORE_VEC4(vthread_t thr, vvp_code_t code);
 extern bool of_INSIDE_ARR(vthread_t thr, vvp_code_t code);
 extern bool of_INSIDE_ARR_O(vthread_t thr, vvp_code_t code);
 extern bool of_INSIDE_ARR_STR(vthread_t thr, vvp_code_t code);

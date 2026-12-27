@@ -7475,6 +7475,30 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return show_global_past_capture_(net, 0);
       if (strcmp(stmt_name, "$ivl_global_past_seed") == 0)
 	    return show_global_past_capture_(net, 1);
+      if (strcmp(stmt_name, "$ivl_sva_future_postponed_capture") == 0) {
+	    if (ivl_stmt_parm_count(net) != 2)
+		  return 1;
+	    ivl_expr_t key = ivl_stmt_parm(net, 0);
+	    ivl_expr_t source = ivl_stmt_parm(net, 1);
+	    if (!key || ivl_expr_type(key) != IVL_EX_SIGNAL || !source)
+		  return 1;
+	    unsigned label = transient_id++;
+	    fprintf(vvp_out, "    %%sva/future/postponed/defer GP_%u;\n", label);
+	    fprintf(vvp_out, "    %%jmp GP_end_%u;\nGP_%u ;\n", label, label);
+	    if (ivl_expr_value(source) == IVL_VT_BOOL
+		|| ivl_expr_value(source) == IVL_VT_LOGIC) {
+		  draw_eval_vec4(source);
+		  fprintf(vvp_out, "    %%sva/future/postponed/store/vec4 v%p_0;\n",
+			  ivl_expr_signal(key));
+	    } else {
+		  fprintf(stderr, "%s:%u: sorry: unsupported postponed future "
+			  "operand type.\n", ivl_stmt_file(net),
+			  ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
+	    return 0;
+      }
 
       if (strcmp(stmt_name, "$ivl_register_immediate_assertion") == 0)
 	    return show_immediate_assertion_register_(net, sscope);

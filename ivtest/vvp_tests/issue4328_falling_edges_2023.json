@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue4328_falling_gclk.sv",
+    "iverilog-args": ["-g2023", "-s", "issue4328_falling_edges"],
+    "gold": "issue4328_falling_edges"
+}

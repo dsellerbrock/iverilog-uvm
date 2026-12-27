@@ -30491,11 +30491,32 @@ template <typename T> static void global_past_notify_()
       pending.clear();
 }
 
+static std::vector<vvp_net_t*>& sva_future_postponed_armed_()
+{
+      static std::vector<vvp_net_t*> armed;
+      return armed;
+}
+
+static std::map<vvp_net_t*, bool>& sva_future_postponed_pulse_()
+{
+      static std::map<vvp_net_t*, bool> pulse;
+      return pulse;
+}
+
 void global_past_time_advance()
 {
       global_past_notify_<vvp_vector4_t>();
       global_past_notify_<double>();
       global_past_notify_<std::string>();
+      auto&armed = sva_future_postponed_armed_();
+      auto&pulse = sva_future_postponed_pulse_();
+      for (vvp_net_t*net : armed) {
+	    bool&level = pulse[net];
+	    level = !level;
+	    vvp_vector4_t bit(1, level ? BIT4_1 : BIT4_0);
+	    vvp_send_vec4(vvp_net_ptr_t(net, 0), bit, nullptr);
+      }
+      armed.clear();
 }
 
 static bool global_past_bytecode_error_(vthread_t thr)
@@ -30550,6 +30571,23 @@ bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t cp)
 {
       if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
       return global_past_store_(thr, cp, thr->pop_vec4());
+}
+
+bool of_SVA_FUTURE_POSTPONED_STORE_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
+      if (!cp->net || !dynamic_cast<vvp_wire_vec4*>(cp->net->fil))
+	    return global_past_bytecode_error_(thr);
+      auto&history = global_past_history_<vvp_vector4_t>();
+      auto&samples = history[cp->net];
+      samples.previous = samples.sampled ? samples.latest : vvp_vector4_t();
+      samples.latest = thr->pop_vec4();
+      samples.tick = schedule_simtime();
+      samples.sampled = true;
+      auto&armed = sva_future_postponed_armed_();
+      if (std::find(armed.begin(), armed.end(), cp->net) == armed.end())
+	    armed.push_back(cp->net);
+      return true;
 }
 
 bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t cp)
@@ -30611,6 +30649,23 @@ bool of_GLOBAL_PAST_DEFER(vthread_t thr, vvp_code_t cp)
       if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
       schedule_postponed_capture(new global_past_capture_event(cp->cptr,
 							       thr->parent_scope));
+      return true;
+}
+
+struct sva_future_postponed_wake_event final : public vvp_gen_event_s {
+      void run_run() override { }
+};
+
+bool of_SVA_FUTURE_POSTPONED_DEFER(vthread_t thr, vvp_code_t cp)
+{
+      if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
+      schedule_postponed_capture(new global_past_capture_event(cp->cptr,
+							       thr->parent_scope));
+      /* The Postponed sample can publish only in the next VVP precision
+	 step.  Put a sentinel in that time slot so the scheduler advances
+	 there and wakes the saved value's readers. */
+      schedule_generic(new sva_future_postponed_wake_event(), 1,
+		       false, false, true);
       return true;
 }
 
