@@ -1633,7 +1633,7 @@ void compile_vpi_inst_array_finish(void)
 	    const unsigned long nconn = pending.nconn;
 	    const unsigned argc = pending.argc;
 	    vpiHandle*argv = pending.argv;
-	    bool valid = rank >= 2 && rank <= 64;
+	    bool valid = rank >= 2;
 	    uint64_t elements = 1;
 	    const uint64_t base_args = static_cast<uint64_t>(rank) * 2 + nconn;
 	    if (!valid || argc < base_args) valid = false;
