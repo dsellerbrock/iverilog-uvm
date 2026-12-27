@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **39 of 50 verified**.
+Progress: **40 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -67,6 +67,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 38 | #3898 | da658a634 | Reevaluate call-bearing procedural RHS expressions once per change | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3898_proc_cont_rhs_call` cover singleton force, unequal-width concatenated force, and procedural assign/deassign with `b + f(c)`; baseline failed call counts (no call on isolated `b` change and two extra calls on `c` change); after the fix the full RHS and call run once on activation and once per isolated operand change while any destination link remains, and stop on release or deassign; focused force/solve neighbors legacy 20/20 and JSON 10/10 pass including #3493/#3494/#3649/#3896/#3897/#4288; `ivl_target.h` unchanged; Fast Linux run `52071759966` job `161007984770` green on fix commit `da658a634` |
 | 39 | #3899 | b0df60da1 | Observe indirect RHS members for active procedural assignments | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3899_proc_cont_rhs_member_force` and `issue3899_proc_cont_rhs_vif_assign` cover class-property force and virtual-interface assign with member writes, receiver rebinding, selector changes, old-receiver isolation, call counts without duplicate observer evaluation, and release/deassign; baseline emitted the one-time `vvp.tgt sorry` diagnostic and kept stale destination values; focused class/vif event and force neighbors legacy 41/41 and JSON 32/32 pass; `ivl_target.h` unchanged; Fast Linux run `52076122986` job `161021815242` green on fix commit `b0df60da1` |
+| 40 | #3860 | f04ede060 | Expose member, event and call expressions used as wait conditions | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3860_vpi_wait_condition_member_call` cover class and virtual-interface member names, decompile text, parent/prefix handles and live values across handle rebind; named-event `.triggered` before and after triggering; function-call and method-call decompile/name/operands with the method receiver excluded; metadata inspection without predicate calls versus explicit `vpi_get_value` side effects; no-source `wait(pred(0))` metadata and blocking; and two simultaneous automatic activations read from a `cbStmt` callback with distinct values; baseline returned null `vpiCondition` for member, event and call forms and ignored the no-source wait; after the fix full VPI 423/423 non-fst tests pass (4 fst builds require local zlib headers absent here), focused JSON 10/10 pass including #3044/#3858/#3859/#4427 wait neighbors, and follow-up `f04ede060` preserves non-wait while/repeat/clocking-event assignment metadata (`issue3872`, `issue3892`, `issue4548`, `issue4579`, `br_ml20191013`, `pr1693971` all pass); `ivl_target.h` unchanged; Fast Linux run `52082406347` job `161042033793` green on fix head `f04ede060` (commit `d6744d023` plus follow-up `f04ede060`) |
+
 
 ## Skipped
 
@@ -113,3 +115,4 @@ Fixes #4364
 Fixes #4365
 Fixes #3898
 Fixes #3899
+Fixes #3860
