@@ -17603,6 +17603,7 @@ struct checker_ff_actual_context_t {
       std::set<const NetNet*>*collected_nets;
       bool collect_only;
       unsigned depth;
+      std::vector<ivl_type_t>*forwarded_types;
 };
 static checker_ff_actual_context_t*checker_ff_actual_context_ = nullptr;
 static PExpr*sva_checker_ff_actual_ident_(PEIdent*, sva_sampled_names_t&,
@@ -17876,7 +17877,6 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 		 so elaboration can select the 17.5 semantics for the instance. */
 	    if (checker_ff_deferred_formals_ && !id->path().package
 		&& id->path().name.size() == 1
-		&& id->path().name.front().index.empty()
 		&& checker_ff_deferred_formals_->count(id->path().name.front().name)) {
 		  PExpr*live = sva_clone_expr_(id);
 		  if (!live) return nullptr;
@@ -18505,6 +18505,11 @@ static PExpr* sva_checker_ff_actual_ident_(PEIdent*id,
 							  ctx.scope);
 		  }
 		  if (ctx.depth < 64) {
+			if (ctx.forwarded_types) {
+			      if (NetNet*formal = ctx.scope->find_signal(name))
+				if (formal->net_type())
+				      ctx.forwarded_types->push_back(formal->net_type());
+			}
 			NetScope*old_scope = ctx.scope;
 			ctx.scope = b->caller;
 			ctx.depth += 1;
@@ -18596,7 +18601,8 @@ PExpr*pform_checker_ff_actual_expr(Design*des, NetScope*scope,
 				   perm_string formal,
 				   const std::set<const NetNet*>&live,
 				   NetScope*&root_scope,
-				   std::set<const NetNet*>&sampled)
+				   std::set<const NetNet*>&sampled,
+				   std::vector<ivl_type_t>*forwarded_types)
 {
       if (!des || !scope) return nullptr;
       const NetScope::checker_port_binding_t*b =
@@ -18606,7 +18612,7 @@ PExpr*pform_checker_ff_actual_expr(Design*des, NetScope*scope,
       Design*saved_design = sva_checker_design_;
       sva_checker_design_ = des;
       checker_ff_actual_context_t ctx{des, b->caller, &live, &sampled,
-				      nullptr, false, 0};
+				      nullptr, false, 0, forwarded_types};
       checker_ff_actual_context_t*saved = checker_ff_actual_context_;
       checker_ff_actual_context_ = &ctx;
       sva_sampled_names_t ignored;

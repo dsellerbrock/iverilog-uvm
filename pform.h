@@ -463,7 +463,8 @@ extern bool pform_checker_ff_prepare_process(Design*, NetScope*, Statement*,
 					     std::set<const NetNet*>&);
 extern PExpr*pform_checker_ff_actual_expr(Design*, NetScope*, perm_string,
 					 const std::set<const NetNet*>&,
-					 NetScope*&, std::set<const NetNet*>&);
+					 NetScope*&, std::set<const NetNet*>&,
+					 std::vector<ivl_type_t>* = nullptr);
 extern void pform_sva_elaborate_checker(Design*, Module*, NetScope*caller,
 				       NetScope*instance, const std::vector<PExpr*>&,
 				       std::vector<bool>&temporal);
