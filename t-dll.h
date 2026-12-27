@@ -1219,6 +1219,7 @@ struct ivl_statement_s {
 		  ivl_expr_t rval_;
 		  ivl_expr_t force_link_rval_;
 		  ivl_expr_t force_vpi_rhs_;
+		  ivl_signal_t proc_cont_previous_;
 		  ivl_statement_assign_aux_s*aux_;
 		  ivl_force_lhs_t force_lhs_;
 		  unsigned lvals_;

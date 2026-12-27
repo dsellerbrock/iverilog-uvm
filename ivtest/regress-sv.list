@@ -7970,3 +7970,11 @@ issue4656_const_func_array_arg_2017 normal,-g2017,-s,issue4656_const_func_array_
 issue4656_const_func_array_arg_2023 normal,-g2023,-s,issue4656_const_func_array_arg ivltests gold=issue4656_const_func_array_arg.gold
 issue4657_func_array_return_ops_2017 normal,-g2017,-s,issue4657_func_array_return_ops ivltests gold=issue4657_func_array_return_ops.gold
 issue4657_func_array_return_ops_2023 normal,-g2023,-s,issue4657_func_array_return_ops ivltests gold=issue4657_func_array_return_ops.gold
+
+# IEEE 1800 4.9.2 and 10.6: live packed procedural assignment RHS.
+issue3897_force_concat_2017 normal,-g2017,-s,issue3897_force_concat ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue3897_force_concat_2023 normal,-g2023,-s,issue3897_force_concat ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue3897_force_vector_2017 normal,-g2017,-s,issue3897_force_vector ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue3897_force_vector_2023 normal,-g2023,-s,issue3897_force_vector ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue3897_assign_select_2017 normal,-g2017,-s,issue3897_assign_select ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue3897_assign_select_2023 normal,-g2023,-s,issue3897_assign_select ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
