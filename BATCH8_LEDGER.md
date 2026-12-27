@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **40 of 50 verified**.
+Progress: **41 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -69,6 +69,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 39 | #3899 | b0df60da1 | Observe indirect RHS members for active procedural assignments | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3899_proc_cont_rhs_member_force` and `issue3899_proc_cont_rhs_vif_assign` cover class-property force and virtual-interface assign with member writes, receiver rebinding, selector changes, old-receiver isolation, call counts without duplicate observer evaluation, and release/deassign; baseline emitted the one-time `vvp.tgt sorry` diagnostic and kept stale destination values; focused class/vif event and force neighbors legacy 41/41 and JSON 32/32 pass; `ivl_target.h` unchanged; Fast Linux run `52076122986` job `161021815242` green on fix commit `b0df60da1` |
 | 40 | #3860 | f04ede060 | Expose member, event and call expressions used as wait conditions | verified; new paired -g2017/-g2023 legacy VPI and JSON regressions `issue3860_vpi_wait_condition_member_call` cover class and virtual-interface member names, decompile text, parent/prefix handles and live values across handle rebind; named-event `.triggered` before and after triggering; function-call and method-call decompile/name/operands with the method receiver excluded; metadata inspection without predicate calls versus explicit `vpi_get_value` side effects; no-source `wait(pred(0))` metadata and blocking; and two simultaneous automatic activations read from a `cbStmt` callback with distinct values; baseline returned null `vpiCondition` for member, event and call forms and ignored the no-source wait; after the fix full VPI 423/423 non-fst tests pass (4 fst builds require local zlib headers absent here), focused JSON 10/10 pass including #3044/#3858/#3859/#4427 wait neighbors, and follow-up `f04ede060` preserves non-wait while/repeat/clocking-event assignment metadata (`issue3872`, `issue3892`, `issue4548`, `issue4579`, `br_ml20191013`, `pr1693971` all pass); `ivl_target.h` unchanged; Fast Linux run `52082406347` job `161042033793` green on fix head `f04ede060` (commit `d6744d023` plus follow-up `f04ede060`) |
 
+| 41 | #3555 | 5241a9f21 | Support parameter-valued delays and sequence repetition in standalone cover | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3555_parameter_sequence_cover` cover a named sequence with `$` upper bound, a finite named range, and an inline module-parameter `[*L:$]` repetition with parameter-valued delays and pass actions; baseline emitted the parameter-delay sorry and dropped the assertion; after the fix focused legacy 13/13 and JSON 4/4 pass including parameter-repeat neighbors; `ivl_target.h` unchanged; Fast Linux run `52089324679` job `161064114956` green on fix commit `5241a9f21` |
 
 ## Skipped
 
@@ -116,3 +117,4 @@ Fixes #4365
 Fixes #3898
 Fixes #3899
 Fixes #3860
+Fixes #3555
