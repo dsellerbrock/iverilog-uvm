@@ -28135,9 +28135,12 @@ static bool sva_step_is_single_boolean_(const sva_seq_step_t&st)
 	  && st.group_repeat_opens.empty() && !st.fm;
 }
 
+static bool sva_nexttime_repeat_operand_(const sva_property_t*p);
+
 static bool sva_nexttime_repetition_(const sva_property_t*p)
 {
-      return p && (p->op_type == 9 || p->op_type == 10) && p->pa;
+      return p && (p->op_type == 9 || p->op_type == 10) && p->pa
+	  && sva_nexttime_repeat_operand_(p->pa);
 }
 
 static bool sva_nexttime_repeat_operand_(const sva_property_t*p)
@@ -49124,6 +49127,7 @@ static void sva_lower_nexttime_repetition_(const struct vlltype&loc,
       Statement*core = sva_block_(loc, {tick, sva_if_(loc, sva_id_(loc, ready),
 					       spawn(sva_block_(loc, reactive)), nullptr)});
       PExpr*disable_expr = disable.get();
+      std::unique_ptr<PExpr> disable_final(sva_clone_expr_(disable_expr));
       if (disable) {
 	    auto clear = [&]() { return task("$ivl_sva_nexttime_clear", {}); };
 	    sva_disable_abort_(loc, inst, disable.get(), clear());
@@ -49147,8 +49151,15 @@ static void sva_lower_nexttime_repetition_(const struct vlltype&loc,
 			       {sva_bit_(loc, outer_strong), sva_bit_(loc, child_strong)});
 	    auto action = sva_action_guard_(loc, SVA_SPACE_CONCURRENT, inst,
 					    SVA_STATE_FAIL_ACTION, eos.release());
-	    process(IVL_PR_FINAL, sva_block_(loc, {finish, sva_reactive_wait_(loc),
-		  dispatch(), sva_repeat_(loc, sva_id_(loc, failures), action)}));
+	    Statement*fbody = sva_block_(loc, {finish, sva_reactive_wait_(loc),
+		  dispatch(), sva_repeat_(loc, sva_id_(loc, failures), action)});
+	    if (disable_final) {
+		  PExpr*enabled = new PEBComp('N',
+			sva_booleanize_(loc, disable_final.release()), sva_bit_(loc, 1));
+		  FILE_NAME(enabled, loc);
+		  fbody = sva_if_(loc, enabled, fbody, nullptr);
+	    }
+	    process(IVL_PR_FINAL, fbody);
       }
 }
 
