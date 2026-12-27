@@ -28306,7 +28306,8 @@ pform_sva_unprop(const struct vlltype&loc, int op_type, sva_property_t*sub,
 	    PExpr*operand = st.expr;
 	    if (!st.explicit_sequence && st.items.empty())
 		  operand->mark_sva_property_operand();
-	    if (op_type == 9 || op_type == 10 || op_type == 12)
+	    if (op_type == 9 || op_type == 10 || op_type == 11 || op_type == 12
+		|| op_type == 13)
 		  operand = sva_booleanize_(loc, operand);
 	    PEBComp*not_true = new PEBComp('N', operand, sva_bit_(loc, 1));
 	    FILE_NAME(not_true, loc);
@@ -29580,7 +29581,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 		     core, nullptr);
       if (disable) {
 	    sva_disable_abort_(loc, inst, disable, clear_temporal_state(),
-			       !(is_nexttime || is_until || is_always));
+			       !(is_liveness || is_until || is_always));
 	    std::vector<Statement*>chain;
 	    chain.push_back(start_stmt);
 	    chain.push_back(core);
