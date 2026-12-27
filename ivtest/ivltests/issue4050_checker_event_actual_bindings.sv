@@ -14,6 +14,14 @@ checker ck_outer(event e, input logic [1:0] v, output logic [1:0] q);
   ck_inner u_inner(e, v, q);
 endchecker
 
+checker ck_narrow_inner(event e, input logic [3:0] v, output logic [3:0] q);
+  always_ff @(e) q <= v;
+endchecker
+
+checker ck_narrow_outer(event e, input logic [1:0] v, output logic [3:0] q);
+  ck_narrow_inner u_inner(e, {2'b00, v}, q);
+endchecker
+
 module issue4050_checker_event_actual_bindings;
   logic rst_a = 0, d_a = 0;
   logic [1:0] q10, q01;
@@ -33,7 +41,18 @@ module issue4050_checker_event_actual_bindings;
   ck_outer f10(posedge rst_d, {rst_d, d_d}, qf10);
   ck_outer f01(posedge rst_d, {d_d, rst_d}, qf01);
 
+  logic clk_n = 0;
+  logic [3:0] q_n;
+  ck_narrow_outer cn(posedge clk_n, 4'b1111, q_n);
+
   int errors = 0;
+
+  task automatic check4(input logic [3:0] got, want, input string label);
+    if (got !== want) begin
+      $display("FAILED %s t=%0t got=%b want=%b", label, $time, got, want);
+      errors += 1;
+    end
+  endtask
 
   task automatic check(input logic [1:0] got, want, input string label);
     if (got !== want) begin
@@ -61,8 +80,13 @@ module issue4050_checker_event_actual_bindings;
 
     // Event and value formals forwarded through an outer checker instance.
     #4 rst_d = 1; d_d = 1;
-    #1 check(qf10, 2'b10, "forwarded {rst,d}");
+    #1     check(qf10, 2'b10, "forwarded {rst,d}");
     check(qf01, 2'b01, "forwarded {d,rst}");
+
+    // Every formal on the forwarding path converts the actual; the outer
+    // two-bit formal truncates before the inner four-bit formal widens.
+    #4 clk_n = 1;
+    #1 check4(q_n, 4'b0011, "nested narrow outer formal");
 
     if (errors == 0) $display("PASSED");
   end

@@ -689,12 +689,14 @@ static NetExpr* checker_ff_elaborate_actual_(Design*des, NetScope*actual_scope,
 	    types.push_back(forwarded[k - 1]);
       if (formal_type) types.push_back(formal_type);
       NetExpr*res = nullptr;
-      if (!types.empty() && types.front()) {
-	    res = elaborate_rval_expr(des, actual_scope, types.front(), actual,
-				      false, false, flags);
-	    for (size_t k = 1; res && k < types.size(); k += 1)
-		  res = checker_ff_apply_formal_type_(res, types[k], line);
-      } else if (actual) {
+      		    if (!types.empty() && types.front()) {
+		    res = elaborate_rval_expr(des, actual_scope, types.front(), actual,
+					      false, false, flags);
+		    if (res)
+			  res = checker_ff_apply_formal_type_(res, types.front(), line);
+		    for (size_t k = 1; res && k < types.size(); k += 1)
+			  res = checker_ff_apply_formal_type_(res, types[k], line);
+		  } else if (actual) {
 	    res = actual->elaborate_expr(des, actual_scope, width, flags);
       }
       if (res && width && res->expr_width() != width) {
@@ -768,7 +770,7 @@ NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 }
 
 NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
-					     unsigned expr_wid, unsigned flags) const
+						     unsigned expr_wid, unsigned flags) const
 {
       if (NetScope*checker = checker_ff_live_scope_(scope, name_)) {
 	    NetScope*actual_scope = nullptr;
@@ -783,9 +785,9 @@ NetExpr* PECheckerLiveSelect::elaborate_expr(Design*des, NetScope*scope,
 		  ivl_type_t type = nullptr;
 		  if (NetNet*sig = checker->find_signal(name_))
 			type = sig->net_type();
-		  NetExpr*res = checker_ff_elaborate_actual_(des, actual_scope,
-							actual, type, forwarded,
-							expr_wid, flags, *this);
+		  		  NetExpr*res = checker_ff_elaborate_actual_(des, actual_scope,
+								actual, type, forwarded,
+								expr_wid, flags, *this);
 		  delete actual;
 		  return res;
 	    }
