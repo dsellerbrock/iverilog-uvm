@@ -152,11 +152,32 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       /* Keep the literal value for the lowerings that still read the
 	 resolved window, and the expression for the instance-time evaluator. */
       long mm = -1, nn = -1;
-      if (PENumber*m = dynamic_cast<PENumber*>(lo))
+      bool lo_known = false, hi_known = false;
+      if (PENumber*m = dynamic_cast<PENumber*>(lo)) {
 	    mm = m->value().as_long();
-      if (!hi_dollar)
-	    if (PENumber*n = dynamic_cast<PENumber*>(hi))
+	    lo_known = true;
+      } else if (lo)
+	    lo_known = pform_sva_const_long(lo, mm);
+      if (!hi_dollar) {
+	    if (PENumber*n = dynamic_cast<PENumber*>(hi)) {
 		  nn = n->value().as_long();
+		  hi_known = true;
+	    } else if (hi)
+		  hi_known = pform_sva_const_long(hi, nn);
+      }
+      if (!invalid_dollar && ((lo_known && mm < 0)
+			      || (hi_known && nn < 0))) {
+	    yyerror(loc, "error: always range bounds must be non-negative "
+		    "(IEEE 1800-2017/2023 16.12.11).");
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (!invalid_dollar && lo_known && hi_known && mm > nn) {
+	    yyerror(loc, "error: the minimum of an always range must not "
+		    "exceed its maximum (IEEE 1800-2017/2023 16.12.11).");
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
       sva_property_t*prop = pform_sva_unprop(loc, 12, sub, mm, nn, strong);
       if (prop) {
 	    prop->always_lo = lower;
