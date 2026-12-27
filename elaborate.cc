@@ -35090,6 +35090,29 @@ static bool proc_cont_rhs_is_observable_(const NetExpr*expr)
 	    return proc_cont_rhs_is_observable_(mux->cond_expr())
 		&& proc_cont_rhs_is_observable_(mux->true_expr())
 		&& proc_cont_rhs_is_observable_(mux->false_expr());
+      if (const auto*call = dynamic_cast<const NetEUFunc*>(expr)) {
+	    if (call->super_call())
+		  return false;
+	    const NetScope*func = call->func();
+	    const NetFuncDef*def = func ? func->func_def() : nullptr;
+	    if (!def || def->is_void())
+		  return false;
+	    for (unsigned idx = 0; idx < call->parm_count(); idx += 1)
+		  if (!proc_cont_rhs_is_observable_(call->parm(idx)))
+			return false;
+	    return true;
+      }
+      if (const auto*call = dynamic_cast<const NetESFunc*>(expr)) {
+	    if (call->ref_output() || call->ref_output2()
+		|| call->vif_method_count())
+		  return false;
+	    for (unsigned idx = 0; idx < call->nparms(); idx += 1) {
+		  const NetExpr*parm = call->parm(idx);
+		  if (!parm || !proc_cont_rhs_is_observable_(parm))
+			return false;
+	    }
+	    return true;
+      }
       return false;
 }
 

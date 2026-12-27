@@ -3138,6 +3138,7 @@ static void seed_proc_cont_rhs_(ivl_statement_t net)
 static int show_stmt_proc_cont_rhs_(ivl_statement_t net, ivl_signal_t previous)
 {
       unsigned eval = local_count++;
+      unsigned active = local_count++;
       unsigned unchanged = local_count++;
       unsigned done = local_count++;
       unsigned count = ivl_stmt_lvals(net);
@@ -3154,6 +3155,16 @@ static int show_stmt_proc_cont_rhs_(ivl_statement_t net, ivl_signal_t previous)
       ivl_expr_t rval = ivl_stmt_rval(net);
       draw_eval_vec4(rval);
       resize_force_vec4_wid_(rval, width);
+      // The RHS may contain a call that releases or replaces a target.
+      // Publish only if at least one target is still linked after the call.
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    ivl_signal_t carrier = ivl_lval_sig(ivl_stmt_lval(net, idx));
+	    fprintf(vvp_out, "    %%jmp/linked T_%u.%u, v%p_0;\n",
+		    thread_count, active, carrier);
+      }
+      fprintf(vvp_out, "    %%pop/vec4 1;\n");
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, active);
       fprintf(vvp_out, "    %%dup/vec4;\n");
       fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", previous);
       fprintf(vvp_out, "    %%cmp/e;\n");
