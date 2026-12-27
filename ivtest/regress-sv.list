@@ -7961,3 +7961,5 @@ issue4655_seq_empty_concat_2017 normal,-g2017,-s,issue4655_seq_empty_concat ivlt
 issue4655_seq_empty_concat_2023 normal,-g2023,-s,issue4655_seq_empty_concat ivltests gold=issue4655_seq_empty_concat.gold
 issue4655_seq_delayed_empty_concat_2017 normal,-g2017,-s,issue4655_seq_delayed_empty_concat ivltests gold=issue4655_seq_delayed_empty_concat.gold
 issue4655_seq_delayed_empty_concat_2023 normal,-g2023,-s,issue4655_seq_delayed_empty_concat ivltests gold=issue4655_seq_delayed_empty_concat.gold
+issue4656_const_func_array_arg_2017 normal,-g2017,-s,issue4656_const_func_array_arg ivltests gold=issue4656_const_func_array_arg.gold
+issue4656_const_func_array_arg_2023 normal,-g2023,-s,issue4656_const_func_array_arg ivltests gold=issue4656_const_func_array_arg.gold
