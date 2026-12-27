@@ -133,6 +133,9 @@ static bool stream_class_error_(vthread_t thr, const char*message);
 	   earlier in this file than that definition. */
 static void thread_rng_srandom_(vthread_t thr, int32_t seed);
 static uint32_t thread_rng_next_(vthread_t thr);
+static void source_static_process_rng_srandom_(__vpiScope*scope, int32_t seed);
+static uint32_t source_static_process_rng_next_(__vpiScope* scope);
+static uint64_t source_static_process_rng_get_state_(__vpiScope* scope);
 static std::string thread_rng_get_state_(vthread_t thr);
 static bool thread_rng_set_state_(vthread_t thr, const std::string&state);
 static vthread_t logical_process_thread_(vthread_t thr);
@@ -1102,6 +1105,9 @@ struct vthread_s {
 	   reports so that a save/restore round-trips. */
       uint64_t rng_state;
       bool rng_seeded;
+	/* A declaration-initializer wrapper is not a real process. Its RNG
+	   draws belong to the owning instance's initialization RNG. */
+      __vpiScope* decl_initializer_owner;
 	/* This is used for keeping wait queues. */
       struct vthread_s*wait_next;
 	/* While parked on one ordinary event list, this points to the exact
@@ -8149,6 +8155,10 @@ static const char thread_rng_tag[] = "ivlp1:";
 
 static void thread_rng_srandom_(vthread_t thr, int32_t seed)
 {
+      if (thr && thr->decl_initializer_owner) {
+	    source_static_process_rng_srandom_(thr->decl_initializer_owner, seed);
+	    return;
+      }
       uint64_t z = (uint64_t)(uint32_t)seed + 0x9E3779B97F4A7C15ull;
       z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
       z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
@@ -8159,6 +8169,8 @@ static void thread_rng_srandom_(vthread_t thr, int32_t seed)
 
 static uint32_t thread_rng_next_(vthread_t thr)
 {
+      if (thr && thr->decl_initializer_owner)
+	    return source_static_process_rng_next_(thr->decl_initializer_owner);
       if (! thr->rng_seeded)
 	    thread_rng_srandom_(thr, 0);
       uint64_t x = thr->rng_state;
@@ -8171,9 +8183,15 @@ static uint32_t thread_rng_next_(vthread_t thr)
 
 static std::string thread_rng_get_state_(vthread_t thr)
 {
+      uint64_t st = 0;
+      if (thr && thr->decl_initializer_owner) {
+	    st = source_static_process_rng_get_state_(thr->decl_initializer_owner);
+      } else {
+	    st = thr->rng_seeded ? thr->rng_state : 0;
+      }
       char buf[32];
       snprintf(buf, sizeof buf, "%s%016llx", thread_rng_tag,
-	       (unsigned long long)(thr->rng_seeded ? thr->rng_state : 0));
+	       (unsigned long long)st);
       return std::string(buf);
 }
 
@@ -8186,6 +8204,17 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
       if (sscanf(state.c_str() + tag_len, "%16llx",
 		 (unsigned long long*)&st) != 1)
 	    return false;
+      if (thr && thr->decl_initializer_owner) {
+	    __vpiScope*owner = thr->decl_initializer_owner;
+	    if (st == 0) {
+		  owner->source_static_rng_state = 0;
+		  owner->source_static_rng_initialized = false;
+	    } else {
+		  owner->source_static_rng_state = st;
+		  owner->source_static_rng_initialized = true;
+	    }
+	    return true;
+      }
       if (st == 0) {
 	    thr->rng_state = 0;
 	    thr->rng_seeded = false;
@@ -8335,6 +8364,31 @@ static uint32_t design_root_rng_next_(__vpiScope* scope)
       x ^= x >> 27;
       it->second = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
+}
+
+static void source_static_process_rng_srandom_(__vpiScope* scope, int32_t seed)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return;
+      uint64_t z = (uint64_t)(uint32_t)seed + 0x9E3779B97F4A7C15ull;
+      z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+      z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+      z = z ^ (z >> 31);
+      owner->source_static_rng_state = z ? z : 0x9E3779B97F4A7C15ull;
+      owner->source_static_rng_initialized = true;
+}
+
+static uint64_t source_static_process_rng_get_state_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return 0;
+      if (!owner->source_static_rng_initialized) {
+	    owner->source_static_rng_state = source_static_rng_seed_state_;
+	    owner->source_static_rng_initialized = true;
+      }
+      return owner->source_static_rng_state;
 }
 
 static uint32_t source_static_process_rng_next_(__vpiScope* scope)
@@ -13436,7 +13490,8 @@ void contexts_delete(class __vpiScope*scope)
  */
 static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
                               bool seed_process_rng,
-                              bool source_static_process = false)
+                              bool source_static_process = false,
+                              __vpiScope*decl_initializer_owner = 0)
 {
       vthread_t thr = new struct vthread_s;
 #ifdef VVP_PERF_STATS
@@ -13465,6 +13520,7 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 	// ancestor first.
       thr->rng_state = 0;
       thr->rng_seeded = false;
+      thr->decl_initializer_owner = decl_initializer_owner;
       if (seed_process_rng) {
             if (source_static_process)
                   thread_rng_srandom_(thr,
@@ -13552,6 +13608,12 @@ vthread_t vthread_new(vvp_code_t pc, __vpiScope*scope, bool seed_process_rng)
 vthread_t vthread_new_source_process(vvp_code_t pc, __vpiScope*scope)
 {
       return vthread_new_(pc, scope, true, true);
+}
+
+vthread_t vthread_new_decl_initializer(vvp_code_t pc, __vpiScope*scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      return vthread_new_(pc, scope, false, false, owner);
 }
 
 #ifdef CHECK_WITH_VALGRIND

@@ -9205,3 +9205,5 @@ issue3953_bad_2017 vvp_tests/issue3953_bad_2017.json
 issue3953_bad_2023 vvp_tests/issue3953_bad_2023.json
 issue3549_2017 vvp_tests/issue3549_2017.json
 issue3549_2023 vvp_tests/issue3549_2023.json
+issue3856_decl_initializer_rng_2017 vvp_tests/issue3856_decl_initializer_rng_2017.json
+issue3856_decl_initializer_rng_2023 vvp_tests/issue3856_decl_initializer_rng_2023.json

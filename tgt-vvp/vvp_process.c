@@ -10055,6 +10055,7 @@ int draw_process(ivl_process_t net, void*x)
       int sva_finish_flag = 0;
       int function_background_ok = 0;
       int source_static_process = 0;
+      int decl_initializer = 0;
 
       (void)x; /* Parameter is not used. */
 
@@ -10067,6 +10068,8 @@ int draw_process(ivl_process_t net, void*x)
 		  function_background_ok = 1;
 	    if (strcmp(attr->key, "_ivl_source_static_process") == 0)
 		  source_static_process = 1;
+    if (strcmp(attr->key, "_ivl_decl_initializer") == 0)
+		  decl_initializer = 1;
 	    if (strcmp(attr->key, "_ivl_sva_finish") == 0)
 		  sva_finish_flag = 1;
 	    if (strcmp(attr->key, "_ivl_proc_continuous") == 0)
@@ -10256,9 +10259,11 @@ int draw_process(ivl_process_t net, void*x)
 		  fprintf(vvp_out, ", %s", thread_flag);
 	    if (function_background_ok)
 		  fprintf(vvp_out, ", $function_background_ok");
-	    if (source_static_process)
+	        if (source_static_process)
 		  fprintf(vvp_out, ", $source_static_process");
-	    fprintf(vvp_out, ";\n");
+    if (decl_initializer)
+		  fprintf(vvp_out, ", $decl_initializer");
+    fprintf(vvp_out, ";\n");
 	    }
 	    break;
 

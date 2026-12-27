@@ -19821,14 +19821,18 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 			if (ok) one_shot = blk;
 			else delete blk;
 		  }
-		  if (one_shot) {
+		        if (one_shot) {
 			NetProcTop*top =
 			      new NetProcTop(nscope, IVL_PR_INITIAL, one_shot);
 			top->set_line(*this);
-			if (gn_system_verilog())
+			if (gn_system_verilog()) {
 			      top->attribute(
 				    perm_string::literal("_ivl_schedule_init"),
 				    verinum(1));
+			      top->attribute(
+				    perm_string::literal("_ivl_decl_initializer"),
+				    verinum(1));
+			}
 			des->add_process(top);
 			nscope->set_var_init(one_shot);
 		  }
@@ -37287,9 +37291,12 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 	    if (proc) {
 		  NetProcTop*top = new NetProcTop(scope, IVL_PR_INITIAL, proc);
 		  top->set_line(*this);
-		  if (gn_system_verilog())
+		  if (gn_system_verilog()) {
 			top->attribute(perm_string::literal("_ivl_schedule_init"),
 				       verinum(1));
+			top->attribute(perm_string::literal("_ivl_decl_initializer"),
+				       verinum(1));
+		  }
 		  des->add_process(top);
 
 		    /* NetFuncDef::evaluate_function does not execute scheduled
@@ -37921,9 +37928,12 @@ void PTask::elaborate(Design*des, NetScope*task) const
 	    if (proc) {
 		  NetProcTop*top = new NetProcTop(task, IVL_PR_INITIAL, proc);
 		  top->set_line(*this);
-		  if (gn_system_verilog())
+		  if (gn_system_verilog()) {
 			top->attribute(perm_string::literal("_ivl_schedule_init"),
 				       verinum(1));
+			top->attribute(perm_string::literal("_ivl_decl_initializer"),
+				       verinum(1));
+		  }
 		  des->add_process(top);
 	    }
       }
@@ -57236,6 +57246,8 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 		    if (gn_system_verilog()) {
 			  top->attribute(perm_string::literal("_ivl_schedule_init"),
 					 verinum(1));
+			  top->attribute(perm_string::literal("_ivl_decl_initializer"),
+					 verinum(1));
 		    }
 		    // I5 (Phase 62m): for parameterized-class specializations,
 		    // append at the TAIL so the static init runs FIRST in vvp's
@@ -64437,6 +64449,8 @@ bool LexicalScope::elaborate_var_inits_(Design*des, NetScope*scope) const
       }
       if (gn_system_verilog()) {
 	    top->attribute(perm_string::literal("_ivl_schedule_init"),
+			   verinum(1));
+	    top->attribute(perm_string::literal("_ivl_decl_initializer"),
 			   verinum(1));
       }
       des->add_process(top);

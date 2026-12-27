@@ -4282,6 +4282,7 @@ void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
       bool proc_cont_flag = flag && (strcmp(flag,"$proc_continuous") == 0);
       bool function_background_ok = false;
       bool source_static_process = false;
+      bool decl_initializer = false;
 
       if (!vthread_init_design_root_seed()) {
 	    free(start_sym);
@@ -4310,10 +4311,16 @@ void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 		  function_background_ok = true;
 	    if (strcmp(flags[idx],"$source_static_process") == 0)
 		  source_static_process = true;
+    if (strcmp(flags[idx],"$decl_initializer") == 0)
+		  decl_initializer = true;
       }
 
       // The generated reevaluator is call-free and has no process RNG.
-      vthread_t thr = source_static_process
+      // Declaration initializers borrow the owning instance RNG without
+      // consuming a seed when their wrapper thread starts.
+      vthread_t thr = decl_initializer
+	    ? vthread_new_decl_initializer(pc, vpip_peek_current_scope())
+	    : source_static_process
 	    ? vthread_new_source_process(pc, vpip_peek_current_scope())
 	    : vthread_new(pc, vpip_peek_current_scope(), !proc_cont_flag);
 	if (function_background_ok)
