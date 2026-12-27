@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **36 of 50 verified**.
+Progress: **37 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -63,6 +63,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 36 | #4364 | 196ea4395, ff11501f4 | Sample rounded real product ranges in constraints | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4364_real_product_sampling` cover the reported `a * 2.0 inside {[2.0:4.0]}` predicate, fixed-seed numeric halves on `[0.0:2.0]`, a commuted negative multiplier clipped by inline and retained soft bounds, the sole legal positive subnormal for `a > 0.0` with `a * 0.5 inside {[0.0:0.0]}`, an empty rounded preimage and conflicting inline rollback checked with `$realtobits`, and the distinct 2017 rand-real compile error; baseline current head failed the reducer with `FAIL: 8` subnormal cases; after the fix focused real-constraint/real-dist legacy 14/14 and JSON 17/17 pass including #3537/#3538/#3539/#3204/#2563 point/dist neighbors; `ivl_target.h` unchanged; follow-up `ff11501f4` fixes older-Z3 portability; Fast Linux run `52061568316` job `160975576155` green on fix head `ff11501f4` |
 
+| 37 | #4365 | e57908ad9 | Sample real products in solve-before stages | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4365_real_product_solve_before` cover three solve-before ranks (`solve select_upper before a; solve a before selected;`), 128 fixed-seed draws exercising both branches with product membership, chosen half, and selected checked on every draw (`upper=63 lower=65`), conflicting inline bound rollback checked with `$realtobits`, an explicit empty-preimage staged failure, and the distinct 2017 rand-real compile error; baseline current head failed the reducer with `no feasible binary64 value satisfies the finite real solve-before interval`; after the fix focused solve-before/real-product legacy 27/27 and JSON 29/29 pass including #4364/#3538/#3539/#3204/#2563 solve-before and dist neighbors; `ivl_target.h` unchanged; Fast Linux run `52066270460` job `160990473228` green on fix commit `e57908ad9` |
+
 ## Skipped
 
 None yet.
@@ -105,3 +107,4 @@ Fixes #4192
 Fixes #4193
 Fixes #3897
 Fixes #4364
+Fixes #4365
