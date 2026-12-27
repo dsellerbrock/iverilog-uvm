@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **33 of 50 verified**.
+Progress: **34 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -57,6 +57,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 33 | #4192 | 28275e908 | Parse composable throughout sequence operands | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4192_throughout_composition` covers composite OR throughout with guard false on delay tick, named tree body used twice, right-nested guards, and fixed standalone/ungrouped/grouped implication controls; baseline failed composite/chained throughout with syntax errors; focused legacy 11/11 and JSON 12/12 pass including #2994/#3801/#2876/#863 neighbors; `ivl_target.h` unchanged; Fast Linux run `52045091051` job `160922684305` green on fix commit `28275e908` |
 
+| 34 | #4193 | 20015c3f7 | Compose within with throughout and preserve endpoints | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4193_within_composition` covers precedence and grouped spellings, guard-false replay, late match, ranged inner delay, named combined sequence reuse, left versus right associativity, `|->`/`|=>` endpoint timing, and combined consequent; baseline rejected the composed forms with syntax errors and implication consequent sorry; focused legacy 14/14 and JSON 14/14 pass including #2817/#2994/#4192 tree-combination neighbors; property-only operands and incompatible clocks diagnose, fixed standalone controls still pass under `IVL_SVA_LEGACY=1`; `ivl_target.h` unchanged; Fast Linux run `52050123813` job `160938935790` green on fix commit `20015c3f7` |
+
 ## Skipped
 
 None yet.
@@ -96,3 +98,4 @@ Fixes #4655
 Fixes #4656
 Fixes #4657
 Fixes #4192
+Fixes #4193
