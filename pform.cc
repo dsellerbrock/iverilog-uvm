@@ -17597,7 +17597,38 @@ static bool sva_expr_has_call_(const PExpr*expr, perm_string name)
 }
 
 static const auto sva_future_function_ = perm_string::literal("$future_gclk");
+static const auto sva_steady_function_ = perm_string::literal("$steady_gclk");
+static const auto sva_changing_function_ = perm_string::literal("$changing_gclk");
 static const auto sva_const_cast_ = perm_string::literal("$ivl_const_cast");
+
+static bool sva_future_call_named_(const PECallFunction*call)
+{
+      return sva_call_named_(call, sva_future_function_)
+	  || sva_call_named_(call, sva_steady_function_)
+	  || sva_call_named_(call, sva_changing_function_);
+}
+
+static bool sva_expr_has_future_call_(const PExpr*expr)
+{
+      return sva_expr_has_call_(expr, sva_future_function_)
+	  || sva_expr_has_call_(expr, sva_steady_function_)
+	  || sva_expr_has_call_(expr, sva_changing_function_);
+}
+
+static PExpr* sva_future_compare_(perm_string name, PExpr*current,
+				  PExpr*next, const PExpr&origin)
+{
+      std::list<named_pexpr_t> args;
+      named_pexpr_t first;
+      first.parm = current;
+      args.push_back(first);
+      named_pexpr_t second;
+      second.parm = next;
+      args.push_back(second);
+      auto*expr = new PECallFunction(name, args);
+      expr->set_line(origin);
+      return expr;
+}
 
 static PExpr* sva_future_operand_(PExpr*value)
 {
@@ -17678,11 +17709,12 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 	    return copy;
       };
       auto*call = dynamic_cast<PECallFunction*>(e);
-      if (sva_call_named_(call, sva_future_function_)) {
+      if (sva_future_call_named_(call)) {
+	    const perm_string fname = call->path().name.front().name;
 	    if (slots->phase != slots_t::SOURCE) {
-		  cerr << e->get_fileline() << ": error: $future_gclk cannot be "
-		       << "nested in a sampled operand (IEEE 1800-2017/2023 16.9.4)."
-		       << endl;
+		  cerr << e->get_fileline() << ": error: " << fname
+		       << " cannot be nested in a sampled operand "
+		       << "(IEEE 1800-2017/2023 16.9.4)." << endl;
 		  error_count += 1;
 		  return nullptr;
 	    }
@@ -17692,18 +17724,30 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 		  return nullptr;
 	    }
 	    PExpr*arg = call->get_parms()[0].parm;
-	    if (sva_expr_has_call_(arg, sva_future_function_)) {
-		  cerr << e->get_fileline() << ": error: $future_gclk cannot be "
-		       << "nested (IEEE 1800-2017/2023 16.9.4)." << endl;
+	    if (sva_expr_has_future_call_(arg)) {
+		  cerr << e->get_fileline() << ": error: " << fname
+		       << " cannot be nested (IEEE 1800-2017/2023 16.9.4)." << endl;
 		  error_count += 1;
 		  return nullptr;
 	    }
-	    if (!sva_expr_has_call_(arg, sva_const_cast_))
-		  return slots->add(slots->global, "future", *e,
-			sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
-			sva_clone_expr_(arg));
-	    return slots->add(slots->replay, "value", *e,
-		  prepare(arg, slots_t::GLOBAL), sva_clone_expr_(arg));
+	    if (fname == sva_future_function_) {
+		  if (!sva_expr_has_call_(arg, sva_const_cast_))
+			return slots->add(slots->global, "future", *e,
+				sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
+				sva_clone_expr_(arg));
+		  return slots->add(slots->replay, "value", *e,
+			prepare(arg, slots_t::GLOBAL), sva_clone_expr_(arg));
+	    }
+	    PExpr*current = slots->add(slots->source, "source", *e,
+		  prepare(arg, slots_t::SOURCE_VALUE), sva_clone_expr_(arg));
+	    PExpr*next = slots->add(slots->global, "future", *e,
+		sva_future_operand_(prepare(arg, slots_t::GLOBAL_VALUE)),
+		sva_clone_expr_(arg));
+	    if (!current || !next) return nullptr;
+	    return sva_future_compare_(fname == sva_steady_function_
+		  ? perm_string::literal("$ivl_sva_gclk_steady")
+		  : perm_string::literal("$ivl_sva_gclk_changing"),
+		  current, next, *e);
       }
 
       const bool source = slots->phase == slots_t::SOURCE;
@@ -17713,7 +17757,7 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 	  && call->path().name.size() == 1) {
 	    const auto name = call->path().name.front().name;
 	    if (source && name == "$sampled"
-		&& sva_expr_has_call_(e, sva_future_function_)
+		&& sva_expr_has_future_call_(e)
 		&& call->get_parms().size() == 1 && call->get_parms()[0].parm) {
 		  return slots->add(slots->replay, "value", *e,
 			sva_wrap_preponed_(call->get_parms()[0].parm, sampled,
@@ -17721,7 +17765,7 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
 	    }
 	    if (pform_is_sampled_value_function(name.str())
 		&& ((global && !call->sampled_subst())
-		    || (source && sva_expr_has_call_(e, sva_future_function_)))) {
+		    || (source && sva_expr_has_future_call_(e)))) {
 		  cerr << e->get_fileline() << ": sorry: this sampled-value "
 		       << "function cannot be combined with $future_gclk in a "
 		       << "single-step property (IEEE 1800-2017/2023 16.9.4)."
@@ -17732,7 +17776,7 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
       }
       if ((source || slots->phase == slots_t::GLOBAL)
 	  && sva_call_named_(call, sva_const_cast_)
-	  && !sva_expr_has_call_(e, sva_future_function_)) {
+	  && !sva_expr_has_future_call_(e)) {
 	    PExpr*arg = call->get_parms()[0].parm;
 	    return slots->add(slots->source, "source", *e,
 		  sva_clone_expr_(arg), sva_clone_expr_(arg));
@@ -17741,8 +17785,9 @@ static PExpr* sva_wrap_preponed_future_(PExpr*e,
       if (source || slots->phase == slots_t::GLOBAL) {
 	    const auto*id = dynamic_cast<const PEIdent*>(e);
 	    bool dynamic_read = id && !pform_sva_ident_base_is_constant_(id);
-	    perm_string other = source ? sva_future_function_ : sva_const_cast_;
-	    if ((dynamic_read || call) && !sva_expr_has_call_(e, other)) {
+	    const bool has_other = source ? sva_expr_has_future_call_(e)
+		  : sva_expr_has_call_(e, sva_const_cast_);
+	    if ((dynamic_read || call) && !has_other) {
 		  PExpr*value = prepare(e, source ? slots_t::SOURCE_VALUE
 						  : slots_t::GLOBAL_VALUE);
 		  if (!source) value = sva_future_operand_(value);
@@ -51891,10 +51936,10 @@ static bool sva_future_chain_(const std::vector<sva_seq_step_t>*chain)
 {
       if (chain)
 	    for (const auto&step : *chain) {
-		  if (sva_expr_has_call_(step.expr, sva_future_function_))
+		  if (sva_expr_has_future_call_(step.expr))
 			return true;
 		  for (const auto&item : step.items)
-			if (sva_expr_has_call_(item.lv_rhs, sva_future_function_))
+			if (sva_expr_has_future_call_(item.lv_rhs))
 			      return true;
 	    }
       return false;
@@ -51903,7 +51948,7 @@ static bool sva_future_chain_(const std::vector<sva_seq_step_t>*chain)
 static bool sva_future_tree_(const sva_stree_t*tree)
 {
       return tree && (sva_future_chain_(tree->chain)
-		      || sva_expr_has_call_(tree->gexpr, sva_future_function_)
+		      || sva_expr_has_future_call_(tree->gexpr)
 		      || sva_future_tree_(tree->a) || sva_future_tree_(tree->b));
 }
 
@@ -51916,8 +51961,8 @@ static bool sva_future_property_(const sva_property_t*prop)
       return sva_future_chain_(prop->seq) || sva_future_chain_(prop->antecedent)
 	  || sva_future_chain_(prop->mc_prefix) || sva_future_tree_(prop->tree)
 	  || sva_future_tree_(prop->ante_tree)
-	  || sva_expr_has_call_(prop->pcond, sva_future_function_)
-	  || sva_expr_has_call_(prop->abort_cond, sva_future_function_)
+	  || sva_expr_has_future_call_(prop->pcond)
+	  || sva_expr_has_future_call_(prop->abort_cond)
 	  || sva_future_property_(prop->pa) || sva_future_property_(prop->pb);
 }
 

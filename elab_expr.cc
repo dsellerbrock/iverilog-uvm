@@ -11160,9 +11160,10 @@ NetExpr*PEBShift::elaborate_expr_leaf(Design*des, NetExpr*lp, NetExpr*rp,
 static thread_local bool elaborating_sampled_operand = false;
 static thread_local bool elaborating_gclk_future_operand = false;
 
-static void unlowered_future_call_(Design*des, const LineInfo&loc)
+static void unlowered_future_call_(Design*des, const LineInfo&loc,
+				   perm_string name)
 {
-      cerr << loc.get_fileline() << ": sorry: $future_gclk is only supported "
+      cerr << loc.get_fileline() << ": sorry: " << name << " is only supported "
 	   << "in static single-step concurrent properties "
 	   << "(IEEE 1800-2017/2023 16.9.4)." << endl;
       des->errors += 1;
@@ -11182,11 +11183,27 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 {
       perm_string name = peek_tail_name(path_);
 
-      if (name == "$future_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this);
+	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing") {
+	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
+		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
+		  des->errors += 1;
+		  expr_type_ = IVL_VT_VOID;
+		  return 0;
+	    }
+	    width_mode_t mode = SIZED;
+	    parms_[0].parm->test_width(des, scope, mode);
+	    parms_[1].parm->test_width(des, scope, mode);
+	    expr_type_ = IVL_VT_LOGIC;
+	    expr_width_ = min_width_ = 1;
+	    signed_flag_ = false;
+	    return 1;
+	}
+	if (name == "$future_gclk" || name == "$steady_gclk"
+	    || name == "$changing_gclk") {
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
 	    expr_type_ = IVL_VT_VOID;
 	    return 0;
-      }
+	}
 
 	/* The functions behind std::weak_reference (see pform.cc). */
       if (name == "$ivl_weak$id") {
@@ -15107,10 +15124,43 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 {
       perm_string name = peek_tail_name(path_);
 
-      if (name == "$future_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this);
+	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing") {
+	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
+		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    PExpr*current = parms_[0].parm;
+	    PExpr*next = parms_[1].parm;
+	    NetExpr*lp = current->elaborate_expr(des, scope, current->expr_width(), flags);
+	    NetExpr*rp = next->elaborate_expr(des, scope, next->expr_width(), flags);
+	    if (!lp || !rp) {
+		  delete lp;
+		  delete rp;
+		  return nullptr;
+	    }
+	    const bool steady = name == "$ivl_sva_gclk_steady";
+	    char net_op = steady ? 'E' : 'N';
+	    if (lp->expr_type() == IVL_VT_REAL || rp->expr_type() == IVL_VT_REAL
+		|| lp->expr_type() == IVL_VT_STRING || rp->expr_type() == IVL_VT_STRING)
+		  net_op = steady ? 'e' : 'n';
+	    if ((net_op == 'E' || net_op == 'N')
+		&& type_is_vectorable(lp->expr_type())
+		&& type_is_vectorable(rp->expr_type())
+		&& lp->expr_width() != rp->expr_width()) {
+		  const unsigned width = std::max(lp->expr_width(), rp->expr_width());
+		  lp = pad_to_width(lp, width, false, *this);
+		  rp = pad_to_width(rp, width, false, *this);
+	    }
+	    NetEBComp*cmp = new NetEBComp(net_op, lp, rp);
+	    cmp->set_line(*this);
+	    return pad_to_width(cmp, expr_wid, false, *this);
+	}
+	if (name == "$future_gclk" || name == "$steady_gclk"
+	    || name == "$changing_gclk") {
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
 	    return nullptr;
-      }
+	}
 
       if (name == "$ivl_sva_global_operand") {
 	    if (parms_.size() != 1 || !parms_[0].parm) {
