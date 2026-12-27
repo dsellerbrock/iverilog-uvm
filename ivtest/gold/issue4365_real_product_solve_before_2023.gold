@@ -1,0 +1,3 @@
+ERROR: global constraint sampling failed: no feasible binary64 value satisfies the finite real product interval.
+ERROR: global constraint sampling failed: no feasible binary64 value satisfies the finite real product solve-before interval.
+PASS upper=63 lower=65

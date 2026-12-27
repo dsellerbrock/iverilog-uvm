@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4365_real_product_solve_before_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4365_real_product_solve_before"],
+  "gold": "issue4365_real_product_solve_before_2023"
+}

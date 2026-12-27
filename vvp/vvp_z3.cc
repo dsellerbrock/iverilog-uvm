@@ -18774,14 +18774,32 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 				  });
 		      if (real_ordered) {
 			    if (dist_resolved_vars.count(var)) continue;
-			    auto bounds = builder.real_bounds.find(var);
 			    uint64_t bits = 0;
-			    if (bounds == builder.real_bounds.end()
-				|| !z3_sample_real_candidate_(ctx, base, var,
-				      bounds->second, property_rng(ref.idx), bits)) {
-				  Z3_optimize_dec_ref(ctx, stage_opt);
-				  return fail_joint(
-					"no feasible binary64 value satisfies the finite real solve-before interval");
+			    auto product = builder.real_product_bounds.find(var);
+			    if (product != builder.real_product_bounds.end()) {
+				  z3_real_product_sample_status status =
+					z3_sample_real_product_(ctx, base, var,
+						product->second, property_rng(ref.idx), bits);
+				  if (status != Z3_REAL_PRODUCT_SAMPLE_OK) {
+					Z3_optimize_dec_ref(ctx, stage_opt);
+					if (status == Z3_REAL_PRODUCT_SAMPLE_EMPTY)
+					      return fail_joint(
+						"no feasible binary64 value satisfies the finite real product solve-before interval");
+					if (status == Z3_REAL_PRODUCT_SAMPLE_UNKNOWN)
+					      return fail_joint(
+						"the solver returned UNKNOWN while sampling the real product interval in solve-before");
+					return fail_joint(
+					      "the real product interval projects outside the supported subset in solve-before");
+				  }
+			    } else {
+				  auto bounds = builder.real_bounds.find(var);
+				  if (bounds == builder.real_bounds.end()
+				      || !z3_sample_real_candidate_(ctx, base, var,
+					    bounds->second, property_rng(ref.idx), bits)) {
+					Z3_optimize_dec_ref(ctx, stage_opt);
+					return fail_joint(
+					      "no feasible binary64 value satisfies the finite real solve-before interval");
+				  }
 			    }
 			    Z3_ast value = Z3_mk_unsigned_int64(
 				  ctx, bits, Z3_get_sort(ctx, var));
