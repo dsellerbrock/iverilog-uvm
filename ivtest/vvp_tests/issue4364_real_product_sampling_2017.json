@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4364_real_product_sampling_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4364_real_product_sampling"],
+  "gold": "issue4364_real_product_sampling_2017_json"
+}

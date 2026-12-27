@@ -7978,3 +7978,5 @@ issue3897_force_vector_2017 normal,-g2017,-s,issue3897_force_vector ivltests gol
 issue3897_force_vector_2023 normal,-g2023,-s,issue3897_force_vector ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
 issue3897_assign_select_2017 normal,-g2017,-s,issue3897_assign_select ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
 issue3897_assign_select_2023 normal,-g2023,-s,issue3897_assign_select ivltests gold=issue3897_proc_cont_rhs-vvp-stdout.gold
+issue4364_real_product_sampling_2017 CE,-g2017,-s,issue4364_real_product_sampling ivltests gold=issue4364_real_product_sampling_2017.gold
+issue4364_real_product_sampling_2023 normal,-g2023,-s,issue4364_real_product_sampling ivltests gold=issue4364_real_product_sampling_2023.gold
