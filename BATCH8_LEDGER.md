@@ -1,6 +1,6 @@
 # Batch 8: Freebuff compiler fixes
 
-Progress: **17 of 50 verified**.
+Progress: **30 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -37,6 +37,20 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 16 | #3854 | 7c7b51f49 | Make same-tick composite continuations see prefix locals | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3854_same_tick_prefix_local` cover `##0` deterministic-prefix local reads in `and`, `or`, and `intersect` branches, the inverse old-slot value failing, and a zero-inclusive `##[0:1]` delayed continuation that succeeds from the captured value after sampled data changes; baseline rejected the same-tick composite reproducer with `sorry` on the deterministic-prefix local shape; after the fix focused legacy 12/12 and JSON 12/12 pass including #1373, #3200, #3852, and #3853 neighbors; `ivl_target.h` unchanged; Fast Linux run `52008863498` job `160806252321` green on fix commit |
 | 17 | #3895 | c727577b3 | Evaluate match-subject fixed unpacked array conditionals once | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue3895_fixed_unpacked_array_match` cover true guard selecting `a` with one subject and guard evaluation, tag miss selecting `b` without evaluating the guard, and an ambiguous X guard producing matching-element preservation plus Table 7-1 defaults; the prior `issue3894_fixed_result` control now checks the supported array result instead of expecting a `sorry`; baseline failed the new reproducer with `sorry: a conditional with an expression match subject and a fixed unpacked array result is not yet supported.`; after the fix focused legacy 8/8 and JSON 10/10 pass including #3894, #3478, and `sv_conditional_unpacked_array` neighbors; `ivl_target.h` unchanged; Fast Linux run `52015425260` job `160827248547` green on fix commit |
 
+| 18 | #4643 | 1d991e4f1 | Restore default assertion control task mask | verified; restored #2873/#863 golds and updated issue863 unique-if/unique-case warning lines for IEEE default `$assertoff` suppression; focused legacy 32/32 and JSON 36/36 pass including assert-control neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 19 | #4644 | ae23b47ac | Do not wake parked triggered waiters on expiration | verified; removed parked-trigger release calls, restored expiration golds, and updated issue3688 semantics/no-hang regression; focused legacy 32/32 and JSON 36/36 pass including named-event/#3688 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 20 | #4645 | 1e917bb4f | Gate nexttime repetition and clone disable for final failure | verified; nexttime repetition gate and cloned disable guard fixed; focused legacy 32/32 and JSON 36/36 pass including #3793 nexttime neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 21 | #4646 | 4af147410 | Suppress duplicate coverage callbacks and guard finish publication | verified; until-branch coverage success, explicit-coverage duplicate suppression, and optional finish disable guard fixed; issue3975 and issue4086 focused regressions pass; focused legacy 32/32 and JSON 36/36 pass; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 22 | #4647 | b76830e0f | Handle checker live selects, formal widths, deferred indexed selects, and local methods | verified; checker live select, width forwarding formal types, deferred indexed selects, and local method access fixed; focused checker/#4047/#4050 legacy 32/32 and JSON 36/36 pass; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 23 | #4648 | 769be3c39 | Allow VPI instance arrays with rank above 64 | verified; removed rank upper bound in VPI instance array finish validation; focused VPI/instance-array neighbors pass in legacy 32/32 and JSON 36/36; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 24 | #4649 | 9758aadf2 | Complete embedded covergroup block event sampling | verified; class method/embedded covergroup block-event sampling completed, with #4650 and #4651 in the same block-event root-cause commit; issue4086 expectation updated for overridden base handle coverage 100.0; focused legacy 32/32 and JSON 36/36 pass; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 25 | #4650 | 9758aadf2 | Complete embedded covergroup block event sampling | verified; receiver-qualified class method block events fixed as part of the same block-event root-cause commit with #4649/#4651; focused legacy 32/32 and JSON 36/36 pass including #4086/#4087/#625 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 26 | #4651 | 9758aadf2 | Complete embedded covergroup block event sampling | verified; embedded receiver-property covergroup sampling fixed as part of the same block-event root-cause commit with #4649/#4650; focused legacy 32/32 and JSON 36/36 pass including #4086/#4087 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 27 | #4652 | 6e43d4490 | Validate always and s_always range bounds | verified; always/s_always range validation rejects negative and reversed bounds at parse time; focused #3005/#3793 legacy 32/32 and JSON 36/36 pass; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 28 | #4653 | e17dc3dd5 | Abort liveness on disable pulse and booleanize wide negated operands | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4653_assert_control_wide` covers disable-iff pulse aborting liveness and wide `not()`/eventually operands; focused legacy 40/40 and JSON 48/48 pass including #2873/#3793/#4086 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 29 | #4654 | 73934e52d (with b75195e75) | Honor s_eventually lower bounds for composite operands and resume finish failures | verified; new paired -g2017/-g2023 legacy and JSON regression `issue4654_eventually_lower_bound` covers composite lower bound; nested implication, literal opposite, and parameter lower bound reproductions also checked; finish-time Reactive failure actions resumed; focused legacy 40/40 and JSON 48/48 pass including #3688/#3793 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+| 30 | #4655 | a4d31b59c (with bb6ae1884) | Do not let ##0 concatenation match an empty sequence | verified; new paired -g2017/-g2023 legacy and JSON regressions `issue4655_seq_empty_concat` and `issue4655_seq_delayed_empty_concat` cover empty branch rejection and delayed empty-suffix endpoint; corrected `issue3852_sequence_comb_concat_range` t4 clock; overridable composite delay range emits existing sorry diagnostic; focused legacy 40/40 and JSON 48/48 pass including #3852/#3200 neighbors; `ivl_target.h` unchanged; Fast Linux run `52030172506` job `160874461154` green on tip commit `6e43d4490` |
+
 ## Skipped
 
 None yet.
@@ -60,4 +74,16 @@ Fixes #3852
 Fixes #3853
 Fixes #3854
 Fixes #3895
-
+Fixes #4643
+Fixes #4644
+Fixes #4645
+Fixes #4646
+Fixes #4647
+Fixes #4648
+Fixes #4649
+Fixes #4650
+Fixes #4651
+Fixes #4652
+Fixes #4653
+Fixes #4654
+Fixes #4655
