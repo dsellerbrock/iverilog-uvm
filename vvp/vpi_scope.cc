@@ -6653,11 +6653,12 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    switch (reason) {
 		case vpipAssertReportCoverageSuccess:
+		  coverage_explicit_ = true;
 		  coverage_success();
 		  return;
 		case cbAssertionSuccess:
 		case cbAssertionVacuousSuccess:
-		  coverage_success();
+		  if (!coverage_explicit_) coverage_success();
 		  break;
 		case vpipAssertReportDispatchSuccess:
 		  reason = cbAssertionSuccess;
@@ -6867,6 +6868,7 @@ class __vpiAssertion : public __vpiHandle {
       int failures_ = 0;
       bool coverage_enabled_ = true;
       bool coverage_hit_ = false;
+      bool coverage_explicit_ = false;
       int latency_;                    // M12-2: fixed tick latency, or -1
       bool fail_full_latency_;         // M12-1: failures run full latency
       int assertion_type_ = vpiAssert;

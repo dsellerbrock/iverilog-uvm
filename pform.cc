@@ -22359,8 +22359,18 @@ static Statement* sva_cohort_stmt_(const struct vlltype&loc, unsigned inst,
 }
 
 static void sva_finish_publisher_(const struct vlltype&loc, unsigned inst,
-				  perm_string kill, Statement*publish)
+				  perm_string kill, Statement*publish,
+				  PExpr*disable = nullptr)
 {
+      if (disable) {
+	    PExpr*level = sva_clone_expr_(disable);
+	    if (level) {
+		  PExpr*enabled = new PEBComp('N',
+			sva_booleanize_(loc, level), sva_bit_(loc, 1));
+		  FILE_NAME(enabled, loc);
+		  publish = sva_if_(loc, enabled, publish, nullptr);
+	    }
+      }
       Statement*guarded = sva_if_(loc,
 	    sva_kill_generation_current_(loc, inst, kill), publish, nullptr);
       PProcess*fp = pform_make_behavior(IVL_PR_FINAL, guarded, nullptr);
@@ -29014,15 +29024,17 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	    PExpr*success = sva_id_(loc, r_q);
 	    if (with)
 		  success = sva_logic_(loc, 'a', sva_id_(loc, r_p), success);
-	    body.push_back(sva_if_(loc, success, publish(SVA_CB_SUCCESS, pass_req),
+	        body.push_back(sva_if_(loc, success,
+		  sva_block_(loc, {sva_coverage_success_(loc, inst),
+			  publish(SVA_CB_SUCCESS, pass_req)}),
 		  sva_if_(loc, sva_not_(loc, sva_id_(loc, r_p)),
 			  publish(SVA_CB_FAILURE, fail_req), nullptr)));
 
 	      /* A surviving Boolean weak-until attempt already evaluated p
 		 nonvacuously. Exhausting the trace succeeds (16.12.15, 16.14.8). */
-	    sva_finish_publisher_(loc, inst, r_kill, strong
+    sva_finish_publisher_(loc, inst, r_kill, strong
 		  ? publish(SVA_CB_FAILURE, fail_req)
-		  : publish(SVA_CB_SUCCESS, pass_req));
+		  : publish(SVA_CB_SUCCESS, pass_req), disable);
 
 	    Statement*action = fail_stmt;
 	    if (!action) {
