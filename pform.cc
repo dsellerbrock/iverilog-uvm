@@ -30243,6 +30243,10 @@ static bool sva_materialize_actuals_(const struct vlltype&loc,
 
 static sva_stree_t* sva_prop_take_tree_(const struct vlltype&loc, sva_property_t*p);
 static bool sva_prop_is_property_shaped_(const sva_property_t*p);
+static bool sva_chain_fixed_len_(const std::vector<sva_seq_step_t>&seq,
+				 long&len);
+static bool sva_chain_plain_fixed_(const std::vector<sva_seq_step_t>&seq,
+				   long&len);
 
 /* A property operator over full properties (and/or, if-else, an abort)
    as an implication consequent (A.2.10): build the per-attempt
@@ -30585,6 +30589,21 @@ sva_property_t* pform_sva_comb_antecedent_sorry(
 					std::vector<sva_seq_step_t>*conseq,
 					bool strong_eventually)
 {
+      if (!strong_eventually && ante && !ante->tree && ante->seq
+	  && ante->op_type == 0 && !ante->clk_evt && !ante->seq_clk_evt
+	  && !ante->mc_prefix && (!ante->antecedent || ante->antecedent->empty())
+	  && !ante->ante_tree && !ante->pa && !ante->pb
+	  && !ante->disable_iff_expr && !sva_prop_is_property_shaped_(ante)
+	  && !sva_seq_names_property_(ante)) {
+	    long len = 0;
+	    if (sva_chain_plain_fixed_(*ante->seq, len)) {
+		  std::vector<sva_seq_step_t>*chain = ante->seq;
+		  ante->seq = nullptr;
+		  pform_sva_destroy_property(ante);
+		  return pform_sva_paren_conseq(loc, op_type, chain,
+						pform_sva_leaf_prop(conseq));
+	    }
+      }
       sva_stree_t*at = sva_prop_take_tree_(loc, ante);
       sva_stree_t*ct = sva_chain_take_tree_(conseq);
       if (!at || !ct) {
@@ -30627,7 +30646,10 @@ sva_property_t* pform_sva_tree_implication(
 					sva_property_t*ante,
 					sva_property_t*conseq)
 {
-      if (conseq && (conseq->pa || conseq->grouped_clock)) {
+      if (conseq && (conseq->pa || conseq->grouped_clock
+		  || conseq->clk_evt || conseq->seq_clk_evt
+		  || conseq->mc_prefix
+		  || (conseq->mc_more && !conseq->mc_more->empty()))) {
 	    if (sva_prop_is_property_shaped_(ante)) {
 		  cerr << loc << ": error: an implication antecedent shall be a "
 		       << "sequence (IEEE 1800-2023 16.12.7)." << endl;
@@ -30638,9 +30660,16 @@ sva_property_t* pform_sva_tree_implication(
 	    }
 	    return sva_composite_impl_(op_type, ante, conseq);
       }
+      PEventStatement*ante_clk = ante ? ante->clk_evt : nullptr;
+      bool ante_grouped = ante ? ante->grouped_clock : false;
+      if (ante) {
+	    ante->clk_evt = nullptr;
+	    ante->grouped_clock = false;
+      }
       sva_stree_t*at = sva_prop_take_tree_(loc, ante);
       sva_stree_t*ct = sva_prop_take_tree_(loc, conseq);
       if (!at || !ct) {
+	    delete ante_clk;
 	    sva_tree_delete_(at, true);
 	    sva_tree_delete_(ct, true);
 	    return nullptr;
@@ -30650,7 +30679,41 @@ sva_property_t* pform_sva_tree_implication(
       p->ante_tree = at;
       p->tree = ct;
       p->op_type = op_type;
+      p->clk_evt = ante_clk;
+      p->grouped_clock = ante_grouped;
       return p;
+}
+
+/* A throughout antecedent that resolves to a plain fixed chain keeps the
+   legacy flat implication route (including its clock-aware consequent
+   handling); composite and clocked throughout operands use the tree
+   implication builder. */
+sva_property_t* pform_sva_throughout_implication(
+					const struct vlltype&loc, int op_type,
+					sva_property_t*ante,
+					sva_property_t*conseq)
+{
+      if (!ante || !conseq) {
+	    pform_sva_destroy_property(ante);
+	    pform_sva_destroy_property(conseq);
+	    return nullptr;
+      }
+      if (!ante->tree && ante->seq && ante->op_type == 0
+	  && !ante->clk_evt && !ante->seq_clk_evt && !ante->mc_prefix
+	  && (!ante->antecedent || ante->antecedent->empty())
+	  && !ante->ante_tree && !ante->pa && !ante->pb
+	  && !ante->disable_iff_expr
+	  && !sva_prop_is_property_shaped_(ante)
+	  && !sva_seq_names_property_(ante)) {
+	    long len = 0;
+	    if (sva_chain_plain_fixed_(*ante->seq, len)) {
+		  std::vector<sva_seq_step_t>*chain = ante->seq;
+		  ante->seq = nullptr;
+		  pform_sva_destroy_property(ante);
+		  return pform_sva_paren_conseq(loc, op_type, chain, conseq);
+	    }
+      }
+      return pform_sva_tree_implication(loc, op_type, ante, conseq);
 }
 
 /* A combinator antecedent with two or more clock-flow boundaries is kept
@@ -30661,10 +30724,59 @@ sva_property_t* pform_sva_multiclock_comb_antecedent(
 					std::vector<sva_seq_step_t>*conseq,
 					std::vector<sva_mc_seg_t>*tail)
 {
-	(void)loc;
+	if (!ante || !clk || !conseq) {
+	      pform_sva_destroy_property(ante);
+	      delete clk;
+	      pform_sva_destroy_sequence(conseq);
+	      pform_sva_destroy_mc_segments(tail);
+	      return nullptr;
+	}
+	if (tail && tail->empty()) {
+	      delete tail;
+	      tail = nullptr;
+	}
+	/* A leaf antecedent is already a linear fixed-or-tree chain; hand it to
+	   the established multiclock request/ack transport as the flat
+	   antecedent. Transfer any wrapper clock before unwrapping. */
+	if ((ante->tree && ante->tree->kind == sva_stree_t::LEAF
+	     && ante->tree->chain && !ante->tree->a && !ante->tree->b)
+	    || (!ante->tree && ante->seq)) {
+	      std::vector<sva_seq_step_t>*chain = nullptr;
+	      if (ante->tree) {
+		chain = ante->tree->chain;
+		ante->tree->chain = nullptr;
+		sva_tree_delete_(ante->tree, true);
+		ante->tree = nullptr;
+	      } else {
+		chain = ante->seq;
+		ante->seq = nullptr;
+	      }
+	      PEventStatement*ante_clk = ante->clk_evt;
+	      bool ante_grouped = ante->grouped_clock;
+	      ante->clk_evt = nullptr;
+	      pform_sva_destroy_property(ante);
+	      sva_property_t*p = new sva_property_t;
+	      p->antecedent = chain;
+	      p->clk_evt = ante_clk;
+	      p->grouped_clock = ante_grouped;
+	      p->seq_clk_evt = clk;
+	      p->seq = conseq;
+	      p->mc_boundary = (op_type == 1) ? 0 : 1;
+	      p->mc_more = tail;
+	      p->op_type = op_type;
+	      return p;
+	}
+	/* A branched tree antecedent with one separately clocked consequent uses
+	   the existing composite implication plus clock-switch route. */
+	if (tail == nullptr && ante->tree) {
+	      sva_property_t*sw = new sva_property_t;
+	      sw->op_type = 27;
+	      sw->pa = pform_sva_leaf_prop(conseq);
+	      sw->seq_clk_evt = clk;
+	      return pform_sva_tree_implication(loc, op_type, ante, sw);
+	}
 	sva_stree_t*at = sva_prop_take_tree_(loc, ante);
-	if (!at || !clk || !conseq || !tail || tail->empty()) {
-	      sva_tree_delete_(at, true);
+	if (!at) {
 	      delete clk;
 	      pform_sva_destroy_sequence(conseq);
 	      pform_sva_destroy_mc_segments(tail);
@@ -30805,6 +30917,16 @@ sva_property_t* pform_sva_comb_consequent_sorry(
 {
       if (conseq && (conseq->pa || conseq->grouped_clock))
 	    return sva_composite_impl_(op_type, sva_seq_prop_(ante), conseq);
+      if (conseq && !conseq->tree && conseq->seq && conseq->op_type == 0
+	  && !conseq->clk_evt && !conseq->seq_clk_evt && !conseq->mc_prefix
+	  && (!conseq->mc_more || conseq->mc_more->empty())
+	  && (!conseq->antecedent || conseq->antecedent->empty())
+	  && !conseq->ante_tree && !conseq->disable_iff_expr) {
+	    long len = 0;
+	    if (sva_chain_fixed_len_(*conseq->seq, len)
+		&& !sva_chain_has_match_calls_(conseq->seq))
+		  return pform_sva_paren_conseq(loc, op_type, ante, conseq);
+      }
       sva_stree_t*at = sva_chain_take_tree_(ante);
       sva_stree_t*ct = sva_prop_take_tree_(loc, conseq);
       if (!at || !ct) {
@@ -31778,6 +31900,32 @@ static bool sva_chain_fixed_len_(const std::vector<sva_seq_step_t>&seq,
 		  len = st.delay_lo + 1;
 	    else if (st.delay_lo > 0)
 		  len += st.delay_lo;
+      }
+      return true;
+}
+
+/* True only for a plain fixed chain that the legacy throughout rewrite can
+   consume without losing leading-wait, match-item, repetition, or
+   first_match metadata. */
+static bool sva_chain_plain_fixed_(const std::vector<sva_seq_step_t>&seq,
+				   long&len)
+{
+      if (!sva_chain_fixed_len_(seq, len)) return false;
+      if (sva_chain_has_match_calls_(&seq)) return false;
+      for (size_t j = 0 ; j < seq.size() ; j += 1) {
+	    const sva_seq_step_t&st = seq[j];
+	    if (st.fm || st.rep_tail != 0 || st.rep_kind != 0
+		|| st.grouped_repeat || st.group_repeat_start
+		|| st.group_repeat_end || st.group_repeat_lo != 0
+		|| st.group_repeat_hi != 0
+		|| (!st.group_repeat_opens.empty())
+		|| (!st.group_repeat_closes.empty())
+		|| (!st.group_repeat_members.empty())
+		|| st.rep_bound_overridable || st.rep_lo_expr || st.rep_hi_expr
+		|| st.delay_lo_expr || st.delay_hi_expr
+		|| !st.delay_genvar.nil() || !st.items.empty())
+		  return false;
+	    if (j == 0 && st.delay_lo != 0) return false;
       }
       return true;
 }
@@ -32916,9 +33064,10 @@ static sva_property_t* sva_make_throughout_tree_(PExpr*guard,
    AND-ed onto every tick edge, including the pure-delay window ticks),
    with the legacy sorry deferred to lowering when IVL_SVA_NFA is off.
    Consumes guard and seq. */
-sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
-					 PExpr*guard,
-					 std::vector<sva_seq_step_t>*seq)
+static sva_property_t* sva_seq_throughout_chain_(const struct vlltype&loc,
+						 PExpr*guard,
+						 std::vector<sva_seq_step_t>*seq,
+						 PEventStatement*wrapper_clk)
 {
       if (!guard || !seq || seq->empty()) {
 	    delete guard;
@@ -32927,6 +33076,7 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 			delete (*seq)[k].expr;
 		  delete seq;
 	    }
+	    delete wrapper_clk;
 	    return nullptr;
       }
 
@@ -32935,7 +33085,7 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 	 tree: the central validator will emit the single targeted unsupported
 	 diagnostic before either engine can consume it. */
       if (sva_chain_has_match_calls_(seq))
-	    return sva_make_throughout_tree_(guard, seq);
+	    return sva_make_throughout_tree_(guard, seq, wrapper_clk);
 
       /* A named sequence is one sequence_expr operand here, not a design
 	 signal. Expand a plain declaration to a cloned chain, or a clocked /
@@ -32965,6 +33115,7 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 				   << endl;
 			      error_count += 1;
 			      delete guard;
+			      delete wrapper_clk;
 			      pform_sva_destroy_sequence(seq);
 			      return nullptr;
 			}
@@ -32984,6 +33135,7 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 					 << endl;
 				    error_count += 1;
 				    delete guard;
+				    delete wrapper_clk;
 				    pform_sva_destroy_sequence(seq);
 				    return nullptr;
 			      }
@@ -32996,6 +33148,7 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 					 << "assertion is dropped." << endl;
 				    error_count += 1;
 				    delete guard;
+				    delete wrapper_clk;
 				    pform_sva_destroy_sequence(seq);
 				    return nullptr;
 			      }
@@ -33020,10 +33173,16 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 					 << endl;
 				    error_count += 1;
 				    delete guard;
+				    delete wrapper_clk;
 				    pform_sva_destroy_sequence(seq);
 				    return nullptr;
 			      }
 			      pform_sva_destroy_sequence(seq);
+      if (body_clk)
+	    delete wrapper_clk;
+      else
+	    body_clk = wrapper_clk;
+      wrapper_clk = nullptr;
 			      if (body_tree) {
 				    sva_stree_t*t = new sva_stree_t;
 				    t->kind = sva_stree_t::SEQ_THROUGHOUT;
@@ -33043,8 +33202,8 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 							      body_clk);
 			      /* A property-shaped declaration without a tree can still
 				 carry its leading clock. Preserve it on the result below. */
-			      			long len = 0;
-			if (sva_chain_fixed_len_(*seq, len)) {
+			      long len = 0;
+			if (sva_chain_plain_fixed_(*seq, len)) {
 			      std::string graph = sva_throughout_source_graph_(guard, *seq);
 			      std::vector<sva_seq_step_t>*tr =
 				    pform_sva_throughout(loc, guard, seq);
@@ -33076,9 +33235,9 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 	}
       }
       if (sva_chain_has_match_calls_(seq))
-	    return sva_make_throughout_tree_(guard, seq);
+	    return sva_make_throughout_tree_(guard, seq, wrapper_clk);
       long len = 0;
-      if (sva_chain_fixed_len_(*seq, len)) {
+      if (sva_chain_plain_fixed_(*seq, len)) {
 	    std::string graph = sva_throughout_source_graph_(guard, *seq);
 	    std::vector<sva_seq_step_t>*tr = pform_sva_throughout(loc, guard, seq);
 	    if (!tr) return nullptr;
@@ -33089,6 +33248,8 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
 	    sva_property_t*p = new sva_property_t;
 	    p->seq = tr;
 	    p->op_type = 0;
+	    p->clk_evt = wrapper_clk;
+	    wrapper_clk = nullptr;
 	    return p;
       }
       sva_stree_t*la = new sva_stree_t;
@@ -33101,8 +33262,64 @@ sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
       p->tree = t;
       p->tree_sorry = 3;
       p->op_type = 0;
+      p->clk_evt = wrapper_clk;
+      wrapper_clk = nullptr;
       return p;
 }
+
+/* `throughout` takes a sequence expression operand. Wrap a composite or
+   clocked sequence in SEQ_THROUGHOUT, while a plain chain keeps the
+   established named-sequence resolution and fixed-length lowering. */
+sva_property_t* pform_sva_seq_throughout(const struct vlltype&loc,
+					 PExpr*guard, sva_property_t*seqp)
+{
+      if (!guard || !seqp) {
+	    delete guard;
+	    if (seqp) pform_sva_destroy_property(seqp);
+	    return nullptr;
+      }
+      if (sva_prop_is_property_shaped_(seqp)
+	  || sva_leaf_names_property_(seqp) || sva_seq_names_property_(seqp)) {
+	    cerr << loc << ": error: throughout requires a sequence operand "
+		 << "(IEEE 1800-2017/2023 16.9.9)." << endl;
+	    error_count += 1;
+	    delete guard;
+	    pform_sva_destroy_property(seqp);
+	    return nullptr;
+      }
+      PEventStatement*wrapper_clk = seqp->clk_evt;
+      seqp->clk_evt = nullptr;
+      if (seqp->tree && seqp->tree->kind == sva_stree_t::LEAF
+	  && seqp->tree->chain && !seqp->tree->a && !seqp->tree->b) {
+	    std::vector<sva_seq_step_t>*seq = seqp->tree->chain;
+	    seqp->tree->chain = nullptr;
+	    sva_tree_delete_(seqp->tree, true);
+	    seqp->tree = nullptr;
+	    pform_sva_destroy_property(seqp);
+	    return sva_seq_throughout_chain_(loc, guard, seq, wrapper_clk);
+      }
+      if (seqp->tree) {
+	    sva_stree_t*tree = seqp->tree;
+	    seqp->tree = nullptr;
+	    int tree_sorry = seqp->tree_sorry ? seqp->tree_sorry : 3;
+	    pform_sva_destroy_property(seqp);
+	    sva_stree_t*t = new sva_stree_t;
+	    t->kind = sva_stree_t::SEQ_THROUGHOUT;
+	    t->a = tree;
+	    t->gexpr = guard;
+	    sva_property_t*p = new sva_property_t;
+	    p->tree = t;
+	    p->tree_sorry = tree_sorry;
+	    p->op_type = 0;
+	    p->clk_evt = wrapper_clk;
+	    return p;
+      }
+      std::vector<sva_seq_step_t>*seq = seqp->seq;
+      seqp->seq = nullptr;
+      pform_sva_destroy_property(seqp);
+      return sva_seq_throughout_chain_(loc, guard, seq, wrapper_clk);
+}
+
 
 /* M9-NFA LV-2: does an expression read any local variable (a bare
    single-name identifier in the set)? Such guards cannot be captured

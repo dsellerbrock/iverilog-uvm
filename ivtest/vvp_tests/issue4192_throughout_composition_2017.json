@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4192_throughout_composition.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4192_throughout_composition"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

@@ -3619,6 +3619,8 @@ static Module::port_t *module_declare_explicit_port(
   sva_property_sequence_operator
 %type <sva_prop> sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
   sva_grouped_seq_concat sva_seq_prefix_comb
+  sva_throughout_has_op sva_throughout_rhs sva_intersect_atom
+  sva_intersect_has_op sva_and_operand
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
@@ -8987,6 +8989,17 @@ sequence_declaration /* IEEE 1800-2017/2023 16.8 */
 	pform_sva_declare_sequence_spec(@2, $2, $4);
 	delete[] $2;
       }
+  /* A throughout expression wraps a composite sequence in a tree, so keep
+     the property-shaped declaration representation. */
+  | K_sequence IDENTIFIER ';' sva_throughout_has_op ';' K_endsequence
+      { pform_sva_declare_sequence_spec(@2, $2, $4);
+	delete[] $2;
+      }
+  | K_sequence IDENTIFIER ';' sva_throughout_has_op ';' K_endsequence ':' IDENTIFIER
+      { check_end_label(@8, "sequence", $2, $8);
+	pform_sva_declare_sequence_spec(@2, $2, $4);
+	delete[] $2;
+      }
   | K_sequence IDENTIFIER ';' sva_grouped_seq_concat ';'
       K_endsequence sva_sequence_end_label_opt
       { check_end_label(@7, "sequence", $2, $7);
@@ -10881,14 +10894,10 @@ sva_property_sequence
       { $$ = $1; }
   | sva_seq_prefix_comb
       { $$ = $1; }
-  /* IEEE 1800-2017 16.9.9: `guard throughout seq` â€” guard must hold at
-     every cycle of the sequence. Fixed-length seq keeps the legacy
-     source-level lowering; a variable-length seq (##[m:n]/##[m:$]/
-     [*m:n]) builds a SEQ_THROUGHOUT tree for the automaton engine. */
-  | expression K_throughout sva_seq_expr
-      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
-  | sva_dist_expr K_throughout sva_seq_expr
-      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  /* IEEE 1800-2017/2023 16.9.9: throughout is a right-associative
+     sequence tier below ## and above intersect/and/or. */
+  | sva_throughout_has_op %prec sva_seq_comb_done
+      { $$ = $1; }
   | '(' sva_property_sequence ')'
       { $$ = $2; }
   ;
@@ -11061,6 +11070,24 @@ sva_property_sequence_operator
       { $$ = pform_sva_tree_implication(@2, 1, $1, $3); }
   | sva_grouped_seq_comb K_PIPE_IMPL_NOV sva_grouped_seq_comb
       { $$ = pform_sva_tree_implication(@2, 2, $1, $3); }
+  /* 16.9.9 throughout sequence trees as implication antecedents and
+     followed-by operands. Keep the clock-aware multiclock route and let
+     the tree-implication builder consume the antecedent sequence tree. */
+  | sva_throughout_has_op K_PIPE_IMPL_OV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 1, $1, $3); }
+  | sva_throughout_has_op K_PIPE_IMPL_NOV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 2, $1, $3); }
+  | sva_throughout_has_op K_PIPE_IMPL_OV event_control sva_seq_expr sva_mc_tail_opt
+      { $$ = pform_sva_multiclock_comb_antecedent(
+		@2, 1, $1, $3, $4, $5); }
+  | sva_throughout_has_op K_PIPE_IMPL_NOV event_control sva_seq_expr sva_mc_tail_opt
+      { $$ = pform_sva_multiclock_comb_antecedent(
+		@2, 2, $1, $3, $4, $5); }
+  | sva_throughout_has_op K_FOLLOWED_BY_OV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 1, $1, $3); }
+  | sva_throughout_has_op K_FOLLOWED_BY_NOV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 2, $1, $3); }
+
   /* IEEE 1800-2017 16.12.10: the existing Boolean-only until lowering. */
   | sva_seq_expr K_until sva_seq_expr
       { $$ = pform_sva_binprop(@2, 4, $1, $3); }
@@ -11246,19 +11273,52 @@ sva_grouped_seq_comb
       { $$ = $2; }
   ;
 
-sva_and_has_op
-  : sva_comb_atom K_and sva_comb_atom
-      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
-  | sva_comb_atom K_intersect sva_comb_atom
+sva_throughout_rhs
+  : sva_comb_atom
+      { $$ = $1; }
+  | sva_throughout_has_op
+      { $$ = $1; }
+  ;
+
+sva_throughout_has_op
+  : sva_bool_atom K_throughout sva_throughout_rhs
+      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  | sva_dist_expr K_throughout sva_throughout_rhs
+      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  | '(' sva_throughout_has_op ')'
+      { $$ = $2; }
+  ;
+
+sva_intersect_atom
+  : sva_comb_atom
+      { $$ = $1; }
+  | sva_throughout_has_op
+      { $$ = $1; }
+  ;
+
+sva_intersect_has_op
+  : sva_intersect_atom K_intersect sva_intersect_atom
       { $$ = pform_sva_tree_intersect(@2, $1, $3); }
-  | sva_and_has_op K_and sva_comb_atom
-      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
-  | sva_and_has_op K_intersect sva_comb_atom
+  | sva_intersect_has_op K_intersect sva_intersect_atom
       { $$ = pform_sva_tree_intersect(@2, $1, $3); }
   ;
 
+sva_and_operand
+  : sva_intersect_atom
+      { $$ = $1; }
+  | sva_intersect_has_op
+      { $$ = $1; }
+  ;
+
+sva_and_has_op
+  : sva_and_operand K_and sva_and_operand
+      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
+  | sva_and_has_op K_and sva_and_operand
+      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
+  ;
+
 sva_or_operand
-  : sva_comb_atom
+  : sva_and_operand
       { $$ = $1; }
   | sva_and_has_op
       { $$ = $1; }
@@ -11272,7 +11332,9 @@ sva_or_has_op
   ;
 
 sva_seq_comb
-  : sva_and_has_op
+  : sva_intersect_has_op
+      { $$ = $1; }
+  | sva_and_has_op
       { $$ = $1; }
   | sva_or_has_op
       { $$ = $1; }

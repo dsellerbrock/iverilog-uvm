@@ -751,7 +751,7 @@ pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
    seq. */
 extern sva_property_t*
 pform_sva_seq_throughout(const struct vlltype&loc, PExpr*guard,
-			 std::vector<sva_seq_step_t>*seq);
+			 sva_property_t*seq);
 
 /* M9C temporal property operators (IEEE 1800-2017 16.12.10 `until` /
    `until_with` / `s_until` / `s_until_with`, 16.9.6 `within`). These do
@@ -797,6 +797,9 @@ pform_sva_comb_consequent_sorry(const struct vlltype&loc, int op_type,
 				sva_property_t*conseq);
 extern sva_property_t*
 pform_sva_tree_implication(const struct vlltype&loc, int op_type,
+			   sva_property_t*ante, sva_property_t*conseq);
+extern sva_property_t*
+pform_sva_throughout_implication(const struct vlltype&loc, int op_type,
 			   sva_property_t*ante, sva_property_t*conseq);
 extern sva_property_t*
 pform_sva_multiclock_comb_antecedent(
