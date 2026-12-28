@@ -40,6 +40,17 @@ static const unsigned VVP_RANDC_PERMUTATION_ROUNDS = 8;
 struct covgrp_dyn_state_t {
       const class_type::cov_dyn_bin_t*meta = 0;
       std::vector<std::pair<uint64_t,uint64_t>> ranges;
+      struct wildcard_seg_t {
+	    uint64_t value = 0;
+	    uint64_t mask = 0;
+	    unsigned __int128 count = 0;
+	    unsigned __int128 prefix = 0;
+      };
+      std::vector<wildcard_seg_t> wildcard;
+	// Numeric ignore/illegal ranges carved from this fixed family. Kept
+	// separately from live bin indexes so a selector over a partly carved
+	// bin does not select a removed value.
+      std::vector<std::pair<uint64_t,uint64_t>> carved_values;
       struct auto_bin_t {
 	    uint64_t low = 0;
 	    uint64_t high = 0;

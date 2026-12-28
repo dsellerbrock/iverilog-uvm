@@ -3281,6 +3281,30 @@ void compile_class_covgrp_dyn_bin(uint64_t cp_idx, uint64_t item_idx,
 	       if (!value_type_bad) value_width = (unsigned)parsed;
 	 }
 	 bool bad_auto_bin_size = false;
+	 if (kind & 8u) {
+	       bool ok = value_type && value_width > 0 && value_width <= 64
+		     && (kind & 7) == 0 && array_size != 0
+		     && !(kind & (class_type::COV_DYN_KEEP
+				  | class_type::COV_DYN_FILTER
+				  | class_type::COV_DYN_AUTO_BINS));
+	       covgrp_ir_atom_t lo_atom, hi_atom;
+	       if (ok) {
+		     ok = lo_ir && hi_ir
+			   && covgrp_ir_parse_atom_(lo_ir, lo_atom)
+			   && covgrp_ir_parse_atom_(hi_ir, hi_atom)
+			   && lo_atom.kind == COVGRP_IR_ATOM_CONSTANT
+			   && hi_atom.kind == COVGRP_IR_ATOM_CONSTANT
+			   && lo_atom.width == value_width
+			   && hi_atom.width == value_width;
+		     if (ok) {
+			   uint64_t full = value_width == 64 ? UINT64_MAX
+				 : (UINT64_C(1) << value_width) - 1;
+			   ok = (lo_atom.first & ~hi_atom.first & full) == 0
+				 && (hi_atom.first & ~full) == 0;
+		     }
+	       }
+	       bad_type = bad_type || !ok;
+	 }
 	 if (kind & class_type::COV_DYN_AUTO_BINS) {
 	       if ((kind & 7) != 0 || array_size == 0
 		   || array_size - 1 >= compile_class->property_count()) {

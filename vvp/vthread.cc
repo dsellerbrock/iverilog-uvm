@@ -9075,6 +9075,208 @@ static std::vector<std::pair<uint64_t,uint64_t>> covgrp_dyn_carve_set_(
       return carved;
 }
 
+static uint64_t covgrp_wc_fullmask_(unsigned width)
+{
+      return width >= 64 ? UINT64_MAX : (UINT64_C(1) << width) - 1;
+}
+
+/* Find the smallest pattern-matching value >= bound (want_min) or the
+ * largest <= bound. The digit DP is linear in the coverpoint width. */
+static bool covgrp_wc_extreme_(uint64_t value, uint64_t mask, unsigned width,
+			       uint64_t bound, bool want_min, uint64_t&out)
+{
+      std::function<bool(int,bool,uint64_t&)> visit =
+	[&](int bit, bool tight, uint64_t&res) -> bool {
+	      if (bit < 0) { res = 0; return true; }
+	      unsigned want = (unsigned)((bound >> bit) & 1);
+	      unsigned first = (mask & (UINT64_C(1) << bit))
+		    ? (unsigned)((value >> bit) & 1) : 0;
+	      unsigned last = (mask & (UINT64_C(1) << bit)) ? first : 1;
+	      if (want_min) {
+		    for (unsigned digit = first; digit <= last; digit += 1) {
+			  if (tight && digit < want) continue;
+			  uint64_t sub = 0;
+			  if (!visit(bit - 1, tight && digit == want, sub))
+				continue;
+			  res = sub | ((uint64_t)digit << bit);
+			  return true;
+		    }
+	      } else {
+		    for (int digit = (int)last; digit >= (int)first; digit -= 1) {
+			  if (tight && (unsigned)digit > want) continue;
+			  uint64_t sub = 0;
+			  if (!visit(bit - 1, tight && (unsigned)digit == want, sub))
+				continue;
+			  res = sub | ((uint64_t)digit << bit);
+			  return true;
+		    }
+	      }
+	      return false;
+	};
+      return visit((int)width - 1, true, out);
+}
+
+/* Compress the free bits of a wildcard match to its occurrence rank. */
+static uint64_t covgrp_wc_rank_(uint64_t value, uint64_t mask, unsigned width)
+{
+      uint64_t rank = 0;
+      unsigned pos = 0;
+      for (unsigned bit = 0; bit < width; bit += 1) {
+	    if (mask & (UINT64_C(1) << bit)) continue;
+	    if (value & (UINT64_C(1) << bit)) rank |= UINT64_C(1) << pos;
+	    pos += 1;
+      }
+      return rank;
+}
+
+static void covgrp_wc_merge_rank_spans_(
+      std::vector<std::pair<uint64_t,uint64_t>>&spans)
+{
+      std::sort(spans.begin(), spans.end());
+      std::vector<std::pair<uint64_t,uint64_t>> merged;
+      for (const auto&span : spans) {
+	    if (!merged.empty()
+		&& (merged.back().second == UINT64_MAX
+		    || span.first <= merged.back().second + 1)) {
+		  if (span.second > merged.back().second)
+			merged.back().second = span.second;
+	    } else {
+		  merged.push_back(span);
+	    }
+      }
+      spans.swap(merged);
+}
+
+/* Project numeric ranges through one wildcard cube to occurrence-rank spans. */
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_wc_rank_spans_(
+      uint64_t value, uint64_t mask, unsigned width,
+      const std::vector<std::pair<uint64_t,uint64_t>>&ranges)
+{
+      const uint64_t full = covgrp_wc_fullmask_(width);
+      std::vector<std::pair<uint64_t,uint64_t>> spans;
+      for (const auto&range : ranges) {
+	    if (range.first > full) continue;
+	    uint64_t lo = range.first;
+	    uint64_t hi = range.second > full ? full : range.second;
+	    if (hi < lo) continue;
+	    uint64_t first = 0, last = 0;
+	    if (!covgrp_wc_extreme_(value, mask, width, lo, true, first)
+		|| !covgrp_wc_extreme_(value, mask, width, hi, false, last)
+		|| first > last)
+		  continue;
+	    spans.push_back(std::make_pair(
+		  covgrp_wc_rank_(first, mask, width),
+		  covgrp_wc_rank_(last, mask, width)));
+      }
+      covgrp_wc_merge_rank_spans_(spans);
+      return spans;
+}
+
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_subtract_ranges_(
+      const std::vector<std::pair<uint64_t,uint64_t>>&ranges,
+      const std::vector<std::pair<uint64_t,uint64_t>>&cuts)
+{
+      std::vector<std::pair<uint64_t,uint64_t>> kept = ranges;
+      for (const auto&cut : cuts) {
+	    std::vector<std::pair<uint64_t,uint64_t>> remaining;
+	    for (const auto&range : kept) {
+		  if (cut.second < range.first || cut.first > range.second) {
+			remaining.push_back(range);
+			continue;
+		  }
+		  if (cut.first > range.first)
+			remaining.push_back(std::make_pair(
+				    range.first, cut.first - 1));
+		  if (cut.second < range.second)
+			remaining.push_back(std::make_pair(
+				    cut.second + 1, range.second));
+	    }
+	    kept.swap(remaining);
+	    if (kept.empty()) break;
+      }
+      return kept;
+}
+
+/* The logical bin indexes of a fixed wildcard family whose surviving values
+ * intersect SELECT_RANGES. Carved values are removed first, so a selector
+ * over a partly carved bin does not select a removed value. */
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_wc_bin_intervals_(
+      const covgrp_dyn_state_t&state,
+      const std::vector<std::pair<uint64_t,uint64_t>>&select_ranges)
+{
+      std::vector<std::pair<uint64_t,uint64_t>> out;
+      if (!state.valid || !state.meta || state.wildcard.empty()) return out;
+      std::vector<std::pair<uint64_t,uint64_t>> ranges = select_ranges;
+      if (!state.carved_values.empty())
+	    ranges = covgrp_subtract_ranges_(ranges, state.carved_values);
+      if (ranges.empty()) return out;
+      typedef unsigned __int128 u128;
+      const uint64_t requested = state.array_size;
+      const u128 total = state.total;
+      const u128 nbins = requested == ~(uint64_t)0 ? 1
+	    : ((u128)requested < total ? (u128)requested : total);
+      if (nbins == 0) return out;
+      u128 q = requested == 0 ? 1 : total / requested;
+      if (q == 0) q = 1;
+      const u128 before_last = requested == ~(uint64_t)0 ? 0
+	    : q * (requested - 1);
+      auto bin_for = [&](u128 ordinal) -> uint64_t {
+	    if (requested == ~(uint64_t)0) return 0;
+	    if (requested == 0) return (uint64_t)ordinal;
+	    return ordinal < before_last ? (uint64_t)(ordinal / q)
+		  : requested - 1;
+      };
+      const unsigned width = state.meta->value_width;
+      for (const auto&seg : state.wildcard) {
+	    auto ranks = covgrp_wc_rank_spans_(seg.value, seg.mask, width, ranges);
+	    for (const auto&span : ranks) {
+		  u128 first = seg.prefix + (u128)span.first;
+		  u128 last = seg.prefix + (u128)span.second;
+		  if (first >= total) continue;
+		  if (last >= total) last = total - 1;
+		  uint64_t lo = bin_for(first);
+		  uint64_t hi = bin_for(last);
+		  if (hi >= (uint64_t)nbins) hi = (uint64_t)nbins - 1;
+		  if (lo <= hi) out.push_back(std::make_pair(lo, hi));
+	    }
+      }
+      std::sort(out.begin(), out.end());
+      std::vector<std::pair<uint64_t,uint64_t>> merged;
+      for (const auto&span : out) {
+	    if (!merged.empty()
+		&& (merged.back().second == UINT64_MAX
+		    || span.first <= merged.back().second + 1)) {
+		  if (span.second > merged.back().second)
+			merged.back().second = span.second;
+	    } else {
+		  merged.push_back(span);
+	    }
+      }
+      if (state.carved) {
+	    std::vector<std::pair<uint64_t,uint64_t>> live;
+	    for (const auto&span : merged) {
+		  for (const auto&keep : state.live) {
+			uint64_t lo = std::max(span.first, keep.first);
+			uint64_t hi = std::min(span.second, keep.second);
+			if (lo <= hi) live.push_back(std::make_pair(lo, hi));
+		  }
+	    }
+	    std::sort(live.begin(), live.end());
+	    merged.clear();
+	    for (const auto&span : live) {
+		  if (!merged.empty()
+		      && (merged.back().second == UINT64_MAX
+			  || span.first <= merged.back().second + 1)) {
+			if (span.second > merged.back().second)
+			      merged.back().second = span.second;
+		  } else {
+			merged.push_back(span);
+		  }
+	    }
+      }
+      return merged;
+}
+
 /* The bins of a fixed-size array (or a single bin, size ~0) that CARVED
  * leaves with a value. Values were distributed in order before carving,
  * so map the carved values to occurrence ordinals, then mark each bin
@@ -9091,17 +9293,44 @@ static void covgrp_dyn_fixed_carve_(covgrp_dyn_state_t&state,
       const u128 per = requested == ~(uint64_t)0 ? total
 	    : ((u128)requested >= total ? 1 : total / requested);
 
-      std::vector<std::pair<u128,u128>> dead;
-      u128 ordinal = 0;
-      for (const auto&range : state.ranges) {
-	    for (const auto&cut : carved) {
-		  uint64_t lo = std::max(range.first, cut.first);
-		  uint64_t hi = std::min(range.second, cut.second);
-		  if (lo <= hi)
-			dead.push_back(std::make_pair(ordinal + (lo - range.first),
-						      ordinal + (hi - range.first)));
+      if (!carved.empty()) {
+	    state.carved_values = carved;
+	    std::sort(state.carved_values.begin(), state.carved_values.end());
+	    std::vector<std::pair<uint64_t,uint64_t>> merged_cuts;
+	    for (const auto&cut : state.carved_values) {
+		  if (merged_cuts.empty()
+		      || (merged_cuts.back().second != UINT64_MAX
+			  && cut.first > merged_cuts.back().second + 1))
+			merged_cuts.push_back(cut);
+		  else if (cut.second > merged_cuts.back().second)
+			merged_cuts.back().second = cut.second;
 	    }
-	    ordinal += (u128)range.second - range.first + 1;
+	    state.carved_values.swap(merged_cuts);
+      }
+      std::vector<std::pair<u128,u128>> dead;
+      if (!state.wildcard.empty()) {
+	    const unsigned width = state.meta->value_width;
+	    for (const auto&seg : state.wildcard) {
+		  auto ranks = covgrp_wc_rank_spans_(seg.value, seg.mask, width,
+						    carved);
+		  for (const auto&span : ranks)
+			dead.push_back(std::make_pair(
+				    seg.prefix + (u128)span.first,
+				    seg.prefix + (u128)span.second));
+	    }
+      } else {
+	    u128 ordinal = 0;
+	    for (const auto&range : state.ranges) {
+		  for (const auto&cut : carved) {
+			uint64_t lo = std::max(range.first, cut.first);
+			uint64_t hi = std::min(range.second, cut.second);
+			if (lo <= hi)
+			      dead.push_back(std::make_pair(
+					  ordinal + (lo - range.first),
+					  ordinal + (hi - range.first)));
+		  }
+		  ordinal += (u128)range.second - range.first + 1;
+	    }
       }
       if (dead.empty()) return;
       std::sort(dead.begin(), dead.end());
@@ -9328,6 +9557,45 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	  }
 	    }
 	    if (!state.valid) continue;
+	    if (rec.kind & 8u) {
+		  bool ok = rec.value_width > 0 && rec.value_width <= 64
+			&& (rec.kind & 7) == 0 && rec.array_size != 0
+			&& !(rec.kind & (class_type::COV_DYN_KEEP
+					    | class_type::COV_DYN_FILTER
+					    | class_type::COV_DYN_AUTO_BINS));
+		  uint64_t val = 0, mask = 0;
+		  unsigned vw = 0, mw = 0;
+		  bool vs = false, ms = false;
+		  if (ok) {
+			ok = defn->covgrp_eval_ir(cobj, rec.lo_ir, val, vw, vs)
+			      && defn->covgrp_eval_ir(cobj, rec.hi_ir, mask, mw, ms)
+			      && vw == rec.value_width && mw == rec.value_width;
+		  }
+		  if (ok) {
+			uint64_t full = covgrp_wc_fullmask_(rec.value_width);
+			ok = (mask & ~full) == 0 && (val & ~mask & full) == 0;
+			if (ok) {
+			      val &= full;
+			      covgrp_dyn_state_t::wildcard_seg_t seg;
+			      seg.value = val;
+			      seg.mask = mask;
+			      unsigned free_bits = rec.value_width
+				    - (unsigned)__builtin_popcountll(mask);
+			      seg.count = (unsigned __int128)1 << free_bits;
+			      seg.prefix = state.total;
+			      state.total += seg.count;
+			      state.wildcard.push_back(seg);
+			}
+		  }
+		  if (!ok) {
+			state.valid = false;
+			if (cobj->cov_dyn_warn_once(rec.family))
+			      std::cerr << "WARNING: covergroup bin '" << rec.name
+					<< "' has invalid wildcard metadata; the family is disabled."
+					<< std::endl;
+		  }
+		  continue;
+	    }
 	    if (state.is_auto_bins && rec.value_width > 64) {
 		  state.is_wide_auto_bins = rec.value_width <= 4096
 			&& !rec.value_signed;
@@ -10106,6 +10374,33 @@ static bool covgrp_dyn_match_(const covgrp_dyn_state_t&state, uint64_t value,
 		  }
 	    if (!kept) return false;
       }
+      if (!state.wildcard.empty()) {
+	    const unsigned width = state.meta->value_width;
+	    const uint64_t full = covgrp_wc_fullmask_(width);
+	    const uint64_t raw = value & full;
+	    std::set<uint64_t> matched;
+	    for (const auto&seg : state.wildcard) {
+		  if ((raw & seg.mask) != seg.value) continue;
+		  unsigned __int128 ordinal = seg.prefix
+			+ covgrp_wc_rank_(raw, seg.mask, width);
+		  uint64_t idx = 0;
+		  if (requested == ~(uint64_t)0) {
+			idx = 0;
+		  } else if (requested == 0) {
+			idx = (uint64_t)ordinal;
+		  } else {
+			unsigned __int128 q = state.total / requested;
+			if (q == 0) q = 1;
+			unsigned __int128 before_last = q * (requested - 1);
+			idx = ordinal < before_last ? (uint64_t)(ordinal / q)
+			      : requested - 1;
+		  }
+		  matched.insert(idx);
+		  if (requested == ~(uint64_t)0) break;
+	    }
+	    bin_indexes.assign(matched.begin(), matched.end());
+	    return !bin_indexes.empty();
+      }
 
       auto logical_index = [&](unsigned __int128 ordinal) -> uint64_t {
 	    if (requested == ~(uint64_t)0) return 0;
@@ -10283,6 +10578,18 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 	 const std::vector<std::pair<uint64_t,uint64_t>>&select_ranges)
 {
 	      if (!state.valid || !state.meta) return false;
+	      if (!state.wildcard.empty()) {
+		    auto intervals = covgrp_wc_bin_intervals_(state, select_ranges);
+		    for (const auto&span : intervals)
+			  if (logical >= span.first && logical <= span.second)
+				return true;
+		    return false;
+	      }
+	      std::vector<std::pair<uint64_t,uint64_t>> effective = select_ranges;
+	      if (!state.carved_values.empty())
+		    effective = covgrp_subtract_ranges_(effective,
+						state.carved_values);
+	      if (effective.empty()) return false;
 	      if (state.is_auto_bins) {
 		    if (logical >= state.auto_bins.size()) return false;
 		    const auto&bin = state.auto_bins[logical];
@@ -10295,7 +10602,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 				    if (value[0] > scalar) return 1;
 				    return 0;
 			  };
-			  for (const auto&range : select_ranges)
+			  for (const auto&range : effective)
 				if (compare_scalar(bin.wide_low, range.second) <= 0
 				    && compare_scalar(bin.wide_high, range.first) >= 0)
 				      return true;
@@ -10303,7 +10610,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		    }
 		    for (const auto&range : state.auto_bins[logical].values)
 			  if (covgrp_cross_ranges_overlap_(range.first, range.second,
-						 select_ranges)) return true;
+						 effective)) return true;
 		    return false;
 	      }
 	      uint64_t requested = state.array_size;
@@ -10311,7 +10618,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		// can therefore be any resolved 64-bit value, not a dense ordinal less
 		// than the number of bins (for example bins each[] = {[100:101]}).
 	      if (requested == 0)
-		    return covgrp_cross_ranges_overlap_(logical, logical, select_ranges);
+		    return covgrp_cross_ranges_overlap_(logical, logical, effective);
 		// Bin indexes keep their places when carving removes bins.
 	      unsigned __int128 count = requested == ~(uint64_t)0 ? 1
 		    : ((unsigned __int128)requested < state.total
@@ -10320,7 +10627,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 	      if (requested == ~(uint64_t)0) {
 		    for (auto&range : state.ranges)
 			  if (covgrp_cross_ranges_overlap_(range.first, range.second,
-						 select_ranges)) return true;
+						 effective)) return true;
 		    return false;
 	      }
 
@@ -10344,7 +10651,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		  uint64_t value_first = range.first + (uint64_t)(part_first - ordinal);
 		  uint64_t value_last = range.first + (uint64_t)(part_last - ordinal);
 		  if (covgrp_cross_ranges_overlap_(value_first, value_last,
-						 select_ranges)) return true;
+						 effective)) return true;
 	    }
 	    if (range_last >= last) break;
 	    ordinal += length;
@@ -10744,6 +11051,46 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			continue;
 		  }
 		  auto found = dyn_states.find(choice.source_id);
+		  if (found != dyn_states.end() && !found->second.wildcard.empty()) {
+			  // Fixed wildcard family: project each selector range to bin
+			  // index intervals, then split the choice spans at those
+			  // boundaries. No walk over individual bin identities.
+			std::set<uint64_t> cuts;
+			for (const covgrp_cross_select_op_t*op : ops) {
+			      if (op->op != 'K' && op->term != choice.term_idx) continue;
+			      std::vector<std::pair<uint64_t,uint64_t>> ranges;
+			      if (op->op == 'K')
+				    ranges.push_back(std::make_pair(
+						  op->required, op->required));
+			      else
+				    ranges = op->ranges;
+			      auto intervals = covgrp_wc_bin_intervals_(found->second,
+									     ranges);
+			      for (const auto&span : intervals) {
+				    cuts.insert(span.first);
+				    if (span.second != UINT64_MAX)
+					  cuts.insert(span.second + 1);
+			      }
+			}
+			for (const auto&span : choice.spans) {
+			      uint64_t start = span.first;
+			      while (true) {
+				    auto cut = cuts.upper_bound(start);
+				    uint64_t end = cut != cuts.end()
+					  && *cut <= span.second ? *cut - 1 : span.second;
+				    classes[dim].push_back({ci, start,
+						  end - start + 1});
+				    work += 1;
+				    if (work > work_limit) {
+					  failure = "cross selector evaluation exceeds 16777216 operations";
+					  return;
+				    }
+				    if (end == span.second) break;
+				    start = end + 1;
+			      }
+			}
+			continue;
+		  }
 		  if (found != dyn_states.end() && found->second.array_size == 0
 		      && !found->second.is_auto_bins) {
 			  // Value-keyed: membership in every selector range is

@@ -62859,12 +62859,45 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    continue;
 				      }
 				      if (nbins > wildcard_fixed_bin_limit) {
-					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
-						 << bin.name << "' needs more than "
-						 << wildcard_fixed_bin_limit
-						 << " value-keyed counters; the bin array is dropped."
-						 << endl;
-					    des->errors += 1;
+					    if (bin.with_expr || base_kind != 0) {
+						  cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						       << bin.name << "' needs more than "
+						       << wildcard_fixed_bin_limit
+						       << " value-keyed counters and cannot be represented as a sparse family."
+						       << endl;
+						  des->errors += 1;
+						  continue;
+					    }
+					    // Part 2 of #3411: keep the ordered wildcard segments as
+					    // a sparse value family. The runtime accumulates each
+					    // cube's cardinality and maps a matching value to its
+					    // occurrence ordinal, so the fixed-array distribution and
+					    // ignore/illegal carving stay interval arithmetic.
+					    unsigned family = dyn_family++;
+					    auto endpoint = [&](uint64_t value) {
+						  return "c:" + std::to_string(value) + ":"
+							+ std::to_string(cp_value_width)
+							+ (cp_value_signed ? ":s" : "");
+					    };
+					    for (auto& p : wpatterns) {
+						  uint64_t free_mask = 0;
+						  for (unsigned bit : p.free_bits)
+							free_mask |= UINT64_C(1) << bit;
+						  uint64_t care = fullmask & ~free_mask;
+						  uint64_t raw = (p.key_base ^ p.sign_bit) & care;
+						  cg_class->add_covgrp_dyn_bin(cp_idx, cp_idx,
+							kindval | 8u, family, nbins,
+							bin.name.str(), endpoint(raw),
+							endpoint(care), cp_value_width,
+							cp_value_signed, bin_guard);
+					    }
+					    xbin_desc_t d;
+					    d.name = bin.name;
+					    d.wildcard = false;
+					    d.dyn_family = (int)family;
+					    d.guard_idx = bin_guard;
+					    vbins.push_back(d);
+					    has_value_bins = true;
 					    continue;
 				      }
 				      unsigned __int128 per_bin = total / nbins;
