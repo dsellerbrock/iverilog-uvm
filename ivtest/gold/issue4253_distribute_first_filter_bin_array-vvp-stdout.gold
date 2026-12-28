@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4253_distribute_first_filter_bin_array.sv:88: $finish called at 0 (1s)

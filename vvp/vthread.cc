@@ -9140,6 +9140,67 @@ static void covgrp_dyn_fixed_carve_(covgrp_dyn_state_t&state,
 						(uint64_t)(nbins - 1)));
 }
 
+/* A distribute-first fixed-size array with a `with` filter distributes its
+ * unfiltered candidate sequence, then rejects unkept values. Bins that keep
+ * no value are no bins (IEEE 1800-2017/2023 19.5.1, 19.5.1.1 and 19.5.5), so
+ * collapse the kept ordinal spans onto the raw bin indexes they occupy. */
+static void covgrp_dyn_fixed_keep_(covgrp_dyn_state_t&state)
+{
+      typedef unsigned __int128 u128;
+      const u128 total = state.total;
+      const uint64_t requested = state.array_size;
+      state.carved = true;
+      state.live.clear();
+      if (requested == 0 || total == 0 || state.keep.empty()) return;
+      if (requested == ~(uint64_t)0) {
+            state.live.push_back(std::make_pair(UINT64_C(0), UINT64_C(0)));
+            return;
+      }
+      std::vector<std::pair<u128,u128>> ordinals;
+      u128 base = 0;
+      for (const auto&raw_range : state.ranges) {
+            for (const auto&keep_range : state.keep) {
+                  uint64_t lo = std::max(raw_range.first, keep_range.first);
+                  uint64_t hi = std::min(raw_range.second, keep_range.second);
+                  if (lo <= hi)
+                        ordinals.push_back(std::make_pair(
+                              base + (lo - raw_range.first),
+                              base + (hi - raw_range.first)));
+            }
+            base += (u128)raw_range.second - raw_range.first + 1;
+      }
+      if (ordinals.empty()) return;
+      std::sort(ordinals.begin(), ordinals.end());
+      std::vector<std::pair<u128,u128>> merged_ord;
+      for (const auto&span : ordinals) {
+            if (!merged_ord.empty()
+                && span.first <= merged_ord.back().second + 1) {
+                  if (span.second > merged_ord.back().second)
+                        merged_ord.back().second = span.second;
+            } else {
+                  merged_ord.push_back(span);
+            }
+      }
+      u128 per = total / requested;
+      if (per == 0) per = 1;
+      u128 before_last = per * (requested - 1);
+      auto raw_bin = [&](u128 ordinal) -> uint64_t {
+            return ordinal < before_last
+                  ? (uint64_t)(ordinal / per) : requested - 1;
+      };
+      std::vector<std::pair<uint64_t,uint64_t>> spans;
+      for (const auto&span : merged_ord) {
+            uint64_t lo = raw_bin(span.first);
+            uint64_t hi = raw_bin(span.second);
+            if (!spans.empty() && lo <= spans.back().second + 1) {
+                  if (hi > spans.back().second) spans.back().second = hi;
+            } else {
+                  spans.push_back(std::make_pair(lo, hi));
+            }
+      }
+      state.live.swap(spans);
+}
+
 static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
       const class_type*defn, vvp_cobject*cobj)
 {
@@ -9727,8 +9788,26 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	    if (!state.valid || !state.meta || state.meta->array_size == 0
 		|| state.is_auto_bins || (state.meta->kind & 7) != 0
 		|| state.total == 0) continue;
-	    covgrp_dyn_fixed_carve_(state, covgrp_dyn_carve_set_(defn, out,
-							       state.meta->cp_idx));
+	    auto carved = covgrp_dyn_carve_set_(defn, out, state.meta->cp_idx);
+	    if (state.has_keep) {
+		  for (const auto&cut : carved) {
+			std::vector<std::pair<uint64_t,uint64_t>> kept;
+			for (const auto&range : state.keep) {
+			      if (cut.second < range.first || cut.first > range.second) {
+				    kept.push_back(range);
+				    continue;
+			      }
+			      if (cut.first > range.first)
+				    kept.push_back(std::make_pair(range.first, cut.first - 1));
+			      if (cut.second < range.second)
+				    kept.push_back(std::make_pair(cut.second + 1, range.second));
+			}
+			state.keep.swap(kept);
+		  }
+		  covgrp_dyn_fixed_keep_(state);
+	    } else {
+		  covgrp_dyn_fixed_carve_(state, carved);
+	    }
       }
 
 	// Constructor-dependent auto bins partition the complete source domain

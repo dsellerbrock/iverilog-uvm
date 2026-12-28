@@ -59815,6 +59815,37 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 			rr = std::move(result);
 			return 1;
 		    };
+		    auto enumerate_filter = [&](PExpr*expr, cov_ranges_t&rr,
+						unsigned width, bool is_signed) -> int {
+			static const uint64_t filter_enumeration_limit = 1000000;
+			uint64_t total = 0;
+			for (const auto&r : rr) {
+			      uint64_t span = r.second - r.first + 1;
+			      if (span > filter_enumeration_limit - total) return -2;
+			      total += span;
+			}
+			cov_ranges_t keep;
+			for (const auto&r : rr) {
+			      for (uint64_t v = r.first; ; v++) {
+				    int64_t res = 0;
+				    int rc = cov_with_eval_(expr,
+					  cov_with_item_value_(v, width, is_signed),
+					  res);
+				    if (rc < 0) return -1;
+				    if (res != 0) {
+					  if (!keep.empty()
+					      && keep.back().second != UINT64_MAX
+					      && keep.back().second + 1 == v)
+						keep.back().second = v;
+					  else
+						keep.push_back(std::make_pair(v, v));
+				    }
+				    if (v == r.second) break;
+			      }
+			}
+			rr = std::move(keep);
+			return 1;
+		    };
 
 		      // Wildcard patterns: read the verinum directly so
 		      // x/z/? bits become don't-cares (value, care-mask).
@@ -62306,59 +62337,21 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    // The range operation already applied the
 					    // complete predicate without enumeration.
 				      } else {
-				      /* A non-range filter needs one predicate evaluation per
-			       * candidate value. Keep a practical compiler bound, but
-			       * coalesce adjacent passers so wide dense filters still
-			       * produce compact value families (IEEE 1800-2017/2023
-			       * 19.5.1.1). */
-				      static const uint64_t filter_enumeration_limit = 1000000;
-				      uint64_t total = 0;
-				      bool too_large = false;
-				      for (auto&r : rr) {
-					    uint64_t span = r.second - r.first + 1;
-					    if (span > filter_enumeration_limit - total) {
-						  too_large = true;
-						  break;
-					    }
-					    total += span;
-				      }
-				      if (too_large) {
+				      int enum_filter = enumerate_filter(bin.with_expr, rr,
+					    cp_value_width, cp_value_signed);
+				      if (enum_filter == -2) {
 					    cerr << "sorry: covergroup bin '" << bin.name
 						 << "' 'with' filter exceeds the "
-						 << filter_enumeration_limit
-						 << "-value filter enumeration limit; "
-						 << "the bin is dropped." << endl;
+						 << "1000000-value filter enumeration "
+						 << "limit; the bin is dropped." << endl;
 					    continue;
-				      }
-				      std::vector<std::pair<uint64_t,uint64_t>> keep;
-				      bool evalok = true;
-				      for (auto&r : rr) {
-					    for (uint64_t v = r.first; evalok; v++) {
-						  int64_t res = 0;
-						  int rc = cov_with_eval_(bin.with_expr,
-						  cov_with_item_value_(v,
-							cp_value_width,
-							cp_value_signed), res);
-						  if (rc < 0) { evalok = false; break; }
-						  if (res != 0) {
-							if (!keep.empty()
-							    && keep.back().second != UINT64_MAX
-							    && keep.back().second + 1 == v)
-							      keep.back().second = v;
-							else
-							      keep.push_back(std::make_pair(v, v));
-						  }
-						  if (v == r.second) break;
-					    }
-				      }
-				      if (!evalok) {
+				      } else if (enum_filter < 0) {
 					    cerr << "sorry: covergroup bin '" << bin.name
 						 << "' 'with' expression uses forms the "
 						 << "constant evaluator does not support; "
 						 << "the bin is dropped." << endl;
 					    continue;
 				      }
-				      rr = std::move(keep);
 				      }
 			}
 		// shortcut: fixed scalar bins up to 64 bits; extend array/filter/transition metadata when those bins need X/Z support.
@@ -62690,14 +62683,31 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					// after distribution: its kept values become
 					// KEEP ranges of the family (#3378).
 				      bool keep_filter = bin.with_expr && cg_distribute_first;
-				      std::vector<std::pair<uint64_t,uint64_t>> keep;
-				      bool keep_ok = !keep_filter;
-				      if (keep_filter && nbins > array_bin_limit) {
-					    keep = rr;
-					    keep_ok = apply_range_filter(bin.with_expr, keep,
-						  cp_value_width, cp_value_signed) == 1;
-				      }
-				      if (nbins > array_bin_limit && bin.array_size
+			      std::vector<std::pair<uint64_t,uint64_t>> keep;
+			      bool keep_ok = !keep_filter;
+			      if (keep_filter && nbins > array_bin_limit) {
+				    keep = rr;
+				    int keep_rc = apply_range_filter(bin.with_expr, keep,
+					  cp_value_width, cp_value_signed);
+				    if (keep_rc == 0)
+					  keep_rc = enumerate_filter(bin.with_expr, keep,
+						cp_value_width, cp_value_signed);
+				    if (keep_rc == -2) {
+					  cerr << "sorry: covergroup bin '" << bin.name
+					       << "' 'with' filter exceeds the "
+					       << "1000000-value filter enumeration "
+					       << "limit; the bin is dropped." << endl;
+					  continue;
+				    } else if (keep_rc < 0) {
+					  cerr << "sorry: covergroup bin '" << bin.name
+					       << "' 'with' expression uses forms the "
+					       << "constant evaluator does not support; "
+					       << "the bin is dropped." << endl;
+					  continue;
+				    }
+				    keep_ok = true;
+			      }
+			      if (nbins > array_bin_limit && bin.array_size
 					  && keep_ok) {
 					      // 19.5.1 sets no limit on the number of
 					      // bins. A larger fixed-size array becomes a
@@ -62774,53 +62784,35 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    bool empty_after_distribute_filter = false;
 					    bool distribute_filter_valid = true;
 					    if (bin.with_expr && cg_distribute_first) {
-						  int range_filter =
-							apply_range_filter(bin.with_expr, chunk, cp_value_width, cp_value_signed);
-						  if (range_filter < 0) {
-							cerr << "sorry: covergroup bin '" << bin.name
-							     << "' 'with' inside ranges are not "
-								"constant; the bin is dropped." << endl;
-							chunk.clear();
-							distribute_filter_valid = false;
-						  } else if (range_filter == 0) {
-							uint64_t chunk_total = 0;
-							for (auto&r : chunk)
-							      chunk_total += r.second-r.first+1;
-							if (chunk_total > 4096) {
-							      cerr << "sorry: covergroup bin '" << bin.name
-								   << "' 'with' filter over "
-								   << chunk_total << " values exceeds the "
-								   "4096-value limit; the bin is dropped."
-								   << endl;
-							      chunk.clear();
-								distribute_filter_valid = false;
-							} else {
-							      std::vector<std::pair<uint64_t,uint64_t>> keep;
-							      bool evalok = true;
-							      for (auto&r : chunk) {
-								    for (uint64_t v = r.first; evalok; v++) {
-								  int64_t res = 0;
-								  int rc = cov_with_eval_(bin.with_expr,
-								    cov_with_item_value_(v, cp_value_width,
-										cp_value_signed), res);
-								  if (rc < 0) { evalok = false; break; }
-								  if (res != 0)
-									keep.push_back(std::make_pair(v,v));
-								  if (v == r.second) break;
-								    }
-							      }
-							      if (!evalok) {
-								    cerr << "sorry: covergroup bin '" << bin.name
-									 << "' 'with' expression uses forms the "
-									 "constant evaluator does not support; "
-									 "the bin is dropped." << endl;
-								    chunk.clear();
-								    distribute_filter_valid = false;
-							      } else chunk = std::move(keep);
-						}
-						  }
+					      int range_filter =
+					        apply_range_filter(bin.with_expr, chunk, cp_value_width, cp_value_signed);
+					      if (range_filter == 0) {
+					        int enum_filter = enumerate_filter(bin.with_expr,
+					              chunk, cp_value_width, cp_value_signed);
+					        if (enum_filter == -2) {
+					          cerr << "sorry: covergroup bin '" << bin.name
+					               << "' 'with' filter exceeds the "
+					               << "1000000-value filter enumeration "
+					               << "limit; the bin is dropped." << endl;
+					          chunk.clear();
+					          distribute_filter_valid = false;
+					        } else if (enum_filter < 0) {
+					          cerr << "sorry: covergroup bin '" << bin.name
+					               << "' 'with' expression uses forms the "
+					               << "constant evaluator does not support; "
+					               << "the bin is dropped." << endl;
+					          chunk.clear();
+					          distribute_filter_valid = false;
+					        }
+					      } else if (range_filter < 0) {
+					        cerr << "sorry: covergroup bin '" << bin.name
+					             << "' 'with' inside ranges are not "
+					             << "constant; the bin is dropped." << endl;
+					        chunk.clear();
+					        distribute_filter_valid = false;
+					      }
 					    }
-					    empty_after_distribute_filter = distribute_filter_valid
+empty_after_distribute_filter = distribute_filter_valid
 						  && bin.with_expr && cg_distribute_first
 						  && chunk.empty();
 					    if (!bin.wildcard) subtract_carved(chunk);
