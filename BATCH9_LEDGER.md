@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **12 of 50 verified**.
+Progress: **13 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -25,6 +25,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 12 | #4252 | 3a1abf98a | Elaborate large non-range covergroup bin filters | verified; replaced the 4096-value enumeration cap on filter-first non-range covergroup bin arrays with an overflow-checked 1000000-value compiler guard and coalesced adjacent passers into compact value ranges; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4252_filter_first_bin_array` covering the reported 70000-bin fixed array over 210000 candidates with `with (item % 3 == 0)`, rejected samples, signed even-value bins, and dense coalesced ranges; baseline dropped the large bin with the 4096-value sorry and the fixed runs print `PASSED`; focused legacy 6/6 and JSON 8/8 pass including `issue1426_distribute_first`, `issue3274_cover_with_range_filter`, and `sv_cov_ctor_with_filter`; `ivl_target.h` unchanged; Fast Linux run `52295645781` green on fix head `3a1abf98a` |
 
+| 13 | #4253 | 04fb0479a | Evaluate large distribute-first covergroup filters | verified; shared non-range filter enumeration with overflow-checked 1000000-value guard and coalesced passers across filter-first and distribute-first compiler paths, allowed large distribute-first fixed bin families to carry KEEP ranges, and computed live raw bin spans for kept and carved values so empty filtered bins are excluded from coverage; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4253_distribute_first_filter_bin_array` covering the reported 70000-bin fixed array over `[0:139999]` with `% 3 == 0` (samples 0, 3, 4 give 2/46667), `% 3 != 0` shared and last raw bins, `ignore_bins` carving, and the 4096-cap single-bin chunk (`bins one[1]` over `[0:200000]`); baseline failed with the 65536-counter and 4096-value diagnostics and the fixed runs print `PASSED`; focused legacy 26/26 and JSON 28/28 pass including the full cov-ctor-transition lists, `issue1426_distribute_first`, `issue3274_cover_with_range_filter`, `sv_cov_ctor_with_filter`, and `issue4252_filter_first_bin_array`; `ivl_target.h` unchanged; Fast Linux run `52301623429` green on fix head `04fb0479a` |
+
 ## Skipped
 
 None yet.
@@ -43,3 +45,4 @@ Fixes #4241
 Fixes #4242
 Fixes #4662
 Fixes #4252
+Fixes #4253
