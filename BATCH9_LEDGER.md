@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **3 of 50 verified**.
+Progress: **4 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -12,6 +12,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 2 | #4658 | df314411a | Apply delays to whole unpacked net array assignments | verified; propagated rise/fall/turn-off delays and sampled-delay handling to each generated array-element driver and used whole-value delay for multi-bit elements, matching scalar/vector continuous assignments; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4658_unpacked_array_delay` checking the array against an equivalent vector assignment; baseline failed at time 4 with `array 1 2 vector x`, fixed run prints `PASS`; focused legacy 11/11 and JSON 13/13 pass including `issue1514_nettype_array_delay`, `issue3498_array_delay`, `sv_net_decl_delay_vector`, `issue4354_computed_contassign_delay`, `issue3814_always_actions`, and `issue1309_delay_device`; `ivl_target.h` unchanged; Fast Linux run `52230783306` job `161517884400` green on fix head `df314411a` |
 | 3 | #4659 | 5affd4963 | Preserve modport concat selects and delayed property NBAs | verified; applied packed selects to the selected leaves of concatenated modport-expression l-values and emitted atomic nonblocking property stores for concatenated virtual-interface outputs with a shared constant delay and one RHS snapshot; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4659_modport_concat_select_nba` covering whole, part-high, part-low, bit select, delayed NBA, and zero-delay NBA; baseline printed `part 0 9` and rejected the delayed NBA, fixed run prints `PASS`; focused legacy 16/16 and JSON 24/24 pass including modport concat, read-modify-write, scope, virtual-interface NBA, and rejection tests; `ivl_target.h` unchanged; Fast Linux run `52234154217` job `161528508416` green on fix head `5affd4963` |
 
+| 4 | #3550 | 166cb44c4 | Diagnose illegal uses of global clocking future functions | verified; added specific IEEE 1800 16.9.4 diagnostics for $future_gclk nested calls, use in assertions with sequence match items, procedural use outside property/sequence expressions, and use in assertion action blocks, replacing generic sorry messages; updated `issue3953_bad` gold and added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3550_gclk_future_context` and `issue3550_gclk_future_elaboration` covering all five restrictions; baseline emitted generic sorry or accepted the illegal action-block use; focused legacy 6/6 and JSON 18/18 pass including `issue3953`, `issue3953_bad`, `issue3958_future_postponed`, `issue3964_no_global`, `issue4327_rising_gclk`, `issue4328_falling_basic`, `issue3549`, and the new tests; `ivl_target.h` unchanged; Fast Linux run `52239132044` job `161544328095` green on fix head `166cb44c4` |
+
 ## Skipped
 
 None yet.
@@ -21,3 +23,4 @@ None yet.
 Fixes #4660
 Fixes #4658
 Fixes #4659
+Fixes #3550
