@@ -158,6 +158,8 @@ class PExpr : public LineInfo {
       bool clocking_assertion_local() const { return clocking_assertion_local_; }
       void set_clocking_assertion_local(bool local) { clocking_assertion_local_ = local; }
       bool is_clocking_value_ref() const { return bound_let_ || clocking_assertion_local_; }
+      void mark_sva_future_action_block() { sva_future_action_block_ = true; }
+      bool sva_future_action_block() const { return sva_future_action_block_; }
 
       // Named-sequence actuals retain the lexical scope of the call site
       // while their expression tree is cloned into a declaration scope.
@@ -326,6 +328,7 @@ class PExpr : public LineInfo {
       bool clocking_assertion_local_ = false;
       bool sva_actual_scope_ = false;
       bool sva_property_operand_ = false;
+      bool sva_future_action_block_ = false;
       const Module*sva_actual_module_ = nullptr;
       const PGenerate*sva_actual_generate_ = nullptr;
       std::vector<perm_string>sva_actual_prefix_;
@@ -339,6 +342,7 @@ class PExpr : public LineInfo {
 // statement. IEEE 1800-2017/2023 13.4 restricts function calls with output,
 // inout, or non-const ref arguments to this context.
 extern bool pform_procedural_expr_context;
+extern bool pform_sva_action_block_active;
 extern bool pform_default_argument_context;
 extern bool pform_default_argument_requires_procedural_context;
 // True while testing the expression operand of a type() operator.

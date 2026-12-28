@@ -1,0 +1,2 @@
+ivltests/issue3550_gclk_future_context.sv:5: error: $future_gclk cannot be nested (IEEE 1800-2017/2023 16.9.4).
+ivltests/issue3550_gclk_future_context.sv:12: error: $future_gclk shall not be used in an assertion containing sequence match items (IEEE 1800-2017/2023 16.9.4).

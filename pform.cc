@@ -11182,6 +11182,7 @@ struct sva_scoped_name_t {
 /* IEEE 1800-2023 16.14.6: the procedural assertion id of the procedural
    concurrent assertion being synthesized, or 0 for a static one. Its checker
    starts an attempt only for an instance its procedure queued. */
+bool pform_sva_action_block_active = false;
 static unsigned sva_active_proc_id_ = 0;
 /* True while the attempt-slot pool lowers the active procedural assertion:
    its checker starts one attempt per matured instance (16.14.6). */
@@ -52195,6 +52196,66 @@ static bool sva_future_tree_(const sva_stree_t*tree)
 		      || sva_future_tree_(tree->a) || sva_future_tree_(tree->b));
 }
 
+static bool sva_future_chain_has_match_items_impl_(const std::vector<sva_seq_step_t>*chain);
+
+static bool sva_future_expr_named_match_items_(const PExpr*expr)
+{
+      const pform_scoped_name_t*path = sva_sequence_ref_path_(expr);
+      if (!path || path->package || path->name.size() != 1
+	  || !path->name.front().index.empty()) return false;
+      perm_string name = path->name.front().name;
+      auto sit = sva_resolve_(sva_module_sequences, name);
+      if (sit != sva_module_sequences.end() && sit->second) {
+	    if (sva_future_chain_has_match_items_impl_(sit->second)) return true;
+	    auto lit = sva_module_sequence_locals.find(sit->first);
+	    if (lit != sva_module_sequence_locals.end() && !lit->second.empty())
+		  return true;
+      }
+      auto pit = sva_resolve_(sva_param_sequences, name);
+      if (pit != sva_param_sequences.end()
+	  && !pit->second.local_names.empty()) return true;
+      return false;
+}
+
+static bool sva_future_chain_has_match_items_impl_(const std::vector<sva_seq_step_t>*chain)
+{
+      if (!chain) return false;
+      for (const auto&step : *chain) {
+	    if (!step.items.empty()) return true;
+	    if (step.expr && sva_future_expr_named_match_items_(step.expr))
+		  return true;
+      }
+      return false;
+}
+
+static bool sva_future_chain_has_match_items_(const std::vector<sva_seq_step_t>*chain)
+{
+      return sva_future_chain_has_match_items_impl_(chain);
+}
+
+static bool sva_future_tree_has_match_items_(const sva_stree_t*tree)
+{
+      return tree && (sva_future_chain_has_match_items_(tree->chain)
+		      || sva_future_tree_has_match_items_(tree->a)
+		      || sva_future_tree_has_match_items_(tree->b));
+}
+
+static bool sva_future_property_has_match_items_(const sva_property_t*prop)
+{
+      if (!prop) return false;
+      if (!prop->local_names.empty()) return true;
+      if (prop->mc_more)
+	    for (const auto&segment : *prop->mc_more)
+		  if (sva_future_chain_has_match_items_(segment.chain)) return true;
+      return sva_future_chain_has_match_items_(prop->seq)
+	  || sva_future_chain_has_match_items_(prop->antecedent)
+	  || sva_future_chain_has_match_items_(prop->mc_prefix)
+	  || sva_future_tree_has_match_items_(prop->tree)
+	  || sva_future_tree_has_match_items_(prop->ante_tree)
+	  || sva_future_property_has_match_items_(prop->pa)
+	  || sva_future_property_has_match_items_(prop->pb);
+}
+
 static bool sva_future_property_(const sva_property_t*prop)
 {
       if (!prop) return false;
@@ -52240,6 +52301,17 @@ static bool sva_future_try_single_step_(const struct vlltype&loc,
 					 Statement*pass, int kind)
 {
       if (!sva_future_property_(prop)) return false;
+      if (sva_future_property_has_match_items_(prop)) {
+	    cerr << loc << ": error: $future_gclk shall not be used in an "
+		 << "assertion containing sequence match items "
+		 << "(IEEE 1800-2017/2023 16.9.4)." << endl;
+	    error_count += 1;
+	    if (sva_sub_request_) sva_sub_request_->error = true;
+	    delete fail;
+	    delete pass;
+	    pform_sva_destroy_property(prop);
+	    return true;
+      }
       auto reject = [&](const char*why) {
 	    if (why) {
 		  cerr << loc << ": sorry: $future_gclk " << why

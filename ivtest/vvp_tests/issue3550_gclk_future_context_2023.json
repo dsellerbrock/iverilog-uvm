@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue3550_gclk_future_context.sv",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue3550_gclk_future_context"
+}

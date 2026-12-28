@@ -1,0 +1,4 @@
+ivltests/issue3550_gclk_future_elaboration.sv:11: error: $future_gclk shall not be used in assertion action blocks (IEEE 1800-2017/2023 16.9.4).
+ivltests/issue3550_gclk_future_elaboration.sv:16: error: $global_clock: no global clocking block is visible from this scope (IEEE 1800-2017 14.14).
+ivltests/issue3550_gclk_future_elaboration.sv:5: error: $future_gclk may only be used in property and sequence expressions (IEEE 1800-2017/2023 16.9.4).
+Elaboration failed

@@ -11161,11 +11161,14 @@ static thread_local bool elaborating_sampled_operand = false;
 static thread_local bool elaborating_gclk_future_operand = false;
 
 static void unlowered_future_call_(Design*des, const LineInfo&loc,
-				   perm_string name)
+				   perm_string name, bool action_block)
 {
-      cerr << loc.get_fileline() << ": sorry: " << name << " is only supported "
-	   << "in static single-step concurrent properties "
-	   << "(IEEE 1800-2017/2023 16.9.4)." << endl;
+      cerr << loc.get_fileline() << ": error: " << name;
+      if (action_block)
+	    cerr << " shall not be used in assertion action blocks";
+      else
+	    cerr << " may only be used in property and sequence expressions";
+      cerr << " (IEEE 1800-2017/2023 16.9.4)." << endl;
       des->errors += 1;
 }
 
@@ -11202,7 +11205,7 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 	if (name == "$future_gclk" || name == "$steady_gclk"
 	    || name == "$changing_gclk" || name == "$rising_gclk"
 	    || name == "$falling_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name, sva_future_action_block());
 	    expr_type_ = IVL_VT_VOID;
 	    return 0;
 	}
@@ -15185,7 +15188,7 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	if (name == "$future_gclk" || name == "$steady_gclk"
 	    || name == "$changing_gclk" || name == "$rising_gclk"
 	    || name == "$falling_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name, sva_future_action_block());
 	    return nullptr;
 	}
 

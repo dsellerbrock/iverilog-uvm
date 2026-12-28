@@ -5575,12 +5575,13 @@ concurrent_assertion_item /* IEEE1800-2012 A.2.10 */
   ;
 
 sva_action_start
-  : %empty { $$ = sva_concurrent_count; }
+  : %empty { pform_sva_action_block_active = true; $$ = sva_concurrent_count; }
   ;
 
 concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
   : assert_or_assume K_property '(' property_spec ')' sva_action_start statement_or_null %prec less_than_K_else
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass action only. */
 	if (gn_supported_assertions_flag) {
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, ($1==4) ? 1 : 0);
@@ -5594,7 +5595,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | assert_or_assume K_property '(' property_spec ')' sva_action_start K_else statement_or_null
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: fail action only. */
 	if (gn_supported_assertions_flag) {
 	      /* Preserve an explicit null else action. A null pointer in the
@@ -5616,7 +5618,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | assert_or_assume K_property '(' property_spec ')' sva_action_start statement_or_null K_else statement_or_null
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass and fail actions. */
 	if (gn_supported_assertions_flag) {
 	      /* As above, distinguish an explicit null else arm from a
@@ -5637,7 +5640,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | K_cover K_property '(' property_spec ')' sva_action_start statement_or_null
-      { sva_check_action(@1, $6, true);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, true);
 	  /* M9: cover property counts matches. */
 	if (gn_supported_assertions_flag) {
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
@@ -5653,7 +5657,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       /* For now, cheat, and use property_spec for the sequence specification.
          They are syntactically identical. */
   | K_cover K_sequence '(' property_spec ')' sva_action_start statement_or_null
-      { sva_check_action(@1, $6, true);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, true);
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
 	      if ($4) $4->sequence_cover = true;
@@ -16594,6 +16599,8 @@ expr_primary
 	} else if (tn == "$future_gclk" || tn == "$steady_gclk"
 		   || tn == "$changing_gclk" || tn == "$rising_gclk"
 		   || tn == "$falling_gclk") {
+	      if (pform_sva_action_block_active)
+		    tmp->mark_sva_future_action_block();
 	      if ($2->size() != 1 || !$2->front().parm || !$2->front().name.nil())
 		    yyerror(@1, "error: %s takes exactly one expression "
 			    "argument (IEEE 1800-2017/2023 16.9.4).", $1);
