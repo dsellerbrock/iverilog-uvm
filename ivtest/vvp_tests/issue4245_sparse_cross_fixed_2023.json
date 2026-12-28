@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4245_sparse_cross_fixed_2023.v",
+    "iverilog-args": [
+        "-g2023",
+        "-s",
+        "issue4245_sparse_cross_fixed"
+    ],
+    "gold": "issue4245_sparse_cross_fixed"
+}
