@@ -12,7 +12,7 @@ module top;
   covergroup big_cg;
     type_option.distribute_first = 1;
     option.per_instance = 1;
-    // 140000 values, 2 per bin; values below 3 are kept.
+    // 140000 values, 2 per bin; values below 3 keep only bins 0 and 1.
     cs: coverpoint v { bins f[70000] = {[0:139999]} with (item < 3); }
     // A range filter with a hole; ignore_bins still drops bin 0 (#3306).
     cr: coverpoint v { bins f[70000] = {[0:139999]}
@@ -52,9 +52,9 @@ module top;
     v = 1500; b.sample();               // cr: bin 750
     v = 50;   b.sample();               // cr: bin 25
     check("small cs", s.cs.get_inst_coverage(), 100.0 * 1 / 4);
-    check("cs", b.cs.get_inst_coverage(), 100.0 * 1 / 70000);
-    // cr: bin 0 carved by ignore_bins; bins 1 (v=2), 25 and 750 hit.
-    check("cr", b.cr.get_inst_coverage(), 100.0 * 3 / 69999);
+    check("cs", b.cs.get_inst_coverage(), 100.0 * 1 / 2);
+    // cr: bin 0 carved; surviving kept bins 1..49 and 500..999.
+    check("cr", b.cr.get_inst_coverage(), 100.0 * 3 / 549);
 
     v = 7;    w.sample();               // outside the pattern: no bin
     check("wildcard outside", w.ws.get_inst_coverage(), 0.0);
