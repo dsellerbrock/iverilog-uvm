@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **9 of 50 verified**.
+Progress: **10 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -19,6 +19,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 8 | #4240 | c704482a1 | Keep clocking selectors and guards independent in mixed event lists | verified; classified preserved clocking-input identifiers with dynamic selects as frozen-selector leaves, split mixed event-or lists into independent one-shot waiters so ordinary named/edge alternatives deliver their own occurrences, hoisted dynamic select indices for guarded retry loops into automatic locals, and kept each guarded alternative in its own retry loop; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4240_mixed_event_select` covering mixed clocking-plus-named edge lists, two independently frozen clocking terms, rejected iff edges followed by selector changes and baseline updates, guarded event-or alternatives, and automatic cancellation/re-entry; baseline failed when the named alternative did not wake, fixed runs pass focused legacy 2/2 and JSON 2/2 plus nearby `issue4239_clocking_dynamic_select` legacy 2/2; `ivl_target.h` unchanged; Fast Linux run `52266967015` job `161634245899` green on fix head `c704482a1` |
 | 9 | #4241 | 2f44e9ff6 | Freeze fixed-array and virtual-interface clocking selectors | verified; extended the frozen-selector observer scan and recipe to sampled fixed-array word indices and virtual-interface `_ivl_smp$` clocking properties, including outer packed selectors, automatic locals for guarded retries, and VIF modport access; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4241_fixed_vif_clocking_select` covering fixed-array word select, word-plus-packed select, and virtual-interface modport clocking select where selector changes do not retarget and original selected edges wake; baseline retargeted or missed the original edge, fixed runs pass focused legacy 2/2 and JSON 2/2 plus nearby `issue3065`, `issue4239`, and `issue4240` legacy 8/8 and JSON 8/8; `ivl_target.h` unchanged; Fast Linux run `52273160243` job `161654871690` green on fix head `2f44e9ff6` |
 
+| 10 | #4242 | 851023d5d | Capture selectors for nonblocking intra-assignment events | verified; added a per-assignment event-control recipe state that freezes dynamic clocking selectors and starts its edge baseline at arm time, evaluates observer and guard recipes with retained automatic context, and advances the baseline without delivering or consuming a repeat count when an edge is rejected; reused the combined guard-plus-observer bridge recipe for guarded clocking NBAs; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4242_clocking_nba_select` covering captured RHS/LHS and producer exit, overlapping pending assignments with separate selectors, repeat counts, and guarded rejection/retry with selector changes; baseline retargeted or missed the original selected edge and the fixed run prints `PASSED`; focused legacy 2/2 and JSON 2/2 pass plus nearby `issue3065`, `issue4239`, `issue4240`, and `issue4241` JSON 10/10 and legacy 6/6; `ivl_target.h` unchanged; Fast Linux run `52280015035` green on fix head `851023d5d` |
+
 ## Skipped
 
 None yet.
@@ -34,3 +36,4 @@ Fixes #3929
 Fixes #3822
 Fixes #4240
 Fixes #4241
+Fixes #4242
