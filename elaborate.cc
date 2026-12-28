@@ -62306,13 +62306,28 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    // The range operation already applied the
 					    // complete predicate without enumeration.
 				      } else {
+				      /* A non-range filter needs one predicate evaluation per
+			       * candidate value. Keep a practical compiler bound, but
+			       * coalesce adjacent passers so wide dense filters still
+			       * produce compact value families (IEEE 1800-2017/2023
+			       * 19.5.1.1). */
+				      static const uint64_t filter_enumeration_limit = 1000000;
 				      uint64_t total = 0;
-				      for (auto&r : rr) total += (r.second - r.first + 1);
-				      if (total > 4096) {
+				      bool too_large = false;
+				      for (auto&r : rr) {
+					    uint64_t span = r.second - r.first + 1;
+					    if (span > filter_enumeration_limit - total) {
+						  too_large = true;
+						  break;
+					    }
+					    total += span;
+				      }
+				      if (too_large) {
 					    cerr << "sorry: covergroup bin '" << bin.name
-						 << "' 'with' filter over " << total
-						 << " values exceeds the 4096-value "
-						 << "limit; the bin is dropped." << endl;
+						 << "' 'with' filter exceeds the "
+						 << filter_enumeration_limit
+						 << "-value filter enumeration limit; "
+						 << "the bin is dropped." << endl;
 					    continue;
 				      }
 				      std::vector<std::pair<uint64_t,uint64_t>> keep;
@@ -62325,8 +62340,14 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 							cp_value_width,
 							cp_value_signed), res);
 						  if (rc < 0) { evalok = false; break; }
-						  if (res != 0)
-							keep.push_back(std::make_pair(v, v));
+						  if (res != 0) {
+							if (!keep.empty()
+							    && keep.back().second != UINT64_MAX
+							    && keep.back().second + 1 == v)
+							      keep.back().second = v;
+							else
+							      keep.push_back(std::make_pair(v, v));
+						  }
 						  if (v == r.second) break;
 					    }
 				      }

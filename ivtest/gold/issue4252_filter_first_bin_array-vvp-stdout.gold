@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4252_filter_first_bin_array.sv:65: $finish called at 0 (1s)
