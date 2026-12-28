@@ -453,6 +453,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%evctl",  of_EVCTL,  2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
       { "%evctl/c",of_EVCTLC, 0,  {OA_NONE,     OA_NONE,     OA_NONE} },
       { "%evctl/i",of_EVCTLI, 2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
+      { "%evctl/recipe",of_EVCTL_RECIPE,2,{OA_CODE_PTR,OA_BIT1,OA_NONE} },
       { "%evctl/s",of_EVCTLS, 2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
       { "%evctl/sync", of_EVCTL_SYNC, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%evctl/vif/anyedge",of_EVCTLVIF_ANYEDGE,3,{OA_NUMBER,OA_BIT1,OA_BIT2} },

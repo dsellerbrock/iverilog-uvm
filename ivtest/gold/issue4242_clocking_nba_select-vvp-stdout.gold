@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4242_clocking_nba_select.sv:125: $finish called at 166000 (1ps)

@@ -1151,6 +1151,9 @@ struct vthread_s {
 	/* These are used to pass non-blocking event control information. */
       vvp_net_t*event;
       waitable_hooks_s*event_hooks;
+      vvp_code_t evctl_recipe;
+      __vpiScope*evctl_recipe_scope;
+      unsigned evctl_recipe_edge;
       vvp_object_t event_vif;
       std::vector<unsigned> vif_wait_path;
       bool synchronous_drive;
@@ -13583,6 +13586,9 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->post_finish_wait = 0;
       thr->event  = 0;
       thr->event_hooks = 0;
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
       thr->event_vif = vvp_object_t();
       thr->synchronous_drive = false;
       thr->ecount = 0;
@@ -23898,9 +23904,20 @@ bool of_EVCTLC(vthread_t thr, vvp_code_t)
 {
       thr->event = 0;
       thr->event_hooks = 0;
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
       thr->event_vif = vvp_object_t();
       thr->synchronous_drive = false;
       thr->ecount = 0;
+      return true;
+}
+
+bool of_EVCTL_RECIPE(vthread_t thr, vvp_code_t cp)
+{
+      thr->evctl_recipe = cp->cptr;
+      thr->evctl_recipe_scope = thr->parent_scope;
+      thr->evctl_recipe_edge = cp->bit_idx[0];
       return true;
 }
 
@@ -43396,6 +43413,116 @@ static bool run_event_bridge_recipe_(event_bridge_s*bridge,
       if (!eval_reaped)
             vthread_reap(eval);
       return complete;
+}
+
+static bool run_evctl_recipe_state_(evctl_recipe_state_s*state,
+                                    vvp_vector4_t&result)
+{
+      event_expr_observer_s observer((vthread_t)0, (vvp_net_t*)0,
+                                     state->recipe, vvp_edge_none);
+      observer.refs = 2;
+      observer.frozen_vecs = state->frozen_vecs;
+      vthread_t eval = vthread_new_(state->recipe, state->scope, false);
+      eval->event_expr_recipe_observer = &observer;
+      if (state->owned_context) {
+            retain_context_chain_(state->owned_context);
+            eval->owns_automatic_context = 1;
+            eval->owned_context_is_chain = 1;
+            eval->owned_context = state->owned_context;
+      }
+
+      vthread_t saved_running = running_thread;
+      std::vector<vthread_t> saved_trampoline_stack;
+      saved_trampoline_stack.swap(trampoline_call_stack);
+      vthread_t saved_trampoline_switch = trampoline_switch_to;
+      trampoline_switch_to = 0;
+      int saved_callf_depth = callf_depth;
+      callf_depth = 0;
+      std::vector<__vpiScope*>saved_callf_scopes;
+      saved_callf_scopes.swap(callf_scope_stack);
+
+      vthread_run_pin_(eval);
+      eval->is_scheduled = 1;
+      vthread_run(eval);
+
+      bool complete = eval->event_expr_recipe_complete
+                   && !eval->event_expr_recipe_failed
+                   && !observer.recipe_failed;
+      if (complete) {
+            result = eval->event_expr_result;
+            state->frozen_vecs = observer.frozen_vecs;
+      }
+
+      running_thread = saved_running;
+      assert(trampoline_switch_to == 0);
+      assert(trampoline_call_stack.empty());
+      trampoline_switch_to = saved_trampoline_switch;
+      trampoline_call_stack.swap(saved_trampoline_stack);
+      callf_depth = saved_callf_depth;
+      callf_scope_stack.swap(saved_callf_scopes);
+
+      bool eval_reaped = eval->reap_pending;
+      eval->event_expr_recipe_observer = 0;
+      release_owned_context_(eval);
+      eval->parent = 0;
+      vthread_run_unpin_(eval);
+      if (!eval_reaped)
+            vthread_reap(eval);
+      return complete;
+}
+
+void vvp_evctl_prepare(evctl*cur)
+{
+      vthread_t thr = running_thread;
+      if (!cur || !thr || !thr->evctl_recipe)
+            return;
+      evctl_recipe_state_s*state = new evctl_recipe_state_s;
+      state->recipe = thr->evctl_recipe;
+      state->scope = thr->evctl_recipe_scope;
+      state->edge = thr->evctl_recipe_edge;
+      vvp_context_t retained = thr->owned_context
+            ? thr->owned_context
+            : (thr->rd_context ? thr->rd_context : thr->wt_context);
+      if (retained) {
+            retain_context_chain_(retained);
+            state->owned_context = retained;
+      }
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
+
+      vvp_vector4_t initial;
+      if (!run_evctl_recipe_state_(state, initial)) {
+            delete state;
+            return;
+      }
+      state->last_value = initial;
+      state->have_last = true;
+      cur->recipe_state = state;
+}
+
+bool vvp_evctl_recipe_fire(evctl_recipe_state_s*state)
+{
+      if (!state || !state->recipe || !state->have_last)
+            return true;
+      vvp_vector4_t value;
+      if (!run_evctl_recipe_state_(state, value))
+            return false;
+      vvp_fun_edge::edge_t edge = vvp_edge_none;
+      if (state->edge == 1) edge = vvp_edge_posedge;
+      else if (state->edge == 2) edge = vvp_edge_negedge;
+      else if (state->edge == 3) edge = vvp_edge_edge;
+      bool changed;
+      if (edge == vvp_edge_none)
+            changed = !state->last_value.eeq(value);
+      else if (state->last_value.size() && value.size())
+            changed = (edge & VVP_EDGE(state->last_value.value(0),
+                                       value.value(0))) != 0;
+      else
+            changed = false;
+      bool guard_ok = value.size() < 2 || value.value(1) == BIT4_1;
+      state->last_value = value;
+      return changed && guard_ok;
 }
 
 void vvp_run_event_bridges(waitable_hooks_s*hooks)

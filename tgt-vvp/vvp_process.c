@@ -1731,6 +1731,82 @@ static ivl_scope_t persistent_event_scope_(ivl_scope_t scope)
       return scope;
 }
 
+static unsigned event_expr_capture_slot_(ivl_expr_t expr, int object);
+static void event_expr_capture_end_(void);
+static int event_expr_capturing_;
+
+static unsigned evctl_observer_edge_(ivl_event_t ev)
+{
+      unsigned edge = ivl_event_observer_edge(ev);
+      if (edge == 1) return 1;
+      if (edge == 2) return 2;
+      if (edge == 3) return 3;
+      return 0;
+}
+
+struct evctl_bridge_recipe_s {
+      ivl_event_t raw;
+      ivl_event_t target;
+      unsigned label;
+      unsigned edge;
+};
+static struct evctl_bridge_recipe_s evctl_bridge_recipes[64];
+static unsigned evctl_bridge_recipe_count;
+
+static void emit_evctl_observer_recipe_(ivl_event_t ev, ivl_expr_t guard)
+{
+      ivl_expr_t observer = ivl_event_observer_expr(ev);
+      if (!observer)
+            return;
+      unsigned path_count = guard ? 0 : ivl_event_obj_mutation_count(ev);
+      if (ivl_expr_type(observer) == IVL_EX_SFUNC
+          && strcmp(ivl_expr_name(observer),
+                    "$ivl_sva_disable_observer") == 0)
+            observer = ivl_expr_parm(observer, 0);
+      if (guard)
+            draw_eval_vec4(guard);
+      event_expr_capturing_ = 1;
+      draw_eval_vec4(observer);
+      event_expr_capturing_ = 0;
+      if (guard) {
+            fprintf(vvp_out, "    %%pushi/vec4 0, 0, 32;\n");
+            fprintf(vvp_out, "    %%part/u 1;\n");
+            fprintf(vvp_out, "    %%concat/vec4;\n");
+      }
+      for (unsigned path = 0; path < path_count; path += 1) {
+            ivl_expr_t owner_expr = ivl_event_obj_mutation_owner_expr(ev, path);
+            if (owner_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/o %u;\n",
+                          event_expr_capture_slot_(owner_expr, 1));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 0, 0, 32;\n");
+            fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                    ivl_event_obj_mutation_property_N(ev, path));
+            ivl_expr_t word_expr =
+                  ivl_event_obj_mutation_property_word_expr(ev, path);
+            if (word_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/v %u, %u;\n",
+                          event_expr_capture_slot_(word_expr, 0),
+                          ivl_expr_width(word_expr));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                          ivl_event_obj_mutation_property_word(ev, path));
+            ivl_expr_t bit_expr =
+                  ivl_event_obj_mutation_property_bit_expr(ev, path);
+            if (bit_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/v %u, %u;\n",
+                          event_expr_capture_slot_(bit_expr, 0),
+                          ivl_expr_width(bit_expr));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                          ivl_event_obj_mutation_property_bit(ev, path));
+            fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 2;\n",
+                    (word_expr ? 1U : 0U) | (bit_expr ? 2U : 0U));
+      }
+      fprintf(vvp_out, "    %%event/expr/return %u;\n", path_count);
+      event_expr_capture_end_();
+}
+
 static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 {
       ivl_lval_t lval;
@@ -1738,6 +1814,11 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
       ivl_expr_t del  = ivl_stmt_delay_expr(net);
       ivl_signal_t sig;
       unsigned nevents = ivl_stmt_nevent(net);
+      char evctl_recipe_label[64];
+      ivl_event_t evctl_recipe_event = 0;
+      ivl_expr_t evctl_recipe_guard = 0;
+      bool evctl_recipe_external = false;
+      evctl_recipe_label[0] = 0;
       lval = ivl_stmt_lval(net, 0);
       int property_lvalue = ivl_lval_property_idx(lval) >= 0
 	    || ivl_lval_nest(lval);
@@ -1850,7 +1931,35 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	    char name[256];
 	    if (nevents == 1) {
 		  ivl_event_t ev = ivl_stmt_events(net, 0);
-		  snprintf(name, sizeof(name), "E_%p", ev);
+		  ivl_event_t attach_ev = ev;
+		  unsigned bridge_edge = 0;
+		  bool found_bridge = false;
+		  for (unsigned ridx = 0; ridx < evctl_bridge_recipe_count;
+		       ridx += 1) {
+			if (evctl_bridge_recipes[ridx].target == ev) {
+			      attach_ev = evctl_bridge_recipes[ridx].raw;
+			      evctl_recipe_external = true;
+			      snprintf(evctl_recipe_label, sizeof(evctl_recipe_label),
+			               "Tbridge_%u",
+			               evctl_bridge_recipes[ridx].label);
+			      bridge_edge = evctl_bridge_recipes[ridx].edge;
+			      found_bridge = true;
+			      break;
+			}
+		  }
+		  if (!found_bridge && ivl_event_observer_expr(attach_ev)) {
+			static unsigned evctl_recipe_counter = 0;
+			snprintf(evctl_recipe_label, sizeof(evctl_recipe_label),
+			         "T_evctl_recipe_%u", evctl_recipe_counter++);
+			evctl_recipe_event = attach_ev;
+			fprintf(vvp_out, "    %%evctl/recipe %s, %u;\n",
+			        evctl_recipe_label,
+			        evctl_observer_edge_(attach_ev));
+		  } else if (found_bridge) {
+			fprintf(vvp_out, "    %%evctl/recipe %s, %u;\n",
+			        evctl_recipe_label, bridge_edge);
+		  }
+		  snprintf(name, sizeof(name), "E_%p", attach_ev);
 	    } else {
 		  unsigned idx;
 		  static unsigned int cascade_counter = 0;
@@ -1888,6 +1997,13 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	    }
       } else {
 	    assert(ivl_stmt_cond_expr(net) == 0);
+      }
+
+      if (evctl_recipe_event && !evctl_recipe_external) {
+	fprintf(vvp_out, "    %%jmp %s_after;\n", evctl_recipe_label);
+	fprintf(vvp_out, "%s ;\n", evctl_recipe_label);
+	emit_evctl_observer_recipe_(evctl_recipe_event, evctl_recipe_guard);
+	fprintf(vvp_out, "%s_after ;\n", evctl_recipe_label);
       }
 
       uint64_t delay = 0;
@@ -7612,16 +7728,36 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  return 1;
 	    }
 	    show_stmt_file_line(net, "Qualified event bridge.");
-	    {
+    {
 		  static unsigned int bridge_counter = 0;
 		  unsigned label = bridge_counter++;
+		  ivl_event_t raw_ev = ivl_expr_event(raw);
+		  ivl_event_t target_ev = ivl_expr_event(target);
+		  bool known = false;
+		  for (unsigned ridx = 0; ridx < evctl_bridge_recipe_count;
+		       ridx += 1)
+			if (evctl_bridge_recipes[ridx].raw == raw_ev
+			    && evctl_bridge_recipes[ridx].target == target_ev)
+			      known = true;
+		  if (!known && evctl_bridge_recipe_count < 64) {
+			unsigned ridx = evctl_bridge_recipe_count++;
+			evctl_bridge_recipes[ridx].raw = raw_ev;
+			evctl_bridge_recipes[ridx].target = target_ev;
+			evctl_bridge_recipes[ridx].label = label;
+			evctl_bridge_recipes[ridx].edge
+			      = evctl_observer_edge_(raw_ev);
+		  }
 		  fprintf(vvp_out, "    %%event/bridge/recipe Tbridge_%u;\n", label);
 		  fprintf(vvp_out, "    %%event/bridge E_%p, E_%p;\n",
-			  ivl_expr_event(raw), ivl_expr_event(target));
+			  raw_ev, target_ev);
 		  fprintf(vvp_out, "    %%jmp Tbridge_after_%u;\n", label);
 		  fprintf(vvp_out, "Tbridge_%u ;\n", label);
-		  draw_eval_vec4(ivl_stmt_parm(net, 2));
-		  fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  if (ivl_event_observer_expr(raw_ev))
+			emit_evctl_observer_recipe_(raw_ev, ivl_stmt_parm(net, 2));
+		  else {
+			draw_eval_vec4(ivl_stmt_parm(net, 2));
+			fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  }
 		  fprintf(vvp_out, "Tbridge_after_%u ;\n", label);
 	    }
 	    return 0;

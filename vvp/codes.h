@@ -321,6 +321,7 @@ extern bool of_WAIT_OBJ(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_HANDLE(vthread_t thr, vvp_code_t code);
 extern bool of_WAIT_TRIGGERED(vthread_t thr, vvp_code_t code);
 extern bool of_EVCTL(vthread_t thr, vvp_code_t code);
+extern bool of_EVCTL_RECIPE(vthread_t thr, vvp_code_t code);
 extern bool of_EVCTLC(vthread_t thr, vvp_code_t code);
 extern bool of_EVCTLI(vthread_t thr, vvp_code_t code);
 extern bool of_EVCTLS(vthread_t thr, vvp_code_t code);

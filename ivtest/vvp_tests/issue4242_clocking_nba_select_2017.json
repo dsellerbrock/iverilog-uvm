@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4242_clocking_nba_select_2017.v",
+  "iverilog-args": [
+    "-g2017"
+  ],
+  "gold": "issue4242_clocking_nba_select"
+}

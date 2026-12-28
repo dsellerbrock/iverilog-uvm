@@ -61,14 +61,27 @@ struct event_bridge_s {
       __vpiScope*scope;
 };
 
+struct evctl_recipe_state_s {
+      evctl_recipe_state_s()
+      : recipe(0), scope(0), owned_context(0), edge(0), have_last(false) { }
+      vvp_code_t recipe;
+      __vpiScope*scope;
+      vvp_context_t owned_context;
+      unsigned edge;
+      std::map<unsigned,vvp_vector4_t> frozen_vecs;
+      vvp_vector4_t last_value;
+      bool have_last;
+};
+
 class evctl {
 
     public:
       explicit evctl(unsigned long ecount, bool reactive);
       bool dec_and_run();
       virtual void run_run() = 0;
-      virtual ~evctl() {}
+      virtual ~evctl();
       evctl*next;
+      evctl_recipe_state_s*recipe_state;
 
     protected:
       const bool reactive_;
@@ -136,6 +149,9 @@ class evctl_array_r : public evctl {
       unsigned idx_;
       double value_;
 };
+
+extern void vvp_evctl_prepare(evctl*cur);
+extern bool vvp_evctl_recipe_fire(evctl_recipe_state_s*state);
 
 extern void schedule_evctl(class __vpiHandle*handle, double value,
                            vvp_net_t*event, unsigned long ecount, bool reactive);
