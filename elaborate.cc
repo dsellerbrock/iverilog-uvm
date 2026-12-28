@@ -42800,6 +42800,12 @@ static vector<netclass_t::constraint_state_call_t>*constraint_ir_state_calls_ctx
  * rather than being folded once for the class type. */
 static const netclass_t*constraint_covergroup_parent_cls_ = nullptr;
 static bool constraint_covergroup_sample_source_ = false;
+/* While lowering a run-time covergroup bin 'with' filter, `item` is the
+ * candidate value in the coverpoint domain. It becomes a typed `i:` atom
+ * that the coverage IR evaluator binds for each candidate value. */
+static bool constraint_covergroup_filter_item_ = false;
+static unsigned constraint_covergroup_filter_width_ = 0;
+static bool constraint_covergroup_filter_signed_ = false;
 
 /* The current textual IR constant atom carries at most 64 value bits. Keep
  * that bounded representation from silently aliasing a dist subject, item,
@@ -42881,6 +42887,7 @@ static unsigned constraint_dist_ir_leaf_width_(const string&tok)
 	  || fields[0] == "r"
 	  || fields[0] == "v" || fields[0] == "fv")
 	    return field_width(2);
+	if (fields[0] == "i") return field_width(1);
       if (fields[0] == "m" || fields[0] == "a") return field_width(3);
       if (fields[0] == "e") return field_width(2);
       if (fields[0] == "s") return 32;
@@ -42908,6 +42915,7 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 	    string tok = ir.substr(begin, pos - begin);
 	    bool typed_terminal = tok.compare(0, 2, "c:") == 0
 		  || tok.compare(0, 2, "f:") == 0
+		  || tok.compare(0, 2, "i:") == 0
 		  || tok.compare(0, 2, "p:") == 0
 		  || tok.compare(0, 3, "pp:") == 0
 		  || tok.compare(0, 2, "m:") == 0
@@ -50638,6 +50646,12 @@ string pexpr_to_constraint_ir(const PExpr*expr,
       }
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(expr)) {
+            if (constraint_covergroup_filter_item_
+                && id->path().size() == 1
+                && id->path().name.front().name == perm_string::literal("item")
+                && id->path().name.front().index.empty())
+                  return "i:" + to_string(constraint_covergroup_filter_width_)
+                        + (constraint_covergroup_filter_signed_ ? ":s" : "");
             /* Resolve the full state path before scalar capture can bind
              * the loop index to an unrelated caller declaration. */
             if (stateforeach_emit_ctx_) {
@@ -62177,6 +62191,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      // clip each surviving piece to the runtime range (19.5.1).
 				    std::vector<std::pair<uint64_t,uint64_t>> with_pieces;
 				    bool with_filter = false;
+				    std::string with_predicate_ir;
 				    uint64_t with_domain_max = 0;
 				    if (bin.with_expr) {
 					  bool with_ok = !bin.wildcard && cp_value_supported
@@ -62195,14 +62210,42 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 						}
 						with_ok = apply_range_filter(bin.with_expr, with_pieces, cp_value_width, cp_value_signed) > 0;
 					  }
-					  if (!with_ok) {
+					  if (with_ok) {
+						with_filter = true;
+					  } else if (!bin.wildcard && cp_value_supported
+						     && cp_value_width > 0 && cp_value_width <= 64) {
+						    // Lower the non-range predicate to construction-time IR.
+						    // The runtime evaluates it against each candidate value
+						    // of the resolved constructor range sequence.
+						bool save_item = constraint_covergroup_filter_item_;
+						unsigned save_width = constraint_covergroup_filter_width_;
+						bool save_signed = constraint_covergroup_filter_signed_;
+						constraint_covergroup_filter_item_ = true;
+						constraint_covergroup_filter_width_ = cp_value_width;
+						constraint_covergroup_filter_signed_ = cp_value_signed;
+						with_predicate_ir = pexpr_to_covergroup_constraint_ir(
+							bin.with_expr, cg_class,
+							cg_standalone ? nullptr : this,
+							des, class_scope_);
+						constraint_covergroup_filter_item_ = save_item;
+						constraint_covergroup_filter_width_ = save_width;
+						constraint_covergroup_filter_signed_ = save_signed;
+						if (!with_predicate_ir.empty()) {
+						  constraint_dist_ir_shape_t shape =
+							constraint_dist_ir_shape_(with_predicate_ir,
+								nullptr, des, class_scope_);
+						  if (!shape.parsed || shape.width == 0
+						      || shape.width > 64)
+							with_predicate_ir.clear();
+						}
+					  }
+					  if (!with_filter && with_predicate_ir.empty()) {
 						cerr << "sorry: constructor-dependent covergroup bin '"
 						     << bin.name << "' uses a 'with' filter that "
 							"cannot yet be evaluated at construction; "
 							"the bin is dropped." << endl;
 						continue;
 					  }
-					  with_filter = true;
 				    }
 			      std::vector<std::pair<std::string,std::string>> ir_ranges;
 			      bool dyn_ok = cp_value_supported;
@@ -62238,6 +62281,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    ir_ranges.push_back(std::make_pair(lo_ir, hi_ir));
 				      }
 			      if (!bin_references_runtime) dyn_ok = false;
+			      std::vector<std::pair<std::string,std::string>> keep_ranges;
 				      if (with_filter && dyn_ok) {
 					    std::vector<std::pair<std::string,std::string>> clipped;
 					    uint64_t sign_bit = cp_value_signed && cp_value_width > 1
@@ -62272,7 +62316,10 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 						  }
 						  clipped.push_back(std::make_pair(lo, hi));
 					    }
-					    ir_ranges = std::move(clipped);
+					    if (cg_distribute_first)
+					      keep_ranges = clipped;
+					    else
+					      ir_ranges = std::move(clipped);
 				      }
 				      uint64_t dyn_array_size = ~(uint64_t)0;
 				      if (bin.arrayed) {
@@ -62306,6 +62353,23 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 							cp_value_width, cp_value_signed,
 						bin_guard);
 				    }
+				      if (!with_predicate_ir.empty())
+					cg_class->add_covgrp_dyn_bin(
+							cp_idx, cp_idx,
+							kindval | 16384u
+							    | (cg_distribute_first ? 8192u : 0u),
+							family, dyn_array_size, bin.name.str(),
+							with_predicate_ir, with_predicate_ir,
+							cp_value_width, cp_value_signed,
+							bin_guard);
+				      for (auto&ir : keep_ranges)
+					cg_class->add_covgrp_dyn_bin(
+							cp_idx, cp_idx,
+							kindval | 8192u,
+							family, dyn_array_size, bin.name.str(),
+							ir.first, ir.second,
+							cp_value_width, cp_value_signed,
+							bin_guard);
 				      if (base_kind == 0) {
 					    xbin_desc_t d;
 					    d.name = bin.name;

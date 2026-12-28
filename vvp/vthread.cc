@@ -9212,6 +9212,13 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	bool deferred = false;
       for (size_t ri = 0; ri < defn->covgrp_dyn_bin_count(); ri += 1) {
 	    const class_type::cov_dyn_bin_t&rec = defn->covgrp_dyn_bin(ri);
+	    if (rec.kind & class_type::COV_DYN_FILTER) {
+		  covgrp_dyn_state_t&filtered = out[rec.family];
+		  filtered.filter_ir = rec.lo_ir;
+		  filtered.filter_distribute_first =
+			(rec.kind & class_type::COV_DYN_KEEP) != 0;
+		  continue;
+	    }
 	    if ((rec.kind & 7) == 4) {
 		  covgrp_dyn_trans_state_t&ts = trans_out[rec.family];
 		  if (!ts.meta) ts.meta = &rec;
@@ -9735,6 +9742,74 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	    if (found == out.end()) continue;
 	    found->second.has_keep = true;
 	    if (entry.second.valid) found->second.keep = entry.second.ranges;
+      }
+	// Evaluate a run-time `with` filter over the resolved constructor
+	// range sequence. Filter-first families publish only retained
+	// occurrences; distribute-first families keep the original sequence
+	// and a keep set (19.5.1.1).
+      for (auto&entry : out) {
+	    covgrp_dyn_state_t&state = entry.second;
+	    if (!state.valid || !state.meta || state.filter_ir.empty())
+		  continue;
+	    if (state.filter_ir.find("pp:") != std::string::npos) {
+		  int pprop = defn->covgrp_parent_prop();
+		  vvp_object_t parent_obj;
+		  if (pprop >= 0)
+			cobj->get_object((size_t)pprop, parent_obj, 0);
+		  if (pprop < 0 || !parent_obj.peek<vvp_cobject>()) {
+			deferred = true;
+			continue;
+		  }
+	    }
+	    if (state.total == 0) {
+		  state.filter_ir.clear();
+		  continue;
+	    }
+	    if (state.total > 1000000) {
+		  if (cobj->cov_dyn_warn_once(entry.first))
+			std::cerr << "sorry: covergroup bin '" << state.meta->name
+				  << "' 'with' filter exceeds the 1000000-value "
+				     "construction-time enumeration limit; the bin is dropped."
+				  << std::endl;
+		  state.valid = false;
+		  state.filter_ir.clear();
+		  continue;
+	    }
+	    std::vector<std::pair<uint64_t,uint64_t>> retained;
+	    unsigned __int128 retained_total = 0;
+	    bool open = false;
+	    uint64_t open_lo = 0, open_hi = 0;
+	    for (const auto&range : state.ranges) {
+		  uint64_t value = range.first;
+		  while (true) {
+			uint64_t passed = 0;
+			bool keep = defn->covgrp_eval_ir_item(cobj,
+			      state.filter_ir, value, state.meta->value_width,
+			      state.meta->value_signed, passed) && passed != 0;
+			if (keep) {
+			      if (open && open_hi != UINT64_MAX
+				  && value == open_hi + 1) {
+				    open_hi = value;
+			      } else {
+				    if (open) retained.push_back(
+					  std::make_pair(open_lo, open_hi));
+				    open = true; open_lo = open_hi = value;
+			      }
+			      retained_total += 1;
+			}
+			if (value == range.second) break;
+			value += 1;
+		  }
+	    }
+	    if (open) retained.push_back(std::make_pair(open_lo, open_hi));
+	    if (state.filter_distribute_first) {
+		  state.has_keep = true;
+		  state.keep = retained;
+	    } else {
+		  state.ranges = retained;
+		  state.total = retained_total;
+	    }
+	    state.filter_ir.clear();
       }
 	// Integral open bin arrays are value-keyed (19.5.1): overlapping ranges
 	// and duplicate set elements create one logical bin for that resolved

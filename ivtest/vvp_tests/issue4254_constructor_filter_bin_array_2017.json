@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4254_constructor_filter_bin_array_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4254_constructor_filter_bin_array"
+  ],
+  "gold": "issue4254_constructor_filter_bin_array"
+}

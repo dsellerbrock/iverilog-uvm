@@ -60,6 +60,11 @@ struct covgrp_dyn_state_t {
 	// only these count in their bins.
       bool has_keep = false;
       std::vector<std::pair<uint64_t,uint64_t>> keep;
+	// A construction-time `with` filter expression for this family,
+	// evaluated over the resolved range sequence. KEEP mode evaluates it
+	// as a distribute-first keep set instead of a filter-first sequence.
+      std::string filter_ir;
+      bool filter_distribute_first = false;
       bool is_auto_bins = false;
       bool is_wide_auto_bins = false;
       bool valid = true;

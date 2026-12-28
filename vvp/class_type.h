@@ -362,6 +362,10 @@ class class_type : public __vpiHandle {
 	  // with a `with` filter, #3378): values outside the family's keep
 	  // ranges hit no bin, while every bin stays a bin.
 	static const unsigned COV_DYN_KEEP = 8192;
+	// A run-time covergroup bin `with` filter expression for the family.
+	// lo_ir holds predicate IR with `i:` atoms for candidate values; the
+	// COV_DYN_KEEP flag selects distribute-first keep-set mode.
+	static const unsigned COV_DYN_FILTER = 16384;
 	struct cov_wide_range_t {
 	    unsigned width = 0;
 	    std::vector<uint64_t> low;
@@ -581,6 +585,9 @@ class class_type : public __vpiHandle {
       bool covgrp_eval_ir(class vvp_cobject*obj, const std::string&ir,
 			  uint64_t&value, unsigned&width,
 			  bool&is_signed) const;
+      bool covgrp_eval_ir_item(class vvp_cobject*obj, const std::string&ir,
+			       uint64_t item, unsigned width,
+			       bool is_signed, uint64_t&value) const;
       bool covgrp_eval_sample_ir(class vvp_cobject*obj, const std::string&ir,
 				 uint64_t&value) const;
       bool covgrp_eval_sample_wide_ir(class vvp_cobject*obj,

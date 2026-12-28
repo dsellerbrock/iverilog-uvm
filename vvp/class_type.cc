@@ -2827,7 +2827,8 @@ static string build_scope_path_(__vpiScope*scope)
 enum covgrp_ir_atom_kind_t {
       COVGRP_IR_ATOM_CONSTANT,
       COVGRP_IR_ATOM_PROPERTY,
-      COVGRP_IR_ATOM_PARENT_PROPERTY
+      COVGRP_IR_ATOM_PARENT_PROPERTY,
+      COVGRP_IR_ATOM_ITEM
 };
 
 struct covgrp_ir_atom_t {
@@ -2855,11 +2856,32 @@ static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out,
       } else if (tok.compare(0, 2, "c:") == 0) {
 	    out.kind = COVGRP_IR_ATOM_CONSTANT;
 	    prefix = 2;
+      } else if (tok.compare(0, 2, "i:") == 0) {
+	    out.kind = COVGRP_IR_ATOM_ITEM;
+	    prefix = 2;
       } else {
 	    return false;
       }
 
       const char*begin = tok.c_str() + prefix;
+      if (out.kind == COVGRP_IR_ATOM_ITEM) {
+	    if (!isdigit(static_cast<unsigned char>(*begin))) return false;
+	    char*end = 0;
+	    errno = 0;
+	    unsigned long parsed = strtoul(begin, &end, 10);
+	    if (end == begin || errno == ERANGE || parsed == 0
+		|| parsed > 64) return false;
+	    bool is_signed = false;
+	    if (*end == ':' && end[1] == 's') {
+		  is_signed = true;
+		  end += 2;
+	    }
+	    if (*end != 0) return false;
+	    out.first = 0;
+	    out.width = (unsigned)parsed;
+	    out.is_signed = is_signed;
+	    return true;
+      }
       if (!isdigit(static_cast<unsigned char>(*begin))) return false;
       char*end = 0;
       errno = 0;
@@ -3736,9 +3758,13 @@ class covgrp_ir_eval_t {
 	 };
 
       covgrp_ir_eval_t(const string&text, vvp_cobject*obj,
-		       bool allow_mutable_parent = false)
+		       bool allow_mutable_parent = false,
+		       bool item_valid = false, uint64_t item_bits = 0,
+		       unsigned item_width = 0, bool item_signed = false)
       : text_(text), obj_(obj), pos_(0), nodes_(0),
-	allow_mutable_parent_(allow_mutable_parent) { }
+	allow_mutable_parent_(allow_mutable_parent),
+	item_valid_(item_valid), item_bits_(item_bits),
+	item_width_(item_width), item_signed_(item_signed) { }
 
       bool eval(uint64_t&out)
       {
@@ -3803,6 +3829,14 @@ class covgrp_ir_eval_t {
 	       if (!covgrp_ir_parse_atom_(tok, atom)) return false;
 	       bool property = atom.kind == COVGRP_IR_ATOM_PROPERTY;
 	       bool parent_property = atom.kind == COVGRP_IR_ATOM_PARENT_PROPERTY;
+	       if (atom.kind == COVGRP_IR_ATOM_ITEM) {
+		     if (!item_valid_ || item_width_ != atom.width
+			 || item_signed_ != atom.is_signed) return false;
+		     out.width = atom.width;
+		     out.is_signed = atom.is_signed;
+		     out.bits = item_bits_ & mask_(atom.width);
+		     return true;
+	       }
 
 	       out.width = atom.width;
 	       out.is_signed = atom.is_signed;
@@ -4068,6 +4102,10 @@ class covgrp_ir_eval_t {
       size_t pos_;
 	 unsigned nodes_;
 	 bool allow_mutable_parent_;
+	 bool item_valid_;
+	 uint64_t item_bits_;
+	 unsigned item_width_;
+	 bool item_signed_;
 };
 
 unsigned class_type::covgrp_decl_weight_(vvp_cobject*obj, size_t idx) const
@@ -4389,6 +4427,14 @@ bool class_type::covgrp_eval_ir(vvp_cobject*obj, const string&ir,
       width = result.width;
       is_signed = result.is_signed;
       return true;
+}
+
+bool class_type::covgrp_eval_ir_item(vvp_cobject*obj, const string&ir,
+				     uint64_t item, unsigned width,
+				     bool is_signed, uint64_t&value) const
+{
+      return covgrp_ir_eval_t(ir, obj, false, true, item, width,
+			      is_signed).eval(value);
 }
 
 bool class_type::covgrp_eval_sample_ir(vvp_cobject*obj, const string&ir,

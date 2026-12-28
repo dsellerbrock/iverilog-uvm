@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4254_constructor_filter_bin_array.sv:140: $finish called at 0 (1s)
