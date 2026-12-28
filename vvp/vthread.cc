@@ -42995,6 +42995,20 @@ bool of_EVENT_EXPR_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+bool of_EVENT_EXPR_FREEZE_JUMP_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->event_expr_recipe_observer)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/jump/v executed outside an event recipe");
+      event_expr_observer_s*observer = thr->event_expr_recipe_observer;
+      auto found = observer->frozen_vecs.find(cp->bit_idx[0]);
+      if (found == observer->frozen_vecs.end())
+            return true;
+      thr->push_vec4(found->second);
+      thr->pc = cp->cptr;
+      return true;
+}
+
 bool of_EVENT_EXPR_FREEZE_VEC4(vthread_t thr, vvp_code_t cp)
 {
       if (!thr->event_expr_recipe_observer)

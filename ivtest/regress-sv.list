@@ -8020,3 +8020,5 @@ issue3550_gclk_future_context_2017 CE,-g2017 ivltests gold=issue3550_gclk_future
 issue3550_gclk_future_context_2023 CE,-g2023 ivltests gold=issue3550_gclk_future_context.gold
 issue3550_gclk_future_elaboration_2017 CE,-g2017 ivltests gold=issue3550_gclk_future_elaboration.gold
 issue3550_gclk_future_elaboration_2023 CE,-g2023 ivltests gold=issue3550_gclk_future_elaboration.gold
+issue4239_clocking_dynamic_select_2017 normal,-g2017,-s,issue4239_clocking_dynamic_select ivltests gold=issue4239_clocking_dynamic_select.gold
+issue4239_clocking_dynamic_select_2023 normal,-g2023,-s,issue4239_clocking_dynamic_select ivltests gold=issue4239_clocking_dynamic_select.gold

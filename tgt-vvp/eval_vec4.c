@@ -1894,9 +1894,14 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
             ivl_expr_t slot = ivl_expr_parm(expr, 0);
             ivl_expr_t index = ivl_expr_parm(expr, 1);
             assert(slot && index && ivl_expr_type(slot) == IVL_EX_NUMBER);
+            uint64_t slot_number = (uint64_t)ivl_expr_uvalue(slot);
+            unsigned label = local_count++;
+            fprintf(vvp_out, "    %%event/expr/freeze/jump/v T_%u.%u, %" PRIu64 ";\n",
+                    thread_count, label, slot_number);
             draw_eval_vec4(index);
             fprintf(vvp_out, "    %%event/expr/freeze/v %" PRIu64 ";\n",
-                    (uint64_t)ivl_expr_uvalue(slot));
+                    slot_number);
+            fprintf(vvp_out, "T_%u.%u ;\n", thread_count, label);
             return;
       }
 

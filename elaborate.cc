@@ -31445,6 +31445,9 @@ static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
 			return false;
 	    return true;
       }
+      if (dynamic_cast<const NetESFunc*>(expr)
+	  || dynamic_cast<const NetEUFunc*>(expr))
+	    return true;
       return dynamic_cast<const NetEConst*>(expr)
 	  || dynamic_cast<const NetESignal*>(expr);
 }
@@ -31456,16 +31459,14 @@ static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
 	  && dynamic_index;
 }
 
-/* IEEE 1800-2017/2023 14.15 freeze eligibility: a single-bit integral
- * expression whose top level is a select with a dynamic index. Expressions
- * with class-property or VIF-member dependencies keep their established
- * observer paths, and unqualified (ANYEDGE) controls keep the ordinary
- * value-change semantics of 9.4.2. */
+/* IEEE 1800-2017/2023 14.15 freeze eligibility: an integral select with a
+ * dynamic index, including unqualified waits and indexed part-selects. The
+ * observer compares the selected value (or its LSB for edge waits) against
+ * the frozen selector's result. Expressions with class-property or
+ * VIF-member dependencies keep their established observer paths. */
 static bool event_expr_freeze_edge_observer_(const NetExpr*expr)
 {
       if (!dynamic_cast<const NetESelect*>(expr))
-	    return false;
-      if (expr->expr_width() != 1)
 	    return false;
       ivl_variable_type_t et = expr->expr_type();
       if (et != IVL_VT_BOOL && et != IVL_VT_LOGIC)
@@ -32973,11 +32974,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	     * expression is evaluated once when the event control executes,
 	     * so route those expressions through the observer with frozen
 	     * index values instead of re-reading the index on each occurrence. */
-	    PEEvent::edge_t freeze_edge = expr_[idx]->type();
 	    bool select_freeze = gn_system_verilog()
-		&& (freeze_edge == PEEvent::POSEDGE
-		    || freeze_edge == PEEvent::NEGEDGE
-		    || freeze_edge == PEEvent::EDGE)
 		&& event_expr_freeze_edge_observer_(tmp);
 	    if (gn_system_verilog() && (event_expr_needs_size_observer_(tmp)
 					|| select_freeze)) {
