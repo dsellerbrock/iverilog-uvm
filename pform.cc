@@ -12320,11 +12320,8 @@ Statement* pform_sva_sequence_event(const struct vlltype&loc,
       if (pform_cur_module.empty()) return ctl;
       LexicalScope*saved_scope = lexical_scope;
       lexical_scope = pform_cur_module.front();
-      pform_make_event(loc, pform_ident_t(event_name, loc.lexical_pos),
-		       nullptr, IVL_VLT_INHERITED);
-
-      perm_string active_name = sva_make_reg_(loc, inst, "seqevent_active", 0,
-						 false, false, nullptr, false);
+            pform_make_event(loc, pform_ident_t(event_name, loc.lexical_pos),
+			       nullptr, IVL_VLT_INHERITED);
       lexical_scope = saved_scope;
 
       std::vector<sva_seq_step_t>*steps = nullptr;
@@ -12361,12 +12358,6 @@ Statement* pform_sva_sequence_event(const struct vlltype&loc,
 	    delete ctl;
 	    return new PNoop;
       }
-      PExpr*active = sva_id_(loc, active_name);
-      PExpr*first = steps->front().expr;
-      PEBinary*guarded_first = new PEBinary('&', active, first);
-      FILE_NAME(guarded_first, loc);
-      steps->front().expr = guarded_first;
-
       pform_name_t event_path;
       event_path.push_back(name_component_t(event_name));
       PTrigger*trigger = pform_new_trigger(loc, nullptr, event_path,
@@ -12389,17 +12380,8 @@ Statement* pform_sva_sequence_event(const struct vlltype&loc,
       FILE_NAME(wait_event, loc);
       PEventStatement*wait = new PEventStatement(wait_event);
       FILE_NAME(wait, loc);
-      std::vector<Statement*>body;
-      PAssign*activate = new PAssign(sva_id_(loc, active_name), sva_bit_(loc, 1));
-      FILE_NAME(activate, loc);
-      PAssign*initialize = new PAssign(sva_id_(loc, active_name), sva_bit_(loc, 0));
-      FILE_NAME(initialize, loc);
-      PProcess*init_process = pform_make_behavior(IVL_PR_INITIAL,
-							  initialize, nullptr);
-      FILE_NAME(init_process, loc);
-      body.push_back(activate);
+            std::vector<Statement*>body;
       body.push_back(wait);
-      body.push_back(new PAssign(sva_id_(loc, active_name), sva_bit_(loc, 0)));
       Statement*source_body = ctl->statement();
       body.push_back(source_body);
       PBlock*result = new PBlock(PBlock::BL_SEQ);

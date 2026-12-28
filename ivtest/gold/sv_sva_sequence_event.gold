@@ -1,2 +1,2 @@
-PASS: sequence events at 35 35 45
-./ivltests/sv_sva_sequence_event.v:42: $finish called at 45 (1s)
+PASS: sequence events at 35 35 35
+./ivltests/sv_sva_sequence_event.v:42: $finish called at 35 (1s)
