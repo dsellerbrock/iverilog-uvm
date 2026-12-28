@@ -9998,6 +9998,295 @@ static NetScope* selected_interface_instance_scope_(Design*des,
       return selected;
 }
 
+
+bool NetScope::early_interface_binding(perm_string formal, NetScope*&scope,
+				       perm_string&modport) const
+{
+      auto found = early_interface_bindings_.find(formal);
+      if (found == early_interface_bindings_.end())
+	    return false;
+      scope = found->second.first;
+      modport = found->second.second;
+      return scope != nullptr;
+}
+
+void NetScope::cache_early_interface_binding(perm_string formal,
+					     NetScope*scope,
+					     perm_string modport) const
+{
+      if (scope)
+	    early_interface_bindings_[formal] = std::make_pair(scope, modport);
+}
+
+bool PGModule::early_port_actual(const Module*rmod, unsigned pidx,
+				 const PExpr*&actual, bool&implicit) const
+{
+      actual = nullptr;
+      implicit = false;
+      if (!rmod || pidx >= rmod->port_count())
+	    return false;
+
+      if (pins_) {
+	    unsigned nexp = rmod->port_count();
+	    std::vector<const PExpr*> effective(nexp, nullptr);
+	    std::vector<bool> fromwc(nexp, false);
+	    std::vector<bool> explicit_nc(nexp, false);
+	    std::vector<bool> explicit_seen(nexp, false);
+
+	    for (unsigned idx = 0; idx < npins_; idx += 1) {
+		  if (pins_[idx].name[0] == '*') {
+			for (unsigned j = 0; j < nexp; j += 1) {
+			      if (!rmod->ports[j] || effective[j]
+				  || explicit_nc[j] || explicit_seen[j])
+				    continue;
+			      fromwc[j] = true;
+			      effective[j] = nullptr;
+			}
+			continue;
+		  }
+		  unsigned target = rmod->find_port(pins_[idx].name);
+		  if (target >= nexp)
+			continue;
+		  if (fromwc[target]) {
+			fromwc[target] = false;
+			explicit_seen[target] = true;
+		  } else if (effective[target]) {
+			continue;
+		  } else {
+			explicit_seen[target] = true;
+		  }
+		  effective[target] = pins_[idx].parm;
+		  if (!pins_[idx].parm)
+			explicit_nc[target] = true;
+	    }
+
+	    if (explicit_nc[pidx])
+		  return false;
+	    if (fromwc[pidx]) {
+		  implicit = true;
+		  return true;
+	    }
+	    if (effective[pidx]) {
+		  actual = effective[pidx];
+		  return true;
+	    }
+	    return false;
+      }
+
+      if (pidx >= get_pins().size() || !get_pins()[pidx])
+	    return false;
+      actual = get_pins()[pidx];
+      return true;
+}
+
+static bool early_resolve_interface_formal_(
+      Design*des, NetScope*module_scope, perm_string formal,
+      NetScope*&actual_scope, perm_string&modport,
+      std::vector<const NetScope*>&stack)
+{
+      actual_scope = nullptr;
+      modport = perm_string();
+      if (!des || !module_scope || formal.nil())
+	    return false;
+      if (module_scope->early_interface_binding(formal, actual_scope, modport))
+	    return true;
+      if (!module_scope->instantiation_gate()
+	  || !module_scope->instantiation_parent())
+	    return false;
+      const Module*rmod = module_scope->module_definition();
+      if (!rmod)
+	    return false;
+      for (const NetScope*seen : stack)
+	    if (seen == module_scope)
+		  return false;
+
+      unsigned pidx = rmod->find_port(formal);
+      if (pidx >= rmod->port_count()
+	  || rmod->get_port_name(pidx) != formal)
+	    return false;
+
+      const PExpr*actual = nullptr;
+      bool implicit = false;
+      if (!module_scope->instantiation_gate()->early_port_actual(
+		rmod, pidx, actual, implicit))
+	    return false;
+
+      NetScope*parent = module_scope->instantiation_parent();
+      pform_name_t ap;
+      const PEIdent*aid = dynamic_cast<const PEIdent*>(actual);
+      if (implicit) {
+	    ap.push_back(name_component_t(formal));
+      } else if (aid) {
+	    ap = aid->path().name;
+      } else {
+	    return false;
+      }
+      if (ap.empty() || ap.size() > 2)
+	    return false;
+      const name_component_t&root = ap.front();
+      const PEIdent*select_ident = aid && !root.index.empty() ? aid : nullptr;
+
+      stack.push_back(module_scope);
+      NetScope*resolved = nullptr;
+      perm_string resolved_modport;
+
+      if (select_ident)
+	    resolved = selected_interface_instance_scope_(des, parent, select_ident);
+
+      if (!resolved && root.index.empty()) {
+	    NetScope*child = parent->child(hname_t(root.name));
+	    if (child && child->type() == NetScope::MODULE
+		&& child->is_interface())
+		  resolved = child;
+      }
+
+      if (!resolved && root.index.empty() && ap.size() == 1) {
+	    auto array = parent->instance_arrays.find(root.name);
+	    if (array != parent->instance_arrays.end()
+		&& !array->second.empty()) {
+		  NetScope*first = array->second.front();
+		  bool same_interface = first
+			&& first->type() == NetScope::MODULE
+			&& first->is_interface();
+		  for (NetScope*element : array->second) {
+			if (!element || !same_interface
+			    || element->type() != NetScope::MODULE
+			    || !element->is_interface()
+			    || element->module_name() != first->module_name()) {
+			      same_interface = false;
+			      break;
+			}
+		  }
+		  if (same_interface)
+			resolved = first;
+	    }
+      }
+
+      if (!resolved && root.index.empty()) {
+	    NetScope*parent_mod_scope = parent;
+	    const Module*parent_mod = parent->module_definition();
+	    if (parent_mod && parent->instantiation_gate()
+		&& parent->instantiation_parent()) {
+		  unsigned parent_pidx = parent_mod->find_port(root.name);
+		  if (parent_pidx < parent_mod->port_count()
+		      && parent_mod->get_port_name(parent_pidx) == root.name) {
+			NetScope*forward_scope = nullptr;
+			perm_string forward_modport;
+			if (early_resolve_interface_formal_(
+			      des, parent_mod_scope, root.name,
+			      forward_scope, forward_modport, stack)) {
+			      resolved = forward_scope;
+			      resolved_modport = forward_modport;
+			}
+		  }
+	    }
+	    if (!resolved) {
+		  if (NetNet*sig = parent->find_signal(root.name)) {
+			const netclass_t*st =
+			      dynamic_cast<const netclass_t*>(sig->net_type());
+			if (st && st->is_interface()) {
+			      resolved = sig->resolve_interface_scope(0);
+			      if (!resolved)
+				    resolved =
+					  const_cast<netclass_t*>(st)->definition_scope();
+			}
+		  }
+	    }
+      }
+
+      stack.pop_back();
+      if (!resolved || resolved->type() != NetScope::MODULE
+	  || !resolved->is_interface())
+	    return false;
+
+      perm_string selected_modport = resolved_modport;
+      if (ap.size() == 2 && ap.back().index.empty()) {
+	    const Module*pm = resolved->module_definition();
+	    if (pm && ap.back().name != resolved->basename()
+		&& pm->modports.count(ap.back().name))
+		  selected_modport = ap.back().name;
+      }
+      module_scope->cache_early_interface_binding(formal, resolved,
+						  selected_modport);
+      actual_scope = resolved;
+      modport = selected_modport;
+      return true;
+}
+
+ivl_type_t early_physical_interface_ident_type(
+      Design*des, const PEIdent*self, const symbol_search_results&sr)
+{
+      if (!des || !self || !sr.net || !gn_system_verilog()
+	  || self->path().name.empty()
+	  || !self->path().name.front().index.empty())
+	    return nullptr;
+      const netclass_t*decl_ifc = dynamic_cast<const netclass_t*>(sr.type);
+      if (!decl_ifc || !decl_ifc->is_interface())
+	    return nullptr;
+      NetScope*module_scope = sr.net->scope();
+      if (!module_scope || !module_scope->instantiation_gate())
+	    return nullptr;
+      perm_string formal = self->path().name.front().name;
+      if (sr.net->name() != formal)
+	    return nullptr;
+
+      unsigned errors_before = des->errors;
+      NetScope*actual_scope = nullptr;
+      perm_string selected_modport;
+      std::vector<const NetScope*>stack;
+      if (!early_resolve_interface_formal_(des, module_scope, formal,
+					   actual_scope, selected_modport, stack)) {
+	    des->errors = errors_before;
+	    return nullptr;
+      }
+
+      const NetNet*fsig = module_scope->find_signal(formal);
+      const netclass_t*formal_ifc = fsig
+	    ? dynamic_cast<const netclass_t*>(fsig->net_type()) : nullptr;
+      bool generic_iface = fsig && fsig->attribute(
+	    perm_string::literal("ivl_generic_iface")).len() != 0;
+      perm_string effective_modport = selected_modport;
+      if (formal_ifc && formal_ifc->is_interface()
+	  && formal_ifc->interface_modport().nil() == false) {
+	    const perm_string formal_modport =
+		  formal_ifc->interface_modport();
+	    const netclass_t*selected_actual =
+		  elaborate_interface_instance_type(des, actual_scope,
+						    selected_modport);
+	    if (!selected_actual) {
+		  des->errors = errors_before;
+		  return nullptr;
+	    }
+	    if (!generic_iface) {
+		  const bool same_definition =
+			formal_ifc->interface_definition_id()
+			&& selected_actual->interface_definition_id()
+			? formal_ifc->interface_definition_id()
+			  == selected_actual->interface_definition_id()
+			: formal_ifc->get_name() == selected_actual->get_name();
+		  const perm_string selected_actual_modport =
+			selected_actual->interface_modport();
+		  const bool modport_ok = formal_modport.nil()
+			|| selected_actual_modport.nil()
+			|| selected_modport == formal_modport;
+		  if (!same_definition || !modport_ok) {
+			des->errors = errors_before;
+			return nullptr;
+		  }
+	    }
+	    effective_modport = formal_modport;
+      }
+      const netclass_t*actual_ifc = elaborate_interface_instance_type(
+	    des, actual_scope, effective_modport);
+      if (des->errors != errors_before) {
+	    des->errors = errors_before;
+	    return nullptr;
+      }
+      if (!actual_ifc || !actual_ifc->is_interface())
+	    return nullptr;
+      return actual_ifc;
+}
+
 /*
  * Instantiate a module by recursively elaborating it. Set the path of
  * the recursive elaboration so that signal names get properly

@@ -6697,6 +6697,7 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
 					     mod->program_block,
 					     mod->is_interface);
 	    my_scope->set_module_definition(mod);
+	    my_scope->set_instantiation_context(this, sc);
 	    my_scope->is_bind_instance(is_bind_instance_);
 	    my_scope->set_line(get_file(), mod->get_file(),
 	                       get_lineno(), mod->get_lineno());

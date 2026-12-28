@@ -8025,3 +8025,5 @@ issue4239_clocking_dynamic_select_2023 normal,-g2023,-s,issue4239_clocking_dynam
 issue3929_real_state_containers_2023 normal,-g2023,-s,test ivltests gold=issue3929_real_state_containers.gold
 issue3929_integral_state_control_2017 normal,-g2017,-s,test ivltests gold=issue3929_integral_state_control.gold
 issue3929_integral_state_control_2023 normal,-g2023,-s,test ivltests gold=issue3929_integral_state_control.gold
+issue3822_early_interface_width_2017 normal,-g2017,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold
+issue3822_early_interface_width_2023 normal,-g2023,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold

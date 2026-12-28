@@ -2438,6 +2438,20 @@ class NetScope : public Definitions, public Attrib {
 
       unsigned get_parameter_lexical_pos(perm_string name) const;
 
+	// Early physical-interface-port binding context.  A concrete module
+	// instance scope remembers its instantiation gate and parent scope so
+	// member type queries during scope elaboration can find the actual
+	// interface before late port binding retags the formal.  Only successful
+	// bindings are cached, per concrete scope and formal.
+      void set_instantiation_context(const PGModule*gate, NetScope*parent)
+      { instantiation_gate_ = gate; instantiation_parent_ = parent; }
+      const PGModule*instantiation_gate() const { return instantiation_gate_; }
+      NetScope*instantiation_parent() const { return instantiation_parent_; }
+      bool early_interface_binding(perm_string formal, NetScope*&scope,
+				   perm_string&modport) const;
+      void cache_early_interface_binding(perm_string formal, NetScope*scope,
+					 perm_string modport) const;
+
 	/* Module instance arrays are collected here for access during
 	   the multiple elaboration passes. */
       typedef std::vector<NetScope*> scope_vec_t;
@@ -2561,6 +2575,10 @@ class NetScope : public Definitions, public Attrib {
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;
+      const PGModule*instantiation_gate_ = nullptr;
+      NetScope*instantiation_parent_ = nullptr;
+      mutable std::map<perm_string,std::pair<NetScope*,perm_string> >
+	    early_interface_bindings_;
       std::vector<NetNet*> port_nets;
 
       std::vector<PortInfo> ports_;

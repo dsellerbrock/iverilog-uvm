@@ -1,0 +1,8 @@
+NARROW a
+WIDE 1a5
+NARROW a
+WIDE 1a5
+NARROW a
+WIDE 1a5
+DONE
+./ivltests/issue3822_early_interface_width.sv:56: $finish called at 2000 (1ps)

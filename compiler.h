@@ -179,6 +179,13 @@ extern bool interface_instance_vif_bindable(
 extern netclass_t* ensure_visible_class_type(Design*des,
                                              NetScope*scope,
                                              perm_string name);
+struct symbol_search_results;
+class PEIdent;
+/* Actual physical-interface member type for early width/type queries on
+ * an interface formal port, or null when the binding is not available. */
+extern ivl_type_t early_physical_interface_ident_type(
+      Design*des, const PEIdent*self, const symbol_search_results&sr);
+
 extern ivl_type_t resolve_class_type_reference(Design*des,
                                               NetScope*scope,
                                               const data_type_t*type);

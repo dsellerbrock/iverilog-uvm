@@ -27874,11 +27874,13 @@ ivl_type_t PEIdent::resolve_type_(Design *des, const symbol_search_results &sr,
       if (final_index_type)
 	    *final_index_type = nullptr;
 
-      ivl_type_t type;
-      if (sr.net && sr.net->unpacked_dimensions())
-	    type = sr.net->array_type();
-      else
-	    type = sr.type;
+      ivl_type_t type = early_physical_interface_ident_type(des, this, sr);
+      if (!type) {
+	    if (sr.net && sr.net->unpacked_dimensions())
+		  type = sr.net->array_type();
+	    else
+		  type = sr.type;
+      }
 
       auto cpath = sr.path_tail.cbegin();
 
@@ -28762,8 +28764,13 @@ unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
       ivl_type_t type = nullptr;
       ivl_type_t final_index_type = nullptr;
 
-      if (found_symbol)
+      if (found_symbol) {
+	    ivl_type_t early_iface = early_physical_interface_ident_type(
+		  des, this, sr);
+	    if (early_iface)
+		  sr.type = early_iface;
 	    type = resolve_type_(des, sr, use_depth, &final_index_type);
+      }
 
       // A queue slice has runtime integral bounds (IEEE 1800-2017
       // 7.10.1). Its syntax is shared with a packed part select, whose

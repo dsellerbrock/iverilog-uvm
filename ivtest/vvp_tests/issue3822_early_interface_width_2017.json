@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3822_early_interface_width_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3822_early_interface_width"],
+  "gold": "issue3822_early_interface_width"
+}

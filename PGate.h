@@ -319,6 +319,12 @@ class PGModule  : public PGate {
 	{ return inst_attributes_; }
       void mark_no_port_list() { no_port_list_ = true; }
       void mark_drive_strength() { drive_strength_specified_ = true; }
+	// Resolve one formal port's actual connection without diagnostics.
+	// Used for early interface member type discovery before full port
+	// binding in elaborate_mod_.  The returned pointer is borrowed.
+      bool early_port_actual(const Module*rmod, unsigned pidx,
+			     const PExpr*&actual, bool&implicit) const;
+
 	// Bind this instance to a declaration selected at parse time (a
 	// local or imported package checker).
       void set_bound_type(Module*type) { bound_type_ = type; }
