@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **10 of 50 verified**.
+Progress: **11 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -21,6 +21,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 10 | #4242 | 851023d5d | Capture selectors for nonblocking intra-assignment events | verified; added a per-assignment event-control recipe state that freezes dynamic clocking selectors and starts its edge baseline at arm time, evaluates observer and guard recipes with retained automatic context, and advances the baseline without delivering or consuming a repeat count when an edge is rejected; reused the combined guard-plus-observer bridge recipe for guarded clocking NBAs; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4242_clocking_nba_select` covering captured RHS/LHS and producer exit, overlapping pending assignments with separate selectors, repeat counts, and guarded rejection/retry with selector changes; baseline retargeted or missed the original selected edge and the fixed run prints `PASSED`; focused legacy 2/2 and JSON 2/2 pass plus nearby `issue3065`, `issue4239`, `issue4240`, and `issue4241` JSON 10/10 and legacy 6/6; `ivl_target.h` unchanged; Fast Linux run `52280015035` green on fix head `851023d5d` |
 
+| 11 | #4662 | bb8ade079 | Wake virtual-interface clocking NBA selectors on clockvar changes | verified; registered object-mutation callbacks and source-net relays for event-control recipe states so virtual-interface clocking NBA recipes re-evaluate on interface and sampled clockvar updates, kept the frozen selector and edge baseline, and unlinked completed assignments from the event hook list; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4662_clocking_nba_vif_select` checking selector freeze and delivery through a virtual-interface modport clocking input; baseline printed `FAIL missed at 26000` and fixed runs print `PASSED`; focused legacy 2/2 and JSON 2/2 pass plus nearby `issue3065`, `issue4239`, `issue4240`, `issue4241`, and `issue4242` legacy 12/12 and JSON 12/12; `ivl_target.h` unchanged; Fast Linux run `52286859132` green on fix head `bb8ade079` |
+
 ## Skipped
 
 None yet.
@@ -37,3 +39,4 @@ Fixes #3822
 Fixes #4240
 Fixes #4241
 Fixes #4242
+Fixes #4662
