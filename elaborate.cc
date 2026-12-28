@@ -31699,18 +31699,97 @@ static bool event_expr_needs_size_observer_(const NetExpr*expr)
  * re-evaluated whenever any operand changes, so the index must not be frozen
  * there. Clocking inputs are read from the generated sampled net, which
  * elaborate_sig_clocking_samples_ marks with this attribute. */
-static bool event_expr_clocking_input_select_(const NetESelect*sel)
+static bool event_expr_clocking_input_sig_(const NetESignal*sig)
 {
-      const NetESignal*sig =
-	    dynamic_cast<const NetESignal*>(sel->sub_expr());
       if (!sig || !sig->sig())
 	    return false;
       return sig->sig()->attribute(
 	    perm_string::literal("_ivl_clockvar_input")).len() != 0;
 }
 
+static bool event_expr_clocking_property_(const NetEProperty*prop);
+static bool event_expr_clocking_select_base_(const NetExpr*base)
+{
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(base))
+	    return event_expr_clocking_input_sig_(sig);
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(base))
+	    return event_expr_clocking_property_(prop);
+      return false;
+}
+
+static bool event_expr_clocking_input_select_(const NetESelect*sel)
+{
+      return event_expr_clocking_select_base_(sel->sub_expr());
+}
+
+static bool event_expr_contains_clocking_property_(const NetExpr*expr)
+{
+      if (!expr)
+	    return false;
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr))
+	    return event_expr_clocking_property_(prop);
+      if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr))
+	    return event_expr_contains_clocking_property_(sel->sub_expr());
+      if (const NetEBinary*bin = dynamic_cast<const NetEBinary*>(expr))
+	    return event_expr_contains_clocking_property_(bin->left())
+		|| event_expr_contains_clocking_property_(bin->right());
+      if (const NetEConcat*cat = dynamic_cast<const NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  if (event_expr_contains_clocking_property_(cat->parm(cur)))
+			return true;
+      }
+      return false;
+}
+
+static const netclass_t*event_expr_property_class_(const NetEProperty*prop)
+{
+      const NetExpr*base = prop ? prop->get_base() : nullptr;
+      if (base)
+	    return dynamic_cast<const netclass_t*>(base->net_type());
+      if (prop && prop->get_sig())
+	    return dynamic_cast<const netclass_t*>(prop->get_sig()->net_type());
+      return nullptr;
+}
+
+/* Virtual-interface clocking inputs are exposed as hidden sampler
+ * properties named _ivl_smp$<cb>$<member>.  Only those properties carry
+ * clockvar capture semantics; ordinary class property event controls keep
+ * the live-index value-change rule of 9.4.2. */
+static bool event_expr_clocking_property_(const NetEProperty*prop)
+{
+      const netclass_t*cls = event_expr_property_class_(prop);
+      if (!cls || !cls->is_interface())
+	    return false;
+      const char*name = cls->get_prop_name(prop->property_idx());
+      return name && strncmp(name, "_ivl_smp$", 9) == 0;
+}
+
 static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
 {
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(expr)) {
+	    const NetExpr*word = sig->word_index();
+	    if (!word)
+		  return true;
+	    if (!event_expr_clocking_input_sig_(sig))
+		  return dynamic_cast<const NetEConst*>(word) != nullptr;
+	    if (!event_expr_select_freeze_scan_(word, dynamic))
+		  return false;
+	    if (!dynamic_cast<const NetEConst*>(word))
+		  dynamic = true;
+	    return true;
+      }
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr)) {
+	    if (!event_expr_clocking_property_(prop))
+		  return false;
+	    const NetExpr*index = prop->get_index();
+	    if (!index)
+		  return true;
+	    if (!event_expr_select_freeze_scan_(index, dynamic))
+		  return false;
+	    if (!dynamic_cast<const NetEConst*>(index))
+		  dynamic = true;
+	    return true;
+      }
       if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr)) {
 	    if (!event_expr_select_freeze_scan_(sel->sub_expr(), dynamic))
 		  return false;
@@ -31738,8 +31817,7 @@ static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
       if (dynamic_cast<const NetESFunc*>(expr)
 	  || dynamic_cast<const NetEUFunc*>(expr))
 	    return true;
-      return dynamic_cast<const NetEConst*>(expr)
-	  || dynamic_cast<const NetESignal*>(expr);
+      return dynamic_cast<const NetEConst*>(expr);
 }
 
 static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
@@ -31756,24 +31834,62 @@ static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
  * VIF-member dependencies keep their established observer paths. */
 static bool event_expr_freeze_edge_observer_(const NetExpr*expr)
 {
-      if (!dynamic_cast<const NetESelect*>(expr))
+      bool select_kind = dynamic_cast<const NetESelect*>(expr) != nullptr;
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(expr))
+	    select_kind = sig->word_index()
+		  && event_expr_clocking_input_sig_(sig);
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr))
+	    select_kind = event_expr_clocking_property_(prop);
+      if (!select_kind)
 	    return false;
       ivl_variable_type_t et = expr->expr_type();
       if (et != IVL_VT_BOOL && et != IVL_VT_LOGIC)
 	    return false;
-      if (has_class_property_mutation_dep_(expr))
-	    return false;
-      std::vector<vif_member_path_t>vif_paths;
-      collect_vif_member_paths_(expr, vif_paths);
-      if (!vif_paths.empty())
-	    return false;
+      if (dynamic_cast<const NetESelect*>(expr)
+	  && !event_expr_contains_clocking_property_(expr)) {
+	    if (has_class_property_mutation_dep_(expr))
+		  return false;
+	    std::vector<vif_member_path_t>vif_paths;
+	    collect_vif_member_paths_(expr, vif_paths);
+	    if (!vif_paths.empty())
+		  return false;
+      }
       return event_expr_needs_select_freeze_observer_(expr);
 }
 
 /* Wrap each non-constant select index in a freeze marker so the recipe
  * evaluates the index once for the waiter and replays the frozen value. */
+static NetESFunc*event_expr_make_freeze_(const NetExpr*index, unsigned slot)
+{
+      NetESFunc*freeze = new NetESFunc(
+	    "$ivl_event_select_freeze", index->expr_type(),
+	    index->expr_width(), 2);
+      freeze->parm(0, new NetEConst(
+	    verinum(static_cast<uint64_t>(slot), 32)));
+      freeze->parm(1, index->dup_expr());
+      return freeze;
+}
+
 static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
 {
+      if (NetESignal*sig = dynamic_cast<NetESignal*>(expr)) {
+	    const NetExpr*word = sig->word_index();
+	    if (word && !dynamic_cast<const NetEConst*>(word)
+		&& event_expr_clocking_input_sig_(sig)) {
+		  sig->set_word_index(event_expr_make_freeze_(word, slot));
+		  slot += 1;
+	    }
+	    return;
+      }
+      if (NetEProperty*prop = dynamic_cast<NetEProperty*>(expr)) {
+	    const NetExpr*index = prop->get_index();
+	    if (index && !dynamic_cast<const NetEConst*>(index)
+		&& event_expr_clocking_property_(prop)) {
+		  prop->set_index(event_expr_make_freeze_(index, slot));
+		  slot += 1;
+	    }
+	    return;
+      }
       if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
 	    if (sel->sub_expr())
 		  event_expr_freeze_dynamic_selects_(
