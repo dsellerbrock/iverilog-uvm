@@ -11107,6 +11107,94 @@ static covgrp_cross_sparse_route_t covgrp_cross_sparse_route_(
       return route;
 }
 
+struct covgrp_cross_sparse_class_t {
+      unsigned choice;
+      uint64_t rep;
+      long double weight;
+      covgrp_cross_sparse_class_t(unsigned c = 0, uint64_t r = 0,
+            long double w = 0) : choice(c), rep(r), weight(w) { }
+};
+
+typedef std::vector<class_type::cov_cross_region_span_t>
+      covgrp_cross_axis_t;
+
+static uint64_t covgrp_cross_identity_(const covgrp_cross_choice_t&choice,
+	 uint64_t identity,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+{
+      if (choice.kind == 1) {
+	    auto source = dyn_states.find(choice.source_id);
+	    if (source != dyn_states.end() && source->second.is_auto_bins
+		&& identity < source->second.type_bins.size())
+		  identity = source->second.type_bins[identity];
+      }
+      return identity;
+}
+
+static bool covgrp_cross_auto_bins_(const covgrp_cross_choice_t&choice,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+{
+      if (choice.kind != 1) return false;
+      auto source = dyn_states.find(choice.source_id);
+      return source != dyn_states.end() && source->second.is_auto_bins;
+}
+
+static void covgrp_cross_choice_axis_(const covgrp_cross_choice_t&choice,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 covgrp_cross_axis_t&axis)
+{
+      if (choice.spans.empty()) {
+	    uint64_t id = covgrp_cross_identity_(choice, choice.logical_idx,
+						  dyn_states);
+	    axis.push_back({choice.term_idx, id, id});
+	    return;
+      }
+      if (covgrp_cross_auto_bins_(choice, dyn_states)) {
+	    for (const auto&span : choice.spans) {
+		  uint64_t id = span.first;
+		  while (true) {
+			uint64_t name = covgrp_cross_identity_(choice, id,
+							       dyn_states);
+			axis.push_back({choice.term_idx, name, name});
+			if (id == span.second) break;
+			id += 1;
+		  }
+	    }
+	    return;
+      }
+      for (const auto&span : choice.spans)
+	    axis.push_back({choice.term_idx, span.first, span.second});
+}
+
+static void covgrp_cross_class_axis_(
+	 const covgrp_cross_choice_t&choice,
+	 const covgrp_cross_sparse_class_t&cls,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 covgrp_cross_axis_t&axis)
+{
+      if (choice.spans.empty()) {
+	    uint64_t id = covgrp_cross_identity_(choice, cls.rep, dyn_states);
+	    axis.push_back({choice.term_idx, id, id});
+	    return;
+      }
+      if (covgrp_cross_auto_bins_(choice, dyn_states)) {
+	    long double count = cls.weight;
+	    uint64_t id = cls.rep;
+	    while (count > 0.0L) {
+		  uint64_t name = covgrp_cross_identity_(choice, id, dyn_states);
+		  axis.push_back({choice.term_idx, name, name});
+		  if (id == UINT64_MAX) break;
+		  id += 1;
+		  count -= 1.0L;
+	    }
+	    return;
+      }
+      long double hi_ld = (long double)cls.rep + cls.weight - 1.0L;
+      uint64_t hi = hi_ld >= (long double)UINT64_MAX
+	    ? UINT64_MAX : (uint64_t)hi_ld;
+      axis.push_back({choice.term_idx, cls.rep, hi});
+}
+
 /* Size the dimensions of a sparse cross and count its automatic bins
  * exactly: the logical product less the tuples an illegal, ignore or
  * named bin claims (IEEE 1800-2023 19.6, 19.6.1). A dimension is split
@@ -11137,10 +11225,17 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
       }
       if (state.sparse_bins.empty()) {
 	    state.sparse_total = product;
+	    covgrp_cross_state_t::auto_region_t region;
+	    region.region.resize(ndims);
+	    for (unsigned dim = 0; dim < ndims; dim += 1)
+		  for (const covgrp_cross_choice_t&choice : state.dimensions[dim])
+			covgrp_cross_choice_axis_(choice, dyn_states,
+						  region.region[dim]);
+	    state.sparse_regions.push_back(region);
 	    return;
       }
 
-      struct class_t { unsigned choice; uint64_t rep; long double weight; };
+      typedef covgrp_cross_sparse_class_t class_t;
       std::vector<std::vector<class_t>> classes(ndims);
       uint64_t work = 0;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
@@ -11341,6 +11436,8 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  for (const auto&entry : set.second)
 			explicit_tuples.insert(entry.first);
       std::map<std::vector<unsigned>,long double> explicit_in_class;
+      std::map<std::vector<unsigned>,std::vector<covgrp_cross_sparse_key_t>>
+	    explicit_keys;
       for (const covgrp_cross_sparse_key_t&key : explicit_tuples) {
 	    std::vector<unsigned> where(ndims, 0);
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
@@ -11366,11 +11463,24 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  view.dimensions[dim][0].logical_idx = id;
 	    }
 	    explicit_in_class[where] += 1.0L;
+	    explicit_keys[where].push_back(key);
 	    covgrp_cross_sparse_route_t route =
 		  covgrp_cross_sparse_route_(state, view, dyn_states, &key);
 	    if (route.illegal.empty() && !route.ignored)
 		  active_named.insert(route.normal.begin(), route.normal.end());
-	    if (route.is_auto) automatic += 1.0L;
+	    if (route.is_auto) {
+		  automatic += 1.0L;
+		  covgrp_cross_state_t::auto_region_t region;
+		  region.region.resize(ndims);
+		  for (unsigned dim = 0; dim < ndims; dim += 1) {
+			const covgrp_cross_choice_t&choice =
+			      state.dimensions[dim][key[dim].first];
+			uint64_t id = covgrp_cross_identity_(choice,
+							      key[dim].second, dyn_states);
+			region.region[dim].push_back({choice.term_idx, id, id});
+		  }
+		  state.sparse_regions.push_back(region);
+	    }
       }
 
       for (uint64_t tn = 0; tn < tuples; tn += 1) {
@@ -11387,7 +11497,33 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  covgrp_cross_sparse_route_(state, view, dyn_states, nullptr);
 	    if (weight > 0 && route.illegal.empty() && !route.ignored)
 		  active_named.insert(route.normal.begin(), route.normal.end());
-	    if (weight > 0 && route.is_auto) automatic += weight;
+	    if (weight > 0 && route.is_auto) {
+		  automatic += weight;
+		  covgrp_cross_state_t::auto_region_t region;
+		  region.region.resize(ndims);
+		  for (unsigned dim = 0; dim < ndims; dim += 1) {
+			const class_t&cls = classes[dim][at[dim]];
+			const covgrp_cross_choice_t&choice =
+			      state.dimensions[dim][cls.choice];
+			covgrp_cross_class_axis_(choice, cls, dyn_states,
+						 region.region[dim]);
+		  }
+		  auto keys = explicit_keys.find(at);
+		  if (keys != explicit_keys.end()) {
+			for (const auto&key : keys->second) {
+			      class_type::cov_cross_region_t point(ndims);
+			      for (unsigned dim = 0; dim < ndims; dim += 1) {
+				    const covgrp_cross_choice_t&choice =
+					  state.dimensions[dim][key[dim].first];
+				    uint64_t id = covgrp_cross_identity_(choice,
+								  key[dim].second, dyn_states);
+				    point[dim].push_back({choice.term_idx, id, id});
+			      }
+			      region.exclude.push_back(point);
+			}
+		  }
+		  state.sparse_regions.push_back(region);
+	    }
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  at[dim] += 1;
 		  if (at[dim] < classes[dim].size()) break;
@@ -12083,8 +12219,9 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
             // is a value for unsized arrays and an index for fixed arrays.
             // Publish only after the complete plan has passed validation.
             if (!sparse) state.type_bins.resize(state.auto_total);
-            else defn->cross_type_register_sparse_total(meta.family,
-                                                        state.sparse_total);
+            else for (const auto&region : state.sparse_regions)
+                  defn->cross_type_register_sparse_region(meta.family,
+                        region.region, region.exclude);
             for (const covgrp_cross_route_t&route : state.routes) {
                   if (route.auto_bin == UINT64_MAX) continue;
                   std::vector<std::pair<unsigned,uint64_t>> name;

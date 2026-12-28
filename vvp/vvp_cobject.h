@@ -158,6 +158,11 @@ struct covgrp_cross_state_t {
 	// sparse_total is the number of automatic bins (it can pass 2^64).
       bool sparse = false;
       std::vector<covgrp_cross_sparse_bin_t> sparse_bins;
+      struct auto_region_t {
+	    class_type::cov_cross_region_t region;
+	    std::vector<class_type::cov_cross_region_t> exclude;
+      };
+      std::vector<auto_region_t> sparse_regions;
       long double sparse_total = 0;
 };
 

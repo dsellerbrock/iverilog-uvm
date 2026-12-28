@@ -4678,12 +4678,157 @@ uint64_t class_type::dyn_type_register_auto_bin(unsigned family,
       return inserted.first->second;
 }
 
+typedef class_type::cov_cross_region_span_t cov_region_span_t;
+typedef std::vector<cov_region_span_t> cov_region_axis_t;
+
+static void cov_region_axis_normalize_(cov_region_axis_t&axis)
+{
+      std::sort(axis.begin(), axis.end(),
+		[](const cov_region_span_t&a, const cov_region_span_t&b) {
+		      if (a.term != b.term) return a.term < b.term;
+		      if (a.lo != b.lo) return a.lo < b.lo;
+		      return a.hi < b.hi;
+		});
+      cov_region_axis_t out;
+      for (const auto&span : axis) {
+	    if (span.lo > span.hi) continue;
+	    if (!out.empty() && out.back().term == span.term
+		&& (span.lo <= out.back().hi
+		    || (out.back().hi != UINT64_MAX
+			&& span.lo == out.back().hi + 1))) {
+		  if (span.hi > out.back().hi) out.back().hi = span.hi;
+	    } else {
+		  out.push_back(span);
+	    }
+      }
+      axis.swap(out);
+}
+
+static cov_region_axis_t cov_region_axis_intersect_(
+      const cov_region_axis_t&a, const cov_region_axis_t&b)
+{
+      cov_region_axis_t out;
+      size_t i = 0, j = 0;
+      while (i < a.size() && j < b.size()) {
+	    if (a[i].term < b[j].term) { i += 1; continue; }
+	    if (b[j].term < a[i].term) { j += 1; continue; }
+	    uint64_t lo = std::max(a[i].lo, b[j].lo);
+	    uint64_t hi = std::min(a[i].hi, b[j].hi);
+	    if (lo <= hi) out.push_back({a[i].term, lo, hi});
+	    if (a[i].hi < b[j].hi) i += 1;
+	    else j += 1;
+      }
+      return out;
+}
+
+static cov_region_axis_t cov_region_axis_subtract_(
+      const cov_region_axis_t&a, const cov_region_axis_t&b)
+{
+      cov_region_axis_t out;
+      for (const auto&span : a) {
+	    std::vector<std::pair<uint64_t,uint64_t>> pieces(
+		  1, std::make_pair(span.lo, span.hi));
+	    for (const auto&cut : b) {
+		  if (cut.term != span.term) continue;
+		  std::vector<std::pair<uint64_t,uint64_t>> next;
+		  for (const auto&piece : pieces) {
+			if (cut.hi < piece.first || cut.lo > piece.second) {
+			      next.push_back(piece);
+			      continue;
+			}
+			if (cut.lo > piece.first)
+			      next.push_back(std::make_pair(
+				    piece.first, cut.lo - 1));
+			if (cut.hi < piece.second)
+			      next.push_back(std::make_pair(
+				    cut.hi + 1, piece.second));
+		  }
+		  pieces.swap(next);
+		  if (pieces.empty()) break;
+	    }
+	    for (const auto&piece : pieces)
+		  out.push_back({span.term, piece.first, piece.second});
+      }
+      cov_region_axis_normalize_(out);
+      return out;
+}
+
+static long double cov_region_axis_size_(const cov_region_axis_t&axis)
+{
+      long double total = 0.0L;
+      for (const auto&span : axis)
+	    total += (long double)(span.hi - span.lo) + 1.0L;
+      return total;
+}
+
+static long double cov_region_size_(const class_type::cov_cross_region_t&r)
+{
+      long double total = 1.0L;
+      for (const auto&axis : r) total *= cov_region_axis_size_(axis);
+      return total;
+}
+
+static std::vector<class_type::cov_cross_region_t>
+cov_region_subtract_(const class_type::cov_cross_region_t&region,
+      const class_type::cov_cross_region_t&minus)
+{
+      const size_t ndims = region.size();
+      std::vector<class_type::cov_cross_region_t> pieces;
+      if (minus.size() != ndims) {
+	    pieces.push_back(region);
+	    return pieces;
+      }
+      std::vector<cov_region_axis_t> prefix(ndims);
+      for (size_t dim = 0; dim < ndims; dim += 1) {
+	    prefix[dim] = cov_region_axis_intersect_(region[dim], minus[dim]);
+	    if (prefix[dim].empty()) {
+		  pieces.push_back(region);
+		  return pieces;
+	    }
+      }
+      for (size_t dim = 0; dim < ndims; dim += 1) {
+	    cov_region_axis_t diff = cov_region_axis_subtract_(
+		  region[dim], minus[dim]);
+	    if (diff.empty()) continue;
+	    class_type::cov_cross_region_t piece(ndims);
+	    for (size_t before = 0; before < dim; before += 1)
+		  piece[before] = prefix[before];
+	    piece[dim] = diff;
+	    for (size_t after = dim + 1; after < ndims; after += 1)
+		  piece[after] = region[after];
+	    pieces.push_back(piece);
+      }
+      return pieces;
+}
+
+static bool cov_region_contains_(const class_type::cov_cross_region_t&region,
+      const std::vector<std::pair<unsigned,uint64_t>>&name)
+{
+      if (name.size() != region.size()) return false;
+      for (size_t dim = 0; dim < name.size(); dim += 1) {
+	    bool found = false;
+	    for (const auto&span : region[dim])
+		  if (span.term == name[dim].first
+		      && name[dim].second >= span.lo
+		      && name[dim].second <= span.hi) {
+			found = true;
+			break;
+		  }
+	    if (!found) return false;
+      }
+      return true;
+}
+
 uint64_t class_type::cross_type_register_bin(unsigned family,
       const std::vector<std::pair<unsigned,uint64_t>>&name) const
 {
       cov_cross_type_t&universe = covgrp_cross_type_[family];
       uint64_t id = cross_type_register_sparse_bin(family, name);
-      universe.dense.insert(id);
+      if (!universe.dense.insert(id).second) return id;
+      bool covered = false;
+      for (const auto&region : universe.sparse_regions)
+	    if (cov_region_contains_(region, name)) { covered = true; break; }
+      if (!covered) universe.total += 1.0L;
       return id;
 }
 
@@ -4696,14 +4841,48 @@ uint64_t class_type::cross_type_register_sparse_bin(unsigned family,
       return bins.emplace(name, bins.size()).first->second;
 }
 
-/* ponytail: the type-level size of a sparse cross is the largest instance
- * universe (as dyn_type_register_total does for bin families), not their
- * union; exact when instance universes nest, which is the usual case. */
-void class_type::cross_type_register_sparse_total(unsigned family,
-      long double total) const
+/* Register one product region of automatic sparse-cross names (#3363).
+ * The class owns disjoint regions; only the part not already covered is
+ * added, and dense names inside that new part were already counted once. */
+void class_type::cross_type_register_sparse_region(unsigned family,
+      const cov_cross_region_t&region,
+      const std::vector<cov_cross_region_t>&exclude) const
 {
-      long double&slot = covgrp_cross_type_[family].sparse_total;
-      if (total > slot) slot = total;
+      cov_cross_type_t&universe = covgrp_cross_type_[family];
+      cov_cross_region_t normalized = region;
+      for (auto&axis : normalized) {
+	    cov_region_axis_normalize_(axis);
+	    if (axis.empty()) return;
+      }
+      if (normalized.empty()) return;
+      std::vector<cov_cross_region_t> pieces(1, normalized);
+      for (auto point : exclude) {
+	    for (auto&axis : point) cov_region_axis_normalize_(axis);
+	    std::vector<cov_cross_region_t> remaining;
+	    for (const auto&piece : pieces) {
+		  auto diff = cov_region_subtract_(piece, point);
+		  remaining.insert(remaining.end(), diff.begin(), diff.end());
+	    }
+	    pieces.swap(remaining);
+	    if (pieces.empty()) break;
+      }
+      for (const auto&stored : universe.sparse_regions) {
+	    std::vector<cov_cross_region_t> remaining;
+	    for (const auto&piece : pieces) {
+		  auto diff = cov_region_subtract_(piece, stored);
+		  remaining.insert(remaining.end(), diff.begin(), diff.end());
+	    }
+	    pieces.swap(remaining);
+	    if (pieces.empty()) break;
+      }
+      for (const auto&piece : pieces) {
+	    universe.sparse_regions.push_back(piece);
+	    universe.total += cov_region_size_(piece);
+	    for (const auto&entry : universe.bins)
+		  if (universe.dense.count(entry.second)
+		      && cov_region_contains_(piece, entry.first))
+			universe.total -= 1.0L;
+      }
 }
 
 uint64_t class_type::trans_type_register_bin(unsigned family,
@@ -4862,8 +5041,7 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
             auto&props = item_props[cross.item_idx];
             props.insert(universe.named_props.begin(), universe.named_props.end());
             unsigned at_least = covgrp_cumulative_at_least_(cross.item_idx);
-            long double total = (long double)universe.dense.size();
-            if (universe.sparse_total > total) total = universe.sparse_total;
+            long double total = universe.total;
             item_dyn_total[cross.item_idx] += total;
             item_dyn_hits[cross.item_idx] += at_least == 0 ? total
                   : (long double)dyn_type_hits(cross.family, at_least);
