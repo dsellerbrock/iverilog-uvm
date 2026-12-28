@@ -4700,9 +4700,9 @@ uint64_t class_type::cross_type_register_sparse_bin(unsigned family,
  * universe (as dyn_type_register_total does for bin families), not their
  * union; exact when instance universes nest, which is the usual case. */
 void class_type::cross_type_register_sparse_total(unsigned family,
-      unsigned __int128 total) const
+      long double total) const
 {
-      unsigned __int128&slot = covgrp_cross_type_[family].sparse_total;
+      long double&slot = covgrp_cross_type_[family].sparse_total;
       if (total > slot) slot = total;
 }
 
@@ -4723,6 +4723,17 @@ void class_type::cross_type_register_named(unsigned family,
 {
       auto&names = covgrp_cross_type_[family].named_props;
       names.insert(props.begin(), props.end());
+}
+
+/* Scale the ratio operands before converting to real so a count above
+ * the floating-point range still gives a finite percentage. */
+static double covgrp_ratio_percent_(long double hits, long double total)
+{
+      if (!(hits > 0.0L) || !(total > 0.0L)) return 0.0;
+      int e_hits = 0, e_total = 0;
+      long double m_hits = frexpl(hits, &e_hits);
+      long double m_total = frexpl(total, &e_total);
+      return (double)(100.0L * ldexpl(m_hits / m_total, e_hits - e_total));
 }
 
 /* The optional counts are the covered and defined bins of 19.8
@@ -4794,8 +4805,8 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
       // Merged coverage uses independently declared item type weights;
       // ordinary instance weights were consumed by the merge=false path.
       std::map<unsigned, std::set<unsigned>> item_props;
-	std::map<unsigned,unsigned __int128> item_trans_total;
-	std::map<unsigned,unsigned __int128> item_trans_hits;
+	std::map<unsigned,long double> item_trans_total;
+	std::map<unsigned,long double> item_trans_hits;
 	std::set<unsigned> seen_trans_families;
       for (size_t bi = 0 ; bi < covgrp_bins_.size() ; bi += 1) {
 	    const cov_bin_t&bin = covgrp_bins_[bi];
@@ -4823,8 +4834,8 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 	// contribute neither a hit nor a denominator, so a covergroup whose
 	// only bins were runtime-valued reported 0.00 type coverage while
 	// reading 100.00 per instance.
-	std::map<unsigned,unsigned __int128> item_dyn_total;
-	std::map<unsigned,unsigned __int128> item_dyn_hits;
+	std::map<unsigned,long double> item_dyn_total;
+	std::map<unsigned,long double> item_dyn_hits;
 	std::set<unsigned> seen_dyn_families;
       for (size_t bi = 0 ; bi < covgrp_dyn_bins_.size() ; bi += 1) {
 	    const cov_dyn_bin_t&rec = covgrp_dyn_bins_[bi];
@@ -4832,12 +4843,12 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 	    if (!seen_dyn_families.insert(rec.family).second) continue;
 	    unsigned at_least = rec.item_idx < covgrp_items_.size()
 		  ? covgrp_cumulative_at_least_(rec.item_idx) : 1;
-	    unsigned __int128 hits = at_least == 0
-		  ? 0 : dyn_type_hits(rec.family, at_least);
+	    long double hits = at_least == 0
+		  ? 0.0L : (long double)dyn_type_hits(rec.family, at_least);
             // Construction registers the complete bin-name universe,
             // including bins in instances that have never been sampled.
-            unsigned __int128 total = dyn_type_total(rec.family);
-	    if (total == 0) continue;
+            long double total = (long double)dyn_type_total(rec.family);
+	    if (total == 0.0L) continue;
 	    if (at_least == 0) hits = total;
 	    item_dyn_total[rec.item_idx] += total;
 	    item_dyn_hits[rec.item_idx] += hits;
@@ -4851,11 +4862,11 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
             auto&props = item_props[cross.item_idx];
             props.insert(universe.named_props.begin(), universe.named_props.end());
             unsigned at_least = covgrp_cumulative_at_least_(cross.item_idx);
-            unsigned __int128 total = universe.dense.size();
+            long double total = (long double)universe.dense.size();
             if (universe.sparse_total > total) total = universe.sparse_total;
             item_dyn_total[cross.item_idx] += total;
             item_dyn_hits[cross.item_idx] += at_least == 0 ? total
-                  : dyn_type_hits(cross.family, at_least);
+                  : (long double)dyn_type_hits(cross.family, at_least);
       }
       double wsum = 0.0, wcov = 0.0;
 	 std::set<unsigned> items;
@@ -4871,26 +4882,26 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 		  at_least = covgrp_cumulative_at_least_(item_idx);
 		  weight = covgrp_item_type_weight(item_idx);
 	    }
-	    unsigned __int128 total = item_trans_total[item_idx];
-	    unsigned __int128 hits = 0;
+	    long double total = item_trans_total[item_idx];
+	    long double hits = 0.0L;
 	    for (unsigned prop : item_props[item_idx]) {
-		  total += 1;
+		  total += 1.0L;
 		  if (type_count(prop) >= at_least)
-			hits += 1;
+			hits += 1.0L;
 	    }
 	    hits += item_trans_hits[item_idx];
 	    total += item_dyn_total[item_idx];
 	    hits += item_dyn_hits[item_idx];
-	    if (total == 0) continue;
-	    covered += (long double)hits;
-	    defined += (long double)total;
+	    if (total <= 0.0L) continue;
+	    covered += hits;
+	    defined += total;
+	    double percent = covgrp_ratio_percent_(hits, total);
 	    if (selected_item >= 0) {
 		  if (contributes) *contributes = true;
-		  return 100.0 * (double)hits / (double)total;
+		  return percent;
 	    }
 	    wsum += (double)weight;
-	    wcov += (double)weight
-		  * (100.0 * (double)hits / (double)total);
+	    wcov += (double)weight * percent;
       }
       if (contributes) *contributes = wsum > 0.0;
 	if (selected_item >= 0

@@ -10994,22 +10994,12 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 {
       static const uint64_t work_limit = 16777216;
       const unsigned ndims = state.dimensions.size();
-      state.sparse_offset.assign(ndims, std::vector<uint64_t>());
-      state.sparse_size.assign(ndims, 0);
-      unsigned __int128 product = 1;
+      long double product = 1.0L;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
-	    unsigned __int128 size = 0;
-	    for (const covgrp_cross_choice_t&choice : state.dimensions[dim]) {
-		  state.sparse_offset[dim].push_back((uint64_t)size);
+	    long double size = 0.0L;
+	    for (const covgrp_cross_choice_t&choice : state.dimensions[dim])
 		  size += choice.spans.empty()
-			? 1 : covgrp_cross_span_count_(choice.spans);
-		  if (size > UINT64_MAX) break;
-	    }
-	    if (size > UINT64_MAX || (size && product > UINT64_MAX / size)) {
-		  failure = "cross has more than 2^64 logical bins";
-		  return;
-	    }
-	    state.sparse_size[dim] = (uint64_t)size;
+			? 1.0L : (long double)covgrp_cross_span_count_(choice.spans);
 	    product *= size;
       }
       for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins) {
@@ -11022,11 +11012,11 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			}
       }
       if (state.sparse_bins.empty()) {
-	    state.auto_total = (uint64_t)product;
+	    state.sparse_total = product;
 	    return;
       }
 
-      struct class_t { unsigned choice; uint64_t rep; uint64_t weight; };
+      struct class_t { unsigned choice; uint64_t rep; long double weight; };
       std::vector<std::vector<class_t>> classes(ndims);
       uint64_t work = 0;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
@@ -11047,7 +11037,7 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			    || op->term == choice.term_idx) referenced = true;
 		  if (!referenced) {
 			classes[dim].push_back({ci, choice.spans[0].first,
-			      (uint64_t)covgrp_cross_span_count_(choice.spans)});
+			      (long double)covgrp_cross_span_count_(choice.spans)});
 			continue;
 		  }
 		  auto found = dyn_states.find(choice.source_id);
@@ -11079,7 +11069,7 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 				    uint64_t end = cut != cuts.end()
 					  && *cut <= span.second ? *cut - 1 : span.second;
 				    classes[dim].push_back({ci, start,
-						  end - start + 1});
+						  (long double)(end - start) + 1.0L});
 				    work += 1;
 				    if (work > work_limit) {
 					  failure = "cross selector evaluation exceeds 16777216 operations";
@@ -11118,7 +11108,7 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 					  && *cut <= span.second
 					  ? *cut - 1 : span.second;
 				    classes[dim].push_back({ci, first,
-					  last - first + 1});
+					  (long double)(last - first) + 1.0L});
 				    if (last == span.second) break;
 				    first = last + 1;
 				    ++cut;
@@ -11153,11 +11143,11 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			      }
 			      if (!classes[dim].empty() && mask == prev_mask
 				  && classes[dim].back().choice == ci
-				  && classes[dim].back().rep
-					+ classes[dim].back().weight == id)
-				    classes[dim].back().weight += 1;
+				  && (long double)classes[dim].back().rep
+					+ classes[dim].back().weight == (long double)id)
+				    classes[dim].back().weight += 1.0L;
 			      else
-				    classes[dim].push_back({ci, id, 1});
+				    classes[dim].push_back({ci, id, 1.0L});
 			      prev_mask = mask;
 			      if (id == span.second) break;
 			}
@@ -11182,9 +11172,9 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
       covgrp_cross_state_t view;
       view.dimensions.resize(ndims);
       std::vector<unsigned> at(ndims, 0);
-      uint64_t automatic = 0;
+      long double automatic = 0.0L;
       for (uint64_t tn = 0; tn < tuples; tn += 1) {
-	    uint64_t weight = 1;
+	    long double weight = 1.0L;
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  const class_t&cls = classes[dim][at[dim]];
 		  view.dimensions[dim].assign(1, state.dimensions[dim][cls.choice]);
@@ -11202,13 +11192,13 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 		  at[dim] = 0;
 	    }
       }
-      state.auto_total = automatic;
+      state.sparse_total = automatic;
 }
 
 /* Route each logical tuple of a sparse cross hit by this sample: the
  * product of the matched ordinary choices and the hit identities of the
- * symbolic ones. VISIT gets the route, the tuple's mixed-radix key and its
- * IEEE 19.11.3 name. Every hit tuple of a sample counts. */
+ * symbolic ones. VISIT gets the route and the tuple's IEEE 19.11.3 name.
+ * Every hit tuple counts, however many one sample hits (#3363). */
 template <class VISIT>
 static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 	 const std::vector<std::set<unsigned>>&matched,
@@ -11237,7 +11227,6 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
       view.dimensions.resize(ndims);
       std::vector<unsigned> at(ndims, 0);
       while (true) {
-	    uint64_t key = 0, stride = 1;
 	    std::vector<std::pair<unsigned,uint64_t>> name;
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  const std::pair<unsigned,uint64_t>&pick = picks[dim][at[dim]];
@@ -11245,16 +11234,6 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 			state.dimensions[dim][pick.first];
 		  view.dimensions[dim].assign(1, choice);
 		  view.dimensions[dim][0].logical_idx = pick.second;
-		  uint64_t flat = state.sparse_offset[dim][pick.first];
-		  for (const auto&span : choice.spans) {
-			if (pick.second >= span.first && pick.second <= span.second) {
-			      flat += pick.second - span.first;
-			      break;
-			}
-			flat += span.second - span.first + 1;
-		  }
-		  key += flat * stride;
-		  stride *= state.sparse_size[dim];
 		  uint64_t identity = pick.second;
 		  if (choice.kind == 1) {
 			auto source = dyn_states.find(choice.source_id);
@@ -11264,7 +11243,7 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 		  }
 		  name.emplace_back(choice.term_idx, identity);
 	    }
-	    visit(covgrp_cross_sparse_route_(state, view, dyn_states), key, name);
+	    visit(covgrp_cross_sparse_route_(state, view, dyn_states), name);
 	    unsigned dim = 0;
 	    while (dim < ndims) {
 		  at[dim] += 1;
@@ -11862,7 +11841,7 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
             // Publish only after the complete plan has passed validation.
             if (!sparse) state.type_bins.resize(state.auto_total);
             else defn->cross_type_register_sparse_total(meta.family,
-                                                        state.auto_total);
+                                                        state.sparse_total);
             for (const covgrp_cross_route_t&route : state.routes) {
                   if (route.auto_bin == UINT64_MAX) continue;
                   std::vector<std::pair<unsigned,uint64_t>> name;
@@ -12574,7 +12553,7 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    std::set<unsigned> illegal_hits;
 	    if (state.sparse)
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			[&](const covgrp_cross_sparse_route_t&route, uint64_t,
+			[&](const covgrp_cross_sparse_route_t&route,
 			    const std::vector<std::pair<unsigned,uint64_t>>&) {
 			      for (unsigned prop : route.illegal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
@@ -12803,22 +12782,23 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    std::set<unsigned> named_hits;
 	    std::set<uint64_t> auto_hits;
 	    if (state.sparse) {
-		  std::map<uint64_t,uint64_t> sparse_auto;
+		  std::set<uint64_t> sparse_auto;
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			[&](const covgrp_cross_sparse_route_t&route, uint64_t key,
+			[&](const covgrp_cross_sparse_route_t&route,
 			    const std::vector<std::pair<unsigned,uint64_t>>&name) {
 			      if (!route.illegal.empty() || route.ignored) return;
 			      for (unsigned prop : route.normal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
 					  entry.first, prop, bin_guards))
 					  named_hits.insert(prop);
-			      if (route.is_auto && !sparse_auto.count(key))
-				    sparse_auto[key] = defn->cross_type_register_sparse_bin(
-					  entry.first, name);
+				// A tuple's local key is its name's type-level id.
+			      if (route.is_auto)
+				    sparse_auto.insert(defn->cross_type_register_sparse_bin(
+					  entry.first, name));
 			});
 		  for (unsigned prop : named_hits) covgrp_bump_count_(cobj, prop);
-		  for (auto&hit : sparse_auto)
-			cobj->cov_dyn_bump(entry.first, hit.first, hit.second);
+		  for (uint64_t id : sparse_auto)
+			cobj->cov_dyn_bump(entry.first, id, id);
 		  if (!named_hits.empty() || !sparse_auto.empty())
 			item_matched[state.meta->item_idx] = true;
 		  continue;
@@ -13210,6 +13190,15 @@ bool of_COVGRP_OPTIONS_INIT(vthread_t thr, vvp_code_t)
 
 /* Store the covered and defined bin counts of a (ref int, ref int) query.
  * A zero denominator assigns zero to both (19.11 d). */
+static double covgrp_scaled_percent_(long double hits, long double total)
+{
+      if (!(hits > 0.0L) || !(total > 0.0L)) return 0.0;
+      int e_hits = 0, e_total = 0;
+      long double m_hits = frexpl(hits, &e_hits);
+      long double m_total = frexpl(total, &e_total);
+      return (double)(100.0L * ldexpl(m_hits / m_total, e_hits - e_total));
+}
+
 static void covgrp_store_counts_(const vvp_object_t&covered_ref_obj,
 				 const vvp_object_t&total_ref_obj,
 				 bool counted, long double covered,
@@ -13218,9 +13207,17 @@ static void covgrp_store_counts_(const vvp_object_t&covered_ref_obj,
       if (!counted || defined == 0.0L) covered = defined = 0.0L;
       auto store_count = [](vvp_lvalue_ref*ref, long double count) {
 	    if (!ref) return;
-	    uint32_t value = static_cast<uint32_t>(count);
+	    unsigned width = ref->value_width();
+	    if (width > 32) width = 32;
+	    uint32_t value = 0;
+	    if (width && count > 0.0L) {
+		  long double limit = ldexpl(1.0L, width);
+		  long double wrapped = fmodl(count, limit);
+		  if (wrapped < 0.0L) wrapped += limit;
+		  value = static_cast<uint32_t>(wrapped);
+	    }
 	    vvp_vector4_t data(ref->value_width(), BIT4_0);
-	    for (unsigned bit = 0; bit < data.size() && bit < 32; ++bit)
+	    for (unsigned bit = 0; bit < data.size() && bit < width; ++bit)
 		  if (value & (1u << bit)) data.set_bit(bit, BIT4_1);
 	    ref->store_vec4(data);
       };
@@ -13386,11 +13383,12 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
 		  unsigned item = state.meta->item_idx;
 		  for (unsigned prop : state.named_props)
 			item_props[item].insert(prop);
-		  item_dyn_total[item] += (long double)state.auto_total;
+		  long double automatic = state.sparse ? state.sparse_total
+			: (long double)state.auto_total;
+		  item_dyn_total[item] += automatic;
 		  unsigned at_least = item < defn->covgrp_item_count()
 			? defn->covgrp_item_at_least(cobj, item) : 1;
-		  item_dyn_hits[item] += at_least == 0
-			? (long double)state.auto_total
+		  item_dyn_hits[item] += at_least == 0 ? automatic
 			: (long double)cobj->cov_dyn_hits(entry.first, at_least);
 	    }
 	    std::set<unsigned> items;
@@ -13421,7 +13419,7 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
 		  if (total == 0.0) continue;
 		  if (covered_bins) *covered_bins += hits;
 		  if (defined_bins) *defined_bins += total;
-		  double icov = (double)(100.0L * (long double)hits / total);
+		  double icov = covgrp_scaled_percent_(hits, total);
 		  if (selected_item >= 0) {
 		    if (contributes) *contributes = true;
 		    return icov;
