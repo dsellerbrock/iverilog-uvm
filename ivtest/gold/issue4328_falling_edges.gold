@@ -1,0 +1,15 @@
+op PASS 15
+av FAIL 15
+op FAIL 25
+av PASS 25
+op PASS 35
+av FAIL 35
+op FAIL 45
+av FAIL 45
+op PASS 55
+av FAIL 55
+op FAIL 65
+av FAIL 65
+op PASS 75
+av FAIL 75
+./ivltests/issue4328_falling_gclk.sv:65: $finish called at 76 (1ns)

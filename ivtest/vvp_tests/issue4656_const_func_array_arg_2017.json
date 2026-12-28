@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4656_const_func_array_arg.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4656_const_func_array_arg"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

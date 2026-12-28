@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4653_assert_control_wide.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4653_assert_control_wide"
+  ],
+  "output-contains": [
+    "PASS"
+  ]
+}

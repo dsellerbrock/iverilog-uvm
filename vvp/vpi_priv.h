@@ -174,6 +174,9 @@ class __vpiHandle {
       virtual vpiHandle vpi_handle(int code);
       virtual vpiHandle vpi_iterate(int code);
       virtual vpiHandle vpi_index(int idx);
+      virtual unsigned vpi_inst_array_rank() const { return 0; }
+      virtual vpiHandle vpi_inst_array_lookup(const PLI_INT32*, unsigned) const
+      { return 0; }
       virtual void vpi_get_delays(p_vpi_delay del);
       virtual void vpi_put_delays(p_vpi_delay del);
 
@@ -2111,6 +2114,7 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 				     const char*display_roles = 0);
 
 extern vthread_t vpip_current_vthread;
+extern vthread_t vpip_lazy_callback_vthread;
 
 extern void vpip_execute_vpi_call(vthread_t thr, vpiHandle obj);
 

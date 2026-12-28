@@ -1,0 +1,13 @@
+singleton init x=4 calls=1
+singleton b x=6 calls=2
+singleton c x=10 calls=3
+singleton released x=10 calls=3
+concat init yz=0 4 calls=1
+concat b yz=0 6 calls=2
+concat c yz=0 10 calls=3
+concat released yz=0 10 calls=3
+assign init a=4 calls=1
+assign b a=6 calls=2
+assign c a=10 calls=3
+assign deassigned a=10 calls=3
+PASSED

@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue3895_fixed_unpacked_array_match_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue3895_fixed_unpacked_array_match"
+    ],
+    "gold": "issue3895_fixed_unpacked_array_match"
+}

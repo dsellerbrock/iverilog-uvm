@@ -1,12 +1,12 @@
 // M9C: SVA `until` family (IEEE 1800-2017 16.12.10) — until, until_with,
 // s_until, s_until_with. Previously all four were loud sorries.
 //
-// Under overlapping-attempt semantics (a fresh attempt every clock) the
-// aggregate obligation of `p until q` collapses to a per-cycle boolean:
-//   until       fails at any cycle with (!p && !q)
-//   until_with  fails at any cycle with (!p)          [q irrelevant]
+// Every enabled tick contributes a start to the live Boolean until cohort.
+// A failing tick reports one verdict per live attempt:
+//   until       fails when !p && !q without a q-ending start
+//   until_with  fails when !p, including a q tick with p false
 // The strong forms add a liveness obligation (q must eventually hold);
-// with a profile where q does arrive and the pending flag clears by the
+// with a profile where q does arrive and the pending cohort clears by the
 // end, the strong forms fail exactly where their weak counterparts do.
 // (The liveness end-of-simulation failure is exercised separately in
 // m9c_until_live_test.sv.)
@@ -25,8 +25,9 @@ module m9c_until_test_top;
   //  idx: 0 1 2 3 4 5 6 7
   //  p:   1 1 0 1 0 1 1 0
   //  q:   0 0 1 0 0 0 1 1
-  // weak until  fails (!p&&!q): idx4                 -> 1
-  // until_with  fails (!p):     idx2, idx4, idx7     -> 3
+  // Live attempts at the failing tick:
+  // until:      idx4 fails 2 live starts             -> 2
+  // until_with: idx2 fails 3, idx4 fails 2, idx7 fails 1 -> 6
   localparam int N = 8;
   bit [0:N-1] pv = 8'b1101_0110;
   bit [0:N-1] qv = 8'b0010_0011;
@@ -50,10 +51,10 @@ module m9c_until_test_top;
     p=1; q=1; @(posedge clk); #1;
     p=1; q=1; @(posedge clk); #1;
 
-    check("until",        f_u,   1);
-    check("until_with",   f_uw,  3);
-    check("s_until",      f_su,  1);   // weak part only (q arrives)
-    check("s_until_with", f_suw, 3);   // weak part only (q arrives)
+    check("until",        f_u,   2);
+    check("until_with",   f_uw,  6);
+    check("s_until",      f_su,  2);   // weak part only (q arrives)
+    check("s_until_with", f_suw, 6);   // weak part only (q arrives)
 
     if (errors == 0) $display("PASS: m9c until family");
     else $display("FAIL: m9c until family (%0d errors)", errors);

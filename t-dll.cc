@@ -1520,6 +1520,7 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 		  arr.name = cur.name.str();
 		  arr.left = cur.left;
 		  arr.right = cur.right;
+		  arr.ranges = cur.ranges;
 		  for (NetScope*elem : cur.elements)
 			arr.elements.push_back(find_scope(des_, elem));
 		  for (NetExpr*conn : cur.conns) {

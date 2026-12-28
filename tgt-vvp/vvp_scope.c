@@ -4989,10 +4989,18 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	    int vpi_type = ivl_type_typedef_vpi_type(typedef_type);
 	    const char*defname = "";
 	    const char*modport = "";
+	    char class_label[64];
 	    if (ivl_type_is_interface(typedef_type)) {
 		  defname = ivl_type_interface_defname(typedef_type);
 		  if (!defname) defname = ivl_type_name(typedef_type);
 		  modport = ivl_type_interface_modport(typedef_type);
+	    } else if (vpi_type == vpiClassTypespec) {
+		  ivl_scope_t cscope = ivl_type_class_decl_scope(typedef_type);
+		  if (cscope) {
+			snprintf(class_label, sizeof class_label, "S_%p", cscope);
+			if (strchr(class_label, '%') == 0)
+			      defname = class_label;
+		  }
 	    }
 	    fprintf(vvp_out, " .typedef \"%s\" %d \"%s\" \"%s\";\n",
 		    vvp_mangle_name(ivl_scope_typedef_name(net, idx)), vpi_type,
@@ -5234,9 +5242,23 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	      ivl_type_t type = ivl_parameter_type(par);
 	      param_type_buf.len = 0;
 	      vartype_put_(&param_type_buf, "");
-	        // A class, string or unpacked type parameter has no vartype
-	        // string (vartype_spec_ describes packed types only).
-	      if (type && vartype_spec_(&param_type_buf, type, false))
+	        // A class, string or unpacked type parameter has no packed
+	        // vartype string; class types carry their typespec scope label.
+	      bool emitted = type && vartype_spec_(&param_type_buf, type, false);
+	      if (!emitted && type) {
+		ivl_scope_t cscope = ivl_type_class_decl_scope(type);
+		if (cscope) {
+		      char label[64];
+		      snprintf(label, sizeof label, "S_%p", cscope);
+		      char text[128];
+		      snprintf(text, sizeof text, "D%zu:%s", strlen(label), label);
+		      param_type_buf.len = 0;
+		      free(param_type_buf.text);
+		      param_type_buf.text = strdup(text);
+		      emitted = true;
+		}
+	      }
+	      if (emitted)
 		fprintf(vvp_out, "P_%p .param/type \"%s\" %d %u %u, \"%s\";\n",
 			par, vvp_mangle_name(ivl_parameter_basename(par)),
 			ivl_parameter_local(par),

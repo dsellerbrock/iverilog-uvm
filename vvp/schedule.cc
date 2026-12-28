@@ -1272,6 +1272,11 @@ void schedule_sva_finish_vthread(vthread_t thr)
 
       cur->thr = thr;
       cur->region = SEQ_OBSERVED;
+      /* The end-of-simulation check runs in the Observed region, but its
+	 failure action defers through Reactive.  Give it Reactive affinity
+	 so that the finish-time Reactive drain resumes it instead of
+	 parking the wake in held_active behind the design region. */
+      vthread_mark_reactive(thr);
       vthread_mark_scheduled(thr);
       schedule_end_event(schedule_sva_finish_list, cur);
 }

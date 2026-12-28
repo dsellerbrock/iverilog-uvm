@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3817_unbounded_eventually_2017.v",
+  "iverilog-args": ["-g2017", "-gassertions", "-s", "sv_assert_liveness_real_action_fail"],
+  "gold": "issue3817_unbounded_eventually"
+}

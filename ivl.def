@@ -417,8 +417,11 @@ ivl_scope_lineno
 ivl_scope_logs
 ivl_scope_inst_array_conn
 ivl_scope_inst_array_conns
+ivl_scope_inst_array_count
 ivl_scope_inst_array_element
 ivl_scope_inst_array_name
+ivl_scope_inst_array_range
+ivl_scope_inst_array_rank
 ivl_scope_inst_arrays
 ivl_scope_log
 ivl_scope_lpms
@@ -535,6 +538,7 @@ ivl_signal_lifetime
 ivl_statement_type
 
 ivl_stmt_block_count
+ivl_stmt_block_event_scope
 ivl_stmt_block_randsequence
 ivl_stmt_block_scope
 ivl_stmt_block_source_event_body
@@ -566,6 +570,7 @@ ivl_stmt_file
 ivl_stmt_flow_control
 ivl_stmt_for_scope
 ivl_stmt_force_link_rval
+ivl_stmt_proc_cont_previous
 ivl_stmt_force_vpi_rhs
 ivl_stmt_cassign_link_rval
 ivl_stmt_if_is_folded
@@ -700,6 +705,7 @@ ivl_type_interface_modport
 ivl_type_interface_defname
 ivl_type_method_prefix
 ivl_type_class_typespec_scope
+ivl_type_class_decl_scope
 ivl_type_class_builtin
 ivl_type_queue_assoc_compat
 ivl_type_queue_max_size

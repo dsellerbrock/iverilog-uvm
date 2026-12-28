@@ -1099,11 +1099,16 @@ bool netclass_t::test_scope_can_access_protected_method(
       const PTaskFunc*definition = method ? method->func_pform() : nullptr;
       if (!definition && method)
 	    definition = method->task_pform();
+      const NetScope*owner_scope = method ? method->get_class_scope() : nullptr;
+      const netclass_t*owner = owner_scope ? owner_scope->class_def() : nullptr;
+      if (definition && definition->method_qualifiers().test_local()) {
+	    if (owner && owner->test_scope_is_method(scope))
+		  return true;
+	    return false;
+      }
       if (!definition || !definition->method_qualifiers().test_protected())
 	    return true;
 
-      const NetScope*owner_scope = method->get_class_scope();
-      const netclass_t*owner = owner_scope ? owner_scope->class_def() : nullptr;
       if (owner && owner->test_scope_is_protected_access(scope))
 	    return true;
 

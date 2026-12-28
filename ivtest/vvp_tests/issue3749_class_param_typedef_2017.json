@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3749_class_param_typedef.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue3749_class_param_typedef_2017"],
+  "vpi-sources": ["vpi/issue3749_class_param_typedef.c"],
+  "gold": "issue3749_class_param_typedef"
+}

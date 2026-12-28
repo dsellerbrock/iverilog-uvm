@@ -136,6 +136,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_NET K_NET_S K_NET_R K_NET_2S K_NET_2U
 %token K_NET8 K_NET8_2S K_NET8_2U K_NET8_S
 %token K_VPI_INST_ARRAY
+%token K_VPI_INST_ARRAY_RANK
 %token K_PARAM_STR K_PARAM_L K_PARAM_REAL K_PARAM_ASSIGN_STR K_PARAM_ASSIGN_L K_PARAM_ASSIGN_REAL K_PART K_PART_EVENT K_PART_EVENT_DIRECT K_PART_PV K_PACKED_DIMS K_VARTYPE
 %token K_PART_FORCE
 %token K_VPI_EXPR K_VPI_CONTASSIGN K_VPI_ALIAS_STMT K_VPI_PARAM_EXPR K_VPI_DEFPARAM K_VPI_PORT_CONN
@@ -1042,6 +1043,9 @@ statement
      elements in left-to-right order and its connections, as handles. */
 	| K_VPI_INST_ARRAY T_STRING ',' T_NUMBER argument_opt ';'
 		{ compile_vpi_inst_array($2, $4, $5.argc, $5.argv); }
+
+	| K_VPI_INST_ARRAY_RANK T_STRING ',' T_NUMBER ',' T_NUMBER argument_opt ';'
+		{ compile_vpi_inst_array_rank($2, $4, $6, $7.argc, $7.argv); }
 
   /* A def param object of the current scope (37.28): the parameter it
      assigns, file index, line, then the r-value handle. */

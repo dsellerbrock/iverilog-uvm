@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4087_receiver_block_events.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4087_receiver_block_events"],
+  "gold": "issue4087_receiver_block_events"
+}

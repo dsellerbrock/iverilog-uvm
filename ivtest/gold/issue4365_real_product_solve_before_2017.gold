@@ -1,0 +1,2 @@
+./ivltests/issue4365_real_product_solve_before_2017.v:4: error: property 'value' of class rand_real_product_2017 is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+1 error(s) during elaboration.

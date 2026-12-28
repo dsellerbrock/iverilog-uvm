@@ -88,6 +88,106 @@ static double z3_bits_real_(uint64_t bits)
       return value;
 }
 
+/* Ordered keys for finite binary64 values. Negative keys are complemented;
+ * nonnegative keys flip the sign bit. Both zero encodings stay distinct. */
+static const uint64_t Z3_REAL_KEY_MIN = UINT64_C(0x0010000000000000);
+static const uint64_t Z3_REAL_KEY_MAX = UINT64_C(0xffefffffffffffff);
+static const uint64_t Z3_REAL_NEG_ZERO_KEY = UINT64_C(0x7fffffffffffffff);
+static const uint64_t Z3_REAL_POS_ZERO_KEY = UINT64_C(0x8000000000000000);
+
+static uint64_t z3_real_order_key_(uint64_t bits)
+{
+      return (bits & UINT64_C(0x8000000000000000))
+	    ? ~bits : bits ^ UINT64_C(0x8000000000000000);
+}
+
+static uint64_t z3_real_key_bits_(uint64_t key)
+{
+      return (key & UINT64_C(0x8000000000000000))
+	    ? key ^ UINT64_C(0x8000000000000000) : ~key;
+}
+
+/* Find the finite binary64 source-key interval whose rounded product with a
+ * nonzero finite multiplier lies in the closed finite range [lo,hi]. */
+static bool z3_real_product_key_interval_(double multiplier, double lo,
+					  double hi, uint64_t&lower, uint64_t&upper)
+{
+      lower = 1;
+      upper = 0;
+      if (!isfinite(multiplier) || multiplier == 0.0
+	  || !isfinite(lo) || !isfinite(hi) || lo > hi)
+	    return false;
+      auto product_at = [&](uint64_t key) -> double {
+	    volatile double value = z3_bits_real_(z3_real_key_bits_(key));
+	    volatile double product = value * multiplier;
+	    return product;
+      };
+      auto first_true = [&](bool increasing, uint64_t&out) -> bool {
+	    auto pred = [&](uint64_t key) {
+		  double product = product_at(key);
+		  return increasing ? product >= lo : product <= hi;
+	    };
+	    if (!pred(Z3_REAL_KEY_MAX)) return false;
+	    uint64_t low = Z3_REAL_KEY_MIN, high = Z3_REAL_KEY_MAX;
+	    while (low < high) {
+		  uint64_t mid = low + (high - low) / 2;
+		  if (pred(mid)) high = mid;
+		  else low = mid + 1;
+	    }
+	    out = low;
+	    return true;
+      };
+      auto last_true = [&](bool increasing, uint64_t&out) -> bool {
+	    auto pred = [&](uint64_t key) {
+		  double product = product_at(key);
+		  return increasing ? product <= hi : product >= lo;
+	    };
+	    if (!pred(Z3_REAL_KEY_MIN)) return false;
+	    uint64_t low = Z3_REAL_KEY_MIN, high = Z3_REAL_KEY_MAX;
+	    while (low < high) {
+		  uint64_t mid = low + (high - low + 1) / 2;
+		  if (pred(mid)) low = mid;
+		  else high = mid - 1;
+	    }
+	    out = low;
+	    return true;
+      };
+      bool increasing = multiplier > 0.0;
+      uint64_t first = 0, last = 0;
+      if (!first_true(increasing, first) || !last_true(increasing, last)
+	  || first > last)
+	    return false;
+      lower = first;
+      upper = last;
+      return true;
+}
+
+static Z3_ast z3_real_order_key_bv_(Z3_context ctx, Z3_ast variable)
+{
+      Z3_sort bv64 = Z3_mk_bv_sort(ctx, 64);
+      Z3_sort bv1 = Z3_mk_bv_sort(ctx, 1);
+      Z3_ast sign = Z3_mk_extract(ctx, 63, 63, variable);
+      Z3_ast one = Z3_mk_unsigned_int64(ctx, 1, bv1);
+      Z3_ast sign_mask = Z3_mk_unsigned_int64(
+	    ctx, UINT64_C(0x8000000000000000), bv64);
+      Z3_ast all_ones = Z3_mk_unsigned_int64(ctx, UINT64_MAX, bv64);
+      Z3_ast mask = Z3_mk_ite(ctx, Z3_mk_eq(ctx, sign, one),
+				 all_ones, sign_mask);
+      return Z3_mk_bvxor(ctx, variable, mask);
+}
+
+static Z3_ast z3_real_key_range_(Z3_context ctx, Z3_ast variable,
+				 uint64_t lower_key, uint64_t upper_key)
+{
+      Z3_sort bv64 = Z3_mk_bv_sort(ctx, 64);
+      Z3_ast key = z3_real_order_key_bv_(ctx, variable);
+      Z3_ast lower = Z3_mk_unsigned_int64(ctx, lower_key, bv64);
+      Z3_ast upper = Z3_mk_unsigned_int64(ctx, upper_key, bv64);
+      Z3_ast bounds[2] = {Z3_mk_bvuge(ctx, key, lower),
+			  Z3_mk_bvule(ctx, key, upper)};
+      return Z3_mk_and(ctx, 2, bounds);
+}
+
 /* Opt-in constraint-solver trace (set IVL_Z3_DYNDBG=1). Off by default so
  * production runs are unaffected. Used to localize the Windows-only
  * dynamic-foreach corner (m3_constraint_dynforeach_test): it prints the
@@ -524,6 +624,18 @@ struct constraint_real_bounds_t {
       bool has_upper = false;
       bool lower_open = false;
       bool upper_open = false;
+};
+
+struct constraint_real_product_t {
+      Z3_ast source;
+      double multiplier;
+};
+
+struct constraint_real_product_interval_t {
+      bool has = false;
+      bool valid = false;
+      uint64_t lower_key = 0;
+      uint64_t upper_key = 0;
 };
 
 static bool infer_constraint_integral_type_(
@@ -1017,6 +1129,9 @@ struct Z3Builder {
       };
       map<unsigned, RealAffineExpr> real_affine;
       map<Z3_ast, constraint_real_bounds_t> real_bounds;
+      typedef constraint_real_product_t RealProductExpr;
+      map<unsigned, RealProductExpr> real_product_exprs;
+      map<Z3_ast, constraint_real_product_interval_t> real_product_bounds;
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
       map<pair<unsigned,unsigned>, Z3_ast> real_elem_vars;
@@ -3230,6 +3345,31 @@ static Z3_ast z3_from_real_(Z3Builder&b, Z3_ast value)
       Z3_ast bits = Z3_mk_fpa_to_ieee_bv(b.ctx, value);
       b.mark_real(bits);
       return bits;
+}
+
+/* Fold a ground real constraint operand after resolving occurrence aliases.
+ * Real bit patterns must be reinterpreted as binary64, not as integers. */
+static bool z3_real_constant_fold_(Z3Builder&b, Z3_ast value, double&number)
+{
+      if (!value) return false;
+      Z3_ast resolved = Z3_simplify(b.ctx,
+	    b.resolve_constant_aliases(value));
+      if ((b.is_real(resolved) || b.is_real(value))
+	  && Z3_get_sort_kind(b.ctx, Z3_get_sort(b.ctx, resolved))
+		    == Z3_BV_SORT
+	  && Z3_get_bv_sort_size(b.ctx, Z3_get_sort(b.ctx, resolved)) == 64) {
+	    Z3_ast fp = Z3_mk_fpa_to_fp_bv(b.ctx, resolved,
+		  z3_real_sort_(b.ctx));
+	    Z3_ast bits = Z3_simplify(b.ctx,
+		  Z3_mk_fpa_to_ieee_bv(b.ctx, fp));
+	    uint64_t raw = 0;
+	    if (z3_ground_uint64(b.ctx, bits, raw)) {
+		  number = z3_bits_real_(raw);
+		  return true;
+	    }
+      }
+      return b.real_constant(resolved, number)
+	    || b.real_constant(value, number);
 }
 
 static Z3_ast constraint_value_to_bool_(Z3Builder&b, Z3_ast value)
@@ -6181,8 +6321,10 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			return true;
 		  };
 		  double left_const = 0.0, right_const = 0.0;
-		  bool left_is_const = b.real_constant(left, left_const);
-		  bool right_is_const = b.real_constant(right, right_const);
+		  bool left_is_const = z3_real_constant_fold_(
+			b, left, left_const);
+		  bool right_is_const = z3_real_constant_fold_(
+			b, right, right_const);
 		  Z3Builder::RealAffineExpr source, affine;
 		  bool have_affine = false;
 		  if (op == "mul") {
@@ -6199,6 +6341,23 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 					source.offset * right_const};
 			      have_affine = true;
 			}
+			Z3_ast scalar = nullptr;
+			double multiplier = 0.0;
+			if (left_is_const && b.real_property(right) != UINT_MAX) {
+			      scalar = right;
+			      multiplier = left_const;
+			} else if (right_is_const
+			    && b.real_property(left) != UINT_MAX) {
+			      scalar = left;
+			      multiplier = right_const;
+			}
+			if (scalar && isfinite(multiplier) && multiplier != 0.0
+			    && Z3_get_sort_kind(b.ctx, Z3_get_sort(b.ctx, scalar))
+				  == Z3_BV_SORT
+			    && Z3_get_bv_sort_size(b.ctx,
+				  Z3_get_sort(b.ctx, scalar)) == 64)
+			      b.real_product_exprs[Z3_get_ast_id(b.ctx, converted)] =
+				    Z3Builder::RealProductExpr{scalar, multiplier};
 		  }
 		  if (have_affine && isfinite(affine.scale)
 		      && isfinite(affine.offset))
@@ -6930,7 +7089,55 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  par.skip_ws();
 	    }
 	    par.expect(')');
-	    if (real_range_count == 1 && affine_real && clauses.size() == 1) {
+	    bool product_handled = false;
+	    if (real_range_count == 1 && real_range_lower && real_range_upper
+		  && clauses.size() == 1 && real_subject
+		  && !scalar_real && !array_real) {
+		  auto product = b.real_product_exprs.find(
+			Z3_get_ast_id(b.ctx, subject));
+		  double lower_value = 0.0, upper_value = 0.0;
+		  bool lower_const = false, upper_const = false;
+		  if (product != b.real_product_exprs.end()) {
+			lower_const = z3_real_constant_fold_(b,
+			      real_range_lower, lower_value);
+			upper_const = z3_real_constant_fold_(b,
+			      real_range_upper, upper_value);
+		  }
+		  if (product != b.real_product_exprs.end() && lower_const
+		      && upper_const && isfinite(lower_value)
+		      && isfinite(upper_value)) {
+			uint64_t lower_key = 1, upper_key = 0;
+			bool nonempty = z3_real_product_key_interval_(
+			      product->second.multiplier, lower_value, upper_value,
+			      lower_key, upper_key);
+			if (real_bounds_parent) {
+			      Z3_ast scalar = product->second.source;
+			      auto&record = b.real_product_bounds[scalar];
+			      if (!record.has) {
+				    record.has = true;
+				    record.valid = nonempty;
+				    record.lower_key = lower_key;
+				    record.upper_key = upper_key;
+			      } else {
+				    if (lower_key > record.lower_key)
+					  record.lower_key = lower_key;
+				    if (upper_key < record.upper_key)
+					  record.upper_key = upper_key;
+				    record.valid = record.valid && nonempty
+					  && record.lower_key <= record.upper_key;
+			      }
+			}
+			clauses.clear();
+			if (nonempty)
+			      clauses.push_back(z3_real_key_range_(b.ctx,
+				    product->second.source, lower_key, upper_key));
+			else
+			      clauses.push_back(b.mk_false());
+			product_handled = true;
+		  }
+	    }
+	    if (!product_handled && real_range_count == 1 && affine_real
+		  && clauses.size() == 1) {
 		  if (real_bounds_parent) {
 			double lower_value = 0.0, upper_value = 0.0;
 			bool has_lower = real_range_lower
@@ -6957,7 +7164,7 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			      }
 			}
 		  }
-	    } else if (real_range_count == 1
+	    } else if (!product_handled && real_range_count == 1
 		&& (scalar_real || (array_real && clauses.size() == 1))) {
 		  if (real_range_lower)
 			record_real_bound_(b, real_bounds_parent, "ge",
@@ -10942,6 +11149,166 @@ static bool z3_isolated_subject_factor_(Z3_context ctx, Z3_solver base,
             : local.size() == 1 ? local[0]
             : Z3_mk_and(ctx, (unsigned)local.size(), local.data());
       return true;
+}
+
+enum z3_real_product_sample_status {
+      Z3_REAL_PRODUCT_SAMPLE_OK,
+      Z3_REAL_PRODUCT_SAMPLE_EMPTY,
+      Z3_REAL_PRODUCT_SAMPLE_UNKNOWN,
+      Z3_REAL_PRODUCT_SAMPLE_UNSUPPORTED
+};
+
+static Z3_lbool z3_real_product_query_(Z3_context ctx, Z3_solver base,
+				       Z3_ast required, Z3_ast extra)
+{
+      Z3_solver_push(ctx, base);
+      if (required) Z3_solver_assert(ctx, base, required);
+      if (extra) Z3_solver_assert(ctx, base, extra);
+      Z3_lbool result = Z3_solver_check(ctx, base);
+      Z3_solver_pop(ctx, base, 1);
+      return result;
+}
+
+static bool z3_draw_real_product_key_(Z3_context ctx, uint64_t first_key,
+				      uint64_t last_key, z3_rng_stream_t&rng,
+				      uint64_t&bits)
+{
+      uint64_t lower_bits = z3_real_key_bits_(first_key);
+      uint64_t upper_bits = z3_real_key_bits_(last_key);
+      double lower_value = z3_bits_real_(lower_bits);
+      double upper_value = z3_bits_real_(upper_bits);
+      if (lower_value == upper_value) {
+	    bits = lower_bits;
+	    return true;
+      }
+      uint64_t sample = ((uint64_t)rng.next() << 21)
+	    | (uint64_t)(rng.next() & 0x1fffff);
+      Z3_sort bv64 = Z3_mk_bv_sort(ctx, 64);
+      Z3_sort fp = Z3_mk_fpa_sort_double(ctx);
+      Z3_ast lower_fp = Z3_mk_fpa_to_fp_bv(ctx,
+	    Z3_mk_unsigned_int64(ctx, lower_bits, bv64), fp);
+      Z3_ast upper_fp = Z3_mk_fpa_to_fp_bv(ctx,
+	    Z3_mk_unsigned_int64(ctx, upper_bits, bv64), fp);
+      Z3_ast lower_real = Z3_mk_fpa_to_real(ctx, lower_fp);
+      Z3_ast upper_real = Z3_mk_fpa_to_real(ctx, upper_fp);
+      char numerator_text[32];
+      char denominator_text[32];
+      snprintf(numerator_text, sizeof(numerator_text), "%llu",
+	    (unsigned long long)sample);
+      snprintf(denominator_text, sizeof(denominator_text), "%llu",
+	    (unsigned long long)(UINT64_C(1) << 53));
+      Z3_sort real_sort = Z3_mk_real_sort(ctx);
+      Z3_ast numerator_real = Z3_mk_numeral(ctx, numerator_text,
+	    real_sort);
+      Z3_ast denominator_real = Z3_mk_numeral(ctx, denominator_text,
+	    real_sort);
+      Z3_ast fraction = Z3_mk_div(ctx, numerator_real, denominator_real);
+      Z3_ast difference_args[2] = {upper_real, lower_real};
+      Z3_ast difference = Z3_mk_sub(ctx, 2, difference_args);
+      Z3_ast product_args[2] = {difference, fraction};
+      Z3_ast scaled = Z3_mk_mul(ctx, 2, product_args);
+      Z3_ast sum_args[2] = {lower_real, scaled};
+      Z3_ast interpolated = Z3_mk_add(ctx, 2, sum_args);
+      Z3_ast rounded = Z3_mk_fpa_to_fp_real(ctx, Z3_mk_fpa_rne(ctx),
+	    interpolated, fp);
+      Z3_ast rounded_bits = Z3_simplify(ctx,
+	    Z3_mk_fpa_to_ieee_bv(ctx, rounded));
+      if (!z3_ground_uint64(ctx, rounded_bits, bits)) return false;
+      double value = z3_bits_real_(bits);
+      if (!isfinite(value)) return false;
+      uint64_t key = z3_real_order_key_(bits);
+      if (value == 0.0 && (key < first_key || key > last_key)) {
+	    if (bits == 0 && Z3_REAL_NEG_ZERO_KEY >= first_key
+		&& Z3_REAL_NEG_ZERO_KEY <= last_key)
+		  bits = UINT64_C(0x8000000000000000);
+	    else if (bits == UINT64_C(0x8000000000000000)
+		&& Z3_REAL_POS_ZERO_KEY >= first_key
+		&& Z3_REAL_POS_ZERO_KEY <= last_key)
+		  bits = 0;
+	    else
+		  return false;
+	    key = z3_real_order_key_(bits);
+      }
+      return key >= first_key && key <= last_key;
+}
+
+static z3_real_product_sample_status z3_sample_real_product_(
+				      Z3_context ctx, Z3_solver base,
+				      Z3_ast variable,
+				      const constraint_real_product_interval_t&interval,
+				      z3_rng_stream_t&rng, uint64_t&bits)
+{
+      if (!interval.has || !interval.valid
+	  || interval.lower_key > interval.upper_key)
+	    return Z3_REAL_PRODUCT_SAMPLE_EMPTY;
+      Z3_ast factor = nullptr;
+      if (!z3_isolated_subject_factor_(ctx, base, variable, factor)
+	  || !factor)
+	    return Z3_REAL_PRODUCT_SAMPLE_UNSUPPORTED;
+      Z3_solver checks = Z3_mk_simple_solver(ctx);
+      Z3_solver_inc_ref(ctx, checks);
+      auto finish = [&](z3_real_product_sample_status status) {
+	    Z3_solver_dec_ref(ctx, checks);
+	    return status;
+      };
+      uint64_t lower_key = interval.lower_key;
+      uint64_t upper_key = interval.upper_key;
+      Z3_ast range = z3_real_key_range_(ctx, variable,
+					lower_key, upper_key);
+      Z3_ast not_factor = Z3_mk_not(ctx, factor);
+      Z3_ast illegal_args[2] = {range, not_factor};
+      Z3_ast illegal = Z3_mk_and(ctx, 2, illegal_args);
+      Z3_lbool whole = z3_real_product_query_(ctx, checks, nullptr, illegal);
+      if (whole == Z3_L_UNDEF)
+	    return finish(Z3_REAL_PRODUCT_SAMPLE_UNKNOWN);
+      uint64_t first = lower_key;
+      uint64_t last = upper_key;
+      if (whole != Z3_L_FALSE) {
+	    Z3_lbool feasible = z3_real_product_query_(ctx, checks, factor, range);
+	    if (feasible == Z3_L_FALSE)
+		  return finish(Z3_REAL_PRODUCT_SAMPLE_EMPTY);
+	    if (feasible == Z3_L_UNDEF)
+		  return finish(Z3_REAL_PRODUCT_SAMPLE_UNKNOWN);
+	    uint64_t low = lower_key, high = upper_key;
+	    while (low < high) {
+		  uint64_t mid = low + (high - low) / 2;
+		  Z3_ast prefix = z3_real_key_range_(ctx, variable,
+						lower_key, mid);
+		  Z3_lbool sat = z3_real_product_query_(ctx, checks, factor,
+						prefix);
+		  if (sat == Z3_L_UNDEF)
+			return finish(Z3_REAL_PRODUCT_SAMPLE_UNKNOWN);
+		  if (sat == Z3_L_TRUE) high = mid;
+		  else low = mid + 1;
+	    }
+	    first = low;
+	    low = lower_key;
+	    high = upper_key;
+	    while (low < high) {
+		  uint64_t mid = low + (high - low + 1) / 2;
+		  Z3_ast suffix = z3_real_key_range_(ctx, variable,
+						mid, upper_key);
+		  Z3_lbool sat = z3_real_product_query_(ctx, checks, factor,
+						 suffix);
+		  if (sat == Z3_L_UNDEF)
+			return finish(Z3_REAL_PRODUCT_SAMPLE_UNKNOWN);
+		  if (sat == Z3_L_TRUE) low = mid;
+		  else high = mid - 1;
+	    }
+	    last = low;
+	    if (first > last) return finish(Z3_REAL_PRODUCT_SAMPLE_EMPTY);
+	    Z3_ast inside = z3_real_key_range_(ctx, variable, first, last);
+	    Z3_ast hole_args[2] = {inside, not_factor};
+	    Z3_ast hole = Z3_mk_and(ctx, 2, hole_args);
+	    Z3_lbool holes = z3_real_product_query_(ctx, checks, nullptr, hole);
+	    if (holes == Z3_L_UNDEF)
+		  return finish(Z3_REAL_PRODUCT_SAMPLE_UNKNOWN);
+	    if (holes != Z3_L_FALSE)
+		  return finish(Z3_REAL_PRODUCT_SAMPLE_UNSUPPORTED);
+      }
+      if (!z3_draw_real_product_key_(ctx, first, last, rng, bits))
+	    return finish(Z3_REAL_PRODUCT_SAMPLE_UNSUPPORTED);
+      return finish(Z3_REAL_PRODUCT_SAMPLE_OK);
 }
 
 /* RANDOM-DIST fix #2 (IEEE 1800-2023 18.5.3; 2017 18.5.4): `dist`
@@ -16248,7 +16615,33 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			      real_sampled = true;
 			}
 		  }
-		  if (!real_sampled && (bounds == builder.real_bounds.end()
+		  bool product_sampled = false;
+		  auto product = builder.real_product_bounds.find(pv.var);
+		  if (!real_sampled && product != builder.real_product_bounds.end()) {
+			uint64_t product_bits = 0;
+			z3_real_product_sample_status status =
+			      z3_sample_real_product_(ctx, base, pv.var,
+				    product->second, property_rng(pv.idx),
+				    product_bits);
+			if (status == Z3_REAL_PRODUCT_SAMPLE_OK) {
+			      bits = product_bits;
+			      product_sampled = true;
+			} else {
+			      real_sampling_failed = true;
+			      if (status == Z3_REAL_PRODUCT_SAMPLE_EMPTY)
+				    real_sampling_error =
+					  "no feasible binary64 value satisfies the finite real product interval";
+			      else if (status == Z3_REAL_PRODUCT_SAMPLE_UNKNOWN)
+				    real_sampling_error =
+					  "the solver returned UNKNOWN while sampling the real product interval";
+			      else
+				    real_sampling_error =
+					  "the real product interval projects outside the supported subset";
+			      return;
+			}
+		  }
+		  if (!real_sampled && !product_sampled
+		      && (bounds == builder.real_bounds.end()
 		      || !z3_sample_real_candidate_(ctx, base, pv.var,
 			    bounds->second, property_rng(pv.idx), bits))) {
 			    real_sampling_failed = true;
@@ -18381,14 +18774,32 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 				  });
 		      if (real_ordered) {
 			    if (dist_resolved_vars.count(var)) continue;
-			    auto bounds = builder.real_bounds.find(var);
 			    uint64_t bits = 0;
-			    if (bounds == builder.real_bounds.end()
-				|| !z3_sample_real_candidate_(ctx, base, var,
-				      bounds->second, property_rng(ref.idx), bits)) {
-				  Z3_optimize_dec_ref(ctx, stage_opt);
-				  return fail_joint(
-					"no feasible binary64 value satisfies the finite real solve-before interval");
+			    auto product = builder.real_product_bounds.find(var);
+			    if (product != builder.real_product_bounds.end()) {
+				  z3_real_product_sample_status status =
+					z3_sample_real_product_(ctx, base, var,
+						product->second, property_rng(ref.idx), bits);
+				  if (status != Z3_REAL_PRODUCT_SAMPLE_OK) {
+					Z3_optimize_dec_ref(ctx, stage_opt);
+					if (status == Z3_REAL_PRODUCT_SAMPLE_EMPTY)
+					      return fail_joint(
+						"no feasible binary64 value satisfies the finite real product solve-before interval");
+					if (status == Z3_REAL_PRODUCT_SAMPLE_UNKNOWN)
+					      return fail_joint(
+						"the solver returned UNKNOWN while sampling the real product interval in solve-before");
+					return fail_joint(
+					      "the real product interval projects outside the supported subset in solve-before");
+				  }
+			    } else {
+				  auto bounds = builder.real_bounds.find(var);
+				  if (bounds == builder.real_bounds.end()
+				      || !z3_sample_real_candidate_(ctx, base, var,
+					    bounds->second, property_rng(ref.idx), bits)) {
+					Z3_optimize_dec_ref(ctx, stage_opt);
+					return fail_joint(
+					      "no feasible binary64 value satisfies the finite real solve-before interval");
+				  }
 			    }
 			    Z3_ast value = Z3_mk_unsigned_int64(
 				  ctx, bits, Z3_get_sort(ctx, var));

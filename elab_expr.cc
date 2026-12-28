@@ -11158,11 +11158,54 @@ NetExpr*PEBShift::elaborate_expr_leaf(Design*des, NetExpr*lp, NetExpr*rp,
 /* Operand elaboration helpers can create their own flags. Keep the
    sampled context across those calls, including argument sizing. */
 static thread_local bool elaborating_sampled_operand = false;
+static thread_local bool elaborating_gclk_future_operand = false;
+
+static void unlowered_future_call_(Design*des, const LineInfo&loc,
+				   perm_string name)
+{
+      cerr << loc.get_fileline() << ": sorry: " << name << " is only supported "
+	   << "in static single-step concurrent properties "
+	   << "(IEEE 1800-2017/2023 16.9.4)." << endl;
+      des->errors += 1;
+}
+
+static NetExpr* future_postponed_event_(Design*des, const LineInfo&loc)
+{
+      cerr << loc.get_fileline() << ": sorry: $future_gclk of an event "
+	   << "triggered property requires a Postponed sample "
+	   << "(IEEE 1800-2017/2023 16.5.1)." << endl;
+      des->errors += 1;
+      return nullptr;
+}
 
 unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
                                            width_mode_t&mode)
 {
       perm_string name = peek_tail_name(path_);
+
+	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing"
+	    || name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
+	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
+		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
+		  des->errors += 1;
+		  expr_type_ = IVL_VT_VOID;
+		  return 0;
+	    }
+	    width_mode_t mode = SIZED;
+	    parms_[0].parm->test_width(des, scope, mode);
+	    parms_[1].parm->test_width(des, scope, mode);
+	    expr_type_ = IVL_VT_LOGIC;
+	    expr_width_ = min_width_ = 1;
+	    signed_flag_ = false;
+	    return 1;
+	}
+	if (name == "$future_gclk" || name == "$steady_gclk"
+	    || name == "$changing_gclk" || name == "$rising_gclk"
+	    || name == "$falling_gclk") {
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    expr_type_ = IVL_VT_VOID;
+	    return 0;
+	}
 
 	/* The functions behind std::weak_reference (see pform.cc). */
       if (name == "$ivl_weak$id") {
@@ -11252,7 +11295,9 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 	   from an expr_width() of 0 and produce a zero-width read. */
       if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
 	  || name=="$ivl_global_past_current" || name=="$ivl_global_past_default"
-	  || name=="$ivl_global_past_read" || name=="$ivl_global_past_value") {
+	  || name=="$ivl_global_past_read" || name=="$ivl_global_past_value"
+	  || name=="$ivl_sva_source_sample"
+	  || name=="$ivl_sva_future_sample" || name=="$ivl_sva_global_operand") {
 	    if (parms_.empty() || parms_[0].parm == 0)
 		  return 0;
 	    PExpr *expr = parms_[0].parm;
@@ -15081,6 +15126,82 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 {
       perm_string name = peek_tail_name(path_);
 
+	if (name == "$ivl_sva_gclk_steady" || name == "$ivl_sva_gclk_changing"
+	    || name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
+	    if (parms_.size() != 2 || !parms_[0].parm || !parms_[1].parm) {
+		  cerr << get_fileline() << ": error: invalid future sampling comparison." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    PExpr*current = parms_[0].parm;
+	    PExpr*next = parms_[1].parm;
+	    NetExpr*lp = current->elaborate_expr(des, scope, current->expr_width(), flags);
+	    NetExpr*rp = next->elaborate_expr(des, scope, next->expr_width(), flags);
+	    if (!lp || !rp) {
+		  delete lp;
+		  delete rp;
+		  return nullptr;
+	    }
+	    if (name == "$ivl_sva_gclk_rising" || name == "$ivl_sva_gclk_falling") {
+		  const verinum::V target = name == "$ivl_sva_gclk_rising"
+		    ? verinum::V1 : verinum::V0;
+		  NetEConst*zero = new NetEConst(verinum(static_cast<uint64_t>(0), 32u));
+		  zero->set_line(*this);
+		  NetESelect*cur_lsb = new NetESelect(lp, zero, 1);
+		  cur_lsb->set_line(*this);
+		  NetEConst*zero2 = new NetEConst(verinum(static_cast<uint64_t>(0), 32u));
+		  zero2->set_line(*this);
+		  NetESelect*next_lsb = new NetESelect(rp, zero2, 1);
+		  next_lsb->set_line(*this);
+		  NetEConst*target_a = new NetEConst(verinum(target, 1));
+		  target_a->set_line(*this);
+		  NetEBComp*not_target = new NetEBComp('N', cur_lsb, target_a);
+		  not_target->set_line(*this);
+		  NetEConst*target_b = new NetEConst(verinum(target, 1));
+		  target_b->set_line(*this);
+		  NetEBComp*is_target = new NetEBComp('E', next_lsb, target_b);
+		  is_target->set_line(*this);
+		  NetEBLogic*edge = new NetEBLogic('a', not_target, is_target);
+		  edge->set_line(*this);
+		  return pad_to_width(edge, expr_wid, false, *this);
+	    }
+	    const bool steady = name == "$ivl_sva_gclk_steady";
+	    char net_op = steady ? 'E' : 'N';
+	    if (lp->expr_type() == IVL_VT_REAL || rp->expr_type() == IVL_VT_REAL
+		|| lp->expr_type() == IVL_VT_STRING || rp->expr_type() == IVL_VT_STRING)
+		  net_op = steady ? 'e' : 'n';
+	    if ((net_op == 'E' || net_op == 'N')
+		&& type_is_vectorable(lp->expr_type())
+		&& type_is_vectorable(rp->expr_type())
+		&& lp->expr_width() != rp->expr_width()) {
+		  const unsigned width = std::max(lp->expr_width(), rp->expr_width());
+		  lp = pad_to_width(lp, width, false, *this);
+		  rp = pad_to_width(rp, width, false, *this);
+	    }
+	    NetEBComp*cmp = new NetEBComp(net_op, lp, rp);
+	    cmp->set_line(*this);
+	    return pad_to_width(cmp, expr_wid, false, *this);
+	}
+	if (name == "$future_gclk" || name == "$steady_gclk"
+	    || name == "$changing_gclk" || name == "$rising_gclk"
+	    || name == "$falling_gclk") {
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    return nullptr;
+	}
+
+      if (name == "$ivl_sva_global_operand") {
+	    if (parms_.size() != 1 || !parms_[0].parm) {
+		  cerr << get_fileline() << ": error: invalid future sampling operand." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    const bool saved = elaborating_gclk_future_operand;
+	    elaborating_gclk_future_operand = true;
+	    NetExpr*value = parms_[0].parm->elaborate_expr(des, scope, expr_wid, flags);
+	    elaborating_gclk_future_operand = saved;
+	    return value;
+      }
+
       if (name == "$ivl_global_past_read" || name == "$ivl_global_past_default"
 	  || name == "$ivl_global_past_value") {
 	    const size_t count = name == "$ivl_global_past_read" ? 2 : 1;
@@ -15409,7 +15530,13 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	   tripped `val_size >= wid' in of_STORE_VEC4. Type it from the
 	   argument and let cast_to_width_ adapt it to the context. */
       if (name=="$ivl_clocking_sample" || name=="$ivl_global_past_source"
-	  || name=="$ivl_global_past_current") {
+	  || name=="$ivl_global_past_current"
+	  || name=="$ivl_sva_source_sample"
+	  || name=="$ivl_sva_future_sample") {
+	    const bool future_sample = name == "$ivl_sva_future_sample";
+	    const bool strict_sample = name == "$ivl_sva_source_sample"
+		  || name == "$ivl_sva_future_sample";
+	    if (strict_sample) name = perm_string::literal("$ivl_clocking_sample");
 	    if ((parms_.size() != 1) || !parms_[0].parm) {
 		  cerr << get_fileline() << ": error: The " << name
 		       << " function takes exactly one(1) argument." << endl;
@@ -15418,8 +15545,11 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	    }
 	    PExpr*arg = parms_[0].parm;
 	    const bool global = name != "$ivl_clocking_sample";
+	    const bool outer_sample = elaborating_sampled_operand;
+	    if (strict_sample) elaborating_sampled_operand = true;
 	    NetExpr*sub = arg->elaborate_expr(des, scope, arg->expr_width(),
 					      global ? flags & ~SYS_TASK_ARG : flags);
+	    elaborating_sampled_operand = outer_sample;
 	    if (sub == 0) return 0;
 	    const perm_string sample_name = perm_string::literal("$ivl_clocking_sample");
 	    if (global && (global_past_triggered_(sub) || global_past_active_free_(sub))) {
@@ -15454,6 +15584,21 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 		  des->errors += 1;
 		  delete sub;
 		  return 0;
+	    }
+	    if (future_sample) {
+		  const NetExpr*base = sub;
+		  while (const auto*select = dynamic_cast<const NetESelect*>(base))
+			base = select->sub_expr();
+		  const auto*signal = dynamic_cast<const NetESignal*>(base);
+		  if (signal && signal->sig()->attribute(
+				perm_string::literal("_ivl_active_free_checker_var")) != verinum()) {
+			cerr << get_fileline() << ": sorry: $future_gclk of an active "
+			     << "free checker variable requires a Postponed sample "
+			     << "(IEEE 1800-2017/2023 16.5.1)." << endl;
+			des->errors += 1;
+			delete sub;
+			return nullptr;
+		  }
 	    }
 
 	      /* %load/preponed reads a whole SIGNAL and pushes its full
@@ -15560,6 +15705,24 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 			       || (ssig->expr_type() == IVL_VT_REAL
 				   && ssig->word_index() == 0)));
 	    if (!samplable) {
+		  const auto*method = dynamic_cast<const NetESFunc*>(sub);
+		  if (strict_sample && method
+		      && (!strcmp(method->name(), "$ivl_event_method$triggered")
+			  || !strcmp(method->name(), "$ivl_event_method$triggered_arr")
+			  || !strcmp(method->name(), "$ivl_class_event_method$triggered"))) {
+			if (!future_sample) return cast_to_width_(sub, expr_wid);
+			delete sub;
+			return future_postponed_event_(des, *this);
+		  }
+		  if (strict_sample && !dynamic_cast<NetEConst*>(sub)
+		      && !dynamic_cast<NetECReal*>(sub)) {
+			cerr << get_fileline() << ": sorry: this operand of a "
+			     << "$future_gclk property cannot be sampled before "
+			     << "Reactive (IEEE 1800-2017/2023 16.5.1)." << endl;
+			des->errors += 1;
+			delete sub;
+			return nullptr;
+		  }
 		  if (dynamic_cast<NetEConst*>(sub) == 0
 		      && dynamic_cast<NetECReal*>(sub) == 0) {
 			if (global) {
@@ -20801,6 +20964,10 @@ NetExpr* PECallFunction::elaborate_expr_(Design*des, NetScope*scope,
       unsigned class_event_slot = 0;
       if (NetExpr*class_event_object = resolve_class_event_method_target_(
 		*this, des, scope, path_, UINT_MAX, &class_event_slot)) {
+	    if (elaborating_gclk_future_operand) {
+		  delete class_event_object;
+		  return future_postponed_event_(des, *this);
+	    }
 	    if (!parms_.empty()) {
 		  cerr << get_fileline() << ": error: triggered() takes no arguments."
 	       << endl;
@@ -22928,6 +23095,8 @@ NetExpr* PECallFunction::elaborate_expr_method_(Design*des, NetScope*scope,
 		  des->errors += 1;
 		  return nullptr;
 	    }
+	    if (elaborating_gclk_future_operand)
+		  return future_postponed_event_(des, *this);
 
 	    if (search_results.eve->is_event_array()) {
 		  if (search_results.path_head.empty()
@@ -37387,6 +37556,139 @@ static NetExpr* ternary_uarray_declared_word_(const netuarray_t*type,
       return word;
 }
 
+/* Build the element-by-element conditional for two direct fixed unpacked
+   array operands. The condition is read from a caller-provided expression;
+   a subject-capture conditional supplies it from a saved local so the
+   predicate is evaluated once for all elements (IEEE 1800-2017/2023
+   11.4.11 and 12.6.3). */
+static NetEArrayPattern* ternary_uarray_pattern_if_(const LineInfo&loc,
+					       const netuarray_t*array_type,
+					       const netuarray_t*true_type,
+					       const netuarray_t*false_type,
+					       NetExpr*condition,
+					       const NetESignal*true_array,
+					       const NetESignal*false_array)
+{
+      const netranges_t& dims = array_type->static_dimensions();
+      bool valid = !dims.empty();
+      unsigned long count = 1;
+      for (const netrange_t&dim : dims) {
+	unsigned long width = dim.width();
+	if (width == 0 || count > ULONG_MAX / width) {
+	      valid = false;
+	      break;
+	}
+	count *= width;
+      }
+      std::vector<NetExpr*>merge_leaves;
+      std::vector<NetExpr*>true_leaves;
+      std::vector<NetExpr*>false_leaves;
+      if (valid) {
+	merge_leaves.resize(count, nullptr);
+	true_leaves.resize(count, nullptr);
+	false_leaves.resize(count, nullptr);
+	ivl_type_t leaf_type = array_type->element_type();
+	for (unsigned long ordinal = 0; ordinal < count && valid;
+	     ordinal += 1) {
+	  NetExpr*dest_word = ternary_uarray_declared_word_(
+		array_type, ordinal);
+	  const NetEConst*dest_const =
+		dynamic_cast<const NetEConst*>(dest_word);
+	  bool dest_defined = dest_const
+		&& dest_const->value().is_defined();
+	  long offset = dest_defined ? dest_const->value().as_long() : -1;
+	  delete dest_word;
+	  if (!dest_defined || offset < 0
+	      || (unsigned long)offset >= count
+	      || merge_leaves[offset] != nullptr) {
+		valid = false;
+		break;
+	  }
+	  NetExpr*true_index = ternary_uarray_declared_word_(
+		true_type, ordinal);
+	  NetExpr*false_index = ternary_uarray_declared_word_(
+		false_type, ordinal);
+	  if (!true_index || !false_index) {
+		delete true_index;
+		delete false_index;
+		valid = false;
+		break;
+	  }
+	  NetESignal*true_value = new NetESignal(
+		const_cast<NetNet*>(true_array->sig()), true_index);
+	  true_value->set_line(loc);
+	  NetESignal*false_value = new NetESignal(
+		const_cast<NetNet*>(false_array->sig()), false_index);
+	  false_value->set_line(loc);
+	  NetExpr*true_plain = true_value->dup_expr();
+	  NetExpr*false_plain = false_value->dup_expr();
+	  NetEConst*ambiguous = make_const_x(1);
+	  ambiguous->set_line(loc);
+	  merge_leaves[offset] = unpacked_conditional_word(
+		loc, leaf_type, ambiguous, true_value, false_value);
+	  delete ambiguous;
+	  true_leaves[offset] = true_plain;
+	  false_leaves[offset] = false_plain;
+	  if (!merge_leaves[offset]) {
+		valid = false;
+		break;
+	  }
+	}
+      }
+      if (valid) {
+	function<NetExpr*(size_t, vector<NetExpr*>&, size_t&)>build_pattern =
+	      [&](size_t dimension, vector<NetExpr*>& leaves,
+		  size_t& cursor) -> NetExpr* {
+	  unsigned long width = dims[dimension].width();
+	  vector<NetExpr*>items;
+	  items.reserve(width);
+	  for (unsigned long idx = 0; idx < width; idx += 1) {
+	    if (dimension + 1 == dims.size())
+	      items.push_back(leaves[cursor++]);
+	    else
+	      items.push_back(build_pattern(
+		    dimension + 1, leaves, cursor));
+	  }
+	  ivl_type_t pattern_type = array_type;
+	  if (dimension != 0) {
+	    netranges_t subdims(dims.begin() + dimension,
+				dims.end());
+	    pattern_type = new netuarray_t(
+		  subdims, array_type->element_type());
+	  }
+	  NetEArrayPattern*pattern =
+	    new NetEArrayPattern(pattern_type, items);
+	  pattern->set_line(loc);
+	  return pattern;
+	};
+	size_t merge_cursor = 0;
+	size_t true_cursor = 0;
+	size_t false_cursor = 0;
+	NetEArrayPattern*merge_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, merge_leaves, merge_cursor));
+	NetEArrayPattern*true_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, true_leaves, true_cursor));
+	NetEArrayPattern*false_pattern = dynamic_cast<NetEArrayPattern*>(
+	      build_pattern(0, false_leaves, false_cursor));
+	if (merge_pattern && true_pattern && false_pattern) {
+	      merge_pattern->set_conditional(condition, true_pattern,
+				     false_pattern);
+	      return merge_pattern;
+	}
+	delete merge_pattern;
+	delete true_pattern;
+	delete false_pattern;
+      }
+      for (NetExpr*item : merge_leaves)
+	if (item) delete item;
+      for (NetExpr*item : true_leaves)
+	if (item) delete item;
+      for (NetExpr*item : false_leaves)
+	if (item) delete item;
+      delete condition;
+      return nullptr;
+}
+
 /*
  * Elaborate the Ternary operator. I know that the expressions were
  * parsed so I can presume that they exist, and call elaboration
@@ -37426,14 +37728,97 @@ NetExpr*PETernary::elaborate_expr(Design*des, NetScope*scope,
       if (type == 0)
 	    return elaborate_expr(des, scope, 1u, flags);
 
-      if (ternary_has_subject_capture_(expr_)
-	  && dynamic_cast<const netuarray_t*>(type)) {
-	    // The fixed-array lowering below would call the predicate per element.
-	    cerr << get_fileline() << ": sorry: a conditional with an "
-		 << "expression match subject and a fixed unpacked array "
-		 << "result is not yet supported." << endl;
-	    des->errors += 1;
-	    return nullptr;
+      const netuarray_t*subject_array_type =
+	    dynamic_cast<const netuarray_t*>(type);
+      if (ternary_has_subject_capture_(expr_) && subject_array_type) {
+	if (generation_flag < GN_VER2017) {
+	  cerr << get_fileline() << ": sorry: a conditional with whole "
+	       << "unpacked array operands is only supported when the "
+	       << "condition is a constant." << endl;
+	  des->errors += 1;
+	  return nullptr;
+	}
+	NetScope*true_scope = consequent_scope_(des, scope);
+	if (!true_scope)
+	  return nullptr;
+	unsigned local_flags = flags & ~SYS_TASK_ARG;
+	perm_string name = scope->local_symbol();
+	NetScope*wrapper = new NetScope(scope, hname_t(name),
+					NetScope::FUNC);
+	wrapper->is_auto(true);
+	wrapper->set_line(this);
+	wrapper->set_elab_stage(3);
+	netranges_t unpacked_dimensions;
+	ivl_type_t element_type = type;
+	while (const netuarray_t*array =
+		 dynamic_cast<const netuarray_t*>(element_type)) {
+	  const netranges_t&dimensions = array->static_dimensions();
+	  unpacked_dimensions.insert(unpacked_dimensions.end(),
+				     dimensions.begin(), dimensions.end());
+	  element_type = array->element_type();
+	}
+	NetNet*result = new NetNet(wrapper, name, NetNet::REG,
+				  unpacked_dimensions, element_type);
+	result->set_line(*this);
+	NetNet*saved_predicate = new NetNet(wrapper, wrapper->local_symbol(),
+					     NetNet::REG,
+					     &netvector_t::scalar_logic);
+	saved_predicate->set_line(*this);
+	NetExpr*condition = elaborate_predicate_(
+	      des, wrapper, local_flags);
+	if (!condition)
+	  return nullptr;
+	NetBlock*body = new NetBlock(NetBlock::SEQU, nullptr);
+	body->set_line(*this);
+	NetAssign*save = new NetAssign(
+	      new NetAssign_(saved_predicate), condition);
+	save->set_line(*this);
+	body->append(save);
+	NetExpr*tru = tru_->elaborate_expr(des, true_scope, type,
+					   local_flags);
+	if (!tru) return nullptr;
+	NetExpr*fal = fal_->elaborate_expr(des, scope, type, local_flags);
+	if (!fal) { delete tru; return nullptr; }
+	const NetESignal*true_array = dynamic_cast<const NetESignal*>(tru);
+	const NetESignal*false_array = dynamic_cast<const NetESignal*>(fal);
+	const netuarray_t*true_type = direct_ternary_uarray_type_(tru);
+	const netuarray_t*false_type = direct_ternary_uarray_type_(fal);
+	if (true_array && false_array && true_type && false_type
+	    && ternary_uarray_types_equivalent_(subject_array_type, true_type)
+	    && ternary_uarray_types_equivalent_(subject_array_type, false_type)) {
+	  NetESignal*condition_signal = new NetESignal(saved_predicate);
+	  condition_signal->set_line(*this);
+	  NetEArrayPattern*pattern = ternary_uarray_pattern_if_(
+		*this, subject_array_type, true_type, false_type,
+		condition_signal, true_array, false_array);
+	  if (!pattern) {
+		delete tru;
+		delete fal;
+		des->errors += 1;
+		return nullptr;
+	  }
+	  NetAssign*assign = new NetAssign(new NetAssign_(result), pattern);
+	  assign->set_line(*this);
+	  body->append(assign);
+	  vector<NetNet*> ports;
+	  vector<NetExpr*> defaults;
+	  NetFuncDef*def = new NetFuncDef(wrapper, result, ports, defaults);
+	  def->set_proc(body);
+	  wrapper->set_func_def(def);
+	  vector<NetExpr*> args;
+	  NetEUFunc*call = new NetEUFunc(scope, wrapper,
+					new NetESignal(result), args, false);
+	  call->set_line(*this);
+	  delete tru;
+	  delete fal;
+	  return call;
+	}
+	delete tru;
+	delete fal;
+	cerr << get_fileline() << ": sorry: a whole unpacked-array "
+	     << "conditional requires direct, equivalent array operands." << endl;
+	des->errors += 1;
+	return nullptr;
       }
 
       NetScope*true_scope = consequent_scope_(des, scope);

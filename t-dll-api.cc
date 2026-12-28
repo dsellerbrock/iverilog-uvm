@@ -3014,6 +3014,15 @@ extern "C" int ivl_scope_class_property(ivl_scope_t net, unsigned ordinal,
 	   ? index : -1;
 }
 
+extern "C" ivl_scope_t ivl_type_class_decl_scope(ivl_type_t net)
+{
+      const netclass_t*type = dynamic_cast<const netclass_t*>(net);
+      if (!type || !type->class_scope())
+            return 0;
+      ivl_scope_t scope = type->class_scope()->target_scope();
+      return scope && scope->net_->class_pform() ? scope : 0;
+}
+
 extern "C" ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net)
 {
       const netclass_t*type = dynamic_cast<const netclass_t*>(net);
@@ -3961,6 +3970,37 @@ extern "C" const char* ivl_scope_inst_array_name(ivl_scope_t net,
       if (left) *left = arr->left;
       if (right) *right = arr->right;
       return arr->name;
+}
+
+extern "C" unsigned ivl_scope_inst_array_rank(ivl_scope_t net,
+						unsigned idx)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      if (!arr) return 0;
+      return arr->ranges.empty() ? 1 : static_cast<unsigned>(arr->ranges.size());
+}
+
+extern "C" unsigned ivl_scope_inst_array_count(ivl_scope_t net,
+						unsigned idx)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      return arr ? static_cast<unsigned>(arr->elements.size()) : 0;
+}
+
+extern "C" void ivl_scope_inst_array_range(ivl_scope_t net, unsigned idx,
+						unsigned range,
+						long*left, long*right)
+{
+      const ivl_inst_array_s*arr = inst_array_(net, idx);
+      if (!arr) return;
+      if (!arr->ranges.empty()) {
+	    if (range >= arr->ranges.size()) return;
+	    if (left) *left = arr->ranges[range].first;
+	    if (right) *right = arr->ranges[range].second;
+      } else if (range == 0) {
+	    if (left) *left = arr->left;
+	    if (right) *right = arr->right;
+      }
 }
 
 extern "C" ivl_scope_t ivl_scope_inst_array_element(ivl_scope_t net,
@@ -5032,6 +5072,14 @@ extern "C" ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net)
       }
 }
 
+extern "C" ivl_scope_t ivl_stmt_block_event_scope(ivl_statement_t net)
+{
+      assert(net);
+      if (net->type_ != IVL_ST_BLOCK)
+	    return 0;
+      return net->u_.block_.block_event_scope;
+}
+
 extern "C" ivl_randsequence_block_t
 ivl_stmt_block_randsequence(ivl_statement_t net)
 {
@@ -5837,6 +5885,13 @@ extern "C" ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net)
       return net->u_.assign_.force_link_rval_
 	   ? net->u_.assign_.force_link_rval_
 	   : net->u_.assign_.rval_;
+}
+
+extern "C" ivl_signal_t ivl_stmt_proc_cont_previous(ivl_statement_t net)
+{
+      assert(net->type_ == IVL_ST_ASSIGN || net->type_ == IVL_ST_CASSIGN
+	  || net->type_ == IVL_ST_FORCE);
+      return net->u_.assign_.proc_cont_previous_;
 }
 
 extern "C" ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net)

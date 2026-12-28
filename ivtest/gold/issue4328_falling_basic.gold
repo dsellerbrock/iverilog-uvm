@@ -1,0 +1,6 @@
+PASS 15
+PASS 25
+PASS 35
+PASS 45
+PASS 55
+./ivltests/issue4328_falling_gclk.sv:19: $finish called at 60 (1ns)

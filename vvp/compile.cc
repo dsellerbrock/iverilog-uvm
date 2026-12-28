@@ -330,6 +330,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%callf/void",      of_CALLF_VOID,      2,{OA_CODE_PTR2,OA_VPI_PTR, OA_NONE} },
       { "%callf/void/v",    of_CALLF_VOID_V,    2,{OA_CODE_PTR2,OA_VPI_PTR, OA_NONE} },
       { "%cassign/link",    of_CASSIGN_LINK,    2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%cassign/queue",   of_CASSIGN_QUEUE,   2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%cassign/seed",    of_CASSIGN_SEED,    1,{OA_FUNC_PTR,OA_NONE,     OA_NONE} },
       { "%cassign/vec4",    of_CASSIGN_VEC4,    1,{OA_FUNC_PTR,OA_NONE,     OA_NONE} },
       { "%cassign/vec4/off",of_CASSIGN_VEC4_OFF,2,{OA_FUNC_PTR,OA_BIT1,     OA_NONE} },
       { "%cassign/wr",  of_CASSIGN_WR,  1,{OA_FUNC_PTR,OA_NONE,     OA_NONE} },
@@ -389,6 +391,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%covgrp/sample",  of_COVGRP_SAMPLE,   2,{OA_NUMBER, OA_BIT1,OA_NONE} },
       { "%covgrp/sample/all", of_COVGRP_SAMPLE_ALL, 1,{OA_VPI_PTR,OA_NONE,OA_NONE} },
       { "%covgrp/sample/dyn", of_COVGRP_SAMPLE_DYN, 3,{OA_BIT1,OA_VPI_PTR,OA_BIT2} },
+      { "%covgrp/sample/embedded", of_COVGRP_SAMPLE_EMBEDDED, 3,{OA_VPI_PTR,OA_BIT1,OA_BIT2} },
+      { "%covgrp/sample/embedded_prop", of_COVGRP_SAMPLE_EMBEDDED_PROP, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
       { "%covgrp/start",   of_COVGRP_START,    0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/stop",    of_COVGRP_STOP,     0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/strobe/wait", of_COVGRP_STROBE_WAIT, 0,{OA_NONE,OA_NONE,OA_NONE} },
@@ -515,6 +519,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%force/vec4/off/d",of_FORCE_VEC4_OFF_D,3,{OA_FUNC_PTR, OA_BIT1,  OA_BIT2} },
       { "%force/wr",      of_FORCE_WR,      1,{OA_FUNC_PTR, OA_NONE,      OA_NONE} },
       { "%fork",   of_FORK,   2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
+      { "%fork/event_begin", of_FORK_EVENT_BEGIN, 1, {OA_VPI_PTR, OA_NONE, OA_NONE} },
+      { "%fork/event_end", of_FORK_EVENT_END, 2, {OA_VPI_PTR, OA_CODE_PTR2, OA_NONE} },
       { "%fork/p", of_FORK_P, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
       { "%fork/v", of_FORK_V, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
       { "%free",   of_FREE,   1,  {OA_VPI_PTR,  OA_NONE,     OA_NONE} },
@@ -551,6 +557,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%jmp/1xz",of_JMP1XZ, 2,  {OA_CODE_PTR, OA_BIT1,     OA_NONE} },
       { "%jmp/flowbrk", of_JMP_FLOWBRK, 1, {OA_CODE_PTR, OA_NONE, OA_NONE} },
       { "%jmp/flowcont", of_JMP_FLOWCONT, 1, {OA_CODE_PTR, OA_NONE, OA_NONE} },
+      { "%jmp/linked",of_JMP_LINKED,2,{OA_CODE_PTR, OA_FUNC_PTR2, OA_NONE} },
       { "%jmp/vif",of_JMP_VIF,2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
       { "%jmp/wr/e",of_JMP_WR_EQ,3,{OA_CODE_PTR, OA_BIT1,     OA_BIT2} },
       { "%join",   of_JOIN,   0,  {OA_NONE,     OA_NONE,     OA_NONE} },
@@ -949,6 +956,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%subi",   of_SUBI,   3,  {OA_BIT1,     OA_BIT2,     OA_NUMBER} },
       { "%substr",     of_SUBSTR,     2,{OA_BIT1,    OA_BIT2, OA_NONE} },
       { "%substr/vec4",of_SUBSTR_VEC4,2,{OA_BIT1,    OA_BIT2, OA_NONE} },
+      { "%sva/future/postponed/defer", of_SVA_FUTURE_POSTPONED_DEFER, 1,{OA_CODE_PTR, OA_NONE, OA_NONE} },
+      { "%sva/future/postponed/store/vec4", of_SVA_FUTURE_POSTPONED_STORE_VEC4, 1,{OA_FUNC_PTR, OA_NONE, OA_NONE} },
       { "%swap/obj",of_SWAP_OBJ,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%sxz/check", of_SXZ_CHECK, 2, {OA_BIT1, OA_NUMBER, OA_NONE} },
       { "%sxz/result", of_SXZ_RESULT, 2, {OA_NUMBER, OA_BIT1, OA_NONE} },
@@ -2209,6 +2218,8 @@ void compile_cleanup(void)
       }
 
       compile_errors += nerrs;
+
+      compile_vpi_inst_array_finish();
 
       link_evcd_endpoints();
       link_evcd_components();
@@ -4270,8 +4281,10 @@ void compile_vpi_func_ref(char*label, char kind,
 void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 {
       bool push_flag = false;
+      bool proc_cont_flag = flag && (strcmp(flag,"$proc_continuous") == 0);
       bool function_background_ok = false;
       bool source_static_process = false;
+      bool decl_initializer = false;
 
       if (!vthread_init_design_root_seed()) {
 	    free(start_sym);
@@ -4292,7 +4305,7 @@ void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 	    return;
       }
 
-      if (flag && (strcmp(flag,"$push") == 0))
+      if (proc_cont_flag || (flag && (strcmp(flag,"$push") == 0)))
 	    push_flag = true;
 	const char*flags[4] = { flag, flag2, flag3, 0 };
       for (unsigned idx = 0 ; flags[idx] ; idx += 1) {
@@ -4300,17 +4313,24 @@ void compile_thread(char*start_sym, char*flag, char*flag2, char*flag3)
 		  function_background_ok = true;
 	    if (strcmp(flags[idx],"$source_static_process") == 0)
 		  source_static_process = true;
+    if (strcmp(flags[idx],"$decl_initializer") == 0)
+		  decl_initializer = true;
       }
 
-      vthread_t thr = source_static_process
+      // The generated reevaluator is call-free and has no process RNG.
+      // Declaration initializers borrow the owning instance RNG without
+      // consuming a seed when their wrapper thread starts.
+      vthread_t thr = decl_initializer
+	    ? vthread_new_decl_initializer(pc, vpip_peek_current_scope())
+	    : source_static_process
 	    ? vthread_new_source_process(pc, vpip_peek_current_scope())
-	    : vthread_new(pc, vpip_peek_current_scope());
+	    : vthread_new(pc, vpip_peek_current_scope(), !proc_cont_flag);
 	if (function_background_ok)
 	      vthread_mark_function_background_ok(thr);
-	/* A synthesized clocking sampler belongs to the design-region
-	   pipeline even when its declaration scope is a program. */
-      if (flag && (strcmp(flag,"$clocking") == 0))
-	    vthread_mark_clocking_sync(thr);
+	/* These synthesized processes belong to the design-region
+	   pipeline even when their declaration scope is a program. */
+      if (proc_cont_flag || (flag && (strcmp(flag,"$clocking") == 0)))
+	    vthread_mark_active(thr);
 
       if (flag && (strcmp(flag,"$init") == 0))
 	    schedule_init_vthread(thr);

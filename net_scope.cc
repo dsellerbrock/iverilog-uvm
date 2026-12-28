@@ -2015,7 +2015,7 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	   the left one. Their actuals are kept on that first element. */
       for (const auto&cur : instance_arrays) {
 	    auto dims = instance_array_dims.find(cur.first);
-	    if (dims == instance_array_dims.end() || dims->second.size() != 1)
+	    if (dims == instance_array_dims.end() || dims->second.empty())
 		  continue;
 	    const scope_vec_t&elems = cur.second;
 	    if (elems.empty() || !elems.front())
@@ -2024,6 +2024,8 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    arr.name = cur.first;
 	    arr.left = dims->second.front().left;
 	    arr.right = dims->second.front().right;
+	    for (const instance_range_t&dim : dims->second)
+		  arr.ranges.push_back(std::make_pair((long)dim.left, (long)dim.right));
 	    arr.elements.assign(elems.rbegin(), elems.rend());
 	    const std::vector<PExpr*>&actuals = elems.front()->array_actuals.empty()
 		  ? elems.front()->port_actuals : elems.front()->array_actuals;
@@ -2093,7 +2095,7 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    }
 	    vpi_inst_arrays.push_back(arr);
       }
-      if (!class_def() && type_ != TASK && type_ != FUNC) {
+      if (type_ != TASK && type_ != FUNC) {
 	    for (map<perm_string,param_expr_t>::iterator cur = parameters.begin()
 		       ; cur != parameters.end() ; ++cur) {
 		  param_expr_t&ref = cur->second;

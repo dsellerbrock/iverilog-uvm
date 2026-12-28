@@ -459,6 +459,12 @@ extern void pform_sva_hold_assertion(const struct vlltype&loc,
 extern Statement* pform_sva_release_assertion(bool procedural);
 extern bool pform_sva_checker_sequence_actual(const LineInfo&, Design*,
 					     NetScope*, perm_string);
+extern bool pform_checker_ff_prepare_process(Design*, NetScope*, Statement*,
+					     std::set<const NetNet*>&);
+extern PExpr*pform_checker_ff_actual_expr(Design*, NetScope*, perm_string,
+					 const std::set<const NetNet*>&,
+					 NetScope*&, std::set<const NetNet*>&,
+					 std::vector<ivl_type_t>* = nullptr);
 extern void pform_sva_elaborate_checker(Design*, Module*, NetScope*caller,
 				       NetScope*instance, const std::vector<PExpr*>&,
 				       std::vector<bool>&temporal);
@@ -567,6 +573,8 @@ extern void pform_sva_sorry(const struct vlltype&loc, const char*what);
 /* Evaluate the integral constant-expression subset used by SVA
    repetition and cycle-delay bounds while the module is being parsed. */
 extern bool pform_sva_const_long(PExpr*expr, long&value);
+extern bool pform_sva_const_bound(PExpr*expr, unsigned long long&value,
+				  bool&negative);
 extern long pform_sva_nexttime_index(const struct vlltype&loc, PExpr*expr,
 				     const char*op);
 extern bool pform_sva_overridable_bound(PExpr*expr);
@@ -716,6 +724,10 @@ pform_sva_tree_concat(const struct vlltype&loc, sva_property_t*prefix,
 extern sva_property_t*
 pform_sva_tree_concat_spec(const struct vlltype&loc, sva_property_t*prefix,
 			   PExpr*delay, sva_property_t*suffix);
+struct sva_concat_delay_t;
+extern sva_property_t*
+pform_sva_tree_concat_delay(const struct vlltype&loc, sva_property_t*prefix,
+			    sva_concat_delay_t*delay, sva_property_t*suffix);
 /* IEEE 1800-2017/2023 16.12.9: followed-by is an existential sequence
    concatenation for sequence consequents, not an implication (a missing
    antecedent match is false, not vacuously true). Consumes both operands. */
@@ -723,17 +735,13 @@ extern sva_property_t*
 pform_sva_followed_by(const struct vlltype&loc, int op_type,
 		      sva_property_t*ante, sva_property_t*conseq);
 
-/* M9-NFA stage B.4: `within`. Both-fixed operands keep the legacy op-8
-   lowering; a non-fixed operand builds a SEQ_WITHIN tree for the
-   automaton engine. Consumes both chains. */
+/* M9-NFA stage B.4: `within` (IEEE 1800-2017/2023 16.9.6). Consumes both
+   sequence-property wrappers and returns an op-0 SEQ_WITHIN tree. A fixed
+   standalone root is routed to the legacy op-8 lowering by
+   pform_make_assertion after operand validation. */
 extern sva_property_t*
-pform_sva_seq_within(const struct vlltype&loc,
-		     std::vector<sva_seq_step_t>*s1,
-		     std::vector<sva_seq_step_t>*s2);
-
-extern sva_property_t*
-pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
-		      std::vector<sva_seq_step_t>*s2);
+pform_sva_seq_within(const struct vlltype&loc, sva_property_t*left,
+		     sva_property_t*right);
 
 /* M9-NFA stage B.5: `throughout`. A fixed-length sequence keeps the
    legacy source-level lowering; a variable-length sequence builds a
@@ -741,7 +749,7 @@ pform_sva_tree_within(const struct vlltype&loc, sva_property_t*left,
    seq. */
 extern sva_property_t*
 pform_sva_seq_throughout(const struct vlltype&loc, PExpr*guard,
-			 std::vector<sva_seq_step_t>*seq);
+			 sva_property_t*seq);
 
 /* M9C temporal property operators (IEEE 1800-2017 16.12.10 `until` /
    `until_with` / `s_until` / `s_until_with`, 16.9.6 `within`). These do
@@ -787,6 +795,9 @@ pform_sva_comb_consequent_sorry(const struct vlltype&loc, int op_type,
 				sva_property_t*conseq);
 extern sva_property_t*
 pform_sva_tree_implication(const struct vlltype&loc, int op_type,
+			   sva_property_t*ante, sva_property_t*conseq);
+extern sva_property_t*
+pform_sva_throughout_implication(const struct vlltype&loc, int op_type,
 			   sva_property_t*ante, sva_property_t*conseq);
 extern sva_property_t*
 pform_sva_multiclock_comb_antecedent(

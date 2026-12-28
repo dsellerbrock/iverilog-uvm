@@ -133,6 +133,9 @@ static bool stream_class_error_(vthread_t thr, const char*message);
 	   earlier in this file than that definition. */
 static void thread_rng_srandom_(vthread_t thr, int32_t seed);
 static uint32_t thread_rng_next_(vthread_t thr);
+static void source_static_process_rng_srandom_(__vpiScope*scope, int32_t seed);
+static uint32_t source_static_process_rng_next_(__vpiScope* scope);
+static uint64_t source_static_process_rng_get_state_(__vpiScope* scope);
 static std::string thread_rng_get_state_(vthread_t thr);
 static bool thread_rng_set_state_(vthread_t thr, const std::string&state);
 static vthread_t logical_process_thread_(vthread_t thr);
@@ -506,6 +509,11 @@ struct static_call_setup_s {
       explicit static_call_setup_s(__vpiScope*scope)
       : scope(scope), state(SETUP), arg_mode(IDLE)
       { }
+};
+
+struct fork_block_event_s {
+      __vpiScope*scope;
+      bool canceled;
 };
 
 struct vthread_s {
@@ -1064,6 +1072,8 @@ struct vthread_s {
 	   signal stores without disturbing that result on the vec4 stack. */
       std::vector<vvp_vector4_t> std_randomize_results;
       vvp_object_t std_randomize_queue_result;
+	/* Monitored named-fork activations awaiting their guarded end samples. */
+      std::vector<fork_block_event_s> fork_block_events;
 	/* This points to the children of the thread. */
       set<struct vthread_s*>children;
 	/* This points to the detached children of the thread. */
@@ -1095,6 +1105,9 @@ struct vthread_s {
 	   reports so that a save/restore round-trips. */
       uint64_t rng_state;
       bool rng_seeded;
+	/* A declaration-initializer wrapper is not a real process. Its RNG
+	   draws belong to the owning instance's initialization RNG. */
+      __vpiScope* decl_initializer_owner;
 	/* This is used for keeping wait queues. */
       struct vthread_s*wait_next;
 	/* While parked on one ordinary event list, this points to the exact
@@ -8142,6 +8155,10 @@ static const char thread_rng_tag[] = "ivlp1:";
 
 static void thread_rng_srandom_(vthread_t thr, int32_t seed)
 {
+      if (thr && thr->decl_initializer_owner) {
+	    source_static_process_rng_srandom_(thr->decl_initializer_owner, seed);
+	    return;
+      }
       uint64_t z = (uint64_t)(uint32_t)seed + 0x9E3779B97F4A7C15ull;
       z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
       z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
@@ -8152,6 +8169,8 @@ static void thread_rng_srandom_(vthread_t thr, int32_t seed)
 
 static uint32_t thread_rng_next_(vthread_t thr)
 {
+      if (thr && thr->decl_initializer_owner)
+	    return source_static_process_rng_next_(thr->decl_initializer_owner);
       if (! thr->rng_seeded)
 	    thread_rng_srandom_(thr, 0);
       uint64_t x = thr->rng_state;
@@ -8164,9 +8183,15 @@ static uint32_t thread_rng_next_(vthread_t thr)
 
 static std::string thread_rng_get_state_(vthread_t thr)
 {
+      uint64_t st = 0;
+      if (thr && thr->decl_initializer_owner) {
+	    st = source_static_process_rng_get_state_(thr->decl_initializer_owner);
+      } else {
+	    st = thr->rng_seeded ? thr->rng_state : 0;
+      }
       char buf[32];
       snprintf(buf, sizeof buf, "%s%016llx", thread_rng_tag,
-	       (unsigned long long)(thr->rng_seeded ? thr->rng_state : 0));
+	       (unsigned long long)st);
       return std::string(buf);
 }
 
@@ -8179,6 +8204,17 @@ static bool thread_rng_set_state_(vthread_t thr, const std::string&state)
       if (sscanf(state.c_str() + tag_len, "%16llx",
 		 (unsigned long long*)&st) != 1)
 	    return false;
+      if (thr && thr->decl_initializer_owner) {
+	    __vpiScope*owner = thr->decl_initializer_owner;
+	    if (st == 0) {
+		  owner->source_static_rng_state = 0;
+		  owner->source_static_rng_initialized = false;
+	    } else {
+		  owner->source_static_rng_state = st;
+		  owner->source_static_rng_initialized = true;
+	    }
+	    return true;
+      }
       if (st == 0) {
 	    thr->rng_state = 0;
 	    thr->rng_seeded = false;
@@ -8328,6 +8364,31 @@ static uint32_t design_root_rng_next_(__vpiScope* scope)
       x ^= x >> 27;
       it->second = x;
       return (uint32_t)((x * 0x2545F4914F6CDD1Dull) >> 32);
+}
+
+static void source_static_process_rng_srandom_(__vpiScope* scope, int32_t seed)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return;
+      uint64_t z = (uint64_t)(uint32_t)seed + 0x9E3779B97F4A7C15ull;
+      z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+      z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+      z = z ^ (z >> 31);
+      owner->source_static_rng_state = z ? z : 0x9E3779B97F4A7C15ull;
+      owner->source_static_rng_initialized = true;
+}
+
+static uint64_t source_static_process_rng_get_state_(__vpiScope* scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      if (!owner)
+	    return 0;
+      if (!owner->source_static_rng_initialized) {
+	    owner->source_static_rng_state = source_static_rng_seed_state_;
+	    owner->source_static_rng_initialized = true;
+      }
+      return owner->source_static_rng_state;
 }
 
 static uint32_t source_static_process_rng_next_(__vpiScope* scope)
@@ -12378,11 +12439,27 @@ static void covgrp_sample_embedded_instance_(const class_type*defn,
 		    else
 			  read_u64(parent, (unsigned)sp, v, low, &wide_vals[ci]);
 		    vals[ci] = v;
+	      } else if (!defn->covgrp_sample_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_sample_ir(ci), eval, wide)) {
+		      vals[ci] = eval;
+		      wide_vals[ci] = wide;
+		    }
 	      }
 	      int gp = defn->covgrp_guardsrc(ci);
 	      if (gp >= 0) {
 		    read_u64(parent, (unsigned)gp, v, low);
 		    guards[ci] = low ? 1 : 0;
+	      } else if (!defn->covgrp_guard_ir(ci).empty()) {
+		    uint64_t eval = 0;
+		    vvp_vector4_t wide;
+		    if (defn->covgrp_eval_sample_wide_ir(cg,
+				defn->covgrp_guard_ir(ci), eval, wide))
+		      guards[ci] = (eval & 1) ? 1 : 0;
+		    else
+		      guards[ci] = 0;
 	      }
 	}
 	size_t nitems = defn->covgrp_item_count();
@@ -12482,6 +12559,67 @@ bool of_COVGRP_SAMPLE_ALL(vthread_t, vvp_code_t cp)
 	std::vector<vvp_cobject*> live = defn->covgrp_live();
 	for (vvp_cobject*cg : live)
 	      covgrp_sample_embedded_instance_(defn, cg);
+      return true;
+}
+
+/* %covgrp/sample/embedded <class>, <receiver-prop>:
+ * Stack on entry: object-stack top = activation receiver (`this`).
+ * Sample live embedded covergroup instances whose owner's receiver
+ * property selects that same object. */
+bool of_COVGRP_SAMPLE_EMBEDDED(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      uint64_t receiver_mask = cp->bit_idx[0]
+	    | ((uint64_t)cp->bit_idx[1] << 32);
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner) continue;
+	    bool selected = false;
+	    for (unsigned prop = 0; prop < 64 && !selected; prop += 1) {
+		  if ((receiver_mask & (1ULL << prop)) == 0) continue;
+		  if (prop >= owner->get_defn()->property_count()) continue;
+		  vvp_object_t selected_obj;
+		  owner->get_object(prop, selected_obj, 0);
+		  selected = selected_obj.peek<vvp_cobject>() == recv;
+	    }
+	    if (!selected) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
+      return true;
+}
+
+/* Receiver-qualified sampling by one parent property index. Unlike the
+ * 64-bit mask form this supports receiver properties at any index. */
+bool of_COVGRP_SAMPLE_EMBEDDED_PROP(vthread_t thr, vvp_code_t cp)
+{
+      const class_type*defn = dynamic_cast<const class_type*>(cp->handle);
+      if (!defn || defn->covgrp_parent_prop() < 0) return true;
+      vvp_object_t recv_obj;
+      thr->pop_object(recv_obj);
+      vvp_cobject*recv = recv_obj.peek<vvp_cobject>();
+      if (!recv) return true;
+      unsigned prop = cp->bit_idx[0];
+      std::vector<vvp_cobject*> live = defn->covgrp_live();
+      for (vvp_cobject*cg : live) {
+	    if (!cg) continue;
+	    vvp_object_t owner_obj;
+	    cg->get_object((size_t)defn->covgrp_parent_prop(), owner_obj, 0);
+	    vvp_cobject*owner = owner_obj.peek<vvp_cobject>();
+	    if (!owner || prop >= owner->get_defn()->property_count()) continue;
+	    vvp_object_t selected_obj;
+	    owner->get_object(prop, selected_obj, 0);
+	    if (selected_obj.peek<vvp_cobject>() != recv) continue;
+	    covgrp_sample_embedded_instance_(defn, cg);
+      }
       return true;
 }
 
@@ -13352,7 +13490,8 @@ void contexts_delete(class __vpiScope*scope)
  */
 static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
                               bool seed_process_rng,
-                              bool source_static_process = false)
+                              bool source_static_process = false,
+                              __vpiScope*decl_initializer_owner = 0)
 {
       vthread_t thr = new struct vthread_s;
 #ifdef VVP_PERF_STATS
@@ -13381,6 +13520,7 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
 	// ancestor first.
       thr->rng_state = 0;
       thr->rng_seeded = false;
+      thr->decl_initializer_owner = decl_initializer_owner;
       if (seed_process_rng) {
             if (source_static_process)
                   thread_rng_srandom_(thr,
@@ -13460,14 +13600,20 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       return thr;
 }
 
-vthread_t vthread_new(vvp_code_t pc, __vpiScope*scope)
+vthread_t vthread_new(vvp_code_t pc, __vpiScope*scope, bool seed_process_rng)
 {
-      return vthread_new_(pc, scope, true, false);
+      return vthread_new_(pc, scope, seed_process_rng, false);
 }
 
 vthread_t vthread_new_source_process(vvp_code_t pc, __vpiScope*scope)
 {
       return vthread_new_(pc, scope, true, true);
+}
+
+vthread_t vthread_new_decl_initializer(vvp_code_t pc, __vpiScope*scope)
+{
+      __vpiScope* owner = initialization_rng_scope_(scope);
+      return vthread_new_(pc, scope, false, false, owner);
 }
 
 #ifdef CHECK_WITH_VALGRIND
@@ -14063,7 +14209,19 @@ int vthread_is_reactive(vthread_t thr)
       return (thr && thr->is_reactive_process) ? 1 : 0;
 }
 
+void vthread_mark_reactive(vthread_t thr)
+{
+      if (thr)
+	    thr->is_reactive_process = 1;
+}
+
 void vthread_mark_clocking_sync(vthread_t thr)
+{
+      if (thr)
+	    thr->is_reactive_process = 0;
+}
+
+void vthread_mark_active(vthread_t thr)
 {
       if (thr)
 	    thr->is_reactive_process = 0;
@@ -14524,7 +14682,7 @@ void vthread_run(vthread_t thr)
 			      cp = thr->pc;
 			      thr->pc += 1;
 			      if (vpip_statement_callbacks_active)
-				    vpip_run_statement_callbacks(cp);
+				    vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
                               if (stats_last_thread != thr)
                                     stats_last_opcode = 0;
@@ -14543,7 +14701,7 @@ void vthread_run(vthread_t thr)
 			}
 			thr->pc += 1;
 			if (vpip_statement_callbacks_active)
-			      vpip_run_statement_callbacks(cp);
+			      vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
                         if (stats_last_thread != thr)
                               stats_last_opcode = 0;
@@ -18733,6 +18891,81 @@ bool of_CASSIGN_LINK(vthread_t, vvp_code_t cp)
       return true;
 }
 
+struct proc_cont_update_s;
+static std::map<vvp_net_t*,proc_cont_update_s*> proc_cont_updates;
+
+/* One Active update per reevaluation. Use the current connections so a
+ * release or replacement can remove all or part of a leaf after evaluation.
+ * A new activation of this same statement erases the pending batch. */
+struct proc_cont_update_s : public vvp_gen_event_s {
+      explicit proc_cont_update_s(vvp_net_t*cache) : previous(cache) {}
+
+      void run_run() override
+      {
+	    vvp_event_source_guard_s guard;
+	    for (const auto&leaf : leaves) {
+		  auto cur = proc_cont_updates.find(previous);
+		  if (cur == proc_cont_updates.end() || cur->second != this)
+			return;
+		  // The cache is assignment-wide. Forward the slice without a
+		  // second value-change check against an earlier activation.
+		  vvp_send_vec4(leaf.first->out_, leaf.second, 0);
+	    }
+	    auto cur = proc_cont_updates.find(previous);
+	    if (cur != proc_cont_updates.end() && cur->second == this)
+		  proc_cont_updates.erase(cur);
+      }
+
+      vvp_net_t*const previous;
+      std::vector<std::pair<vvp_net_t*,vvp_vector4_t>> leaves;
+};
+
+static bool proc_cont_vec4_reg_(vvp_net_t*net)
+{
+      return net && net->fil && dynamic_cast<vvp_fun_signal4_sa*>(net->fun);
+}
+
+static bool proc_cont_bad_operands_(const char*opcode)
+{
+      fprintf(stderr, "vvp: malformed %s operands.\n", opcode);
+      vpip_set_return_value(1);
+      schedule_finish(0);
+      return false;
+}
+
+/* Seed the cache from the activation's actual stack value. The initial
+ * assignment to the real target still consumes that value. */
+bool of_CASSIGN_SEED(vthread_t thr, vvp_code_t cp)
+{
+      if (!proc_cont_vec4_reg_(cp->net) || !thr->vec4_stack_size()
+	  || thr->peek_vec4().size() != cp->net->fil->filter_size())
+	    return proc_cont_bad_operands_("%cassign/seed");
+      proc_cont_updates.erase(cp->net);
+      vvp_send_vec4(vvp_net_ptr_t(cp->net, 0), thr->peek_vec4(), 0);
+      return true;
+}
+
+/* The generated reevaluation queues its slices without suspending. The
+ * Active publication runs after the process has rearmed its RHS probe,
+ * so a publication can itself change a watched source. */
+bool of_CASSIGN_QUEUE(vthread_t thr, vvp_code_t cp)
+{
+      if (!proc_cont_vec4_reg_(cp->net) || !proc_cont_vec4_reg_(cp->net2)
+	  || !thr->vec4_stack_size()
+	  || thr->peek_vec4().size() != cp->net2->fil->filter_size())
+	    return proc_cont_bad_operands_("%cassign/queue");
+      vvp_vector4_t value = thr->pop_vec4();
+      if (cp->net2->out_.nil())
+	    return true;
+      proc_cont_update_s*&pending = proc_cont_updates[cp->net];
+      if (!pending) {
+	    pending = new proc_cont_update_s(cp->net);
+	    schedule_generic(pending, 0, false, false, true);
+      }
+      pending->leaves.emplace_back(cp->net2, std::move(value));
+      return true;
+}
+
 /*
  * If there is an existing continuous assign linked to the destination
  * node, unlink it. This must be done before applying a new continuous
@@ -22296,9 +22529,16 @@ bool of_DISABLE(vthread_t thr, vvp_code_t cp)
 	    vthread_t cur = *std::min_element(scope->threads.begin(), scope->threads.end(),
 		  [](vthread_t a, vthread_t b) { return a->serial < b->serial; });
 
-	    if (disable_fork_detached_descendants_(cur, thr))
+	        if (cur->parent && cur->parent_scope == scope) {
+	    for (fork_block_event_s&event : cur->parent->fork_block_events)
+		  if (event.scope == scope)
+			event.canceled = true;
+    }
+
+    if (disable_fork_detached_descendants_(cur, thr))
 		  disabled_myself_flag = true;
-	    if (do_disable(cur, thr))
+    if (do_disable(cur, thr))
+
 		  disabled_myself_flag = true;
       }
 
@@ -24538,6 +24778,38 @@ bool of_FORK_P(vthread_t thr, vvp_code_t cp)
       return do_fork_(thr, cp, true);
 }
 
+/*
+ * %fork/event_begin <scope>
+ * %fork/event_end <scope>, <pc>
+ *
+ * Track a monitored named-fork activation on its spawning parent. A
+ * disabling of the fork scope marks the activation cancelled, and the
+ * guarded end sample wrapper branches over its work.
+ */
+bool of_FORK_EVENT_BEGIN(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      thr->fork_block_events.push_back({scope, false});
+      return true;
+}
+
+bool of_FORK_EVENT_END(vthread_t thr, vvp_code_t cp)
+{
+      __vpiScope*scope = static_cast<__vpiScope*>(cp->handle);
+      bool canceled = false;
+      for (size_t idx = thr->fork_block_events.size() ; idx > 0 ; idx -= 1) {
+	    if (thr->fork_block_events[idx-1].scope == scope) {
+		  canceled = thr->fork_block_events[idx-1].canceled;
+		  thr->fork_block_events.erase(
+			thr->fork_block_events.begin() + (idx - 1));
+		  break;
+	    }
+      }
+      if (canceled)
+	    thr->pc = cp->cptr2;
+      return true;
+}
+
 bool of_FORK_V(vthread_t thr, vvp_code_t cp)
 {
       vthread_t child = vthread_new(cp->cptr2, cp->scope);
@@ -24989,6 +25261,13 @@ bool of_JMP_VIF(vthread_t thr, vvp_code_t cp)
       vvp_vinterface*vif = top.peek<vvp_vinterface>();
       if (vif && vif->vif_scope() == cp->scope)
 	    thr->pc = cp->cptr2;
+      return true;
+}
+
+bool of_JMP_LINKED(vthread_t thr, vvp_code_t cp)
+{
+      if (!cp->net2->out_.nil())
+	    thr->pc = cp->cptr;
       return true;
 }
 
@@ -30212,11 +30491,32 @@ template <typename T> static void global_past_notify_()
       pending.clear();
 }
 
+static std::vector<vvp_net_t*>& sva_future_postponed_armed_()
+{
+      static std::vector<vvp_net_t*> armed;
+      return armed;
+}
+
+static std::map<vvp_net_t*, bool>& sva_future_postponed_pulse_()
+{
+      static std::map<vvp_net_t*, bool> pulse;
+      return pulse;
+}
+
 void global_past_time_advance()
 {
       global_past_notify_<vvp_vector4_t>();
       global_past_notify_<double>();
       global_past_notify_<std::string>();
+      auto&armed = sva_future_postponed_armed_();
+      auto&pulse = sva_future_postponed_pulse_();
+      for (vvp_net_t*net : armed) {
+	    bool&level = pulse[net];
+	    level = !level;
+	    vvp_vector4_t bit(1, level ? BIT4_1 : BIT4_0);
+	    vvp_send_vec4(vvp_net_ptr_t(net, 0), bit, nullptr);
+      }
+      armed.clear();
 }
 
 static bool global_past_bytecode_error_(vthread_t thr)
@@ -30271,6 +30571,23 @@ bool of_GLOBAL_PAST_STORE_VEC4(vthread_t thr, vvp_code_t cp)
 {
       if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
       return global_past_store_(thr, cp, thr->pop_vec4());
+}
+
+bool of_SVA_FUTURE_POSTPONED_STORE_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->vec4_stack_size()) return global_past_bytecode_error_(thr);
+      if (!cp->net || !dynamic_cast<vvp_wire_vec4*>(cp->net->fil))
+	    return global_past_bytecode_error_(thr);
+      auto&history = global_past_history_<vvp_vector4_t>();
+      auto&samples = history[cp->net];
+      samples.previous = samples.sampled ? samples.latest : vvp_vector4_t();
+      samples.latest = thr->pop_vec4();
+      samples.tick = schedule_simtime();
+      samples.sampled = true;
+      auto&armed = sva_future_postponed_armed_();
+      if (std::find(armed.begin(), armed.end(), cp->net) == armed.end())
+	    armed.push_back(cp->net);
+      return true;
 }
 
 bool of_GLOBAL_PAST_STORE_REAL(vthread_t thr, vvp_code_t cp)
@@ -30332,6 +30649,23 @@ bool of_GLOBAL_PAST_DEFER(vthread_t thr, vvp_code_t cp)
       if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
       schedule_postponed_capture(new global_past_capture_event(cp->cptr,
 							       thr->parent_scope));
+      return true;
+}
+
+struct sva_future_postponed_wake_event final : public vvp_gen_event_s {
+      void run_run() override { }
+};
+
+bool of_SVA_FUTURE_POSTPONED_DEFER(vthread_t thr, vvp_code_t cp)
+{
+      if (schedule_at_rosync()) return global_past_bytecode_error_(thr);
+      schedule_postponed_capture(new global_past_capture_event(cp->cptr,
+							       thr->parent_scope));
+      /* The Postponed sample can publish only in the next VVP precision
+	 step.  Put a sentinel in that time slot so the scheduler advances
+	 there and wakes the saved value's readers. */
+      schedule_generic(new sva_future_postponed_wake_event(), 1,
+		       false, false, true);
       return true;
 }
 

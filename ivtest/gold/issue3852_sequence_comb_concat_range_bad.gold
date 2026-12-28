@@ -1,0 +1,2 @@
+./ivltests/issue3852_sequence_comb_concat_range_bad.sv:5: error: invalid SVA cycle-delay range [3:2]; bounds must be nonnegative and the upper bound must be greater than or equal to the lower bound (IEEE 1800-2017/2023 16.7).
+./ivltests/issue3852_sequence_comb_concat_range_bad.sv:6: error: invalid SVA cycle-delay range [-1:2]; bounds must be nonnegative and the upper bound must be greater than or equal to the lower bound (IEEE 1800-2017/2023 16.7).

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4084_fork_block_events.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4084_fork_block_events"],
+  "gold": "issue4084_fork_block_events"
+}

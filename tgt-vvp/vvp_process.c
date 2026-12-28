@@ -1988,6 +1988,14 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             ivl_stmt_block_randsequence(net);
       unsigned rs_out = 0;
       vvp_randsequence_flow_t saved_rs = { 0, 0 };
+      ivl_scope_t event_scope = ivl_stmt_block_event_scope(net);
+      unsigned event_out = 0;
+
+      if (event_scope) {
+            event_out = transient_id++;
+            fprintf(vvp_out, "    %%fork/event_end S_%p, t_%u;\n",
+                    event_scope, event_out);
+      }
 
 	/* Give a preserved empty expect action an entry address of its own. */
       if (cnt == 0)
@@ -2006,6 +2014,9 @@ static int show_stmt_block(ivl_statement_t net, ivl_scope_t sscope)
             fprintf(vvp_out, "T_%u.%u ;\n", thread_count, rs_out);
             vvp_randsequence_flow_pop(saved_rs);
       }
+
+      if (event_scope)
+            fprintf(vvp_out, "t_%u ;\n", event_out);
 
       return rc;
 }
@@ -3115,6 +3126,67 @@ static void resize_force_vec4_wid_(ivl_expr_t rval, unsigned force_width)
 	    : "    %%pad/u %u; force RHS width\n", force_width);
 }
 
+static void seed_proc_cont_rhs_(ivl_statement_t net)
+{
+      ivl_signal_t previous = ivl_stmt_proc_cont_previous(net);
+      if (previous)
+	    fprintf(vvp_out, "    %%cassign/seed v%p_0;\n", previous);
+}
+
+/* The l-values are private carriers. Reevaluation is necessary only
+ * while at least one of them has a live procedural assignment link. */
+static int show_stmt_proc_cont_rhs_(ivl_statement_t net, ivl_signal_t previous)
+{
+      unsigned eval = local_count++;
+      unsigned active = local_count++;
+      unsigned unchanged = local_count++;
+      unsigned done = local_count++;
+      unsigned count = ivl_stmt_lvals(net);
+
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    ivl_signal_t carrier = ivl_lval_sig(ivl_stmt_lval(net, idx));
+	    fprintf(vvp_out, "    %%jmp/linked T_%u.%u, v%p_0;\n",
+		    thread_count, eval, carrier);
+      }
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, eval);
+
+      unsigned width = ivl_signal_width(previous);
+      ivl_expr_t rval = ivl_stmt_rval(net);
+      draw_eval_vec4(rval);
+      resize_force_vec4_wid_(rval, width);
+      // The RHS may contain a call that releases or replaces a target.
+      // Publish only if at least one target is still linked after the call.
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    ivl_signal_t carrier = ivl_lval_sig(ivl_stmt_lval(net, idx));
+	    fprintf(vvp_out, "    %%jmp/linked T_%u.%u, v%p_0;\n",
+		    thread_count, active, carrier);
+      }
+      fprintf(vvp_out, "    %%pop/vec4 1;\n");
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, active);
+      fprintf(vvp_out, "    %%dup/vec4;\n");
+      fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", previous);
+      fprintf(vvp_out, "    %%cmp/e;\n");
+      fprintf(vvp_out, "    %%jmp/1 T_%u.%u, 6;\n", thread_count, unchanged);
+      fprintf(vvp_out, "    %%dup/vec4;\n");
+      fprintf(vvp_out, "    %%store/vec4 v%p_0, 0, %u;\n", previous, width);
+
+      for (unsigned idx = 0; idx < count; idx += 1) {
+	    ivl_lval_t leaf = ivl_stmt_lval(net, idx);
+	    if (idx + 1 < count)
+		  fprintf(vvp_out, "    %%split/vec4 %u;\n", ivl_lval_width(leaf));
+	    cast_force_lval_vec4_(leaf);
+	    fprintf(vvp_out, "    %%cassign/queue v%p_0, v%p_0;\n",
+		    previous, ivl_lval_sig(leaf));
+      }
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, done);
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, unchanged);
+      fprintf(vvp_out, "    %%pop/vec4 1;\n");
+      fprintf(vvp_out, "T_%u.%u ;\n", thread_count, done);
+      return 0;
+}
+
 static int show_stmt_cassign(ivl_statement_t net)
 {
       ivl_expr_t rval;
@@ -3148,6 +3220,7 @@ static int show_stmt_cassign(ivl_statement_t net)
 	       * selected l-value width; otherwise a wider RHS overwrites adjacent
 	       * bits and installs an over-wide live-force mask. */
 	    resize_force_vec4_wid_(rval, force_width);
+	    seed_proc_cont_rhs_(net);
 
 	      /* Write out initial continuous assign instructions to assign
 	         the expression value to the l-value. */
@@ -3588,6 +3661,7 @@ static int show_stmt_force(ivl_statement_t net)
 
             draw_eval_vec4(rval);
 	    resize_force_vec4_wid_(rval, force_width);
+	    seed_proc_cont_rhs_(net);
 
               /* Write out initial continuous assign instructions to assign
                  the expression value to the l-value. */
@@ -3660,6 +3734,19 @@ static int fork_child_hoist_split_(ivl_statement_t child)
       return call_idx;
 }
 
+static int scope_block_event_end_(ivl_scope_t scope)
+{
+      if (!scope)
+	    return 0;
+      for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
+	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
+	    if (attr && attr->key
+		&& strcmp(attr->key, "_ivl_block_event_end") == 0)
+		  return 1;
+      }
+      return 0;
+}
+
 static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
 {
       unsigned idx;
@@ -3720,6 +3807,11 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
       bool is_detaching = (ivl_statement_type(net) == IVL_ST_FORK_JOIN_NONE)
 	    && ((join_count + join_detach_count) == 1);
       int *child_split = calloc(join_count + join_detach_count, sizeof(int));
+
+	/* A monitored named fork records this parent activation so a later
+	   disable of the fork scope can suppress the guarded end samples. */
+      if (is_named && scope_block_event_end_(scope))
+	    fprintf(vvp_out, "    %%fork/event_begin S_%p;\n", scope);
 
 	/* Draw a fork statement for all but one of the threads of the
 	   fork/join. Send the threads off to a bit of code where they
@@ -7383,6 +7475,30 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return show_global_past_capture_(net, 0);
       if (strcmp(stmt_name, "$ivl_global_past_seed") == 0)
 	    return show_global_past_capture_(net, 1);
+      if (strcmp(stmt_name, "$ivl_sva_future_postponed_capture") == 0) {
+	    if (ivl_stmt_parm_count(net) != 2)
+		  return 1;
+	    ivl_expr_t key = ivl_stmt_parm(net, 0);
+	    ivl_expr_t source = ivl_stmt_parm(net, 1);
+	    if (!key || ivl_expr_type(key) != IVL_EX_SIGNAL || !source)
+		  return 1;
+	    unsigned label = transient_id++;
+	    fprintf(vvp_out, "    %%sva/future/postponed/defer GP_%u;\n", label);
+	    fprintf(vvp_out, "    %%jmp GP_end_%u;\nGP_%u ;\n", label, label);
+	    if (ivl_expr_value(source) == IVL_VT_BOOL
+		|| ivl_expr_value(source) == IVL_VT_LOGIC) {
+		  draw_eval_vec4(source);
+		  fprintf(vvp_out, "    %%sva/future/postponed/store/vec4 v%p_0;\n",
+			  ivl_expr_signal(key));
+	    } else {
+		  fprintf(stderr, "%s:%u: sorry: unsupported postponed future "
+			  "operand type.\n", ivl_stmt_file(net),
+			  ivl_stmt_lineno(net));
+		  return 1;
+	    }
+	    fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
+	    return 0;
+      }
 
       if (strcmp(stmt_name, "$ivl_register_immediate_assertion") == 0)
 	    return show_immediate_assertion_register_(net, sscope);
@@ -8958,6 +9074,41 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
+      /* Receiver-qualified sampling of a class-embedded covergroup:
+       * argv[0] is the covergroup type carrier, argv[1] is the
+       * activation receiver (`this`), argv[2] is the owner's receiver
+       * property index. */
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  uint64_t mask = (uint64_t)ivl_expr_uvalue(prop_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded C%p, %" PRIu32 ", %" PRIu32 ";\n",
+			  ctype, (uint32_t)mask, (uint32_t)(mask >> 32));
+	    }
+	    return 0;
+      }
+
+      if (strcmp(stmt_name, "$ivl_class_method$covgrp_sample_embedded_prop") == 0) {
+	    ivl_expr_t carrier = ivl_stmt_parm(net, 0);
+	    ivl_expr_t recv_arg = ivl_stmt_parm(net, 1);
+	    ivl_expr_t prop_arg = ivl_stmt_parm(net, 2);
+	    ivl_type_t ctype = carrier ? ivl_expr_net_type(carrier) : 0;
+	    if (ctype && recv_arg && prop_arg
+			&& ivl_expr_type(prop_arg) == IVL_EX_NUMBER) {
+		  ensure_class_type_emitted(ctype);
+		  draw_eval_object(recv_arg);
+		  fprintf(vvp_out, "    %%covgrp/sample/embedded_prop C%p, %" PRIu64 ";\n",
+			  ctype, (uint64_t)ivl_expr_uvalue(prop_arg));
+	    }
+	    return 0;
+      }
+
       /* M11: covergroup start()/stop() — per-instance sampling enable. */
       if (strcmp(stmt_name, "$ivl_class_method$covgrp_start") == 0
 	  || strcmp(stmt_name, "$ivl_class_method$covgrp_stop") == 0) {
@@ -9736,9 +9887,12 @@ int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 	    rc += show_stmt_alloc(net);
 	    break;
 
-	  case IVL_ST_ASSIGN:
-	    rc += show_stmt_assign(net);
+	  case IVL_ST_ASSIGN: {
+	    ivl_signal_t previous = ivl_stmt_proc_cont_previous(net);
+	    rc += previous ? show_stmt_proc_cont_rhs_(net, previous)
+			   : show_stmt_assign(net);
 	    break;
+	  }
 
 	  case IVL_ST_ASSIGN_NB:
 	    rc += show_stmt_assign_nb(net, sscope);
@@ -9919,11 +10073,13 @@ int draw_process(ivl_process_t net, void*x)
 
       int init_flag = 0;
       int push_flag = 0;
+      int proc_cont_flag = 0;
       int clocking_bg_flag = 0;
       int clocking_sync_flag = 0;
       int sva_finish_flag = 0;
       int function_background_ok = 0;
       int source_static_process = 0;
+      int decl_initializer = 0;
 
       (void)x; /* Parameter is not used. */
 
@@ -9936,8 +10092,12 @@ int draw_process(ivl_process_t net, void*x)
 		  function_background_ok = 1;
 	    if (strcmp(attr->key, "_ivl_source_static_process") == 0)
 		  source_static_process = 1;
+    if (strcmp(attr->key, "_ivl_decl_initializer") == 0)
+		  decl_initializer = 1;
 	    if (strcmp(attr->key, "_ivl_sva_finish") == 0)
 		  sva_finish_flag = 1;
+	    if (strcmp(attr->key, "_ivl_proc_continuous") == 0)
+		  proc_cont_flag = 1;
 
 	    if (strcmp(attr->key, "_ivl_schedule_init") == 0) {
 
@@ -10102,6 +10262,8 @@ int draw_process(ivl_process_t net, void*x)
 		  const char*thread_flag = 0;
 	    if (init_flag) {
 		  thread_flag = "$init";
+	    } else if (proc_cont_flag) {
+		  thread_flag = "$proc_continuous";
 	    } else if (push_flag) {
 		  thread_flag = "$push";
 	    } else if (clocking_sync_flag) {
@@ -10121,9 +10283,11 @@ int draw_process(ivl_process_t net, void*x)
 		  fprintf(vvp_out, ", %s", thread_flag);
 	    if (function_background_ok)
 		  fprintf(vvp_out, ", $function_background_ok");
-	    if (source_static_process)
+	        if (source_static_process)
 		  fprintf(vvp_out, ", $source_static_process");
-	    fprintf(vvp_out, ";\n");
+    if (decl_initializer)
+		  fprintf(vvp_out, ", $decl_initializer");
+    fprintf(vvp_out, ";\n");
 	    }
 	    break;
 
@@ -10324,7 +10488,8 @@ static uint64_t emit_vpi_synthetic_begin_node_(uint64_t parent)
 }
 
 static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
-				     ivl_scope_t owner, ivl_scope_t scope)
+				     ivl_scope_t owner, ivl_scope_t scope,
+				     int wait_condition)
 {
       char*text;
       if (!expr) return;
@@ -10332,7 +10497,8 @@ static void emit_vpi_stmt_condition_(ivl_expr_t expr, uint64_t id,
 	   thunk uses the condition's own lexical scope. */
       if (scope != owner)
 	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
-      text = draw_vpi_stmt_condition(expr);
+      text = wait_condition ? draw_vpi_wait_condition(expr)
+			    : draw_vpi_stmt_condition(expr);
       if (text) {
 	    fprintf(vvp_out, "    .vpi_3041_condition %" PRIu64 ", %s;\n", id, text);
 	    free(text);
@@ -10575,7 +10741,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       source_wait_condition = ivl_stmt_vpi_source_wait_condition(stmt);
       if (source_wait_condition) {
 	    if (vpi_stmt_conditions_flag)
-		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope);
+		  emit_vpi_stmt_condition_(source_wait_condition, id, owner, scope, 1);
 	    source_wait_body = ivl_stmt_block_source_wait_body(stmt);
 	    source_wait_body_id = emit_vpi_stmt_tree_(source_wait_body, id,
 						      owner, scope);
@@ -10629,7 +10795,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_CONDIT:
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_if_source_expr(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
             emit_vpi_stmt_tree_(ivl_stmt_cond_true(stmt), id, owner, scope);
             emit_vpi_stmt_tree_(ivl_stmt_cond_false(stmt), id, owner, scope);
             break;
@@ -10641,7 +10807,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 		   constant-true selector; that is not a source case. */
             if (vpi_stmt_conditions_flag && !ivl_stmt_case_is_quality_if(stmt))
                   emit_vpi_stmt_condition_(ivl_stmt_case_cond(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
             count = ivl_stmt_case_count(stmt);
             for (idx = 0; idx < count; idx += 1)
                   emit_vpi_stmt_tree_(ivl_stmt_case_stmt(stmt, idx), id, owner, scope);
@@ -10649,7 +10815,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
           case IVL_ST_WHILE:
             if (vpi_stmt_conditions_flag)
                   emit_vpi_stmt_condition_(ivl_stmt_cond_expr(stmt), id,
-                                           owner, scope);
+                                           owner, scope, 0);
 	  {
 	    uint64_t body = emit_vpi_stmt_tree_(ivl_stmt_sub_stmt(stmt), id,
 						owner, scope);

@@ -152,15 +152,103 @@ static sva_property_t* make_always_range_(const struct vlltype&loc,
       /* Keep the literal value for the lowerings that still read the
 	 resolved window, and the expression for the instance-time evaluator. */
       long mm = -1, nn = -1;
-      if (PENumber*m = dynamic_cast<PENumber*>(lo))
-	    mm = m->value().as_long();
-      if (!hi_dollar)
-	    if (PENumber*n = dynamic_cast<PENumber*>(hi))
-		  nn = n->value().as_long();
+      unsigned long long lo_v = 0, hi_v = 0;
+      bool lo_neg = false, hi_neg = false;
+      bool lo_known = lo && pform_sva_const_bound(lo, lo_v, lo_neg);
+      bool hi_known = !hi_dollar && hi && pform_sva_const_bound(hi, hi_v, hi_neg);
+      if (!invalid_dollar && ((lo_known && lo_neg)
+					      || (hi_known && hi_neg))) {
+		    yyerror(loc, "error: always range bounds must be non-negative "
+			    "(IEEE 1800-2017/2023 16.12.11).");
+		    pform_sva_destroy_property(sub);
+		    return nullptr;
+	      }
+      if (!invalid_dollar && lo_known && hi_known && lo_v > hi_v) {
+	    yyerror(loc, "error: the minimum of an always range must not "
+		    "exceed its maximum (IEEE 1800-2017/2023 16.12.11).");
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (lo_known && lo_v <= (unsigned long long)LONG_MAX)
+	    mm = (long)lo_v;
+      else if (lo_known)
+	    mm = LONG_MAX;
+      if (hi_known && hi_v <= (unsigned long long)LONG_MAX)
+	    nn = (long)hi_v;
+      else if (hi_known)
+	    nn = LONG_MAX;
       sva_property_t*prop = pform_sva_unprop(loc, 12, sub, mm, nn, strong);
       if (prop) {
 	    prop->always_lo = lower;
 	    if (!hi_dollar) prop->always_hi = upper;
+      }
+      return prop;
+}
+
+/* Read a literal eventually range bound, including a negated literal. */
+static bool eventually_range_literal_(const PExpr*expr, long&value)
+{
+      if (const PENumber*num = dynamic_cast<const PENumber*>(expr)) {
+	    value = num->value().as_long();
+	    return true;
+      }
+      const PEUnary*neg = dynamic_cast<const PEUnary*>(expr);
+      if (neg && neg->get_op() == '-')
+	    if (const PENumber*num = dynamic_cast<const PENumber*>(neg->get_expr())) {
+		  value = -num->value().as_long();
+		  return true;
+	    }
+      return false;
+}
+
+/* IEEE 1800-2017/2023 16.12.13: eventually[m:n] has a bounded range;
+   s_eventually[m:$] keeps its real lower bound on the unbounded path. */
+static sva_property_t* make_eventually_range_(const struct vlltype&loc,
+		bool strong, PExpr*lo, PExpr*hi, sva_property_t*sub)
+{
+      std::shared_ptr<PExpr> lower(lo), upper(hi);
+      bool lo_dollar = take_always_dollar_(lo);
+      bool hi_dollar = take_always_dollar_(hi);
+      long mm = 0, nn = 0;
+      bool lo_known = !lo_dollar && eventually_range_literal_(lo, mm);
+      bool hi_known = !hi_dollar && eventually_range_literal_(hi, nn);
+      if (!lo_known) mm = 0;
+      if (!hi_known) nn = mm;
+      bool bad = false;
+      if (lo_dollar) {
+	    yyerror(loc, "error: the minimum of an eventually range cannot be "
+		    "'$' (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if ((lo_known && mm < 0) || (hi_known && nn < 0)) {
+	    yyerror(loc, "error: eventually range bounds must be non-negative "
+		    "(IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (lo_known && hi_known && !hi_dollar && mm > nn) {
+	    yyerror(loc, "error: the minimum of an eventually range must not "
+		    "exceed its maximum (IEEE 1800 16.12.11, 16.12.13).");
+	    bad = true;
+      } else if (hi_dollar) {
+	    if (!strong) {
+		  yyerror(loc, "error: `eventually' requires a bounded range; "
+			  "`$' is not allowed (IEEE 1800 16.12.13).");
+		  bad = true;
+	    }
+      }
+      if (bad) {
+	    pform_sva_destroy_property(sub);
+	    return nullptr;
+      }
+      if (hi_dollar) {
+	    sva_property_t*prop = pform_sva_unprop(
+		  loc, 11, sub, lo_known ? mm : 0, -1, 1);
+	    if (prop)
+		  prop->always_lo = lower;
+	    return prop;
+      }
+      sva_property_t*prop = pform_sva_unprop(loc, 13, sub, mm, nn, strong);
+      if (prop) {
+	    prop->always_lo = lower;
+	    prop->always_hi = upper;
       }
       return prop;
 }
@@ -446,6 +534,17 @@ static void sva_apply_bin_delay_(const struct vlltype&loc,
 }
 
 /* The leading-delay forms: `##d s' with no operand in front of it. */
+static sva_concat_delay_t* sva_make_concat_delay_(PExpr*lo, PExpr*hi,
+						  bool exact, bool unbounded_hi)
+{
+      sva_concat_delay_t*d = new sva_concat_delay_t;
+      d->lo = lo;
+      d->hi = hi;
+      d->exact = exact;
+      d->unbounded_hi = unbounded_hi;
+      return d;
+}
+
 static void sva_apply_unary_delay_(const struct vlltype&loc,
 				   std::vector<sva_seq_step_t>*tail,
 				   PExpr*lo, PExpr*hi, bool unbounded_hi)
@@ -3203,7 +3302,11 @@ static Module::port_t *module_declare_explicit_port(
 
       // M9-7 residual: extra clock-flow segments after the first
       // boundary (`@(c2) b ##1 @(c3) c ...').
-      std::vector<sva_mc_seg_t>* sva_mc_ext;
+      std::vector<sva_mc_seg_t>*       sva_mc_ext;
+
+      /* Composite-sequence concatenation cycle-delay range. */
+      sva_concat_delay_t*sva_concat_delay;
+
 
       // M9-3: `case (...) ... endcase' property branches.
       sva_prop_case_item_t* sva_case_item;
@@ -3515,6 +3618,9 @@ static Module::port_t *module_declare_explicit_port(
   sva_property_sequence_operator
 %type <sva_prop> sva_seq_comb sva_grouped_seq_comb sva_seq_comb_concat
   sva_grouped_seq_concat sva_seq_prefix_comb
+  sva_throughout_has_op sva_throughout_rhs
+  sva_within_atom sva_within_has_op sva_intersect_atom
+  sva_intersect_has_op sva_and_operand
   sva_or_has_op sva_or_operand sva_and_has_op sva_comb_atom sva_grouped_clocked_leaf
 %type <sva_seq>  sva_seq_expr sva_seq_atom sva_seq_temporal_atom sva_seq_lead_delay sva_seq_delayed
 %type <sva_seq>  sva_seq_grouped_delay sva_seq_postfix sva_seq_decl_expr
@@ -3646,6 +3752,8 @@ static Module::port_t *module_declare_explicit_port(
 %type <spec_optional_args> timeskew_fullskew_opt_remain_active_flag
 
 %type <expr>  sva_cycle_delay_value
+%type <sva_concat_delay> sva_concat_range_value
+%destructor { delete $$->lo; delete $$->hi; delete $$; } sva_concat_range_value
 %type <expr>  assignment_pattern expression expression_opt expr_mintypmax
 %type <expr>  sva_bool_atom sva_dist_expr
 %type <for_var_decl> for_typed_variable_initializer
@@ -5548,7 +5656,7 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       { sva_check_action(@1, $6, true);
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
-	      $4->sequence_cover = true;
+	      if ($4) $4->sequence_cover = true;
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
 	} else {
 	      if (gn_unsupported_assertions_flag)
@@ -8881,6 +8989,17 @@ sequence_declaration /* IEEE 1800-2017/2023 16.8 */
 	pform_sva_declare_sequence_spec(@2, $2, $4);
 	delete[] $2;
       }
+  /* A throughout expression wraps a composite sequence in a tree, so keep
+     the property-shaped declaration representation. */
+  | K_sequence IDENTIFIER ';' sva_throughout_has_op ';' K_endsequence
+      { pform_sva_declare_sequence_spec(@2, $2, $4);
+	delete[] $2;
+      }
+  | K_sequence IDENTIFIER ';' sva_throughout_has_op ';' K_endsequence ':' IDENTIFIER
+      { check_end_label(@8, "sequence", $2, $8);
+	pform_sva_declare_sequence_spec(@2, $2, $4);
+	delete[] $2;
+      }
   | K_sequence IDENTIFIER ';' sva_grouped_seq_concat ';'
       K_endsequence sva_sequence_end_label_opt
       { check_end_label(@7, "sequence", $2, $7);
@@ -10765,24 +10884,16 @@ sva_property_sequence
   /* IEEE 1800-2017 16.9.6: `intersect' â€” both operands match over the
      same interval. For equal-length fixed operands this lowers to a
      per-cycle AND chain the linear engine handles directly. */
-  /* IEEE 1800-2017 16.9.6: `within' â€” s1 occurs inside s2's interval.
-     Lowered to a $past-sampled combinational match indicator. */
-  | sva_seq_expr K_within sva_seq_expr
-      { $$ = pform_sva_seq_within(@2, $1, $3); }
-  | sva_property_sequence K_within sva_seq_expr
-      { $$ = pform_sva_tree_within(@2, $1, $3); }
+  /* IEEE 1800-2017/2023 16.9.1 Table 16-1: `within' is a sequence tier
+     below `throughout' and above `intersect', left-associative. */
   | sva_seq_comb %prec sva_seq_comb_done
       { $$ = $1; }
   | sva_seq_prefix_comb
       { $$ = $1; }
-  /* IEEE 1800-2017 16.9.9: `guard throughout seq` â€” guard must hold at
-     every cycle of the sequence. Fixed-length seq keeps the legacy
-     source-level lowering; a variable-length seq (##[m:n]/##[m:$]/
-     [*m:n]) builds a SEQ_THROUGHOUT tree for the automaton engine. */
-  | expression K_throughout sva_seq_expr
-      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
-  | sva_dist_expr K_throughout sva_seq_expr
-      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  /* IEEE 1800-2017/2023 16.9.9: throughout is a right-associative
+     sequence tier below ## and above intersect/and/or. */
+  | sva_throughout_has_op %prec sva_seq_comb_done
+      { $$ = $1; }
   | '(' sva_property_sequence ')'
       { $$ = $2; }
   ;
@@ -10955,6 +11066,24 @@ sva_property_sequence_operator
       { $$ = pform_sva_tree_implication(@2, 1, $1, $3); }
   | sva_grouped_seq_comb K_PIPE_IMPL_NOV sva_grouped_seq_comb
       { $$ = pform_sva_tree_implication(@2, 2, $1, $3); }
+  /* 16.9.9 throughout sequence trees as implication antecedents and
+     followed-by operands. Keep the clock-aware multiclock route and let
+     the tree-implication builder consume the antecedent sequence tree. */
+  | sva_throughout_has_op K_PIPE_IMPL_OV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 1, $1, $3); }
+  | sva_throughout_has_op K_PIPE_IMPL_NOV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 2, $1, $3); }
+  | sva_throughout_has_op K_PIPE_IMPL_OV event_control sva_seq_expr sva_mc_tail_opt
+      { $$ = pform_sva_multiclock_comb_antecedent(
+		@2, 1, $1, $3, $4, $5); }
+  | sva_throughout_has_op K_PIPE_IMPL_NOV event_control sva_seq_expr sva_mc_tail_opt
+      { $$ = pform_sva_multiclock_comb_antecedent(
+		@2, 2, $1, $3, $4, $5); }
+  | sva_throughout_has_op K_FOLLOWED_BY_OV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 1, $1, $3); }
+  | sva_throughout_has_op K_FOLLOWED_BY_NOV property_expr
+      { $$ = pform_sva_throughout_implication(@2, 2, $1, $3); }
+
   /* IEEE 1800-2017 16.12.10: the existing Boolean-only until lowering. */
   | sva_seq_expr K_until sva_seq_expr
       { $$ = pform_sva_binprop(@2, 4, $1, $3); }
@@ -10997,7 +11126,7 @@ sva_property_term_operator
   | K_s_nexttime sva_property_term %prec sva_property_unary
       { $$ = pform_sva_unprop(@1, 10, $2); }
   | K_s_eventually property_expr %prec sva_property_low
-      { $$ = pform_sva_unprop(@1, 11, $2); }
+      { $$ = pform_sva_unprop(@1, 11, $2, -1, -1, 1); }
   /* Bounded `nexttime[n]' / `s_nexttime[n]' (16.12.10): p must hold n
      cycles from the attempt; n is a non-negative constant expression. */
   | K_nexttime '[' expression ']' sva_property_term %prec sva_property_unary
@@ -11018,19 +11147,9 @@ sva_property_term_operator
      cycle in the window; strong `s_eventually [m:n]' adds the end-of-sim
      obligation. Unbounded `eventually' is illegal (must carry a range). */
   | K_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 0); }
+      { $$ = make_eventually_range_(@1, false, $3, $5, $7); }
   | K_s_eventually '[' expression ':' expression ']' property_expr %prec sva_property_low
-      { PENumber*m = dynamic_cast<PENumber*>($3);
-	PENumber*n = dynamic_cast<PENumber*>($5);
-	long mm = m ? m->value().as_long() : 0;
-	long nn = n ? n->value().as_long() : mm;
-	delete $3; delete $5;
-	$$ = pform_sva_unprop(@1, 13, $7, mm, nn, 1); }
+      { $$ = make_eventually_range_(@1, true, $3, $5, $7); }
   | K_eventually property_expr %prec sva_property_low
       { yyerror(@1, "error: unbounded `eventually' is not legal; use "
 		    "`s_eventually' (or a bounded `eventually [m:n]').");
@@ -11150,19 +11269,66 @@ sva_grouped_seq_comb
       { $$ = $2; }
   ;
 
-sva_and_has_op
-  : sva_comb_atom K_and sva_comb_atom
-      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
-  | sva_comb_atom K_intersect sva_comb_atom
+sva_throughout_rhs
+  : sva_comb_atom
+      { $$ = $1; }
+  | sva_throughout_has_op
+      { $$ = $1; }
+  ;
+
+sva_throughout_has_op
+  : sva_bool_atom K_throughout sva_throughout_rhs
+      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  | sva_dist_expr K_throughout sva_throughout_rhs
+      { $$ = pform_sva_seq_throughout(@2, $1, $3); }
+  | '(' sva_throughout_has_op ')'
+      { $$ = $2; }
+  ;
+
+sva_within_atom
+  : sva_comb_atom
+      { $$ = $1; }
+  | sva_throughout_has_op
+      { $$ = $1; }
+  ;
+
+sva_within_has_op
+  : sva_within_atom K_within sva_within_atom
+      { $$ = pform_sva_seq_within(@2, $1, $3); }
+  | sva_within_has_op K_within sva_within_atom
+      { $$ = pform_sva_seq_within(@2, $1, $3); }
+  ;
+
+sva_intersect_atom
+  : sva_within_atom
+      { $$ = $1; }
+  | sva_within_has_op
+      { $$ = $1; }
+  ;
+
+sva_intersect_has_op
+  : sva_intersect_atom K_intersect sva_intersect_atom
       { $$ = pform_sva_tree_intersect(@2, $1, $3); }
-  | sva_and_has_op K_and sva_comb_atom
-      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
-  | sva_and_has_op K_intersect sva_comb_atom
+  | sva_intersect_has_op K_intersect sva_intersect_atom
       { $$ = pform_sva_tree_intersect(@2, $1, $3); }
   ;
 
+sva_and_operand
+  : sva_intersect_atom
+      { $$ = $1; }
+  | sva_intersect_has_op
+      { $$ = $1; }
+  ;
+
+sva_and_has_op
+  : sva_and_operand K_and sva_and_operand
+      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
+  | sva_and_has_op K_and sva_and_operand
+      { $$ = pform_sva_tree_comb(@2, 'a', $1, $3); }
+  ;
+
 sva_or_operand
-  : sva_comb_atom
+  : sva_and_operand
       { $$ = $1; }
   | sva_and_has_op
       { $$ = $1; }
@@ -11176,7 +11342,11 @@ sva_or_has_op
   ;
 
 sva_seq_comb
-  : sva_and_has_op
+  : sva_within_has_op
+      { $$ = $1; }
+  | sva_intersect_has_op
+      { $$ = $1; }
+  | sva_and_has_op
       { $$ = $1; }
   | sva_or_has_op
       { $$ = $1; }
@@ -11194,15 +11364,21 @@ sva_seq_comb
 sva_seq_comb_concat
   : sva_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 sva_grouped_seq_concat
   : sva_grouped_seq_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_expr
       { $$ = pform_sva_tree_concat(@2, $1, $3, $4); }
+  | sva_grouped_seq_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_expr
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+						pform_sva_leaf_prop($4)); }
   ;
 
 /* A linear sequence prefix followed by a grouped sequence combinator, and
-   any fixed-delay continuations after it.  Kept separate from the linear
+   any delay-range continuations after it.  Kept separate from the linear
    chain grammar so ordinary `sva_seq_expr ## ...' productions stay free of
    combinator-tree ambiguities. */
 sva_seq_prefix_comb
@@ -11214,6 +11390,27 @@ sva_seq_prefix_comb
   | sva_seq_prefix_comb K_CYCLE_DELAY sva_cycle_delay_value sva_seq_postfix
       { $$ = pform_sva_tree_concat_spec(@2, $1, $3,
 					pform_sva_leaf_prop($4)); }
+  | sva_seq_expr K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, pform_sva_leaf_prop($1),
+					$3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_grouped_seq_comb
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3, $4); }
+  | sva_seq_prefix_comb K_CYCLE_DELAY sva_concat_range_value sva_seq_postfix
+      { $$ = pform_sva_tree_concat_delay(@2, $1, $3,
+					pform_sva_leaf_prop($4)); }
+  ;
+
+sva_concat_range_value
+  : '[' expression ':' expression ']'
+      { $$ = sva_make_concat_delay_($2, $4, false, false); }
+  | '[' expression ':' '$' ']'
+      { $$ = sva_make_concat_delay_($2, nullptr, false, true); }
+  | K_LBSTAR ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(0)),
+				    nullptr, false, true); }
+  | K_LBPLUS '+' ']'
+      { $$ = sva_make_concat_delay_(new PENumber(new verinum(1)),
+				    nullptr, false, true); }
   ;
 
 /* IEEE 1800-2017 16.11 sequence_match_item subroutine calls. This bounded
@@ -15543,6 +15740,9 @@ expr_primary
       }
   | SYSTEM_IDENTIFIER
       { perm_string tn = lex_strings.make($1);
+	if (tn == "$future_gclk")
+	      yyerror(@1, "error: $future_gclk takes exactly one expression "
+		      "argument (IEEE 1800-2017/2023 16.9.4).");
 	PECallFunction*tmp = new PECallFunction(tn);
 	FILE_NAME(tmp, @1);
 	$$ = tmp;
@@ -16391,6 +16591,12 @@ expr_primary
 	      FILE_NAME(ev, @1);
 	      pform_bind_sampled_call_to_event(@1, tmp, ev);
 	      delete ev;
+	} else if (tn == "$future_gclk" || tn == "$steady_gclk"
+		   || tn == "$changing_gclk" || tn == "$rising_gclk"
+		   || tn == "$falling_gclk") {
+	      if ($2->size() != 1 || !$2->front().parm || !$2->front().name.nil())
+		    yyerror(@1, "error: %s takes exactly one expression "
+			    "argument (IEEE 1800-2017/2023 16.9.4).", $1);
 	} else if (pform_global_clock_future_function($1)) {
 	      yyerror(@1, "sorry: the global clocking future sampled value "
 		      "function %s is not supported yet (IEEE 1800-2017/2023 "

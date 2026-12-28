@@ -326,6 +326,8 @@ bool dll_target::make_assign_lvals_(const NetAssignBase*net)
       stmt_cur_->u_.assign_.rval_  = 0;
       stmt_cur_->u_.assign_.force_link_rval_ = 0;
       stmt_cur_->u_.assign_.force_vpi_rhs_ = 0;
+      const NetNet*previous = net->proc_cont_previous();
+      stmt_cur_->u_.assign_.proc_cont_previous_ = previous ? find_signal(previous) : 0;
       stmt_cur_->u_.assign_.aux_   = 0;
       stmt_cur_->u_.assign_.force_lhs_ = 0;
       stmt_cur_->u_.assign_.oper   = 0;
@@ -718,6 +720,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	/* Only singleton sequential blocks can lose their wrapper. A fork
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
+	  (net->block_event_scope() == 0) &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
 	  net->expect_action() != NetBlock::ExpectAction::Block &&
 	  !net->expect_dispatch() && !net->vpi_source_stmt() &&
@@ -755,6 +758,11 @@ bool dll_target::proc_block(const NetBlock*net)
 	    stmt_cur_->u_.block_.scope = lookup_scope_(net->subscope());
       else
 	    stmt_cur_->u_.block_.scope = 0;
+      if (net->block_event_scope())
+	    stmt_cur_->u_.block_.block_event_scope =
+		  lookup_scope_(net->block_event_scope());
+      else
+	    stmt_cur_->u_.block_.block_event_scope = 0;
       stmt_cur_->u_.block_.randsequence = net->randsequence_block();
       stmt_cur_->u_.block_.expect = net->is_expect_stmt();
       stmt_cur_->u_.block_.expect_info = nullptr;

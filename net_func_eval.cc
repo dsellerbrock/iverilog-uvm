@@ -1849,7 +1849,24 @@ NetExpr* NetESignal::evaluate_function(const LineInfo&loc,
 
       const NetExpr*value = 0;
       if (var->nwords > 0) {
-	    ivl_assert(loc, word_);
+	    if (!word_) {
+		  vector<NetExpr*>items(var->nwords, nullptr);
+		  for (int idx = 0 ; idx < var->nwords ; idx += 1) {
+			if (var->array[idx])
+			  items[idx] = var->array[idx]->dup_expr();
+			else if (NetExpr*tmp = make_type_default()) {
+			  tmp->set_line(*this);
+			  items[idx] = tmp;
+			} else {
+			  items[idx] = make_const_x(vector_width() ? vector_width() : 1);
+			}
+		  }
+		  NetEArrayPattern*pat = net_
+		    ? new NetEArrayPattern(net_->net_type(), items)
+		    : new NetEArrayPattern(net_type(), items);
+		  pat->set_line(*this);
+		  return pat;
+		}
 	    NetExpr*word_result = word_->evaluate_function(loc, context_map);
 	    if (word_result == 0)
 		  return 0;

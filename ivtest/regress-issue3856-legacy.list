@@ -1,0 +1,2 @@
+issue3856_decl_initializer_rng_2017 normal,-g2017,-s,issue3856_decl_initializer_rng ivltests gold=issue3856_decl_initializer_rng.gold
+issue3856_decl_initializer_rng_2023 normal,-g2023,-s,issue3856_decl_initializer_rng ivltests gold=issue3856_decl_initializer_rng.gold

@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue3958_future_postponed.sv",
+    "iverilog-args": ["-g2017", "-s", "issue3958_future_postponed"],
+    "gold": "issue3958_future_postponed"
+}

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue863_assertoff_unique_if.sv",
+  "iverilog-args": ["-g2023", "-s", "issue863_assertoff_unique_if"],
+  "gold": "issue863_assertoff_unique_if"
+}

@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4365_real_product_solve_before_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4365_real_product_solve_before"],
+  "gold": "issue4365_real_product_solve_before_2017_json"
+}

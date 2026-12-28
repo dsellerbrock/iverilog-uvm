@@ -1,0 +1,11 @@
+steady PASS 15
+changing PASS 15
+steady PASS 25
+changing PASS 25
+steady PASS 35
+changing PASS 35
+steady PASS 45
+changing PASS 45
+steady PASS 55
+changing PASS 55
+./ivltests/issue3549.sv:14: $finish called at 60 (1s)

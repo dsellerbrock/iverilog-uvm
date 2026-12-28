@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4364_real_product_sampling_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4364_real_product_sampling"],
+  "gold": "issue4364_real_product_sampling_2023"
+}

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3555_parameter_sequence_cover.sv",
+  "iverilog-args": ["-g2023"],
+  "output-contains": ["PASSED", "named=1 finite=1 inline=1"]
+}

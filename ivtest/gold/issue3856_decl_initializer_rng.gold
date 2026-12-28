@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3856_decl_initializer_rng.sv:65: $finish called at 1 (1s)

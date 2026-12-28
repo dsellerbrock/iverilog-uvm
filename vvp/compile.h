@@ -586,6 +586,10 @@ extern void compile_vpi_alias_expr_lazy_(char*label, uint64_t type,
 extern void compile_link_vpi_aliases();
 extern void compile_vpi_inst_array(char*name, unsigned long nconn,
 				   unsigned argc, vpiHandle*argv);
+extern void compile_vpi_inst_array_rank(char*name, unsigned long nconn,
+					unsigned long rank, unsigned argc,
+					vpiHandle*argv);
+extern void compile_vpi_inst_array_finish(void);
 
 /* A lazily evaluated VPI argument expression node (.vpi_expr). */
 extern void compile_vpi_expr(char*label, long type, long op_type, long width,

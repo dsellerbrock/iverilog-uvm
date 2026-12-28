@@ -1025,6 +1025,7 @@ void vpi_call_delete(vpiHandle item)
  */
 
 vthread_t vpip_current_vthread;
+vthread_t vpip_lazy_callback_vthread;
 
 static bool system_verilog_mode = false;
 
@@ -1140,12 +1141,30 @@ int __vpiLazyExpr::vpi_get(int code)
       }
 }
 
+/* The source name of a lazy member, function or system-function call is
+   the final identifier of its decompiled text, without the call
+   arguments. */
+static std::string lazy_expr_name_(const char*text)
+{
+      std::string name = text ? text : "";
+      size_t open = name.find('(');
+      size_t dot, bracket;
+      if (open != std::string::npos) name.erase(open);
+      dot = name.rfind('.');
+      if (dot != std::string::npos) name.erase(0, dot + 1);
+      bracket = name.find('[');
+      if (bracket != std::string::npos) name.erase(bracket);
+      return name;
+}
+
 char* __vpiLazyExpr::vpi_get_str(int code)
 {
       if (code == IEEE_vpiDecompile) return simple_set_rbuf_str(decompile_);
-      if ((type_ == vpiSysFuncCall || type_ == vpiFuncCall)
-	  && code == vpiName && decompile_ && *decompile_)
-	    return simple_set_rbuf_str(decompile_);
+      if ((type_ == vpiMember || type_ == vpiSysFuncCall
+	   || type_ == vpiFuncCall) && code == vpiName) {
+	    std::string name = lazy_expr_name_(decompile_);
+	    return simple_set_rbuf_str(name.c_str());
+      }
       return 0;
 }
 
@@ -1155,6 +1174,33 @@ vpiHandle __vpiLazyExpr::select_array_word() const
 	  || (type_ == vpiPartSelect && nops_ == 3))
 	    return vpip_array_word_handle(ops_[0]);
       return nullptr;
+}
+
+static vpiHandle lazy_event_base_handle_(__vpiScope*scope,
+					 const char*decompile)
+{
+      if (!scope || !decompile) return 0;
+      std::string text(decompile);
+      size_t dot = text.rfind('.');
+      if (dot == std::string::npos) return 0;
+      std::string base = text.substr(0, dot);
+      size_t end = text.find('.', dot + 1);
+      if (end != std::string::npos) return 0;
+      if (base.find('.') != std::string::npos
+	  || base.find('[') != std::string::npos)
+	    return 0;
+      const char*scope_name = ::vpi_get_str(vpiFullName, scope);
+      if (!scope_name) return 0;
+      std::string path(scope_name);
+      for (;;) {
+	    std::string full = path + "." + base;
+	    if (vpiHandle found = vpi_handle_by_name(full.c_str(), 0))
+		  return found;
+	    size_t cut = path.rfind('.');
+	    if (cut == std::string::npos) break;
+	    path.erase(cut);
+      }
+      return 0;
 }
 
 vpiHandle __vpiLazyExpr::vpi_handle(int code)
@@ -1171,6 +1217,10 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	  case vpiScope:
 	    return scope_;
 	  case vpiParent:
+	    if (type_ == vpiMember
+		|| (type_ == vpiFuncCall && op_type_ == 1))
+	      return nops_ ? ops_[0]
+			: lazy_event_base_handle_(scope_, decompile_);
 	    if (vpiHandle word = select_array_word()) return word;
 	    if (packed_bit || packed_part) {
 		  vpiHandle parent = ops_[0];
@@ -1197,6 +1247,11 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	  case vpiTypespec:
 	    return type_ == vpiOperation && op_type_ == vpiCastOp
 		  && typespec_slot_ ? *typespec_slot_ : 0;
+	  case vpiPrefix:
+	    if (type_ == vpiMember || op_type_ == 1)
+	      return nops_ ? ops_[0]
+			: lazy_event_base_handle_(scope_, decompile_);
+	    return 0;
 	  default:
 	    return 0;
       }
@@ -1230,6 +1285,12 @@ bool vpip_lazy_expr_ready(vpiHandle ref)
 
 vpiHandle __vpiLazyExpr::vpi_iterate(int code)
 {
+      if (type_ == vpiFuncCall || type_ == vpiSysFuncCall) {
+	    if (code != IEEE_vpiOperand && code != vpiArgument) return 0;
+	    unsigned first = op_type_ == 1 && nops_ ? 1 : 0;
+	    if (nops_ <= first) return 0;
+	    return vpip_make_iterator(nops_ - first, ops_ + first, false);
+      }
       if (code != IEEE_vpiOperand || type_ != vpiOperation || nops_ == 0)
 	    return 0;
       return vpip_make_iterator(nops_, ops_, false);
@@ -1267,19 +1328,12 @@ void __vpiLazyExpr::vpi_get_value(p_vpi_value vp)
 	/* Inside calltf the calling thread lends its automatic contexts. A
 	   callback outside the call reaches static storage only. */
       vthread_t caller = vpi_mode_flag == VPI_MODE_CALLTF
-	    ? vpip_current_vthread : 0;
+	    ? vpip_current_vthread : vpip_lazy_callback_vthread;
 	/* A constant select of a static word can run in its lexical scope
 	   even after an enclosing automatic task has returned. */
       vpiHandle word = select_array_word();
       bool static_word = word && !word->vpi_get(vpiAutomatic);
       if (static_word) caller = nullptr;
-      if (!caller && scope_ && scope_->is_automatic() && !static_word) {
-	    vpi_printf("Warning: an argument expression in automatic scope %s "
-		       "can only be evaluated during its call.\n",
-		       ::vpi_get_str(vpiFullName, scope_));
-	    lazy_placeholder_(kind_, width_, signed_, vp);
-	    return;
-      }
 	/* The expression may itself call system tasks and functions. */
       vpi_mode_t saved_mode = vpi_mode_flag;
       __vpiSysTaskCall*saved_task = vpip_cur_task;
@@ -1295,6 +1349,11 @@ void __vpiLazyExpr::vpi_get_value(p_vpi_value vp)
       vpip_cur_task = saved_task;
       vpip_current_vthread = saved_thread;
       if (!done) {
+	    if (!caller && scope_ && scope_->is_automatic() && !static_word) {
+		  vpi_printf("Warning: an argument expression in automatic scope %s "
+			     "can only be evaluated during its call.\n",
+			     ::vpi_get_str(vpiFullName, scope_));
+	    }
 	    lazy_placeholder_(kind_, width_, signed_, vp);
 	    return;
       }

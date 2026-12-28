@@ -1,0 +1,12 @@
+{
+  "type": "normal",
+  "source": "issue4655_seq_empty_concat.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "issue4655_seq_empty_concat"
+  ],
+  "output-contains": [
+    "PASS"
+  ]
+}

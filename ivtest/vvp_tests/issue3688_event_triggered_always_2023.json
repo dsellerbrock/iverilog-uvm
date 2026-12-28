@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3688_event_triggered_always.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3688_event_triggered_always"],
+  "gold": "issue3688_event_triggered_always"
+}

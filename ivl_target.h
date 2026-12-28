@@ -2429,6 +2429,8 @@ extern unsigned ivl_scope_class_properties(ivl_scope_t net);
 extern int ivl_scope_class_property(ivl_scope_t net, unsigned ordinal,
 				    ivl_type_t*layout, const char**name, int*qual);
 extern ivl_scope_t ivl_type_class_typespec_scope(ivl_type_t net);
+/* Lexical class declaration scope, including non-concrete specializations. */
+extern ivl_scope_t ivl_type_class_decl_scope(ivl_type_t net);
 extern unsigned       ivl_scope_enumerates(ivl_scope_t net);
 extern ivl_enumtype_t ivl_scope_enumerate(ivl_scope_t net, unsigned idx);
 /* Explicit user typedef declarations owned by this lexical scope. */
@@ -2557,6 +2559,10 @@ extern ivl_expr_t ivl_scope_mod_module_port_lowconn(ivl_scope_t net, unsigned id
 extern unsigned ivl_scope_inst_arrays(ivl_scope_t net);
 extern const char* ivl_scope_inst_array_name(ivl_scope_t net, unsigned idx,
 					     long*left, long*right);
+extern unsigned ivl_scope_inst_array_rank(ivl_scope_t net, unsigned idx);
+extern unsigned ivl_scope_inst_array_count(ivl_scope_t net, unsigned idx);
+extern void ivl_scope_inst_array_range(ivl_scope_t net, unsigned idx,
+					unsigned range, long*left, long*right);
 extern ivl_scope_t ivl_scope_inst_array_element(ivl_scope_t net, unsigned idx,
 						unsigned elem);
 extern unsigned ivl_scope_inst_array_conns(ivl_scope_t net, unsigned idx);
@@ -3071,7 +3077,7 @@ extern unsigned ivl_stmt_lineno(ivl_statement_t net);
  *    For an IVL_ST_FORCE, return the expression used to keep the force live
  *    after its initial activation. This may differ from ivl_stmt_rval, which
  *    remains the expression evaluated when the statement executes. When no
- *    distinct structural link source exists, this returns ivl_stmt_rval.
+ *    distinct link source exists, this returns ivl_stmt_rval.
  *    A distinct IVL_EX_CONCAT is a link descriptor with one signal per
  *    l-value, indexed in the same order as ivl_stmt_lval.
  *
@@ -3079,6 +3085,12 @@ extern unsigned ivl_stmt_lineno(ivl_statement_t net);
  *    For an IVL_ST_CASSIGN, return the expression used to keep the
  *    procedural continuous assignment live after initial activation,
  *    using the same convention as ivl_stmt_force_link_rval.
+ *
+ * ivl_stmt_proc_cont_previous
+ *    Return the private RHS cache shared by a procedural FORCE or CASSIGN
+ *    and the generated ASSIGN that reevaluates it. The generated ASSIGN's
+ *    l-values are private link sources, one per original destination.
+ *    Return null for assignments without such a process.
  *
  * ivl_stmt_sub_stmt
  *    Some statements contain a single, subordinate statement. An
@@ -3185,6 +3197,9 @@ extern unsigned ivl_stmt_lineno(ivl_statement_t net);
 extern unsigned ivl_stmt_block_count(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net);
+  /* IVL_ST_BLOCK: scope of a monitored fork whose end block events guard
+     this synthetic completion wrapper, or null. */
+extern ivl_scope_t ivl_stmt_block_event_scope(ivl_statement_t net);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
 extern ivl_statement_t ivl_stmt_block_stmt(ivl_statement_t net, unsigned i);
   /* IVL_ST_BLOCK, IVL_ST_FORK, IVL_ST_FORK_JOIN_ANY, IVL_ST_FORK_JOIN_NONE */
@@ -3318,6 +3333,7 @@ extern ivl_expr_t ivl_stmt_force_link_rval(ivl_statement_t net);
   /* IVL_ST_FORCE: unfolded source RHS for user VPI traversal, or null. */
 extern ivl_expr_t ivl_stmt_force_vpi_rhs(ivl_statement_t net);
 extern ivl_expr_t ivl_stmt_cassign_link_rval(ivl_statement_t net);
+extern ivl_signal_t ivl_stmt_proc_cont_previous(ivl_statement_t net);
   /* IVL_ST_STASK */
 extern ivl_sfunc_as_task_t ivl_stmt_sfunc_as_task(ivl_statement_t net);
   /* IVL_ST_DELAY, IVL_ST_DELAYX, IVL_ST_FOREVER, IVL_ST_FORLOOP,
