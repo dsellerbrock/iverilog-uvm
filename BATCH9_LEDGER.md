@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **11 of 50 verified**.
+Progress: **12 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -23,6 +23,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 11 | #4662 | bb8ade079 | Wake virtual-interface clocking NBA selectors on clockvar changes | verified; registered object-mutation callbacks and source-net relays for event-control recipe states so virtual-interface clocking NBA recipes re-evaluate on interface and sampled clockvar updates, kept the frozen selector and edge baseline, and unlinked completed assignments from the event hook list; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4662_clocking_nba_vif_select` checking selector freeze and delivery through a virtual-interface modport clocking input; baseline printed `FAIL missed at 26000` and fixed runs print `PASSED`; focused legacy 2/2 and JSON 2/2 pass plus nearby `issue3065`, `issue4239`, `issue4240`, `issue4241`, and `issue4242` legacy 12/12 and JSON 12/12; `ivl_target.h` unchanged; Fast Linux run `52286859132` green on fix head `bb8ade079` |
 
+| 12 | #4252 | 3a1abf98a | Elaborate large non-range covergroup bin filters | verified; replaced the 4096-value enumeration cap on filter-first non-range covergroup bin arrays with an overflow-checked 1000000-value compiler guard and coalesced adjacent passers into compact value ranges; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4252_filter_first_bin_array` covering the reported 70000-bin fixed array over 210000 candidates with `with (item % 3 == 0)`, rejected samples, signed even-value bins, and dense coalesced ranges; baseline dropped the large bin with the 4096-value sorry and the fixed runs print `PASSED`; focused legacy 6/6 and JSON 8/8 pass including `issue1426_distribute_first`, `issue3274_cover_with_range_filter`, and `sv_cov_ctor_with_filter`; `ivl_target.h` unchanged; Fast Linux run `52295645781` green on fix head `3a1abf98a` |
+
 ## Skipped
 
 None yet.
@@ -40,3 +42,4 @@ Fixes #4240
 Fixes #4241
 Fixes #4242
 Fixes #4662
+Fixes #4252
