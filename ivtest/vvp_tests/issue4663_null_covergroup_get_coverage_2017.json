@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4663_null_covergroup_get_coverage_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue4663_null_covergroup_get_coverage"
+    ],
+    "gold": "issue4663_null_covergroup_get_coverage"
+}

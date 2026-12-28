@@ -567,7 +567,31 @@ static void draw_sfunc_real(ivl_expr_t expr)
 	    return;
       }
 
-      /* M11: covergroup TYPE coverage (merge across instances). */
+      /* M11: covergroup TYPE coverage (merge across instances). A null
+       * instance receiver still selects the statically declared type. */
+      {
+	    const char*name = ivl_expr_name(expr);
+	    const char*prefix =
+		  "$ivl_class_method$covgrp_get_coverage_fallback|";
+	    if (ivl_expr_value(expr) == IVL_VT_REAL && name
+		&& strncmp(name, prefix, strlen(prefix)) == 0) {
+		  const char*type_label = name + strlen(prefix);
+		  const char*item = strrchr(type_label, '|');
+		  if (!item || item == type_label || !item[1]) {
+			fprintf(stderr, "error: malformed covergroup coverage call.\n");
+			vvp_errors += 1;
+			fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
+			return;
+		  }
+		  ivl_expr_t obj_arg = (ivl_expr_parms(expr) > 0)
+					? ivl_expr_parm(expr, 0) : 0;
+		  if (obj_arg) draw_eval_object(obj_arg);
+		  fprintf(vvp_out, "    %%covgrp/get_coverage/fallback%s %.*s, %s;\n",
+			  draw_covgrp_count_refs(expr),
+			  (int)(item - type_label), type_label, item + 1);
+		  return;
+		}
+      }
       if (ivl_expr_value(expr) == IVL_VT_REAL &&
           strcmp(ivl_expr_name(expr),
                  "$ivl_class_method$covgrp_get_coverage") == 0) {

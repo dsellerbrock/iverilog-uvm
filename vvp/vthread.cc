@@ -13453,7 +13453,9 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
  * when the instance does not track its own (option get_inst_coverage,
  * 19.7). */
 static bool covgrp_query_(vthread_t thr, vvp_code_t code, bool inst,
-			  bool item_form, bool has_output_refs)
+			  bool item_form, bool has_output_refs,
+			  const class_type*fallback_defn = 0,
+			  int fallback_item = -1)
 {
       vvp_object_t total_ref_obj, covered_ref_obj;
       if (has_output_refs) {
@@ -13463,11 +13465,14 @@ static bool covgrp_query_(vthread_t thr, vvp_code_t code, bool inst,
       vvp_object_t obj;
       thr->pop_object(obj);
       vvp_cobject*cobj = obj.peek<vvp_cobject>();
-      const class_type*defn = cobj ? cobj->get_defn() : 0;
+      const class_type*defn = cobj ? cobj->get_defn() : fallback_defn;
       int item = -1;
-      if (item_form && defn) {
-	    if (code->number < defn->covgrp_item_count())
-		  item = static_cast<int>(code->number);
+      if (defn && (item_form || fallback_item >= 0)) {
+	    int selected = fallback_item >= 0 ? fallback_item
+					  : static_cast<int>(code->number);
+	    if (selected >= 0
+		&& static_cast<size_t>(selected) < defn->covgrp_item_count())
+		  item = selected;
 	    else
 		  defn = 0;
       }
@@ -13495,6 +13500,20 @@ bool of_COVGRP_GET_COVERAGE(vthread_t thr, vvp_code_t code)
 bool of_COVGRP_GET_COVERAGE_REF(vthread_t thr, vvp_code_t code)
 {
       return covgrp_query_(thr, code, false, false, true);
+}
+
+bool of_COVGRP_GET_COVERAGE_FALLBACK(vthread_t thr, vvp_code_t code)
+{
+      const class_type*type = dynamic_cast<const class_type*>(code->handle);
+      int item = code->bit_idx[0] ? static_cast<int>(code->bit_idx[0]) - 1 : -1;
+      return covgrp_query_(thr, code, false, false, false, type, item);
+}
+
+bool of_COVGRP_GET_COVERAGE_FALLBACK_REF(vthread_t thr, vvp_code_t code)
+{
+      const class_type*type = dynamic_cast<const class_type*>(code->handle);
+      int item = code->bit_idx[0] ? static_cast<int>(code->bit_idx[0]) - 1 : -1;
+      return covgrp_query_(thr, code, false, false, true, type, item);
 }
 
 bool of_COVGRP_GET_INST_COVERAGE(vthread_t thr, vvp_code_t code)

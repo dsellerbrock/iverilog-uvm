@@ -4652,6 +4652,21 @@ static std::string scoped_covergroup_coverage_name_(
       return name;
 }
 
+/* An instance get_coverage() call uses the receiver's dynamic type when the
+ * handle is non-null, and falls back to the statically declared covergroup
+ * type when the handle is null (IEEE 1800-2017/2023 19.8). */
+static std::string instance_covergroup_coverage_fallback_name_(
+	const netclass_t*class_type, int item)
+{
+      std::string name =
+	    "$ivl_class_method$covgrp_get_coverage_fallback|";
+      std::ostringstream type_label;
+      type_label << 'C' << static_cast<const void*>(class_type);
+      name += type_label.str();
+      name += "|" + std::to_string(item + 1);
+      return name;
+}
+
 /*
  * IEEE 1800-2017/2023 19.8: get_coverage and get_inst_coverage take either
  * no arguments or two ref int arguments that receive the covered and the
@@ -23635,9 +23650,12 @@ NetExpr* PECallFunction::elaborate_expr_method_(Design*des, NetScope*scope,
 			      class_type->covgrp_item(item);
 			if (meta.name != prop_comp.name)
 			      continue;
-			string name = "$ivl_class_method$covgrp_item_";
-			name += method_path.back().name.str();
-			name += "|" + to_string(item);
+			string name = method_path.back().name
+			      == perm_string::literal("get_coverage")
+			    ? instance_covergroup_coverage_fallback_name_(
+				  class_type, static_cast<int>(item))
+			    : string("$ivl_class_method$covgrp_item_get_inst_coverage|")
+				  + to_string(item);
 			NetESFunc*sys = new NetESFunc(name.c_str(),
 						  &netreal_t::type_real, 1);
 			sys->set_line(*this);
@@ -24327,8 +24345,10 @@ NetExpr* PECallFunction::elaborate_method_dispatch_(Design*des, NetScope*scope,
 		    if ((method_name == perm_string::literal("get_inst_coverage")
 			 || method_name == perm_string::literal("get_coverage"))
 			&& class_type && class_type->is_covergroup()) {
-			  string name = "$ivl_class_method$covgrp_";
-			  name += method_name.str();
+			  string name = method_name == perm_string::literal("get_coverage")
+				? instance_covergroup_coverage_fallback_name_(
+				      class_type, -1)
+				: string("$ivl_class_method$covgrp_get_inst_coverage");
 			  NetESFunc*sys = new NetESFunc(
 				name.c_str(), &netreal_t::type_real, 1);
 			  sys->set_line(*this);

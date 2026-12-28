@@ -378,6 +378,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%copyout/leave",of_COPYOUT_LEAVE,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_all", of_COVGRP_GET_ALL, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_coverage", of_COVGRP_GET_COVERAGE, 0,{OA_NONE,OA_NONE,OA_NONE} },
+      { "%covgrp/get_coverage/fallback", of_COVGRP_GET_COVERAGE_FALLBACK, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
+      { "%covgrp/get_coverage/fallback/ref", of_COVGRP_GET_COVERAGE_FALLBACK_REF, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
       { "%covgrp/get_coverage/ref", of_COVGRP_GET_COVERAGE_REF, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_inst_coverage", of_COVGRP_GET_INST_COVERAGE, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_inst_coverage/ref", of_COVGRP_GET_INST_COVERAGE_REF, 0,{OA_NONE,OA_NONE,OA_NONE} },
