@@ -3954,79 +3954,140 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
        * then checked distinct at a common bitvector width and repeated
        * occurrences are retained. */
       if (op == "dunq") {
-            vector<Z3_ast> leaves;
+            struct unique_dyn_operand_t {
+                  string text;
+                  bool container = false;
+                  unsigned pidx = 0, width = 0;
+                  bool sflag = false;
+            };
+            vector<unique_dyn_operand_t> operands;
             for (;;) {
                   par.skip_ws();
                   if (par.at_end() || par.peek() == ')') break;
-                  string operand = par.read_token();
-                  if (operand.empty()) break;
-                  if (operand.compare(0, 3, "dq:") == 0) {
-                        unsigned pidx = 0, width = 0;
-                        bool sflag = false;
-                        parse_pws_header(operand.substr(3), pidx, width, sflag);
-                        if (width == 0 || width > 64) {
+                  unique_dyn_operand_t operand;
+                  if (par.peek() == '(') {
+                        par.consume();
+                        operand.text = "(" + capture_balanced_form(par) + ")";
+                  } else {
+                        operand.text = par.read_token();
+                  }
+                  if (operand.text.empty()) break;
+                  if (operand.text.compare(0, 3, "dq:") == 0) {
+                        operand.container = true;
+                        parse_pws_header(operand.text.substr(3), operand.pidx,
+                                         operand.width, operand.sflag);
+                        if (operand.width == 0 || operand.width > 64) {
                               b.state_errors.push_back(
                                     "malformed unique dynamic-container operand");
                               return b.mk_true();
                         }
-                        vvp_cobject*owner = b.object(pidx);
-                        unsigned local = b.local_index(pidx);
-                        if (!owner) {
+                        operand.pidx = b.property_index(operand.pidx);
+                        if (!b.object(operand.pidx)) {
                               b.state_errors.push_back(
                                     "unique dynamic-container receiver is not "
                                     "an object");
                               return b.mk_true();
                         }
-                        uint64_t count = cobj_darray_size(owner, local, 0);
-                        for (uint64_t elem = 0; elem < count; ++elem) {
-                              /* Solving live element values is deferred; a
-                               * rand container selected for this call reaches
-                               * the deferred active-dynamic-leaf path, so
-                               * name it instead of mis-solving. */
-                              if (rand_elem_active_(b, b.prop_active, pidx,
-                                                    (unsigned)elem)) {
-                                    b.state_errors.push_back(
-                                          "active dynamic-leaf elements in a "
-                                          "mixed unique group are not yet "
-                                          "supported");
-                                    return b.mk_true();
-                              }
-                              if (b.collect_refs)
-                                    b.collect_refs->insert(
-                                          Z3Builder::VarRef(
-                                            Z3Builder::VarRef::ELEM, pidx,
-                                            (unsigned)elem));
-                              if (b.collect_refs_only) {
-                                    leaves.push_back(Z3_mk_unsigned_int64(
-                                          b.ctx, 0,
-                                          Z3_mk_bv_sort(b.ctx, width)));
+                  }
+                  operands.push_back(operand);
+            }
+            par.expect(')');
+            bool any_active = false;
+            for (const auto&operand : operands)
+                  if (operand.container
+                      && rand_active_(b, b.prop_active, operand.pidx))
+                        any_active = true;
+            if (any_active && (!b.dyn_sizes || b.row_pass)) {
+                  if (!b.dyn_sizes && !b.row_pass) {
+                        for (const auto&operand : operands) {
+                              if (!operand.container
+                                  || !rand_active_(b, b.prop_active,
+                                                   operand.pidx))
                                     continue;
+                              bool seen = false;
+                              for (const auto&d : b.dyn_foreach)
+                                    if (d.pidx == operand.pidx && d.leaf == 0
+                                        && !d.nested && !d.rows
+                                        && d.body.empty())
+                                          { seen = true; break; }
+                              if (!seen) {
+                                    Z3Builder::DynForeach rec;
+                                    rec.pidx = operand.pidx; rec.leaf = 0;
+                                    rec.nested = false; rec.ewid = operand.width;
+                                    rec.esigned = operand.sflag; rec.body = "";
+                                    b.dyn_foreach.push_back(rec);
                               }
-                              vvp_vector4_t value;
-                              if (!cobj_elem_vec4_(owner, local,
-                                                   (unsigned)elem, value)
-                                  || value.size() != width
-                                  || !vec4_is_two_state_(value))
-                                    b.state_checks.push_back({Z3_mk_true(b.ctx),
-                                          "unknown or invalid dynamic-array "
-                                          "state element in unique constraint"});
-                              Z3_ast var = b.get_elem_var(pidx, width,
-                                                          (unsigned)elem);
-                              if (sflag) b.signed_vars.insert(var);
-                              leaves.push_back(var);
                         }
-                  } else {
+                  }
+                  return b.mk_true();
+            }
+            vector<Z3_ast> leaves;
+            for (const auto&operand : operands) {
+                  if (!operand.container) {
                         unsigned outer_context = b.integral_context_width;
                         int outer_sign = b.integral_context_sign;
                         b.integral_context_width = 0;
                         b.integral_context_sign = -1;
-                        IRParser sub(operand);
+                        IRParser sub(operand.text);
                         leaves.push_back(build_z3_atom(sub, b));
                         b.integral_context_width = outer_context;
                         b.integral_context_sign = outer_sign;
+                        continue;
+                  }
+                  unsigned pidx = operand.pidx;
+                  vvp_cobject*owner = b.object(pidx);
+                  unsigned local = b.local_index(pidx);
+                  bool active = rand_active_(b, b.prop_active, pidx);
+                  uint64_t count = 0;
+                  if (active && b.dyn_sizes) {
+                        auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+                        count = found != b.dyn_sizes->end()
+                              ? found->second
+                              : cobj_darray_size(owner, local, 0);
+                  } else {
+                        count = cobj_darray_size(owner, local, 0);
+                  }
+                  if (active && b.collect_refs)
+                        b.collect_refs->insert(Z3Builder::VarRef(
+                              Z3Builder::VarRef::SIZE, pidx, 0));
+                  for (uint64_t elem = 0; elem < count; ++elem) {
+                        if (b.collect_refs)
+                              b.collect_refs->insert(Z3Builder::VarRef(
+                                    Z3Builder::VarRef::ELEM, pidx,
+                                    (unsigned)elem));
+                        if (b.collect_refs_only) {
+                              leaves.push_back(Z3_mk_unsigned_int64(
+                                    b.ctx, 0,
+                                    Z3_mk_bv_sort(b.ctx, operand.width)));
+                              continue;
+                        }
+                        if (active) {
+                              Z3_ast var = b.get_elem_var(pidx, operand.width,
+                                                          (unsigned)elem);
+                              if (operand.sflag) b.signed_vars.insert(var);
+                              leaves.push_back(var);
+                              continue;
+                        }
+                        if (rand_elem_active_(b, b.prop_active, pidx,
+                                              (unsigned)elem)) {
+                              b.state_errors.push_back(
+                                    "active dynamic-leaf elements in a mixed "
+                                    "unique group are not yet supported");
+                              return b.mk_true();
+                        }
+                        vvp_vector4_t value;
+                        if (!cobj_elem_vec4_(owner, local, (unsigned)elem, value)
+                            || value.size() != operand.width
+                            || !vec4_is_two_state_(value))
+                              b.state_checks.push_back({Z3_mk_true(b.ctx),
+                                    "unknown or invalid dynamic-array "
+                                    "state element in unique constraint"});
+                        Z3_ast var = b.get_elem_var(pidx, operand.width,
+                                                    (unsigned)elem);
+                        if (operand.sflag) b.signed_vars.insert(var);
+                        leaves.push_back(var);
                   }
             }
-            par.expect(')');
             // Fewer than two expanded leaves is vacuously unique.
             if (leaves.size() < 2)
                   return b.mk_true();

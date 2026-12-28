@@ -56237,27 +56237,11 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				+ "@M (impl (lt L M) (ne (delem " + hdr
 				+ " L) (delem " + hdr + " M)))))";
 			    }
-			    if (is_rand) {
-			      /* A rand container beside another operand has active
-			       * dynamic leaves: those elements must be solved, which
-			       * is deferred to a later part. Name it instead of
-			       * dropping the group. */
-			      cerr << uq->get_fileline() << ": error: unique group "
-				    "member '" << pname
-				    << "' is a rand dynamic array or queue beside "
-				    "other operands; solving its elements is not "
-				    "yet implemented (IEEE 1800-2017 18.5.5 / "
-				    "1800-2023 18.5.4)." << endl;
-			      if (constraint_ir_design_ctx_)
-				constraint_ir_design_ctx_->errors += 1;
-			      return "";
-			    }
-			    /* Mixed group with a directly named non-rand integral
-			     * container (IEEE 1800-2017 18.5.5): emit one typed
-			     * operand the runtime expands into the container's
-			     * live elements, so every pair of leaves -- within a
-			     * container and across operands -- participates in
-			     * the same uniqueness group. */
+			    /* Mixed group with a directly named integral container
+			     * (IEEE 1800-2017 18.5.5): emit one typed operand the runtime
+			     * expands into the container's live or active elements, so
+			     * every pair of leaves -- within a container and across
+			     * operands -- participates in the same uniqueness group. */
 			    atoms.push_back("dq:" + to_string(pidx) + ":"
 					    + to_string(ewid)
 					    + (etype->get_signed() ? ":s" : ""));

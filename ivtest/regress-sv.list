@@ -7277,8 +7277,10 @@ issue3617_strength_after_type_2023 CE,-g2023 ivltests
 issue3617_strength_after_type_unsafe_2017 normal,-g2017,-s,test,-gcommercial-unsafe ivltests
 issue4030_unique_mixed_container_2017 normal,-g2017,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
 issue4030_unique_mixed_container_2023 normal,-g2023,-s,issue4030_unique_mixed_container ivltests gold=issue4030_unique_mixed_container.gold
-issue4030_unique_rand_mixed_2017 CE,-g2017,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
-issue4030_unique_rand_mixed_2023 CE,-g2023,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
+issue4030_unique_rand_mixed_2017 normal,-g2017,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
+issue4030_unique_rand_mixed_2023 normal,-g2023,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
+issue4031_unique_mixed_rand_container_2017 normal,-g2017,-s,issue4031_unique_mixed_rand_container ivltests gold=issue4031_unique_mixed_rand_container.gold
+issue4031_unique_mixed_rand_container_2023 normal,-g2023,-s,issue4031_unique_mixed_rand_container ivltests gold=issue4031_unique_mixed_rand_container.gold
 # IEEE 1800-2017/2023 25.3/33.2.1/33.3.1/33.4.1: same-named interface cells
 # in different libraries; config cell spellings after the declarations.
 issue4114_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114 gold=issue4114_2017.gold

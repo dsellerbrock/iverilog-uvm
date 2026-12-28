@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4031_unique_mixed_rand_container.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4031_unique_mixed_rand_container"],
+  "gold": "issue4031_unique_mixed_rand_container"
+}
