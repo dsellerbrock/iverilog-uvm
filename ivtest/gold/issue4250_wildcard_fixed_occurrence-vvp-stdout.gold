@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4250_wildcard_fixed_occurrence.sv:237: $finish called at 0 (1s)

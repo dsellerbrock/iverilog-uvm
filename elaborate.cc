@@ -62391,8 +62391,10 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				  // "with (expr)" filter: enumerate the
 				  // candidate values and keep passers.
 				if (bin.with_expr
-				    && !(cg_distribute_first && bin.arrayed
-					 && bin.array_size)) {
+				    && !((cg_distribute_first && bin.arrayed
+					  && bin.array_size)
+					 || (bin.arrayed && bin.array_size
+					     && bin.wildcard))) {
 				      if (bin.wildcard) {
 					    cerr << "sorry: wildcard bins with a "
 						 << "'with' filter are not supported; "
@@ -62554,10 +62556,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				}
 
 				if (bin.arrayed && bin.array_size && bin.wildcard) {
-				      // A fixed-size wildcard bin array distributes the matched
-				      // 2-state values to its N bins (19.5.1, 19.5.4).
-				      // Expand each pattern in ascending value order, in
-				      // declaration order, before the shared fixed-array split.
+				      // IEEE 1800-2017/2023 19.5.1 and 19.5.4: distribute
+				      // wildcard pattern occurrences to the N bins in declaration
+				      // and numeric order. Represent each surviving slice as
+				      // wildcard cubes (value, care-mask) so wide patterns stay
+				      // compact.
 				      static const uint64_t wildcard_fixed_bin_limit = 65536;
 				      if (cp_value_width == 0 || cp_value_width > 64) {
 					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
@@ -62566,40 +62569,296 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    des->errors += 1;
 					    continue;
 				      }
-				      uint64_t value_mask = cp_value_width == 64
+				      uint64_t fullmask = cp_value_width == 64
 					    ? UINT64_MAX
 					    : (UINT64_C(1) << cp_value_width) - 1;
-				      std::vector<std::pair<uint64_t,uint64_t>> expanded;
-				      std::set<uint64_t> seen;
-				      bool too_many = false;
-				      for (const auto&pattern : rr) {
+				      uint64_t sign_bit = cp_value_signed
+					    ? (UINT64_C(1) << (cp_value_width - 1)) : 0;
+				      struct wc_pat_t {
+					    uint64_t key_base;
+					    uint64_t sign_bit;
+					    uint64_t fullmask;
 					    std::vector<unsigned> free_bits;
+					    unsigned __int128 count;
+					    unsigned __int128 prefix;
+				      };
+				      std::vector<wc_pat_t> wpatterns;
+				      auto make_wc_pat = [&](uint64_t raw, uint64_t care) {
+					    wc_pat_t p;
+					    p.sign_bit = sign_bit;
+					    p.fullmask = fullmask;
+					    care &= fullmask;
+					    p.key_base = (raw ^ sign_bit) & care;
 					    for (unsigned bit = 0; bit < cp_value_width; bit++)
-						  if (!(pattern.second & (UINT64_C(1) << bit)))
-							free_bits.push_back(bit);
-					    if (free_bits.size() > 16) {
-						  too_many = true;
+						  if (!(care & (UINT64_C(1) << bit)))
+							p.free_bits.push_back(bit);
+					    p.count = (unsigned __int128)1 << p.free_bits.size();
+					    p.prefix = 0;
+					    return p;
+				      };
+				      bool literal_ok = true;
+				      for (auto& range : bin.ranges) {
+					    if (range.first != range.second) {
+						  literal_ok = false;
 						  break;
 					    }
-					    uint64_t count = UINT64_C(1) << free_bits.size();
-					    for (uint64_t combination = 0; combination < count;
-						 combination++) {
-						  uint64_t value = pattern.first & value_mask;
-						  for (size_t free_idx = 0;
-						       free_idx < free_bits.size(); free_idx++)
-							if (combination & (UINT64_C(1) << free_idx))
-							      value |= UINT64_C(1) << free_bits[free_idx];
-						  if (seen.insert(value).second) {
-							expanded.push_back(std::make_pair(value, value));
-							if (expanded.size() > wildcard_fixed_bin_limit) {
-							      too_many = true;
-							      break;
+					    PENumber* num = dynamic_cast<PENumber*>(range.first);
+					    if (!num) {
+						  literal_ok = false;
+						  break;
+					    }
+					    const verinum& v = num->value();
+					    unsigned sw = v.len();
+					    if (sw == 0) {
+						  literal_ok = false;
+						  break;
+					    }
+					    bool ss = v.has_sign();
+					    unsigned W = cp_value_width;
+					    auto put_bit = [](uint64_t& r, uint64_t& c,
+							      unsigned bit, int val) {
+						  c |= UINT64_C(1) << bit;
+						  if (val) r |= UINT64_C(1) << bit;
+					    };
+					    auto put_vbit = [&](uint64_t& r, uint64_t& c,
+							      unsigned bit, verinum::V bitval) {
+						  if (bitval == verinum::V1) {
+							put_bit(r, c, bit, 1);
+						  } else if (bitval == verinum::V0) {
+							put_bit(r, c, bit, 0);
+						  }
+					    };
+					    auto push_cube = [&](uint64_t r, uint64_t c) {
+						  wpatterns.push_back(make_wc_pat(r, c));
+					    };
+					    bool exclude = false;
+					    if (!ss) {
+						  if (sw > W) {
+							for (unsigned bit = W; bit < sw; bit++)
+							      if (v.get(bit) == verinum::V1) {
+								exclude = true;
+								break;
+							      }
+						  }
+						  if (!exclude) {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++) {
+							      if (bit < sw)
+								put_vbit(r, c, bit, v.get(bit));
+							      else
+								put_bit(r, c, bit, 0);
+							}
+							push_cube(r, c);
+						  }
+					    } else if (sw > W) {
+						  bool high0 = false, high1 = false;
+						  for (unsigned bit = W; bit < sw; bit++) {
+							verinum::V hb = v.get(bit);
+							if (hb == verinum::V1) high1 = true;
+							else if (hb == verinum::V0) high0 = true;
+						  }
+						  verinum::V low_sign = v.get(W - 1);
+						  if (!cp_value_signed) {
+							if (high1 || low_sign == verinum::V1) {
+							      exclude = true;
+							}
+							if (!exclude) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == W - 1)
+									put_bit(r, c, bit, 0);
+								    else
+									put_vbit(r, c, bit, v.get(bit));
+							      }
+							      push_cube(r, c);
+							}
+						  } else {
+							int force_sign = -1;
+							if (high0 && high1) exclude = true;
+							else if (high0) {
+							      if (low_sign == verinum::V1) exclude = true;
+							      else if (low_sign != verinum::V0) force_sign = 0;
+							} else if (high1) {
+							      if (low_sign == verinum::V0) exclude = true;
+							      else if (low_sign != verinum::V1) force_sign = 1;
+							}
+							if (!exclude) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == W - 1 && force_sign >= 0)
+									put_bit(r, c, bit, force_sign);
+								    else
+									put_vbit(r, c, bit, v.get(bit));
+							      }
+							      push_cube(r, c);
 							}
 						  }
+					    } else {
+						  verinum::V mb = v.get(sw - 1);
+						  bool mb_fixed = (mb == verinum::V0
+								  || mb == verinum::V1);
+						  if (!cp_value_signed) {
+							if (mb == verinum::V1) {
+							      exclude = true;
+							} else {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit < sw) {
+									if (bit == sw - 1)
+									      put_bit(r, c, bit, 0);
+									else
+									      put_vbit(r, c, bit, v.get(bit));
+								    } else {
+									put_bit(r, c, bit, 0);
+								    }
+							      }
+							      push_cube(r, c);
+							}
+						  } else if (mb_fixed) {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++) {
+							      if (bit < sw)
+								put_vbit(r, c, bit, v.get(bit));
+							      else
+								put_bit(r, c, bit, mb == verinum::V1);
+							}
+							push_cube(r, c);
+						  } else if (sw < W) {
+							// A free source sign bit is replicated into
+							// the extension: split so the negative cube
+							// precedes the nonnegative cube.
+							for (int signval = 1; signval >= 0; signval--) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == sw - 1)
+									put_bit(r, c, bit, signval);
+								    else if (bit < sw)
+									put_vbit(r, c, bit, v.get(bit));
+								    else
+									put_bit(r, c, bit, signval);
+							      }
+							      push_cube(r, c);
+							}
+						  } else {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++)
+							      put_vbit(r, c, bit, v.get(bit));
+							push_cube(r, c);
+						  }
 					    }
-					    if (too_many) break;
 				      }
-				      if (too_many) {
+				      if (!literal_ok) {
+					    cerr << "sorry: wildcard bin '" << bin.name
+						 << "' needs literal patterns; the bin "
+						 << "is dropped." << endl;
+					    continue;
+				      }
+				      // Validate the array size as a defined positive integral
+				      // constant before converting it to an unsigned count.
+				      NetExpr* se = elab_and_eval(des, class_scope_,
+								  bin.array_size, -1,
+								  false, false);
+				      NetEConst* sc = dynamic_cast<NetEConst*>(se);
+				      bool size_defined = sc && sc->value().is_defined();
+				      bool size_zero = size_defined && sc->value().is_zero();
+				      bool size_negative = size_defined
+							  && sc->value().is_negative();
+				      uint64_t requested_bins = size_defined
+							  ? sc->value().as_ulong64() : 0;
+				      delete se;
+				      if (size_zero) {
+					    cerr << pclass->get_fileline()
+						 << ": error: fixed covergroup bin array size shall be a positive integral expression (IEEE 1800 19.5.1)."
+						 << endl;
+					    des->errors += 1;
+					    continue;
+				      }
+				      if (!size_defined || size_negative) {
+					    cerr << pclass->get_fileline()
+						 << ": error: fixed covergroup bin array size shall be a defined positive integral expression (IEEE 1800 19.5.1)."
+						 << endl;
+					    des->errors += 1;
+					    continue;
+				      }
+				      if (wpatterns.empty()) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      // Filter-first: apply the `with` predicate before
+				      // partition, preserving occurrence order.
+				      if (bin.with_expr && !cg_distribute_first) {
+					    static const uint64_t filter_limit = 1000000;
+					    std::vector<wc_pat_t> kept;
+					    uint64_t kept_count = 0;
+					    bool filter_bad = false;
+					    for (auto& p : wpatterns) {
+						  if (p.free_bits.size() > 20
+						      || p.count > (unsigned __int128)filter_limit) {
+							filter_bad = true;
+							break;
+						  }
+						  for (unsigned __int128 ord = 0;
+						       ord < p.count; ord++) {
+							uint64_t key = p.key_base;
+							for (size_t fi = 0;
+							     fi < p.free_bits.size(); fi++)
+							      if ((ord >> fi) & 1)
+								key |= UINT64_C(1)
+								    << p.free_bits[fi];
+							uint64_t raw = (key ^ p.sign_bit)
+								    & fullmask;
+							int64_t res = 0;
+							int rc = cov_with_eval_(bin.with_expr,
+								cov_with_item_value_(raw,
+								      cp_value_width, cp_value_signed),
+								res);
+							if (rc < 0) {
+							      filter_bad = true;
+							      break;
+							}
+							if (res != 0) {
+							      wc_pat_t q;
+							      q.sign_bit = sign_bit;
+							      q.fullmask = fullmask;
+							      q.key_base = raw ^ sign_bit;
+							      q.count = 1;
+							      q.prefix = 0;
+							      kept.push_back(q);
+							      if (++kept_count > filter_limit) {
+								filter_bad = true;
+								break;
+							      }
+							}
+						  }
+						  if (filter_bad) break;
+					    }
+					    if (filter_bad) {
+						  cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						       << bin.name << "' 'with' filter cannot be represented (too many values or unsupported expression); the bin array is dropped."
+						       << endl;
+						  des->errors += 1;
+						  if (base_kind == 0) has_value_bins = true;
+						  continue;
+					    }
+					    wpatterns.swap(kept);
+				      }
+				      unsigned __int128 total = 0;
+				      for (auto& p : wpatterns) {
+					    p.prefix = total;
+					    total += p.count;
+				      }
+				      if (total == 0) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      uint64_t nbins = requested_bins;
+				      if (total < (unsigned __int128)nbins)
+					    nbins = (uint64_t)total;
+				      if (nbins == 0) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      if (nbins > wildcard_fixed_bin_limit) {
 					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
 						 << bin.name << "' needs more than "
 						 << wildcard_fixed_bin_limit
@@ -62608,7 +62867,196 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    des->errors += 1;
 					    continue;
 				      }
-				      rr = std::move(expanded);
+				      unsigned __int128 per_bin = total / nbins;
+				      if (per_bin == 0) per_bin = 1;
+				      std::vector<std::pair<uint64_t,uint64_t>> carve_merged;
+				      if (!carve_ranges.empty()) {
+					    std::vector<std::pair<uint64_t,uint64_t>> sorted = carve_ranges;
+					    std::sort(sorted.begin(), sorted.end());
+					    for (auto& r : sorted) {
+						  if (r.first > r.second) continue;
+						  if (!carve_merged.empty()
+						      && (carve_merged.back().second == UINT64_MAX
+							  || r.first <= carve_merged.back().second + 1))
+							carve_merged.back().second = std::max(
+							      carve_merged.back().second, r.second);
+						  else
+							carve_merged.push_back(r);
+					    }
+				      }
+				      auto carve_wc = [&](const std::vector<std::pair<uint64_t,uint64_t>>& in) {
+					    std::vector<std::pair<uint64_t,uint64_t>> out;
+					    std::function<void(uint64_t,uint64_t)> carve_one;
+					    carve_one = [&](uint64_t val, uint64_t care) {
+						  uint64_t cval = val & care & fullmask;
+						  uint64_t cmax = cval | (fullmask & ~care);
+						  bool overlap = false, covered = false;
+						  for (auto& r : carve_merged) {
+							if (r.second < cval || r.first > cmax)
+							      continue;
+							overlap = true;
+							if (r.first <= cval && cmax <= r.second) {
+							      covered = true;
+							      break;
+							}
+						  }
+						  if (!overlap) {
+							out.push_back(std::make_pair(cval, care));
+							return;
+						  }
+						  if (covered) return;
+						  unsigned bit = cp_value_width;
+						  while (bit > 0) {
+							--bit;
+							if (!(care & (UINT64_C(1) << bit)))
+							      break;
+						  }
+						  if (care & (UINT64_C(1) << bit)) return;
+						  uint64_t bm = UINT64_C(1) << bit;
+						  carve_one(cval, care | bm);
+						  carve_one(cval | bm, care | bm);
+					};
+					    for (auto& bl : in)
+						  carve_one(bl.first, bl.second);
+					    return out;
+				      };
+				      bool distribute_filter = bin.with_expr
+							      && cg_distribute_first;
+				      bool filter_ok_all = true;
+				      for (uint64_t k = 0; k < nbins; k++) {
+					    unsigned __int128 cnt = k + 1 == nbins
+						  ? total - per_bin * (nbins - 1)
+						  : per_bin;
+					    unsigned __int128 lo = per_bin * k;
+					    unsigned __int128 hi = lo + cnt - 1;
+					    std::vector<std::pair<uint64_t,uint64_t>> raw_blocks;
+					    for (auto& p : wpatterns) {
+						  unsigned __int128 p_lo = p.prefix;
+						  unsigned __int128 p_hi = p.prefix + p.count - 1;
+						  if (p_hi < lo || p_lo > hi) continue;
+						  unsigned __int128 g_lo = std::max(lo, p_lo);
+						  unsigned __int128 g_hi = std::min(hi, p_hi);
+						  unsigned __int128 local_lo = g_lo - p.prefix;
+						  unsigned __int128 local_hi = g_hi - p.prefix;
+						  size_t fcount = p.free_bits.size();
+						  unsigned __int128 L = local_lo;
+						  while (L <= local_hi) {
+							unsigned t = 0;
+							while (t < fcount) {
+							      unsigned __int128 run = (unsigned __int128)1
+										  << (t + 1);
+							      if ((L & (run - 1)) != 0) break;
+							      if (L + run - 1 > local_hi) break;
+							      t++;
+							}
+							uint64_t fixed_key = p.key_base;
+							for (size_t fi = t; fi < fcount; fi++)
+							      if ((L >> fi) & 1)
+								fixed_key |= UINT64_C(1)
+								    << p.free_bits[fi];
+							uint64_t free_low_mask = 0;
+							for (size_t fi = 0; fi < t; fi++)
+							      free_low_mask |= UINT64_C(1)
+								  << p.free_bits[fi];
+							uint64_t block_care = p.fullmask & ~free_low_mask;
+							uint64_t block_val = (fixed_key ^ p.sign_bit)
+									    & block_care;
+							raw_blocks.push_back(std::make_pair(block_val, block_care));
+							L += (unsigned __int128)1 << t;
+						  }
+					    }
+					    std::vector<std::pair<uint64_t,uint64_t>> blocks;
+					    if (!carve_merged.empty())
+						  blocks = carve_wc(raw_blocks);
+					    else
+						  blocks = std::move(raw_blocks);
+					    if (blocks.empty()) continue;
+					    if (distribute_filter) {
+						  std::vector<std::pair<uint64_t,uint64_t>> filtered;
+						  std::set<uint64_t> seen;
+						  bool filter_bad = false;
+						  uint64_t enum_total = 0;
+						  static const uint64_t filter_limit = 1000000;
+						  for (auto& bl : blocks) {
+							uint64_t bval = bl.first & bl.second & fullmask;
+							uint64_t bcare = bl.second & fullmask;
+							std::vector<unsigned> fbits;
+							for (unsigned bit = 0; bit < cp_value_width; bit++)
+							      if (!(bcare & (UINT64_C(1) << bit)))
+								fbits.push_back(bit);
+							if (fbits.size() > 20) {
+							      filter_bad = true;
+							      break;
+							}
+							uint64_t count2 = UINT64_C(1) << fbits.size();
+							if (count2 > filter_limit - enum_total) {
+							      filter_bad = true;
+							      break;
+							}
+							enum_total += count2;
+							for (uint64_t comb = 0; comb < count2; comb++) {
+							      uint64_t raw = bval;
+							      for (size_t fi = 0; fi < fbits.size(); fi++)
+								if ((comb >> fi) & 1)
+								      raw |= UINT64_C(1) << fbits[fi];
+							      raw &= fullmask;
+							      int64_t res = 0;
+							      int rc = cov_with_eval_(bin.with_expr,
+								    cov_with_item_value_(raw,
+								      cp_value_width, cp_value_signed),
+								    res);
+							      if (rc < 0) {
+								filter_bad = true;
+								break;
+							      }
+							      if (res != 0 && seen.insert(raw).second)
+								filtered.push_back(std::make_pair(raw, fullmask));
+							}
+							if (filter_bad) break;
+						  }
+						  if (filter_bad) {
+							cerr << "sorry: fixed-size wildcard covergroup bin array '"
+							     << bin.name << "' 'with' filter cannot be represented (too many values or unsupported expression); the bin array is dropped."
+							     << endl;
+							des->errors += 1;
+							filter_ok_all = false;
+							break;
+						  }
+						  blocks = std::move(filtered);
+						  if (blocks.empty()) continue;
+					    }
+					    std::string bn = bstem + "_" + std::to_string(k);
+					    if (base_kind == 1) {
+						  unsigned tuple = 0;
+						  for (auto& bl : blocks)
+							cg_class->add_covgrp_bin(cp_idx,
+							      netclass_t::COVGRP_NO_PROP,
+							      bl.first, bl.second, kindval,
+							      tuple++, cp_idx, 0, 1, 1, 0, 1,
+							      netclass_t::COVGRP_NO_FAMILY, 0,
+							      bin_guard);
+						  continue;
+					    }
+					    unsigned source_prop = add_value_prop(bn, blocks,
+									  kindval, bin_guard);
+					    if (base_kind == 0) {
+						  xbin_desc_t d;
+						  d.name = lex_strings.make(
+							(std::string(bin.name.str()) + "["
+							 + std::to_string(k) + "]").c_str());
+						  d.ranges = std::move(blocks);
+						  d.wildcard = true;
+						  d.source_prop = (int)source_prop;
+						  d.guard_idx = bin_guard;
+						  vbins.push_back(std::move(d));
+					    }
+				      }
+				      if (!filter_ok_all) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      if (base_kind == 0) has_value_bins = true;
+				      continue;
 				}
 
 				if (base_kind == 1) { // ignore_bins: no counter
