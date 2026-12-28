@@ -31592,6 +31592,7 @@ struct event_leaf_dynamic_kind_t {
       bool vif = false;
       bool compound = false;
       bool size_observer = false;
+      bool select_freeze = false;
 };
 
 struct prepared_event_leaf_t {
@@ -31805,6 +31806,82 @@ static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
       }
 }
 
+/* Hoist a dynamic event-select index into an automatic local once before
+ * a guarded wait loop. Re-arming the loop then replays the same frozen
+ * index value instead of re-reading a selector that changed after a
+ * rejected occurrence (IEEE 1800-2017/2023 14.15). */
+static void hoist_event_select_indices_(NetScope*scope, NetExpr*expr,
+					std::vector<NetAssign*>&pre)
+{
+      if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
+	    if (sel->sub_expr())
+		  hoist_event_select_indices_(
+			scope, const_cast<NetExpr*>(sel->sub_expr()), pre);
+	    const NetExpr*index = sel->select();
+	    if (index && !dynamic_cast<const NetEConst*>(index)
+		&& !dynamic_cast<const NetESignal*>(index)) {
+		  unsigned width = index->expr_width();
+		  if (width < 1)
+			width = 1;
+		  ivl_variable_type_t base = index->expr_type();
+		  if (base != IVL_VT_BOOL && base != IVL_VT_LOGIC)
+			base = IVL_VT_LOGIC;
+		  netvector_t*type = new netvector_t(base, width - 1, 0,
+						     index->has_sign());
+		  NetNet*temp = new NetNet(scope, scope->local_symbol(),
+					   NetNet::REG, type);
+		  temp->local_flag(true);
+		  if (scope->is_auto())
+			temp->lifetime_override(IVL_VLT_AUTOMATIC);
+		  NetAssign*assign = new NetAssign(
+			new NetAssign_(temp), index->dup_expr());
+		  assign->set_line(*sel);
+		  pre.push_back(assign);
+		  NetESignal*replacement = new NetESignal(temp);
+		  replacement->set_line(*sel);
+		  sel->set_select(replacement);
+	    }
+	    return;
+      }
+      if (NetEBinary*bin = dynamic_cast<NetEBinary*>(expr)) {
+	    hoist_event_select_indices_(
+		  scope, const_cast<NetExpr*>(bin->left()), pre);
+	    hoist_event_select_indices_(
+		  scope, const_cast<NetExpr*>(bin->right()), pre);
+	    return;
+      }
+      if (NetEConcat*cat = dynamic_cast<NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  hoist_event_select_indices_(
+			scope, const_cast<NetExpr*>(cat->parm(cur)), pre);
+      }
+}
+
+/* A clocking-block input with a dynamic select keeps its parsed
+ * identifier until the normal single-event elaborator, but a mixed event
+ * list must still classify it as a frozen-selector waiter. */
+static bool pform_ident_has_dynamic_select_(const PEIdent*id)
+{
+      if (!id)
+	    return false;
+      for (const name_component_t&comp : id->path().name) {
+	    for (const index_component_t&sel : comp.index) {
+		  if (sel.sel == index_component_t::SEL_NONE)
+			continue;
+		  const PExpr*parts[2] = {sel.msb, sel.lsb};
+		  for (const PExpr*part : parts) {
+			if (!part)
+			      continue;
+			if (!dynamic_cast<const PENumber*>(part)
+			    && !dynamic_cast<const PEUnbounded*>(part)
+			    && !dynamic_cast<const PEString*>(part))
+			      return true;
+		  }
+	    }
+      }
+      return false;
+}
+
 /* Retain each elaborated leaf for the shared or independent wait path. */
 static void prepare_event_leaf_(Design*des, NetScope*scope,
 			const LineInfo&loc, const PEEvent*event,
@@ -31814,6 +31891,8 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
 	    return;
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr())) {
+	    if (pform_ident_has_dynamic_select_(id))
+		  res.kind.select_freeze = true;
 	    if (event->type() == PEEvent::ANYEDGE && !event->condition()) {
 		    /* A modport-qualified clocking-block event (vif.mp.cb)
 		     * reaches prepare_event_leaf_ for intra-assignment
@@ -31967,6 +32046,7 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
       res.kind.compound =
 	    (res.kind.object && !is_direct_class_property_event_expr_(expr))
 	 || (res.kind.vif && !direct_vif);
+      res.kind.select_freeze = event_expr_freeze_edge_observer_(expr);
 }
 
 /* A shared NetEvWait remains the compact, established representation for
@@ -32007,7 +32087,7 @@ static bool prepare_event_list_(Design*des, NetScope*scope,
 	    has_vif = has_vif || kind.vif;
 	    has_non_vif = has_non_vif || !kind.vif || kind.object;
 	    has_compound_dynamic = has_compound_dynamic || kind.compound
-		|| kind.size_observer;
+		|| kind.size_observer || kind.select_freeze;
       }
       return events.size() > 1
 	  && (has_class_event || has_compound_dynamic
@@ -32070,7 +32150,8 @@ static unique_ptr<NetExpr> prepare_class_property_event_list_concat_(
 	    const NetExpr*expr = prepared[idx].expr.get();
 	    if (!event || event->type() != PEEvent::ANYEDGE || event->condition()
 		|| !prepared[idx].elaborated || prepared[idx].preserve_pform
-		|| prepared[idx].named_event || !expr
+		|| prepared[idx].named_event || prepared[idx].kind.select_freeze
+		|| !expr
 		|| (expr->expr_type() != IVL_VT_BOOL
 		    && expr->expr_type() != IVL_VT_LOGIC)
 		|| expr->expr_width() == 0
@@ -32126,14 +32207,37 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
 	      /* Reuse the complete ordinary event elaborator, but hide the guard
 	       * from this temporary leaf so it cannot recurse back here. PEEvent
 	       * and PEventStatement do not own their pform expression pointers. */
-	    PEEvent raw_event(event->type(), event->expr());
-	    raw_event.set_line(*event);
-	    PEventStatement raw_wait(&raw_event);
+	    unique_ptr<PEEvent>raw_event(
+		new PEEvent(event->type(), event->expr()));
+	    raw_event->set_line(*event);
+	    unique_ptr<PECachedEventExpr>cached_expr;
+	    std::vector<NetAssign*>pre_assigns;
+	    prepared_event_leaf_t leaf;
+	    prepare_event_leaf_(des, scope, *event, raw_event.get(), leaf);
+	    if (leaf.kind.select_freeze && leaf.elaborated
+		&& !leaf.preserve_pform && leaf.expr) {
+		  hoist_event_select_indices_(scope, leaf.expr.get(), pre_assigns);
+		  cached_expr.reset(new PECachedEventExpr(
+			event->expr(), std::move(leaf.expr)));
+		  raw_event.reset(new PEEvent(
+			event->type(), cached_expr.get()));
+		  raw_event->set_line(*event);
+	    }
+	    PEventStatement raw_wait(raw_event.get());
 	    raw_wait.set_line(*this);
 	    NetProc*wait = raw_wait.elaborate(des, scope, false, event_owner);
 	    if (!wait) {
+		  for (NetAssign*item : pre_assigns) delete item;
 		  for (NetProc*item : waiters) delete item;
 		  return nullptr;
+	    }
+	    if (!pre_assigns.empty()) {
+		  NetBlock*pre_block = new NetBlock(NetBlock::SEQU, nullptr);
+		  pre_block->set_line(*event);
+		  for (NetAssign*item : pre_assigns)
+			pre_block->append(item);
+		  pre_block->append(wait);
+		  wait = pre_block;
 	    }
 
 	    if (PExpr*guard = event->condition()) {

@@ -8027,3 +8027,5 @@ issue3929_integral_state_control_2017 normal,-g2017,-s,test ivltests gold=issue3
 issue3929_integral_state_control_2023 normal,-g2023,-s,test ivltests gold=issue3929_integral_state_control.gold
 issue3822_early_interface_width_2017 normal,-g2017,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold
 issue3822_early_interface_width_2023 normal,-g2023,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold
+issue4240_mixed_event_select_2017 normal,-g2017,-s,issue4240_mixed_event_select ivltests gold=issue4240_mixed_event_select.gold
+issue4240_mixed_event_select_2023 normal,-g2023,-s,issue4240_mixed_event_select ivltests gold=issue4240_mixed_event_select.gold

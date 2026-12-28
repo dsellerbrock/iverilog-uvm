@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4240_mixed_event_select_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4240_mixed_event_select"
+}
