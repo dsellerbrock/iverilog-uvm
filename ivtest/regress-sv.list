@@ -8059,6 +8059,8 @@ issue4243_sparse_cross_wide_2017 normal,-g2017,-s,issue4243_sparse_cross_wide iv
 issue4243_sparse_cross_wide_2023 normal,-g2023,-s,issue4243_sparse_cross_wide ivltests gold=issue4243_sparse_cross_wide.gold
 issue4245_sparse_cross_fixed_2017 normal,-g2017,-s,issue4245_sparse_cross_fixed ivltests gold=issue4245_sparse_cross_fixed.gold
 issue4245_sparse_cross_fixed_2023 normal,-g2023,-s,issue4245_sparse_cross_fixed ivltests gold=issue4245_sparse_cross_fixed.gold
+issue4246_sparse_cross_set_2017 normal,-g2017,-s,issue4246_sparse_cross_set ivltests gold=issue4246_sparse_cross_set.gold
+issue4246_sparse_cross_set_2023 normal,-g2023,-s,issue4246_sparse_cross_set ivltests gold=issue4246_sparse_cross_set.gold
 issue4033_unique_real_state_2017_fail CE,-g2017,-s,issue4033_unique_real_state_2017_fail ivltests gold=issue4033_unique_real_state_2017_fail.gold
 issue4033_unique_real_state_2023 normal,-g2023,-s,issue4033_unique_real_state ivltests gold=issue4033_unique_real_state.gold
 issue4034_active_real_unique_2023 normal,-g2023,-s,issue4034_active_real_unique ivltests gold=issue4034_active_real_unique_2023.gold
