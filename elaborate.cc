@@ -56208,7 +56208,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 		      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
 		      if (dyn && !(dq && dq->assoc_compat())) {
 			    ivl_type_t etype = dyn->element_type();
-			    unsigned ewid = etype && etype->packed()
+			    bool real_leaf = etype == &netreal_t::type_real;
+			    if (real_leaf && generation_flag < GN_VER2023) {
+			      cerr << uq->get_fileline() << ": error: unique constraint "
+				   << "members must be integral in IEEE 1800-2017 (18.5.5)."
+				   << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    unsigned ewid = real_leaf ? 64
+				  : etype && etype->packed()
 				  ? etype->packed_width() : 0;
 			    ivl_variable_type_t ebase = etype
 				  ? etype->base_type() : IVL_VT_NO_TYPE;
@@ -56216,7 +56226,24 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				&& (ebase == IVL_VT_BOOL || ebase == IVL_VT_LOGIC);
 			    bool is_rand = cls->get_prop_qual((size_t)pidx).test_rand();
 			    bool sole_rand = uq->items().size() == 1 && is_rand;
-			    if (!integral_leaf) {
+			    if (real_leaf) {
+			      /* IEEE 1800-2023 18.5.4 admits real state leaves in a
+			       * uniqueness group. The runtime expands the live
+			       * elements and compares them as binary64 values;
+			       * active real containers keep a named diagnostic
+			       * until their sampling support lands. */
+			      if (is_rand) {
+				cerr << uq->get_fileline() << ": sorry: unique over "
+				     << "dynamic array or queue '" << pname
+				     << "' needs it to be the only operand, a rand "
+				     << "property of integral elements." << endl;
+				if (constraint_ir_design_ctx_)
+				      constraint_ir_design_ctx_->errors += 1;
+				return "";
+			      }
+			      atoms.push_back("rq:" + to_string(pidx) + ":64");
+			      expanded = true;
+			    } else if (!integral_leaf) {
 			      cerr << uq->get_fileline() << ": sorry: unique over "
 				   << "dynamic array or queue '" << pname
 				   << "' needs it to be the only operand, a rand "
@@ -56224,8 +56251,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      if (constraint_ir_design_ctx_)
 				constraint_ir_design_ctx_->errors += 1;
 			      return "";
-			    }
-			    if (sole_rand) {
+			    } else if (sole_rand) {
 			      /* `unique {q}' over a rand container: the element
 			       * count is solved first, so emit the pairwise
 			       * template the runtime expands once the size is
@@ -56236,16 +56262,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      return "(dynforeach " + hdr + " (dynforeach " + hdr
 				+ "@M (impl (lt L M) (ne (delem " + hdr
 				+ " L) (delem " + hdr + " M)))))";
+			    } else {
+			      /* Mixed group with a directly named integral container
+			       * (IEEE 1800-2017 18.5.5): emit one typed operand the runtime
+			       * expands into the container's live or active elements, so
+			       * every pair of leaves -- within a container and across
+			       * operands -- participates in the same uniqueness group. */
+			      atoms.push_back("dq:" + to_string(pidx) + ":"
+					      + to_string(ewid)
+					      + (etype->get_signed() ? ":s" : ""));
+			      expanded = true;
 			    }
-			    /* Mixed group with a directly named integral container
-			     * (IEEE 1800-2017 18.5.5): emit one typed operand the runtime
-			     * expands into the container's live or active elements, so
-			     * every pair of leaves -- within a container and across
-			     * operands -- participates in the same uniqueness group. */
-			    atoms.push_back("dq:" + to_string(pidx) + ":"
-					    + to_string(ewid)
-					    + (etype->get_signed() ? ":s" : ""));
-			    expanded = true;
 		      }
 			}
 			if (pidx >= 0
@@ -56303,7 +56330,8 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	      // leaves participate, so empty containers stay vacuous.
 	    bool dynamic_operand = false;
 	    for (const string&atom : atoms)
-		  if (atom.compare(0, 3, "dq:") == 0)
+		  if (atom.compare(0, 3, "dq:") == 0
+		      || atom.compare(0, 3, "rq:") == 0)
 			dynamic_operand = true;
 	    if (!dynamic_operand && atoms.size() < 2)
 		  return "(ne c:0 c:1)";

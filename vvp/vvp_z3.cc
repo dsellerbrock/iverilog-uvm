@@ -3957,6 +3957,7 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
             struct unique_dyn_operand_t {
                   string text;
                   bool container = false;
+                  bool real_values = false;
                   unsigned pidx = 0, width = 0;
                   bool sflag = false;
             };
@@ -3972,13 +3973,18 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
                         operand.text = par.read_token();
                   }
                   if (operand.text.empty()) break;
-                  if (operand.text.compare(0, 3, "dq:") == 0) {
+                  if (operand.text.compare(0, 3, "dq:") == 0
+                      || operand.text.compare(0, 3, "rq:") == 0) {
                         operand.container = true;
+                        operand.real_values =
+                              operand.text.compare(0, 3, "rq:") == 0;
                         parse_pws_header(operand.text.substr(3), operand.pidx,
                                          operand.width, operand.sflag);
-                        if (operand.width == 0 || operand.width > 64) {
-                              b.state_errors.push_back(
-                                    "malformed unique dynamic-container operand");
+                        if ((operand.real_values && operand.width != 64)
+                            || operand.width == 0 || operand.width > 64) {
+                              b.state_errors.push_back(operand.real_values
+                                    ? "malformed real unique dynamic-container operand"
+                                    : "malformed unique dynamic-container operand");
                               return b.mk_true();
                         }
                         operand.pidx = b.property_index(operand.pidx);
@@ -3993,10 +3999,17 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
             }
             par.expect(')');
             bool any_active = false;
-            for (const auto&operand : operands)
-                  if (operand.container
-                      && rand_active_(b, b.prop_active, operand.pidx))
-                        any_active = true;
+            for (const auto&operand : operands) {
+                  if (!operand.container
+                      || !rand_active_(b, b.prop_active, operand.pidx))
+                        continue;
+                  if (operand.real_values) {
+                        b.state_errors.push_back(
+                              "active real dynamic array or queue elements are not supported in unique constraint");
+                        return b.mk_true();
+                  }
+                  any_active = true;
+            }
             if (any_active && (!b.dyn_sizes || b.row_pass)) {
                   if (!b.dyn_sizes && !b.row_pass) {
                         for (const auto&operand : operands) {
@@ -4037,6 +4050,45 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
                   unsigned pidx = operand.pidx;
                   vvp_cobject*owner = b.object(pidx);
                   unsigned local = b.local_index(pidx);
+                  if (operand.real_values) {
+                        const class_type*type = owner ? owner->get_defn() : nullptr;
+                        unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
+                        const string base = type && pid < type->property_count()
+                              ? type->property_base_type(pid) : string();
+                        bool real_container = base.compare(0, 2, "Dr") == 0
+                              || base.compare(0, 2, "Qr") == 0;
+                        if (!owner || !type || pid >= type->property_count()
+                            || !type->property_dimensions(pid).empty()
+                            || !real_container) {
+                              b.state_errors.push_back(
+                                    "invalid real dynamic array or queue property in unique constraint");
+                              return b.mk_true();
+                        }
+                        if (rand_active_(b, b.prop_active, pidx)) {
+                              b.state_errors.push_back(
+                                    "active real dynamic array or queue elements are not supported in unique constraint");
+                              return b.mk_true();
+                        }
+                        vvp_object_t collection;
+                        owner->get_object(pid, collection, 0);
+                        vvp_darray*da = collection.peek<vvp_darray>();
+                        uint64_t count = da ? da->get_size() : 0;
+                        for (uint64_t elem = 0; elem < count; ++elem) {
+                              if (elem > UINT_MAX) {
+                                    b.state_errors.push_back(
+                                          "real dynamic array or queue size exceeds supported unique leaf index");
+                                    return b.mk_true();
+                              }
+                              if (b.collect_refs_only) {
+                                    leaves.push_back(b.tag_real_constant(0.0));
+                                    continue;
+                              }
+                              double value = 0.0;
+                              da->get_word((unsigned)elem, value);
+                              leaves.push_back(b.tag_real_constant(value));
+                        }
+                        continue;
+                  }
                   bool active = rand_active_(b, b.prop_active, pidx);
                   uint64_t count = 0;
                   if (active && b.dyn_sizes) {
@@ -4091,6 +4143,32 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
             // Fewer than two expanded leaves is vacuously unique.
             if (leaves.size() < 2)
                   return b.mk_true();
+            bool any_real = false, all_real = true;
+            for (const Z3_ast&leaf : leaves) {
+                  if (b.is_real(leaf)) any_real = true;
+                  else all_real = false;
+            }
+            if (any_real) {
+                  if (!all_real) {
+                        b.state_errors.push_back(
+                              "unique group mixes real and integral leaves");
+                        return b.mk_true();
+                  }
+                  Z3_ast distinct = b.mk_true();
+                  for (size_t i = 0; i < leaves.size(); ++i) {
+                        for (size_t j = i + 1; j < leaves.size(); ++j) {
+                              Z3_ast lhs = z3_to_real_(b, leaves[i]);
+                              Z3_ast rhs = z3_to_real_(b, leaves[j]);
+                              Z3_ast term = Z3_mk_not(b.ctx,
+                                    Z3_mk_fpa_eq(b.ctx, lhs, rhs));
+                              b.real_unique_atoms.emplace(term,
+                                    make_pair(leaves[i], leaves[j]));
+                              Z3_ast both[2] = {distinct, term};
+                              distinct = Z3_mk_and(b.ctx, 2, both);
+                        }
+                  }
+                  return distinct;
+            }
             unsigned common = 0;
             for (size_t i = 0; i < leaves.size(); ++i)
                   if (b.sv_of(leaves[i]) > common) common = b.sv_of(leaves[i]);
