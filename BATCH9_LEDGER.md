@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **1 of 50 verified**.
+Progress: **2 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -9,6 +9,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | # | Issue | Commit | Title | Status |
 |---|-------|--------|-------|--------|
 | 1 | #4660 | c287c5a15 | Start `@sequence` attempts before the wait begins | verified; removed the wait-time `active` gate so the lowered sequence assertion runs from time zero and the private endpoint event wakes processes already waiting; updated `sv_sva_sequence_event` to expect the late wait at 35 and added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4660_sequence_event_wait` covering two late waiters and a repeated wait; baseline printed `late 45` and `again 65`; focused legacy 14/14 and JSON 16/16 pass including sequence-event neighbors `issue4379`, `issue4380`, `issue708`, and `sv_sva_sequence_event`; `ivl_target.h` unchanged; Fast Linux run `52203056404` job `161429091105` green on fix head `ed8a7e3f2` |
+| 2 | #4658 | df314411a | Apply delays to whole unpacked net array assignments | verified; propagated rise/fall/turn-off delays and sampled-delay handling to each generated array-element driver and used whole-value delay for multi-bit elements, matching scalar/vector continuous assignments; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4658_unpacked_array_delay` checking the array against an equivalent vector assignment; baseline failed at time 4 with `array 1 2 vector x`, fixed run prints `PASS`; focused legacy 11/11 and JSON 13/13 pass including `issue1514_nettype_array_delay`, `issue3498_array_delay`, `sv_net_decl_delay_vector`, `issue4354_computed_contassign_delay`, `issue3814_always_actions`, and `issue1309_delay_device`; `ivl_target.h` unchanged; Fast Linux run `52230783306` job `161517884400` green on fix head `df314411a` |
 
 ## Skipped
 
@@ -17,3 +18,4 @@ None yet.
 ## Fixes
 
 Fixes #4660
+Fixes #4658
