@@ -529,6 +529,13 @@ static std::map<object_mutation_key_t, std::set<vthread_t> >
 static std::map<vthread_t,
                 std::map<object_mutation_key_t, vvp_object_t> >
       thread_mutation_objects_;
+typedef vvp_object::mutation_callback_t mutation_callback_t;
+static std::map<object_mutation_key_t,
+                std::map<void*, mutation_callback_t> >
+      object_mutation_callbacks_;
+static std::map<void*,
+                std::map<object_mutation_key_t, vvp_object_t> >
+      callback_mutation_objects_;
 
 static bool remove_mutation_waiter_(vthread_t thread)
 {
@@ -696,6 +703,40 @@ bool vvp_object::cancel_mutation_waiter(vthread_t thread)
       return thread && remove_mutation_waiter_(thread);
 }
 
+void vvp_object::add_mutation_callback(void*owner,
+                                       mutation_callback_t callback,
+                                       unsigned property, unsigned word,
+                                       unsigned bit, bool active)
+{
+      if (!owner || !callback)
+            return;
+      object_mutation_key_t key = {this, property, word, bit, active};
+      object_mutation_callbacks_[key][owner] = callback;
+      callback_mutation_objects_[owner].insert(
+            std::make_pair(key, vvp_object_t(this)));
+}
+
+void vvp_object::cancel_mutation_callback(void*owner)
+{
+      std::map<void*, std::map<object_mutation_key_t, vvp_object_t> >::iterator
+            owner_it = callback_mutation_objects_.find(owner);
+      if (owner_it == callback_mutation_objects_.end())
+            return;
+      for (std::map<object_mutation_key_t, vvp_object_t>::const_iterator
+           item = owner_it->second.begin(); item != owner_it->second.end();
+           ++item) {
+            std::map<object_mutation_key_t,
+                     std::map<void*, mutation_callback_t> >::iterator
+                  cb_it = object_mutation_callbacks_.find(item->first);
+            if (cb_it == object_mutation_callbacks_.end())
+                  continue;
+            cb_it->second.erase(owner);
+            if (cb_it->second.empty())
+                  object_mutation_callbacks_.erase(cb_it);
+      }
+      callback_mutation_objects_.erase(owner_it);
+}
+
 /* Nets that observe every touch() of an object. A ref formal bound to a
    class property or unpacked-struct member (IEEE 1800-2023 13.5.2) has no
    net of its own to follow; its relay re-reads the bound member on each
@@ -766,26 +807,58 @@ void vvp_object::touch(unsigned property, unsigned word, unsigned bit)
                         waiters.insert(item->second.begin(), item->second.end());
             }
       }
-      if (waiters.empty())
-            return;
-
-      /* A single wait expression may observe several class objects. Whichever
-         object mutates first wakes the thread and atomically unregisters it
-         from every sibling object, preventing duplicate scheduling later. */
-      vvp_object_t keep_self(this);
-      for (std::set<vthread_t>::const_iterator cur = waiters.begin();
-           cur != waiters.end(); ++cur)
-            vthread_pin(*cur);
-      std::vector<vthread_t> ordered = vthread_in_wait_order(waiters);
-      for (std::vector<vthread_t>::const_iterator cur = ordered.begin();
-           cur != ordered.end(); ++cur) {
-            vthread_t thread = *cur;
-            remove_mutation_waiter_(thread);
-            vthread_schedule_mutation_waiter(thread);
+      std::map<void*, mutation_callback_t> callbacks;
+      if (property == UINT_MAX) {
+            const object_mutation_key_t first = {this, 0, 0, 0, false};
+            for (std::map<object_mutation_key_t,
+                          std::map<void*, mutation_callback_t> >::const_iterator
+                 item = object_mutation_callbacks_.lower_bound(first);
+                 item != object_mutation_callbacks_.end()
+                       && item->first.object == this; ++item)
+                  if (item->first.active)
+                        callbacks.insert(item->second.begin(), item->second.end());
+      } else {
+            const object_mutation_key_t keys[] = {
+                  {this, UINT_MAX, UINT_MAX, UINT_MAX, true},
+                  {this, property, UINT_MAX, UINT_MAX, true},
+                  {this, property, word, UINT_MAX, true},
+                  {this, property, word, bit, true}
+            };
+            for (unsigned idx = 0 ; idx < sizeof(keys)/sizeof(keys[0]);
+                 idx += 1) {
+                  std::map<object_mutation_key_t,
+                           std::map<void*, mutation_callback_t> >::const_iterator
+                        item = object_mutation_callbacks_.find(keys[idx]);
+                  if (item != object_mutation_callbacks_.end())
+                        callbacks.insert(item->second.begin(), item->second.end());
+            }
       }
-      for (std::set<vthread_t>::const_iterator cur = waiters.begin();
-           cur != waiters.end(); ++cur)
-            vthread_unpin(*cur);
+      std::vector<std::pair<void*, mutation_callback_t> > callback_list(
+            callbacks.begin(), callbacks.end());
+
+      if (!waiters.empty()) {
+            /* A single wait expression may observe several class objects. Whichever
+               object mutates first wakes the thread and atomically unregisters it
+               from every sibling object, preventing duplicate scheduling later. */
+            vvp_object_t keep_self(this);
+            for (std::set<vthread_t>::const_iterator cur = waiters.begin();
+                 cur != waiters.end(); ++cur)
+                  vthread_pin(*cur);
+            std::vector<vthread_t> ordered = vthread_in_wait_order(waiters);
+            for (std::vector<vthread_t>::const_iterator cur = ordered.begin();
+                 cur != ordered.end(); ++cur) {
+                  vthread_t thread = *cur;
+                  remove_mutation_waiter_(thread);
+                  vthread_schedule_mutation_waiter(thread);
+            }
+            for (std::set<vthread_t>::const_iterator cur = waiters.begin();
+                 cur != waiters.end(); ++cur)
+                  vthread_unpin(*cur);
+      }
+
+      for (std::vector<std::pair<void*, mutation_callback_t> >::const_iterator
+           item = callback_list.begin(); item != callback_list.end(); ++item)
+            item->second(item->first);
 }
 
 vvp_object::~vvp_object()

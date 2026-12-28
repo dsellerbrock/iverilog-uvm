@@ -43416,7 +43416,9 @@ static bool run_event_bridge_recipe_(event_bridge_s*bridge,
 }
 
 static bool run_evctl_recipe_state_(evctl_recipe_state_s*state,
-                                    vvp_vector4_t&result)
+                                    vvp_vector4_t&result,
+                                    std::vector<event_expr_path_s>*out_paths = 0,
+                                    std::vector<event_expr_vif_source_s>*out_vif_sources = 0)
 {
       event_expr_observer_s observer((vthread_t)0, (vvp_net_t*)0,
                                      state->recipe, vvp_edge_none);
@@ -43451,6 +43453,10 @@ static bool run_evctl_recipe_state_(evctl_recipe_state_s*state,
       if (complete) {
             result = eval->event_expr_result;
             state->frozen_vecs = observer.frozen_vecs;
+            if (out_paths)
+                  out_paths->swap(eval->event_expr_result_paths);
+            if (out_vif_sources)
+                  out_vif_sources->swap(eval->event_expr_result_vif_sources);
       }
 
       running_thread = saved_running;
@@ -43469,6 +43475,51 @@ static bool run_evctl_recipe_state_(evctl_recipe_state_s*state,
       if (!eval_reaped)
             vthread_reap(eval);
       return complete;
+}
+
+void vvp_evctl_recipe_mutation(void*token);
+
+class evctl_vif_source_fun : public vvp_net_fun_t {
+    public:
+      explicit evctl_vif_source_fun(evctl_recipe_state_s*state)
+      : state_(state) { }
+
+      static void* operator new(std::size_t size) { return ::operator new(size); }
+      static void operator delete(void*ptr) { ::operator delete(ptr); }
+
+      void recv_vec4(vvp_net_ptr_t, const vvp_vector4_t&, vvp_context_t) override
+      {
+            evctl_recipe_state_s*state = state_;
+            if (state)
+                  vvp_evctl_recipe_mutation(state);
+      }
+
+    private:
+      evctl_recipe_state_s*state_;
+};
+
+void vvp_evctl_recipe_cleanup(evctl_recipe_state_s*state)
+{
+      if (!state)
+            return;
+      vvp_object::cancel_mutation_callback(state);
+      for (std::vector<std::pair<vvp_net_t*,vvp_net_t*> >::const_iterator
+           item = state->vif_relays.begin();
+           item != state->vif_relays.end(); ++item) {
+            vvp_net_t*source = item->first;
+            vvp_net_t*relay = item->second;
+            if (!relay)
+                  continue;
+            vvp_net_ptr_t successor = relay->port[0];
+            if (source)
+                  source->unlink(vvp_net_ptr_t(relay, 0));
+            relay->port[0] = successor;
+            vvp_net_fun_t*fun = relay->fun;
+            relay->fun = 0;
+            schedule_generic(new event_expr_vif_relay_reap_s(relay, fun),
+                             0, false, false, true);
+      }
+      state->vif_relays.clear();
 }
 
 void vvp_evctl_prepare(evctl*cur)
@@ -43491,14 +43542,58 @@ void vvp_evctl_prepare(evctl*cur)
       thr->evctl_recipe_scope = 0;
       thr->evctl_recipe_edge = 0;
 
+      std::vector<event_expr_path_s> paths;
+      std::vector<event_expr_vif_source_s> vif_sources;
       vvp_vector4_t initial;
-      if (!run_evctl_recipe_state_(state, initial)) {
+      if (!run_evctl_recipe_state_(state, initial, &paths, &vif_sources)) {
             delete state;
             return;
       }
       state->last_value = initial;
       state->have_last = true;
+      state->owner = cur;
+      for (std::vector<event_expr_path_s>::const_iterator path
+           = paths.begin(); path != paths.end(); ++path) {
+            vvp_object*object = path->object.peek<vvp_object>();
+            if (object)
+                  object->add_mutation_callback(state,
+                        vvp_evctl_recipe_mutation, path->property,
+                        path->word, path->bit, path->active);
+      }
+      for (std::vector<event_expr_vif_source_s>::const_iterator source
+           = vif_sources.begin(); source != vif_sources.end(); ++source) {
+            bool duplicate = false;
+            for (std::vector<std::pair<vvp_net_t*,vvp_net_t*> >::const_iterator
+                 item = state->vif_relays.begin();
+                 item != state->vif_relays.end(); ++item)
+                  if (item->first == source->source) {
+                        duplicate = true;
+                        break;
+                  }
+            if (duplicate || !source->source)
+                  continue;
+            vvp_net_t*relay = new_event_expr_vif_relay_();
+            relay->fun = new evctl_vif_source_fun(state);
+            source->source->link(vvp_net_ptr_t(relay, 0));
+            state->vif_relays.push_back(
+                  std::make_pair(source->source, relay));
+      }
       cur->recipe_state = state;
+}
+
+void vvp_evctl_recipe_mutation(void*token)
+{
+      evctl_recipe_state_s*state = (evctl_recipe_state_s*)token;
+      if (!state || !state->owner)
+            return;
+      if (!vvp_evctl_recipe_fire(state))
+            return;
+      evctl*owner = state->owner;
+      if (owner->dec_and_run()) {
+            state->owner = 0;
+            owner->unlink_from_hooks();
+            delete owner;
+      }
 }
 
 bool vvp_evctl_recipe_fire(evctl_recipe_state_s*state)
