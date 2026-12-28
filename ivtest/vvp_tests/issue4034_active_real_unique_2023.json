@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4034_active_real_unique_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4034_active_real_unique"],
+  "gold": "issue4034_active_real_unique_2023"
+}

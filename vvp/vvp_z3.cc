@@ -1135,6 +1135,8 @@ struct Z3Builder {
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
       map<pair<unsigned,unsigned>, Z3_ast> real_elem_vars;
+      // Real container element keys in real_elem_vars (dynamic arrays/queues).
+      set<pair<unsigned,unsigned> > dynamic_real_elems;
       struct RealIntervalAtom {
 	    Z3_ast var;
 	    string relation;
@@ -2341,6 +2343,50 @@ static Z3_ast parse_size(Z3Builder& b, const string& tok,
 	    return Z3_mk_unsigned_int64(
 		  b.ctx, 0, Z3_mk_bv_sort(b.ctx, 32));
       return b.get_size_var(idx, dtype, leaf, selected);
+}
+
+static bool z3_real_container_type_(const string&base)
+{
+      return base.size() >= 2
+	    && (base[0] == 'D' || base[0] == 'Q')
+	    && (base[1] == 'r' || base[1] == 'f');
+}
+
+static bool cobj_real_elem_get_(vvp_cobject*cobj, unsigned pid,
+                                unsigned elem, double&value)
+{
+      value = 0.0;
+      if (!cobj) return false;
+      vvp_object_t collection;
+      cobj->get_object(pid, collection, 0);
+      if (vvp_queue_real*queue = collection.peek<vvp_queue_real>()) {
+	    if (elem >= queue->get_size()) return false;
+	    queue->get_word(elem, value);
+	    return true;
+      }
+      if (vvp_darray_real*array = collection.peek<vvp_darray_real>()) {
+	    if (elem >= array->get_size()) return false;
+	    array->get_word(elem, value);
+	    return true;
+      }
+      return false;
+}
+
+static Z3_ast z3_real_elem_var_(Z3Builder&b, unsigned idx, unsigned elem,
+                                bool dynamic)
+{
+      auto entry = b.real_elem_vars.emplace(make_pair(idx, elem), nullptr);
+      if (entry.second) {
+	    char name[48];
+	    snprintf(name, sizeof(name), "re%u_%u", idx, elem);
+	    entry.first->second = Z3_mk_const(b.ctx,
+		  Z3_mk_string_symbol(b.ctx, name), Z3_mk_bv_sort(b.ctx, 64));
+	    b.mark_real(entry.first->second);
+	    if (dynamic) b.dynamic_real_elems.insert(make_pair(idx, elem));
+      } else if (dynamic) {
+	    b.dynamic_real_elems.insert(make_pair(idx, elem));
+      }
+      return entry.first->second;
 }
 
 /* Read the current binary64 value of a fixed unpacked-array leaf. The key
@@ -4003,11 +4049,6 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
                   if (!operand.container
                       || !rand_active_(b, b.prop_active, operand.pidx))
                         continue;
-                  if (operand.real_values) {
-                        b.state_errors.push_back(
-                              "active real dynamic array or queue elements are not supported in unique constraint");
-                        return b.mk_true();
-                  }
                   any_active = true;
             }
             if (any_active && (!b.dyn_sizes || b.row_pass)) {
@@ -4055,8 +4096,7 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
                         unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
                         const string base = type && pid < type->property_count()
                               ? type->property_base_type(pid) : string();
-                        bool real_container = base.compare(0, 2, "Dr") == 0
-                              || base.compare(0, 2, "Qr") == 0;
+                        bool real_container = z3_real_container_type_(base);
                         if (!owner || !type || pid >= type->property_count()
                             || !type->property_dimensions(pid).empty()
                             || !real_container) {
@@ -4064,28 +4104,45 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
                                     "invalid real dynamic array or queue property in unique constraint");
                               return b.mk_true();
                         }
-                        if (rand_active_(b, b.prop_active, pidx)) {
-                              b.state_errors.push_back(
-                                    "active real dynamic array or queue elements are not supported in unique constraint");
-                              return b.mk_true();
+                        bool active = rand_active_(b, b.prop_active, pidx);
+                        uint64_t count = 0;
+                        if (active && b.dyn_sizes) {
+                              auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+                              count = found != b.dyn_sizes->end()
+                                    ? found->second
+                                    : cobj_darray_size(owner, local, 0);
+                        } else {
+                              count = cobj_darray_size(owner, local, 0);
                         }
-                        vvp_object_t collection;
-                        owner->get_object(pid, collection, 0);
-                        vvp_darray*da = collection.peek<vvp_darray>();
-                        uint64_t count = da ? da->get_size() : 0;
+                        if (active && b.collect_refs)
+                              b.collect_refs->insert(Z3Builder::VarRef(
+                                    Z3Builder::VarRef::SIZE, pidx, 0));
                         for (uint64_t elem = 0; elem < count; ++elem) {
                               if (elem > UINT_MAX) {
                                     b.state_errors.push_back(
                                           "real dynamic array or queue size exceeds supported unique leaf index");
                                     return b.mk_true();
                               }
+                              if (b.collect_refs)
+                                    b.collect_refs->insert(Z3Builder::VarRef(
+                                          Z3Builder::VarRef::ELEM, pidx,
+                                          (unsigned)elem));
                               if (b.collect_refs_only) {
                                     leaves.push_back(b.tag_real_constant(0.0));
                                     continue;
                               }
                               double value = 0.0;
-                              da->get_word((unsigned)elem, value);
-                              leaves.push_back(b.tag_real_constant(value));
+                              cobj_real_elem_get_(owner, pid, (unsigned)elem,
+                                                  value);
+                              bool elem_active = active
+                                    && rand_elem_active_(b, b.prop_active,
+                                                         pidx, (unsigned)elem);
+                              if (!elem_active) {
+                                    leaves.push_back(b.tag_real_constant(value));
+                                    continue;
+                              }
+                              leaves.push_back(z3_real_elem_var_(b, pidx,
+                                                              (unsigned)elem, true));
                         }
                         continue;
                   }
@@ -5635,34 +5692,41 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			      "invalid real dynamic array element width in constraint");
 			return b.tag_real_constant(0.0);
 		  }
-		  if (rand_active_(b, b.prop_active, pidx)) {
-			b.state_errors.push_back(
-			      "active real dynamic array or queue element is not supported in constraint");
-			return b.tag_real_constant(0.0);
-		  }
 		  if (b.collect_refs_only) return b.tag_real_constant(0.0);
 		  vvp_cobject*owner = b.object(pidx);
 		  const class_type*type = owner ? owner->get_defn() : nullptr;
 		  unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
 		  const string base = type && pid < type->property_count()
 			? type->property_base_type(pid) : string();
-		  bool real_container = base.compare(0, 2, "Dr") == 0
-			|| base.compare(0, 2, "Qr") == 0;
 		  if (!owner || !type || pid >= type->property_count()
 		      || !type->property_dimensions(pid).empty()
-		      || !real_container) {
+		      || !z3_real_container_type_(base)) {
 			b.state_errors.push_back(
 			      "invalid real dynamic array or queue state property in constraint");
 			return b.tag_real_constant(0.0);
+		  }
+		  bool prop_active = rand_active_(b, b.prop_active, pidx);
+		  if (!ok) {
+			b.state_errors.push_back("real dynamic array constraint "
+			      "element index is not constant after expansion");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (b.collect_refs)
+			b.collect_refs->insert(Z3Builder::VarRef(
+			      Z3Builder::VarRef::ELEM, pidx, (unsigned)idx64));
+		  if (prop_active && !b.dyn_sizes && b.graph
+		      && b.graph->size_active(pidx)) {
+			Z3_ast var = z3_real_elem_var_(b, pidx, (unsigned)idx64, true);
+			b.dynamic_elem_reads.push_back({var, b.constraint_guards});
+			return var;
 		  }
 		  vvp_object_t collection;
 		  owner->get_object(pid, collection, 0);
 		  vvp_darray*da = collection.peek<vvp_darray>();
 		  uint64_t count = da ? da->get_size() : 0;
-		  if (!ok) {
-			b.state_errors.push_back("real dynamic array constraint "
-			      "element index is not constant after expansion");
-			return b.tag_real_constant(0.0);
+		  if (prop_active && b.dyn_sizes) {
+			auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+			if (found != b.dyn_sizes->end()) count = found->second;
 		  }
 		  if (idx64 > UINT_MAX || idx64 >= count || !da) {
 			ostringstream msg;
@@ -5677,8 +5741,13 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			return absent;
 		  }
 		  double value = 0.0;
-		  da->get_word((unsigned)idx64, value);
-		  return b.tag_real_constant(value);
+		  cobj_real_elem_get_(owner, pid, (unsigned)idx64, value);
+		  bool elem_active = prop_active
+			&& rand_elem_active_(b, b.prop_active, pidx,
+					     (unsigned)idx64);
+		  if (!elem_active)
+			return b.tag_real_constant(value);
+		  return z3_real_elem_var_(b, pidx, (unsigned)idx64, true);
 	    }
 	    /* Element identities are represented by an unsigned leaf index.  Do
 	     * not truncate a wider constant into a different live element.  Keep
@@ -11200,6 +11269,7 @@ static bool z3_fixed_real_domains_(Z3Builder&b, Z3_optimize opt,
 		  if (entry.second) components.emplace_back();
 		  components[entry.first->second].push_back(var);
 	    } else if (domains.count(var) && b.is_real_elem(var)
+		&& !domains.at(var).has_points
 		&& (!domains.at(var).bounds.has_lower || !domains.at(var).bounds.has_upper)) {
 		  return false;
 	    }
@@ -15671,14 +15741,20 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 
       map<pair<unsigned,unsigned>, uint64_t> real_elem_samples;
       set<Z3_ast> sampled_real_vars;
-      if (!builder.real_elem_vars.empty() || !builder.real_unique_atoms.empty()) {
+      const bool defer_real_to_element_pass = !dyn_sizes
+	    && (!builder.size_vars.empty() || !builder.dyn_foreach.empty());
+      if ((!builder.real_elem_vars.empty() || !builder.real_unique_atoms.empty())
+	  && !defer_real_to_element_pass) {
 	    map<Z3_ast, z3_real_axis_t> domains;
 	    vector<vector<Z3_ast> > components;
 	    bool staged = !builder.dyn_foreach.empty() || builder.row_pass
 		  || (graph && any_of(graph->objects.begin(), graph->objects.end(),
 			[](const vvp_z3_object_s&owner) { return owner.staged_selection; }));
+	    const bool dynamic_real_element_pass = dyn_sizes && !builder.row_pass
+		  && !builder.dynamic_real_elems.empty();
 	    if (!z3_fixed_real_domains_(builder, opt, domains, components)
-		|| (staged && (!builder.real_elem_vars.empty() || !components.empty())))
+		|| (!dynamic_real_element_pass && staged
+		    && (!builder.real_elem_vars.empty() || !components.empty())))
 		  return fail_joint(builder.real_unique_atoms.empty()
 			? "active fixed real-array leaves require independent hard finite intervals"
 			: "fixed real uniqueness is coupled to an unsupported constraint or sampling mode");
@@ -19638,6 +19714,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 
 	    random_container_desc_t desc =
 		  random_container_desc_(sv.container_type);
+	    const class_type*size_type = builder.type(sv.idx);
+	    unsigned size_local = builder.local_index(sv.idx);
+	    const string size_base = size_type
+		  && size_local < size_type->property_count()
+		  ? size_type->property_base_type(size_local) : string();
+	    bool real_container = z3_real_container_type_(size_base);
+	    bool shortreal_container = real_container
+		  && ((size_base.size() >= 2 && size_base[1] == 'f')
+		      || (size_type && size_type->property_is_shortreal(size_local)));
 	    vvp_object_t old_obj;
 	    get_leaf_object_(builder.object(sv.idx), builder.local_index(sv.idx),
 				  sv.leaf, old_obj);
@@ -19652,7 +19737,12 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  return rand_nested_elem_active_(builder, prop_active,
 						     sv.idx, sv.leaf, adr);
 	    };
-	    vvp_darray*da = desc.elem_type == "Do"
+	    vvp_darray*da = real_container
+		  ? (desc.is_queue
+		     ? static_cast<vvp_darray*>(new vvp_queue_real(shortreal_container))
+		     : static_cast<vvp_darray*>(new vvp_darray_real(
+			   (size_t)new_size, shortreal_container)))
+		  : desc.elem_type == "Do"
 		  ? (desc.is_queue
 		     ? static_cast<vvp_darray*>(new vvp_queue_object)
 		     : static_cast<vvp_darray*>(new vvp_darray_object((size_t)new_size)))
@@ -19664,7 +19754,37 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	    // elements are re-solved under the same domain below.
 	    const vector<vvp_vector4_t>&enum_domain =
 		  builder.type(sv.idx)->property_enum_values(builder.local_index(sv.idx));
-	    if (desc.is_queue) {
+	    if (real_container) {
+		  auto random_real = [&]() -> double {
+			z3_rng_stream_t&rng = property_rng(sv.idx);
+			if (shortreal_container)
+			      return (double)((int32_t)rng.next()) * 0.25;
+			uint64_t raw = ((uint64_t)rng.next() << 32) | rng.next();
+			uint64_t bits = (raw & UINT64_C(0x8000000000000000))
+			      | ((uint64_t)((raw >> 52) % 2046 + 1) << 52)
+			      | (raw & UINT64_C(0x000fffffffffffff));
+			double value = 0.0;
+			memcpy(&value, &bits, sizeof value);
+			return value;
+		  };
+		  for (uint64_t adr = 0 ; adr < new_size ; adr += 1) {
+			double nv = 0.0;
+			bool active = element_active((unsigned)adr);
+			if (old_array && adr < old_array->get_size() && !active)
+			      old_array->get_word((unsigned)adr, nv);
+			else
+			      nv = random_real();
+			if (desc.is_queue) {
+			      vvp_queue_real*queue = dynamic_cast<vvp_queue_real*>(da);
+			      if (queue)
+				    queue->set_word_max((unsigned)adr, nv,
+						       desc.max_size);
+			} else if (vvp_darray_real*array =
+				     dynamic_cast<vvp_darray_real*>(da)) {
+			      array->set_word((unsigned)adr, nv);
+			}
+		  }
+	    } else if (desc.is_queue) {
 		  vvp_queue*queue = dynamic_cast<vvp_queue*>(da);
 		  const uint64_t queue_max = desc.max_size;
 		  if (desc.elem_type == "Do") {
@@ -19909,8 +20029,26 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
       for (const auto&sample : real_elem_samples) {
 	    unsigned idx = sample.first.first;
 	    unsigned leaf = sample.first.second;
-	    builder.object(idx)->set_real(builder.local_index(idx),
-		  z3_bits_real_(sample.second), leaf);
+	    vvp_cobject*owner = builder.object(idx);
+	    const class_type*type = owner ? owner->get_defn() : nullptr;
+	    unsigned local = owner ? builder.local_index(idx) : UINT_MAX;
+	    const string base = type && local < type->property_count()
+		  ? type->property_base_type(local) : string();
+	    double real_value = z3_bits_real_(sample.second);
+	    if (owner && type && local < type->property_count()
+		&& z3_real_container_type_(base)) {
+		  vvp_object_t collection;
+		  owner->get_object(local, collection, 0);
+		  if (vvp_queue_real*queue = collection.peek<vvp_queue_real>()) {
+			if (leaf < queue->get_size())
+			      queue->set_word(leaf, real_value);
+		  } else if (vvp_darray_real*array = collection.peek<vvp_darray_real>()) {
+			if (leaf < array->get_size())
+			      array->set_word(leaf, real_value);
+		  }
+	    } else {
+		  builder.object(idx)->set_real(local, real_value, leaf);
+	    }
       }
       Z3_model_dec_ref(ctx, model);
 

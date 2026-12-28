@@ -47935,6 +47935,12 @@ static string constraint_class_container_size_ir_(
       bool integral_queue = ebase == IVL_VT_BOOL
 	    || ebase == IVL_VT_LOGIC
 	    || dynamic_cast<const netenum_t*>(etype);
+	// IEEE 1800-2023 18.5.4 admits active real/shortreal container
+	// elements. Their size is solved like an integral container and the
+	// runtime writes back binary64/real values through the typed path.
+      bool real_queue = ebase == IVL_VT_REAL
+	    && (etype == &netreal_t::type_real
+		|| etype == &netreal_t::type_shortreal);
 	// Class handles are represented by object identities rather than solver
 	// bitvectors. Their queue size is still a solver variable; resizing keeps
 	// retained handles and gives new elements the required null value.
@@ -47945,7 +47951,7 @@ static string constraint_class_container_size_ir_(
 	// non-integral elements.
       bool unsupported_rand_queue = queue && rand_container
 	    && (queue->assoc_compat()
-		|| (!integral_queue && !class_handle_queue));
+		|| (!integral_queue && !real_queue && !class_handle_queue));
       if ((!da && !queue) || unsupported_rand_queue
 	  || (fixed_leaf && !queue))
 	    return "";
@@ -52602,8 +52608,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      if (idx_ir.empty()) return "";
 			      ivl_type_t etype = da ? da->element_type() : qq->element_type();
 			      bool real_leaf = etype == &netreal_t::type_real;
-			      if (real_leaf && (generation_flag < GN_VER2023
-					   || q.test_rand() || q.test_randc()))
+			      if (real_leaf && generation_flag < GN_VER2023)
 				    return "";
 			      unsigned ewid = real_leaf ? 64
 				    : etype ? etype->packed_width() : 0;
@@ -55789,8 +55794,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			return "";
 		  ivl_type_t etype = da->element_type();
 		  bool ereal = etype == &netreal_t::type_real;
-		  if (ereal && (generation_flag < GN_VER2023
-				|| qual.test_rand() || qual.test_randc()))
+		  if (ereal && generation_flag < GN_VER2023)
 			return "";
 		  unsigned ewid = ereal ? 64
 			: etype ? etype->packed_width() : 32;
@@ -56227,20 +56231,10 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			    bool is_rand = cls->get_prop_qual((size_t)pidx).test_rand();
 			    bool sole_rand = uq->items().size() == 1 && is_rand;
 			    if (real_leaf) {
-			      /* IEEE 1800-2023 18.5.4 admits real state leaves in a
-			       * uniqueness group. The runtime expands the live
-			       * elements and compares them as binary64 values;
-			       * active real containers keep a named diagnostic
-			       * until their sampling support lands. */
-			      if (is_rand) {
-				cerr << uq->get_fileline() << ": sorry: unique over "
-				     << "dynamic array or queue '" << pname
-				     << "' needs it to be the only operand, a rand "
-				     << "property of integral elements." << endl;
-				if (constraint_ir_design_ctx_)
-				      constraint_ir_design_ctx_->errors += 1;
-				return "";
-			      }
+			      /* IEEE 1800-2023 18.5.4 admits real active and
+			       * state leaves in a uniqueness group. The runtime
+			       * expands the live elements and compares them as
+			       * binary64 values. */
 			      atoms.push_back("rq:" + to_string(pidx) + ":64");
 			      expanded = true;
 			    } else if (!integral_leaf) {
