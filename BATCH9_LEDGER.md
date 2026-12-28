@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **5 of 50 verified**.
+Progress: **6 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -14,6 +14,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 4 | #3550 | 166cb44c4 | Diagnose illegal uses of global clocking future functions | verified; added specific IEEE 1800 16.9.4 diagnostics for $future_gclk nested calls, use in assertions with sequence match items, procedural use outside property/sequence expressions, and use in assertion action blocks, replacing generic sorry messages; updated `issue3953_bad` gold and added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3550_gclk_future_context` and `issue3550_gclk_future_elaboration` covering all five restrictions; baseline emitted generic sorry or accepted the illegal action-block use; focused legacy 6/6 and JSON 18/18 pass including `issue3953`, `issue3953_bad`, `issue3958_future_postponed`, `issue3964_no_global`, `issue4327_rising_gclk`, `issue4328_falling_basic`, `issue3549`, and the new tests; `ivl_target.h` unchanged; Fast Linux run `52239132044` job `161544328095` green on fix head `166cb44c4` |
 | 5 | #4239 | 9dc9e6b6c | Freeze dynamic clocking selectors for all wait kinds | verified; extended the procedural event-expression freeze path to unqualified waits and multi-bit indexed part-selects of clocking inputs, allowed selector function calls, and added a lazy frozen-slot branch opcode so a selector function runs once per arm instead of on every recipe replay; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4239_clocking_dynamic_select` covering unqualified dynamic bit and indexed part-select waits, Table 9-2 posedge/negedge LSB rules, selector function call count, staggered static-task calls, automatic re-entry, unknown selector stability, and partially out-of-range slices; baseline failed the new regression and the fixed run passed; focused legacy 6/6 and JSON 6/6 pass including `issue3065_clocking_dynamic_index` and `issue3065_event_control_dynamic_index` for both editions; `ivl_target.h` unchanged; Fast Linux run `52248175715` job `161573011374` green on fix head `9dc9e6b6c` |
+| 6 | #3929 | 53aecda40 | Read real state dynamic-array and queue elements in constraints | verified; admitted state reads of existing binary64 elements in class real dynamic arrays and queues for `-g2023`, carried the real element type through `delem` and dynamic foreach templates, resolved state-selected subscripts with signed/out-of-range absent handling and X/Z diagnostics, and rejected active real element references; added legacy and JSON regressions `issue3929_real_state_containers_2023` and `issue3929_integral_state_control_{2017,2023}` covering constant subscripts, state-selected subscripts, foreach ranges, legal fractional values, changed-value failure, and guarded absent indices for real queues/dynamic arrays plus integral controls; baseline probes warned "not representable in the constraint solver" and `randomize(null)` returned 0, and fixed runs pass; focused legacy 7/7 and JSON 7/7 pass including existing rand-real tests, and nearby legacy 8/8 and JSON 8/8 pass including fixed-real and state-selected fixed-array tests; `ivl_target.h` unchanged; Fast Linux run `52254528220` job `161593373433` green on fix head `53aecda40` |
 
 ## Skipped
 
@@ -26,3 +27,4 @@ Fixes #4658
 Fixes #4659
 Fixes #3550
 Fixes #4239
+Fixes #3929
