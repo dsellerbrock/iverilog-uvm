@@ -8012,3 +8012,5 @@ issue3958_future_postponed_2017 normal,-g2017,-s,issue3958_future_postponed ivlt
 issue3958_future_postponed_2023 normal,-g2023,-s,issue3958_future_postponed ivltests gold=issue3958_future_postponed.gold
 issue4660_sequence_event_wait_2017 normal,-g2017,-s,issue4660_sequence_event_wait ivltests gold=issue4660_sequence_event_wait.gold
 issue4660_sequence_event_wait_2023 normal,-g2023,-s,issue4660_sequence_event_wait ivltests gold=issue4660_sequence_event_wait.gold
+issue4658_unpacked_array_delay_2017 normal,-g2017,-s,issue4658_unpacked_array_delay ivltests gold=issue4658_unpacked_array_delay.gold
+issue4658_unpacked_array_delay_2023 normal,-g2023,-s,issue4658_unpacked_array_delay ivltests gold=issue4658_unpacked_array_delay.gold

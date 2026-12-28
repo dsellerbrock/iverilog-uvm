@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4658_unpacked_array_delay.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4658_unpacked_array_delay"],
+  "gold": "issue4658_unpacked_array_delay"
+}

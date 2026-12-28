@@ -6658,10 +6658,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 	    elaborate_unpacked_array_(des, scope, lval,
-			      lval->user_nettype() ? rise_time : 0,
-			      lval->user_nettype() ? fall_time : 0,
-			      lval->user_nettype() ? decay_time : 0,
-			      lval->user_nettype() && sample_delay);
+			      rise_time, fall_time, decay_time, sample_delay);
 	    return;
       }
 
@@ -7239,10 +7236,12 @@ void PGAssign::elaborate_unpacked_array_(Design*des, NetScope*scope, NetNet*lval
       NetNet*rval_net = elaborate_unpacked_array(
 	    des, scope, *this, lval, pin(1), use_contassign_rhs_evaluator_(des, lval));
       if (rval_net) {
+	    bool whole_value_delay = (lval->user_nettype() && delay_count() > 0)
+		  || ((rise_time || fall_time || decay_time)
+		      && lval->vector_width() > 1);
 	    assign_unpacked_with_bufz(des, scope, lval, lval, rval_net,
 			      rise_time, fall_time, decay_time,
-			      lval->user_nettype() && delay_count() > 0,
-			      sample_delay);
+			      whole_value_delay, sample_delay);
 
 	    /* Keep the source-level assignment for VPI (IEEE 1800-2023 37.47).
 	       The structural driver for each array word is emitted above; the
