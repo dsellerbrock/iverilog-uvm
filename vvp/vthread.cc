@@ -11208,19 +11208,18 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 /* Route each logical tuple of a sparse cross hit by this sample: the
  * product of the matched ordinary choices and the hit identities of the
  * symbolic ones. VISIT gets the route, the tuple's mixed-radix key and its
- * IEEE 19.11.3 name. */
+ * IEEE 19.11.3 name. Every hit tuple of a sample counts. */
 template <class VISIT>
 static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 	 const std::vector<std::set<unsigned>>&matched,
 	 const std::map<std::pair<unsigned,unsigned>,std::set<uint64_t>>&hits,
 	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
-	 vvp_cobject*cobj, VISIT visit)
+	 VISIT visit)
 {
-      static const uint64_t per_sample_limit = 65536;
       const unsigned ndims = state.dimensions.size();
+      if (matched.size() < ndims) return;
       std::vector<std::vector<std::pair<unsigned,uint64_t>>> picks(ndims);
-      uint64_t tuples = 1;
-      for (unsigned dim = 0; dim < ndims && dim < matched.size(); dim += 1) {
+      for (unsigned dim = 0; dim < ndims; dim += 1) {
 	    for (unsigned ci : matched[dim]) {
 		  const covgrp_cross_choice_t&choice = state.dimensions[dim][ci];
 		  if (choice.spans.empty()) {
@@ -11234,22 +11233,10 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 	    }
 	    if (picks[dim].empty()) return;
       }
-      if (matched.size() < ndims) return;
-      for (unsigned dim = 0; dim < ndims; dim += 1) {
-	    if (tuples > per_sample_limit / picks[dim].size()) {
-		  if (cobj->cov_cross_warn_once(state.meta->family))
-			cerr << "WARNING: dynamic cross family " << state.meta->family
-			     << ": a sample hit more than 65536 cross bins;"
-			     << " the rest are not counted." << endl;
-		  tuples = per_sample_limit;
-		  break;
-	    }
-	    tuples *= picks[dim].size();
-      }
       covgrp_cross_state_t view;
       view.dimensions.resize(ndims);
       std::vector<unsigned> at(ndims, 0);
-      for (uint64_t tn = 0; tn < tuples; tn += 1) {
+      while (true) {
 	    uint64_t key = 0, stride = 1;
 	    std::vector<std::pair<unsigned,uint64_t>> name;
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
@@ -11278,11 +11265,14 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 		  name.emplace_back(choice.term_idx, identity);
 	    }
 	    visit(covgrp_cross_sparse_route_(state, view, dyn_states), key, name);
-	    for (unsigned dim = 0; dim < ndims; dim += 1) {
+	    unsigned dim = 0;
+	    while (dim < ndims) {
 		  at[dim] += 1;
 		  if (at[dim] < picks[dim].size()) break;
 		  at[dim] = 0;
+		  dim += 1;
 	    }
+	    if (dim == ndims) break;
       }
 }
 
@@ -12584,8 +12574,8 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    std::set<unsigned> illegal_hits;
 	    if (state.sparse)
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			cobj, [&](const covgrp_cross_sparse_route_t&route, uint64_t,
-				  const std::vector<std::pair<unsigned,uint64_t>>&) {
+			[&](const covgrp_cross_sparse_route_t&route, uint64_t,
+			    const std::vector<std::pair<unsigned,uint64_t>>&) {
 			      for (unsigned prop : route.illegal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
 					  entry.first, prop, bin_guards))
@@ -12815,8 +12805,8 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    if (state.sparse) {
 		  std::map<uint64_t,uint64_t> sparse_auto;
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			cobj, [&](const covgrp_cross_sparse_route_t&route, uint64_t key,
-				  const std::vector<std::pair<unsigned,uint64_t>>&name) {
+			[&](const covgrp_cross_sparse_route_t&route, uint64_t key,
+			    const std::vector<std::pair<unsigned,uint64_t>>&name) {
 			      if (!route.illegal.empty() || route.ignored) return;
 			      for (unsigned prop : route.normal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
