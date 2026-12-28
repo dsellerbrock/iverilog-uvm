@@ -14718,7 +14718,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                       bool row_pass = false,
                       vector<map<pair<unsigned,unsigned>,uint64_t> >*
 			    size_candidates_out = nullptr,
-                      bool size_candidates_only = false)
+                      bool size_candidates_only = false,
+                      bool hard_probe_only = false,
+                      uint64_t*completion_count_out = nullptr)
 {
       if (z3_solve_trace(defn)) {
 	    fprintf(stderr,
@@ -14925,14 +14927,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
             return true;
       };
       if (!parse_problem(base, true)) {
-            if (!builder.state_errors.empty())
+            if (!builder.state_errors.empty() && !hard_probe_only)
                   fprintf(stderr, "ERROR: constraint state read: %s.\n",
                           builder.state_errors.front().c_str());
             return fail_joint(nullptr);
       }
       if (!builder.state_errors.empty()) {
-            fprintf(stderr, "ERROR: constraint state read: %s.\n",
-                    builder.state_errors.front().c_str());
+            if (!hard_probe_only)
+                  fprintf(stderr, "ERROR: constraint state read: %s.\n",
+                          builder.state_errors.front().c_str());
             return fail_joint(nullptr);
       }
       bool active_real_property = any_of(builder.prop_vars.begin(),
@@ -15160,25 +15163,43 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	 * enumeration lazy: the first expanded solve is still the common path. */
       if (size_candidates_only) {
 	    if (size_candidates_out) size_candidates_out->clear();
-	    bool eligible = !builder.row_pass && builder.dyn_foreach.size() == 1
-		  && !builder.dyn_foreach.front().nested
-		  && !builder.dyn_foreach.front().rows
-		  && builder.size_vars.size() == 1
-		  && builder.dyn_foreach.front().pidx == builder.size_vars.front().idx
-		  && builder.dyn_foreach.front().leaf == builder.size_vars.front().leaf;
-	    if (eligible && size_candidates_out) {
+	    bool eligible = !builder.row_pass && !builder.dyn_foreach.empty();
+	    vector<pair<unsigned,unsigned> > ids_for_enum;
+	    vector<Z3_ast> size_vars_for_enum;
+	    for (const auto&loop : builder.dyn_foreach) {
+		  if (loop.nested || loop.rows) { eligible = false; break; }
+		  pair<unsigned,unsigned> id = make_pair(loop.pidx, loop.leaf);
+		  if (find(ids_for_enum.begin(), ids_for_enum.end(), id)
+		      != ids_for_enum.end()) continue;
+		  const Z3Builder::SizeVar*selected = nullptr;
+		  for (const auto&sv : builder.size_vars)
+			if (sv.idx == id.first && sv.leaf == id.second) {
+			      selected = &sv;
+			      break;
+			}
+		  if (!selected) { eligible = false; break; }
+		  ids_for_enum.push_back(id);
+		  size_vars_for_enum.push_back(selected->var);
+	    }
+	    const char*reason = nullptr;
+	    if (eligible && !size_vars_for_enum.empty() && size_candidates_out) {
 		  vector<vector<uint64_t> > values;
-		  const char*reason = nullptr;
+		  size_t cap = size_vars_for_enum.size() == 1
+			? (size_t)RANDOM_CONTAINER_SIZE_CAP + 1
+			: (size_t)ENUM_DOMAIN_CAP;
 		  Z3_lbool result = z3_enumerate_joint_(ctx, base,
-			vector<Z3_ast>(1, builder.size_vars.front().var),
-			(size_t)RANDOM_CONTAINER_SIZE_CAP + 1, values, reason);
+			size_vars_for_enum, cap, values, reason);
 		  if (result == Z3_L_TRUE) {
 			for (const vector<uint64_t>&tuple : values) {
 			      map<pair<unsigned,unsigned>,uint64_t> candidate;
-			      candidate[make_pair(builder.size_vars.front().idx,
-				    builder.size_vars.front().leaf)] = tuple.front();
+			      for (size_t i = 0; i < ids_for_enum.size(); ++i)
+				    candidate[ids_for_enum[i]] = tuple[i];
 			      size_candidates_out->push_back(candidate);
 			}
+		  } else if (result == Z3_L_UNDEF) {
+			fprintf(stderr, "ERROR: dynamic size candidate enumeration "
+			      "is indeterminate%s%s.\n", reason ? ": " : "",
+			      reason ? reason : "");
 		  }
 	    }
 	    bool have_candidates = size_candidates_out
@@ -15515,6 +15536,49 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                   Z3_optimize_dec_ref(ctx, opt);
                   return Z3PASS_FAILED;
             }
+      }
+
+      if (hard_probe_only) {
+            Z3_lbool feasible = Z3_solver_check(ctx, base);
+            if (feasible == Z3_L_TRUE && completion_count_out) {
+                  *completion_count_out = 0;
+                  vector<Z3_ast> semantic_vars;
+                  bool real_unsupported = active_real_property
+                        || !builder.real_elem_vars.empty();
+                  for (const auto&pv : builder.prop_vars)
+                        if (!pv.is_real
+                            && rand_scalar_active_(builder, prop_active, pv.idx))
+                              semantic_vars.push_back(pv.var);
+                  for (const auto&ev : builder.elem_vars)
+                        if (rand_elem_var_active_(builder, prop_active, ev))
+                              semantic_vars.push_back(ev.var);
+                  for (const auto&mv : builder.member_vars)
+                        if (rand_member_active_(builder, prop_active,
+                                               mv.outer, mv.member))
+                              semantic_vars.push_back(mv.var);
+                  for (const auto&av : builder.member_elem_vars)
+                        if (rand_member_elem_active_(builder, prop_active,
+                              av.outer, av.member, av.elem))
+                              semantic_vars.push_back(av.var);
+                  if (!real_unsupported) {
+                        if (semantic_vars.empty()) {
+                              *completion_count_out = 1;
+                        } else {
+                              vector<vector<Z3_ast> > stages(1, semantic_vars);
+                              uint64_t count = 0;
+                              if (z3_bdd_pin_stages_(ctx, base, opt, stages,
+                                    nullptr, &count) == Z3_L_TRUE
+                                  && count > 0)
+                                    *completion_count_out = count;
+                        }
+                  }
+            }
+            Z3_optimize_dec_ref(ctx, opt);
+            if (feasible == Z3_L_TRUE) return Z3PASS_SAT_CURRENT;
+            if (feasible == Z3_L_UNDEF)
+                  fprintf(stderr, "ERROR: expanded dynamic size candidate "
+                        "proof returned UNKNOWN.\n");
+            return Z3PASS_FAILED;
       }
 
       // Apply queued explicit soft assertions. Dist preferences are retained
@@ -19789,6 +19853,35 @@ static bool z3_has_compact_wide_randc_(const class_type*defn)
       return false;
 }
 
+static bool z3_pick_weighted_size_candidate_(
+      vector<map<pair<unsigned,unsigned>,uint64_t> >&candidates,
+      vector<uint64_t>&weights, z3_rng_stream_t&rng,
+      map<pair<unsigned,unsigned>,uint64_t>&selected)
+{
+      if (candidates.empty()) return false;
+      uint64_t total = 0;
+      bool overflow = false;
+      for (uint64_t weight : weights) {
+            if (weight > UINT64_MAX - total) overflow = true;
+            else total += weight;
+      }
+      size_t index = 0;
+      if (!overflow && total > 0) {
+            uint64_t pick = rng.uniform_u64(total);
+            uint64_t sum = 0;
+            for (size_t i = 0; i < weights.size(); ++i) {
+                  sum += weights[i];
+                  if (pick < sum) { index = i; break; }
+            }
+      } else {
+            index = rng.uniform_index(candidates.size());
+      }
+      selected = candidates[index];
+      candidates.erase(candidates.begin() + index);
+      weights.erase(weights.begin() + index);
+      return true;
+}
+
 bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
                       const vector<string>& extra_ir,
                       const vector<uint64_t>& slot_vals,
@@ -19898,12 +19991,11 @@ bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
 			      &sizes, nullptr, prop_active,
 			      include_class_constraints, nullptr, nullptr, object_vals);
       if (r2 != Z3PASS_FAILED) return true;
-	// A failed expanded foreach may only reflect the initially chosen size.
-	// For the single-array case, enumerate the size-only feasible set once
-	// and try each remaining size. A fixed infeasible size therefore costs
-	// one expanded solve rather than a scan of the allocation limit.
-      if (dyn.size() != 1 || dyn.front().nested || dyn.front().rows)
-	    return false;
+	// A failed expanded solve may reflect the initially chosen size tuple.
+	// Enumerate size-only tuples once, prove each expanded tuple with a
+	// noncommitting hard probe, and retry in weighted random order.
+      for (const auto&loop : dyn)
+	    if (loop.nested || loop.rows) return false;
       vector<map<pair<unsigned,unsigned>,uint64_t> > candidates;
       rng.rewind();
       int candidate_status = z3_solve_pass_(defn, cobj, rng, extra_ir,
@@ -19911,8 +20003,25 @@ bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
 	    include_class_constraints, nullptr, nullptr, object_vals, false,
 	    &candidates, true);
       if (candidate_status == Z3PASS_FAILED) return false;
+      vector<map<pair<unsigned,unsigned>,uint64_t> > feasible;
+      vector<uint64_t> weights;
       for (const auto&candidate : candidates) {
 	    if (candidate == sizes) continue;
+	    uint64_t count = 0;
+	    int probe = z3_solve_pass_(defn, cobj, rng, extra_ir, slot_vals,
+		  class_slots, &candidate, nullptr, prop_active,
+		  include_class_constraints, nullptr, nullptr, object_vals,
+		  false, nullptr, false, true, &count);
+	    if (probe != Z3PASS_FAILED) {
+		  feasible.push_back(candidate);
+		  weights.push_back(count ? count : 1);
+	    }
+      }
+      while (!feasible.empty()) {
+	    map<pair<unsigned,unsigned>,uint64_t> candidate;
+	    rng.rewind();
+	    if (!z3_pick_weighted_size_candidate_(feasible, weights, rng,
+						  candidate)) break;
 	    rng.rewind();
 	    int retry = z3_solve_pass_(defn, cobj, rng, extra_ir, slot_vals,
 		  class_slots, &candidate, nullptr, prop_active,
@@ -21043,9 +21152,9 @@ bool vvp_z3_randomize_graph(const vector<vvp_z3_object_s>&objects)
             root_rng, no_extra, no_slots, no_class_slots, &sizes, nullptr, root.selection(),
             true, &graph, &streams);
       if (final_result != Z3PASS_FAILED) return true;
-      if (objects.size() != 1 || dyn.size() != 1
-          || dyn.front().nested || dyn.front().rows)
-            return false;
+      if (objects.size() != 1) return false;
+      for (const auto&loop : dyn)
+            if (loop.nested || loop.rows) return false;
       vector<map<pair<unsigned,unsigned>,uint64_t> > candidates;
       root_rng.rewind();
       for (auto&stream : streams) stream.second->rewind();
@@ -21054,8 +21163,28 @@ bool vvp_z3_randomize_graph(const vector<vvp_z3_object_s>&objects)
             nullptr, nullptr, root.selection(), true, &graph, &streams,
             nullptr, false, &candidates, true);
       if (candidate_status == Z3PASS_FAILED) return false;
+      vector<map<pair<unsigned,unsigned>,uint64_t> > feasible;
+      vector<uint64_t> weights;
       for (const auto&candidate : candidates) {
             if (candidate == sizes) continue;
+            uint64_t count = 0;
+            root_rng.rewind();
+            for (auto&stream : streams) stream.second->rewind();
+            int probe = z3_solve_pass_(root.object->get_defn(),
+                  root.object, root_rng, no_extra, no_slots, no_class_slots,
+                  &candidate, nullptr, root.selection(), true, &graph,
+                  &streams, nullptr, false, nullptr, false, true, &count);
+            if (probe != Z3PASS_FAILED) {
+                  feasible.push_back(candidate);
+                  weights.push_back(count ? count : 1);
+            }
+      }
+      while (!feasible.empty()) {
+            map<pair<unsigned,unsigned>,uint64_t> candidate;
+            root_rng.rewind();
+            for (auto&stream : streams) stream.second->rewind();
+            if (!z3_pick_weighted_size_candidate_(feasible, weights,
+                  root_rng, candidate)) break;
             root_rng.rewind();
             for (auto&stream : streams) stream.second->rewind();
             int retry = z3_solve_pass_(root.object->get_defn(),

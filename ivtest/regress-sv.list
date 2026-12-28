@@ -7281,6 +7281,8 @@ issue4030_unique_rand_mixed_2017 normal,-g2017,-s,issue4030_unique_rand_mixed iv
 issue4030_unique_rand_mixed_2023 normal,-g2023,-s,issue4030_unique_rand_mixed ivltests gold=issue4030_unique_rand_mixed.gold
 issue4031_unique_mixed_rand_container_2017 normal,-g2017,-s,issue4031_unique_mixed_rand_container ivltests gold=issue4031_unique_mixed_rand_container.gold
 issue4031_unique_mixed_rand_container_2023 normal,-g2023,-s,issue4031_unique_mixed_rand_container ivltests gold=issue4031_unique_mixed_rand_container.gold
+issue4032_unique_multiple_resizable_containers_2017 normal,-g2017,-s,issue4032_unique_multiple_resizable_containers ivltests gold=issue4032_unique_multiple_resizable_containers.gold
+issue4032_unique_multiple_resizable_containers_2023 normal,-g2023,-s,issue4032_unique_multiple_resizable_containers ivltests gold=issue4032_unique_multiple_resizable_containers.gold
 # IEEE 1800-2017/2023 25.3/33.2.1/33.3.1/33.4.1: same-named interface cells
 # in different libraries; config cell spellings after the declarations.
 issue4114_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4114/lib.map,-livltests/issue4114/a_bus.v,-livltests/issue4114/b_bus.v ivltests/issue4114 gold=issue4114_2017.gold
