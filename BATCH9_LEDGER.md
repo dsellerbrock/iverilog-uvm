@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **13 of 50 verified**.
+Progress: **14 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -27,6 +27,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 13 | #4253 | 04fb0479a | Evaluate large distribute-first covergroup filters | verified; shared non-range filter enumeration with overflow-checked 1000000-value guard and coalesced passers across filter-first and distribute-first compiler paths, allowed large distribute-first fixed bin families to carry KEEP ranges, and computed live raw bin spans for kept and carved values so empty filtered bins are excluded from coverage; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4253_distribute_first_filter_bin_array` covering the reported 70000-bin fixed array over `[0:139999]` with `% 3 == 0` (samples 0, 3, 4 give 2/46667), `% 3 != 0` shared and last raw bins, `ignore_bins` carving, and the 4096-cap single-bin chunk (`bins one[1]` over `[0:200000]`); baseline failed with the 65536-counter and 4096-value diagnostics and the fixed runs print `PASSED`; focused legacy 26/26 and JSON 28/28 pass including the full cov-ctor-transition lists, `issue1426_distribute_first`, `issue3274_cover_with_range_filter`, `sv_cov_ctor_with_filter`, and `issue4252_filter_first_bin_array`; `ivl_target.h` unchanged; Fast Linux run `52301623429` green on fix head `04fb0479a` |
 
+| 14 | #4015 | ed14e3cdf | Constrain random shortreal properties to finite binary32 values | verified; emitted scalar shortreal class properties through the real constraint path, sampled bounded intervals over finite binary32 values with midpoint-cell clipping and weighted rounding, rejected infeasible binary32 ranges without changing state, and skipped object property reads when setting rand_mode on scalar real properties; added `-g2023` regression `issue4015_shortreal_constraints_2023` covering `[1.0:2.0]` in range, inline exact bound `1.25`, frozen `v.rand_mode(0)`, singleton, infeasible `v > 1.0; v < nextafter` returning 0 while preserving `v`, second active property and post_randomize count, and fixed-seed 300-sample proportions around 1.0 (`48:146:106` within midpoint-cell tolerances), plus `-g2017` compile-negative `issue4015_shortreal_constraints_2017`; baseline failed the range constraint with `get_vec4 unsupported property type` and `constraint model width 32 does not match property width`; focused legacy 18/18 and JSON 17/17 pass including `issue3924_fixed_real_*`, `issue4364_real_product_sampling_*`, `issue3539_real_dist_ranges_2023`, `sv_constraint_rand_real_dist_points_2023`, `issue3540_rand_shortreal`, `class_shortreal_property_precision_*`, `sv_inside_string_real_ranges_*`, and `issue3204_real_dist_good_*`; `ivl_target.h` unchanged; Fast Linux run `52309899226` green on fix head `ed14e3cdf` |
+
 ## Skipped
 
 None yet.
@@ -46,3 +48,4 @@ Fixes #4242
 Fixes #4662
 Fixes #4252
 Fixes #4253
+Fixes #4015
