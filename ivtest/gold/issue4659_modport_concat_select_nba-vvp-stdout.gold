@@ -1,0 +1,2 @@
+PASS
+ivltests/issue4659_modport_concat_select_nba.sv:35: $finish called at 7 (1s)

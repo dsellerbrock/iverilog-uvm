@@ -1767,6 +1767,19 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	 * any event-control/NBA store. Supporting this form requires scheduling
 	 * one atomic RHS snapshot across both property and vector destinations. */
       if (ivl_stmt_lvals(net) > 1) {
+	    uint64_t concat_delay = 0;
+	    int can_concat = (nevents == 0
+			      && !ivl_stmt_is_clocking_drive(net));
+	    if (can_concat && del) {
+	      if (ivl_expr_type(del) == IVL_EX_DELAY
+		  && number_is_immediate(del, 64, 0))
+		concat_delay = ivl_expr_delay_val(del);
+	      else
+		can_concat = 0;
+	    }
+	    if (can_concat
+		&& show_stmt_assign_nb_concat_cobject(net, concat_delay) == 0)
+	      return 0;
 	    for (unsigned idx = 0; idx < ivl_stmt_lvals(net); idx += 1) {
 		  ivl_lval_t item = ivl_stmt_lval(net, idx);
 		  ivl_signal_t item_sig = ivl_lval_sig(item);

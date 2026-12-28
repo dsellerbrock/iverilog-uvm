@@ -872,6 +872,94 @@ static scoped_lvalue_retarget_result_t retarget_scoped_static_lvalue_(
 }
 
 
+/* Apply a packed select on a concatenated modport-expression l-value by
+ * keeping only the selected leaves and narrowing partial leaves. */
+static NetAssign_*slice_concat_lval_(Design*des, NetScope*scope,
+				     const LineInfo*loc, NetAssign_*lv,
+				     const name_component_t&port_name)
+{
+      if (!lv || port_name.index.empty())
+	    return lv;
+      if (port_name.index.size() != 1) {
+	    cerr << loc->get_fileline() << ": sorry: multiple packed selects "
+		 << "on a modport concatenation are not supported as an l-value."
+		 << endl;
+	    des->errors += 1;
+	    delete lv;
+	    return nullptr;
+      }
+      long off = 0;
+      unsigned long wid = 0;
+      if (!calculate_part(loc, des, scope, port_name.index.back(), off, wid)) {
+	    delete lv;
+	    return nullptr;
+      }
+      unsigned long total = count_lval_width(lv);
+      if (off < 0 || wid == 0 || (unsigned long)off > total
+	  || wid > total - (unsigned long)off) {
+	    cerr << loc->get_fileline() << ": error: part-select of modport "
+		 << "concatenation is out of range." << endl;
+	    des->errors += 1;
+	    delete lv;
+	    return nullptr;
+      }
+
+      unsigned long sel_lo = (unsigned long)off;
+      unsigned long sel_hi = sel_lo + wid;
+      NetAssign_*head = nullptr;
+      NetAssign_*tail = nullptr;
+      unsigned long pos = 0;
+      NetAssign_*cur = lv;
+      while (cur) {
+	NetAssign_*next = cur->more;
+	cur->more = nullptr;
+	unsigned long lw = cur->lwidth();
+	unsigned long leaf_lo = pos;
+	unsigned long leaf_hi = pos + lw;
+	unsigned long ov_lo = std::max(leaf_lo, sel_lo);
+	unsigned long ov_hi = std::min(leaf_hi, sel_hi);
+	if (ov_lo < ov_hi) {
+	  unsigned long local_off = ov_lo - leaf_lo;
+	  unsigned long local_wid = ov_hi - ov_lo;
+	  if (local_off != 0 || local_wid != lw) {
+	    long base_off = 0;
+	    if (const NetExpr*old_base = cur->get_base()) {
+	      const NetEConst*old_const = dynamic_cast<const NetEConst*>(old_base);
+	      if (!old_const) {
+		cerr << loc->get_fileline() << ": sorry: a part-select on a "
+		     << "selected modport concatenation operand is not supported "
+		     << "as an l-value." << endl;
+		des->errors += 1;
+		delete cur;
+		delete next;
+		delete head;
+		return nullptr;
+	      }
+	      base_off = old_const->value().as_long();
+	    }
+	    ivl_type_t old_type = cur->lval_type();
+	    ivl_variable_type_t base_type = old_type
+		  ? old_type->base_type() : IVL_VT_LOGIC;
+	    if (base_type != IVL_VT_BOOL && base_type != IVL_VT_LOGIC)
+		  base_type = IVL_VT_LOGIC;
+	    NetExpr*base = new NetEConst(verinum(
+		  (uint64_t)(base_off + (long)local_off), 64u));
+	    base->set_line(*loc);
+	    cur->set_part(base, new netvector_t(base_type,
+						(long)local_wid - 1, 0));
+	  }
+	  if (tail) tail->more = cur;
+	  else head = cur;
+	  tail = cur;
+	} else {
+	  delete cur;
+	}
+	pos += lw;
+	cur = next;
+      }
+      return head;
+}
+
 /*
  * Handle the ident as an l-value. This includes bit and part selects
  * of that ident.
@@ -1013,10 +1101,13 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 			     ++head)
 			  receiver.push_back(*head);
 			push_modport_expression_context(receiver, lexical_pos_);
-			NetAssign_*expression_lval = port->second.second->elaborate_lval(
+					  NetAssign_*expression_lval = port->second.second->elaborate_lval(
 			      des, scope, is_cassign, is_force, is_init, read_only_ref);
-			pop_modport_expression_context();
-			return expression_lval;
+		  pop_modport_expression_context();
+		  if (expression_lval && !port_name.index.empty())
+			expression_lval = slice_concat_lval_(des, scope, this,
+							     expression_lval, port_name);
+		  return expression_lval;
 	      }
 	    }
 	  }

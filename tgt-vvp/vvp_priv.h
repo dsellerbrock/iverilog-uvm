@@ -1558,6 +1558,7 @@ extern void emit_store_arr_dar_dpi_(ivl_signal_t sig, unsigned kind);
 
 extern int show_stmt_assign(ivl_statement_t net);
 extern int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay);
+extern int show_stmt_assign_nb_concat_cobject(ivl_statement_t net, uint64_t delay);
 extern void show_stmt_file_line(ivl_statement_t net, const char*desc);
 
 /*

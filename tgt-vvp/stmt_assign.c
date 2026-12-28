@@ -5987,6 +5987,82 @@ int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay)
       return 0;
 }
 
+/* Nonblocking assignment to a concatenation of virtual-interface property
+   l-values. Evaluate the RHS once, split it across the same low-to-high
+   l-value order as ordinary vector stores, and schedule each property NBA
+   with the shared delay. Class-object and other residual forms stay
+   rejected by the caller. */
+int show_stmt_assign_nb_concat_cobject(ivl_statement_t net, uint64_t delay)
+{
+      const unsigned n = ivl_stmt_lvals(net);
+      ivl_expr_t rval = ivl_stmt_rval(net);
+      if (n < 2 || ivl_stmt_opcode(net) != 0 || ivl_stmt_nevent(net) != 0
+	  || ivl_stmt_is_clocking_drive(net) || delay > 0xffffffffUL)
+	    return -1;
+      unsigned total = ivl_stmt_lwidth(net);
+      unsigned sum = 0;
+      for (unsigned idx = 0; idx < n; idx += 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(net, idx);
+	    if (ivl_lval_property_idx(lval) < 0 || ivl_lval_nest(lval)
+		|| ivl_lval_idx(lval) || ivl_lval_dynamic_part_carrier(lval)
+		|| ivl_lval_part_carrier_width(lval) != 0)
+		  return -1;
+	    ivl_signal_t sig = ivl_lval_sig(lval);
+	    ivl_type_t sig_type = sig ? ivl_signal_net_type(sig) : 0;
+	    if (!sig_type || !ivl_type_is_interface(sig_type))
+		  return -1;
+	    ivl_type_t prop_type = ivl_type_prop_type(
+		  sig_type, ivl_lval_property_idx(lval));
+	    if (!prop_type)
+		  return -1;
+	    ivl_variable_type_t base = ivl_type_base(prop_type);
+	    if (base != IVL_VT_BOOL && base != IVL_VT_LOGIC)
+		  return -1;
+	    ivl_expr_t part_off = ivl_lval_part_off(lval);
+	    if (part_off && !packed_property_offset_is_immediate_(part_off))
+		  return -1;
+	    sum += ivl_lval_width(lval);
+      }
+      if (sum != total)
+	    return -1;
+
+      draw_eval_vec4(rval);
+      resize_property_vec4_wid(rval, total);
+      unsigned cur_bit = 0;
+      for (unsigned idx = 0; idx < n; idx += 1) {
+	    ivl_lval_t lval = ivl_stmt_lval(net, idx);
+	    unsigned bit_limit = total - cur_bit;
+	    if (bit_limit > ivl_lval_width(lval))
+		  bit_limit = ivl_lval_width(lval);
+	    if (idx + 1 < n)
+		  fprintf(vvp_out, "    %%split/vec4 %u;\n", bit_limit);
+	    ivl_type_t sig_type = draw_lval_expr(lval);
+	    if (ivl_type_is_interface(sig_type))
+		  fprintf(vvp_out, "    %%vif/nullcheck;\n");
+	    int prop_idx = ivl_lval_property_idx(lval);
+	    ivl_type_t prop_type = ivl_type_prop_type(sig_type, prop_idx);
+	    if (ivl_type_base(prop_type) == IVL_VT_BOOL
+		&& ivl_expr_value(rval) != IVL_VT_BOOL)
+		  fprintf(vvp_out, "    %%cast2;\n");
+	    ivl_expr_t part_off = ivl_lval_part_off(lval);
+	    if (part_off) {
+	      unsigned bitoff = (unsigned)ivl_expr_uvalue(part_off);
+	      fprintf(vvp_out, "    %%assign/prop/v/bits %d, %lu, %u;"
+		      " NBA store to field [%u+:%u] of property %s\n",
+		      prop_idx, (unsigned long)delay, bitoff, bitoff,
+		      ivl_lval_width(lval),
+		      ivl_type_prop_name(sig_type, prop_idx));
+	    } else {
+	      fprintf(vvp_out, "    %%assign/prop/v %d, %lu, %u;"
+		      " NBA store to property %s\n",
+		      prop_idx, (unsigned long)delay, ivl_lval_width(lval),
+		      ivl_type_prop_name(sig_type, prop_idx));
+	    }
+	    cur_bit += bit_limit;
+      }
+      return 0;
+}
+
 /* An invalid checked slot still evaluates every remaining l-value/RHS
    expression once, but must not issue any property load or store. Discard the
    value from the stack selected by the declared leaf type. */
