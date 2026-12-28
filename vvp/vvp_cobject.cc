@@ -32,6 +32,15 @@
 
 using namespace std;
 
+static bool property_holds_object_value_(const class_type*defn, size_t pid)
+{
+      if (!defn || pid >= defn->property_count()) return false;
+      const string&bt = defn->property_base_type(pid);
+      if (bt == "o" || bt.compare(0, 3, "oc:") == 0) return true;
+      return !bt.empty()
+	    && (bt[0] == 'D' || bt[0] == 'Q' || bt[0] == 'M');
+}
+
 extern bool vvp_object_value_equal(const vvp_object_t&left,
                                    const vvp_object_t&right);
 extern void vvp_covgrp_finalize_parent_bins(vvp_cobject*cobj);
@@ -152,7 +161,8 @@ bool vvp_cobject::rand_mode(size_t pid) const
 	    }
 	    const std::string&bt = defn_->property_base_type(pid);
 	    vvp_object_t obj;
-	    const_cast<vvp_cobject*>(this)->get_object(pid, obj, 0);
+	    if (property_holds_object_value_(defn_, pid))
+		  const_cast<vvp_cobject*>(this)->get_object(pid, obj, 0);
 	    if (vvp_darray*array = obj.peek<vvp_darray>()) {
 		  if (array->get_size() == 0) {
 			if (defn_->property_is_static(pid))
@@ -335,8 +345,9 @@ void vvp_cobject::set_rand_mode(size_t pid, bool mode)
       }
 	// Also update every element that exists now. The stored default on the
 	// container makes elements created later inherit this property-wide mode.
-      if (pid < defn_->property_count()
-	  && defn_->property_dimensions(pid).empty()) {
+	if (pid < defn_->property_count()
+	  && defn_->property_dimensions(pid).empty()
+	  && property_holds_object_value_(defn_, pid)) {
 	    vvp_object_t obj;
 	    get_object(pid, obj, 0);
 	    if (vvp_darray*array = obj.peek<vvp_darray>())

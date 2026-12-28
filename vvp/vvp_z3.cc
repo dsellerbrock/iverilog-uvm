@@ -9875,11 +9875,75 @@ static double z3_draw_real_interval_(double lower, double upper,
       return candidate;
 }
 
+static bool z3_sample_shortreal_candidate_(Z3_context ctx, Z3_solver solver,
+					  Z3_ast variable,
+					  const constraint_real_bounds_t&bounds,
+					  z3_rng_stream_t&rng, uint64_t&bits)
+{
+      const double fmax = (double)numeric_limits<float>::max();
+      double lower = bounds.has_lower ? bounds.lower : -fmax;
+      double upper = bounds.has_upper ? bounds.upper : fmax;
+      if (lower < -fmax) lower = -fmax;
+      if (upper > fmax) upper = fmax;
+      if (!isfinite(lower) || !isfinite(upper) || lower > upper)
+	    return false;
+      float first = (float)lower;
+      while ((double)first < lower
+	     || (bounds.has_lower && bounds.lower_open
+		 && (double)first <= lower)) {
+	    first = nextafterf(first, numeric_limits<float>::infinity());
+	    if (!isfinite(first)) return false;
+      }
+      float last = (float)upper;
+      while ((double)last > upper
+	     || (bounds.has_upper && bounds.upper_open
+		 && (double)last >= upper)) {
+	    last = nextafterf(last, -numeric_limits<float>::infinity());
+	    if (!isfinite(last)) return false;
+      }
+      if ((double)first > (double)last) return false;
+      if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
+      auto feasible_pin = [&](double promoted) {
+	    uint64_t candidate_bits = z3_real_bits_(promoted);
+	    Z3_ast value = Z3_mk_unsigned_int64(
+		  ctx, candidate_bits, Z3_get_sort(ctx, variable));
+	    Z3_solver_push(ctx, solver);
+	    Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, variable, value));
+	    Z3_lbool feasible = Z3_solver_check(ctx, solver);
+	    Z3_solver_pop(ctx, solver, 1);
+	    if (feasible == Z3_L_TRUE) {
+		  bits = candidate_bits;
+		  return true;
+	    }
+	    return false;
+      };
+      if (first == last) return feasible_pin((double)first);
+	/* Weight each binary32 value by its adjacent-float midpoint cell
+	   clipped to the original interval. Sampling the numeric interval
+	   and rounding to binary32 gives those exact cell proportions. */
+      double clip_lo = max(lower, (double)first);
+      double clip_hi = min(upper, (double)last);
+      if (!isfinite(clip_lo) || !isfinite(clip_hi) || clip_lo > clip_hi)
+	    return false;
+      for (unsigned attempt = 0; attempt < 65536; ++attempt) {
+	    double candidate = z3_draw_real_interval_(clip_lo, clip_hi, rng);
+	    float rounded = (float)candidate;
+	    if (!isfinite(rounded) || rounded < first) rounded = first;
+	    if (rounded > last) rounded = last;
+	    if (feasible_pin((double)rounded)) return true;
+      }
+      return false;
+}
+
 static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 				      Z3_ast variable,
 				      const constraint_real_bounds_t&bounds,
-				      z3_rng_stream_t&rng, uint64_t&bits)
+				      z3_rng_stream_t&rng, uint64_t&bits,
+				      bool shortreal = false)
 {
+      if (shortreal)
+	    return z3_sample_shortreal_candidate_(ctx, solver, variable,
+						  bounds, rng, bits);
       double lower = bounds.has_lower ? bounds.lower
 		    : -numeric_limits<double>::max();
       double upper = bounds.has_upper ? bounds.upper
@@ -16706,7 +16770,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  if (!real_sampled && !product_sampled
 		      && (bounds == builder.real_bounds.end()
 		      || !z3_sample_real_candidate_(ctx, base, pv.var,
-			    bounds->second, property_rng(pv.idx), bits))) {
+			    bounds->second, property_rng(pv.idx), bits,
+			    builder.type(pv.idx)->property_is_shortreal(
+				  builder.local_index(pv.idx))))) {
 			    real_sampling_failed = true;
 			    real_sampling_error =
 				  "no feasible binary64 value satisfies the finite real interval";
@@ -18858,7 +18924,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 				  auto bounds = builder.real_bounds.find(var);
 				  if (bounds == builder.real_bounds.end()
 				      || !z3_sample_real_candidate_(ctx, base, var,
-					    bounds->second, property_rng(ref.idx), bits)) {
+					    bounds->second, property_rng(ref.idx), bits,
+					    builder.type(ref.idx)->property_is_shortreal(
+						  builder.local_index(ref.idx)))) {
 					Z3_optimize_dec_ref(ctx, stage_opt);
 					return fail_joint(
 					      "no feasible binary64 value satisfies the finite real solve-before interval");

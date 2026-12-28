@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4015_shortreal_constraints_2017.v",
+  "iverilog-args": ["-g2017", "-s", "tb"],
+  "gold": "issue4015_shortreal_constraints_2017"
+}

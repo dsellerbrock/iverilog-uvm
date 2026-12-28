@@ -52648,7 +52648,12 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      dims, index_irs);
 		  }
 
-		  bool real_scalar = ptype == &netreal_t::type_real;
+		  /* A shortreal property uses the binary64 carrier and is rounded by
+		     class_type::set_real on writeback; constraints on its real value
+		     therefore share the real property path instead of reading the
+		     carrier as a 32-bit vector. */
+		  bool real_scalar = ptype == &netreal_t::type_real
+			|| ptype == &netreal_t::type_shortreal;
 		  unsigned wid = real_scalar ? 64
 			: packed_scalar ? ptype->packed_width() : 0;
 		  if (wid == 0) wid = 32;

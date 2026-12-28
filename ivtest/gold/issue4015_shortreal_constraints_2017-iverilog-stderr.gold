@@ -1,0 +1,5 @@
+./ivltests/issue4015_shortreal_constraints.sv:11: error: property 'v' of class CrossOne is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+./ivltests/issue4015_shortreal_constraints.sv:23: error: property 'v' of class Infeasible is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+./ivltests/issue4015_shortreal_constraints.sv:5: error: property 'v' of class ShortRange is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+./ivltests/issue4015_shortreal_constraints.sv:18: error: property 'v' of class Singleton is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+4 error(s) during elaboration.
