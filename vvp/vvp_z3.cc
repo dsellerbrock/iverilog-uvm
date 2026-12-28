@@ -1779,6 +1779,7 @@ static Z3_ast build_z3_expr(IRParser&, Z3Builder&, Z3_lbool* = nullptr, bool = f
 static Z3_ast build_z3_atom(IRParser&, Z3Builder&, Z3_lbool* = nullptr, bool = false);
 static Z3_lbool state_guard_truth_(Z3Builder&, Z3_ast,
                                   const set<Z3Builder::VarRef>&);
+static bool rand_active_(const Z3Builder&, const vector<bool>*, unsigned);
 static bool rand_elem_active_(const Z3Builder&, const vector<bool>*,
                               unsigned, unsigned);
 static uint64_t cobj_prop_bits(vvp_cobject* cobj, unsigned idx);
@@ -5360,6 +5361,8 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
       if (op == "delem") {
 	    string hdr = par.read_token();
 	    unsigned pidx = 0, ewid = 32; bool esig = false;
+	    bool real_leaf = hdr.size() >= 2
+		  && hdr.compare(hdr.size() - 2, 2, ":r") == 0;
 	    if (hdr.find(":#") != string::npos) {
 		  unsigned leaf = 0;
 		  if (!parse_nested_pws_header_(hdr, pidx, leaf, ewid, esig)) {
@@ -5476,7 +5479,67 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  }
 	    } else {
 		  ok = eval_const_ir(par, idx64);
+		  if (!ok) {
+			const char*index_start = par.p;
+			bool overflow = false, negative = false;
+			bool state_value = false, has_refs = false;
+			ok = eval_runtime_integral_ir(par, b, idx64, overflow,
+				      &negative, &state_value, nullptr, &has_refs)
+			      && state_value && has_refs && !overflow;
+			if (!ok) par.p = index_start;
+		  }
 		  par.skip_ws(); par.expect(')');
+	    }
+	    if (real_leaf) {
+		  if (ewid != 64) {
+			b.state_errors.push_back(
+			      "invalid real dynamic array element width in constraint");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (rand_active_(b, b.prop_active, pidx)) {
+			b.state_errors.push_back(
+			      "active real dynamic array or queue element is not supported in constraint");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (b.collect_refs_only) return b.tag_real_constant(0.0);
+		  vvp_cobject*owner = b.object(pidx);
+		  const class_type*type = owner ? owner->get_defn() : nullptr;
+		  unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
+		  const string base = type && pid < type->property_count()
+			? type->property_base_type(pid) : string();
+		  bool real_container = base.compare(0, 2, "Dr") == 0
+			|| base.compare(0, 2, "Qr") == 0;
+		  if (!owner || !type || pid >= type->property_count()
+		      || !type->property_dimensions(pid).empty()
+		      || !real_container) {
+			b.state_errors.push_back(
+			      "invalid real dynamic array or queue state property in constraint");
+			return b.tag_real_constant(0.0);
+		  }
+		  vvp_object_t collection;
+		  owner->get_object(pid, collection, 0);
+		  vvp_darray*da = collection.peek<vvp_darray>();
+		  uint64_t count = da ? da->get_size() : 0;
+		  if (!ok) {
+			b.state_errors.push_back("real dynamic array constraint "
+			      "element index is not constant after expansion");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (idx64 > UINT_MAX || idx64 >= count || !da) {
+			ostringstream msg;
+			msg << "real dynamic array constraint element index "
+			    << idx64 << " is outside property " << pidx
+			    << " size " << count;
+			Z3_ast absent = Z3_mk_fresh_const(b.ctx, "absent",
+			      Z3_mk_bv_sort(b.ctx, 64));
+			b.mark_real(absent);
+			b.absent_elems.push_back({absent, msg.str(),
+			      b.constraint_guards});
+			return absent;
+		  }
+		  double value = 0.0;
+		  da->get_word((unsigned)idx64, value);
+		  return b.tag_real_constant(value);
 	    }
 	    /* Element identities are represented by an unsigned leaf index.  Do
 	     * not truncate a wider constant into a different live element.  Keep

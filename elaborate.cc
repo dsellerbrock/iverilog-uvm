@@ -41870,6 +41870,7 @@ struct dynforeach_emit_ctx_t {
       int prop_idx;
       unsigned elem_wid;
       bool elem_signed;
+      bool elem_real = false;
       string nested_path;
       ivl_type_t index_type = nullptr;
       const netclass_t*assoc_key_type = nullptr;
@@ -43590,14 +43591,14 @@ static bool constraint_state_prop_ok_(ivl_type_t ptype, bool indexed,
 	    const netqueue_t*qq = dynamic_cast<const netqueue_t*>(ptype);
 	    if (qq)
 		  indexed_assoc = qq->assoc_compat();
-	    if (ua) {
-		  ptype = ua->element_type();
-		  if (ptype == &netreal_t::type_real)
-			return fixed_real_read && generation_flag >= GN_VER2023;
-	    } else if (da) ptype = da->element_type();
-	    else if (qq) ptype = qq->element_type();
-	    else return false;
-	    if (!ptype) return false;
+	    if (ua) ptype = ua->element_type();
+    else if (da) ptype = da->element_type();
+    else if (qq) ptype = qq->element_type();
+    else return false;
+    if (!ptype) return false;
+    if (ptype == &netreal_t::type_real)
+	  return fixed_real_read && generation_flag >= GN_VER2023
+	    && !indexed_assoc;
       }
       if (const netvector_t*nv = dynamic_cast<const netvector_t*>(ptype))
 	    return nv->packed_width() > 0;
@@ -51988,7 +51989,8 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				    return "";
 			      return "(delem " + to_string(c->prop_idx)
 				    + ":" + to_string(c->elem_wid)
-				    + (c->elem_signed ? ":s" : "")
+				    + (c->elem_real ? ":r"
+				       : c->elem_signed ? ":s" : "")
 				    + " " + idx_ir + ")";
 			}
 			  /* A packed select of one container element (`src[i][7:0]'):
@@ -52076,10 +52078,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				    value_slots, scope, loop_env);
 			      if (idx_ir.empty()) return "";
 			      ivl_type_t etype = da ? da->element_type() : qq->element_type();
-			      unsigned ewid = etype ? etype->packed_width() : 0;
+			      bool real_leaf = etype == &netreal_t::type_real;
+			      if (real_leaf && (generation_flag < GN_VER2023
+					   || q.test_rand() || q.test_randc()))
+				    return "";
+			      unsigned ewid = real_leaf ? 64
+				    : etype ? etype->packed_width() : 0;
 			      if (ewid == 0) return "";
 			      return "(delem " + to_string(idx) + ":" + to_string(ewid)
-				    + (etype->get_signed() ? ":s" : "") + " " + idx_ir + ")";
+				    + (real_leaf ? ":r"
+				       : etype->get_signed() ? ":s" : "")
+				    + " " + idx_ir + ")";
 			}
 			const netuarray_t*ua =
 			      dynamic_cast<const netuarray_t*>(ptype);
@@ -55251,12 +55260,16 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				|| outer->loop_var == cfe->loop_vars()[0]))
 			return "";
 		  ivl_type_t etype = da->element_type();
-		  unsigned ewid = etype ? etype->packed_width() : 32;
+		  bool ereal = etype == &netreal_t::type_real;
+		  if (ereal && (generation_flag < GN_VER2023
+				|| qual.test_rand() || qual.test_randc()))
+			return "";
+		  unsigned ewid = ereal ? 64
+			: etype ? etype->packed_width() : 32;
 		  if (ewid == 0) ewid = 32;
 		  bool esig = etype && etype->get_signed();
 		    // Only integral elements are expressible.
-		  if (etype && (etype->base_type() == IVL_VT_REAL
-				|| etype->base_type() == IVL_VT_STRING
+		  if (etype && (etype->base_type() == IVL_VT_STRING
 				|| etype->base_type() == IVL_VT_DARRAY
 				|| etype->base_type() == IVL_VT_QUEUE))
 			return "";
@@ -55265,6 +55278,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 		  dctx.prop_idx = idx;
 		  dctx.elem_wid = ewid;
 		  dctx.elem_signed = esig;
+		  dctx.elem_real = ereal;
 		  const netqueue_t*queue = dynamic_cast<const netqueue_t*>(da);
 		    // IEEE 1800-2017/2023 12.7.3: an associative-array foreach
 		    // binds its loop variable to each key, typed as the index.
@@ -55314,11 +55328,13 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			return "";
 		  if (outer)
 			return "(dynforeach " + to_string(idx) + ":" + to_string(ewid)
-			      + (esig ? ":s" : "") + "@M " + body + ")";
+			      + (ereal ? ":r" : esig ? ":s" : "")
+			      + "@M " + body + ")";
 		  if (dctx.entry_key)
 			return "(assocforeach " + to_string(idx) + " " + body + ")";
 		  return "(dynforeach " + to_string(idx)
-			+ ":" + to_string(ewid) + (esig ? ":s" : "")
+			+ ":" + to_string(ewid)
+			+ (ereal ? ":r" : esig ? ":s" : "")
 			+ key_suffix + " " + body + ")";
 	    }
 	    const netranges_t&dims = ua->static_dimensions();
