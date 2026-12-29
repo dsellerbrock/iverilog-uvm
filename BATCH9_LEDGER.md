@@ -1,6 +1,6 @@
 # Batch 9: Freebuff compiler fixes
 
-Progress: **41 of 50 verified**.
+Progress: **42 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -59,6 +59,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 
 | 40 | #4002 | 9a5840882 | Resolve formal delays in simple named sequence cover properties | verified; kept formal-backed deferred delays as exact-gap `-6` sentinels instead of collapsing them into the `[d:d]` window `-5`, accepted both exact sentinels during concrete instantiation folding, and taught the parameter cover-sequence engine to treat a plain 3-step `prefix ##D1 item ##D2 finish` chain as a synthetic `[*1:1]` middle repetition with safe restoration on uncommitted exits and normal owned cleanup after commit; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4002_named_sequence_delay` using a named sequence with formal `shortint` delays, an overridable `int` actual converted to `shortint`, and a standalone cover property expecting the hit at time 35; baseline failed with `sorry: this parameter-valued bounded cycle-delay composition is not supported by the instance-elaborated assertion engine yet` and dropped the assertion, fixed runs print `PASSED`; focused legacy 4/4 and JSON 4/4 pass including `issue3555_parameter_sequence_cover` in both editions, and nearby legacy cycle-delay/assertion tests pass 8/8 including `issue4362_let_cycle_delay`, `sv_assert_cycle_delay_override`, `sv_cover_cycle_delay_override`, and `sv_assert_cycle_delay_composition_fail`; `ivl_target.h` unchanged; Fast Linux run `52488895800` job Fast Linux green on fix head `9a5840882` |
 | 41 | #3809 | 619bf723a | Project runtime-indexed writes onto multidimensional fixed unpacked arrays | verified; added per-coordinate slice projection metadata to the l-value so ordinary indices and the indexed slice coordinate are captured once, each sliced coordinate is bounds-checked before applying its flattened stride, and blocking/nonblocking word stores preserve declared element order and subarray shape; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3809_uarray_projection` covering constant/runtime selectors, one-time side-effect evaluation, partial out-of-range coordinates, mixed directions, nested arrays, real/string elements, and function-result copies; baseline failed with `error: Array cannot be indexed by a range`, fixed runs print `PASSED`; focused legacy 6/6 and JSON 10/10 pass including `issue3808_uarray_slice`, `issue1471_multidim_unpacked_slice`, `sv_class_fixed_uarray_slice_lval_*`, and `sv_indexed_fixed_uarray_slice_rvalue`; `ivl_target.h` unchanged; Fast Linux run `52498017291` job Fast Linux green on fix head `619bf723a` |
+| 42 | #3803 | d8c561747 | Resolve named multiclock implication operands in scoped generate blocks | verified; carried lexical and binding scopes through named property/sequence reference resolution, cloning, elaboration and symbol search, and added scoped named-multiclock implication lowering to a linear implication chain over the resolved sequence clocks; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3803` covering reusable named multiclock bodies and generate-scoped implication operands; baseline failed with `Unable to bind wire/reg/memory left/right` for the generate-scoped named multiclock property, fixed runs print `PASSED`; focused legacy 2/2 and JSON 2/2 pass and nearby multiclock/sequence legacy 14/14 and JSON 18/18 pass including `issue3801`, `issue3802`, `issue3799`, `issue2876`, `issue1397`, `issue708`, and `issue3552`; `ivl_target.h` unchanged; Fast Linux run `52507375996` job `162444211130` green on fix head `d8c561747` |
 
 ## Skipped
 
@@ -107,3 +108,4 @@ Fixes #4077
 Fixes #4078
 Fixes #4002
 Fixes #3809
+Fixes #3803
