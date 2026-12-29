@@ -28614,9 +28614,10 @@ static bool ref_positional_path_(const NetAssign_*lv, bool allow_word)
 
       if (!lv->word())
 	    return true;
-      const netqueue_t*queue = dynamic_cast<const netqueue_t*>(type);
-      return dynamic_cast<const netdarray_t*>(type)
-	    && !(queue && queue->assoc_compat());
+      return dynamic_cast<const netqueue_t*>(type) != 0
+	    || dynamic_cast<const netdarray_t*>(type) != 0
+	    || dynamic_cast<const netuarray_t*>(type) != 0
+	    || dynamic_cast<const netarray_t*>(type) != 0;
 }
 
 static PExpr* subroutine_default_actual_(NetScope*decl_scope, NetNet*port)

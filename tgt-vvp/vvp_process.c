@@ -7541,6 +7541,28 @@ static void draw_mailbox_untyped_store_(ivl_statement_t net, int is_peek)
 
 extern void draw_eval_ref_queue_index(ivl_expr_t);
 
+static unsigned ref_container_viv_spec_(ivl_type_t selected_type)
+{
+      if (!selected_type) return 3;
+      if (type_is_fixed_uarray_property_(selected_type)) return 17;
+      if (ivl_type_base(selected_type) == IVL_VT_DARRAY) return 16;
+      unsigned kind = 3;
+      ivl_type_t element_type = ivl_type_element(selected_type);
+      if (element_type && !type_is_fixed_uarray_property_(element_type)) {
+	    switch (ivl_type_base(element_type)) {
+		case IVL_VT_BOOL:
+		case IVL_VT_LOGIC:  kind = 0; break;
+		case IVL_VT_REAL:   kind = 1; break;
+		case IVL_VT_STRING: kind = 2; break;
+		default:            kind = 3; break;
+	    }
+      }
+      if (ivl_type_base(selected_type) == IVL_VT_QUEUE
+	  && ivl_type_queue_assoc_compat(selected_type))
+	    kind += 4;
+      return kind;
+}
+
 /* Load each receiver on the way to the leaf. Object loads keep the live
  * container, and the next load or bind consumes it. */
 static void draw_positional_ref_path_(ivl_lval_t lval, ivl_signal_t formal)
@@ -7558,6 +7580,44 @@ static void draw_positional_ref_path_(ivl_lval_t lval, ivl_signal_t formal)
       ivl_expr_t index = ivl_lval_idx(lval);
       if (!index) {
 	    assert(!formal);
+	    return;
+      }
+
+      ivl_type_t container_type = 0;
+      if (pid >= 0) {
+	    ivl_signal_t base_sig = ivl_lval_sig(lval);
+	    ivl_type_t owner_type = parent ? ivl_lval_net_type(parent)
+		  : (base_sig ? ivl_signal_net_type(base_sig) : 0);
+	    container_type = owner_type
+		  ? ivl_type_prop_type(owner_type, pid) : 0;
+      } else if (parent) {
+	    container_type = ivl_lval_net_type(parent);
+      }
+      int assoc_index = container_type
+	    && ivl_type_base(container_type) == IVL_VT_QUEUE
+	    && ivl_type_queue_assoc_compat(container_type);
+      if (assoc_index) {
+	    if (formal) {
+		  unsigned value_kind = 0;
+		  switch (ivl_type_base(ivl_signal_net_type(formal))) {
+		      case IVL_VT_REAL: value_kind = 1; break;
+		      case IVL_VT_STRING: value_kind = 2; break;
+		      case IVL_VT_CLASS: value_kind = 3; break;
+		      default: break;
+		  }
+		  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+			  value_kind);
+		  const char*key_kind = draw_eval_assoc_key_(index, 0);
+		  fprintf(vvp_out, "    %%ref/bind/aa/%s/o v%p_0;\n",
+			  key_kind, formal);
+	    } else {
+		  ivl_type_t selected_type = ivl_lval_net_type(lval);
+		  unsigned spec = ref_container_viv_spec_(selected_type);
+		  if (expr_is_object_assoc_key_(index))
+			spec += 8;
+		  const char*key_kind = draw_eval_assoc_key_(index, 0);
+		  fprintf(vvp_out, "    %%aa/viv/o/%s %u;\n", key_kind, spec);
+	    }
 	    return;
       }
 

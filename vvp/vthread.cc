@@ -38772,13 +38772,23 @@ bool of_REF_BIND_EL(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+static void ref_assoc_default_value_(vvp_vector4_t&value, unsigned width,
+				     bool two_state)
+{ value = vvp_vector4_t(width, two_state ? BIT4_0 : BIT4_X); }
+static void ref_assoc_default_value_(double&value, unsigned, bool)
+{ value = 0.0; }
+static void ref_assoc_default_value_(string&value, unsigned, bool)
+{ value.clear(); }
+static void ref_assoc_default_value_(vvp_object_t&value, unsigned, bool)
+{ value.reset(); }
+
 template <class ASSOC, class KEY, class VALUE>
 static bool ref_assoc_allocate_value_(ASSOC*assoc, const KEY&key,
-				      unsigned width)
+				      unsigned width, bool two_state)
 {
       if (!assoc || assoc->exists_key(key)) return false;
       VALUE value;
-      dq_default(value, width);
+      ref_assoc_default_value_(value, width, two_state);
       assoc->get(key, value);
       assoc->set(key, assoc_value_copy_element_(value));
       return true;
@@ -38786,34 +38796,36 @@ static bool ref_assoc_allocate_value_(ASSOC*assoc, const KEY&key,
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_vec4*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_vec4, KEY,
-					       vvp_vector4_t>(assoc, key, width);
+					       vvp_vector4_t>(assoc, key, width,
+							      two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_real*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_real, KEY, double>(
-	    assoc, key, width);
+	    assoc, key, width, two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_string*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_string, KEY, string>(
-	    assoc, key, width);
+	    assoc, key, width, two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_object*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_object, KEY,
-					       vvp_object_t>(assoc, key, width);
+					       vvp_object_t>(assoc, key, width,
+							     two_state);
 }
 
 template <class ASSOC, class KEY>
@@ -38824,7 +38836,8 @@ static void ref_bind_assoc_kind_(vthread_t thr, vvp_code_t cp,
       ASSOC*assoc = ensure_signal_assoc_<ASSOC>(thr, cp->net2,
 						       "ref-assoc-bind");
       if (assoc && !aa_index_has_xz_(key)
-	  && ref_assoc_allocate_(assoc, key, formal->value_size()))
+	  && ref_assoc_allocate_(assoc, key, formal->value_size(),
+				 formal->is_two_state()))
 	    notify_mutated_object_signal_(thr, cp->net2, "ref-aa-allocate");
       formal->bind_assoc_elem(cp->net, assoc, key, value_kind);
 }
@@ -38886,6 +38899,87 @@ bool of_REF_BIND_AA_V(vthread_t thr, vvp_code_t cp)
 {
       vvp_vector4_t key = thr->pop_vec4();
       return ref_bind_assoc_(thr, cp, key);
+}
+
+template <class ASSOC, class KEY>
+static void ref_bind_assoc_object_kind_(vthread_t thr, vvp_code_t cp,
+					 const KEY& key,
+					 vvp_ref_signal_aa* formal,
+					 unsigned value_kind)
+{
+      vvp_net_t*root_net = thr->peek_object_source_net(0);
+      vvp_object_t root_obj = thr->peek_object_root(0);
+      vvp_object_t recv;
+      thr->pop_object(recv);
+      ASSOC*assoc = dynamic_cast<ASSOC*>(recv.peek<vvp_assoc_base>());
+      if (assoc && !aa_index_has_xz_(key)
+	  && ref_assoc_allocate_(assoc, key, formal->value_size(),
+				 formal->is_two_state()))
+	    notify_mutated_object_root_(thr, recv, root_net, root_obj,
+					"ref-aa-allocate");
+      formal->bind_assoc_elem(cp->net, assoc, key, value_kind);
+}
+
+template <class KEY>
+static bool ref_bind_assoc_object_(vthread_t thr, vvp_code_t cp,
+				   const KEY& key)
+{
+      vvp_vector4_t kindv = thr->pop_vec4();
+      int64_t value_kind = 0;
+      vector4_to_value(kindv, value_kind, true, false);
+      vvp_ref_signal_aa*formal =
+	    dynamic_cast<vvp_ref_signal_aa*>(cp->net->fil);
+      if (!formal) {
+	    cerr << "%ref/bind/aa/*/o error: the formal is not a ref signal."
+	         << endl;
+	    assert(formal);
+	    return true;
+      }
+      switch (value_kind) {
+	  case vvp_lvalue_ref::VALUE_VEC4:
+	    ref_bind_assoc_object_kind_<vvp_assoc_vec4>(thr, cp, key, formal,
+						        value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_REAL:
+	    ref_bind_assoc_object_kind_<vvp_assoc_real>(thr, cp, key, formal,
+						        value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_STRING:
+	    ref_bind_assoc_object_kind_<vvp_assoc_string>(thr, cp, key, formal,
+						          value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_OBJECT:
+	    ref_bind_assoc_object_kind_<vvp_assoc_object>(thr, cp, key, formal,
+						          value_kind);
+	    break;
+	  default:
+	    cerr << "%ref/bind/aa/*/o error: invalid value kind "
+		 << value_kind << "." << endl;
+	    break;
+      }
+      return true;
+}
+
+/* %ref/bind/aa/{str,obj,v}/o <formal> -- associative element bind with the
+ * container on the object stack; key and value kind are on their typed
+ * stacks. */
+bool of_REF_BIND_AA_STR_O(vthread_t thr, vvp_code_t cp)
+{
+      string key = thr->pop_str();
+      return ref_bind_assoc_object_(thr, cp, key);
+}
+
+bool of_REF_BIND_AA_OBJ_O(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t key;
+      thr->pop_object(key);
+      return ref_bind_assoc_object_(thr, cp, key);
+}
+
+bool of_REF_BIND_AA_V_O(vthread_t thr, vvp_code_t cp)
+{
+      vvp_vector4_t key = thr->pop_vec4();
+      return ref_bind_assoc_object_(thr, cp, key);
 }
 
 /* %ref/bind/el/o <formal> -- bind to an element of the container object

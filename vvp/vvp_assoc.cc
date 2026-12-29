@@ -112,6 +112,7 @@ static bool assoc_ref_set_(vvp_assoc_base*owner, int key_kind,
 void vvp_assoc_element_ref::set_value(const vvp_vector4_t&value, bool notify)
 {
       if (kind_ != ELEM_VEC4 || !valid_) return;
+      if (key_kind_ == KEY_VEC4 && vec4_key_.has_xz()) return;
       if (!owner_ || !assoc_ref_set_<vvp_assoc_vec4>(
                          owner_, key_kind_, string_key_, object_key_,
                          vec4_key_, value))
