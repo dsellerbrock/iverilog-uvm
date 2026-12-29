@@ -28686,6 +28686,8 @@ NetProc* PCallTask::elaborate_ref_bind_(Design*des, NetScope*scope,
 	  case IVL_VT_LOGIC:
 	  case IVL_VT_REAL:
 	  case IVL_VT_STRING:
+	  case IVL_VT_QUEUE:
+	  case IVL_VT_DARRAY:
 	    inside_ok = true;
 	    break;
 	  case IVL_VT_CLASS:

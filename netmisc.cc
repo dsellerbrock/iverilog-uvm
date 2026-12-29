@@ -5010,7 +5010,7 @@ bool ref_formal_is_bound(const NetNet*port)
       if (dynamic_cast<const netqueue_t*>(ptype))
 	    return owner->type() == NetScope::TASK;
       if (dynamic_cast<const netdarray_t*>(ptype))    // dynamic array
-	    return false;
+	    return owner->type() == NetScope::TASK;
       if (dynamic_cast<const netarray_t*>(ptype))     // fixed array
 	    return false;
 

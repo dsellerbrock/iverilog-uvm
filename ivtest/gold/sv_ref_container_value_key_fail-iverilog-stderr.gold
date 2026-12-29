@@ -1,0 +1,2 @@
+./ivltests/sv_ref_container_value_key_fail.v:14: error: A ref actual must have a type equivalent to the formal (IEEE 1800-2017/2023 13.5.2).
+1 error(s) during elaboration.

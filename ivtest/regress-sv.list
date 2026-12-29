@@ -8101,3 +8101,11 @@ sv_ref_assoc_path_2017 normal,-g2017,-s,sv_ref_assoc_path ivltests gold=sv_ref_a
 sv_ref_assoc_path_2023 normal,-g2023,-s,sv_ref_assoc_path ivltests gold=sv_ref_assoc_path.gold
 sv_ref_mixed_path_2017 normal,-g2017,-s,sv_ref_mixed_path ivltests gold=sv_ref_mixed_path.gold
 sv_ref_mixed_path_2023 normal,-g2023,-s,sv_ref_mixed_path ivltests gold=sv_ref_mixed_path.gold
+
+# IEEE 1800-2017/2023 13.5.2: selected variable-size container values through ref formals.
+sv_ref_container_value_alias_2017 normal,-g2017,-s,sv_ref_container_value_alias ivltests gold=sv_ref_container_value_alias.gold
+sv_ref_container_value_alias_2023 normal,-g2023,-s,sv_ref_container_value_alias ivltests gold=sv_ref_container_value_alias.gold
+sv_ref_container_value_type_fail_2017 CE,-g2017,-s,sv_ref_container_value_type_fail ivltests gold=sv_ref_container_value_type_fail.gold
+sv_ref_container_value_type_fail_2023 CE,-g2023,-s,sv_ref_container_value_type_fail ivltests gold=sv_ref_container_value_type_fail.gold
+sv_ref_container_value_key_fail_2017 CE,-g2017,-s,sv_ref_container_value_key_fail ivltests gold=sv_ref_container_value_key_fail.gold
+sv_ref_container_value_key_fail_2023 CE,-g2023,-s,sv_ref_container_value_key_fail ivltests gold=sv_ref_container_value_key_fail.gold
