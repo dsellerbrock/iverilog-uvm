@@ -16337,7 +16337,7 @@ void pform_sva_single_delay(const struct vlltype&loc,
                instantiation can fold it. */
             PExpr*copy = sva_clone_expr_(delay);
             if (copy) {
-                  step.delay_lo = step.delay_hi = -5;
+                  step.delay_lo = step.delay_hi = -6;
                   step.delay_lo_expr = delay;
                   step.delay_hi_expr = copy;
                   return;
@@ -20235,7 +20235,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	    /* An overridable parameter actual stays symbolic: folding it here
 	       would freeze the declaration default for every instance. */
 	    if (st.delay_lo_expr && st.delay_hi_expr
-		&& st.delay_lo == -5 && st.delay_hi == -5
+		&& (st.delay_lo == -5 || st.delay_lo == -6)
+		&& st.delay_hi == st.delay_lo
 		&& !pform_sva_overridable_bound(st.delay_lo_expr)
 		&& !pform_sva_overridable_bound(st.delay_hi_expr)) {
 	      long lo = 0, hi = 0;
@@ -20431,7 +20432,8 @@ sva_clone_steps_subst_(const struct vlltype&loc,
 	    /* An overridable parameter actual stays symbolic: folding it here
 	       would freeze the declaration default for every instance. */
 	    if (st.delay_lo_expr && st.delay_hi_expr
-		&& st.delay_lo == -5 && st.delay_hi == -5
+		&& (st.delay_lo == -5 || st.delay_lo == -6)
+		&& st.delay_hi == st.delay_lo
 		&& !pform_sva_overridable_bound(st.delay_lo_expr)
 		&& !pform_sva_overridable_bound(st.delay_hi_expr)) {
 	      long lo = 0, hi = 0;
@@ -45003,6 +45005,14 @@ static bool sva_parameter_cover_sequence_try_assertion_(
             && start.group_repeat_opens.empty()
             && !sva_step_has_assignment_(start)
             && !sva_step_has_call_(start);
+      bool plain_repeat = repeat.expr && exact_delay_expr(repeat)
+            && repeat.delay_genvar.nil() && repeat.rep_kind == 0
+            && !repeat.rep_lo_expr && !repeat.rep_hi_expr
+            && repeat.rep_tail == 0 && !repeat.fm
+            && !repeat.grouped_repeat && repeat.group_repeat_start == 0
+            && repeat.group_repeat_opens.empty()
+            && !sva_step_has_assignment_(repeat)
+            && !sva_step_has_call_(repeat);
       bool repeat_ok = repeat.expr && exact_delay_expr(repeat)
             && repeat.delay_genvar.nil() && repeat.rep_kind == 4
             && repeat.rep_lo_expr && repeat.rep_tail == 0 && !repeat.fm
@@ -45017,6 +45027,7 @@ static bool sva_parameter_cover_sequence_try_assertion_(
       } else {
             repeat_ok = repeat_ok && !repeat.rep_hi_expr;
       }
+      repeat_ok = repeat_ok || plain_repeat;
       bool finish_ok = finish.expr && exact_delay_expr(finish)
             && finish.delay_genvar.nil() && finish.rep_kind == 0
             && finish.rep_tail == 0 && !finish.fm
@@ -45026,6 +45037,22 @@ static bool sva_parameter_cover_sequence_try_assertion_(
             && !sva_step_has_call_(finish);
       if (!start_ok || !repeat_ok || !finish_ok)
             return false;
+
+      auto restore_plain_repeat = [&]() {
+            if (!plain_repeat) return;
+            delete repeat.rep_lo_expr;
+            delete repeat.rep_hi_expr;
+            repeat.rep_lo_expr = repeat.rep_hi_expr = nullptr;
+            repeat.rep_kind = 0;
+            repeat.rep_hi = 0;
+      };
+      if (plain_repeat) {
+            repeat.rep_kind = 4;
+            repeat.rep_hi = 0;
+            repeat.rep_lo_expr = sva_num32_(loc, 1);
+            repeat.rep_hi_expr = sva_num32_(loc, 1);
+            unbounded = false;
+      }
 
       PExpr*top_src = unbounded ? repeat.rep_lo_expr : repeat.rep_hi_expr;
       PExpr*owned_delay1 = nullptr;
@@ -45047,6 +45074,7 @@ static bool sva_parameter_cover_sequence_try_assertion_(
             delay2_expr, delay2_expr, prepared)) {
             delete owned_delay1;
             delete owned_delay2;
+            restore_plain_repeat();
             return false;
       }
       /* The preflight only checks repetition and consequent bounds; delay1
@@ -45057,6 +45085,7 @@ static bool sva_parameter_cover_sequence_try_assertion_(
             delete owned_delay1;
             delete owned_delay2;
             sva_parameter_preflight_discard_(prepared);
+            restore_plain_repeat();
             return false;
       }
       PExpr*one = new PENumber(new verinum((uint64_t)1, 32));
@@ -45068,6 +45097,7 @@ static bool sva_parameter_cover_sequence_try_assertion_(
             delete owned_delay1;
             delete owned_delay2;
             sva_parameter_preflight_discard_(prepared);
+            restore_plain_repeat();
             return false;
       }
       prepared.invalid_bounds = sva_logic_reduce_(loc, 'o',
