@@ -2278,14 +2278,29 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	    int by_name;
 	    ivl_parameter_t formal = ivl_scope_class_base_param(scope, idx, &rhs, &by_name);
 	    char*text = rhs ? draw_lazy_expr_mode_(rhs, LAZY_DECLARATION) : 0;
-	    if (!rhs || text) {
+	    bool formal_emitted = ivl_parameter_is_type(formal);
+	    if (!formal_emitted) {
+		  ivl_expr_t pex = ivl_parameter_expr(formal);
+		  if (pex) {
+			switch (ivl_expr_type(pex)) {
+			    case IVL_EX_STRING:
+			    case IVL_EX_NUMBER:
+			    case IVL_EX_REALNUM:
+			      formal_emitted = true;
+			      break;
+			    default:
+			      break;
+			}
+		  }
+	    }
+	    if (formal_emitted && (!rhs || text)) {
 		  fprintf(vvp_out, " .class/param P_%p %d", formal, by_name);
 		  if (text)
 			fprintf(vvp_out, ", %s", text);
 		  fprintf(vvp_out, ";\n");
 	    }
 	    free(text);
-      }
+	  }
       if (chain_argc) {
 	    char**args = calloc(chain_argc, sizeof *args);
 	    for (idx = 0; idx < chain_argc; idx += 1) {
