@@ -3466,6 +3466,11 @@ class NetEArrayPattern  : public NetExpr {
 	// otherwise lose both the value and the active tag.
       inline void union_active_member(int idx) { union_active_member_ = idx; }
       inline int union_active_member() const { return union_active_member_; }
+      void set_vpi_source_order(const std::vector<unsigned>&order)
+      { source_order_ = order; }
+      bool has_vpi_source_order() const { return !source_order_.empty(); }
+      size_t vpi_source_order_size() const { return source_order_.size(); }
+      unsigned vpi_source_order(size_t idx) const { return source_order_[idx]; }
 
       void set_conditional(NetExpr*cond, NetEArrayPattern*true_pattern,
 			   NetEArrayPattern*false_pattern);
@@ -3485,6 +3490,7 @@ class NetEArrayPattern  : public NetExpr {
 
     private:
       std::vector<NetExpr*> items_;
+      std::vector<unsigned> source_order_;
       int union_active_member_ = -1;
       NetExpr* condition_ = nullptr;
       NetEArrayPattern* true_pattern_ = nullptr;
@@ -6849,6 +6855,9 @@ class NetESelect  : public NetExpr {
       bool source_select_is_bit() const { return source_select_is_bit_; }
       void set_explicit_cast() { explicit_cast_ = true; }
       bool explicit_cast() const { return explicit_cast_; }
+      void set_explicit_sign_cast(ivl_type_t type)
+      { explicit_cast_ = true; sign_cast_ = true; set_net_type(type); }
+      bool sign_cast() const { return sign_cast_; }
       ivl_select_type_t select_type() const;
 
 	// The type of a bit/part select is the base type of the
@@ -6872,6 +6881,7 @@ class NetESelect  : public NetExpr {
       NetExpr*source_select_;
       bool source_select_is_bit_;
       bool explicit_cast_;
+      bool sign_cast_;
       ivl_select_type_t sel_type_;
 };
 

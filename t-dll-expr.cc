@@ -219,14 +219,24 @@ void dll_target::expr_array_pattern(const NetEArrayPattern*net)
       expr_tmp->type_ = IVL_EX_ARRAY_PATTERN;
       expr_tmp->value_= net->expr_type();
       expr_tmp->net_type = net->net_type();
-      expr_tmp->width_   = 1;
-      expr_tmp->signed_  = 0;
+      long packed_width = net->net_type() ? net->net_type()->packed_width() : 0;
+      expr_tmp->width_   = packed_width > 0 ? (unsigned)packed_width : 1;
+      expr_tmp->signed_  = net->has_sign() ? 1 : 0;
       expr_tmp->sized_   = 0;
       FILE_NAME(expr_tmp, net);
 
       expr_tmp->u_.array_pattern_.parms = net->item_size();
       expr_tmp->u_.array_pattern_.parm =
 	    dll_procedure_new_array<ivl_expr_t>(net->item_size());
+      expr_tmp->u_.array_pattern_.order = nullptr;
+      if (net->has_vpi_source_order()
+	  && net->vpi_source_order_size() == net->item_size()) {
+	    expr_tmp->u_.array_pattern_.order =
+		  dll_procedure_new_array<unsigned>(net->item_size());
+	    for (size_t idx = 0; idx < net->item_size(); idx += 1)
+		  expr_tmp->u_.array_pattern_.order[idx] =
+			net->vpi_source_order(idx);
+      }
       expr_tmp->u_.array_pattern_.union_active_member =
 	    net->union_active_member();
       expr_tmp->u_.array_pattern_.condition = nullptr;
@@ -839,6 +849,7 @@ void dll_target::expr_select(const NetESelect*net)
       expr_->u_.select_.src_ = src;
       expr_->u_.select_.src_kind_ = src ? (net->source_select_is_bit() ? 1 : 2) : 0;
       expr_->u_.select_.explicit_cast_ = net->explicit_cast() ? 1 : 0;
+      expr_->u_.select_.sign_cast_ = net->sign_cast() ? 1 : 0;
 }
 
 void dll_target::expr_sfunc(const NetESFunc*net)

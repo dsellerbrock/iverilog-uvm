@@ -13909,6 +13909,23 @@ static bool keep_vpi_source_assignment_(Design*des)
       return flag && strcmp(flag, "1") == 0;
 }
 
+static NetProc* wrap_vpi_source_assign_(Design*des, const PAssign&loc,
+					NetProc*proc, NetAssign_*source_lval,
+					NetExpr*source_rval)
+{
+      if (!proc || !keep_vpi_source_assignment_(des)
+	  || !source_lval || !source_rval) {
+	    delete source_lval;
+	    delete source_rval;
+	    return proc;
+      }
+      NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
+      blk->set_line(loc);
+      blk->append(proc);
+      blk->set_vpi_source_assign(source_lval, source_rval);
+      return blk;
+}
+
 NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, ! delay_);
@@ -18264,8 +18281,13 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		    delete rhs_prelude;
 		    return nullptr;
 		}
-		return make_direct_darray_indexed_slice_store_(
-		  scope, *this, lv, slice_value, rhs_prelude, slice_count);
+		NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+          ? lv->dup_lval() : nullptr;
+        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+          ? slice_value->dup_expr() : nullptr;
+        NetProc*store = make_direct_darray_indexed_slice_store_(
+          scope, *this, lv, slice_value, rhs_prelude, slice_count);
+        return wrap_vpi_source_assign_(des, *this, store, src_lv, src_rv);
 	    }
 
 	    if (delay_ == 0 && event_ == 0 && count_ == 0) {
@@ -18322,9 +18344,15 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			bool reverse_src = uarray_ranges_need_reverse_(
 			      lv_uarray->static_dimensions()[0],
 			      src.remaining_dims[0]);
-			return make_uarray_prefix_copy_(scope, *this, lv, src,
-						 reverse_src, false,
-						 runtime_indexed_slice);
+			NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                      ? lv->dup_lval() : nullptr;
+                    NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                      ? new NetESignal(src.sig) : nullptr;
+                    NetProc*store = make_uarray_prefix_copy_(scope, *this, lv,
+                                                 src, reverse_src, false,
+                                                 runtime_indexed_slice);
+                    return wrap_vpi_source_assign_(des, *this, store,
+                                                   src_lv, src_rv);
 		  }
 
 		  // A whole one-dimensional signal can also feed a fixed destination
@@ -18369,9 +18397,17 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
                                     uarray_prefix_source_t whole;
                                     whole.sig = sr.net;
                                     whole.count = sr.net->unpacked_count();
-                                    return make_uarray_prefix_copy_(
+                                    NetAssign_*src_lv =
+                                          keep_vpi_source_assignment_(des)
+                                          ? lv->dup_lval() : nullptr;
+                                    NetExpr*src_rv =
+                                          keep_vpi_source_assignment_(des)
+                                          ? new NetESignal(sr.net) : nullptr;
+                                    NetProc*store = make_uarray_prefix_copy_(
                                           scope, *this, lv, whole, reverse_src,
-					  false, runtime_indexed_slice);
+                                          false, runtime_indexed_slice);
+                                    return wrap_vpi_source_assign_(des, *this,
+                                          store, src_lv, src_rv);
 			      }
 
 			      if (!uarray_copy_shapes_compatible_(
@@ -18389,10 +18425,17 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      bool reverse_src = uarray_ranges_need_reverse_(
 				    lv_uarray->static_dimensions()[0],
 				    sr.net->unpacked_dims()[0]);
-			      return make_uarray_copy_loop_(des, scope, *this,
-						    lv, sr.net->unpacked_count(),
-					    sr.net, 0, false, 0, 0,
-					    reverse_src);
+			      NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                            ? lv->dup_lval() : nullptr;
+                      NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                            ? new NetESignal(sr.net) : nullptr;
+                      NetProc*store = make_uarray_copy_loop_(des, scope,
+                                                    *this, lv,
+                                                    sr.net->unpacked_count(),
+                                                    sr.net, 0, false, 0, 0,
+                                                    reverse_src);
+                      return wrap_vpi_source_assign_(des, *this, store,
+                                                     src_lv, src_rv);
 			}
 		  }
 	    }
@@ -18432,10 +18475,15 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      des, scope, *this, lv, rv, false, runtime_indexed_slice,
 			      handled);
 		  if (handled) {
-			delete lv;
-			delete rv;
-			return copy;
-		  }
+                        NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                              ? lv->dup_lval() : nullptr;
+                        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                              ? rv->dup_expr() : nullptr;
+                        delete lv;
+                        delete rv;
+                        return wrap_vpi_source_assign_(des, *this, copy,
+                                                       src_lv, src_rv);
+                  }
 	    }
 
 	      // Supported array/subarray signals, assignment patterns and
@@ -18462,15 +18510,22 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    if (delay_ == 0 && event_ == 0 && count_ == 0
 		&& lv->more == 0 && lv->is_array_slice()) {
 		  if (const NetEArrayPattern*pat =
-			  dynamic_cast<const NetEArrayPattern*>(rv)) {
-			NetProc*blk = make_uarray_pattern_snapshot_(
-			      scope, *this, lv, pat, runtime_indexed_slice, false);
-			if (blk) {
-			      delete lv;
-			      delete rv;
-			      return blk;
-			}
-		  }
+                          dynamic_cast<const NetEArrayPattern*>(rv)) {
+                        NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                              ? lv->dup_lval() : nullptr;
+                        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                              ? rv->dup_expr() : nullptr;
+                        NetProc*blk = make_uarray_pattern_snapshot_(
+                              scope, *this, lv, pat, runtime_indexed_slice, false);
+                        if (blk) {
+                              delete lv;
+                              delete rv;
+                              return wrap_vpi_source_assign_(des, *this, blk,
+                                                             src_lv, src_rv);
+                        }
+                        delete src_lv;
+                        delete src_rv;
+                  }
 	    }
 
 	    if (runtime_indexed_slice) {
@@ -18513,11 +18568,16 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      bool reverse_src = uarray_ranges_need_reverse_(
 				    lv_uarray->static_dimensions()[0],
 				    src_ua->static_dimensions()[0]);
-			      NetProc*loop = make_uarray_copy_loop_(
-				    des, scope, *this, lv, src_count, 0, rprop,
-				    false, 0, 0, reverse_src);
-			      delete rv;
-			      return loop;
+			      NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                                    ? lv->dup_lval() : nullptr;
+                              NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                                    ? rv->dup_expr() : nullptr;
+                              NetProc*loop = make_uarray_copy_loop_(
+                                    des, scope, *this, lv, src_count, 0, rprop,
+                                    false, 0, 0, reverse_src);
+                              delete rv;
+                              return wrap_vpi_source_assign_(des, *this, loop,
+                                                             src_lv, src_rv);
 			}
 		  }
 	    }

@@ -1182,6 +1182,23 @@ extern "C" int ivl_expr_explicit_cast(ivl_expr_t net)
       return net->u_.select_.explicit_cast_ ? 1 : 0;
 }
 
+extern "C" int ivl_expr_sign_cast(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.sign_cast_ ? 1 : 0;
+}
+
+extern "C" unsigned ivl_expr_array_pattern_order(ivl_expr_t net,
+						 unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      if (net->u_.array_pattern_.order)
+	    return net->u_.array_pattern_.order[idx];
+      return idx;
+}
+
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
 {
       assert(net);

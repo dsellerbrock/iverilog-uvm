@@ -27,6 +27,10 @@
 # include  <limits.h>
 # include  "ivl_alloc.h"
 
+extern int ivl_expr_sign_cast(ivl_expr_t net);
+extern unsigned ivl_expr_array_pattern_order(ivl_expr_t net,
+						 unsigned idx);
+
 struct args_info {
       char*text;
       char*obj_type;
@@ -606,8 +610,12 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    ivl_signal_t sig;
 	    unsigned wid = ivl_expr_width(expr);
 	    if (ivl_expr_explicit_cast(expr)) {
-		  const char*tname = lazy_cast_type_name_(ivl_expr_net_type(expr),
-							 buf, sizeof buf);
+		  ivl_type_t ctype = ivl_expr_net_type(expr);
+		  const char*tname;
+		  if (ivl_expr_sign_cast(expr))
+			tname = ctype && ivl_type_signed(ctype) ? "signed" : "unsigned";
+		  else
+			tname = lazy_cast_type_name_(ctype, buf, sizeof buf);
 		  struct lazy_text_ a = {0, 0, 0};
 		  int ap;
 		  if (!tname) return 0;
@@ -816,8 +824,9 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    if (mode == LAZY_STATEMENT) return 0;
 	    lazy_puts_(t, "'{");
 	    for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
+		  unsigned pidx = ivl_expr_array_pattern_order(expr, idx);
 		  if (idx) lazy_puts_(t, ", ");
-		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
+		  ok = lazy_decompile_(ivl_expr_parm(expr, pidx), t, mode) != 0;
 	    }
 	    lazy_puts_(t, "}");
 	    return ok ? 100 : 0;
@@ -1048,8 +1057,18 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	      return strdup(buffer);
 	}
       char kind = lazy_value_kind_(expr);
-      if (node_type == IVL_EX_ARRAY_PATTERN && !kind)
-	    kind = 'u';
+      unsigned record_width = ivl_expr_width(expr);
+      if (node_type == IVL_EX_ARRAY_PATTERN) {
+	    ivl_type_t ptype = ivl_expr_net_type(node);
+	    long pwidth = ptype ? (long)ivl_type_packed_width(ptype) : 0;
+	    if (ptype && ivl_type_is_packed_vector(ptype)) {
+		  kind = ivl_type_signed(ptype) ? 's' : 'u';
+		  if (pwidth > 0) record_width = (unsigned)pwidth;
+	    } else {
+		  kind = 'o';
+		  if (pwidth > 0) record_width = (unsigned)pwidth;
+	    }
+      }
       if ((mode == LAZY_WAIT || (mode == LAZY_OPERAND
 				   && node_type != IVL_EX_ARRAY_PATTERN))
 	  && (ivl_expr_value(expr) == IVL_VT_CLASS
@@ -1194,9 +1213,11 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	  case IVL_EX_ARRAY_PATTERN:
 	    type = LAZY_vpiOperation;
 	    op_type = LAZY_vpiAssignmentPatternOp;
-	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
-		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx),
+	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1) {
+		  unsigned pidx = ivl_expr_array_pattern_order(node, idx);
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, pidx),
 						      LAZY_ARGUMENT);
+	    }
 	    break;
 	  case IVL_EX_PROPERTY: {
 	    ivl_expr_t base = ivl_expr_oper2(node);
@@ -1244,11 +1265,18 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  type = LAZY_vpiOperation;
 		  op_type = LAZY_vpiCastOp;
 		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_oper1(node), mode);
-		  if (cast_type
-		      && note_cast_expr_vartype(cast_type, ivl_expr_width(node))) {
+		  if (cast_type) {
+		long cwidth = (long)ivl_type_packed_width(cast_type);
+		if (cwidth > 0) {
+			  record_width = (unsigned)cwidth;
+			  kind = ivl_type_signed(cast_type) ? 's' : 'u';
+		}
+		if (note_cast_expr_vartype(cast_type,
+					 cwidth > 0 ? (unsigned)cwidth : ivl_expr_width(node))) {
 			snprintf(buffer, sizeof buffer, "PT_%p", cast_type);
 			ops[nops++] = strdup(buffer);
-		  }
+		}
+	  }
 		  break;
 	    }
 	    if (src) {
@@ -1366,10 +1394,9 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 
       int saved_ref_mode = vpi_force_rhs_ref_mode_;
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
-      ivl_expr_t thunk_expr = (is_inferred_expr_(expr)
-				|| node_type == IVL_EX_ARRAY_PATTERN) ? 0 : expr;
+      ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
       char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
-                                            ivl_expr_width(expr), kind,
+                                            record_width, kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
       vpi_force_rhs_ref_mode_ = saved_ref_mode;

@@ -6234,6 +6234,7 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
       unsigned errors_before = des->errors;
 
       size_t union_active_member = members.size();
+      vector<unsigned> source_order;
       if (!keys_.empty()) {
 	    vector<PExpr*> member_values(members.size(), nullptr);
 	    vector<bool> member_seen(members.size(), false);
@@ -6288,6 +6289,7 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
 		  }
 		  member_seen[member_idx] = true;
 		  member_values[member_idx] = parms_[key_idx];
+		  source_order.push_back((unsigned)member_idx);
 		  if (union_active_member == members.size())
 			union_active_member = member_idx;
 	    }
@@ -6421,6 +6423,8 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
 
       if (!struct_type->packed()) {
 	    NetEArrayPattern *res = new NetEArrayPattern(struct_type, items);
+	    if (!source_order.empty() && source_order.size() == items.size())
+		  res->set_vpi_source_order(source_order);
 	    if (struct_type->union_flag()
 		&& union_active_member < members.size())
 		  res->union_active_member((int)union_active_member);
@@ -26319,7 +26323,18 @@ NetExpr* PECastSign::elaborate_expr(Design *des, NetScope *scope,
       if (!sub)
 	    return nullptr;
 
-      return cast_to_width(sub, expr_wid, signed_flag_, *this);
+      NetExpr *res = cast_to_width(sub, expr_wid, signed_flag_, *this);
+      if (NetESelect *sel = dynamic_cast<NetESelect*>(res)) {
+	    unsigned width = base_->expr_width();
+	    ivl_variable_type_t bt = sub->expr_type();
+	    if (width > 0 && (bt == IVL_VT_BOOL || bt == IVL_VT_LOGIC)) {
+		  const netvector_t *type = new netvector_t(bt, width - 1, 0,
+							    signed_flag_);
+		  sel->set_explicit_sign_cast(type);
+		  sel->cast_signed(signed_flag_);
+	    }
+      }
+      return res;
 }
 
 static bool valid_string_concat_operand_(Design*des, NetScope*scope,
