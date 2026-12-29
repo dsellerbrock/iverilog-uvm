@@ -1696,7 +1696,10 @@ struct vpi_operand_resolv_list_s: public vpi_handle_resolv_list_s {
 	    /* The generic resolution accepts registered labels and the
 	       synthesized forms. Retry until the last pass: an alias net is
 	       registered only after the net it aliases is known. */
-	    if (vpi_handle_resolv_list_s::resolve(false)) return true;
+	    if (vpi_handle_resolv_list_s::resolve(false)) {
+		  if (*handle) *handle = vpip_wrap_refobj(*handle);
+		  return true;
+	    }
 	    if (!mes) return false;
 	    fprintf(stderr, "vvp: unresolved .vpi_3042_operand label %s\n",
 		    label());

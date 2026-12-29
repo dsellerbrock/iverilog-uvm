@@ -769,6 +769,7 @@ static vpiHandle lookup_alias_operand_(const std::string&label)
 {
       vpiHandle handle = vvp_lookup_handle(label.c_str());
       if (handle) {
+            handle = vpip_wrap_refobj(handle);
             switch (handle->get_type_code()) {
                 case vpiNet:
                 case vpiNetBit:
@@ -779,6 +780,7 @@ static vpiHandle lookup_alias_operand_(const std::string&label)
                 case vpiBitSelect:
                 case vpiPartSelect:
                 case vpiIndexedPartSelect:
+                case VPI_REF_OBJ_TYPE:
                   return handle;
                 case vpiOperation:
                   if (vpip_lazy_expr_ready(handle)) return handle;

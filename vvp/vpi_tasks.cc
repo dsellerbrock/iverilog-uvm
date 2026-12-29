@@ -1108,12 +1108,29 @@ static int lazy_int_value_(vpiHandle h)
       return val.value.integer;
 }
 
+static bool lazy_key_string_(vpiHandle h, std::string&out)
+{
+      if (!h) return false;
+      if (h->get_type_code() != vpiStringVar
+	  && (h->get_type_code() != vpiConstant
+	      || h->vpi_get(vpiConstType) != vpiStringConst))
+	    return false;
+      s_vpi_value val;
+      val.format = vpiStringVal;
+      h->vpi_get_value(&val);
+      if (val.format != vpiStringVal || !val.value.str) return false;
+      out = val.value.str;
+      return true;
+}
+
 int __vpiLazyExpr::vpi_get(int code)
 {
       bool packed_bit = type_ == vpiBitSelect && nops_ > 2;
       bool packed_part = type_ == vpiPartSelect && nops_ > 3;
       bool bit = type_ == vpiBitSelect && (nops_ == 2 || packed_bit);
       bool part = type_ == vpiPartSelect && (nops_ == 3 || packed_part);
+      bool word = type_ == vpiMemoryWord && nops_ >= 2;
+      bool member_index = type_ == vpiMember && nops_ > 1;
       switch (code) {
 	  case vpiOpType:
 	    return type_ == vpiOperation ? op_type_ : vpiUndefined;
@@ -1125,6 +1142,12 @@ int __vpiLazyExpr::vpi_get(int code)
 	  case vpiSigned:
 	    return signed_;
 	  case vpiIndex:
+	    if (word) {
+		  std::string key;
+		  if (lazy_key_string_(ops_[1], key)) return vpiUndefined;
+		  return lazy_int_value_(ops_[1]);
+	    }
+	    if (member_index) return lazy_int_value_(ops_[1]);
 	    return bit ? lazy_int_value_(ops_[1]) : vpiUndefined;
 	  case vpiLeftRange:
 	    return part ? lazy_int_value_(ops_[1]) : vpiUndefined;
@@ -1134,8 +1157,14 @@ int __vpiLazyExpr::vpi_get(int code)
 	    if (alias_operand_ && (type_ == vpiPartSelect
 				   || type_ == vpiIndexedPartSelect))
 		  return 1;
+	    if (word || member_index)
+		  return nops_ > 1 && ops_[1]
+			&& ops_[1]->get_type_code() == vpiConstant;
 	    return (bit || part) && ops_[1]
 		  && !dynamic_cast<__vpiLazyExpr*>(ops_[1]);
+	  case vpiAutomatic:
+	    if (word && ops_[0]) return ops_[0]->vpi_get(code);
+	    return vpiUndefined;
 	  default:
 	    return vpiUndefined;
       }
@@ -1163,6 +1192,23 @@ char* __vpiLazyExpr::vpi_get_str(int code)
       if ((type_ == vpiMember || type_ == vpiSysFuncCall
 	   || type_ == vpiFuncCall) && code == vpiName) {
 	    std::string name = lazy_expr_name_(decompile_);
+	    return simple_set_rbuf_str(name.c_str());
+      }
+      if (type_ == vpiMemoryWord
+	  && (code == vpiName || code == vpiFullName)) {
+	    std::string key;
+	    if (nops_ > 1 && lazy_key_string_(ops_[1], key))
+		  return simple_set_rbuf_str(key.c_str());
+	    std::string parent;
+	    if (nops_ && ops_[0]) {
+		  char*p = ops_[0]->vpi_get_str(code);
+		  if (p) parent = p;
+	    }
+	    int idx = nops_ > 1 ? lazy_int_value_(ops_[1]) : vpiUndefined;
+	    char suffix[64];
+	    if (idx == vpiUndefined) strcpy(suffix, "x");
+	    else snprintf(suffix, sizeof suffix, "%d", idx);
+	    std::string name = parent + "[" + suffix + "]";
 	    return simple_set_rbuf_str(name.c_str());
       }
       return 0;
@@ -1213,14 +1259,17 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
       bool bit = type_ == vpiBitSelect && (nops_ == 2 || packed_bit);
       bool part = type_ == vpiPartSelect && (nops_ == 3 || packed_part);
       bool indexed = type_ == vpiIndexedPartSelect && nops_ == 3;
+      bool word = type_ == vpiMemoryWord && nops_ >= 2;
+      bool member_index = type_ == vpiMember && nops_ > 1;
       switch (code) {
 	  case vpiScope:
 	    return scope_;
 	  case vpiParent:
 	    if (type_ == vpiMember
 		|| (type_ == vpiFuncCall && op_type_ == 1))
-	      return nops_ ? ops_[0]
+	      return nops_ ? vpip_wrap_refobj(ops_[0])
 			: lazy_event_base_handle_(scope_, decompile_);
+	    if (word) return vpip_wrap_refobj(ops_[0]);
 	    if (vpiHandle word = select_array_word()) return word;
 	    if (packed_bit || packed_part) {
 		  vpiHandle parent = ops_[0];
@@ -1235,6 +1284,7 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 	    }
 	    return bit || part || indexed ? ops_[0] : 0;
 	  case vpiIndex:
+	    if (word || member_index) return nops_ > 1 ? ops_[1] : 0;
 	    return bit ? ops_[1] : 0;
 	  case vpiLeftRange:
 	    return part ? ops_[1] : 0;
@@ -1249,8 +1299,9 @@ vpiHandle __vpiLazyExpr::vpi_handle(int code)
 		  && typespec_slot_ ? *typespec_slot_ : 0;
 	  case vpiPrefix:
 	    if (type_ == vpiMember || op_type_ == 1)
-	      return nops_ ? ops_[0]
+	      return nops_ ? vpip_wrap_refobj(ops_[0])
 			: lazy_event_base_handle_(scope_, decompile_);
+	    if (word) return vpip_wrap_refobj(ops_[0]);
 	    return 0;
 	  default:
 	    return 0;
@@ -1271,7 +1322,8 @@ bool vpip_lazy_expr_ready(vpiHandle ref)
       __vpiLazyExpr*obj = dynamic_cast<__vpiLazyExpr*>(ref);
       if (!obj || !obj->thunk_.cptr || obj->thunk_.cptr == codespace_null())
             return false;
-      if (obj->type_ != vpiOperation) return true;
+      if (obj->type_ != vpiOperation && obj->type_ != vpiMember
+	  && obj->type_ != vpiMemoryWord) return true;
       if (obj->nops_ && !obj->ops_) return false;
       for (unsigned idx = 0; idx < obj->nops_; ++idx) {
             vpiHandle child = obj->ops_[idx];
@@ -1290,6 +1342,11 @@ vpiHandle __vpiLazyExpr::vpi_iterate(int code)
 	    unsigned first = op_type_ == 1 && nops_ ? 1 : 0;
 	    if (nops_ <= first) return 0;
 	    return vpip_make_iterator(nops_ - first, ops_ + first, false);
+      }
+      if (type_ == vpiMemoryWord && code == vpiIndex && nops_ > 1 && ops_[1]) {
+	    vpiHandle*args = (vpiHandle*)malloc(sizeof(vpiHandle));
+	    args[0] = ops_[1];
+	    return vpip_make_iterator(1, args, true);
       }
       if (code != IEEE_vpiOperand || type_ != vpiOperation || nops_ == 0)
 	    return 0;

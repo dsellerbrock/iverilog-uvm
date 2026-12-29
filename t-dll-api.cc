@@ -802,6 +802,11 @@ extern "C" const char* ivl_expr_name(ivl_expr_t net)
 		} else {
 		      ivl_expr_t base = ivl_expr_oper2(net);
 		      use_type = base ? ivl_expr_net_type(base) : 0;
+		      if (!use_type && base
+			  && ivl_expr_type(base) == IVL_EX_SIGNAL) {
+			ivl_signal_t base_sig = ivl_expr_signal(base);
+			if (base_sig) use_type = ivl_signal_net_type(base_sig);
+		      }
 		}
 		if (!use_type) return "<nested>";
 		unsigned idx = ivl_expr_property_idx(net);

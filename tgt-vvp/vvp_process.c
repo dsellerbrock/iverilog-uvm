@@ -10898,14 +10898,17 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       if (nlvals == 1) {
 	    ivl_lval_t lval = source ? ivl_stmt_vpi_source_lval(stmt, 0)
 				     : ivl_stmt_lval(stmt, 0);
-	    lhs_ok = signal_has_vpi_handle(ivl_lval_sig(lval));
+	    ivl_signal_t root = 0;
+	    while (lval && !(root = ivl_lval_sig(lval)))
+		  lval = ivl_lval_nest(lval);
+	    lhs_ok = signal_has_vpi_handle(root);
       }
       ivl_expr_t lhs_expr = source ? ivl_stmt_vpi_source_lhs_expr(stmt)
 				   : ivl_stmt_vpi_lhs_expr(stmt);
       if (lhs_ok && lhs_expr) {
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
-	    lhs = draw_vpi_stmt_condition(lhs_expr);
+	    lhs = draw_vpi_stmt_operand(lhs_expr);
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
       }
@@ -10915,7 +10918,7 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       if (rval) {
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
-	    rhs = draw_vpi_stmt_condition(rval);
+	    rhs = draw_vpi_stmt_operand(rval);
 	    if (rhs)
 		  fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
 			  id, vpiRhs, rhs);
