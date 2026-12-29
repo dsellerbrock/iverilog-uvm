@@ -430,15 +430,24 @@ static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
 class __vpiArrayTypespec : public __vpiHandle {
     public:
       __vpiArrayTypespec(int left, int right, vpiHandle element)
-      : left_(left), right_(right), element_(element) { }
+      : left_(left), right_(right), element_(element),
+	array_kind_(vpiStaticArray), index_typespec_(0) { }
+      __vpiArrayTypespec(int kind, vpiHandle element,
+			vpiHandle index_typespec = 0)
+      : left_(0), right_(0), element_(element), array_kind_(kind),
+	index_typespec_(index_typespec) { }
       int get_type_code(void) const override { return vpiArrayTypespec; }
       int vpi_get(int code) override
       {
 	    switch (code) {
-		case vpiArrayType: return vpiStaticArray;
-		case vpiLeftRange: return left_;
-		case vpiRightRange: return right_;
-		case vpiSize: return abs(left_ - right_) + 1;
+		case vpiArrayType: return array_kind_;
+		case vpiLeftRange:
+		  return array_kind_ == vpiStaticArray ? left_ : 0;
+		case vpiRightRange:
+		  return array_kind_ == vpiStaticArray ? right_ : 0;
+		case vpiSize:
+		  return array_kind_ == vpiStaticArray
+			? abs(left_ - right_) + 1 : 0;
 		default: return 0;
 	    }
       }
@@ -448,17 +457,20 @@ class __vpiArrayTypespec : public __vpiHandle {
       }
       vpiHandle vpi_handle(int code) override
       {
-	    if (code == vpiLeftRange) return new __vpiDecConst(left_);
-	    if (code == vpiRightRange) return new __vpiDecConst(right_);
+	    if (code == vpiLeftRange && array_kind_ == vpiStaticArray)
+		  return new __vpiDecConst(left_);
+	    if (code == vpiRightRange && array_kind_ == vpiStaticArray)
+		  return new __vpiDecConst(right_);
 	    if (code == vpiElemTypespec) return element_;
+	    if (code == vpiIndexTypespec) return index_typespec_;
 	    return 0;
       }
       vpiHandle vpi_iterate(int code) override
       {
-	    if (code != vpiRange) return 0;
+	    if (code != vpiRange || array_kind_ != vpiStaticArray) return 0;
 	    std::vector<vpiHandle> ranges;
 	    const __vpiArrayTypespec*node = this;
-	    while (node) {
+	    while (node && node->array_kind_ == vpiStaticArray) {
 		  ranges.push_back(vpip_make_range(node->left_, node->right_));
 		  vpiHandle next = unwrap_typespec_alias_(node->element_);
 		  node = dynamic_cast<const __vpiArrayTypespec*>(next);
@@ -477,6 +489,8 @@ class __vpiArrayTypespec : public __vpiHandle {
     private:
       int left_, right_;
       vpiHandle element_;
+      int array_kind_;
+      vpiHandle index_typespec_;
 };
 
 static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
@@ -917,6 +931,36 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		if (!enum_type || enum_type->width != size) return 0;
 		width = size;
 		return enum_type;
+	  }
+	  case 'd':
+	  case 'q': {
+		/* d<element> / q<element> -- dynamic array or queue. */
+		int kind = *cp == 'd' ? vpiDynamicArray : vpiQueueArray;
+		++cp;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		width = elem_width;
+		return new __vpiArrayTypespec(kind, elem);
+	  }
+	  case 'a': {
+		/* a w<element> / a t<index><element> -- wildcard or typed-key
+		   associative array. */
+		++cp;
+		vpiHandle index = 0;
+		if (*cp == 'w') {
+		      ++cp;
+		} else if (*cp == 't') {
+		      ++cp;
+		      unsigned index_width = 0;
+		      index = parse_vartype(cp, index_width, missing);
+		      if (!index || index_width == 0) return 0;
+		} else return 0;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		width = elem_width;
+		return new __vpiArrayTypespec(vpiAssocArray, elem, index);
 	  }
 	  case 'P': {
 		/* P<left>:<right>;<element> -- one packed array dimension. */

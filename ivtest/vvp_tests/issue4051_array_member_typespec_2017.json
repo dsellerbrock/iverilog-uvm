@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4051_array_member_typespec.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4051_array_member_typespec"],
+  "vpi-modules": ["issue4051_array_member_typespec_2017"],
+  "vpi-sources": ["vpi/issue4051_array_member_typespec.c"],
+  "output-contains": ["PASSED"]
+}

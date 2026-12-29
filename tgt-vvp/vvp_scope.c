@@ -1084,6 +1084,8 @@ static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 {
       if (ivl_type_static_array_dimensions(type) > 0)
 	    return vartype_uarray_(buf, type, 0, 0);
+      if (ivl_type_is_packed_array(type))
+	    return vartype_parray_(buf, type, 0, 0);
       return vartype_spec_body_(buf, type, allow_atom, true);
 }
 
@@ -1125,6 +1127,35 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 	return 1;
   default:
     break;
+      }
+
+	/* Unpacked dynamic, queue and associative arrays carry their own
+	   declared container kind and element type. A typed associative key
+	   also carries its index typespec; wildcard keys do not. */
+      ivl_variable_type_t base = ivl_type_base(type);
+      if (base == IVL_VT_DARRAY) {
+	    ivl_type_t elem = ivl_type_element(type);
+	    if (!elem) return 0;
+	    vartype_put_(buf, "d");
+	    return vartype_spec_(buf, elem, true);
+      }
+      if (base == IVL_VT_QUEUE) {
+	    ivl_type_t elem = ivl_type_element(type);
+	    if (!elem) return 0;
+	    if (ivl_type_queue_assoc_compat(type)) {
+		  vartype_put_(buf, "a");
+		  if (ivl_type_assoc_wildcard(type)) {
+			vartype_put_(buf, "w");
+		  } else {
+			ivl_type_t index_type = ivl_type_assoc_index(type);
+			if (!index_type) return 0;
+			vartype_put_(buf, "t");
+			if (!vartype_spec_(buf, index_type, true)) return 0;
+		  }
+		  return vartype_spec_(buf, elem, true);
+	    }
+	    vartype_put_(buf, "q");
+	    return vartype_spec_(buf, elem, true);
       }
 
 	/* A packed type, or an object-backed unpacked struct/union, has a type

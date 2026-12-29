@@ -175,6 +175,7 @@ EXTERN_C_START
 
 /********* One-to-One ***********/
 #define vpiExtends          677
+#define vpiIndexTypespec    702
 #define vpiBaseTypespec     703
 #define vpiElemTypespec     704
 /* IEEE 1800 Annex M: VPI iteration over explicitly declared typedefs. */

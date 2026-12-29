@@ -6323,6 +6323,13 @@ extern "C" ivl_type_t ivl_type_assoc_index(ivl_type_t net)
       return queue_type->assoc_index_type();
 }
 
+extern "C" int ivl_type_assoc_wildcard(ivl_type_t net)
+{
+      const netqueue_t*queue_type = dynamic_cast<const netqueue_t*>(net);
+      return queue_type && queue_type->assoc_compat()
+	    && queue_type->assoc_wildcard();
+}
+
 extern "C" unsigned ivl_type_packed_width(ivl_type_t net)
 {
       if (net == 0)

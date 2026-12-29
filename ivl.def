@@ -664,6 +664,7 @@ ivl_tchk_term_sig
 ivl_tchk_type
 ivl_type_base
 ivl_type_assoc_index
+ivl_type_assoc_wildcard
 ivl_type_element
 ivl_type_element_typedef_alias
 ivl_type_element_typedef_aliases

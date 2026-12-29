@@ -1,0 +1,6 @@
+Compiling vpi/issue4051_array_member_typespec.c...
+Making issue4051_array_member_typespec_2023.vpi from  issue4051_array_member_typespec.o...
+PASSED (69 checks)
+PASSED
+SV PASS
+./ivltests/issue4051_array_member_typespec.sv:38: $finish called at 0 (1s)

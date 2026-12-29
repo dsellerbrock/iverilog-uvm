@@ -3503,6 +3503,7 @@ extern unsigned ivl_type_static_array_dimensions(ivl_type_t net);
 extern int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim);
 extern int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim);
 extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
+extern int ivl_type_assoc_wildcard(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);
 extern int ivl_type_packed_msb(ivl_type_t net, unsigned dim);
