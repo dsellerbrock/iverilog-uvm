@@ -157,7 +157,7 @@ static PLI_INT32 probe(p_cb_data cb)
       check_str("member 0 name", member ? vpi_get_str(vpiName, member) : 0,
                 "i");
       check_int("member 0 kind", mt ? vpi_get(vpiType, mt) : -1,
-                vpiBitTypespec);
+                vpiIntTypespec);
       check_int("member 0 size", mt ? vpi_get(vpiSize, mt) : -1, 32);
       check_int("member 0 signed", mt ? vpi_get(vpiSigned, mt) : -1, 1);
       check_range("member 0 range", mt, 31, 0);

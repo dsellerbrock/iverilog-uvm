@@ -129,7 +129,7 @@ static void check_members(vpiHandle spec)
             vpiHandle mt = vpi_handle(vpiTypespec, member);
             if (count == 0) {
                   expect_name("member 0 name", member, "i1");
-                  expect(mt && vpi_get(vpiType, mt) == vpiBitTypespec,
+                  expect(mt && vpi_get(vpiType, mt) == vpiIntTypespec,
                          "member 0 kind");
                   expect(mt && vpi_get(vpiSize, mt) == 32,
                          "member 0 size");
