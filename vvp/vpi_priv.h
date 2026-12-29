@@ -56,6 +56,7 @@
 
 class class_type;
 class __vpiScope;
+struct vpi_frame_binding;
 class vvp_darray;
 class vvp_fun_arrayport;
 class vvp_fun_force_array;
@@ -210,6 +211,7 @@ struct __vpiIteratorBase : public __vpiHandle {
       int vpi_get(int code) override
       { return code == vpiIteratorType ? iterator_type : vpiUndefined; }
       int iterator_type = vpiUndefined;
+      vpi_frame_binding* frame_binding = nullptr;
 };
 
 struct __vpiIterator : public __vpiIteratorBase {
@@ -1188,6 +1190,7 @@ class __vpiNamedEvent : public __vpiHandle {
       bool is_array_ = false;
       bool is_array_member_ = false;
       unsigned array_base_ = 0;
+      unsigned array_offset_ = 0;
       int array_msb_ = 0;
       int array_lsb_ = 0;
       unsigned array_count_ = 0;
@@ -2115,9 +2118,21 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 
 extern vthread_t vpip_current_vthread;
 extern vthread_t vpip_lazy_callback_vthread;
+struct vpi_frame_binding {
+      __vpiScope*scope;
+      vvp_context_t context;
+      uint64_t generation;
+      bool active;
+      std::map<vpiHandle, vpiHandle> handles;
+      explicit vpi_frame_binding(__vpiScope*s)
+      : scope(s), context(0), generation(0), active(true) { }
+};
+
 extern vpiHandle vpip_make_frame_handle(__vpiScope*scope, vpiHandle parent);
 extern void vpip_retire_frame_handle(vpiHandle frame);
 extern void vpip_set_frame_statement(vpiHandle frame, vpiHandle stmt);
+extern void vpip_bind_frame_context(vpiHandle frame, vvp_context_t context);
+extern vvp_context_t vpip_frame_bound_context(vpiHandle frame);
 
 extern void vpip_execute_vpi_call(vthread_t thr, vpiHandle obj);
 

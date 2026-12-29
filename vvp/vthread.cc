@@ -101,6 +101,8 @@ static void release_active_call_context_(vthread_t thr, const char*where);
 static void frame_activate_(vthread_t thr, vthread_t caller);
 static void frame_retire_(vthread_t thr);
 static void frame_note_statement_(vthread_t thr, vvp_code_t cp);
+static vvp_context_t frame_context_for_(vthread_t thr, __vpiScope*scope);
+static void frame_capture_context_(vthread_t thr);
 static void release_randsequence_lanes_(vthread_t thr);
 static void retain_context_chain_(vvp_context_t context);
 static void trace_context_event_(const char*where, vthread_t thr,
@@ -1132,6 +1134,8 @@ struct vthread_s {
       vpiHandle vpi_frame;
       vpiHandle vpi_parent_frame;
       vpiHandle vpi_frame_stmt;
+      vvp_context_t vpi_frame_context;
+      uint64_t vpi_frame_generation;
       // The dispatcher owns each parked lane frame until it resumes or exits.
       std::map<unsigned, active_call_context_s> randsequence_lanes;
       vvp_context_t skip_free_context;
@@ -14695,6 +14699,8 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->vpi_frame = 0;
       thr->vpi_parent_frame = 0;
       thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
       thr->return_object_mirror_scope = 0;
       thr->dynamic_dispatch_base_scope = 0;
       thr->waiting_for_event = 0;
@@ -16285,6 +16291,45 @@ void vthread_unpin(vthread_t thr)
 
 static __vpiScope* resolve_context_scope(__vpiScope*scope);
 
+static vpi_frame_binding*frame_ctx_override = 0;
+
+static bool frame_binding_live_(const vpi_frame_binding*binding)
+{
+      if (!(binding && binding->active && binding->scope
+            && binding->context && binding->generation))
+            return false;
+      if (vthread_context_generation(binding->context) != binding->generation)
+            return false;
+      return vthread_context_live_matches_scope(binding->context, binding->scope);
+}
+
+void vthread_push_frame_context(vpi_frame_binding*binding,
+                                struct vthread_frame_ctx_save*save)
+{
+      save->previous = frame_ctx_override;
+      if (frame_binding_live_(binding))
+            frame_ctx_override = binding;
+}
+
+void vthread_pop_frame_context(const struct vthread_frame_ctx_save*save)
+{
+      if (save)
+            frame_ctx_override = save->previous;
+}
+
+static vvp_context_t frame_override_for_scope_(__vpiScope*scope)
+{
+      vpi_frame_binding*binding = frame_ctx_override;
+      if (!frame_binding_live_(binding))
+            return 0;
+      if (scope) {
+            scope = resolve_context_scope(scope);
+            if (scope != binding->scope)
+                  return 0;
+      }
+      return binding->context;
+}
+
 static vpiHandle frame_handle_(vthread_t thr)
 {
       if (!(thr && thr->vpi_frame_scope))
@@ -16296,6 +16341,15 @@ static vpiHandle frame_handle_(vthread_t thr)
                   vpip_set_frame_statement(thr->vpi_frame,
                                            thr->vpi_frame_stmt);
       }
+      if (!thr->vpi_frame_context) {
+            vvp_context_t ctx = frame_context_for_(thr, thr->vpi_frame_scope);
+            if (ctx) {
+                  thr->vpi_frame_context = ctx;
+                  thr->vpi_frame_generation = vthread_context_generation(ctx);
+            }
+      }
+      if (thr->vpi_frame_context)
+            vpip_bind_frame_context(thr->vpi_frame, thr->vpi_frame_context);
       return thr->vpi_frame;
 }
 
@@ -16312,6 +16366,21 @@ static void frame_activate_(vthread_t thr, vthread_t caller)
       thr->vpi_frame_scope = scope;
       thr->vpi_parent_frame = frame_handle_(caller);
       thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
+}
+
+static void frame_capture_context_(vthread_t thr)
+{
+      if (!(thr && thr->vpi_frame_scope) || thr->vpi_frame_context)
+            return;
+      vvp_context_t ctx = frame_context_for_(thr, thr->vpi_frame_scope);
+      if (!ctx)
+            return;
+      thr->vpi_frame_context = ctx;
+      thr->vpi_frame_generation = vthread_context_generation(ctx);
+      if (thr->vpi_frame)
+            vpip_bind_frame_context(thr->vpi_frame, ctx);
 }
 
 static void frame_retire_(vthread_t thr)
@@ -16325,6 +16394,8 @@ static void frame_retire_(vthread_t thr)
       thr->vpi_frame_scope = 0;
       thr->vpi_parent_frame = 0;
       thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
 }
 
 static void frame_note_statement_(vthread_t thr, vvp_code_t cp)
@@ -16356,6 +16427,8 @@ vpiHandle vthread_get_live_frame()
 
 vvp_context_t vthread_get_wt_context()
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return ctx;
       if (running_thread)
             return ensure_write_context_(running_thread, "get-wt-context");
       else
@@ -16364,6 +16437,8 @@ vvp_context_t vthread_get_wt_context()
 
 vvp_context_t vthread_get_rd_context()
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return ctx;
       if (running_thread)
             return running_thread->rd_context;
       else
@@ -16621,6 +16696,28 @@ static vvp_context_t first_live_context_for_scope(vvp_context_t candidate,
                   });
 }
 
+static vvp_context_t frame_context_for_(vthread_t thr, __vpiScope*scope)
+{
+      scope = resolve_context_scope(scope);
+      if (!(thr && scope && scope->has_automatic_context()))
+            return 0;
+      vvp_context_t candidates[4] = {
+            thr->wt_context, thr->rd_context,
+            thr->staged_alloc_rd_context, thr->owned_context
+      };
+      for (unsigned idx = 0 ; idx < 4 ; idx += 1) {
+            vvp_context_t candidate = candidates[idx];
+            if (!candidate)
+                  continue;
+            if (context_live_matches_scope_(candidate, scope))
+                  return candidate;
+            vvp_context_t found = first_live_context_for_scope(candidate, scope);
+            if (found)
+                  return found;
+      }
+      return 0;
+}
+
 vvp_context_t vthread_get_ref_actual_context(__vpiScope*scope, vvp_context_t callee)
 {
       if (!running_thread) return 0;
@@ -16641,6 +16738,8 @@ vvp_context_t vthread_get_ref_actual_context(__vpiScope*scope, vvp_context_t cal
 
 vvp_context_item_t vthread_get_wt_context_item(unsigned context_idx)
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return vvp_get_context_item(ctx, context_idx);
       static bool warned_null_wt_context = false;
       static bool warned_stale_wt_context = false;
       static bool warned_wt_fallback_to_rd = false;
@@ -16700,6 +16799,8 @@ vvp_context_t vthread_get_wt_context_for_scope(__vpiScope*ctx_scope)
       static bool warned_scoped_context_miss = false;
 
       ctx_scope = resolve_context_scope(ctx_scope);
+      if (vvp_context_t ctx = frame_override_for_scope_(ctx_scope))
+            return ctx;
       if (!(running_thread && ctx_scope && ctx_scope->has_automatic_context()))
             return 0;
 
@@ -16755,6 +16856,8 @@ vvp_context_item_t vthread_get_wt_context_item_scoped(unsigned context_idx,
 
 vvp_context_item_t vthread_get_rd_context_item(unsigned context_idx)
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return vvp_get_context_item(ctx, context_idx);
       static bool warned_null_rd_context = false;
       static bool warned_stale_rd_context = false;
       static bool warned_rd_fallback_to_wt = false;
@@ -16825,6 +16928,8 @@ vvp_context_item_t vthread_get_rd_context_item_scoped(unsigned context_idx, __vp
       ctx_scope = resolve_context_scope(ctx_scope);
       if (!(ctx_scope && ctx_scope->has_automatic_context()))
             return vthread_get_rd_context_item(context_idx);
+      if (vvp_context_t ctx = frame_override_for_scope_(ctx_scope))
+            return vvp_get_context_item(ctx, context_idx);
       if (!running_thread)
             return 0;
 
@@ -19339,6 +19444,7 @@ static bool do_callf_void(vthread_t thr, vthread_t child)
             trace_context_event_("callf-child-bind", thr, child->parent_scope,
                                  child->wt_context);
       }
+      frame_capture_context_(child);
 
       child->is_callf_child = 1;
 
@@ -25845,6 +25951,7 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
             child->owned_context = thr->owned_context;
             child->owned_context_is_chain = 1;
       }
+      frame_capture_context_(child);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;
@@ -26045,6 +26152,7 @@ bool of_FORK_V(vthread_t thr, vvp_code_t cp)
             child->owned_context = thr->owned_context;
             child->owned_context_is_chain = 1;
       }
+      frame_capture_context_(child);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;
@@ -27238,6 +27346,7 @@ static bool dpi_export_run_(const char*cname, int nargs, ivl_dpi_arg_t*args,
 	    child->owned_context = exp_context;
             vthread_initialize_context(scope, exp_context);
       }
+      frame_capture_context_(child);
 
 	/* Marshal the C arguments into the subroutine's argument nets. */
 	// Fixed array adapters select automatic storage through running_thread.
@@ -45251,6 +45360,7 @@ static bool do_exec_ufunc(vthread_t thr, vvp_code_t cp, vthread_t child)
 
       child->wt_context = child_context;
       child->rd_context = child_context;
+      frame_capture_context_(child);
 
 	/* Copy all the inputs to the ufunc object to the port
 	   variables of the function. This copies all the values

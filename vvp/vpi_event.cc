@@ -83,7 +83,15 @@ vpiHandle __vpiNamedEvent::vpi_iterate(int code)
       if (code != vpiWaitingProcesses || !funct || !funct->fun)
             return 0;
 
-      vvp_named_event*event = dynamic_cast<vvp_named_event*>(funct->fun);
+      vvp_net_t*event_net = funct;
+      if (automatic_storage_ && is_array_member_) {
+            vvp_net_t*bound = event_array_element_net(
+                  vthread_get_wt_context(), array_base_, array_offset_);
+            if (bound)
+                  event_net = bound;
+      }
+      vvp_named_event*event = event_net ? dynamic_cast<vvp_named_event*>(event_net->fun)
+                                        : 0;
       if (!event)
             return 0;
 
@@ -132,7 +140,16 @@ vpiHandle __vpiNamedEvent::vpi_put_value(p_vpi_value, int)
 	// p_vpi_value may be NULL, and an event doesn't care
 	// what the value is
       vvp_vector4_t val;
-      vvp_net_ptr_t dest(funct, 0);
+      vvp_net_t*event_net = funct;
+      if (automatic_storage_ && is_array_member_) {
+            vvp_net_t*bound = event_array_element_net(
+                  vthread_get_wt_context(), array_base_, array_offset_);
+            if (bound)
+                  event_net = bound;
+      }
+      if (!event_net)
+            return 0;
+      vvp_net_ptr_t dest(event_net, 0);
       vvp_send_vec4(dest, val, vthread_get_wt_context());
 
       return this;
@@ -168,6 +185,8 @@ vpiHandle __vpiNamedEvent::vpi_index(int index)
             __vpiNamedEvent*member = new __vpiNamedEvent(
                   scope_, member_name.c_str(), automatic_storage_);
             member->is_array_member_ = true;
+            member->array_base_ = array_base_;
+            member->array_offset_ = offset;
             member->index_value_.set_value(index);
 	    /* An automatic array element belongs to the calling activation
 	       (37.41/37.43 vpiAutomatic); re-resolve on every lookup because
