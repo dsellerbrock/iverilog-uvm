@@ -1,0 +1,2 @@
+./ivltests/issue4014_select_shortreal_2017.v:4: error: IEEE 1800-2017 18.4 does not permit rand shortreal.
+1 error(s) during elaboration.

@@ -5711,6 +5711,40 @@ static double randomize_rand_real_(const std::function<unsigned()>&next_random)
       return (double)sample / 9007199254740992.0;
 }
 
+/* IEEE 1800-2023 6.12/18.4: an unconstrained scalar shortreal is drawn from
+   the finite binary32 range, weighted by the numeric width of each value.
+   Choose a binary exponent from a uniform 128-bit numeric fraction, then a
+   uniform binary32 significand in that exponent bucket. This keeps the
+   positive mass of small values and avoids a double-precision interpolation
+   grid that would round every small value to zero. */
+static double randomize_rand_shortreal_(const std::function<unsigned()>&next_random)
+{
+      unsigned words[4];
+      for (unsigned idx = 0 ; idx < 4 ; idx += 1)
+	    words[idx] = next_random();
+      unsigned mant = next_random() & 0x7fffff;
+      bool neg = (next_random() & 1) != 0;
+
+      int leading = 0;
+      bool found = false;
+      for (unsigned idx = 0 ; idx < 4 && !found ; idx += 1) {
+	    for (int bit = 31 ; bit >= 0 ; bit -= 1) {
+		  if ((words[idx] >> bit) & 1U) {
+			found = true;
+			break;
+		  }
+		  leading += 1;
+	    }
+      }
+      if (!found) return neg ? -0.0 : 0.0;
+
+      int exponent = 127 - leading;
+      double magnitude = std::ldexp(1.0 + (double)mant / 8388608.0,
+				    exponent);
+      float value = (float)magnitude;
+      return neg ? -(double)value : (double)value;
+}
+
 /* Pick and stage one unconstrained randc leaf. Keep the scalar draw pattern
  * byte-for-byte compatible with the existing implementation while extending
  * the history key to fixed-array leaves. */
@@ -6750,7 +6784,9 @@ static bool randomize_cobject_(randomize_graph_session_t&session,
 		  continue;
 	    }
 	    if (bt == "r") {
-		  cobj->set_real(pid, randomize_rand_real_(next_random));
+		  cobj->set_real(pid, defn->property_is_shortreal(pid)
+				 ? randomize_rand_shortreal_(next_random)
+				 : randomize_rand_real_(next_random));
 		  continue;
 	    }
 

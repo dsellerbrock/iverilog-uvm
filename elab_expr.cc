@@ -380,6 +380,13 @@ string randomize_arg_selector(const std::vector<named_pexpr_t>&parms,
 	      // An explicit argument is random even without a rand qualifier.
 	      // Apply the fixed real leaf checks at the selection as well.
 	    ivl_type_t type = class_type->get_prop_type(pid);
+	    if (type == &netreal_t::type_shortreal
+		&& generation_flag < GN_VER2023) {
+		  cerr << loc->get_fileline() << ": error: IEEE 1800-2017 18.4 "
+		       << "does not permit rand shortreal." << endl;
+		  if (des) des->errors += 1;
+		  return "*";
+	    }
 	    if (type && type->base_type() == IVL_VT_REAL
 		&& dynamic_cast<const netuarray_t*>(type)) {
 		  ivl_type_t leaf = type;

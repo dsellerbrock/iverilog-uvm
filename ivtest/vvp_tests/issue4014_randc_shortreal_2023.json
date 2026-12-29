@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4014_randc_shortreal_2023.v",
+  "iverilog-args": ["-g2023", "-s", "tb"],
+  "gold": "issue4014_randc_shortreal_2023"
+}
