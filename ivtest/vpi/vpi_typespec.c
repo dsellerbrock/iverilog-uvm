@@ -14,6 +14,11 @@ static const char *type_name(PLI_INT32 type)
 	  case vpiUnionTypespec:  return "union";
 	  case vpiLogicTypespec:  return "logic";
 	  case vpiBitTypespec:    return "bit";
+	  case vpiIntegerTypespec: return "integer";
+	  case vpiLongIntTypespec: return "longint";
+	  case vpiByteTypespec:   return "byte";
+	  case vpiShortIntTypespec: return "shortint";
+	  case vpiIntTypespec:    return "int";
 	  default:                return "?";
       }
 }

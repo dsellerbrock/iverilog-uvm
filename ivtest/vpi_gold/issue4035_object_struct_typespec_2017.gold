@@ -1,0 +1,6 @@
+Compiling vpi/issue4035_object_struct_typespec.c...
+Making issue4035_object_struct_typespec_2017.vpi from  issue4035_object_struct_typespec.o...
+PASSED (152 checks)
+PASSED
+SV PASS
+./ivltests/issue4035_object_struct_typespec.sv:45: $finish called at 0 (1s)

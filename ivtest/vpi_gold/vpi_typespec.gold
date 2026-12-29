@@ -24,7 +24,7 @@ top.out: struct 47 packed=1
       DONE = 11
     flag: bit [0:0]
   pair: logic [7:0]
-  count: bit [31:0]
+  count: int [31:0]
 top.u: union 7 packed=1
   raw: logic [6:0]
   in: struct 7 packed=1

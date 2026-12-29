@@ -407,7 +407,13 @@ vpiHandle vpip_make_vector_typespec(int type_code, int left, int right,
 struct __vpiTypespecMember : public __vpiHandle {
       int get_type_code(void) const override { return vpiTypespecMember; }
       int vpi_get(int code) override
-      { return code == vpiSize ? (int)width : 0; }
+      {
+	    switch (code) {
+		case vpiSize: return (int)width;
+		case vpiRandType: return rand_type;
+		default: return 0;
+	    }
+      }
       char* vpi_get_str(int code) override
       { return code == vpiName ? name : 0; }
       vpiHandle vpi_handle(int code) override
@@ -415,6 +421,7 @@ struct __vpiTypespecMember : public __vpiHandle {
 
       char*name = 0;
       unsigned width = 0;
+      int rand_type = vpiNotRand;
       vpiHandle typespec = 0;
 };
 
@@ -1001,11 +1008,20 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      __vpiTypespecMember*member = new __vpiTypespecMember;
 		      size_t len = strspn(cp,
 		            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$");
-		      if (len == 0 || cp[len] != '=') return 0;
+		      if (len == 0 || (cp[len] != '=' && cp[len] != '@')) return 0;
 		      member->name = static_cast<char*>(malloc(len + 1));
 		      memcpy(member->name, cp, len);
 		      member->name[len] = 0;
-		      cp += len + 1;
+		      cp += len;
+		      if (*cp == '@') {
+			    cp += 1;
+			    if (*cp == 'r') member->rand_type = vpiRand;
+			    else if (*cp == 'c') member->rand_type = vpiRandC;
+			    else return 0;
+			    cp += 1;
+		      }
+		      if (*cp != '=') return 0;
+		      cp += 1;
 		      member->typespec = parse_vartype(cp, member->width, missing);
 		      if (!member->typespec) return 0;
 		      bool void_member =

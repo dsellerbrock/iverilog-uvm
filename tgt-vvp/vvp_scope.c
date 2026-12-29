@@ -1185,6 +1185,9 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			      return 0;
 		  if (idx) vartype_put_(buf, ",");
 		  vartype_put_(buf, name);
+		  unsigned qual = ivl_type_prop_qual(type, idx);
+		  if (qual & 16) vartype_put_(buf, "@c");
+		  else if (qual & 8) vartype_put_(buf, "@r");
 		  vartype_put_(buf, "=");
 		  const char*member_own = ivl_type_typedef_name(member_type);
 		  for (unsigned adx = 0
@@ -1200,7 +1203,7 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			vartype_put_(buf, "Z");
 			member_width = 0;
 		  } else {
-			member_width = vartype_spec_(buf, member_type, false);
+			member_width = vartype_spec_(buf, member_type, true);
 			if (!member_width) return 0;
 		  }
 		  if (!ivl_type_is_union(type)) width += member_width;
