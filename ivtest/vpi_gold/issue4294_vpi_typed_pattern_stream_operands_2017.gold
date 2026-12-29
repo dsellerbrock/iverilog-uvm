@@ -1,19 +1,4 @@
 Compiling vpi/issue4294_vpi_typed_pattern_stream_operands.c...
-In file included from /usr/include/stdio.h:980,
-                 from vpi/issue4294_vpi_typed_pattern_stream_operands.c:1:
-In function ‘snprintf’,
-    inlined from ‘check_pattern_constants.constprop’ at vpi/issue4294_vpi_typed_pattern_stream_operands.c:204:13:
-/usr/include/x86_64-linux-gnu/bits/stdio2.h:54:10: warning: ‘value’ may be used uninitialized [-Wmaybe-uninitialized]
-   54 |   return __builtin___snprintf_chk (__s, __n, __USE_FORTIFY_LEVEL - 1,
-      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   55 |                                    __glibc_objsize (__s), __fmt,
-      |                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   56 |                                    __va_arg_pack ());
-      |                                    ~~~~~~~~~~~~~~~~~
-vpi/issue4294_vpi_typed_pattern_stream_operands.c: In function ‘check_pattern_constants.constprop’:
-vpi/issue4294_vpi_typed_pattern_stream_operands.c:201:13: note: ‘value’ was declared here
-  201 |         int value;
-      |             ^~~~~
 Making issue4294_vpi_typed_pattern_stream_operands_2017.vpi from  issue4294_vpi_typed_pattern_stream_operands.o...
 values s=f801 u=0801 p=f801 us=2c un=7,5,6 arr=11,22,33,44 rev=34000000,84000000,68000000,d0000000
 issue4294 PASSED

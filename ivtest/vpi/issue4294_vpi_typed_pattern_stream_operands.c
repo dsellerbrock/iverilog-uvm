@@ -198,7 +198,7 @@ static void check_pattern_constants(vpiHandle expr, const char *decompile,
         return;
     }
     for (i = 0; i < n; i += 1) {
-        int value;
+        int value = 0;
         if (!read_int(ops[i], &value) || value != want[i]) {
             char buf[160];
             snprintf(buf, sizeof buf, "%s operand %u: expected %d, got %d",
