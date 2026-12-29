@@ -1,0 +1,6 @@
+Compiling vpi/issue4072_vpi_frame.c...
+Making issue4072_vpi_frame_2023.vpi from  issue4072_vpi_frame.o...
+SV PASS
+PASSED (101 checks)
+PASSED
+./ivltests/issue4072_vpi_frame.sv:57: $finish called at 1 (1s)

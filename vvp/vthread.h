@@ -213,6 +213,7 @@ extern __vpiScope*vthread_scope(vthread_t thr);
  * the input parameters of an automatic task or function to be written to
  * the task/function local variables.
  */
+extern vpiHandle vthread_get_live_frame();
 extern vvp_context_t vthread_get_wt_context();
 
 /*

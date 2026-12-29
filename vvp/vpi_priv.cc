@@ -20,6 +20,7 @@
 
 # include  "version_base.h"
 # include  "vpi_priv.h"
+# include  "vthread.h"
 # include  "compile.h"
 # include  "vvp_island.h"
 # include  "schedule.h"
@@ -594,6 +595,8 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiLogicTypespec";
 	  case vpiFunction:
 	    return "vpiFunction";
+	  case vpiFrame:
+	    return "vpiFrame";
 	  case vpiForeachStmt:
 	    return "vpiForeachStmt";
 	  case vpiGenScope:
@@ -1784,6 +1787,44 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
       return 0;
 }
 
+class __vpiFrame : public __vpiHandle {
+    public:
+      explicit __vpiFrame(__vpiScope*scope) : scope_(scope), active_(true) { }
+      int get_type_code(void) const override { return vpiFrame; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiActive) return active_ ? 1 : 0;
+	    return scope_ ? scope_->vpi_get(code) : vpiUndefined;
+      }
+      char*vpi_get_str(int code) override
+      {
+	    return scope_ ? scope_->vpi_get_str(code) : 0;
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    return code == vpiScope ? scope_ : 0;
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    return scope_ ? scope_->vpi_iterate(code) : 0;
+      }
+      void retire() { active_ = false; }
+    private:
+      __vpiScope*scope_;
+      bool active_;
+};
+
+vpiHandle vpip_make_frame_handle(__vpiScope*scope)
+{
+      return new __vpiFrame(scope);
+}
+
+void vpip_retire_frame_handle(vpiHandle frame)
+{
+      if (frame)
+	    static_cast<__vpiFrame*>(frame)->retire();
+}
+
 vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)
 {
       vpiHandle res = 0;
@@ -1792,6 +1833,9 @@ vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)
 	      // A few types can apply to a nil handle. These are ways
 	      // that the current function can get started finding things.
 	    switch (type) {
+		case vpiFrame:
+		  return vthread_get_live_frame();
+
 		case vpiActiveTimeFormat:
 		  return active_timeformat;
 
