@@ -493,6 +493,12 @@ static bool array_typespec_dimensions_(vpiHandle spec,
       return *dims > 0;
 }
 
+struct __vpiVoidTypespec : public __vpiHandle {
+      int get_type_code(void) const override { return vpiVoidTypespec; }
+      int vpi_get(int code) override
+      { (void)code; return 0; }
+};
+
 struct __vpiStructTypespec : public __vpiHandle {
       explicit __vpiStructTypespec(int code, bool packed = true,
                                    bool tagged = false)
@@ -961,6 +967,11 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		width = elem_width;
 		return node;
 	  }
+	  case 'Z': {
+		++cp;
+		width = 0;
+		return new __vpiVoidTypespec;
+	  }
 	  case 'S':
 	  case 'U':
 	  case 's':
@@ -970,8 +981,19 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't' || *cp == 'G';
 		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G';
 		bool tagged = *cp == 't' || *cp == 'G';
-		if (cp[1] != '{') return 0;
-		cp += 2;
+		unsigned declared_storage = 0;
+		if (*cp == 'G' && cp[1] != '{') {
+		      char*storage_end = 0;
+		      unsigned long storage = strtoul(cp + 1, &storage_end, 10);
+		      if (storage_end == cp + 1 || *storage_end != '{' ||
+		          storage == 0 || storage > INT_MAX)
+			    return 0;
+		      declared_storage = static_cast<unsigned>(storage);
+		      cp = storage_end + 1;
+		} else {
+		      if (cp[1] != '{') return 0;
+		      cp += 2;
+		}
 		__vpiStructTypespec*spec = new __vpiStructTypespec(
 		      is_union ? vpiUnionTypespec : vpiStructTypespec,
 		      packed, tagged);
@@ -986,6 +1008,10 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      cp += len + 1;
 		      member->typespec = parse_vartype(cp, member->width, missing);
 		      if (!member->typespec) return 0;
+		      bool void_member =
+		            member->typespec->get_type_code() == vpiVoidTypespec;
+		      if (void_member && (!is_union || !tagged)) return 0;
+		      if (!void_member && member->width == 0) return 0;
 		      spec->members.push_back(member);
 		      if (is_union) {
 			    if (member->width > spec->width)
@@ -1000,6 +1026,9 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		}
 		if (*cp != '}' || spec->members.empty()) return 0;
 		cp += 1;
+		if (declared_storage && (!tagged || !packed ||
+		    declared_storage < spec->width)) return 0;
+		if (declared_storage) spec->width = declared_storage;
 		width = spec->width;
 		return spec;
 	  }

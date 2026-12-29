@@ -42,4 +42,6 @@ top.win: struct 7 packed=1
     DONE = 11
   flag: bit [0:0]
 top.plain: logic [7:0]
-top.tg: logic [4:0]
+top.tg: union 5 packed=1
+  a: logic [3:0]
+  b: bit [3:0]

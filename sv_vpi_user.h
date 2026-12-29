@@ -194,6 +194,7 @@ EXTERN_C_START
 #define vpiStringTypespec   631
 #define vpiChandleTypespec  632
 #define vpiArrayTypespec    642
+#define vpiVoidTypespec     643
 #define vpiTimeTypespec     636
 #define vpiRealTypespec     637
 #define vpiInterfaceTypespec 906

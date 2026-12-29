@@ -1076,8 +1076,9 @@ static unsigned vartype_parray_(struct vartype_buf_s*buf, ivl_type_t type,
 }
 
 /* Append the type string for TYPE and return its width. Return 0 for a
- * type it cannot describe: a tagged union (its tag has no member), a member
- * name that needs escaping, or an enumeration that was not drawn. */
+ * type it cannot describe: a member name that needs escaping, or an
+ * enumeration that was not drawn. Packed tagged unions report their full
+ * storage width separately from the payload widths of their members. */
 static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 			      bool allow_atom)
 {
@@ -1155,10 +1156,21 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
       if (nmembers > 0) {
 	    int idx;
 	    unsigned width = 0;
+	    const bool tagged_union = ivl_type_is_tagged_union(type) != 0;
+	    const bool packed_tagged_union = tagged_union && !unpacked_aggregate;
+	    unsigned storage_width = 0;
+	    char open_buf[48];
 	    const char*open = "S{";
-	    if (ivl_type_is_tagged_union(type))
-		  open = unpacked_aggregate ? "t{" : "G{";
-	    else if (ivl_type_is_union(type))
+	    if (tagged_union) {
+		  if (unpacked_aggregate) {
+			open = "t{";
+		  } else {
+			storage_width = ivl_type_packed_width(type);
+			if (!storage_width) return 0;
+			snprintf(open_buf, sizeof open_buf, "G%u{", storage_width);
+			open = open_buf;
+		  }
+	    } else if (ivl_type_is_union(type))
 		  open = unpacked_aggregate ? "u{" : "U{";
 	    else if (unpacked_aggregate)
 		  open = "s{";
@@ -1167,14 +1179,14 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 		  const char*name = ivl_type_prop_name(type, idx);
 		  const char*cp;
 		  unsigned member_width;
+		  ivl_type_t member_type = ivl_type_prop_type(type, idx);
 		  for (cp = name ; *cp ; cp += 1)
 			if (!(isalnum((unsigned char)*cp) || *cp == '_' || *cp == '$'))
 			      return 0;
 		  if (idx) vartype_put_(buf, ",");
 		  vartype_put_(buf, name);
 		  vartype_put_(buf, "=");
-		  const char*member_own = ivl_type_typedef_name(
-			ivl_type_prop_type(type, idx));
+		  const char*member_own = ivl_type_typedef_name(member_type);
 		  for (unsigned adx = 0
 			     ; adx < ivl_type_prop_typedef_aliases(type, idx)
 			     ; adx += 1) {
@@ -1183,13 +1195,22 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			      continue;
 			vartype_put_name_(buf, alias);
 		  }
-		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx),
-					       false);
-		  if (!member_width) return 0;
+		  if (ivl_type_base(member_type) == IVL_VT_VOID) {
+			if (!tagged_union) return 0;
+			vartype_put_(buf, "Z");
+			member_width = 0;
+		  } else {
+			member_width = vartype_spec_(buf, member_type, false);
+			if (!member_width) return 0;
+		  }
 		  if (!ivl_type_is_union(type)) width += member_width;
 		  else if (member_width > width) width = member_width;
 	    }
 	    vartype_put_(buf, "}");
+	    if (packed_tagged_union) {
+		  if (storage_width < width) return 0;
+		  return storage_width;
+	    }
 	    return width;
       }
 
