@@ -149,6 +149,8 @@ extern bool of_ADDI(vthread_t thr, vvp_code_t code);
 extern bool of_COPYOUT_CONTEXT(vthread_t thr, vvp_code_t code);
 extern bool of_COPYOUT_ENTER(vthread_t thr, vvp_code_t code);
 extern bool of_COPYOUT_LEAVE(vthread_t thr, vvp_code_t code);
+extern bool of_FRAME_ENTER(vthread_t thr, vvp_code_t code);
+extern bool of_FRAME_EXIT(vthread_t thr, vvp_code_t code);
 extern bool of_ALLOC(vthread_t thr, vvp_code_t code);
 extern bool of_ALLOC_RS_LANE(vthread_t thr, vvp_code_t code);
 extern bool of_AND(vthread_t thr, vvp_code_t code);

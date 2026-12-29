@@ -527,6 +527,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%fork/event_end", of_FORK_EVENT_END, 2, {OA_VPI_PTR, OA_CODE_PTR2, OA_NONE} },
       { "%fork/p", of_FORK_P, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
       { "%fork/v", of_FORK_V, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
+      { "%frame_enter", of_FRAME_ENTER, 1, {OA_VPI_PTR, OA_NONE, OA_NONE} },
+      { "%frame_exit",  of_FRAME_EXIT,  1, {OA_VPI_PTR, OA_NONE, OA_NONE} },
       { "%free",   of_FREE,   1,  {OA_VPI_PTR,  OA_NONE,     OA_NONE} },
       { "%free/rs_lane", of_FREE_RS_LANE, 2, {OA_VPI_PTR, OA_BIT1, OA_NONE} },
       { "%function/deferred/check", of_FUNCTION_DEFERRED_CHECK, 0, {OA_NONE, OA_NONE, OA_NONE} },

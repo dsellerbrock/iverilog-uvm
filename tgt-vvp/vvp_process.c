@@ -1582,6 +1582,19 @@ static void emit_force_release_identity_end(void)
       fprintf(vvp_out, "    %%file_line 0 0 \"End force/release statement\";\n");
 }
 
+static int scope_is_vpi_frame_block_(ivl_scope_t scope)
+{
+      if (!scope || ivl_scope_type(scope) != IVL_SCT_BEGIN)
+	    return 0;
+      for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
+	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
+	    if (attr->type == IVL_ATT_NUM && attr->val.num == 1
+		&& strcmp(attr->key, "_ivl_vpi_frame_block") == 0)
+		  return 1;
+      }
+      return 0;
+}
+
 static int show_stmt_alloc(ivl_statement_t net)
 {
       ivl_scope_t scope = ivl_stmt_call(net);
@@ -1591,6 +1604,8 @@ static int show_stmt_alloc(ivl_statement_t net)
 	    fprintf(vvp_out, "    %%alloc/rs_lane S_%p, %u;\n", scope, slot);
       else
 	    fprintf(vvp_out, "    %%alloc S_%p;\n", scope);
+      if (scope_is_vpi_frame_block_(scope))
+	    fprintf(vvp_out, "    %%frame_enter S_%p;\n", scope);
       return 0;
 }
 
@@ -2252,12 +2267,21 @@ static int show_stmt_block_named(ivl_statement_t net, ivl_scope_t scope)
       int rc;
       unsigned out_id, sub_id;
       ivl_scope_t subscope = ivl_stmt_block_scope(net);
+      int frame_block = scope_is_vpi_frame_block_(subscope);
+      int own_storage = frame_block
+	    && ((ivl_scope_is_auto(subscope) && ivl_scope_auto_frame(subscope))
+		|| (!ivl_scope_is_auto(subscope)
+		    && scope_needs_call_frame(subscope)));
 
       if (named_block_stmt_can_inline_(net)) {
 	      /* Compile the body in the block's scope, as the child would
 		 be, so any system call in it still reports that scope. */
+	    if (frame_block && !own_storage)
+		  fprintf(vvp_out, "    %%frame_enter S_%p;\n", subscope);
 	    fprintf(vvp_out, "    .scope S_%p;\n", subscope);
 	    rc = show_stmt_block(net, subscope);
+	    if (frame_block && !own_storage)
+		  fprintf(vvp_out, "    %%frame_exit S_%p;\n", subscope);
 	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
 	    return rc;
       }
@@ -2271,8 +2295,12 @@ static int show_stmt_block_named(ivl_statement_t net, ivl_scope_t scope)
 	/* Change the compiling scope to be the named blocks scope. */
       fprintf(vvp_out, "    .scope S_%p;\n", subscope);
       fprintf(vvp_out, "t_%u ;\n", sub_id);
+      if (frame_block && !own_storage)
+	    fprintf(vvp_out, "    %%frame_enter S_%p;\n", subscope);
 
       rc = show_stmt_block(net, subscope);
+      if (frame_block && !own_storage)
+	    fprintf(vvp_out, "    %%frame_exit S_%p;\n", subscope);
       fprintf(vvp_out, "    %%end;\n");
 	/* Return to the previous scope. */
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
@@ -4004,6 +4032,8 @@ static int show_stmt_free(ivl_statement_t net, ivl_scope_t sscope)
       ivl_scope_t scope = ivl_stmt_call(net);
 
       unsigned slot = ivl_stmt_lane_slot(net);
+      if (scope_is_vpi_frame_block_(scope))
+	    fprintf(vvp_out, "    %%frame_exit S_%p;\n", scope);
       if (slot)
 	    fprintf(vvp_out, "    %%free/rs_lane S_%p, %u;\n", scope, slot);
       else

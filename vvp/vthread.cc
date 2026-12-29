@@ -103,6 +103,11 @@ static void frame_retire_(vthread_t thr);
 static void frame_note_statement_(vthread_t thr, vvp_code_t cp);
 static vvp_context_t frame_context_for_(vthread_t thr, __vpiScope*scope);
 static void frame_capture_context_(vthread_t thr);
+static void block_frame_enter_(vthread_t thr, __vpiScope*scope);
+static void block_frame_exit_(vthread_t thr, __vpiScope*scope);
+struct vpi_block_frame_s;
+static void block_frame_release_(vpi_block_frame_s*f);
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child);
 static void release_randsequence_lanes_(vthread_t thr);
 static void retain_context_chain_(vvp_context_t context);
 static void trace_context_event_(const char*where, vthread_t thr,
@@ -520,6 +525,16 @@ struct static_call_setup_s {
 struct fork_block_event_s {
       __vpiScope*scope;
       bool canceled;
+};
+
+struct vpi_block_frame_s {
+      __vpiScope*scope;
+      vpiHandle handle;
+      vpiHandle parent;
+      vpiHandle stmt;
+      vvp_context_t context;
+      uint64_t generation;
+      int refs;
 };
 
 struct vthread_s {
@@ -1129,6 +1144,7 @@ struct vthread_s {
          explicitly: process::kill() can terminate the complete logical
          call stack, in which case source execution never reaches %free. */
       std::vector<active_call_context_s> active_call_contexts;
+      std::vector<vpi_block_frame_s*> block_frames;
 	/* Lazily materialized VPI frame for this subroutine activation. */
       __vpiScope*vpi_frame_scope;
       vpiHandle vpi_frame;
@@ -14695,6 +14711,11 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->staged_alloc_rd_scope = 0;
       thr->pending_alloc_scope = 0;
       thr->active_call_contexts.clear();
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            block_frame_release_(f);
+      }
       thr->vpi_frame_scope = 0;
       thr->vpi_frame = 0;
       thr->vpi_parent_frame = 0;
@@ -16330,8 +16351,33 @@ static vvp_context_t frame_override_for_scope_(__vpiScope*scope)
       return binding->context;
 }
 
+static vpi_block_frame_s*frame_top_block_(vthread_t thr)
+{
+      if (!(thr && !thr->block_frames.empty()))
+            return 0;
+      vpi_block_frame_s*f = thr->block_frames.back();
+      if (f->context) {
+            if (vthread_context_generation(f->context) != f->generation) {
+                  f->context = 0;
+                  f->generation = 0;
+            }
+      }
+      if (!f->context) {
+            vvp_context_t ctx = frame_context_for_(thr, f->scope);
+            if (ctx) {
+                  f->context = ctx;
+                  f->generation = vthread_context_generation(ctx);
+            }
+      }
+      if (f->context)
+            vpip_bind_frame_context(f->handle, f->context);
+      return f;
+}
+
 static vpiHandle frame_handle_(vthread_t thr)
 {
+      if (vpi_block_frame_s*f = frame_top_block_(thr))
+            return f->handle;
       if (!(thr && thr->vpi_frame_scope))
             return 0;
       if (!thr->vpi_frame) {
@@ -16370,6 +16416,69 @@ static void frame_activate_(vthread_t thr, vthread_t caller)
       thr->vpi_frame_generation = 0;
 }
 
+static void block_frame_enter_(vthread_t thr, __vpiScope*scope)
+{
+      if (!(thr && scope))
+            return;
+      scope = resolve_context_scope(scope);
+      vpi_block_frame_s*f = new vpi_block_frame_s;
+      f->scope = scope;
+      f->parent = frame_handle_(thr);
+      if (!f->parent && thr->parent && thr->parent != thr)
+            f->parent = frame_handle_(thr->parent);
+      f->stmt = 0;
+      f->context = 0;
+      f->generation = 0;
+      f->handle = vpip_make_frame_handle(scope, f->parent);
+      f->refs = 1;
+      thr->block_frames.push_back(f);
+      vvp_context_t ctx = frame_context_for_(thr, scope);
+      if (ctx) {
+            f->context = ctx;
+            f->generation = vthread_context_generation(ctx);
+            vpip_bind_frame_context(f->handle, ctx);
+      }
+}
+
+static void block_frame_release_(vpi_block_frame_s*f)
+{
+      if (!f)
+            return;
+      if (--f->refs > 0)
+            return;
+      vpip_retire_frame_handle(f->handle);
+      delete f;
+}
+
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child)
+{
+      if (!(parent && child && !parent->block_frames.empty()))
+            return;
+      vpi_block_frame_s*f = parent->block_frames.back();
+      if (!(f && f->scope && child->parent_scope))
+            return;
+      if (resolve_context_scope(child->parent_scope)
+          != resolve_context_scope(f->scope))
+            return;
+      child->block_frames.push_back(f);
+      f->refs += 1;
+}
+
+static void block_frame_exit_(vthread_t thr, __vpiScope*scope)
+{
+      if (!(thr && scope))
+            return;
+      scope = resolve_context_scope(scope);
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            bool match = (f->scope == scope);
+            block_frame_release_(f);
+            if (match)
+                  break;
+      }
+}
+
 static void frame_capture_context_(vthread_t thr)
 {
       if (!(thr && thr->vpi_frame_scope) || thr->vpi_frame_context)
@@ -16387,6 +16496,11 @@ static void frame_retire_(vthread_t thr)
 {
       if (!thr)
             return;
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            block_frame_release_(f);
+      }
       if (thr->vpi_frame) {
             vpip_retire_frame_handle(thr->vpi_frame);
             thr->vpi_frame = 0;
@@ -16400,12 +16514,21 @@ static void frame_retire_(vthread_t thr)
 
 static void frame_note_statement_(vthread_t thr, vvp_code_t cp)
 {
-      if (!(thr && thr->vpi_frame_scope))
+      if (!(thr && (thr->vpi_frame_scope || !thr->block_frames.empty())))
             return;
       vpiHandle stmt = vpip_call_site_node_for_code(cp);
       if (!stmt)
             stmt = vpip_statement_node_for_code(cp);
-      if (!stmt || stmt == thr->vpi_frame_stmt)
+      if (!stmt)
+            return;
+      if (vpi_block_frame_s*f = frame_top_block_(thr)) {
+            if (stmt == f->stmt)
+                  return;
+            f->stmt = stmt;
+            vpip_set_frame_statement(f->handle, stmt);
+            return;
+      }
+      if (!thr->vpi_frame_scope || stmt == thr->vpi_frame_stmt)
             return;
       thr->vpi_frame_stmt = stmt;
       if (thr->vpi_frame)
@@ -16416,7 +16539,7 @@ vpiHandle vthread_get_live_frame()
 {
       vthread_t thr = vpi_mode_flag == VPI_MODE_CALLTF
             ? vpip_current_vthread : vpip_lazy_callback_vthread;
-      if (!(thr && thr->vpi_frame_scope))
+      if (!(thr && (thr->vpi_frame_scope || !thr->block_frames.empty())))
             return 0;
       if (thr->i_have_ended || thr->i_was_disabled) {
             frame_retire_(thr);
@@ -17557,6 +17680,18 @@ static void stage_call_context_(vthread_t thr, __vpiScope*ctx_scope,
       thr->pending_alloc_scope = ctx_scope;
       thr->pending_alloc_prev_wt = prev_wt;
       thr->pending_alloc_prev_rd = prev_rd;
+}
+
+bool of_FRAME_ENTER(vthread_t thr, vvp_code_t cp)
+{
+      block_frame_enter_(thr, cp->scope);
+      return true;
+}
+
+bool of_FRAME_EXIT(vthread_t thr, vvp_code_t cp)
+{
+      block_frame_exit_(thr, cp->scope);
+      return true;
 }
 
 bool of_ALLOC(vthread_t thr, vvp_code_t cp)
@@ -25952,6 +26087,7 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
             child->owned_context_is_chain = 1;
       }
       frame_capture_context_(child);
+      block_frame_share_to_child_(thr, child);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;

@@ -1932,6 +1932,7 @@ static PBlock* pform_start_foreach_scope(const struct vlltype&loc,
 
       PBlock*block = pform_push_block_scope(loc, block_name, PBlock::BL_SEQ);
       block->vpi_foreach_scope();
+      block->vpi_block_frame();
       current_block_stack.push(block);
       delete[] source_label;
       return block;
@@ -2161,7 +2162,9 @@ static void check_for_loop(const struct vlltype&loc, const PExpr*init,
 static PBlock* pform_push_for_variable_scope(const struct vlltype&loc,
 					      const char*source_label)
 {
-      return pform_push_block_scope(loc, source_label, PBlock::BL_SEQ);
+      PBlock*block = pform_push_block_scope(loc, source_label, PBlock::BL_SEQ);
+      block->vpi_block_frame();
+      return block;
 }
 
 static void pform_make_for_variable_group(
@@ -2394,6 +2397,8 @@ static procedural_block_scope_t* pform_start_procedural_block(
       scope->block_stack_depth = current_block_stack.size();
       scope->label = label;
       scope->block = pform_push_block_scope(loc, label, kind);
+      if (label && kind == PBlock::BL_SEQ)
+            scope->block->vpi_block_frame();
       procedural_block_scopes.insert(scope->block);
       current_block_stack.push(scope->block);
       scope->active = true;
@@ -22463,6 +22468,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	    block_item_decls_opt
 	      {
 		if (!$1->label && $2) pform_block_decls_requires_sv();
+		if (!$1->label && $2) $1->block->vpi_block_frame();
 	      }
 	    statement_or_null_list_opt K_end label_opt
 	      { PBlock*tmp;
@@ -22470,6 +22476,8 @@ statement_item /* This is roughly statement_item in the LRM */
 		if (!$1->label && !$2 && !pform_block_scope_is_empty())
 		      pform_block_decls_requires_sv();
 		bool scope_empty = !$1->label && !$2 && pform_block_scope_is_empty();
+		if (!$1->label && !$2 && !pform_block_scope_is_empty())
+		      $1->block->vpi_block_frame();
 		tmp = pform_finish_procedural_block($1);
 		if (scope_empty) {
 		      delete tmp;
