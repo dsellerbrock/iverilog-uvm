@@ -50,8 +50,8 @@ bool netqueue_t::test_equivalence(ivl_type_t that) const
       const netqueue_t*that_queue = dynamic_cast<const netqueue_t*>(that);
       if (!that_queue || assoc_compat_ != that_queue->assoc_compat_)
 	    return false;
-      if (!assoc_compat_ && max_idx_ != that_queue->max_idx_)
-	    return false;
+      /* IEEE 1800-2017/2023 6.22.1: a queue upper bound does not change
+	 the queue type, so [$:2] and [$:4] remain equivalent. */
       if (!element_type()->type_equivalent(that_queue->element_type()))
 	    return false;
       if (!assoc_compat_)
