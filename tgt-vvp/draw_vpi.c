@@ -869,7 +869,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	  case IVL_EX_SFUNC: {
 	    unsigned idx, first = 0;
 	    int ok = 1, method = 0;
-	    if (mode == LAZY_STATEMENT) return 0;
+	    if (mode == LAZY_STATEMENT || mode == LAZY_OPERAND) return 0;
 	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
 		  ? ivl_scope_basename(ivl_expr_def(expr))
 		  : ivl_expr_name(expr);
@@ -998,15 +998,15 @@ static char* draw_lazy_expr_record_(ivl_expr_t expr, ivl_expr_t eval_expr,
       switch (kind) {
           case 'r':
             if (eval_expr) draw_eval_real(eval_expr);
-            else fprintf(vvp_out, "    %%pushr 0.0;\n");
+            else fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
             break;
           case 'S':
             if (eval_expr) draw_eval_string(eval_expr);
-            else fprintf(vvp_out, "    %%pushs \"\";\n");
+            else fprintf(vvp_out, "    %%pushi/str \"\";\n");
             break;
           case 'o':
             if (eval_expr) draw_eval_object(eval_expr);
-            else fprintf(vvp_out, "    %%pushi/obj 0;\n");
+            else fprintf(vvp_out, "    %%null;\n");
             break;
           default:
             if (eval_expr) draw_eval_vec4(eval_expr);
@@ -1050,13 +1050,14 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       char kind = lazy_value_kind_(expr);
       if (node_type == IVL_EX_ARRAY_PATTERN && !kind)
 	    kind = 'u';
-      if ((mode == LAZY_WAIT || mode == LAZY_OPERAND)
+      if ((mode == LAZY_WAIT || (mode == LAZY_OPERAND
+				   && node_type != IVL_EX_ARRAY_PATTERN))
 	  && (ivl_expr_value(expr) == IVL_VT_CLASS
 	      || ivl_expr_value(expr) == IVL_VT_DARRAY
 	      || ivl_expr_value(expr) == IVL_VT_QUEUE))
 	    kind = 'o';
-      if (mode == LAZY_OPERAND && !kind
-	  && ivl_expr_value(expr) == IVL_VT_NO_TYPE)
+      if (mode == LAZY_OPERAND && node_type != IVL_EX_ARRAY_PATTERN
+	  && !kind && ivl_expr_value(expr) == IVL_VT_NO_TYPE)
 	    kind = 'o';
       if (declaration && (ivl_expr_value(expr) == IVL_VT_CLASS
 			  || ivl_expr_value(expr) == IVL_VT_DARRAY
