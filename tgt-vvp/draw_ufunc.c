@@ -1910,6 +1910,7 @@ static void draw_ufunc_preamble(ivl_expr_t expr, int retained_receiver)
 		  call_type = IVL_VT_VOID;
       }
 
+      draw_call_site_entry();
       switch (call_type) {
 	  case IVL_VT_VOID:
 	    fprintf(vvp_out, "    %%callf/void%s TD_%s",

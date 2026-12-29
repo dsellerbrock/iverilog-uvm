@@ -2115,8 +2115,9 @@ extern vpiHandle vpip_build_vpi_call(const char*name,
 
 extern vthread_t vpip_current_vthread;
 extern vthread_t vpip_lazy_callback_vthread;
-extern vpiHandle vpip_make_frame_handle(__vpiScope*scope);
+extern vpiHandle vpip_make_frame_handle(__vpiScope*scope, vpiHandle parent);
 extern void vpip_retire_frame_handle(vpiHandle frame);
+extern void vpip_set_frame_statement(vpiHandle frame, vpiHandle stmt);
 
 extern void vpip_execute_vpi_call(vthread_t thr, vpiHandle obj);
 

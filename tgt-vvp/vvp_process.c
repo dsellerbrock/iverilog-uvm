@@ -4753,6 +4753,7 @@ static int show_stmt_utask(ivl_statement_t net)
          calls always use static dispatch. */
       int use_virtual = !ivl_stmt_is_super_call(net)
                         && ivl_scope_is_virtual_method(task);
+      draw_call_site_entry();
       if (ivl_scope_type(task) == IVL_SCT_FUNCTION) {
 	    const char*target = vvp_mangle_id(ivl_scope_name(task));
 	    note_td_reference(target);
@@ -9957,7 +9958,28 @@ static int deferred_task_ref_bind_ok_(ivl_statement_t net)
  * switches on the statement type and draws code based on the type and
  * further specifics.
  */
+static uint64_t current_vpi_stmt_id_ = 0;
+
+void draw_call_site_entry(void)
+{
+      if (current_vpi_stmt_id_)
+            fprintf(vvp_out, "    .stmt_call %" PRIu64 ";\n",
+                    current_vpi_stmt_id_);
+}
+
+static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope);
+
 int show_statement(ivl_statement_t net, ivl_scope_t sscope)
+{
+      uint64_t saved_stmt_id = current_vpi_stmt_id_;
+      uint64_t id = vpi_stmt_id_(net);
+      if (id) current_vpi_stmt_id_ = id;
+      int rc = show_statement_body_(net, sscope);
+      current_vpi_stmt_id_ = saved_stmt_id;
+      return rc;
+}
+
+static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope)
 {
       const ivl_statement_type_t code = ivl_statement_type(net);
       int rc = 0;

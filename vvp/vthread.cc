@@ -98,8 +98,9 @@ using namespace std;
 
 static void release_owned_context_(vthread_t thr);
 static void release_active_call_context_(vthread_t thr, const char*where);
-static void frame_activate_(vthread_t thr);
+static void frame_activate_(vthread_t thr, vthread_t caller);
 static void frame_retire_(vthread_t thr);
+static void frame_note_statement_(vthread_t thr, vvp_code_t cp);
 static void release_randsequence_lanes_(vthread_t thr);
 static void retain_context_chain_(vvp_context_t context);
 static void trace_context_event_(const char*where, vthread_t thr,
@@ -1129,6 +1130,8 @@ struct vthread_s {
 	/* Lazily materialized VPI frame for this subroutine activation. */
       __vpiScope*vpi_frame_scope;
       vpiHandle vpi_frame;
+      vpiHandle vpi_parent_frame;
+      vpiHandle vpi_frame_stmt;
       // The dispatcher owns each parked lane frame until it resumes or exits.
       std::map<unsigned, active_call_context_s> randsequence_lanes;
       vvp_context_t skip_free_context;
@@ -14690,6 +14693,8 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->active_call_contexts.clear();
       thr->vpi_frame_scope = 0;
       thr->vpi_frame = 0;
+      thr->vpi_parent_frame = 0;
+      thr->vpi_frame_stmt = 0;
       thr->return_object_mirror_scope = 0;
       thr->dynamic_dispatch_base_scope = 0;
       thr->waiting_for_event = 0;
@@ -15797,6 +15802,7 @@ void vthread_run(vthread_t thr)
 			do {
 			      cp = thr->pc;
 			      thr->pc += 1;
+			      frame_note_statement_(thr, cp);
 			      if (vpip_statement_callbacks_active)
 				    vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
@@ -15816,6 +15822,7 @@ void vthread_run(vthread_t thr)
 			      trace_step = step_trace_enabled_(step_scope_name);
 			}
 			thr->pc += 1;
+			frame_note_statement_(thr, cp);
 			if (vpip_statement_callbacks_active)
 			      vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
@@ -16278,7 +16285,21 @@ void vthread_unpin(vthread_t thr)
 
 static __vpiScope* resolve_context_scope(__vpiScope*scope);
 
-static void frame_activate_(vthread_t thr)
+static vpiHandle frame_handle_(vthread_t thr)
+{
+      if (!(thr && thr->vpi_frame_scope))
+            return 0;
+      if (!thr->vpi_frame) {
+            thr->vpi_frame = vpip_make_frame_handle(thr->vpi_frame_scope,
+                                                  thr->vpi_parent_frame);
+            if (thr->vpi_frame_stmt)
+                  vpip_set_frame_statement(thr->vpi_frame,
+                                           thr->vpi_frame_stmt);
+      }
+      return thr->vpi_frame;
+}
+
+static void frame_activate_(vthread_t thr, vthread_t caller)
 {
       if (!thr || thr->vpi_frame_scope)
             return;
@@ -16289,6 +16310,8 @@ static void frame_activate_(vthread_t thr)
       if (type != vpiTask && type != vpiFunction)
             return;
       thr->vpi_frame_scope = scope;
+      thr->vpi_parent_frame = frame_handle_(caller);
+      thr->vpi_frame_stmt = 0;
 }
 
 static void frame_retire_(vthread_t thr)
@@ -16300,6 +16323,22 @@ static void frame_retire_(vthread_t thr)
             thr->vpi_frame = 0;
       }
       thr->vpi_frame_scope = 0;
+      thr->vpi_parent_frame = 0;
+      thr->vpi_frame_stmt = 0;
+}
+
+static void frame_note_statement_(vthread_t thr, vvp_code_t cp)
+{
+      if (!(thr && thr->vpi_frame_scope))
+            return;
+      vpiHandle stmt = vpip_call_site_node_for_code(cp);
+      if (!stmt)
+            stmt = vpip_statement_node_for_code(cp);
+      if (!stmt || stmt == thr->vpi_frame_stmt)
+            return;
+      thr->vpi_frame_stmt = stmt;
+      if (thr->vpi_frame)
+            vpip_set_frame_statement(thr->vpi_frame, stmt);
 }
 
 vpiHandle vthread_get_live_frame()
@@ -16312,9 +16351,7 @@ vpiHandle vthread_get_live_frame()
             frame_retire_(thr);
             return 0;
       }
-      if (!thr->vpi_frame)
-            thr->vpi_frame = vpip_make_frame_handle(thr->vpi_frame_scope);
-      return thr->vpi_frame;
+      return frame_handle_(thr);
 }
 
 vvp_context_t vthread_get_wt_context()
@@ -19170,7 +19207,7 @@ class lazy_scope_name_s {
 
 static bool do_callf_void(vthread_t thr, vthread_t child)
 {
-      frame_activate_(child);
+      frame_activate_(child, thr);
       child->randsequence_depth = thr->randsequence_depth;
       if (child->parent_scope->randsequence_production
 	  && ++child->randsequence_depth > RANDSEQUENCE_MAX_DEPTH)
@@ -25717,7 +25754,7 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
 	    randsequence_depth_error_(thr);
       vthread_t child = vthread_new(cp->cptr2, cp->scope);
       if (!child_is_process)
-            frame_activate_(child);
+            frame_activate_(child, thr);
       child->randsequence_depth = randsequence_depth;
       child->function_deferred_events_allowed =
 	    thr->function_deferred_events_allowed;
@@ -25993,7 +26030,7 @@ bool of_FORK_V(vthread_t thr, vvp_code_t cp)
             thr->staged_alloc_rd_scope = 0;
       }
       maybe_dispatch_virtual_method_call_(thr, cp, child, false);
-      frame_activate_(child);
+      frame_activate_(child, thr);
 
       if (cp->scope->is_automatic() && !child->wt_context) {
               /* The context allocated for this child is the top entry
@@ -27170,7 +27207,7 @@ static bool dpi_export_run_(const char*cname, int nargs, ivl_dpi_arg_t*args,
       }
 
       vthread_t child = vthread_new(code, scope);
-      frame_activate_(child);
+      frame_activate_(child, thr);
       child->function_deferred_events_allowed =
 	    thr->function_deferred_events_allowed;
       child->parent = thr;
@@ -45191,7 +45228,7 @@ static bool do_exec_ufunc(vthread_t thr, vvp_code_t cp, vthread_t child)
 {
       __vpiScope*child_scope = cp->ufunc_core_ptr->func_scope();
       assert(child_scope);
-      frame_activate_(child);
+      frame_activate_(child, thr);
       __vpiScope*ctx_scope = resolve_context_scope(child_scope);
 
       assert(child_scope->get_type_code() == vpiFunction);

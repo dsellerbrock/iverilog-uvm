@@ -1789,7 +1789,8 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
 
 class __vpiFrame : public __vpiHandle {
     public:
-      explicit __vpiFrame(__vpiScope*scope) : scope_(scope), active_(true) { }
+      __vpiFrame(__vpiScope*scope, vpiHandle parent)
+      : scope_(scope), parent_(parent), stmt_(0), active_(true) { }
       int get_type_code(void) const override { return vpiFrame; }
       int vpi_get(int code) override
       {
@@ -1802,27 +1803,42 @@ class __vpiFrame : public __vpiHandle {
       }
       vpiHandle vpi_handle(int code) override
       {
-	    return code == vpiScope ? scope_ : 0;
+	    switch (code) {
+		case vpiScope:
+		case vpiOrigin: return scope_;
+		case vpiParent: return parent_;
+		case vpiStmt: return stmt_;
+		default: return 0;
+	    }
       }
       vpiHandle vpi_iterate(int code) override
       {
 	    return scope_ ? scope_->vpi_iterate(code) : 0;
       }
       void retire() { active_ = false; }
+      void set_statement(vpiHandle stmt) { stmt_ = stmt; }
     private:
       __vpiScope*scope_;
+      vpiHandle parent_;
+      vpiHandle stmt_;
       bool active_;
 };
 
-vpiHandle vpip_make_frame_handle(__vpiScope*scope)
+vpiHandle vpip_make_frame_handle(__vpiScope*scope, vpiHandle parent)
 {
-      return new __vpiFrame(scope);
+      return new __vpiFrame(scope, parent);
 }
 
 void vpip_retire_frame_handle(vpiHandle frame)
 {
       if (frame)
 	    static_cast<__vpiFrame*>(frame)->retire();
+}
+
+void vpip_set_frame_statement(vpiHandle frame, vpiHandle stmt)
+{
+      if (frame)
+	    static_cast<__vpiFrame*>(frame)->set_statement(stmt);
 }
 
 vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)

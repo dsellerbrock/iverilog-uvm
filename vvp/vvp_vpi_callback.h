@@ -28,6 +28,9 @@ class vvp_vector2_t;
 /* cbStmt metadata and the thread-dispatch fast path. */
 extern bool vpip_statement_callbacks_active;
 extern void vpip_note_statement_code(struct vvp_code_s*code, vpiHandle stmt);
+extern void vpip_note_call_site_code(struct vvp_code_s*code, vpiHandle stmt);
+extern vpiHandle vpip_statement_node_for_code(struct vvp_code_s*code);
+extern vpiHandle vpip_call_site_node_for_code(struct vvp_code_s*code);
 extern void vpip_run_statement_callbacks(struct vvp_code_s*code,
 						struct vthread_s*thr);
 

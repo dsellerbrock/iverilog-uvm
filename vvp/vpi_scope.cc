@@ -8722,6 +8722,19 @@ void compile_stmt_at(uint64_t id)
       vpip_note_statement_code(code, node);
 }
 
+void compile_stmt_call(uint64_t id)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (!node) {
+	    yyerror("invalid .stmt_call metadata");
+	    compile_errors += 1;
+	    return;
+      }
+
+      vvp_code_t code = codespace_next();
+      vpip_note_call_site_code(code, node);
+}
+
 /*
  * When the compiler encounters a scope declaration, this function
  * creates and initializes a __vpiScope object with the requested name
