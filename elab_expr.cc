@@ -29940,7 +29940,11 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 		  check_type = array_type->element_type();
       }
 
-	      if (!have_type || !check_type->type_compatible(have_type)) {
+	      bool route_assoc = have_type && !check_type->type_compatible(have_type)
+		    && (assoc_array_type_contains(ntype)
+			|| assoc_array_type_contains(have_type));
+	      if (!route_assoc
+		  && (!have_type || !check_type->type_compatible(have_type))) {
 		    if (gn_system_verilog() && have_type) {
 			  ivl_variable_type_t want_vt = ivl_type_base(ntype);
 			  ivl_variable_type_t have_vt = ivl_type_base(have_type);
