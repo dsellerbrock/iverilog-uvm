@@ -27,6 +27,7 @@
 # include  <string>
 
 class Design;
+class NetExpr;
 
 class netstruct_t : public LineInfo, public ivl_type_s {
 
@@ -41,6 +42,9 @@ class netstruct_t : public LineInfo, public ivl_type_s {
 	    property_qualifier_t qualifier = property_qualifier_t::make_none();
 	      // The member's declaration has an initial assignment (7.2.2).
 	    bool has_default = false;
+	      // The validated, member-typed default expression for the scope in
+	      // which this aggregate specialization was elaborated, or null.
+	    NetExpr*default_expr = 0;
 	    inline ivl_variable_type_t data_type() const
 	    { return net_type->base_type(); };
 	    bool get_signed() const

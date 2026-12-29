@@ -1,0 +1,6 @@
+Compiling vpi/issue4052_struct_member_default_vpi.c...
+Making issue4052_struct_member_default_vpi_2017.vpi from  issue4052_struct_member_default_vpi.o...
+PASSED (42 checks)
+PASSED
+SV PASS
+./ivltests/issue4052_struct_member_default_vpi.sv:40: $finish called at 0 (1s)

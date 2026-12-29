@@ -242,6 +242,9 @@ struct lazy_text_ { char*buf; size_t len, cap; };
 enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
 			     LAZY_FORCE_RHS, LAZY_FORMAL, LAZY_WAIT };
 
+/* Annex M assignment-pattern operation code. */
+enum { LAZY_vpiAssignmentPatternOp = 75 };
+
 static void lazy_puts_(struct lazy_text_*t, const char*s)
 {
       size_t n = strlen(s);
@@ -763,6 +766,18 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    lazy_puts_(t, rep != 1 ? "}}" : "}");
 	    return ok ? 100 : 0;
 	  }
+	  case IVL_EX_ARRAY_PATTERN: {
+	    unsigned idx;
+	    int ok = 1;
+	    if (mode == LAZY_STATEMENT) return 0;
+	    lazy_puts_(t, "'{");
+	    for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
+		  if (idx) lazy_puts_(t, ", ");
+		  ok = lazy_decompile_(ivl_expr_parm(expr, idx), t, mode) != 0;
+	    }
+	    lazy_puts_(t, "}");
+	    return ok ? 100 : 0;
+	  }
 	  case IVL_EX_PROPERTY: {
 	    if (mode == LAZY_STATEMENT) return 0;
 	    ivl_expr_t base = ivl_expr_oper2(expr);
@@ -989,6 +1004,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	      return strdup(buffer);
 	}
       char kind = lazy_value_kind_(expr);
+      if (node_type == IVL_EX_ARRAY_PATTERN && !kind)
+	    kind = 'u';
       if (mode == LAZY_WAIT && (ivl_expr_value(expr) == IVL_VT_CLASS
 				|| ivl_expr_value(expr) == IVL_VT_DARRAY
 				|| ivl_expr_value(expr) == IVL_VT_QUEUE))
@@ -997,8 +1014,10 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 			  || ivl_expr_value(expr) == IVL_VT_DARRAY
 			  || ivl_expr_value(expr) == IVL_VT_QUEUE))
 	    kind = 'o';
-      char**ops = calloc(node_type == IVL_EX_CONCAT
-			 ? ivl_expr_parms(node) + 1 : 64, sizeof(char*));
+      unsigned op_cap = (node_type == IVL_EX_CONCAT
+			 || node_type == IVL_EX_ARRAY_PATTERN)
+			? ivl_expr_parms(node) + 1 : 64;
+      char**ops = calloc(op_cap, sizeof(char*));
       unsigned nops = 0, idx;
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
@@ -1122,6 +1141,13 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    }
 	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
 		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx), mode);
+	    break;
+	  case IVL_EX_ARRAY_PATTERN:
+	    type = LAZY_vpiOperation;
+	    op_type = LAZY_vpiAssignmentPatternOp;
+	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx),
+						      LAZY_ARGUMENT);
 	    break;
 	  case IVL_EX_PROPERTY: {
 	    ivl_expr_t base = ivl_expr_oper2(node);
@@ -1277,7 +1303,8 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 
       int saved_ref_mode = vpi_force_rhs_ref_mode_;
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
-      ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
+      ivl_expr_t thunk_expr = (is_inferred_expr_(expr)
+				|| node_type == IVL_EX_ARRAY_PATTERN) ? 0 : expr;
       char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
                                             ivl_expr_width(expr), kind,
                                             text.buf, described ? text.len : 0,
@@ -1760,6 +1787,20 @@ static unsigned alias_count_ = 0;
 /* Pseudo-thread numbers for evaluation code that no thread runs. They
    start far above any real thread, so the real threads keep their labels. */
 static unsigned static_thunk_count_ = 1u << 30;
+
+/* Emit a declaration-default expression record outside any thread, using
+   a pseudo-thread label so it cannot collide with real process code. */
+char* draw_vpi_member_default_expr(ivl_expr_t expr)
+{
+      unsigned save_local = local_count, save_thread = thread_count;
+      char*result;
+      thread_count = static_thunk_count_++;
+      local_count = 0;
+      result = draw_lazy_expr_mode_(expr, LAZY_ARGUMENT);
+      local_count = save_local;
+      thread_count = save_thread;
+      return result;
+}
 
 /* Draw a fully described condition before the enclosing thread's entry
    point, using the same labels as the scope-level expression thunks. */

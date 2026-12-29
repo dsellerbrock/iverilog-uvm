@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4052_struct_member_default_vpi.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4052_struct_member_default_vpi"],
+  "vpi-modules": ["issue4052_struct_member_default_vpi_2023"],
+  "vpi-sources": ["vpi/issue4052_struct_member_default_vpi.c"],
+  "output-contains": ["PASSED"]
+}

@@ -417,12 +417,17 @@ struct __vpiTypespecMember : public __vpiHandle {
       char* vpi_get_str(int code) override
       { return code == vpiName ? name : 0; }
       vpiHandle vpi_handle(int code) override
-      { return code == vpiTypespec ? typespec : 0; }
+      {
+	    if (code == vpiTypespec) return typespec;
+	    if (code == vpiExpr) return default_expr;
+	    return 0;
+      }
 
       char*name = 0;
       unsigned width = 0;
       int rand_type = vpiNotRand;
       vpiHandle typespec = 0;
+      vpiHandle default_expr = 0;
 };
 
 static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
@@ -1068,6 +1073,79 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      cp += 1;
 		      member->typespec = parse_vartype(cp, member->width, missing);
 		      if (!member->typespec) return 0;
+		      if (*cp == '?') {
+			cp += 1;
+			if (!*cp) return 0;
+			char kind = *cp++;
+			char*len_end = 0;
+			unsigned long len = strtoul(cp, &len_end, 10);
+			if (len_end == cp || *len_end != ':' ||
+			    len > strlen(len_end + 1))
+			      return 0;
+			const char*payload = len_end + 1;
+			cp = payload + len;
+			std::string data(payload, len);
+			switch (kind) {
+			    case 'I': {
+				  char*num_end = 0;
+				  unsigned long width = strtoul(data.c_str(), &num_end, 10);
+				  if (num_end == data.c_str() || *num_end != ':' ||
+				      width == 0 || width > INT_MAX)
+					return 0;
+				  const char*rest = num_end + 1;
+				  if (*rest != '0' && *rest != '1') return 0;
+				  bool signed_flag = *rest == '1';
+				  rest += 1;
+				  if (*rest != ':') return 0;
+				  rest += 1;
+				  if (strlen(rest) != width) return 0;
+				  for (unsigned idx = 0; idx < width; idx += 1)
+					if (rest[idx] != '0' && rest[idx] != '1' &&
+					    rest[idx] != 'x' && rest[idx] != 'z')
+						  return 0;
+				  char*tmp = static_cast<char*>(malloc(width + 2));
+				  if (!tmp) return 0;
+				  char*dp = tmp;
+				  if (signed_flag) *dp++ = 's';
+				  memcpy(dp, rest, width);
+				  dp[width] = 0;
+				  member->default_expr =
+					vpip_make_binary_const(static_cast<unsigned>(width),
+							       tmp, 0);
+				  free(tmp);
+				  break;
+			    }
+			    case 'R': {
+				  char*real_end = 0;
+				  double value = strtod(data.c_str(), &real_end);
+				  if (real_end == data.c_str() || *real_end) return 0;
+				  member->default_expr = vpip_make_real_const(value);
+				  break;
+			    }
+			    case 'S': {
+				  char*text = new char[len + 1];
+				  memcpy(text, payload, len);
+				  text[len] = 0;
+				  member->default_expr = vpip_make_string_const(text);
+				  break;
+			    }
+			    case 'N':
+				  if (len != 0) return 0;
+				  member->default_expr = vpip_make_null_const();
+				  break;
+			    case 'P': {
+				  vpiHandle handle = vvp_lookup_handle(data.c_str());
+				  if (!handle) {
+					missing = true;
+					return 0;
+				  }
+				  member->default_expr = handle;
+				  break;
+			    }
+			    default:
+				  return 0;
+			}
+		      }
 		      bool void_member =
 		            member->typespec->get_type_code() == vpiVoidTypespec;
 		      if (void_member && (!is_union || !tagged)) return 0;

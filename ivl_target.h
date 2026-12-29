@@ -3577,6 +3577,10 @@ extern ivl_signal_t ivl_type_prop_signal(ivl_type_t net, int idx);
  * Bit 0: static, Bit 1: protected, Bit 2: local,
  * Bit 3: rand,   Bit 4: randc,     Bit 5: const */
 extern int         ivl_type_prop_qual(ivl_type_t net, int idx);
+/* Return the validated explicit default expression for unpacked-struct
+ * member IDX (IEEE 1800-2017 37.23 detail 7, 2023 37.25 detail 7), or
+ * NULL when the member has no explicit initializer. */
+extern ivl_expr_t   ivl_type_prop_default_expr(ivl_type_t net, int idx);
 /* VPI variable shape for a non-array or packed array type. SHAPE is
    0 for neither scalar nor vector, 1 for scalar, and 2 for vector. */
 extern int ivl_type_vpi_variable(ivl_type_t net, unsigned*packed_ranges,

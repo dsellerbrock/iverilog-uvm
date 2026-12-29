@@ -941,6 +941,75 @@ static void vartype_put_name_(struct vartype_buf_s*buf, const char*name)
       }
 }
 
+/* ?<kind><len>:<payload> -- an explicit unpacked-struct member default,
+ * kept separately from the member's type. The payload is length-delimited
+ * so strings and source text cannot terminate the aggregate descriptor. */
+static int vartype_put_default_(struct vartype_buf_s*buf, ivl_expr_t value)
+{
+      char header[64];
+      char*payload = 0;
+      size_t len = 0;
+      char kind = 0;
+      if (!value) return 1;
+      switch (ivl_expr_type(value)) {
+	  case IVL_EX_NUMBER: {
+		unsigned width = ivl_expr_width(value);
+		const char*bits = ivl_expr_bits(value);
+		if (!width || !bits) return 0;
+		payload = malloc(width + 32);
+		if (!payload) return 0;
+		char*dp = payload + snprintf(payload, width + 32, "%u:%d:",
+					     width, ivl_expr_signed(value) ? 1 : 0);
+		for (unsigned bit = width; bit > 0; --bit)
+		      *dp++ = bits[bit - 1];
+		len = dp - payload;
+		kind = 'I';
+		break;
+	  }
+	  case IVL_EX_REALNUM: {
+		payload = malloc(64);
+		if (!payload) return 0;
+		snprintf(payload, 64, "%.17g", ivl_expr_dvalue(value));
+		len = strlen(payload);
+		kind = 'R';
+		break;
+	  }
+	  case IVL_EX_STRING: {
+		const char*text = ivl_expr_string(value);
+		if (!text) text = "";
+		len = strlen(text);
+		payload = strdup(text);
+		if (!payload) return 0;
+		kind = 'S';
+		break;
+	  }
+	  case IVL_EX_NULL:
+		payload = strdup("");
+		if (!payload) return 0;
+		kind = 'N';
+		break;
+	  case IVL_EX_ARRAY_PATTERN: {
+		payload = draw_vpi_member_default_expr(value);
+		if (!payload) return 0;
+		len = strlen(payload);
+		kind = 'P';
+		break;
+	  }
+	  default:
+		return 0;
+      }
+      snprintf(header, sizeof header, "?%c%lu:", kind, (unsigned long)len);
+      vartype_put_(buf, header);
+      for (size_t idx = 0; idx < len; idx += 1) {
+	    if (payload[idx] == '"' || payload[idx] == '\\')
+		  vartype_put_(buf, "\\");
+	    char one[2] = { payload[idx], 0 };
+	    vartype_put_(buf, one);
+      }
+      free(payload);
+      return 1;
+}
+
 static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 			      bool allow_atom);
 static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
@@ -1237,6 +1306,9 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			member_width = vartype_spec_(buf, member_type, true);
 			if (!member_width) return 0;
 		  }
+		  if (!vartype_put_default_(buf,
+					 ivl_type_prop_default_expr(type, idx)))
+			return 0;
 		  if (!ivl_type_is_union(type)) width += member_width;
 		  else if (member_width > width) width = member_width;
 	    }

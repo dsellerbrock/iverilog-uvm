@@ -2659,9 +2659,9 @@ static const char* unsupported_struct_member_default_shape_(ivl_type_t type)
       return 0;
 }
 
-static bool elaborate_struct_member_default_(Design*des, NetScope*scope,
-					     ivl_type_t member_type,
-					     const decl_assignment_t*name)
+static NetExpr* elaborate_struct_member_default_(Design*des, NetScope*scope,
+						  ivl_type_t member_type,
+						  const decl_assignment_t*name)
 {
       ivl_assert(*name->expr, des);
       ivl_assert(*name->expr, scope);
@@ -2669,8 +2669,21 @@ static bool elaborate_struct_member_default_(Design*des, NetScope*scope,
 
       PExpr*source = name->expr.get();
       bool cached = false;
-      if (des->get_struct_member_default_validation(source, scope, cached))
-	    return cached;
+      if (des->get_struct_member_default_validation(source, scope, cached)) {
+	    if (!cached) return 0;
+	      /* The validation is shared by every consumer in this scope, but
+		 each elaborated aggregate specialization retains its own
+		 member-typed expression. */
+	    unsigned errors_before = des->errors;
+	    NetExpr*value = elaborate_rval_expr(des, scope, member_type,
+						source, true);
+	    if (!value || des->errors != errors_before
+		|| !struct_member_default_is_constant_(source, value)) {
+		  delete value;
+		  return 0;
+	    }
+	    return value;
+      }
 
 	// Mark before descending so a pathological recursive declaration
 	// cannot re-enter the same check indefinitely.
@@ -2683,7 +2696,7 @@ static bool elaborate_struct_member_default_(Design*des, NetScope*scope,
 		 << shape << " member `" << name->name.first
 		 << "' in a type declaration." << endl;
 	    des->errors += 1;
-	    return false;
+	    return 0;
       }
 
       unsigned errors_before = des->errors;
@@ -2706,9 +2719,12 @@ static bool elaborate_struct_member_default_(Design*des, NetScope*scope,
 	    des->errors += 1;
       }
 
-      delete value;
       des->record_struct_member_default_validation(source, scope, valid);
-      return valid;
+      if (!valid) {
+	    delete value;
+	    return 0;
+      }
+      return value;
 }
 
 ivl_type_t struct_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
@@ -2897,8 +2913,8 @@ ivl_type_t struct_type_t::elaborate_type_raw(Design*des, NetScope*scope) const
 
 		  if (namep->expr && !packed_flag && !union_flag
 		      && !reported_union_member && memb.net_type) {
-			elaborate_struct_member_default_(des, scope,
-							 memb.net_type, namep);
+			memb.default_expr = elaborate_struct_member_default_(
+			      des, scope, memb.net_type, namep);
 			memb.has_default = true;
 		  }
 		  res->append_member(des, memb);

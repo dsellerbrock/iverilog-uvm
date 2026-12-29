@@ -6780,6 +6780,23 @@ extern "C" int ivl_type_prop_qual(ivl_type_t net, int idx)
       return 0;
 }
 
+extern "C" ivl_expr_t ivl_type_prop_default_expr(ivl_type_t net, int idx)
+{
+      if (idx < 0) return 0;
+      const netstruct_t*struct_type = dynamic_cast<const netstruct_t*>(net);
+      if (!struct_type || (size_t)idx >= struct_type->members().size())
+	    return 0;
+      const NetExpr*expr = struct_type->members()[(size_t)idx].default_expr;
+      if (!expr) return 0;
+
+      ivl_expr_t saved = dll_target_obj.expr_;
+      dll_target_obj.expr_ = 0;
+      expr->expr_scan(&dll_target_obj);
+      ivl_expr_t result = dll_target_obj.expr_;
+      dll_target_obj.expr_ = saved;
+      return result;
+}
+
 extern "C" int ivl_type_constraints(ivl_type_t net)
 {
       const netclass_t*class_type = dynamic_cast<const netclass_t*>(net);
