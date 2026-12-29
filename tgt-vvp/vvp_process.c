@@ -7572,27 +7572,90 @@ static void draw_positional_ref_path_(ivl_lval_t lval, ivl_signal_t formal)
 	    draw_positional_ref_path_(parent, 0);
 
       int pid = ivl_lval_property_idx(lval);
-      if (pid >= 0) {
-	    fprintf(vvp_out, "    %%prop/obj %d, 0;\n", pid);
-	    fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
-      }
-
       ivl_expr_t index = ivl_lval_idx(lval);
-      if (!index) {
-	    assert(!formal);
+      ivl_signal_t base_sig = ivl_lval_sig(lval);
+
+      /* A fixed unpacked-array root is not preloaded: the whole-array
+	 object load would detach its slots. Select the indexed live slot
+	 directly through the checked %load/obja fixed-slot path. */
+      if (!parent && pid < 0 && base_sig
+	  && ivl_signal_dimensions(base_sig) > 0) {
+	    assert(index);
+	    int slot_word = allocate_word();
+	    draw_eval_expr_into_integer(index, slot_word);
+	    note_array_signal_use(base_sig);
+	    fprintf(vvp_out,
+		    "    %%load/obja v%p, %d; positional fixed-array root slot\n",
+		    base_sig, slot_word);
+	    clr_word(slot_word);
 	    return;
       }
 
       ivl_type_t container_type = 0;
       if (pid >= 0) {
-	    ivl_signal_t base_sig = ivl_lval_sig(lval);
 	    ivl_type_t owner_type = parent ? ivl_lval_net_type(parent)
 		  : (base_sig ? ivl_signal_net_type(base_sig) : 0);
-	    container_type = owner_type
+	    ivl_type_t prop_type = owner_type
 		  ? ivl_type_prop_type(owner_type, pid) : 0;
+	    int fixed_prop = type_is_fixed_uarray_property_(prop_type);
+
+	    if (!index) {
+		  if (formal) {
+			fprintf(vvp_out,
+				"    %%ref/bind/pr v%p_0, %d; positional property\n",
+				formal, pid);
+		  } else {
+			fprintf(vvp_out, "    %%prop/obj %d, 0;\n", pid);
+			fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+		  }
+		  return;
+	    }
+
+	    if (fixed_prop) {
+		  if (formal) {
+			draw_eval_vec4(index);
+			fprintf(vvp_out,
+				"    %%ref/bind/pr/w v%p_0, %d; positional fixed property slot\n",
+				formal, pid);
+		  } else {
+			int slot_word = allocate_word();
+			unsigned lab_bad = local_count++;
+			unsigned lab_done = local_count++;
+			draw_eval_expr_into_integer(index, slot_word);
+			fprintf(vvp_out,
+				"    %%jmp/1xz T_%u.%u, 4; invalid fixed property slot receiver\n",
+				thread_count, lab_bad);
+			fprintf(vvp_out,
+				"    %%prop/obj %d, %d; positional fixed property slot\n",
+				pid, slot_word);
+			fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+			fprintf(vvp_out, "    %%jmp T_%u.%u;\n",
+				thread_count, lab_done);
+			fprintf(vvp_out, "T_%u.%u;\n",
+				thread_count, lab_bad);
+			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+			fprintf(vvp_out, "    %%null;\n");
+			fprintf(vvp_out, "T_%u.%u;\n",
+				thread_count, lab_done);
+			clr_word(slot_word);
+		  }
+		  return;
+	    }
+
+	    fprintf(vvp_out, "    %%prop/obj %d, 0;\n", pid);
+	    fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+	    container_type = prop_type;
       } else if (parent) {
 	    container_type = ivl_lval_net_type(parent);
+      } else if (base_sig) {
+	    container_type = ivl_signal_net_type(base_sig);
       }
+
+      if (!index) {
+	    assert(!formal);
+	    return;
+      }
+
       int assoc_index = container_type
 	    && ivl_type_base(container_type) == IVL_VT_QUEUE
 	    && ivl_type_queue_assoc_compat(container_type);
@@ -7645,8 +7708,6 @@ static void draw_positional_ref_path_(ivl_lval_t lval, ivl_signal_t formal)
 		  fprintf(vvp_out, "    %%pad/%c 64;\n", is_signed ? 's' : 'u');
 	    fprintf(vvp_out, "    %%ref/bind/el/o v%p_0;\n", formal);
       } else {
-	    ivl_variable_type_t type = ivl_type_base(ivl_lval_net_type(lval));
-	    assert(type == IVL_VT_QUEUE || type == IVL_VT_DARRAY);
 	    fprintf(vvp_out, "    %%ix/vec4%s 3;\n", is_signed ? "/s" : "");
 	    fprintf(vvp_out, "    %%load/qo/obj;\n");
       }
@@ -9537,7 +9598,12 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
       }
 
       if (strcmp(stmt_name, "$ivl_ref_bind_positional_elem") == 0) {
-	    draw_eval_object(ivl_stmt_parm(net, 1));
+	    ivl_expr_t root_arg = ivl_stmt_parm(net, 1);
+	    ivl_signal_t root_sig = root_arg ? ivl_expr_signal(root_arg) : 0;
+	    /* Fixed unpacked-array roots select one live slot with %load/obja;
+	       loading the whole array would detach its elements. */
+	    if (!root_sig || ivl_signal_dimensions(root_sig) == 0)
+		  draw_eval_object(root_arg);
 	    draw_positional_ref_path_(ivl_stmt_ref_lval(net),
 				      ivl_expr_signal(ivl_stmt_parm(net, 0)));
 	    return 0;

@@ -28583,25 +28583,40 @@ static bool ref_actual_type_equivalent_(Design*des, const NetNet*port,
  * the caller then emits its copy pair against it rather than against
  * the port.
  */
-/* A scalar object variable or unindexed class-property chain can be the
- * root of a positional path. Each word then selects one queue/darray
- * element. A property hop may not follow a word in this bind path. */
-static bool ref_positional_path_(const NetAssign_*lv, bool allow_word)
+/* A scalar object variable or an indexed fixed object array can be the
+ * root of a positional path. Words select fixed-array slots or runtime
+ * container elements, and property hops select class property storage.
+ * The target walks the path as an l-value so no intermediate container
+ * is copied. A simple fixed-array word stays on $ivl_ref_bind_word. */
+static bool ref_positional_path_(const NetAssign_*lv, bool has_child)
 {
-      if (lv->more || lv->get_base() || lv->is_array_slice()
-	  || (lv->word() && !allow_word))
+      if (lv->more || lv->get_base() || lv->is_array_slice())
 	    return false;
 
       int pid = lv->get_property_idx();
+      const NetAssign_*parent = lv->nest();
       ivl_type_t type;
-      if (const NetAssign_*parent = lv->nest()) {
-	    if (!ref_positional_path_(parent, allow_word && pid < 0))
+      if (parent) {
+	    if (!ref_positional_path_(parent, true))
 		  return false;
 	    type = parent->net_type();
       } else {
 	    const NetNet*sig = lv->sig();
-	    if (sig->unpacked_dimensions() != 0)
+	    if (!sig)
 		  return false;
+	    if (sig->unpacked_dimensions() != 0) {
+		  /* A fixed unpacked object-array slot is addressable only when
+		     a trailing selection consumes the selected live object; a
+		     simple scalar word uses $ivl_ref_bind_word. */
+		  if (pid >= 0 || !lv->word() || !has_child)
+			return false;
+		  ivl_type_t selected = lv->net_type();
+		  return dynamic_cast<const netqueue_t*>(selected) != 0
+		    || dynamic_cast<const netdarray_t*>(selected) != 0
+		    || dynamic_cast<const netuarray_t*>(selected) != 0
+		    || dynamic_cast<const netarray_t*>(selected) != 0
+		    || dynamic_cast<const netclass_t*>(selected) != 0;
+	    }
 	    type = sig->net_type();
       }
 
@@ -28820,7 +28835,9 @@ NetProc* PCallTask::elaborate_ref_bind_(Design*des, NetScope*scope,
 
 	      /* Pass the validated path as an l-value. Evaluating it as an
 		 r-value can copy an intermediate container and lose its cells. */
-	    if (sig == 0 && inside_ok && lv->word() && ref_positional_path_(lv, true)) {
+	    if (sig == 0 && inside_ok
+		&& (lv->word() != 0 || lv->get_property_idx() >= 0)
+		&& ref_positional_path_(lv, false)) {
 		  NetESignal*formal_e = new NetESignal(port);
 		  formal_e->set_line(*this);
 		  const NetAssign_*root = lv;
