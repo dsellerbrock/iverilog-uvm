@@ -229,7 +229,7 @@ jobs:
         packages=(
           git
           base-devel
-          mingw-w64-${{ matrix.env }}-python-pip
+          mingw-w64-${{ matrix.env }}-python
           mingw-w64-${{ matrix.env }}-perl
           mingw-w64-${{ matrix.env }}-z3
           mingw-w64-${{ matrix.env }}-libffi
@@ -238,7 +238,11 @@ jobs:
         bash .github/retry-msys2-command.sh -- pacman --noconfirm -S --needed --overwrite '*' "${packages[@]}"
 
     - name: Install Python dependencies
-      run: pip3 install docopt
+      run: |
+        # MSYS2 removed the separate python-pip package; bootstrap pip from
+        # the Python package bundled ensurepip wheels instead.
+        python -m ensurepip --upgrade
+        python -m pip install docopt
 
     - name: Build and self-check
       run: |
