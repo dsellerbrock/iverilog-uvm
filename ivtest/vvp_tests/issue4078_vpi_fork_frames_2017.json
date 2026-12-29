@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4078_vpi_fork_frames.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue4078_vpi_fork_frames"
+  ],
+  "vpi-modules": [
+    "issue4078_vpi_fork_frames_2017"
+  ],
+  "vpi-sources": [
+    "vpi/issue4078_vpi_fork_frames.c"
+  ],
+  "output-contains": [
+    "PASSED"
+  ]
+}

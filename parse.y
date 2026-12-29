@@ -2399,6 +2399,8 @@ static procedural_block_scope_t* pform_start_procedural_block(
       scope->block = pform_push_block_scope(loc, label, kind);
       if (label && kind == PBlock::BL_SEQ)
             scope->block->vpi_block_frame();
+      if (label && kind != PBlock::BL_SEQ)
+            scope->block->vpi_fork_frame();
       procedural_block_scopes.insert(scope->block);
       current_block_stack.push(scope->block);
       scope->active = true;
@@ -22501,13 +22503,18 @@ statement_item /* This is roughly statement_item in the LRM */
   | fork_scope_start
 	    block_item_decls_opt
 	      {
-		if (!$1->label && $2) pform_requires_sv(@2, "Variable declaration in unnamed block");
+		if (!$1->label && $2) {
+		      pform_requires_sv(@2, "Variable declaration in unnamed block");
+		      $1->block->vpi_fork_frame();
+		}
 	      }
 	    parallel_statement_or_null_list_opt join_keyword label_opt
 	      { PBlock*tmp;
 		/* Inline SV-style var decls in statements also need the SV check. */
-		if (!$1->label && !$2 && !pform_block_scope_is_empty())
+		if (!$1->label && !$2 && !pform_block_scope_is_empty()) {
 		      pform_block_decls_requires_sv();
+		      $1->block->vpi_fork_frame();
+		}
 		/* An unnamed fork with no declarations of its own needs no
 		   scope: keeping the synthesized $unm_blk scope makes the
 		   backend allocate a spurious per-block activation frame that

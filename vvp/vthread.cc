@@ -107,7 +107,7 @@ static void block_frame_enter_(vthread_t thr, __vpiScope*scope);
 static void block_frame_exit_(vthread_t thr, __vpiScope*scope);
 struct vpi_block_frame_s;
 static void block_frame_release_(vpi_block_frame_s*f);
-static void block_frame_share_to_child_(vthread_t parent, vthread_t child);
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child, bool child_is_process);
 static void release_randsequence_lanes_(vthread_t thr);
 static void retain_context_chain_(vvp_context_t context);
 static void trace_context_event_(const char*where, vthread_t thr,
@@ -529,6 +529,7 @@ struct fork_block_event_s {
 
 struct vpi_block_frame_s {
       __vpiScope*scope;
+      bool is_fork;
       vpiHandle handle;
       vpiHandle parent;
       vpiHandle stmt;
@@ -1145,6 +1146,7 @@ struct vthread_s {
          call stack, in which case source execution never reaches %free. */
       std::vector<active_call_context_s> active_call_contexts;
       std::vector<vpi_block_frame_s*> block_frames;
+      std::vector<vpi_block_frame_s*> retained_frames;
 	/* Lazily materialized VPI frame for this subroutine activation. */
       __vpiScope*vpi_frame_scope;
       vpiHandle vpi_frame;
@@ -14716,6 +14718,11 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
             thr->block_frames.pop_back();
             block_frame_release_(f);
       }
+      while (!thr->retained_frames.empty()) {
+            vpi_block_frame_s*f = thr->retained_frames.back();
+            thr->retained_frames.pop_back();
+            block_frame_release_(f);
+      }
       thr->vpi_frame_scope = 0;
       thr->vpi_frame = 0;
       thr->vpi_parent_frame = 0;
@@ -16423,6 +16430,7 @@ static void block_frame_enter_(vthread_t thr, __vpiScope*scope)
       scope = resolve_context_scope(scope);
       vpi_block_frame_s*f = new vpi_block_frame_s;
       f->scope = scope;
+      f->is_fork = (scope->get_type_code() == vpiNamedFork);
       f->parent = frame_handle_(thr);
       if (!f->parent && thr->parent && thr->parent != thr)
             f->parent = frame_handle_(thr->parent);
@@ -16450,18 +16458,38 @@ static void block_frame_release_(vpi_block_frame_s*f)
       delete f;
 }
 
-static void block_frame_share_to_child_(vthread_t parent, vthread_t child)
+static void block_frame_retain_for_child_(vthread_t child,
+					 vpi_block_frame_s*f)
 {
-      if (!(parent && child && !parent->block_frames.empty()))
+      if (!(child && f))
             return;
-      vpi_block_frame_s*f = parent->block_frames.back();
-      if (!(f && f->scope && child->parent_scope))
-            return;
-      if (resolve_context_scope(child->parent_scope)
-          != resolve_context_scope(f->scope))
-            return;
-      child->block_frames.push_back(f);
+      child->retained_frames.push_back(f);
       f->refs += 1;
+}
+
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child,
+					bool child_is_process)
+{
+      if (!(parent && child))
+            return;
+      if (!parent->block_frames.empty()) {
+            vpi_block_frame_s*f = parent->block_frames.back();
+            if (f && f->scope && child->parent_scope
+                && resolve_context_scope(child->parent_scope)
+                   == resolve_context_scope(f->scope)) {
+                  if (f->is_fork && child_is_process) {
+			/* A %fork/p branch is its own process. Retain the
+			   enclosing fork activation and its locals, but do not
+			   expose it as the branch's current frame. */
+                        block_frame_retain_for_child_(child, f);
+                  } else {
+                        child->block_frames.push_back(f);
+                        f->refs += 1;
+                  }
+            }
+      }
+      for (vpi_block_frame_s*f : parent->retained_frames)
+            block_frame_retain_for_child_(child, f);
 }
 
 static void block_frame_exit_(vthread_t thr, __vpiScope*scope)
@@ -16499,6 +16527,11 @@ static void frame_retire_(vthread_t thr)
       while (!thr->block_frames.empty()) {
             vpi_block_frame_s*f = thr->block_frames.back();
             thr->block_frames.pop_back();
+            block_frame_release_(f);
+      }
+      while (!thr->retained_frames.empty()) {
+            vpi_block_frame_s*f = thr->retained_frames.back();
+            thr->retained_frames.pop_back();
             block_frame_release_(f);
       }
       if (thr->vpi_frame) {
@@ -26087,7 +26120,7 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
             child->owned_context_is_chain = 1;
       }
       frame_capture_context_(child);
-      block_frame_share_to_child_(thr, child);
+      block_frame_share_to_child_(thr, child, child_is_process);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;

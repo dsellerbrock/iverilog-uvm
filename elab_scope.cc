@@ -7047,7 +7047,7 @@ void PBlock::elaborate_scope(Design*des, NetScope*scope) const
 		  if (is_vpi_foreach_scope())
 			my_scope->attribute(perm_string::literal("_ivl_vpi_foreach_scope"),
 					    verinum((uint64_t)1, 1));
-		  if (is_vpi_block_frame())
+		  if (is_vpi_block_frame() || is_vpi_fork_frame())
 			my_scope->attribute(perm_string::literal("_ivl_vpi_frame_block"),
 					    verinum((uint64_t)1, 1));
 		  elaborate_scope_statements_(des, my_scope);
@@ -7065,7 +7065,7 @@ void PBlock::elaborate_scope(Design*des, NetScope*scope) const
 	    if (is_vpi_foreach_scope())
 		  my_scope->attribute(perm_string::literal("_ivl_vpi_foreach_scope"),
 				      verinum((uint64_t)1, 1));
-    if (is_vpi_block_frame())
+    if (is_vpi_block_frame() || is_vpi_fork_frame())
 	  my_scope->attribute(perm_string::literal("_ivl_vpi_frame_block"),
 				      verinum((uint64_t)1, 1));
             if (bl_type_ != BL_SEQ) {

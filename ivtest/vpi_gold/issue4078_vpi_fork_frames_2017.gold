@@ -1,0 +1,20 @@
+Compiling vpi/issue4078_vpi_fork_frames.c...
+Making issue4078_vpi_fork_frames_2017.vpi from  issue4078_vpi_fork_frames.o...
+BRANCH branch 0
+BRANCH branch_local 0
+HOST_JOIN 0 100
+BRANCH branch 1
+BRANCH branch_local 1
+HOST_ANY 1 201
+BRANCH branch 2
+BRANCH branch_local 2
+HOST_NONE 2 302
+BRANCH unnamed 7
+HOST_UNNAMED 40
+HOST_CONTROL 9
+BRANCH overlap 10
+BRANCH overlap 11
+SV PASS
+PASSED (273 checks)
+PASSED
+./ivltests/issue4078_vpi_fork_frames.sv:142: $finish called at 44 (1ns)

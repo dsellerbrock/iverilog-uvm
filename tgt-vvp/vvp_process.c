@@ -1584,7 +1584,8 @@ static void emit_force_release_identity_end(void)
 
 static int scope_is_vpi_frame_block_(ivl_scope_t scope)
 {
-      if (!scope || ivl_scope_type(scope) != IVL_SCT_BEGIN)
+      if (!scope || (ivl_scope_type(scope) != IVL_SCT_BEGIN
+		     && ivl_scope_type(scope) != IVL_SCT_FORK))
 	    return 0;
       for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
 	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
@@ -1593,6 +1594,14 @@ static int scope_is_vpi_frame_block_(ivl_scope_t scope)
 		  return 1;
       }
       return 0;
+}
+
+static int scope_owns_vpi_frame_(ivl_scope_t scope)
+{
+      if (!scope_is_vpi_frame_block_(scope))
+	    return 0;
+      return (ivl_scope_is_auto(scope) && ivl_scope_auto_frame(scope))
+	    || (!ivl_scope_is_auto(scope) && scope_needs_call_frame(scope));
 }
 
 static int show_stmt_alloc(ivl_statement_t net)
@@ -2268,10 +2277,7 @@ static int show_stmt_block_named(ivl_statement_t net, ivl_scope_t scope)
       unsigned out_id, sub_id;
       ivl_scope_t subscope = ivl_stmt_block_scope(net);
       int frame_block = scope_is_vpi_frame_block_(subscope);
-      int own_storage = frame_block
-	    && ((ivl_scope_is_auto(subscope) && ivl_scope_auto_frame(subscope))
-		|| (!ivl_scope_is_auto(subscope)
-		    && scope_needs_call_frame(subscope)));
+      int own_storage = frame_block && scope_owns_vpi_frame_(subscope);
 
       if (named_block_stmt_can_inline_(net)) {
 	      /* Compile the body in the block's scope, as the child would
@@ -3940,6 +3946,12 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
       if (scope==0)
 	    scope = sscope;
 
+      int frame_fork = (scope_is_vpi_frame_block_(scope)
+			&& ivl_scope_type(scope) == IVL_SCT_FORK);
+      int frame_own_storage = frame_fork && scope_owns_vpi_frame_(scope);
+      if (frame_fork && !frame_own_storage)
+	fprintf(vvp_out, "    %%frame_enter S_%p;\n", scope);
+
 	/* Detaching forks (join_none/join_any) capture automatic-call
 	   arguments at spawn: hoist each hoistable child's %alloc + argument
 	   stores to run in the spawning thread, with the current values of
@@ -4023,6 +4035,8 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
 	/* This is the label for the out. Use this to branch around
 	   the implementations of all the child threads. */
       fprintf(vvp_out, "t_%u ;\n", out);
+      if (frame_fork && !frame_own_storage)
+	fprintf(vvp_out, "    %%frame_exit S_%p;\n", scope);
 
       return rc;
 }

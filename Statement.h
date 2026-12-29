@@ -312,9 +312,11 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       void vpi_for_scope() { vpi_for_scope_ = true; }
       void vpi_foreach_scope() { vpi_foreach_scope_ = true; }
       void vpi_block_frame() { vpi_block_frame_ = true; }
+      void vpi_fork_frame() { vpi_fork_frame_ = true; }
       bool is_vpi_for_scope() const { return vpi_for_scope_; }
       bool is_vpi_foreach_scope() const { return vpi_foreach_scope_; }
       bool is_vpi_block_frame() const { return vpi_block_frame_; }
+      bool is_vpi_fork_frame() const { return vpi_fork_frame_; }
       void set_source_event_control(Statement*body)
       { source_event_control_ = true; source_event_body_ = body; }
       bool is_source_event_control() const { return source_event_control_; }
@@ -392,6 +394,7 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool vpi_for_scope_ = false;
       bool vpi_foreach_scope_ = false;
       bool vpi_block_frame_ = false;
+      bool vpi_fork_frame_ = false;
       bool deferred_assertion_process_scope_ = false;
       bool concurrent_assertion_only_ = false;
       bool vpi_source_body_ = false;
