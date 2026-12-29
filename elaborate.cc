@@ -42994,6 +42994,8 @@ struct constraint_value_slot_shape_t {
       const PExpr*expr = nullptr;
       unsigned width = 32;
       bool is_signed = false;
+      bool is_real = false;
+      bool real_unsupported = false;
       bool valid = false;
 };
 
@@ -43011,8 +43013,18 @@ static constraint_value_slot_shape_t constraint_ir_value_slot_shape_(
       PExpr::width_mode_t mode = PExpr::SIZED;
       out.width = slot_expr->test_width(
 	    des, const_cast<NetScope*>(scope), mode);
-      if (out.width == 0) out.width = 32;
-      out.is_signed = slot_expr->has_sign();
+      out.is_real = slot_expr->expr_type() == IVL_VT_REAL;
+      if (out.is_real) {
+	    const PEIdent*id = dynamic_cast<const PEIdent*>(out.expr);
+	    out.real_unsupported = !id || id->path().package
+		  || id->path().size() != 1
+		  || !id->path().back().index.empty();
+	    out.width = 64;
+	    out.is_signed = false;
+      } else {
+	    if (out.width == 0) out.width = 32;
+	    out.is_signed = slot_expr->has_sign();
+      }
       out.valid = true;
       return out;
 }
@@ -43539,7 +43551,7 @@ static string constraint_ir_shape_value_slots_(
 		  continue;
 	    }
 	    q = end;
-	    if (q[0] == ':' && q[1] == 's') q += 2;
+	    if (q[0] == ':' && (q[1] == 's' || q[1] == 'r')) q += 2;
 
 	    if (slot >= value_slots->size() || !value_slots->at(slot)) {
 		  out.append(p, q - p);
@@ -43560,10 +43572,176 @@ static string constraint_ir_shape_value_slots_(
 	    if (width == 0) width = 32;
 	    out += function_slot ? "fv:" : "v:";
 	    out += to_string(slot) + ":" + to_string(width);
-	    if (actual.is_signed) out += ":s";
+	    if (actual.real_unsupported) out += ":R";
+	    else if (actual.is_real) out += ":r";
+	    else if (actual.is_signed) out += ":s";
 	    p = q;
       }
       return out;
+}
+
+/* Validate the admitted real scope-randomization subset after value-slot
+ * typing. Integral-only constraints are left on their existing paths. */
+struct scope_real_ir_node_t {
+      bool atom = false;
+      string text;
+      string op;
+      vector<scope_real_ir_node_t> kids;
+};
+
+static bool scope_real_ir_token_real_(const string&t)
+{
+      if (t.compare(0, 2, "f:") == 0) return true;
+      if (t.compare(0, 2, "p:") == 0 || t.compare(0, 2, "v:") == 0) {
+	    if (t.size() >= 2 && (t.compare(t.size() - 2, 2, ":r") == 0
+		|| t.compare(t.size() - 2, 2, ":R") == 0))
+		  return true;
+      }
+      return false;
+}
+
+static bool scope_real_ir_parse_node_(const string&ir, size_t&pos,
+				      scope_real_ir_node_t&out)
+{
+      auto skip = [&]() {
+	    while (pos < ir.size() && isspace((unsigned char)ir[pos]))
+		  pos += 1;
+      };
+      auto token = [&](string&text) -> bool {
+	    size_t begin = pos;
+	    while (pos < ir.size() && !isspace((unsigned char)ir[pos])
+		   && ir[pos] != '(' && ir[pos] != ')' && ir[pos] != '['
+		   && ir[pos] != ']' && ir[pos] != ',')
+		  pos += 1;
+	    if (pos == begin) return false;
+	    text = ir.substr(begin, pos - begin);
+	    return true;
+      };
+      skip();
+      if (pos >= ir.size()) return false;
+      if (ir[pos] == '[') {
+	    pos += 1;
+	    out.atom = false;
+	    out.op = "[]";
+	    for (;;) {
+		  skip();
+		  if (pos >= ir.size()) return false;
+		  if (ir[pos] == ']') { pos += 1; return true; }
+		  if (ir[pos] == ',') { pos += 1; continue; }
+		  scope_real_ir_node_t child;
+		  if (!scope_real_ir_parse_node_(ir, pos, child)) return false;
+		  out.kids.push_back(child);
+	    }
+      }
+      if (ir[pos] != '(') {
+	    out.atom = true;
+	    return token(out.text);
+      }
+      pos += 1;
+      skip();
+      if (!token(out.op)) return false;
+      out.atom = false;
+      for (;;) {
+	    skip();
+	    if (pos >= ir.size()) return false;
+	    if (ir[pos] == ')') { pos += 1; return true; }
+	    scope_real_ir_node_t child;
+	    if (!scope_real_ir_parse_node_(ir, pos, child)) return false;
+	    out.kids.push_back(child);
+      }
+}
+
+static bool scope_real_ir_has_real_(const scope_real_ir_node_t&node)
+{
+      if (node.atom) return scope_real_ir_token_real_(node.text);
+      for (const auto&kid : node.kids)
+	    if (scope_real_ir_has_real_(kid)) return true;
+      return false;
+}
+
+static bool scope_real_ir_is_dest_(const scope_real_ir_node_t&node)
+{
+      if (!node.atom || node.text.compare(0, 2, "p:") != 0) return false;
+      return node.text.size() >= 5
+	    && node.text.compare(node.text.size() - 2, 2, ":r") == 0;
+}
+
+static bool scope_real_ir_is_bound_(const scope_real_ir_node_t&node)
+{
+      if (node.atom) {
+	    const string&t = node.text;
+	    if (t.compare(0, 2, "f:") == 0) return true;
+	    if (t.compare(0, 2, "v:") == 0 && t.size() >= 5
+		&& t.compare(t.size() - 2, 2, ":r") == 0)
+		  return true;
+	    return false;
+      }
+	/* A negative real literal is emitted as (neg f:BITS). */
+      return node.op == "neg" && node.kids.size() == 1
+	    && node.kids[0].atom
+	    && node.kids[0].text.compare(0, 2, "f:") == 0;
+}
+
+static bool scope_real_ir_valid_node_(const scope_real_ir_node_t&node)
+{
+      if (!scope_real_ir_has_real_(node)) return true;
+      if (node.atom) return false;
+      if (node.op == "and") {
+	for (const auto&kid : node.kids)
+	      if (!scope_real_ir_valid_node_(kid)) return false;
+	return true;
+      }
+      if (node.op == "lt" || node.op == "le" || node.op == "gt"
+	  || node.op == "ge" || node.op == "eq") {
+	if (node.kids.size() != 2) return false;
+	bool left_dest = scope_real_ir_is_dest_(node.kids[0]);
+	bool right_dest = scope_real_ir_is_dest_(node.kids[1]);
+	if (left_dest == right_dest) return false;
+	return scope_real_ir_is_bound_(
+	      left_dest ? node.kids[1] : node.kids[0]);
+      }
+      if (node.op == "inside") {
+	if (node.kids.size() != 2 || !scope_real_ir_is_dest_(node.kids[0]))
+	      return false;
+	const scope_real_ir_node_t&range = node.kids[1];
+	if (range.atom || range.op != "[]" || range.kids.size() != 2)
+	      return false;
+	return scope_real_ir_is_bound_(range.kids[0])
+	      && scope_real_ir_is_bound_(range.kids[1]);
+      }
+      return false;
+}
+
+string scope_randomize_real_constraint_error(const string&ir)
+{
+      bool has_dest = false;
+      for (size_t i = 0 ; i + 2 < ir.size() ; i += 1) {
+	    bool boundary = i == 0
+		  || !(isalnum((unsigned char)ir[i - 1]) || ir[i - 1] == '_');
+	    if (!boundary || ir[i] != 'p' || ir[i + 1] != ':') continue;
+	    char*end = nullptr;
+	    (void)strtoul(ir.c_str() + i + 2, &end, 10);
+	    if (end && end != ir.c_str() + i + 2 && strncmp(end, ":64:r", 5) == 0) {
+		  char after = end[5];
+		  if (!after || !(isalnum((unsigned char)after) || after == '_')) {
+			has_dest = true;
+			break;
+		  }
+	    }
+      }
+      if (!has_dest) return string();
+      size_t pos = 0;
+      while (pos < ir.size()) {
+	    while (pos < ir.size() && isspace((unsigned char)ir[pos])) pos += 1;
+	    if (pos >= ir.size()) break;
+	    scope_real_ir_node_t node;
+	    if (!scope_real_ir_parse_node_(ir, pos, node)
+		|| !scope_real_ir_valid_node_(node))
+		  return "unsupported real expression in std::randomize() with-clause; "
+			  "only a directly named real destination bounded by a finite "
+			  "inside interval or direct comparisons is supported.";
+      }
+      return string();
 }
 
 string pexpr_to_constraint_ir(

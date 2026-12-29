@@ -7492,6 +7492,32 @@ static void object_slot_values_(const vector<vvp_object_t>&objects,
  * the thread and 1 is pushed. On UNSAT, no values are saved and 0 is pushed,
  * so the target skips every copy-back store.
  */
+static vector<bool> scope_randomize_real_slots_(const char*ir, unsigned n_vals)
+{
+      vector<bool> real_slots(n_vals, false);
+      if (!ir) return real_slots;
+      for (const char*p = ir; *p; ++p) {
+	    char prev = p == ir ? ' ' : p[-1];
+	    if ((prev >= '0' && prev <= '9')
+		|| (prev >= 'a' && prev <= 'z')
+		|| (prev >= 'A' && prev <= 'Z') || prev == '_')
+		  continue;
+	    if (p[0] != 'v' || p[1] != ':') continue;
+	    const char*q = p + 2;
+	    char*end = 0;
+	    unsigned long idx = strtoul(q, &end, 10);
+	    if (end == q || idx >= n_vals || strncmp(end, ":64:r", 5) != 0)
+		  continue;
+	    const char*after = end + 5;
+	    if (!*after || !((*after >= '0' && *after <= '9')
+		|| (*after >= 'a' && *after <= 'z')
+		|| (*after >= 'A' && *after <= 'Z')
+		|| *after == '_' || *after == ':'))
+		  real_slots[idx] = true;
+      }
+      return real_slots;
+}
+
 bool of_STD_RANDOMIZE_WITH(vthread_t thr, vvp_code_t code)
 {
       const unsigned n_rand = code->bit_idx[0];
@@ -7509,8 +7535,20 @@ bool of_STD_RANDOMIZE_WITH(vthread_t thr, vvp_code_t code)
       vector<uint64_t> slot_vals(n_vals);
       vector<vvp_vector4_t> slot_words(n_vals);
       vector<bool> slot_unknown(n_vals, false);
+      vector<bool> slot_real = scope_randomize_real_slots_(code->text, n_vals);
       bool any_unknown = false;
       for (unsigned i = n_vals ; i > 0 ; i -= 1) {
+	    if (slot_real[i - 1]) {
+		  double value = thr->pop_real();
+		  uint64_t bits = 0;
+		  memcpy(&bits, &value, sizeof bits);
+		  slot_vals[i - 1] = bits;
+		  vvp_vector4_t word(64, BIT4_0);
+		  for (unsigned b = 0 ; b < 64 ; b += 1)
+			if ((bits >> b) & 1) word.set_bit(b, BIT4_1);
+		  slot_words[i - 1] = word;
+		  continue;
+	    }
 	    vvp_vector4_t v = thr->pop_vec4();
 	    slot_words[i - 1] = v;
 	    uint64_t bits = 0;

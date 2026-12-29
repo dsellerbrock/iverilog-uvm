@@ -8710,6 +8710,7 @@ static string substitute_slots(const string& ir,
 		  unsigned slot = (unsigned)strtoul(q, const_cast<char**>(&q), 10);
 		  unsigned width = 32;
 		  bool is_signed = false;
+		  bool is_real = false;
 		  if (*q == ':') {
 			q++;
 			width = (unsigned)strtoul(q, const_cast<char**>(&q), 10);
@@ -8717,9 +8718,17 @@ static string substitute_slots(const string& ir,
 			if (q[0] == ':' && q[1] == 's') {
 			      is_signed = true;
 			      q += 2;
+			} else if (q[0] == ':' && q[1] == 'r') {
+			      is_real = true;
+			      width = 64;
+			      q += 2;
 			}
 		  }
-		  if (slot < slot_vals.size()) {
+		  if (is_real) {
+			uint64_t value = slot < slot_vals.size()
+			      ? slot_vals[slot] : 0;
+			result += "f:" + to_string(value);
+		  } else if (slot < slot_vals.size()) {
 			uint64_t value = slot_vals[slot];
 			if (width < 64)
 			      value &= (UINT64_C(1) << width) - 1;
@@ -21898,7 +21907,57 @@ bool vvp_z3_randomize_scope(const string&ir,
 	    }
       }
 
+	/* Real destinations are sampled over their admitted finite numeric
+	 * interval from the caller's logical-process RNG (seeded into the
+	 * target bits by vthread). Pin the sampled binary64 value in both the
+	 * hard solver and the optimizer so result writeback can stage it. */
+      bool have_scope_real = false;
+      for (auto&pv : builder.prop_vars)
+	if (pv.is_real) have_scope_real = true;
+      if (have_scope_real) {
+	Z3_solver real_base = Z3_mk_simple_solver(ctx);
+	Z3_solver_inc_ref(ctx, real_base);
+	Z3_solver_assert(ctx, real_base, assertion);
+	if (any_state_error)
+	      Z3_solver_assert(ctx, real_base, Z3_mk_not(ctx, any_state_error));
+	bool real_failed = false;
+	for (auto&pv : builder.prop_vars) {
+	      if (!pv.is_real) continue;
+	      auto bounds = builder.real_bounds.find(pv.var);
+	      if (bounds == builder.real_bounds.end()
+		  || !bounds->second.has_lower
+		  || !bounds->second.has_upper) {
+		    real_failed = true;
+		    break;
+	      }
+	      uint64_t seed = UINT64_C(0xcbf29ce484222325) ^ (uint64_t)pv.idx;
+	      if (pv.idx < targets.size())
+		    for (char ch : targets[pv.idx])
+			  seed = (seed ^ (unsigned char)ch)
+				* UINT64_C(0x100000001b3);
+	      z3_rng_stream_t real_rng(seed);
+	      uint64_t bits = 0;
+	      if (!z3_sample_real_candidate_(ctx, real_base, pv.var,
+					    bounds->second, real_rng, bits)) {
+		    real_failed = true;
+		    break;
+	      }
+	      Z3_ast value = Z3_mk_unsigned_int64(
+		    ctx, bits, Z3_get_sort(ctx, pv.var));
+	      Z3_ast pin = Z3_mk_eq(ctx, pv.var, value);
+	      Z3_optimize_assert(ctx, opt, pin);
+	      Z3_solver_assert(ctx, real_base, pin);
+	}
+	Z3_solver_dec_ref(ctx, real_base);
+	if (real_failed) {
+	      Z3_optimize_dec_ref(ctx, opt);
+	      Z3_del_context(ctx);
+	      return false;
+	}
+      }
+
       for (auto&pv : builder.prop_vars) {
+	    if (pv.is_real) continue;
 	    string target = pv.idx < targets.size() ? targets[pv.idx] : "0";
 	    if (target.empty()) target = "0";
 	    if (target.size() < pv.width)

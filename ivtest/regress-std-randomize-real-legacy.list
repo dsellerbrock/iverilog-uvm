@@ -1,2 +1,4 @@
 std_randomize_real_scope normal,-g2023 ivltests gold=std_randomize_real_scope.gold
 std_randomize_real_scope_2017_fail CE,-g2017 ivltests gold=std_randomize_real_scope_2017_fail.gold
+issue3988_real_scope_randomize normal,-g2023,-s,issue3988_real_scope_randomize ivltests
+issue3988_real_scope_randomize_2017_fail CE,-g2017,-s,issue3988_real_scope_randomize_2017_fail ivltests gold=issue3988_real_scope_randomize_2017_fail.gold

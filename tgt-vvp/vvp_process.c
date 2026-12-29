@@ -7754,6 +7754,32 @@ static int show_global_past_capture_(ivl_statement_t stmt, int seed)
       return 0;
 }
 
+/* A scope-randomize real state slot is tagged v:N:64:r by elaboration. */
+static int std_randomize_real_slot_(const char*ir, unsigned slot)
+{
+      if (!ir) return 0;
+      for (const char*p = ir; *p; ++p) {
+	    char prev = p == ir ? ' ' : p[-1];
+	    if ((prev >= '0' && prev <= '9')
+		|| (prev >= 'a' && prev <= 'z')
+		|| (prev >= 'A' && prev <= 'Z') || prev == '_')
+		  continue;
+	    if (p[0] != 'v' || p[1] != ':') continue;
+	    const char*q = p + 2;
+	    char*end = 0;
+	    unsigned long idx = strtoul(q, &end, 10);
+	    if (end == q || idx != slot || strncmp(end, ":64:r", 5) != 0)
+		  continue;
+	    const char*after = end + 5;
+	    if (!*after || !((*after >= '0' && *after <= '9')
+			|| (*after >= 'a' && *after <= 'z')
+			|| (*after >= 'A' && *after <= 'Z')
+			|| *after == '_' || *after == ':'))
+		  return 1;
+      }
+      return 0;
+}
+
 static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 {
       const char*stmt_name = ivl_stmt_name(net);
@@ -7983,8 +8009,11 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		else
 			draw_eval_vec4(var);
 	    }
-	    for (unsigned i = 0 ; i < n_vals ; i++)
-		  draw_eval_vec4(ivl_stmt_parm(net, n_rand + i));
+	    for (unsigned i = 0 ; i < n_vals ; i++) {
+		ivl_expr_t slot = ivl_stmt_parm(net, n_rand + i);
+		if (std_randomize_real_slot_(ir, i)) draw_eval_real(slot);
+		else draw_eval_vec4(slot);
+	    }
 	    for (unsigned i = 0 ; i < n_objs ; i++)
 		  draw_eval_object(ivl_stmt_parm(net, n_rand + n_vals + i));
 	    unsigned packed_slots = (n_objs << 16) | (n_vals & 0xffffu);

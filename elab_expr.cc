@@ -299,6 +299,7 @@ extern string pexpr_to_constraint_ir(const PExpr*expr,
 				     vector<const PExpr*>*value_slots,
 				     const NetScope*scope = nullptr,
 				     const std::map<perm_string,uint64_t>*loop_env = nullptr);
+extern string scope_randomize_real_constraint_error(const string&ir);
 extern string pexpr_to_scope_constraint_ir(
       const PExpr*expr,
       const std::map<perm_string,string>&random_tokens,
@@ -1077,6 +1078,15 @@ NetESFunc* make_std_randomize_with_expr(
 	    }
 	    if (!combined_ir.empty()) combined_ir += " ";
 	    combined_ir += ir;
+      }
+
+      string real_error = scope_randomize_real_constraint_error(combined_ir);
+      if (!real_error.empty()) {
+	    cerr << loc->get_fileline() << ": sorry: " << real_error << endl;
+	    des->errors += 1;
+	    for (NetExpr*old : random_vars) delete old;
+	    delete queue_arg;
+	    return nullptr;
       }
 
       const unsigned n_rand = (unsigned)random_vars.size();
