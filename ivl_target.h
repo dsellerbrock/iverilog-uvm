@@ -1203,6 +1203,8 @@ extern int         ivl_expr_union_active_member(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_condition(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_true_pattern(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_false_pattern(ivl_expr_t net);
+  /* Source-order operand index for an IVL_EX_ARRAY_PATTERN operand. */
+extern unsigned    ivl_expr_array_pattern_order(ivl_expr_t net, unsigned idx);
   /* IVL_EX_CONCAT */
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */
@@ -1213,6 +1215,8 @@ extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
 extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
   /* True when this padding select is an explicit source cast. */
 extern int ivl_expr_explicit_cast(ivl_expr_t net);
+  /* True when the explicit cast is a signed/unsigned sign cast. */
+extern int ivl_expr_sign_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
     /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
