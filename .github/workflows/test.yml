@@ -240,7 +240,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         # MSYS2 removed the separate python-pip package; bootstrap pip from
-        # the Python package bundled ensurepip wheels instead.
+        # the Python package bundled ensurepip wheels instead. MSYS2 Python
+        # is marked externally managed, so allow the installs explicitly.
+        export PIP_BREAK_SYSTEM_PACKAGES=1
         python -m ensurepip --upgrade
         python -m pip install docopt
 
