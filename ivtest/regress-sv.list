@@ -8073,3 +8073,5 @@ issue4014_random_shortreal_2023 normal,-g2023,-s,tb ivltests gold=issue4014_rand
 issue4014_rand_shortreal_2017 CE,-g2017,-s,tb ivltests gold=issue4014_rand_shortreal_2017.gold
 issue4014_randc_shortreal_2023 CE,-g2023,-s,tb ivltests gold=issue4014_randc_shortreal_2023.gold
 issue4014_select_shortreal_2017 CE,-g2017,-s,tb ivltests gold=issue4014_select_shortreal_2017.gold
+issue4008_real_order_joint_2023 normal,-g2023,-s,issue4008_real_order_joint ivltests gold=issue4008_real_order_joint.gold
+issue4008_real_order_2017 CE,-g2017,-s,issue4008_real_order_2017 ivltests gold=issue4008_real_order_2017.gold

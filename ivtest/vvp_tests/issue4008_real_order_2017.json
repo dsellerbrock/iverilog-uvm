@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4008_real_order_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue4008_real_order_2017"],
+  "gold": "issue4008_real_order_2017_json"
+}

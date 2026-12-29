@@ -638,6 +638,15 @@ struct constraint_real_product_interval_t {
       uint64_t upper_key = 0;
 };
 
+struct constraint_real_order_pair_t {
+      Z3_ast smaller = nullptr;
+      Z3_ast larger = nullptr;
+      Z3_ast atom = nullptr;
+      unsigned smaller_idx = UINT_MAX;
+      unsigned larger_idx = UINT_MAX;
+      bool strict = false;
+};
+
 static bool infer_constraint_integral_type_(
       IRParser&par, constraint_integral_type_t&out);
 static bool infer_constraint_inside_type_(
@@ -1132,6 +1141,8 @@ struct Z3Builder {
       typedef constraint_real_product_t RealProductExpr;
       map<unsigned, RealProductExpr> real_product_exprs;
       map<Z3_ast, constraint_real_product_interval_t> real_product_bounds;
+      vector<constraint_real_order_pair_t> real_order_pairs;
+      vector<Z3_ast> real_order_hard_assertions;
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
       map<pair<unsigned,unsigned>, Z3_ast> real_elem_vars;
@@ -6963,6 +6974,28 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			: Z3_mk_fpa_eq(b.ctx, lhs, rhs);
 		  record_real_bound_(b, real_bounds_parent, op, left, right,
 				     relation);
+		  if (op == "lt" || op == "le" || op == "gt" || op == "ge") {
+			unsigned left_idx = b.real_property(left);
+			unsigned right_idx = b.real_property(right);
+			if (left_idx != UINT_MAX && right_idx != UINT_MAX
+			    && left != right) {
+			      constraint_real_order_pair_t pair;
+			      if (op == "lt" || op == "le") {
+				pair.smaller = left;
+				pair.larger = right;
+				pair.smaller_idx = left_idx;
+				pair.larger_idx = right_idx;
+			      } else {
+				pair.smaller = right;
+				pair.larger = left;
+				pair.smaller_idx = right_idx;
+				pair.larger_idx = left_idx;
+			      }
+			      pair.atom = relation;
+			      pair.strict = op == "lt" || op == "gt";
+			      b.real_order_pairs.push_back(pair);
+			}
+		  }
 		  if (op != "ne") return relation;
 		  Z3_ast different = Z3_mk_not(b.ctx, relation);
 		  if (real_unique)
@@ -14851,6 +14884,312 @@ static Z3_lbool z3_sample_real_uniqueness_(Z3_context ctx,
       return Z3_L_TRUE;
 }
 
+
+struct z3_scaled_area_t {
+      double frac;
+      int exp;
+      bool zero;
+};
+
+static z3_scaled_area_t z3_scaled_area_product_(double a, double b)
+{
+      if (!(a > 0.0) || !(b > 0.0) || !isfinite(a) || !isfinite(b))
+	    return z3_scaled_area_t{0.0, 0, true};
+      int ea = 0, eb = 0;
+      double fa = frexp(a, &ea);
+      double fb = frexp(b, &eb);
+      double fm = fa * fb;
+      int em = ea + eb;
+      int norm = 0;
+      fm = frexp(fm, &norm);
+      return z3_scaled_area_t{fm, em + norm, false};
+}
+
+static z3_scaled_area_t z3_scaled_area_half_(z3_scaled_area_t area)
+{
+      if (!area.zero) area.exp -= 1;
+      return area;
+}
+
+static double z3_draw_unit_real_(z3_rng_stream_t&rng)
+{
+      uint64_t sample = ((uint64_t)rng.next() << 21)
+	    | (uint64_t)(rng.next() & 0x1fffff);
+      return (double)sample / 9007199254740992.0;
+}
+
+/* IEEE 1800-2023 18.5.9: joint numeric-area sampling for two direct scalar
+ * real properties with unary interval bounds and one direct order relation.
+ * The legal rectangle is split into the below-overlap rectangle, the
+ * above-overlap rectangle and the overlap triangle. Rectangle and triangle
+ * areas are kept as scaled mantissa/exponent pairs so extreme finite bounds
+ * do not overflow or underflow. */
+static bool z3_sample_real_order_pairs_(Z3_context ctx, Z3_solver base,
+      Z3_optimize opt, Z3Builder&b,
+      const vector<bool>*prop_active,
+      const std::function<z3_rng_stream_t&(unsigned)>&property_rng,
+      std::set<Z3_ast>&sampled_real_vars, const char*&error)
+{
+      if (b.real_order_pairs.empty()) return true;
+      if (!b.pending_soft.empty() || !b.dist_specs.empty()
+	  || !b.order_pairs.empty() || !b.real_unique_atoms.empty()
+	  || !b.dynamic_real_elems.empty())
+	    return true;
+
+      vector<const constraint_real_order_pair_t*> pairs;
+      for (const auto&pair : b.real_order_pairs) {
+	    if (!pair.smaller || !pair.larger || !pair.atom
+		|| pair.smaller_idx == UINT_MAX || pair.larger_idx == UINT_MAX)
+		  continue;
+	    pairs.push_back(&pair);
+      }
+      stable_sort(pairs.begin(), pairs.end(),
+	    [](const constraint_real_order_pair_t*a,
+	       const constraint_real_order_pair_t*b) {
+		  unsigned amin = min(a->smaller_idx, a->larger_idx);
+		  unsigned bmin = min(b->smaller_idx, b->larger_idx);
+		  if (amin != bmin) return amin < bmin;
+		  return max(a->smaller_idx, a->larger_idx)
+			< max(b->smaller_idx, b->larger_idx);
+	    });
+
+      vector<Z3_ast> clauses;
+      for (Z3_ast assertion : b.real_order_hard_assertions)
+	    z3_flatten_conjunction_(ctx, assertion, clauses);
+
+      for (const constraint_real_order_pair_t*pair : pairs) {
+	    Z3_ast x = pair->smaller;
+	    Z3_ast y = pair->larger;
+	    unsigned x_idx = pair->smaller_idx;
+	    unsigned y_idx = pair->larger_idx;
+	    if (sampled_real_vars.count(x) || sampled_real_vars.count(y))
+		  continue;
+	    const Z3Builder::PropVar*px = nullptr;
+	    const Z3Builder::PropVar*py = nullptr;
+	    for (const auto&pv : b.prop_vars) {
+		  if (pv.var == x && pv.is_real) px = &pv;
+		  if (pv.var == y && pv.is_real) py = &pv;
+	    }
+	    if (!px || !py) continue;
+	    if (!rand_scalar_active_(b, prop_active, x_idx)
+		|| !rand_scalar_active_(b, prop_active, y_idx))
+		  continue;
+	    const class_type*xtype = b.type(x_idx);
+	    const class_type*ytype = b.type(y_idx);
+	    if (!xtype || !ytype) continue;
+	    if (xtype->property_is_shortreal(b.local_index(x_idx))
+		|| ytype->property_is_shortreal(b.local_index(y_idx))
+		|| xtype->property_is_randc(b.local_index(x_idx))
+		|| ytype->property_is_randc(b.local_index(y_idx)))
+		  continue;
+	    if (b.real_inside_points.count(x) || b.real_inside_points.count(y)
+		|| b.real_product_bounds.count(x) || b.real_product_bounds.count(y))
+		  continue;
+	    unsigned pair_refs = 0;
+	    bool related_other_order = false;
+	    for (const auto&other : b.real_order_pairs) {
+		  if (other.smaller == x || other.smaller == y
+		      || other.larger == x || other.larger == y) {
+			++pair_refs;
+			if (other.atom != pair->atom) related_other_order = true;
+		  }
+	    }
+	    if (pair_refs != 1 || related_other_order) continue;
+
+	    constraint_real_bounds_t bx, by;
+	    bool valid = true;
+	    bool found_order = false;
+	    unsigned order_count = 0;
+	    for (Z3_ast clause : clauses) {
+		  if (Z3_get_ast_id(ctx, clause) == Z3_get_ast_id(ctx, pair->atom)) {
+			++order_count;
+			found_order = true;
+			continue;
+		  }
+		  auto atom = b.real_interval_atoms.find(clause);
+		  if (atom != b.real_interval_atoms.end()
+		      && (atom->second.var == x || atom->second.var == y)) {
+			double endpoint = 0.0;
+			if (!z3_finite_real_constant_(b, atom->second.endpoint,
+						      endpoint)) {
+			      valid = false;
+			      break;
+			}
+			constraint_real_bounds_t&bounds =
+			      atom->second.var == x ? bx : by;
+			restrict_real_interval_(bounds, atom->second.relation,
+						endpoint);
+			continue;
+		  }
+		  set<Z3_ast> constants;
+		  if (!z3_collect_constants_(ctx, clause, constants)) {
+			valid = false;
+			break;
+		  }
+		  if (constants.count(x) || constants.count(y)) {
+			valid = false;
+			break;
+		  }
+	    }
+	    if (!valid || !found_order || order_count != 1) continue;
+
+	    double xlo = bx.has_lower ? bx.lower : -numeric_limits<double>::max();
+	    double xhi = bx.has_upper ? bx.upper : numeric_limits<double>::max();
+	    double ylo = by.has_lower ? by.lower : -numeric_limits<double>::max();
+	    double yhi = by.has_upper ? by.upper : numeric_limits<double>::max();
+	    if (!bx.has_lower || !bx.has_upper || !by.has_upper
+		|| !isfinite(xlo) || !isfinite(xhi) || !isfinite(yhi))
+		  continue;
+	    if (bx.lower_open) xlo = nextafter(xlo, numeric_limits<double>::infinity());
+	    if (bx.upper_open) xhi = nextafter(xhi, -numeric_limits<double>::infinity());
+	    if (by.lower_open) ylo = nextafter(ylo, numeric_limits<double>::infinity());
+	    if (by.upper_open) yhi = nextafter(yhi, -numeric_limits<double>::infinity());
+	    if (!isfinite(xlo) || !isfinite(xhi) || !isfinite(ylo) || !isfinite(yhi)) {
+		  error = "no representable binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+
+	    if (pair->strict) {
+		  xhi = min(xhi, nextafter(yhi,
+			-numeric_limits<double>::infinity()));
+		  ylo = max(ylo, nextafter(xlo,
+			numeric_limits<double>::infinity()));
+	    } else {
+		  xhi = min(xhi, yhi);
+		  ylo = max(ylo, xlo);
+	    }
+	    if (!isfinite(xhi) || !isfinite(ylo) || xlo > xhi || ylo > yhi) {
+		  error = "no representable binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+
+	    z3_rng_stream_t&rng = property_rng(min(x_idx, y_idx));
+	    double xv = 0.0, yv = 0.0;
+	    bool sampled = false;
+	    for (unsigned attempt = 0; attempt < 128 && !sampled; ++attempt) {
+		  if (xlo == xhi || ylo == yhi) {
+			if (xlo == xhi && ylo == yhi) {
+			      xv = xlo;
+			      yv = ylo;
+			} else if (xlo == xhi) {
+			      double low = max(ylo, pair->strict
+				    ? nextafter(xlo, numeric_limits<double>::infinity())
+				    : xlo);
+			      if (low > yhi) break;
+			      xv = xlo;
+			      yv = z3_draw_real_interval_(low, yhi, rng);
+			} else {
+			      double high = min(xhi, pair->strict
+				    ? nextafter(ylo, -numeric_limits<double>::infinity())
+				    : ylo);
+			      if (xlo > high) break;
+			      xv = z3_draw_real_interval_(xlo, high, rng);
+			      yv = ylo;
+			}
+		  } else if (xhi <= ylo) {
+			xv = z3_draw_real_interval_(xlo, xhi, rng);
+			yv = z3_draw_real_interval_(ylo, yhi, rng);
+		  } else {
+			double left_w = max(0.0, ylo - xlo);
+			double left_h = max(0.0, yhi - ylo);
+			double right_w = max(0.0, xhi - xlo);
+			double right_h = max(0.0, yhi - xhi);
+			double span = max(0.0, xhi - ylo);
+			z3_scaled_area_t areas[3];
+			areas[0] = z3_scaled_area_product_(left_w, left_h);
+			areas[1] = z3_scaled_area_product_(right_w, right_h);
+			areas[2] = z3_scaled_area_half_(
+			      z3_scaled_area_product_(span, span));
+			int max_exp = 0;
+			bool any = false;
+			for (unsigned i = 0; i < 3; ++i) {
+			      if (areas[i].zero) continue;
+			      if (!any || areas[i].exp > max_exp) max_exp = areas[i].exp;
+			      any = true;
+			}
+			if (!any) break;
+			double weights[3] = {0.0, 0.0, 0.0};
+			double total = 0.0;
+			for (unsigned i = 0; i < 3; ++i) {
+			      if (!areas[i].zero)
+				    weights[i] = ldexp(areas[i].frac,
+						       areas[i].exp - max_exp);
+			      total += weights[i];
+			}
+			if (!(total > 0.0)) break;
+			double target = z3_draw_unit_real_(rng) * total;
+			unsigned piece = 2;
+			double cumulative = 0.0;
+			for (unsigned i = 0; i < 3; ++i) {
+			      cumulative += weights[i];
+			      if (target < cumulative) { piece = i; break; }
+			}
+			if (piece == 0) {
+			      xv = z3_draw_real_interval_(xlo, ylo, rng);
+			      yv = z3_draw_real_interval_(ylo, yhi, rng);
+			} else if (piece == 1) {
+			      xv = z3_draw_real_interval_(xlo, xhi, rng);
+			      yv = z3_draw_real_interval_(xhi, yhi, rng);
+			} else {
+			      double u = z3_draw_real_interval_(ylo, xhi, rng);
+			      double v = z3_draw_real_interval_(ylo, xhi, rng);
+			      xv = min(u, v);
+			      yv = max(u, v);
+			}
+		  }
+		  if (!isfinite(xv) || !isfinite(yv)) continue;
+		  xv = min(max(xv, xlo), xhi);
+		  yv = min(max(yv, ylo), yhi);
+		  bool ordered = pair->strict ? xv < yv : xv <= yv;
+		  if (!ordered) {
+			if (pair->strict) {
+			      double up = nextafter(xv, numeric_limits<double>::infinity());
+			      double down = nextafter(yv, -numeric_limits<double>::infinity());
+			      if (up <= yhi && up >= ylo) yv = up;
+			      else if (down >= xlo && down <= xhi) xv = down;
+			      else continue;
+			} else {
+			      if (xv >= ylo && xv <= yhi) yv = xv;
+			      else if (yv >= xlo && yv <= xhi) xv = yv;
+			      else continue;
+			}
+			ordered = pair->strict ? xv < yv : xv <= yv;
+			if (!ordered) continue;
+		  }
+		  uint64_t xbits = z3_real_bits_(xv);
+		  uint64_t ybits = z3_real_bits_(yv);
+		  Z3_ast xvalue = Z3_mk_unsigned_int64(
+			ctx, xbits, Z3_get_sort(ctx, x));
+		  Z3_ast yvalue = Z3_mk_unsigned_int64(
+			ctx, ybits, Z3_get_sort(ctx, y));
+		  Z3_ast xpin = Z3_mk_eq(ctx, x, xvalue);
+		  Z3_ast ypin = Z3_mk_eq(ctx, y, yvalue);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, xpin);
+		  Z3_solver_assert(ctx, base, ypin);
+		  Z3_lbool feasible = Z3_solver_check(ctx, base);
+		  Z3_solver_pop(ctx, base, 1);
+		  if (feasible == Z3_L_UNDEF) {
+			error = "the solver returned UNKNOWN while sampling the finite real order interval";
+			return false;
+		  }
+		  if (feasible != Z3_L_TRUE) continue;
+		  Z3_optimize_assert(ctx, opt, xpin);
+		  Z3_optimize_assert(ctx, opt, ypin);
+		  Z3_solver_assert(ctx, base, xpin);
+		  Z3_solver_assert(ctx, base, ypin);
+		  sampled_real_vars.insert(x);
+		  sampled_real_vars.insert(y);
+		  sampled = true;
+	    }
+	    if (!sampled) {
+		  error = "no feasible binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+      }
+      return true;
+}
+
 static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			      z3_rng_stream_t& root_rng,
                       const vector<string>& extra_ir,
@@ -14998,6 +15337,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
             auto add = [&](const string&ir) {
                   if (ir.empty()) return;
                   Z3_ast assertion = parse_constraint_ir(ir, builder);
+                  builder.real_order_hard_assertions.push_back(assertion);
                   Z3_solver_assert(ctx, solver, assertion);
                   if (optimize) Z3_optimize_assert(ctx, opt, assertion);
             };
@@ -19354,6 +19694,12 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	// scalar property in play and no array elements/sizes at all --
 	// the common shape (`rand bit[N:0] x; constraint { x inside {...}
 	// }`) that dominates the performance-sensitive cases.
+      if (!z3_sample_real_order_pairs_(ctx, base, opt, builder,
+				       prop_active, property_rng,
+				       sampled_real_vars, real_sampling_error)) {
+	    real_sampling_failed = true;
+	    return fail_joint(real_sampling_error);
+      }
       sample_scalars(false);
       if (randc_sampling_failed)
 	    return fail_joint(randc_sampling_error);
