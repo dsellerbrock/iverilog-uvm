@@ -52,6 +52,7 @@
 # include  "vvp_vinterface.h"
 # include  "array.h"
 # include  "class_type.h"
+# include  "cov_cross_dag.h"
 # include  "vvp_z3.h"
 # include  "compile.h"
 # include  "slab.h"
@@ -11195,6 +11196,182 @@ static void covgrp_cross_class_axis_(
       axis.push_back({choice.term_idx, cls.rep, hi});
 }
 
+/* Count and route a large sparse cross through exact set operations on
+ * an ordered decision DAG (#4255). This avoids the Cartesian walk over
+ * per-axis selector classes while keeping sampling on the same route
+ * predicate. */
+static void covgrp_cross_sparse_plan_dag_(covgrp_cross_state_t&state,
+	 const std::vector<std::vector<covgrp_cross_sparse_class_t>>&classes,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 std::set<unsigned>&active_named)
+{
+      typedef cov_cross_dag_t dag_t;
+      const unsigned ndims = state.dimensions.size();
+      dag_t dag(ndims);
+      std::vector<dag_t::axis_t> domains(ndims);
+      for (unsigned dim = 0; dim < ndims; dim += 1) {
+	    for (const covgrp_cross_sparse_class_t&cls : classes[dim]) {
+		  const covgrp_cross_choice_t&choice =
+			state.dimensions[dim][cls.choice];
+		  covgrp_cross_axis_t spans;
+		  covgrp_cross_class_axis_(choice, cls, dyn_states, spans);
+		  for (const auto&span : spans)
+			domains[dim].push_back(dag_t::span_t(span.term,
+						      span.lo, span.hi));
+	    }
+	    dag_t::normalize_axis_(domains[dim]);
+      }
+      const int universe = dag.make_product(domains);
+      long double automatic = 0.0L;
+
+      std::set<covgrp_cross_sparse_key_t> explicit_tuples;
+      for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins)
+	    for (const auto&set : bin.sets)
+		  for (const auto&entry : set.second)
+			explicit_tuples.insert(entry.first);
+      int explicit_bg = 0;
+      for (const covgrp_cross_sparse_key_t&key : explicit_tuples) {
+	    std::vector<dag_t::span_t> point(ndims);
+	    class_type::cov_cross_region_t region(ndims);
+	    covgrp_cross_state_t view;
+	    view.dimensions.resize(ndims);
+	    for (unsigned dim = 0; dim < ndims; dim += 1) {
+		  const covgrp_cross_choice_t&choice =
+			state.dimensions[dim][key[dim].first];
+		  uint64_t id = covgrp_cross_identity_(choice,
+						      key[dim].second, dyn_states);
+		  point[dim] = dag_t::span_t(choice.term_idx, id, id);
+		  region[dim].push_back({choice.term_idx, id, id});
+		  view.dimensions[dim].assign(1, choice);
+		  view.dimensions[dim][0].logical_idx = key[dim].second;
+	    }
+	    int pt = dag.make_point(point);
+	    explicit_bg = dag.uni(explicit_bg, pt);
+	    covgrp_cross_sparse_route_t route =
+		  covgrp_cross_sparse_route_(state, view, dyn_states, &key);
+	    if (route.illegal.empty() && !route.ignored)
+		  active_named.insert(route.normal.begin(), route.normal.end());
+	    if (route.is_auto) {
+		  automatic += 1.0L;
+		  covgrp_cross_state_t::auto_region_t ar;
+		  ar.region.swap(region);
+		  state.sparse_regions.push_back(ar);
+	    }
+      }
+
+      const int eligible = dag.diff(universe, explicit_bg);
+      auto selector_set = [&](const std::vector<covgrp_cross_select_op_t>&ops) -> int {
+	    std::vector<int> stack;
+	    for (const covgrp_cross_select_op_t&op : ops) {
+		  if (op.op == 'T') {
+			stack.push_back(eligible);
+		  } else if (op.op == 'F') {
+			stack.push_back(0);
+		  } else if (op.op == 'N') {
+			if (stack.empty()) return 0;
+			stack.back() = dag.diff(eligible, stack.back());
+		  } else if (op.op == 'A' || op.op == 'O') {
+			if (stack.size() < 2) return 0;
+			int right = stack.back(); stack.pop_back();
+			int left = stack.back(); stack.pop_back();
+			stack.push_back(op.op == 'A' ? dag.inter(left, right)
+					     : dag.uni(left, right));
+		  } else if (op.op == 'L' || op.op == 'K') {
+			if (op.dim >= ndims) { stack.push_back(0); continue; }
+			dag_t::axis_t selected;
+			std::vector<std::pair<uint64_t,uint64_t>> ranges;
+			if (op.op == 'K')
+			      ranges.push_back(std::make_pair(op.required,
+							    op.required));
+			else
+			      ranges = op.ranges;
+			for (const covgrp_cross_sparse_class_t&cls
+			       : classes[op.dim]) {
+			      const covgrp_cross_choice_t&choice =
+				    state.dimensions[op.dim][cls.choice];
+			      covgrp_cross_choice_t probe = choice;
+			      probe.logical_idx = cls.rep;
+			      bool match = op.op == 'K'
+				    ? covgrp_cross_choice_overlap_(probe,
+								  dyn_states, ranges)
+				    : probe.term_idx == op.term
+					  && covgrp_cross_choice_overlap_(probe,
+								  dyn_states, ranges);
+			      if (!match) continue;
+			      covgrp_cross_axis_t spans;
+			      covgrp_cross_class_axis_(choice, cls, dyn_states, spans);
+			      for (const auto&span : spans)
+				    selected.push_back(dag_t::span_t(span.term,
+								  span.lo, span.hi));
+			}
+			dag_t::normalize_axis_(selected);
+			if (selected.empty()) {
+			      stack.push_back(0);
+			} else {
+			      std::vector<dag_t::axis_t> axes = domains;
+			      axes[op.dim].swap(selected);
+			      int leaf = dag.make_product(axes);
+			      stack.push_back(dag.inter(leaf, eligible));
+			}
+		  } else if (op.op == 'Q') {
+			stack.push_back(0);
+		  } else {
+			return 0;
+		  }
+	    }
+	    return stack.size() == 1 ? stack.back() : 0;
+      };
+
+      int illegal = 0, ignored = 0, all_normal = 0;
+      std::vector<std::pair<unsigned,int>> normal_sets;
+      for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins) {
+	    int set = selector_set(bin.select);
+	    if (bin.meta->kind == 2) {
+		  illegal = dag.uni(illegal, set);
+	    } else if (bin.meta->kind == 1) {
+		  ignored = dag.uni(ignored, set);
+	    } else {
+		  normal_sets.push_back(std::make_pair(bin.meta->target, set));
+		  all_normal = dag.uni(all_normal, set);
+	    }
+      }
+      const int blocked = dag.uni(illegal, ignored);
+      for (const auto&entry : normal_sets) {
+	    if (dag.diff(entry.second, blocked))
+		  active_named.insert(entry.first);
+      }
+      int auto_bg = 0;
+      if (state.meta->retain_auto || state.sparse_bins.empty()) {
+	    const int claimed = dag.uni(blocked, all_normal);
+	    auto_bg = dag.diff(eligible, claimed);
+      }
+      automatic += dag.count(auto_bg);
+      if (auto_bg) {
+	    std::vector<class_type::cov_cross_region_span_t>
+		  prefix(ndims);
+	    std::function<void(int)> walk = [&](int id) {
+		  if (!id) return;
+		  if (id == 1) {
+			class_type::cov_cross_region_t region(ndims);
+			for (unsigned dim = 0; dim < ndims; dim += 1)
+			      region[dim].assign(1, prefix[dim]);
+			covgrp_cross_state_t::auto_region_t ar;
+			ar.region.swap(region);
+			state.sparse_regions.push_back(ar);
+			return;
+		  }
+		  const dag_t::node_t&node = dag.node(id);
+		  for (const auto&edge : node.edges) {
+			prefix[node.depth] = class_type::cov_cross_region_span_t(
+			      edge.term, edge.lo, edge.hi);
+			walk(edge.child);
+		  }
+	    };
+	    walk(auto_bg);
+      }
+      state.sparse_total = automatic;
+}
+
 /* Size the dimensions of a sparse cross and count its automatic bins
  * exactly: the logical product less the tuples an illegal, ignore or
  * named bin claims (IEEE 1800-2023 19.6, 19.6.1). A dimension is split
@@ -11409,17 +11586,18 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
       }
 
       uint64_t tuples = 1;
+      bool use_dag = false;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
 	    uint64_t count = classes[dim].size();
 	    if (count == 0) { tuples = 0; break; }
-	    if (tuples > work_limit / count) {
-		  failure = "cross selector evaluation exceeds 16777216 operations";
-		  return;
-	    }
+	    if (tuples > work_limit / count) { use_dag = true; break; }
 	    tuples *= count;
       }
-      if (tuples && state.sparse_bins.size() > (work_limit - work) / tuples) {
-	    failure = "cross selector evaluation exceeds 16777216 operations";
+      if (!use_dag && tuples && state.sparse_bins.size() > (work_limit - work) / tuples)
+	    use_dag = true;
+      if (use_dag) {
+	    covgrp_cross_sparse_plan_dag_(state, classes, dyn_states,
+					 active_named);
 	    return;
       }
       covgrp_cross_state_t view;
