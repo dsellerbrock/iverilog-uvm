@@ -213,6 +213,19 @@ extern __vpiScope*vthread_scope(vthread_t thr);
  * the input parameters of an automatic task or function to be written to
  * the task/function local variables.
  */
+extern vpiHandle vthread_get_live_frame();
+
+/* A frame-bound VPI handle selects the captured activation for the
+   duration of one delegated operation. Nested pushes restore the prior
+   override on pop. */
+struct vpi_frame_binding;
+struct vthread_frame_ctx_save {
+      struct vpi_frame_binding* previous;
+};
+extern void vthread_push_frame_context(struct vpi_frame_binding*binding,
+                                       struct vthread_frame_ctx_save*save);
+extern void vthread_pop_frame_context(const struct vthread_frame_ctx_save*save);
+
 extern vvp_context_t vthread_get_wt_context();
 
 /*

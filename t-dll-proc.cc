@@ -28,6 +28,9 @@
 # include  "compiler.h"
 # include  "t-dll.h"
 # include  "netclass.h"
+# include  "netdarray.h"
+# include  "netparray.h"
+# include  "netqueue.h"
 # include  <cstdlib>
 # include  "ivl_alloc.h"
 # include  "ivl_assert.h"
@@ -247,19 +250,129 @@ static ivl_statement_assign_aux_s*ensure_assign_aux_(ivl_statement_t stmt)
       return stmt->u_.assign_.aux_;
 }
 
+static ivl_type_t lval_property_type_(ivl_type_t owner, unsigned pidx)
+{
+      if (!owner)
+            return 0;
+      if (const netclass_t*class_type =
+                dynamic_cast<const netclass_t*>(owner))
+            return class_type->get_prop_type(pidx);
+      if (const netstruct_t*struct_type =
+                dynamic_cast<const netstruct_t*>(owner)) {
+            const auto&members = struct_type->members();
+            if (pidx < members.size())
+                  return members[pidx].net_type;
+      }
+      return 0;
+}
+
+static ivl_type_t lval_element_type_(ivl_type_t type)
+{
+      if (const netdarray_t*darray = dynamic_cast<const netdarray_t*>(type))
+            return darray->element_type();
+      if (const netuarray_t*uarray = dynamic_cast<const netuarray_t*>(type))
+            return uarray->element_type();
+      return 0;
+}
+
 NetExpr* dll_target::make_lval_source_expr_(const NetAssign_*asn)
 {
-      if (!asn || !asn->sig() || asn->nest()
-          || asn->get_property_idx() >= 0
-          || asn->is_array_slice())
+      if (!asn || asn->is_array_slice())
             return 0;
 
-      NetNet*sig = asn->sig();
       NetExpr*base = 0;
-      if (asn->word())
-            base = new NetESignal(sig, asn->word()->dup_expr());
-      else
-            base = new NetESignal(sig);
+      ivl_type_t owner_type = 0;
+      bool word_used = false;
+      bool root_direct = false;
+      NetNet*root_sig = 0;
+
+      if (asn->nest()) {
+            base = make_lval_source_expr_(asn->nest());
+            if (!base)
+                  return 0;
+            owner_type = asn->nest()->net_type();
+      } else {
+            NetNet*sig = asn->sig();
+            if (!sig)
+                  return 0;
+
+            bool container = sig->darray_type() || sig->queue_type();
+            bool fixed_array = sig->unpacked_dimensions() > 0
+                  && sig->array_type() != 0;
+            if (container) {
+                  base = new NetESignal(sig);
+                  owner_type = sig->net_type();
+                  if (asn->get_property_idx() >= 0 && asn->word()) {
+                        ivl_type_t elem_type = lval_element_type_(owner_type);
+                        if (!elem_type) {
+                              delete base;
+                              return 0;
+                        }
+                        unsigned elem_width = elem_type->packed_width();
+                        if (!elem_width) elem_width = 1;
+                        base = new NetESelect(base, asn->word()->dup_expr(),
+                                              elem_width, elem_type);
+                        owner_type = elem_type;
+                        word_used = true;
+                  }
+            } else if (fixed_array) {
+                  if (asn->get_property_idx() >= 0 && asn->word()) {
+                        base = new NetESignal(sig, asn->word()->dup_expr());
+                        owner_type = sig->net_type();
+                        word_used = true;
+                  } else if (asn->get_property_idx() < 0 && asn->word()) {
+                        base = new NetESignal(sig, asn->word()->dup_expr());
+                        owner_type = sig->net_type();
+                        word_used = true;
+                  } else {
+                        base = new NetESignal(sig);
+                        owner_type = sig->array_type();
+                  }
+            } else {
+                  base = new NetESignal(sig);
+                  owner_type = sig->net_type();
+                  root_direct = true;
+                  root_sig = sig;
+            }
+      }
+
+      if (asn->get_property_idx() >= 0) {
+            unsigned pidx = static_cast<unsigned>(asn->get_property_idx());
+            ivl_type_t prop_type = lval_property_type_(owner_type, pidx);
+            if (!prop_type) {
+                  delete base;
+                  return 0;
+            }
+            NetExpr*index = 0;
+            if (asn->word() && !word_used
+                && dynamic_cast<const netuarray_t*>(prop_type)) {
+                  index = asn->word()->dup_expr();
+                  word_used = true;
+            }
+            NetEProperty*prop;
+            if (root_direct && root_sig) {
+                  delete base;
+                  prop = new NetEProperty(root_sig, pidx, index);
+            } else {
+                  prop = new NetEProperty(base, pidx, index);
+            }
+            root_direct = false;
+            base = prop;
+            owner_type = prop->net_type();
+      }
+
+      if (asn->word() && !word_used) {
+            ivl_type_t elem_type = lval_element_type_(owner_type);
+            if (!elem_type) {
+                  delete base;
+                  return 0;
+            }
+            unsigned elem_width = elem_type->packed_width();
+            if (!elem_width) elem_width = 1;
+            base = new NetESelect(base, asn->word()->dup_expr(),
+                                  elem_width, elem_type);
+            owner_type = elem_type;
+      }
 
       if (const NetExpr*canon = asn->get_base()) {
             ivl_select_type_t st = asn->source_select()
@@ -419,7 +532,7 @@ bool dll_target::make_single_lval_(const LineInfo*li, struct ivl_lval_s*cur, con
 
       cur->property_idx = asn->get_property_idx();
 
-      if (asn->sig() && !asn->nest()) {
+      if (asn->sig() || asn->nest()) {
 	    NetExpr*source = make_lval_source_expr_(asn);
 	    if (source) {
 		  assert(expr_ == 0);

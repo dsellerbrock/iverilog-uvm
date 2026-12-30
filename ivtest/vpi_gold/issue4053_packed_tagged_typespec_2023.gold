@@ -1,0 +1,6 @@
+Compiling vpi/issue4053_packed_tagged_typespec.c...
+Making issue4053_packed_tagged_typespec_2023.vpi from  issue4053_packed_tagged_typespec.o...
+PASSED (46 checks)
+PASSED
+SV PASS
+./ivltests/issue4053_packed_tagged_typespec.sv:48: $finish called at 0 (1s)

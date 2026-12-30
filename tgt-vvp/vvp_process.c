@@ -1582,6 +1582,28 @@ static void emit_force_release_identity_end(void)
       fprintf(vvp_out, "    %%file_line 0 0 \"End force/release statement\";\n");
 }
 
+static int scope_is_vpi_frame_block_(ivl_scope_t scope)
+{
+      if (!scope || (ivl_scope_type(scope) != IVL_SCT_BEGIN
+		     && ivl_scope_type(scope) != IVL_SCT_FORK))
+	    return 0;
+      for (unsigned idx = 0 ; idx < ivl_scope_attr_cnt(scope) ; idx += 1) {
+	    ivl_attribute_t attr = ivl_scope_attr_val(scope, idx);
+	    if (attr->type == IVL_ATT_NUM && attr->val.num == 1
+		&& strcmp(attr->key, "_ivl_vpi_frame_block") == 0)
+		  return 1;
+      }
+      return 0;
+}
+
+static int scope_owns_vpi_frame_(ivl_scope_t scope)
+{
+      if (!scope_is_vpi_frame_block_(scope))
+	    return 0;
+      return (ivl_scope_is_auto(scope) && ivl_scope_auto_frame(scope))
+	    || (!ivl_scope_is_auto(scope) && scope_needs_call_frame(scope));
+}
+
 static int show_stmt_alloc(ivl_statement_t net)
 {
       ivl_scope_t scope = ivl_stmt_call(net);
@@ -1591,6 +1613,8 @@ static int show_stmt_alloc(ivl_statement_t net)
 	    fprintf(vvp_out, "    %%alloc/rs_lane S_%p, %u;\n", scope, slot);
       else
 	    fprintf(vvp_out, "    %%alloc S_%p;\n", scope);
+      if (scope_is_vpi_frame_block_(scope))
+	    fprintf(vvp_out, "    %%frame_enter S_%p;\n", scope);
       return 0;
 }
 
@@ -1731,6 +1755,82 @@ static ivl_scope_t persistent_event_scope_(ivl_scope_t scope)
       return scope;
 }
 
+static unsigned event_expr_capture_slot_(ivl_expr_t expr, int object);
+static void event_expr_capture_end_(void);
+static int event_expr_capturing_;
+
+static unsigned evctl_observer_edge_(ivl_event_t ev)
+{
+      unsigned edge = ivl_event_observer_edge(ev);
+      if (edge == 1) return 1;
+      if (edge == 2) return 2;
+      if (edge == 3) return 3;
+      return 0;
+}
+
+struct evctl_bridge_recipe_s {
+      ivl_event_t raw;
+      ivl_event_t target;
+      unsigned label;
+      unsigned edge;
+};
+static struct evctl_bridge_recipe_s evctl_bridge_recipes[64];
+static unsigned evctl_bridge_recipe_count;
+
+static void emit_evctl_observer_recipe_(ivl_event_t ev, ivl_expr_t guard)
+{
+      ivl_expr_t observer = ivl_event_observer_expr(ev);
+      if (!observer)
+            return;
+      unsigned path_count = guard ? 0 : ivl_event_obj_mutation_count(ev);
+      if (ivl_expr_type(observer) == IVL_EX_SFUNC
+          && strcmp(ivl_expr_name(observer),
+                    "$ivl_sva_disable_observer") == 0)
+            observer = ivl_expr_parm(observer, 0);
+      if (guard)
+            draw_eval_vec4(guard);
+      event_expr_capturing_ = 1;
+      draw_eval_vec4(observer);
+      event_expr_capturing_ = 0;
+      if (guard) {
+            fprintf(vvp_out, "    %%pushi/vec4 0, 0, 32;\n");
+            fprintf(vvp_out, "    %%part/u 1;\n");
+            fprintf(vvp_out, "    %%concat/vec4;\n");
+      }
+      for (unsigned path = 0; path < path_count; path += 1) {
+            ivl_expr_t owner_expr = ivl_event_obj_mutation_owner_expr(ev, path);
+            if (owner_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/o %u;\n",
+                          event_expr_capture_slot_(owner_expr, 1));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 0, 0, 32;\n");
+            fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                    ivl_event_obj_mutation_property_N(ev, path));
+            ivl_expr_t word_expr =
+                  ivl_event_obj_mutation_property_word_expr(ev, path);
+            if (word_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/v %u, %u;\n",
+                          event_expr_capture_slot_(word_expr, 0),
+                          ivl_expr_width(word_expr));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                          ivl_event_obj_mutation_property_word(ev, path));
+            ivl_expr_t bit_expr =
+                  ivl_event_obj_mutation_property_bit_expr(ev, path);
+            if (bit_expr)
+                  fprintf(vvp_out, "    %%event/expr/load/v %u, %u;\n",
+                          event_expr_capture_slot_(bit_expr, 0),
+                          ivl_expr_width(bit_expr));
+            else
+                  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+                          ivl_event_obj_mutation_property_bit(ev, path));
+            fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 2;\n",
+                    (word_expr ? 1U : 0U) | (bit_expr ? 2U : 0U));
+      }
+      fprintf(vvp_out, "    %%event/expr/return %u;\n", path_count);
+      event_expr_capture_end_();
+}
+
 static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 {
       ivl_lval_t lval;
@@ -1738,6 +1838,11 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
       ivl_expr_t del  = ivl_stmt_delay_expr(net);
       ivl_signal_t sig;
       unsigned nevents = ivl_stmt_nevent(net);
+      char evctl_recipe_label[64];
+      ivl_event_t evctl_recipe_event = 0;
+      ivl_expr_t evctl_recipe_guard = 0;
+      bool evctl_recipe_external = false;
+      evctl_recipe_label[0] = 0;
       lval = ivl_stmt_lval(net, 0);
       int property_lvalue = ivl_lval_property_idx(lval) >= 0
 	    || ivl_lval_nest(lval);
@@ -1767,6 +1872,19 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	 * any event-control/NBA store. Supporting this form requires scheduling
 	 * one atomic RHS snapshot across both property and vector destinations. */
       if (ivl_stmt_lvals(net) > 1) {
+	    uint64_t concat_delay = 0;
+	    int can_concat = (nevents == 0
+			      && !ivl_stmt_is_clocking_drive(net));
+	    if (can_concat && del) {
+	      if (ivl_expr_type(del) == IVL_EX_DELAY
+		  && number_is_immediate(del, 64, 0))
+		concat_delay = ivl_expr_delay_val(del);
+	      else
+		can_concat = 0;
+	    }
+	    if (can_concat
+		&& show_stmt_assign_nb_concat_cobject(net, concat_delay) == 0)
+	      return 0;
 	    for (unsigned idx = 0; idx < ivl_stmt_lvals(net); idx += 1) {
 		  ivl_lval_t item = ivl_stmt_lval(net, idx);
 		  ivl_signal_t item_sig = ivl_lval_sig(item);
@@ -1837,7 +1955,35 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	    char name[256];
 	    if (nevents == 1) {
 		  ivl_event_t ev = ivl_stmt_events(net, 0);
-		  snprintf(name, sizeof(name), "E_%p", ev);
+		  ivl_event_t attach_ev = ev;
+		  unsigned bridge_edge = 0;
+		  bool found_bridge = false;
+		  for (unsigned ridx = 0; ridx < evctl_bridge_recipe_count;
+		       ridx += 1) {
+			if (evctl_bridge_recipes[ridx].target == ev) {
+			      attach_ev = evctl_bridge_recipes[ridx].raw;
+			      evctl_recipe_external = true;
+			      snprintf(evctl_recipe_label, sizeof(evctl_recipe_label),
+			               "Tbridge_%u",
+			               evctl_bridge_recipes[ridx].label);
+			      bridge_edge = evctl_bridge_recipes[ridx].edge;
+			      found_bridge = true;
+			      break;
+			}
+		  }
+		  if (!found_bridge && ivl_event_observer_expr(attach_ev)) {
+			static unsigned evctl_recipe_counter = 0;
+			snprintf(evctl_recipe_label, sizeof(evctl_recipe_label),
+			         "T_evctl_recipe_%u", evctl_recipe_counter++);
+			evctl_recipe_event = attach_ev;
+			fprintf(vvp_out, "    %%evctl/recipe %s, %u;\n",
+			        evctl_recipe_label,
+			        evctl_observer_edge_(attach_ev));
+		  } else if (found_bridge) {
+			fprintf(vvp_out, "    %%evctl/recipe %s, %u;\n",
+			        evctl_recipe_label, bridge_edge);
+		  }
+		  snprintf(name, sizeof(name), "E_%p", attach_ev);
 	    } else {
 		  unsigned idx;
 		  static unsigned int cascade_counter = 0;
@@ -1875,6 +2021,13 @@ static int show_stmt_assign_nb(ivl_statement_t net, ivl_scope_t sscope)
 	    }
       } else {
 	    assert(ivl_stmt_cond_expr(net) == 0);
+      }
+
+      if (evctl_recipe_event && !evctl_recipe_external) {
+	fprintf(vvp_out, "    %%jmp %s_after;\n", evctl_recipe_label);
+	fprintf(vvp_out, "%s ;\n", evctl_recipe_label);
+	emit_evctl_observer_recipe_(evctl_recipe_event, evctl_recipe_guard);
+	fprintf(vvp_out, "%s_after ;\n", evctl_recipe_label);
       }
 
       uint64_t delay = 0;
@@ -2123,12 +2276,18 @@ static int show_stmt_block_named(ivl_statement_t net, ivl_scope_t scope)
       int rc;
       unsigned out_id, sub_id;
       ivl_scope_t subscope = ivl_stmt_block_scope(net);
+      int frame_block = scope_is_vpi_frame_block_(subscope);
+      int own_storage = frame_block && scope_owns_vpi_frame_(subscope);
 
       if (named_block_stmt_can_inline_(net)) {
 	      /* Compile the body in the block's scope, as the child would
 		 be, so any system call in it still reports that scope. */
+	    if (frame_block && !own_storage)
+		  fprintf(vvp_out, "    %%frame_enter S_%p;\n", subscope);
 	    fprintf(vvp_out, "    .scope S_%p;\n", subscope);
 	    rc = show_stmt_block(net, subscope);
+	    if (frame_block && !own_storage)
+		  fprintf(vvp_out, "    %%frame_exit S_%p;\n", subscope);
 	    fprintf(vvp_out, "    .scope S_%p;\n", scope);
 	    return rc;
       }
@@ -2142,8 +2301,12 @@ static int show_stmt_block_named(ivl_statement_t net, ivl_scope_t scope)
 	/* Change the compiling scope to be the named blocks scope. */
       fprintf(vvp_out, "    .scope S_%p;\n", subscope);
       fprintf(vvp_out, "t_%u ;\n", sub_id);
+      if (frame_block && !own_storage)
+	    fprintf(vvp_out, "    %%frame_enter S_%p;\n", subscope);
 
       rc = show_stmt_block(net, subscope);
+      if (frame_block && !own_storage)
+	    fprintf(vvp_out, "    %%frame_exit S_%p;\n", subscope);
       fprintf(vvp_out, "    %%end;\n");
 	/* Return to the previous scope. */
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
@@ -3783,6 +3946,12 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
       if (scope==0)
 	    scope = sscope;
 
+      int frame_fork = (scope_is_vpi_frame_block_(scope)
+			&& ivl_scope_type(scope) == IVL_SCT_FORK);
+      int frame_own_storage = frame_fork && scope_owns_vpi_frame_(scope);
+      if (frame_fork && !frame_own_storage)
+	fprintf(vvp_out, "    %%frame_enter S_%p;\n", scope);
+
 	/* Detaching forks (join_none/join_any) capture automatic-call
 	   arguments at spawn: hoist each hoistable child's %alloc + argument
 	   stores to run in the spawning thread, with the current values of
@@ -3866,6 +4035,8 @@ static int show_stmt_fork(ivl_statement_t net, ivl_scope_t sscope)
 	/* This is the label for the out. Use this to branch around
 	   the implementations of all the child threads. */
       fprintf(vvp_out, "t_%u ;\n", out);
+      if (frame_fork && !frame_own_storage)
+	fprintf(vvp_out, "    %%frame_exit S_%p;\n", scope);
 
       return rc;
 }
@@ -3875,6 +4046,8 @@ static int show_stmt_free(ivl_statement_t net, ivl_scope_t sscope)
       ivl_scope_t scope = ivl_stmt_call(net);
 
       unsigned slot = ivl_stmt_lane_slot(net);
+      if (scope_is_vpi_frame_block_(scope))
+	    fprintf(vvp_out, "    %%frame_exit S_%p;\n", scope);
       if (slot)
 	    fprintf(vvp_out, "    %%free/rs_lane S_%p, %u;\n", scope, slot);
       else
@@ -4624,6 +4797,7 @@ static int show_stmt_utask(ivl_statement_t net)
          calls always use static dispatch. */
       int use_virtual = !ivl_stmt_is_super_call(net)
                         && ivl_scope_is_virtual_method(task);
+      draw_call_site_entry();
       if (ivl_scope_type(task) == IVL_SCT_FUNCTION) {
 	    const char*target = vvp_mangle_id(ivl_scope_name(task));
 	    note_td_reference(target);
@@ -7365,6 +7539,180 @@ static void draw_mailbox_untyped_store_(ivl_statement_t net, int is_peek)
 	      is_peek, sgn, two_state);
 }
 
+extern void draw_eval_ref_queue_index(ivl_expr_t);
+
+static unsigned ref_container_viv_spec_(ivl_type_t selected_type)
+{
+      if (!selected_type) return 3;
+      if (type_is_fixed_uarray_property_(selected_type)) return 17;
+      if (ivl_type_base(selected_type) == IVL_VT_DARRAY) return 16;
+      unsigned kind = 3;
+      ivl_type_t element_type = ivl_type_element(selected_type);
+      if (element_type && !type_is_fixed_uarray_property_(element_type)) {
+	    switch (ivl_type_base(element_type)) {
+		case IVL_VT_BOOL:
+		case IVL_VT_LOGIC:  kind = 0; break;
+		case IVL_VT_REAL:   kind = 1; break;
+		case IVL_VT_STRING: kind = 2; break;
+		default:            kind = 3; break;
+	    }
+      }
+      if (ivl_type_base(selected_type) == IVL_VT_QUEUE
+	  && ivl_type_queue_assoc_compat(selected_type))
+	    kind += 4;
+      return kind;
+}
+
+/* Load each receiver on the way to the leaf. Object loads keep the live
+ * container, and the next load or bind consumes it. */
+static void draw_positional_ref_path_(ivl_lval_t lval, ivl_signal_t formal)
+{
+      ivl_lval_t parent = ivl_lval_nest(lval);
+      if (parent)
+	    draw_positional_ref_path_(parent, 0);
+
+      int pid = ivl_lval_property_idx(lval);
+      ivl_expr_t index = ivl_lval_idx(lval);
+      ivl_signal_t base_sig = ivl_lval_sig(lval);
+
+      /* A fixed unpacked-array root is not preloaded: the whole-array
+	 object load would detach its slots. Select the indexed live slot
+	 directly through the checked %load/obja fixed-slot path. */
+      if (!parent && pid < 0 && base_sig
+	  && ivl_signal_dimensions(base_sig) > 0) {
+	    assert(index);
+	    int slot_word = allocate_word();
+	    draw_eval_expr_into_integer(index, slot_word);
+	    note_array_signal_use(base_sig);
+	    fprintf(vvp_out,
+		    "    %%load/obja v%p, %d; positional fixed-array root slot\n",
+		    base_sig, slot_word);
+	    clr_word(slot_word);
+	    return;
+      }
+
+      ivl_type_t container_type = 0;
+      if (pid >= 0) {
+	    ivl_type_t owner_type = parent ? ivl_lval_net_type(parent)
+		  : (base_sig ? ivl_signal_net_type(base_sig) : 0);
+	    ivl_type_t prop_type = owner_type
+		  ? ivl_type_prop_type(owner_type, pid) : 0;
+	    int fixed_prop = type_is_fixed_uarray_property_(prop_type);
+
+	    if (!index) {
+		  if (formal) {
+			fprintf(vvp_out,
+				"    %%ref/bind/pr v%p_0, %d; positional property\n",
+				formal, pid);
+		  } else {
+			fprintf(vvp_out, "    %%prop/obj %d, 0;\n", pid);
+			fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+		  }
+		  return;
+	    }
+
+	    if (fixed_prop) {
+		  if (formal) {
+			draw_eval_vec4(index);
+			fprintf(vvp_out,
+				"    %%ref/bind/pr/w v%p_0, %d; positional fixed property slot\n",
+				formal, pid);
+		  } else {
+			int slot_word = allocate_word();
+			unsigned lab_bad = local_count++;
+			unsigned lab_done = local_count++;
+			draw_eval_expr_into_integer(index, slot_word);
+			fprintf(vvp_out,
+				"    %%jmp/1xz T_%u.%u, 4; invalid fixed property slot receiver\n",
+				thread_count, lab_bad);
+			fprintf(vvp_out,
+				"    %%prop/obj %d, %d; positional fixed property slot\n",
+				pid, slot_word);
+			fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+			fprintf(vvp_out, "    %%jmp T_%u.%u;\n",
+				thread_count, lab_done);
+			fprintf(vvp_out, "T_%u.%u;\n",
+				thread_count, lab_bad);
+			fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
+			fprintf(vvp_out, "    %%null;\n");
+			fprintf(vvp_out, "T_%u.%u;\n",
+				thread_count, lab_done);
+			clr_word(slot_word);
+		  }
+		  return;
+	    }
+
+	    fprintf(vvp_out, "    %%prop/obj %d, 0;\n", pid);
+	    fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
+	    container_type = prop_type;
+      } else if (parent) {
+	    container_type = ivl_lval_net_type(parent);
+      } else if (base_sig) {
+	    container_type = ivl_signal_net_type(base_sig);
+      }
+
+      if (!index) {
+	    assert(!formal);
+	    return;
+      }
+
+      int assoc_index = container_type
+	    && ivl_type_base(container_type) == IVL_VT_QUEUE
+	    && ivl_type_queue_assoc_compat(container_type);
+      if (assoc_index) {
+	    if (formal) {
+		  unsigned value_kind = 0;
+		  switch (ivl_type_base(ivl_signal_net_type(formal))) {
+		      case IVL_VT_REAL: value_kind = 1; break;
+		      case IVL_VT_STRING: value_kind = 2; break;
+		      case IVL_VT_CLASS: value_kind = 3; break;
+		      default: break;
+		  }
+		  fprintf(vvp_out, "    %%pushi/vec4 %u, 0, 32;\n",
+			  value_kind);
+		  const char*key_kind = draw_eval_assoc_key_(index, 0);
+		  fprintf(vvp_out, "    %%ref/bind/aa/%s/o v%p_0;\n",
+			  key_kind, formal);
+	    } else {
+		  ivl_type_t selected_type = ivl_lval_net_type(lval);
+		  unsigned spec = ref_container_viv_spec_(selected_type);
+		  if (expr_is_object_assoc_key_(index))
+			spec += 8;
+		  const char*key_kind = draw_eval_assoc_key_(index, 0);
+		  fprintf(vvp_out, "    %%aa/viv/o/%s %u;\n", key_kind, spec);
+	    }
+	    return;
+      }
+
+      int is_signed = ivl_expr_signed(index);
+      unsigned width = ivl_expr_width(index);
+      const char*index_func = ivl_expr_type(index) == IVL_EX_SFUNC
+	    ? ivl_expr_name(index) : "";
+      if (strcmp(index_func, "$ivl_ref_queue_last") == 0) {
+	    fprintf(vvp_out, "    %%dup/obj/ref;\n");
+	    fprintf(vvp_out, "    %%qsize/o;\n");
+	    fprintf(vvp_out, "    %%pad/u 64;\n");
+	    fprintf(vvp_out, "    %%subi 1, 0, 64;\n");
+	    is_signed = 1;
+	    width = 64;
+      } else if (strcmp(index_func, "$ivl_ref_queue_index") == 0) {
+	    draw_eval_ref_queue_index(ivl_expr_parm(index, 0));
+      } else {
+	    draw_eval_vec4(index);
+      }
+
+      if (formal) {
+	    // %ref/bind/el/o consumes a signed index, so extend an
+	    // unsigned narrow index before it can be interpreted as negative.
+	    if (width < 64)
+		  fprintf(vvp_out, "    %%pad/%c 64;\n", is_signed ? 's' : 'u');
+	    fprintf(vvp_out, "    %%ref/bind/el/o v%p_0;\n", formal);
+      } else {
+	    fprintf(vvp_out, "    %%ix/vec4%s 3;\n", is_signed ? "/s" : "");
+	    fprintf(vvp_out, "    %%load/qo/obj;\n");
+      }
+}
+
 enum global_past_source_flags {
       GLOBAL_PAST_POSTPONED = 1,
       GLOBAL_PAST_EFFECTFUL = 2
@@ -7464,6 +7812,32 @@ static int show_global_past_capture_(ivl_statement_t stmt, int seed)
       fprintf(vvp_out, "    %%global/past/store/%s v%p_0, %d;\n",
 	      kind, ivl_expr_signal(key), seed);
       if (deferred) fprintf(vvp_out, "    %%end;\nGP_end_%u ;\n", label);
+      return 0;
+}
+
+/* A scope-randomize real state slot is tagged v:N:64:r by elaboration. */
+static int std_randomize_real_slot_(const char*ir, unsigned slot)
+{
+      if (!ir) return 0;
+      for (const char*p = ir; *p; ++p) {
+	    char prev = p == ir ? ' ' : p[-1];
+	    if ((prev >= '0' && prev <= '9')
+		|| (prev >= 'a' && prev <= 'z')
+		|| (prev >= 'A' && prev <= 'Z') || prev == '_')
+		  continue;
+	    if (p[0] != 'v' || p[1] != ':') continue;
+	    const char*q = p + 2;
+	    char*end = 0;
+	    unsigned long idx = strtoul(q, &end, 10);
+	    if (end == q || idx != slot || strncmp(end, ":64:r", 5) != 0)
+		  continue;
+	    const char*after = end + 5;
+	    if (!*after || !((*after >= '0' && *after <= '9')
+			|| (*after >= 'a' && *after <= 'z')
+			|| (*after >= 'A' && *after <= 'Z')
+			|| *after == '_' || *after == ':'))
+		  return 1;
+      }
       return 0;
 }
 
@@ -7599,16 +7973,36 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  return 1;
 	    }
 	    show_stmt_file_line(net, "Qualified event bridge.");
-	    {
+    {
 		  static unsigned int bridge_counter = 0;
 		  unsigned label = bridge_counter++;
+		  ivl_event_t raw_ev = ivl_expr_event(raw);
+		  ivl_event_t target_ev = ivl_expr_event(target);
+		  bool known = false;
+		  for (unsigned ridx = 0; ridx < evctl_bridge_recipe_count;
+		       ridx += 1)
+			if (evctl_bridge_recipes[ridx].raw == raw_ev
+			    && evctl_bridge_recipes[ridx].target == target_ev)
+			      known = true;
+		  if (!known && evctl_bridge_recipe_count < 64) {
+			unsigned ridx = evctl_bridge_recipe_count++;
+			evctl_bridge_recipes[ridx].raw = raw_ev;
+			evctl_bridge_recipes[ridx].target = target_ev;
+			evctl_bridge_recipes[ridx].label = label;
+			evctl_bridge_recipes[ridx].edge
+			      = evctl_observer_edge_(raw_ev);
+		  }
 		  fprintf(vvp_out, "    %%event/bridge/recipe Tbridge_%u;\n", label);
 		  fprintf(vvp_out, "    %%event/bridge E_%p, E_%p;\n",
-			  ivl_expr_event(raw), ivl_expr_event(target));
+			  raw_ev, target_ev);
 		  fprintf(vvp_out, "    %%jmp Tbridge_after_%u;\n", label);
 		  fprintf(vvp_out, "Tbridge_%u ;\n", label);
-		  draw_eval_vec4(ivl_stmt_parm(net, 2));
-		  fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  if (ivl_event_observer_expr(raw_ev))
+			emit_evctl_observer_recipe_(raw_ev, ivl_stmt_parm(net, 2));
+		  else {
+			draw_eval_vec4(ivl_stmt_parm(net, 2));
+			fprintf(vvp_out, "    %%event/expr/return 0;\n");
+		  }
 		  fprintf(vvp_out, "Tbridge_after_%u ;\n", label);
 	    }
 	    return 0;
@@ -7676,8 +8070,11 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		else
 			draw_eval_vec4(var);
 	    }
-	    for (unsigned i = 0 ; i < n_vals ; i++)
-		  draw_eval_vec4(ivl_stmt_parm(net, n_rand + i));
+	    for (unsigned i = 0 ; i < n_vals ; i++) {
+		ivl_expr_t slot = ivl_stmt_parm(net, n_rand + i);
+		if (std_randomize_real_slot_(ir, i)) draw_eval_real(slot);
+		else draw_eval_vec4(slot);
+	    }
 	    for (unsigned i = 0 ; i < n_objs ; i++)
 		  draw_eval_object(ivl_stmt_parm(net, n_rand + n_vals + i));
 	    unsigned packed_slots = (n_objs << 16) | (n_vals & 0xffffu);
@@ -9200,19 +9597,15 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    return 0;
       }
 
-      /* $ivl_ref_bind_elem(<formal>, <container>, <index>) -- bind a
-       * ref formal to an element of a dynamic array or queue. */
-      if (strcmp(stmt_name, "$ivl_ref_bind_elem") == 0) {
-	    ivl_expr_t formal = ivl_stmt_parm(net, 0);
-	    ivl_expr_t cont = ivl_stmt_parm(net, 1);
-	    ivl_expr_t idx = ivl_stmt_parm(net, 2);
-	    ivl_signal_t fsig = formal ? ivl_expr_signal(formal) : 0;
-	    ivl_signal_t csig = cont ? ivl_expr_signal(cont) : 0;
-	    if (fsig && csig && idx) {
-		  draw_eval_vec4(idx);
-		  fprintf(vvp_out, "    %%ref/bind/el v%p_0, v%p_0;\n",
-			  fsig, csig);
-	    }
+      if (strcmp(stmt_name, "$ivl_ref_bind_positional_elem") == 0) {
+	    ivl_expr_t root_arg = ivl_stmt_parm(net, 1);
+	    ivl_signal_t root_sig = root_arg ? ivl_expr_signal(root_arg) : 0;
+	    /* Fixed unpacked-array roots select one live slot with %load/obja;
+	       loading the whole array would detach its elements. */
+	    if (!root_sig || ivl_signal_dimensions(root_sig) == 0)
+		  draw_eval_object(root_arg);
+	    draw_positional_ref_path_(ivl_stmt_ref_lval(net),
+				      ivl_expr_signal(ivl_stmt_parm(net, 0)));
 	    return 0;
       }
 
@@ -9256,50 +9649,6 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	      }
 	      fprintf(vvp_out, "    %%ref/bind/aa/%s v%p_0, v%p_0;\n",
 		      key_kind, fsig, csig);
-	    }
-	    return 0;
-      }
-
-      /* $ivl_ref_bind_prop_elem(<formal>, <receiver>, <pid>, <index>) --
-       * bind to an element of a dynamic container stored in a class
-       * property, preserving the element identity across deletion. */
-      if (strcmp(stmt_name, "$ivl_ref_bind_prop_elem") == 0) {
-	    ivl_expr_t formal = ivl_stmt_parm(net, 0);
-	    ivl_expr_t obj = ivl_stmt_parm(net, 1);
-	    ivl_expr_t pid = ivl_stmt_parm(net, 2);
-	    ivl_expr_t idx = ivl_stmt_parm(net, 3);
-	    ivl_signal_t fsig = formal ? ivl_expr_signal(formal) : 0;
-	    if (fsig && obj && pid && idx
-		&& ivl_expr_type(pid) == IVL_EX_NUMBER) {
-		  draw_eval_vec4(idx);
-		  draw_eval_object(obj);
-		  fprintf(vvp_out, "    %%prop/obj %lu, 0;\n",
-			  (unsigned long)get_number_immediate(pid));
-		  fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
-		  fprintf(vvp_out, "    %%ref/bind/el/o v%p_0;\n", fsig);
-	    }
-	    return 0;
-      }
-
-      /* $ivl_ref_bind_prop_nested_elem(<formal>, <receiver>, <pid>,
-       * <outer-index>, <inner-index>) -- bind through one container element
-       * to an element in the nested dynamic container. */
-      if (strcmp(stmt_name, "$ivl_ref_bind_prop_nested_elem") == 0) {
-	    ivl_expr_t formal = ivl_stmt_parm(net, 0);
-	    ivl_expr_t obj = ivl_stmt_parm(net, 1);
-	    ivl_expr_t pid = ivl_stmt_parm(net, 2);
-	    ivl_expr_t outer = ivl_stmt_parm(net, 3);
-	    ivl_expr_t inner = ivl_stmt_parm(net, 4);
-	    ivl_signal_t fsig = formal ? ivl_expr_signal(formal) : 0;
-	    if (fsig && obj && pid && outer && inner
-		&& ivl_expr_type(pid) == IVL_EX_NUMBER) {
-		  draw_eval_vec4(outer);
-		  draw_eval_vec4(inner);
-		  draw_eval_object(obj);
-		  fprintf(vvp_out, "    %%prop/obj %lu, 0;\n",
-			  (unsigned long)get_number_immediate(pid));
-		  fprintf(vvp_out, "    %%pop/obj 1, 1;\n");
-		  fprintf(vvp_out, "    %%ref/bind/el/el/o v%p_0;\n", fsig);
 	    }
 	    return 0;
       }
@@ -9808,7 +10157,28 @@ static int deferred_task_ref_bind_ok_(ivl_statement_t net)
  * switches on the statement type and draws code based on the type and
  * further specifics.
  */
+static uint64_t current_vpi_stmt_id_ = 0;
+
+void draw_call_site_entry(void)
+{
+      if (current_vpi_stmt_id_)
+            fprintf(vvp_out, "    .stmt_call %" PRIu64 ";\n",
+                    current_vpi_stmt_id_);
+}
+
+static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope);
+
 int show_statement(ivl_statement_t net, ivl_scope_t sscope)
+{
+      uint64_t saved_stmt_id = current_vpi_stmt_id_;
+      uint64_t id = vpi_stmt_id_(net);
+      if (id) current_vpi_stmt_id_ = id;
+      int rc = show_statement_body_(net, sscope);
+      current_vpi_stmt_id_ = saved_stmt_id;
+      return rc;
+}
+
+static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope)
 {
       const ivl_statement_type_t code = ivl_statement_type(net);
       int rc = 0;
@@ -10528,14 +10898,17 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       if (nlvals == 1) {
 	    ivl_lval_t lval = source ? ivl_stmt_vpi_source_lval(stmt, 0)
 				     : ivl_stmt_lval(stmt, 0);
-	    lhs_ok = signal_has_vpi_handle(ivl_lval_sig(lval));
+	    ivl_signal_t root = 0;
+	    while (lval && !(root = ivl_lval_sig(lval)))
+		  lval = ivl_lval_nest(lval);
+	    lhs_ok = signal_has_vpi_handle(root);
       }
       ivl_expr_t lhs_expr = source ? ivl_stmt_vpi_source_lhs_expr(stmt)
 				   : ivl_stmt_vpi_lhs_expr(stmt);
       if (lhs_ok && lhs_expr) {
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
-	    lhs = draw_vpi_stmt_condition(lhs_expr);
+	    lhs = draw_vpi_stmt_operand(lhs_expr);
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", owner);
       }
@@ -10545,7 +10918,7 @@ static void emit_vpi_3042_operands_(ivl_statement_t stmt, uint64_t id,
       if (rval) {
 	    if (scope != owner)
 		  fprintf(vvp_out, "    .scope S_%p;\n", scope);
-	    rhs = draw_vpi_stmt_condition(rval);
+	    rhs = draw_vpi_stmt_operand(rval);
 	    if (rhs)
 		  fprintf(vvp_out, "    .vpi_3042_operand %" PRIu64 ", %d, %s;\n",
 			  id, vpiRhs, rhs);

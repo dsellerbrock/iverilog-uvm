@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4015_shortreal_constraints_2023.v",
+  "iverilog-args": ["-g2023", "-s", "tb"],
+  "gold": "issue4015_shortreal_constraints"
+}

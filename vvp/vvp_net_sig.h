@@ -607,6 +607,7 @@ class vvp_ref_signal_aa : public vvp_fun_signal_object,
                            const vvp_vector4_t&key,
                            unsigned kind);
       void bind_word(vvp_net_t*formal, struct __vpiArray*arr, unsigned index);
+      bool is_two_state() const { return two_state_; }
 
 	// vvp_net_fun_t: forward everything to the bound net.
       void recv_vec4(vvp_net_ptr_t port, const vvp_vector4_t&bit,

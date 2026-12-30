@@ -941,6 +941,75 @@ static void vartype_put_name_(struct vartype_buf_s*buf, const char*name)
       }
 }
 
+/* ?<kind><len>:<payload> -- an explicit unpacked-struct member default,
+ * kept separately from the member's type. The payload is length-delimited
+ * so strings and source text cannot terminate the aggregate descriptor. */
+static int vartype_put_default_(struct vartype_buf_s*buf, ivl_expr_t value)
+{
+      char header[64];
+      char*payload = 0;
+      size_t len = 0;
+      char kind = 0;
+      if (!value) return 1;
+      switch (ivl_expr_type(value)) {
+	  case IVL_EX_NUMBER: {
+		unsigned width = ivl_expr_width(value);
+		const char*bits = ivl_expr_bits(value);
+		if (!width || !bits) return 0;
+		payload = malloc(width + 32);
+		if (!payload) return 0;
+		char*dp = payload + snprintf(payload, width + 32, "%u:%d:",
+					     width, ivl_expr_signed(value) ? 1 : 0);
+		for (unsigned bit = width; bit > 0; --bit)
+		      *dp++ = bits[bit - 1];
+		len = dp - payload;
+		kind = 'I';
+		break;
+	  }
+	  case IVL_EX_REALNUM: {
+		payload = malloc(64);
+		if (!payload) return 0;
+		snprintf(payload, 64, "%.17g", ivl_expr_dvalue(value));
+		len = strlen(payload);
+		kind = 'R';
+		break;
+	  }
+	  case IVL_EX_STRING: {
+		const char*text = ivl_expr_string(value);
+		if (!text) text = "";
+		len = strlen(text);
+		payload = strdup(text);
+		if (!payload) return 0;
+		kind = 'S';
+		break;
+	  }
+	  case IVL_EX_NULL:
+		payload = strdup("");
+		if (!payload) return 0;
+		kind = 'N';
+		break;
+	  case IVL_EX_ARRAY_PATTERN: {
+		payload = draw_vpi_member_default_expr(value);
+		if (!payload) return 0;
+		len = strlen(payload);
+		kind = 'P';
+		break;
+	  }
+	  default:
+		return 0;
+      }
+      snprintf(header, sizeof header, "?%c%lu:", kind, (unsigned long)len);
+      vartype_put_(buf, header);
+      for (size_t idx = 0; idx < len; idx += 1) {
+	    if (payload[idx] == '"' || payload[idx] == '\\')
+		  vartype_put_(buf, "\\");
+	    char one[2] = { payload[idx], 0 };
+	    vartype_put_(buf, one);
+      }
+      free(payload);
+      return 1;
+}
+
 static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 			      bool allow_atom);
 static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
@@ -1076,13 +1145,16 @@ static unsigned vartype_parray_(struct vartype_buf_s*buf, ivl_type_t type,
 }
 
 /* Append the type string for TYPE and return its width. Return 0 for a
- * type it cannot describe: a tagged union (its tag has no member), a member
- * name that needs escaping, or an enumeration that was not drawn. */
+ * type it cannot describe: a member name that needs escaping, or an
+ * enumeration that was not drawn. Packed tagged unions report their full
+ * storage width separately from the payload widths of their members. */
 static unsigned vartype_spec_(struct vartype_buf_s*buf, ivl_type_t type,
 			      bool allow_atom)
 {
       if (ivl_type_static_array_dimensions(type) > 0)
 	    return vartype_uarray_(buf, type, 0, 0);
+      if (ivl_type_is_packed_array(type))
+	    return vartype_parray_(buf, type, 0, 0);
       return vartype_spec_body_(buf, type, allow_atom, true);
 }
 
@@ -1126,6 +1198,35 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
     break;
       }
 
+	/* Unpacked dynamic, queue and associative arrays carry their own
+	   declared container kind and element type. A typed associative key
+	   also carries its index typespec; wildcard keys do not. */
+      ivl_variable_type_t base = ivl_type_base(type);
+      if (base == IVL_VT_DARRAY) {
+	    ivl_type_t elem = ivl_type_element(type);
+	    if (!elem) return 0;
+	    vartype_put_(buf, "d");
+	    return vartype_spec_(buf, elem, true);
+      }
+      if (base == IVL_VT_QUEUE) {
+	    ivl_type_t elem = ivl_type_element(type);
+	    if (!elem) return 0;
+	    if (ivl_type_queue_assoc_compat(type)) {
+		  vartype_put_(buf, "a");
+		  if (ivl_type_assoc_wildcard(type)) {
+			vartype_put_(buf, "w");
+		  } else {
+			ivl_type_t index_type = ivl_type_assoc_index(type);
+			if (!index_type) return 0;
+			vartype_put_(buf, "t");
+			if (!vartype_spec_(buf, index_type, true)) return 0;
+		  }
+		  return vartype_spec_(buf, elem, true);
+	    }
+	    vartype_put_(buf, "q");
+	    return vartype_spec_(buf, elem, true);
+      }
+
 	/* A packed type, or an object-backed unpacked struct/union, has a type
 	   string. A class also has properties, and one can hold a handle of its
 	   own type: treating it as a struct would recurse without end. */
@@ -1155,10 +1256,21 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
       if (nmembers > 0) {
 	    int idx;
 	    unsigned width = 0;
+	    const bool tagged_union = ivl_type_is_tagged_union(type) != 0;
+	    const bool packed_tagged_union = tagged_union && !unpacked_aggregate;
+	    unsigned storage_width = 0;
+	    char open_buf[48];
 	    const char*open = "S{";
-	    if (ivl_type_is_tagged_union(type))
-		  open = unpacked_aggregate ? "t{" : "G{";
-	    else if (ivl_type_is_union(type))
+	    if (tagged_union) {
+		  if (unpacked_aggregate) {
+			open = "t{";
+		  } else {
+			storage_width = ivl_type_packed_width(type);
+			if (!storage_width) return 0;
+			snprintf(open_buf, sizeof open_buf, "G%u{", storage_width);
+			open = open_buf;
+		  }
+	    } else if (ivl_type_is_union(type))
 		  open = unpacked_aggregate ? "u{" : "U{";
 	    else if (unpacked_aggregate)
 		  open = "s{";
@@ -1167,14 +1279,17 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 		  const char*name = ivl_type_prop_name(type, idx);
 		  const char*cp;
 		  unsigned member_width;
+		  ivl_type_t member_type = ivl_type_prop_type(type, idx);
 		  for (cp = name ; *cp ; cp += 1)
 			if (!(isalnum((unsigned char)*cp) || *cp == '_' || *cp == '$'))
 			      return 0;
 		  if (idx) vartype_put_(buf, ",");
 		  vartype_put_(buf, name);
+		  unsigned qual = ivl_type_prop_qual(type, idx);
+		  if (qual & 16) vartype_put_(buf, "@c");
+		  else if (qual & 8) vartype_put_(buf, "@r");
 		  vartype_put_(buf, "=");
-		  const char*member_own = ivl_type_typedef_name(
-			ivl_type_prop_type(type, idx));
+		  const char*member_own = ivl_type_typedef_name(member_type);
 		  for (unsigned adx = 0
 			     ; adx < ivl_type_prop_typedef_aliases(type, idx)
 			     ; adx += 1) {
@@ -1183,13 +1298,25 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			      continue;
 			vartype_put_name_(buf, alias);
 		  }
-		  member_width = vartype_spec_(buf, ivl_type_prop_type(type, idx),
-					       false);
-		  if (!member_width) return 0;
+		  if (ivl_type_base(member_type) == IVL_VT_VOID) {
+			if (!tagged_union) return 0;
+			vartype_put_(buf, "Z");
+			member_width = 0;
+		  } else {
+			member_width = vartype_spec_(buf, member_type, true);
+			if (!member_width) return 0;
+		  }
+		  if (!vartype_put_default_(buf,
+					 ivl_type_prop_default_expr(type, idx)))
+			return 0;
 		  if (!ivl_type_is_union(type)) width += member_width;
 		  else if (member_width > width) width = member_width;
 	    }
 	    vartype_put_(buf, "}");
+	    if (packed_tagged_union) {
+		  if (storage_width < width) return 0;
+		  return storage_width;
+	    }
 	    return width;
       }
 
@@ -1301,12 +1428,13 @@ ivl_type_t note_packed_expr_vartype(ivl_type_t type, unsigned width)
 /* The declared target type of an explicit cast, for vpiTypespec. */
 ivl_type_t note_cast_expr_vartype(ivl_type_t type, unsigned width)
 {
-      if (!type || !width) return 0;
+      (void)width;
+      if (!type) return 0;
       for (unsigned idx = 0; idx < nexpr_vartype_notes; idx += 1)
 	    if (expr_vartype_notes[idx].type == type) return type;
 
       struct vartype_buf_s buf = {0, 0, 0};
-      if (vartype_spec_(&buf, type, true) != width) {
+      if (!vartype_spec_(&buf, type, true)) {
 	    free(buf.text);
 	    return 0;
       }

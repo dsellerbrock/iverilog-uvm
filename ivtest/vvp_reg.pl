@@ -92,6 +92,8 @@ sub execute_regression {
         sv_randomize_global_randc_2023
         sv_randomize_global_uniform
         sv_randomize_global_uniform_2023
+        sv_constraint_dyn2d_array
+        sv_constraint_dyn2d_array_2023
     );
     $test_timeout{issue1824_rand_inside_part_select_2017} = 60;
     $test_timeout{issue1824_rand_inside_part_select_2023} = 60;

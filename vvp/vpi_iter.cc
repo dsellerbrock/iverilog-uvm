@@ -98,7 +98,8 @@ vpiHandle vpi_scan(vpiHandle ref)
       }
 
       if (struct __vpiIterator*hp = dynamic_cast<__vpiIterator*>(ref)) {
-	    if (hp->next == hp->nargs) {
+	    if ((hp->frame_binding && !hp->frame_binding->active)
+		|| hp->next == hp->nargs) {
 		  vpi_free_object(ref);
 		  return 0;
 	    }

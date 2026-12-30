@@ -52,6 +52,7 @@
 # include  "vvp_vinterface.h"
 # include  "array.h"
 # include  "class_type.h"
+# include  "cov_cross_dag.h"
 # include  "vvp_z3.h"
 # include  "compile.h"
 # include  "slab.h"
@@ -97,6 +98,16 @@ using namespace std;
 
 static void release_owned_context_(vthread_t thr);
 static void release_active_call_context_(vthread_t thr, const char*where);
+static void frame_activate_(vthread_t thr, vthread_t caller);
+static void frame_retire_(vthread_t thr);
+static void frame_note_statement_(vthread_t thr, vvp_code_t cp);
+static vvp_context_t frame_context_for_(vthread_t thr, __vpiScope*scope);
+static void frame_capture_context_(vthread_t thr);
+static void block_frame_enter_(vthread_t thr, __vpiScope*scope);
+static void block_frame_exit_(vthread_t thr, __vpiScope*scope);
+struct vpi_block_frame_s;
+static void block_frame_release_(vpi_block_frame_s*f);
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child, bool child_is_process);
 static void release_randsequence_lanes_(vthread_t thr);
 static void retain_context_chain_(vvp_context_t context);
 static void trace_context_event_(const char*where, vthread_t thr,
@@ -514,6 +525,17 @@ struct static_call_setup_s {
 struct fork_block_event_s {
       __vpiScope*scope;
       bool canceled;
+};
+
+struct vpi_block_frame_s {
+      __vpiScope*scope;
+      bool is_fork;
+      vpiHandle handle;
+      vpiHandle parent;
+      vpiHandle stmt;
+      vvp_context_t context;
+      uint64_t generation;
+      int refs;
 };
 
 struct vthread_s {
@@ -1123,6 +1145,15 @@ struct vthread_s {
          explicitly: process::kill() can terminate the complete logical
          call stack, in which case source execution never reaches %free. */
       std::vector<active_call_context_s> active_call_contexts;
+      std::vector<vpi_block_frame_s*> block_frames;
+      std::vector<vpi_block_frame_s*> retained_frames;
+	/* Lazily materialized VPI frame for this subroutine activation. */
+      __vpiScope*vpi_frame_scope;
+      vpiHandle vpi_frame;
+      vpiHandle vpi_parent_frame;
+      vpiHandle vpi_frame_stmt;
+      vvp_context_t vpi_frame_context;
+      uint64_t vpi_frame_generation;
       // The dispatcher owns each parked lane frame until it resumes or exits.
       std::map<unsigned, active_call_context_s> randsequence_lanes;
       vvp_context_t skip_free_context;
@@ -1151,6 +1182,9 @@ struct vthread_s {
 	/* These are used to pass non-blocking event control information. */
       vvp_net_t*event;
       waitable_hooks_s*event_hooks;
+      vvp_code_t evctl_recipe;
+      __vpiScope*evctl_recipe_scope;
+      unsigned evctl_recipe_edge;
       vvp_object_t event_vif;
       std::vector<unsigned> vif_wait_path;
       bool synchronous_drive;
@@ -1414,6 +1448,7 @@ inline vthread_s::~vthread_s()
       cancel_event_expr_observer_(this);
       vthread_cancel_event_wait(this);
       vthread_cancel_mutation_wait(this);
+      frame_retire_(this);
       delete force_pending;
 }
 
@@ -3574,6 +3609,35 @@ bool of_QSIZE_O(vthread_t thr, vvp_code_t)
       return true;
 }
 
+/* %qsize/stack <word>, <read>
+ * Record an object stack slot or query its live size. The saved word is a
+ * stack position and never keeps an object alive after the bind. */
+bool of_QSIZE_STACK(vthread_t thr, vvp_code_t cp)
+{
+      uint64_t word = cp->number;
+      unsigned read = cp->bit_idx[0];
+      size_t depth = thr->object_stack_size();
+      if (word >= vthread_s::WORDS_COUNT || read > 1 || depth == 0) {
+	    cerr << "vvp: malformed %qsize/stack operands" << endl;
+	    return false;
+      }
+
+      if (read == 0) {
+	    thr->words[word].w_uint = depth;
+	    return true;
+      }
+      uint64_t slot = thr->words[word].w_uint;
+      if (slot == 0 || slot > depth) {
+	    cerr << "vvp: invalid %qsize/stack slot" << endl;
+	    return false;
+      }
+      vvp_vector4_t size;
+      const auto&receiver = thr->peek_object(static_cast<unsigned>(depth - slot));
+      size_to_vec4_(dynamic_collection_size_(receiver), size);
+      thr->push_vec4(size);
+      return true;
+}
+
 /*
  * %qrange/o <query>
  *
@@ -5707,6 +5771,40 @@ static double randomize_rand_real_(const std::function<unsigned()>&next_random)
       return (double)sample / 9007199254740992.0;
 }
 
+/* IEEE 1800-2023 6.12/18.4: an unconstrained scalar shortreal is drawn from
+   the finite binary32 range, weighted by the numeric width of each value.
+   Choose a binary exponent from a uniform 128-bit numeric fraction, then a
+   uniform binary32 significand in that exponent bucket. This keeps the
+   positive mass of small values and avoids a double-precision interpolation
+   grid that would round every small value to zero. */
+static double randomize_rand_shortreal_(const std::function<unsigned()>&next_random)
+{
+      unsigned words[4];
+      for (unsigned idx = 0 ; idx < 4 ; idx += 1)
+	    words[idx] = next_random();
+      unsigned mant = next_random() & 0x7fffff;
+      bool neg = (next_random() & 1) != 0;
+
+      int leading = 0;
+      bool found = false;
+      for (unsigned idx = 0 ; idx < 4 && !found ; idx += 1) {
+	    for (int bit = 31 ; bit >= 0 ; bit -= 1) {
+		  if ((words[idx] >> bit) & 1U) {
+			found = true;
+			break;
+		  }
+		  leading += 1;
+	    }
+      }
+      if (!found) return neg ? -0.0 : 0.0;
+
+      int exponent = 127 - leading;
+      double magnitude = std::ldexp(1.0 + (double)mant / 8388608.0,
+				    exponent);
+      float value = (float)magnitude;
+      return neg ? -(double)value : (double)value;
+}
+
 /* Pick and stage one unconstrained randc leaf. Keep the scalar draw pattern
  * byte-for-byte compatible with the existing implementation while extending
  * the history key to fixed-array leaves. */
@@ -6746,7 +6844,9 @@ static bool randomize_cobject_(randomize_graph_session_t&session,
 		  continue;
 	    }
 	    if (bt == "r") {
-		  cobj->set_real(pid, randomize_rand_real_(next_random));
+		  cobj->set_real(pid, defn->property_is_shortreal(pid)
+				 ? randomize_rand_shortreal_(next_random)
+				 : randomize_rand_real_(next_random));
 		  continue;
 	    }
 
@@ -7392,6 +7492,32 @@ static void object_slot_values_(const vector<vvp_object_t>&objects,
  * the thread and 1 is pushed. On UNSAT, no values are saved and 0 is pushed,
  * so the target skips every copy-back store.
  */
+static vector<bool> scope_randomize_real_slots_(const char*ir, unsigned n_vals)
+{
+      vector<bool> real_slots(n_vals, false);
+      if (!ir) return real_slots;
+      for (const char*p = ir; *p; ++p) {
+	    char prev = p == ir ? ' ' : p[-1];
+	    if ((prev >= '0' && prev <= '9')
+		|| (prev >= 'a' && prev <= 'z')
+		|| (prev >= 'A' && prev <= 'Z') || prev == '_')
+		  continue;
+	    if (p[0] != 'v' || p[1] != ':') continue;
+	    const char*q = p + 2;
+	    char*end = 0;
+	    unsigned long idx = strtoul(q, &end, 10);
+	    if (end == q || idx >= n_vals || strncmp(end, ":64:r", 5) != 0)
+		  continue;
+	    const char*after = end + 5;
+	    if (!*after || !((*after >= '0' && *after <= '9')
+		|| (*after >= 'a' && *after <= 'z')
+		|| (*after >= 'A' && *after <= 'Z')
+		|| *after == '_' || *after == ':'))
+		  real_slots[idx] = true;
+      }
+      return real_slots;
+}
+
 bool of_STD_RANDOMIZE_WITH(vthread_t thr, vvp_code_t code)
 {
       const unsigned n_rand = code->bit_idx[0];
@@ -7409,8 +7535,20 @@ bool of_STD_RANDOMIZE_WITH(vthread_t thr, vvp_code_t code)
       vector<uint64_t> slot_vals(n_vals);
       vector<vvp_vector4_t> slot_words(n_vals);
       vector<bool> slot_unknown(n_vals, false);
+      vector<bool> slot_real = scope_randomize_real_slots_(code->text, n_vals);
       bool any_unknown = false;
       for (unsigned i = n_vals ; i > 0 ; i -= 1) {
+	    if (slot_real[i - 1]) {
+		  double value = thr->pop_real();
+		  uint64_t bits = 0;
+		  memcpy(&bits, &value, sizeof bits);
+		  slot_vals[i - 1] = bits;
+		  vvp_vector4_t word(64, BIT4_0);
+		  for (unsigned b = 0 ; b < 64 ; b += 1)
+			if ((bits >> b) & 1) word.set_bit(b, BIT4_1);
+		  slot_words[i - 1] = word;
+		  continue;
+	    }
 	    vvp_vector4_t v = thr->pop_vec4();
 	    slot_words[i - 1] = v;
 	    uint64_t bits = 0;
@@ -9048,6 +9186,42 @@ static std::set<uint64_t> covgrp_trans_advance_(vvp_cobject*cobj,
 static unsigned __int128 covgrp_dyn_logical_count_(
       const covgrp_dyn_state_t&state);
 
+/* The partition of a fixed-size family (or a single bin, size ~0) of
+ * TOTAL ordered occurrences into its bins (IEEE 1800-2023 19.5.1): each
+ * bin takes floor(total/N), at least one, and the last bin the rest.
+ * Sampling, carving and cross selection all use these. */
+static unsigned __int128 covgrp_dyn_fixed_bins_(const covgrp_dyn_state_t&state)
+{
+      if (state.array_size == ~(uint64_t)0) return 1;
+      return (unsigned __int128)state.array_size < state.total
+	    ? (unsigned __int128)state.array_size : state.total;
+}
+
+static unsigned __int128 covgrp_dyn_fixed_per_(const covgrp_dyn_state_t&state)
+{
+      if (state.array_size == ~(uint64_t)0) return state.total;
+      if ((unsigned __int128)state.array_size >= state.total) return 1;
+      return state.total / state.array_size;
+}
+
+	// The bin holding occurrence ORDINAL.
+static uint64_t covgrp_dyn_fixed_bin_(const covgrp_dyn_state_t&state,
+				      unsigned __int128 ordinal)
+{
+      unsigned __int128 bin = ordinal / covgrp_dyn_fixed_per_(state);
+      unsigned __int128 last = covgrp_dyn_fixed_bins_(state) - 1;
+      return (uint64_t)(bin < last ? bin : last);
+}
+
+	// The occurrences [FIRST, LAST] of bin BIN.
+static void covgrp_dyn_fixed_span_(const covgrp_dyn_state_t&state, uint64_t bin,
+				   unsigned __int128&first, unsigned __int128&last)
+{
+      first = (unsigned __int128)bin * covgrp_dyn_fixed_per_(state);
+      last = bin + 1 == covgrp_dyn_fixed_bins_(state)
+	    ? state.total - 1 : first + covgrp_dyn_fixed_per_(state) - 1;
+}
+
 /* The ignore_bins and illegal_bins values of coverpoint CP, static or
  * constructor-dependent, which are no bins of its arrays (19.5.5). */
 static std::vector<std::pair<uint64_t,uint64_t>> covgrp_dyn_carve_set_(
@@ -9072,6 +9246,208 @@ static std::vector<std::pair<uint64_t,uint64_t>> covgrp_dyn_carve_set_(
       return carved;
 }
 
+static uint64_t covgrp_wc_fullmask_(unsigned width)
+{
+      return width >= 64 ? UINT64_MAX : (UINT64_C(1) << width) - 1;
+}
+
+/* Find the smallest pattern-matching value >= bound (want_min) or the
+ * largest <= bound. The digit DP is linear in the coverpoint width. */
+static bool covgrp_wc_extreme_(uint64_t value, uint64_t mask, unsigned width,
+			       uint64_t bound, bool want_min, uint64_t&out)
+{
+      std::function<bool(int,bool,uint64_t&)> visit =
+	[&](int bit, bool tight, uint64_t&res) -> bool {
+	      if (bit < 0) { res = 0; return true; }
+	      unsigned want = (unsigned)((bound >> bit) & 1);
+	      unsigned first = (mask & (UINT64_C(1) << bit))
+		    ? (unsigned)((value >> bit) & 1) : 0;
+	      unsigned last = (mask & (UINT64_C(1) << bit)) ? first : 1;
+	      if (want_min) {
+		    for (unsigned digit = first; digit <= last; digit += 1) {
+			  if (tight && digit < want) continue;
+			  uint64_t sub = 0;
+			  if (!visit(bit - 1, tight && digit == want, sub))
+				continue;
+			  res = sub | ((uint64_t)digit << bit);
+			  return true;
+		    }
+	      } else {
+		    for (int digit = (int)last; digit >= (int)first; digit -= 1) {
+			  if (tight && (unsigned)digit > want) continue;
+			  uint64_t sub = 0;
+			  if (!visit(bit - 1, tight && (unsigned)digit == want, sub))
+				continue;
+			  res = sub | ((uint64_t)digit << bit);
+			  return true;
+		    }
+	      }
+	      return false;
+	};
+      return visit((int)width - 1, true, out);
+}
+
+/* Compress the free bits of a wildcard match to its occurrence rank. */
+static uint64_t covgrp_wc_rank_(uint64_t value, uint64_t mask, unsigned width)
+{
+      uint64_t rank = 0;
+      unsigned pos = 0;
+      for (unsigned bit = 0; bit < width; bit += 1) {
+	    if (mask & (UINT64_C(1) << bit)) continue;
+	    if (value & (UINT64_C(1) << bit)) rank |= UINT64_C(1) << pos;
+	    pos += 1;
+      }
+      return rank;
+}
+
+static void covgrp_wc_merge_rank_spans_(
+      std::vector<std::pair<uint64_t,uint64_t>>&spans)
+{
+      std::sort(spans.begin(), spans.end());
+      std::vector<std::pair<uint64_t,uint64_t>> merged;
+      for (const auto&span : spans) {
+	    if (!merged.empty()
+		&& (merged.back().second == UINT64_MAX
+		    || span.first <= merged.back().second + 1)) {
+		  if (span.second > merged.back().second)
+			merged.back().second = span.second;
+	    } else {
+		  merged.push_back(span);
+	    }
+      }
+      spans.swap(merged);
+}
+
+/* Project numeric ranges through one wildcard cube to occurrence-rank spans. */
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_wc_rank_spans_(
+      uint64_t value, uint64_t mask, unsigned width,
+      const std::vector<std::pair<uint64_t,uint64_t>>&ranges)
+{
+      const uint64_t full = covgrp_wc_fullmask_(width);
+      std::vector<std::pair<uint64_t,uint64_t>> spans;
+      for (const auto&range : ranges) {
+	    if (range.first > full) continue;
+	    uint64_t lo = range.first;
+	    uint64_t hi = range.second > full ? full : range.second;
+	    if (hi < lo) continue;
+	    uint64_t first = 0, last = 0;
+	    if (!covgrp_wc_extreme_(value, mask, width, lo, true, first)
+		|| !covgrp_wc_extreme_(value, mask, width, hi, false, last)
+		|| first > last)
+		  continue;
+	    spans.push_back(std::make_pair(
+		  covgrp_wc_rank_(first, mask, width),
+		  covgrp_wc_rank_(last, mask, width)));
+      }
+      covgrp_wc_merge_rank_spans_(spans);
+      return spans;
+}
+
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_subtract_ranges_(
+      const std::vector<std::pair<uint64_t,uint64_t>>&ranges,
+      const std::vector<std::pair<uint64_t,uint64_t>>&cuts)
+{
+      std::vector<std::pair<uint64_t,uint64_t>> kept = ranges;
+      for (const auto&cut : cuts) {
+	    std::vector<std::pair<uint64_t,uint64_t>> remaining;
+	    for (const auto&range : kept) {
+		  if (cut.second < range.first || cut.first > range.second) {
+			remaining.push_back(range);
+			continue;
+		  }
+		  if (cut.first > range.first)
+			remaining.push_back(std::make_pair(
+				    range.first, cut.first - 1));
+		  if (cut.second < range.second)
+			remaining.push_back(std::make_pair(
+				    cut.second + 1, range.second));
+	    }
+	    kept.swap(remaining);
+	    if (kept.empty()) break;
+      }
+      return kept;
+}
+
+/* The logical bin indexes of a fixed wildcard family whose surviving values
+ * intersect SELECT_RANGES. Carved values are removed first, so a selector
+ * over a partly carved bin does not select a removed value. */
+static std::vector<std::pair<uint64_t,uint64_t>> covgrp_wc_bin_intervals_(
+      const covgrp_dyn_state_t&state,
+      const std::vector<std::pair<uint64_t,uint64_t>>&select_ranges)
+{
+      std::vector<std::pair<uint64_t,uint64_t>> out;
+      if (!state.valid || !state.meta || state.wildcard.empty()) return out;
+      std::vector<std::pair<uint64_t,uint64_t>> ranges = select_ranges;
+      if (!state.carved_values.empty())
+	    ranges = covgrp_subtract_ranges_(ranges, state.carved_values);
+      if (ranges.empty()) return out;
+      typedef unsigned __int128 u128;
+      const uint64_t requested = state.array_size;
+      const u128 total = state.total;
+      const u128 nbins = requested == ~(uint64_t)0 ? 1
+	    : ((u128)requested < total ? (u128)requested : total);
+      if (nbins == 0) return out;
+      u128 q = requested == 0 ? 1 : total / requested;
+      if (q == 0) q = 1;
+      const u128 before_last = requested == ~(uint64_t)0 ? 0
+	    : q * (requested - 1);
+      auto bin_for = [&](u128 ordinal) -> uint64_t {
+	    if (requested == ~(uint64_t)0) return 0;
+	    if (requested == 0) return (uint64_t)ordinal;
+	    return ordinal < before_last ? (uint64_t)(ordinal / q)
+		  : requested - 1;
+      };
+      const unsigned width = state.meta->value_width;
+      for (const auto&seg : state.wildcard) {
+	    auto ranks = covgrp_wc_rank_spans_(seg.value, seg.mask, width, ranges);
+	    for (const auto&span : ranks) {
+		  u128 first = seg.prefix + (u128)span.first;
+		  u128 last = seg.prefix + (u128)span.second;
+		  if (first >= total) continue;
+		  if (last >= total) last = total - 1;
+		  uint64_t lo = bin_for(first);
+		  uint64_t hi = bin_for(last);
+		  if (hi >= (uint64_t)nbins) hi = (uint64_t)nbins - 1;
+		  if (lo <= hi) out.push_back(std::make_pair(lo, hi));
+	    }
+      }
+      std::sort(out.begin(), out.end());
+      std::vector<std::pair<uint64_t,uint64_t>> merged;
+      for (const auto&span : out) {
+	    if (!merged.empty()
+		&& (merged.back().second == UINT64_MAX
+		    || span.first <= merged.back().second + 1)) {
+		  if (span.second > merged.back().second)
+			merged.back().second = span.second;
+	    } else {
+		  merged.push_back(span);
+	    }
+      }
+      if (state.carved) {
+	    std::vector<std::pair<uint64_t,uint64_t>> live;
+	    for (const auto&span : merged) {
+		  for (const auto&keep : state.live) {
+			uint64_t lo = std::max(span.first, keep.first);
+			uint64_t hi = std::min(span.second, keep.second);
+			if (lo <= hi) live.push_back(std::make_pair(lo, hi));
+		  }
+	    }
+	    std::sort(live.begin(), live.end());
+	    merged.clear();
+	    for (const auto&span : live) {
+		  if (!merged.empty()
+		      && (merged.back().second == UINT64_MAX
+			  || span.first <= merged.back().second + 1)) {
+			if (span.second > merged.back().second)
+			      merged.back().second = span.second;
+		  } else {
+			merged.push_back(span);
+		  }
+	    }
+      }
+      return merged;
+}
+
 /* The bins of a fixed-size array (or a single bin, size ~0) that CARVED
  * leaves with a value. Values were distributed in order before carving,
  * so map the carved values to occurrence ordinals, then mark each bin
@@ -9082,23 +9458,47 @@ static void covgrp_dyn_fixed_carve_(covgrp_dyn_state_t&state,
 {
       typedef unsigned __int128 u128;
       const u128 total = state.total;
-      const uint64_t requested = state.array_size;
-      const u128 nbins = requested == ~(uint64_t)0 ? 1
-	    : ((u128)requested < total ? (u128)requested : total);
-      const u128 per = requested == ~(uint64_t)0 ? total
-	    : ((u128)requested >= total ? 1 : total / requested);
+      const u128 nbins = covgrp_dyn_fixed_bins_(state);
+      const u128 per = covgrp_dyn_fixed_per_(state);
 
-      std::vector<std::pair<u128,u128>> dead;
-      u128 ordinal = 0;
-      for (const auto&range : state.ranges) {
-	    for (const auto&cut : carved) {
-		  uint64_t lo = std::max(range.first, cut.first);
-		  uint64_t hi = std::min(range.second, cut.second);
-		  if (lo <= hi)
-			dead.push_back(std::make_pair(ordinal + (lo - range.first),
-						      ordinal + (hi - range.first)));
+      if (!carved.empty()) {
+	    state.carved_values = carved;
+	    std::sort(state.carved_values.begin(), state.carved_values.end());
+	    std::vector<std::pair<uint64_t,uint64_t>> merged_cuts;
+	    for (const auto&cut : state.carved_values) {
+		  if (merged_cuts.empty()
+		      || (merged_cuts.back().second != UINT64_MAX
+			  && cut.first > merged_cuts.back().second + 1))
+			merged_cuts.push_back(cut);
+		  else if (cut.second > merged_cuts.back().second)
+			merged_cuts.back().second = cut.second;
 	    }
-	    ordinal += (u128)range.second - range.first + 1;
+	    state.carved_values.swap(merged_cuts);
+      }
+      std::vector<std::pair<u128,u128>> dead;
+      if (!state.wildcard.empty()) {
+	    const unsigned width = state.meta->value_width;
+	    for (const auto&seg : state.wildcard) {
+		  auto ranks = covgrp_wc_rank_spans_(seg.value, seg.mask, width,
+						    carved);
+		  for (const auto&span : ranks)
+			dead.push_back(std::make_pair(
+				    seg.prefix + (u128)span.first,
+				    seg.prefix + (u128)span.second));
+	    }
+      } else {
+	    u128 ordinal = 0;
+	    for (const auto&range : state.ranges) {
+		  for (const auto&cut : carved) {
+			uint64_t lo = std::max(range.first, cut.first);
+			uint64_t hi = std::min(range.second, cut.second);
+			if (lo <= hi)
+			      dead.push_back(std::make_pair(
+					  ordinal + (lo - range.first),
+					  ordinal + (hi - range.first)));
+		  }
+		  ordinal += (u128)range.second - range.first + 1;
+	    }
       }
       if (dead.empty()) return;
       std::sort(dead.begin(), dead.end());
@@ -9137,6 +9537,67 @@ static void covgrp_dyn_fixed_carve_(covgrp_dyn_state_t&state,
 						(uint64_t)(nbins - 1)));
 }
 
+/* A distribute-first fixed-size array with a `with` filter distributes its
+ * unfiltered candidate sequence, then rejects unkept values. Bins that keep
+ * no value are no bins (IEEE 1800-2017/2023 19.5.1, 19.5.1.1 and 19.5.5), so
+ * collapse the kept ordinal spans onto the raw bin indexes they occupy. */
+static void covgrp_dyn_fixed_keep_(covgrp_dyn_state_t&state)
+{
+      typedef unsigned __int128 u128;
+      const u128 total = state.total;
+      const uint64_t requested = state.array_size;
+      state.carved = true;
+      state.live.clear();
+      if (requested == 0 || total == 0 || state.keep.empty()) return;
+      if (requested == ~(uint64_t)0) {
+            state.live.push_back(std::make_pair(UINT64_C(0), UINT64_C(0)));
+            return;
+      }
+      std::vector<std::pair<u128,u128>> ordinals;
+      u128 base = 0;
+      for (const auto&raw_range : state.ranges) {
+            for (const auto&keep_range : state.keep) {
+                  uint64_t lo = std::max(raw_range.first, keep_range.first);
+                  uint64_t hi = std::min(raw_range.second, keep_range.second);
+                  if (lo <= hi)
+                        ordinals.push_back(std::make_pair(
+                              base + (lo - raw_range.first),
+                              base + (hi - raw_range.first)));
+            }
+            base += (u128)raw_range.second - raw_range.first + 1;
+      }
+      if (ordinals.empty()) return;
+      std::sort(ordinals.begin(), ordinals.end());
+      std::vector<std::pair<u128,u128>> merged_ord;
+      for (const auto&span : ordinals) {
+            if (!merged_ord.empty()
+                && span.first <= merged_ord.back().second + 1) {
+                  if (span.second > merged_ord.back().second)
+                        merged_ord.back().second = span.second;
+            } else {
+                  merged_ord.push_back(span);
+            }
+      }
+      u128 per = total / requested;
+      if (per == 0) per = 1;
+      u128 before_last = per * (requested - 1);
+      auto raw_bin = [&](u128 ordinal) -> uint64_t {
+            return ordinal < before_last
+                  ? (uint64_t)(ordinal / per) : requested - 1;
+      };
+      std::vector<std::pair<uint64_t,uint64_t>> spans;
+      for (const auto&span : merged_ord) {
+            uint64_t lo = raw_bin(span.first);
+            uint64_t hi = raw_bin(span.second);
+            if (!spans.empty() && lo <= spans.back().second + 1) {
+                  if (hi > spans.back().second) spans.back().second = hi;
+            } else {
+                  spans.push_back(std::make_pair(lo, hi));
+            }
+      }
+      state.live.swap(spans);
+}
+
 static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
       const class_type*defn, vvp_cobject*cobj)
 {
@@ -9148,6 +9609,13 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	bool deferred = false;
       for (size_t ri = 0; ri < defn->covgrp_dyn_bin_count(); ri += 1) {
 	    const class_type::cov_dyn_bin_t&rec = defn->covgrp_dyn_bin(ri);
+	    if (rec.kind & class_type::COV_DYN_FILTER) {
+		  covgrp_dyn_state_t&filtered = out[rec.family];
+		  filtered.filter_ir = rec.lo_ir;
+		  filtered.filter_distribute_first =
+			(rec.kind & class_type::COV_DYN_KEEP) != 0;
+		  continue;
+	    }
 	    if ((rec.kind & 7) == 4) {
 		  covgrp_dyn_trans_state_t&ts = trans_out[rec.family];
 		  if (!ts.meta) ts.meta = &rec;
@@ -9257,6 +9725,45 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	  }
 	    }
 	    if (!state.valid) continue;
+	    if (rec.kind & 8u) {
+		  bool ok = rec.value_width > 0 && rec.value_width <= 64
+			&& (rec.kind & 7) == 0 && rec.array_size != 0
+			&& !(rec.kind & (class_type::COV_DYN_KEEP
+					    | class_type::COV_DYN_FILTER
+					    | class_type::COV_DYN_AUTO_BINS));
+		  uint64_t val = 0, mask = 0;
+		  unsigned vw = 0, mw = 0;
+		  bool vs = false, ms = false;
+		  if (ok) {
+			ok = defn->covgrp_eval_ir(cobj, rec.lo_ir, val, vw, vs)
+			      && defn->covgrp_eval_ir(cobj, rec.hi_ir, mask, mw, ms)
+			      && vw == rec.value_width && mw == rec.value_width;
+		  }
+		  if (ok) {
+			uint64_t full = covgrp_wc_fullmask_(rec.value_width);
+			ok = (mask & ~full) == 0 && (val & ~mask & full) == 0;
+			if (ok) {
+			      val &= full;
+			      covgrp_dyn_state_t::wildcard_seg_t seg;
+			      seg.value = val;
+			      seg.mask = mask;
+			      unsigned free_bits = rec.value_width
+				    - (unsigned)__builtin_popcountll(mask);
+			      seg.count = (unsigned __int128)1 << free_bits;
+			      seg.prefix = state.total;
+			      state.total += seg.count;
+			      state.wildcard.push_back(seg);
+			}
+		  }
+		  if (!ok) {
+			state.valid = false;
+			if (cobj->cov_dyn_warn_once(rec.family))
+			      std::cerr << "WARNING: covergroup bin '" << rec.name
+					<< "' has invalid wildcard metadata; the family is disabled."
+					<< std::endl;
+		  }
+		  continue;
+	    }
 	    if (state.is_auto_bins && rec.value_width > 64) {
 		  state.is_wide_auto_bins = rec.value_width <= 4096
 			&& !rec.value_signed;
@@ -9672,6 +10179,74 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	    found->second.has_keep = true;
 	    if (entry.second.valid) found->second.keep = entry.second.ranges;
       }
+	// Evaluate a run-time `with` filter over the resolved constructor
+	// range sequence. Filter-first families publish only retained
+	// occurrences; distribute-first families keep the original sequence
+	// and a keep set (19.5.1.1).
+      for (auto&entry : out) {
+	    covgrp_dyn_state_t&state = entry.second;
+	    if (!state.valid || !state.meta || state.filter_ir.empty())
+		  continue;
+	    if (state.filter_ir.find("pp:") != std::string::npos) {
+		  int pprop = defn->covgrp_parent_prop();
+		  vvp_object_t parent_obj;
+		  if (pprop >= 0)
+			cobj->get_object((size_t)pprop, parent_obj, 0);
+		  if (pprop < 0 || !parent_obj.peek<vvp_cobject>()) {
+			deferred = true;
+			continue;
+		  }
+	    }
+	    if (state.total == 0) {
+		  state.filter_ir.clear();
+		  continue;
+	    }
+	    if (state.total > 1000000) {
+		  if (cobj->cov_dyn_warn_once(entry.first))
+			std::cerr << "sorry: covergroup bin '" << state.meta->name
+				  << "' 'with' filter exceeds the 1000000-value "
+				     "construction-time enumeration limit; the bin is dropped."
+				  << std::endl;
+		  state.valid = false;
+		  state.filter_ir.clear();
+		  continue;
+	    }
+	    std::vector<std::pair<uint64_t,uint64_t>> retained;
+	    unsigned __int128 retained_total = 0;
+	    bool open = false;
+	    uint64_t open_lo = 0, open_hi = 0;
+	    for (const auto&range : state.ranges) {
+		  uint64_t value = range.first;
+		  while (true) {
+			uint64_t passed = 0;
+			bool keep = defn->covgrp_eval_ir_item(cobj,
+			      state.filter_ir, value, state.meta->value_width,
+			      state.meta->value_signed, passed) && passed != 0;
+			if (keep) {
+			      if (open && open_hi != UINT64_MAX
+				  && value == open_hi + 1) {
+				    open_hi = value;
+			      } else {
+				    if (open) retained.push_back(
+					  std::make_pair(open_lo, open_hi));
+				    open = true; open_lo = open_hi = value;
+			      }
+			      retained_total += 1;
+			}
+			if (value == range.second) break;
+			value += 1;
+		  }
+	    }
+	    if (open) retained.push_back(std::make_pair(open_lo, open_hi));
+	    if (state.filter_distribute_first) {
+		  state.has_keep = true;
+		  state.keep = retained;
+	    } else {
+		  state.ranges = retained;
+		  state.total = retained_total;
+	    }
+	    state.filter_ir.clear();
+      }
 	// Integral open bin arrays are value-keyed (19.5.1): overlapping ranges
 	// and duplicate set elements create one logical bin for that resolved
 	// value. Fixed [N] arrays deliberately retain occurrence order for their
@@ -9724,8 +10299,26 @@ static const std::map<unsigned,covgrp_dyn_state_t>& covgrp_dyn_states_(
 	    if (!state.valid || !state.meta || state.meta->array_size == 0
 		|| state.is_auto_bins || (state.meta->kind & 7) != 0
 		|| state.total == 0) continue;
-	    covgrp_dyn_fixed_carve_(state, covgrp_dyn_carve_set_(defn, out,
-							       state.meta->cp_idx));
+	    auto carved = covgrp_dyn_carve_set_(defn, out, state.meta->cp_idx);
+	    if (state.has_keep) {
+		  for (const auto&cut : carved) {
+			std::vector<std::pair<uint64_t,uint64_t>> kept;
+			for (const auto&range : state.keep) {
+			      if (cut.second < range.first || cut.first > range.second) {
+				    kept.push_back(range);
+				    continue;
+			      }
+			      if (cut.first > range.first)
+				    kept.push_back(std::make_pair(range.first, cut.first - 1));
+			      if (cut.second < range.second)
+				    kept.push_back(std::make_pair(cut.second + 1, range.second));
+			}
+			state.keep.swap(kept);
+		  }
+		  covgrp_dyn_fixed_keep_(state);
+	    } else {
+		  covgrp_dyn_fixed_carve_(state, carved);
+	    }
       }
 
 	// Constructor-dependent auto bins partition the complete source domain
@@ -9949,15 +10542,36 @@ static bool covgrp_dyn_match_(const covgrp_dyn_state_t&state, uint64_t value,
 		  }
 	    if (!kept) return false;
       }
+      if (!state.wildcard.empty()) {
+	    const unsigned width = state.meta->value_width;
+	    const uint64_t full = covgrp_wc_fullmask_(width);
+	    const uint64_t raw = value & full;
+	    std::set<uint64_t> matched;
+	    for (const auto&seg : state.wildcard) {
+		  if ((raw & seg.mask) != seg.value) continue;
+		  unsigned __int128 ordinal = seg.prefix
+			+ covgrp_wc_rank_(raw, seg.mask, width);
+		  uint64_t idx = 0;
+		  if (requested == ~(uint64_t)0) {
+			idx = 0;
+		  } else if (requested == 0) {
+			idx = (uint64_t)ordinal;
+		  } else {
+			unsigned __int128 q = state.total / requested;
+			if (q == 0) q = 1;
+			unsigned __int128 before_last = q * (requested - 1);
+			idx = ordinal < before_last ? (uint64_t)(ordinal / q)
+			      : requested - 1;
+		  }
+		  matched.insert(idx);
+		  if (requested == ~(uint64_t)0) break;
+	    }
+	    bin_indexes.assign(matched.begin(), matched.end());
+	    return !bin_indexes.empty();
+      }
 
       auto logical_index = [&](unsigned __int128 ordinal) -> uint64_t {
-	    if (requested == ~(uint64_t)0) return 0;
-	    unsigned __int128 q = state.total / requested;
-	    if (q == 0) q = 1;
-	    unsigned __int128 before_last = q * (requested - 1);
-	    unsigned __int128 idx = ordinal < before_last
-		  ? ordinal / q : requested - 1;
-	    return (uint64_t)idx;
+	    return covgrp_dyn_fixed_bin_(state, ordinal);
       };
 
       std::set<uint64_t> matched;
@@ -10126,6 +10740,18 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 	 const std::vector<std::pair<uint64_t,uint64_t>>&select_ranges)
 {
 	      if (!state.valid || !state.meta) return false;
+	      if (!state.wildcard.empty()) {
+		    auto intervals = covgrp_wc_bin_intervals_(state, select_ranges);
+		    for (const auto&span : intervals)
+			  if (logical >= span.first && logical <= span.second)
+				return true;
+		    return false;
+	      }
+	      std::vector<std::pair<uint64_t,uint64_t>> effective = select_ranges;
+	      if (!state.carved_values.empty())
+		    effective = covgrp_subtract_ranges_(effective,
+						state.carved_values);
+	      if (effective.empty()) return false;
 	      if (state.is_auto_bins) {
 		    if (logical >= state.auto_bins.size()) return false;
 		    const auto&bin = state.auto_bins[logical];
@@ -10138,7 +10764,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 				    if (value[0] > scalar) return 1;
 				    return 0;
 			  };
-			  for (const auto&range : select_ranges)
+			  for (const auto&range : effective)
 				if (compare_scalar(bin.wide_low, range.second) <= 0
 				    && compare_scalar(bin.wide_high, range.first) >= 0)
 				      return true;
@@ -10146,7 +10772,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		    }
 		    for (const auto&range : state.auto_bins[logical].values)
 			  if (covgrp_cross_ranges_overlap_(range.first, range.second,
-						 select_ranges)) return true;
+						 effective)) return true;
 		    return false;
 	      }
 	      uint64_t requested = state.array_size;
@@ -10154,28 +10780,19 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		// can therefore be any resolved 64-bit value, not a dense ordinal less
 		// than the number of bins (for example bins each[] = {[100:101]}).
 	      if (requested == 0)
-		    return covgrp_cross_ranges_overlap_(logical, logical, select_ranges);
+		    return covgrp_cross_ranges_overlap_(logical, logical, effective);
 		// Bin indexes keep their places when carving removes bins.
-	      unsigned __int128 count = requested == ~(uint64_t)0 ? 1
-		    : ((unsigned __int128)requested < state.total
-		       ? (unsigned __int128)requested : state.total);
-	      if ((unsigned __int128)logical >= count) return false;
+	      if ((unsigned __int128)logical >= covgrp_dyn_fixed_bins_(state))
+		    return false;
 	      if (requested == ~(uint64_t)0) {
 		    for (auto&range : state.ranges)
 			  if (covgrp_cross_ranges_overlap_(range.first, range.second,
-						 select_ranges)) return true;
+						 effective)) return true;
 		    return false;
 	      }
 
 	      unsigned __int128 first = 0, last = 0;
-      if ((unsigned __int128)requested >= state.total) {
-	    first = last = logical;
-      } else {
-	    unsigned __int128 per_bin = state.total / requested;
-	    first = (unsigned __int128)logical * per_bin;
-	    last = logical + 1 == requested
-		  ? state.total - 1 : first + per_bin - 1;
-      }
+      covgrp_dyn_fixed_span_(state, logical, first, last);
       unsigned __int128 ordinal = 0;
       for (auto&range : state.ranges) {
 	    unsigned __int128 length = (unsigned __int128)range.second
@@ -10187,7 +10804,7 @@ static bool covgrp_cross_dyn_member_overlap_(const covgrp_dyn_state_t&state,
 		  uint64_t value_first = range.first + (uint64_t)(part_first - ordinal);
 		  uint64_t value_last = range.first + (uint64_t)(part_last - ordinal);
 		  if (covgrp_cross_ranges_overlap_(value_first, value_last,
-						 select_ranges)) return true;
+						 effective)) return true;
 	    }
 	    if (range_last >= last) break;
 	    ordinal += length;
@@ -10254,24 +10871,90 @@ static uint64_t covgrp_cross_choice_value_count_(
 		  return count > limit ? limit + 1 : (uint64_t)count;
 	    }
 	    uint64_t requested = state.array_size;
-	    unsigned __int128 count = 0;
-	    if (requested == 0) {
-		  count = 1;
-	    } else if (requested == ~(uint64_t)0) {
-		  count = state.total;
-	    } else {
-		  if (choice.logical_idx >= requested) return 0;
-		  unsigned __int128 per_bin = state.total / requested;
-		  if (per_bin == 0) per_bin = 1;
-		  unsigned __int128 before_last = per_bin * (requested - 1);
-		  unsigned __int128 begin = choice.logical_idx < requested - 1
-			? (unsigned __int128)choice.logical_idx * per_bin
-			: before_last;
-		  unsigned __int128 end = choice.logical_idx < requested - 1
-			? std::min(state.total, begin + per_bin) : state.total;
-		  count = end > begin ? end - begin : 0;
+	    if (!state.wildcard.empty()) {
+		  unsigned __int128 count = 0;
+		  if (requested == 0) {
+			count = 1;
+		  } else if (requested == ~(uint64_t)0) {
+			count = state.total;
+		  } else {
+			if (choice.logical_idx >= requested) return 0;
+			unsigned __int128 per_bin = state.total / requested;
+			if (per_bin == 0) per_bin = 1;
+			unsigned __int128 before_last = per_bin * (requested - 1);
+			unsigned __int128 begin = choice.logical_idx < requested - 1
+			      ? (unsigned __int128)choice.logical_idx * per_bin
+			      : before_last;
+			unsigned __int128 end = choice.logical_idx < requested - 1
+			      ? std::min(state.total, begin + per_bin) : state.total;
+			count = end > begin ? end - begin : 0;
+		  }
+		  return count > limit ? limit + 1 : (uint64_t)count;
 	    }
-	    return count > limit ? limit + 1 : (uint64_t)count;
+	    auto eligible = [&](uint64_t lo, uint64_t hi) {
+		  std::vector<std::pair<uint64_t,uint64_t>> pieces(1,
+			std::make_pair(lo, hi));
+		  if (!state.carved_values.empty())
+			pieces = covgrp_subtract_ranges_(pieces, state.carved_values);
+		  if (!state.has_keep) return pieces;
+		  std::vector<std::pair<uint64_t,uint64_t>> kept;
+		  for (const auto&piece : pieces)
+			for (const auto&keep : state.keep) {
+			      uint64_t kl = std::max(piece.first, keep.first);
+			      uint64_t kh = std::min(piece.second, keep.second);
+			      if (kl <= kh) kept.push_back(std::make_pair(kl, kh));
+			}
+		  return kept;
+	    };
+	    if (requested == 0) {
+		  bool found = false;
+		  for (const auto&range : state.ranges)
+			if (choice.logical_idx >= range.first
+			    && choice.logical_idx <= range.second) {
+			      found = true;
+			      break;
+			}
+		  if (!found) return 0;
+		  return eligible(choice.logical_idx, choice.logical_idx).empty()
+			? 0 : 1;
+	    }
+	    unsigned __int128 first = 0, last = 0;
+	    if (requested == ~(uint64_t)0) {
+		  if (choice.logical_idx != 0) return 0;
+		  first = 0;
+		  last = state.total - 1;
+	    } else {
+		  if ((unsigned __int128)choice.logical_idx
+			>= covgrp_dyn_fixed_bins_(state))
+			return 0;
+		  covgrp_dyn_fixed_span_(state, choice.logical_idx, first, last);
+	    }
+	    std::set<uint64_t> distinct;
+	    unsigned __int128 base = 0;
+	    for (const auto&range : state.ranges) {
+		  unsigned __int128 length = (unsigned __int128)range.second
+			- range.first + 1;
+		  unsigned __int128 range_last = base + length - 1;
+		  if (range_last >= first && base <= last) {
+			unsigned __int128 ov_first = std::max(first, base);
+			unsigned __int128 ov_last = std::min(last, range_last);
+			uint64_t vlo = range.first + (uint64_t)(ov_first - base);
+			uint64_t vhi = range.first + (uint64_t)(ov_last - base);
+			for (const auto&piece : eligible(vlo, vhi)) {
+			      if ((unsigned __int128)piece.second - piece.first
+				  >= limit + 1)
+				return limit + 1;
+			      for (uint64_t value = piece.first; ; value += 1) {
+				    distinct.insert(value);
+				    if (distinct.size() > limit) return limit + 1;
+				    if (value == piece.second) break;
+			      }
+			}
+		  }
+		  if (range_last >= last) break;
+		  base += length;
+	    }
+	    return (uint64_t)distinct.size();
       }
       if (choice.kind != 0 || choice.records.empty()
 	  || value_width == 0 || value_width > 64) return limit + 1;
@@ -10499,15 +11182,55 @@ struct covgrp_cross_sparse_route_t {
       bool is_auto = false;
 };
 
+typedef std::vector<std::pair<unsigned,uint64_t>>
+      covgrp_cross_sparse_key_t;
+
+/* A CrossQueueType selection (op Q) of the tuple KEY, as the dense
+ * covgrp_cross_eval_select_ decides it; false without a KEY. */
+static bool covgrp_cross_sparse_q_(const covgrp_cross_sparse_bin_t&bin,
+	 const covgrp_cross_select_op_t&op, const covgrp_cross_state_t&view,
+	 const covgrp_cross_sparse_key_t*key,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+{
+      if (!key) return false;
+      auto set = bin.sets.find(op.prop);
+      if (set == bin.sets.end()) return false;
+      auto count = set->second.find(*key);
+      uint64_t found = count == set->second.end() ? 0 : count->second;
+      if (!op.matches_all) return found >= op.required;
+      if (found == 0 || op.value_widths.size() != view.dimensions.size())
+	    return false;
+      uint64_t expected = 1;
+      for (unsigned dim = 0; dim < view.dimensions.size(); dim += 1) {
+	    uint64_t values = covgrp_cross_choice_value_count_(
+		  view.dimensions[dim][0], dyn_states, op.value_widths[dim], 65536);
+	    if (values == 0 || values > 65536 || expected > 65536 / values)
+		  return false;
+	    expected *= values;
+      }
+      return found == expected;
+}
+
 static covgrp_cross_sparse_route_t covgrp_cross_sparse_route_(
 	 const covgrp_cross_state_t&state, const covgrp_cross_state_t&view,
-	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 const covgrp_cross_sparse_key_t*key)
 {
       static const covgrp_cross_set_values_t no_sets;
       const std::vector<unsigned> tuple(view.dimensions.size(), 0);
       covgrp_cross_sparse_route_t route;
       for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins) {
-	    if (!covgrp_cross_eval_select_(bin.select, view, tuple,
+	    const std::vector<covgrp_cross_select_op_t>*select = &bin.select;
+	    std::vector<covgrp_cross_select_op_t> decided;
+	    if (!bin.sets.empty()) {
+		  decided = bin.select;
+		  for (covgrp_cross_select_op_t&op : decided)
+			if (op.op == 'Q')
+			      op.op = covgrp_cross_sparse_q_(bin, op, view, key,
+							     dyn_states) ? 'T' : 'F';
+		  select = &decided;
+	    }
+	    if (!covgrp_cross_eval_select_(*select, view, tuple,
 					  dyn_states, no_sets)) continue;
 	    if (bin.meta->kind == 2) route.illegal.insert(bin.meta->target);
 	    else if (bin.meta->kind == 1) route.ignored = true;
@@ -10517,6 +11240,270 @@ static covgrp_cross_sparse_route_t covgrp_cross_sparse_route_(
 	    && route.normal.empty()
 	    && (state.meta->retain_auto || state.sparse_bins.empty());
       return route;
+}
+
+struct covgrp_cross_sparse_class_t {
+      unsigned choice;
+      uint64_t rep;
+      long double weight;
+      covgrp_cross_sparse_class_t(unsigned c = 0, uint64_t r = 0,
+            long double w = 0) : choice(c), rep(r), weight(w) { }
+};
+
+typedef std::vector<class_type::cov_cross_region_span_t>
+      covgrp_cross_axis_t;
+
+static uint64_t covgrp_cross_identity_(const covgrp_cross_choice_t&choice,
+	 uint64_t identity,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+{
+      if (choice.kind == 1) {
+	    auto source = dyn_states.find(choice.source_id);
+	    if (source != dyn_states.end() && source->second.is_auto_bins
+		&& identity < source->second.type_bins.size())
+		  identity = source->second.type_bins[identity];
+      }
+      return identity;
+}
+
+static bool covgrp_cross_auto_bins_(const covgrp_cross_choice_t&choice,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states)
+{
+      if (choice.kind != 1) return false;
+      auto source = dyn_states.find(choice.source_id);
+      return source != dyn_states.end() && source->second.is_auto_bins;
+}
+
+static void covgrp_cross_choice_axis_(const covgrp_cross_choice_t&choice,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 covgrp_cross_axis_t&axis)
+{
+      if (choice.spans.empty()) {
+	    uint64_t id = covgrp_cross_identity_(choice, choice.logical_idx,
+						  dyn_states);
+	    axis.push_back({choice.term_idx, id, id});
+	    return;
+      }
+      if (covgrp_cross_auto_bins_(choice, dyn_states)) {
+	    for (const auto&span : choice.spans) {
+		  uint64_t id = span.first;
+		  while (true) {
+			uint64_t name = covgrp_cross_identity_(choice, id,
+							       dyn_states);
+			axis.push_back({choice.term_idx, name, name});
+			if (id == span.second) break;
+			id += 1;
+		  }
+	    }
+	    return;
+      }
+      for (const auto&span : choice.spans)
+	    axis.push_back({choice.term_idx, span.first, span.second});
+}
+
+static void covgrp_cross_class_axis_(
+	 const covgrp_cross_choice_t&choice,
+	 const covgrp_cross_sparse_class_t&cls,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 covgrp_cross_axis_t&axis)
+{
+      if (choice.spans.empty()) {
+	    uint64_t id = covgrp_cross_identity_(choice, cls.rep, dyn_states);
+	    axis.push_back({choice.term_idx, id, id});
+	    return;
+      }
+      if (covgrp_cross_auto_bins_(choice, dyn_states)) {
+	    long double count = cls.weight;
+	    uint64_t id = cls.rep;
+	    while (count > 0.0L) {
+		  uint64_t name = covgrp_cross_identity_(choice, id, dyn_states);
+		  axis.push_back({choice.term_idx, name, name});
+		  if (id == UINT64_MAX) break;
+		  id += 1;
+		  count -= 1.0L;
+	    }
+	    return;
+      }
+      long double hi_ld = (long double)cls.rep + cls.weight - 1.0L;
+      uint64_t hi = hi_ld >= (long double)UINT64_MAX
+	    ? UINT64_MAX : (uint64_t)hi_ld;
+      axis.push_back({choice.term_idx, cls.rep, hi});
+}
+
+/* Count and route a large sparse cross through exact set operations on
+ * an ordered decision DAG (#4255). This avoids the Cartesian walk over
+ * per-axis selector classes while keeping sampling on the same route
+ * predicate. */
+static void covgrp_cross_sparse_plan_dag_(covgrp_cross_state_t&state,
+	 const std::vector<std::vector<covgrp_cross_sparse_class_t>>&classes,
+	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
+	 std::set<unsigned>&active_named)
+{
+      typedef cov_cross_dag_t dag_t;
+      const unsigned ndims = state.dimensions.size();
+      dag_t dag(ndims);
+      std::vector<dag_t::axis_t> domains(ndims);
+      for (unsigned dim = 0; dim < ndims; dim += 1) {
+	    for (const covgrp_cross_sparse_class_t&cls : classes[dim]) {
+		  const covgrp_cross_choice_t&choice =
+			state.dimensions[dim][cls.choice];
+		  covgrp_cross_axis_t spans;
+		  covgrp_cross_class_axis_(choice, cls, dyn_states, spans);
+		  for (const auto&span : spans)
+			domains[dim].push_back(dag_t::span_t(span.term,
+						      span.lo, span.hi));
+	    }
+	    dag_t::normalize_axis_(domains[dim]);
+      }
+      const int universe = dag.make_product(domains);
+      long double automatic = 0.0L;
+
+      std::set<covgrp_cross_sparse_key_t> explicit_tuples;
+      for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins)
+	    for (const auto&set : bin.sets)
+		  for (const auto&entry : set.second)
+			explicit_tuples.insert(entry.first);
+      int explicit_bg = 0;
+      for (const covgrp_cross_sparse_key_t&key : explicit_tuples) {
+	    std::vector<dag_t::span_t> point(ndims);
+	    class_type::cov_cross_region_t region(ndims);
+	    covgrp_cross_state_t view;
+	    view.dimensions.resize(ndims);
+	    for (unsigned dim = 0; dim < ndims; dim += 1) {
+		  const covgrp_cross_choice_t&choice =
+			state.dimensions[dim][key[dim].first];
+		  uint64_t id = covgrp_cross_identity_(choice,
+						      key[dim].second, dyn_states);
+		  point[dim] = dag_t::span_t(choice.term_idx, id, id);
+		  region[dim].push_back({choice.term_idx, id, id});
+		  view.dimensions[dim].assign(1, choice);
+		  view.dimensions[dim][0].logical_idx = key[dim].second;
+	    }
+	    int pt = dag.make_point(point);
+	    explicit_bg = dag.uni(explicit_bg, pt);
+	    covgrp_cross_sparse_route_t route =
+		  covgrp_cross_sparse_route_(state, view, dyn_states, &key);
+	    if (route.illegal.empty() && !route.ignored)
+		  active_named.insert(route.normal.begin(), route.normal.end());
+	    if (route.is_auto) {
+		  automatic += 1.0L;
+		  covgrp_cross_state_t::auto_region_t ar;
+		  ar.region.swap(region);
+		  state.sparse_regions.push_back(ar);
+	    }
+      }
+
+      const int eligible = dag.diff(universe, explicit_bg);
+      auto selector_set = [&](const std::vector<covgrp_cross_select_op_t>&ops) -> int {
+	    std::vector<int> stack;
+	    for (const covgrp_cross_select_op_t&op : ops) {
+		  if (op.op == 'T') {
+			stack.push_back(eligible);
+		  } else if (op.op == 'F') {
+			stack.push_back(0);
+		  } else if (op.op == 'N') {
+			if (stack.empty()) return 0;
+			stack.back() = dag.diff(eligible, stack.back());
+		  } else if (op.op == 'A' || op.op == 'O') {
+			if (stack.size() < 2) return 0;
+			int right = stack.back(); stack.pop_back();
+			int left = stack.back(); stack.pop_back();
+			stack.push_back(op.op == 'A' ? dag.inter(left, right)
+					     : dag.uni(left, right));
+		  } else if (op.op == 'L' || op.op == 'K') {
+			if (op.dim >= ndims) { stack.push_back(0); continue; }
+			dag_t::axis_t selected;
+			std::vector<std::pair<uint64_t,uint64_t>> ranges;
+			if (op.op == 'K')
+			      ranges.push_back(std::make_pair(op.required,
+							    op.required));
+			else
+			      ranges = op.ranges;
+			for (const covgrp_cross_sparse_class_t&cls
+			       : classes[op.dim]) {
+			      const covgrp_cross_choice_t&choice =
+				    state.dimensions[op.dim][cls.choice];
+			      covgrp_cross_choice_t probe = choice;
+			      probe.logical_idx = cls.rep;
+			      bool match = op.op == 'K'
+				    ? covgrp_cross_choice_overlap_(probe,
+								  dyn_states, ranges)
+				    : probe.term_idx == op.term
+					  && covgrp_cross_choice_overlap_(probe,
+								  dyn_states, ranges);
+			      if (!match) continue;
+			      covgrp_cross_axis_t spans;
+			      covgrp_cross_class_axis_(choice, cls, dyn_states, spans);
+			      for (const auto&span : spans)
+				    selected.push_back(dag_t::span_t(span.term,
+								  span.lo, span.hi));
+			}
+			dag_t::normalize_axis_(selected);
+			if (selected.empty()) {
+			      stack.push_back(0);
+			} else {
+			      std::vector<dag_t::axis_t> axes = domains;
+			      axes[op.dim].swap(selected);
+			      int leaf = dag.make_product(axes);
+			      stack.push_back(dag.inter(leaf, eligible));
+			}
+		  } else if (op.op == 'Q') {
+			stack.push_back(0);
+		  } else {
+			return 0;
+		  }
+	    }
+	    return stack.size() == 1 ? stack.back() : 0;
+      };
+
+      int illegal = 0, ignored = 0, all_normal = 0;
+      std::vector<std::pair<unsigned,int>> normal_sets;
+      for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins) {
+	    int set = selector_set(bin.select);
+	    if (bin.meta->kind == 2) {
+		  illegal = dag.uni(illegal, set);
+	    } else if (bin.meta->kind == 1) {
+		  ignored = dag.uni(ignored, set);
+	    } else {
+		  normal_sets.push_back(std::make_pair(bin.meta->target, set));
+		  all_normal = dag.uni(all_normal, set);
+	    }
+      }
+      const int blocked = dag.uni(illegal, ignored);
+      for (const auto&entry : normal_sets) {
+	    if (dag.diff(entry.second, blocked))
+		  active_named.insert(entry.first);
+      }
+      int auto_bg = 0;
+      if (state.meta->retain_auto || state.sparse_bins.empty()) {
+	    const int claimed = dag.uni(blocked, all_normal);
+	    auto_bg = dag.diff(eligible, claimed);
+      }
+      automatic += dag.count(auto_bg);
+      if (auto_bg) {
+	    std::vector<class_type::cov_cross_region_span_t>
+		  prefix(ndims);
+	    std::function<void(int)> walk = [&](int id) {
+		  if (!id) return;
+		  if (id == 1) {
+			class_type::cov_cross_region_t region(ndims);
+			for (unsigned dim = 0; dim < ndims; dim += 1)
+			      region[dim].assign(1, prefix[dim]);
+			covgrp_cross_state_t::auto_region_t ar;
+			ar.region.swap(region);
+			state.sparse_regions.push_back(ar);
+			return;
+		  }
+		  const dag_t::node_t&node = dag.node(id);
+		  for (const auto&edge : node.edges) {
+			prefix[node.depth] = class_type::cov_cross_region_span_t(
+			      edge.term, edge.lo, edge.hi);
+			walk(edge.child);
+		  }
+	    };
+	    walk(auto_bg);
+      }
+      state.sparse_total = automatic;
 }
 
 /* Size the dimensions of a sparse cross and count its automatic bins
@@ -10530,22 +11517,12 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 {
       static const uint64_t work_limit = 16777216;
       const unsigned ndims = state.dimensions.size();
-      state.sparse_offset.assign(ndims, std::vector<uint64_t>());
-      state.sparse_size.assign(ndims, 0);
-      unsigned __int128 product = 1;
+      long double product = 1.0L;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
-	    unsigned __int128 size = 0;
-	    for (const covgrp_cross_choice_t&choice : state.dimensions[dim]) {
-		  state.sparse_offset[dim].push_back((uint64_t)size);
+	    long double size = 0.0L;
+	    for (const covgrp_cross_choice_t&choice : state.dimensions[dim])
 		  size += choice.spans.empty()
-			? 1 : covgrp_cross_span_count_(choice.spans);
-		  if (size > UINT64_MAX) break;
-	    }
-	    if (size > UINT64_MAX || (size && product > UINT64_MAX / size)) {
-		  failure = "cross has more than 2^64 logical bins";
-		  return;
-	    }
-	    state.sparse_size[dim] = (uint64_t)size;
+			? 1.0L : (long double)covgrp_cross_span_count_(choice.spans);
 	    product *= size;
       }
       for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins) {
@@ -10558,11 +11535,18 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			}
       }
       if (state.sparse_bins.empty()) {
-	    state.auto_total = (uint64_t)product;
+	    state.sparse_total = product;
+	    covgrp_cross_state_t::auto_region_t region;
+	    region.region.resize(ndims);
+	    for (unsigned dim = 0; dim < ndims; dim += 1)
+		  for (const covgrp_cross_choice_t&choice : state.dimensions[dim])
+			covgrp_cross_choice_axis_(choice, dyn_states,
+						  region.region[dim]);
+	    state.sparse_regions.push_back(region);
 	    return;
       }
 
-      struct class_t { unsigned choice; uint64_t rep; uint64_t weight; };
+      typedef covgrp_cross_sparse_class_t class_t;
       std::vector<std::vector<class_t>> classes(ndims);
       uint64_t work = 0;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
@@ -10583,27 +11567,101 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			    || op->term == choice.term_idx) referenced = true;
 		  if (!referenced) {
 			classes[dim].push_back({ci, choice.spans[0].first,
-			      (uint64_t)covgrp_cross_span_count_(choice.spans)});
+			      (long double)covgrp_cross_span_count_(choice.spans)});
 			continue;
 		  }
 		  auto found = dyn_states.find(choice.source_id);
-		  if (found != dyn_states.end() && found->second.array_size == 0
-		      && !found->second.is_auto_bins) {
-			  // Value-keyed: membership in every selector range is
-			  // constant between the ranges' endpoints.
+		  if (found != dyn_states.end() && !found->second.wildcard.empty()) {
+			  // Fixed wildcard family: project each selector range to bin
+			  // index intervals, then split the choice spans at those
+			  // boundaries. No walk over individual bin identities.
 			std::set<uint64_t> cuts;
 			for (const covgrp_cross_select_op_t*op : ops) {
+			      if (op->op != 'K' && op->term != choice.term_idx) continue;
+			      std::vector<std::pair<uint64_t,uint64_t>> ranges;
+			      if (op->op == 'K')
+				    ranges.push_back(std::make_pair(
+						  op->required, op->required));
+			      else
+				    ranges = op->ranges;
+			      auto intervals = covgrp_wc_bin_intervals_(found->second,
+									     ranges);
+			      for (const auto&span : intervals) {
+				    cuts.insert(span.first);
+				    if (span.second != UINT64_MAX)
+					  cuts.insert(span.second + 1);
+			      }
+			}
+			for (const auto&span : choice.spans) {
+			      uint64_t start = span.first;
+			      while (true) {
+				    auto cut = cuts.upper_bound(start);
+				    uint64_t end = cut != cuts.end()
+					  && *cut <= span.second ? *cut - 1 : span.second;
+				    classes[dim].push_back({ci, start,
+						  (long double)(end - start) + 1.0L});
+				    work += 1;
+				    if (work > work_limit) {
+					  failure = "cross selector evaluation exceeds 16777216 operations";
+					  return;
+				    }
+				    if (end == span.second) break;
+				    start = end + 1;
+			      }
+			}
+			continue;
+		  }
+		  bool by_value = found != dyn_states.end()
+			&& found->second.array_size == 0 && !found->second.is_auto_bins;
+		  bool by_index = found != dyn_states.end()
+			&& found->second.array_size != 0 && !found->second.is_auto_bins;
+		  if (by_value || by_index) {
+			  // Membership in every selector range is constant between
+			  // cut points: the ranges' endpoints for a value-keyed
+			  // array, and for a fixed-size one the first and past-last
+			  // bins each range overlaps (#3363).
+			std::set<uint64_t> cuts;
+			auto cut = [&](uint64_t first, uint64_t last) {
+			      cuts.insert(first);
+			      if (last != UINT64_MAX) cuts.insert(last + 1);
+			};
+			for (const covgrp_cross_select_op_t*op : ops) {
 			      if (op->op == 'K') {
-				    cuts.insert(op->required);
-				    if (op->required != UINT64_MAX)
-					  cuts.insert(op->required + 1);
+				    if (by_value) {
+					  cut(op->required, op->required);
+				    } else {
+					  unsigned __int128 ordinal = 0;
+					  for (const auto&part : found->second.ranges) {
+						if (op->required >= part.first
+						    && op->required <= part.second)
+						      cut(covgrp_dyn_fixed_bin_(found->second,
+							ordinal + (op->required - part.first)),
+							covgrp_dyn_fixed_bin_(found->second,
+							ordinal + (op->required - part.first)));
+						ordinal += (unsigned __int128)part.second
+							- part.first + 1;
+					  }
+				    }
 				    continue;
 			      }
 			      if (op->term != choice.term_idx) continue;
 			      for (const auto&range : op->ranges) {
-				    cuts.insert(range.first);
-				    if (range.second != UINT64_MAX)
-					  cuts.insert(range.second + 1);
+				    if (by_value) {
+					  cut(range.first, range.second);
+					  continue;
+				    }
+				    unsigned __int128 ordinal = 0;
+				    for (const auto&part : found->second.ranges) {
+					  uint64_t lo = std::max(part.first, range.first);
+					  uint64_t hi = std::min(part.second, range.second);
+					  if (lo <= hi)
+						cut(covgrp_dyn_fixed_bin_(found->second,
+							ordinal + (lo - part.first)),
+						    covgrp_dyn_fixed_bin_(found->second,
+							ordinal + (hi - part.first)));
+					  ordinal += (unsigned __int128)part.second
+						- part.first + 1;
+				    }
 			      }
 			}
 			for (const auto&span : choice.spans) {
@@ -10614,7 +11672,7 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 					  && *cut <= span.second
 					  ? *cut - 1 : span.second;
 				    classes[dim].push_back({ci, first,
-					  last - first + 1});
+					  (long double)(last - first) + 1.0L});
 				    if (last == span.second) break;
 				    first = last + 1;
 				    ++cut;
@@ -10649,11 +11707,11 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
 			      }
 			      if (!classes[dim].empty() && mask == prev_mask
 				  && classes[dim].back().choice == ci
-				  && classes[dim].back().rep
-					+ classes[dim].back().weight == id)
-				    classes[dim].back().weight += 1;
+				  && (long double)classes[dim].back().rep
+					+ classes[dim].back().weight == (long double)id)
+				    classes[dim].back().weight += 1.0L;
 			      else
-				    classes[dim].push_back({ci, id, 1});
+				    classes[dim].push_back({ci, id, 1.0L});
 			      prev_mask = mask;
 			      if (id == span.second) break;
 			}
@@ -10662,61 +11720,146 @@ static void covgrp_cross_sparse_plan_(covgrp_cross_state_t&state,
       }
 
       uint64_t tuples = 1;
+      bool use_dag = false;
       for (unsigned dim = 0; dim < ndims; dim += 1) {
 	    uint64_t count = classes[dim].size();
 	    if (count == 0) { tuples = 0; break; }
-	    if (tuples > work_limit / count) {
-		  failure = "cross selector evaluation exceeds 16777216 operations";
-		  return;
-	    }
+	    if (tuples > work_limit / count) { use_dag = true; break; }
 	    tuples *= count;
       }
-      if (tuples && state.sparse_bins.size() > (work_limit - work) / tuples) {
-	    failure = "cross selector evaluation exceeds 16777216 operations";
+      if (!use_dag && tuples && state.sparse_bins.size() > (work_limit - work) / tuples)
+	    use_dag = true;
+      if (use_dag) {
+	    covgrp_cross_sparse_plan_dag_(state, classes, dyn_states,
+					 active_named);
 	    return;
       }
       covgrp_cross_state_t view;
       view.dimensions.resize(ndims);
       std::vector<unsigned> at(ndims, 0);
-      uint64_t automatic = 0;
+	      long double automatic = 0.0L;
+
+	// CrossQueueType sets select only their explicit tuples. Route those
+	// exactly, and take each out of the class it falls in; the classes
+	// are then routed with every set selection false.
+      std::set<covgrp_cross_sparse_key_t> explicit_tuples;
+      for (const covgrp_cross_sparse_bin_t&bin : state.sparse_bins)
+	    for (const auto&set : bin.sets)
+		  for (const auto&entry : set.second)
+			explicit_tuples.insert(entry.first);
+      std::map<std::vector<unsigned>,long double> explicit_in_class;
+      std::map<std::vector<unsigned>,std::vector<covgrp_cross_sparse_key_t>>
+	    explicit_keys;
+      for (const covgrp_cross_sparse_key_t&key : explicit_tuples) {
+	    std::vector<unsigned> where(ndims, 0);
+	    for (unsigned dim = 0; dim < ndims; dim += 1) {
+		  unsigned ci = key[dim].first;
+		  uint64_t id = key[dim].second;
+		  unsigned cls = 0;
+		  for (; cls < classes[dim].size(); cls += 1) {
+			const class_t&c = classes[dim][cls];
+			if (c.choice != ci) continue;
+			if (state.dimensions[dim][ci].spans.empty()) {
+			      if (id == c.rep) break;
+			      continue;
+			}
+			if (id >= c.rep
+			    && (long double)(id - c.rep) < c.weight) break;
+		  }
+		  if (cls >= classes[dim].size()) {
+			failure = "cross set tuple is outside the selector plan";
+			return;
+		  }
+		  where[dim] = cls;
+		  view.dimensions[dim].assign(1, state.dimensions[dim][ci]);
+		  view.dimensions[dim][0].logical_idx = id;
+	    }
+	    explicit_in_class[where] += 1.0L;
+	    explicit_keys[where].push_back(key);
+	    covgrp_cross_sparse_route_t route =
+		  covgrp_cross_sparse_route_(state, view, dyn_states, &key);
+	    if (route.illegal.empty() && !route.ignored)
+		  active_named.insert(route.normal.begin(), route.normal.end());
+	    if (route.is_auto) {
+		  automatic += 1.0L;
+		  covgrp_cross_state_t::auto_region_t region;
+		  region.region.resize(ndims);
+		  for (unsigned dim = 0; dim < ndims; dim += 1) {
+			const covgrp_cross_choice_t&choice =
+			      state.dimensions[dim][key[dim].first];
+			uint64_t id = covgrp_cross_identity_(choice,
+							      key[dim].second, dyn_states);
+			region.region[dim].push_back({choice.term_idx, id, id});
+		  }
+		  state.sparse_regions.push_back(region);
+	    }
+      }
+
       for (uint64_t tn = 0; tn < tuples; tn += 1) {
-	    uint64_t weight = 1;
+	    long double weight = 1.0L;
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  const class_t&cls = classes[dim][at[dim]];
 		  view.dimensions[dim].assign(1, state.dimensions[dim][cls.choice]);
 		  view.dimensions[dim][0].logical_idx = cls.rep;
 		  weight *= cls.weight;
 	    }
+	    auto taken = explicit_in_class.find(at);
+	    if (taken != explicit_in_class.end()) weight -= taken->second;
 	    covgrp_cross_sparse_route_t route =
-		  covgrp_cross_sparse_route_(state, view, dyn_states);
-	    if (route.illegal.empty() && !route.ignored)
+		  covgrp_cross_sparse_route_(state, view, dyn_states, nullptr);
+	    if (weight > 0 && route.illegal.empty() && !route.ignored)
 		  active_named.insert(route.normal.begin(), route.normal.end());
-	    if (route.is_auto) automatic += weight;
+	    if (weight > 0 && route.is_auto) {
+		  automatic += weight;
+		  covgrp_cross_state_t::auto_region_t region;
+		  region.region.resize(ndims);
+		  for (unsigned dim = 0; dim < ndims; dim += 1) {
+			const class_t&cls = classes[dim][at[dim]];
+			const covgrp_cross_choice_t&choice =
+			      state.dimensions[dim][cls.choice];
+			covgrp_cross_class_axis_(choice, cls, dyn_states,
+						 region.region[dim]);
+		  }
+		  auto keys = explicit_keys.find(at);
+		  if (keys != explicit_keys.end()) {
+			for (const auto&key : keys->second) {
+			      class_type::cov_cross_region_t point(ndims);
+			      for (unsigned dim = 0; dim < ndims; dim += 1) {
+				    const covgrp_cross_choice_t&choice =
+					  state.dimensions[dim][key[dim].first];
+				    uint64_t id = covgrp_cross_identity_(choice,
+								  key[dim].second, dyn_states);
+				    point[dim].push_back({choice.term_idx, id, id});
+			      }
+			      region.exclude.push_back(point);
+			}
+		  }
+		  state.sparse_regions.push_back(region);
+	    }
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  at[dim] += 1;
 		  if (at[dim] < classes[dim].size()) break;
 		  at[dim] = 0;
 	    }
-      }
-      state.auto_total = automatic;
+	  }
+	  state.sparse_total = automatic;
 }
 
 /* Route each logical tuple of a sparse cross hit by this sample: the
  * product of the matched ordinary choices and the hit identities of the
- * symbolic ones. VISIT gets the route, the tuple's mixed-radix key and its
- * IEEE 19.11.3 name. */
+ * symbolic ones. VISIT gets the route and the tuple's IEEE 19.11.3 name.
+ * Every hit tuple counts, however many one sample hits (#3363). */
 template <class VISIT>
 static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 	 const std::vector<std::set<unsigned>>&matched,
 	 const std::map<std::pair<unsigned,unsigned>,std::set<uint64_t>>&hits,
 	 const std::map<unsigned,covgrp_dyn_state_t>&dyn_states,
-	 vvp_cobject*cobj, VISIT visit)
+	 VISIT visit)
 {
-      static const uint64_t per_sample_limit = 65536;
       const unsigned ndims = state.dimensions.size();
+      if (matched.size() < ndims) return;
       std::vector<std::vector<std::pair<unsigned,uint64_t>>> picks(ndims);
-      uint64_t tuples = 1;
-      for (unsigned dim = 0; dim < ndims && dim < matched.size(); dim += 1) {
+      for (unsigned dim = 0; dim < ndims; dim += 1) {
 	    for (unsigned ci : matched[dim]) {
 		  const covgrp_cross_choice_t&choice = state.dimensions[dim][ci];
 		  if (choice.spans.empty()) {
@@ -10730,40 +11873,19 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 	    }
 	    if (picks[dim].empty()) return;
       }
-      if (matched.size() < ndims) return;
-      for (unsigned dim = 0; dim < ndims; dim += 1) {
-	    if (tuples > per_sample_limit / picks[dim].size()) {
-		  if (cobj->cov_cross_warn_once(state.meta->family))
-			cerr << "WARNING: dynamic cross family " << state.meta->family
-			     << ": a sample hit more than 65536 cross bins;"
-			     << " the rest are not counted." << endl;
-		  tuples = per_sample_limit;
-		  break;
-	    }
-	    tuples *= picks[dim].size();
-      }
       covgrp_cross_state_t view;
       view.dimensions.resize(ndims);
       std::vector<unsigned> at(ndims, 0);
-      for (uint64_t tn = 0; tn < tuples; tn += 1) {
-	    uint64_t key = 0, stride = 1;
+      while (true) {
 	    std::vector<std::pair<unsigned,uint64_t>> name;
+	    covgrp_cross_sparse_key_t key;
 	    for (unsigned dim = 0; dim < ndims; dim += 1) {
 		  const std::pair<unsigned,uint64_t>&pick = picks[dim][at[dim]];
+		  key.push_back(pick);
 		  const covgrp_cross_choice_t&choice =
 			state.dimensions[dim][pick.first];
 		  view.dimensions[dim].assign(1, choice);
 		  view.dimensions[dim][0].logical_idx = pick.second;
-		  uint64_t flat = state.sparse_offset[dim][pick.first];
-		  for (const auto&span : choice.spans) {
-			if (pick.second >= span.first && pick.second <= span.second) {
-			      flat += pick.second - span.first;
-			      break;
-			}
-			flat += span.second - span.first + 1;
-		  }
-		  key += flat * stride;
-		  stride *= state.sparse_size[dim];
 		  uint64_t identity = pick.second;
 		  if (choice.kind == 1) {
 			auto source = dyn_states.find(choice.source_id);
@@ -10773,12 +11895,15 @@ static void covgrp_cross_sparse_each_(const covgrp_cross_state_t&state,
 		  }
 		  name.emplace_back(choice.term_idx, identity);
 	    }
-	    visit(covgrp_cross_sparse_route_(state, view, dyn_states), key, name);
-	    for (unsigned dim = 0; dim < ndims; dim += 1) {
+	    visit(covgrp_cross_sparse_route_(state, view, dyn_states, &key), name);
+	    unsigned dim = 0;
+	    while (dim < ndims) {
 		  at[dim] += 1;
 		  if (at[dim] < picks[dim].size()) break;
 		  at[dim] = 0;
+		  dim += 1;
 	    }
+	    if (dim == ndims) break;
       }
 }
 
@@ -11063,6 +12188,7 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 		  const class_type::cov_cross_bin_t*meta = 0;
 		  std::vector<covgrp_cross_select_op_t> select;
 		  covgrp_cross_set_values_t set_values;
+		  std::map<unsigned,covgrp_cross_sparse_set_t> sparse_sets;
 		    };
 		    std::vector<named_bin_t> named_bins;
 	    bool cross_set_runtime_error = false;
@@ -11076,7 +12202,8 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 		    };
 	    auto prepare_cross_set = [&](const covgrp_cross_select_op_t&op,
 				  named_bin_t&bin) -> bool {
-	  if (bin.set_values.count(op.prop)) return true;
+	  if (bin.set_values.count(op.prop) || bin.sparse_sets.count(op.prop))
+		return true;
 	  if (op.prop >= defn->property_count()
 	      || op.value_widths.size() != meta.n_dims) {
 		failure = "cross set queue property metadata is invalid";
@@ -11100,13 +12227,14 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 		return runtime_error("exceeds the 65536 tuple limit");
 	  covgrp_cross_set_counts_t&counts = bin.set_values[op.prop];
 	  uint64_t expanded_refs = 0;
+	  std::set<std::vector<uint64_t>> seen_value_tuples;
 	  for (size_t qi = 0; qi < queue->get_size(); qi += 1) {
 		vvp_object_t tuple_obj;
 		queue->get_word((unsigned)qi, tuple_obj);
 		vvp_cobject*tuple = tuple_obj.peek<vvp_cobject>();
 		if (!tuple || tuple->get_defn()->property_count() != meta.n_dims)
 		      return runtime_error("contains a tuple with the wrong number of fields");
-		std::vector<std::vector<unsigned>> choices(meta.n_dims);
+		std::vector<uint64_t> values(meta.n_dims, 0);
 		bool tuple_matches = true;
 		for (unsigned dim = 0; dim < meta.n_dims; dim += 1) {
 		      unsigned field_width =
@@ -11137,32 +12265,53 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 			    uint64_t low = (UINT64_C(1) << field_width) - 1;
 			    value |= high & ~low;
 		      }
-	      if (value_width < 64)
+		      if (value_width < 64)
 			    value &= (UINT64_C(1) << value_width) - 1;
+		      values[dim] = value;
+		}
+		if (!tuple_matches) continue;
+		if (!seen_value_tuples.insert(values).second) continue;
+		std::vector<std::vector<std::pair<unsigned,uint64_t>>> choices(
+		      meta.n_dims);
+		for (unsigned dim = 0; dim < meta.n_dims && tuple_matches;
+		     dim += 1) {
 		      if (state.dimensions[dim].empty()) {
 			    tuple_matches = false;
 			    break;
 		      }
 		      unsigned cp_idx = state.dimensions[dim].front().cp_idx;
 		      std::vector<std::pair<uint64_t,uint64_t>> singleton(1,
-			    std::make_pair(value, value));
+			    std::make_pair(values[dim], values[dim]));
 		      for (unsigned ci = 0;
 			   ci < state.dimensions[dim].size(); ci += 1) {
 			    const covgrp_cross_choice_t&choice =
 				  state.dimensions[dim][ci];
-			    if (choice.cp_idx == cp_idx
-				&& covgrp_cross_choice_overlap_(choice, dyn_states,
-							      singleton))
-				  choices[dim].push_back(ci);
+			    if (choice.cp_idx != cp_idx) continue;
+			    if (sparse && !choice.spans.empty()) {
+				  auto source = dyn_states.find(choice.source_id);
+				  if (source == dyn_states.end()) continue;
+				  std::vector<uint64_t> ids;
+				  unsigned __int128 count = 0;
+				  if (!covgrp_dyn_match_(source->second, values[dim],
+							 nullptr, ids, count)) continue;
+				  for (uint64_t id : ids)
+					for (const auto&span : choice.spans)
+					      if (id >= span.first && id <= span.second) {
+						    choices[dim].push_back(
+							  std::make_pair(ci, id));
+						    break;
+					      }
+				} else if (covgrp_cross_choice_overlap_(choice,
+							      dyn_states, singleton)) {
+				      choices[dim].push_back(
+						    std::make_pair(ci, choice.logical_idx));
+				}
 		      }
-		      if (choices[dim].empty()) {
-			    tuple_matches = false;
-			    break;
-		      }
+		      if (choices[dim].empty()) tuple_matches = false;
 		}
 		if (!tuple_matches) continue;
 		uint64_t combinations = 1;
-		for (const std::vector<unsigned>&dim : choices) {
+		for (const auto&dim : choices) {
 		      if (dim.empty() || combinations > cross_bin_limit / dim.size())
 			    return runtime_error("selects too many logical cross tuples");
 		      combinations *= dim.size();
@@ -11173,10 +12322,22 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 		std::vector<unsigned> selected(meta.n_dims, 0);
 		for (uint64_t ci = 0; ci < combinations; ci += 1) {
 		      std::vector<unsigned>key(meta.n_dims, 0);
-		      for (unsigned dim = 0; dim < meta.n_dims; dim += 1)
-			    key[dim] = choices[dim][selected[dim]];
-		      counts[key] += 1;
-		      if (counts.size() > cross_bin_limit)
+		      std::vector<std::pair<unsigned,uint64_t>> sparse_key;
+		      for (unsigned dim = 0; dim < meta.n_dims; dim += 1) {
+			    key[dim] = choices[dim][selected[dim]].first;
+			    sparse_key.push_back(choices[dim][selected[dim]]);
+		      }
+		      size_t distinct;
+		      if (sparse) {
+			    covgrp_cross_sparse_set_t&set =
+				  bin.sparse_sets[op.prop];
+			    set[sparse_key] += 1;
+			    distinct = set.size();
+		      } else {
+			    counts[key] += 1;
+			    distinct = counts.size();
+		      }
+		      if (distinct > cross_bin_limit)
 			    return runtime_error("selects more than 65536 logical cross tuples");
 		      for (unsigned dim = 0; dim < meta.n_dims; dim += 1) {
 			    selected[dim] += 1;
@@ -11225,10 +12386,6 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 					    break;
 				      }
 				} else if (op.op == 'Q') {
-				      if (sparse) {
-					    failure = "cross set bins on a cross over 65536 bins are not supported";
-					    break;
-				      }
 				      if (!prepare_cross_set(op, parsed)) break;
 				}
 			  }
@@ -11270,9 +12427,15 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 				      }
 				      units += worst_scan;
 				} else if (op.op == 'Q') {
-				      auto found = parsed.set_values.find(op.prop);
-				      units += found == parsed.set_values.end()
-					    ? 1 : found->second.size();
+				      if (sparse) {
+					    auto found = parsed.sparse_sets.find(op.prop);
+					    units += found == parsed.sparse_sets.end()
+						  ? 1 : found->second.size();
+				      } else {
+					    auto found = parsed.set_values.find(op.prop);
+					    units += found == parsed.set_values.end()
+						  ? 1 : found->second.size();
+				      }
 				}
 				if (selector_units > cross_selector_work_limit - units) {
 				      failure = "cross selector metadata exceeds its work bound";
@@ -11348,6 +12511,7 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
 			covgrp_cross_sparse_bin_t bin;
 			bin.meta = named.meta;
 			bin.select = named.select;
+			bin.sets = named.sparse_sets;
 			state.sparse_bins.push_back(bin);
 		  }
 		  covgrp_cross_sparse_plan_(state, dyn_states, active_named, failure);
@@ -11367,8 +12531,9 @@ static const std::map<unsigned,covgrp_cross_state_t>& covgrp_cross_states_(
             // is a value for unsized arrays and an index for fixed arrays.
             // Publish only after the complete plan has passed validation.
             if (!sparse) state.type_bins.resize(state.auto_total);
-            else defn->cross_type_register_sparse_total(meta.family,
-                                                        state.auto_total);
+            else for (const auto&region : state.sparse_regions)
+                  defn->cross_type_register_sparse_region(meta.family,
+                        region.region, region.exclude);
             for (const covgrp_cross_route_t&route : state.routes) {
                   if (route.auto_bin == UINT64_MAX) continue;
                   std::vector<std::pair<unsigned,uint64_t>> name;
@@ -12080,8 +13245,8 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    std::set<unsigned> illegal_hits;
 	    if (state.sparse)
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			cobj, [&](const covgrp_cross_sparse_route_t&route, uint64_t,
-				  const std::vector<std::pair<unsigned,uint64_t>>&) {
+			[&](const covgrp_cross_sparse_route_t&route,
+			    const std::vector<std::pair<unsigned,uint64_t>>&) {
 			      for (unsigned prop : route.illegal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
 					  entry.first, prop, bin_guards))
@@ -12309,22 +13474,23 @@ static void covgrp_sample_core_(vvp_cobject*cobj, unsigned ncp,
 	    std::set<unsigned> named_hits;
 	    std::set<uint64_t> auto_hits;
 	    if (state.sparse) {
-		  std::map<uint64_t,uint64_t> sparse_auto;
+		  std::set<uint64_t> sparse_auto;
 		  covgrp_cross_sparse_each_(state, matched, sparse_hits, dyn_states,
-			cobj, [&](const covgrp_cross_sparse_route_t&route, uint64_t key,
-				  const std::vector<std::pair<unsigned,uint64_t>>&name) {
+			[&](const covgrp_cross_sparse_route_t&route,
+			    const std::vector<std::pair<unsigned,uint64_t>>&name) {
 			      if (!route.illegal.empty() || route.ignored) return;
 			      for (unsigned prop : route.normal)
 				    if (covgrp_cross_target_guard_enabled_(defn,
 					  entry.first, prop, bin_guards))
 					  named_hits.insert(prop);
-			      if (route.is_auto && !sparse_auto.count(key))
-				    sparse_auto[key] = defn->cross_type_register_sparse_bin(
-					  entry.first, name);
+				// A tuple's local key is its name's type-level id.
+			      if (route.is_auto)
+				    sparse_auto.insert(defn->cross_type_register_sparse_bin(
+					  entry.first, name));
 			});
 		  for (unsigned prop : named_hits) covgrp_bump_count_(cobj, prop);
-		  for (auto&hit : sparse_auto)
-			cobj->cov_dyn_bump(entry.first, hit.first, hit.second);
+		  for (uint64_t id : sparse_auto)
+			cobj->cov_dyn_bump(entry.first, id, id);
 		  if (!named_hits.empty() || !sparse_auto.empty())
 			item_matched[state.meta->item_idx] = true;
 		  continue;
@@ -12716,6 +13882,15 @@ bool of_COVGRP_OPTIONS_INIT(vthread_t thr, vvp_code_t)
 
 /* Store the covered and defined bin counts of a (ref int, ref int) query.
  * A zero denominator assigns zero to both (19.11 d). */
+static double covgrp_scaled_percent_(long double hits, long double total)
+{
+      if (!(hits > 0.0L) || !(total > 0.0L)) return 0.0;
+      int e_hits = 0, e_total = 0;
+      long double m_hits = frexpl(hits, &e_hits);
+      long double m_total = frexpl(total, &e_total);
+      return (double)(100.0L * ldexpl(m_hits / m_total, e_hits - e_total));
+}
+
 static void covgrp_store_counts_(const vvp_object_t&covered_ref_obj,
 				 const vvp_object_t&total_ref_obj,
 				 bool counted, long double covered,
@@ -12724,9 +13899,17 @@ static void covgrp_store_counts_(const vvp_object_t&covered_ref_obj,
       if (!counted || defined == 0.0L) covered = defined = 0.0L;
       auto store_count = [](vvp_lvalue_ref*ref, long double count) {
 	    if (!ref) return;
-	    uint32_t value = static_cast<uint32_t>(count);
+	    unsigned width = ref->value_width();
+	    if (width > 32) width = 32;
+	    uint32_t value = 0;
+	    if (width && count > 0.0L) {
+		  long double limit = ldexpl(1.0L, width);
+		  long double wrapped = fmodl(count, limit);
+		  if (wrapped < 0.0L) wrapped += limit;
+		  value = static_cast<uint32_t>(wrapped);
+	    }
 	    vvp_vector4_t data(ref->value_width(), BIT4_0);
-	    for (unsigned bit = 0; bit < data.size() && bit < 32; ++bit)
+	    for (unsigned bit = 0; bit < data.size() && bit < width; ++bit)
 		  if (value & (1u << bit)) data.set_bit(bit, BIT4_1);
 	    ref->store_vec4(data);
       };
@@ -12892,11 +14075,12 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
 		  unsigned item = state.meta->item_idx;
 		  for (unsigned prop : state.named_props)
 			item_props[item].insert(prop);
-		  item_dyn_total[item] += (long double)state.auto_total;
+		  long double automatic = state.sparse ? state.sparse_total
+			: (long double)state.auto_total;
+		  item_dyn_total[item] += automatic;
 		  unsigned at_least = item < defn->covgrp_item_count()
 			? defn->covgrp_item_at_least(cobj, item) : 1;
-		  item_dyn_hits[item] += at_least == 0
-			? (long double)state.auto_total
+		  item_dyn_hits[item] += at_least == 0 ? automatic
 			: (long double)cobj->cov_dyn_hits(entry.first, at_least);
 	    }
 	    std::set<unsigned> items;
@@ -12927,7 +14111,7 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
 		  if (total == 0.0) continue;
 		  if (covered_bins) *covered_bins += hits;
 		  if (defined_bins) *defined_bins += total;
-		  double icov = (double)(100.0L * (long double)hits / total);
+		  double icov = covgrp_scaled_percent_(hits, total);
 		  if (selected_item >= 0) {
 		    if (contributes) *contributes = true;
 		    return icov;
@@ -12959,7 +14143,9 @@ double vvp_covgrp_instance_coverage(vvp_cobject*cobj, bool*contributes,
  * when the instance does not track its own (option get_inst_coverage,
  * 19.7). */
 static bool covgrp_query_(vthread_t thr, vvp_code_t code, bool inst,
-			  bool item_form, bool has_output_refs)
+			  bool item_form, bool has_output_refs,
+			  const class_type*fallback_defn = 0,
+			  int fallback_item = -1)
 {
       vvp_object_t total_ref_obj, covered_ref_obj;
       if (has_output_refs) {
@@ -12969,11 +14155,14 @@ static bool covgrp_query_(vthread_t thr, vvp_code_t code, bool inst,
       vvp_object_t obj;
       thr->pop_object(obj);
       vvp_cobject*cobj = obj.peek<vvp_cobject>();
-      const class_type*defn = cobj ? cobj->get_defn() : 0;
+      const class_type*defn = cobj ? cobj->get_defn() : fallback_defn;
       int item = -1;
-      if (item_form && defn) {
-	    if (code->number < defn->covgrp_item_count())
-		  item = static_cast<int>(code->number);
+      if (defn && (item_form || fallback_item >= 0)) {
+	    int selected = fallback_item >= 0 ? fallback_item
+					  : static_cast<int>(code->number);
+	    if (selected >= 0
+		&& static_cast<size_t>(selected) < defn->covgrp_item_count())
+		  item = selected;
 	    else
 		  defn = 0;
       }
@@ -13001,6 +14190,20 @@ bool of_COVGRP_GET_COVERAGE(vthread_t thr, vvp_code_t code)
 bool of_COVGRP_GET_COVERAGE_REF(vthread_t thr, vvp_code_t code)
 {
       return covgrp_query_(thr, code, false, false, true);
+}
+
+bool of_COVGRP_GET_COVERAGE_FALLBACK(vthread_t thr, vvp_code_t code)
+{
+      const class_type*type = dynamic_cast<const class_type*>(code->handle);
+      int item = code->bit_idx[0] ? static_cast<int>(code->bit_idx[0]) - 1 : -1;
+      return covgrp_query_(thr, code, false, false, false, type, item);
+}
+
+bool of_COVGRP_GET_COVERAGE_FALLBACK_REF(vthread_t thr, vvp_code_t code)
+{
+      const class_type*type = dynamic_cast<const class_type*>(code->handle);
+      int item = code->bit_idx[0] ? static_cast<int>(code->bit_idx[0]) - 1 : -1;
+      return covgrp_query_(thr, code, false, false, true, type, item);
 }
 
 bool of_COVGRP_GET_INST_COVERAGE(vthread_t thr, vvp_code_t code)
@@ -13577,12 +14780,31 @@ static vthread_t vthread_new_(vvp_code_t pc, __vpiScope*scope,
       thr->staged_alloc_rd_scope = 0;
       thr->pending_alloc_scope = 0;
       thr->active_call_contexts.clear();
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            block_frame_release_(f);
+      }
+      while (!thr->retained_frames.empty()) {
+            vpi_block_frame_s*f = thr->retained_frames.back();
+            thr->retained_frames.pop_back();
+            block_frame_release_(f);
+      }
+      thr->vpi_frame_scope = 0;
+      thr->vpi_frame = 0;
+      thr->vpi_parent_frame = 0;
+      thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
       thr->return_object_mirror_scope = 0;
       thr->dynamic_dispatch_base_scope = 0;
       thr->waiting_for_event = 0;
       thr->post_finish_wait = 0;
       thr->event  = 0;
       thr->event_hooks = 0;
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
       thr->event_vif = vvp_object_t();
       thr->synchronous_drive = false;
       thr->ecount = 0;
@@ -14681,6 +15903,7 @@ void vthread_run(vthread_t thr)
 			do {
 			      cp = thr->pc;
 			      thr->pc += 1;
+			      frame_note_statement_(thr, cp);
 			      if (vpip_statement_callbacks_active)
 				    vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
@@ -14700,6 +15923,7 @@ void vthread_run(vthread_t thr)
 			      trace_step = step_trace_enabled_(step_scope_name);
 			}
 			thr->pc += 1;
+			frame_note_statement_(thr, cp);
 			if (vpip_statement_callbacks_active)
 			      vpip_run_statement_callbacks(cp, thr);
 #ifdef VVP_PERF_STATS
@@ -15162,8 +16386,272 @@ void vthread_unpin(vthread_t thr)
 
 static __vpiScope* resolve_context_scope(__vpiScope*scope);
 
+static vpi_frame_binding*frame_ctx_override = 0;
+
+static bool frame_binding_live_(const vpi_frame_binding*binding)
+{
+      if (!(binding && binding->active && binding->scope
+            && binding->context && binding->generation))
+            return false;
+      if (vthread_context_generation(binding->context) != binding->generation)
+            return false;
+      return vthread_context_live_matches_scope(binding->context, binding->scope);
+}
+
+void vthread_push_frame_context(vpi_frame_binding*binding,
+                                struct vthread_frame_ctx_save*save)
+{
+      save->previous = frame_ctx_override;
+      if (frame_binding_live_(binding))
+            frame_ctx_override = binding;
+}
+
+void vthread_pop_frame_context(const struct vthread_frame_ctx_save*save)
+{
+      if (save)
+            frame_ctx_override = save->previous;
+}
+
+static vvp_context_t frame_override_for_scope_(__vpiScope*scope)
+{
+      vpi_frame_binding*binding = frame_ctx_override;
+      if (!frame_binding_live_(binding))
+            return 0;
+      if (scope) {
+            scope = resolve_context_scope(scope);
+            if (scope != binding->scope)
+                  return 0;
+      }
+      return binding->context;
+}
+
+static vpi_block_frame_s*frame_top_block_(vthread_t thr)
+{
+      if (!(thr && !thr->block_frames.empty()))
+            return 0;
+      vpi_block_frame_s*f = thr->block_frames.back();
+      if (f->context) {
+            if (vthread_context_generation(f->context) != f->generation) {
+                  f->context = 0;
+                  f->generation = 0;
+            }
+      }
+      if (!f->context) {
+            vvp_context_t ctx = frame_context_for_(thr, f->scope);
+            if (ctx) {
+                  f->context = ctx;
+                  f->generation = vthread_context_generation(ctx);
+            }
+      }
+      if (f->context)
+            vpip_bind_frame_context(f->handle, f->context);
+      return f;
+}
+
+static vpiHandle frame_handle_(vthread_t thr)
+{
+      if (vpi_block_frame_s*f = frame_top_block_(thr))
+            return f->handle;
+      if (!(thr && thr->vpi_frame_scope))
+            return 0;
+      if (!thr->vpi_frame) {
+            thr->vpi_frame = vpip_make_frame_handle(thr->vpi_frame_scope,
+                                                  thr->vpi_parent_frame);
+            if (thr->vpi_frame_stmt)
+                  vpip_set_frame_statement(thr->vpi_frame,
+                                           thr->vpi_frame_stmt);
+      }
+      if (!thr->vpi_frame_context) {
+            vvp_context_t ctx = frame_context_for_(thr, thr->vpi_frame_scope);
+            if (ctx) {
+                  thr->vpi_frame_context = ctx;
+                  thr->vpi_frame_generation = vthread_context_generation(ctx);
+            }
+      }
+      if (thr->vpi_frame_context)
+            vpip_bind_frame_context(thr->vpi_frame, thr->vpi_frame_context);
+      return thr->vpi_frame;
+}
+
+static void frame_activate_(vthread_t thr, vthread_t caller)
+{
+      if (!thr || thr->vpi_frame_scope)
+            return;
+      __vpiScope*scope = thr->parent_scope;
+      if (!scope)
+            return;
+      int type = scope->get_type_code();
+      if (type != vpiTask && type != vpiFunction)
+            return;
+      thr->vpi_frame_scope = scope;
+      thr->vpi_parent_frame = frame_handle_(caller);
+      thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
+}
+
+static void block_frame_enter_(vthread_t thr, __vpiScope*scope)
+{
+      if (!(thr && scope))
+            return;
+      scope = resolve_context_scope(scope);
+      vpi_block_frame_s*f = new vpi_block_frame_s;
+      f->scope = scope;
+      f->is_fork = (scope->get_type_code() == vpiNamedFork);
+      f->parent = frame_handle_(thr);
+      if (!f->parent && thr->parent && thr->parent != thr)
+            f->parent = frame_handle_(thr->parent);
+      f->stmt = 0;
+      f->context = 0;
+      f->generation = 0;
+      f->handle = vpip_make_frame_handle(scope, f->parent);
+      f->refs = 1;
+      thr->block_frames.push_back(f);
+      vvp_context_t ctx = frame_context_for_(thr, scope);
+      if (ctx) {
+            f->context = ctx;
+            f->generation = vthread_context_generation(ctx);
+            vpip_bind_frame_context(f->handle, ctx);
+      }
+}
+
+static void block_frame_release_(vpi_block_frame_s*f)
+{
+      if (!f)
+            return;
+      if (--f->refs > 0)
+            return;
+      vpip_retire_frame_handle(f->handle);
+      delete f;
+}
+
+static void block_frame_retain_for_child_(vthread_t child,
+					 vpi_block_frame_s*f)
+{
+      if (!(child && f))
+            return;
+      child->retained_frames.push_back(f);
+      f->refs += 1;
+}
+
+static void block_frame_share_to_child_(vthread_t parent, vthread_t child,
+					bool child_is_process)
+{
+      if (!(parent && child))
+            return;
+      if (!parent->block_frames.empty()) {
+            vpi_block_frame_s*f = parent->block_frames.back();
+            if (f && f->scope && child->parent_scope
+                && resolve_context_scope(child->parent_scope)
+                   == resolve_context_scope(f->scope)) {
+                  if (f->is_fork && child_is_process) {
+			/* A %fork/p branch is its own process. Retain the
+			   enclosing fork activation and its locals, but do not
+			   expose it as the branch's current frame. */
+                        block_frame_retain_for_child_(child, f);
+                  } else {
+                        child->block_frames.push_back(f);
+                        f->refs += 1;
+                  }
+            }
+      }
+      for (vpi_block_frame_s*f : parent->retained_frames)
+            block_frame_retain_for_child_(child, f);
+}
+
+static void block_frame_exit_(vthread_t thr, __vpiScope*scope)
+{
+      if (!(thr && scope))
+            return;
+      scope = resolve_context_scope(scope);
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            bool match = (f->scope == scope);
+            block_frame_release_(f);
+            if (match)
+                  break;
+      }
+}
+
+static void frame_capture_context_(vthread_t thr)
+{
+      if (!(thr && thr->vpi_frame_scope) || thr->vpi_frame_context)
+            return;
+      vvp_context_t ctx = frame_context_for_(thr, thr->vpi_frame_scope);
+      if (!ctx)
+            return;
+      thr->vpi_frame_context = ctx;
+      thr->vpi_frame_generation = vthread_context_generation(ctx);
+      if (thr->vpi_frame)
+            vpip_bind_frame_context(thr->vpi_frame, ctx);
+}
+
+static void frame_retire_(vthread_t thr)
+{
+      if (!thr)
+            return;
+      while (!thr->block_frames.empty()) {
+            vpi_block_frame_s*f = thr->block_frames.back();
+            thr->block_frames.pop_back();
+            block_frame_release_(f);
+      }
+      while (!thr->retained_frames.empty()) {
+            vpi_block_frame_s*f = thr->retained_frames.back();
+            thr->retained_frames.pop_back();
+            block_frame_release_(f);
+      }
+      if (thr->vpi_frame) {
+            vpip_retire_frame_handle(thr->vpi_frame);
+            thr->vpi_frame = 0;
+      }
+      thr->vpi_frame_scope = 0;
+      thr->vpi_parent_frame = 0;
+      thr->vpi_frame_stmt = 0;
+      thr->vpi_frame_context = 0;
+      thr->vpi_frame_generation = 0;
+}
+
+static void frame_note_statement_(vthread_t thr, vvp_code_t cp)
+{
+      if (!(thr && (thr->vpi_frame_scope || !thr->block_frames.empty())))
+            return;
+      vpiHandle stmt = vpip_call_site_node_for_code(cp);
+      if (!stmt)
+            stmt = vpip_statement_node_for_code(cp);
+      if (!stmt)
+            return;
+      if (vpi_block_frame_s*f = frame_top_block_(thr)) {
+            if (stmt == f->stmt)
+                  return;
+            f->stmt = stmt;
+            vpip_set_frame_statement(f->handle, stmt);
+            return;
+      }
+      if (!thr->vpi_frame_scope || stmt == thr->vpi_frame_stmt)
+            return;
+      thr->vpi_frame_stmt = stmt;
+      if (thr->vpi_frame)
+            vpip_set_frame_statement(thr->vpi_frame, stmt);
+}
+
+vpiHandle vthread_get_live_frame()
+{
+      vthread_t thr = vpi_mode_flag == VPI_MODE_CALLTF
+            ? vpip_current_vthread : vpip_lazy_callback_vthread;
+      if (!(thr && (thr->vpi_frame_scope || !thr->block_frames.empty())))
+            return 0;
+      if (thr->i_have_ended || thr->i_was_disabled) {
+            frame_retire_(thr);
+            return 0;
+      }
+      return frame_handle_(thr);
+}
+
 vvp_context_t vthread_get_wt_context()
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return ctx;
       if (running_thread)
             return ensure_write_context_(running_thread, "get-wt-context");
       else
@@ -15172,6 +16660,8 @@ vvp_context_t vthread_get_wt_context()
 
 vvp_context_t vthread_get_rd_context()
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return ctx;
       if (running_thread)
             return running_thread->rd_context;
       else
@@ -15429,6 +16919,28 @@ static vvp_context_t first_live_context_for_scope(vvp_context_t candidate,
                   });
 }
 
+static vvp_context_t frame_context_for_(vthread_t thr, __vpiScope*scope)
+{
+      scope = resolve_context_scope(scope);
+      if (!(thr && scope && scope->has_automatic_context()))
+            return 0;
+      vvp_context_t candidates[4] = {
+            thr->wt_context, thr->rd_context,
+            thr->staged_alloc_rd_context, thr->owned_context
+      };
+      for (unsigned idx = 0 ; idx < 4 ; idx += 1) {
+            vvp_context_t candidate = candidates[idx];
+            if (!candidate)
+                  continue;
+            if (context_live_matches_scope_(candidate, scope))
+                  return candidate;
+            vvp_context_t found = first_live_context_for_scope(candidate, scope);
+            if (found)
+                  return found;
+      }
+      return 0;
+}
+
 vvp_context_t vthread_get_ref_actual_context(__vpiScope*scope, vvp_context_t callee)
 {
       if (!running_thread) return 0;
@@ -15449,6 +16961,8 @@ vvp_context_t vthread_get_ref_actual_context(__vpiScope*scope, vvp_context_t cal
 
 vvp_context_item_t vthread_get_wt_context_item(unsigned context_idx)
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return vvp_get_context_item(ctx, context_idx);
       static bool warned_null_wt_context = false;
       static bool warned_stale_wt_context = false;
       static bool warned_wt_fallback_to_rd = false;
@@ -15508,6 +17022,8 @@ vvp_context_t vthread_get_wt_context_for_scope(__vpiScope*ctx_scope)
       static bool warned_scoped_context_miss = false;
 
       ctx_scope = resolve_context_scope(ctx_scope);
+      if (vvp_context_t ctx = frame_override_for_scope_(ctx_scope))
+            return ctx;
       if (!(running_thread && ctx_scope && ctx_scope->has_automatic_context()))
             return 0;
 
@@ -15563,6 +17079,8 @@ vvp_context_item_t vthread_get_wt_context_item_scoped(unsigned context_idx,
 
 vvp_context_item_t vthread_get_rd_context_item(unsigned context_idx)
 {
+      if (vvp_context_t ctx = frame_override_for_scope_(0))
+            return vvp_get_context_item(ctx, context_idx);
       static bool warned_null_rd_context = false;
       static bool warned_stale_rd_context = false;
       static bool warned_rd_fallback_to_wt = false;
@@ -15633,6 +17151,8 @@ vvp_context_item_t vthread_get_rd_context_item_scoped(unsigned context_idx, __vp
       ctx_scope = resolve_context_scope(ctx_scope);
       if (!(ctx_scope && ctx_scope->has_automatic_context()))
             return vthread_get_rd_context_item(context_idx);
+      if (vvp_context_t ctx = frame_override_for_scope_(ctx_scope))
+            return vvp_get_context_item(ctx, context_idx);
       if (!running_thread)
             return 0;
 
@@ -16260,6 +17780,18 @@ static void stage_call_context_(vthread_t thr, __vpiScope*ctx_scope,
       thr->pending_alloc_scope = ctx_scope;
       thr->pending_alloc_prev_wt = prev_wt;
       thr->pending_alloc_prev_rd = prev_rd;
+}
+
+bool of_FRAME_ENTER(vthread_t thr, vvp_code_t cp)
+{
+      block_frame_enter_(thr, cp->scope);
+      return true;
+}
+
+bool of_FRAME_EXIT(vthread_t thr, vvp_code_t cp)
+{
+      block_frame_exit_(thr, cp->scope);
+      return true;
 }
 
 bool of_ALLOC(vthread_t thr, vvp_code_t cp)
@@ -18015,6 +19547,7 @@ class lazy_scope_name_s {
 
 static bool do_callf_void(vthread_t thr, vthread_t child)
 {
+      frame_activate_(child, thr);
       child->randsequence_depth = thr->randsequence_depth;
       if (child->parent_scope->randsequence_production
 	  && ++child->randsequence_depth > RANDSEQUENCE_MAX_DEPTH)
@@ -18146,6 +19679,7 @@ static bool do_callf_void(vthread_t thr, vthread_t child)
             trace_context_event_("callf-child-bind", thr, child->parent_scope,
                                  child->wt_context);
       }
+      frame_capture_context_(child);
 
       child->is_callf_child = 1;
 
@@ -22446,6 +23980,7 @@ static bool do_disable(vthread_t thr, vthread_t match)
 	/* Turn the thread off by setting is program counter to
 	   zero and setting an OFF bit. */
       thr->pc = codespace_null();
+      frame_retire_(thr);
       thr->i_was_disabled = 1;
       thr->i_have_ended = 1;
 
@@ -23218,6 +24753,7 @@ bool of_COMB_END(vthread_t thr, vvp_code_t)
 bool of_END(vthread_t thr, vvp_code_t)
 {
       vvp_pure_comb_evaluation_abort(thr);
+      frame_retire_(thr);
       assert(! thr->waiting_for_event);
       if (vvp_process*proc = thr->process_obj_.peek<vvp_process>())
 	    proc->mark_finished();
@@ -23898,9 +25434,20 @@ bool of_EVCTLC(vthread_t thr, vvp_code_t)
 {
       thr->event = 0;
       thr->event_hooks = 0;
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
       thr->event_vif = vvp_object_t();
       thr->synchronous_drive = false;
       thr->ecount = 0;
+      return true;
+}
+
+bool of_EVCTL_RECIPE(vthread_t thr, vvp_code_t cp)
+{
+      thr->evctl_recipe = cp->cptr;
+      thr->evctl_recipe_scope = thr->parent_scope;
+      thr->evctl_recipe_edge = cp->bit_idx[0];
       return true;
 }
 
@@ -24547,6 +26094,8 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
 	  && ++randsequence_depth > RANDSEQUENCE_MAX_DEPTH)
 	    randsequence_depth_error_(thr);
       vthread_t child = vthread_new(cp->cptr2, cp->scope);
+      if (!child_is_process)
+            frame_activate_(child, thr);
       child->randsequence_depth = randsequence_depth;
       child->function_deferred_events_allowed =
 	    thr->function_deferred_events_allowed;
@@ -24637,6 +26186,8 @@ static bool do_fork_(vthread_t thr, vvp_code_t cp, bool child_is_process)
             child->owned_context = thr->owned_context;
             child->owned_context_is_chain = 1;
       }
+      frame_capture_context_(child);
+      block_frame_share_to_child_(thr, child, child_is_process);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;
@@ -24822,6 +26373,7 @@ bool of_FORK_V(vthread_t thr, vvp_code_t cp)
             thr->staged_alloc_rd_scope = 0;
       }
       maybe_dispatch_virtual_method_call_(thr, cp, child, false);
+      frame_activate_(child, thr);
 
       if (cp->scope->is_automatic() && !child->wt_context) {
               /* The context allocated for this child is the top entry
@@ -24836,6 +26388,7 @@ bool of_FORK_V(vthread_t thr, vvp_code_t cp)
             child->owned_context = thr->owned_context;
             child->owned_context_is_chain = 1;
       }
+      frame_capture_context_(child);
       trace_context_event_("fork", thr, child->parent_scope, child->wt_context);
 
       child->parent = thr;
@@ -25998,6 +27551,7 @@ static bool dpi_export_run_(const char*cname, int nargs, ivl_dpi_arg_t*args,
       }
 
       vthread_t child = vthread_new(code, scope);
+      frame_activate_(child, thr);
       child->function_deferred_events_allowed =
 	    thr->function_deferred_events_allowed;
       child->parent = thr;
@@ -26028,6 +27582,7 @@ static bool dpi_export_run_(const char*cname, int nargs, ivl_dpi_arg_t*args,
 	    child->owned_context = exp_context;
             vthread_initialize_context(scope, exp_context);
       }
+      frame_capture_context_(child);
 
 	/* Marshal the C arguments into the subroutine's argument nets. */
 	// Fixed array adapters select automatic storage through running_thread.
@@ -37255,13 +38810,23 @@ bool of_REF_BIND_EL(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+static void ref_assoc_default_value_(vvp_vector4_t&value, unsigned width,
+				     bool two_state)
+{ value = vvp_vector4_t(width, two_state ? BIT4_0 : BIT4_X); }
+static void ref_assoc_default_value_(double&value, unsigned, bool)
+{ value = 0.0; }
+static void ref_assoc_default_value_(string&value, unsigned, bool)
+{ value.clear(); }
+static void ref_assoc_default_value_(vvp_object_t&value, unsigned, bool)
+{ value.reset(); }
+
 template <class ASSOC, class KEY, class VALUE>
 static bool ref_assoc_allocate_value_(ASSOC*assoc, const KEY&key,
-				      unsigned width)
+				      unsigned width, bool two_state)
 {
       if (!assoc || assoc->exists_key(key)) return false;
       VALUE value;
-      dq_default(value, width);
+      ref_assoc_default_value_(value, width, two_state);
       assoc->get(key, value);
       assoc->set(key, assoc_value_copy_element_(value));
       return true;
@@ -37269,34 +38834,36 @@ static bool ref_assoc_allocate_value_(ASSOC*assoc, const KEY&key,
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_vec4*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_vec4, KEY,
-					       vvp_vector4_t>(assoc, key, width);
+					       vvp_vector4_t>(assoc, key, width,
+							      two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_real*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_real, KEY, double>(
-	    assoc, key, width);
+	    assoc, key, width, two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_string*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_string, KEY, string>(
-	    assoc, key, width);
+	    assoc, key, width, two_state);
 }
 
 template <class KEY>
 static bool ref_assoc_allocate_(vvp_assoc_object*assoc, const KEY&key,
-				unsigned width)
+				unsigned width, bool two_state = false)
 {
       return ref_assoc_allocate_value_<vvp_assoc_object, KEY,
-					       vvp_object_t>(assoc, key, width);
+					       vvp_object_t>(assoc, key, width,
+							     two_state);
 }
 
 template <class ASSOC, class KEY>
@@ -37307,7 +38874,8 @@ static void ref_bind_assoc_kind_(vthread_t thr, vvp_code_t cp,
       ASSOC*assoc = ensure_signal_assoc_<ASSOC>(thr, cp->net2,
 						       "ref-assoc-bind");
       if (assoc && !aa_index_has_xz_(key)
-	  && ref_assoc_allocate_(assoc, key, formal->value_size()))
+	  && ref_assoc_allocate_(assoc, key, formal->value_size(),
+				 formal->is_two_state()))
 	    notify_mutated_object_signal_(thr, cp->net2, "ref-aa-allocate");
       formal->bind_assoc_elem(cp->net, assoc, key, value_kind);
 }
@@ -37371,13 +38939,93 @@ bool of_REF_BIND_AA_V(vthread_t thr, vvp_code_t cp)
       return ref_bind_assoc_(thr, cp, key);
 }
 
+template <class ASSOC, class KEY>
+static void ref_bind_assoc_object_kind_(vthread_t thr, vvp_code_t cp,
+					 const KEY& key,
+					 vvp_ref_signal_aa* formal,
+					 unsigned value_kind)
+{
+      vvp_net_t*root_net = thr->peek_object_source_net(0);
+      vvp_object_t root_obj = thr->peek_object_root(0);
+      vvp_object_t recv;
+      thr->pop_object(recv);
+      ASSOC*assoc = dynamic_cast<ASSOC*>(recv.peek<vvp_assoc_base>());
+      if (assoc && !aa_index_has_xz_(key)
+	  && ref_assoc_allocate_(assoc, key, formal->value_size(),
+				 formal->is_two_state()))
+	    notify_mutated_object_root_(thr, recv, root_net, root_obj,
+					"ref-aa-allocate");
+      formal->bind_assoc_elem(cp->net, assoc, key, value_kind);
+}
+
+template <class KEY>
+static bool ref_bind_assoc_object_(vthread_t thr, vvp_code_t cp,
+				   const KEY& key)
+{
+      vvp_vector4_t kindv = thr->pop_vec4();
+      int64_t value_kind = 0;
+      vector4_to_value(kindv, value_kind, true, false);
+      vvp_ref_signal_aa*formal =
+	    dynamic_cast<vvp_ref_signal_aa*>(cp->net->fil);
+      if (!formal) {
+	    cerr << "%ref/bind/aa/*/o error: the formal is not a ref signal."
+	         << endl;
+	    assert(formal);
+	    return true;
+      }
+      switch (value_kind) {
+	  case vvp_lvalue_ref::VALUE_VEC4:
+	    ref_bind_assoc_object_kind_<vvp_assoc_vec4>(thr, cp, key, formal,
+						        value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_REAL:
+	    ref_bind_assoc_object_kind_<vvp_assoc_real>(thr, cp, key, formal,
+						        value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_STRING:
+	    ref_bind_assoc_object_kind_<vvp_assoc_string>(thr, cp, key, formal,
+						          value_kind);
+	    break;
+	  case vvp_lvalue_ref::VALUE_OBJECT:
+	    ref_bind_assoc_object_kind_<vvp_assoc_object>(thr, cp, key, formal,
+						          value_kind);
+	    break;
+	  default:
+	    cerr << "%ref/bind/aa/*/o error: invalid value kind "
+		 << value_kind << "." << endl;
+	    break;
+      }
+      return true;
+}
+
+/* %ref/bind/aa/{str,obj,v}/o <formal> -- associative element bind with the
+ * container on the object stack; key and value kind are on their typed
+ * stacks. */
+bool of_REF_BIND_AA_STR_O(vthread_t thr, vvp_code_t cp)
+{
+      string key = thr->pop_str();
+      return ref_bind_assoc_object_(thr, cp, key);
+}
+
+bool of_REF_BIND_AA_OBJ_O(vthread_t thr, vvp_code_t cp)
+{
+      vvp_object_t key;
+      thr->pop_object(key);
+      return ref_bind_assoc_object_(thr, cp, key);
+}
+
+bool of_REF_BIND_AA_V_O(vthread_t thr, vvp_code_t cp)
+{
+      vvp_vector4_t key = thr->pop_vec4();
+      return ref_bind_assoc_object_(thr, cp, key);
+}
+
 /* %ref/bind/el/o <formal> -- bind to an element of the container object
  * already on the object stack. */
 bool of_REF_BIND_EL_O(vthread_t thr, vvp_code_t cp)
 {
       vvp_vector4_t idxv = thr->pop_vec4();
-      int64_t use_index = -1;
-      vector4_to_value(idxv, use_index, true, false);
+      int64_t use_index = static_cast<int64_t>(vec4_to_index(thr, idxv, true));
       vvp_object_t container;
       thr->pop_object(container);
       vvp_ref_signal_aa*formal =
@@ -37388,6 +39036,11 @@ bool of_REF_BIND_EL_O(vthread_t thr, vvp_code_t cp)
 	    assert(formal);
 	    return true;
       }
+      vvp_darray*array = container.peek<vvp_darray>();
+      if (!array || thr->flags[4] != BIT4_0
+	  || !container_index_fits_runtime_api_(use_index)
+	  || static_cast<uint64_t>(use_index) >= array->get_size())
+	    use_index = -1;
       formal->bind_elem(cp->net, container, use_index);
       return true;
 }
@@ -42995,6 +44648,20 @@ bool of_EVENT_EXPR_LOAD_VEC4(vthread_t thr, vvp_code_t cp)
       return true;
 }
 
+bool of_EVENT_EXPR_FREEZE_JUMP_VEC4(vthread_t thr, vvp_code_t cp)
+{
+      if (!thr->event_expr_recipe_observer)
+            return event_expr_runtime_error_(
+                  thr, "%event/expr/freeze/jump/v executed outside an event recipe");
+      event_expr_observer_s*observer = thr->event_expr_recipe_observer;
+      auto found = observer->frozen_vecs.find(cp->bit_idx[0]);
+      if (found == observer->frozen_vecs.end())
+            return true;
+      thr->push_vec4(found->second);
+      thr->pc = cp->cptr;
+      return true;
+}
+
 bool of_EVENT_EXPR_FREEZE_VEC4(vthread_t thr, vvp_code_t cp)
 {
       if (!thr->event_expr_recipe_observer)
@@ -43382,6 +45049,211 @@ static bool run_event_bridge_recipe_(event_bridge_s*bridge,
       if (!eval_reaped)
             vthread_reap(eval);
       return complete;
+}
+
+static bool run_evctl_recipe_state_(evctl_recipe_state_s*state,
+                                    vvp_vector4_t&result,
+                                    std::vector<event_expr_path_s>*out_paths = 0,
+                                    std::vector<event_expr_vif_source_s>*out_vif_sources = 0)
+{
+      event_expr_observer_s observer((vthread_t)0, (vvp_net_t*)0,
+                                     state->recipe, vvp_edge_none);
+      observer.refs = 2;
+      observer.frozen_vecs = state->frozen_vecs;
+      vthread_t eval = vthread_new_(state->recipe, state->scope, false);
+      eval->event_expr_recipe_observer = &observer;
+      if (state->owned_context) {
+            retain_context_chain_(state->owned_context);
+            eval->owns_automatic_context = 1;
+            eval->owned_context_is_chain = 1;
+            eval->owned_context = state->owned_context;
+      }
+
+      vthread_t saved_running = running_thread;
+      std::vector<vthread_t> saved_trampoline_stack;
+      saved_trampoline_stack.swap(trampoline_call_stack);
+      vthread_t saved_trampoline_switch = trampoline_switch_to;
+      trampoline_switch_to = 0;
+      int saved_callf_depth = callf_depth;
+      callf_depth = 0;
+      std::vector<__vpiScope*>saved_callf_scopes;
+      saved_callf_scopes.swap(callf_scope_stack);
+
+      vthread_run_pin_(eval);
+      eval->is_scheduled = 1;
+      vthread_run(eval);
+
+      bool complete = eval->event_expr_recipe_complete
+                   && !eval->event_expr_recipe_failed
+                   && !observer.recipe_failed;
+      if (complete) {
+            result = eval->event_expr_result;
+            state->frozen_vecs = observer.frozen_vecs;
+            if (out_paths)
+                  out_paths->swap(eval->event_expr_result_paths);
+            if (out_vif_sources)
+                  out_vif_sources->swap(eval->event_expr_result_vif_sources);
+      }
+
+      running_thread = saved_running;
+      assert(trampoline_switch_to == 0);
+      assert(trampoline_call_stack.empty());
+      trampoline_switch_to = saved_trampoline_switch;
+      trampoline_call_stack.swap(saved_trampoline_stack);
+      callf_depth = saved_callf_depth;
+      callf_scope_stack.swap(saved_callf_scopes);
+
+      bool eval_reaped = eval->reap_pending;
+      eval->event_expr_recipe_observer = 0;
+      release_owned_context_(eval);
+      eval->parent = 0;
+      vthread_run_unpin_(eval);
+      if (!eval_reaped)
+            vthread_reap(eval);
+      return complete;
+}
+
+void vvp_evctl_recipe_mutation(void*token);
+
+class evctl_vif_source_fun : public vvp_net_fun_t {
+    public:
+      explicit evctl_vif_source_fun(evctl_recipe_state_s*state)
+      : state_(state) { }
+
+      static void* operator new(std::size_t size) { return ::operator new(size); }
+      static void operator delete(void*ptr) { ::operator delete(ptr); }
+
+      void recv_vec4(vvp_net_ptr_t, const vvp_vector4_t&, vvp_context_t) override
+      {
+            evctl_recipe_state_s*state = state_;
+            if (state)
+                  vvp_evctl_recipe_mutation(state);
+      }
+
+    private:
+      evctl_recipe_state_s*state_;
+};
+
+void vvp_evctl_recipe_cleanup(evctl_recipe_state_s*state)
+{
+      if (!state)
+            return;
+      vvp_object::cancel_mutation_callback(state);
+      for (std::vector<std::pair<vvp_net_t*,vvp_net_t*> >::const_iterator
+           item = state->vif_relays.begin();
+           item != state->vif_relays.end(); ++item) {
+            vvp_net_t*source = item->first;
+            vvp_net_t*relay = item->second;
+            if (!relay)
+                  continue;
+            vvp_net_ptr_t successor = relay->port[0];
+            if (source)
+                  source->unlink(vvp_net_ptr_t(relay, 0));
+            relay->port[0] = successor;
+            vvp_net_fun_t*fun = relay->fun;
+            relay->fun = 0;
+            schedule_generic(new event_expr_vif_relay_reap_s(relay, fun),
+                             0, false, false, true);
+      }
+      state->vif_relays.clear();
+}
+
+void vvp_evctl_prepare(evctl*cur)
+{
+      vthread_t thr = running_thread;
+      if (!cur || !thr || !thr->evctl_recipe)
+            return;
+      evctl_recipe_state_s*state = new evctl_recipe_state_s;
+      state->recipe = thr->evctl_recipe;
+      state->scope = thr->evctl_recipe_scope;
+      state->edge = thr->evctl_recipe_edge;
+      vvp_context_t retained = thr->owned_context
+            ? thr->owned_context
+            : (thr->rd_context ? thr->rd_context : thr->wt_context);
+      if (retained) {
+            retain_context_chain_(retained);
+            state->owned_context = retained;
+      }
+      thr->evctl_recipe = 0;
+      thr->evctl_recipe_scope = 0;
+      thr->evctl_recipe_edge = 0;
+
+      std::vector<event_expr_path_s> paths;
+      std::vector<event_expr_vif_source_s> vif_sources;
+      vvp_vector4_t initial;
+      if (!run_evctl_recipe_state_(state, initial, &paths, &vif_sources)) {
+            delete state;
+            return;
+      }
+      state->last_value = initial;
+      state->have_last = true;
+      state->owner = cur;
+      for (std::vector<event_expr_path_s>::const_iterator path
+           = paths.begin(); path != paths.end(); ++path) {
+            vvp_object*object = path->object.peek<vvp_object>();
+            if (object)
+                  object->add_mutation_callback(state,
+                        vvp_evctl_recipe_mutation, path->property,
+                        path->word, path->bit, path->active);
+      }
+      for (std::vector<event_expr_vif_source_s>::const_iterator source
+           = vif_sources.begin(); source != vif_sources.end(); ++source) {
+            bool duplicate = false;
+            for (std::vector<std::pair<vvp_net_t*,vvp_net_t*> >::const_iterator
+                 item = state->vif_relays.begin();
+                 item != state->vif_relays.end(); ++item)
+                  if (item->first == source->source) {
+                        duplicate = true;
+                        break;
+                  }
+            if (duplicate || !source->source)
+                  continue;
+            vvp_net_t*relay = new_event_expr_vif_relay_();
+            relay->fun = new evctl_vif_source_fun(state);
+            source->source->link(vvp_net_ptr_t(relay, 0));
+            state->vif_relays.push_back(
+                  std::make_pair(source->source, relay));
+      }
+      cur->recipe_state = state;
+}
+
+void vvp_evctl_recipe_mutation(void*token)
+{
+      evctl_recipe_state_s*state = (evctl_recipe_state_s*)token;
+      if (!state || !state->owner)
+            return;
+      if (!vvp_evctl_recipe_fire(state))
+            return;
+      evctl*owner = state->owner;
+      if (owner->dec_and_run()) {
+            state->owner = 0;
+            owner->unlink_from_hooks();
+            delete owner;
+      }
+}
+
+bool vvp_evctl_recipe_fire(evctl_recipe_state_s*state)
+{
+      if (!state || !state->recipe || !state->have_last)
+            return true;
+      vvp_vector4_t value;
+      if (!run_evctl_recipe_state_(state, value))
+            return false;
+      vvp_fun_edge::edge_t edge = vvp_edge_none;
+      if (state->edge == 1) edge = vvp_edge_posedge;
+      else if (state->edge == 2) edge = vvp_edge_negedge;
+      else if (state->edge == 3) edge = vvp_edge_edge;
+      bool changed;
+      if (edge == vvp_edge_none)
+            changed = !state->last_value.eeq(value);
+      else if (state->last_value.size() && value.size())
+            changed = (edge & VVP_EDGE(state->last_value.value(0),
+                                       value.value(0))) != 0;
+      else
+            changed = false;
+      bool guard_ok = value.size() < 2 || value.value(1) == BIT4_1;
+      state->last_value = value;
+      return changed && guard_ok;
 }
 
 void vvp_run_event_bridges(waitable_hooks_s*hooks)
@@ -43799,6 +45671,7 @@ static bool do_exec_ufunc(vthread_t thr, vvp_code_t cp, vthread_t child)
 {
       __vpiScope*child_scope = cp->ufunc_core_ptr->func_scope();
       assert(child_scope);
+      frame_activate_(child, thr);
       __vpiScope*ctx_scope = resolve_context_scope(child_scope);
 
       assert(child_scope->get_type_code() == vpiFunction);
@@ -43821,6 +45694,7 @@ static bool do_exec_ufunc(vthread_t thr, vvp_code_t cp, vthread_t child)
 
       child->wt_context = child_context;
       child->rd_context = child_context;
+      frame_capture_context_(child);
 
 	/* Copy all the inputs to the ufunc object to the port
 	   variables of the function. This copies all the values

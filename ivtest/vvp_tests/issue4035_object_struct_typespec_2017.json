@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4035_object_struct_typespec.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4035_object_struct_typespec"],
+  "vpi-modules": ["issue4035_object_struct_typespec_2017"],
+  "vpi-sources": ["vpi/issue4035_object_struct_typespec.c"],
+  "output-contains": ["PASSED"]
+}

@@ -486,11 +486,19 @@ void waitable_hooks_s::run_waiting_threads_(vthread_t&threads)
 	// Run the non-blocking event controls.
       last = &event_ctls;
       for (evctl*cur = event_ctls; cur != 0;) {
-	    if (cur->dec_and_run()) {
+            cur->link = last;
+            bool fired = true;
+            if (cur->recipe_state)
+                  fired = vvp_evctl_recipe_fire(cur->recipe_state);
+	    if (fired && cur->dec_and_run()) {
 		  evctl*nxt = cur->next;
+		  *last = nxt;
+		  if (this->last == &cur->next)
+			this->last = last;
 		  delete cur;
 		  cur = nxt;
-		  *last = cur;
+		  if (cur)
+			cur->link = last;
 	    } else {
 		  last = &(cur->next);
 		  cur = cur->next;
@@ -588,9 +596,35 @@ void waitable_hooks_s::clear_vif_validity_(vvp_context_t context)
       vif_validity_.erase(vif_context_(context));
 }
 
+evctl_recipe_state_s::~evctl_recipe_state_s()
+{
+      vvp_evctl_recipe_cleanup(this);
+}
+
 evctl::evctl(unsigned long ecount, bool reactive)
-: next(0), reactive_(reactive), order_(schedule_nba_order()), ecount_(ecount)
+: next(0), link(0), hooks(0), recipe_state(0), reactive_(reactive),
+  order_(schedule_nba_order()), ecount_(ecount)
 { }
+
+evctl::~evctl()
+{
+      delete recipe_state;
+      recipe_state = 0;
+}
+
+void evctl::unlink_from_hooks()
+{
+      if (!link)
+            return;
+      evctl**slot = link;
+      *slot = next;
+      if (next)
+            next->link = slot;
+      if (hooks && hooks->last == &next)
+            hooks->last = slot;
+      link = 0;
+      hooks = 0;
+}
 
 bool evctl::dec_and_run()
 {
@@ -622,8 +656,12 @@ void schedule_evctl(__vpiHandle*handle, double value,
       waitable_hooks_s*ep = (event->fun ? event->fun->as_waitable() : 0);
       assert(ep);
 	// Now add this call to the end of the event list.
-      *(ep->last) = new evctl_real(handle, value, ecount, reactive);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_real(handle, value, ecount, reactive);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 evctl_vector::evctl_vector(vvp_net_ptr_t ptr, const vvp_vector4_t&value,
@@ -648,8 +686,12 @@ void schedule_evctl(vvp_net_ptr_t ptr, const vvp_vector4_t&value,
       waitable_hooks_s*ep = (event->fun ? event->fun->as_waitable() : 0);
       assert(ep);
 	// Now add this call to the end of the event list.
-      *(ep->last) = new evctl_vector(ptr, value, offset, wid, ecount, reactive);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_vector(ptr, value, offset, wid, ecount, reactive);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 evctl_array::evctl_array(vvp_array_t memory, unsigned index,
@@ -675,8 +717,12 @@ void schedule_evctl(vvp_array_t memory, unsigned index,
       waitable_hooks_s*ep = (event->fun ? event->fun->as_waitable() : 0);
       assert(ep);
 	// Now add this call to the end of the event list.
-      *(ep->last) = new evctl_array(memory, index, value, offset, ecount, reactive);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_array(memory, index, value, offset, ecount, reactive);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 evctl_array_r::evctl_array_r(vvp_array_t memory, unsigned index,
@@ -701,8 +747,12 @@ void schedule_evctl(vvp_array_t memory, unsigned index,
       waitable_hooks_s*ep = (event->fun ? event->fun->as_waitable() : 0);
       assert(ep);
 	// Now add this call to the end of the event list.
-      *(ep->last) = new evctl_array_r(memory, index, value, ecount, reactive);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_array_r(memory, index, value, ecount, reactive);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 class evctl_prop_vec4 : public evctl {
@@ -750,9 +800,13 @@ static void schedule_evctl_prop_vec4_(const vvp_object_t&obj, unsigned pid,
                                      unsigned long ecount, bool reactive)
 {
       assert(ep);
-      *(ep->last) = new evctl_prop_vec4(obj, pid, value, root_obj,
-                                        ecount, reactive);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_prop_vec4(obj, pid, value, root_obj,
+                                      ecount, reactive);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 void schedule_evctl_prop_vec4(const vvp_object_t&obj, unsigned pid,
@@ -785,9 +839,13 @@ static void schedule_evctl_prop_vec4_bits_(const vvp_object_t&obj,
                                            bool signed_offset)
 {
       assert(ep);
-      *(ep->last) = new evctl_prop_vec4(obj, pid, bitoff, value, root_obj,
-                                        ecount, reactive, signed_offset);
-      ep->last = &((*(ep->last))->next);
+      evctl*cur = new evctl_prop_vec4(obj, pid, bitoff, value, root_obj,
+                                      ecount, reactive, signed_offset);
+      vvp_evctl_prepare(cur);
+      cur->link = ep->last;
+      cur->hooks = ep;
+      *(ep->last) = cur;
+      ep->last = &(cur->next);
 }
 
 void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,

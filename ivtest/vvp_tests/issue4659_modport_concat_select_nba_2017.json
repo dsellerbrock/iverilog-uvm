@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4659_modport_concat_select_nba.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4659_modport_concat_select_nba"],
+  "gold": "issue4659_modport_concat_select_nba"
+}

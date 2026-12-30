@@ -1203,6 +1203,8 @@ extern int         ivl_expr_union_active_member(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_condition(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_true_pattern(ivl_expr_t net);
 extern ivl_expr_t  ivl_expr_false_pattern(ivl_expr_t net);
+  /* Source-order operand index for an IVL_EX_ARRAY_PATTERN operand. */
+extern unsigned    ivl_expr_array_pattern_order(ivl_expr_t net, unsigned idx);
   /* IVL_EX_CONCAT */
 extern unsigned    ivl_expr_repeat(ivl_expr_t net);
   /* IVL_EX_SELECT */
@@ -1213,6 +1215,8 @@ extern ivl_expr_t ivl_expr_select_source(ivl_expr_t net);
 extern unsigned char ivl_expr_select_source_kind(ivl_expr_t net);
   /* True when this padding select is an explicit source cast. */
 extern int ivl_expr_explicit_cast(ivl_expr_t net);
+  /* True when the explicit cast is a signed/unsigned sign cast. */
+extern int ivl_expr_sign_cast(ivl_expr_t net);
   /* IVL_EX_EVENT */
 extern ivl_event_t ivl_expr_event(ivl_expr_t net);
     /* IVL_EX_SEQUENCE: the declaration scope and declaration index of a
@@ -3503,6 +3507,7 @@ extern unsigned ivl_type_static_array_dimensions(ivl_type_t net);
 extern int ivl_type_static_array_dim_msb(ivl_type_t net, unsigned dim);
 extern int ivl_type_static_array_dim_lsb(ivl_type_t net, unsigned dim);
 extern ivl_type_t ivl_type_assoc_index(ivl_type_t net);
+extern int ivl_type_assoc_wildcard(ivl_type_t net);
 extern unsigned ivl_type_packed_dimensions(ivl_type_t net);
 extern int ivl_type_packed_lsb(ivl_type_t net, unsigned dim);
 extern int ivl_type_packed_msb(ivl_type_t net, unsigned dim);
@@ -3576,6 +3581,10 @@ extern ivl_signal_t ivl_type_prop_signal(ivl_type_t net, int idx);
  * Bit 0: static, Bit 1: protected, Bit 2: local,
  * Bit 3: rand,   Bit 4: randc,     Bit 5: const */
 extern int         ivl_type_prop_qual(ivl_type_t net, int idx);
+/* Return the validated explicit default expression for unpacked-struct
+ * member IDX (IEEE 1800-2017 37.23 detail 7, 2023 37.25 detail 7), or
+ * NULL when the member has no explicit initializer. */
+extern ivl_expr_t   ivl_type_prop_default_expr(ivl_type_t net, int idx);
 /* VPI variable shape for a non-array or packed array type. SHAPE is
    0 for neither scalar nor vector, 1 for scalar, and 2 for vector. */
 extern int ivl_type_vpi_variable(ivl_type_t net, unsigned*packed_ranges,

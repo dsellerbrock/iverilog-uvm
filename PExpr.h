@@ -158,6 +158,8 @@ class PExpr : public LineInfo {
       bool clocking_assertion_local() const { return clocking_assertion_local_; }
       void set_clocking_assertion_local(bool local) { clocking_assertion_local_ = local; }
       bool is_clocking_value_ref() const { return bound_let_ || clocking_assertion_local_; }
+      void mark_sva_future_action_block() { sva_future_action_block_ = true; }
+      bool sva_future_action_block() const { return sva_future_action_block_; }
 
       // Named-sequence actuals retain the lexical scope of the call site
       // while their expression tree is cloned into a declaration scope.
@@ -326,6 +328,7 @@ class PExpr : public LineInfo {
       bool clocking_assertion_local_ = false;
       bool sva_actual_scope_ = false;
       bool sva_property_operand_ = false;
+      bool sva_future_action_block_ = false;
       const Module*sva_actual_module_ = nullptr;
       const PGenerate*sva_actual_generate_ = nullptr;
       std::vector<perm_string>sva_actual_prefix_;
@@ -339,6 +342,7 @@ class PExpr : public LineInfo {
 // statement. IEEE 1800-2017/2023 13.4 restricts function calls with output,
 // inout, or non-const ref arguments to this context.
 extern bool pform_procedural_expr_context;
+extern bool pform_sva_action_block_active;
 extern bool pform_default_argument_context;
 extern bool pform_default_argument_requires_procedural_context;
 // True while testing the expression operand of a type() operator.
@@ -875,6 +879,8 @@ class PEIdent : public PExpr {
 				 bool is_cassign, bool is_force, bool is_init,
 				 bool read_only_ref,
 				 bool*runtime_indexed_slice) const;
+      NetAssign_* elaborate_task_ref_lval(Design*, NetScope*,
+					 bool read_only_ref) const;
 
       virtual NetExpr*elaborate_expr(Design*des, NetScope*scope,
 				     ivl_type_t type, unsigned flags) const override;
@@ -1053,6 +1059,10 @@ class PEIdent : public PExpr {
 
       void report_mixed_assignment_conflict_(const char*category) const;
 
+      NetAssign_* elaborate_lval_(Design*, NetScope*, bool is_cassign,
+				  bool is_force, bool is_init,
+				  bool read_only_ref, bool*runtime_indexed_slice,
+				  bool task_ref) const;
       NetAssign_ *elaborate_lval_array_(Design *des, NetScope *scope,
 					bool is_force, NetNet *reg,
 					bool*runtime_indexed_slice) const;
@@ -1062,7 +1072,7 @@ class PEIdent : public PExpr {
 				      pform_name_t tail_path,
 				      const std::list<index_component_t>&base_index,
 				      bool is_init, bool read_only_ref,
-				      bool*runtime_indexed_slice) const;
+				      bool*runtime_indexed_slice, bool task_ref) const;
       NetAssign_*elaborate_lval_net_word_(Design*, NetScope*, NetNet*,
 					  bool need_const_idx, bool is_force) const;
             bool elaborate_lval_net_bit_(Design*, NetScope*, NetAssign_*,
@@ -1082,12 +1092,14 @@ class PEIdent : public PExpr {
 						   const std::list<index_component_t>&base_index,
 						   bool need_const_idx,
 						   bool is_init,
-						   bool read_only_ref) const;
+						   bool read_only_ref,
+						   bool task_ref) const;
       bool elaborate_lval_net_packed_member_(Design*, NetScope*,
 					     NetAssign_*,
 					     pform_name_t member_path, bool is_force) const;
       NetAssign_* elaborate_lval_darray_bit_(Design*, NetScope*,
-				     NetAssign_*, bool is_force) const;
+				     NetAssign_*, bool is_force,
+				     bool task_ref = false) const;
       bool elaborate_lval_darray_part_(Design*, NetScope*,
 				       NetAssign_*, bool is_force) const;
 
@@ -1816,6 +1828,8 @@ class PECallFunction : public PExpr {
             { receiver_ = receiver;
               path_.name.clear();
               path_.name.push_back(name_component_t(method)); }
+      void set_queue_last_selector(const PExpr*selector)
+            { queue_last_selector_ = selector; }
       void mark_queue_dollar() { queue_dollar_ = true; }
       bool is_queue_dollar() const { return queue_dollar_; }
       void capture_queue_dollar(bool flag) { capture_queue_dollar_ = flag; }
@@ -1896,6 +1910,8 @@ class PECallFunction : public PExpr {
       bool sampled_global_clock() const { return sampled_global_clock_; }
 
     private:
+      const PExpr*queue_last_selector_ = nullptr;
+      bool use_positional_ref_queue_receiver_() const;
       bool queue_dollar_ = false;
       bool capture_queue_dollar_ = false;
       PExpr*sampled_subst_ = nullptr;

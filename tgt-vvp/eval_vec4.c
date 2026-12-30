@@ -28,6 +28,20 @@
 # include  <stdbool.h>
 # include  <inttypes.h>
 
+static int ref_queue_stack_word_ = -1;
+
+/* Record the selected receiver's slot while drawing the index expression.
+ * Other object-valued subexpressions can push onto the stack above it. */
+void draw_eval_ref_queue_index(ivl_expr_t expr)
+{
+      int saved_word = ref_queue_stack_word_;
+      ref_queue_stack_word_ = allocate_word();
+      fprintf(vvp_out, "    %%qsize/stack %d, 0;\n", ref_queue_stack_word_);
+      draw_eval_vec4(expr);
+      clr_word(ref_queue_stack_word_);
+      ref_queue_stack_word_ = saved_word;
+}
+
 static int number_trace_enabled_(void)
 {
       static int enabled = -1;
@@ -1861,6 +1875,32 @@ static void draw_assign_expr_vec4(ivl_expr_t expr)
       fprintf(vvp_out, "    %%store/vec4 v%p_0, 0, %u;\n", sig, wid);
 }
 
+/* A scope-randomize real state slot is tagged v:N:64:r by elaboration. */
+static int std_randomize_real_slot_(const char*ir, unsigned slot)
+{
+      if (!ir) return 0;
+      for (const char*p = ir; *p; ++p) {
+	    char prev = p == ir ? ' ' : p[-1];
+	    if ((prev >= '0' && prev <= '9')
+		|| (prev >= 'a' && prev <= 'z')
+		|| (prev >= 'A' && prev <= 'Z') || prev == '_')
+		  continue;
+	    if (p[0] != 'v' || p[1] != ':') continue;
+	    const char*q = p + 2;
+	    char*end = 0;
+	    unsigned long idx = strtoul(q, &end, 10);
+	    if (end == q || idx != slot || strncmp(end, ":64:r", 5) != 0)
+		  continue;
+	    const char*after = end + 5;
+	    if (!*after || !((*after >= '0' && *after <= '9')
+			|| (*after >= 'a' && *after <= 'z')
+			|| (*after >= 'A' && *after <= 'Z')
+			|| *after == '_' || *after == ':'))
+		  return 1;
+      }
+      return 0;
+}
+
 static void draw_sfunc_vec4(ivl_expr_t expr)
 {
       unsigned parm_count = ivl_expr_parms(expr);
@@ -1872,6 +1912,12 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
       }
       if (strcmp(ivl_expr_name(expr), "$ivl_global_past_postponed") == 0) {
 	    draw_eval_vec4(ivl_expr_parm(expr, 0));
+	    return;
+      }
+
+      if (strcmp(ivl_expr_name(expr), "$ivl_ref_queue_size") == 0) {
+	    assert(ref_queue_stack_word_ >= 0);
+	    fprintf(vvp_out, "    %%qsize/stack %d, 1;\n", ref_queue_stack_word_);
 	    return;
       }
 
@@ -1894,9 +1940,14 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
             ivl_expr_t slot = ivl_expr_parm(expr, 0);
             ivl_expr_t index = ivl_expr_parm(expr, 1);
             assert(slot && index && ivl_expr_type(slot) == IVL_EX_NUMBER);
+            uint64_t slot_number = (uint64_t)ivl_expr_uvalue(slot);
+            unsigned label = local_count++;
+            fprintf(vvp_out, "    %%event/expr/freeze/jump/v T_%u.%u, %" PRIu64 ";\n",
+                    thread_count, label, slot_number);
             draw_eval_vec4(index);
             fprintf(vvp_out, "    %%event/expr/freeze/v %" PRIu64 ";\n",
-                    (uint64_t)ivl_expr_uvalue(slot));
+                    slot_number);
+            fprintf(vvp_out, "T_%u.%u ;\n", thread_count, label);
             return;
       }
 
@@ -2306,7 +2357,8 @@ static void draw_sfunc_vec4(ivl_expr_t expr)
 	    }
 	    for (unsigned i = 0 ; i < n_vals ; i++) {
 		  ivl_expr_t slot = ivl_expr_parm(expr, n_rand + i);
-		  draw_eval_vec4(slot);
+		  if (std_randomize_real_slot_(ir, i)) draw_eval_real(slot);
+		  else draw_eval_vec4(slot);
 	    }
 	    for (unsigned i = 0 ; i < n_objs ; i++) {
 		  ivl_expr_t slot = ivl_expr_parm(expr, n_rand + n_vals + i);

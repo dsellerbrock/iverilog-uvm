@@ -802,6 +802,11 @@ extern "C" const char* ivl_expr_name(ivl_expr_t net)
 		} else {
 		      ivl_expr_t base = ivl_expr_oper2(net);
 		      use_type = base ? ivl_expr_net_type(base) : 0;
+		      if (!use_type && base
+			  && ivl_expr_type(base) == IVL_EX_SIGNAL) {
+			ivl_signal_t base_sig = ivl_expr_signal(base);
+			if (base_sig) use_type = ivl_signal_net_type(base_sig);
+		      }
 		}
 		if (!use_type) return "<nested>";
 		unsigned idx = ivl_expr_property_idx(net);
@@ -1175,6 +1180,23 @@ extern "C" int ivl_expr_explicit_cast(ivl_expr_t net)
       assert(net);
       assert(net->type_ == IVL_EX_SELECT);
       return net->u_.select_.explicit_cast_ ? 1 : 0;
+}
+
+extern "C" int ivl_expr_sign_cast(ivl_expr_t net)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_SELECT);
+      return net->u_.select_.sign_cast_ ? 1 : 0;
+}
+
+extern "C" unsigned ivl_expr_array_pattern_order(ivl_expr_t net,
+						 unsigned idx)
+{
+      assert(net);
+      assert(net->type_ == IVL_EX_ARRAY_PATTERN);
+      if (net->u_.array_pattern_.order)
+	    return net->u_.array_pattern_.order[idx];
+      return idx;
 }
 
 extern "C" ivl_signal_t ivl_expr_signal(ivl_expr_t net)
@@ -6323,6 +6345,13 @@ extern "C" ivl_type_t ivl_type_assoc_index(ivl_type_t net)
       return queue_type->assoc_index_type();
 }
 
+extern "C" int ivl_type_assoc_wildcard(ivl_type_t net)
+{
+      const netqueue_t*queue_type = dynamic_cast<const netqueue_t*>(net);
+      return queue_type && queue_type->assoc_compat()
+	    && queue_type->assoc_wildcard();
+}
+
 extern "C" unsigned ivl_type_packed_width(ivl_type_t net)
 {
       if (net == 0)
@@ -6771,6 +6800,23 @@ extern "C" int ivl_type_prop_qual(ivl_type_t net, int idx)
       if (struct_type && (size_t)idx < struct_type->members().size())
 	    return struct_type->members()[(size_t)idx].qualifier.mask();
       return 0;
+}
+
+extern "C" ivl_expr_t ivl_type_prop_default_expr(ivl_type_t net, int idx)
+{
+      if (idx < 0) return 0;
+      const netstruct_t*struct_type = dynamic_cast<const netstruct_t*>(net);
+      if (!struct_type || (size_t)idx >= struct_type->members().size())
+	    return 0;
+      const NetExpr*expr = struct_type->members()[(size_t)idx].default_expr;
+      if (!expr) return 0;
+
+      ivl_expr_t saved = dll_target_obj.expr_;
+      dll_target_obj.expr_ = 0;
+      expr->expr_scan(&dll_target_obj);
+      ivl_expr_t result = dll_target_obj.expr_;
+      dll_target_obj.expr_ = saved;
+      return result;
 }
 
 extern "C" int ivl_type_constraints(ivl_type_t net)

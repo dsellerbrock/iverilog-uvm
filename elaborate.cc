@@ -6658,10 +6658,7 @@ void PGAssign::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 	    elaborate_unpacked_array_(des, scope, lval,
-			      lval->user_nettype() ? rise_time : 0,
-			      lval->user_nettype() ? fall_time : 0,
-			      lval->user_nettype() ? decay_time : 0,
-			      lval->user_nettype() && sample_delay);
+			      rise_time, fall_time, decay_time, sample_delay);
 	    return;
       }
 
@@ -7239,10 +7236,12 @@ void PGAssign::elaborate_unpacked_array_(Design*des, NetScope*scope, NetNet*lval
       NetNet*rval_net = elaborate_unpacked_array(
 	    des, scope, *this, lval, pin(1), use_contassign_rhs_evaluator_(des, lval));
       if (rval_net) {
+	    bool whole_value_delay = (lval->user_nettype() && delay_count() > 0)
+		  || ((rise_time || fall_time || decay_time)
+		      && lval->vector_width() > 1);
 	    assign_unpacked_with_bufz(des, scope, lval, lval, rval_net,
 			      rise_time, fall_time, decay_time,
-			      lval->user_nettype() && delay_count() > 0,
-			      sample_delay);
+			      whole_value_delay, sample_delay);
 
 	    /* Keep the source-level assignment for VPI (IEEE 1800-2023 37.47).
 	       The structural driver for each array word is emitted above; the
@@ -9997,6 +9996,295 @@ static NetScope* selected_interface_instance_scope_(Design*des,
 	  || !selected->is_interface())
 	    return 0;
       return selected;
+}
+
+
+bool NetScope::early_interface_binding(perm_string formal, NetScope*&scope,
+				       perm_string&modport) const
+{
+      auto found = early_interface_bindings_.find(formal);
+      if (found == early_interface_bindings_.end())
+	    return false;
+      scope = found->second.first;
+      modport = found->second.second;
+      return scope != nullptr;
+}
+
+void NetScope::cache_early_interface_binding(perm_string formal,
+					     NetScope*scope,
+					     perm_string modport) const
+{
+      if (scope)
+	    early_interface_bindings_[formal] = std::make_pair(scope, modport);
+}
+
+bool PGModule::early_port_actual(const Module*rmod, unsigned pidx,
+				 const PExpr*&actual, bool&implicit) const
+{
+      actual = nullptr;
+      implicit = false;
+      if (!rmod || pidx >= rmod->port_count())
+	    return false;
+
+      if (pins_) {
+	    unsigned nexp = rmod->port_count();
+	    std::vector<const PExpr*> effective(nexp, nullptr);
+	    std::vector<bool> fromwc(nexp, false);
+	    std::vector<bool> explicit_nc(nexp, false);
+	    std::vector<bool> explicit_seen(nexp, false);
+
+	    for (unsigned idx = 0; idx < npins_; idx += 1) {
+		  if (pins_[idx].name[0] == '*') {
+			for (unsigned j = 0; j < nexp; j += 1) {
+			      if (!rmod->ports[j] || effective[j]
+				  || explicit_nc[j] || explicit_seen[j])
+				    continue;
+			      fromwc[j] = true;
+			      effective[j] = nullptr;
+			}
+			continue;
+		  }
+		  unsigned target = rmod->find_port(pins_[idx].name);
+		  if (target >= nexp)
+			continue;
+		  if (fromwc[target]) {
+			fromwc[target] = false;
+			explicit_seen[target] = true;
+		  } else if (effective[target]) {
+			continue;
+		  } else {
+			explicit_seen[target] = true;
+		  }
+		  effective[target] = pins_[idx].parm;
+		  if (!pins_[idx].parm)
+			explicit_nc[target] = true;
+	    }
+
+	    if (explicit_nc[pidx])
+		  return false;
+	    if (fromwc[pidx]) {
+		  implicit = true;
+		  return true;
+	    }
+	    if (effective[pidx]) {
+		  actual = effective[pidx];
+		  return true;
+	    }
+	    return false;
+      }
+
+      if (pidx >= get_pins().size() || !get_pins()[pidx])
+	    return false;
+      actual = get_pins()[pidx];
+      return true;
+}
+
+static bool early_resolve_interface_formal_(
+      Design*des, NetScope*module_scope, perm_string formal,
+      NetScope*&actual_scope, perm_string&modport,
+      std::vector<const NetScope*>&stack)
+{
+      actual_scope = nullptr;
+      modport = perm_string();
+      if (!des || !module_scope || formal.nil())
+	    return false;
+      if (module_scope->early_interface_binding(formal, actual_scope, modport))
+	    return true;
+      if (!module_scope->instantiation_gate()
+	  || !module_scope->instantiation_parent())
+	    return false;
+      const Module*rmod = module_scope->module_definition();
+      if (!rmod)
+	    return false;
+      for (const NetScope*seen : stack)
+	    if (seen == module_scope)
+		  return false;
+
+      unsigned pidx = rmod->find_port(formal);
+      if (pidx >= rmod->port_count()
+	  || rmod->get_port_name(pidx) != formal)
+	    return false;
+
+      const PExpr*actual = nullptr;
+      bool implicit = false;
+      if (!module_scope->instantiation_gate()->early_port_actual(
+		rmod, pidx, actual, implicit))
+	    return false;
+
+      NetScope*parent = module_scope->instantiation_parent();
+      pform_name_t ap;
+      const PEIdent*aid = dynamic_cast<const PEIdent*>(actual);
+      if (implicit) {
+	    ap.push_back(name_component_t(formal));
+      } else if (aid) {
+	    ap = aid->path().name;
+      } else {
+	    return false;
+      }
+      if (ap.empty() || ap.size() > 2)
+	    return false;
+      const name_component_t&root = ap.front();
+      const PEIdent*select_ident = aid && !root.index.empty() ? aid : nullptr;
+
+      stack.push_back(module_scope);
+      NetScope*resolved = nullptr;
+      perm_string resolved_modport;
+
+      if (select_ident)
+	    resolved = selected_interface_instance_scope_(des, parent, select_ident);
+
+      if (!resolved && root.index.empty()) {
+	    NetScope*child = parent->child(hname_t(root.name));
+	    if (child && child->type() == NetScope::MODULE
+		&& child->is_interface())
+		  resolved = child;
+      }
+
+      if (!resolved && root.index.empty() && ap.size() == 1) {
+	    auto array = parent->instance_arrays.find(root.name);
+	    if (array != parent->instance_arrays.end()
+		&& !array->second.empty()) {
+		  NetScope*first = array->second.front();
+		  bool same_interface = first
+			&& first->type() == NetScope::MODULE
+			&& first->is_interface();
+		  for (NetScope*element : array->second) {
+			if (!element || !same_interface
+			    || element->type() != NetScope::MODULE
+			    || !element->is_interface()
+			    || element->module_name() != first->module_name()) {
+			      same_interface = false;
+			      break;
+			}
+		  }
+		  if (same_interface)
+			resolved = first;
+	    }
+      }
+
+      if (!resolved && root.index.empty()) {
+	    NetScope*parent_mod_scope = parent;
+	    const Module*parent_mod = parent->module_definition();
+	    if (parent_mod && parent->instantiation_gate()
+		&& parent->instantiation_parent()) {
+		  unsigned parent_pidx = parent_mod->find_port(root.name);
+		  if (parent_pidx < parent_mod->port_count()
+		      && parent_mod->get_port_name(parent_pidx) == root.name) {
+			NetScope*forward_scope = nullptr;
+			perm_string forward_modport;
+			if (early_resolve_interface_formal_(
+			      des, parent_mod_scope, root.name,
+			      forward_scope, forward_modport, stack)) {
+			      resolved = forward_scope;
+			      resolved_modport = forward_modport;
+			}
+		  }
+	    }
+	    if (!resolved) {
+		  if (NetNet*sig = parent->find_signal(root.name)) {
+			const netclass_t*st =
+			      dynamic_cast<const netclass_t*>(sig->net_type());
+			if (st && st->is_interface()) {
+			      resolved = sig->resolve_interface_scope(0);
+			      if (!resolved)
+				    resolved =
+					  const_cast<netclass_t*>(st)->definition_scope();
+			}
+		  }
+	    }
+      }
+
+      stack.pop_back();
+      if (!resolved || resolved->type() != NetScope::MODULE
+	  || !resolved->is_interface())
+	    return false;
+
+      perm_string selected_modport = resolved_modport;
+      if (ap.size() == 2 && ap.back().index.empty()) {
+	    const Module*pm = resolved->module_definition();
+	    if (pm && ap.back().name != resolved->basename()
+		&& pm->modports.count(ap.back().name))
+		  selected_modport = ap.back().name;
+      }
+      module_scope->cache_early_interface_binding(formal, resolved,
+						  selected_modport);
+      actual_scope = resolved;
+      modport = selected_modport;
+      return true;
+}
+
+ivl_type_t early_physical_interface_ident_type(
+      Design*des, const PEIdent*self, const symbol_search_results&sr)
+{
+      if (!des || !self || !sr.net || !gn_system_verilog()
+	  || self->path().name.empty()
+	  || !self->path().name.front().index.empty())
+	    return nullptr;
+      const netclass_t*decl_ifc = dynamic_cast<const netclass_t*>(sr.type);
+      if (!decl_ifc || !decl_ifc->is_interface())
+	    return nullptr;
+      NetScope*module_scope = sr.net->scope();
+      if (!module_scope || !module_scope->instantiation_gate())
+	    return nullptr;
+      perm_string formal = self->path().name.front().name;
+      if (sr.net->name() != formal)
+	    return nullptr;
+
+      unsigned errors_before = des->errors;
+      NetScope*actual_scope = nullptr;
+      perm_string selected_modport;
+      std::vector<const NetScope*>stack;
+      if (!early_resolve_interface_formal_(des, module_scope, formal,
+					   actual_scope, selected_modport, stack)) {
+	    des->errors = errors_before;
+	    return nullptr;
+      }
+
+      const NetNet*fsig = module_scope->find_signal(formal);
+      const netclass_t*formal_ifc = fsig
+	    ? dynamic_cast<const netclass_t*>(fsig->net_type()) : nullptr;
+      bool generic_iface = fsig && fsig->attribute(
+	    perm_string::literal("ivl_generic_iface")).len() != 0;
+      perm_string effective_modport = selected_modport;
+      if (formal_ifc && formal_ifc->is_interface()
+	  && formal_ifc->interface_modport().nil() == false) {
+	    const perm_string formal_modport =
+		  formal_ifc->interface_modport();
+	    const netclass_t*selected_actual =
+		  elaborate_interface_instance_type(des, actual_scope,
+						    selected_modport);
+	    if (!selected_actual) {
+		  des->errors = errors_before;
+		  return nullptr;
+	    }
+	    if (!generic_iface) {
+		  const bool same_definition =
+			formal_ifc->interface_definition_id()
+			&& selected_actual->interface_definition_id()
+			? formal_ifc->interface_definition_id()
+			  == selected_actual->interface_definition_id()
+			: formal_ifc->get_name() == selected_actual->get_name();
+		  const perm_string selected_actual_modport =
+			selected_actual->interface_modport();
+		  const bool modport_ok = formal_modport.nil()
+			|| selected_actual_modport.nil()
+			|| selected_modport == formal_modport;
+		  if (!same_definition || !modport_ok) {
+			des->errors = errors_before;
+			return nullptr;
+		  }
+	    }
+	    effective_modport = formal_modport;
+      }
+      const netclass_t*actual_ifc = elaborate_interface_instance_type(
+	    des, actual_scope, effective_modport);
+      if (des->errors != errors_before) {
+	    des->errors = errors_before;
+	    return nullptr;
+      }
+      if (!actual_ifc || !actual_ifc->is_interface())
+	    return nullptr;
+      return actual_ifc;
 }
 
 /*
@@ -13621,6 +13909,23 @@ static bool keep_vpi_source_assignment_(Design*des)
       return flag && strcmp(flag, "1") == 0;
 }
 
+static NetProc* wrap_vpi_source_assign_(Design*des, const PAssign&loc,
+					NetProc*proc, NetAssign_*source_lval,
+					NetExpr*source_rval)
+{
+      if (!proc || !keep_vpi_source_assignment_(des)
+	  || !source_lval || !source_rval) {
+	    delete source_lval;
+	    delete source_rval;
+	    return proc;
+      }
+      NetBlock*blk = new NetBlock(NetBlock::SEQU, 0);
+      blk->set_line(loc);
+      blk->append(proc);
+      blk->set_vpi_source_assign(source_lval, source_rval);
+      return blk;
+}
+
 NetProc* PAssign::elaborate_compressed_(Design*des, NetScope*scope) const
 {
       ivl_assert(*this, ! delay_);
@@ -14333,6 +14638,85 @@ static NetProc* make_uarray_signal_range_copy_(NetScope*scope,
       return block;
 }
 
+/* Capture a selector before materializing the RHS or scheduling word stores. */
+static NetNet* snapshot_uarray_slice_base_(NetScope*scope, const LineInfo&loc,
+					 const NetExpr*word, NetBlock*block)
+{
+      NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+			      new netvector_t(IVL_VT_LOGIC, 63, 0, true));
+      base->local_flag(true);
+      base->set_line(loc);
+      if (scope->is_auto()) base->lifetime_override(IVL_VLT_AUTOMATIC);
+      NetAssign*save = new NetAssign(new NetAssign_(base), word->dup_expr());
+      save->set_line(loc);
+      save->synth_generated_snapshot();
+      block->append(save);
+      return base;
+}
+
+class uarray_slice_projection_t {
+    public:
+      uarray_slice_projection_t(NetScope*scope, const LineInfo&loc,
+				const NetAssign_*lv, NetBlock*block)
+      {
+	    if (!lv || !lv->array_slice_coordinate()) return;
+	    coordinate_ = snapshot_uarray_slice_base_(
+		  scope, loc, lv->array_slice_coordinate(), block);
+	    stride_ = lv->array_slice_stride();
+	    width_ = lv->array_slice_dimension_width();
+	    const netranges_t&dims =
+		  dynamic_cast<const netuarray_t&>(*lv->net_type()).static_dimensions();
+	    for (size_t dim = 1; dim < dims.size(); ++dim)
+		  block_words_ *= dims[dim].width();
+      }
+
+      explicit operator bool() const { return coordinate_ != nullptr; }
+
+      // The ordinal is numeric-low-first in the slice's own shape. Split
+      // off the slice coordinate, then check it before scaling it into a
+      // physical word displacement. The unsliced trailing words are dense.
+      NetExpr* word(const LineInfo&loc, NetNet*base, NetExpr*ordinal) const
+      {
+	    ordinal = pad_to_width(ordinal, 64, loc);
+	    NetExpr*digit = ordinal;
+	    NetExpr*tail = nullptr;
+	    if (block_words_ != 1) {
+		  digit = new NetEBDiv('/', ordinal, make_const_val_s(block_words_),
+				       64, false);
+		  digit->set_line(loc);
+		  tail = new NetEBDiv('%', ordinal->dup_expr(),
+				       make_const_val_s(block_words_), 64, false);
+		  tail->set_line(loc);
+	    }
+
+	    NetESignal*low = new NetESignal(coordinate_);
+	    low->set_line(loc);
+	    NetExpr*selected = new NetEBAdd('+', low, digit, 64, true);
+	    selected->set_line(loc);
+	    NetExpr*displacement = make_checked_uarray_index(selected, 0, width_, loc);
+	    if (stride_ != 1) {
+		  displacement = new NetEBMult('*', displacement,
+					       make_const_val_s(stride_), 64, false);
+		  displacement->set_line(loc);
+	    }
+	    NetESignal*base_read = new NetESignal(base);
+	    base_read->set_line(loc);
+	    NetExpr*address = new NetEBAdd('+', base_read, displacement, 64, true);
+	    address->set_line(loc);
+	    if (tail) {
+		  address = new NetEBAdd('+', address, tail, 64, true);
+		  address->set_line(loc);
+	    }
+	    return address;
+      }
+
+    private:
+      NetNet*coordinate_ = nullptr;
+      unsigned long stride_ = 0;
+      unsigned long width_ = 0;
+      unsigned long block_words_ = 1;
+};
+
 /* Copy a fixed one-dimensional prefix whose source and/or destination base
  * is selected at run time.  The prefix selectors are evaluated once into
  * locals before the per-word lowering.  That is essential for `a[i] <=
@@ -14444,12 +14828,32 @@ static void preserve_array_write_range_(NetAssign_*store, const NetAssign_*origi
       }
 }
 
+static NetProc* make_uarray_word_copy_(const LineInfo&loc, NetNet*dst,
+				      NetExpr*dst_word, NetNet*src,
+				      NetExpr*src_word, bool nonblocking,
+				      const NetAssign_*original = nullptr)
+{
+      NetAssign_*lval = new NetAssign_(dst);
+      lval->set_word(dst_word);
+      if (original)
+	    preserve_array_write_range_(lval, original);
+      NetESignal*rval = new NetESignal(src, src_word);
+      rval->set_line(loc);
+      NetProc*copy = nonblocking
+	    ? static_cast<NetProc*>(new NetAssignNB(lval, rval, 0, 0))
+	    : static_cast<NetProc*>(new NetAssign(lval, rval));
+      copy->set_line(loc);
+      return copy;
+}
+
 static NetProc* make_uarray_dynamic_prefix_copy_loop_(
 	      NetScope*scope, const LineInfo&loc, NetNet*dst_sig,
-	      const NetNet*dst_base, NetNet*src_sig, const NetNet*src_base,
+	      NetNet*dst_base, NetNet*src_sig, const NetNet*src_base,
 	      unsigned long count, bool reverse_src, bool nonblocking,
 	      unsigned long src_stride, unsigned long src_dimension_width,
-	      bool checked_destination = false, const NetAssign_*original = nullptr)
+	      bool checked_destination = false,
+	      const NetAssign_*original = nullptr,
+	      const uarray_slice_projection_t*projection = nullptr)
 {
 	const netvector_t*ordinal_type = count <= INT_MAX
 	      ? &netvector_t::atom2s32 : &netvector_t::atom2s64;
@@ -14471,25 +14875,22 @@ static NetProc* make_uarray_dynamic_prefix_copy_loop_(
 					 make_const_val_s(1));
 	step->set_line(loc);
 
-	NetAssign_*word_lval = new NetAssign_(dst_sig);
-	NetExpr*word = make_uarray_dynamic_prefix_word_(
-	      loc, dst_base, ordinal, count, false, 1, 0);
-	if (checked_destination)
-	    word = make_checked_uarray_index(word, 0, dst_sig->unpacked_count(), loc);
-	word_lval->set_word(word);
-	if (original)
-	    preserve_array_write_range_(word_lval, original);
+	NetExpr*word;
+	if (projection && *projection) {
+	    word = projection->word(loc, dst_base, new NetESignal(ordinal));
+	} else {
+	    word = make_uarray_dynamic_prefix_word_(
+		  loc, dst_base, ordinal, count, false, 1, 0);
+	    if (checked_destination)
+		  word = make_checked_uarray_index(word, 0, dst_sig->unpacked_count(), loc);
+	}
 	NetExpr*src_word = src_base
 	      ? make_uarray_dynamic_prefix_word_(loc, src_base, ordinal, count,
 						  reverse_src, src_stride,
 						  src_dimension_width)
 	      : new NetESignal(ordinal);
-	NetESignal*word_rval = new NetESignal(src_sig, src_word);
-	word_rval->set_line(loc);
-	NetProc*body = nonblocking
-	      ? static_cast<NetProc*>(new NetAssignNB(word_lval, word_rval, 0, 0))
-	      : static_cast<NetProc*>(new NetAssign(word_lval, word_rval));
-	body->set_line(loc);
+	NetProc*body = make_uarray_word_copy_(loc, dst_sig, word, src_sig,
+						    src_word, nonblocking, original);
 	NetForLoop*loop = new NetForLoop(ordinal, init, cond, body, step);
 	loop->set_line(loc);
 	return loop;
@@ -14500,7 +14901,8 @@ static NetProc* make_uarray_dynamic_prefix_copy_(
 	      NetExpr*dst_base,
 	      NetNet*src_sig, NetExpr*src_base, unsigned long count,
 	      bool reverse_src, bool nonblocking, unsigned long src_stride,
-	      unsigned long src_dimension_width, bool checked_destination)
+	      unsigned long src_dimension_width, bool checked_destination,
+	      const NetAssign_*destination)
 {
 	NetNet*dst_sig = dst->sig();
 	NetNet*dst_snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
@@ -14517,6 +14919,7 @@ static NetProc* make_uarray_dynamic_prefix_copy_(
 	save_dst->set_line(loc);
 	save_dst->synth_generated_snapshot();
 	block->append(save_dst);
+	uarray_slice_projection_t projection(scope, loc, destination, block);
 	NetAssign*save_src = new NetAssign(new NetAssign_(src_snapshot), src_base);
 	save_src->set_line(loc);
 	save_src->synth_generated_snapshot();
@@ -14526,7 +14929,7 @@ static NetProc* make_uarray_dynamic_prefix_copy_(
 	    block->append(make_uarray_dynamic_prefix_copy_loop_(
 		  scope, loc, dst_sig, dst_snapshot, src_sig, src_snapshot, count,
 		  reverse_src, true, src_stride, src_dimension_width,
-		  checked_destination, dst));
+			  checked_destination, dst, &projection));
 	    return block;
 	}
 
@@ -14549,7 +14952,7 @@ static NetProc* make_uarray_dynamic_prefix_copy_(
 	      reverse_src, false, src_stride, src_dimension_width));
 	block->append(make_uarray_dynamic_prefix_copy_loop_(
 	      scope, loc, dst_sig, dst_snapshot, rhs_snapshot, zero_base, count,
-	      false, false, 1, 0, checked_destination, dst));
+		      false, false, 1, 0, checked_destination, dst, &projection));
 	return block;
 }
 
@@ -14889,23 +15292,6 @@ static NetProc* make_uarray_pattern_nb_(NetScope*scope, const LineInfo&loc,
       return dispatch;
 }
 
-/* Capture a slice base before evaluating an aggregate RHS. The checked
- * run-time base retains enough information for partially in-bounds slices. */
-static NetNet* snapshot_uarray_slice_base_(NetScope*scope, const LineInfo&loc,
-					 const NetExpr*word, NetBlock*block)
-{
-      NetNet*base = new NetNet(scope, scope->local_symbol(), NetNet::REG,
-			      new netvector_t(IVL_VT_LOGIC, 63, 0, true));
-      base->local_flag(true);
-      base->set_line(loc);
-      if (scope->is_auto()) base->lifetime_override(IVL_VLT_AUTOMATIC);
-      NetAssign*save = new NetAssign(new NetAssign_(base), word->dup_expr());
-      save->set_line(loc);
-      save->synth_generated_snapshot();
-      block->append(save);
-      return base;
-}
-
 /* Copy the result once into private array storage while the callee frame is
  * live. Each source and destination ordinal is normalized against its own
  * declared dimensions for the left-to-right correspondence of 7.6.
@@ -14998,7 +15384,8 @@ static NetProc* make_uarray_function_copy_(NetScope*scope, const LineInfo&loc,
       long base = 0;
       const NetExpr*wrd = lv->word();
       const NetEConst*wcon = wrd ? dynamic_cast<const NetEConst*>(wrd) : 0;
-      bool dynamic_base = wrd && (!wcon || !wcon->value().is_defined());
+      bool dynamic_base = wrd && (lv->array_slice_coordinate()
+				  || !wcon || !wcon->value().is_defined());
       if (wcon && !dynamic_base) base = wcon->value().as_long();
       if (!dynamic_base
 	  && (base < 0 || (unsigned long)base + dst_count > sig->unpacked_count()))
@@ -15009,6 +15396,7 @@ static NetProc* make_uarray_function_copy_(NetScope*scope, const LineInfo&loc,
       NetNet*base_snapshot = 0;
       if (dynamic_base)
 	    base_snapshot = snapshot_uarray_slice_base_(scope, loc, wrd, blk);
+      uarray_slice_projection_t projection(scope, loc, lv, blk);
 
 	/* Keep the same declared bounds as the function result. The existing
 	 * blocking function-result emitter copies the function's return signal
@@ -15026,7 +15414,10 @@ static NetProc* make_uarray_function_copy_(NetScope*scope, const LineInfo&loc,
 
       for (unsigned long idx = 0; idx < dst_count; idx += 1) {
 	    NetAssign_*dst = new NetAssign_(sig);
-	    if (dynamic_base) {
+	    if (projection) {
+		  dst->set_word(projection.word(loc, base_snapshot,
+						make_const_val_s(dst_offsets[idx])));
+	    } else if (dynamic_base) {
 		  NetESignal*base_read = new NetESignal(base_snapshot);
 		  base_read->set_line(loc);
 		  NetEConst*offset = make_const_val_s(dst_offsets[idx]);
@@ -15319,6 +15710,28 @@ static bool check_uarray_slice_leaf_(Design*des, const LineInfo&loc,
       return false;
 }
 
+// Map a destination's numeric-low-first word offset to the source's offset
+// by pairing the declared left-to-right positions of each dimension.
+static unsigned long uarray_source_offset_(const netranges_t&dst_dims,
+					   const netranges_t&src_dims,
+					   unsigned long count,
+					   unsigned long word)
+{
+      unsigned long offset = 0;
+      unsigned long stride = count;
+      for (size_t dim = 0; dim < dst_dims.size(); ++dim) {
+	    unsigned long width = dst_dims[dim].width();
+	    stride /= width;
+	    unsigned long coord = word / stride;
+	    word %= stride;
+	    bool dst_up = dst_dims[dim].get_msb() < dst_dims[dim].get_lsb();
+	    bool src_up = src_dims[dim].get_msb() < src_dims[dim].get_lsb();
+	    if (dst_up != src_up) coord = width - 1 - coord;
+	    offset += coord * stride;
+      }
+      return offset;
+}
+
 /* Use the whole-target marshaller to fill a slice-shaped temporary. The
  * marshaller diagnoses a size mismatch before changing the temporary. Guard
  * the final stores with the size of the same captured value so that a failed
@@ -15330,18 +15743,22 @@ static NetProc* make_uarray_slice_value_copy_(
 {
       handled = false;
       if (!value || !lv->is_array_slice() || !lv->sig() || lv->nest()
-	  || lv->get_property_idx() >= 0 || lv->sig()->unpacked_dimensions() != 1
-	  || dynamic_cast<const NetEArrayPattern*>(value))
+	  || lv->get_property_idx() >= 0)
+	    return nullptr;
+      bool projected = lv->array_slice_coordinate() != nullptr;
+      const auto*pattern = dynamic_cast<const NetEArrayPattern*>(value);
+      if ((!projected && lv->sig()->unpacked_dimensions() != 1)
+	  || (pattern && !projected))
 	    return nullptr;
 
       const netuarray_t*dst_type = dynamic_cast<const netuarray_t*>(lv->net_type());
-      if (!dst_type || dst_type->static_dimensions().size() != 1)
+      if (!dst_type || (!pattern && dst_type->static_dimensions().size() != 1))
 	    return nullptr;
       const netdarray_t*container =
 	    dynamic_cast<const netdarray_t*>(value->net_type());
       const netqueue_t*queue = dynamic_cast<const netqueue_t*>(container);
       const netuarray_t*fixed = dynamic_cast<const netuarray_t*>(value->net_type());
-      if ((!container || (queue && queue->assoc_compat())) && !fixed)
+      if (!pattern && (!container || (queue && queue->assoc_compat())) && !fixed)
 	    return nullptr;
 
       handled = true;
@@ -15350,7 +15767,9 @@ static NetProc* make_uarray_slice_value_copy_(
 	    return nullptr;
 
       unsigned long count = dst_type->static_dimensions()[0].width();
-      bool compatible = container
+      // A typed pattern can have its own declared directions.
+      bool compatible = pattern ? fixed && dst_type->type_equivalent(fixed)
+	    : container
 	    ? uarray_element_equivalent_container_(dst_type, container)
 	    : fixed->static_dimensions().size() == 1
 	      && uarray_copy_shapes_compatible_(
@@ -15366,6 +15785,7 @@ static NetProc* make_uarray_slice_value_copy_(
       NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
       block->set_line(loc);
       NetNet*base = snapshot_uarray_slice_base_(scope, loc, lv->word(), block);
+      uarray_slice_projection_t projection(scope, loc, lv, block);
 
       NetExpr*source = value->dup_expr();
       NetExpr*same_count = nullptr;
@@ -15389,8 +15809,10 @@ static NetProc* make_uarray_slice_value_copy_(
 	    same_count->set_line(loc);
       }
 
+      const netuarray_t*snapshot_type = pattern ? fixed : dst_type;
       NetNet*snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
-				   dst_type->static_dimensions(), dst_type->element_type());
+				   snapshot_type->static_dimensions(),
+				   snapshot_type->element_type());
       snapshot->local_flag(true);
       snapshot->set_line(loc);
       if (scope->is_auto()) snapshot->lifetime_override(IVL_VLT_AUTOMATIC);
@@ -15398,9 +15820,23 @@ static NetProc* make_uarray_slice_value_copy_(
       materialize->set_line(loc);
       block->append(materialize);
 
+      if (pattern && fixed != dst_type) {
+	    count = snapshot->unpacked_count();
+	    for (unsigned long word = 0; word < count; ++word) {
+		  unsigned long src_word = uarray_source_offset_(
+			dst_type->static_dimensions(), fixed->static_dimensions(),
+			count, word);
+		  block->append(make_uarray_word_copy_(loc, lv->sig(),
+			projection.word(loc, base, make_const_val_s(word)),
+			snapshot, make_const_val_s(src_word), nonblocking));
+	    }
+	    return block;
+      }
+
       NetProc*copy = make_uarray_dynamic_prefix_copy_loop_(
-	    scope, loc, lv->sig(), base, snapshot, nullptr, count, false,
-	    nonblocking, 1, 0, checked_destination, lv);
+	    scope, loc, lv->sig(), base, snapshot, nullptr,
+	    snapshot->unpacked_count(), false, nonblocking, 1, 0,
+	    checked_destination, lv, &projection);
       if (same_count) {
 	    copy = new NetCondit(same_count, copy, nullptr);
 	    copy->set_line(loc);
@@ -15455,26 +15891,19 @@ struct uarray_prefix_source_t {
 /* Decode a slice of one unpacked dimension. The selected dimension can be
  * strided in the flattened signal when later dimensions are indexed. Port
  * selections can also leave trailing dimensions intact. */
-static int decode_multidim_uarray_slice_source_(
-		Design*des, NetScope*scope, const LineInfo&loc, const PExpr*pe,
-		uarray_prefix_source_t&out, bool port_selection)
+static int decode_multidim_uarray_slice_(
+		Design*des, NetScope*scope, const LineInfo&loc, NetNet*sig,
+		const list<index_component_t>&indices, uarray_prefix_source_t&out,
+		bool port_selection,
+		std::unique_ptr<NetExpr>*slice_coordinate = nullptr)
 {
-	const PEIdent*ident = dynamic_cast<const PEIdent*>(pe);
-	if (!ident || ident->path().name.empty()) return 0;
-
-	symbol_search_results sr;
-	if (!symbol_search(&loc, des, scope, ident->path(),
-			   ident->lexical_pos(), &sr)
-	    || !sr.net || !sr.path_tail.empty())
-	      return 0;
-
+	const bool projected_lval = slice_coordinate != nullptr;
 	const netsarray_t*array_type = dynamic_cast<const netsarray_t*>(
-	      sr.net->array_type());
+	      sig->array_type());
 	if (!array_type) return 0;
 	const netranges_t&dims = array_type->static_dimensions();
-	const list<index_component_t>&indices = ident->path().name.back().index;
 	if (indices.size() > dims.size()
-	    || (!port_selection
+	    || (!port_selection && !projected_lval
 		&& (dims.size() < 2 || indices.size() != dims.size())))
 	      return 0;
 
@@ -15497,28 +15926,40 @@ static int decode_multidim_uarray_slice_source_(
 			 || !idx->msb || idx->lsb) {
 		    return 0;
 	      }
-}
-	if (slice_dim == dims.size()) return 0;
+	}
+	if (slice_dim == dims.size()
+	    || (projected_lval && slice->sel == index_component_t::SEL_PART))
+	      return 0;
 
 	const netrange_t&declared = dims[slice_dim];
 	netrange_t selected_range;
 	long count = 0;
 	NetExpr*slice_low_expr = nullptr;
-	if (slice->sel == index_component_t::SEL_PART || port_selection) {
+	if (slice->sel == index_component_t::SEL_PART || port_selection
+	    || projected_lval) {
 	      netranges_t one_dim(1, declared);
-	      netsarray_t one_dim_type(one_dim, sr.net->net_type());
+	      netsarray_t one_dim_type(one_dim, sig->net_type());
 	      list<index_component_t> one_select(1, *slice);
 	      fixed_uarray_slice_t decoded;
 	      int rc = decode_fixed_uarray_slice_select(
 		    des, scope, loc, one_select, &one_dim_type, decoded,
-		    false, port_selection);
+		    false, port_selection || projected_lval);
 	      if (rc <= 0) return rc;
 	      selected_range = decoded.selected_range;
 	      count = static_cast<long>(decoded.count);
-	      out.slice_base_expr.reset(decoded.runtime_base);
-	      long low = out.slice_base_expr
-		    ? min(declared.get_msb(), declared.get_lsb())
-		    : min(selected_range.get_msb(), selected_range.get_lsb());
+	      long low = min(selected_range.get_msb(), selected_range.get_lsb());
+	      if (projected_lval) {
+		    // Use the dimension's origin in the flat base. The actual
+		    // slice coordinate can be negative and is checked per word.
+		    slice_coordinate->reset(decoded.runtime_base
+			  ? decoded.runtime_base
+			  : make_const_val_s(decoded.canonical_base));
+		    low = min(declared.get_msb(), declared.get_lsb());
+	      } else {
+		    out.slice_base_expr.reset(decoded.runtime_base);
+		    if (out.slice_base_expr)
+			  low = min(declared.get_msb(), declared.get_lsb());
+	      }
 	      slice_low_expr = new NetEConst(verinum(static_cast<int64_t>(low)));
 	} else {
 	      NetExpr*base = elab_and_eval(des, scope, slice->msb, -1, false);
@@ -15642,7 +16083,7 @@ static int decode_multidim_uarray_slice_source_(
 	      out.canonical_base_expr = canonical_base;
 	}
 
-	out.sig = sr.net;
+	out.sig = sig;
 	out.count = static_cast<unsigned long>(count);
 	out.stride = 1;
 	out.slice_dimension_width = dims[slice_dim].width();
@@ -15660,9 +16101,58 @@ static int decode_multidim_uarray_slice_source_(
 	out.remaining_dims.push_back(selected_range);
 	out.remaining_dims.insert(out.remaining_dims.end(),
 				  dims.begin() + indices.size(), dims.end());
-	out.element_type = sr.net->net_type();
+	out.element_type = sig->net_type();
 	out.range_slice = true;
 	return 1;
+}
+
+int elaborate_multidim_uarray_slice_lval(
+		Design*des, NetScope*scope, const LineInfo&loc, NetNet*sig,
+		const list<index_component_t>&indices, NetAssign_*&lv)
+{
+      uarray_prefix_source_t slice;
+      std::unique_ptr<NetExpr> coordinate;
+      int rc = decode_multidim_uarray_slice_(
+	    des, scope, loc, sig, indices, slice, false, &coordinate);
+      if (rc <= 0) return rc;
+
+      unsigned long count = 1;
+      for (const netrange_t&dim : slice.remaining_dims) {
+	    if (!dim.width() || dim.width() > UINT_MAX / count) {
+		  cerr << loc.get_fileline() << ": sorry: run-time indexed unpacked-array"
+		       << " slice exceeds the fixed-array storage limit." << endl;
+		  des->errors += 1;
+		  return -1;
+	    }
+	    count *= dim.width();
+      }
+
+      NetExpr*base = slice.canonical_base_expr
+	    ? slice.canonical_base_expr : make_const_val_s(slice.canonical_base);
+      slice.canonical_base_expr = nullptr;
+      base->set_line(loc);
+      lv = new NetAssign_(sig);
+      lv->set_array_slice(base,
+			  new netuarray_t(slice.remaining_dims, slice.element_type));
+      lv->set_array_slice_projection(coordinate.release(), slice.stride,
+				     slice.slice_dimension_width);
+      return 1;
+}
+
+static int decode_multidim_uarray_slice_source_(
+		Design*des, NetScope*scope, const LineInfo&loc, const PExpr*pe,
+		uarray_prefix_source_t&out, bool constant_port_selection)
+{
+      const PEIdent*ident = dynamic_cast<const PEIdent*>(pe);
+      if (!ident || ident->path().name.empty()) return 0;
+
+      symbol_search_results sr;
+      if (!symbol_search(&loc, des, scope, ident->path(), ident->lexical_pos(), &sr)
+	  || !sr.net || !sr.path_tail.empty())
+	    return 0;
+
+      return decode_multidim_uarray_slice_(des, scope, loc, sr.net,
+	    ident->path().name.back().index, out, constant_port_selection);
 }
 
 /* Return 0 when pe is not this shape, 1 on success, and -1 after diagnosing
@@ -15975,12 +16465,13 @@ static NetProc* make_uarray_prefix_copy_(NetScope*scope, const LineInfo&loc,
               && dst_constant->value().is_defined() && src_constant->value().is_defined()
               && eval_as_long(dst_base, dst_base_expr)
               && eval_as_long(src_base, src_base_expr);
-	if (!constant_bases || src.stride != 1) {
+	if (!constant_bases || src.stride != 1
+	    || lv->array_slice_coordinate()) {
 	    unique_ptr<NetAssign_>original(lv);
 	    return make_uarray_dynamic_prefix_copy_(
 		  scope, loc, lv, dst_base_expr, src.sig, src_base_expr,
 		  src.count, reverse_src, nonblocking, src.stride,
-		  src.slice_dimension_width, checked_destination);
+		  src.slice_dimension_width, checked_destination, lv);
 	}
 	delete dst_base_expr;
 	delete src_base_expr;
@@ -16056,22 +16547,9 @@ static NetProc* make_uarray_multidim_prefix_copy_(
 
 	  // Source canonical offset of each destination word, row-major.
 	vector<unsigned long> src_offset(src.count);
-	for (unsigned long word = 0 ; word < src.count ; word += 1) {
-	      unsigned long rest = word, offset = 0;
-	      unsigned long stride = src.count;
-	      for (size_t dim = 0 ; dim < dst_dims.size() ; dim += 1) {
-		    unsigned long width = dst_dims[dim].width();
-		    stride /= width;
-		    unsigned long coord = rest / stride;
-		    rest %= stride;
-		    bool dst_up = dst_dims[dim].get_msb() < dst_dims[dim].get_lsb();
-		    bool src_up = src.remaining_dims[dim].get_msb()
-				  < src.remaining_dims[dim].get_lsb();
-		    if (dst_up != src_up) coord = width - 1 - coord;
-		    offset += coord * stride;
-	      }
-	      src_offset[word] = offset;
-	}
+	for (unsigned long word = 0 ; word < src.count ; word += 1)
+	      src_offset[word] = uarray_source_offset_(
+		    dst_dims, src.remaining_dims, src.count, word);
 
 	NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
 	block->set_line(loc);
@@ -16096,21 +16574,19 @@ static NetProc* make_uarray_multidim_prefix_copy_(
 	};
 	auto copy_word = [&](NetNet*dst_sig, NetExpr*dst_word, NetNet*src_sig,
 			     NetExpr*src_word, bool nb) {
-	      NetAssign_*word_lv = new NetAssign_(dst_sig);
-	      word_lv->set_word(dst_word);
-	      if (dst_sig == lv->sig())
-		    preserve_array_write_range_(word_lv, lv);
-	      NetESignal*word_rv = new NetESignal(src_sig, src_word);
-	      word_rv->set_line(loc);
-	      NetProc*assign = nb
-		    ? static_cast<NetProc*>(new NetAssignNB(word_lv, word_rv, 0, 0))
-		    : static_cast<NetProc*>(new NetAssign(word_lv, word_rv));
-	      assign->set_line(loc);
-	      block->append(assign);
+	      block->append(make_uarray_word_copy_(
+		    loc, dst_sig, dst_word, src_sig, src_word, nb,
+		    dst_sig == lv->sig() ? lv : nullptr));
 	};
 
 	NetNet*dst_base = snapshot(lv->word() ? lv->word()->dup_expr()
 					      : make_const_val_s(0));
+	uarray_slice_projection_t projection(scope, loc, lv, block);
+	auto dst_word = [&](unsigned long word) {
+	      return projection
+		    ? projection.word(loc, dst_base, make_const_val_s(word))
+		    : word_at(dst_base, word);
+	};
 	NetNet*src_base = snapshot(src.canonical_base_expr
 				   ? src.canonical_base_expr
 				   : make_const_val_s(src.canonical_base));
@@ -16120,7 +16596,7 @@ static NetProc* make_uarray_multidim_prefix_copy_(
 
 	if (nonblocking) {
 	      for (unsigned long word = 0 ; word < src.count ; word += 1)
-		    copy_word(dst_sig, word_at(dst_base, word), src.sig,
+		    copy_word(dst_sig, dst_word(word), src.sig,
 			      word_at(src_base, src_offset[word]), true);
 	      return block;
 	}
@@ -16135,7 +16611,7 @@ static NetProc* make_uarray_multidim_prefix_copy_(
 	      copy_word(rhs, make_const_val_s(word), src.sig,
 			word_at(src_base, src_offset[word]), false);
 	for (unsigned long word = 0 ; word < src.count ; word += 1)
-	      copy_word(dst_sig, word_at(dst_base, word), rhs,
+	      copy_word(dst_sig, dst_word(word), rhs,
 			make_const_val_s(word), false);
 	return block;
 }
@@ -17805,8 +18281,13 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 		    delete rhs_prelude;
 		    return nullptr;
 		}
-		return make_direct_darray_indexed_slice_store_(
-		  scope, *this, lv, slice_value, rhs_prelude, slice_count);
+		NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+          ? lv->dup_lval() : nullptr;
+        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+          ? slice_value->dup_expr() : nullptr;
+        NetProc*store = make_direct_darray_indexed_slice_store_(
+          scope, *this, lv, slice_value, rhs_prelude, slice_count);
+        return wrap_vpi_source_assign_(des, *this, store, src_lv, src_rv);
 	    }
 
 	    if (delay_ == 0 && event_ == 0 && count_ == 0) {
@@ -17863,9 +18344,15 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			bool reverse_src = uarray_ranges_need_reverse_(
 			      lv_uarray->static_dimensions()[0],
 			      src.remaining_dims[0]);
-			return make_uarray_prefix_copy_(scope, *this, lv, src,
-						 reverse_src, false,
-						 runtime_indexed_slice);
+			NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                      ? lv->dup_lval() : nullptr;
+                    NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                      ? new NetESignal(src.sig) : nullptr;
+                    NetProc*store = make_uarray_prefix_copy_(scope, *this, lv,
+                                                 src, reverse_src, false,
+                                                 runtime_indexed_slice);
+                    return wrap_vpi_source_assign_(des, *this, store,
+                                                   src_lv, src_rv);
 		  }
 
 		  // A whole one-dimensional signal can also feed a fixed destination
@@ -17910,9 +18397,17 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
                                     uarray_prefix_source_t whole;
                                     whole.sig = sr.net;
                                     whole.count = sr.net->unpacked_count();
-                                    return make_uarray_prefix_copy_(
+                                    NetAssign_*src_lv =
+                                          keep_vpi_source_assignment_(des)
+                                          ? lv->dup_lval() : nullptr;
+                                    NetExpr*src_rv =
+                                          keep_vpi_source_assignment_(des)
+                                          ? new NetESignal(sr.net) : nullptr;
+                                    NetProc*store = make_uarray_prefix_copy_(
                                           scope, *this, lv, whole, reverse_src,
-					  false, runtime_indexed_slice);
+                                          false, runtime_indexed_slice);
+                                    return wrap_vpi_source_assign_(des, *this,
+                                          store, src_lv, src_rv);
 			      }
 
 			      if (!uarray_copy_shapes_compatible_(
@@ -17930,10 +18425,17 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      bool reverse_src = uarray_ranges_need_reverse_(
 				    lv_uarray->static_dimensions()[0],
 				    sr.net->unpacked_dims()[0]);
-			      return make_uarray_copy_loop_(des, scope, *this,
-						    lv, sr.net->unpacked_count(),
-					    sr.net, 0, false, 0, 0,
-					    reverse_src);
+			      NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                            ? lv->dup_lval() : nullptr;
+                      NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                            ? new NetESignal(sr.net) : nullptr;
+                      NetProc*store = make_uarray_copy_loop_(des, scope,
+                                                    *this, lv,
+                                                    sr.net->unpacked_count(),
+                                                    sr.net, 0, false, 0, 0,
+                                                    reverse_src);
+                      return wrap_vpi_source_assign_(des, *this, store,
+                                                     src_lv, src_rv);
 			}
 		  }
 	    }
@@ -17948,8 +18450,9 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    unsigned errors_before_pattern = des->errors;
 	    rv = elaborate_rval_(des, scope, lv_net_type);
 
-	    if (simple_blocking && lv->is_array_slice() && lv->sig()
-		&& lv->sig()->unpacked_dimensions() == 1
+	    if (lv->is_array_slice() && lv->sig() && !has_timing_control()
+		&& ((simple_blocking && lv->sig()->unpacked_dimensions() == 1)
+		    || lv->array_slice_coordinate())
 		&& !lv->nest() && lv->get_property_idx() < 0 && rv) {
 		  NetProc*copy = nullptr;
 		  bool handled = false;
@@ -17972,10 +18475,15 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      des, scope, *this, lv, rv, false, runtime_indexed_slice,
 			      handled);
 		  if (handled) {
-			delete lv;
-			delete rv;
-			return copy;
-		  }
+                        NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                              ? lv->dup_lval() : nullptr;
+                        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                              ? rv->dup_expr() : nullptr;
+                        delete lv;
+                        delete rv;
+                        return wrap_vpi_source_assign_(des, *this, copy,
+                                                       src_lv, src_rv);
+                  }
 	    }
 
 	      // Supported array/subarray signals, assignment patterns and
@@ -18002,15 +18510,22 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	    if (delay_ == 0 && event_ == 0 && count_ == 0
 		&& lv->more == 0 && lv->is_array_slice()) {
 		  if (const NetEArrayPattern*pat =
-			  dynamic_cast<const NetEArrayPattern*>(rv)) {
-			NetProc*blk = make_uarray_pattern_snapshot_(
-			      scope, *this, lv, pat, runtime_indexed_slice, false);
-			if (blk) {
-			      delete lv;
-			      delete rv;
-			      return blk;
-			}
-		  }
+                          dynamic_cast<const NetEArrayPattern*>(rv)) {
+                        NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                              ? lv->dup_lval() : nullptr;
+                        NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                              ? rv->dup_expr() : nullptr;
+                        NetProc*blk = make_uarray_pattern_snapshot_(
+                              scope, *this, lv, pat, runtime_indexed_slice, false);
+                        if (blk) {
+                              delete lv;
+                              delete rv;
+                              return wrap_vpi_source_assign_(des, *this, blk,
+                                                             src_lv, src_rv);
+                        }
+                        delete src_lv;
+                        delete src_rv;
+                  }
 	    }
 
 	    if (runtime_indexed_slice) {
@@ -18053,11 +18568,16 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 			      bool reverse_src = uarray_ranges_need_reverse_(
 				    lv_uarray->static_dimensions()[0],
 				    src_ua->static_dimensions()[0]);
-			      NetProc*loop = make_uarray_copy_loop_(
-				    des, scope, *this, lv, src_count, 0, rprop,
-				    false, 0, 0, reverse_src);
-			      delete rv;
-			      return loop;
+			      NetAssign_*src_lv = keep_vpi_source_assignment_(des)
+                                    ? lv->dup_lval() : nullptr;
+                              NetExpr*src_rv = keep_vpi_source_assignment_(des)
+                                    ? rv->dup_expr() : nullptr;
+                              NetProc*loop = make_uarray_copy_loop_(
+                                    des, scope, *this, lv, src_count, 0, rprop,
+                                    false, 0, 0, reverse_src);
+                              delete rv;
+                              return wrap_vpi_source_assign_(des, *this, loop,
+                                                             src_lv, src_rv);
 			}
 		  }
 	    }
@@ -27911,6 +28431,12 @@ bool validate_program_subroutine_call(Design*des, const LineInfo&loc,
 NetProc *PCallTask::elaborate_non_void_function_(Design *des, NetScope *scope,
 						 bool builtin) const
 {
+      if (match_item_endpoint_) {
+	    cerr << get_fileline() << ": error: sequence match items can call "
+		 << "tasks and void functions (IEEE 1800-2017/2023 16.11)." << endl;
+	    des->errors += 1;
+	    return nullptr;
+      }
 	// Generate a function call version of this task call.
       PECallFunction*call = new PECallFunction(package_, path_, parms_);
       /* void'(C#(...)::f()) is parsed as a PCallTask and converted back to
@@ -28117,22 +28643,56 @@ static bool ref_actual_type_equivalent_(Design*des, const NetNet*port,
  * the caller then emits its copy pair against it rather than against
  * the port.
  */
-static bool ref_property_is_dynamic_container_(const NetAssign_*property_lval)
+/* A scalar object variable or an indexed fixed object array can be the
+ * root of a positional path. Words select fixed-array slots or runtime
+ * container elements, and property hops select class property storage.
+ * The target walks the path as an l-value so no intermediate container
+ * is copied. A simple fixed-array word stays on $ivl_ref_bind_word. */
+static bool ref_positional_path_(const NetAssign_*lv, bool has_child)
 {
-      if (!property_lval || property_lval->get_property_idx() < 0)
+      if (lv->more || lv->get_base() || lv->is_array_slice())
 	    return false;
-      const NetAssign_*receiver = property_lval->nest();
-      ivl_type_t receiver_type = property_lval->sig()
-	    ? property_lval->sig()->net_type()
-	    : receiver ? receiver->net_type() : 0;
-      const netclass_t*owner_type =
-	    dynamic_cast<const netclass_t*>(receiver_type);
-      if (!owner_type) return false;
-      ivl_type_t property_type = owner_type->get_prop_type(
-	    (size_t)property_lval->get_property_idx());
-      if (!property_type) return false;
-      return property_type->base_type() == IVL_VT_DARRAY
-	    || property_type->base_type() == IVL_VT_QUEUE;
+
+      int pid = lv->get_property_idx();
+      const NetAssign_*parent = lv->nest();
+      ivl_type_t type;
+      if (parent) {
+	    if (!ref_positional_path_(parent, true))
+		  return false;
+	    type = parent->net_type();
+      } else {
+	    const NetNet*sig = lv->sig();
+	    if (!sig)
+		  return false;
+	    if (sig->unpacked_dimensions() != 0) {
+		  /* A fixed unpacked object-array slot is addressable only when
+		     a trailing selection consumes the selected live object; a
+		     simple scalar word uses $ivl_ref_bind_word. */
+		  if (pid >= 0 || !lv->word() || !has_child)
+			return false;
+		  ivl_type_t selected = lv->net_type();
+		  return dynamic_cast<const netqueue_t*>(selected) != 0
+		    || dynamic_cast<const netdarray_t*>(selected) != 0
+		    || dynamic_cast<const netuarray_t*>(selected) != 0
+		    || dynamic_cast<const netarray_t*>(selected) != 0
+		    || dynamic_cast<const netclass_t*>(selected) != 0;
+	    }
+	    type = sig->net_type();
+      }
+
+      if (pid >= 0) {
+	    const netclass_t*owner = dynamic_cast<const netclass_t*>(type);
+	    if (!owner || owner->is_interface())
+		  return false;
+	    type = owner->get_prop_type(pid);
+      }
+
+      if (!lv->word())
+	    return true;
+      return dynamic_cast<const netqueue_t*>(type) != 0
+	    || dynamic_cast<const netdarray_t*>(type) != 0
+	    || dynamic_cast<const netuarray_t*>(type) != 0
+	    || dynamic_cast<const netarray_t*>(type) != 0;
 }
 
 static PExpr* subroutine_default_actual_(NetScope*decl_scope, NetNet*port)
@@ -28186,6 +28746,8 @@ NetProc* PCallTask::elaborate_ref_bind_(Design*des, NetScope*scope,
 	  case IVL_VT_LOGIC:
 	  case IVL_VT_REAL:
 	  case IVL_VT_STRING:
+	  case IVL_VT_QUEUE:
+	  case IVL_VT_DARRAY:
 	    inside_ok = true;
 	    break;
 	  case IVL_VT_CLASS:
@@ -28195,9 +28757,12 @@ NetProc* PCallTask::elaborate_ref_bind_(Design*des, NetScope*scope,
 	    break;
       }
 
-      if (NetAssign_*lv = actual->elaborate_lval(
-				des, actual_scope, false, false, false,
-				port->get_const())) {
+      const PEIdent*ident = dynamic_cast<const PEIdent*>(actual);
+      NetAssign_*actual_lval = ident && port->scope()->type() == NetScope::TASK
+	    ? ident->elaborate_task_ref_lval(des, actual_scope, port->get_const())
+	    : actual->elaborate_lval(des, actual_scope, false, false, false,
+				     port->get_const());
+      if (NetAssign_*lv = actual_lval) {
 	    if (port->get_ref_static()
 		&& !ref_static_actual_is_static_lifetime(lv)) {
 		  des->errors += 1;
@@ -28330,91 +28895,25 @@ NetProc* PCallTask::elaborate_ref_bind_(Design*des, NetScope*scope,
 	      return bind;
 	    }
 
-	      /* An element of a dynamic array or queue: da[i], q[i]. */
-	    if (sig == 0 && inside_ok && lv->more == 0 && lv->sig()
-		&& lv->word() != 0 && lv->get_base() == 0
-		&& lv->get_property_idx() < 0 && !lv->is_array_slice()
-		&& lv->sig()->darray_type() != 0) {
+	      /* Pass the validated path as an l-value. Evaluating it as an
+		 r-value can copy an intermediate container and lose its cells. */
+	    if (sig == 0 && inside_ok
+		&& (lv->word() != 0 || lv->get_property_idx() >= 0)
+		&& ref_positional_path_(lv, false)) {
 		  NetESignal*formal_e = new NetESignal(port);
 		  formal_e->set_line(*this);
-		  NetESignal*cont_e = new NetESignal(lv->sig());
-		  cont_e->set_line(*this);
-		  vector<NetExpr*> argv(3);
-		  argv[0] = formal_e;
-		  argv[1] = cont_e;
-		  argv[2] = lv->word()->dup_expr();
-		  NetSTask*bind = new NetSTask("$ivl_ref_bind_elem",
-					       IVL_SFUNC_AS_TASK_IGNORE, argv);
+		  const NetAssign_*root = lv;
+		  while (root->nest())
+			root = root->nest();
+		  // Keep the receiver variable in implicit sensitivity lists.
+		  NetESignal*root_e = new NetESignal(root->sig());
+		  root_e->set_line(*this);
+		  NetSTask*bind = new NetSTask("$ivl_ref_bind_positional_elem",
+					       IVL_SFUNC_AS_TASK_IGNORE,
+					       {formal_e, root_e});
 		  bind->set_line(*this);
-		  delete lv;
+		  bind->set_ref_output(lv);
 		  return bind;
-	    }
-
-	      /* An element of a dynamic array or queue stored in a class
-		 property is still an element ref actual (IEEE 1800-2017/2023
-		 13.5.2). Capture the receiver and property at the call site so
-		 the runtime can bind the element cell directly. Copying this
-		 lvalue through a temporary loses outdated-element identity when
-		 the property container is deleted or replaced in the task. */
-	    if (sig == 0 && inside_ok && lv->more == 0 && lv->nest()
-		&& lv->word() != 0 && lv->get_base() == 0
-		&& !lv->is_array_slice() && lv->nest()->get_property_idx() >= 0
-		&& ref_property_is_dynamic_container_(lv->nest())
-		&& lv->nest()->word() != 0
-		&& lv->nest()->get_base() == 0
-		&& !lv->nest()->is_array_slice()) {
-		  const NetAssign_*property_lval = lv->nest();
-		  NetExpr*obj_e = property_lval->sig()
-			? static_cast<NetExpr*>(new NetESignal(property_lval->sig()))
-			: netassign_object_value_expr_(property_lval->nest(), this);
-		  if (obj_e) {
-			obj_e->set_line(*this);
-			NetESignal*formal_e = new NetESignal(port);
-			formal_e->set_line(*this);
-			NetEConst*pid_e = new NetEConst(verinum(
-			      (uint64_t)property_lval->get_property_idx(), 32));
-			pid_e->set_line(*this);
-			vector<NetExpr*> argv(5);
-			argv[0] = formal_e;
-			argv[1] = obj_e;
-			argv[2] = pid_e;
-			argv[3] = property_lval->word()->dup_expr();
-			argv[4] = lv->word()->dup_expr();
-			NetSTask*bind = new NetSTask("$ivl_ref_bind_prop_nested_elem",
-					     IVL_SFUNC_AS_TASK_IGNORE, argv);
-			bind->set_line(*this);
-			delete lv;
-			return bind;
-		  }
-	    }
-	    if (sig == 0 && inside_ok && lv->more == 0
-		&& lv->get_property_idx() >= 0 && lv->word() != 0
-		&& ref_property_is_dynamic_container_(lv)
-		&& lv->get_base() == 0 && !lv->is_array_slice()) {
-		  NetExpr*obj_e = 0;
-		  if (lv->sig()) {
-			obj_e = new NetESignal(lv->sig());
-			obj_e->set_line(*this);
-		  } else if (lv->nest()) {
-			obj_e = netassign_object_value_expr_(lv->nest(), this);
-		  }
-		  if (obj_e) {
-			NetESignal*formal_e = new NetESignal(port);
-			formal_e->set_line(*this);
-			NetEConst*pid_e = new NetEConst(verinum(
-			      (uint64_t)lv->get_property_idx(), 32));
-			pid_e->set_line(*this);
-			vector<NetExpr*> argv(4);
-			argv[0] = formal_e;
-			argv[1] = obj_e;
-			argv[2] = pid_e;
-			argv[3] = lv->word()->dup_expr();
-			NetSTask*bind = new NetSTask("$ivl_ref_bind_prop_elem",
-					     IVL_SFUNC_AS_TASK_IGNORE, argv);
-			bind->set_line(*this);
-			delete lv;
-			return bind;
-		  }
 	    }
 
 	      /* A word of a fixed unpacked array: arr[i]. The runtime
@@ -28914,24 +29413,43 @@ NetProc* PCallTask::elaborate_build_call_(Design*des, NetScope*scope,
 	     however, and must keep its original l-value instead of binding the
 	     sampled value expression. */
 	  vector<PExpr*> original_args(args.size(), static_cast<PExpr*>(0));
+	  vector<bool> original_uses_local(match_item_endpoint_ ? args.size() : 0);
 	  if (!match_item_original_args_.empty()) {
+		auto record_original = [&](size_t slot, size_t i) {
+		      original_args[slot] = match_item_original_args_[i].parm;
+		      if (match_item_endpoint_)
+			    original_uses_local[slot] = match_item_local_args_[i];
+		};
 		bool seen_named = false;
 		for (size_t i = 0 ; i < match_item_original_args_.size() ; ++i) {
 		      const named_pexpr_t&arg = match_item_original_args_[i];
 		      if (arg.name.nil()) {
 			    if (arg.parm && !seen_named && i < original_args.size())
-				  original_args[i] = arg.parm;
+				  record_original(i, i);
 			    continue;
 		      }
 		      seen_named = true;
 		      for (unsigned int j = off ; j < def->port_count() ; ++j) {
 			    if (def->port(j)->name() == arg.name) {
-				  original_args[j - off] = arg.parm;
+				  record_original(j - off, i);
 				  break;
 			    }
 		      }
 		}
 	  }
+	  if (match_item_endpoint_)
+		for (unsigned idx = off; idx < parm_count; ++idx) {
+		      NetNet::PortType direction = def->port(idx)->port_type();
+		      if (direction == NetNet::PINPUT
+			  || (direction == NetNet::PREF && !original_uses_local[idx - off]))
+			    continue;
+		      cerr << get_fileline() << ": error: sequence match-item arguments "
+			   << "require input or reference formals, and assertion locals "
+			   << "must be passed by value (IEEE 1800-2017/2023 16.11)." << endl;
+		      des->errors += 1;
+		      delete block;
+		      return nullptr;
+		}
 	/* Where each argument's copy pair, if it still needs one, has to
 	   land. Null means the port itself, which is the ordinary case.
 	   A bound `ref' formal is never copied; a bound ref formal whose
@@ -31304,6 +31822,7 @@ struct event_leaf_dynamic_kind_t {
       bool vif = false;
       bool compound = false;
       bool size_observer = false;
+      bool select_freeze = false;
 };
 
 struct prepared_event_leaf_t {
@@ -31410,18 +31929,97 @@ static bool event_expr_needs_size_observer_(const NetExpr*expr)
  * re-evaluated whenever any operand changes, so the index must not be frozen
  * there. Clocking inputs are read from the generated sampled net, which
  * elaborate_sig_clocking_samples_ marks with this attribute. */
-static bool event_expr_clocking_input_select_(const NetESelect*sel)
+static bool event_expr_clocking_input_sig_(const NetESignal*sig)
 {
-      const NetESignal*sig =
-	    dynamic_cast<const NetESignal*>(sel->sub_expr());
       if (!sig || !sig->sig())
 	    return false;
       return sig->sig()->attribute(
 	    perm_string::literal("_ivl_clockvar_input")).len() != 0;
 }
 
+static bool event_expr_clocking_property_(const NetEProperty*prop);
+static bool event_expr_clocking_select_base_(const NetExpr*base)
+{
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(base))
+	    return event_expr_clocking_input_sig_(sig);
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(base))
+	    return event_expr_clocking_property_(prop);
+      return false;
+}
+
+static bool event_expr_clocking_input_select_(const NetESelect*sel)
+{
+      return event_expr_clocking_select_base_(sel->sub_expr());
+}
+
+static bool event_expr_contains_clocking_property_(const NetExpr*expr)
+{
+      if (!expr)
+	    return false;
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr))
+	    return event_expr_clocking_property_(prop);
+      if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr))
+	    return event_expr_contains_clocking_property_(sel->sub_expr());
+      if (const NetEBinary*bin = dynamic_cast<const NetEBinary*>(expr))
+	    return event_expr_contains_clocking_property_(bin->left())
+		|| event_expr_contains_clocking_property_(bin->right());
+      if (const NetEConcat*cat = dynamic_cast<const NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  if (event_expr_contains_clocking_property_(cat->parm(cur)))
+			return true;
+      }
+      return false;
+}
+
+static const netclass_t*event_expr_property_class_(const NetEProperty*prop)
+{
+      const NetExpr*base = prop ? prop->get_base() : nullptr;
+      if (base)
+	    return dynamic_cast<const netclass_t*>(base->net_type());
+      if (prop && prop->get_sig())
+	    return dynamic_cast<const netclass_t*>(prop->get_sig()->net_type());
+      return nullptr;
+}
+
+/* Virtual-interface clocking inputs are exposed as hidden sampler
+ * properties named _ivl_smp$<cb>$<member>.  Only those properties carry
+ * clockvar capture semantics; ordinary class property event controls keep
+ * the live-index value-change rule of 9.4.2. */
+static bool event_expr_clocking_property_(const NetEProperty*prop)
+{
+      const netclass_t*cls = event_expr_property_class_(prop);
+      if (!cls || !cls->is_interface())
+	    return false;
+      const char*name = cls->get_prop_name(prop->property_idx());
+      return name && strncmp(name, "_ivl_smp$", 9) == 0;
+}
+
 static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
 {
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(expr)) {
+	    const NetExpr*word = sig->word_index();
+	    if (!word)
+		  return true;
+	    if (!event_expr_clocking_input_sig_(sig))
+		  return dynamic_cast<const NetEConst*>(word) != nullptr;
+	    if (!event_expr_select_freeze_scan_(word, dynamic))
+		  return false;
+	    if (!dynamic_cast<const NetEConst*>(word))
+		  dynamic = true;
+	    return true;
+      }
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr)) {
+	    if (!event_expr_clocking_property_(prop))
+		  return false;
+	    const NetExpr*index = prop->get_index();
+	    if (!index)
+		  return true;
+	    if (!event_expr_select_freeze_scan_(index, dynamic))
+		  return false;
+	    if (!dynamic_cast<const NetEConst*>(index))
+		  dynamic = true;
+	    return true;
+      }
       if (const NetESelect*sel = dynamic_cast<const NetESelect*>(expr)) {
 	    if (!event_expr_select_freeze_scan_(sel->sub_expr(), dynamic))
 		  return false;
@@ -31446,8 +32044,10 @@ static bool event_expr_select_freeze_scan_(const NetExpr*expr, bool&dynamic)
 			return false;
 	    return true;
       }
-      return dynamic_cast<const NetEConst*>(expr)
-	  || dynamic_cast<const NetESignal*>(expr);
+      if (dynamic_cast<const NetESFunc*>(expr)
+	  || dynamic_cast<const NetEUFunc*>(expr))
+	    return true;
+      return dynamic_cast<const NetEConst*>(expr);
 }
 
 static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
@@ -31457,33 +32057,69 @@ static bool event_expr_needs_select_freeze_observer_(const NetExpr*expr)
 	  && dynamic_index;
 }
 
-/* IEEE 1800-2017/2023 14.15 freeze eligibility: a single-bit integral
- * expression whose top level is a select with a dynamic index. Expressions
- * with class-property or VIF-member dependencies keep their established
- * observer paths, and unqualified (ANYEDGE) controls keep the ordinary
- * value-change semantics of 9.4.2. */
+/* IEEE 1800-2017/2023 14.15 freeze eligibility: an integral select with a
+ * dynamic index, including unqualified waits and indexed part-selects. The
+ * observer compares the selected value (or its LSB for edge waits) against
+ * the frozen selector's result. Expressions with class-property or
+ * VIF-member dependencies keep their established observer paths. */
 static bool event_expr_freeze_edge_observer_(const NetExpr*expr)
 {
-      if (!dynamic_cast<const NetESelect*>(expr))
-	    return false;
-      if (expr->expr_width() != 1)
+      bool select_kind = dynamic_cast<const NetESelect*>(expr) != nullptr;
+      if (const NetESignal*sig = dynamic_cast<const NetESignal*>(expr))
+	    select_kind = sig->word_index()
+		  && event_expr_clocking_input_sig_(sig);
+      if (const NetEProperty*prop = dynamic_cast<const NetEProperty*>(expr))
+	    select_kind = event_expr_clocking_property_(prop);
+      if (!select_kind)
 	    return false;
       ivl_variable_type_t et = expr->expr_type();
       if (et != IVL_VT_BOOL && et != IVL_VT_LOGIC)
 	    return false;
-      if (has_class_property_mutation_dep_(expr))
-	    return false;
-      std::vector<vif_member_path_t>vif_paths;
-      collect_vif_member_paths_(expr, vif_paths);
-      if (!vif_paths.empty())
-	    return false;
+      if (dynamic_cast<const NetESelect*>(expr)
+	  && !event_expr_contains_clocking_property_(expr)) {
+	    if (has_class_property_mutation_dep_(expr))
+		  return false;
+	    std::vector<vif_member_path_t>vif_paths;
+	    collect_vif_member_paths_(expr, vif_paths);
+	    if (!vif_paths.empty())
+		  return false;
+      }
       return event_expr_needs_select_freeze_observer_(expr);
 }
 
 /* Wrap each non-constant select index in a freeze marker so the recipe
  * evaluates the index once for the waiter and replays the frozen value. */
+static NetESFunc*event_expr_make_freeze_(const NetExpr*index, unsigned slot)
+{
+      NetESFunc*freeze = new NetESFunc(
+	    "$ivl_event_select_freeze", index->expr_type(),
+	    index->expr_width(), 2);
+      freeze->parm(0, new NetEConst(
+	    verinum(static_cast<uint64_t>(slot), 32)));
+      freeze->parm(1, index->dup_expr());
+      return freeze;
+}
+
 static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
 {
+      if (NetESignal*sig = dynamic_cast<NetESignal*>(expr)) {
+	    const NetExpr*word = sig->word_index();
+	    if (word && !dynamic_cast<const NetEConst*>(word)
+		&& event_expr_clocking_input_sig_(sig)) {
+		  sig->set_word_index(event_expr_make_freeze_(word, slot));
+		  slot += 1;
+	    }
+	    return;
+      }
+      if (NetEProperty*prop = dynamic_cast<NetEProperty*>(expr)) {
+	    const NetExpr*index = prop->get_index();
+	    if (index && !dynamic_cast<const NetEConst*>(index)
+		&& event_expr_clocking_property_(prop)) {
+		  prop->set_index(event_expr_make_freeze_(index, slot));
+		  slot += 1;
+	    }
+	    return;
+      }
       if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
 	    if (sel->sub_expr())
 		  event_expr_freeze_dynamic_selects_(
@@ -31516,6 +32152,82 @@ static void event_expr_freeze_dynamic_selects_(NetExpr*expr, unsigned&slot)
       }
 }
 
+/* Hoist a dynamic event-select index into an automatic local once before
+ * a guarded wait loop. Re-arming the loop then replays the same frozen
+ * index value instead of re-reading a selector that changed after a
+ * rejected occurrence (IEEE 1800-2017/2023 14.15). */
+static void hoist_event_select_indices_(NetScope*scope, NetExpr*expr,
+					std::vector<NetAssign*>&pre)
+{
+      if (NetESelect*sel = dynamic_cast<NetESelect*>(expr)) {
+	    if (sel->sub_expr())
+		  hoist_event_select_indices_(
+			scope, const_cast<NetExpr*>(sel->sub_expr()), pre);
+	    const NetExpr*index = sel->select();
+	    if (index && !dynamic_cast<const NetEConst*>(index)
+		&& !dynamic_cast<const NetESignal*>(index)) {
+		  unsigned width = index->expr_width();
+		  if (width < 1)
+			width = 1;
+		  ivl_variable_type_t base = index->expr_type();
+		  if (base != IVL_VT_BOOL && base != IVL_VT_LOGIC)
+			base = IVL_VT_LOGIC;
+		  netvector_t*type = new netvector_t(base, width - 1, 0,
+						     index->has_sign());
+		  NetNet*temp = new NetNet(scope, scope->local_symbol(),
+					   NetNet::REG, type);
+		  temp->local_flag(true);
+		  if (scope->is_auto())
+			temp->lifetime_override(IVL_VLT_AUTOMATIC);
+		  NetAssign*assign = new NetAssign(
+			new NetAssign_(temp), index->dup_expr());
+		  assign->set_line(*sel);
+		  pre.push_back(assign);
+		  NetESignal*replacement = new NetESignal(temp);
+		  replacement->set_line(*sel);
+		  sel->set_select(replacement);
+	    }
+	    return;
+      }
+      if (NetEBinary*bin = dynamic_cast<NetEBinary*>(expr)) {
+	    hoist_event_select_indices_(
+		  scope, const_cast<NetExpr*>(bin->left()), pre);
+	    hoist_event_select_indices_(
+		  scope, const_cast<NetExpr*>(bin->right()), pre);
+	    return;
+      }
+      if (NetEConcat*cat = dynamic_cast<NetEConcat*>(expr)) {
+	    for (unsigned cur = 0 ; cur < cat->nparms() ; cur += 1)
+		  hoist_event_select_indices_(
+			scope, const_cast<NetExpr*>(cat->parm(cur)), pre);
+      }
+}
+
+/* A clocking-block input with a dynamic select keeps its parsed
+ * identifier until the normal single-event elaborator, but a mixed event
+ * list must still classify it as a frozen-selector waiter. */
+static bool pform_ident_has_dynamic_select_(const PEIdent*id)
+{
+      if (!id)
+	    return false;
+      for (const name_component_t&comp : id->path().name) {
+	    for (const index_component_t&sel : comp.index) {
+		  if (sel.sel == index_component_t::SEL_NONE)
+			continue;
+		  const PExpr*parts[2] = {sel.msb, sel.lsb};
+		  for (const PExpr*part : parts) {
+			if (!part)
+			      continue;
+			if (!dynamic_cast<const PENumber*>(part)
+			    && !dynamic_cast<const PEUnbounded*>(part)
+			    && !dynamic_cast<const PEString*>(part))
+			      return true;
+		  }
+	    }
+      }
+      return false;
+}
+
 /* Retain each elaborated leaf for the shared or independent wait path. */
 static void prepare_event_leaf_(Design*des, NetScope*scope,
 			const LineInfo&loc, const PEEvent*event,
@@ -31525,6 +32237,8 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
 	    return;
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr())) {
+	    if (pform_ident_has_dynamic_select_(id))
+		  res.kind.select_freeze = true;
 	    if (event->type() == PEEvent::ANYEDGE && !event->condition()) {
 		    /* A modport-qualified clocking-block event (vif.mp.cb)
 		     * reaches prepare_event_leaf_ for intra-assignment
@@ -31678,6 +32392,7 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
       res.kind.compound =
 	    (res.kind.object && !is_direct_class_property_event_expr_(expr))
 	 || (res.kind.vif && !direct_vif);
+      res.kind.select_freeze = event_expr_freeze_edge_observer_(expr);
 }
 
 /* A shared NetEvWait remains the compact, established representation for
@@ -31718,7 +32433,7 @@ static bool prepare_event_list_(Design*des, NetScope*scope,
 	    has_vif = has_vif || kind.vif;
 	    has_non_vif = has_non_vif || !kind.vif || kind.object;
 	    has_compound_dynamic = has_compound_dynamic || kind.compound
-		|| kind.size_observer;
+		|| kind.size_observer || kind.select_freeze;
       }
       return events.size() > 1
 	  && (has_class_event || has_compound_dynamic
@@ -31781,7 +32496,8 @@ static unique_ptr<NetExpr> prepare_class_property_event_list_concat_(
 	    const NetExpr*expr = prepared[idx].expr.get();
 	    if (!event || event->type() != PEEvent::ANYEDGE || event->condition()
 		|| !prepared[idx].elaborated || prepared[idx].preserve_pform
-		|| prepared[idx].named_event || !expr
+		|| prepared[idx].named_event || prepared[idx].kind.select_freeze
+		|| !expr
 		|| (expr->expr_type() != IVL_VT_BOOL
 		    && expr->expr_type() != IVL_VT_LOGIC)
 		|| expr->expr_width() == 0
@@ -31837,14 +32553,37 @@ NetProc* PEventStatement::elaborate_conditional_(Design*des, NetScope*scope,
 	      /* Reuse the complete ordinary event elaborator, but hide the guard
 	       * from this temporary leaf so it cannot recurse back here. PEEvent
 	       * and PEventStatement do not own their pform expression pointers. */
-	    PEEvent raw_event(event->type(), event->expr());
-	    raw_event.set_line(*event);
-	    PEventStatement raw_wait(&raw_event);
+	    unique_ptr<PEEvent>raw_event(
+		new PEEvent(event->type(), event->expr()));
+	    raw_event->set_line(*event);
+	    unique_ptr<PECachedEventExpr>cached_expr;
+	    std::vector<NetAssign*>pre_assigns;
+	    prepared_event_leaf_t leaf;
+	    prepare_event_leaf_(des, scope, *event, raw_event.get(), leaf);
+	    if (leaf.kind.select_freeze && leaf.elaborated
+		&& !leaf.preserve_pform && leaf.expr) {
+		  hoist_event_select_indices_(scope, leaf.expr.get(), pre_assigns);
+		  cached_expr.reset(new PECachedEventExpr(
+			event->expr(), std::move(leaf.expr)));
+		  raw_event.reset(new PEEvent(
+			event->type(), cached_expr.get()));
+		  raw_event->set_line(*event);
+	    }
+	    PEventStatement raw_wait(raw_event.get());
 	    raw_wait.set_line(*this);
 	    NetProc*wait = raw_wait.elaborate(des, scope, false, event_owner);
 	    if (!wait) {
+		  for (NetAssign*item : pre_assigns) delete item;
 		  for (NetProc*item : waiters) delete item;
 		  return nullptr;
+	    }
+	    if (!pre_assigns.empty()) {
+		  NetBlock*pre_block = new NetBlock(NetBlock::SEQU, nullptr);
+		  pre_block->set_line(*event);
+		  for (NetAssign*item : pre_assigns)
+			pre_block->append(item);
+		  pre_block->append(wait);
+		  wait = pre_block;
 	    }
 
 	    if (PExpr*guard = event->condition()) {
@@ -32974,11 +33713,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
 	     * expression is evaluated once when the event control executes,
 	     * so route those expressions through the observer with frozen
 	     * index values instead of re-reading the index on each occurrence. */
-	    PEEvent::edge_t freeze_edge = expr_[idx]->type();
 	    bool select_freeze = gn_system_verilog()
-		&& (freeze_edge == PEEvent::POSEDGE
-		    || freeze_edge == PEEvent::NEGEDGE
-		    || freeze_edge == PEEvent::EDGE)
 		&& event_expr_freeze_edge_observer_(tmp);
 	    if (gn_system_verilog() && (event_expr_needs_size_observer_(tmp)
 					|| select_freeze)) {
@@ -41874,6 +42609,7 @@ struct dynforeach_emit_ctx_t {
       int prop_idx;
       unsigned elem_wid;
       bool elem_signed;
+      bool elem_real = false;
       string nested_path;
       ivl_type_t index_type = nullptr;
       const netclass_t*assoc_key_type = nullptr;
@@ -42294,6 +43030,12 @@ static vector<netclass_t::constraint_state_call_t>*constraint_ir_state_calls_ctx
  * rather than being folded once for the class type. */
 static const netclass_t*constraint_covergroup_parent_cls_ = nullptr;
 static bool constraint_covergroup_sample_source_ = false;
+/* While lowering a run-time covergroup bin 'with' filter, `item` is the
+ * candidate value in the coverpoint domain. It becomes a typed `i:` atom
+ * that the coverage IR evaluator binds for each candidate value. */
+static bool constraint_covergroup_filter_item_ = false;
+static unsigned constraint_covergroup_filter_width_ = 0;
+static bool constraint_covergroup_filter_signed_ = false;
 
 /* The current textual IR constant atom carries at most 64 value bits. Keep
  * that bounded representation from silently aliasing a dist subject, item,
@@ -42331,6 +43073,8 @@ struct constraint_value_slot_shape_t {
       const PExpr*expr = nullptr;
       unsigned width = 32;
       bool is_signed = false;
+      bool is_real = false;
+      bool real_unsupported = false;
       bool valid = false;
 };
 
@@ -42348,8 +43092,18 @@ static constraint_value_slot_shape_t constraint_ir_value_slot_shape_(
       PExpr::width_mode_t mode = PExpr::SIZED;
       out.width = slot_expr->test_width(
 	    des, const_cast<NetScope*>(scope), mode);
-      if (out.width == 0) out.width = 32;
-      out.is_signed = slot_expr->has_sign();
+      out.is_real = slot_expr->expr_type() == IVL_VT_REAL;
+      if (out.is_real) {
+	    const PEIdent*id = dynamic_cast<const PEIdent*>(out.expr);
+	    out.real_unsupported = !id || id->path().package
+		  || id->path().size() != 1
+		  || !id->path().back().index.empty();
+	    out.width = 64;
+	    out.is_signed = false;
+      } else {
+	    if (out.width == 0) out.width = 32;
+	    out.is_signed = slot_expr->has_sign();
+      }
       out.valid = true;
       return out;
 }
@@ -42375,6 +43129,7 @@ static unsigned constraint_dist_ir_leaf_width_(const string&tok)
 	  || fields[0] == "r"
 	  || fields[0] == "v" || fields[0] == "fv")
 	    return field_width(2);
+	if (fields[0] == "i") return field_width(1);
       if (fields[0] == "m" || fields[0] == "a") return field_width(3);
       if (fields[0] == "e") return field_width(2);
       if (fields[0] == "s") return 32;
@@ -42402,6 +43157,7 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 	    string tok = ir.substr(begin, pos - begin);
 	    bool typed_terminal = tok.compare(0, 2, "c:") == 0
 		  || tok.compare(0, 2, "f:") == 0
+		  || tok.compare(0, 2, "i:") == 0
 		  || tok.compare(0, 2, "p:") == 0
 		  || tok.compare(0, 3, "pp:") == 0
 		  || tok.compare(0, 2, "m:") == 0
@@ -42874,7 +43630,7 @@ static string constraint_ir_shape_value_slots_(
 		  continue;
 	    }
 	    q = end;
-	    if (q[0] == ':' && q[1] == 's') q += 2;
+	    if (q[0] == ':' && (q[1] == 's' || q[1] == 'r')) q += 2;
 
 	    if (slot >= value_slots->size() || !value_slots->at(slot)) {
 		  out.append(p, q - p);
@@ -42895,10 +43651,176 @@ static string constraint_ir_shape_value_slots_(
 	    if (width == 0) width = 32;
 	    out += function_slot ? "fv:" : "v:";
 	    out += to_string(slot) + ":" + to_string(width);
-	    if (actual.is_signed) out += ":s";
+	    if (actual.real_unsupported) out += ":R";
+	    else if (actual.is_real) out += ":r";
+	    else if (actual.is_signed) out += ":s";
 	    p = q;
       }
       return out;
+}
+
+/* Validate the admitted real scope-randomization subset after value-slot
+ * typing. Integral-only constraints are left on their existing paths. */
+struct scope_real_ir_node_t {
+      bool atom = false;
+      string text;
+      string op;
+      vector<scope_real_ir_node_t> kids;
+};
+
+static bool scope_real_ir_token_real_(const string&t)
+{
+      if (t.compare(0, 2, "f:") == 0) return true;
+      if (t.compare(0, 2, "p:") == 0 || t.compare(0, 2, "v:") == 0) {
+	    if (t.size() >= 2 && (t.compare(t.size() - 2, 2, ":r") == 0
+		|| t.compare(t.size() - 2, 2, ":R") == 0))
+		  return true;
+      }
+      return false;
+}
+
+static bool scope_real_ir_parse_node_(const string&ir, size_t&pos,
+				      scope_real_ir_node_t&out)
+{
+      auto skip = [&]() {
+	    while (pos < ir.size() && isspace((unsigned char)ir[pos]))
+		  pos += 1;
+      };
+      auto token = [&](string&text) -> bool {
+	    size_t begin = pos;
+	    while (pos < ir.size() && !isspace((unsigned char)ir[pos])
+		   && ir[pos] != '(' && ir[pos] != ')' && ir[pos] != '['
+		   && ir[pos] != ']' && ir[pos] != ',')
+		  pos += 1;
+	    if (pos == begin) return false;
+	    text = ir.substr(begin, pos - begin);
+	    return true;
+      };
+      skip();
+      if (pos >= ir.size()) return false;
+      if (ir[pos] == '[') {
+	    pos += 1;
+	    out.atom = false;
+	    out.op = "[]";
+	    for (;;) {
+		  skip();
+		  if (pos >= ir.size()) return false;
+		  if (ir[pos] == ']') { pos += 1; return true; }
+		  if (ir[pos] == ',') { pos += 1; continue; }
+		  scope_real_ir_node_t child;
+		  if (!scope_real_ir_parse_node_(ir, pos, child)) return false;
+		  out.kids.push_back(child);
+	    }
+      }
+      if (ir[pos] != '(') {
+	    out.atom = true;
+	    return token(out.text);
+      }
+      pos += 1;
+      skip();
+      if (!token(out.op)) return false;
+      out.atom = false;
+      for (;;) {
+	    skip();
+	    if (pos >= ir.size()) return false;
+	    if (ir[pos] == ')') { pos += 1; return true; }
+	    scope_real_ir_node_t child;
+	    if (!scope_real_ir_parse_node_(ir, pos, child)) return false;
+	    out.kids.push_back(child);
+      }
+}
+
+static bool scope_real_ir_has_real_(const scope_real_ir_node_t&node)
+{
+      if (node.atom) return scope_real_ir_token_real_(node.text);
+      for (const auto&kid : node.kids)
+	    if (scope_real_ir_has_real_(kid)) return true;
+      return false;
+}
+
+static bool scope_real_ir_is_dest_(const scope_real_ir_node_t&node)
+{
+      if (!node.atom || node.text.compare(0, 2, "p:") != 0) return false;
+      return node.text.size() >= 5
+	    && node.text.compare(node.text.size() - 2, 2, ":r") == 0;
+}
+
+static bool scope_real_ir_is_bound_(const scope_real_ir_node_t&node)
+{
+      if (node.atom) {
+	    const string&t = node.text;
+	    if (t.compare(0, 2, "f:") == 0) return true;
+	    if (t.compare(0, 2, "v:") == 0 && t.size() >= 5
+		&& t.compare(t.size() - 2, 2, ":r") == 0)
+		  return true;
+	    return false;
+      }
+	/* A negative real literal is emitted as (neg f:BITS). */
+      return node.op == "neg" && node.kids.size() == 1
+	    && node.kids[0].atom
+	    && node.kids[0].text.compare(0, 2, "f:") == 0;
+}
+
+static bool scope_real_ir_valid_node_(const scope_real_ir_node_t&node)
+{
+      if (!scope_real_ir_has_real_(node)) return true;
+      if (node.atom) return false;
+      if (node.op == "and") {
+	for (const auto&kid : node.kids)
+	      if (!scope_real_ir_valid_node_(kid)) return false;
+	return true;
+      }
+      if (node.op == "lt" || node.op == "le" || node.op == "gt"
+	  || node.op == "ge" || node.op == "eq") {
+	if (node.kids.size() != 2) return false;
+	bool left_dest = scope_real_ir_is_dest_(node.kids[0]);
+	bool right_dest = scope_real_ir_is_dest_(node.kids[1]);
+	if (left_dest == right_dest) return false;
+	return scope_real_ir_is_bound_(
+	      left_dest ? node.kids[1] : node.kids[0]);
+      }
+      if (node.op == "inside") {
+	if (node.kids.size() != 2 || !scope_real_ir_is_dest_(node.kids[0]))
+	      return false;
+	const scope_real_ir_node_t&range = node.kids[1];
+	if (range.atom || range.op != "[]" || range.kids.size() != 2)
+	      return false;
+	return scope_real_ir_is_bound_(range.kids[0])
+	      && scope_real_ir_is_bound_(range.kids[1]);
+      }
+      return false;
+}
+
+string scope_randomize_real_constraint_error(const string&ir)
+{
+      bool has_dest = false;
+      for (size_t i = 0 ; i + 2 < ir.size() ; i += 1) {
+	    bool boundary = i == 0
+		  || !(isalnum((unsigned char)ir[i - 1]) || ir[i - 1] == '_');
+	    if (!boundary || ir[i] != 'p' || ir[i + 1] != ':') continue;
+	    char*end = nullptr;
+	    (void)strtoul(ir.c_str() + i + 2, &end, 10);
+	    if (end && end != ir.c_str() + i + 2 && strncmp(end, ":64:r", 5) == 0) {
+		  char after = end[5];
+		  if (!after || !(isalnum((unsigned char)after) || after == '_')) {
+			has_dest = true;
+			break;
+		  }
+	    }
+      }
+      if (!has_dest) return string();
+      size_t pos = 0;
+      while (pos < ir.size()) {
+	    while (pos < ir.size() && isspace((unsigned char)ir[pos])) pos += 1;
+	    if (pos >= ir.size()) break;
+	    scope_real_ir_node_t node;
+	    if (!scope_real_ir_parse_node_(ir, pos, node)
+		|| !scope_real_ir_valid_node_(node))
+		  return "unsupported real expression in std::randomize() with-clause; "
+			  "only a directly named real destination bounded by a finite "
+			  "inside interval or direct comparisons is supported.";
+      }
+      return string();
 }
 
 string pexpr_to_constraint_ir(
@@ -43594,14 +44516,14 @@ static bool constraint_state_prop_ok_(ivl_type_t ptype, bool indexed,
 	    const netqueue_t*qq = dynamic_cast<const netqueue_t*>(ptype);
 	    if (qq)
 		  indexed_assoc = qq->assoc_compat();
-	    if (ua) {
-		  ptype = ua->element_type();
-		  if (ptype == &netreal_t::type_real)
-			return fixed_real_read && generation_flag >= GN_VER2023;
-	    } else if (da) ptype = da->element_type();
-	    else if (qq) ptype = qq->element_type();
-	    else return false;
-	    if (!ptype) return false;
+	    if (ua) ptype = ua->element_type();
+    else if (da) ptype = da->element_type();
+    else if (qq) ptype = qq->element_type();
+    else return false;
+    if (!ptype) return false;
+    if (ptype == &netreal_t::type_real)
+	  return fixed_real_read && generation_flag >= GN_VER2023
+	    && !indexed_assoc;
       }
       if (const netvector_t*nv = dynamic_cast<const netvector_t*>(ptype))
 	    return nv->packed_width() > 0;
@@ -47421,6 +48343,12 @@ static string constraint_class_container_size_ir_(
       bool integral_queue = ebase == IVL_VT_BOOL
 	    || ebase == IVL_VT_LOGIC
 	    || dynamic_cast<const netenum_t*>(etype);
+	// IEEE 1800-2023 18.5.4 admits active real/shortreal container
+	// elements. Their size is solved like an integral container and the
+	// runtime writes back binary64/real values through the typed path.
+      bool real_queue = ebase == IVL_VT_REAL
+	    && (etype == &netreal_t::type_real
+		|| etype == &netreal_t::type_shortreal);
 	// Class handles are represented by object identities rather than solver
 	// bitvectors. Their queue size is still a solver variable; resizing keeps
 	// retained handles and gives new elements the required null value.
@@ -47431,7 +48359,7 @@ static string constraint_class_container_size_ir_(
 	// non-integral elements.
       bool unsupported_rand_queue = queue && rand_container
 	    && (queue->assoc_compat()
-		|| (!integral_queue && !class_handle_queue));
+		|| (!integral_queue && !real_queue && !class_handle_queue));
       if ((!da && !queue) || unsupported_rand_queue
 	  || (fixed_leaf && !queue))
 	    return "";
@@ -50132,6 +51060,12 @@ string pexpr_to_constraint_ir(const PExpr*expr,
       }
 
       if (const PEIdent*id = dynamic_cast<const PEIdent*>(expr)) {
+            if (constraint_covergroup_filter_item_
+                && id->path().size() == 1
+                && id->path().name.front().name == perm_string::literal("item")
+                && id->path().name.front().index.empty())
+                  return "i:" + to_string(constraint_covergroup_filter_width_)
+                        + (constraint_covergroup_filter_signed_ ? ":s" : "");
             /* Resolve the full state path before scalar capture can bind
              * the loop index to an unrelated caller declaration. */
             if (stateforeach_emit_ctx_) {
@@ -51992,7 +52926,8 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				    return "";
 			      return "(delem " + to_string(c->prop_idx)
 				    + ":" + to_string(c->elem_wid)
-				    + (c->elem_signed ? ":s" : "")
+				    + (c->elem_real ? ":r"
+				       : c->elem_signed ? ":s" : "")
 				    + " " + idx_ir + ")";
 			}
 			  /* A packed select of one container element (`src[i][7:0]'):
@@ -52080,10 +53015,16 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				    value_slots, scope, loop_env);
 			      if (idx_ir.empty()) return "";
 			      ivl_type_t etype = da ? da->element_type() : qq->element_type();
-			      unsigned ewid = etype ? etype->packed_width() : 0;
+			      bool real_leaf = etype == &netreal_t::type_real;
+			      if (real_leaf && generation_flag < GN_VER2023)
+				    return "";
+			      unsigned ewid = real_leaf ? 64
+				    : etype ? etype->packed_width() : 0;
 			      if (ewid == 0) return "";
 			      return "(delem " + to_string(idx) + ":" + to_string(ewid)
-				    + (etype->get_signed() ? ":s" : "") + " " + idx_ir + ")";
+				    + (real_leaf ? ":r"
+				       : etype->get_signed() ? ":s" : "")
+				    + " " + idx_ir + ")";
 			}
 			const netuarray_t*ua =
 			      dynamic_cast<const netuarray_t*>(ptype);
@@ -52134,7 +53075,12 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      dims, index_irs);
 		  }
 
-		  bool real_scalar = ptype == &netreal_t::type_real;
+		  /* A shortreal property uses the binary64 carrier and is rounded by
+		     class_type::set_real on writeback; constraints on its real value
+		     therefore share the real property path instead of reading the
+		     carrier as a 32-bit vector. */
+		  bool real_scalar = ptype == &netreal_t::type_real
+			|| ptype == &netreal_t::type_shortreal;
 		  unsigned wid = real_scalar ? 64
 			: packed_scalar ? ptype->packed_width() : 0;
 		  if (wid == 0) wid = 32;
@@ -55255,12 +56201,15 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				|| outer->loop_var == cfe->loop_vars()[0]))
 			return "";
 		  ivl_type_t etype = da->element_type();
-		  unsigned ewid = etype ? etype->packed_width() : 32;
+		  bool ereal = etype == &netreal_t::type_real;
+		  if (ereal && generation_flag < GN_VER2023)
+			return "";
+		  unsigned ewid = ereal ? 64
+			: etype ? etype->packed_width() : 32;
 		  if (ewid == 0) ewid = 32;
 		  bool esig = etype && etype->get_signed();
 		    // Only integral elements are expressible.
-		  if (etype && (etype->base_type() == IVL_VT_REAL
-				|| etype->base_type() == IVL_VT_STRING
+		  if (etype && (etype->base_type() == IVL_VT_STRING
 				|| etype->base_type() == IVL_VT_DARRAY
 				|| etype->base_type() == IVL_VT_QUEUE))
 			return "";
@@ -55269,6 +56218,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 		  dctx.prop_idx = idx;
 		  dctx.elem_wid = ewid;
 		  dctx.elem_signed = esig;
+		  dctx.elem_real = ereal;
 		  const netqueue_t*queue = dynamic_cast<const netqueue_t*>(da);
 		    // IEEE 1800-2017/2023 12.7.3: an associative-array foreach
 		    // binds its loop variable to each key, typed as the index.
@@ -55318,11 +56268,13 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			return "";
 		  if (outer)
 			return "(dynforeach " + to_string(idx) + ":" + to_string(ewid)
-			      + (esig ? ":s" : "") + "@M " + body + ")";
+			      + (ereal ? ":r" : esig ? ":s" : "")
+			      + "@M " + body + ")";
 		  if (dctx.entry_key)
 			return "(assocforeach " + to_string(idx) + " " + body + ")";
 		  return "(dynforeach " + to_string(idx)
-			+ ":" + to_string(ewid) + (esig ? ":s" : "")
+			+ ":" + to_string(ewid)
+			+ (ereal ? ":r" : esig ? ":s" : "")
 			+ key_suffix + " " + body + ")";
 	    }
 	    const netranges_t&dims = ua->static_dimensions();
@@ -55668,7 +56620,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 		      const netqueue_t*dq = dynamic_cast<const netqueue_t*>(ptype);
 		      if (dyn && !(dq && dq->assoc_compat())) {
 			    ivl_type_t etype = dyn->element_type();
-			    unsigned ewid = etype && etype->packed()
+			    bool real_leaf = etype == &netreal_t::type_real;
+			    if (real_leaf && generation_flag < GN_VER2023) {
+			      cerr << uq->get_fileline() << ": error: unique constraint "
+				   << "members must be integral in IEEE 1800-2017 (18.5.5)."
+				   << endl;
+			      if (constraint_ir_design_ctx_)
+				constraint_ir_design_ctx_->errors += 1;
+			      return "";
+			    }
+			    unsigned ewid = real_leaf ? 64
+				  : etype && etype->packed()
 				  ? etype->packed_width() : 0;
 			    ivl_variable_type_t ebase = etype
 				  ? etype->base_type() : IVL_VT_NO_TYPE;
@@ -55676,7 +56638,14 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 				&& (ebase == IVL_VT_BOOL || ebase == IVL_VT_LOGIC);
 			    bool is_rand = cls->get_prop_qual((size_t)pidx).test_rand();
 			    bool sole_rand = uq->items().size() == 1 && is_rand;
-			    if (!integral_leaf) {
+			    if (real_leaf) {
+			      /* IEEE 1800-2023 18.5.4 admits real active and
+			       * state leaves in a uniqueness group. The runtime
+			       * expands the live elements and compares them as
+			       * binary64 values. */
+			      atoms.push_back("rq:" + to_string(pidx) + ":64");
+			      expanded = true;
+			    } else if (!integral_leaf) {
 			      cerr << uq->get_fileline() << ": sorry: unique over "
 				   << "dynamic array or queue '" << pname
 				   << "' needs it to be the only operand, a rand "
@@ -55684,8 +56653,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      if (constraint_ir_design_ctx_)
 				constraint_ir_design_ctx_->errors += 1;
 			      return "";
-			    }
-			    if (sole_rand) {
+			    } else if (sole_rand) {
 			      /* `unique {q}' over a rand container: the element
 			       * count is solved first, so emit the pairwise
 			       * template the runtime expands once the size is
@@ -55696,32 +56664,17 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 			      return "(dynforeach " + hdr + " (dynforeach " + hdr
 				+ "@M (impl (lt L M) (ne (delem " + hdr
 				+ " L) (delem " + hdr + " M)))))";
+			    } else {
+			      /* Mixed group with a directly named integral container
+			       * (IEEE 1800-2017 18.5.5): emit one typed operand the runtime
+			       * expands into the container's live or active elements, so
+			       * every pair of leaves -- within a container and across
+			       * operands -- participates in the same uniqueness group. */
+			      atoms.push_back("dq:" + to_string(pidx) + ":"
+					      + to_string(ewid)
+					      + (etype->get_signed() ? ":s" : ""));
+			      expanded = true;
 			    }
-			    if (is_rand) {
-			      /* A rand container beside another operand has active
-			       * dynamic leaves: those elements must be solved, which
-			       * is deferred to a later part. Name it instead of
-			       * dropping the group. */
-			      cerr << uq->get_fileline() << ": error: unique group "
-				    "member '" << pname
-				    << "' is a rand dynamic array or queue beside "
-				    "other operands; solving its elements is not "
-				    "yet implemented (IEEE 1800-2017 18.5.5 / "
-				    "1800-2023 18.5.4)." << endl;
-			      if (constraint_ir_design_ctx_)
-				constraint_ir_design_ctx_->errors += 1;
-			      return "";
-			    }
-			    /* Mixed group with a directly named non-rand integral
-			     * container (IEEE 1800-2017 18.5.5): emit one typed
-			     * operand the runtime expands into the container's
-			     * live elements, so every pair of leaves -- within a
-			     * container and across operands -- participates in
-			     * the same uniqueness group. */
-			    atoms.push_back("dq:" + to_string(pidx) + ":"
-					    + to_string(ewid)
-					    + (etype->get_signed() ? ":s" : ""));
-			    expanded = true;
 		      }
 			}
 			if (pidx >= 0
@@ -55779,7 +56732,8 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	      // leaves participate, so empty containers stay vacuous.
 	    bool dynamic_operand = false;
 	    for (const string&atom : atoms)
-		  if (atom.compare(0, 3, "dq:") == 0)
+		  if (atom.compare(0, 3, "dq:") == 0
+		      || atom.compare(0, 3, "rq:") == 0)
 			dynamic_operand = true;
 	    if (!dynamic_operand && atoms.size() < 2)
 		  return "(ne c:0 c:1)";
@@ -59294,6 +60248,37 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 			rr = std::move(result);
 			return 1;
 		    };
+		    auto enumerate_filter = [&](PExpr*expr, cov_ranges_t&rr,
+						unsigned width, bool is_signed) -> int {
+			static const uint64_t filter_enumeration_limit = 1000000;
+			uint64_t total = 0;
+			for (const auto&r : rr) {
+			      uint64_t span = r.second - r.first + 1;
+			      if (span > filter_enumeration_limit - total) return -2;
+			      total += span;
+			}
+			cov_ranges_t keep;
+			for (const auto&r : rr) {
+			      for (uint64_t v = r.first; ; v++) {
+				    int64_t res = 0;
+				    int rc = cov_with_eval_(expr,
+					  cov_with_item_value_(v, width, is_signed),
+					  res);
+				    if (rc < 0) return -1;
+				    if (res != 0) {
+					  if (!keep.empty()
+					      && keep.back().second != UINT64_MAX
+					      && keep.back().second + 1 == v)
+						keep.back().second = v;
+					  else
+						keep.push_back(std::make_pair(v, v));
+				    }
+				    if (v == r.second) break;
+			      }
+			}
+			rr = std::move(keep);
+			return 1;
+		    };
 
 		      // Wildcard patterns: read the verinum directly so
 		      // x/z/? bits become don't-cares (value, care-mask).
@@ -61620,6 +62605,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      // clip each surviving piece to the runtime range (19.5.1).
 				    std::vector<std::pair<uint64_t,uint64_t>> with_pieces;
 				    bool with_filter = false;
+				    std::string with_predicate_ir;
 				    uint64_t with_domain_max = 0;
 				    if (bin.with_expr) {
 					  bool with_ok = !bin.wildcard && cp_value_supported
@@ -61638,14 +62624,42 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 						}
 						with_ok = apply_range_filter(bin.with_expr, with_pieces, cp_value_width, cp_value_signed) > 0;
 					  }
-					  if (!with_ok) {
+					  if (with_ok) {
+						with_filter = true;
+					  } else if (!bin.wildcard && cp_value_supported
+						     && cp_value_width > 0 && cp_value_width <= 64) {
+						    // Lower the non-range predicate to construction-time IR.
+						    // The runtime evaluates it against each candidate value
+						    // of the resolved constructor range sequence.
+						bool save_item = constraint_covergroup_filter_item_;
+						unsigned save_width = constraint_covergroup_filter_width_;
+						bool save_signed = constraint_covergroup_filter_signed_;
+						constraint_covergroup_filter_item_ = true;
+						constraint_covergroup_filter_width_ = cp_value_width;
+						constraint_covergroup_filter_signed_ = cp_value_signed;
+						with_predicate_ir = pexpr_to_covergroup_constraint_ir(
+							bin.with_expr, cg_class,
+							cg_standalone ? nullptr : this,
+							des, class_scope_);
+						constraint_covergroup_filter_item_ = save_item;
+						constraint_covergroup_filter_width_ = save_width;
+						constraint_covergroup_filter_signed_ = save_signed;
+						if (!with_predicate_ir.empty()) {
+						  constraint_dist_ir_shape_t shape =
+							constraint_dist_ir_shape_(with_predicate_ir,
+								nullptr, des, class_scope_);
+						  if (!shape.parsed || shape.width == 0
+						      || shape.width > 64)
+							with_predicate_ir.clear();
+						}
+					  }
+					  if (!with_filter && with_predicate_ir.empty()) {
 						cerr << "sorry: constructor-dependent covergroup bin '"
 						     << bin.name << "' uses a 'with' filter that "
 							"cannot yet be evaluated at construction; "
 							"the bin is dropped." << endl;
 						continue;
 					  }
-					  with_filter = true;
 				    }
 			      std::vector<std::pair<std::string,std::string>> ir_ranges;
 			      bool dyn_ok = cp_value_supported;
@@ -61681,6 +62695,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    ir_ranges.push_back(std::make_pair(lo_ir, hi_ir));
 				      }
 			      if (!bin_references_runtime) dyn_ok = false;
+			      std::vector<std::pair<std::string,std::string>> keep_ranges;
 				      if (with_filter && dyn_ok) {
 					    std::vector<std::pair<std::string,std::string>> clipped;
 					    uint64_t sign_bit = cp_value_signed && cp_value_width > 1
@@ -61715,7 +62730,10 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 						  }
 						  clipped.push_back(std::make_pair(lo, hi));
 					    }
-					    ir_ranges = std::move(clipped);
+					    if (cg_distribute_first)
+					      keep_ranges = clipped;
+					    else
+					      ir_ranges = std::move(clipped);
 				      }
 				      uint64_t dyn_array_size = ~(uint64_t)0;
 				      if (bin.arrayed) {
@@ -61749,6 +62767,23 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 							cp_value_width, cp_value_signed,
 						bin_guard);
 				    }
+				      if (!with_predicate_ir.empty())
+					cg_class->add_covgrp_dyn_bin(
+							cp_idx, cp_idx,
+							kindval | 16384u
+							    | (cg_distribute_first ? 8192u : 0u),
+							family, dyn_array_size, bin.name.str(),
+							with_predicate_ir, with_predicate_ir,
+							cp_value_width, cp_value_signed,
+							bin_guard);
+				      for (auto&ir : keep_ranges)
+					cg_class->add_covgrp_dyn_bin(
+							cp_idx, cp_idx,
+							kindval | 8192u,
+							family, dyn_array_size, bin.name.str(),
+							ir.first, ir.second,
+							cp_value_width, cp_value_signed,
+							bin_guard);
 				      if (base_kind == 0) {
 					    xbin_desc_t d;
 					    d.name = bin.name;
@@ -61764,8 +62799,10 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				  // "with (expr)" filter: enumerate the
 				  // candidate values and keep passers.
 				if (bin.with_expr
-				    && !(cg_distribute_first && bin.arrayed
-					 && bin.array_size)) {
+				    && !((cg_distribute_first && bin.arrayed
+					  && bin.array_size)
+					 || (bin.arrayed && bin.array_size
+					     && bin.wildcard))) {
 				      if (bin.wildcard) {
 					    cerr << "sorry: wildcard bins with a "
 						 << "'with' filter are not supported; "
@@ -61785,38 +62822,21 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    // The range operation already applied the
 					    // complete predicate without enumeration.
 				      } else {
-				      uint64_t total = 0;
-				      for (auto&r : rr) total += (r.second - r.first + 1);
-				      if (total > 4096) {
+				      int enum_filter = enumerate_filter(bin.with_expr, rr,
+					    cp_value_width, cp_value_signed);
+				      if (enum_filter == -2) {
 					    cerr << "sorry: covergroup bin '" << bin.name
-						 << "' 'with' filter over " << total
-						 << " values exceeds the 4096-value "
+						 << "' 'with' filter exceeds the "
+						 << "1000000-value filter enumeration "
 						 << "limit; the bin is dropped." << endl;
 					    continue;
-				      }
-				      std::vector<std::pair<uint64_t,uint64_t>> keep;
-				      bool evalok = true;
-				      for (auto&r : rr) {
-					    for (uint64_t v = r.first; evalok; v++) {
-						  int64_t res = 0;
-						  int rc = cov_with_eval_(bin.with_expr,
-						  cov_with_item_value_(v,
-							cp_value_width,
-							cp_value_signed), res);
-						  if (rc < 0) { evalok = false; break; }
-						  if (res != 0)
-							keep.push_back(std::make_pair(v, v));
-						  if (v == r.second) break;
-					    }
-				      }
-				      if (!evalok) {
+				      } else if (enum_filter < 0) {
 					    cerr << "sorry: covergroup bin '" << bin.name
 						 << "' 'with' expression uses forms the "
 						 << "constant evaluator does not support; "
 						 << "the bin is dropped." << endl;
 					    continue;
 				      }
-				      rr = std::move(keep);
 				      }
 			}
 		// shortcut: fixed scalar bins up to 64 bits; extend array/filter/transition metadata when those bins need X/Z support.
@@ -61944,10 +62964,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				}
 
 				if (bin.arrayed && bin.array_size && bin.wildcard) {
-				      // A fixed-size wildcard bin array distributes the matched
-				      // 2-state values to its N bins (19.5.1, 19.5.4).
-				      // Expand each pattern in ascending value order, in
-				      // declaration order, before the shared fixed-array split.
+				      // IEEE 1800-2017/2023 19.5.1 and 19.5.4: distribute
+				      // wildcard pattern occurrences to the N bins in declaration
+				      // and numeric order. Represent each surviving slice as
+				      // wildcard cubes (value, care-mask) so wide patterns stay
+				      // compact.
 				      static const uint64_t wildcard_fixed_bin_limit = 65536;
 				      if (cp_value_width == 0 || cp_value_width > 64) {
 					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
@@ -61956,49 +62977,527 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    des->errors += 1;
 					    continue;
 				      }
-				      uint64_t value_mask = cp_value_width == 64
+				      uint64_t fullmask = cp_value_width == 64
 					    ? UINT64_MAX
 					    : (UINT64_C(1) << cp_value_width) - 1;
-				      std::vector<std::pair<uint64_t,uint64_t>> expanded;
-				      std::set<uint64_t> seen;
-				      bool too_many = false;
-				      for (const auto&pattern : rr) {
+				      uint64_t sign_bit = cp_value_signed
+					    ? (UINT64_C(1) << (cp_value_width - 1)) : 0;
+				      struct wc_pat_t {
+					    uint64_t key_base;
+					    uint64_t sign_bit;
+					    uint64_t fullmask;
 					    std::vector<unsigned> free_bits;
+					    unsigned __int128 count;
+					    unsigned __int128 prefix;
+				      };
+				      std::vector<wc_pat_t> wpatterns;
+				      auto make_wc_pat = [&](uint64_t raw, uint64_t care) {
+					    wc_pat_t p;
+					    p.sign_bit = sign_bit;
+					    p.fullmask = fullmask;
+					    care &= fullmask;
+					    p.key_base = (raw ^ sign_bit) & care;
 					    for (unsigned bit = 0; bit < cp_value_width; bit++)
-						  if (!(pattern.second & (UINT64_C(1) << bit)))
-							free_bits.push_back(bit);
-					    if (free_bits.size() > 16) {
-						  too_many = true;
+						  if (!(care & (UINT64_C(1) << bit)))
+							p.free_bits.push_back(bit);
+					    p.count = (unsigned __int128)1 << p.free_bits.size();
+					    p.prefix = 0;
+					    return p;
+				      };
+				      bool literal_ok = true;
+				      for (auto& range : bin.ranges) {
+					    if (range.first != range.second) {
+						  literal_ok = false;
 						  break;
 					    }
-					    uint64_t count = UINT64_C(1) << free_bits.size();
-					    for (uint64_t combination = 0; combination < count;
-						 combination++) {
-						  uint64_t value = pattern.first & value_mask;
-						  for (size_t free_idx = 0;
-						       free_idx < free_bits.size(); free_idx++)
-							if (combination & (UINT64_C(1) << free_idx))
-							      value |= UINT64_C(1) << free_bits[free_idx];
-						  if (seen.insert(value).second) {
-							expanded.push_back(std::make_pair(value, value));
-							if (expanded.size() > wildcard_fixed_bin_limit) {
-							      too_many = true;
-							      break;
+					    PENumber* num = dynamic_cast<PENumber*>(range.first);
+					    if (!num) {
+						  literal_ok = false;
+						  break;
+					    }
+					    const verinum& v = num->value();
+					    unsigned sw = v.len();
+					    if (sw == 0) {
+						  literal_ok = false;
+						  break;
+					    }
+					    bool ss = v.has_sign();
+					    unsigned W = cp_value_width;
+					    auto put_bit = [](uint64_t& r, uint64_t& c,
+							      unsigned bit, int val) {
+						  c |= UINT64_C(1) << bit;
+						  if (val) r |= UINT64_C(1) << bit;
+					    };
+					    auto put_vbit = [&](uint64_t& r, uint64_t& c,
+							      unsigned bit, verinum::V bitval) {
+						  if (bitval == verinum::V1) {
+							put_bit(r, c, bit, 1);
+						  } else if (bitval == verinum::V0) {
+							put_bit(r, c, bit, 0);
+						  }
+					    };
+					    auto push_cube = [&](uint64_t r, uint64_t c) {
+						  wpatterns.push_back(make_wc_pat(r, c));
+					    };
+					    bool exclude = false;
+					    if (!ss) {
+						  if (sw > W) {
+							for (unsigned bit = W; bit < sw; bit++)
+							      if (v.get(bit) == verinum::V1) {
+								exclude = true;
+								break;
+							      }
+						  }
+						  if (!exclude) {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++) {
+							      if (bit < sw)
+								put_vbit(r, c, bit, v.get(bit));
+							      else
+								put_bit(r, c, bit, 0);
+							}
+							push_cube(r, c);
+						  }
+					    } else if (sw > W) {
+						  bool high0 = false, high1 = false;
+						  for (unsigned bit = W; bit < sw; bit++) {
+							verinum::V hb = v.get(bit);
+							if (hb == verinum::V1) high1 = true;
+							else if (hb == verinum::V0) high0 = true;
+						  }
+						  verinum::V low_sign = v.get(W - 1);
+						  if (!cp_value_signed) {
+							if (high1 || low_sign == verinum::V1) {
+							      exclude = true;
+							}
+							if (!exclude) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == W - 1)
+									put_bit(r, c, bit, 0);
+								    else
+									put_vbit(r, c, bit, v.get(bit));
+							      }
+							      push_cube(r, c);
+							}
+						  } else {
+							int force_sign = -1;
+							if (high0 && high1) exclude = true;
+							else if (high0) {
+							      if (low_sign == verinum::V1) exclude = true;
+							      else if (low_sign != verinum::V0) force_sign = 0;
+							} else if (high1) {
+							      if (low_sign == verinum::V0) exclude = true;
+							      else if (low_sign != verinum::V1) force_sign = 1;
+							}
+							if (!exclude) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == W - 1 && force_sign >= 0)
+									put_bit(r, c, bit, force_sign);
+								    else
+									put_vbit(r, c, bit, v.get(bit));
+							      }
+							      push_cube(r, c);
 							}
 						  }
+					    } else {
+						  verinum::V mb = v.get(sw - 1);
+						  bool mb_fixed = (mb == verinum::V0
+								  || mb == verinum::V1);
+						  if (!cp_value_signed) {
+							if (mb == verinum::V1) {
+							      exclude = true;
+							} else {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit < sw) {
+									if (bit == sw - 1)
+									      put_bit(r, c, bit, 0);
+									else
+									      put_vbit(r, c, bit, v.get(bit));
+								    } else {
+									put_bit(r, c, bit, 0);
+								    }
+							      }
+							      push_cube(r, c);
+							}
+						  } else if (mb_fixed) {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++) {
+							      if (bit < sw)
+								put_vbit(r, c, bit, v.get(bit));
+							      else
+								put_bit(r, c, bit, mb == verinum::V1);
+							}
+							push_cube(r, c);
+						  } else if (sw < W) {
+							// A free source sign bit is replicated into
+							// the extension: split so the negative cube
+							// precedes the nonnegative cube.
+							for (int signval = 1; signval >= 0; signval--) {
+							      uint64_t r = 0, c = 0;
+							      for (unsigned bit = 0; bit < W; bit++) {
+								    if (bit == sw - 1)
+									put_bit(r, c, bit, signval);
+								    else if (bit < sw)
+									put_vbit(r, c, bit, v.get(bit));
+								    else
+									put_bit(r, c, bit, signval);
+							      }
+							      push_cube(r, c);
+							}
+						  } else {
+							uint64_t r = 0, c = 0;
+							for (unsigned bit = 0; bit < W; bit++)
+							      put_vbit(r, c, bit, v.get(bit));
+							push_cube(r, c);
+						  }
 					    }
-					    if (too_many) break;
 				      }
-				      if (too_many) {
-					    cerr << "sorry: fixed-size wildcard covergroup bin array '"
-						 << bin.name << "' needs more than "
-						 << wildcard_fixed_bin_limit
-						 << " value-keyed counters; the bin array is dropped."
+				      if (!literal_ok) {
+					    cerr << "sorry: wildcard bin '" << bin.name
+						 << "' needs literal patterns; the bin "
+						 << "is dropped." << endl;
+					    continue;
+				      }
+				      // Validate the array size as a defined positive integral
+				      // constant before converting it to an unsigned count.
+				      NetExpr* se = elab_and_eval(des, class_scope_,
+								  bin.array_size, -1,
+								  false, false);
+				      NetEConst* sc = dynamic_cast<NetEConst*>(se);
+				      bool size_defined = sc && sc->value().is_defined();
+				      bool size_zero = size_defined && sc->value().is_zero();
+				      bool size_negative = size_defined
+							  && sc->value().is_negative();
+				      uint64_t requested_bins = size_defined
+							  ? sc->value().as_ulong64() : 0;
+				      delete se;
+				      if (size_zero) {
+					    cerr << pclass->get_fileline()
+						 << ": error: fixed covergroup bin array size shall be a positive integral expression (IEEE 1800 19.5.1)."
 						 << endl;
 					    des->errors += 1;
 					    continue;
 				      }
-				      rr = std::move(expanded);
+				      if (!size_defined || size_negative) {
+					    cerr << pclass->get_fileline()
+						 << ": error: fixed covergroup bin array size shall be a defined positive integral expression (IEEE 1800 19.5.1)."
+						 << endl;
+					    des->errors += 1;
+					    continue;
+				      }
+				      if (wpatterns.empty()) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      // Filter-first: apply the `with` predicate before
+				      // partition, preserving occurrence order.
+				      if (bin.with_expr && !cg_distribute_first) {
+					    static const uint64_t filter_limit = 1000000;
+					    std::vector<wc_pat_t> kept;
+					    uint64_t kept_count = 0;
+					    bool filter_bad = false;
+					    for (auto& p : wpatterns) {
+						  if (p.free_bits.size() > 20
+						      || p.count > (unsigned __int128)filter_limit) {
+							filter_bad = true;
+							break;
+						  }
+						  for (unsigned __int128 ord = 0;
+						       ord < p.count; ord++) {
+							uint64_t key = p.key_base;
+							for (size_t fi = 0;
+							     fi < p.free_bits.size(); fi++)
+							      if ((ord >> fi) & 1)
+								key |= UINT64_C(1)
+								    << p.free_bits[fi];
+							uint64_t raw = (key ^ p.sign_bit)
+								    & fullmask;
+							int64_t res = 0;
+							int rc = cov_with_eval_(bin.with_expr,
+								cov_with_item_value_(raw,
+								      cp_value_width, cp_value_signed),
+								res);
+							if (rc < 0) {
+							      filter_bad = true;
+							      break;
+							}
+							if (res != 0) {
+							      wc_pat_t q;
+							      q.sign_bit = sign_bit;
+							      q.fullmask = fullmask;
+							      q.key_base = raw ^ sign_bit;
+							      q.count = 1;
+							      q.prefix = 0;
+							      kept.push_back(q);
+							      if (++kept_count > filter_limit) {
+								filter_bad = true;
+								break;
+							      }
+							}
+						  }
+						  if (filter_bad) break;
+					    }
+					    if (filter_bad) {
+						  cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						       << bin.name << "' 'with' filter cannot be represented (too many values or unsupported expression); the bin array is dropped."
+						       << endl;
+						  des->errors += 1;
+						  if (base_kind == 0) has_value_bins = true;
+						  continue;
+					    }
+					    wpatterns.swap(kept);
+				      }
+				      unsigned __int128 total = 0;
+				      for (auto& p : wpatterns) {
+					    p.prefix = total;
+					    total += p.count;
+				      }
+				      if (total == 0) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      uint64_t nbins = requested_bins;
+				      if (total < (unsigned __int128)nbins)
+					    nbins = (uint64_t)total;
+				      if (nbins == 0) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      if (nbins > wildcard_fixed_bin_limit) {
+					    if (bin.with_expr || base_kind != 0) {
+						  cerr << "sorry: fixed-size wildcard covergroup bin array '"
+						       << bin.name << "' needs more than "
+						       << wildcard_fixed_bin_limit
+						       << " value-keyed counters and cannot be represented as a sparse family."
+						       << endl;
+						  des->errors += 1;
+						  continue;
+					    }
+					    // Part 2 of #3411: keep the ordered wildcard segments as
+					    // a sparse value family. The runtime accumulates each
+					    // cube's cardinality and maps a matching value to its
+					    // occurrence ordinal, so the fixed-array distribution and
+					    // ignore/illegal carving stay interval arithmetic.
+					    unsigned family = dyn_family++;
+					    auto endpoint = [&](uint64_t value) {
+						  return "c:" + std::to_string(value) + ":"
+							+ std::to_string(cp_value_width)
+							+ (cp_value_signed ? ":s" : "");
+					    };
+					    for (auto& p : wpatterns) {
+						  uint64_t free_mask = 0;
+						  for (unsigned bit : p.free_bits)
+							free_mask |= UINT64_C(1) << bit;
+						  uint64_t care = fullmask & ~free_mask;
+						  uint64_t raw = (p.key_base ^ p.sign_bit) & care;
+						  cg_class->add_covgrp_dyn_bin(cp_idx, cp_idx,
+							kindval | 8u, family, nbins,
+							bin.name.str(), endpoint(raw),
+							endpoint(care), cp_value_width,
+							cp_value_signed, bin_guard);
+					    }
+					    xbin_desc_t d;
+					    d.name = bin.name;
+					    d.wildcard = false;
+					    d.dyn_family = (int)family;
+					    d.guard_idx = bin_guard;
+					    vbins.push_back(d);
+					    has_value_bins = true;
+					    continue;
+				      }
+				      unsigned __int128 per_bin = total / nbins;
+				      if (per_bin == 0) per_bin = 1;
+				      std::vector<std::pair<uint64_t,uint64_t>> carve_merged;
+				      if (!carve_ranges.empty()) {
+					    std::vector<std::pair<uint64_t,uint64_t>> sorted = carve_ranges;
+					    std::sort(sorted.begin(), sorted.end());
+					    for (auto& r : sorted) {
+						  if (r.first > r.second) continue;
+						  if (!carve_merged.empty()
+						      && (carve_merged.back().second == UINT64_MAX
+							  || r.first <= carve_merged.back().second + 1))
+							carve_merged.back().second = std::max(
+							      carve_merged.back().second, r.second);
+						  else
+							carve_merged.push_back(r);
+					    }
+				      }
+				      auto carve_wc = [&](const std::vector<std::pair<uint64_t,uint64_t>>& in) {
+					    std::vector<std::pair<uint64_t,uint64_t>> out;
+					    std::function<void(uint64_t,uint64_t)> carve_one;
+					    carve_one = [&](uint64_t val, uint64_t care) {
+						  uint64_t cval = val & care & fullmask;
+						  uint64_t cmax = cval | (fullmask & ~care);
+						  bool overlap = false, covered = false;
+						  for (auto& r : carve_merged) {
+							if (r.second < cval || r.first > cmax)
+							      continue;
+							overlap = true;
+							if (r.first <= cval && cmax <= r.second) {
+							      covered = true;
+							      break;
+							}
+						  }
+						  if (!overlap) {
+							out.push_back(std::make_pair(cval, care));
+							return;
+						  }
+						  if (covered) return;
+						  unsigned bit = cp_value_width;
+						  while (bit > 0) {
+							--bit;
+							if (!(care & (UINT64_C(1) << bit)))
+							      break;
+						  }
+						  if (care & (UINT64_C(1) << bit)) return;
+						  uint64_t bm = UINT64_C(1) << bit;
+						  carve_one(cval, care | bm);
+						  carve_one(cval | bm, care | bm);
+					};
+					    for (auto& bl : in)
+						  carve_one(bl.first, bl.second);
+					    return out;
+				      };
+				      bool distribute_filter = bin.with_expr
+							      && cg_distribute_first;
+				      bool filter_ok_all = true;
+				      for (uint64_t k = 0; k < nbins; k++) {
+					    unsigned __int128 cnt = k + 1 == nbins
+						  ? total - per_bin * (nbins - 1)
+						  : per_bin;
+					    unsigned __int128 lo = per_bin * k;
+					    unsigned __int128 hi = lo + cnt - 1;
+					    std::vector<std::pair<uint64_t,uint64_t>> raw_blocks;
+					    for (auto& p : wpatterns) {
+						  unsigned __int128 p_lo = p.prefix;
+						  unsigned __int128 p_hi = p.prefix + p.count - 1;
+						  if (p_hi < lo || p_lo > hi) continue;
+						  unsigned __int128 g_lo = std::max(lo, p_lo);
+						  unsigned __int128 g_hi = std::min(hi, p_hi);
+						  unsigned __int128 local_lo = g_lo - p.prefix;
+						  unsigned __int128 local_hi = g_hi - p.prefix;
+						  size_t fcount = p.free_bits.size();
+						  unsigned __int128 L = local_lo;
+						  while (L <= local_hi) {
+							unsigned t = 0;
+							while (t < fcount) {
+							      unsigned __int128 run = (unsigned __int128)1
+										  << (t + 1);
+							      if ((L & (run - 1)) != 0) break;
+							      if (L + run - 1 > local_hi) break;
+							      t++;
+							}
+							uint64_t fixed_key = p.key_base;
+							for (size_t fi = t; fi < fcount; fi++)
+							      if ((L >> fi) & 1)
+								fixed_key |= UINT64_C(1)
+								    << p.free_bits[fi];
+							uint64_t free_low_mask = 0;
+							for (size_t fi = 0; fi < t; fi++)
+							      free_low_mask |= UINT64_C(1)
+								  << p.free_bits[fi];
+							uint64_t block_care = p.fullmask & ~free_low_mask;
+							uint64_t block_val = (fixed_key ^ p.sign_bit)
+									    & block_care;
+							raw_blocks.push_back(std::make_pair(block_val, block_care));
+							L += (unsigned __int128)1 << t;
+						  }
+					    }
+					    std::vector<std::pair<uint64_t,uint64_t>> blocks;
+					    if (!carve_merged.empty())
+						  blocks = carve_wc(raw_blocks);
+					    else
+						  blocks = std::move(raw_blocks);
+					    if (blocks.empty()) continue;
+					    if (distribute_filter) {
+						  std::vector<std::pair<uint64_t,uint64_t>> filtered;
+						  std::set<uint64_t> seen;
+						  bool filter_bad = false;
+						  uint64_t enum_total = 0;
+						  static const uint64_t filter_limit = 1000000;
+						  for (auto& bl : blocks) {
+							uint64_t bval = bl.first & bl.second & fullmask;
+							uint64_t bcare = bl.second & fullmask;
+							std::vector<unsigned> fbits;
+							for (unsigned bit = 0; bit < cp_value_width; bit++)
+							      if (!(bcare & (UINT64_C(1) << bit)))
+								fbits.push_back(bit);
+							if (fbits.size() > 20) {
+							      filter_bad = true;
+							      break;
+							}
+							uint64_t count2 = UINT64_C(1) << fbits.size();
+							if (count2 > filter_limit - enum_total) {
+							      filter_bad = true;
+							      break;
+							}
+							enum_total += count2;
+							for (uint64_t comb = 0; comb < count2; comb++) {
+							      uint64_t raw = bval;
+							      for (size_t fi = 0; fi < fbits.size(); fi++)
+								if ((comb >> fi) & 1)
+								      raw |= UINT64_C(1) << fbits[fi];
+							      raw &= fullmask;
+							      int64_t res = 0;
+							      int rc = cov_with_eval_(bin.with_expr,
+								    cov_with_item_value_(raw,
+								      cp_value_width, cp_value_signed),
+								    res);
+							      if (rc < 0) {
+								filter_bad = true;
+								break;
+							      }
+							      if (res != 0 && seen.insert(raw).second)
+								filtered.push_back(std::make_pair(raw, fullmask));
+							}
+							if (filter_bad) break;
+						  }
+						  if (filter_bad) {
+							cerr << "sorry: fixed-size wildcard covergroup bin array '"
+							     << bin.name << "' 'with' filter cannot be represented (too many values or unsupported expression); the bin array is dropped."
+							     << endl;
+							des->errors += 1;
+							filter_ok_all = false;
+							break;
+						  }
+						  blocks = std::move(filtered);
+						  if (blocks.empty()) continue;
+					    }
+					    std::string bn = bstem + "_" + std::to_string(k);
+					    if (base_kind == 1) {
+						  unsigned tuple = 0;
+						  for (auto& bl : blocks)
+							cg_class->add_covgrp_bin(cp_idx,
+							      netclass_t::COVGRP_NO_PROP,
+							      bl.first, bl.second, kindval,
+							      tuple++, cp_idx, 0, 1, 1, 0, 1,
+							      netclass_t::COVGRP_NO_FAMILY, 0,
+							      bin_guard);
+						  continue;
+					    }
+					    unsigned source_prop = add_value_prop(bn, blocks,
+									  kindval, bin_guard);
+					    if (base_kind == 0) {
+						  xbin_desc_t d;
+						  d.name = lex_strings.make(
+							(std::string(bin.name.str()) + "["
+							 + std::to_string(k) + "]").c_str());
+						  d.ranges = std::move(blocks);
+						  d.wildcard = true;
+						  d.source_prop = (int)source_prop;
+						  d.guard_idx = bin_guard;
+						  vbins.push_back(std::move(d));
+					    }
+				      }
+				      if (!filter_ok_all) {
+					    if (base_kind == 0) has_value_bins = true;
+					    continue;
+				      }
+				      if (base_kind == 0) has_value_bins = true;
+				      continue;
 				}
 
 				if (base_kind == 1) { // ignore_bins: no counter
@@ -62148,14 +63647,31 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					// after distribution: its kept values become
 					// KEEP ranges of the family (#3378).
 				      bool keep_filter = bin.with_expr && cg_distribute_first;
-				      std::vector<std::pair<uint64_t,uint64_t>> keep;
-				      bool keep_ok = !keep_filter;
-				      if (keep_filter && nbins > array_bin_limit) {
-					    keep = rr;
-					    keep_ok = apply_range_filter(bin.with_expr, keep,
-						  cp_value_width, cp_value_signed) == 1;
-				      }
-				      if (nbins > array_bin_limit && bin.array_size
+			      std::vector<std::pair<uint64_t,uint64_t>> keep;
+			      bool keep_ok = !keep_filter;
+			      if (keep_filter && nbins > array_bin_limit) {
+				    keep = rr;
+				    int keep_rc = apply_range_filter(bin.with_expr, keep,
+					  cp_value_width, cp_value_signed);
+				    if (keep_rc == 0)
+					  keep_rc = enumerate_filter(bin.with_expr, keep,
+						cp_value_width, cp_value_signed);
+				    if (keep_rc == -2) {
+					  cerr << "sorry: covergroup bin '" << bin.name
+					       << "' 'with' filter exceeds the "
+					       << "1000000-value filter enumeration "
+					       << "limit; the bin is dropped." << endl;
+					  continue;
+				    } else if (keep_rc < 0) {
+					  cerr << "sorry: covergroup bin '" << bin.name
+					       << "' 'with' expression uses forms the "
+					       << "constant evaluator does not support; "
+					       << "the bin is dropped." << endl;
+					  continue;
+				    }
+				    keep_ok = true;
+			      }
+			      if (nbins > array_bin_limit && bin.array_size
 					  && keep_ok) {
 					      // 19.5.1 sets no limit on the number of
 					      // bins. A larger fixed-size array becomes a
@@ -62232,53 +63748,35 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 					    bool empty_after_distribute_filter = false;
 					    bool distribute_filter_valid = true;
 					    if (bin.with_expr && cg_distribute_first) {
-						  int range_filter =
-							apply_range_filter(bin.with_expr, chunk, cp_value_width, cp_value_signed);
-						  if (range_filter < 0) {
-							cerr << "sorry: covergroup bin '" << bin.name
-							     << "' 'with' inside ranges are not "
-								"constant; the bin is dropped." << endl;
-							chunk.clear();
-							distribute_filter_valid = false;
-						  } else if (range_filter == 0) {
-							uint64_t chunk_total = 0;
-							for (auto&r : chunk)
-							      chunk_total += r.second-r.first+1;
-							if (chunk_total > 4096) {
-							      cerr << "sorry: covergroup bin '" << bin.name
-								   << "' 'with' filter over "
-								   << chunk_total << " values exceeds the "
-								   "4096-value limit; the bin is dropped."
-								   << endl;
-							      chunk.clear();
-								distribute_filter_valid = false;
-							} else {
-							      std::vector<std::pair<uint64_t,uint64_t>> keep;
-							      bool evalok = true;
-							      for (auto&r : chunk) {
-								    for (uint64_t v = r.first; evalok; v++) {
-								  int64_t res = 0;
-								  int rc = cov_with_eval_(bin.with_expr,
-								    cov_with_item_value_(v, cp_value_width,
-										cp_value_signed), res);
-								  if (rc < 0) { evalok = false; break; }
-								  if (res != 0)
-									keep.push_back(std::make_pair(v,v));
-								  if (v == r.second) break;
-								    }
-							      }
-							      if (!evalok) {
-								    cerr << "sorry: covergroup bin '" << bin.name
-									 << "' 'with' expression uses forms the "
-									 "constant evaluator does not support; "
-									 "the bin is dropped." << endl;
-								    chunk.clear();
-								    distribute_filter_valid = false;
-							      } else chunk = std::move(keep);
-						}
-						  }
+					      int range_filter =
+					        apply_range_filter(bin.with_expr, chunk, cp_value_width, cp_value_signed);
+					      if (range_filter == 0) {
+					        int enum_filter = enumerate_filter(bin.with_expr,
+					              chunk, cp_value_width, cp_value_signed);
+					        if (enum_filter == -2) {
+					          cerr << "sorry: covergroup bin '" << bin.name
+					               << "' 'with' filter exceeds the "
+					               << "1000000-value filter enumeration "
+					               << "limit; the bin is dropped." << endl;
+					          chunk.clear();
+					          distribute_filter_valid = false;
+					        } else if (enum_filter < 0) {
+					          cerr << "sorry: covergroup bin '" << bin.name
+					               << "' 'with' expression uses forms the "
+					               << "constant evaluator does not support; "
+					               << "the bin is dropped." << endl;
+					          chunk.clear();
+					          distribute_filter_valid = false;
+					        }
+					      } else if (range_filter < 0) {
+					        cerr << "sorry: covergroup bin '" << bin.name
+					             << "' 'with' inside ranges are not "
+					             << "constant; the bin is dropped." << endl;
+					        chunk.clear();
+					        distribute_filter_valid = false;
+					      }
 					    }
-					    empty_after_distribute_filter = distribute_filter_valid
+empty_after_distribute_filter = distribute_filter_valid
 						  && bin.with_expr && cg_distribute_first
 						  && chunk.empty();
 					    if (!bin.wildcard) subtract_carved(chunk);

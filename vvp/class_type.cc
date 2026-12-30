@@ -2827,7 +2827,8 @@ static string build_scope_path_(__vpiScope*scope)
 enum covgrp_ir_atom_kind_t {
       COVGRP_IR_ATOM_CONSTANT,
       COVGRP_IR_ATOM_PROPERTY,
-      COVGRP_IR_ATOM_PARENT_PROPERTY
+      COVGRP_IR_ATOM_PARENT_PROPERTY,
+      COVGRP_IR_ATOM_ITEM
 };
 
 struct covgrp_ir_atom_t {
@@ -2855,11 +2856,32 @@ static bool covgrp_ir_parse_atom_(const string&tok, covgrp_ir_atom_t&out,
       } else if (tok.compare(0, 2, "c:") == 0) {
 	    out.kind = COVGRP_IR_ATOM_CONSTANT;
 	    prefix = 2;
+      } else if (tok.compare(0, 2, "i:") == 0) {
+	    out.kind = COVGRP_IR_ATOM_ITEM;
+	    prefix = 2;
       } else {
 	    return false;
       }
 
       const char*begin = tok.c_str() + prefix;
+      if (out.kind == COVGRP_IR_ATOM_ITEM) {
+	    if (!isdigit(static_cast<unsigned char>(*begin))) return false;
+	    char*end = 0;
+	    errno = 0;
+	    unsigned long parsed = strtoul(begin, &end, 10);
+	    if (end == begin || errno == ERANGE || parsed == 0
+		|| parsed > 64) return false;
+	    bool is_signed = false;
+	    if (*end == ':' && end[1] == 's') {
+		  is_signed = true;
+		  end += 2;
+	    }
+	    if (*end != 0) return false;
+	    out.first = 0;
+	    out.width = (unsigned)parsed;
+	    out.is_signed = is_signed;
+	    return true;
+      }
       if (!isdigit(static_cast<unsigned char>(*begin))) return false;
       char*end = 0;
       errno = 0;
@@ -3259,6 +3281,30 @@ void compile_class_covgrp_dyn_bin(uint64_t cp_idx, uint64_t item_idx,
 	       if (!value_type_bad) value_width = (unsigned)parsed;
 	 }
 	 bool bad_auto_bin_size = false;
+	 if (kind & 8u) {
+	       bool ok = value_type && value_width > 0 && value_width <= 64
+		     && (kind & 7) == 0 && array_size != 0
+		     && !(kind & (class_type::COV_DYN_KEEP
+				  | class_type::COV_DYN_FILTER
+				  | class_type::COV_DYN_AUTO_BINS));
+	       covgrp_ir_atom_t lo_atom, hi_atom;
+	       if (ok) {
+		     ok = lo_ir && hi_ir
+			   && covgrp_ir_parse_atom_(lo_ir, lo_atom)
+			   && covgrp_ir_parse_atom_(hi_ir, hi_atom)
+			   && lo_atom.kind == COVGRP_IR_ATOM_CONSTANT
+			   && hi_atom.kind == COVGRP_IR_ATOM_CONSTANT
+			   && lo_atom.width == value_width
+			   && hi_atom.width == value_width;
+		     if (ok) {
+			   uint64_t full = value_width == 64 ? UINT64_MAX
+				 : (UINT64_C(1) << value_width) - 1;
+			   ok = (lo_atom.first & ~hi_atom.first & full) == 0
+				 && (hi_atom.first & ~full) == 0;
+		     }
+	       }
+	       bad_type = bad_type || !ok;
+	 }
 	 if (kind & class_type::COV_DYN_AUTO_BINS) {
 	       if ((kind & 7) != 0 || array_size == 0
 		   || array_size - 1 >= compile_class->property_count()) {
@@ -3736,9 +3782,13 @@ class covgrp_ir_eval_t {
 	 };
 
       covgrp_ir_eval_t(const string&text, vvp_cobject*obj,
-		       bool allow_mutable_parent = false)
+		       bool allow_mutable_parent = false,
+		       bool item_valid = false, uint64_t item_bits = 0,
+		       unsigned item_width = 0, bool item_signed = false)
       : text_(text), obj_(obj), pos_(0), nodes_(0),
-	allow_mutable_parent_(allow_mutable_parent) { }
+	allow_mutable_parent_(allow_mutable_parent),
+	item_valid_(item_valid), item_bits_(item_bits),
+	item_width_(item_width), item_signed_(item_signed) { }
 
       bool eval(uint64_t&out)
       {
@@ -3803,6 +3853,14 @@ class covgrp_ir_eval_t {
 	       if (!covgrp_ir_parse_atom_(tok, atom)) return false;
 	       bool property = atom.kind == COVGRP_IR_ATOM_PROPERTY;
 	       bool parent_property = atom.kind == COVGRP_IR_ATOM_PARENT_PROPERTY;
+	       if (atom.kind == COVGRP_IR_ATOM_ITEM) {
+		     if (!item_valid_ || item_width_ != atom.width
+			 || item_signed_ != atom.is_signed) return false;
+		     out.width = atom.width;
+		     out.is_signed = atom.is_signed;
+		     out.bits = item_bits_ & mask_(atom.width);
+		     return true;
+	       }
 
 	       out.width = atom.width;
 	       out.is_signed = atom.is_signed;
@@ -4068,6 +4126,10 @@ class covgrp_ir_eval_t {
       size_t pos_;
 	 unsigned nodes_;
 	 bool allow_mutable_parent_;
+	 bool item_valid_;
+	 uint64_t item_bits_;
+	 unsigned item_width_;
+	 bool item_signed_;
 };
 
 unsigned class_type::covgrp_decl_weight_(vvp_cobject*obj, size_t idx) const
@@ -4391,6 +4453,14 @@ bool class_type::covgrp_eval_ir(vvp_cobject*obj, const string&ir,
       return true;
 }
 
+bool class_type::covgrp_eval_ir_item(vvp_cobject*obj, const string&ir,
+				     uint64_t item, unsigned width,
+				     bool is_signed, uint64_t&value) const
+{
+      return covgrp_ir_eval_t(ir, obj, false, true, item, width,
+			      is_signed).eval(value);
+}
+
 bool class_type::covgrp_eval_sample_ir(vvp_cobject*obj, const string&ir,
 				       uint64_t&value) const
 {
@@ -4608,12 +4678,157 @@ uint64_t class_type::dyn_type_register_auto_bin(unsigned family,
       return inserted.first->second;
 }
 
+typedef class_type::cov_cross_region_span_t cov_region_span_t;
+typedef std::vector<cov_region_span_t> cov_region_axis_t;
+
+static void cov_region_axis_normalize_(cov_region_axis_t&axis)
+{
+      std::sort(axis.begin(), axis.end(),
+		[](const cov_region_span_t&a, const cov_region_span_t&b) {
+		      if (a.term != b.term) return a.term < b.term;
+		      if (a.lo != b.lo) return a.lo < b.lo;
+		      return a.hi < b.hi;
+		});
+      cov_region_axis_t out;
+      for (const auto&span : axis) {
+	    if (span.lo > span.hi) continue;
+	    if (!out.empty() && out.back().term == span.term
+		&& (span.lo <= out.back().hi
+		    || (out.back().hi != UINT64_MAX
+			&& span.lo == out.back().hi + 1))) {
+		  if (span.hi > out.back().hi) out.back().hi = span.hi;
+	    } else {
+		  out.push_back(span);
+	    }
+      }
+      axis.swap(out);
+}
+
+static cov_region_axis_t cov_region_axis_intersect_(
+      const cov_region_axis_t&a, const cov_region_axis_t&b)
+{
+      cov_region_axis_t out;
+      size_t i = 0, j = 0;
+      while (i < a.size() && j < b.size()) {
+	    if (a[i].term < b[j].term) { i += 1; continue; }
+	    if (b[j].term < a[i].term) { j += 1; continue; }
+	    uint64_t lo = std::max(a[i].lo, b[j].lo);
+	    uint64_t hi = std::min(a[i].hi, b[j].hi);
+	    if (lo <= hi) out.push_back({a[i].term, lo, hi});
+	    if (a[i].hi < b[j].hi) i += 1;
+	    else j += 1;
+      }
+      return out;
+}
+
+static cov_region_axis_t cov_region_axis_subtract_(
+      const cov_region_axis_t&a, const cov_region_axis_t&b)
+{
+      cov_region_axis_t out;
+      for (const auto&span : a) {
+	    std::vector<std::pair<uint64_t,uint64_t>> pieces(
+		  1, std::make_pair(span.lo, span.hi));
+	    for (const auto&cut : b) {
+		  if (cut.term != span.term) continue;
+		  std::vector<std::pair<uint64_t,uint64_t>> next;
+		  for (const auto&piece : pieces) {
+			if (cut.hi < piece.first || cut.lo > piece.second) {
+			      next.push_back(piece);
+			      continue;
+			}
+			if (cut.lo > piece.first)
+			      next.push_back(std::make_pair(
+				    piece.first, cut.lo - 1));
+			if (cut.hi < piece.second)
+			      next.push_back(std::make_pair(
+				    cut.hi + 1, piece.second));
+		  }
+		  pieces.swap(next);
+		  if (pieces.empty()) break;
+	    }
+	    for (const auto&piece : pieces)
+		  out.push_back({span.term, piece.first, piece.second});
+      }
+      cov_region_axis_normalize_(out);
+      return out;
+}
+
+static long double cov_region_axis_size_(const cov_region_axis_t&axis)
+{
+      long double total = 0.0L;
+      for (const auto&span : axis)
+	    total += (long double)(span.hi - span.lo) + 1.0L;
+      return total;
+}
+
+static long double cov_region_size_(const class_type::cov_cross_region_t&r)
+{
+      long double total = 1.0L;
+      for (const auto&axis : r) total *= cov_region_axis_size_(axis);
+      return total;
+}
+
+static std::vector<class_type::cov_cross_region_t>
+cov_region_subtract_(const class_type::cov_cross_region_t&region,
+      const class_type::cov_cross_region_t&minus)
+{
+      const size_t ndims = region.size();
+      std::vector<class_type::cov_cross_region_t> pieces;
+      if (minus.size() != ndims) {
+	    pieces.push_back(region);
+	    return pieces;
+      }
+      std::vector<cov_region_axis_t> prefix(ndims);
+      for (size_t dim = 0; dim < ndims; dim += 1) {
+	    prefix[dim] = cov_region_axis_intersect_(region[dim], minus[dim]);
+	    if (prefix[dim].empty()) {
+		  pieces.push_back(region);
+		  return pieces;
+	    }
+      }
+      for (size_t dim = 0; dim < ndims; dim += 1) {
+	    cov_region_axis_t diff = cov_region_axis_subtract_(
+		  region[dim], minus[dim]);
+	    if (diff.empty()) continue;
+	    class_type::cov_cross_region_t piece(ndims);
+	    for (size_t before = 0; before < dim; before += 1)
+		  piece[before] = prefix[before];
+	    piece[dim] = diff;
+	    for (size_t after = dim + 1; after < ndims; after += 1)
+		  piece[after] = region[after];
+	    pieces.push_back(piece);
+      }
+      return pieces;
+}
+
+static bool cov_region_contains_(const class_type::cov_cross_region_t&region,
+      const std::vector<std::pair<unsigned,uint64_t>>&name)
+{
+      if (name.size() != region.size()) return false;
+      for (size_t dim = 0; dim < name.size(); dim += 1) {
+	    bool found = false;
+	    for (const auto&span : region[dim])
+		  if (span.term == name[dim].first
+		      && name[dim].second >= span.lo
+		      && name[dim].second <= span.hi) {
+			found = true;
+			break;
+		  }
+	    if (!found) return false;
+      }
+      return true;
+}
+
 uint64_t class_type::cross_type_register_bin(unsigned family,
       const std::vector<std::pair<unsigned,uint64_t>>&name) const
 {
       cov_cross_type_t&universe = covgrp_cross_type_[family];
       uint64_t id = cross_type_register_sparse_bin(family, name);
-      universe.dense.insert(id);
+      if (!universe.dense.insert(id).second) return id;
+      bool covered = false;
+      for (const auto&region : universe.sparse_regions)
+	    if (cov_region_contains_(region, name)) { covered = true; break; }
+      if (!covered) universe.total += 1.0L;
       return id;
 }
 
@@ -4626,14 +4841,48 @@ uint64_t class_type::cross_type_register_sparse_bin(unsigned family,
       return bins.emplace(name, bins.size()).first->second;
 }
 
-/* ponytail: the type-level size of a sparse cross is the largest instance
- * universe (as dyn_type_register_total does for bin families), not their
- * union; exact when instance universes nest, which is the usual case. */
-void class_type::cross_type_register_sparse_total(unsigned family,
-      unsigned __int128 total) const
+/* Register one product region of automatic sparse-cross names (#3363).
+ * The class owns disjoint regions; only the part not already covered is
+ * added, and dense names inside that new part were already counted once. */
+void class_type::cross_type_register_sparse_region(unsigned family,
+      const cov_cross_region_t&region,
+      const std::vector<cov_cross_region_t>&exclude) const
 {
-      unsigned __int128&slot = covgrp_cross_type_[family].sparse_total;
-      if (total > slot) slot = total;
+      cov_cross_type_t&universe = covgrp_cross_type_[family];
+      cov_cross_region_t normalized = region;
+      for (auto&axis : normalized) {
+	    cov_region_axis_normalize_(axis);
+	    if (axis.empty()) return;
+      }
+      if (normalized.empty()) return;
+      std::vector<cov_cross_region_t> pieces(1, normalized);
+      for (auto point : exclude) {
+	    for (auto&axis : point) cov_region_axis_normalize_(axis);
+	    std::vector<cov_cross_region_t> remaining;
+	    for (const auto&piece : pieces) {
+		  auto diff = cov_region_subtract_(piece, point);
+		  remaining.insert(remaining.end(), diff.begin(), diff.end());
+	    }
+	    pieces.swap(remaining);
+	    if (pieces.empty()) break;
+      }
+      for (const auto&stored : universe.sparse_regions) {
+	    std::vector<cov_cross_region_t> remaining;
+	    for (const auto&piece : pieces) {
+		  auto diff = cov_region_subtract_(piece, stored);
+		  remaining.insert(remaining.end(), diff.begin(), diff.end());
+	    }
+	    pieces.swap(remaining);
+	    if (pieces.empty()) break;
+      }
+      for (const auto&piece : pieces) {
+	    universe.sparse_regions.push_back(piece);
+	    universe.total += cov_region_size_(piece);
+	    for (const auto&entry : universe.bins)
+		  if (universe.dense.count(entry.second)
+		      && cov_region_contains_(piece, entry.first))
+			universe.total -= 1.0L;
+      }
 }
 
 uint64_t class_type::trans_type_register_bin(unsigned family,
@@ -4653,6 +4902,17 @@ void class_type::cross_type_register_named(unsigned family,
 {
       auto&names = covgrp_cross_type_[family].named_props;
       names.insert(props.begin(), props.end());
+}
+
+/* Scale the ratio operands before converting to real so a count above
+ * the floating-point range still gives a finite percentage. */
+static double covgrp_ratio_percent_(long double hits, long double total)
+{
+      if (!(hits > 0.0L) || !(total > 0.0L)) return 0.0;
+      int e_hits = 0, e_total = 0;
+      long double m_hits = frexpl(hits, &e_hits);
+      long double m_total = frexpl(total, &e_total);
+      return (double)(100.0L * ldexpl(m_hits / m_total, e_hits - e_total));
 }
 
 /* The optional counts are the covered and defined bins of 19.8
@@ -4724,8 +4984,8 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
       // Merged coverage uses independently declared item type weights;
       // ordinary instance weights were consumed by the merge=false path.
       std::map<unsigned, std::set<unsigned>> item_props;
-	std::map<unsigned,unsigned __int128> item_trans_total;
-	std::map<unsigned,unsigned __int128> item_trans_hits;
+	std::map<unsigned,long double> item_trans_total;
+	std::map<unsigned,long double> item_trans_hits;
 	std::set<unsigned> seen_trans_families;
       for (size_t bi = 0 ; bi < covgrp_bins_.size() ; bi += 1) {
 	    const cov_bin_t&bin = covgrp_bins_[bi];
@@ -4753,8 +5013,8 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 	// contribute neither a hit nor a denominator, so a covergroup whose
 	// only bins were runtime-valued reported 0.00 type coverage while
 	// reading 100.00 per instance.
-	std::map<unsigned,unsigned __int128> item_dyn_total;
-	std::map<unsigned,unsigned __int128> item_dyn_hits;
+	std::map<unsigned,long double> item_dyn_total;
+	std::map<unsigned,long double> item_dyn_hits;
 	std::set<unsigned> seen_dyn_families;
       for (size_t bi = 0 ; bi < covgrp_dyn_bins_.size() ; bi += 1) {
 	    const cov_dyn_bin_t&rec = covgrp_dyn_bins_[bi];
@@ -4762,12 +5022,12 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 	    if (!seen_dyn_families.insert(rec.family).second) continue;
 	    unsigned at_least = rec.item_idx < covgrp_items_.size()
 		  ? covgrp_cumulative_at_least_(rec.item_idx) : 1;
-	    unsigned __int128 hits = at_least == 0
-		  ? 0 : dyn_type_hits(rec.family, at_least);
+	    long double hits = at_least == 0
+		  ? 0.0L : (long double)dyn_type_hits(rec.family, at_least);
             // Construction registers the complete bin-name universe,
             // including bins in instances that have never been sampled.
-            unsigned __int128 total = dyn_type_total(rec.family);
-	    if (total == 0) continue;
+            long double total = (long double)dyn_type_total(rec.family);
+	    if (total == 0.0L) continue;
 	    if (at_least == 0) hits = total;
 	    item_dyn_total[rec.item_idx] += total;
 	    item_dyn_hits[rec.item_idx] += hits;
@@ -4781,11 +5041,10 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
             auto&props = item_props[cross.item_idx];
             props.insert(universe.named_props.begin(), universe.named_props.end());
             unsigned at_least = covgrp_cumulative_at_least_(cross.item_idx);
-            unsigned __int128 total = universe.dense.size();
-            if (universe.sparse_total > total) total = universe.sparse_total;
+            long double total = universe.total;
             item_dyn_total[cross.item_idx] += total;
             item_dyn_hits[cross.item_idx] += at_least == 0 ? total
-                  : dyn_type_hits(cross.family, at_least);
+                  : (long double)dyn_type_hits(cross.family, at_least);
       }
       double wsum = 0.0, wcov = 0.0;
 	 std::set<unsigned> items;
@@ -4801,26 +5060,26 @@ double class_type::type_coverage(vvp_cobject*, bool*contributes,
 		  at_least = covgrp_cumulative_at_least_(item_idx);
 		  weight = covgrp_item_type_weight(item_idx);
 	    }
-	    unsigned __int128 total = item_trans_total[item_idx];
-	    unsigned __int128 hits = 0;
+	    long double total = item_trans_total[item_idx];
+	    long double hits = 0.0L;
 	    for (unsigned prop : item_props[item_idx]) {
-		  total += 1;
+		  total += 1.0L;
 		  if (type_count(prop) >= at_least)
-			hits += 1;
+			hits += 1.0L;
 	    }
 	    hits += item_trans_hits[item_idx];
 	    total += item_dyn_total[item_idx];
 	    hits += item_dyn_hits[item_idx];
-	    if (total == 0) continue;
-	    covered += (long double)hits;
-	    defined += (long double)total;
+	    if (total <= 0.0L) continue;
+	    covered += hits;
+	    defined += total;
+	    double percent = covgrp_ratio_percent_(hits, total);
 	    if (selected_item >= 0) {
 		  if (contributes) *contributes = true;
-		  return 100.0 * (double)hits / (double)total;
+		  return percent;
 	    }
 	    wsum += (double)weight;
-	    wcov += (double)weight
-		  * (100.0 * (double)hits / (double)total);
+	    wcov += (double)weight * percent;
       }
       if (contributes) *contributes = wsum > 0.0;
 	if (selected_item >= 0

@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4662_clocking_nba_vif_select.sv:53: $finish called at 26000 (1ps)

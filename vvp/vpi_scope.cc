@@ -769,6 +769,7 @@ static vpiHandle lookup_alias_operand_(const std::string&label)
 {
       vpiHandle handle = vvp_lookup_handle(label.c_str());
       if (handle) {
+            handle = vpip_wrap_refobj(handle);
             switch (handle->get_type_code()) {
                 case vpiNet:
                 case vpiNetBit:
@@ -779,6 +780,7 @@ static vpiHandle lookup_alias_operand_(const std::string&label)
                 case vpiBitSelect:
                 case vpiPartSelect:
                 case vpiIndexedPartSelect:
+                case VPI_REF_OBJ_TYPE:
                   return handle;
                 case vpiOperation:
                   if (vpip_lazy_expr_ready(handle)) return handle;
@@ -8720,6 +8722,19 @@ void compile_stmt_at(uint64_t id)
 	    if (node->code_addresses_[idx] == code) return;
       node->code_addresses_.push_back(code);
       vpip_note_statement_code(code, node);
+}
+
+void compile_stmt_call(uint64_t id)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (!node) {
+	    yyerror("invalid .stmt_call metadata");
+	    compile_errors += 1;
+	    return;
+      }
+
+      vvp_code_t code = codespace_next();
+      vpip_note_call_site_code(code, node);
 }
 
 /*

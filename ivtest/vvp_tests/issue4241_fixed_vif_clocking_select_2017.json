@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4241_fixed_vif_clocking_select_2017.v",
+  "iverilog-args": ["-g2017"],
+  "gold": "issue4241_fixed_vif_clocking_select"
+}

@@ -366,6 +366,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_expect"  { return K_STMT_EXPECT; }
 ".stmt_at"      { return K_STMT_AT; }
+".stmt_call"    { return K_STMT_CALL; }
 ".stmt_body"    { return K_STMT_BODY; }
 ".vpi_stmt_for_scope" { return K_VPI_STMT_FOR_SCOPE; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }

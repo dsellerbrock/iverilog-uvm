@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4240_mixed_event_select.sv:127: $finish called at 146000 (1ps)

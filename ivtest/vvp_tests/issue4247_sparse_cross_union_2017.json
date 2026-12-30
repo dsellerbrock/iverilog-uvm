@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4247_sparse_cross_union_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue4247_sparse_cross_union"
+    ],
+    "gold": "issue4247_sparse_cross_union"
+}

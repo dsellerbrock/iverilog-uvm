@@ -1,0 +1,3 @@
+ivltests/issue4008_real_order_2017.v:4: error: property 'a' of class ordered_real_2017 is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+ivltests/issue4008_real_order_2017.v:4: error: property 'b' of class ordered_real_2017 is declared rand but has type real/shortreal. IEEE 1800-2017 18.4 does not permit rand real.
+2 error(s) during elaboration.

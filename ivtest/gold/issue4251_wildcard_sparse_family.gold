@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4251_wildcard_sparse_family.sv:129: $finish called at 0 (1s)

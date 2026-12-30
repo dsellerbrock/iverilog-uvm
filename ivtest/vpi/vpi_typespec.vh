@@ -1,8 +1,8 @@
 // Check vpiTypespec on variables and nets (IEEE 1800-2023 37.25, 37.27):
 // enums give their enum typespec, packed structs and unions give a struct or
 // union typespec whose members carry their own typespecs (nested structs,
-// enums, 2-state and 4-state vectors). Plain vectors and tagged unions (whose
-// tag is not a member) have no typespec here.
+// enums, 2-state and 4-state vectors). Packed tagged unions also expose their
+// declared members, and plain vectors have no typespec here.
 package typespec_pkg;
   typedef enum logic [1:0] {IDLE, RUN, DONE = 3} state_t;
 endpackage

@@ -41,6 +41,7 @@ class netqueue_t : public netdarray_t {
 	// nettype_base_t. The ivl_target api expects this to return
 	// IVL_VT_QUEUE for queues.
       ivl_variable_type_t base_type() const override;
+      bool test_equivalence(ivl_type_t that) const override;
 
       long max_idx(void) const { return max_idx_; }
       bool assoc_compat(void) const { return assoc_compat_; }

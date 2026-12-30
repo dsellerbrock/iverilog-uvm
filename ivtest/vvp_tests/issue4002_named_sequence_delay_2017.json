@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4002_named_sequence_delay.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4002_named_sequence_delay"],
+  "output-contains": ["PASSED"]
+}

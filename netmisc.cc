@@ -5010,7 +5010,7 @@ bool ref_formal_is_bound(const NetNet*port)
       if (dynamic_cast<const netqueue_t*>(ptype))
 	    return owner->type() == NetScope::TASK;
       if (dynamic_cast<const netdarray_t*>(ptype))    // dynamic array
-	    return false;
+	    return owner->type() == NetScope::TASK;
       if (dynamic_cast<const netarray_t*>(ptype))     // fixed array
 	    return false;
 
@@ -5047,10 +5047,13 @@ bool ref_static_actual_is_static_lifetime(const NetAssign_*actual,
       else if (actual->get_property_idx() >= 0 && sig
 	       && dynamic_cast<const netclass_t*>(sig->net_type()))
 	    reason = "cannot be a non-static class property";
+      else if (actual->word()
+	       && (sig ? sig->darray_type() != nullptr
+		       : actual->get_property_idx() < 0
+			 && dynamic_cast<const netdarray_t*>(actual->nest()->net_type())))
+	    reason = "cannot be an element of a dynamic array or queue";
       else if (!sig)
 	    reason = "must denote a static-lifetime variable";
-      else if (sig->darray_type() && actual->word())
-	    reason = "cannot be an element of a dynamic array or queue";
 
       if (reason) {
 	    if (emit_diagnostic)

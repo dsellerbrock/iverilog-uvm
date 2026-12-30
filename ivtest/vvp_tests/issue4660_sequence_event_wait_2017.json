@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4660_sequence_event_wait.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4660_sequence_event_wait"],
+  "gold": "issue4660_sequence_event_wait"
+}

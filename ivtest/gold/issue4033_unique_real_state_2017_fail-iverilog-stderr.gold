@@ -1,0 +1,2 @@
+ivltests/issue4033_unique_real_state_2017_fail.v:5: error: unique constraint members must be integral in IEEE 1800-2017 (18.5.5).
+1 error(s) during elaboration.

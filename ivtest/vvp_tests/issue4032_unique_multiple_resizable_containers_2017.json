@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4032_unique_multiple_resizable_containers.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4032_unique_multiple_resizable_containers"],
+  "gold": "issue4032_unique_multiple_resizable_containers"
+}

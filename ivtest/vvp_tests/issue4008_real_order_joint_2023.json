@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4008_real_order_joint.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4008_real_order_joint"],
+  "gold": "issue4008_real_order_joint"
+}

@@ -92,6 +92,7 @@ extern bool of_QSLICE_IDX_Q_DOWN(vthread_t thr, vvp_code_t code);
 extern bool of_QSLICE_IDX_Q_UP(vthread_t thr, vvp_code_t code);
 extern bool of_QSLICE_LAST_F(vthread_t thr, vvp_code_t code);
 extern bool of_QSLICE_OFF_F(vthread_t thr, vvp_code_t code);
+extern bool of_QSIZE_STACK(vthread_t thr, vvp_code_t code);
 
 /*
  * The opcode table lists all the code mnemonics, along with their
@@ -378,6 +379,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%copyout/leave",of_COPYOUT_LEAVE,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_all", of_COVGRP_GET_ALL, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_coverage", of_COVGRP_GET_COVERAGE, 0,{OA_NONE,OA_NONE,OA_NONE} },
+      { "%covgrp/get_coverage/fallback", of_COVGRP_GET_COVERAGE_FALLBACK, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
+      { "%covgrp/get_coverage/fallback/ref", of_COVGRP_GET_COVERAGE_FALLBACK_REF, 2,{OA_VPI_PTR,OA_BIT1,OA_NONE} },
       { "%covgrp/get_coverage/ref", of_COVGRP_GET_COVERAGE_REF, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_inst_coverage", of_COVGRP_GET_INST_COVERAGE, 0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%covgrp/get_inst_coverage/ref", of_COVGRP_GET_INST_COVERAGE_REF, 0,{OA_NONE,OA_NONE,OA_NONE} },
@@ -453,6 +456,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%evctl",  of_EVCTL,  2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
       { "%evctl/c",of_EVCTLC, 0,  {OA_NONE,     OA_NONE,     OA_NONE} },
       { "%evctl/i",of_EVCTLI, 2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
+      { "%evctl/recipe",of_EVCTL_RECIPE,2,{OA_CODE_PTR,OA_BIT1,OA_NONE} },
       { "%evctl/s",of_EVCTLS, 2,  {OA_FUNC_PTR, OA_BIT1,     OA_NONE} },
       { "%evctl/sync", of_EVCTL_SYNC, 0, {OA_NONE, OA_NONE, OA_NONE} },
       { "%evctl/vif/anyedge",of_EVCTLVIF_ANYEDGE,3,{OA_NUMBER,OA_BIT1,OA_BIT2} },
@@ -471,6 +475,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%event/bridge",of_EVENT_BRIDGE,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%event/bridge/recipe",of_EVENT_BRIDGE_RECIPE,1,{OA_CODE_PTR,OA_NONE,OA_NONE} },
       { "%event/cmp",of_EVENT_CMP,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%event/expr/freeze/jump/v",of_EVENT_EXPR_FREEZE_JUMP_VEC4,2,{OA_CODE_PTR,OA_BIT1,OA_NONE} },
       { "%event/expr/freeze/v",of_EVENT_EXPR_FREEZE_VEC4,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/o",of_EVENT_EXPR_LOAD_OBJECT,1,{OA_NUMBER,OA_NONE,OA_NONE} },
       { "%event/expr/load/v",of_EVENT_EXPR_LOAD_VEC4,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
@@ -523,6 +528,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%fork/event_end", of_FORK_EVENT_END, 2, {OA_VPI_PTR, OA_CODE_PTR2, OA_NONE} },
       { "%fork/p", of_FORK_P, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
       { "%fork/v", of_FORK_V, 2,  {OA_CODE_PTR2,OA_VPI_PTR,  OA_NONE} },
+      { "%frame_enter", of_FRAME_ENTER, 1, {OA_VPI_PTR, OA_NONE, OA_NONE} },
+      { "%frame_exit",  of_FRAME_EXIT,  1, {OA_VPI_PTR, OA_NONE, OA_NONE} },
       { "%free",   of_FREE,   1,  {OA_VPI_PTR,  OA_NONE,     OA_NONE} },
       { "%free/rs_lane", of_FREE_RS_LANE, 2, {OA_VPI_PTR, OA_BIT1, OA_NONE} },
       { "%function/deferred/check", of_FUNCTION_DEFERRED_CHECK, 0, {OA_NONE, OA_NONE, OA_NONE} },
@@ -707,6 +714,7 @@ static const struct opcode_table_s opcode_table[] = {
 	{ "%qshuffle/o", of_QSHUFFLE_O,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%qsize",      of_QSIZE,   1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%qsize/o",    of_QSIZE_O, 0,{OA_NONE,OA_NONE,OA_NONE} },
+      { "%qsize/stack",of_QSIZE_STACK,2,{OA_NUMBER,OA_BIT1,OA_NONE} },
       { "%qslice",       of_QSLICE,       0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%qslice/f",     of_QSLICE_F,     2,{OA_BIT1,OA_BIT2,OA_NONE} },
       { "%qslice/idx/q/down",of_QSLICE_IDX_Q_DOWN,3,{OA_STRING,OA_BIT1,OA_BIT2} },
@@ -757,8 +765,11 @@ static const struct opcode_table_s opcode_table[] = {
       { "%reactive/process",of_REACTIVE_PROCESS,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%ref/bind",  of_REF_BIND,    2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%ref/bind/aa/obj",of_REF_BIND_AA_OBJ,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%ref/bind/aa/obj/o",of_REF_BIND_AA_OBJ_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%ref/bind/aa/str",of_REF_BIND_AA_STR,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%ref/bind/aa/str/o",of_REF_BIND_AA_STR_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%ref/bind/aa/v",of_REF_BIND_AA_V,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
+      { "%ref/bind/aa/v/o",of_REF_BIND_AA_V_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%ref/bind/el",of_REF_BIND_EL,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%ref/bind/el/el/o",of_REF_BIND_EL_EL_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%ref/bind/el/o",of_REF_BIND_EL_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
@@ -1685,7 +1696,10 @@ struct vpi_operand_resolv_list_s: public vpi_handle_resolv_list_s {
 	    /* The generic resolution accepts registered labels and the
 	       synthesized forms. Retry until the last pass: an alias net is
 	       registered only after the net it aliases is known. */
-	    if (vpi_handle_resolv_list_s::resolve(false)) return true;
+	    if (vpi_handle_resolv_list_s::resolve(false)) {
+		  if (*handle) *handle = vpip_wrap_refobj(*handle);
+		  return true;
+	    }
 	    if (!mes) return false;
 	    fprintf(stderr, "vvp: unresolved .vpi_3042_operand label %s\n",
 		    label());

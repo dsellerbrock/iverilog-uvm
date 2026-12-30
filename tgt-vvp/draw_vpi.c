@@ -27,6 +27,10 @@
 # include  <limits.h>
 # include  "ivl_alloc.h"
 
+extern int ivl_expr_sign_cast(ivl_expr_t net);
+extern unsigned ivl_expr_array_pattern_order(ivl_expr_t net,
+						 unsigned idx);
+
 struct args_info {
       char*text;
       char*obj_type;
@@ -240,7 +244,10 @@ static char lazy_value_kind_(ivl_expr_t expr)
 struct lazy_text_ { char*buf; size_t len, cap; };
 
 enum lazy_expr_mode_ { LAZY_ARGUMENT, LAZY_DECLARATION, LAZY_STATEMENT,
-			     LAZY_FORCE_RHS, LAZY_FORMAL, LAZY_WAIT };
+			     LAZY_FORCE_RHS, LAZY_FORMAL, LAZY_WAIT, LAZY_OPERAND };
+
+/* Annex M assignment-pattern operation code. */
+enum { LAZY_vpiAssignmentPatternOp = 75 };
 
 static void lazy_puts_(struct lazy_text_*t, const char*s)
 {
@@ -443,6 +450,30 @@ static int lazy_expr_select_(ivl_expr_t expr,
       return 1;
 }
 
+/* A dynamic-array, queue or associative-array element select. */
+static int lazy_container_select_(ivl_expr_t expr, ivl_expr_t*base_out,
+				  ivl_expr_t*key_out)
+{
+      ivl_expr_t base, key;
+      ivl_type_t type;
+      ivl_variable_type_t value;
+      if (!expr || ivl_expr_type(expr) != IVL_EX_SELECT
+	  || ivl_expr_explicit_cast(expr) || ivl_expr_select_source(expr))
+	    return 0;
+      base = ivl_expr_oper1(expr);
+      key = ivl_expr_oper2(expr);
+      if (!base || !key) return 0;
+      value = ivl_expr_value(base);
+      type = ivl_expr_net_type(base);
+      if (value != IVL_VT_DARRAY && value != IVL_VT_QUEUE
+	  && (!type || (ivl_type_base(type) != IVL_VT_DARRAY
+			&& ivl_type_base(type) != IVL_VT_QUEUE)))
+	    return 0;
+      *base_out = base;
+      *key_out = key;
+      return 1;
+}
+
 /* A signed constant operand handle, as narrow as its value allows. */
 static char* lazy_int_const_(long value)
 {
@@ -579,8 +610,12 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    ivl_signal_t sig;
 	    unsigned wid = ivl_expr_width(expr);
 	    if (ivl_expr_explicit_cast(expr)) {
-		  const char*tname = lazy_cast_type_name_(ivl_expr_net_type(expr),
-							 buf, sizeof buf);
+		  ivl_type_t ctype = ivl_expr_net_type(expr);
+		  const char*tname;
+		  if (ivl_expr_sign_cast(expr))
+			tname = ctype && ivl_type_signed(ctype) ? "signed" : "unsigned";
+		  else
+			tname = lazy_cast_type_name_(ctype, buf, sizeof buf);
 		  struct lazy_text_ a = {0, 0, 0};
 		  int ap;
 		  if (!tname) return 0;
@@ -617,6 +652,26 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 		  lazy_puts_(t, "]");
 		  free(s.buf);
 		  return 100;
+	    }
+	    {
+	      ivl_expr_t cbase, ckey;
+	      if (lazy_container_select_(expr, &cbase, &ckey)) {
+		struct lazy_text_ b = {0, 0, 0}, k = {0, 0, 0};
+		int bp = lazy_decompile_(cbase, &b, mode);
+		int kp = lazy_decompile_(ckey, &k, LAZY_ARGUMENT);
+		int ok = bp && kp && b.buf && k.buf;
+		if (ok) {
+		      if (bp < 100) lazy_puts_(t, "{");
+		      lazy_puts_(t, b.buf);
+		      if (bp < 100) lazy_puts_(t, "}");
+		      lazy_puts_(t, "[");
+		      lazy_puts_(t, k.buf);
+		      lazy_puts_(t, "]");
+		}
+		free(b.buf);
+		free(k.buf);
+		return ok ? 100 : 0;
+	      }
 	    }
 	        if (lazy_select_(expr, mode, &sel)) {
   if (!lazy_decompile_(sel.base, t, mode)) return 0;
@@ -763,6 +818,19 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	    lazy_puts_(t, rep != 1 ? "}}" : "}");
 	    return ok ? 100 : 0;
 	  }
+	  case IVL_EX_ARRAY_PATTERN: {
+	    unsigned idx;
+	    int ok = 1;
+	    if (mode == LAZY_STATEMENT) return 0;
+	    lazy_puts_(t, "'{");
+	    for (idx = 0; ok && idx < ivl_expr_parms(expr); idx += 1) {
+		  unsigned pidx = ivl_expr_array_pattern_order(expr, idx);
+		  if (idx) lazy_puts_(t, ", ");
+		  ok = lazy_decompile_(ivl_expr_parm(expr, pidx), t, mode) != 0;
+	    }
+	    lazy_puts_(t, "}");
+	    return ok ? 100 : 0;
+	  }
 	  case IVL_EX_PROPERTY: {
 	    if (mode == LAZY_STATEMENT) return 0;
 	    ivl_expr_t base = ivl_expr_oper2(expr);
@@ -810,7 +878,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	  case IVL_EX_SFUNC: {
 	    unsigned idx, first = 0;
 	    int ok = 1, method = 0;
-	    if (mode == LAZY_STATEMENT) return 0;
+	    if (mode == LAZY_STATEMENT || mode == LAZY_OPERAND) return 0;
 	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
 		  ? ivl_scope_basename(ivl_expr_def(expr))
 		  : ivl_expr_name(expr);
@@ -939,15 +1007,15 @@ static char* draw_lazy_expr_record_(ivl_expr_t expr, ivl_expr_t eval_expr,
       switch (kind) {
           case 'r':
             if (eval_expr) draw_eval_real(eval_expr);
-            else fprintf(vvp_out, "    %%pushr 0.0;\n");
+            else fprintf(vvp_out, "    %%pushi/real 0, 0;\n");
             break;
           case 'S':
             if (eval_expr) draw_eval_string(eval_expr);
-            else fprintf(vvp_out, "    %%pushs \"\";\n");
+            else fprintf(vvp_out, "    %%pushi/str \"\";\n");
             break;
           case 'o':
             if (eval_expr) draw_eval_object(eval_expr);
-            else fprintf(vvp_out, "    %%pushi/obj 0;\n");
+            else fprintf(vvp_out, "    %%null;\n");
             break;
           default:
             if (eval_expr) draw_eval_vec4(eval_expr);
@@ -989,16 +1057,35 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	      return strdup(buffer);
 	}
       char kind = lazy_value_kind_(expr);
-      if (mode == LAZY_WAIT && (ivl_expr_value(expr) == IVL_VT_CLASS
-				|| ivl_expr_value(expr) == IVL_VT_DARRAY
-				|| ivl_expr_value(expr) == IVL_VT_QUEUE))
+      unsigned record_width = ivl_expr_width(expr);
+      if (node_type == IVL_EX_ARRAY_PATTERN) {
+	    ivl_type_t ptype = ivl_expr_net_type(node);
+	    long pwidth = ptype ? (long)ivl_type_packed_width(ptype) : 0;
+	    if (ptype && ivl_type_is_packed_vector(ptype)) {
+		  kind = ivl_type_signed(ptype) ? 's' : 'u';
+		  if (pwidth > 0) record_width = (unsigned)pwidth;
+	    } else {
+		  kind = 'o';
+		  if (pwidth > 0) record_width = (unsigned)pwidth;
+	    }
+      }
+      if ((mode == LAZY_WAIT || (mode == LAZY_OPERAND
+				   && node_type != IVL_EX_ARRAY_PATTERN))
+	  && (ivl_expr_value(expr) == IVL_VT_CLASS
+	      || ivl_expr_value(expr) == IVL_VT_DARRAY
+	      || ivl_expr_value(expr) == IVL_VT_QUEUE))
+	    kind = 'o';
+      if (mode == LAZY_OPERAND && node_type != IVL_EX_ARRAY_PATTERN
+	  && !kind && ivl_expr_value(expr) == IVL_VT_NO_TYPE)
 	    kind = 'o';
       if (declaration && (ivl_expr_value(expr) == IVL_VT_CLASS
 			  || ivl_expr_value(expr) == IVL_VT_DARRAY
 			  || ivl_expr_value(expr) == IVL_VT_QUEUE))
 	    kind = 'o';
-      char**ops = calloc(node_type == IVL_EX_CONCAT
-			 ? ivl_expr_parms(node) + 1 : 64, sizeof(char*));
+      unsigned op_cap = (node_type == IVL_EX_CONCAT
+			 || node_type == IVL_EX_ARRAY_PATTERN)
+			? ivl_expr_parms(node) + 1 : 64;
+      char**ops = calloc(op_cap, sizeof(char*));
       unsigned nops = 0, idx;
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
@@ -1123,16 +1210,30 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1)
 		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, idx), mode);
 	    break;
+	  case IVL_EX_ARRAY_PATTERN:
+	    type = LAZY_vpiOperation;
+	    op_type = LAZY_vpiAssignmentPatternOp;
+	    for (idx = 0; idx < ivl_expr_parms(node); idx += 1) {
+		  unsigned pidx = ivl_expr_array_pattern_order(node, idx);
+		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_parm(node, pidx),
+						      LAZY_ARGUMENT);
+	    }
+	    break;
 	  case IVL_EX_PROPERTY: {
 	    ivl_expr_t base = ivl_expr_oper2(node);
+	    ivl_expr_t index = ivl_expr_oper1(node);
 	    ivl_signal_t root = ivl_expr_signal(node);
+	    enum lazy_expr_mode_ base_mode = mode == LAZY_OPERAND
+		  ? LAZY_OPERAND : LAZY_ARGUMENT;
 	    type = LAZY_vpiMember;
 	    if (base) {
-		  ops[nops++] = draw_lazy_expr_mode_(base, LAZY_ARGUMENT);
+		  ops[nops++] = draw_lazy_expr_mode_(base, base_mode);
 	    } else if (root && ivl_signal_dimensions(root) == 0) {
 		  snprintf(buffer, sizeof buffer, "v%p_0", root);
 		  ops[nops++] = strdup(buffer);
 	    }
+	    if (index)
+		  ops[nops++] = draw_lazy_expr_mode_(index, LAZY_ARGUMENT);
 	    break;
 	  }
 	  case IVL_EX_UFUNC: {
@@ -1164,11 +1265,18 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  type = LAZY_vpiOperation;
 		  op_type = LAZY_vpiCastOp;
 		  ops[nops++] = draw_lazy_expr_mode_(ivl_expr_oper1(node), mode);
-		  if (cast_type
-		      && note_cast_expr_vartype(cast_type, ivl_expr_width(node))) {
+		  if (cast_type) {
+		long cwidth = (long)ivl_type_packed_width(cast_type);
+		if (cwidth > 0) {
+			  record_width = (unsigned)cwidth;
+			  kind = ivl_type_signed(cast_type) ? 's' : 'u';
+		}
+		if (note_cast_expr_vartype(cast_type,
+					 cwidth > 0 ? (unsigned)cwidth : ivl_expr_width(node))) {
 			snprintf(buffer, sizeof buffer, "PT_%p", cast_type);
 			ops[nops++] = strdup(buffer);
-		  }
+		}
+	  }
 		  break;
 	    }
 	    if (src) {
@@ -1185,6 +1293,15 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 			type = LAZY_vpiBitSelect;
 		  }
 		  break;
+	    }
+	    {
+	      ivl_expr_t cbase, ckey;
+	      if (lazy_container_select_(node, &cbase, &ckey)) {
+		type = 30; /* vpiMemoryWord */
+		ops[nops++] = draw_lazy_expr_mode_(cbase, mode);
+		ops[nops++] = draw_lazy_expr_mode_(ckey, LAZY_ARGUMENT);
+		break;
+	      }
 	    }
 	    struct lazy_packed_select_ psel;
 	    unsigned wid = ivl_expr_width(node);
@@ -1279,7 +1396,7 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
       ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
       char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
-                                            ivl_expr_width(expr), kind,
+                                            record_width, kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
       vpi_force_rhs_ref_mode_ = saved_ref_mode;
@@ -1761,6 +1878,20 @@ static unsigned alias_count_ = 0;
    start far above any real thread, so the real threads keep their labels. */
 static unsigned static_thunk_count_ = 1u << 30;
 
+/* Emit a declaration-default expression record outside any thread, using
+   a pseudo-thread label so it cannot collide with real process code. */
+char* draw_vpi_member_default_expr(ivl_expr_t expr)
+{
+      unsigned save_local = local_count, save_thread = thread_count;
+      char*result;
+      thread_count = static_thunk_count_++;
+      local_count = 0;
+      result = draw_lazy_expr_mode_(expr, LAZY_ARGUMENT);
+      local_count = save_local;
+      thread_count = save_thread;
+      return result;
+}
+
 /* Draw a fully described condition before the enclosing thread's entry
    point, using the same labels as the scope-level expression thunks. */
 static char* draw_vpi_condition_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
@@ -1778,6 +1909,11 @@ static char* draw_vpi_condition_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode
 char* draw_vpi_stmt_condition(ivl_expr_t expr)
 {
       return draw_vpi_condition_mode_(expr, LAZY_STATEMENT);
+}
+
+char* draw_vpi_stmt_operand(ivl_expr_t expr)
+{
+      return draw_vpi_condition_mode_(expr, LAZY_OPERAND);
 }
 
 char* draw_vpi_wait_condition(ivl_expr_t expr)
@@ -2142,14 +2278,29 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	    int by_name;
 	    ivl_parameter_t formal = ivl_scope_class_base_param(scope, idx, &rhs, &by_name);
 	    char*text = rhs ? draw_lazy_expr_mode_(rhs, LAZY_DECLARATION) : 0;
-	    if (!rhs || text) {
+	    bool formal_emitted = ivl_parameter_is_type(formal);
+	    if (!formal_emitted) {
+		  ivl_expr_t pex = ivl_parameter_expr(formal);
+		  if (pex) {
+			switch (ivl_expr_type(pex)) {
+			    case IVL_EX_STRING:
+			    case IVL_EX_NUMBER:
+			    case IVL_EX_REALNUM:
+			      formal_emitted = true;
+			      break;
+			    default:
+			      break;
+			}
+		  }
+	    }
+	    if (formal_emitted && (!rhs || text)) {
 		  fprintf(vvp_out, " .class/param P_%p %d", formal, by_name);
 		  if (text)
 			fprintf(vvp_out, ", %s", text);
 		  fprintf(vvp_out, ";\n");
 	    }
 	    free(text);
-      }
+	  }
       if (chain_argc) {
 	    char**args = calloc(chain_argc, sizeof *args);
 	    for (idx = 0; idx < chain_argc; idx += 1) {

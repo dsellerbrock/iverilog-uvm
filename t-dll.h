@@ -412,6 +412,7 @@ struct ivl_expr_s {
 	    struct {
 		  size_t parms;
 		  ivl_expr_t*parm;
+		  unsigned*order;
 		  int union_active_member;
 		  ivl_expr_t condition;
 		  ivl_expr_t true_pattern;
@@ -433,6 +434,7 @@ struct ivl_expr_s {
 		  ivl_expr_t src_;
 		  unsigned char src_kind_;
 		  unsigned char explicit_cast_;
+		  unsigned char sign_cast_;
 	    } select_;
 
 	    struct {

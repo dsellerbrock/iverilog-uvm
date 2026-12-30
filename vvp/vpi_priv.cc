@@ -20,6 +20,7 @@
 
 # include  "version_base.h"
 # include  "vpi_priv.h"
+# include  "vthread.h"
 # include  "compile.h"
 # include  "vvp_island.h"
 # include  "schedule.h"
@@ -54,6 +55,21 @@
 #define VPI_CANCEL_EVENT 7
 
 using namespace std;
+
+/* Public VPI entry points unwrap an activation-bound proxy before doing
+   their type-specific dynamic_casts, keeping the bound context active for
+   the duration of the call. */
+struct vpip_frame_call_ {
+      vpiHandle target;
+      vpi_frame_binding*binding;
+      vthread_frame_ctx_save save;
+      bool bound;
+      bool entered;
+      explicit vpip_frame_call_(vpiHandle ref);
+      ~vpip_frame_call_();
+      bool invalid() const { return bound && !entered; }
+      vpiHandle wrap(vpiHandle res) const;
+};
 
 /* Packed and queue slice bounds can be arbitrary-width signed or unsigned
  * integral expressions. Convert exactly when the value fits in int64_t and
@@ -594,6 +610,8 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	    return "vpiLogicTypespec";
 	  case vpiFunction:
 	    return "vpiFunction";
+	  case vpiFrame:
+	    return "vpiFrame";
 	  case vpiForeachStmt:
 	    return "vpiForeachStmt";
 	  case vpiGenScope:
@@ -725,6 +743,10 @@ PLI_INT32 vpi_get(int property, vpiHandle ref)
 	  // dispatching to type-specific property handlers.
 	  if (property == 74) return 0; // vpiIsProtected (not yet named in vpi_user.h)
 
+      vpip_frame_call_ frame_call(ref);
+      if (frame_call.invalid()) return vpiUndefined;
+      ref = frame_call.target;
+
       if (property == vpiType || property == _vpiInternalType) {
 	    int type = internal_object_type_(ref, property);
 	    if (property == vpiType)
@@ -758,6 +780,10 @@ PLI_INT64 vpi_get64(int property, vpiHandle ref)
 		return vpiUndefined;
 	  }
 
+      vpip_frame_call_ frame_call(ref);
+      if (frame_call.invalid()) return vpiUndefined;
+      ref = frame_call.target;
+
 	  int64_t res = ref->vpi_get64(property);
 
       if (vpi_trace) {
@@ -789,6 +815,10 @@ char* vpi_get_str(PLI_INT32 property, vpiHandle ref)
 		    "with null vpiHandle.\n", vpi_property_str(property));
 	    return 0;
       }
+
+      vpip_frame_call_ frame_call(ref);
+      if (frame_call.invalid()) return 0;
+      ref = frame_call.target;
 
       if (property == vpiType || property == _vpiInternalType) {
 	    int type = internal_object_type_(ref, property, true);
@@ -1485,6 +1515,10 @@ void vpi_get_value(vpiHandle expr, s_vpi_value*vp)
       assert(expr);
       assert(vp);
 
+      vpip_frame_call_ frame_call(expr);
+      if (frame_call.invalid()) return;
+      expr = frame_call.target;
+
       if (expr->class_member_declaration_scope()) {
 	    vp->format = vpiSuppressVal;
 	    vpip_set_error(vpiError, "vpi_get_value: class member declaration has no value");
@@ -1641,6 +1675,10 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
 	    return 0;
       }
 
+      vpip_frame_call_ frame_call(obj);
+      if (frame_call.invalid()) return 0;
+      obj = frame_call.target;
+
       if (obj->interconnect_vpi_type() == vpiInterconnectArray) {
 	    vpip_set_error(vpiError, "vpi_put_value: interconnect array has no value");
 	    return 0;
@@ -1784,6 +1822,349 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
       return 0;
 }
 
+static vpiHandle frame_bind_handle_(vpiHandle proto, vpi_frame_binding*binding);
+static vpiHandle frame_bind_return_(vpiHandle handle, vpi_frame_binding*binding);
+
+static bool frame_binding_live_(const vpi_frame_binding*binding)
+{
+      if (!(binding && binding->active && binding->scope
+            && binding->context && binding->generation))
+            return false;
+      if (vthread_context_generation(binding->context) != binding->generation)
+            return false;
+      return vthread_context_live_matches_scope(binding->context,
+                                                binding->scope);
+}
+
+class __vpiFrameBoundHandle : public __vpiHandle {
+    public:
+      __vpiFrameBoundHandle(vpiHandle proto, vpi_frame_binding*binding)
+      : proto_(proto), binding_(binding) { }
+      int get_type_code(void) const override
+      { return proto_ ? proto_->get_type_code() : vpiUndefined; }
+      int get_vpi_type_code(void) const override
+      { return proto_ ? proto_->get_vpi_type_code() : vpiUndefined; }
+      int interconnect_vpi_type(void) const override
+      { return proto_ ? proto_->interconnect_vpi_type() : 0; }
+      bool is_typedef_typespec(void) const override
+      { return proto_ ? proto_->is_typedef_typespec() : false; }
+      __vpiScope* class_member_declaration_scope() const override
+      { return proto_ ? proto_->class_member_declaration_scope() : nullptr; }
+      vvp_net_t*backing_net() override
+      { return proto_ ? proto_->backing_net() : 0; }
+      int vpi_get(int code) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return vpiUndefined;
+	    int res = proto_->vpi_get(code);
+	    vthread_pop_frame_context(&save);
+	    return res;
+      }
+      int64_t vpi_get64(int code) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return vpiUndefined;
+	    int64_t res = proto_->vpi_get64(code);
+	    vthread_pop_frame_context(&save);
+	    return res;
+      }
+      char*vpi_get_str(int code) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return 0;
+	    char*res = proto_->vpi_get_str(code);
+	    vthread_pop_frame_context(&save);
+	    return res;
+      }
+      void vpi_get_value(p_vpi_value val) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return;
+	    proto_->vpi_get_value(val);
+	    vthread_pop_frame_context(&save);
+      }
+      vpiHandle vpi_put_value(p_vpi_value val, int flags) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return 0;
+	    vpiHandle res = proto_->vpi_put_value(val, flags);
+	    vthread_pop_frame_context(&save);
+	    if (res == proto_) return this;
+	    return frame_bind_return_(res, binding_);
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return 0;
+	    vpiHandle res = proto_->vpi_handle(code);
+	    vthread_pop_frame_context(&save);
+	    return frame_bind_return_(res, binding_);
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return 0;
+	    vpiHandle res = proto_->vpi_iterate(code);
+	    vthread_pop_frame_context(&save);
+	    return frame_bind_return_(res, binding_);
+      }
+      vpiHandle vpi_index(int idx) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return 0;
+	    vpiHandle res = proto_->vpi_index(idx);
+	    vthread_pop_frame_context(&save);
+	    return frame_bind_return_(res, binding_);
+      }
+      void vpi_get_delays(p_vpi_delay del) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return;
+	    proto_->vpi_get_delays(del);
+	    vthread_pop_frame_context(&save);
+      }
+      void vpi_put_delays(p_vpi_delay del) override
+      {
+	    vthread_frame_ctx_save save;
+	    if (!enter_(save)) return;
+	    proto_->vpi_put_delays(del);
+	    vthread_pop_frame_context(&save);
+      }
+      vpiHandle bound_target() const { return proto_; }
+      vpi_frame_binding*bound_binding() const { return binding_; }
+      bool bind_enter(vthread_frame_ctx_save&save) const { return enter_(save); }
+    private:
+      bool enter_(vthread_frame_ctx_save&save) const
+      {
+	    if (!(proto_ && frame_binding_live_(binding_)))
+		  return false;
+	    vthread_push_frame_context(binding_, &save);
+	    return true;
+      }
+      vpiHandle proto_;
+      vpi_frame_binding*binding_;
+};
+
+static bool frame_automatic_item_(vpiHandle item)
+{
+      if (!item || item->vpi_get(vpiAutomatic) != 1)
+            return false;
+      const char*name = item->vpi_get_str(vpiName);
+      if (!name || !*name || name[0] == '$')
+            return false;
+      switch (item->get_type_code()) {
+          case vpiReg:
+          case vpiBitVar:
+          case vpiByteVar:
+          case vpiShortIntVar:
+          case vpiIntVar:
+          case vpiLongIntVar:
+          case vpiIntegerVar:
+          case vpiTimeVar:
+          case vpiRealVar:
+          case vpiStringVar:
+          case vpiEnumVar:
+          case vpiStructVar:
+          case vpiUnionVar:
+          case vpiClassVar:
+          case vpiPackedArrayVar:
+          case vpiArrayVar:
+          case vpiMemory:
+          case vpiNamedEvent:
+          case vpiNamedEventArray:
+            return true;
+          default:
+            return false;
+      }
+}
+
+static vpiHandle frame_bind_handle_(vpiHandle proto, vpi_frame_binding*binding)
+{
+      if (!(proto && binding && binding->active))
+            return 0;
+      if (dynamic_cast<__vpiFrameBoundHandle*>(proto))
+            return proto;
+      std::map<vpiHandle, vpiHandle>::iterator found =
+            binding->handles.find(proto);
+      if (found != binding->handles.end())
+            return found->second;
+      vpiHandle bound = new __vpiFrameBoundHandle(proto, binding);
+      binding->handles[proto] = bound;
+      return bound;
+}
+
+static vpiHandle frame_bind_return_(vpiHandle handle, vpi_frame_binding*binding)
+{
+      if (!handle)
+            return 0;
+      if (dynamic_cast<__vpiFrameBoundHandle*>(handle))
+            return handle;
+      if (!(binding && binding->active)) {
+            if (__vpiIterator*iter = dynamic_cast<__vpiIterator*>(handle))
+                  vpi_free_object(iter);
+            return 0;
+      }
+      if (__vpiIterator*iter = dynamic_cast<__vpiIterator*>(handle)) {
+            unsigned remain = iter->nargs > iter->next
+                  ? iter->nargs - iter->next : 0;
+            if (!remain) {
+                  vpi_free_object(iter);
+                  return 0;
+            }
+            vpiHandle*args = static_cast<vpiHandle*>(
+                  malloc(remain * sizeof(vpiHandle)));
+            for (unsigned idx = 0 ; idx < remain ; idx += 1)
+                  args[idx] = frame_bind_handle_(iter->args[iter->next + idx],
+                                                binding);
+            vpi_free_object(iter);
+            vpiHandle bound = vpip_make_iterator(remain, args, true);
+            if (__vpiIteratorBase*base =
+                  dynamic_cast<__vpiIteratorBase*>(bound))
+                  base->frame_binding = binding;
+            return bound;
+      }
+      return frame_bind_handle_(handle, binding);
+}
+
+vpip_frame_call_::vpip_frame_call_(vpiHandle ref)
+: target(ref), binding(0), bound(false), entered(false)
+{
+      if (__vpiFrameBoundHandle*proxy =
+            dynamic_cast<__vpiFrameBoundHandle*>(ref)) {
+            bound = true;
+            binding = proxy->bound_binding();
+            if (proxy->bind_enter(save)) {
+                  target = proxy->bound_target();
+                  entered = true;
+            } else {
+                  target = 0;
+            }
+      }
+}
+
+vpip_frame_call_::~vpip_frame_call_()
+{
+      if (entered)
+            vthread_pop_frame_context(&save);
+}
+
+vpiHandle vpip_frame_call_::wrap(vpiHandle res) const
+{
+      if (!bound)
+            return res;
+      if (!(entered && target))
+            return 0;
+      return frame_bind_return_(res, binding);
+}
+
+class __vpiFrame : public __vpiHandle {
+    public:
+      __vpiFrame(__vpiScope*scope, vpiHandle parent)
+      : scope_(scope), parent_(parent), stmt_(0), active_(true),
+        binding_(new vpi_frame_binding(scope)) { }
+      int get_type_code(void) const override { return vpiFrame; }
+      int vpi_get(int code) override
+      {
+	    if (code == vpiActive) return active_ ? 1 : 0;
+	    return scope_ ? scope_->vpi_get(code) : vpiUndefined;
+      }
+      char*vpi_get_str(int code) override
+      {
+	    return scope_ ? scope_->vpi_get_str(code) : 0;
+      }
+      vpiHandle vpi_handle(int code) override
+      {
+	    switch (code) {
+		case vpiScope:
+		case vpiOrigin: return scope_;
+		case vpiParent: return parent_;
+		case vpiStmt: return stmt_;
+		default: return 0;
+	    }
+      }
+      vpiHandle vpi_iterate(int code) override
+      {
+	    if (code == vpiAutomatics) {
+		  if (!(scope_ && binding_ && binding_->active))
+			return 0;
+		  std::vector<vpiHandle> items;
+		  for (vpiHandle item : scope_->intern) {
+			if (frame_automatic_item_(item))
+			      items.push_back(frame_bind_handle_(item, binding_));
+		  }
+		  if (items.empty())
+			return 0;
+		  vpiHandle*args = static_cast<vpiHandle*>(
+			malloc(items.size() * sizeof(vpiHandle)));
+		  for (size_t idx = 0 ; idx < items.size() ; idx += 1)
+			args[idx] = items[idx];
+		  vpiHandle iter = vpip_make_iterator(
+			static_cast<unsigned>(items.size()), args, true);
+		  if (__vpiIteratorBase*base =
+			dynamic_cast<__vpiIteratorBase*>(iter))
+			base->frame_binding = binding_;
+		  return iter;
+	    }
+	    return scope_ ? scope_->vpi_iterate(code) : 0;
+      }
+      void retire()
+      {
+            active_ = false;
+            if (binding_) {
+                  binding_->active = false;
+                  binding_->handles.clear();
+            }
+      }
+      void bind_context(vvp_context_t context)
+      {
+            if (!(binding_ && binding_->active && context))
+                  return;
+            if (!binding_->context) {
+                  binding_->context = context;
+                  binding_->generation = vthread_context_generation(context);
+            }
+      }
+      vvp_context_t bound_context() const
+      { return binding_ ? binding_->context : 0; }
+      void set_statement(vpiHandle stmt) { stmt_ = stmt; }
+    private:
+      __vpiScope*scope_;
+      vpiHandle parent_;
+      vpiHandle stmt_;
+      bool active_;
+      vpi_frame_binding*binding_;
+};
+
+vpiHandle vpip_make_frame_handle(__vpiScope*scope, vpiHandle parent)
+{
+      return new __vpiFrame(scope, parent);
+}
+
+void vpip_retire_frame_handle(vpiHandle frame)
+{
+      if (frame)
+	    static_cast<__vpiFrame*>(frame)->retire();
+}
+
+void vpip_set_frame_statement(vpiHandle frame, vpiHandle stmt)
+{
+      if (frame)
+	    static_cast<__vpiFrame*>(frame)->set_statement(stmt);
+}
+
+void vpip_bind_frame_context(vpiHandle frame, vvp_context_t context)
+{
+      if (frame)
+	    static_cast<__vpiFrame*>(frame)->bind_context(context);
+}
+
+vvp_context_t vpip_frame_bound_context(vpiHandle frame)
+{
+      if (!frame)
+            return 0;
+      return static_cast<__vpiFrame*>(frame)->bound_context();
+}
+
 vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)
 {
       vpiHandle res = 0;
@@ -1792,6 +2173,9 @@ vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)
 	      // A few types can apply to a nil handle. These are ways
 	      // that the current function can get started finding things.
 	    switch (type) {
+		case vpiFrame:
+		  return vthread_get_live_frame();
+
 		case vpiActiveTimeFormat:
 		  return active_timeformat;
 
@@ -1829,7 +2213,9 @@ vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref)
 		  return 0;
 	    }
 
-	    res = ref->vpi_handle(type);
+	    vpip_frame_call_ frame_call(ref);
+	    if (frame_call.invalid()) return 0;
+	    res = frame_call.wrap(frame_call.target->vpi_handle(type));
       }
 
 
@@ -2094,8 +2480,11 @@ vpiHandle vpi_iterate(PLI_INT32 type, vpiHandle ref)
 		  rtn = vpip_make_iterator(items.size(), items.data(), false);
 	    }
 	  }
-      else
-	    rtn = ref->vpi_iterate(type);
+      else {
+	    vpip_frame_call_ frame_call(ref);
+	    if (frame_call.invalid()) return 0;
+	    rtn = frame_call.wrap(frame_call.target->vpi_iterate(type));
+      }
 
       if (__vpiIterator*iter = dynamic_cast<__vpiIterator*>(rtn))
 	    iter->reference = ref;
@@ -2118,7 +2507,9 @@ vpiHandle vpi_handle_by_index(vpiHandle ref, PLI_INT32 idx)
 	    vpip_set_error(vpiError, "vpi_handle_by_index: null parent handle");
 	    return 0;
       }
-      return ref->vpi_index(idx);
+      vpip_frame_call_ frame_call(ref);
+      if (frame_call.invalid()) return 0;
+      return frame_call.wrap(frame_call.target->vpi_index(idx));
 }
 
 static vpiHandle clocking_child_by_name_(vpiHandle cb, const char*name);

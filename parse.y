@@ -338,7 +338,8 @@ static void qualify_queue_last_placeholders_(PPackage*pkg,
 static void bind_queue_last_placeholders_(const pform_name_t*base,
 					  PEIdent*receiver,
 					  const struct vlltype&open,
-					  const struct vlltype&close)
+					  const struct vlltype&close,
+					  const PExpr*selector = nullptr)
 {
       size_t idx = 0;
       while (idx < queue_last_placeholders.size()) {
@@ -359,6 +360,7 @@ static void bind_queue_last_placeholders_(const pform_name_t*base,
 			receiver->clone_for_reference(),
 			lex_strings.make("size"));
 	    }
+	    cur.size_call->set_queue_last_selector(selector);
 	    queue_last_placeholders.erase(queue_last_placeholders.begin() + idx);
       }
 }
@@ -1932,6 +1934,7 @@ static PBlock* pform_start_foreach_scope(const struct vlltype&loc,
 
       PBlock*block = pform_push_block_scope(loc, block_name, PBlock::BL_SEQ);
       block->vpi_foreach_scope();
+      block->vpi_block_frame();
       current_block_stack.push(block);
       delete[] source_label;
       return block;
@@ -2161,7 +2164,9 @@ static void check_for_loop(const struct vlltype&loc, const PExpr*init,
 static PBlock* pform_push_for_variable_scope(const struct vlltype&loc,
 					      const char*source_label)
 {
-      return pform_push_block_scope(loc, source_label, PBlock::BL_SEQ);
+      PBlock*block = pform_push_block_scope(loc, source_label, PBlock::BL_SEQ);
+      block->vpi_block_frame();
+      return block;
 }
 
 static void pform_make_for_variable_group(
@@ -2394,6 +2399,10 @@ static procedural_block_scope_t* pform_start_procedural_block(
       scope->block_stack_depth = current_block_stack.size();
       scope->label = label;
       scope->block = pform_push_block_scope(loc, label, kind);
+      if (label && kind == PBlock::BL_SEQ)
+            scope->block->vpi_block_frame();
+      if (label && kind != PBlock::BL_SEQ)
+            scope->block->vpi_fork_frame();
       procedural_block_scopes.insert(scope->block);
       current_block_stack.push(scope->block);
       scope->active = true;
@@ -5575,12 +5584,13 @@ concurrent_assertion_item /* IEEE1800-2012 A.2.10 */
   ;
 
 sva_action_start
-  : %empty { $$ = sva_concurrent_count; }
+  : %empty { pform_sva_action_block_active = true; $$ = sva_concurrent_count; }
   ;
 
 concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
   : assert_or_assume K_property '(' property_spec ')' sva_action_start statement_or_null %prec less_than_K_else
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass action only. */
 	if (gn_supported_assertions_flag) {
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, ($1==4) ? 1 : 0);
@@ -5594,7 +5604,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | assert_or_assume K_property '(' property_spec ')' sva_action_start K_else statement_or_null
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: fail action only. */
 	if (gn_supported_assertions_flag) {
 	      /* Preserve an explicit null else action. A null pointer in the
@@ -5616,7 +5627,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | assert_or_assume K_property '(' property_spec ')' sva_action_start statement_or_null K_else statement_or_null
-      { sva_check_action(@1, $6, $1 == 1);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, $1 == 1);
 	  /* M9: pass and fail actions. */
 	if (gn_supported_assertions_flag) {
 	      /* As above, distinguish an explicit null else arm from a
@@ -5637,7 +5649,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
 	$$ = 0;
       }
   | K_cover K_property '(' property_spec ')' sva_action_start statement_or_null
-      { sva_check_action(@1, $6, true);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, true);
 	  /* M9: cover property counts matches. */
 	if (gn_supported_assertions_flag) {
 	      pform_sva_hold_assertion(@1, @7, $4, 0, $7, 2);
@@ -5653,7 +5666,8 @@ concurrent_assertion_statement /* IEEE1800-2012 A.2.10, M9 engine */
       /* For now, cheat, and use property_spec for the sequence specification.
          They are syntactically identical. */
   | K_cover K_sequence '(' property_spec ')' sva_action_start statement_or_null
-      { sva_check_action(@1, $6, true);
+      { pform_sva_action_block_active = false;
+	sva_check_action(@1, $6, true);
 	  /* IEEE 1800-2017 16.14.3: count all sequence matches. */
 	if (gn_supported_assertions_flag) {
 	      if ($4) $4->sequence_cover = true;
@@ -11354,6 +11368,8 @@ sva_seq_comb
      controls which endpoints reach a continuation or consequent. */
   | K_first_match '(' sva_seq_comb ')'
       { $$ = pform_sva_tree_first_match(@1, $3); }
+  | K_first_match '(' sva_seq_comb ',' sva_match_item_list ')'
+      { $$ = pform_sva_tree_first_match(@1, $3, $5); }
   | K_first_match '(' sva_grouped_seq_comb ')'
       { $$ = pform_sva_tree_first_match(@1, $3); }
   ;
@@ -15596,7 +15612,7 @@ parameterized_scoped_identifier
       }
   | parameterized_scoped_identifier '[' expression ']'
       { PEIdent*tmp = dynamic_cast<PEIdent*>($1);
-	bind_queue_last_placeholders_(nullptr, dynamic_cast<PEIdent*>($1), @2, @4);
+	bind_queue_last_placeholders_(nullptr, tmp, @2, @4, $3);
 	assert(tmp);
 	index_component_t idx;
 	idx.sel = index_component_t::SEL_BIT;
@@ -15619,6 +15635,7 @@ parameterized_scoped_identifier
 	FILE_NAME(one, @3);
 	PEBinary*last_idx = new PEBinary('-', size_call, one);
 	FILE_NAME(last_idx, @3);
+	size_call->set_queue_last_selector(last_idx);
 	index_component_t idx;
 	idx.sel = index_component_t::SEL_BIT;
 	idx.msb = last_idx;
@@ -16594,6 +16611,8 @@ expr_primary
 	} else if (tn == "$future_gclk" || tn == "$steady_gclk"
 		   || tn == "$changing_gclk" || tn == "$rising_gclk"
 		   || tn == "$falling_gclk") {
+	      if (pform_sva_action_block_active)
+		    tmp->mark_sva_future_action_block();
 	      if ($2->size() != 1 || !$2->front().parm || !$2->front().name.nil())
 		    yyerror(@1, "error: %s takes exactly one expression "
 			    "argument (IEEE 1800-2017/2023 16.9.4).", $1);
@@ -17947,7 +17966,7 @@ hierarchy_identifier
       }
   | hierarchy_identifier '[' expression ']'
       { pform_name_t * tmp = $1;
-	bind_queue_last_placeholders_($1, nullptr, @2, @4);
+	bind_queue_last_placeholders_($1, nullptr, @2, @4, $3);
 	name_component_t&tail = tmp->back();
 	index_component_t itmp;
 	itmp.sel = index_component_t::SEL_BIT;
@@ -22456,6 +22475,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	    block_item_decls_opt
 	      {
 		if (!$1->label && $2) pform_block_decls_requires_sv();
+		if (!$1->label && $2) $1->block->vpi_block_frame();
 	      }
 	    statement_or_null_list_opt K_end label_opt
 	      { PBlock*tmp;
@@ -22463,6 +22483,8 @@ statement_item /* This is roughly statement_item in the LRM */
 		if (!$1->label && !$2 && !pform_block_scope_is_empty())
 		      pform_block_decls_requires_sv();
 		bool scope_empty = !$1->label && !$2 && pform_block_scope_is_empty();
+		if (!$1->label && !$2 && !pform_block_scope_is_empty())
+		      $1->block->vpi_block_frame();
 		tmp = pform_finish_procedural_block($1);
 		if (scope_empty) {
 		      delete tmp;
@@ -22486,13 +22508,18 @@ statement_item /* This is roughly statement_item in the LRM */
   | fork_scope_start
 	    block_item_decls_opt
 	      {
-		if (!$1->label && $2) pform_requires_sv(@2, "Variable declaration in unnamed block");
+		if (!$1->label && $2) {
+		      pform_requires_sv(@2, "Variable declaration in unnamed block");
+		      $1->block->vpi_fork_frame();
+		}
 	      }
 	    parallel_statement_or_null_list_opt join_keyword label_opt
 	      { PBlock*tmp;
 		/* Inline SV-style var decls in statements also need the SV check. */
-		if (!$1->label && !$2 && !pform_block_scope_is_empty())
+		if (!$1->label && !$2 && !pform_block_scope_is_empty()) {
 		      pform_block_decls_requires_sv();
+		      $1->block->vpi_fork_frame();
+		}
 		/* An unnamed fork with no declarations of its own needs no
 		   scope: keeping the synthesized $unm_blk scope makes the
 		   backend allocate a spurious per-block activation frame that

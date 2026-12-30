@@ -1,0 +1,2 @@
+PASS
+./ivltests/issue4658_unpacked_array_delay.sv:27: $finish called at 12 (1s)

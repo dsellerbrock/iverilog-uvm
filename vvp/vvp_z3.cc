@@ -638,6 +638,15 @@ struct constraint_real_product_interval_t {
       uint64_t upper_key = 0;
 };
 
+struct constraint_real_order_pair_t {
+      Z3_ast smaller = nullptr;
+      Z3_ast larger = nullptr;
+      Z3_ast atom = nullptr;
+      unsigned smaller_idx = UINT_MAX;
+      unsigned larger_idx = UINT_MAX;
+      bool strict = false;
+};
+
 static bool infer_constraint_integral_type_(
       IRParser&par, constraint_integral_type_t&out);
 static bool infer_constraint_inside_type_(
@@ -1132,9 +1141,13 @@ struct Z3Builder {
       typedef constraint_real_product_t RealProductExpr;
       map<unsigned, RealProductExpr> real_product_exprs;
       map<Z3_ast, constraint_real_product_interval_t> real_product_bounds;
+      vector<constraint_real_order_pair_t> real_order_pairs;
+      vector<Z3_ast> real_order_hard_assertions;
       map<Z3_ast, vector<double> > real_inside_points;
       // Keep binary64 leaves out of the integral element samplers.
       map<pair<unsigned,unsigned>, Z3_ast> real_elem_vars;
+      // Real container element keys in real_elem_vars (dynamic arrays/queues).
+      set<pair<unsigned,unsigned> > dynamic_real_elems;
       struct RealIntervalAtom {
 	    Z3_ast var;
 	    string relation;
@@ -1779,6 +1792,7 @@ static Z3_ast build_z3_expr(IRParser&, Z3Builder&, Z3_lbool* = nullptr, bool = f
 static Z3_ast build_z3_atom(IRParser&, Z3Builder&, Z3_lbool* = nullptr, bool = false);
 static Z3_lbool state_guard_truth_(Z3Builder&, Z3_ast,
                                   const set<Z3Builder::VarRef>&);
+static bool rand_active_(const Z3Builder&, const vector<bool>*, unsigned);
 static bool rand_elem_active_(const Z3Builder&, const vector<bool>*,
                               unsigned, unsigned);
 static uint64_t cobj_prop_bits(vvp_cobject* cobj, unsigned idx);
@@ -2340,6 +2354,50 @@ static Z3_ast parse_size(Z3Builder& b, const string& tok,
 	    return Z3_mk_unsigned_int64(
 		  b.ctx, 0, Z3_mk_bv_sort(b.ctx, 32));
       return b.get_size_var(idx, dtype, leaf, selected);
+}
+
+static bool z3_real_container_type_(const string&base)
+{
+      return base.size() >= 2
+	    && (base[0] == 'D' || base[0] == 'Q')
+	    && (base[1] == 'r' || base[1] == 'f');
+}
+
+static bool cobj_real_elem_get_(vvp_cobject*cobj, unsigned pid,
+                                unsigned elem, double&value)
+{
+      value = 0.0;
+      if (!cobj) return false;
+      vvp_object_t collection;
+      cobj->get_object(pid, collection, 0);
+      if (vvp_queue_real*queue = collection.peek<vvp_queue_real>()) {
+	    if (elem >= queue->get_size()) return false;
+	    queue->get_word(elem, value);
+	    return true;
+      }
+      if (vvp_darray_real*array = collection.peek<vvp_darray_real>()) {
+	    if (elem >= array->get_size()) return false;
+	    array->get_word(elem, value);
+	    return true;
+      }
+      return false;
+}
+
+static Z3_ast z3_real_elem_var_(Z3Builder&b, unsigned idx, unsigned elem,
+                                bool dynamic)
+{
+      auto entry = b.real_elem_vars.emplace(make_pair(idx, elem), nullptr);
+      if (entry.second) {
+	    char name[48];
+	    snprintf(name, sizeof(name), "re%u_%u", idx, elem);
+	    entry.first->second = Z3_mk_const(b.ctx,
+		  Z3_mk_string_symbol(b.ctx, name), Z3_mk_bv_sort(b.ctx, 64));
+	    b.mark_real(entry.first->second);
+	    if (dynamic) b.dynamic_real_elems.insert(make_pair(idx, elem));
+      } else if (dynamic) {
+	    b.dynamic_real_elems.insert(make_pair(idx, elem));
+      }
+      return entry.first->second;
 }
 
 /* Read the current binary64 value of a fixed unpacked-array leaf. The key
@@ -3953,82 +4011,232 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
        * then checked distinct at a common bitvector width and repeated
        * occurrences are retained. */
       if (op == "dunq") {
-            vector<Z3_ast> leaves;
+            struct unique_dyn_operand_t {
+                  string text;
+                  bool container = false;
+                  bool real_values = false;
+                  unsigned pidx = 0, width = 0;
+                  bool sflag = false;
+            };
+            vector<unique_dyn_operand_t> operands;
             for (;;) {
                   par.skip_ws();
                   if (par.at_end() || par.peek() == ')') break;
-                  string operand = par.read_token();
-                  if (operand.empty()) break;
-                  if (operand.compare(0, 3, "dq:") == 0) {
-                        unsigned pidx = 0, width = 0;
-                        bool sflag = false;
-                        parse_pws_header(operand.substr(3), pidx, width, sflag);
-                        if (width == 0 || width > 64) {
-                              b.state_errors.push_back(
-                                    "malformed unique dynamic-container operand");
+                  unique_dyn_operand_t operand;
+                  if (par.peek() == '(') {
+                        par.consume();
+                        operand.text = "(" + capture_balanced_form(par) + ")";
+                  } else {
+                        operand.text = par.read_token();
+                  }
+                  if (operand.text.empty()) break;
+                  if (operand.text.compare(0, 3, "dq:") == 0
+                      || operand.text.compare(0, 3, "rq:") == 0) {
+                        operand.container = true;
+                        operand.real_values =
+                              operand.text.compare(0, 3, "rq:") == 0;
+                        parse_pws_header(operand.text.substr(3), operand.pidx,
+                                         operand.width, operand.sflag);
+                        if ((operand.real_values && operand.width != 64)
+                            || operand.width == 0 || operand.width > 64) {
+                              b.state_errors.push_back(operand.real_values
+                                    ? "malformed real unique dynamic-container operand"
+                                    : "malformed unique dynamic-container operand");
                               return b.mk_true();
                         }
-                        vvp_cobject*owner = b.object(pidx);
-                        unsigned local = b.local_index(pidx);
-                        if (!owner) {
+                        operand.pidx = b.property_index(operand.pidx);
+                        if (!b.object(operand.pidx)) {
                               b.state_errors.push_back(
                                     "unique dynamic-container receiver is not "
                                     "an object");
                               return b.mk_true();
                         }
-                        uint64_t count = cobj_darray_size(owner, local, 0);
-                        for (uint64_t elem = 0; elem < count; ++elem) {
-                              /* Solving live element values is deferred; a
-                               * rand container selected for this call reaches
-                               * the deferred active-dynamic-leaf path, so
-                               * name it instead of mis-solving. */
-                              if (rand_elem_active_(b, b.prop_active, pidx,
-                                                    (unsigned)elem)) {
-                                    b.state_errors.push_back(
-                                          "active dynamic-leaf elements in a "
-                                          "mixed unique group are not yet "
-                                          "supported");
-                                    return b.mk_true();
-                              }
-                              if (b.collect_refs)
-                                    b.collect_refs->insert(
-                                          Z3Builder::VarRef(
-                                            Z3Builder::VarRef::ELEM, pidx,
-                                            (unsigned)elem));
-                              if (b.collect_refs_only) {
-                                    leaves.push_back(Z3_mk_unsigned_int64(
-                                          b.ctx, 0,
-                                          Z3_mk_bv_sort(b.ctx, width)));
+                  }
+                  operands.push_back(operand);
+            }
+            par.expect(')');
+            bool any_active = false;
+            for (const auto&operand : operands) {
+                  if (!operand.container
+                      || !rand_active_(b, b.prop_active, operand.pidx))
+                        continue;
+                  any_active = true;
+            }
+            if (any_active && (!b.dyn_sizes || b.row_pass)) {
+                  if (!b.dyn_sizes && !b.row_pass) {
+                        for (const auto&operand : operands) {
+                              if (!operand.container
+                                  || !rand_active_(b, b.prop_active,
+                                                   operand.pidx))
                                     continue;
+                              bool seen = false;
+                              for (const auto&d : b.dyn_foreach)
+                                    if (d.pidx == operand.pidx && d.leaf == 0
+                                        && !d.nested && !d.rows
+                                        && d.body.empty())
+                                          { seen = true; break; }
+                              if (!seen) {
+                                    Z3Builder::DynForeach rec;
+                                    rec.pidx = operand.pidx; rec.leaf = 0;
+                                    rec.nested = false; rec.ewid = operand.width;
+                                    rec.esigned = operand.sflag; rec.body = "";
+                                    b.dyn_foreach.push_back(rec);
                               }
-                              vvp_vector4_t value;
-                              if (!cobj_elem_vec4_(owner, local,
-                                                   (unsigned)elem, value)
-                                  || value.size() != width
-                                  || !vec4_is_two_state_(value))
-                                    b.state_checks.push_back({Z3_mk_true(b.ctx),
-                                          "unknown or invalid dynamic-array "
-                                          "state element in unique constraint"});
-                              Z3_ast var = b.get_elem_var(pidx, width,
-                                                          (unsigned)elem);
-                              if (sflag) b.signed_vars.insert(var);
-                              leaves.push_back(var);
                         }
-                  } else {
+                  }
+                  return b.mk_true();
+            }
+            vector<Z3_ast> leaves;
+            for (const auto&operand : operands) {
+                  if (!operand.container) {
                         unsigned outer_context = b.integral_context_width;
                         int outer_sign = b.integral_context_sign;
                         b.integral_context_width = 0;
                         b.integral_context_sign = -1;
-                        IRParser sub(operand);
+                        IRParser sub(operand.text);
                         leaves.push_back(build_z3_atom(sub, b));
                         b.integral_context_width = outer_context;
                         b.integral_context_sign = outer_sign;
+                        continue;
+                  }
+                  unsigned pidx = operand.pidx;
+                  vvp_cobject*owner = b.object(pidx);
+                  unsigned local = b.local_index(pidx);
+                  if (operand.real_values) {
+                        const class_type*type = owner ? owner->get_defn() : nullptr;
+                        unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
+                        const string base = type && pid < type->property_count()
+                              ? type->property_base_type(pid) : string();
+                        bool real_container = z3_real_container_type_(base);
+                        if (!owner || !type || pid >= type->property_count()
+                            || !type->property_dimensions(pid).empty()
+                            || !real_container) {
+                              b.state_errors.push_back(
+                                    "invalid real dynamic array or queue property in unique constraint");
+                              return b.mk_true();
+                        }
+                        bool active = rand_active_(b, b.prop_active, pidx);
+                        uint64_t count = 0;
+                        if (active && b.dyn_sizes) {
+                              auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+                              count = found != b.dyn_sizes->end()
+                                    ? found->second
+                                    : cobj_darray_size(owner, local, 0);
+                        } else {
+                              count = cobj_darray_size(owner, local, 0);
+                        }
+                        if (active && b.collect_refs)
+                              b.collect_refs->insert(Z3Builder::VarRef(
+                                    Z3Builder::VarRef::SIZE, pidx, 0));
+                        for (uint64_t elem = 0; elem < count; ++elem) {
+                              if (elem > UINT_MAX) {
+                                    b.state_errors.push_back(
+                                          "real dynamic array or queue size exceeds supported unique leaf index");
+                                    return b.mk_true();
+                              }
+                              if (b.collect_refs)
+                                    b.collect_refs->insert(Z3Builder::VarRef(
+                                          Z3Builder::VarRef::ELEM, pidx,
+                                          (unsigned)elem));
+                              if (b.collect_refs_only) {
+                                    leaves.push_back(b.tag_real_constant(0.0));
+                                    continue;
+                              }
+                              double value = 0.0;
+                              cobj_real_elem_get_(owner, pid, (unsigned)elem,
+                                                  value);
+                              bool elem_active = active
+                                    && rand_elem_active_(b, b.prop_active,
+                                                         pidx, (unsigned)elem);
+                              if (!elem_active) {
+                                    leaves.push_back(b.tag_real_constant(value));
+                                    continue;
+                              }
+                              leaves.push_back(z3_real_elem_var_(b, pidx,
+                                                              (unsigned)elem, true));
+                        }
+                        continue;
+                  }
+                  bool active = rand_active_(b, b.prop_active, pidx);
+                  uint64_t count = 0;
+                  if (active && b.dyn_sizes) {
+                        auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+                        count = found != b.dyn_sizes->end()
+                              ? found->second
+                              : cobj_darray_size(owner, local, 0);
+                  } else {
+                        count = cobj_darray_size(owner, local, 0);
+                  }
+                  if (active && b.collect_refs)
+                        b.collect_refs->insert(Z3Builder::VarRef(
+                              Z3Builder::VarRef::SIZE, pidx, 0));
+                  for (uint64_t elem = 0; elem < count; ++elem) {
+                        if (b.collect_refs)
+                              b.collect_refs->insert(Z3Builder::VarRef(
+                                    Z3Builder::VarRef::ELEM, pidx,
+                                    (unsigned)elem));
+                        if (b.collect_refs_only) {
+                              leaves.push_back(Z3_mk_unsigned_int64(
+                                    b.ctx, 0,
+                                    Z3_mk_bv_sort(b.ctx, operand.width)));
+                              continue;
+                        }
+                        if (active) {
+                              Z3_ast var = b.get_elem_var(pidx, operand.width,
+                                                          (unsigned)elem);
+                              if (operand.sflag) b.signed_vars.insert(var);
+                              leaves.push_back(var);
+                              continue;
+                        }
+                        if (rand_elem_active_(b, b.prop_active, pidx,
+                                              (unsigned)elem)) {
+                              b.state_errors.push_back(
+                                    "active dynamic-leaf elements in a mixed "
+                                    "unique group are not yet supported");
+                              return b.mk_true();
+                        }
+                        vvp_vector4_t value;
+                        if (!cobj_elem_vec4_(owner, local, (unsigned)elem, value)
+                            || value.size() != operand.width
+                            || !vec4_is_two_state_(value))
+                              b.state_checks.push_back({Z3_mk_true(b.ctx),
+                                    "unknown or invalid dynamic-array "
+                                    "state element in unique constraint"});
+                        Z3_ast var = b.get_elem_var(pidx, operand.width,
+                                                    (unsigned)elem);
+                        if (operand.sflag) b.signed_vars.insert(var);
+                        leaves.push_back(var);
                   }
             }
-            par.expect(')');
             // Fewer than two expanded leaves is vacuously unique.
             if (leaves.size() < 2)
                   return b.mk_true();
+            bool any_real = false, all_real = true;
+            for (const Z3_ast&leaf : leaves) {
+                  if (b.is_real(leaf)) any_real = true;
+                  else all_real = false;
+            }
+            if (any_real) {
+                  if (!all_real) {
+                        b.state_errors.push_back(
+                              "unique group mixes real and integral leaves");
+                        return b.mk_true();
+                  }
+                  Z3_ast distinct = b.mk_true();
+                  for (size_t i = 0; i < leaves.size(); ++i) {
+                        for (size_t j = i + 1; j < leaves.size(); ++j) {
+                              Z3_ast lhs = z3_to_real_(b, leaves[i]);
+                              Z3_ast rhs = z3_to_real_(b, leaves[j]);
+                              Z3_ast term = Z3_mk_not(b.ctx,
+                                    Z3_mk_fpa_eq(b.ctx, lhs, rhs));
+                              b.real_unique_atoms.emplace(term,
+                                    make_pair(leaves[i], leaves[j]));
+                              Z3_ast both[2] = {distinct, term};
+                              distinct = Z3_mk_and(b.ctx, 2, both);
+                        }
+                  }
+                  return distinct;
+            }
             unsigned common = 0;
             for (size_t i = 0; i < leaves.size(); ++i)
                   if (b.sv_of(leaves[i]) > common) common = b.sv_of(leaves[i]);
@@ -5360,6 +5568,8 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
       if (op == "delem") {
 	    string hdr = par.read_token();
 	    unsigned pidx = 0, ewid = 32; bool esig = false;
+	    bool real_leaf = hdr.size() >= 2
+		  && hdr.compare(hdr.size() - 2, 2, ":r") == 0;
 	    if (hdr.find(":#") != string::npos) {
 		  unsigned leaf = 0;
 		  if (!parse_nested_pws_header_(hdr, pidx, leaf, ewid, esig)) {
@@ -5476,7 +5686,79 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  }
 	    } else {
 		  ok = eval_const_ir(par, idx64);
+		  if (!ok) {
+			const char*index_start = par.p;
+			bool overflow = false, negative = false;
+			bool state_value = false, has_refs = false;
+			ok = eval_runtime_integral_ir(par, b, idx64, overflow,
+				      &negative, &state_value, nullptr, &has_refs)
+			      && state_value && has_refs && !overflow;
+			if (!ok) par.p = index_start;
+		  }
 		  par.skip_ws(); par.expect(')');
+	    }
+	    if (real_leaf) {
+		  if (ewid != 64) {
+			b.state_errors.push_back(
+			      "invalid real dynamic array element width in constraint");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (b.collect_refs_only) return b.tag_real_constant(0.0);
+		  vvp_cobject*owner = b.object(pidx);
+		  const class_type*type = owner ? owner->get_defn() : nullptr;
+		  unsigned pid = owner ? b.local_index(pidx) : UINT_MAX;
+		  const string base = type && pid < type->property_count()
+			? type->property_base_type(pid) : string();
+		  if (!owner || !type || pid >= type->property_count()
+		      || !type->property_dimensions(pid).empty()
+		      || !z3_real_container_type_(base)) {
+			b.state_errors.push_back(
+			      "invalid real dynamic array or queue state property in constraint");
+			return b.tag_real_constant(0.0);
+		  }
+		  bool prop_active = rand_active_(b, b.prop_active, pidx);
+		  if (!ok) {
+			b.state_errors.push_back("real dynamic array constraint "
+			      "element index is not constant after expansion");
+			return b.tag_real_constant(0.0);
+		  }
+		  if (b.collect_refs)
+			b.collect_refs->insert(Z3Builder::VarRef(
+			      Z3Builder::VarRef::ELEM, pidx, (unsigned)idx64));
+		  if (prop_active && !b.dyn_sizes && b.graph
+		      && b.graph->size_active(pidx)) {
+			Z3_ast var = z3_real_elem_var_(b, pidx, (unsigned)idx64, true);
+			b.dynamic_elem_reads.push_back({var, b.constraint_guards});
+			return var;
+		  }
+		  vvp_object_t collection;
+		  owner->get_object(pid, collection, 0);
+		  vvp_darray*da = collection.peek<vvp_darray>();
+		  uint64_t count = da ? da->get_size() : 0;
+		  if (prop_active && b.dyn_sizes) {
+			auto found = b.dyn_sizes->find(make_pair(pidx, 0u));
+			if (found != b.dyn_sizes->end()) count = found->second;
+		  }
+		  if (idx64 > UINT_MAX || idx64 >= count || !da) {
+			ostringstream msg;
+			msg << "real dynamic array constraint element index "
+			    << idx64 << " is outside property " << pidx
+			    << " size " << count;
+			Z3_ast absent = Z3_mk_fresh_const(b.ctx, "absent",
+			      Z3_mk_bv_sort(b.ctx, 64));
+			b.mark_real(absent);
+			b.absent_elems.push_back({absent, msg.str(),
+			      b.constraint_guards});
+			return absent;
+		  }
+		  double value = 0.0;
+		  cobj_real_elem_get_(owner, pid, (unsigned)idx64, value);
+		  bool elem_active = prop_active
+			&& rand_elem_active_(b, b.prop_active, pidx,
+					     (unsigned)idx64);
+		  if (!elem_active)
+			return b.tag_real_constant(value);
+		  return z3_real_elem_var_(b, pidx, (unsigned)idx64, true);
 	    }
 	    /* Element identities are represented by an unsigned leaf index.  Do
 	     * not truncate a wider constant into a different live element.  Keep
@@ -6692,6 +6974,28 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			: Z3_mk_fpa_eq(b.ctx, lhs, rhs);
 		  record_real_bound_(b, real_bounds_parent, op, left, right,
 				     relation);
+		  if (op == "lt" || op == "le" || op == "gt" || op == "ge") {
+			unsigned left_idx = b.real_property(left);
+			unsigned right_idx = b.real_property(right);
+			if (left_idx != UINT_MAX && right_idx != UINT_MAX
+			    && left != right) {
+			      constraint_real_order_pair_t pair;
+			      if (op == "lt" || op == "le") {
+				pair.smaller = left;
+				pair.larger = right;
+				pair.smaller_idx = left_idx;
+				pair.larger_idx = right_idx;
+			      } else {
+				pair.smaller = right;
+				pair.larger = left;
+				pair.smaller_idx = right_idx;
+				pair.larger_idx = left_idx;
+			      }
+			      pair.atom = relation;
+			      pair.strict = op == "lt" || op == "gt";
+			      b.real_order_pairs.push_back(pair);
+			}
+		  }
 		  if (op != "ne") return relation;
 		  Z3_ast different = Z3_mk_not(b.ctx, relation);
 		  if (real_unique)
@@ -8406,6 +8710,7 @@ static string substitute_slots(const string& ir,
 		  unsigned slot = (unsigned)strtoul(q, const_cast<char**>(&q), 10);
 		  unsigned width = 32;
 		  bool is_signed = false;
+		  bool is_real = false;
 		  if (*q == ':') {
 			q++;
 			width = (unsigned)strtoul(q, const_cast<char**>(&q), 10);
@@ -8413,9 +8718,17 @@ static string substitute_slots(const string& ir,
 			if (q[0] == ':' && q[1] == 's') {
 			      is_signed = true;
 			      q += 2;
+			} else if (q[0] == ':' && q[1] == 'r') {
+			      is_real = true;
+			      width = 64;
+			      q += 2;
 			}
 		  }
-		  if (slot < slot_vals.size()) {
+		  if (is_real) {
+			uint64_t value = slot < slot_vals.size()
+			      ? slot_vals[slot] : 0;
+			result += "f:" + to_string(value);
+		  } else if (slot < slot_vals.size()) {
 			uint64_t value = slot_vals[slot];
 			if (width < 64)
 			      value &= (UINT64_C(1) << width) - 1;
@@ -9812,11 +10125,75 @@ static double z3_draw_real_interval_(double lower, double upper,
       return candidate;
 }
 
+static bool z3_sample_shortreal_candidate_(Z3_context ctx, Z3_solver solver,
+					  Z3_ast variable,
+					  const constraint_real_bounds_t&bounds,
+					  z3_rng_stream_t&rng, uint64_t&bits)
+{
+      const double fmax = (double)numeric_limits<float>::max();
+      double lower = bounds.has_lower ? bounds.lower : -fmax;
+      double upper = bounds.has_upper ? bounds.upper : fmax;
+      if (lower < -fmax) lower = -fmax;
+      if (upper > fmax) upper = fmax;
+      if (!isfinite(lower) || !isfinite(upper) || lower > upper)
+	    return false;
+      float first = (float)lower;
+      while ((double)first < lower
+	     || (bounds.has_lower && bounds.lower_open
+		 && (double)first <= lower)) {
+	    first = nextafterf(first, numeric_limits<float>::infinity());
+	    if (!isfinite(first)) return false;
+      }
+      float last = (float)upper;
+      while ((double)last > upper
+	     || (bounds.has_upper && bounds.upper_open
+		 && (double)last >= upper)) {
+	    last = nextafterf(last, -numeric_limits<float>::infinity());
+	    if (!isfinite(last)) return false;
+      }
+      if ((double)first > (double)last) return false;
+      if (Z3_solver_check(ctx, solver) != Z3_L_TRUE) return false;
+      auto feasible_pin = [&](double promoted) {
+	    uint64_t candidate_bits = z3_real_bits_(promoted);
+	    Z3_ast value = Z3_mk_unsigned_int64(
+		  ctx, candidate_bits, Z3_get_sort(ctx, variable));
+	    Z3_solver_push(ctx, solver);
+	    Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, variable, value));
+	    Z3_lbool feasible = Z3_solver_check(ctx, solver);
+	    Z3_solver_pop(ctx, solver, 1);
+	    if (feasible == Z3_L_TRUE) {
+		  bits = candidate_bits;
+		  return true;
+	    }
+	    return false;
+      };
+      if (first == last) return feasible_pin((double)first);
+	/* Weight each binary32 value by its adjacent-float midpoint cell
+	   clipped to the original interval. Sampling the numeric interval
+	   and rounding to binary32 gives those exact cell proportions. */
+      double clip_lo = max(lower, (double)first);
+      double clip_hi = min(upper, (double)last);
+      if (!isfinite(clip_lo) || !isfinite(clip_hi) || clip_lo > clip_hi)
+	    return false;
+      for (unsigned attempt = 0; attempt < 65536; ++attempt) {
+	    double candidate = z3_draw_real_interval_(clip_lo, clip_hi, rng);
+	    float rounded = (float)candidate;
+	    if (!isfinite(rounded) || rounded < first) rounded = first;
+	    if (rounded > last) rounded = last;
+	    if (feasible_pin((double)rounded)) return true;
+      }
+      return false;
+}
+
 static bool z3_sample_real_candidate_(Z3_context ctx, Z3_solver solver,
 				      Z3_ast variable,
 				      const constraint_real_bounds_t&bounds,
-				      z3_rng_stream_t&rng, uint64_t&bits)
+				      z3_rng_stream_t&rng, uint64_t&bits,
+				      bool shortreal = false)
 {
+      if (shortreal)
+	    return z3_sample_shortreal_candidate_(ctx, solver, variable,
+						  bounds, rng, bits);
       double lower = bounds.has_lower ? bounds.lower
 		    : -numeric_limits<double>::max();
       double upper = bounds.has_upper ? bounds.upper
@@ -10934,6 +11311,7 @@ static bool z3_fixed_real_domains_(Z3Builder&b, Z3_optimize opt,
 		  if (entry.second) components.emplace_back();
 		  components[entry.first->second].push_back(var);
 	    } else if (domains.count(var) && b.is_real_elem(var)
+		&& !domains.at(var).has_points
 		&& (!domains.at(var).bounds.has_lower || !domains.at(var).bounds.has_upper)) {
 		  return false;
 	    }
@@ -14515,6 +14893,312 @@ static Z3_lbool z3_sample_real_uniqueness_(Z3_context ctx,
       return Z3_L_TRUE;
 }
 
+
+struct z3_scaled_area_t {
+      double frac;
+      int exp;
+      bool zero;
+};
+
+static z3_scaled_area_t z3_scaled_area_product_(double a, double b)
+{
+      if (!(a > 0.0) || !(b > 0.0) || !isfinite(a) || !isfinite(b))
+	    return z3_scaled_area_t{0.0, 0, true};
+      int ea = 0, eb = 0;
+      double fa = frexp(a, &ea);
+      double fb = frexp(b, &eb);
+      double fm = fa * fb;
+      int em = ea + eb;
+      int norm = 0;
+      fm = frexp(fm, &norm);
+      return z3_scaled_area_t{fm, em + norm, false};
+}
+
+static z3_scaled_area_t z3_scaled_area_half_(z3_scaled_area_t area)
+{
+      if (!area.zero) area.exp -= 1;
+      return area;
+}
+
+static double z3_draw_unit_real_(z3_rng_stream_t&rng)
+{
+      uint64_t sample = ((uint64_t)rng.next() << 21)
+	    | (uint64_t)(rng.next() & 0x1fffff);
+      return (double)sample / 9007199254740992.0;
+}
+
+/* IEEE 1800-2023 18.5.9: joint numeric-area sampling for two direct scalar
+ * real properties with unary interval bounds and one direct order relation.
+ * The legal rectangle is split into the below-overlap rectangle, the
+ * above-overlap rectangle and the overlap triangle. Rectangle and triangle
+ * areas are kept as scaled mantissa/exponent pairs so extreme finite bounds
+ * do not overflow or underflow. */
+static bool z3_sample_real_order_pairs_(Z3_context ctx, Z3_solver base,
+      Z3_optimize opt, Z3Builder&b,
+      const vector<bool>*prop_active,
+      const std::function<z3_rng_stream_t&(unsigned)>&property_rng,
+      std::set<Z3_ast>&sampled_real_vars, const char*&error)
+{
+      if (b.real_order_pairs.empty()) return true;
+      if (!b.pending_soft.empty() || !b.dist_specs.empty()
+	  || !b.order_pairs.empty() || !b.real_unique_atoms.empty()
+	  || !b.dynamic_real_elems.empty())
+	    return true;
+
+      vector<const constraint_real_order_pair_t*> pairs;
+      for (const auto&pair : b.real_order_pairs) {
+	    if (!pair.smaller || !pair.larger || !pair.atom
+		|| pair.smaller_idx == UINT_MAX || pair.larger_idx == UINT_MAX)
+		  continue;
+	    pairs.push_back(&pair);
+      }
+      stable_sort(pairs.begin(), pairs.end(),
+	    [](const constraint_real_order_pair_t*a,
+	       const constraint_real_order_pair_t*b) {
+		  unsigned amin = min(a->smaller_idx, a->larger_idx);
+		  unsigned bmin = min(b->smaller_idx, b->larger_idx);
+		  if (amin != bmin) return amin < bmin;
+		  return max(a->smaller_idx, a->larger_idx)
+			< max(b->smaller_idx, b->larger_idx);
+	    });
+
+      vector<Z3_ast> clauses;
+      for (Z3_ast assertion : b.real_order_hard_assertions)
+	    z3_flatten_conjunction_(ctx, assertion, clauses);
+
+      for (const constraint_real_order_pair_t*pair : pairs) {
+	    Z3_ast x = pair->smaller;
+	    Z3_ast y = pair->larger;
+	    unsigned x_idx = pair->smaller_idx;
+	    unsigned y_idx = pair->larger_idx;
+	    if (sampled_real_vars.count(x) || sampled_real_vars.count(y))
+		  continue;
+	    const Z3Builder::PropVar*px = nullptr;
+	    const Z3Builder::PropVar*py = nullptr;
+	    for (const auto&pv : b.prop_vars) {
+		  if (pv.var == x && pv.is_real) px = &pv;
+		  if (pv.var == y && pv.is_real) py = &pv;
+	    }
+	    if (!px || !py) continue;
+	    if (!rand_scalar_active_(b, prop_active, x_idx)
+		|| !rand_scalar_active_(b, prop_active, y_idx))
+		  continue;
+	    const class_type*xtype = b.type(x_idx);
+	    const class_type*ytype = b.type(y_idx);
+	    if (!xtype || !ytype) continue;
+	    if (xtype->property_is_shortreal(b.local_index(x_idx))
+		|| ytype->property_is_shortreal(b.local_index(y_idx))
+		|| xtype->property_is_randc(b.local_index(x_idx))
+		|| ytype->property_is_randc(b.local_index(y_idx)))
+		  continue;
+	    if (b.real_inside_points.count(x) || b.real_inside_points.count(y)
+		|| b.real_product_bounds.count(x) || b.real_product_bounds.count(y))
+		  continue;
+	    unsigned pair_refs = 0;
+	    bool related_other_order = false;
+	    for (const auto&other : b.real_order_pairs) {
+		  if (other.smaller == x || other.smaller == y
+		      || other.larger == x || other.larger == y) {
+			++pair_refs;
+			if (other.atom != pair->atom) related_other_order = true;
+		  }
+	    }
+	    if (pair_refs != 1 || related_other_order) continue;
+
+	    constraint_real_bounds_t bx, by;
+	    bool valid = true;
+	    bool found_order = false;
+	    unsigned order_count = 0;
+	    for (Z3_ast clause : clauses) {
+		  if (Z3_get_ast_id(ctx, clause) == Z3_get_ast_id(ctx, pair->atom)) {
+			++order_count;
+			found_order = true;
+			continue;
+		  }
+		  auto atom = b.real_interval_atoms.find(clause);
+		  if (atom != b.real_interval_atoms.end()
+		      && (atom->second.var == x || atom->second.var == y)) {
+			double endpoint = 0.0;
+			if (!z3_finite_real_constant_(b, atom->second.endpoint,
+						      endpoint)) {
+			      valid = false;
+			      break;
+			}
+			constraint_real_bounds_t&bounds =
+			      atom->second.var == x ? bx : by;
+			restrict_real_interval_(bounds, atom->second.relation,
+						endpoint);
+			continue;
+		  }
+		  set<Z3_ast> constants;
+		  if (!z3_collect_constants_(ctx, clause, constants)) {
+			valid = false;
+			break;
+		  }
+		  if (constants.count(x) || constants.count(y)) {
+			valid = false;
+			break;
+		  }
+	    }
+	    if (!valid || !found_order || order_count != 1) continue;
+
+	    double xlo = bx.has_lower ? bx.lower : -numeric_limits<double>::max();
+	    double xhi = bx.has_upper ? bx.upper : numeric_limits<double>::max();
+	    double ylo = by.has_lower ? by.lower : -numeric_limits<double>::max();
+	    double yhi = by.has_upper ? by.upper : numeric_limits<double>::max();
+	    if (!bx.has_lower || !bx.has_upper || !by.has_upper
+		|| !isfinite(xlo) || !isfinite(xhi) || !isfinite(yhi))
+		  continue;
+	    if (bx.lower_open) xlo = nextafter(xlo, numeric_limits<double>::infinity());
+	    if (bx.upper_open) xhi = nextafter(xhi, -numeric_limits<double>::infinity());
+	    if (by.lower_open) ylo = nextafter(ylo, numeric_limits<double>::infinity());
+	    if (by.upper_open) yhi = nextafter(yhi, -numeric_limits<double>::infinity());
+	    if (!isfinite(xlo) || !isfinite(xhi) || !isfinite(ylo) || !isfinite(yhi)) {
+		  error = "no representable binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+
+	    if (pair->strict) {
+		  xhi = min(xhi, nextafter(yhi,
+			-numeric_limits<double>::infinity()));
+		  ylo = max(ylo, nextafter(xlo,
+			numeric_limits<double>::infinity()));
+	    } else {
+		  xhi = min(xhi, yhi);
+		  ylo = max(ylo, xlo);
+	    }
+	    if (!isfinite(xhi) || !isfinite(ylo) || xlo > xhi || ylo > yhi) {
+		  error = "no representable binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+
+	    z3_rng_stream_t&rng = property_rng(min(x_idx, y_idx));
+	    double xv = 0.0, yv = 0.0;
+	    bool sampled = false;
+	    for (unsigned attempt = 0; attempt < 128 && !sampled; ++attempt) {
+		  if (xlo == xhi || ylo == yhi) {
+			if (xlo == xhi && ylo == yhi) {
+			      xv = xlo;
+			      yv = ylo;
+			} else if (xlo == xhi) {
+			      double low = max(ylo, pair->strict
+				    ? nextafter(xlo, numeric_limits<double>::infinity())
+				    : xlo);
+			      if (low > yhi) break;
+			      xv = xlo;
+			      yv = z3_draw_real_interval_(low, yhi, rng);
+			} else {
+			      double high = min(xhi, pair->strict
+				    ? nextafter(ylo, -numeric_limits<double>::infinity())
+				    : ylo);
+			      if (xlo > high) break;
+			      xv = z3_draw_real_interval_(xlo, high, rng);
+			      yv = ylo;
+			}
+		  } else if (xhi <= ylo) {
+			xv = z3_draw_real_interval_(xlo, xhi, rng);
+			yv = z3_draw_real_interval_(ylo, yhi, rng);
+		  } else {
+			double left_w = max(0.0, ylo - xlo);
+			double left_h = max(0.0, yhi - ylo);
+			double right_w = max(0.0, xhi - xlo);
+			double right_h = max(0.0, yhi - xhi);
+			double span = max(0.0, xhi - ylo);
+			z3_scaled_area_t areas[3];
+			areas[0] = z3_scaled_area_product_(left_w, left_h);
+			areas[1] = z3_scaled_area_product_(right_w, right_h);
+			areas[2] = z3_scaled_area_half_(
+			      z3_scaled_area_product_(span, span));
+			int max_exp = 0;
+			bool any = false;
+			for (unsigned i = 0; i < 3; ++i) {
+			      if (areas[i].zero) continue;
+			      if (!any || areas[i].exp > max_exp) max_exp = areas[i].exp;
+			      any = true;
+			}
+			if (!any) break;
+			double weights[3] = {0.0, 0.0, 0.0};
+			double total = 0.0;
+			for (unsigned i = 0; i < 3; ++i) {
+			      if (!areas[i].zero)
+				    weights[i] = ldexp(areas[i].frac,
+						       areas[i].exp - max_exp);
+			      total += weights[i];
+			}
+			if (!(total > 0.0)) break;
+			double target = z3_draw_unit_real_(rng) * total;
+			unsigned piece = 2;
+			double cumulative = 0.0;
+			for (unsigned i = 0; i < 3; ++i) {
+			      cumulative += weights[i];
+			      if (target < cumulative) { piece = i; break; }
+			}
+			if (piece == 0) {
+			      xv = z3_draw_real_interval_(xlo, ylo, rng);
+			      yv = z3_draw_real_interval_(ylo, yhi, rng);
+			} else if (piece == 1) {
+			      xv = z3_draw_real_interval_(xlo, xhi, rng);
+			      yv = z3_draw_real_interval_(xhi, yhi, rng);
+			} else {
+			      double u = z3_draw_real_interval_(ylo, xhi, rng);
+			      double v = z3_draw_real_interval_(ylo, xhi, rng);
+			      xv = min(u, v);
+			      yv = max(u, v);
+			}
+		  }
+		  if (!isfinite(xv) || !isfinite(yv)) continue;
+		  xv = min(max(xv, xlo), xhi);
+		  yv = min(max(yv, ylo), yhi);
+		  bool ordered = pair->strict ? xv < yv : xv <= yv;
+		  if (!ordered) {
+			if (pair->strict) {
+			      double up = nextafter(xv, numeric_limits<double>::infinity());
+			      double down = nextafter(yv, -numeric_limits<double>::infinity());
+			      if (up <= yhi && up >= ylo) yv = up;
+			      else if (down >= xlo && down <= xhi) xv = down;
+			      else continue;
+			} else {
+			      if (xv >= ylo && xv <= yhi) yv = xv;
+			      else if (yv >= xlo && yv <= xhi) xv = yv;
+			      else continue;
+			}
+			ordered = pair->strict ? xv < yv : xv <= yv;
+			if (!ordered) continue;
+		  }
+		  uint64_t xbits = z3_real_bits_(xv);
+		  uint64_t ybits = z3_real_bits_(yv);
+		  Z3_ast xvalue = Z3_mk_unsigned_int64(
+			ctx, xbits, Z3_get_sort(ctx, x));
+		  Z3_ast yvalue = Z3_mk_unsigned_int64(
+			ctx, ybits, Z3_get_sort(ctx, y));
+		  Z3_ast xpin = Z3_mk_eq(ctx, x, xvalue);
+		  Z3_ast ypin = Z3_mk_eq(ctx, y, yvalue);
+		  Z3_solver_push(ctx, base);
+		  Z3_solver_assert(ctx, base, xpin);
+		  Z3_solver_assert(ctx, base, ypin);
+		  Z3_lbool feasible = Z3_solver_check(ctx, base);
+		  Z3_solver_pop(ctx, base, 1);
+		  if (feasible == Z3_L_UNDEF) {
+			error = "the solver returned UNKNOWN while sampling the finite real order interval";
+			return false;
+		  }
+		  if (feasible != Z3_L_TRUE) continue;
+		  Z3_optimize_assert(ctx, opt, xpin);
+		  Z3_optimize_assert(ctx, opt, ypin);
+		  Z3_solver_assert(ctx, base, xpin);
+		  Z3_solver_assert(ctx, base, ypin);
+		  sampled_real_vars.insert(x);
+		  sampled_real_vars.insert(y);
+		  sampled = true;
+	    }
+	    if (!sampled) {
+		  error = "no feasible binary64 pair satisfies the finite real order bounds";
+		  return false;
+	    }
+      }
+      return true;
+}
+
 static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			      z3_rng_stream_t& root_rng,
                       const vector<string>& extra_ir,
@@ -14530,7 +15214,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
                       bool row_pass = false,
                       vector<map<pair<unsigned,unsigned>,uint64_t> >*
 			    size_candidates_out = nullptr,
-                      bool size_candidates_only = false)
+                      bool size_candidates_only = false,
+                      bool hard_probe_only = false,
+                      uint64_t*completion_count_out = nullptr)
 {
       if (z3_solve_trace(defn)) {
 	    fprintf(stderr,
@@ -14660,6 +15346,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
             auto add = [&](const string&ir) {
                   if (ir.empty()) return;
                   Z3_ast assertion = parse_constraint_ir(ir, builder);
+                  builder.real_order_hard_assertions.push_back(assertion);
                   Z3_solver_assert(ctx, solver, assertion);
                   if (optimize) Z3_optimize_assert(ctx, opt, assertion);
             };
@@ -14737,14 +15424,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
             return true;
       };
       if (!parse_problem(base, true)) {
-            if (!builder.state_errors.empty())
+            if (!builder.state_errors.empty() && !hard_probe_only)
                   fprintf(stderr, "ERROR: constraint state read: %s.\n",
                           builder.state_errors.front().c_str());
             return fail_joint(nullptr);
       }
       if (!builder.state_errors.empty()) {
-            fprintf(stderr, "ERROR: constraint state read: %s.\n",
-                    builder.state_errors.front().c_str());
+            if (!hard_probe_only)
+                  fprintf(stderr, "ERROR: constraint state read: %s.\n",
+                          builder.state_errors.front().c_str());
             return fail_joint(nullptr);
       }
       bool active_real_property = any_of(builder.prop_vars.begin(),
@@ -14972,25 +15660,43 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	 * enumeration lazy: the first expanded solve is still the common path. */
       if (size_candidates_only) {
 	    if (size_candidates_out) size_candidates_out->clear();
-	    bool eligible = !builder.row_pass && builder.dyn_foreach.size() == 1
-		  && !builder.dyn_foreach.front().nested
-		  && !builder.dyn_foreach.front().rows
-		  && builder.size_vars.size() == 1
-		  && builder.dyn_foreach.front().pidx == builder.size_vars.front().idx
-		  && builder.dyn_foreach.front().leaf == builder.size_vars.front().leaf;
-	    if (eligible && size_candidates_out) {
+	    bool eligible = !builder.row_pass && !builder.dyn_foreach.empty();
+	    vector<pair<unsigned,unsigned> > ids_for_enum;
+	    vector<Z3_ast> size_vars_for_enum;
+	    for (const auto&loop : builder.dyn_foreach) {
+		  if (loop.nested || loop.rows) { eligible = false; break; }
+		  pair<unsigned,unsigned> id = make_pair(loop.pidx, loop.leaf);
+		  if (find(ids_for_enum.begin(), ids_for_enum.end(), id)
+		      != ids_for_enum.end()) continue;
+		  const Z3Builder::SizeVar*selected = nullptr;
+		  for (const auto&sv : builder.size_vars)
+			if (sv.idx == id.first && sv.leaf == id.second) {
+			      selected = &sv;
+			      break;
+			}
+		  if (!selected) { eligible = false; break; }
+		  ids_for_enum.push_back(id);
+		  size_vars_for_enum.push_back(selected->var);
+	    }
+	    const char*reason = nullptr;
+	    if (eligible && !size_vars_for_enum.empty() && size_candidates_out) {
 		  vector<vector<uint64_t> > values;
-		  const char*reason = nullptr;
+		  size_t cap = size_vars_for_enum.size() == 1
+			? (size_t)RANDOM_CONTAINER_SIZE_CAP + 1
+			: (size_t)ENUM_DOMAIN_CAP;
 		  Z3_lbool result = z3_enumerate_joint_(ctx, base,
-			vector<Z3_ast>(1, builder.size_vars.front().var),
-			(size_t)RANDOM_CONTAINER_SIZE_CAP + 1, values, reason);
+			size_vars_for_enum, cap, values, reason);
 		  if (result == Z3_L_TRUE) {
 			for (const vector<uint64_t>&tuple : values) {
 			      map<pair<unsigned,unsigned>,uint64_t> candidate;
-			      candidate[make_pair(builder.size_vars.front().idx,
-				    builder.size_vars.front().leaf)] = tuple.front();
+			      for (size_t i = 0; i < ids_for_enum.size(); ++i)
+				    candidate[ids_for_enum[i]] = tuple[i];
 			      size_candidates_out->push_back(candidate);
 			}
+		  } else if (result == Z3_L_UNDEF) {
+			fprintf(stderr, "ERROR: dynamic size candidate enumeration "
+			      "is indeterminate%s%s.\n", reason ? ": " : "",
+			      reason ? reason : "");
 		  }
 	    }
 	    bool have_candidates = size_candidates_out
@@ -15329,6 +16035,49 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
             }
       }
 
+      if (hard_probe_only) {
+            Z3_lbool feasible = Z3_solver_check(ctx, base);
+            if (feasible == Z3_L_TRUE && completion_count_out) {
+                  *completion_count_out = 0;
+                  vector<Z3_ast> semantic_vars;
+                  bool real_unsupported = active_real_property
+                        || !builder.real_elem_vars.empty();
+                  for (const auto&pv : builder.prop_vars)
+                        if (!pv.is_real
+                            && rand_scalar_active_(builder, prop_active, pv.idx))
+                              semantic_vars.push_back(pv.var);
+                  for (const auto&ev : builder.elem_vars)
+                        if (rand_elem_var_active_(builder, prop_active, ev))
+                              semantic_vars.push_back(ev.var);
+                  for (const auto&mv : builder.member_vars)
+                        if (rand_member_active_(builder, prop_active,
+                                               mv.outer, mv.member))
+                              semantic_vars.push_back(mv.var);
+                  for (const auto&av : builder.member_elem_vars)
+                        if (rand_member_elem_active_(builder, prop_active,
+                              av.outer, av.member, av.elem))
+                              semantic_vars.push_back(av.var);
+                  if (!real_unsupported) {
+                        if (semantic_vars.empty()) {
+                              *completion_count_out = 1;
+                        } else {
+                              vector<vector<Z3_ast> > stages(1, semantic_vars);
+                              uint64_t count = 0;
+                              if (z3_bdd_pin_stages_(ctx, base, opt, stages,
+                                    nullptr, &count) == Z3_L_TRUE
+                                  && count > 0)
+                                    *completion_count_out = count;
+                        }
+                  }
+            }
+            Z3_optimize_dec_ref(ctx, opt);
+            if (feasible == Z3_L_TRUE) return Z3PASS_SAT_CURRENT;
+            if (feasible == Z3_L_UNDEF)
+                  fprintf(stderr, "ERROR: expanded dynamic size candidate "
+                        "proof returned UNKNOWN.\n");
+            return Z3PASS_FAILED;
+      }
+
       // Apply queued explicit soft assertions. Dist preferences are retained
       // as structural groups and scheduled below at their solve-before rank.
       auto soft_dropped = [&](const Z3Builder::SoftAssert& sa) -> bool {
@@ -15341,14 +16090,20 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 
       map<pair<unsigned,unsigned>, uint64_t> real_elem_samples;
       set<Z3_ast> sampled_real_vars;
-      if (!builder.real_elem_vars.empty() || !builder.real_unique_atoms.empty()) {
+      const bool defer_real_to_element_pass = !dyn_sizes
+	    && (!builder.size_vars.empty() || !builder.dyn_foreach.empty());
+      if ((!builder.real_elem_vars.empty() || !builder.real_unique_atoms.empty())
+	  && !defer_real_to_element_pass) {
 	    map<Z3_ast, z3_real_axis_t> domains;
 	    vector<vector<Z3_ast> > components;
 	    bool staged = !builder.dyn_foreach.empty() || builder.row_pass
 		  || (graph && any_of(graph->objects.begin(), graph->objects.end(),
 			[](const vvp_z3_object_s&owner) { return owner.staged_selection; }));
+	    const bool dynamic_real_element_pass = dyn_sizes && !builder.row_pass
+		  && !builder.dynamic_real_elems.empty();
 	    if (!z3_fixed_real_domains_(builder, opt, domains, components)
-		|| (staged && (!builder.real_elem_vars.empty() || !components.empty())))
+		|| (!dynamic_real_element_pass && staged
+		    && (!builder.real_elem_vars.empty() || !components.empty())))
 		  return fail_joint(builder.real_unique_atoms.empty()
 			? "active fixed real-array leaves require independent hard finite intervals"
 			: "fixed real uniqueness is coupled to an unsupported constraint or sampling mode");
@@ -16643,7 +17398,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  if (!real_sampled && !product_sampled
 		      && (bounds == builder.real_bounds.end()
 		      || !z3_sample_real_candidate_(ctx, base, pv.var,
-			    bounds->second, property_rng(pv.idx), bits))) {
+			    bounds->second, property_rng(pv.idx), bits,
+			    builder.type(pv.idx)->property_is_shortreal(
+				  builder.local_index(pv.idx))))) {
 			    real_sampling_failed = true;
 			    real_sampling_error =
 				  "no feasible binary64 value satisfies the finite real interval";
@@ -18795,7 +19552,9 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 				  auto bounds = builder.real_bounds.find(var);
 				  if (bounds == builder.real_bounds.end()
 				      || !z3_sample_real_candidate_(ctx, base, var,
-					    bounds->second, property_rng(ref.idx), bits)) {
+					    bounds->second, property_rng(ref.idx), bits,
+					    builder.type(ref.idx)->property_is_shortreal(
+						  builder.local_index(ref.idx)))) {
 					Z3_optimize_dec_ref(ctx, stage_opt);
 					return fail_joint(
 					      "no feasible binary64 value satisfies the finite real solve-before interval");
@@ -18944,6 +19703,12 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	// scalar property in play and no array elements/sizes at all --
 	// the common shape (`rand bit[N:0] x; constraint { x inside {...}
 	// }`) that dominates the performance-sensitive cases.
+      if (!z3_sample_real_order_pairs_(ctx, base, opt, builder,
+				       prop_active, property_rng,
+				       sampled_real_vars, real_sampling_error)) {
+	    real_sampling_failed = true;
+	    return fail_joint(real_sampling_error);
+      }
       sample_scalars(false);
       if (randc_sampling_failed)
 	    return fail_joint(randc_sampling_error);
@@ -19304,6 +20069,15 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 
 	    random_container_desc_t desc =
 		  random_container_desc_(sv.container_type);
+	    const class_type*size_type = builder.type(sv.idx);
+	    unsigned size_local = builder.local_index(sv.idx);
+	    const string size_base = size_type
+		  && size_local < size_type->property_count()
+		  ? size_type->property_base_type(size_local) : string();
+	    bool real_container = z3_real_container_type_(size_base);
+	    bool shortreal_container = real_container
+		  && ((size_base.size() >= 2 && size_base[1] == 'f')
+		      || (size_type && size_type->property_is_shortreal(size_local)));
 	    vvp_object_t old_obj;
 	    get_leaf_object_(builder.object(sv.idx), builder.local_index(sv.idx),
 				  sv.leaf, old_obj);
@@ -19318,7 +20092,12 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  return rand_nested_elem_active_(builder, prop_active,
 						     sv.idx, sv.leaf, adr);
 	    };
-	    vvp_darray*da = desc.elem_type == "Do"
+	    vvp_darray*da = real_container
+		  ? (desc.is_queue
+		     ? static_cast<vvp_darray*>(new vvp_queue_real(shortreal_container))
+		     : static_cast<vvp_darray*>(new vvp_darray_real(
+			   (size_t)new_size, shortreal_container)))
+		  : desc.elem_type == "Do"
 		  ? (desc.is_queue
 		     ? static_cast<vvp_darray*>(new vvp_queue_object)
 		     : static_cast<vvp_darray*>(new vvp_darray_object((size_t)new_size)))
@@ -19330,7 +20109,37 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	    // elements are re-solved under the same domain below.
 	    const vector<vvp_vector4_t>&enum_domain =
 		  builder.type(sv.idx)->property_enum_values(builder.local_index(sv.idx));
-	    if (desc.is_queue) {
+	    if (real_container) {
+		  auto random_real = [&]() -> double {
+			z3_rng_stream_t&rng = property_rng(sv.idx);
+			if (shortreal_container)
+			      return (double)((int32_t)rng.next()) * 0.25;
+			uint64_t raw = ((uint64_t)rng.next() << 32) | rng.next();
+			uint64_t bits = (raw & UINT64_C(0x8000000000000000))
+			      | ((uint64_t)((raw >> 52) % 2046 + 1) << 52)
+			      | (raw & UINT64_C(0x000fffffffffffff));
+			double value = 0.0;
+			memcpy(&value, &bits, sizeof value);
+			return value;
+		  };
+		  for (uint64_t adr = 0 ; adr < new_size ; adr += 1) {
+			double nv = 0.0;
+			bool active = element_active((unsigned)adr);
+			if (old_array && adr < old_array->get_size() && !active)
+			      old_array->get_word((unsigned)adr, nv);
+			else
+			      nv = random_real();
+			if (desc.is_queue) {
+			      vvp_queue_real*queue = dynamic_cast<vvp_queue_real*>(da);
+			      if (queue)
+				    queue->set_word_max((unsigned)adr, nv,
+						       desc.max_size);
+			} else if (vvp_darray_real*array =
+				     dynamic_cast<vvp_darray_real*>(da)) {
+			      array->set_word((unsigned)adr, nv);
+			}
+		  }
+	    } else if (desc.is_queue) {
 		  vvp_queue*queue = dynamic_cast<vvp_queue*>(da);
 		  const uint64_t queue_max = desc.max_size;
 		  if (desc.elem_type == "Do") {
@@ -19575,8 +20384,26 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
       for (const auto&sample : real_elem_samples) {
 	    unsigned idx = sample.first.first;
 	    unsigned leaf = sample.first.second;
-	    builder.object(idx)->set_real(builder.local_index(idx),
-		  z3_bits_real_(sample.second), leaf);
+	    vvp_cobject*owner = builder.object(idx);
+	    const class_type*type = owner ? owner->get_defn() : nullptr;
+	    unsigned local = owner ? builder.local_index(idx) : UINT_MAX;
+	    const string base = type && local < type->property_count()
+		  ? type->property_base_type(local) : string();
+	    double real_value = z3_bits_real_(sample.second);
+	    if (owner && type && local < type->property_count()
+		&& z3_real_container_type_(base)) {
+		  vvp_object_t collection;
+		  owner->get_object(local, collection, 0);
+		  if (vvp_queue_real*queue = collection.peek<vvp_queue_real>()) {
+			if (leaf < queue->get_size())
+			      queue->set_word(leaf, real_value);
+		  } else if (vvp_darray_real*array = collection.peek<vvp_darray_real>()) {
+			if (leaf < array->get_size())
+			      array->set_word(leaf, real_value);
+		  }
+	    } else {
+		  builder.object(idx)->set_real(local, real_value, leaf);
+	    }
       }
       Z3_model_dec_ref(ctx, model);
 
@@ -19595,6 +20422,35 @@ static bool z3_has_compact_wide_randc_(const class_type*defn)
 		  && defn->property_vec4_width(pid) <= 32)
 		  return true;
       return false;
+}
+
+static bool z3_pick_weighted_size_candidate_(
+      vector<map<pair<unsigned,unsigned>,uint64_t> >&candidates,
+      vector<uint64_t>&weights, z3_rng_stream_t&rng,
+      map<pair<unsigned,unsigned>,uint64_t>&selected)
+{
+      if (candidates.empty()) return false;
+      uint64_t total = 0;
+      bool overflow = false;
+      for (uint64_t weight : weights) {
+            if (weight > UINT64_MAX - total) overflow = true;
+            else total += weight;
+      }
+      size_t index = 0;
+      if (!overflow && total > 0) {
+            uint64_t pick = rng.uniform_u64(total);
+            uint64_t sum = 0;
+            for (size_t i = 0; i < weights.size(); ++i) {
+                  sum += weights[i];
+                  if (pick < sum) { index = i; break; }
+            }
+      } else {
+            index = rng.uniform_index(candidates.size());
+      }
+      selected = candidates[index];
+      candidates.erase(candidates.begin() + index);
+      weights.erase(weights.begin() + index);
+      return true;
 }
 
 bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
@@ -19706,12 +20562,11 @@ bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
 			      &sizes, nullptr, prop_active,
 			      include_class_constraints, nullptr, nullptr, object_vals);
       if (r2 != Z3PASS_FAILED) return true;
-	// A failed expanded foreach may only reflect the initially chosen size.
-	// For the single-array case, enumerate the size-only feasible set once
-	// and try each remaining size. A fixed infeasible size therefore costs
-	// one expanded solve rather than a scan of the allocation limit.
-      if (dyn.size() != 1 || dyn.front().nested || dyn.front().rows)
-	    return false;
+	// A failed expanded solve may reflect the initially chosen size tuple.
+	// Enumerate size-only tuples once, prove each expanded tuple with a
+	// noncommitting hard probe, and retry in weighted random order.
+      for (const auto&loop : dyn)
+	    if (loop.nested || loop.rows) return false;
       vector<map<pair<unsigned,unsigned>,uint64_t> > candidates;
       rng.rewind();
       int candidate_status = z3_solve_pass_(defn, cobj, rng, extra_ir,
@@ -19719,8 +20574,25 @@ bool vvp_z3_randomize(const class_type* defn, vvp_cobject* cobj,
 	    include_class_constraints, nullptr, nullptr, object_vals, false,
 	    &candidates, true);
       if (candidate_status == Z3PASS_FAILED) return false;
+      vector<map<pair<unsigned,unsigned>,uint64_t> > feasible;
+      vector<uint64_t> weights;
       for (const auto&candidate : candidates) {
 	    if (candidate == sizes) continue;
+	    uint64_t count = 0;
+	    int probe = z3_solve_pass_(defn, cobj, rng, extra_ir, slot_vals,
+		  class_slots, &candidate, nullptr, prop_active,
+		  include_class_constraints, nullptr, nullptr, object_vals,
+		  false, nullptr, false, true, &count);
+	    if (probe != Z3PASS_FAILED) {
+		  feasible.push_back(candidate);
+		  weights.push_back(count ? count : 1);
+	    }
+      }
+      while (!feasible.empty()) {
+	    map<pair<unsigned,unsigned>,uint64_t> candidate;
+	    rng.rewind();
+	    if (!z3_pick_weighted_size_candidate_(feasible, weights, rng,
+						  candidate)) break;
 	    rng.rewind();
 	    int retry = z3_solve_pass_(defn, cobj, rng, extra_ir, slot_vals,
 		  class_slots, &candidate, nullptr, prop_active,
@@ -20851,9 +21723,9 @@ bool vvp_z3_randomize_graph(const vector<vvp_z3_object_s>&objects)
             root_rng, no_extra, no_slots, no_class_slots, &sizes, nullptr, root.selection(),
             true, &graph, &streams);
       if (final_result != Z3PASS_FAILED) return true;
-      if (objects.size() != 1 || dyn.size() != 1
-          || dyn.front().nested || dyn.front().rows)
-            return false;
+      if (objects.size() != 1) return false;
+      for (const auto&loop : dyn)
+            if (loop.nested || loop.rows) return false;
       vector<map<pair<unsigned,unsigned>,uint64_t> > candidates;
       root_rng.rewind();
       for (auto&stream : streams) stream.second->rewind();
@@ -20862,8 +21734,28 @@ bool vvp_z3_randomize_graph(const vector<vvp_z3_object_s>&objects)
             nullptr, nullptr, root.selection(), true, &graph, &streams,
             nullptr, false, &candidates, true);
       if (candidate_status == Z3PASS_FAILED) return false;
+      vector<map<pair<unsigned,unsigned>,uint64_t> > feasible;
+      vector<uint64_t> weights;
       for (const auto&candidate : candidates) {
             if (candidate == sizes) continue;
+            uint64_t count = 0;
+            root_rng.rewind();
+            for (auto&stream : streams) stream.second->rewind();
+            int probe = z3_solve_pass_(root.object->get_defn(),
+                  root.object, root_rng, no_extra, no_slots, no_class_slots,
+                  &candidate, nullptr, root.selection(), true, &graph,
+                  &streams, nullptr, false, nullptr, false, true, &count);
+            if (probe != Z3PASS_FAILED) {
+                  feasible.push_back(candidate);
+                  weights.push_back(count ? count : 1);
+            }
+      }
+      while (!feasible.empty()) {
+            map<pair<unsigned,unsigned>,uint64_t> candidate;
+            root_rng.rewind();
+            for (auto&stream : streams) stream.second->rewind();
+            if (!z3_pick_weighted_size_candidate_(feasible, weights,
+                  root_rng, candidate)) break;
             root_rng.rewind();
             for (auto&stream : streams) stream.second->rewind();
             int retry = z3_solve_pass_(root.object->get_defn(),
@@ -21015,7 +21907,57 @@ bool vvp_z3_randomize_scope(const string&ir,
 	    }
       }
 
+	/* Real destinations are sampled over their admitted finite numeric
+	 * interval from the caller's logical-process RNG (seeded into the
+	 * target bits by vthread). Pin the sampled binary64 value in both the
+	 * hard solver and the optimizer so result writeback can stage it. */
+      bool have_scope_real = false;
+      for (auto&pv : builder.prop_vars)
+	if (pv.is_real) have_scope_real = true;
+      if (have_scope_real) {
+	Z3_solver real_base = Z3_mk_simple_solver(ctx);
+	Z3_solver_inc_ref(ctx, real_base);
+	Z3_solver_assert(ctx, real_base, assertion);
+	if (any_state_error)
+	      Z3_solver_assert(ctx, real_base, Z3_mk_not(ctx, any_state_error));
+	bool real_failed = false;
+	for (auto&pv : builder.prop_vars) {
+	      if (!pv.is_real) continue;
+	      auto bounds = builder.real_bounds.find(pv.var);
+	      if (bounds == builder.real_bounds.end()
+		  || !bounds->second.has_lower
+		  || !bounds->second.has_upper) {
+		    real_failed = true;
+		    break;
+	      }
+	      uint64_t seed = UINT64_C(0xcbf29ce484222325) ^ (uint64_t)pv.idx;
+	      if (pv.idx < targets.size())
+		    for (char ch : targets[pv.idx])
+			  seed = (seed ^ (unsigned char)ch)
+				* UINT64_C(0x100000001b3);
+	      z3_rng_stream_t real_rng(seed);
+	      uint64_t bits = 0;
+	      if (!z3_sample_real_candidate_(ctx, real_base, pv.var,
+					    bounds->second, real_rng, bits)) {
+		    real_failed = true;
+		    break;
+	      }
+	      Z3_ast value = Z3_mk_unsigned_int64(
+		    ctx, bits, Z3_get_sort(ctx, pv.var));
+	      Z3_ast pin = Z3_mk_eq(ctx, pv.var, value);
+	      Z3_optimize_assert(ctx, opt, pin);
+	      Z3_solver_assert(ctx, real_base, pin);
+	}
+	Z3_solver_dec_ref(ctx, real_base);
+	if (real_failed) {
+	      Z3_optimize_dec_ref(ctx, opt);
+	      Z3_del_context(ctx);
+	      return false;
+	}
+      }
+
       for (auto&pv : builder.prop_vars) {
+	    if (pv.is_real) continue;
 	    string target = pv.idx < targets.size() ? targets[pv.idx] : "0";
 	    if (target.empty()) target = "0";
 	    if (target.size() < pv.width)

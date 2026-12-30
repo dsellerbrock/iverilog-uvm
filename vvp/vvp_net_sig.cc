@@ -1365,6 +1365,23 @@ static vvp_cobject* ref_prop_receiver_(const ref_aa_slot*slot)
       return slot->obj.peek<vvp_cobject>();
 }
 
+/* A bound fixed property slot is valid only when its canonical word is
+   within the property's declared storage. Whole-property binds use word 0;
+   an undefined or out-of-range selector is held as -1 and must not alias
+   slot zero or reach the property storage assertions. */
+static vvp_cobject* ref_prop_slot_receiver_(const ref_aa_slot*slot)
+{
+      vvp_cobject*c = ref_prop_receiver_(slot);
+      if (!c || slot->index < 0)
+            return 0;
+      const class_type*defn = c->get_defn();
+      if (!defn || slot->prop_id >= defn->property_count()
+          || (uint64_t)slot->index
+                 >= defn->property_array_size(slot->prop_id))
+            return 0;
+      return c;
+}
+
   /* A write through the ref changed a member of the struct variable:
      deliver that variable's (same) object through its net so ordinary
      waiters on the variable see the mutation, as a direct member store
@@ -1484,7 +1501,7 @@ static bool ref_inside_write_vec4_(ref_aa_slot*slot,
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->set_vec4(slot->prop_id, bit, (size_t)slot->index);
             ref_prop_notify_root_(slot);
             return true;
@@ -1508,7 +1525,7 @@ static bool ref_inside_write_real_(ref_aa_slot*slot, double bit,
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->set_real(slot->prop_id, bit, (size_t)slot->index);
             ref_prop_notify_root_(slot);
             return true;
@@ -1533,7 +1550,7 @@ static bool ref_inside_write_string_(ref_aa_slot*slot,
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->set_string(slot->prop_id, bit, (size_t)slot->index);
             ref_prop_notify_root_(slot);
             return true;
@@ -1558,7 +1575,7 @@ static bool ref_inside_write_object_(ref_aa_slot*slot,
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->set_object(slot->prop_id, bit, (size_t)slot->index);
             ref_prop_notify_root_(slot);
             return true;
@@ -1582,7 +1599,7 @@ static bool ref_inside_read_vec4_(const ref_aa_slot*slot, unsigned wid,
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->get_vec4(slot->prop_id, val, (size_t)slot->index);
             else
                   val = vvp_vector4_t(wid, BIT4_X);
@@ -1608,7 +1625,7 @@ static bool ref_inside_read_real_(const ref_aa_slot*slot, double&val)
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   val = c->get_real(slot->prop_id, (size_t)slot->index);
             else
                   val = 0.0;
@@ -1634,7 +1651,7 @@ static bool ref_inside_read_string_(const ref_aa_slot*slot, std::string&val)
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   val = c->get_string(slot->prop_id, (size_t)slot->index);
             else
                   val = "";
@@ -1660,7 +1677,7 @@ static bool ref_inside_read_object_(const ref_aa_slot*slot, vvp_object_t&val)
 {
       switch (slot->kind) {
           case ref_aa_slot::REF_PROP:
-            if (vvp_cobject*c = ref_prop_receiver_(slot))
+            if (vvp_cobject*c = ref_prop_slot_receiver_(slot))
                   c->get_object(slot->prop_id, val, (size_t)slot->index);
             else
                   val = vvp_object_t();

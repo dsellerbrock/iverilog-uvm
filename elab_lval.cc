@@ -173,6 +173,114 @@ static NetExpr* elab_lval_container_index_(Design*des, NetScope*scope,
       return elab_assoc_index(des, scope, index.msb, sig->queue_type());
 }
 
+static const netdarray_t* positional_array_type_(ivl_type_t type)
+{
+      const netqueue_t*queue = dynamic_cast<const netqueue_t*>(type);
+      return queue && queue->assoc_compat()
+	    ? nullptr : dynamic_cast<const netdarray_t*>(type);
+}
+
+static bool positional_ref_indices_(ivl_type_t type,
+				    const list<index_component_t>&indices,
+				    bool permit_packed_suffix = false)
+{
+      if (indices.empty() || !positional_array_type_(type))
+	    return false;
+      for (const auto&index : indices) {
+	    const netdarray_t*array = positional_array_type_(type);
+	    if (!array)
+		  return permit_packed_suffix && type && type->packed();
+	    if (index.sel != index_component_t::SEL_BIT
+		&& (index.sel != index_component_t::SEL_BIT_LAST
+		    || !dynamic_cast<const netqueue_t*>(type)))
+		  return false;
+	    type = array->element_type();
+      }
+      return true;
+}
+
+/* The parser implements a computed '$' as a size() call. Only calls bound
+ * to this selector use the captured receiver. A '$' in an inner select
+ * of the index expression still belongs to that inner select. */
+struct positional_ref_index_context_ {
+      static positional_ref_index_context_*current;
+      explicit positional_ref_index_context_(const PExpr*expr)
+      : selector(expr), previous(current) { current = this; }
+      ~positional_ref_index_context_() { current = previous; }
+
+      const PExpr*selector;
+      positional_ref_index_context_*previous;
+      bool uses_size = false;
+};
+
+positional_ref_index_context_*positional_ref_index_context_::current = nullptr;
+
+bool PECallFunction::use_positional_ref_queue_receiver_() const
+{
+      auto*context = positional_ref_index_context_::current;
+      if (!queue_last_selector_ || !context
+	  || context->selector != queue_last_selector_)
+	    return false;
+      context->uses_size = true;
+      return true;
+}
+
+/* Keep each unpacked selector on its own typed l-value node, as for
+ * nested member l-values. A task ref can address whole unpacked elements. */
+static NetAssign_* elaborate_positional_ref_words_(Design*des, NetScope*scope,
+		  const LineInfo&loc, NetAssign_*lv,
+		  const list<index_component_t>&indices)
+{
+      ivl_type_t type = lv->net_type();
+      for (const auto&index : indices) {
+	    const netdarray_t*array = positional_array_type_(type);
+	    if (!array) {
+		  cerr << loc.get_fileline() << ": error: A ref actual cannot "
+		       << "select a packed part of an unpacked element "
+		       << "(IEEE 1800-2017/2023 13.5.2)." << endl;
+		  des->errors += 1;
+		  delete lv;
+		  return nullptr;
+	    }
+	    NetExpr*word;
+	    if (index.sel == index_component_t::SEL_BIT_LAST) {
+		  // The target gets the last index from the selected receiver.
+		  word = new NetESFunc("$ivl_ref_queue_last", &netvector_t::atom2u32, 0);
+		  word->set_line(loc);
+	    } else {
+		  positional_ref_index_context_ context(
+			dynamic_cast<const netqueue_t*>(type) ? index.msb : nullptr);
+		  word = elab_and_eval(des, scope, index.msb, -1);
+		  if (word && context.uses_size) {
+			NetESFunc*selector = new NetESFunc("$ivl_ref_queue_index",
+			      word->expr_type(), word->expr_width(), 1, false);
+			selector->cast_signed(word->has_sign());
+			selector->set_line(loc);
+			selector->parm(0, word);
+			word = selector;
+		  }
+	    }
+	    if (!word) {
+		  delete lv;
+		  return nullptr;
+	    }
+	    if (word->expr_type() != IVL_VT_LOGIC
+		&& word->expr_type() != IVL_VT_BOOL) {
+		  cerr << word->get_fileline()
+		       << ": error: A positional array index must be integral." << endl;
+		  des->errors += 1;
+		  delete word;
+		  delete lv;
+		  return nullptr;
+	    }
+	    if (lv->word())
+		  lv = new NetAssign_(lv);
+	    lv->set_word(word);
+	    type = array->element_type();
+      }
+      return lv;
+}
+
 static string stream_int128_text_(__int128 value)
 {
       if (value == 0) return "0";
@@ -872,6 +980,94 @@ static scoped_lvalue_retarget_result_t retarget_scoped_static_lvalue_(
 }
 
 
+/* Apply a packed select on a concatenated modport-expression l-value by
+ * keeping only the selected leaves and narrowing partial leaves. */
+static NetAssign_*slice_concat_lval_(Design*des, NetScope*scope,
+				     const LineInfo*loc, NetAssign_*lv,
+				     const name_component_t&port_name)
+{
+      if (!lv || port_name.index.empty())
+	    return lv;
+      if (port_name.index.size() != 1) {
+	    cerr << loc->get_fileline() << ": sorry: multiple packed selects "
+		 << "on a modport concatenation are not supported as an l-value."
+		 << endl;
+	    des->errors += 1;
+	    delete lv;
+	    return nullptr;
+      }
+      long off = 0;
+      unsigned long wid = 0;
+      if (!calculate_part(loc, des, scope, port_name.index.back(), off, wid)) {
+	    delete lv;
+	    return nullptr;
+      }
+      unsigned long total = count_lval_width(lv);
+      if (off < 0 || wid == 0 || (unsigned long)off > total
+	  || wid > total - (unsigned long)off) {
+	    cerr << loc->get_fileline() << ": error: part-select of modport "
+		 << "concatenation is out of range." << endl;
+	    des->errors += 1;
+	    delete lv;
+	    return nullptr;
+      }
+
+      unsigned long sel_lo = (unsigned long)off;
+      unsigned long sel_hi = sel_lo + wid;
+      NetAssign_*head = nullptr;
+      NetAssign_*tail = nullptr;
+      unsigned long pos = 0;
+      NetAssign_*cur = lv;
+      while (cur) {
+	NetAssign_*next = cur->more;
+	cur->more = nullptr;
+	unsigned long lw = cur->lwidth();
+	unsigned long leaf_lo = pos;
+	unsigned long leaf_hi = pos + lw;
+	unsigned long ov_lo = std::max(leaf_lo, sel_lo);
+	unsigned long ov_hi = std::min(leaf_hi, sel_hi);
+	if (ov_lo < ov_hi) {
+	  unsigned long local_off = ov_lo - leaf_lo;
+	  unsigned long local_wid = ov_hi - ov_lo;
+	  if (local_off != 0 || local_wid != lw) {
+	    long base_off = 0;
+	    if (const NetExpr*old_base = cur->get_base()) {
+	      const NetEConst*old_const = dynamic_cast<const NetEConst*>(old_base);
+	      if (!old_const) {
+		cerr << loc->get_fileline() << ": sorry: a part-select on a "
+		     << "selected modport concatenation operand is not supported "
+		     << "as an l-value." << endl;
+		des->errors += 1;
+		delete cur;
+		delete next;
+		delete head;
+		return nullptr;
+	      }
+	      base_off = old_const->value().as_long();
+	    }
+	    ivl_type_t old_type = cur->lval_type();
+	    ivl_variable_type_t base_type = old_type
+		  ? old_type->base_type() : IVL_VT_LOGIC;
+	    if (base_type != IVL_VT_BOOL && base_type != IVL_VT_LOGIC)
+		  base_type = IVL_VT_LOGIC;
+	    NetExpr*base = new NetEConst(verinum(
+		  (uint64_t)(base_off + (long)local_off), 64u));
+	    base->set_line(*loc);
+	    cur->set_part(base, new netvector_t(base_type,
+						(long)local_wid - 1, 0));
+	  }
+	  if (tail) tail->more = cur;
+	  else head = cur;
+	  tail = cur;
+	} else {
+	  delete cur;
+	}
+	pos += lw;
+	cur = next;
+      }
+      return head;
+}
+
 /*
  * Handle the ident as an l-value. This includes bit and part selects
  * of that ident.
@@ -883,14 +1079,30 @@ NetAssign_* PEIdent::elaborate_lval(Design*des,
 				    bool is_init,
 				    bool read_only_ref) const
 {
-      return elaborate_lval(des, scope, is_cassign, is_force, is_init,
-			    read_only_ref, nullptr);
+      return elaborate_lval_(des, scope, is_cassign, is_force, is_init,
+			     read_only_ref, nullptr, false);
 }
 
 NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 				    bool is_cassign, bool is_force, bool is_init,
 				    bool read_only_ref,
 				    bool*runtime_indexed_slice) const
+{
+      return elaborate_lval_(des, scope, is_cassign, is_force, is_init,
+			     read_only_ref, runtime_indexed_slice, false);
+}
+
+NetAssign_* PEIdent::elaborate_task_ref_lval(Design*des, NetScope*scope,
+					    bool read_only_ref) const
+{
+      return elaborate_lval_(des, scope, false, false, false, read_only_ref,
+			     nullptr, true);
+}
+
+NetAssign_* PEIdent::elaborate_lval_(Design*des, NetScope*scope,
+				     bool is_cassign, bool is_force, bool is_init,
+				     bool read_only_ref, bool*runtime_indexed_slice,
+				     bool task_ref) const
 {
 	  if (const pform_name_t*root = modport_expression_context()) {
 	    if (!modport_expression_access() && !path_.package
@@ -901,10 +1113,10 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 		  PEIdent mapped_ident(mapped_path, modport_expression_context_lexical_pos());
 		  mapped_ident.set_line(*this);
 		  mapped_ident.set_modport_expression_access();
-		  return mapped_ident.elaborate_lval(des, scope, is_cassign,
+		  return mapped_ident.elaborate_lval_(des, scope, is_cassign,
 						      is_force, is_init,
-						      read_only_ref,
-						      runtime_indexed_slice);
+						      read_only_ref, runtime_indexed_slice,
+						      task_ref);
 	    }
 	  }
 
@@ -1002,9 +1214,10 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 			  PEIdent mapped_ident(mapped_path, lexical_pos_);
 			  mapped_ident.set_line(*this);
 			  mapped_ident.set_modport_expression_access();
-			  return mapped_ident.elaborate_lval(des, scope, is_cassign,
+			  return mapped_ident.elaborate_lval_(des, scope, is_cassign,
 						      is_force, is_init,
-						      read_only_ref);
+						      read_only_ref, runtime_indexed_slice,
+						      task_ref);
 			}
 			pform_name_t receiver;
 			const size_t prefix = path_.name.size() - sr.path_tail.size();
@@ -1013,10 +1226,13 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 			     ++head)
 			  receiver.push_back(*head);
 			push_modport_expression_context(receiver, lexical_pos_);
-			NetAssign_*expression_lval = port->second.second->elaborate_lval(
+					  NetAssign_*expression_lval = port->second.second->elaborate_lval(
 			      des, scope, is_cassign, is_force, is_init, read_only_ref);
-			pop_modport_expression_context();
-			return expression_lval;
+		  pop_modport_expression_context();
+		  if (expression_lval && !port_name.index.empty())
+			expression_lval = slice_concat_lval_(des, scope, this,
+							     expression_lval, port_name);
+		  return expression_lval;
 	      }
 	    }
 	  }
@@ -1125,16 +1341,18 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 		  PEIdent mapped_ident(path_.package, rewritten_path, lexical_pos_);
 		  mapped_ident.set_line(*this);
 		  mapped_ident.set_clocking_access(mapped_access);
-		  return mapped_ident.elaborate_lval(des, scope, is_cassign,
+		  return mapped_ident.elaborate_lval_(des, scope, is_cassign,
 						      is_force, is_init,
-						      read_only_ref);
+						      read_only_ref, runtime_indexed_slice,
+						      task_ref);
 	    }
 	    PEIdent mapped_ident(rewritten_path, lexical_pos_);
 	    mapped_ident.set_line(*this);
 	    mapped_ident.set_clocking_access(mapped_access);
-	    return mapped_ident.elaborate_lval(des, scope, is_cassign,
+	    return mapped_ident.elaborate_lval_(des, scope, is_cassign,
 						is_force, is_init,
-						read_only_ref);
+						read_only_ref, runtime_indexed_slice,
+						task_ref);
       }
 
 	/* The l-value must be a variable. If not, then give up and
@@ -1274,12 +1492,14 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
 	    && (member_path.empty() || unpacked_member);
       if (addressable_const_ref && !sr.path_head.empty()) {
 	const auto&indices = sr.path_head.back().index;
-	unsigned unpacked_dims = unpacked_select_ranks_(reg);
-	if (indices.size() > unpacked_dims)
-	  addressable_const_ref = false;
-	for (const index_component_t&index : indices)
-	  if (index.sel != index_component_t::SEL_BIT)
+	if (!(task_ref && positional_ref_indices_(reg->net_type(), indices))) {
+	  unsigned unpacked_dims = unpacked_select_ranks_(reg);
+	  if (indices.size() > unpacked_dims)
 	    addressable_const_ref = false;
+	  for (const index_component_t&index : indices)
+	    if (index.sel != index_component_t::SEL_BIT)
+	      addressable_const_ref = false;
+	}
       }
 	if (read_only_ref && !addressable_const_ref
 	    && !class_member_write) {
@@ -1334,7 +1554,7 @@ NetAssign_* PEIdent::elaborate_lval(Design*des, NetScope*scope,
       NetAssign_*res = elaborate_lval_var_(des, scope, is_force, is_cassign,
 					 reg, sr.type, member_path,
 					 sr.path_head.back().index, is_init,
-					 read_only_ref, runtime_indexed_slice);
+					 read_only_ref, runtime_indexed_slice, task_ref);
       if (is_force && res)
 	    res->mark_force_lval();
       return res;
@@ -1346,7 +1566,7 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 					const pform_name_t tail_path,
 					const list<index_component_t>&base_index,
 					bool is_init, bool read_only_ref,
-					bool*runtime_indexed_slice) const
+					bool*runtime_indexed_slice, bool task_ref) const
 {
 	// We are processing the tail of a string of names. For
 	// example, the Verilog may be "a.b.c", so we are processing
@@ -1471,6 +1691,28 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 	    && (use_sel == index_component_t::SEL_PART
 		|| use_sel == index_component_t::SEL_IDX_UP
 		|| use_sel == index_component_t::SEL_IDX_DO);
+      if (gn_system_verilog() && runtime_indexed_slice && tail_path.empty()
+	  && reg->unpacked_dimensions() > 1) {
+	    NetAssign_*lv = nullptr;
+	    int rc = elaborate_multidim_uarray_slice_lval(
+		  des, scope, *this, reg, name_tail.index, lv);
+	    if (rc < 0) return nullptr;
+	    if (rc > 0) {
+		  if (reg->type() == NetNet::UNRESOLVED_WIRE) {
+			ivl_assert(*this, reg->coerced_to_uwire());
+			for (unsigned word = 0; word < reg->unpacked_count(); ++word) {
+			      if (reg->test_part_driven(reg->vector_width()-1, 0, word)) {
+				    report_mixed_assignment_conflict_("array slice");
+				    des->errors += 1;
+				    delete lv;
+				    return nullptr;
+			      }
+			}
+		  }
+		  *runtime_indexed_slice = true;
+		  return lv;
+	    }
+      }
       if (tail_path.empty()
 	  && (reg->unpacked_dimensions() > name_tail.index.size()
 	      || one_dim_range_slice)) {
@@ -1627,7 +1869,8 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 		  return elaborate_lval_net_class_member_(des, scope, member_root_type,
 							  reg, tail_path, base_index,
 							  is_cassign || is_force,
-							  is_init, read_only_ref);
+							  is_init, read_only_ref,
+							  task_ref);
       }
 
 
@@ -1658,6 +1901,11 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 
       if (reg->unpacked_dimensions() > 0)
 	    return elaborate_lval_net_word_(des, scope, reg, need_const_idx, is_force);
+
+      if (task_ref && positional_ref_indices_(reg->net_type(), name_tail.index,
+					      /*permit_packed_suffix=*/true))
+	    return elaborate_lval_darray_bit_(des, scope, new NetAssign_(reg),
+					     is_force, true);
 
 	// IEEE 1800-2017 7.10.1: q[lo:$] on the left-hand side denotes
 	// the existing suffix of the queue, not one queue element and not a
@@ -3065,7 +3313,8 @@ static bool darray_elem_vector_range(const netdarray_t*da, long&msb, long&lsb)
 NetAssign_* PEIdent::elaborate_lval_darray_bit_(Design*des,
 					 NetScope*scope,
 					 NetAssign_*lv,
-					 bool is_force) const
+					 bool is_force,
+					 bool task_ref) const
 {
       const name_component_t&name_tail = path_.back();
       ivl_assert(*this, !name_tail.index.empty());
@@ -3079,8 +3328,13 @@ NetAssign_* PEIdent::elaborate_lval_darray_bit_(Design*des,
 	    ivl_assert(*this, lv->sig()->coerced_to_uwire());
 	    report_mixed_assignment_conflict_("darray word");
 	    des->errors += 1;
+	    if (task_ref) delete lv;
 	    return nullptr;
       }
+
+      if (task_ref)
+	    return elaborate_positional_ref_words_(des, scope, *this, lv,
+						   name_tail.index);
 
 	// First index always selects the darray word. Associative-array keys
 	// are assignment-context expressions of the declared index type.
@@ -3754,13 +4008,16 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 				    pform_name_t member_path,
 				    const list<index_component_t>&base_index,
 				    bool need_const_idx, bool is_init,
-				    bool read_only_ref) const
+				    bool read_only_ref, bool task_ref) const
 {
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": PEIdent::elaborate_lval_net_class_member_: "
 		 << "l-value is property " << member_path
 		 << " of " << sig->name() << "." << endl;
       }
+
+      // An indexed class receiver belongs to a different l-value path.
+      task_ref = task_ref && base_index.empty();
 
 	      ivl_assert(*this, root_type);
 
@@ -4147,6 +4404,7 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 	    int pidx = -1;
 	    ivl_type_t ptype = nullptr;
 	    perm_string next_modport;
+	    task_ref = task_ref && owner_class && !owner_class->is_interface();
 	    if (owner_class) {
 		  pidx = const_cast<netclass_t*>(owner_class)->ensure_property_decl(des, method_name);
 		  if (pidx < 0) {
@@ -4178,8 +4436,11 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 
 		  } else if (qual.test_static()) {
 			  if (qual.test_const()
-			      && !(read_only_ref && member_cur.index.empty()
-				   && member_path.empty())) {
+			      && !(read_only_ref && member_path.empty()
+				   && (member_cur.index.empty()
+				       || (task_ref && positional_ref_indices_(
+					     owner_class->get_prop_type(pidx),
+					     member_cur.index))))) {
 				cerr << get_fileline() << ": error: Assignment to const class property `"
 				     << owner_class->get_prop_name(pidx)
 				     << "' is not allowed." << endl;
@@ -4227,7 +4488,7 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 					  des, scope, psig->net_type(), psig,
 					  member_path, member_cur.index,
 					  need_const_idx, is_init,
-					  read_only_ref);
+					  read_only_ref, false);
 			      }
 			      cerr << get_fileline() << ": sorry: member"
 				   << " access into an indexed static-property"
@@ -4290,6 +4551,13 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 				    return lv;
 			      }
 			}
+			if (task_ref
+			    && positional_ref_indices_(psig->net_type(), member_cur.index,
+						       /*permit_packed_suffix=*/true)) {
+			      delete lv;
+			      return elaborate_positional_ref_words_(
+				    des, scope, *this, new NetAssign_(psig), member_cur.index);
+			}
 			if ((psig->darray_type() || psig->queue_type())
 			    && member_cur.index.size() == 1
 			    && member_cur.index.front().sel == index_component_t::SEL_BIT) {
@@ -4309,8 +4577,11 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 			return 0;
 
 		  } else if (qual.test_const()
-			     && !(read_only_ref && member_cur.index.empty()
-				  && member_path.empty())) {
+			     && !(read_only_ref && member_path.empty()
+				  && (member_cur.index.empty()
+				      || (task_ref && positional_ref_indices_(
+					    owner_class->get_prop_type(pidx),
+					    member_cur.index))))) {
 			// Instance-constant writes are authorized per assignment site by
 			// the unlowered constructor control-flow audit. A single mutable
 			// bit cannot decide this: assignments in mutually exclusive arms
@@ -4450,6 +4721,14 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 
 	    lv = lv? new NetAssign_(lv) : new NetAssign_(sig);
 	    lv->set_property(method_name, pidx);
+
+	    if (task_ref && member_path.empty()
+		&& positional_ref_indices_(ptype, member_cur.index,
+					   /*permit_packed_suffix=*/true))
+		  return elaborate_positional_ref_words_(des, scope, *this, lv,
+							 member_cur.index);
+	    if (!member_cur.index.empty())
+		  task_ref = false;
 
 	    NetExpr *word_index = nullptr;
 	    bool applied_multi_dyn_word_index = false;

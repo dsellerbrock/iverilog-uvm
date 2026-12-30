@@ -738,6 +738,7 @@ typedef struct t_vpi_delay  {
 #define vpiAlwaysLatch 4
 /* IEEE 1800-2023 37.61 / Annex M */
 #define vpiHasActual  636
+#define vpiOrigin 713
 #define vpiPrefix 714
 #define vpiSysFuncType     vpiFuncType
 #   define vpiSysFuncInt   vpiIntFunc

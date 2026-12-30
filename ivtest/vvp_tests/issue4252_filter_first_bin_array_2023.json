@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4252_filter_first_bin_array_2023.v",
+  "iverilog-args": ["-g2023", "-s", "issue4252_filter_first_bin_array"],
+  "gold": "issue4252_filter_first_bin_array"
+}

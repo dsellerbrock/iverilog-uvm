@@ -40,6 +40,17 @@ static const unsigned VVP_RANDC_PERMUTATION_ROUNDS = 8;
 struct covgrp_dyn_state_t {
       const class_type::cov_dyn_bin_t*meta = 0;
       std::vector<std::pair<uint64_t,uint64_t>> ranges;
+      struct wildcard_seg_t {
+	    uint64_t value = 0;
+	    uint64_t mask = 0;
+	    unsigned __int128 count = 0;
+	    unsigned __int128 prefix = 0;
+      };
+      std::vector<wildcard_seg_t> wildcard;
+	// Numeric ignore/illegal ranges carved from this fixed family. Kept
+	// separately from live bin indexes so a selector over a partly carved
+	// bin does not select a removed value.
+      std::vector<std::pair<uint64_t,uint64_t>> carved_values;
       struct auto_bin_t {
 	    uint64_t low = 0;
 	    uint64_t high = 0;
@@ -60,6 +71,11 @@ struct covgrp_dyn_state_t {
 	// only these count in their bins.
       bool has_keep = false;
       std::vector<std::pair<uint64_t,uint64_t>> keep;
+	// A construction-time `with` filter expression for this family,
+	// evaluated over the resolved range sequence. KEEP mode evaluates it
+	// as a distribute-first keep set instead of a filter-first sequence.
+      std::string filter_ir;
+      bool filter_distribute_first = false;
       bool is_auto_bins = false;
       bool is_wide_auto_bins = false;
       bool valid = true;
@@ -101,10 +117,17 @@ struct covgrp_cross_choice_t {
       std::vector<std::pair<uint64_t,uint64_t>> spans;
 };
 
-// A named bin of a sparse cross, evaluated per hit tuple.
+// A CrossQueueType set of a sparse cross: how many distinct value tuples
+// select each (choice, identity) tuple.
+typedef std::map<std::vector<std::pair<unsigned,uint64_t>>,uint64_t>
+      covgrp_cross_sparse_set_t;
+
+// A named bin of a sparse cross, evaluated per hit tuple. SETS holds its
+// CrossQueueType sets by property (#3363).
 struct covgrp_cross_sparse_bin_t {
       const class_type::cov_cross_bin_t*meta = 0;
       std::vector<covgrp_cross_select_op_t> select;
+      std::map<unsigned,covgrp_cross_sparse_set_t> sets;
 };
 
 // A routed logical cross tuple. Normal named bins may overlap, so one route
@@ -130,13 +153,17 @@ struct covgrp_cross_state_t {
       bool enabled = false;
 	// A cross over 65536 logical tuples (IEEE 1800-2023 19.6 sets no
 	// limit, #3303) keeps no routes: hit tuples are routed per sample and
-	// counted under a mixed-radix key. sparse_offset[dim][choice] is the
-	// choice's first flat index in its dimension, sparse_size[dim] the
-	// dimension's flat size.
+	// counted under their IEEE 19.11.3 name's type-level id, so neither
+	// the number of tuples nor of hits per sample is bounded (#3363).
+	// sparse_total is the number of automatic bins (it can pass 2^64).
       bool sparse = false;
       std::vector<covgrp_cross_sparse_bin_t> sparse_bins;
-      std::vector<std::vector<uint64_t>> sparse_offset;
-      std::vector<uint64_t> sparse_size;
+      struct auto_region_t {
+	    class_type::cov_cross_region_t region;
+	    std::vector<class_type::cov_cross_region_t> exclude;
+      };
+      std::vector<auto_region_t> sparse_regions;
+      long double sparse_total = 0;
 };
 
 class vvp_cobject : public vvp_object {

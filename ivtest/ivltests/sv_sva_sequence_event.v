@@ -33,7 +33,7 @@ module sv_sva_sequence_event;
       end
     join
 
-    if (first_wait != 35 || paren_wait != 35 || late_wait != 45)
+    if (first_wait != 35 || paren_wait != 35 || late_wait != 35)
       $fatal(1, "sequence event times: %0d %0d %0d", first_wait,
              paren_wait, late_wait);
 

@@ -1,0 +1,2 @@
+issue4241_fixed_vif_clocking_select_2017 normal,-g2017,-s,issue4241_fixed_vif_clocking_select ivltests gold=issue4241_fixed_vif_clocking_select.gold
+issue4241_fixed_vif_clocking_select_2023 normal,-g2023,-s,issue4241_fixed_vif_clocking_select ivltests gold=issue4241_fixed_vif_clocking_select.gold

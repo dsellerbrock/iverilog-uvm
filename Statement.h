@@ -311,8 +311,12 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       { deferred_assertion_label_scope_ = true; }
       void vpi_for_scope() { vpi_for_scope_ = true; }
       void vpi_foreach_scope() { vpi_foreach_scope_ = true; }
+      void vpi_block_frame() { vpi_block_frame_ = true; }
+      void vpi_fork_frame() { vpi_fork_frame_ = true; }
       bool is_vpi_for_scope() const { return vpi_for_scope_; }
       bool is_vpi_foreach_scope() const { return vpi_foreach_scope_; }
+      bool is_vpi_block_frame() const { return vpi_block_frame_; }
+      bool is_vpi_fork_frame() const { return vpi_fork_frame_; }
       void set_source_event_control(Statement*body)
       { source_event_control_ = true; source_event_body_ = body; }
       bool is_source_event_control() const { return source_event_control_; }
@@ -389,6 +393,8 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool deferred_assertion_label_scope_ = false;
       bool vpi_for_scope_ = false;
       bool vpi_foreach_scope_ = false;
+      bool vpi_block_frame_ = false;
+      bool vpi_fork_frame_ = false;
       bool deferred_assertion_process_scope_ = false;
       bool concurrent_assertion_only_ = false;
       bool vpi_source_body_ = false;
@@ -446,6 +452,11 @@ class PCallTask  : public Statement {
 	    { match_item_original_args_ = std::move(args); }
       const std::vector<named_pexpr_t>& match_item_original_args() const
 	    { return match_item_original_args_; }
+      void set_match_item_endpoint(std::vector<bool> local_args)
+	    {
+		  match_item_endpoint_ = true;
+		  match_item_local_args_ = std::move(local_args);
+	    }
 
       /* Phase 63b/Q-methods: with-clause predicate for sort/rsort/
          unique task-form calls (`q.sort with (item.key);`).  Empty
@@ -546,6 +557,8 @@ class PCallTask  : public Statement {
       /* Sequence match-item calls need their unsampled actuals if a formal
 	 is ref/const ref; input formals use the sampled expressions in parms_. */
       std::vector<named_pexpr_t> match_item_original_args_;
+      bool match_item_endpoint_ = false;
+      std::vector<bool> match_item_local_args_;
       struct parmvalue_t*leading_type_args_ = 0;
       bool scoped_type_prefix_ = false;
       bool void_cast_ = false;

@@ -561,9 +561,12 @@ static int signal_get(int code, vpiHandle ref)
 	    return rfp->signed_flag != 0;
 
 	  case vpiTagged:
-	    /* A packed union cannot be tagged (IEEE 1800 7.3.1), and a whole
-	       unpacked union is an object-backed variable that reports its
-	       tag through __vpiCobjectVar::vpi_get. */
+	    /* A packed tagged union reports its declared tag; an untagged union
+	       is not tagged. A whole unpacked union is an object-backed variable
+	       that reports its tag through __vpiCobjectVar::vpi_get. */
+	    if (rfp->typespec &&
+	        rfp->typespec->get_type_code() == vpiUnionTypespec)
+		  return vpi_get(vpiTagged, rfp->typespec);
 	    return 0;
 
 	  case vpiArray:
@@ -1751,6 +1754,9 @@ static bool packed_struct_members_(__vpiSignal*rfp)
       int type = rfp->get_vpi_type_code();
       if (type != vpiStructVar && type != vpiUnionVar
 	  && type != vpiStructNet && type != vpiUnionNet) return false;
+      if (rfp->typespec &&
+          rfp->typespec->get_type_code() == vpiUnionTypespec &&
+          vpi_get(vpiTagged, rfp->typespec)) return false;
       if (!rfp->packed_children.empty()) return true;
 
       vpiHandle it = vpi_iterate(vpiTypespecMember, rfp->typespec);

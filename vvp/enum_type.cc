@@ -407,15 +407,27 @@ vpiHandle vpip_make_vector_typespec(int type_code, int left, int right,
 struct __vpiTypespecMember : public __vpiHandle {
       int get_type_code(void) const override { return vpiTypespecMember; }
       int vpi_get(int code) override
-      { return code == vpiSize ? (int)width : 0; }
+      {
+	    switch (code) {
+		case vpiSize: return (int)width;
+		case vpiRandType: return rand_type;
+		default: return 0;
+	    }
+      }
       char* vpi_get_str(int code) override
       { return code == vpiName ? name : 0; }
       vpiHandle vpi_handle(int code) override
-      { return code == vpiTypespec ? typespec : 0; }
+      {
+	    if (code == vpiTypespec) return typespec;
+	    if (code == vpiExpr) return default_expr;
+	    return 0;
+      }
 
       char*name = 0;
       unsigned width = 0;
+      int rand_type = vpiNotRand;
       vpiHandle typespec = 0;
+      vpiHandle default_expr = 0;
 };
 
 static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
@@ -423,15 +435,24 @@ static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
 class __vpiArrayTypespec : public __vpiHandle {
     public:
       __vpiArrayTypespec(int left, int right, vpiHandle element)
-      : left_(left), right_(right), element_(element) { }
+      : left_(left), right_(right), element_(element),
+	array_kind_(vpiStaticArray), index_typespec_(0) { }
+      __vpiArrayTypespec(int kind, vpiHandle element,
+			vpiHandle index_typespec = 0)
+      : left_(0), right_(0), element_(element), array_kind_(kind),
+	index_typespec_(index_typespec) { }
       int get_type_code(void) const override { return vpiArrayTypespec; }
       int vpi_get(int code) override
       {
 	    switch (code) {
-		case vpiArrayType: return vpiStaticArray;
-		case vpiLeftRange: return left_;
-		case vpiRightRange: return right_;
-		case vpiSize: return abs(left_ - right_) + 1;
+		case vpiArrayType: return array_kind_;
+		case vpiLeftRange:
+		  return array_kind_ == vpiStaticArray ? left_ : 0;
+		case vpiRightRange:
+		  return array_kind_ == vpiStaticArray ? right_ : 0;
+		case vpiSize:
+		  return array_kind_ == vpiStaticArray
+			? abs(left_ - right_) + 1 : 0;
 		default: return 0;
 	    }
       }
@@ -441,17 +462,20 @@ class __vpiArrayTypespec : public __vpiHandle {
       }
       vpiHandle vpi_handle(int code) override
       {
-	    if (code == vpiLeftRange) return new __vpiDecConst(left_);
-	    if (code == vpiRightRange) return new __vpiDecConst(right_);
+	    if (code == vpiLeftRange && array_kind_ == vpiStaticArray)
+		  return new __vpiDecConst(left_);
+	    if (code == vpiRightRange && array_kind_ == vpiStaticArray)
+		  return new __vpiDecConst(right_);
 	    if (code == vpiElemTypespec) return element_;
+	    if (code == vpiIndexTypespec) return index_typespec_;
 	    return 0;
       }
       vpiHandle vpi_iterate(int code) override
       {
-	    if (code != vpiRange) return 0;
+	    if (code != vpiRange || array_kind_ != vpiStaticArray) return 0;
 	    std::vector<vpiHandle> ranges;
 	    const __vpiArrayTypespec*node = this;
-	    while (node) {
+	    while (node && node->array_kind_ == vpiStaticArray) {
 		  ranges.push_back(vpip_make_range(node->left_, node->right_));
 		  vpiHandle next = unwrap_typespec_alias_(node->element_);
 		  node = dynamic_cast<const __vpiArrayTypespec*>(next);
@@ -470,6 +494,8 @@ class __vpiArrayTypespec : public __vpiHandle {
     private:
       int left_, right_;
       vpiHandle element_;
+      int array_kind_;
+      vpiHandle index_typespec_;
 };
 
 static vpiHandle unwrap_typespec_alias_(vpiHandle spec);
@@ -492,6 +518,12 @@ static bool array_typespec_dimensions_(vpiHandle spec,
       }
       return *dims > 0;
 }
+
+struct __vpiVoidTypespec : public __vpiHandle {
+      int get_type_code(void) const override { return vpiVoidTypespec; }
+      int vpi_get(int code) override
+      { (void)code; return 0; }
+};
 
 struct __vpiStructTypespec : public __vpiHandle {
       explicit __vpiStructTypespec(int code, bool packed = true,
@@ -905,6 +937,36 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		width = size;
 		return enum_type;
 	  }
+	  case 'd':
+	  case 'q': {
+		/* d<element> / q<element> -- dynamic array or queue. */
+		int kind = *cp == 'd' ? vpiDynamicArray : vpiQueueArray;
+		++cp;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		width = elem_width;
+		return new __vpiArrayTypespec(kind, elem);
+	  }
+	  case 'a': {
+		/* a w<element> / a t<index><element> -- wildcard or typed-key
+		   associative array. */
+		++cp;
+		vpiHandle index = 0;
+		if (*cp == 'w') {
+		      ++cp;
+		} else if (*cp == 't') {
+		      ++cp;
+		      unsigned index_width = 0;
+		      index = parse_vartype(cp, index_width, missing);
+		      if (!index || index_width == 0) return 0;
+		} else return 0;
+		unsigned elem_width = 0;
+		vpiHandle elem = parse_vartype(cp, elem_width, missing);
+		if (!elem || elem_width == 0) return 0;
+		width = elem_width;
+		return new __vpiArrayTypespec(vpiAssocArray, elem, index);
+	  }
 	  case 'P': {
 		/* P<left>:<right>;<element> -- one packed array dimension. */
 		++cp;
@@ -961,6 +1023,11 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		width = elem_width;
 		return node;
 	  }
+	  case 'Z': {
+		++cp;
+		width = 0;
+		return new __vpiVoidTypespec;
+	  }
 	  case 'S':
 	  case 'U':
 	  case 's':
@@ -970,8 +1037,19 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't' || *cp == 'G';
 		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G';
 		bool tagged = *cp == 't' || *cp == 'G';
-		if (cp[1] != '{') return 0;
-		cp += 2;
+		unsigned declared_storage = 0;
+		if (*cp == 'G' && cp[1] != '{') {
+		      char*storage_end = 0;
+		      unsigned long storage = strtoul(cp + 1, &storage_end, 10);
+		      if (storage_end == cp + 1 || *storage_end != '{' ||
+		          storage == 0 || storage > INT_MAX)
+			    return 0;
+		      declared_storage = static_cast<unsigned>(storage);
+		      cp = storage_end + 1;
+		} else {
+		      if (cp[1] != '{') return 0;
+		      cp += 2;
+		}
 		__vpiStructTypespec*spec = new __vpiStructTypespec(
 		      is_union ? vpiUnionTypespec : vpiStructTypespec,
 		      packed, tagged);
@@ -979,13 +1057,99 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		      __vpiTypespecMember*member = new __vpiTypespecMember;
 		      size_t len = strspn(cp,
 		            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$");
-		      if (len == 0 || cp[len] != '=') return 0;
+		      if (len == 0 || (cp[len] != '=' && cp[len] != '@')) return 0;
 		      member->name = static_cast<char*>(malloc(len + 1));
 		      memcpy(member->name, cp, len);
 		      member->name[len] = 0;
-		      cp += len + 1;
+		      cp += len;
+		      if (*cp == '@') {
+			    cp += 1;
+			    if (*cp == 'r') member->rand_type = vpiRand;
+			    else if (*cp == 'c') member->rand_type = vpiRandC;
+			    else return 0;
+			    cp += 1;
+		      }
+		      if (*cp != '=') return 0;
+		      cp += 1;
 		      member->typespec = parse_vartype(cp, member->width, missing);
 		      if (!member->typespec) return 0;
+		      if (*cp == '?') {
+			cp += 1;
+			if (!*cp) return 0;
+			char kind = *cp++;
+			char*len_end = 0;
+			unsigned long len = strtoul(cp, &len_end, 10);
+			if (len_end == cp || *len_end != ':' ||
+			    len > strlen(len_end + 1))
+			      return 0;
+			const char*payload = len_end + 1;
+			cp = payload + len;
+			std::string data(payload, len);
+			switch (kind) {
+			    case 'I': {
+				  char*num_end = 0;
+				  unsigned long width = strtoul(data.c_str(), &num_end, 10);
+				  if (num_end == data.c_str() || *num_end != ':' ||
+				      width == 0 || width > INT_MAX)
+					return 0;
+				  const char*rest = num_end + 1;
+				  if (*rest != '0' && *rest != '1') return 0;
+				  bool signed_flag = *rest == '1';
+				  rest += 1;
+				  if (*rest != ':') return 0;
+				  rest += 1;
+				  if (strlen(rest) != width) return 0;
+				  for (unsigned idx = 0; idx < width; idx += 1)
+					if (rest[idx] != '0' && rest[idx] != '1' &&
+					    rest[idx] != 'x' && rest[idx] != 'z')
+						  return 0;
+				  char*tmp = static_cast<char*>(malloc(width + 2));
+				  if (!tmp) return 0;
+				  char*dp = tmp;
+				  if (signed_flag) *dp++ = 's';
+				  memcpy(dp, rest, width);
+				  dp[width] = 0;
+				  member->default_expr =
+					vpip_make_binary_const(static_cast<unsigned>(width),
+							       tmp, 0);
+				  free(tmp);
+				  break;
+			    }
+			    case 'R': {
+				  char*real_end = 0;
+				  double value = strtod(data.c_str(), &real_end);
+				  if (real_end == data.c_str() || *real_end) return 0;
+				  member->default_expr = vpip_make_real_const(value);
+				  break;
+			    }
+			    case 'S': {
+				  char*text = new char[len + 1];
+				  memcpy(text, payload, len);
+				  text[len] = 0;
+				  member->default_expr = vpip_make_string_const(text);
+				  break;
+			    }
+			    case 'N':
+				  if (len != 0) return 0;
+				  member->default_expr = vpip_make_null_const();
+				  break;
+			    case 'P': {
+				  vpiHandle handle = vvp_lookup_handle(data.c_str());
+				  if (!handle) {
+					missing = true;
+					return 0;
+				  }
+				  member->default_expr = handle;
+				  break;
+			    }
+			    default:
+				  return 0;
+			}
+		      }
+		      bool void_member =
+		            member->typespec->get_type_code() == vpiVoidTypespec;
+		      if (void_member && (!is_union || !tagged)) return 0;
+		      if (!void_member && member->width == 0) return 0;
 		      spec->members.push_back(member);
 		      if (is_union) {
 			    if (member->width > spec->width)
@@ -1000,6 +1164,9 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		}
 		if (*cp != '}' || spec->members.empty()) return 0;
 		cp += 1;
+		if (declared_storage && (!tagged || !packed ||
+		    declared_storage < spec->width)) return 0;
+		if (declared_storage) spec->width = declared_storage;
 		width = spec->width;
 		return spec;
 	  }

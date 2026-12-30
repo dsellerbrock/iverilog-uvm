@@ -1,0 +1,2 @@
+issue3822_early_interface_width_2017 normal,-g2017,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold
+issue3822_early_interface_width_2023 normal,-g2023,-s,issue3822_early_interface_width ivltests gold=issue3822_early_interface_width.gold

@@ -362,6 +362,10 @@ class class_type : public __vpiHandle {
 	  // with a `with` filter, #3378): values outside the family's keep
 	  // ranges hit no bin, while every bin stays a bin.
 	static const unsigned COV_DYN_KEEP = 8192;
+	// A run-time covergroup bin `with` filter expression for the family.
+	// lo_ir holds predicate IR with `i:` atoms for candidate values; the
+	// COV_DYN_KEEP flag selects distribute-first keep-set mode.
+	static const unsigned COV_DYN_FILTER = 16384;
 	struct cov_wide_range_t {
 	    unsigned width = 0;
 	    std::vector<uint64_t> low;
@@ -581,6 +585,9 @@ class class_type : public __vpiHandle {
       bool covgrp_eval_ir(class vvp_cobject*obj, const std::string&ir,
 			  uint64_t&value, unsigned&width,
 			  bool&is_signed) const;
+      bool covgrp_eval_ir_item(class vvp_cobject*obj, const std::string&ir,
+			       uint64_t item, unsigned width,
+			       bool is_signed, uint64_t&value) const;
       bool covgrp_eval_sample_ir(class vvp_cobject*obj, const std::string&ir,
 				 uint64_t&value) const;
       bool covgrp_eval_sample_wide_ir(class vvp_cobject*obj,
@@ -621,12 +628,23 @@ class class_type : public __vpiHandle {
       uint64_t dyn_type_register_auto_bin(unsigned family,
             const std::vector<uint64_t>&low,
             const std::vector<uint64_t>&high) const;
+      struct cov_cross_region_span_t {
+            unsigned term;
+            uint64_t lo;
+            uint64_t hi;
+            cov_cross_region_span_t(unsigned t = 0, uint64_t l = 0,
+                  uint64_t h = 0) : term(t), lo(l), hi(h) { }
+      };
+      typedef std::vector<std::vector<cov_cross_region_span_t>>
+            cov_cross_region_t;
       uint64_t cross_type_register_bin(unsigned family,
             const std::vector<std::pair<unsigned,uint64_t>>&name) const;
       uint64_t cross_type_register_sparse_bin(unsigned family,
             const std::vector<std::pair<unsigned,uint64_t>>&name) const;
-      void cross_type_register_sparse_total(unsigned family,
-            unsigned __int128 total) const;
+      void cross_type_register_sparse_region(unsigned family,
+            const cov_cross_region_t&region,
+            const std::vector<cov_cross_region_t>&exclude =
+                  std::vector<cov_cross_region_t>()) const;
       uint64_t trans_type_register_bin(unsigned family,
             const std::vector<uint64_t>&name) const;
       void cross_type_register_named(unsigned family,
@@ -770,7 +788,8 @@ class class_type : public __vpiHandle {
       struct cov_cross_type_t {
             std::map<std::vector<std::pair<unsigned,uint64_t>>,uint64_t> bins;
             std::set<uint64_t> dense; // bins registered by a dense instance
-            unsigned __int128 sparse_total = 0;
+            std::vector<cov_cross_region_t> sparse_regions;
+            long double total = 0;
             std::set<unsigned> named_props;
       };
       mutable std::map<unsigned,cov_cross_type_t> covgrp_cross_type_;

@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue4239_clocking_dynamic_select.sv:194: $finish called at 295000 (1ps)

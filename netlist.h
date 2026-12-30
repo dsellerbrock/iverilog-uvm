@@ -2438,6 +2438,20 @@ class NetScope : public Definitions, public Attrib {
 
       unsigned get_parameter_lexical_pos(perm_string name) const;
 
+	// Early physical-interface-port binding context.  A concrete module
+	// instance scope remembers its instantiation gate and parent scope so
+	// member type queries during scope elaboration can find the actual
+	// interface before late port binding retags the formal.  Only successful
+	// bindings are cached, per concrete scope and formal.
+      void set_instantiation_context(const PGModule*gate, NetScope*parent)
+      { instantiation_gate_ = gate; instantiation_parent_ = parent; }
+      const PGModule*instantiation_gate() const { return instantiation_gate_; }
+      NetScope*instantiation_parent() const { return instantiation_parent_; }
+      bool early_interface_binding(perm_string formal, NetScope*&scope,
+				   perm_string&modport) const;
+      void cache_early_interface_binding(perm_string formal, NetScope*scope,
+					 perm_string modport) const;
+
 	/* Module instance arrays are collected here for access during
 	   the multiple elaboration passes. */
       typedef std::vector<NetScope*> scope_vec_t;
@@ -2561,6 +2575,10 @@ class NetScope : public Definitions, public Attrib {
       std::set<const PGenerate*>active_generate_definitions_;
       bool is_bind_instance_;
       std::map<perm_string,const PGModule*>bind_instance_names_;
+      const PGModule*instantiation_gate_ = nullptr;
+      NetScope*instantiation_parent_ = nullptr;
+      mutable std::map<perm_string,std::pair<NetScope*,perm_string> >
+	    early_interface_bindings_;
       std::vector<NetNet*> port_nets;
 
       std::vector<PortInfo> ports_;
@@ -3448,6 +3466,11 @@ class NetEArrayPattern  : public NetExpr {
 	// otherwise lose both the value and the active tag.
       inline void union_active_member(int idx) { union_active_member_ = idx; }
       inline int union_active_member() const { return union_active_member_; }
+      void set_vpi_source_order(const std::vector<unsigned>&order)
+      { source_order_ = order; }
+      bool has_vpi_source_order() const { return !source_order_.empty(); }
+      size_t vpi_source_order_size() const { return source_order_.size(); }
+      unsigned vpi_source_order(size_t idx) const { return source_order_[idx]; }
 
       void set_conditional(NetExpr*cond, NetEArrayPattern*true_pattern,
 			   NetEArrayPattern*false_pattern);
@@ -3467,6 +3490,7 @@ class NetEArrayPattern  : public NetExpr {
 
     private:
       std::vector<NetExpr*> items_;
+      std::vector<unsigned> source_order_;
       int union_active_member_ = -1;
       NetExpr* condition_ = nullptr;
       NetEArrayPattern* true_pattern_ = nullptr;
@@ -4420,6 +4444,13 @@ class NetAssign_ {
 	// assignment-pattern stores into a slice (IEEE 1800-2017 7.6/10.9).
       void set_array_slice(NetExpr*base_word, ivl_type_t slice_type);
       bool is_array_slice() const { return slice_type_ != nullptr; }
+	// A multidimensional indexed slice keeps this coordinate separate
+	// from word(), which sums only the checked ordinary indices.
+      void set_array_slice_projection(NetExpr*coordinate, unsigned long stride,
+				      unsigned long dimension_width);
+      const NetExpr* array_slice_coordinate() const { return slice_coordinate_; }
+      unsigned long array_slice_stride() const { return slice_stride_; }
+      unsigned long array_slice_dimension_width() const { return slice_dim_width_; }
 	// Set a part select expression for the l-value vector. Note
 	// that the expression calculates a CANONICAL bit address.
       void set_part(NetExpr* loff, unsigned wid,
@@ -4567,6 +4598,9 @@ class NetAssign_ {
 	// index). Holds the sub-array type the slice presents; word_ holds
 	// the flat base word index. See set_array_slice().
       ivl_type_t slice_type_ = nullptr;
+      NetExpr*slice_coordinate_ = nullptr;
+      unsigned long slice_stride_ = 0;
+      unsigned long slice_dim_width_ = 0;
       ivl_stream_range_t stream_range_ = IVL_STREAM_RANGE_NONE;
       NetExpr*stream_range_first_ = nullptr;
       NetExpr*stream_range_second_ = nullptr;
@@ -6821,6 +6855,9 @@ class NetESelect  : public NetExpr {
       bool source_select_is_bit() const { return source_select_is_bit_; }
       void set_explicit_cast() { explicit_cast_ = true; }
       bool explicit_cast() const { return explicit_cast_; }
+      void set_explicit_sign_cast(ivl_type_t type)
+      { explicit_cast_ = true; sign_cast_ = true; set_net_type(type); }
+      bool sign_cast() const { return sign_cast_; }
       ivl_select_type_t select_type() const;
 
 	// The type of a bit/part select is the base type of the
@@ -6844,6 +6881,7 @@ class NetESelect  : public NetExpr {
       NetExpr*source_select_;
       bool source_select_is_bit_;
       bool explicit_cast_;
+      bool sign_cast_;
       ivl_select_type_t sel_type_;
 };
 

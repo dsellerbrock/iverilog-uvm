@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4251_wildcard_sparse_family_2023.v",
+    "iverilog-args": [
+        "-g2023",
+        "-s",
+        "issue4251_wildcard_sparse_family"
+    ],
+    "gold": "issue4251_wildcard_sparse_family"
+}

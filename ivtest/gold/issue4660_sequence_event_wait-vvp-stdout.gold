@@ -1,0 +1,2 @@
+PASS: 35 35 35 45
+ivltests/issue4660_sequence_event_wait.sv:47: $finish called at 45 (1s)

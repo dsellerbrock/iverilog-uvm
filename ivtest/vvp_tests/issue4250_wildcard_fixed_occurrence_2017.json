@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4250_wildcard_fixed_occurrence_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue4250_wildcard_fixed_occurrence"
+    ],
+    "gold": "issue4250_wildcard_fixed_occurrence"
+}

@@ -98,6 +98,8 @@ bool vpip_statement_callbacks_active = false;
 static std::vector<statement_callback*> statement_callbacks;
 static std::unordered_map<vvp_code_t, std::vector<__vpiStmtNode*> >
       statement_code_nodes;
+static std::unordered_map<vvp_code_t, __vpiStmtNode*>
+      statement_call_nodes;
 static std::unordered_map<vvp_code_t, std::vector<statement_dispatch_s> >
       statement_dispatch;
 
@@ -158,6 +160,29 @@ void vpip_note_statement_code(vvp_code_t code, vpiHandle handle)
       __vpiStmtNode*statement = dynamic_cast<__vpiStmtNode*>(handle);
       assert(code && statement);
       statement_code_nodes[code].push_back(statement);
+}
+
+void vpip_note_call_site_code(vvp_code_t code, vpiHandle handle)
+{
+      __vpiStmtNode*statement = dynamic_cast<__vpiStmtNode*>(handle);
+      assert(code && statement);
+      statement_call_nodes[code] = statement;
+}
+
+vpiHandle vpip_statement_node_for_code(vvp_code_t code)
+{
+      std::unordered_map<vvp_code_t, std::vector<__vpiStmtNode*> >::const_iterator
+	    found = statement_code_nodes.find(code);
+      if (found == statement_code_nodes.end() || found->second.empty())
+	    return 0;
+      return found->second.back();
+}
+
+vpiHandle vpip_call_site_node_for_code(vvp_code_t code)
+{
+      std::unordered_map<vvp_code_t, __vpiStmtNode*>::const_iterator found =
+	    statement_call_nodes.find(code);
+      return found == statement_call_nodes.end() ? 0 : found->second;
 }
 
 PLI_INT32 statement_callback::remove()

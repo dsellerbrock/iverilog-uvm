@@ -238,6 +238,13 @@ class vvp_object {
                                unsigned bit = UINT_MAX,
                                bool active = true);
       static bool cancel_mutation_waiter(vthread_t thread);
+      typedef void (*mutation_callback_t)(void*);
+      void add_mutation_callback(void*owner, mutation_callback_t callback,
+                                 unsigned property = UINT_MAX,
+                                 unsigned word = UINT_MAX,
+                                 unsigned bit = UINT_MAX,
+                                 bool active = true);
+      static void cancel_mutation_callback(void*owner);
       void add_touch_relay(vvp_net_t*net);
       void remove_touch_relay(vvp_net_t*net);
       void register_signal_alias(vvp_net_t*net, void*context);

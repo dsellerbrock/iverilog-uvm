@@ -299,6 +299,7 @@ extern string pexpr_to_constraint_ir(const PExpr*expr,
 				     vector<const PExpr*>*value_slots,
 				     const NetScope*scope = nullptr,
 				     const std::map<perm_string,uint64_t>*loop_env = nullptr);
+extern string scope_randomize_real_constraint_error(const string&ir);
 extern string pexpr_to_scope_constraint_ir(
       const PExpr*expr,
       const std::map<perm_string,string>&random_tokens,
@@ -380,6 +381,13 @@ string randomize_arg_selector(const std::vector<named_pexpr_t>&parms,
 	      // An explicit argument is random even without a rand qualifier.
 	      // Apply the fixed real leaf checks at the selection as well.
 	    ivl_type_t type = class_type->get_prop_type(pid);
+	    if (type == &netreal_t::type_shortreal
+		&& generation_flag < GN_VER2023) {
+		  cerr << loc->get_fileline() << ": error: IEEE 1800-2017 18.4 "
+		       << "does not permit rand shortreal." << endl;
+		  if (des) des->errors += 1;
+		  return "*";
+	    }
 	    if (type && type->base_type() == IVL_VT_REAL
 		&& dynamic_cast<const netuarray_t*>(type)) {
 		  ivl_type_t leaf = type;
@@ -1070,6 +1078,15 @@ NetESFunc* make_std_randomize_with_expr(
 	    }
 	    if (!combined_ir.empty()) combined_ir += " ";
 	    combined_ir += ir;
+      }
+
+      string real_error = scope_randomize_real_constraint_error(combined_ir);
+      if (!real_error.empty()) {
+	    cerr << loc->get_fileline() << ": sorry: " << real_error << endl;
+	    des->errors += 1;
+	    for (NetExpr*old : random_vars) delete old;
+	    delete queue_arg;
+	    return nullptr;
       }
 
       const unsigned n_rand = (unsigned)random_vars.size();
@@ -3281,6 +3298,10 @@ static NetScope* find_lazy_function_scope_(Design*des, NetScope*scope,
 	    }
       }
 
+      if (path.name.front().sva_scope) {
+	    scope = sva_lexical_scope(scope, path.name.front().sva_scope);
+	    if (!scope) return nullptr;
+      }
       (void) des->find_function(scope, path.name);
 
       list<hname_t> eval_path = eval_scope_path(des, scope, path.name);
@@ -4649,6 +4670,21 @@ static std::string scoped_covergroup_coverage_name_(
       type_label << 'C' << static_cast<const void*>(coverage.class_type);
       name += type_label.str();
       name += "|" + std::to_string(coverage.item + 1);
+      return name;
+}
+
+/* An instance get_coverage() call uses the receiver's dynamic type when the
+ * handle is non-null, and falls back to the statically declared covergroup
+ * type when the handle is null (IEEE 1800-2017/2023 19.8). */
+static std::string instance_covergroup_coverage_fallback_name_(
+	const netclass_t*class_type, int item)
+{
+      std::string name =
+	    "$ivl_class_method$covgrp_get_coverage_fallback|";
+      std::ostringstream type_label;
+      type_label << 'C' << static_cast<const void*>(class_type);
+      name += type_label.str();
+      name += "|" + std::to_string(item + 1);
       return name;
 }
 
@@ -6198,6 +6234,7 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
       unsigned errors_before = des->errors;
 
       size_t union_active_member = members.size();
+      vector<unsigned> source_order;
       if (!keys_.empty()) {
 	    vector<PExpr*> member_values(members.size(), nullptr);
 	    vector<bool> member_seen(members.size(), false);
@@ -6252,6 +6289,7 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
 		  }
 		  member_seen[member_idx] = true;
 		  member_values[member_idx] = parms_[key_idx];
+		  source_order.push_back((unsigned)member_idx);
 		  if (union_active_member == members.size())
 			union_active_member = member_idx;
 	    }
@@ -6385,6 +6423,8 @@ NetExpr* PEAssignPattern::elaborate_expr_struct_(Design *des, NetScope *scope,
 
       if (!struct_type->packed()) {
 	    NetEArrayPattern *res = new NetEArrayPattern(struct_type, items);
+	    if (!source_order.empty() && source_order.size() == items.size())
+		  res->set_vpi_source_order(source_order);
 	    if (struct_type->union_flag()
 		&& union_active_member < members.size())
 		  res->union_active_member((int)union_active_member);
@@ -11161,11 +11201,14 @@ static thread_local bool elaborating_sampled_operand = false;
 static thread_local bool elaborating_gclk_future_operand = false;
 
 static void unlowered_future_call_(Design*des, const LineInfo&loc,
-				   perm_string name)
+				   perm_string name, bool action_block)
 {
-      cerr << loc.get_fileline() << ": sorry: " << name << " is only supported "
-	   << "in static single-step concurrent properties "
-	   << "(IEEE 1800-2017/2023 16.9.4)." << endl;
+      cerr << loc.get_fileline() << ": error: " << name;
+      if (action_block)
+	    cerr << " shall not be used in assertion action blocks";
+      else
+	    cerr << " may only be used in property and sequence expressions";
+      cerr << " (IEEE 1800-2017/2023 16.9.4)." << endl;
       des->errors += 1;
 }
 
@@ -11202,7 +11245,7 @@ unsigned PECallFunction::test_width_sfunc_(Design*des, NetScope*scope,
 	if (name == "$future_gclk" || name == "$steady_gclk"
 	    || name == "$changing_gclk" || name == "$rising_gclk"
 	    || name == "$falling_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name, sva_future_action_block());
 	    expr_type_ = IVL_VT_VOID;
 	    return 0;
 	}
@@ -13961,6 +14004,8 @@ PExpr* PECallFunction::let_substitution_(Design*des, NetScope*scope) const
       const NetScope*lookup = let_body_scope_ ? let_body_scope_ : scope;
       if (path_.package)
 	    lookup = des->find_package(path_.package->pscope_name());
+      else if (comp.sva_scope && !let_body_scope_)
+	    lookup = sva_lexical_scope(scope, comp.sva_scope);
       const NetScope*owner = nullptr;
       PLet*let = bound_let();
       if (let)
@@ -13995,6 +14040,8 @@ PExpr* PEIdent::let_substitution_(Design*des, NetScope*scope) const
       const NetScope*lookup = let_body_scope_ ? let_body_scope_ : scope;
       if (path_.package)
 	    lookup = des->find_package(path_.package->pscope_name());
+      else if (comp.sva_scope && !let_body_scope_)
+	    lookup = sva_lexical_scope(scope, comp.sva_scope);
       const NetScope*owner = nullptr;
       PLet*let = bound_let();
       if (let)
@@ -14032,7 +14079,8 @@ static NetExpr* report_unbound_queue_last_(const LineInfo*li, Design*des)
 unsigned PECallFunction::test_width(Design*des, NetScope*scope,
                                     width_mode_t&mode)
 {
-      if (unbound_queue_last_(receiver_, path_)) {
+      if (use_positional_ref_queue_receiver_()
+	  || unbound_queue_last_(receiver_, path_)) {
 	    expr_type_ = IVL_VT_BOOL;
 	    expr_width_ = min_width_ = 32;
 	    signed_flag_ = true;
@@ -15185,7 +15233,7 @@ NetExpr* PECallFunction::elaborate_sfunc_(Design*des, NetScope*scope,
 	if (name == "$future_gclk" || name == "$steady_gclk"
 	    || name == "$changing_gclk" || name == "$rising_gclk"
 	    || name == "$falling_gclk") {
-	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name);
+	    if (expr_type_ != IVL_VT_VOID) unlowered_future_call_(des, *this, name, sva_future_action_block());
 	    return nullptr;
 	}
 
@@ -20856,6 +20904,12 @@ static bool constant_function_declaration_is_legal_(
 NetExpr* PECallFunction::elaborate_expr(Design*des, NetScope*scope,
 					unsigned expr_wid, unsigned flags) const
 {
+      if (use_positional_ref_queue_receiver_()) {
+	    NetESFunc*size = new NetESFunc("$ivl_ref_queue_size",
+					  &netvector_t::atom2s32, 0);
+	    size->set_line(*this);
+	    return pad_to_width(size, expr_wid, signed_flag_, *this);
+      }
       if (capture_queue_dollar()) {
 	    NetESFunc*size = new NetESFunc("$ivl_queue$captured_size",
 					   &netvector_t::atom2s32, 0);
@@ -23632,9 +23686,12 @@ NetExpr* PECallFunction::elaborate_expr_method_(Design*des, NetScope*scope,
 			      class_type->covgrp_item(item);
 			if (meta.name != prop_comp.name)
 			      continue;
-			string name = "$ivl_class_method$covgrp_item_";
-			name += method_path.back().name.str();
-			name += "|" + to_string(item);
+			string name = method_path.back().name
+			      == perm_string::literal("get_coverage")
+			    ? instance_covergroup_coverage_fallback_name_(
+				  class_type, static_cast<int>(item))
+			    : string("$ivl_class_method$covgrp_item_get_inst_coverage|")
+				  + to_string(item);
 			NetESFunc*sys = new NetESFunc(name.c_str(),
 						  &netreal_t::type_real, 1);
 			sys->set_line(*this);
@@ -24324,8 +24381,10 @@ NetExpr* PECallFunction::elaborate_method_dispatch_(Design*des, NetScope*scope,
 		    if ((method_name == perm_string::literal("get_inst_coverage")
 			 || method_name == perm_string::literal("get_coverage"))
 			&& class_type && class_type->is_covergroup()) {
-			  string name = "$ivl_class_method$covgrp_";
-			  name += method_name.str();
+			  string name = method_name == perm_string::literal("get_coverage")
+				? instance_covergroup_coverage_fallback_name_(
+				      class_type, -1)
+				: string("$ivl_class_method$covgrp_get_inst_coverage");
 			  NetESFunc*sys = new NetESFunc(
 				name.c_str(), &netreal_t::type_real, 1);
 			  sys->set_line(*this);
@@ -26264,7 +26323,18 @@ NetExpr* PECastSign::elaborate_expr(Design *des, NetScope *scope,
       if (!sub)
 	    return nullptr;
 
-      return cast_to_width(sub, expr_wid, signed_flag_, *this);
+      NetExpr *res = cast_to_width(sub, expr_wid, signed_flag_, *this);
+      if (NetESelect *sel = dynamic_cast<NetESelect*>(res)) {
+	    unsigned width = base_->expr_width();
+	    ivl_variable_type_t bt = sub->expr_type();
+	    if (width > 0 && (bt == IVL_VT_BOOL || bt == IVL_VT_LOGIC)) {
+		  const netvector_t *type = new netvector_t(bt, width - 1, 0,
+							    signed_flag_);
+		  sel->set_explicit_sign_cast(type);
+		  sel->cast_signed(signed_flag_);
+	    }
+      }
+      return res;
 }
 
 static bool valid_string_concat_operand_(Design*des, NetScope*scope,
@@ -27871,11 +27941,13 @@ ivl_type_t PEIdent::resolve_type_(Design *des, const symbol_search_results &sr,
       if (final_index_type)
 	    *final_index_type = nullptr;
 
-      ivl_type_t type;
-      if (sr.net && sr.net->unpacked_dimensions())
-	    type = sr.net->array_type();
-      else
-	    type = sr.type;
+      ivl_type_t type = early_physical_interface_ident_type(des, this, sr);
+      if (!type) {
+	    if (sr.net && sr.net->unpacked_dimensions())
+		  type = sr.net->array_type();
+	    else
+		  type = sr.type;
+      }
 
       auto cpath = sr.path_tail.cbegin();
 
@@ -28759,8 +28831,13 @@ unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
       ivl_type_t type = nullptr;
       ivl_type_t final_index_type = nullptr;
 
-      if (found_symbol)
+      if (found_symbol) {
+	    ivl_type_t early_iface = early_physical_interface_ident_type(
+		  des, this, sr);
+	    if (early_iface)
+		  sr.type = early_iface;
 	    type = resolve_type_(des, sr, use_depth, &final_index_type);
+      }
 
       // A queue slice has runtime integral bounds (IEEE 1800-2017
       // 7.10.1). Its syntax is shared with a packed part select, whose
@@ -29863,7 +29940,11 @@ NetExpr* PEIdent::elaborate_expr(Design*des, NetScope*scope,
 		  check_type = array_type->element_type();
       }
 
-	      if (!have_type || !check_type->type_compatible(have_type)) {
+	      bool route_assoc = have_type && !check_type->type_compatible(have_type)
+		    && (assoc_array_type_contains(ntype)
+			|| assoc_array_type_contains(have_type));
+	      if (!route_assoc
+		  && (!have_type || !check_type->type_compatible(have_type))) {
 		    if (gn_system_verilog() && have_type) {
 			  ivl_variable_type_t want_vt = ivl_type_base(ntype);
 			  ivl_variable_type_t have_vt = ivl_type_base(have_type);

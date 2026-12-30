@@ -6697,6 +6697,7 @@ void PGModule::elaborate_scope_mod_instances_(Design*des, Module*mod, NetScope*s
 					     mod->program_block,
 					     mod->is_interface);
 	    my_scope->set_module_definition(mod);
+	    my_scope->set_instantiation_context(this, sc);
 	    my_scope->is_bind_instance(is_bind_instance_);
 	    my_scope->set_line(get_file(), mod->get_file(),
 	                       get_lineno(), mod->get_lineno());
@@ -7046,6 +7047,9 @@ void PBlock::elaborate_scope(Design*des, NetScope*scope) const
 		  if (is_vpi_foreach_scope())
 			my_scope->attribute(perm_string::literal("_ivl_vpi_foreach_scope"),
 					    verinum((uint64_t)1, 1));
+		  if (is_vpi_block_frame() || is_vpi_fork_frame())
+			my_scope->attribute(perm_string::literal("_ivl_vpi_frame_block"),
+					    verinum((uint64_t)1, 1));
 		  elaborate_scope_statements_(des, my_scope);
 		  return;
 	    }
@@ -7060,6 +7064,9 @@ void PBlock::elaborate_scope(Design*des, NetScope*scope) const
 				      verinum((uint64_t)1, 1));
 	    if (is_vpi_foreach_scope())
 		  my_scope->attribute(perm_string::literal("_ivl_vpi_foreach_scope"),
+				      verinum((uint64_t)1, 1));
+    if (is_vpi_block_frame() || is_vpi_fork_frame())
+	  my_scope->attribute(perm_string::literal("_ivl_vpi_frame_block"),
 				      verinum((uint64_t)1, 1));
             if (bl_type_ != BL_SEQ) {
                   // Scope attributes encode zero as IVL_ATT_VOID, so offset

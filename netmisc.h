@@ -185,6 +185,7 @@ extern bool symbol_search(const LineInfo *li, Design *des, NetScope *scope,
 // declaration checks and elaboration use this entry point.
 extern bool report_package_unit_value(const LineInfo&loc,
 				      perm_string package, perm_string name);
+extern NetScope* sva_lexical_scope(NetScope*scope, const LexicalScope*declaration);
 
 // Call when consuming a value binding. Keep the original use scope even
 // when a qualifier changes the lookup scope.
@@ -261,6 +262,12 @@ extern int decode_fixed_uarray_slice_select(
 				     fixed_uarray_slice_t&out,
 				     bool quiet = false,
 				     bool allow_runtime_base = false);
+
+// Decode an indexed unpacked dimension of an untimed signal l-value.
+// Return 0 for other l-values, -1 on error, or 1 with an owned slice l-value.
+extern int elaborate_multidim_uarray_slice_lval(
+      Design*, NetScope*, const LineInfo&, NetNet*,
+      const std::list<index_component_t>&, NetAssign_*&);
 
 /*
  * symbol_search() caches resolved (scope, name-path) lookups. That

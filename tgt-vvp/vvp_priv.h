@@ -207,9 +207,13 @@ extern void draw_vpi_func_call(ivl_expr_t expr);
 /* A VPI argument handle for EXPR (a label, a constant or a lazily
    evaluated .vpi_expr record), or nil when it cannot be described. */
 extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
+/* Emit a .vpi_expr record for a declaration default expression and return
+   its label, or nil when the expression cannot be described. */
+extern char* draw_vpi_member_default_expr(ivl_expr_t expr);
 char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx);
 extern char* draw_vpi_force_rhs(ivl_expr_t expr);
 extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
+extern char* draw_vpi_stmt_operand(ivl_expr_t expr);
 extern char* draw_vpi_wait_condition(ivl_expr_t expr);
 extern int vpi_stmt_conditions_flag;
 extern void draw_vpi_rfunc_call(ivl_expr_t expr);
@@ -1558,6 +1562,7 @@ extern void emit_store_arr_dar_dpi_(ivl_signal_t sig, unsigned kind);
 
 extern int show_stmt_assign(ivl_statement_t net);
 extern int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay);
+extern int show_stmt_assign_nb_concat_cobject(ivl_statement_t net, uint64_t delay);
 extern void show_stmt_file_line(ivl_statement_t net, const char*desc);
 
 /*
@@ -1634,6 +1639,7 @@ extern int draw_array_reduce_vec4(ivl_expr_t expr);
  */
 extern int show_statement(ivl_statement_t net, ivl_scope_t sscope);
 extern void draw_stmt_callback_entry(ivl_statement_t net);
+extern void draw_call_site_entry(void);
 
 typedef struct vvp_randsequence_flow_s {
       unsigned break_label;

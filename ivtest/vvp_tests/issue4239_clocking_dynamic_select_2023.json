@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4239_clocking_dynamic_select_2023.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue4239_clocking_dynamic_select"
+}

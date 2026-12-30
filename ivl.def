@@ -95,6 +95,7 @@ ivl_expr_dvalue
 ivl_expr_enumtype
 ivl_expr_event
 ivl_expr_explicit_cast
+ivl_expr_sign_cast
 ivl_expr_file
 ivl_expr_lineno
 ivl_expr_name
@@ -112,6 +113,7 @@ ivl_expr_union_active_member
 ivl_expr_condition
 ivl_expr_true_pattern
 ivl_expr_false_pattern
+ivl_expr_array_pattern_order
 ivl_expr_property_idx
 ivl_expr_repeat
 ivl_expr_ref_lval
@@ -664,6 +666,7 @@ ivl_tchk_term_sig
 ivl_tchk_type
 ivl_type_base
 ivl_type_assoc_index
+ivl_type_assoc_wildcard
 ivl_type_element
 ivl_type_element_typedef_alias
 ivl_type_element_typedef_aliases
@@ -686,6 +689,7 @@ ivl_type_static_array_dimensions
 ivl_type_packed_lsb
 ivl_type_packed_msb
 ivl_type_packed_width
+ivl_type_prop_default_expr
 ivl_type_prop_name
 ivl_type_prop_signal
 ivl_type_prop_type

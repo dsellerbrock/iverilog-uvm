@@ -73,6 +73,8 @@ netstruct_t::netstruct_t()
 
 netstruct_t::~netstruct_t()
 {
+      for (member_t&member : members_)
+	    delete member.default_expr;
 }
 
 void netstruct_t::union_flag(bool flag)

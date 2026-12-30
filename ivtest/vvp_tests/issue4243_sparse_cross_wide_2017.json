@@ -1,0 +1,10 @@
+{
+    "type": "normal",
+    "source": "issue4243_sparse_cross_wide_2017.v",
+    "iverilog-args": [
+        "-g2017",
+        "-s",
+        "issue4243_sparse_cross_wide"
+    ],
+    "gold": "issue4243_sparse_cross_wide"
+}

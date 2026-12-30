@@ -1,0 +1,11 @@
+Compiling vpi/issue4077_vpi_block_frames.c...
+Making issue4077_vpi_block_frames_2023.vpi from  issue4077_vpi_block_frames.o...
+BLOCK 5
+DECL 8
+STATIC_FUNC 3
+ENTRY 1 101
+ENTRY 0 100
+SV PASS
+PASSED (130 checks)
+PASSED
+./ivltests/issue4077_vpi_block_frames.sv:102: $finish called at 25 (1ns)
