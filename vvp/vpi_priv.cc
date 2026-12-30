@@ -2898,6 +2898,45 @@ static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
       return clocking_child_by_name_(base, last_dot + 1);
 }
 
+static vpiHandle unpacked_struct_member_descent_(const char*name,
+                                                 vpiHandle scope)
+{
+      const char*last_dot = strrchr(name, '.');
+      if (!last_dot || last_dot == name)
+	    return 0;
+      std::string prefix(name, last_dot - name);
+      vpiHandle base = vpi_handle_by_name(prefix.c_str(), scope);
+      if (!base) return 0;
+
+      const char*leaf = last_dot + 1;
+      std::string member_name;
+      const char*suffix = nullptr;
+      if (*leaf == '\\') {
+	    const char*end = strchr(leaf, ' ');
+	    if (!end) return 0;
+	    member_name.assign(leaf + 1, end - leaf - 1);
+	    suffix = end + 1;
+      } else {
+	    const char*open = strchr(leaf, '[');
+	    if (open) {
+		  member_name.assign(leaf, open - leaf);
+		  suffix = open;
+	    } else {
+		  member_name = leaf;
+	    }
+      }
+      vpiHandle member = vpip_unpacked_struct_member_by_name(
+	    base, member_name.c_str());
+      if (!member) return 0;
+      while (suffix && *suffix) {
+	    PLI_INT32 index;
+	    if (!parse_index_(suffix, index)) return 0;
+	    member = vpi_handle_by_index(member, index);
+	    if (!member) return 0;
+      }
+      return member;
+}
+
 vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 {
       vpiHandle hand;
@@ -3014,7 +3053,9 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
       }
 
       if (hand == 0) {
-	      // M12: the prefix may be a class variable, not a scope.
+	      // The prefix may be an unpacked-struct net or a class variable.
+	    if (vpiHandle member = unpacked_struct_member_descent_(name, scope))
+		  return member;
 	    if (vpiHandle member = class_member_descent_(name, scope))
 		  return member;
 	    if (vpiHandle io = clocking_io_descent_(name, scope))
@@ -3093,8 +3134,10 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	      }
 	}
 
-	// M12: fall back to class-member descent for dotted paths
-	// whose prefix is a class variable in this scope.
+	// Fall back to aggregate or class-member descent for dotted paths
+	// whose prefix is a net aggregate or class variable.
+      if (out == 0)
+	    out = unpacked_struct_member_descent_(name, scope);
       if (out == 0)
 	    out = class_member_descent_(name, scope);
 

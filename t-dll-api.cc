@@ -4931,6 +4931,43 @@ extern "C" int ivl_signal_is_user_nettype(ivl_signal_t net)
       return net->net_->user_nettype() != 0;
 }
 
+static const netstruct_t* builtin_struct_net_record_(ivl_signal_t net)
+{
+      if (!net || !net->net_)
+	    return 0;
+      const netstruct_t*record = net->net_->struct_type();
+      if (!record || record->packed() || record->union_flag())
+	    return 0;
+      if (record->members().empty()
+	  || !net->net_->resolve_builtin_net_struct_member(0))
+	    return 0;
+      return record;
+}
+
+extern "C" unsigned ivl_signal_unpacked_struct_member_count(ivl_signal_t net)
+{
+      const netstruct_t*record = builtin_struct_net_record_(net);
+      return record ? record->members().size() : 0;
+}
+
+extern "C" ivl_signal_t ivl_signal_unpacked_struct_member(ivl_signal_t net,
+                                                             unsigned idx)
+{
+      if (!builtin_struct_net_record_(net))
+	    return 0;
+      NetNet*member = net->net_->resolve_builtin_net_struct_member(idx);
+      return member ? member->target_signal() : 0;
+}
+
+extern "C" const char* ivl_signal_unpacked_struct_member_name(ivl_signal_t net,
+                                                                unsigned idx)
+{
+      const netstruct_t*record = builtin_struct_net_record_(net);
+      if (!record || idx >= record->members().size())
+	    return 0;
+      return record->members()[idx].name;
+}
+
 extern "C" int ivl_signal_interconnect_declared_shape(ivl_signal_t net)
 {
       assert(net);

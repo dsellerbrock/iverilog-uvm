@@ -2147,8 +2147,34 @@ static void draw_reg_in_scope(ivl_signal_t sig)
  * This function draws a net. This is a bit more complicated as we
  * have to find an appropriate functor to connect to the input.
  */
+static void draw_unpacked_struct_net_(ivl_signal_t sig)
+{
+      unsigned count = ivl_signal_unpacked_struct_member_count(sig);
+      fprintf(vvp_out, "v%p .vpi_unpacked_struct_net \"%s\", %u;\n",
+              sig, vvp_mangle_name(ivl_signal_basename(sig)), count);
+      for (unsigned idx = 0; idx < count; idx += 1) {
+            ivl_signal_t member =
+                  ivl_signal_unpacked_struct_member(sig, idx);
+            const char*name =
+                  ivl_signal_unpacked_struct_member_name(sig, idx);
+            if (!member || !name) continue;
+            const char*suffix = "";
+            if (ivl_signal_unpacked_struct_member_count(member) == 0
+                && ivl_signal_dimensions(member) == 0)
+                  suffix = "_0";
+            fprintf(vvp_out,
+                    "v%p .vpi_unpacked_struct_member %u \"%s\", v%p%s;\n",
+                    sig, idx, vvp_mangle_name(name), member, suffix);
+      }
+}
+
 static void draw_net_in_scope(ivl_signal_t sig)
 {
+      if (ivl_signal_unpacked_struct_member_count(sig) > 0) {
+            draw_unpacked_struct_net_(sig);
+            return;
+      }
+
       /* Projections have no separate VVP signal storage. Events and
          synthesized expression inputs are linked to the typed driver. */
       if (ivl_signal_local(sig) && ivl_signal_dimensions(sig) == 0

@@ -39,6 +39,7 @@
 # include  <climits>
 # include  <cstring>
 # include  <string>
+# include  <algorithm>
 # include  <cassert>
 #ifdef CHECK_WITH_VALGRIND
 # include  <valgrind/memcheck.h>
@@ -576,6 +577,7 @@ static int signal_get(int code, vpiHandle ref)
 	    return rfp->is_netarray != 0;
 
 	  case vpiStructUnionMember:
+	    if (rfp->aggregate_parent) return 1;
 	    if (rfp->get_type_code() == vpiNetBit) return vpiUndefined;
 	    return rfp->packed_parent &&
 	           (rfp->packed_parent->get_vpi_type_code() == vpiStructVar ||
@@ -608,6 +610,7 @@ static int signal_get(int code, vpiHandle ref)
 
 	  case vpiPacked:
 	    if (rfp->interconnect_vpi_type() == vpiInterconnectArray) return 1;
+	    if (rfp->aggregate_struct_net) return 0;
 	    if (rfp->get_vpi_type_code() == vpiStructVar ||
 	        rfp->get_vpi_type_code() == vpiUnionVar ||
 	        rfp->get_vpi_type_code() == vpiStructNet ||
@@ -629,11 +632,13 @@ static int signal_get(int code, vpiHandle ref)
 	    }
 
 	  case vpiSize:
+	    if (rfp->aggregate_struct_net) return 0;
 	    if (rfp->interconnect_vpi_type() == vpiInterconnectArray)
 		  return rfp->packed_ranges[rfp->packed_depth].width();
 	    return rfp->width();
 
 	  case vpiNetType:
+	    if (rfp->aggregate_struct_net) return rfp->declared_net_type;
 	    if (rfp->is_interconnect) return vpiInterconnect;
 	    if (rfp->packed_view_parent)
 		  return vpi_get(code, rfp->packed_view_parent);
@@ -749,13 +754,37 @@ static char* signal_get_str(int code, vpiHandle ref)
 
       if ((code != vpiName) && (code != vpiFullName)) return NULL;
 
+      if (rfp->aggregate_name && rfp->aggregate_parent) {
+	    if (code == vpiName)
+		  return simple_set_rbuf_str(rfp->aggregate_name);
+	    const char*base = vpi_get_str(vpiFullName, rfp->aggregate_parent);
+	    std::string full = base ? base : "";
+	    if (!full.empty()) full += ".";
+	    full += rfp->aggregate_name;
+	    return simple_set_rbuf_str(full.c_str());
+      }
+
       char *nm;
       const char *ixs;
       std::string index_text;
       if (rfp->is_netarray) {
-	    nm = strdup(vpi_get_str(vpiName, rfp->within.parent));
+	    __vpiArray*arr = dynamic_cast<__vpiArray*>(rfp->within.parent);
 	    vpip_net_word_index(rfp->within.parent, rfp->id.index, 0,
 				&index_text);
+	    if (arr && arr->aggregate_name && arr->aggregate_parent) {
+		  std::string local = arr->aggregate_name;
+		  local += "[";
+		  local += index_text;
+		  local += "]";
+		  if (code == vpiName) return simple_set_rbuf_str(local.c_str());
+		  const char*base = ::vpi_get_str(vpiFullName,
+						  arr->aggregate_parent);
+		  std::string full = base ? base : "";
+		  if (!full.empty()) full += ".";
+		  full += local;
+		  return simple_set_rbuf_str(full.c_str());
+	    }
+	    nm = strdup(vpi_get_str(vpiName, rfp->within.parent));
 	    ixs = index_text.c_str();
       } else {
 	    nm = strdup(rfp->id.name);
@@ -776,6 +805,7 @@ static vpiHandle signal_get_handle(int code, vpiHandle ref)
       switch (code) {
 
 	  case vpiParent:
+	    if (rfp->aggregate_parent) return rfp->aggregate_parent;
 	    if (rfp->is_interconnect) {
 		  if (rfp->packed_view_parent) return rfp->packed_view_parent;
 		  if (rfp->is_netarray)
@@ -851,6 +881,16 @@ static vpiHandle signal_iterate(int code, vpiHandle ref)
       }
 
       if (code == vpiMember) {
+	    if (rfp->aggregate_struct_net) {
+		  std::vector<vpiHandle> members;
+		  for (vpiHandle child : rfp->aggregate_children)
+			if (child) members.push_back(child);
+		  if (members.empty()) return 0;
+		  vpiHandle*args = static_cast<vpiHandle*>(
+			malloc(members.size() * sizeof(vpiHandle)));
+		  copy(members.begin(), members.end(), args);
+		  return vpip_make_iterator(members.size(), args, true);
+	    }
 	    if (!packed_struct_members_(rfp)) return 0;
 	    size_t count = rfp->packed_children.size();
 	    vpiHandle*args = new vpiHandle[count];
@@ -1619,6 +1659,11 @@ struct signal_net : public __vpiSignal {
       int get_type_code(void) const override { return vpiNet; }
 };
 
+struct signal_struct_net : public __vpiSignal {
+      inline signal_struct_net() { }
+      int get_type_code(void) const override { return vpiStructNet; }
+};
+
 struct signal_byte : public __vpiSignal {
       inline signal_byte() { }
       int get_type_code(void) const override { return vpiByteVar; }
@@ -1751,6 +1796,7 @@ template <int CODE> struct signal_packed_member : public __vpiSignal {
 
 static bool packed_struct_members_(__vpiSignal*rfp)
 {
+      if (rfp->aggregate_struct_net) return false;
       int type = rfp->get_vpi_type_code();
       if (type != vpiStructVar && type != vpiUnionVar
 	  && type != vpiStructNet && type != vpiUnionNet) return false;
@@ -2054,6 +2100,158 @@ vpiHandle vpip_make_net4(__vpiScope*scope,
 {
       struct __vpiSignal*obj = new signal_net;
       return fill_in_net4(obj, scope, name, msb, lsb, signed_flag, node);
+}
+
+vpiHandle vpip_make_unpacked_struct_net(__vpiScope*scope,
+                                        const char*name, unsigned count)
+{
+      struct __vpiSignal*obj = new signal_struct_net;
+      fill_in_net4(obj, scope, name, 0, 0, false, nullptr);
+      obj->aggregate_struct_net = true;
+      obj->aggregate_children.assign(count, nullptr);
+      obj->aggregate_member_names.assign(count, nullptr);
+      return obj;
+}
+
+vpiHandle vpip_unpacked_struct_member_by_name(vpiHandle base,
+                                              const char*name)
+{
+      __vpiSignal*agg = dynamic_cast<__vpiSignal*>(base);
+      if (!agg || !agg->aggregate_struct_net || !name) return 0;
+      for (size_t idx = 0; idx < agg->aggregate_children.size(); idx += 1) {
+            vpiHandle child = agg->aggregate_children[idx];
+            const char*member_name = agg->aggregate_member_names[idx];
+            if (!child || !member_name) continue;
+            if (strcmp(member_name, name) == 0) return child;
+      }
+      return 0;
+}
+
+class unpacked_struct_member_resolv : public resolv_list_s {
+    public:
+      unpacked_struct_member_resolv(vpiHandle parent, unsigned idx,
+                                    char*name, char*child_label)
+      : resolv_list_s(child_label), parent_(parent), idx_(idx), name_(name) { }
+      ~unpacked_struct_member_resolv() override { free(name_); }
+
+      bool resolve(bool message_flag) override
+      {
+	    __vpiSignal*agg = dynamic_cast<__vpiSignal*>(parent_);
+	    if (!agg || !agg->aggregate_struct_net)
+		  return true;
+	    if (idx_ >= agg->aggregate_children.size()) {
+		  if (!message_flag) return true;
+		  fprintf(stderr, "vvp: unpacked struct member index %u out of range\n",
+			  idx_);
+		  compile_errors += 1;
+		  return true;
+	    }
+	    vpiHandle child = vvp_lookup_handle(label());
+	    if (!child) {
+		  if (!message_flag) return false;
+		  fprintf(stderr, "vvp: unresolved unpacked struct member label %s\n",
+			  label());
+		  compile_errors += 1;
+		  return true;
+	    }
+	    if (agg->aggregate_children[idx_] || agg->aggregate_member_names[idx_]) {
+		  fprintf(stderr, "vvp: duplicate unpacked struct member %u for %s\n",
+			  idx_, label());
+		  compile_errors += 1;
+		  return true;
+	    }
+	    __vpiSignal*child_sig = dynamic_cast<__vpiSignal*>(child);
+	    __vpiArray*child_arr = dynamic_cast<__vpiArray*>(child);
+	    if (!child_sig && !child_arr) {
+		  fprintf(stderr, "vvp: wrong kind for unpacked struct member %s\n",
+			  label());
+		  compile_errors += 1;
+		  return true;
+	    }
+	    if ((child_sig && child_sig->aggregate_parent)
+		|| (child_arr && child_arr->aggregate_parent)) {
+		  fprintf(stderr, "vvp: duplicate unpacked struct parent for %s\n",
+			  label());
+		  compile_errors += 1;
+		  return true;
+	    }
+	    const char*stored_name = vpip_name_string(name_);
+	    agg->aggregate_children[idx_] = child;
+	    agg->aggregate_member_names[idx_] = stored_name;
+	    if (child_sig) {
+		  child_sig->aggregate_parent = agg;
+		  child_sig->aggregate_name = stored_name;
+	    } else {
+		  child_arr->aggregate_parent = agg;
+		  child_arr->aggregate_name = stored_name;
+	    }
+	    __vpiScope*scope = child_sig ? vpip_scope(child_sig)
+					 : child_arr->get_scope();
+	    if (scope) {
+		  std::vector<vpiHandle>&items = scope->intern;
+		  items.erase(std::remove(items.begin(), items.end(), child),
+			      items.end());
+	    }
+	    return true;
+      }
+
+    private:
+      vpiHandle parent_;
+      unsigned idx_;
+      char*name_;
+};
+
+void compile_unpacked_struct_net(char*label, char*name, uint64_t count)
+{
+      if (count > UINT_MAX) {
+	    fprintf(stderr, "vvp: invalid unpacked struct member count %llu\n",
+		    (unsigned long long)count);
+	    compile_errors += 1;
+	    free(label);
+	    free(name);
+	    return;
+      }
+      if (vvp_lookup_handle(label)) {
+	    fprintf(stderr, "vvp: duplicate unpacked struct net label %s\n", label);
+	    compile_errors += 1;
+	    free(label);
+	    free(name);
+	    return;
+      }
+      __vpiScope*scope = vpip_peek_current_scope();
+      vpiHandle obj = vpip_make_unpacked_struct_net(scope, name,
+                                                    static_cast<unsigned>(count));
+      compile_vpi_symbol(label, obj);
+      if (scope) vpip_attach_to_scope(scope, obj);
+      free(label);
+      free(name);
+}
+
+void compile_unpacked_struct_net_member(char*label, uint64_t idx,
+                                        char*name, char*child_label)
+{
+      vpiHandle parent = compile_vpi_symbol_lookup(label);
+      if (!parent) {
+	    fprintf(stderr, "vvp: unknown unpacked struct net label %s\n", label);
+	    compile_errors += 1;
+	    free(label);
+	    free(name);
+	    free(child_label);
+	    return;
+      }
+      if (idx > UINT_MAX) {
+	    fprintf(stderr, "vvp: invalid unpacked struct member index %llu\n",
+		    (unsigned long long)idx);
+	    compile_errors += 1;
+	    free(label);
+	    free(name);
+	    free(child_label);
+	    return;
+      }
+      resolv_submit(new unpacked_struct_member_resolv(parent,
+                                                      static_cast<unsigned>(idx),
+                                                      name, child_label));
+      free(label);
 }
 
 static int64_t PV_get_base(struct __vpiPV*rfp)

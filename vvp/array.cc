@@ -852,11 +852,27 @@ char*__vpiArray::get_word_str(struct __vpiArrayWord*word, int code)
 	    return simple_set_rbuf_str(file_names[0]);
       }
 
+      char sidx [64];
+      if (is_multidim())
+	    sidx[0] = 0;
+      else
+	    snprintf(sidx, 63, "%d", (int)index + first_addr.get_value());
+      if (aggregate_name) {
+	    std::string local = aggregate_name;
+	    local += "[";
+	    local += is_multidim() ? word_index_text(index) : sidx;
+	    local += "]";
+	    if (code == vpiName) return simple_set_rbuf_str(local.c_str());
+	    const char*base = aggregate_parent
+		  ? ::vpi_get_str(vpiFullName, aggregate_parent) : nullptr;
+	    std::string full = base ? base : "";
+	    if (!full.empty()) full += ".";
+	    full += local;
+	    return simple_set_rbuf_str(full.c_str());
+      }
       if (is_multidim())
 	    return generic_get_str(code, get_scope(), name,
 				   word_index_text(index).c_str());
-      char sidx [64];
-      snprintf(sidx, 63, "%d", (int)index + first_addr.get_value());
       return generic_get_str(code, get_scope(), name, sidx);
 }
 
@@ -1087,6 +1103,9 @@ int __vpiArray::vpi_get(int code)
 	    if (is_interconnect_) return vpiInterconnect;
 	    return nets ? declared_net_type : 0;
 
+	  case vpiStructUnionMember:
+	    return aggregate_parent ? 1 : 0;
+
 	  case vpiArrayType:
 	    return vpiStaticArray;
 
@@ -1110,6 +1129,17 @@ char* __vpiArray::vpi_get_str(int code)
             return simple_set_rbuf_str(file_names[0]);
       }
 
+      if (aggregate_name && aggregate_parent
+	  && (code == vpiName || code == vpiFullName)) {
+	    if (code == vpiName)
+		  return simple_set_rbuf_str(aggregate_name);
+	    const char*base = ::vpi_get_str(vpiFullName, aggregate_parent);
+	    std::string full = base ? base : "";
+	    if (!full.empty()) full += ".";
+	    full += aggregate_name;
+	    return simple_set_rbuf_str(full.c_str());
+      }
+
       return generic_get_str(code, scope, name, NULL);
 }
 
@@ -1119,6 +1149,10 @@ vpiHandle __vpiArray::vpi_handle(int code)
 	    return index_const(code == vpiLeftRange ? unpacked_ranges[0].left
 						    : unpacked_ranges[0].right);
       switch (code) {
+	  case vpiParent:
+	    if (aggregate_parent) return aggregate_parent;
+	    return 0;
+
           case vpiTypespec:
             return array_typespec;
 

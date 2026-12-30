@@ -83,6 +83,8 @@ extern void compile_vpi_source_location(char*label, uint64_t file_idx,
                                         uint64_t lineno);
 extern void compile_vpi_charge_strength(char*label, uint64_t strength);
 extern void compile_vpi_net_type(char*label, uint64_t net_type);
+extern void compile_unpacked_struct_net(char*label, char*name, uint64_t count);
+extern void compile_unpacked_struct_net_member(char*label, uint64_t idx, char*name, char*child_label);
 extern void compile_vpi_interconnect(char*label, uint64_t packed_rank);
 extern bool compile_lookup_code_scope(const char*label, vvp_code_t*code,
                                       __vpiScope**scope, bool exact = false);

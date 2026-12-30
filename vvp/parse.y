@@ -204,6 +204,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_net_type
+%token K_VPI_UNPACKED_STRUCT_NET K_VPI_UNPACKED_STRUCT_MEMBER
 %token K_vpi_interconnect
 %token K_vpi_primitive K_vpi_primterm
 %token K_export_dpi
@@ -1113,6 +1114,10 @@ statement
 
 	| T_LABEL K_vpi_net_type T_NUMBER ';'
 		{ compile_vpi_net_type((yyvsp[-3].text), (yyvsp[-1].numb)); }
+	| T_LABEL K_VPI_UNPACKED_STRUCT_NET T_STRING ',' T_NUMBER ';'
+		{ compile_unpacked_struct_net($1, $3, $5); }
+	| T_LABEL K_VPI_UNPACKED_STRUCT_MEMBER T_NUMBER T_STRING ',' T_SYMBOL ';'
+		{ compile_unpacked_struct_net_member($1, $3, $4, $6); }
 	| T_LABEL K_vpi_charge_strength T_NUMBER ';'
 		{ compile_vpi_charge_strength($1, $3); }
 

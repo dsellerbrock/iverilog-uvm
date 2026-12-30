@@ -9350,3 +9350,7 @@ sv_ref_container_value_key_fail_2023 vvp_tests/sv_ref_container_value_key_fail_2
 # IEEE 1800-2017/2023 37.16/37.26: object-backed unpacked struct nettype VPI nets.
 issue4070_struct_nettype_vpi_2017 vvp_tests/issue4070_struct_nettype_vpi_2017.json
 issue4070_struct_nettype_vpi_2023 vvp_tests/issue4070_struct_nettype_vpi_2023.json
+
+# IEEE 1800-2017/2023 37.16, 37.26: built-in unpacked struct wire VPI aggregates.
+issue4069_vpi_unpacked_struct_net_2017 vvp_tests/issue4069_vpi_unpacked_struct_net_2017.json
+issue4069_vpi_unpacked_struct_net_2023 vvp_tests/issue4069_vpi_unpacked_struct_net_2023.json

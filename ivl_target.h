@@ -2953,6 +2953,13 @@ extern ivl_type_t  ivl_signal_net_type(ivl_signal_t net);
 extern int         ivl_signal_is_interconnect(ivl_signal_t net);
 /* True if the declaration uses a user-defined nettype, resolved or not. */
 extern int         ivl_signal_is_user_nettype(ivl_signal_t net);
+/* Built-in unpacked-struct net anchors expose their bound member nets in
+   declaration order. The count is zero for every other signal. */
+extern unsigned    ivl_signal_unpacked_struct_member_count(ivl_signal_t net);
+extern ivl_signal_t ivl_signal_unpacked_struct_member(ivl_signal_t net,
+                                                       unsigned idx);
+extern const char* ivl_signal_unpacked_struct_member_name(ivl_signal_t net,
+                                                          unsigned idx);
 /* True if the interconnect declaration specified packed or unpacked ranges. */
 extern int         ivl_signal_interconnect_declared_shape(ivl_signal_t net);
 /* The number of packed dimensions in the interconnect declaration. */

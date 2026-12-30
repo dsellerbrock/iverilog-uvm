@@ -736,6 +736,14 @@ struct __vpiSignal : public __vpiHandle {
       std::vector<packed_range_t> declared_packed_ranges;
       std::vector<packed_range_t> packed_ranges;
       std::vector<vpiHandle> packed_children;
+	/* Built-in unpacked-struct aggregate parent/member relations. */
+      __vpiSignal* aggregate_parent = nullptr;
+      const char* aggregate_name = nullptr;
+      bool aggregate_struct_net = false;
+      std::vector<vpiHandle> aggregate_children;
+      std::vector<const char*> aggregate_member_names;
+      bool is_unpacked_aggregate_net() const override
+      { return aggregate_struct_net; }
       unsigned packed_depth = 0;
       unsigned packed_base_width = 0;
       unsigned value_base = 0;
@@ -798,6 +806,10 @@ extern vpiHandle vpip_wrap_refobj(vpiHandle formal);
 extern vpiHandle vpip_wrap_decl_refobj(vpiHandle decl);
 extern vpiHandle vpip_lexical_vif_iter(vpiHandle defn);
 extern vpiHandle vpip_find_signal_by_net(vvp_net_t*net);
+extern vpiHandle vpip_make_unpacked_struct_net(__vpiScope*scope,
+                                               const char*name, unsigned count);
+extern vpiHandle vpip_unpacked_struct_member_by_name(vpiHandle base,
+                                                     const char*name);
 
 extern vpiHandle vpip_make_int2(const char*name, int msb, int lsb,
                                bool signed_flag, vvp_net_t*vec,
@@ -1522,6 +1534,10 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       void word_change_local_(unsigned long addr);
 
       const char*name; /* Permanently allocated string */
+	/* Built-in unpacked-struct member relation (separate from the word
+	   parent, which remains this array handle). */
+      vpiHandle aggregate_parent = nullptr;
+      const char* aggregate_name = nullptr;
       __vpiDecConst first_addr;
       __vpiDecConst last_addr;
       __vpiDecConst msb;

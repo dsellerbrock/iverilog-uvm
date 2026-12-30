@@ -186,6 +186,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_source_location" { return K_vpi_source_location; }
 ".vpi_charge_strength" { return K_vpi_charge_strength; }
 ".vpi_net_type" { return K_vpi_net_type; }
+".vpi_unpacked_struct_net" { return K_VPI_UNPACKED_STRUCT_NET; }
+".vpi_unpacked_struct_member" { return K_VPI_UNPACKED_STRUCT_MEMBER; }
 ".vpi_interconnect" { return K_vpi_interconnect; }
 ".vpi_primitive" { return K_vpi_primitive; }
 ".vpi_primterm" { return K_vpi_primterm; }
