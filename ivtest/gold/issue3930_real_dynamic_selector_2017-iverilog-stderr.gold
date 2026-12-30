@@ -1,0 +1,3 @@
+ivltests/issue3930_real_dynamic_selector_2017.v:10: error: IEEE 1800-2017 18.4 does not permit randomizing a real dynamic array or queue.
+ivltests/issue3930_real_dynamic_selector_2017.v:11: error: IEEE 1800-2017 18.4 does not permit randomizing a real dynamic array or queue.
+2 error(s) during elaboration.

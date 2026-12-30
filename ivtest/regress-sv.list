@@ -42,6 +42,7 @@ issue4664_covergroup_ref_event_or_2017 normal,-g2017,-s,issue4664_covergroup_ref
 issue4664_covergroup_ref_event_or_2023 normal,-g2023,-s,issue4664_covergroup_ref_event_or ivltests gold=issue4664_covergroup_ref_event_or-vvp-stdout.gold
 issue4665_covergroup_ref_function_new_2017 normal,-g2017,-s,issue4665_covergroup_ref_function_new ivltests gold=issue4665_covergroup_ref_function_new-vvp-stdout.gold
 issue4665_covergroup_ref_function_new_2023 normal,-g2023,-s,issue4665_covergroup_ref_function_new ivltests gold=issue4665_covergroup_ref_function_new-vvp-stdout.gold
+issue3930_real_dynamic_selector_2017 CE,-g2017,-s,test ivltests gold=issue3930_real_dynamic_selector_2017.gold
 issue1515_vector_strength CE,-g2017 ivltests
 issue1515_supply_vector_strength normal,-g2017 ivltests gold=issue1515_supply_vector_strength.gold
 issue1374_sva_local_variable_selects_2017 normal,-g2017,-s,issue1374_sva_local_variable_selects ivltests gold=issue1374_sva_local_variable_selects-vvp-stdout.gold
