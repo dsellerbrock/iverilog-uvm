@@ -1246,6 +1246,8 @@ vvp_net_t* vvp_net_lookup(const char*label)
 		}
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		      if (const __vpiBaseVar*var = dynamic_cast<__vpiBaseVar*>(vpi))
 		            return var->get_net();
 		      return dynamic_cast<__vpiSignal*>(vpi)->node;

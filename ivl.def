@@ -508,6 +508,7 @@ ivl_signal_interconnect_leaf_types
 ivl_signal_interconnect_packed_bounds
 ivl_signal_interconnect_packed_rank
 ivl_signal_is_interconnect
+ivl_signal_is_user_nettype
 ivl_signal_is_time
 ivl_signal_lineno
 ivl_signal_local

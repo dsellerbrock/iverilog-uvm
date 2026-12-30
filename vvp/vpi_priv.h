@@ -162,6 +162,7 @@ class __vpiHandle {
       virtual int get_vpi_type_code(void) const { return get_type_code(); }
       virtual int interconnect_vpi_type(void) const { return 0; }
       virtual bool is_typedef_typespec(void) const { return false; }
+      virtual bool is_unpacked_aggregate_net() const { return false; }
       virtual __vpiScope* class_member_declaration_scope() const { return nullptr; }
 	// The net that holds this object's value, for the signal-like
 	// handles (__vpiSignal, __vpiRealVar and __vpiBaseVar), or nil.
@@ -1803,8 +1804,12 @@ class __vpiCobjectVar : public __vpiBaseVar {
       bool has_source_loc() const { return has_source_location_; }
       void set_interface_typespec(vpiHandle type) { interface_typespec_ = type; }
       void set_typespec(vpiHandle type) { typespec_ = type; }
+      void set_declared_net_type(int type) { declared_net_type_ = type; }
+      bool is_nettype_net() const { return declared_net_type_ == vpiNettypeNet; }
+      bool is_unpacked_aggregate_net() const override { return is_nettype_net(); }
 
     private:
+      int declared_net_type_ = vpiUndefined;
       bool virtual_interface_;
       bool virtual_interface_modport_;
       vpiHandle interface_typespec_ = nullptr;

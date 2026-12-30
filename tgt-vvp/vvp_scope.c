@@ -2070,6 +2070,9 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 			  vvp_mangle_name(ivl_signal_basename(sig)),
 			  var_type,
 			  ivl_signal_local(sig)? " Local signal" : "");
+		  if (ivl_signal_is_user_nettype(sig))
+			fprintf(vvp_out, "v%p_0 .vpi_net_type %d;\n", sig,
+				vpiNettypeNet);
 		  note_signal_vartype(sig, "_0");
 	    } else {
 		  fprintf(vvp_out, "v%p_0 .var/%s %s\"%s\";%s\n", sig,

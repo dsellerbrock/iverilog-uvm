@@ -2951,6 +2951,8 @@ extern ivl_variable_type_t ivl_signal_data_type(ivl_signal_t net);
 extern ivl_type_t  ivl_signal_net_type(ivl_signal_t net);
 /* The original interconnect declaration, independent of its resolved type. */
 extern int         ivl_signal_is_interconnect(ivl_signal_t net);
+/* True if the declaration uses a user-defined nettype, resolved or not. */
+extern int         ivl_signal_is_user_nettype(ivl_signal_t net);
 /* True if the interconnect declaration specified packed or unpacked ranges. */
 extern int         ivl_signal_interconnect_declared_shape(ivl_signal_t net);
 /* The number of packed dimensions in the interconnect declaration. */

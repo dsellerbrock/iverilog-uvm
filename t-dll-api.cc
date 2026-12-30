@@ -4924,6 +4924,13 @@ extern "C" int ivl_signal_is_interconnect(ivl_signal_t net)
       return net->net_->is_interconnect();
 }
 
+extern "C" int ivl_signal_is_user_nettype(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->user_nettype() != 0;
+}
+
 extern "C" int ivl_signal_interconnect_declared_shape(ivl_signal_t net)
 {
       assert(net);

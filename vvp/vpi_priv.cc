@@ -1525,6 +1525,12 @@ void vpi_get_value(vpiHandle expr, s_vpi_value*vp)
 	    return;
       }
 
+      if (expr->is_unpacked_aggregate_net()) {
+	    vp->format = vpiSuppressVal;
+	    vpip_set_error(vpiError, "vpi_get_value: unpacked aggregate net has no value");
+	    return;
+      }
+
 	// Never bother with suppressed values. All the derived
 	// classes can ignore this type.
       if (vp->format == vpiSuppressVal)
@@ -1681,6 +1687,11 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
 
       if (obj->interconnect_vpi_type() == vpiInterconnectArray) {
 	    vpip_set_error(vpiError, "vpi_put_value: interconnect array has no value");
+	    return 0;
+      }
+
+      if (obj->is_unpacked_aggregate_net()) {
+	    vpip_set_error(vpiError, "vpi_put_value: unpacked aggregate net has no value");
 	    return 0;
       }
 
@@ -1966,6 +1977,8 @@ static bool frame_automatic_item_(vpiHandle item)
           case vpiEnumVar:
           case vpiStructVar:
           case vpiUnionVar:
+          case vpiStructNet:
+          case vpiUnionNet:
           case vpiClassVar:
           case vpiPackedArrayVar:
           case vpiArrayVar:

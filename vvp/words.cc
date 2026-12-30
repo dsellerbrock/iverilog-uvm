@@ -163,13 +163,19 @@ class net_type_resolv_t : public resolv_list_s {
             if (!obj && !message_flag) return false;
 
             if (auto*sig = dynamic_cast<__vpiSignal*>(obj)) {
-                  if (sig->get_type_code() == vpiNet && !sig->is_netarray) {
+                  if (net_type_ != vpiNettypeNet
+                      && sig->get_type_code() == vpiNet && !sig->is_netarray) {
                         sig->declared_net_type = net_type_;
                         return true;
                   }
             } else if (auto*array = dynamic_cast<__vpiArray*>(obj)) {
-                  if (array->nets) {
+                  if (net_type_ != vpiNettypeNet && array->nets) {
                         array->declared_net_type = net_type_;
+                        return true;
+                  }
+            } else if (auto*var = dynamic_cast<__vpiCobjectVar*>(obj)) {
+                  if (net_type_ == vpiNettypeNet) {
+                        var->set_declared_net_type(net_type_);
                         return true;
                   }
             }
@@ -719,7 +725,8 @@ void compile_vpi_source_location(char*label, uint64_t file_idx,
 void compile_vpi_net_type(char*label, uint64_t net_type)
 {
 	  /* vpiNone is not a declared net kind and is never emitted. */
-      if (net_type >= vpiWire && net_type <= vpiUwire && net_type != vpiNone) {
+      if ((net_type >= vpiWire && net_type <= vpiUwire
+           && net_type != vpiNone) || net_type == vpiNettypeNet) {
             resolv_submit(new net_type_resolv_t(label, (int)net_type));
             return;
       }

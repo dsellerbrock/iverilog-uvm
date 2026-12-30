@@ -184,6 +184,8 @@ static void delete_sub_scopes(__vpiScope *scope)
 		  break;
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		  if (dynamic_cast<__vpiCobjectVar*>(item))
 		        class_delete(item);
 		  else
@@ -1770,7 +1772,8 @@ static int compare_types(int code, vpiHandle item)
 	    return 1;
 
       if (code == vpiNet &&
-          (type == vpiInterconnectNet || type == vpiInterconnectArray))
+          (type == vpiInterconnectNet || type == vpiInterconnectArray
+	   || type == vpiStructNet || type == vpiUnionNet))
 	    return 1;
 
       // SystemVerilog variable arrays use vpiRegArray for iteration,
@@ -9261,6 +9264,8 @@ vpiHandle vpiPortInfo::low_conn_(void)
 		case vpiRealVar:
 		case vpiStringVar:
 		case vpiStructVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		case vpiEnumVar:
 		  {
 			const char*name = item->vpi_get_str(vpiName);

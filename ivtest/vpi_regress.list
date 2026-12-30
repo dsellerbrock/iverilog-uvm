@@ -541,3 +541,5 @@ issue4077_vpi_block_frames_2017 normal,-g2017,-s,issue4077_vpi_block_frames issu
 issue4077_vpi_block_frames_2023 normal,-g2023,-s,issue4077_vpi_block_frames issue4077_vpi_block_frames.c issue4077_vpi_block_frames_2023.gold
 issue4078_vpi_fork_frames_2017 normal,-g2017,-s,issue4078_vpi_fork_frames issue4078_vpi_fork_frames.c issue4078_vpi_fork_frames_2017.gold
 issue4078_vpi_fork_frames_2023 normal,-g2023,-s,issue4078_vpi_fork_frames issue4078_vpi_fork_frames.c issue4078_vpi_fork_frames_2023.gold
+issue4070_struct_nettype_vpi_2017 normal,-g2017,-s,top issue4070_struct_nettype_vpi.c issue4070_struct_nettype_vpi_2017.gold
+issue4070_struct_nettype_vpi_2023 normal,-g2023,-s,top issue4070_struct_nettype_vpi.c issue4070_struct_nettype_vpi_2023.gold
