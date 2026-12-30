@@ -41338,8 +41338,27 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 		  NetEProperty*property = new NetEProperty(sig,
 						   (size_t)ref_event_prop, nullptr);
 		  property->set_line(*source);
+		  /* A covergroup handle can still be null when the auto-sampler
+		     arms (for example, instances created by a function called from
+		     an initial block). Read the ref binding only after the handle
+		     becomes non-null; the handle's own change wakes the observer
+		     to retarget. */
+		  unsigned width = property->expr_width();
+		  if (width < 1) width = 1;
+		  NetESignal*handle = new NetESignal(sig);
+		  handle->set_line(*source);
+		  NetENull*null_value = new NetENull(sig->net_type());
+		  null_value->set_line(*source);
+		  NetEBComp*nonnull = new NetEBComp('N', handle, null_value);
+		  nonnull->set_line(*source);
+		  verinum zero_value(verinum::V0, width);
+		  NetEConst*zero = new NetEConst(zero_value);
+		  zero->set_line(*source);
+		  NetETernary*guarded = new NetETernary(nonnull, property, zero,
+						 width, property->has_sign());
+		  guarded->set_line(*source);
 		  ref_event_exprs.emplace_back(new PECachedEventExpr(
-			  source->expr(), unique_ptr<NetExpr>(property)));
+			  source->expr(), unique_ptr<NetExpr>(guarded)));
 		  ref_events.emplace_back(new PEEvent(source->type(),
 						  ref_event_exprs.back().get(),
 						  source->condition()));
