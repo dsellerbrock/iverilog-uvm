@@ -3409,12 +3409,19 @@ void __vpiArray::sample_toggle_word_(unsigned address,
 void __vpiArray::notify_word_change_(unsigned long addr, vvp_context_t frame,
                                     const vvp_vector4_t*sample)
 {
-      if (addr < get_size()) {
+      bool has_toggle_point = toggle_point != nullptr;
+      for (__vpiArray*view : value_views_)
+	    if (view->toggle_point) {
+		  has_toggle_point = true;
+		  break;
+	    }
+      if (has_toggle_point && addr < get_size()) {
 	    vvp_vector4_t visible;
 	    if (sample) visible = *sample;
 	    else visible = get_word((unsigned)addr);
 	    if (value_views_.empty()) {
-		  sample_toggle_word_((unsigned)addr, &visible);
+		  if (toggle_point)
+			sample_toggle_word_((unsigned)addr, &visible);
 	    } else {
 		  for (__vpiArray*view : value_views_)
 			if (view->toggle_point)
