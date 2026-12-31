@@ -779,6 +779,12 @@ struct __vpiSignal : public __vpiHandle {
       unsigned value_width = 0;
       vpiHandle packed_parent = nullptr;
       __vpiSignal* packed_view_parent = nullptr;
+	/* A member view of a tagged union enforces its discriminant before
+	   reading or writing the payload. */
+      __vpiSignal* tagged_parent = nullptr;
+      unsigned tagged_member_index = 0;
+      unsigned tagged_payload_width = 0;
+      unsigned tagged_tag_width = 0;
       __vpiDecConst packed_index;
       bool has_packed_index = false;
 	/* The enum or packed struct/union type (.vartype), or null. */

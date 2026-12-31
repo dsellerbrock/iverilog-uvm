@@ -3559,6 +3559,8 @@ extern ivl_enumtype_t ivl_type_enum(ivl_type_t net);
 extern int ivl_type_is_union(ivl_type_t net);
 /* Return TRUE specifically for a `union tagged` record. */
 extern int ivl_type_is_tagged_union(ivl_type_t net);
+/* Return TRUE specifically for a `union soft packed` record. */
+extern int ivl_type_is_soft_union(ivl_type_t net);
 extern int ivl_type_is_chandle(ivl_type_t net);
 extern int ivl_type_is_shortreal(ivl_type_t net);
 extern int ivl_type_signed(ivl_type_t net);

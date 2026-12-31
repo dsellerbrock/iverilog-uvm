@@ -692,6 +692,7 @@ ivl_type_packed_array_dimensions
 ivl_type_packed_array_lsb
 ivl_type_packed_array_msb
 ivl_type_is_shortreal
+ivl_type_is_soft_union
 ivl_type_is_tagged_union
 ivl_type_is_union
 ivl_type_name

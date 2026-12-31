@@ -1,0 +1,6 @@
+Compiling vpi/issue4071_tagged_union_net.c...
+Making issue4071_tagged_union_net_2017.vpi from  issue4071_tagged_union_net.o...
+NET1 whole=109 nibble=9
+NET2 whole=2a5 value=a5
+TAGGED UNION NET PASS
+PASSED

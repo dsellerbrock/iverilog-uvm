@@ -6559,6 +6559,12 @@ extern "C" int ivl_type_is_tagged_union(ivl_type_t net)
       return record && record->union_flag() && record->tagged_flag();
 }
 
+extern "C" int ivl_type_is_soft_union(ivl_type_t net)
+{
+      const netstruct_t*record = dynamic_cast<const netstruct_t*>(net);
+      return record && record->union_flag() && record->soft_union_flag();
+}
+
 extern "C" int ivl_type_is_chandle(ivl_type_t net)
 {
       return net == &netvector_t::chandle_type;

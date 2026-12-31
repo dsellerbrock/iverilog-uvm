@@ -570,6 +570,12 @@ static int signal_get(int code, vpiHandle ref)
 		  return vpi_get(vpiTagged, rfp->typespec);
 	    return 0;
 
+	  case vpiSoft:
+	    if (rfp->typespec &&
+	        rfp->typespec->get_type_code() == vpiUnionTypespec)
+		  return vpi_get(vpiSoft, rfp->typespec);
+	    return 0;
+
 	  case vpiArray:
 	    return rfp->is_netarray != 0;
 
@@ -1215,6 +1221,27 @@ void vpip_trim_packed_base_dimension(__vpiSignal*sig)
       sig->packed_depth = 0;
 }
 
+/* Return true when a tagged-union member's declared alternative is the
+   active one. A frontier tag with X/Z bits or a different member index is
+   inactive. */
+static bool tagged_member_active_(const __vpiSignal*rfp)
+{
+      const __vpiSignal*parent = rfp->tagged_parent;
+      if (!parent) return true;
+      if (rfp->tagged_tag_width == 0) return true;
+      if (rfp->tagged_tag_width > 32) return false;
+      vvp_signal_value*vsig = vvp_fil_signal_value(parent->node->fil);
+      assert(vsig);
+      unsigned long long tag = 0;
+      unsigned base = parent->value_base + rfp->tagged_payload_width;
+      for (unsigned idx = 0; idx < rfp->tagged_tag_width; idx += 1) {
+	    vvp_bit4_t bit = vsig->value(base + idx);
+	    if (bit == BIT4_1) tag |= 1ULL << idx;
+	    else if (bit != BIT4_0) return false;
+      }
+      return tag == rfp->tagged_member_index;
+}
+
 /*
  * The get_value method reads the values of the functors and returns
  * the vector to the caller. This causes no side-effect, and reads the
@@ -1226,6 +1253,15 @@ static void signal_get_value(vpiHandle ref, s_vpi_value*vp)
       assert(rfp);
 
       unsigned wid = rfp->width();
+      if (rfp->tagged_parent && !tagged_member_active_(rfp)) {
+	    vpip_set_error(vpiError,
+			   "tagged union member is inactive");
+	    vvp_vector4_t unknown(wid, BIT4_X);
+	    if (vp->format == vpiObjTypeVal)
+		  vp->format = wid == 1 ? vpiScalarVal : vpiVectorVal;
+	    vpip_vec4_get_value(unknown, wid, rfp->signed_flag, vp);
+	    return;
+      }
       unsigned base = rfp->value_base;
 
       vvp_signal_value*vsig = vvp_fil_signal_value(rfp->node->fil);
@@ -1353,6 +1389,11 @@ static vpiHandle signal_put_value(vpiHandle ref, s_vpi_value*vp, int flags)
       vvp_force_statement_context stmt_context(0);
       struct __vpiSignal*rfp = dynamic_cast<__vpiSignal*>(ref);
       assert(rfp);
+      if (rfp->tagged_parent && !tagged_member_active_(rfp)) {
+	    vpip_set_error(vpiError,
+			   "tagged union member is inactive");
+	    return 0;
+      }
       vvp_net_ptr_t dest(rfp->node, 0);
       int storage_type = ref->get_type_code();
       bool net_flag = storage_type == vpiNet || storage_type == vpiNetBit;
@@ -1805,35 +1846,50 @@ static bool packed_struct_members_(__vpiSignal*rfp)
       int type = rfp->get_vpi_type_code();
       if (type != vpiStructVar && type != vpiUnionVar
 	  && type != vpiStructNet && type != vpiUnionNet) return false;
-      if (rfp->typespec &&
-          rfp->typespec->get_type_code() == vpiUnionTypespec &&
-          vpi_get(vpiTagged, rfp->typespec)) return false;
       if (!rfp->packed_children.empty()) return true;
 
+      bool is_union = type == vpiUnionVar || type == vpiUnionNet;
+      bool tagged_union = is_union && rfp->typespec &&
+          rfp->typespec->get_type_code() == vpiUnionTypespec &&
+          vpi_get(vpiTagged, rfp->typespec);
       vpiHandle it = vpi_iterate(vpiTypespecMember, rfp->typespec);
       std::vector<vpiHandle> members;
       while (vpiHandle m = it ? vpi_scan(it) : 0)
 	    members.push_back(m);
       if (members.empty()) return false;
 
-      bool is_union = type == vpiUnionVar || type == vpiUnionNet;
 	// Only lay members out over a value whose width the typespec covers.
-      unsigned total = 0;
+	// A tagged union also stores its discriminant above the widest payload.
+      unsigned payload_width = 0;
       for (vpiHandle m : members) {
 	    unsigned wid = vpi_get(vpiSize, m);
-	    total = is_union ? (wid > total ? wid : total) : total + wid;
+	    if (is_union) {
+		  if (wid > payload_width) payload_width = wid;
+	    } else {
+		  if (wid > UINT_MAX - payload_width) return false;
+		  payload_width += wid;
+	    }
       }
-      if (total != rfp->width()) return false;
+      unsigned tag_width = 0;
+      if (tagged_union) {
+	    if (rfp->width() < payload_width) return false;
+	    tag_width = rfp->width() - payload_width;
+      } else if (payload_width != rfp->width()) {
+	    return false;
+      }
       bool net = rfp->get_type_code() == vpiNet
 	    || rfp->get_type_code() == vpiNetBit;
 	// Struct members are laid out MSB first; every union member starts
 	// at the least significant bit (IEEE 1800-2023 7.2.1, 7.3.1).
       unsigned offset = rfp->width();
+      size_t member_index = 0;
       for (vpiHandle m : members) {
 	    unsigned wid = vpi_get(vpiSize, m);
 	    vpiHandle mtype = vpi_handle(vpiTypespec, m);
 	    if (!is_union) offset -= wid;
 	    int mcode = mtype ? mtype->get_type_code() : 0;
+	    const size_t tag_index = member_index++;
+	    if (mcode == vpiVoidTypespec) continue;
 	      // Objects share one allocator size (vpiSignal_plug), so the
 	      // type code is a template argument, not a field.
 	    __vpiSignal*obj;
@@ -1854,6 +1910,12 @@ static bool packed_struct_members_(__vpiSignal*rfp)
 	    obj->value_width = wid;
 	    obj->packed_view_parent = rfp;
 	    obj->packed_parent = rfp;
+	    if (tagged_union) {
+		  obj->tagged_parent = rfp;
+		  obj->tagged_member_index = static_cast<unsigned>(tag_index);
+		  obj->tagged_payload_width = payload_width;
+		  obj->tagged_tag_width = tag_width;
+	    }
 	    if (mcode == vpiStructTypespec || mcode == vpiUnionTypespec
 		|| mcode == vpiEnumTypespec) {
 		  obj->typespec = mtype;

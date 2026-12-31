@@ -139,8 +139,11 @@ static PLI_INT32 probe(PLI_BYTE8 *user_data)
       unsigned ucount = 0;
       while (uit && vpi_scan(uit)) ucount += 1;
       expect(ucount == 2, "untagged packed union member bit views");
-      expect(vpi_iterate(vpiMember, p) == 0,
-             "tagged packed union has no writable member bit view");
+      vpiHandle pit = vpi_iterate(vpiMember, p);
+      unsigned pcount = 0;
+      while (pit && vpi_scan(pit)) pcount += 1;
+      expect(pcount == 2,
+             "tagged packed union exposes payload member views");
 
       int first_call = (saved_p_ts == 0);
       if (first_call) saved_p_ts = pts;

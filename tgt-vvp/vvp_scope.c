@@ -1270,8 +1270,12 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			snprintf(open_buf, sizeof open_buf, "G%u{", storage_width);
 			open = open_buf;
 		  }
-	    } else if (ivl_type_is_union(type))
-		  open = unpacked_aggregate ? "u{" : "U{";
+	    } else if (ivl_type_is_union(type)) {
+		  if (!unpacked_aggregate && ivl_type_is_soft_union(type))
+			open = "W{";
+		  else
+			open = unpacked_aggregate ? "u{" : "U{";
+	    }
 	    else if (unpacked_aggregate)
 		  open = "s{";
 	    vartype_put_(buf, open);
