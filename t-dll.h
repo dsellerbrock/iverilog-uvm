@@ -994,6 +994,12 @@ struct ivl_class_base_param_s {
       bool by_name;
 };
 
+struct ivl_fsm_state_s {
+      ivl_signal_t signal;
+      std::string encodings;
+      bool has_initializer;
+};
+
 struct ivl_clocking_event_term_s {
       int edge;
       bool named;
@@ -1009,6 +1015,7 @@ struct ivl_scope_aux_s {
       std::vector<ivl_switch_t>*switches;
       std::vector<struct ivl_contassign_s>*contassigns;
       std::vector<struct ivl_alias_stmt_s>*alias_stmts;
+      std::vector<ivl_fsm_state_s>*fsm_states;
       std::vector<struct ivl_defparam_s>*defparams;
       std::vector<ivl_expr_t>*port_highconns;
       std::vector<std::pair<ivl_scope_t, const char*> >*port_ifaces;

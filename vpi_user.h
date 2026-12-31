@@ -1192,6 +1192,14 @@ extern int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
 #define VPIP_STMT_COV_UNAVAILABLE (-3)
 extern int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
                              const char*definition);
+/* Private vpi_control dispatch for the code coverage system functions.
+ * Arguments: operation, hierarchical flag, instance, definition,
+ * and optional int* receiving whether any coverage is available. */
+#define VPIP_FSM_COVERAGE 0x49564653
+enum {
+      VPIP_FSM_START, VPIP_FSM_STOP, VPIP_FSM_RESET, VPIP_FSM_CHECK,
+      VPIP_FSM_GET, VPIP_FSM_GET_MAX
+};
 
 extern s_vpi_vecval vpip_calc_clog2(vpiHandle arg);
 

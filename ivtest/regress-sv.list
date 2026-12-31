@@ -8147,3 +8147,5 @@ issue3812_property_runtime_slice_nba_2017 normal,-g2017,-s,issue3812_property_ru
 issue3812_property_runtime_slice_nba_2023 normal,-g2023,-s,issue3812_property_runtime_slice_nba ivltests gold=issue3812_property_runtime_slice_nba.gold
 issue3934_2017 normal,-g2017,-pstatement_coverage=1,-sissue3934,-sstmt_cov_other_root ivltests gold=issue3934.gold
 issue3934_2023 normal,-g2023,-pstatement_coverage=1,-sissue3934,-sstmt_cov_other_root ivltests gold=issue3934.gold
+issue3951_fsm_state_2017 normal,-g2017,-s,issue3951_fsm_state,-s,issue3951_machine ivltests gold=issue3951_fsm_state-vvp-stdout.gold
+issue3951_fsm_state_2023 normal,-g2023,-Iivltests,-s,issue3951_fsm_state,-s,issue3951_machine ivltests gold=issue3951_fsm_state-vvp-stdout.gold

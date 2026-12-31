@@ -469,6 +469,8 @@ ivl_alias_stmt_file
 ivl_alias_stmt_lineno
 ivl_scope_defparam
 ivl_scope_defparams
+ivl_scope_fsm_state
+ivl_scope_fsm_states
 ivl_scope_switch
 ivl_scope_switches
 ivl_scope_time_precision
