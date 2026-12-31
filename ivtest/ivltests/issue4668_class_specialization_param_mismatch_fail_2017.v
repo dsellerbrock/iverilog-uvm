@@ -1,0 +1,1 @@
+`include "issue4668_class_specialization_param_mismatch_fail.v"

@@ -2280,7 +2280,7 @@ static void append_cache_expr_key_(Design*des, NetScope*call_scope,
 	      ? lookup_scope->get_class_scope() : 0;
 	const PClass*pclass = class_scope ? class_scope->class_pform() : 0;
 	out << "<forwarded-value-param@" << (const void*)pclass
-	    << ":expr@" << (const void*)expr << ">";
+	    << ":expr@" << cached_pexpr_dump_(expr) << ">";
 	close_forward();
 	return;
       }

@@ -1,0 +1,4 @@
+ivltests/issue4668_class_specialization_param_mismatch_fail.v:13: error: the type of the variable 'bad' doesn't match the context type.
+ivltests/issue4668_class_specialization_param_mismatch_fail.v:13:      : variable type=class item{netvector_t:bool unsigned[15:0] h}
+ivltests/issue4668_class_specialization_param_mismatch_fail.v:13:      : context type=class item{netvector_t:bool unsigned[31:0] h}
+1 error(s) during elaboration.

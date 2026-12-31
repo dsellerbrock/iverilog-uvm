@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4668_class_specialization_type_param_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "5",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

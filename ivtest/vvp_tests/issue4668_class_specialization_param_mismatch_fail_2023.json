@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4668_class_specialization_param_mismatch_fail_2023.v",
+  "iverilog-args": ["-g2023", "-Iivltests"],
+  "gold": "issue4668_class_specialization_param_mismatch_fail"
+}
