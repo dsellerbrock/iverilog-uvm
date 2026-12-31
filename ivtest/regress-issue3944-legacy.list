@@ -1,0 +1,2 @@
+issue3944_toggle_2017 normal,-g2017,-s,issue3944_toggle,+ivl-toggle-coverage ivltests gold=issue3944_toggle_on-vvp-stdout.gold
+issue3944_toggle_2023 normal,-g2023,-s,issue3944_toggle,+ivl-toggle-coverage ivltests gold=issue3944_toggle_on-vvp-stdout.gold

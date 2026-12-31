@@ -63,6 +63,7 @@ class vvp_fun_force_array;
 class vvp_fun_signal_base;
 class vpiPortInfo;
 struct vvp_udp_s;
+struct vvp_toggle_point;
 
 typedef struct __vpiArray* vvp_array_t;
 
@@ -1592,6 +1593,10 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
 	// declarations (IEEE 1800-2023 6.21).
       value_kind_t value_kind;
       bool automatic_storage;
+      bool toggle_coverage_declaration = false;
+      vvp_toggle_point*toggle_point = nullptr;
+      void sample_toggle_word_(unsigned address,
+			       const vvp_vector4_t*word = nullptr);
       bool virtual_interface_array_ = false;
       signed char charge_strength = vpiUndefined;
 	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire

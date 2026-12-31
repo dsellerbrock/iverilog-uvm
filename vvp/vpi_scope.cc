@@ -111,11 +111,31 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
 	    if (auto*child = dynamic_cast<__vpiScope*>(item)) {
 		  if (child->scope == scope)
 			inventory_toggle_scope(child, owner);
-	    } else if (owner) {
+    	} else if (owner) {
+		  auto&entry = (*toggle_inventory)[owner];
+		  if (auto*array = dynamic_cast<__vpiArray*>(item)) {
+			if (!array->toggle_coverage_declaration) continue;
+			if (array->automatic_storage || (!array->nets
+			    && array->value_kind != __vpiArray::ARRAY_VALUE_VEC4
+			    && array->value_kind != __vpiArray::ARRAY_VALUE_INTEGRAL)) {
+			      entry.unavailable = true;
+			      continue;
+			}
+			unsigned count = array->get_size();
+			unsigned width = array->get_word_size();
+			if (!count || !width || count > UINT_MAX / width) {
+			      entry.unavailable = true;
+			      continue;
+			}
+			entry.points.emplace_back(count * width, entry.collecting);
+			array->toggle_point = &entry.points.back();
+			for (unsigned addr = 0; addr < count; addr += 1)
+			      array->sample_toggle_word_(addr, nullptr);
+			continue;
+		  }
 		  auto*signal = dynamic_cast<__vpiSignal*>(item);
 		  if (!signal || !signal->toggle_coverage_declaration)
 			continue;
-		  auto&entry = (*toggle_inventory)[owner];
 		  if (signal->automatic_storage) {
 			entry.unavailable = true;
 			continue;

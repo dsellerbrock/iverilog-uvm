@@ -64,7 +64,7 @@ module issue3943_toggle;
       `EXPECT(`CTL(`SV_COV_START, `M, unsupported), `SV_COV_NOCOV, "unsupported START")
       `EXPECT(`CTL(`SV_COV_STOP, `M, unsupported), `SV_COV_OK, "unsupported STOP")
       `EXPECT(`CTL(`SV_COV_RESET, `M, unsupported), `SV_COV_OK, "unsupported RESET")
-      `EXPECT(`CTL(`SV_COV_START, `M, mixed), `SV_COV_PARTIAL, "mixed START")
+      `EXPECT(`CTL(`SV_COV_START, `M, mixed), `SV_COV_OK, "mixed START")
       `EXPECT(`CTL(`SV_COV_CHECK, `H, $root), `SV_COV_PARTIAL, "root CHECK")
       `EXPECT(`CTL(`SV_COV_STOP, `H, "no_such_module"), `SV_COV_ERROR, "invalid definition")
       `EXPECT(`MAX(`M, w.gen.a), 4, "leaf max")
@@ -74,7 +74,7 @@ module issue3943_toggle;
       `EXPECT(`MAX(`H, "issue3943_toggle_wrapper"), 9, "definition hierarchy max")
       `EXPECT(`MAX(`M, "issue3943_toggle_driver"), 6, "driver max")
       `EXPECT(`MAX(`H, "issue3943_toggle_driver"), 10, "collapsed declarations count separately")
-      `EXPECT(`MAX(`H, $root), 20, "root max")
+      `EXPECT(`MAX(`H, $root), 24, "root max")
 
       w.gen.a.data = 4'b0xx0;
       w.gen.a.data = 4'b1zz0;
@@ -139,7 +139,7 @@ module issue3943_toggle;
       w.gen.a.data[1][1] = 1;
       `EXPECT(`HITS(`M, w.gen.a), 1, "fresh hit after RESET")
       `EXPECT(`HITS(`M, w.gen.b), 1, "sibling data retained")
-      `EXPECT(`MAX(`H, $root), 20, "root max is fixed")
+      `EXPECT(`MAX(`H, $root), 24, "root max is fixed")
     end
     $display("PASSED");
   end

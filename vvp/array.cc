@@ -2745,6 +2745,7 @@ void compile_var_array(char*label, char*name, int last, int first,
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
 
       arr->automatic_storage = fixed_array_is_automatic_(storage_flag);
+      arr->toggle_coverage_declaration = name && *name;
       arr->value_kind = __vpiArray::ARRAY_VALUE_VEC4;
       arr->integer_array = signed_flag == 2;
 
@@ -2779,6 +2780,7 @@ void compile_var2_array(char*label, char*name, int last, int first,
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
 
       arr->automatic_storage = fixed_array_is_automatic_(storage_flag);
+      arr->toggle_coverage_declaration = name && *name;
       arr->value_kind = __vpiArray::ARRAY_VALUE_INTEGRAL;
 
 	/* Make the words. */
@@ -2945,6 +2947,7 @@ void compile_net_array(char*label, char*name, int last, int first,
       vpiHandle obj = vpip_make_array(label, name, first, last, false);
 
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
+      arr->toggle_coverage_declaration = name && *name;
       arr->nets = static_cast<vpiHandle*>(calloc(arr->get_size(), sizeof(vpiHandle)));
 
       count_net_arrays += 1;
@@ -3385,9 +3388,39 @@ class object_array_word_value_callback : public array_word_value_callback {
       vvp_object_t previous_;
 };
 
+void __vpiArray::sample_toggle_word_(unsigned address,
+                                    const vvp_vector4_t*word)
+{
+      if (!toggle_point || address >= get_size()) return;
+      unsigned width = get_word_size();
+      if (!width) return;
+      vvp_vector4_t value;
+      if (word) value = *word;
+      else value = get_word((unsigned)address);
+      unsigned base = (unsigned)address * width;
+      if (base >= toggle_point->seen_zero.size()) return;
+      unsigned limit = width;
+      if (base + limit > toggle_point->seen_zero.size())
+	    limit = toggle_point->seen_zero.size() - base;
+      for (unsigned bit = 0; bit < limit && bit < value.size(); bit += 1)
+	    toggle_point->sample(base + bit, value.value(bit));
+}
+
 void __vpiArray::notify_word_change_(unsigned long addr, vvp_context_t frame,
                                     const vvp_vector4_t*sample)
 {
+      if (addr < get_size()) {
+	    vvp_vector4_t visible;
+	    if (sample) visible = *sample;
+	    else visible = get_word((unsigned)addr);
+	    if (value_views_.empty()) {
+		  sample_toggle_word_((unsigned)addr, &visible);
+	    } else {
+		  for (__vpiArray*view : value_views_)
+			if (view->toggle_point)
+			      view->sample_toggle_word_((unsigned)addr, &visible);
+	    }
+      }
       if (!word_ref_relays_.empty() && addr < get_size()) {
             auto range = word_ref_relays_.equal_range(static_cast<unsigned>(addr));
             if (range.first != range.second) {
@@ -3957,6 +3990,7 @@ void compile_array_alias(char*label, char*name, char*src)
       obj->element_defn_ = mem->canonical_value_owner_()->element_defn_;
       obj->value_owner_ = mem->canonical_value_owner_();
       obj->value_owner_->value_views_.push_back(obj);
+      obj->toggle_coverage_declaration = name && *name;
 
       obj->ports_ = 0;
       obj->vpi_callbacks = 0;

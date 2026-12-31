@@ -5573,9 +5573,8 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 		 integral coverage slice. Some unsupported bytecode storage
 		 types do not retain the compiler-local flag in their handles. */
 	    if (!ivl_signal_local(sig) && ivl_signal_port(sig) != IVL_SIP_REF
-		&& (ivl_signal_dimensions(sig) > 0
-		    || (data_type != IVL_VT_LOGIC && data_type != IVL_VT_BOOL
-			&& !signal_is_return_value(sig))))
+		&& (data_type != IVL_VT_LOGIC && data_type != IVL_VT_BOOL
+		    && !signal_is_return_value(sig)))
 		  toggle_coverage_unavailable = 1;
 
 	    switch (ivl_signal_type(sig)) {
