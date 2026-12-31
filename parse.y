@@ -8705,6 +8705,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -8724,6 +8725,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -8744,6 +8746,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { $1->pscope_name(), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -20128,6 +20131,7 @@ net_decl_assign
   : IDENTIFIER '=' expression
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	tmp->expr.reset($3);
 	delete[]$1;
 	$$ = tmp;
@@ -20135,6 +20139,7 @@ net_decl_assign
   | NETTYPE_IDENTIFIER '=' expression
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	tmp->expr.reset($3);
 	delete[]$1.text;
 	$$ = tmp;
@@ -20160,6 +20165,7 @@ net_decl_assign_mixed
   : IDENTIFIER dimensions_opt initializer_opt
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) tmp->index.splice(tmp->index.end(), *$2);
 	tmp->expr.reset($3);
 	delete $2;
@@ -20169,6 +20175,7 @@ net_decl_assign_mixed
   | NETTYPE_IDENTIFIER dimensions_opt initializer_opt
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) tmp->index.splice(tmp->index.end(), *$2);
 	tmp->expr.reset($3);
 	delete $2;

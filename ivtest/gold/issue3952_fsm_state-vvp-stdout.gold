@@ -1,0 +1,2 @@
+PASSED
+issue3952_fsm_state.v:98: $finish called at 36 (1s)

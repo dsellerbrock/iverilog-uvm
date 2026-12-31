@@ -601,19 +601,27 @@ void pform_record_fsm_pragma(const vlltype&loc, const string&comment)
 	    return;
       Module::fsm_state_vector_t pragma;
       if (kind == "state_vector") {
-	    if (!(words >> signal >> enum_kw) || enum_kw != "enum")
+	    if (!(words >> signal))
 		  return;
 	    pragma.signal = fsm_pragma_identifier(signal);
 	    if (pragma.signal.nil())
 		  return;
+	    if (words >> enum_kw) {
+		  if (enum_kw != "enum" || !(words >> tag) || words >> extra)
+			return;
+		  pragma.enum_tag = fsm_pragma_identifier(tag);
+		  if (pragma.enum_tag.nil())
+			return;
+	    }
       } else if (kind != "enum") {
 	    return;
+      } else {
+	    if (!(words >> tag) || words >> extra)
+		  return;
+	    pragma.enum_tag = fsm_pragma_identifier(tag);
+	    if (pragma.enum_tag.nil())
+		  return;
       }
-      if (!(words >> tag) || words >> extra)
-	    return;
-      pragma.enum_tag = fsm_pragma_identifier(tag);
-      if (pragma.enum_tag.nil())
-	    return;
       FILE_NAME(&pragma, loc);
       fsm_pragmas.emplace(loc.first_column, pragma);
 }
@@ -644,13 +652,42 @@ void pform_finish_fsm_pragmas(int module_end)
       auto first = fsm_pragmas.upper_bound(module->fsm_pragma_start);
       auto last = fsm_pragmas.lower_bound(module_end);
       if (!module->program_block && !module->is_interface && !module->is_checker)
-	    for (auto pragma = first; pragma != last; ++pragma)
-		  if (!pragma->second.signal.nil())
-			module->fsm_state_vectors.push_back(pragma->second);
+	    for (auto pragma = first; pragma != last; ++pragma) {
+		  if (pragma->second.signal.nil())
+			continue;
+		  if (pragma->second.enum_tag.nil()) {
+			auto tag = module->fsm_signal_tags.find(pragma->second.signal);
+			if (tag != module->fsm_signal_tags.end())
+			      pragma->second.enum_tag = tag->second;
+		  }
+		  module->fsm_state_vectors.push_back(pragma->second);
+	    }
       fsm_pragmas.erase(first, last);
       fsm_param_declarators.erase(
 	    fsm_param_declarators.upper_bound(module->fsm_pragma_start),
 	    fsm_param_declarators.lower_bound(module_end));
+}
+
+static void pform_tag_fsm_decl_signals(const struct vlltype&loc,
+				       const std::list<decl_assignment_t*>*assign_list)
+{
+      if (fsm_pragmas.empty() || pform_cur_module.empty()
+	  || lexical_scope != pform_cur_module.front()
+	  || !assign_list || assign_list->empty())
+	    return;
+      unsigned first = assign_list->front()->token_pos;
+      if (first == 0)
+	    return;
+      for (auto pragma = fsm_pragmas.upper_bound(loc.last_column);
+	   pragma != fsm_pragmas.end() && pragma->first < first; ++pragma) {
+	    if (!pragma->second.signal.nil() || pragma->second.enum_tag.nil())
+		  continue;
+	    for (const auto* decl : *assign_list) {
+		  if (!decl->name.first.nil())
+			pform_cur_module.front()->fsm_signal_tags[decl->name.first]
+			      = pragma->second.enum_tag;
+	    }
+      }
 }
 static bool anonymous_program_items = false;
 
@@ -7925,6 +7962,8 @@ void pform_makewire(const struct vlltype&li,
 	    VLerror(li, "error: Variable declarations must be contained within a module.");
 	    return;
       }
+
+      pform_tag_fsm_decl_signals(li, assign_list);
 
       std::vector<PWire*> *wires = new std::vector<PWire*>;
       bool has_initializer = false;

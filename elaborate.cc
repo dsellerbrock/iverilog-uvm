@@ -43061,38 +43061,51 @@ static bool elaborate_fsm_states_(Design*des, NetScope*scope, const Module&mod)
 		  ok = false;
 		  continue;
 	    }
-	    auto params = mod.fsm_parameters.find(pragma.enum_tag);
-	    if (params == mod.fsm_parameters.end()) {
-		  cerr << pragma.get_fileline() << ": error: FSM enum '"
-		       << pragma.enum_tag << "' has no tagged parameters in "
-		       << scope_path(scope) << "." << endl;
-		  ++des->errors;
-		  ok = false;
-		  continue;
-	    }
-
 	    set<string> states;
 	    bool valid = true;
-	    for (perm_string name : params->second) {
-		  ivl_type_t type;
-		  auto*value = dynamic_cast<const NetEConst*>(
-			scope->get_parameter(des, name, type));
-		  if (!value || !type_is_vectorable(value->expr_type())
-		      || scope->is_array_parameter(name)) {
-			cerr << pragma.get_fileline() << ": error: FSM enum parameter '"
-			     << name << "' must have a packed integral value in "
-			     << scope_path(scope) << "." << endl;
-			++des->errors;
-			valid = false;
-			continue;
-		  }
-		  verinum bits = cast_to_width(value->value(), sig->vector_width());
+	    auto add_encoding = [&](const verinum&value) {
+		  verinum bits = cast_to_width(value, sig->vector_width());
 		  if (sig->data_type() == IVL_VT_BOOL)
 			bits.cast_to_int2();
 		  string encoding(bits.len(), '0');
 		  for (unsigned idx = 0; idx < bits.len(); ++idx)
 			encoding[bits.len() - 1 - idx] = "01xz"[bits[idx]];
 		  states.insert(std::move(encoding));
+	    };
+	    const vector<perm_string>*params = nullptr;
+	    if (!pragma.enum_tag.nil()) {
+		  auto found = mod.fsm_parameters.find(pragma.enum_tag);
+		  if (found != mod.fsm_parameters.end())
+			params = &found->second;
+	    }
+	    if (params) {
+		  for (perm_string name : *params) {
+		    ivl_type_t type;
+		    auto*value = dynamic_cast<const NetEConst*>(
+			  scope->get_parameter(des, name, type));
+		    if (!value || !type_is_vectorable(value->expr_type())
+			|| scope->is_array_parameter(name)) {
+			  cerr << pragma.get_fileline() << ": error: FSM enum parameter '"
+			       << name << "' must have a packed integral value in "
+			       << scope_path(scope) << "." << endl;
+			  ++des->errors;
+			  valid = false;
+			  continue;
+		    }
+		    add_encoding(value->value());
+		  }
+	    } else {
+		  const netenum_t*enum_type = sig->enumeration();
+		  if (!enum_type) {
+		    cerr << pragma.get_fileline() << ": error: FSM enum '"
+			 << pragma.enum_tag << "' has no tagged parameters in "
+			 << scope_path(scope) << "." << endl;
+		    ++des->errors;
+		    ok = false;
+		    continue;
+		  }
+		  for (size_t idx = 0; idx < enum_type->size(); ++idx)
+		    add_encoding(enum_type->value_at(idx));
 	    }
 	    if (!valid) {
 		  ok = false;

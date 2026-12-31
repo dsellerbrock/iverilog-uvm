@@ -196,6 +196,7 @@ struct name_component_t {
 
 struct decl_assignment_t {
       pform_ident_t name;
+      int token_pos = 0;
       std::list<pform_range_t>index;
       std::unique_ptr<PExpr> expr;
 };

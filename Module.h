@@ -235,6 +235,7 @@ class Module : public PScopeExtra, public PNamedItem {
       int fsm_pragma_start = 0;
       std::vector<fsm_state_vector_t> fsm_state_vectors;
       std::map<perm_string, std::vector<perm_string>> fsm_parameters;
+      std::map<perm_string, perm_string> fsm_signal_tags;
 
 	/* An interface can contain one or more named modport lists.
            The parser will ensure these don't appear in modules or

@@ -1,0 +1,6 @@
+{
+    "type": "normal",
+    "source": "issue3952_fsm_state_2023.v",
+    "iverilog-args": ["-g2023", "-Iivltests", "-s", "issue3952_fsm_state"],
+    "gold": "issue3952_fsm_state"
+}
