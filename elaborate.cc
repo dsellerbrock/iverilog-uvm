@@ -22598,20 +22598,37 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 		  reduced = reduced | val[idx];
 
 	    const bool take_if = reduced == verinum::V1;
-	    if (keep_source || coverage_supported()) {
+	    if (coverage_supported()) {
 		  NetProc*arm_if = elaborate_clause(if_);
 		  NetProc*arm_else = elaborate_clause(else_);
 		  NetExpr*truth = new NetEConst(verinum(
 			take_if ? verinum::V1 : verinum::V0, 1));
 		  truth->set_line(*expr);
-		  NetCondit*res = new NetCondit(truth, arm_if, arm_else, true);
-		  res->set_source_if(source_if,
-				    keep_source ? expr : nullptr,
-				    keep_source ? std::unique_ptr<NetExpr>(expr)
-						: nullptr);
+		  /* Keep the real conditional shape so both source arms remain in
+		     the statement inventory, while the constant expression still
+		     steers execution to the chosen arm. */
+		  NetCondit*res = new NetCondit(truth, arm_if, arm_else);
+		  if (keep_source)
+			res->set_source_if(source_if, expr,
+					  std::unique_ptr<NetExpr>(expr));
+		  else
+			delete expr;
 		  res->set_line(*this);
 		  return res;
-	    }
+		}
+
+	    if (keep_source) {
+		  NetProc*arm = elaborate_clause(take_if ? if_ : else_);
+		  NetExpr*truth = new NetEConst(verinum(
+			take_if ? verinum::V1 : verinum::V0, 1));
+		  truth->set_line(*expr);
+		  NetCondit*res = new NetCondit(truth, take_if ? arm : nullptr,
+					       take_if ? nullptr : arm, true);
+		  res->set_source_if(source_if, expr,
+				    std::unique_ptr<NetExpr>(expr));
+		  res->set_line(*this);
+		  return res;
+		}
 
 	    delete expr;
 	    if (Statement*selected = take_if ? if_ : else_)
