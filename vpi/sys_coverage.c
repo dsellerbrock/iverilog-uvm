@@ -20,8 +20,10 @@
 /*
  * IEEE 1800-2017 40.3 code-coverage access.
  *
- * VVP collects and persists assertion coverage. Statement, toggle and
- * FSM coverage are unavailable.
+ * VVP collects and persists assertion coverage and provides opt-in
+ * instrumentation for live toggle coverage. Statement and FSM coverage
+ * are unavailable. For uninstrumented coverage, queries and starts
+ * return SV_COV_NOCOV and stops and resets are successful no-ops.
  */
 
 # include "sys_priv.h"
@@ -253,6 +255,20 @@ static void coverage_put_result(vpiHandle callh, int result)
       vpi_put_value(callh, &val, 0, vpiNoDelay);
 }
 
+static int coverage_toggle(int op, int scope, vpiHandle arg)
+{
+      if (vpi_get(vpiType, arg) == vpiModule)
+            return vpip_toggle_coverage(op, scope == SV_COV_HIER, arg, 0);
+      if (coverage_is_string(arg)) {
+            s_vpi_value val;
+            val.format = vpiStringVal;
+            vpi_get_value(arg, &val);
+            return vpip_toggle_coverage(op, scope == SV_COV_HIER, 0,
+                                        val.value.str);
+      }
+      return SV_COV_ERROR;
+}
+
 static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 {
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
@@ -287,13 +303,26 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             target = vpi_scan(argv);
             valid = valid && (type == SV_COV_ASSERTION
                             ? coverage_is_target(target)
-                            : coverage_target_valid(target));
+                            : (type == SV_COV_TOGGLE
+                               ? target != 0 : coverage_target_valid(target)));
       } else {
             database = vpi_scan(argv);
             valid = valid && coverage_is_string(database);
       }
 
       vpi_free_object(argv);
+
+      if (valid && target && type == SV_COV_TOGGLE) {
+            int op = kind == COVERAGE_CONTROL ? control
+                   : strcmp((const char*)name, "$coverage_get_max") == 0
+                     ? VPIP_TOGGLE_GET_MAX : VPIP_TOGGLE_GET;
+            result = coverage_toggle(op, scope, target);
+            valid = result != SV_COV_ERROR;
+            if (valid && result != VPIP_TOGGLE_DISABLED) {
+                  coverage_put_result(callh, result);
+                  return 0;
+            }
+      }
 
       if (valid && target && type == SV_COV_ASSERTION) {
             const char*definition = 0;

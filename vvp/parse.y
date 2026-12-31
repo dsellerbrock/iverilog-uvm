@@ -152,6 +152,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_STMT_FOR_SCOPE
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
+%token K_TOGGLE_COVERAGE_UNAVAILABLE
 %token K_VPI_3041_CONDITION
 %token K_VPI_3042_OPERAND
 %token K_VPI_3047_REPEAT
@@ -1278,6 +1279,16 @@ statement
 
 	| K_SCOPE_DEFKEY T_STRING ';'
 		{ compile_scope_defkey($2); }
+
+	| K_TOGGLE_COVERAGE_UNAVAILABLE ';'
+		{
+		      if (auto*scope = vpip_peek_current_scope()) {
+			    scope->toggle_coverage_unavailable = true;
+		      } else {
+			    yyerror("toggle coverage declaration outside a scope");
+			    compile_errors += 1;
+		      }
+		}
 
 	| T_LABEL K_CLASS_DEFN T_NUMBER ';'
 		{ compile_vpi_class_defn($1, $3); }

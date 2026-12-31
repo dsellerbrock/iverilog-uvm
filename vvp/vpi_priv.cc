@@ -4493,5 +4493,6 @@ vpip_routines_s vpi_routines = {
     .assertion_cohort           = vpip_assertion_cohort,
     .assertion_nexttime         = vpip_assertion_nexttime,
     .assertion_report_at        = vpip_assertion_report_at,
+    .toggle_coverage            = vpip_toggle_coverage,
 };
 #endif

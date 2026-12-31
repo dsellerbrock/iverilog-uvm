@@ -649,6 +649,13 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type, const char*name
       return vpip_routines->coverage_snapshot(save, type, name);
 }
 
+int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
+                         const char*definition)
+{
+      assert(vpip_routines);
+      return vpip_routines->toggle_coverage(op, hierarchy, target, definition);
+}
+
 DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version)
 {
       if (version != vpip_routines_version)

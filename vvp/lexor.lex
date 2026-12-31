@@ -364,6 +364,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".scope"        { return K_SCOPE; }
 ".scope/binding" { return K_SCOPE_BINDING; }
 ".scope/defkey" { return K_SCOPE_DEFKEY; }
+".toggle_coverage_unavailable" { return K_TOGGLE_COVERAGE_UNAVAILABLE; }
 .iodecl         { return K_IODECL; }
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_expect"  { return K_STMT_EXPECT; }
