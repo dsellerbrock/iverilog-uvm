@@ -20,10 +20,10 @@
 /*
  * IEEE 1800-2017 40.3 code-coverage access.
  *
- * VVP collects and persists assertion coverage and provides opt-in
- * instrumentation for live toggle coverage. Statement and FSM coverage
- * are unavailable. For uninstrumented coverage, queries and starts
- * return SV_COV_NOCOV and stops and resets are successful no-ops.
+ * VVP collects and persists assertion coverage and supplies opt-in
+ * live statement and toggle coverage. FSM coverage remains unavailable.
+ * For uninstrumented coverage, queries and starts return SV_COV_NOCOV
+ * and stops and resets are successful no-ops after argument validation.
  */
 
 # include "sys_priv.h"
@@ -42,6 +42,7 @@ enum {
       SV_COV_FSM_STATE = 21,
       SV_COV_STATEMENT = 22,
       SV_COV_TOGGLE = 23,
+      SV_COV_OVERFLOW = -2,
       SV_COV_ERROR = -1,
       SV_COV_NOCOV = 0,
       SV_COV_OK = 1
@@ -269,6 +270,19 @@ static int coverage_toggle(int op, int scope, vpiHandle arg)
       return SV_COV_ERROR;
 }
 
+static int statement_coverage_call(vpiHandle arg, int op, int scope)
+{
+      if (vpi_get(vpiType, arg) == vpiModule)
+            return vpip_stmt_coverage(op, scope == SV_COV_HIER, arg, 0);
+      if (coverage_is_string(arg)) {
+            s_vpi_value val;
+            val.format = vpiStringVal;
+            vpi_get_value(arg, &val);
+            return vpip_stmt_coverage(op, scope == SV_COV_HIER, 0, val.value.str);
+      }
+      return SV_COV_ERROR;
+}
+
 static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
 {
       vpiHandle callh = vpi_handle(vpiSysTfCall, 0);
@@ -301,10 +315,19 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             valid = valid && coverage_get_int(arg, &scope)
                  && coverage_scope_valid(scope);
             target = vpi_scan(argv);
-            valid = valid && (type == SV_COV_ASSERTION
-                            ? coverage_is_target(target)
-                            : (type == SV_COV_TOGGLE
-                               ? target != 0 : coverage_target_valid(target)));
+            if (valid && type == SV_COV_STATEMENT) {
+                  int op = control;
+                  if (kind == COVERAGE_QUERY)
+                        op = strcmp((const char*)name, "$coverage_get_max") == 0
+                              ? VPIP_STMT_COV_GET_MAX : VPIP_STMT_COV_GET;
+                  result = statement_coverage_call(target, op, scope);
+                  valid = result != SV_COV_ERROR;
+            } else {
+                  valid = valid && (type == SV_COV_ASSERTION
+                                  ? coverage_is_target(target)
+                                  : (type == SV_COV_TOGGLE
+                                     ? target != 0 : coverage_target_valid(target)));
+            }
       } else {
             database = vpi_scan(argv);
             valid = valid && coverage_is_string(database);
@@ -353,11 +376,38 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             return 0;
       }
 
-      if (kind == COVERAGE_QUERY) {
+      if (type == SV_COV_STATEMENT && kind != COVERAGE_DATABASE) {
+            if (result == VPIP_STMT_COV_UNAVAILABLE
+                || (kind == COVERAGE_CONTROL && result == SV_COV_NOCOV)) {
+                  result = SV_COV_NOCOV;
+                  coverage_runtime_warning(callh, (const char*)name,
+                       "returns SV_COV_NOCOV because code coverage is not instrumented");
+            }
+      } else if (kind == COVERAGE_QUERY) {
             result = SV_COV_NOCOV;
             coverage_runtime_warning(callh, (const char*)name,
                  "returns SV_COV_NOCOV because code coverage is not instrumented");
       } else if (kind == COVERAGE_DATABASE) {
+            if (type == SV_COV_STATEMENT) {
+                  if (strcmp((const char*)name, "$coverage_save") == 0) {
+                        int statement_max = vpip_stmt_coverage(VPIP_STMT_COV_GET_MAX, 1, 0, "$root");
+                        if (statement_max > 0 || statement_max == SV_COV_OVERFLOW) {
+                              result = SV_COV_ERROR;
+                              coverage_runtime_warning(callh, (const char*)name,
+                                   "returns SV_COV_ERROR because no code-coverage database backend is available");
+                        } else {
+                              result = SV_COV_NOCOV;
+                              coverage_runtime_warning(callh, (const char*)name,
+                                   "returns SV_COV_NOCOV because no code coverage is available to save");
+                        }
+                  } else {
+                        result = SV_COV_ERROR;
+                        coverage_runtime_warning(callh, (const char*)name,
+                             "returns SV_COV_ERROR because no code-coverage database backend is available");
+                  }
+                  coverage_put_result(callh, result);
+                  return 0;
+            }
             int save = strcmp((const char*)name, "$coverage_save") == 0;
             s_vpi_value val;
             val.format = vpiStringVal;

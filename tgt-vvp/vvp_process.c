@@ -10168,6 +10168,17 @@ void draw_call_site_entry(void)
 
 static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope);
 
+
+static int emit_statement_coverage_;
+
+static void emit_stmt_coverage_records_(ivl_statement_t stmt, const char*record)
+{
+      unsigned idx, ordinal;
+      if (!emit_statement_coverage_ || !stmt) return;
+      for (idx = 0; (ordinal = ivl_stmt_coverage_ordinal(stmt, idx)) != 0; ++idx)
+	    fprintf(vvp_out, "    .stmt_cov_%s %u;\n", record, ordinal);
+}
+
 int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 {
       uint64_t saved_stmt_id = current_vpi_stmt_id_;
@@ -10244,6 +10255,8 @@ static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope)
                   return 1;
             }
       }
+
+      emit_stmt_coverage_records_(net, "at");
 
 	/* Loop headers place their callback at the control-flow target so a
 	   re-entry reaches the callback before the next condition/body. */
@@ -10510,6 +10523,12 @@ int draw_process(ivl_process_t net, void*x)
       local_count = 0;
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
 
+      ivl_scope_t coverage_owner = scope;
+      while (coverage_owner && ivl_scope_type(coverage_owner) != IVL_SCT_MODULE)
+	    coverage_owner = ivl_scope_parent(coverage_owner);
+      emit_statement_coverage_ = coverage_owner && ivl_scope_stmt_coverage(coverage_owner)
+	    && strcmp(ivl_design_flag(vvp_get_saved_design(), "statement_coverage"), "1") == 0;
+
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */
 	  reset_vpi_stmt_ids_();
@@ -10597,6 +10616,7 @@ int draw_process(ivl_process_t net, void*x)
 	/* Draw the contents of the thread. */
       rc += show_statement(stmt, scope);
       contassign_top_wait_ = 0;
+      emit_statement_coverage_ = 0;
       if (pure_comb_flag)
 	    pure_comb_top_wait_ = 0;
 
@@ -11049,6 +11069,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       uint64_t node_parent = parent;
       unsigned idx, count = 0;
       unsigned wrappers = 0;
+      emit_stmt_coverage_records_(stmt, "point");
       ivl_expr_t source_wait_condition;
       ivl_statement_t source_wait_body;
       uint64_t source_wait_body_id;
@@ -11063,6 +11084,11 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	    }
 	    return 0;
       }
+      /* A coverage point can retain an otherwise elided singleton block.
+	 Keep that block transparent to VPI statement traversal. */
+      if (ivl_stmt_coverage_ordinal(stmt, 0) && ivl_statement_type(stmt) == IVL_ST_BLOCK
+	  && !ivl_stmt_block_scope(stmt) && ivl_stmt_block_count(stmt) == 1)
+	    return emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, 0), parent, owner, scope);
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK) {
 	    ivl_statement_t source = ivl_stmt_block_vpi_source(stmt);
 	    if (source) {

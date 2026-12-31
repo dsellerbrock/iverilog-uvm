@@ -148,7 +148,7 @@ static bool is_force_release_opcode(const char* name)
 %token K_ISLAND_PORT_EVCD K_EVCD_SOURCE K_EVCD_PORT
 %token K_REDUCE_NAND K_REDUCE_NOR K_REDUCE_XNOR K_REPEAT
 %token K_RESOLV K_RTRAN K_RTRANIF0 K_RTRANIF1 K_TRIREG
-%token K_SCOPE K_STMT_AT K_STMT_CALL K_STMT_BODY K_STMT_NODE K_STMT_EXPECT K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
+%token K_SCOPE K_STMT_AT K_STMT_CALL K_STMT_BODY K_STMT_NODE K_STMT_EXPECT K_STMT_COV_OWNER K_STMT_COV_POINT K_STMT_COV_AT K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
 %token K_VPI_STMT_FOR_SCOPE
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
@@ -1354,6 +1354,15 @@ statement
 
 	| K_VPI_STMT_FOR_SCOPE T_SYMBOL ',' T_NUMBER ';'
 		{ compile_vpi_stmt_for_scope($2, $4); }
+
+	| K_STMT_COV_OWNER T_NUMBER ';'
+		{ compile_stmt_cov_owner($2); }
+
+	| K_STMT_COV_POINT T_NUMBER ';'
+		{ compile_stmt_cov_point($2); }
+
+	| K_STMT_COV_AT T_NUMBER ';'
+		{ compile_stmt_cov_at($2); }
 
 	| K_VPI_3041_CONDITION T_NUMBER ',' T_SYMBOL ';'
 		{ compile_vpi_3041_condition($2, $4, nullptr); }

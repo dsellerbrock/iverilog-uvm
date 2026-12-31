@@ -117,6 +117,22 @@ class Statement : virtual public LineInfo {
       virtual void elaborate_scope(Design*des, NetScope*scope) const;
       virtual void elaborate_sig(Design*des, NetScope*scope) const;
 
+      void mark_coverage_source(unsigned ordinal, bool supported)
+      {
+	    if (coverage_ordinal_ == 0) {
+		  coverage_ordinal_ = ordinal;
+		  coverage_supported_ = supported;
+	    }
+      }
+      unsigned coverage_ordinal() const { return coverage_ordinal_; }
+      bool coverage_supported() const { return coverage_supported_; }
+
+      NetProc* elaborate_statement(Design*des, NetScope*scope) const
+      {
+	    return coverage_ordinal_ ? elaborate_covered(des, scope)
+				     : elaborate(des, scope);
+      }
+
 	// True if this statement (or a sub-statement within the same
 	// activation frame) is a detached fork — a fork/join_none or
 	// fork/join_any whose spawned branches outlive the statement.
@@ -145,6 +161,7 @@ class Statement : virtual public LineInfo {
 
       std::map<perm_string,PExpr*> attributes;
 
+
 	// IEEE 1800-2017 16.17 / 2023 16.17: this statement is the lowered
 	// form of a procedural `expect' statement. VPI exposes the lowered
 	// block as vpiExpectStmt (IEEE 1800-2017 37.73) instead of a plain
@@ -154,6 +171,9 @@ class Statement : virtual public LineInfo {
 
     private:
       bool expect_stmt_ = false;
+      NetProc* elaborate_covered(Design*des, NetScope*scope) const;
+      unsigned coverage_ordinal_ = 0;
+      bool coverage_supported_ = false;
 };
 
 /*

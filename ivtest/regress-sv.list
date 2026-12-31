@@ -8145,3 +8145,5 @@ issue3811_property_runtime_slice_assign_2023 normal,-g2023,-s,issue3811_property
 # IEEE 1800 7.4.6/7.6/10.4.2 runtime-indexed fixed-array property slice nonblocking assignment
 issue3812_property_runtime_slice_nba_2017 normal,-g2017,-s,issue3812_property_runtime_slice_nba ivltests gold=issue3812_property_runtime_slice_nba.gold
 issue3812_property_runtime_slice_nba_2023 normal,-g2023,-s,issue3812_property_runtime_slice_nba ivltests gold=issue3812_property_runtime_slice_nba.gold
+issue3934_2017 normal,-g2017,-pstatement_coverage=1,-sissue3934,-sstmt_cov_other_root ivltests gold=issue3934.gold
+issue3934_2023 normal,-g2023,-pstatement_coverage=1,-sissue3934,-sstmt_cov_other_root ivltests gold=issue3934.gold

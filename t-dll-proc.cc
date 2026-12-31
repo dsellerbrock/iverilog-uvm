@@ -834,6 +834,7 @@ bool dll_target::proc_block(const NetBlock*net)
 	   child remains an independent process (IEEE 1800-2017/2023 9.3.2). */
       if ((count == 1) && (net->subscope() == 0) &&
 	  (net->block_event_scope() == 0) &&
+	  !net->statement_coverage_ordinal &&
 	  (net->randsequence_block() == IVL_RANDSEQ_BLOCK_NONE) &&
 	  net->expect_action() != NetBlock::ExpectAction::Block &&
 	  !net->expect_dispatch() && !net->vpi_source_stmt() &&

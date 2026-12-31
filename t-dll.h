@@ -1208,6 +1208,7 @@ struct ivl_statement_s {
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
       ivl_statement_repeat_s*source_repeat_ = nullptr;
       ivl_expr_t vpi_source_wait_condition_ = nullptr;
+      const NetProc*coverage_source = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1433,6 +1434,12 @@ static inline void FILE_NAME(ivl_statement_t stmt, const LineInfo*info)
       stmt->file = info->get_file();
       stmt->lineno = info->get_lineno();
       stmt->origin_ = info;
+}
+
+static inline void FILE_NAME(ivl_statement_t stmt, const NetProc*proc)
+{
+      FILE_NAME(stmt, static_cast<const LineInfo*>(proc));
+      stmt->coverage_source = proc->statement_coverage_ordinal ? proc : nullptr;
 }
 
 static inline void FILE_NAME(ivl_switch_t net, const LineInfo*info)

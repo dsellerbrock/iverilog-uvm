@@ -656,6 +656,13 @@ int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
       return vpip_routines->toggle_coverage(op, hierarchy, target, definition);
 }
 
+int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
+                       const char*definition)
+{
+      assert(vpip_routines);
+      return vpip_routines->stmt_coverage(op, hierarchy, instance, definition);
+}
+
 DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version)
 {
       if (version != vpip_routines_version)
