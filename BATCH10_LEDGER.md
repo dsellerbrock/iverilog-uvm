@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **14 of 50 verified**.
+Progress: **15 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -23,6 +23,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 13 | #3943 | 135ff1291 | Collect live toggle coverage for static packed signals | verified; added opt-in `+ivl-toggle-coverage` runtime instrumentation for static packed integral signals with per-bit toggle masks, hierarchical module/definition queries, `$coverage_control` start/stop/reset/check, `$coverage_get`/`$coverage_get_max`, collapsed port declarations, generated scopes, resolved/forced nets, and the uninstrumented disabled path; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3943_toggle_{2017,2023}` and `issue3943_toggle_off_{2017,2023}` covering toggle counting with X/Z writes, generate/definition hierarchy totals, instance-local stop, partial force/release, reset masks, start resume, unsupported storage diagnostics, and disabled coverage warnings; focused legacy 4/4 and JSON 4/4 pass; nearby coverage/assertion legacy 6/6 and JSON 19/19 pass including `issue2954_vpi_coverage_*`, `issue3269_coverage_constants_*`, `issue3094_coverage_noop_*`, `issue3095_vpi_coverage_control_*`, `issue3975_assertion_coverage_*`, `issue4663_null_covergroup_get_coverage_*`, and `sv_ch20_coverage*`; `ivl_target.h` unchanged; Fast Linux run `52920108724` job `163837891079` green on fix head `135ff1291` |
 | 14 | #3934 | 647166c82 | Collect live source-statement coverage | verified; added opt-in `-pstatement_coverage=1` live source-statement coverage with parser ordinals, elaboration of covered executable statements and unavailable module/function/task diagnostics, VVP per-point hit tracking, hierarchical/module/definition selection, `$coverage_control` start/stop/reset/check, `$coverage_get`/`$coverage_get_max`, and no-backend `$coverage_save`/`$coverage_merge` handling; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3934_{2017,2023}` covering nested blocks/generate scopes, unavailable functions/tasks, continued statements, other-root isolation, invalid arguments, and database warnings; baseline at `2a7756eb0` compiled the test but VVP returned `SV_COV_NOCOV` and failed `expected 1, got 0`; focused legacy 11/11 and JSON 21/21 pass including `issue3943_toggle_*`, `issue3975_assertion_coverage_*`, `issue2954_vpi_coverage_*`, `issue3269_coverage_constants_*`, `issue3094_coverage_noop_*`, `issue3095_vpi_coverage_control_*`, `issue1593_vpi_coverage_merge_*`, and `sv_ch20_coverage*`; `ci/check-def-exports.py` 850 exports match; Fast Linux run `52926323731` green on fix head `647166c82` |
 
+| 15 | #3951 | 22fb912d0 | Collect live FSM state coverage | verified; added opt-in `-pfsm_state_coverage=1` whole-vector FSM state coverage for `tool state_vector` and `tool enum` pragmas with lexical capture, declaration association, instance-state normalization, `.fsm/state` scope metadata, runtime value-change observation including initialization and NBA updates, per-instance visitation counts, and VPI `FSM_STATE` control/get/get_max queries through `vpi_control` with instance, definition, hierarchy, and `$root` selection; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3951_fsm_state_{2017,2023}` covering legal/illegal encodings, repeated visits, STOP/RESET, selection totals, unavailable coverage, and database warnings; baseline at `d56e5af9d` compiled the test but VVP failed `available got 0, expected 1`; focused legacy 13/13 and JSON 23/23 pass including statement, toggle, assertion, and Chapter 20 coverage tests, plus `issue1342_cb_stmt_{2017,2023}` JSON 2/2; `ci/check-def-exports.py` 852 exports match; Fast Linux run `52930137696` green on fix head `22fb912d0` |
+
 
 ## Skipped
 
@@ -44,3 +46,4 @@ Fixes #3812
 Fixes #4295
 Fixes #3943
 Fixes #3934
+Fixes #3951
