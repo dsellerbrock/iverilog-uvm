@@ -15896,6 +15896,203 @@ static bool check_runtime_uarray_slice_pattern_(Design*des,
       return true;
 }
 
+struct uarray_slice_rhs_snapshot_t {
+      NetProc*prelude = nullptr;
+      NetNet*snapshot = nullptr;
+      const netuarray_t*fixed_type = nullptr;
+      NetExpr*same_count = nullptr;
+};
+
+/* Snapshot a typed aggregate RHS into slice-shaped private storage before an
+ * intra-assignment delay or event suspension. The caller applies same_count
+ * to the stores so an invalid dynamic-array size cannot copy stale words. */
+static bool snapshot_uarray_slice_rhs_(Design*des, NetScope*scope,
+				       const LineInfo&loc, const NetAssign_*lv,
+				       const NetExpr*value,
+				       uarray_slice_rhs_snapshot_t&out)
+{
+      if (!value || !lv->is_array_slice() || !lv->sig() || lv->nest()
+	  || lv->get_property_idx() >= 0)
+	    return false;
+      bool projected = lv->array_slice_coordinate() != nullptr;
+      const auto*pattern = dynamic_cast<const NetEArrayPattern*>(value);
+      if (!projected && lv->sig()->unpacked_dimensions() != 1)
+	    return false;
+
+      const netuarray_t*dst_type = dynamic_cast<const netuarray_t*>(lv->net_type());
+      if (!dst_type || (!pattern && dst_type->static_dimensions().size() != 1))
+	    return false;
+      ivl_type_t value_type = value->net_type();
+      if (const NetESignal*se = dynamic_cast<const NetESignal*>(value))
+	if (!se->word_index() && se->sig())
+	  value_type = se->sig()->array_type();
+      const netdarray_t*container =
+	    dynamic_cast<const netdarray_t*>(value_type);
+      const netqueue_t*queue = dynamic_cast<const netqueue_t*>(container);
+      const netuarray_t*fixed = dynamic_cast<const netuarray_t*>(value_type);
+      if (!pattern && (!container || (queue && queue->assoc_compat())) && !fixed)
+	    return false;
+
+      unsigned long count = dst_type->static_dimensions()[0].width();
+      bool compatible = pattern ? fixed && dst_type->type_equivalent(fixed)
+	: container ? uarray_element_equivalent_container_(dst_type, container)
+	: fixed->static_dimensions().size() == 1
+	  && uarray_copy_shapes_compatible_(
+		dst_type, fixed->static_dimensions()[0].width(), fixed->element_type());
+      if (!compatible) {
+	    cerr << loc.get_fileline() << ": error: unpacked array slice and "
+		 << "source require equivalent element types and equal element counts."
+		 << endl;
+	    des->errors += 1;
+	    return true;
+      }
+
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      NetExpr*source = value->dup_expr();
+      NetExpr*same_count = nullptr;
+      if (container) {
+	    NetNet*captured = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+					container);
+	    captured->local_flag(true);
+	    captured->set_line(loc);
+	    if (scope->is_auto()) captured->lifetime_override(IVL_VLT_AUTOMATIC);
+	    NetAssign*save = new NetAssign(new NetAssign_(captured), source);
+	    save->set_line(loc);
+	    save->synth_generated_snapshot();
+	    block->append(save);
+	    source = new NetESignal(captured);
+	    NetESFunc*size = new NetESFunc("$ivl_array_query$size",
+					   &netvector_t::atom2u32, 2);
+	    size->set_line(loc);
+	    size->parm(0, source->dup_expr());
+	    size->parm(1, make_const_val(1));
+	    same_count = new NetEBComp('E', size, make_const_val(count));
+	    same_count->set_line(loc);
+      }
+
+      const netuarray_t*snapshot_type = pattern ? fixed : dst_type;
+      NetNet*snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				   snapshot_type->static_dimensions(),
+				   snapshot_type->element_type());
+      snapshot->local_flag(true);
+      snapshot->set_line(loc);
+      if (scope->is_auto()) snapshot->lifetime_override(IVL_VLT_AUTOMATIC);
+      NetAssign*materialize = new NetAssign(new NetAssign_(snapshot), source);
+      materialize->set_line(loc);
+      block->append(materialize);
+
+      out.prelude = block;
+      out.snapshot = snapshot;
+      out.fixed_type = fixed;
+      out.same_count = same_count;
+      return true;
+}
+
+static NetExpr* make_uarray_slice_captured_word_(const LineInfo&loc,
+						  const NetAssign_*lv,
+						  NetNet*base,
+						  const uarray_slice_projection_t*projection,
+						  unsigned long word,
+						  bool checked)
+{
+      if (projection && *projection)
+	    return projection->word(loc, base, make_const_val_s(word));
+      NetESignal*base_read = new NetESignal(base);
+      base_read->set_line(loc);
+      NetEConst*offset = make_const_val_s(word);
+      offset->set_line(loc);
+      NetExpr*dst_word = new NetEBAdd('+', base_read,
+				      pad_to_width(offset, 64, loc), 64, true);
+      dst_word->set_line(loc);
+      if (checked)
+	    dst_word = make_checked_uarray_index(
+		  dst_word, 0, lv->sig()->unpacked_count(), loc);
+      return dst_word;
+}
+
+static unsigned long uarray_slice_source_word_(const netuarray_t*dst_type,
+						const netuarray_t*fixed_type,
+						unsigned long count,
+						unsigned long word)
+{
+      if (fixed_type && fixed_type != dst_type)
+	    return uarray_source_offset_(dst_type->static_dimensions(),
+					 fixed_type->static_dimensions(), count, word);
+      return word;
+}
+
+static NetProc* make_uarray_slice_blocking_store_(NetScope*scope,
+						  const LineInfo&loc,
+						  NetAssign_*lv,
+						  NetNet*snapshot,
+						  const netuarray_t*fixed_type,
+						  bool checked_destination,
+						  NetExpr*same_count)
+{
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      NetNet*base = snapshot_uarray_slice_base_(
+	    scope, loc, lv->word(), block);
+      uarray_slice_projection_t projection(scope, loc, lv, block);
+      const netuarray_t*dst_type =
+	    dynamic_cast<const netuarray_t*>(lv->net_type());
+      unsigned long count = snapshot->unpacked_count();
+      NetBlock*stores = new NetBlock(NetBlock::SEQU, 0);
+      stores->set_line(loc);
+      for (unsigned long word = 0; word < count; ++word) {
+	    NetAssign_*dst = new NetAssign_(lv->sig());
+	    dst->set_word(make_uarray_slice_captured_word_(
+		  loc, lv, base, &projection, word, checked_destination));
+	    preserve_array_write_range_(dst, lv);
+	    unsigned long src_word = uarray_slice_source_word_(
+		  dst_type, fixed_type, count, word);
+	    NetEConst*src_index = make_const_val_s(src_word);
+	    src_index->set_line(loc);
+	    NetESignal*rhs = new NetESignal(snapshot, src_index);
+	    rhs->set_line(loc);
+	    NetAssign*store = new NetAssign(dst, rhs);
+	    store->set_line(loc);
+	    stores->append(store);
+      }
+      if (same_count) {
+	    NetCondit*cond = new NetCondit(same_count, stores, nullptr);
+	    cond->set_line(loc);
+	    block->append(cond);
+      } else {
+	    block->append(stores);
+      }
+      return block;
+}
+
+static NetExpr* elaborate_timed_uarray_slice_rval_(Design*des, NetScope*scope,
+						  const LineInfo&loc,
+						  const PExpr*source)
+{
+      const PEIdent*rid = dynamic_cast<const PEIdent*>(source);
+      if (!rid || rid->path().name.empty()
+	  || !rid->path().name.back().index.empty())
+	return nullptr;
+      symbol_search_results sr;
+      if (!symbol_search(&loc, des, scope, rid->path(), rid->lexical_pos(), &sr)
+	  || !sr.net || !sr.path_tail.empty()
+	  || sr.net->unpacked_dimensions() != 1)
+	return nullptr;
+      NetESignal*value = new NetESignal(sr.net);
+      value->set_line(loc);
+      return value;
+}
+
+static NetEvWait* duplicate_uarray_event_wait_(const NetEvWait*event)
+{
+      if (!event) return nullptr;
+      NetEvWait*dup = new NetEvWait(nullptr);
+      dup->set_line(*event);
+      for (unsigned idx = 0; idx < event->nevents(); ++idx)
+	    dup->add_event(const_cast<NetEvent*>(event->event(idx)));
+      return dup;
+}
+
 /* A direct identifier with a partial prefix of a fixed unpacked
  * array denotes the remaining subarray. The procedural expression IR has no
  * aggregate NetExpr for this value, so decode the source before ordinary
@@ -18051,8 +18248,7 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	/* elaborate the lval. This detects any part selects and mux
 	   expressions that might exist. */
       bool runtime_indexed_slice = false;
-      NetAssign_*lv = elaborate_lval(des, scope,
-	    has_timing_control() ? nullptr : &runtime_indexed_slice);
+      NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
       if (runtime_indexed_slice
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), false)) {
@@ -18319,6 +18515,117 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
         NetProc*store = make_direct_darray_indexed_slice_store_(
           scope, *this, lv, slice_value, rhs_prelude, slice_count);
         return wrap_vpi_source_assign_(des, *this, store, src_lv, src_rv);
+	    }
+
+	    if (runtime_indexed_slice && has_timing_control()) {
+		if (!check_runtime_uarray_slice_pattern_(des, *this, rval())) {
+		    delete lv;
+		    delete delay;
+		    return nullptr;
+		}
+		NetExpr*rv_slice = elaborate_timed_uarray_slice_rval_(
+		      des, scope, *this, rval());
+		if (!rv_slice)
+		  rv_slice = elaborate_rval_(des, scope, lv_net_type);
+		if (!rv_slice) {
+		    delete lv;
+		    delete delay;
+		    return nullptr;
+		}
+		uarray_slice_rhs_snapshot_t snap;
+		bool handled = snapshot_uarray_slice_rhs_(
+		      des, scope, *this, lv, rv_slice, snap);
+		if (!handled || !snap.snapshot) {
+		    if (!handled) {
+			cerr << get_fileline() << ": sorry: this source for a "
+			     << "run-time indexed unpacked-array slice is not yet "
+			     << "supported." << endl;
+			des->errors += 1;
+		    }
+		    if (snap.prelude) delete snap.prelude;
+		    if (snap.same_count) delete snap.same_count;
+		    delete lv;
+		    delete delay;
+		    delete rv_slice;
+		    return nullptr;
+		}
+		NetProc*store = make_uarray_slice_blocking_store_(
+		      scope, *this, lv, snap.snapshot, snap.fixed_type,
+		      true, snap.same_count);
+		NetBlock*bl = new NetBlock(NetBlock::SEQU, 0);
+		bl->set_line(*this);
+		bl->append(snap.prelude);
+		if (event_) {
+		    if (delay) {
+			delete delay;
+			delay = 0;
+		    }
+		    if (count_) {
+			NetExpr*count = elab_and_eval(des, scope, count_, -1);
+			if (count == 0) {
+			    cerr << get_fileline() << ": Unable to "
+			         << "elaborate repeat expression." << endl;
+			    des->errors += 1;
+			    delete store;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			NetProc*st = event_->elaborate(des, scope);
+			if (st == 0) {
+			    cerr << event_->get_fileline() << ": error: "
+			         << "unable to elaborate event expression."
+			         << endl;
+			    des->errors += 1;
+			    delete count;
+			    delete store;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			st->set_line(*this);
+			if (const NetEConst*ce = dynamic_cast<NetEConst*>(count)) {
+			    long val = ce->value().as_long();
+			    if (val <= 0) {
+				delete count;
+				delete st;
+				st = 0;
+			    } else if (val == 1) {
+				delete count;
+			    } else {
+				st = new NetRepeat(count, st);
+				st->set_line(*this);
+			    }
+			} else {
+			    st = new NetRepeat(count, st);
+			    st->set_line(*this);
+			}
+			if (st) bl->append(st);
+			bl->append(store);
+		    } else {
+			NetProc*st = event_->elaborate_st(des, scope, store);
+			if (st == 0) {
+			    cerr << event_->get_fileline() << ": error: "
+			         << "unable to elaborate event expression."
+			         << endl;
+			    des->errors += 1;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			st->set_line(*this);
+			bl->append(st);
+		    }
+		} else {
+		    NetPDelay*de = new NetPDelay(delay, store);
+		    de->set_line(*this);
+		    bl->append(de);
+		    delay = 0;
+		}
+		delete lv;
+		delete rv_slice;
+		delete delay;
+		return bl;
 	    }
 
 	    if (delay_ == 0 && event_ == 0 && count_ == 0) {
@@ -19621,9 +19928,10 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
 	/* Elaborate the l-value. */
       bool runtime_indexed_slice = false;
-      NetAssign_*lv = elaborate_lval(des, scope,
-	    has_timing_control() ? nullptr : &runtime_indexed_slice);
+      NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
+      const bool timed_runtime_slice =
+	    runtime_indexed_slice && has_timing_control();
       if (runtime_indexed_slice
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), true)) {
 	    delete lv;
@@ -19843,7 +20151,11 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	    return nullptr;
       }
       unsigned errors_before_rval = des->errors;
-      NetExpr*rv = elaborate_rval_(des, scope, lv->net_type(), lv->expr_type(), count_lval_width(lv));
+      NetExpr*rv = nullptr;
+      if (timed_runtime_slice)
+	    rv = elaborate_timed_uarray_slice_rval_(des, scope, *this, rval());
+      if (!rv)
+	    rv = elaborate_rval_(des, scope, lv->net_type(), lv->expr_type(), count_lval_width(lv));
       if (rv == 0) {
 	    if (runtime_indexed_slice)
 		  delete lv;
@@ -19854,7 +20166,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	   callee's return-array storage by the vvp target. For an NBA, first copy
 	   the complete result to private storage and only then schedule its words;
 	   the generic vector NBA representation cannot carry the aggregate itself. */
-      if (lv->more == 0
+      if (!timed_runtime_slice && lv->more == 0
 	  && dynamic_cast<const netuarray_t*>(lv->net_type())) {
 	    if (const NetEUFunc*ufn = dynamic_cast<const NetEUFunc*>(rv)) {
 		  const NetESignal*result = ufn->result_sig();
@@ -19910,7 +20222,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	   Nothing below this point can carry the shape, so a form that
 	   cannot be lowered exactly is refused here rather than left to
 	   crash. */
-      if (lv->more == 0 && dynamic_cast<const netuarray_t*>(lv->net_type())) {
+      if (!timed_runtime_slice && lv->more == 0
+	  && dynamic_cast<const netuarray_t*>(lv->net_type())) {
 	    if (const NetEArrayPattern*pat =
 		dynamic_cast<const NetEArrayPattern*>(rv)) {
 		  if (event_ != 0 || count_ != 0) {
@@ -19948,7 +20261,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  return 0;
 	    }
       }
-      if (runtime_indexed_slice) {
+      if (runtime_indexed_slice && !timed_runtime_slice) {
 	    cerr << get_fileline() << ": sorry: this source for a run-time"
 		 << " indexed unpacked-array slice is not yet supported." << endl;
 	    des->errors += 1;
@@ -20134,6 +20447,127 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
       }
+
+	if (timed_runtime_slice) {
+	    uarray_slice_rhs_snapshot_t snap;
+	    bool handled = snapshot_uarray_slice_rhs_(
+		  des, scope, *this, lv, rv, snap);
+	    if (!handled || !snap.snapshot) {
+		if (!handled) {
+		    cerr << get_fileline() << ": sorry: this source for a run-time"
+		         << " indexed unpacked-array slice is not yet supported."
+		         << endl;
+		    des->errors += 1;
+		}
+		if (snap.prelude) delete snap.prelude;
+		if (snap.same_count) delete snap.same_count;
+		delete event;
+		delete count;
+		delete delay;
+		delete lv;
+		delete rv;
+		return nullptr;
+	    }
+	    NetBlock*outer = new NetBlock(NetBlock::SEQU, 0);
+	    outer->set_line(*this);
+	    outer->append(snap.prelude);
+	    NetBlock*body = new NetBlock(NetBlock::SEQU, 0);
+	    body->set_line(*this);
+	    NetNet*base = snapshot_uarray_slice_base_(
+		  scope, *this, lv->word(), body);
+	    uarray_slice_projection_t projection(scope, *this, lv, body);
+	    NetExpr*delay_template = nullptr;
+	    if (delay) {
+		if (dynamic_cast<NetEConst*>(delay))
+		  delay_template = delay->dup_expr();
+		else {
+		    ivl_type_t dtype = delay->net_type();
+		    if (!dtype)
+		      dtype = new netvector_t(delay->expr_type(),
+				      delay->expr_width() - 1, 0,
+				      delay->has_sign());
+		    NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+				    NetNet::REG, dtype);
+		    tmp->local_flag(true);
+		    tmp->set_line(*this);
+		    if (scope->is_auto())
+		      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+		    NetAssign*init = new NetAssign(
+			  new NetAssign_(tmp), delay->dup_expr());
+		    init->set_line(*this);
+		    body->append(init);
+		    delay_template = new NetESignal(tmp);
+		    delay_template->set_line(*this);
+		}
+	    }
+	    NetExpr*count_template = nullptr;
+	    if (count) {
+		if (dynamic_cast<NetEConst*>(count))
+		  count_template = count->dup_expr();
+		else {
+		    ivl_type_t ctype = count->net_type();
+		    if (!ctype)
+		      ctype = new netvector_t(count->expr_type(),
+				      count->expr_width() - 1, 0,
+				      count->has_sign());
+		    NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+				    NetNet::REG, ctype);
+		    tmp->local_flag(true);
+		    tmp->set_line(*this);
+		    if (scope->is_auto())
+		      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+		    NetAssign*init = new NetAssign(
+			  new NetAssign_(tmp), count->dup_expr());
+		    init->set_line(*this);
+		    body->append(init);
+		    count_template = new NetESignal(tmp);
+		    count_template->set_line(*this);
+		}
+	    }
+	    const netuarray_t*dst_type =
+		  dynamic_cast<const netuarray_t*>(lv->net_type());
+	    unsigned long total = snap.snapshot->unpacked_count();
+	    NetBlock*sched = new NetBlock(NetBlock::SEQU, 0);
+	    sched->set_line(*this);
+	    for (unsigned long word = 0; word < total; ++word) {
+		NetAssign_*dst = new NetAssign_(lv->sig());
+		dst->set_word(make_uarray_slice_captured_word_(
+			  *this, lv, base, &projection, word, true));
+		preserve_array_write_range_(dst, lv);
+		unsigned long src_word = uarray_slice_source_word_(
+			  dst_type, snap.fixed_type, total, word);
+		NetEConst*src_index = make_const_val_s(src_word);
+		src_index->set_line(*this);
+		NetESignal*rhs = new NetESignal(snap.snapshot, src_index);
+		rhs->set_line(*this);
+		NetEvWait*evcopy = duplicate_uarray_event_wait_(event);
+		NetExpr*wcount = count_template
+		      ? count_template->dup_expr() : nullptr;
+		NetExpr*wdelay = delay_template
+		      ? delay_template->dup_expr() : nullptr;
+		NetAssignNB*nb = new NetAssignNB(dst, rhs, evcopy, wcount);
+		nb->set_line(*this);
+		nb->set_delay(wdelay);
+		nb->set_clocking_drive(clocking_drive_);
+		sched->append(nb);
+	    }
+	    if (snap.same_count) {
+		NetCondit*cond = new NetCondit(snap.same_count, sched, nullptr);
+		cond->set_line(*this);
+		body->append(cond);
+	    } else {
+		body->append(sched);
+	    }
+	    outer->append(body);
+	    delete delay_template;
+	    delete count_template;
+	    delete event;
+	    delete count;
+	    delete delay;
+	    delete lv;
+	    delete rv;
+	    return guard_function_background_event_(scope, *this, outer);
+	}
 
 	/* All done with this node. Mark its line number and check it in. */
       NetAssignNB*cur = new NetAssignNB(lv, rv, event, count);

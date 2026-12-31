@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue3810_uarray_runtime_slice_timing_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "issue3810_uarray_runtime_slice_timing"
+  ],
+  "gold": "issue3810_uarray_runtime_slice_timing"
+}

@@ -1,0 +1,14 @@
+BLOCK-DELAY t=2 b='{0, 0, 0, 10, 20, 0}
+BLOCK-EVENT t=4 b='{0, 0, 0, 0, 11, 22}
+NBA-DELAY-BEFORE t=6 b='{0, 0, 0, 0, 0, 0} calls=1
+NBA-DELAY-ZERO t=6 b='{0, 0, 0, 0, 0, 0} calls=1
+NBA-DELAY-AFTER t=7 b='{0, 50, 60, 0, 0, 0} calls=1
+NBA-EVENT-ZERO t=8 b='{0, 0, 0, 0, 0, 0}
+NBA-EVENT-AFTER t=9 b='{0, 101, 102, 103, 104, 0}
+NBA-REPEAT-ZERO1 t=10 b='{0, 0, 0, 0, 0, 0} calls=1
+NBA-REPEAT-ONE t=11 b='{0, 0, 0, 0, 0, 0} calls=1
+NBA-REPEAT-ZERO2 t=11 b='{0, 0, 0, 0, 0, 0} calls=1
+NBA-REPEAT-AFTER t=12 b='{0, 201, 202, 0, 0, 0} calls=1
+NBA-PATTERN-BEFORE t=13 b='{0, 0, 0, 0, 0, 0}
+NBA-PATTERN-ZERO t=13 b='{0, 0, 0, 0, 0, 0}
+NBA-PATTERN-AFTER t=14 b='{0, 0, 301, 302, 0, 0}
