@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3812_property_runtime_slice_nba_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3812_property_runtime_slice_nba"],
+  "gold": "issue3812_property_runtime_slice_nba"
+}

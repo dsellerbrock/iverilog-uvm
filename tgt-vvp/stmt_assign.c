@@ -5935,6 +5935,67 @@ static void resize_property_vec4_wid(ivl_expr_t expr, unsigned wid)
 	      ivl_expr_signed(expr) ? "s" : "u", wid);
 }
 
+static unsigned runtime_prop_pattern_count_(ivl_expr_t rval)
+{
+      unsigned count = 0;
+      for (unsigned idx = 0; idx < ivl_expr_parms(rval); idx += 1) {
+	    ivl_expr_t expr = ivl_expr_parm(rval, idx);
+	    if (ivl_expr_type(expr) == IVL_EX_ARRAY_PATTERN)
+		  count += runtime_prop_pattern_count_(expr);
+	    else
+		  count += 1;
+      }
+      return count;
+}
+
+/* Evaluate each element of a property array pattern in source order and
+   schedule it as a separate property-word NBA. The receiver handle remains
+   on the object stack; each store pops its own reference copy. */
+static unsigned draw_nba_runtime_prop_pattern_(int prop_idx,
+                                               const char*prop_name,
+                                               ivl_expr_t rval,
+                                               const runtime_prop_slot_s*slots,
+                                               unsigned slot_count,
+                                               unsigned next_idx,
+                                               unsigned delay,
+                                               unsigned elem_wid,
+                                               int bool_cast)
+{
+      for (unsigned idx = 0; idx < ivl_expr_parms(rval); idx += 1) {
+	    ivl_expr_t expr = ivl_expr_parm(rval, idx);
+	    if (ivl_expr_type(expr) == IVL_EX_ARRAY_PATTERN) {
+		  next_idx = draw_nba_runtime_prop_pattern_(
+			prop_idx, prop_name, expr, slots, slot_count,
+			next_idx, delay, elem_wid, bool_cast);
+		  continue;
+	    }
+	    assert(next_idx < slot_count);
+	    const runtime_prop_slot_s*slot = &slots[next_idx];
+	    next_idx += 1;
+	    draw_eval_vec4(expr);
+	    resize_property_vec4_wid(expr, elem_wid);
+	    if (bool_cast && ivl_expr_value(expr) != IVL_VT_BOOL)
+		  fprintf(vvp_out, "    %%cast2;\n");
+	    unsigned lab_bad = local_count++;
+	    unsigned lab_done = local_count++;
+	    fprintf(vvp_out, "    %%dup/obj/ref; runtime property slice NBA receiver\n");
+	    fprintf(vvp_out, "    %%jmp/1xz T_%u.%u, %d; runtime NBA slot X/Z\n",
+		    thread_count, lab_bad, slot->x_flag);
+	    fprintf(vvp_out, "    %%jmp/0xz T_%u.%u, %d; runtime NBA slot OOB\n",
+		    thread_count, lab_bad, slot->range_flag);
+	    fprintf(vvp_out,
+		    "    %%assign/prop/v/i %d, %u, %d;"
+		    " NBA runtime slice into property %s\n",
+		    prop_idx, delay, slot->word, prop_name);
+	    fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_done);
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_bad);
+	    fprintf(vvp_out, "    %%pop/obj 1, 0; invalid runtime NBA receiver copy\n");
+	    fprintf(vvp_out, "    %%pop/vec4 1; invalid runtime NBA value\n");
+	    fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_done);
+      }
+      return next_idx;
+}
+
 /* Nonblocking assignment to a vec4 class-object / virtual-interface
    property: `obj.prop <= [#d] value` or an event-controlled assignment,
    including a packed field thereof (IEEE 1800-2017 10.4.2). Evaluates the
@@ -5963,8 +6024,9 @@ int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay)
 	/* An element of an unpacked-array property (h.v[i] <= ...) takes
 	   the indexed form below, without a delay or event control. */
       ivl_expr_t elem_idx = ivl_lval_idx(lval);
-      if (elem_idx && (delay != 0 || ivl_stmt_nevent(net) != 0
-		       || dynamic_carrier))
+      if (elem_idx && !ivl_lval_is_array_slice(lval)
+	  && (delay != 0 || ivl_stmt_nevent(net) != 0
+	      || dynamic_carrier))
 	    return -1;
       if (part_off_ex) {
 	    if (packed_property_offset_is_immediate_(part_off_ex))
@@ -5990,6 +6052,78 @@ int show_stmt_assign_nb_cobject(ivl_statement_t net, uint64_t delay)
 	      /* Receiver already pushed: discard and fall back. */
 	    fprintf(vvp_out, "    %%pop/obj 1, 0;\n");
 	    return -1;
+      }
+
+      {
+	    ivl_expr_t fixed_slot_expr = ivl_lval_idx(lval);
+	    ivl_type_t lval_type = ivl_lval_net_type(lval);
+	    int fixed_array_slice = ivl_lval_is_array_slice(lval)
+		  && fixed_slot_expr
+		  && type_is_fixed_uarray_property_(prop_type)
+		  && type_is_fixed_uarray_property_(lval_type);
+	    if (fixed_array_slice) {
+		  ivl_type_t element_type = ivl_type_element(lval_type);
+		  ivl_variable_type_t element_kind = element_type
+			? ivl_type_base(element_type) : IVL_VT_NO_TYPE;
+		  if (ivl_lval_part_off(lval) || ivl_stmt_opcode(net) != 0
+		      || dynamic_carrier
+		      || ivl_expr_type(rval) != IVL_EX_ARRAY_PATTERN
+		      || ivl_expr_condition(rval) != 0
+		      || (element_kind != IVL_VT_BOOL
+			  && element_kind != IVL_VT_LOGIC)) {
+			fprintf(stderr, "%s:%u: sorry: non-blocking fixed "
+				"unpacked-array property slices currently require "
+				"a simple logic assignment-pattern value.\n",
+				ivl_stmt_file(net), ivl_stmt_lineno(net));
+			fprintf(vvp_out,
+				"    %%pop/obj 1, 0; unsupported property slice NBA\n");
+			return -1;
+		  }
+		  runtime_prop_slot_s* slots = 0;
+		  unsigned slot_count = 0;
+		  unsigned pattern_count = runtime_prop_pattern_count_(rval);
+		  if (!draw_runtime_prop_slots_(fixed_slot_expr, lval_type,
+						prop_type, &slots, &slot_count)) {
+			fprintf(stderr, "%s:%u: sorry: non-blocking fixed "
+				"unpacked-array property slice selector is not "
+				"supported.\n", ivl_stmt_file(net),
+				ivl_stmt_lineno(net));
+			fprintf(vvp_out,
+				"    %%pop/obj 1, 0; unsupported property slice NBA\n");
+			return -1;
+		  }
+		  if (pattern_count != slot_count) {
+			fprintf(stderr, "%s:%u: error: fixed unpacked-array "
+				"property slice pattern has %u elements, "
+				"expecting %u.\n", ivl_stmt_file(net),
+				ivl_stmt_lineno(net), pattern_count,
+				slot_count);
+			fprintf(vvp_out,
+				"    %%pop/obj 1, 0; bad property slice NBA pattern\n");
+			for (unsigned si = 0; si < slot_count; si += 1) {
+			      clr_word(slots[si].word);
+			      clr_flag(slots[si].x_flag);
+			      clr_flag(slots[si].range_flag);
+			}
+			free(slots);
+			return -1;
+		  }
+		  unsigned elem_wid = (unsigned)ivl_type_packed_width(element_type);
+		  if (!elem_wid) elem_wid = 1;
+		  draw_nba_runtime_prop_pattern_(
+			prop_idx, ivl_type_prop_name(sig_type, prop_idx),
+			rval, slots, slot_count, 0, (unsigned)delay,
+			elem_wid, element_kind == IVL_VT_BOOL);
+		  for (unsigned si = 0; si < slot_count; si += 1) {
+			clr_word(slots[si].word);
+			clr_flag(slots[si].x_flag);
+			clr_flag(slots[si].range_flag);
+		  }
+		  free(slots);
+		  fprintf(vvp_out,
+			  "    %%pop/obj 1, 0; runtime fixed property slice NBA\n");
+		  return 0;
+	    }
       }
 
       if (elem_idx) {

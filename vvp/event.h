@@ -194,7 +194,8 @@ extern void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
                                           vvp_net_t*event,
                                           unsigned long ecount,
                                           bool reactive,
-                                          bool signed_offset = false);
+                                          bool signed_offset = false,
+                                          size_t elem = 0);
 extern void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
                                           uint64_t bitoff,
                                           const vvp_vector4_t&value,
@@ -202,7 +203,8 @@ extern void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
                                           waitable_hooks_s*event,
                                           unsigned long ecount,
                                           bool reactive,
-                                          bool signed_offset = false);
+                                          bool signed_offset = false,
+                                          size_t elem = 0);
 
 /*
  *  Event / edge detection functors

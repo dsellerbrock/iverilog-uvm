@@ -19935,9 +19935,11 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
       bool runtime_indexed_slice = false;
       NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
-      const bool timed_runtime_slice =
-	    runtime_indexed_slice && has_timing_control();
-      if (runtime_indexed_slice
+      const bool property_slice_nb = lv->is_array_slice()
+            && (lv->get_property_idx() >= 0 || lv->nest());
+      const bool timed_runtime_slice = runtime_indexed_slice
+	    && has_timing_control() && !property_slice_nb;
+      if (runtime_indexed_slice && !property_slice_nb
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), true)) {
 	    delete lv;
 	    return nullptr;
@@ -19979,8 +19981,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	 * reach it can silently schedule a write to the root class-handle signal.
 	 * Keep every property-backed slice loud until that aggregate receiver
 	 * snapshot exists. */
-      if (lv->is_array_slice()
-	  && (lv->get_property_idx() >= 0 || lv->nest())) {
+      if (property_slice_nb
+	  && !dynamic_cast<const PEAssignPattern*>(rval())) {
 	    cerr << get_fileline() << ": sorry: non-blocking assignment to a "
 		 << "fixed unpacked-array class or aggregate property slice is "
 		 << "not yet supported." << endl;
@@ -20227,9 +20229,9 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	   Nothing below this point can carry the shape, so a form that
 	   cannot be lowered exactly is refused here rather than left to
 	   crash. */
-      if (!timed_runtime_slice && lv->more == 0
+      if (!timed_runtime_slice && !property_slice_nb && lv->more == 0
 	  && dynamic_cast<const netuarray_t*>(lv->net_type())) {
-	    if (const NetEArrayPattern*pat =
+	if (const NetEArrayPattern*pat =
 		dynamic_cast<const NetEArrayPattern*>(rv)) {
 		  if (event_ != 0 || count_ != 0) {
 			cerr << get_fileline() << ": sorry: an intra-assignment "
@@ -20266,7 +20268,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  return 0;
 	    }
       }
-      if (runtime_indexed_slice && !timed_runtime_slice) {
+      if (runtime_indexed_slice && !timed_runtime_slice
+	  && !property_slice_nb) {
 	    cerr << get_fileline() << ": sorry: this source for a run-time"
 		 << " indexed unpacked-array slice is not yet supported." << endl;
 	    des->errors += 1;

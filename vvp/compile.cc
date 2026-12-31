@@ -298,6 +298,8 @@ static const struct opcode_table_s opcode_table[] = {
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/bits/x", of_ASSIGN_PROP_V_BITSX, 3,
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
+      { "%assign/prop/v/i", of_ASSIGN_PROP_V_I, 3,
+	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/i/bits/ux", of_ASSIGN_PROP_V_I_BITSUX, 3,
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/i/bits/x", of_ASSIGN_PROP_V_I_BITSX, 3,

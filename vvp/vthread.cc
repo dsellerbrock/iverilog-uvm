@@ -41645,6 +41645,57 @@ bool of_ASSIGN_PROP_V_BITSUX(vthread_t thr, vvp_code_t cp)
 }
 
 /*
+ * %assign/prop/v/i <pid>, <delay>, <idx_reg>
+ *
+ * Nonblocking store of the vec4 popped from the stack into element <idx> of
+ * the unpacked-array vec4 property <pid> of the popped receiver (IEEE 1800
+ * 10.4.2). The element index, receiver and value are captured now; the update
+ * runs in NBA after <delay> ticks or after the pending event control.
+ */
+bool of_ASSIGN_PROP_V_I(vthread_t thr, vvp_code_t cp)
+{
+      bool synchronous_drive = thr->synchronous_drive;
+      thr->synchronous_drive = false;
+      unsigned pid = cp->number;
+      unsigned delay = cp->bit_idx[0];
+      unsigned idx_reg = cp->bit_idx[1];
+      if (idx_reg >= vthread_s::WORDS_COUNT)
+            return false;
+
+      vvp_vector4_t val = thr->pop_vec4();
+      vvp_object_t root_obj = thr->peek_object_root(0);
+      vvp_object_t obj;
+      thr->pop_object(obj);
+      if (obj.test_nil())
+            return true;
+
+      vvp_cobject*cobj = obj.peek<vvp_cobject>();
+      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+      const class_type*defn = cobj ? cobj->get_defn() : vif ? vif->get_defn() : 0;
+      int64_t idx = thr->words[idx_reg].w_int;
+      if (!defn || pid >= defn->property_count() || idx < 0
+          || (uint64_t)idx >= defn->property_array_size(pid))
+            return true;
+
+      if (thr->ecount != 0) {
+            if (thr->event_hooks)
+                  schedule_evctl_prop_vec4_bits(obj, pid, 0, val, root_obj,
+                                                thr->event_hooks, thr->ecount,
+                                                vthread_is_reactive(thr) || synchronous_drive,
+                                                false, (size_t)idx);
+            else
+                  schedule_evctl_prop_vec4_bits(obj, pid, 0, val, root_obj,
+                                                thr->event, thr->ecount,
+                                                vthread_is_reactive(thr) || synchronous_drive,
+                                                false, (size_t)idx);
+      } else
+            schedule_assign_prop_vec4_bits(obj, pid, 0, val, root_obj, delay,
+                                           vthread_is_reactive(thr) || synchronous_drive,
+                                           false, (size_t)idx);
+      return true;
+}
+
+/*
  * %assign/prop/v/i/bits/x  <pid>, <idx_reg>, <off_reg>
  * %assign/prop/v/i/bits/ux <pid>, <idx_reg>, <off_reg>
  *
