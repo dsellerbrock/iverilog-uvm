@@ -1,0 +1,20 @@
+{
+  "type": "normal",
+  "source": "issue4669_assert_chandle_null_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "issue4669_assert_chandle_null"
+  ],
+  "output-contains": [
+    "null",
+    "chandle-bangnull",
+    "process-null",
+    "process-bangnull",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

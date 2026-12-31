@@ -16054,6 +16054,11 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	    cp->set_line(*e);
 	    return cp;
       }
+      if (dynamic_cast<PENull*>(e)) {
+	    PENull*cp = new PENull();
+	    cp->set_line(*e);
+	    return cp;
+      }
 	/* `$` must survive the structural clone used to substitute named
 	   sequence actuals; its meaning is determined by the formal's use. */
       if (dynamic_cast<PEUnbounded*>(e)) {

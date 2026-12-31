@@ -8170,3 +8170,5 @@ issue4668_class_specialization_type_param_2017 normal,-g2017,-Iivltests,-s,t ivl
 issue4668_class_specialization_type_param_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4668_class_specialization_type_param.gold
 issue4668_class_specialization_param_mismatch_fail_2017 CE,-g2017,-Iivltests ivltests gold=issue4668_class_specialization_param_mismatch_fail.gold
 issue4668_class_specialization_param_mismatch_fail_2023 CE,-g2023,-Iivltests ivltests gold=issue4668_class_specialization_param_mismatch_fail.gold
+issue4669_assert_chandle_null_2017 normal,-g2017,-Iivltests,-s,issue4669_assert_chandle_null ivltests gold=issue4669_assert_chandle_null.gold
+issue4669_assert_chandle_null_2023 normal,-g2023,-Iivltests,-s,issue4669_assert_chandle_null ivltests gold=issue4669_assert_chandle_null.gold
