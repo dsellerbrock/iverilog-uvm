@@ -4006,12 +4006,22 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	    }
 	  }
 
-	  case vpiCoverageMerge:
+	  case vpiCoverageMerge: {
+	    PLI_INT32 type = va_arg(ap, PLI_INT32);
+	    if (type == vpiToggleCoverage) {
+		  const char*name = va_arg(ap, const char*);
+		  return vpip_coverage_snapshot(0, 23, name) == 1 ? 0 : -1;
+	    }
 	    /* The VPI coverage database operation is unavailable. */
 	    return -1;
+	  }
 
 	  case vpiCoverageSave: {
 	    PLI_INT32 type = va_arg(ap, PLI_INT32);
+	    if (type == vpiToggleCoverage) {
+		  const char*name = va_arg(ap, const char*);
+		  return vpip_coverage_snapshot(1, 23, name) == 1 ? 0 : -1;
+	    }
 	    if (type == vpiFsmStateCoverage) {
 		  const char*name = va_arg(ap, const char*);
 		  if (!name || vpip_fsm_coverage(VPIP_FSM_CHECK, true, nullptr, "$root"))

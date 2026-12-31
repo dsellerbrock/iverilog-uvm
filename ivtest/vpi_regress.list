@@ -549,3 +549,5 @@ issue4295_vpi_call_assignment_operands_2017 normal,-g2017,-s,top issue4295_vpi_c
 issue4295_vpi_call_assignment_operands_2023 normal,-g2023,-s,top issue4295_vpi_call_assignment_operands.c issue4295_vpi_call_assignment_operands_2023.gold
 issue3947_toggle_2017 normal,-g2017,-s,issue3947_toggle issue3947_toggle_vpi.c issue3947_toggle_2017.gold
 issue3947_toggle_2023 normal,-g2023,-s,issue3947_toggle issue3947_toggle_vpi.c issue3947_toggle_2023.gold
+issue3948_toggle_snapshot_2017 normal,-g2017,-s,issue3948_toggle_snapshot issue3948_toggle_snapshot_vpi.c issue3948_toggle_snapshot_2017.gold
+issue3948_toggle_snapshot_2023 normal,-g2023,-s,issue3948_toggle_snapshot issue3948_toggle_snapshot_vpi.c issue3948_toggle_snapshot_2023.gold

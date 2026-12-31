@@ -98,7 +98,25 @@ static bool is_toggle_design_scope(const __vpiScope*scope)
       return type != vpiPackage && type != vpiClassTypespec;
 }
 
-static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry)
+static string toggle_identity_field_(const string&value)
+{
+      return to_string(value.size()) + ':' + value;
+}
+
+static string toggle_point_identity_(__vpiScope*owner, vpiHandle item)
+{
+      const char*raw = owner ? owner->vpi_get_str(vpiFullName) : nullptr;
+      string instance = raw ? raw : "";
+      raw = owner ? owner->coverage_definition_key() : nullptr;
+      string definition = raw ? raw : "";
+      raw = item ? ::vpi_get_str(vpiFullName, item) : nullptr;
+      string declaration = raw ? raw : "";
+      return toggle_identity_field_(instance) + toggle_identity_field_(definition)
+           + toggle_identity_field_(declaration);
+}
+
+static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry,
+					 __vpiScope*owner)
 {
       bool supported_kind = array->nets
 	  || array->value_kind == __vpiArray::ARRAY_VALUE_VEC4
@@ -114,7 +132,11 @@ static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry)
 	    return false;
       }
       entry.points.emplace_back(count * width, entry.collecting);
-      array->attach_toggle_point(&entry.points.back());
+      auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, array);
+      point.snapshot_word_width = width;
+      point.snapshot_word_count = count;
+      array->attach_toggle_point(&point);
       if (!array->automatic_storage)
 	    for (unsigned addr = 0; addr < count; addr += 1)
 		  array->sample_toggle_word_(addr, nullptr);
@@ -122,20 +144,24 @@ static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry)
 }
 
 static bool inventory_toggle_signal_point(__vpiSignal*signal,
-					       toggle_owner&entry)
+					       toggle_owner&entry,
+					       __vpiScope*owner)
 {
       if (signal->aggregate_struct_net) {
 	    bool any = false;
 	    for (vpiHandle child : signal->aggregate_children) {
 		  if (auto*child_sig = dynamic_cast<__vpiSignal*>(child)) {
 			if (child_sig->aggregate_struct_net) {
-			      if (inventory_toggle_signal_point(child_sig, entry))
+			      if (inventory_toggle_signal_point(child_sig, entry, owner))
 				    any = true;
 			} else if (child_sig->width() && child_sig->node
 				   && child_sig->node->fil) {
 			      entry.points.emplace_back(child_sig->width(),
 							entry.collecting);
 			      auto&point = entry.points.back();
+			      point.snapshot_identity = toggle_point_identity_(owner, child_sig);
+			      point.snapshot_word_width = child_sig->width();
+			      point.snapshot_word_count = 1;
 			      child_sig->toggle_point = &point;
 			      child_sig->node->fil->attach_toggle_point(point);
 			      any = true;
@@ -143,7 +169,7 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
 			      entry.unavailable = true;
 			}
 		  } else if (auto*child_arr = dynamic_cast<__vpiArray*>(child)) {
-			if (inventory_toggle_array_point(child_arr, entry))
+			if (inventory_toggle_array_point(child_arr, entry, owner))
 			      any = true;
 			else
 			      entry.unavailable = true;
@@ -164,6 +190,9 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
 	    }
 	    entry.points.emplace_back(signal->width(), entry.collecting);
 	    auto&point = entry.points.back();
+	    point.snapshot_identity = toggle_point_identity_(owner, signal);
+	    point.snapshot_word_width = signal->width();
+	    point.snapshot_word_count = 1;
 	    signal->toggle_point = &point;
 	    auto_fil->attach_toggle_point(point);
 	    return true;
@@ -174,13 +203,17 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
       }
       entry.points.emplace_back(signal->width(), entry.collecting);
       auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, signal);
+      point.snapshot_word_width = signal->width();
+      point.snapshot_word_count = 1;
       signal->toggle_point = &point;
       signal->node->fil->attach_toggle_point(point);
       return true;
 }
 
 static bool inventory_toggle_cobject_point(__vpiCobjectVar*cvar,
-					      toggle_owner&entry)
+					      toggle_owner&entry,
+					      __vpiScope*owner)
 {
       if (!cvar->toggle_coverage_declaration)
 	    return false;
@@ -192,7 +225,11 @@ static bool inventory_toggle_cobject_point(__vpiCobjectVar*cvar,
       if (!defn->toggle_coverage_layout(width) || !width)
 	    return false;
       entry.points.emplace_back(width, entry.collecting);
-      fun->attach_toggle_point(&entry.points.back());
+      auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, cvar);
+      point.snapshot_word_width = width;
+      point.snapshot_word_count = 1;
+      fun->attach_toggle_point(&point);
       return true;
 }
 
@@ -215,23 +252,23 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
 		  if (auto*array = dynamic_cast<__vpiArray*>(item)) {
 			if (array->aggregate_parent) continue;
 			if (!array->toggle_coverage_declaration) continue;
-			inventory_toggle_array_point(array, entry);
+			inventory_toggle_array_point(array, entry, owner);
 			continue;
 		  }
 		  if (auto*cvar = dynamic_cast<__vpiCobjectVar*>(item)) {
-			inventory_toggle_cobject_point(cvar, entry);
+			inventory_toggle_cobject_point(cvar, entry, owner);
 			continue;
 		  }
 		  auto*signal = dynamic_cast<__vpiSignal*>(item);
 		  if (!signal || signal->aggregate_parent)
 			continue;
 		  if (signal->aggregate_struct_net) {
-			inventory_toggle_signal_point(signal, entry);
+			inventory_toggle_signal_point(signal, entry, owner);
 			continue;
 		  }
 		  if (!signal->toggle_coverage_declaration)
 			continue;
-		  inventory_toggle_signal_point(signal, entry);
+		  inventory_toggle_signal_point(signal, entry, owner);
 	    }
       }
 }
@@ -7750,14 +7787,21 @@ bool compile_coverage_design(const char*signature)
       return true;
 }
 
-// Clause 40 snapshots contain one coverage type. Assertion rows are in
-// canonical identity order, followed by a checksum of the header and rows.
+// Clause 40 snapshots contain one coverage type. Rows are in canonical
+// identity order, followed by a checksum of the header and rows.
 static const char coverage_snapshot_magic[] = "IVL_COVERAGE_DB 1\n";
 static const PLI_INT32 coverage_assertion_type = 20;
+static const PLI_INT32 coverage_toggle_type = 23;
 
-static string coverage_snapshot_prefix()
+static string coverage_snapshot_type_name(PLI_INT32 type)
 {
-      return coverage_snapshot_magic + coverage_design_signature + "\nASSERTION\n";
+      return type == coverage_toggle_type ? "TOGGLE\n" : "ASSERTION\n";
+}
+
+static string coverage_snapshot_prefix(PLI_INT32 type)
+{
+      return coverage_snapshot_magic + coverage_design_signature + "\n"
+           + coverage_snapshot_type_name(type);
 }
 
 static int coverage_snapshot_stat(const char*path, struct stat*status)
@@ -7830,31 +7874,137 @@ static bool coverage_snapshot_match(FILE*file, const string&expected)
 
 using coverage_rows = map<string, __vpiAssertion*>;
 
-static bool coverage_snapshot_read(const char*path, const coverage_rows&rows,
-				    vector<__vpiAssertion*>&hits)
-{
-      int flags = O_RDONLY;
-#ifdef O_BINARY
-      flags |= O_BINARY;
-#endif
-#ifdef O_NONBLOCK
-      flags |= O_NONBLOCK;
-#endif
-      int fd = open(path, flags);
-      if (fd < 0) return false;
-      struct stat status;
-      FILE*input = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
-		 ? fdopen(fd, "rb") : nullptr;
-      if (!input) {
-	    close(fd);
-	    return false;
-      }
-      unique_ptr<FILE, decltype(&fclose)> file(input, fclose);
+struct toggle_snapshot_row {
+      vvp_toggle_point* point;
+      unsigned word_index;
+      unsigned word_width;
+};
+using toggle_rows = map<string, toggle_snapshot_row>;
 
-      coverage_hash checksum;
-      const string prefix = coverage_snapshot_prefix();
-      if (!coverage_snapshot_match(input, prefix)) return false;
-      checksum.add(prefix.data(), prefix.size());
+static bool coverage_assertion_rows(coverage_rows&rows)
+{
+      for (auto*assertion : assertion_registry) {
+	    if (assertion->coverable() &&
+		!rows.emplace(assertion->coverage_identity(), assertion).second)
+		  return false;
+      }
+      return true;
+}
+
+static bool coverage_toggle_rows(toggle_rows&rows)
+{
+      if (!toggle_inventory) return true;
+      for (auto&owner : *toggle_inventory) {
+	    for (auto&point : owner.second.points) {
+		  unsigned width = point.seen_zero.size();
+		  unsigned word_width = point.snapshot_word_width;
+		  unsigned word_count = point.snapshot_word_count;
+		  if (!word_width || !word_count || word_count > UINT_MAX / word_width
+		      || width != word_width * word_count)
+			return false;
+		  for (unsigned word = 0; word < word_count; word += 1) {
+			string key = point.snapshot_identity + "|word=" + to_string(word)
+			             + "|width=" + to_string(word_width);
+			toggle_snapshot_row row = {&point, word, word_width};
+			if (!rows.emplace(key, row).second) return false;
+		  }
+	    }
+      }
+      return true;
+}
+
+static string coverage_toggle_mask_hex(const vvp_vector2_t&mask,
+				       unsigned base, unsigned width)
+{
+      static const char digits[] = "0123456789abcdef";
+      string hex((width + 3) / 4, '0');
+      for (size_t nibble = 0; nibble < hex.size(); nibble += 1) {
+	    unsigned value = 0;
+	    for (unsigned bit = 0; bit < 4; bit += 1) {
+		  unsigned pos = nibble * 4 + bit;
+		  if (pos < width && mask.value(base + pos)) value |= 1u << bit;
+	    }
+	    hex[nibble] = digits[value];
+      }
+      return hex;
+}
+
+static int coverage_toggle_hex_value(char ch)
+{
+      if (ch >= '0' && ch <= '9') return ch - '0';
+      if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+      if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+      return -1;
+}
+
+static bool coverage_toggle_mask_valid(const char*text, unsigned width)
+{
+      size_t hexlen = (width + 3) / 4;
+      for (size_t idx = 0; idx < hexlen; idx += 1) {
+	    int value = coverage_toggle_hex_value(text[idx]);
+	    if (value < 0) return false;
+	    if (idx + 1 == hexlen && (width & 3) != 0
+		&& (value >> (width & 3)) != 0)
+		  return false;
+      }
+      return true;
+}
+
+static void coverage_toggle_mask_apply(vvp_vector2_t&mask, unsigned base,
+				       unsigned width, const char*text)
+{
+      size_t hexlen = (width + 3) / 4;
+      for (size_t nibble = 0; nibble < hexlen; nibble += 1) {
+	    int value = coverage_toggle_hex_value(text[nibble]);
+	    for (unsigned bit = 0; bit < 4; bit += 1) {
+		  unsigned pos = nibble * 4 + bit;
+		  if (pos < width && (value & (1 << bit)))
+			mask.set_bit(base + pos, 1);
+	    }
+      }
+}
+
+static bool coverage_snapshot_read_header(FILE*input, coverage_hash&checksum,
+					  PLI_INT32&file_type)
+{
+      if (coverage_design_signature.empty()) return false;
+      const string magic = coverage_snapshot_magic;
+      const string signature = coverage_design_signature + '\n';
+      if (!coverage_snapshot_match(input, magic)
+	  || !coverage_snapshot_match(input, signature))
+	    return false;
+      checksum.add(magic.data(), magic.size());
+      checksum.add(signature.data(), signature.size());
+
+      char type[16];
+      size_t len = 0;
+      int ch;
+      while ((ch = fgetc(input)) != EOF && ch != '\n') {
+	    if (len + 1 >= sizeof type) return false;
+	    type[len++] = static_cast<char>(ch);
+      }
+      if (ch != '\n') return false;
+      if (len == 9 && memcmp(type, "ASSERTION", 9) == 0)
+	    file_type = coverage_assertion_type;
+      else if (len == 6 && memcmp(type, "TOGGLE", 6) == 0)
+	    file_type = coverage_toggle_type;
+      else
+	    return false;
+      type[len++] = '\n';
+      checksum.add(type, len);
+      return true;
+}
+
+static bool coverage_snapshot_finish(FILE*input, coverage_hash&checksum)
+{
+      return coverage_snapshot_match(input, "END " + checksum.hex() + '\n')
+	    && fgetc(input) == EOF && !ferror(input);
+}
+
+static bool coverage_snapshot_read_assertion(FILE*input, coverage_hash&checksum,
+					     const coverage_rows&rows,
+					     vector<__vpiAssertion*>&hits)
+{
       for (const auto&row : rows) {
 	    if (!coverage_snapshot_match(input, row.first)) return false;
 	    char bit[2];
@@ -7865,35 +8015,86 @@ static bool coverage_snapshot_read(const char*path, const coverage_rows&rows,
 	    checksum.add(bit, sizeof bit);
 	    if (bit[0] == '1') hits.push_back(row.second);
       }
-      return coverage_snapshot_match(input, "END " + checksum.hex() + '\n')
-	    && fgetc(input) == EOF && !ferror(input);
+      return true;
+}
+
+struct toggle_snapshot_pending {
+      toggle_snapshot_row row;
+      string zero;
+      string one;
+};
+
+static bool coverage_snapshot_read_toggle(FILE*input, coverage_hash&checksum,
+					  const toggle_rows&rows,
+					  vector<toggle_snapshot_pending>&pending)
+{
+      for (const auto&row : rows) {
+	    if (!coverage_snapshot_match(input, row.first)) return false;
+	    checksum.add(row.first.data(), row.first.size());
+	    unsigned width = row.second.word_width;
+	    size_t hexlen = (width + 3) / 4;
+	    string tail(2 * hexlen + 3, '\0');
+	    if (fread(&tail[0], 1, tail.size(), input) != tail.size()
+		|| tail[0] != ' ' || tail[1 + hexlen] != ' '
+		|| tail[tail.size() - 1] != '\n'
+		|| !coverage_toggle_mask_valid(tail.data() + 1, width)
+		|| !coverage_toggle_mask_valid(tail.data() + 2 + hexlen, width))
+		  return false;
+	    checksum.add(tail.data(), tail.size());
+	    toggle_snapshot_pending entry;
+	    entry.row = row.second;
+	    entry.zero = tail.substr(1, hexlen);
+	    entry.one = tail.substr(2 + hexlen, hexlen);
+	    pending.push_back(entry);
+      }
+      return true;
 }
 
 PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 			       const char*name)
 {
-      if (save && type != coverage_assertion_type) return 0;
+      bool is_assertion = type == coverage_assertion_type;
+      bool is_toggle = type == coverage_toggle_type;
+      if (save && !is_assertion && !is_toggle) return 0;
 
-      coverage_rows rows;
-      for (auto*assertion : assertion_registry) {
-	    if (assertion->coverable() &&
-		!rows.emplace(assertion->coverage_identity(), assertion).second) {
+      coverage_rows arows;
+      toggle_rows trows;
+      if (!save || is_assertion) {
+	    if (!coverage_assertion_rows(arows)) {
+		  if (save) coverage_snapshot_remove(name);
+		  return -1;
+	    }
+      }
+      if (!save || is_toggle) {
+	    if (!coverage_toggle_rows(trows)) {
 		  if (save) coverage_snapshot_remove(name);
 		  return -1;
 	    }
       }
 
-      if (save && rows.empty()) return 0;
-      if (rows.empty() || coverage_design_signature.empty() || !name || !*name) {
-	    if (save) coverage_snapshot_remove(name);
-	    return -1;
-      }
-
       if (save) {
-	    string contents = coverage_snapshot_prefix();
-	    for (const auto&row : rows) {
-		  contents += row.first;
-		  contents += row.second->coverage_hit() ? "1\n" : "0\n";
+	    size_t count = is_toggle ? trows.size() : arows.size();
+	    if (count == 0) return 0;
+	    if (coverage_design_signature.empty() || !name || !*name) {
+		  coverage_snapshot_remove(name);
+		  return -1;
+	    }
+	    string contents = coverage_snapshot_prefix(type);
+	    if (is_toggle) {
+		  for (const auto&row : trows) {
+			const toggle_snapshot_row&ref = row.second;
+			unsigned width = ref.word_width;
+			unsigned base = ref.word_index * width;
+			contents += row.first;
+			contents += ' ';
+			contents += coverage_toggle_mask_hex(ref.point->seen_zero, base, width);
+			contents += ' ';
+			contents += coverage_toggle_mask_hex(ref.point->seen_one, base, width);
+			contents += '\n';
+		  }
+	    } else {
+		  for (const auto&row : arows)
+			contents += row.first + (row.second->coverage_hit() ? "1\n" : "0\n");
 	    }
 	    coverage_hash checksum;
 	    checksum.add(contents.data(), contents.size());
@@ -7901,12 +8102,61 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 	    return coverage_snapshot_write(name, contents) ? 1 : -1;
       }
 
-      vector<__vpiAssertion*> hits;
-      if (!coverage_snapshot_read(name, rows, hits)) return -1;
-      if (type != coverage_assertion_type) return 0;
-      for (auto*assertion : hits)
-	    assertion->coverage_merge_hit();
-      return 1;
+      if (coverage_design_signature.empty() || !name || !*name) return -1;
+
+      int flags = O_RDONLY;
+#ifdef O_BINARY
+      flags |= O_BINARY;
+#endif
+#ifdef O_NONBLOCK
+      flags |= O_NONBLOCK;
+#endif
+      int fd = open(name, flags);
+      if (fd < 0) return -1;
+      struct stat status;
+      FILE*input = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
+		  ? fdopen(fd, "rb") : nullptr;
+      if (!input) {
+	    close(fd);
+	    return -1;
+      }
+      unique_ptr<FILE, decltype(&fclose)> file(input, fclose);
+
+      coverage_hash checksum;
+      PLI_INT32 file_type = 0;
+      if (!coverage_snapshot_read_header(input, checksum, file_type))
+	    return -1;
+
+      if (file_type == coverage_assertion_type) {
+	    vector<__vpiAssertion*> hits;
+	    if (!coverage_snapshot_read_assertion(input, checksum, arows, hits)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_assertion) return 0;
+	    for (auto*assertion : hits)
+		  assertion->coverage_merge_hit();
+	    return 1;
+      }
+
+      if (file_type == coverage_toggle_type) {
+	    vector<toggle_snapshot_pending> pending;
+	    if (!coverage_snapshot_read_toggle(input, checksum, trows, pending)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_toggle) return 0;
+	    for (const auto&entry : pending) {
+		  const toggle_snapshot_row&ref = entry.row;
+		  unsigned width = ref.word_width;
+		  unsigned base = ref.word_index * width;
+		  coverage_toggle_mask_apply(ref.point->seen_zero, base, width,
+					     entry.zero.c_str());
+		  coverage_toggle_mask_apply(ref.point->seen_one, base, width,
+					     entry.one.c_str());
+	    }
+	    return 1;
+      }
+
+      return -1;
 }
 
 static bool coverage_instance_(const __vpiScope*scope)

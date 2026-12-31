@@ -83,6 +83,9 @@ struct vvp_toggle_point {
       vvp_vector2_t seen_zero;
       vvp_vector2_t seen_one;
       const bool&collecting;
+      std::string snapshot_identity;
+      unsigned snapshot_word_width = 0;
+      unsigned snapshot_word_count = 1;
       vvp_toggle_point*next = nullptr;
 };
 

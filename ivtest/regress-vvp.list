@@ -9404,3 +9404,7 @@ issue3947_toggle_2017 vvp_tests/issue3947_toggle_2017.json
 issue3947_toggle_2023 vvp_tests/issue3947_toggle_2023.json
 issue3947_toggle_disabled_2017 vvp_tests/issue3947_toggle_disabled_2017.json
 issue3947_toggle_disabled_2023 vvp_tests/issue3947_toggle_disabled_2023.json
+
+# IEEE 1800-2017/2023 40.3.2.4-40.3.2.5: toggle coverage snapshots
+issue3948_toggle_snapshot_2017 vvp_tests/issue3948_toggle_snapshot_2017.json
+issue3948_toggle_snapshot_2023 vvp_tests/issue3948_toggle_snapshot_2023.json
