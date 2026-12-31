@@ -8162,3 +8162,7 @@ issue3938_statement_snapshot_2017 normal,-g2017,-pstatement_coverage=1,-sissue39
 issue3938_statement_snapshot_2023 normal,-g2023,-pstatement_coverage=1,-sissue3938_statement_snapshot ivltests gold=issue3938_statement_snapshot.gold
 issue3938_no_data_2017 normal,-g2017,-pstatement_coverage=1,-sissue3938_no_data ivltests gold=issue3938_no_data.gold
 issue3938_no_data_2023 normal,-g2023,-pstatement_coverage=1,-sissue3938_no_data ivltests gold=issue3938_no_data.gold
+issue4667_macro_string_multiline_2017 normal,-g2017,-s,issue4667_macro_string_multiline ivltests gold=issue4667_macro_string_multiline_2017.gold
+issue4667_macro_string_multiline_2023 normal,-g2023,-s,issue4667_macro_string_multiline ivltests gold=issue4667_macro_string_multiline_2023.gold
+issue4667_raw_string_newline_2017 CE,-g2017 ivltests
+issue4667_raw_string_newline_2023 CE,-g2023 ivltests

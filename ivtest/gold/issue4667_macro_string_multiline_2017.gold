@@ -1,0 +1,3 @@
+1 +    2
+PASSED
+./ivltests/issue4667_macro_string_multiline_2017.v:9: $finish called at 0 (1s)

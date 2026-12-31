@@ -473,6 +473,7 @@ static void ifdef_leave(void)
 static int comment_enter = 0;
 static int pragma_enter = 0;
 static int string_enter = 0;
+static int macro_quote_flag = 0;
 static int prev_state = 0;
 
 static char* ma_delimiter_stack = 0;
@@ -1184,7 +1185,10 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
   /* If we are expanding a macro, handle the SV `" override. This avoids
    * entering CSTRING state, thus allowing nested macro expansions.
    */
-`\" { if (!istack->file) fputc('"', yyout); else REJECT; }
+`\" { if (!istack->file) {
+	fputc('"', yyout);
+	macro_quote_flag = !macro_quote_flag;
+    } else REJECT; }
 
   /* If we are expanding a macro, handle the SV `\`" escape sequence.
    */
@@ -1281,7 +1285,8 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 \n\r    |
 \r\n    |
 \n      |
-\r      { istack->lineno += 1; fputc('\n', yyout); }
+\r      { istack->lineno += 1;
+	   fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout); }
 
  /* Absorb the rest of the line when a broken directive is detected. */
 <ERROR_LINE>[^\r\n]* { yy_pop_state(); }
@@ -2618,9 +2623,11 @@ static void do_expand(int use_args)
 	    isp->str = cur_macro->value;
 	}
 
-	/* Escape some characters if we are making a string version. */
+	/* Escape some characters and fold source newlines to spaces when
+	   making a string version. Continuation newlines from nested macro
+	   definitions must not become raw newlines in a quoted string. */
 	for (cp = isp->str; (cp = strpbrk(cp, "\"\\")); cp += 1, escapes += 1);
-	if (escapes && isp->stringify_flag) {
+	if (isp->stringify_flag) {
 	    unsigned idx = 0;
 	    char *str_buf;
 	    str_buf = (char *) malloc(strlen(isp->str)+3*escapes+1);
@@ -2639,6 +2646,15 @@ static void do_expand(int use_args)
 		    str_buf[idx+2] = '3';
 		    str_buf[idx+3] = '4';
 		    idx += 4;
+		    continue;
+		}
+		if (*cp == '\r' || *cp == '\n') {
+		    char first = *cp;
+		    if ((first == '\r' && cp[1] == '\n')
+			|| (first == '\n' && cp[1] == '\r'))
+			cp += 1;
+		    str_buf[idx] = ' ';
+		    idx += 1;
 		    continue;
 		}
 		str_buf[idx] = *cp;
@@ -2910,6 +2926,7 @@ static void lexor_done(void)
 static void open_input_file(struct include_stack_t*isp)
 {
       const char*cp;
+      macro_quote_flag = 0;
       int is_vhdl = 0;
       unsigned idx;
 
@@ -3008,6 +3025,7 @@ static int load_next_input(void)
     }
 
     if (isp->stringify_flag) fputc('"', yyout);
+    if (istack && istack->file) macro_quote_flag = 0;
 
     free(isp);
 
@@ -3191,6 +3209,7 @@ void reset_lexor(FILE* out, char* paths[])
 
     macro_expansion_depth = 0;
     macro_expansion_count = 0;
+    macro_quote_flag = 0;
     macro_expansion_limit_reported = 0;
 
     isp = malloc(sizeof(struct include_stack_t));
