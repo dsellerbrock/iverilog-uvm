@@ -22647,7 +22647,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	check_end_label(@6, "fork", $1->label, $6);
 	pform_destroy_procedural_block($1);
 	$1 = nullptr;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   | K_disable hierarchy_identifier ';'
@@ -22722,7 +22722,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
       { $$ = $1; }
 
   | loop_statement
-      { $$ = $1; }
+      { $$ = coverage_source_statement($1, true); }
 
   | jump_statement
       { $$ = $1; }
@@ -22730,13 +22730,13 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
   | unique_priority K_case '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQ, $4, $6);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   /* SV: `case (x) inside ...` (IEEE 1800-2017 12.5.4) â€” lower to
      membership tests so range items match their whole interval, not
      just the lower bound (see pform_make_case_inside). */
   | unique_priority K_case '(' expression ')' K_inside case_inside_items K_endcase
-      { $$ = pform_make_case_inside(@2, $1, $4, $7); }
+      { $$ = coverage_source_statement(pform_make_case_inside(@2, $1, $4, $7), true); }
   /* Pattern case items introduce implicit item-local scopes. Keep the
      controlling expression on a stack while those items parse so nested
      pattern cases remain independent. */
@@ -22747,17 +22747,17 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQ);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casex '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQX, $4, $6);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casez '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQZ, $4, $6);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casex '(' expression ')' K_matches
       <case_match_subject>{ current_case_match_subjects.push($4); $$ = $4; }
@@ -22766,7 +22766,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQX);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casez '(' expression ')' K_matches
       <case_match_subject>{ current_case_match_subjects.push($4); $$ = $4; }
@@ -22775,7 +22775,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQZ);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_case '(' expression ')' error K_endcase
       { yyerrok; }
@@ -22900,12 +22900,12 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
   | K_CYCLE_DELAY delay_value_simple statement_or_null
       { PCycleDelay*tmp = new PCycleDelay($2, $3);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_CYCLE_DELAY '(' expression ')' statement_or_null
       { PCycleDelay*tmp = new PCycleDelay($3, $5, true);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   | event_control statement_or_null
@@ -23185,7 +23185,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	tmp = new PEventStatement(etmp);
 	FILE_NAME(tmp,@1);
 	tmp->set_statement($5);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait_order '(' wait_order_event_list ')' statement_or_null
     K_else statement_or_null
@@ -23197,7 +23197,7 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	      yyerror(@6, "error: empty wait_order else action requires IEEE 1800-2023.");
 	pform_requires_sv(@1, "wait_order statement");
 	delete $3;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait_order '(' wait_order_event_list ')' statement_or_null
     %prec less_than_K_else
@@ -23207,12 +23207,12 @@ statement_item_unmarked /* This is roughly statement_item in the LRM */
 	tmp->set_wait_order();
 	pform_requires_sv(@1, "wait_order statement");
 	delete $3;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait K_fork ';'
       { PEventStatement*tmp = new PEventStatement((PEEvent*)0);
 	FILE_NAME(tmp,@1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_void '\'' '(' subroutine_call ')' ';'
       { $4->void_cast();

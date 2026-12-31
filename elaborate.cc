@@ -21404,7 +21404,7 @@ NetProc* PRandCase::elaborate(Design*des, NetScope*scope) const
       }
       for (int idx = (int)nitems - 2 ; idx >= 0 ; idx -= 1) {
 	    PCase::Item*cur = (*items_)[idx];
-	    NetProc*st = cur->stat ? cur->stat->elaborate(des, scope)
+	    NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope)
 				   : new NetBlock(NetBlock::SEQU, 0);
 	    if (st == 0) {
 		  delete top;
@@ -21883,7 +21883,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 	    for (unsigned idx = 0 ; idx < items_->size() ; idx += 1) {
 		  PCase::Item*cur = (*items_)[idx];
 		  if (cur->expr.empty()) {
-			NetProc*st = cur->stat ? cur->stat->elaborate(des, scope) : 0;
+			NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope) : 0;
 		    res->set_case(inum++, 0, st, idx);
 			continue;
 		  }
@@ -21911,7 +21911,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 			NetEConst*item = new NetEConst(verinum(match
 						? verinum::V1 : verinum::V0));
 			item->set_line(*cur_expr);
-			NetProc*st = cur->stat ? cur->stat->elaborate(des, scope) : 0;
+			NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope) : 0;
 		    res->set_case(inum++, item, st, idx);
 		  }
 	    }
@@ -22086,7 +22086,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 		       default case. */
 		  NetProc*st = 0;
 		  if (cur->stat)
-			st = cur->stat->elaborate(des, scope);
+			st = cur->stat->elaborate_statement(des, scope);
 
 		  res->set_case(inum, 0, st, idx);
 		  inum += 1;
@@ -22108,7 +22108,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 
 		  NetProc*st = 0;
 		  if (cur->stat)
-			st = cur->stat->elaborate(des, scope);
+			st = cur->stat->elaborate_statement(des, scope);
 
 		  res->set_case(inum, gu, st, idx);
 		  inum += 1;
@@ -22586,7 +22586,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	// action block as observable verification behavior.
       if (!is_immediate_assertion()) {
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
-	    if (coverage_supported()) disable_statement_coverage(scope);
+	    if (!coverage_supported()) disable_statement_coverage(scope);
 	    verinum val = ce->value();
 	    if (debug_elaborate) {
 		  cerr << get_fileline() << ": debug: Condition expression "
@@ -22598,14 +22598,17 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 		  reduced = reduced | val[idx];
 
 	    const bool take_if = reduced == verinum::V1;
-	    if (keep_source) {
-		  NetProc*arm = elaborate_clause(take_if ? if_ : else_);
+	    if (keep_source || coverage_supported()) {
+		  NetProc*arm_if = elaborate_clause(if_);
+		  NetProc*arm_else = elaborate_clause(else_);
 		  NetExpr*truth = new NetEConst(verinum(
 			take_if ? verinum::V1 : verinum::V0, 1));
 		  truth->set_line(*expr);
-		  NetCondit*res = new NetCondit(truth, take_if ? arm : nullptr,
-					       take_if ? nullptr : arm, true);
-		  res->set_source_if(source_if, expr, std::unique_ptr<NetExpr>(expr));
+		  NetCondit*res = new NetCondit(truth, arm_if, arm_else, true);
+		  res->set_source_if(source_if,
+				    keep_source ? expr : nullptr,
+				    keep_source ? std::unique_ptr<NetExpr>(expr)
+						: nullptr);
 		  res->set_line(*this);
 		  return res;
 	    }
@@ -31340,7 +31343,7 @@ NetProc* PCycleDelay::elaborate(Design*des, NetScope*scope) const
 		  delete count_expr;
 	    }
 	    if (statement_) {
-		  NetProc*sub = statement_->elaborate(des, scope);
+		  NetProc*sub = statement_->elaborate_statement(des, scope);
 		  if (sub == 0) {
 			delete proc;
 			delete save;
@@ -31388,7 +31391,7 @@ NetProc* PCycleDelay::elaborate(Design*des, NetScope*scope) const
       if (statement_ == 0)
 	    return rep;
 
-      NetProc*sub = statement_->elaborate(des, scope);
+      NetProc*sub = statement_->elaborate_statement(des, scope);
       if (sub == 0) {
 	    delete rep;
 	    return 0;
@@ -31543,7 +31546,7 @@ NetProc* PDoWhile::elaborate(Design*des, NetScope*scope) const
       }
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       if (ce == 0 || sub == 0) {
@@ -36188,7 +36191,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       }
 
       NetProc*success = statement_
-	    ? statement_->elaborate(des, scope)
+	    ? statement_->elaborate_statement(des, scope)
 	    : new NetBlock(NetBlock::SEQU, nullptr);
       if (!success)
 	    return nullptr;
@@ -36196,7 +36199,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       NetProc*failure = nullptr;
       if (wait_order_else_) {
 	    failure = else_statement_
-		  ? else_statement_->elaborate(des, scope)
+		  ? else_statement_->elaborate_statement(des, scope)
 		  : new NetBlock(NetBlock::SEQU, nullptr);
 	    if (!failure) {
 		  delete success;
@@ -36238,7 +36241,7 @@ NetProc* PForever::elaborate(Design*des, NetScope*scope) const
       loop_context_guard_t loop_context(des, scope);
       NetProc*stat;
       if (statement_)
-	    stat = statement_->elaborate(des, scope);
+	    stat = statement_->elaborate_statement(des, scope);
       else
 	    stat = new NetBlock(NetBlock::SEQU, 0);
       if (stat == 0) return 0;
@@ -37866,7 +37869,7 @@ NetProc* PForeach::elaborate_static_array_(Design*des, NetScope*scope,
 
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       return elaborate_static_array_prefix_(des, scope, dims,
@@ -38026,7 +38029,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
       if (index_var_start >= index_vars_.size()) {
 	    delete array_expr;
 	    if (statement_)
-		  return statement_->elaborate(des, scope);
+		  return statement_->elaborate_statement(des, scope);
 	    return new NetBlock(NetBlock::SEQU, 0);
       }
 
@@ -38064,7 +38067,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
 		  return nullptr;
 	    }
 	    delete array_expr;
-	    NetProc*sub = statement_ ? statement_->elaborate(des, scope)
+	    NetProc*sub = statement_ ? statement_->elaborate_statement(des, scope)
 				     : new NetBlock(NetBlock::SEQU, 0);
 	    return elaborate_static_array_prefix_(des, scope, dims, count, sub,
 						   index_var_start);
@@ -38168,7 +38171,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
 		  return 0;
 	    }
       } else if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       } else {
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       }
@@ -38232,7 +38235,7 @@ NetProc* PForeach::elaborate_assoc_array_(Design*des, NetScope*scope,
 	  return nullptr;
 	}
 	delete array_expr;
-	NetProc*sub = statement_ ? statement_->elaborate(des, scope)
+	NetProc*sub = statement_ ? statement_->elaborate_statement(des, scope)
 				 : new NetBlock(NetBlock::SEQU, 0);
 	if (!count) {
 	  delete sub;
@@ -38277,7 +38280,7 @@ NetProc* PForeach::elaborate_assoc_array_(Design*des, NetScope*scope,
 		  return 0;
 	    }
       } else if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       } else {
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       }
@@ -38365,7 +38368,7 @@ NetProc* PForStatement::elaborate(Design*des, NetScope*scope) const
       // reported so it's OK that the netlist is bogus.
       NetProc*sub;
       if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
 	    if (sub == 0)
 		  error_flag = true;
       } else {
@@ -38684,7 +38687,7 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 
       NetProc*stat;
       if (statement_)
-	    stat = statement_->elaborate(des, scope);
+	    stat = statement_->elaborate_statement(des, scope);
       else
 	    stat = new NetBlock(NetBlock::SEQU, 0);
       if (stat == 0) return 0;
@@ -38693,7 +38696,7 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 	// iteration counts.
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
 	    long val = ce->value().as_long();
-	    if (!preserve_expect_action_) {
+	    if (!preserve_expect_action_ && !coverage_supported()) {
 		  if (val <= 0) {
 			delete expr;
 			delete stat;
@@ -39459,7 +39462,7 @@ NetProc* PWhile::elaborate(Design*des, NetScope*scope) const
       }
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       if (ce == 0 || sub == 0) {

@@ -9630,8 +9630,9 @@ std::unordered_map<vvp_code_t, stmt_coverage_entry> stmt_coverage_entries;
 stmt_coverage_owner* find_stmt_coverage_owner(__vpiScope*scope)
 {
       while (scope && scope->get_type_code() != vpiModule) {
-	    if (scope->get_type_code() != vpiGenScope
-		&& scope->get_type_code() != vpiNamedBegin)
+	    int type = scope->get_type_code();
+	    if (type != vpiGenScope && type != vpiNamedBegin
+		&& type != vpiFor && type != vpiForeachStmt)
 		  return nullptr;
 	    scope = scope->scope;
       }
@@ -9675,13 +9676,13 @@ void compile_stmt_cov_point(uint64_t ordinal)
       __vpiScope*scope = vpip_peek_current_scope();
       stmt_coverage_owner*owner = find_stmt_coverage_owner(scope);
       if (!owner || !owner->enabled || ordinal == 0 || ordinal > UINT_MAX
-	  || (scope->get_type_code() != vpiModule && scope->get_type_code() != vpiGenScope)
-	  || !owner->points[scope].emplace(static_cast<unsigned>(ordinal), false).second) {
+	  || (scope->get_type_code() != vpiModule && scope->get_type_code() != vpiGenScope)) {
 	    yyerror("invalid .stmt_cov_point metadata");
 	    compile_errors += 1;
 	    return;
       }
-      ++owner->maximum;
+      if (owner->points[scope].emplace(static_cast<unsigned>(ordinal), false).second)
+	    ++owner->maximum;
 }
 
 void compile_stmt_cov_at(uint64_t ordinal)

@@ -78,8 +78,17 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 
 static ivl_statement_t folded_if_arm_(ivl_statement_t stmt)
 {
-      ivl_statement_t arm = ivl_stmt_cond_true(stmt);
-      return arm ? arm : ivl_stmt_cond_false(stmt);
+      ivl_statement_t true_arm = ivl_stmt_cond_true(stmt);
+      ivl_statement_t false_arm = ivl_stmt_cond_false(stmt);
+      if (true_arm && false_arm) {
+	    /* A constant conditional kept both source arms for statement
+	       coverage. The saved constant expression identifies the arm
+	       that executes, so the dead arm stays out of the emitted code. */
+	    ivl_expr_t truth = ivl_stmt_cond_expr(stmt);
+	    if (truth && ivl_expr_type(truth) == IVL_EX_NUMBER)
+		  return ivl_expr_uvalue(truth) ? true_arm : false_arm;
+      }
+      return true_arm ? true_arm : false_arm;
 }
 
 static int pure_comb_expr_(ivl_expr_t expr)

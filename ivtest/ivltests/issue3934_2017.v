@@ -22,7 +22,7 @@ module stmt_cov_unavailable;
   bit x;
   initial begin
     x = 1;
-    repeat (2) x = !x;
+    x = #1 !x;  // intra-assignment timing control remains unavailable
   end
 endmodule
 
