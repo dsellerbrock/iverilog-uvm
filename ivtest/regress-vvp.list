@@ -9354,3 +9354,11 @@ issue4070_struct_nettype_vpi_2023 vvp_tests/issue4070_struct_nettype_vpi_2023.js
 # IEEE 1800-2017/2023 37.16, 37.26: built-in unpacked struct wire VPI aggregates.
 issue4069_vpi_unpacked_struct_net_2017 vvp_tests/issue4069_vpi_unpacked_struct_net_2017.json
 issue4069_vpi_unpacked_struct_net_2023 vvp_tests/issue4069_vpi_unpacked_struct_net_2023.json
+
+# IEEE 1800 16.8 delayed sequence actuals
+issue3551_delayed_actual_2017 vvp_tests/issue3551_delayed_actual_2017.json
+issue3551_delayed_actual_2023 vvp_tests/issue3551_delayed_actual_2023.json
+issue3551_forwarded_actual_2017 vvp_tests/issue3551_forwarded_actual_2017.json
+issue3551_forwarded_actual_2023 vvp_tests/issue3551_forwarded_actual_2023.json
+issue3551_data_formal_2017 vvp_tests/issue3551_data_formal_2017.json
+issue3551_data_formal_2023 vvp_tests/issue3551_data_formal_2023.json
