@@ -947,11 +947,19 @@ static unsigned lazy_expr_count_ = 0;
    label, or a leaf's ordinary VPI argument. Returns nil when EXPR has a
    shape the records cannot describe; the caller then evaluates eagerly. */
 struct vpi_force_func_label_s {
-      ivl_expr_t expr;
+      uint64_t id;
       struct vpi_force_func_label_s*next;
 };
 
 static struct vpi_force_func_label_s*vpi_force_func_labels_ = 0;
+
+/* Compiler-internal system functions are lowered by the ordinary evaluator
+   and are not registered VPI calls with a call descriptor to share. */
+static int lazy_share_sfunc_(ivl_expr_t expr)
+{
+      const char*name = ivl_expr_name(expr);
+      return name && strncmp(name, "$ivl_", 5) != 0;
+}
 
 static char* vpi_sfunc_label_(ivl_expr_t expr, char*buf, size_t len)
 {
@@ -965,7 +973,7 @@ static int vpi_force_func_label_exists_(ivl_expr_t expr)
       struct vpi_force_func_label_s*cur;
       uint64_t id = (uint64_t)ivl_expr_sfunc_source_id(expr);
       for (cur = vpi_force_func_labels_; cur; cur = cur->next)
-            if ((uint64_t)ivl_expr_sfunc_source_id(cur->expr) == id)
+            if (cur->id == id)
                   return 1;
       return 0;
 }
@@ -973,7 +981,7 @@ static int vpi_force_func_label_exists_(ivl_expr_t expr)
 static void vpi_force_func_label_note_(ivl_expr_t expr)
 {
       struct vpi_force_func_label_s*node = malloc(sizeof *node);
-      node->expr = expr;
+      node->id = (uint64_t)ivl_expr_sfunc_source_id(expr);
       node->next = vpi_force_func_labels_;
       vpi_force_func_labels_ = node;
 }
@@ -1093,9 +1101,12 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 	 * call site per elaborated source occurrence. Its metadata node is the
 	 * real call handle, resolved by the published label. */
       if ((mode == LAZY_FORCE_RHS || mode == LAZY_OPERAND)
-	  && node_type == IVL_EX_SFUNC && kind) {
-	    if (mode == LAZY_OPERAND && !vpi_force_func_label_exists_(node))
-		  draw_vpi_func_call(node);
+	  && node_type == IVL_EX_SFUNC && kind && lazy_share_sfunc_(node)) {
+	    if (mode == LAZY_OPERAND && !vpi_force_func_label_exists_(node)) {
+		  if (kind == 'r') draw_vpi_rfunc_call(node);
+		  else if (kind == 'S') draw_vpi_sfunc_call(node);
+		  else draw_vpi_func_call(node);
+	    }
 	    if (vpi_force_func_label_exists_(node)) {
 		  free(text.buf);
 		  free(ops);
