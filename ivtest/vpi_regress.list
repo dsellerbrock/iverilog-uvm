@@ -547,3 +547,5 @@ issue4069_vpi_unpacked_struct_net_2017 normal,-g2017,-s,top issue4069_vpi_unpack
 issue4069_vpi_unpacked_struct_net_2023 normal,-g2023,-s,top issue4069_vpi_unpacked_struct_net.c issue4069_vpi_unpacked_struct_net_2023.gold
 issue4295_vpi_call_assignment_operands_2017 normal,-g2017,-s,top issue4295_vpi_call_assignment_operands.c issue4295_vpi_call_assignment_operands_2017.gold
 issue4295_vpi_call_assignment_operands_2023 normal,-g2023,-s,top issue4295_vpi_call_assignment_operands.c issue4295_vpi_call_assignment_operands_2023.gold
+issue3947_toggle_2017 normal,-g2017,-s,issue3947_toggle issue3947_toggle_vpi.c issue3947_toggle_2017.gold
+issue3947_toggle_2023 normal,-g2023,-s,issue3947_toggle issue3947_toggle_vpi.c issue3947_toggle_2023.gold

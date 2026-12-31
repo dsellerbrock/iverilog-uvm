@@ -1075,23 +1075,29 @@ void NetScope::set_module_definition(const Module*def)
 			path.push_back(gen->scope_name);
 	    }
       }
-      auto needs_escape = [](perm_string name) {
-	    return strchr(name.str(), '.') || strchr(name.str(), '\\') || name == "$root";
+      auto needs_escape = [](const char*name) {
+	    return strchr(name, '.') || strchr(name, '\\') || strcmp(name, "$root") == 0;
       };
-      if (path.empty() && !needs_escape(def->mod_name())) return;
+      const char*library = def->library.nil() ? "" : def->library.str();
+      bool has_library = library[0] && strcmp(library, "work") != 0;
+      if (path.empty() && !has_library && !needs_escape(def->mod_name().str())) return;
 
       std::string key;
-      auto append = [&](perm_string name) {
+      auto append = [&](const char*name) {
 	      // Preserve identifier boundaries if an escaped name has a dot.
 	    if (needs_escape(name)) key += '\\';
-	    key += name.str();
+	    key += name;
 	    if (needs_escape(name)) key += ' ';
       };
-      for (auto it = path.rbegin(); it != path.rend(); ++it) {
-	    append(*it);
+      if (has_library) {
+	    append(library);
 	    key += '.';
       }
-      append(def->mod_name());
+      for (auto it = path.rbegin(); it != path.rend(); ++it) {
+	    append(it->str());
+	    key += '.';
+      }
+      append(def->mod_name().str());
       module_definition_key_ = lex_strings.make(key.c_str());
 }
 

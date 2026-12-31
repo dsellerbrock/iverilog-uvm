@@ -84,6 +84,7 @@ struct toggle_owner {
 };
 
 static unique_ptr<map<__vpiScope*, toggle_owner>> toggle_inventory;
+static bool toggle_coverage_requested = false;
 
 static bool is_toggle_owner(const __vpiScope*scope)
 {
@@ -134,8 +135,9 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
 				   && child_sig->node->fil) {
 			      entry.points.emplace_back(child_sig->width(),
 							entry.collecting);
-			      child_sig->node->fil->attach_toggle_point(
-						  entry.points.back());
+			      auto&point = entry.points.back();
+			      child_sig->toggle_point = &point;
+			      child_sig->node->fil->attach_toggle_point(point);
 			      any = true;
 			} else {
 			      entry.unavailable = true;
@@ -161,7 +163,9 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
 		  return false;
 	    }
 	    entry.points.emplace_back(signal->width(), entry.collecting);
-	    auto_fil->attach_toggle_point(entry.points.back());
+	    auto&point = entry.points.back();
+	    signal->toggle_point = &point;
+	    auto_fil->attach_toggle_point(point);
 	    return true;
       }
       if (!signal->node || !signal->node->fil) {
@@ -169,7 +173,9 @@ static bool inventory_toggle_signal_point(__vpiSignal*signal,
 	    return false;
       }
       entry.points.emplace_back(signal->width(), entry.collecting);
-      signal->node->fil->attach_toggle_point(entry.points.back());
+      auto&point = entry.points.back();
+      signal->toggle_point = &point;
+      signal->node->fil->attach_toggle_point(point);
       return true;
 }
 
@@ -230,40 +236,101 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
       }
 }
 
-static void select_toggle_owner(__vpiScope*scope, vector<toggle_owner*>&selected)
+static void add_toggle_owner(__vpiScope*scope,
+			     vector<toggle_owner*>&selected,
+			     set<toggle_owner*>&seen)
 {
       if (!toggle_inventory)
 	    return;
       auto entry = toggle_inventory->find(scope);
-      if (entry != toggle_inventory->end())
+      if (entry == toggle_inventory->end())
+	    return;
+      if (seen.insert(&entry->second).second)
 	    selected.push_back(&entry->second);
 }
 
-static bool select_toggle_tree(__vpiScope*scope, const char*definition,
-			       bool hierarchy, bool inside,
-			       vector<toggle_owner*>&selected)
+static void select_toggle_subtree(__vpiScope*scope, bool include_self,
+				  vector<toggle_owner*>&selected,
+				  set<toggle_owner*>&seen)
 {
       if (!is_toggle_design_scope(scope))
+	    return;
+      if (include_self && is_toggle_owner(scope))
+	    add_toggle_owner(scope, selected, seen);
+      // Walk each linked scope once; generate containers do not own points.
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  select_toggle_subtree(child, true, selected, seen);
+      }
+}
+
+static void collect_toggle_modules(__vpiScope*scope,
+				   vector<__vpiScope*>&modules)
+{
+      if (!is_toggle_design_scope(scope))
+	    return;
+      if (scope->get_type_code() == vpiModule)
+	    modules.push_back(scope);
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  collect_toggle_modules(child, modules);
+      }
+}
+
+static bool select_toggle_definition(const char*definition, bool hierarchy,
+				     vector<toggle_owner*>&selected,
+				     set<toggle_owner*>&seen)
+{
+      if (!definition || !*definition)
+	    return false;
+      if (strcmp(definition, "$root") == 0) {
+	    if (!hierarchy)
+		  return false;
+	    for (auto*root : vpip_root_table)
+		  select_toggle_subtree(static_cast<__vpiScope*>(root), true,
+					selected, seen);
+	    return true;
+      }
+
+      vector<__vpiScope*> modules;
+      for (auto*root : vpip_root_table)
+	    collect_toggle_modules(static_cast<__vpiScope*>(root), modules);
+
+      vector<__vpiScope*> matched;
+      if (strchr(definition, '.')) {
+	    for (auto*module : modules) {
+		  const char*key = module->coverage_definition_key();
+		  if (key && strcmp(key, definition) == 0)
+			matched.push_back(module);
+	    }
+      } else {
+	    set<string> definitions;
+	    vector<__vpiScope*> candidates;
+	    for (auto*module : modules) {
+		  const char*key = module->coverage_definition_key();
+		  const char*leaf = module->scope_def_name();
+		  if ((key && strcmp(key, definition) == 0)
+		      || (leaf && strcmp(leaf, definition) == 0)) {
+			definitions.insert(key ? key : "");
+			candidates.push_back(module);
+		  }
+	    }
+	    if (definitions.size() != 1)
+		  return false;
+	    matched = candidates;
+      }
+      if (matched.empty())
 	    return false;
 
-      bool match = definition && scope->get_type_code() == vpiModule
-		&& strcmp(definition, scope->scope_def_name()) == 0;
-      if (inside || match)
-	    select_toggle_owner(scope, selected);
-
-      // Walk each linked scope once, even if an ancestor already matched.
-      // A module nested inside a generate scope still owns its own points.
-      bool found = match;
-      for (auto*item : scope->intern) {
-	    if (found && !toggle_inventory)
-		  break;
-	    auto*child = dynamic_cast<__vpiScope*>(item);
-	    if (child && child->scope == scope
-		&& select_toggle_tree(child, definition, hierarchy,
-				      hierarchy && (inside || match), selected))
-		  found = true;
+      for (auto*module : matched) {
+	    if (hierarchy)
+		  select_toggle_subtree(module, true, selected, seen);
+	    else if (is_toggle_owner(module))
+		  add_toggle_owner(module, selected, seen);
       }
-      return found;
+      return true;
 }
 
 } // namespace
@@ -272,47 +339,59 @@ void vpip_init_toggle_coverage()
 {
       s_vpi_vlog_info info;
       vpi_get_vlog_info(&info);
+      bool opt_in = false;
+      bool opt_out = false;
       for (int idx = 0; idx < info.argc; ++idx) {
-	    if (strcmp(info.argv[idx], "+ivl-toggle-coverage") != 0)
-		  continue;
-	    toggle_inventory.reset(new map<__vpiScope*, toggle_owner>);
-	    for (auto*root : vpip_root_table)
-		  inventory_toggle_scope(static_cast<__vpiScope*>(root), nullptr);
-	    break;
+	    if (strcmp(info.argv[idx], "+ivl-toggle-coverage") == 0)
+		  opt_in = true;
+	    else if (strcmp(info.argv[idx], "+ivl-no-toggle-coverage") == 0)
+		  opt_out = true;
       }
+      if (opt_out || (!opt_in && !toggle_coverage_requested))
+	    return;
+      toggle_inventory.reset(new map<__vpiScope*, toggle_owner>);
+      for (auto*root : vpip_root_table)
+	    inventory_toggle_scope(static_cast<__vpiScope*>(root), nullptr);
+}
+
+int vpip_toggle_signal_property(const __vpiSignal* signal, int code)
+{
+      if (!signal || !signal->toggle_point || !toggle_inventory)
+	    return 0;
+      const vvp_toggle_point&point = *signal->toggle_point;
+      unsigned width = point.seen_zero.size();
+      if (code == vpiCoveredMax)
+	    return width > INT_MAX ? INT_MAX : static_cast<int>(width);
+      if (code != vpiCovered && code != vpiCoveredCount)
+	    return vpiUndefined;
+      unsigned count = 0;
+      for (unsigned bit = 0; bit < width; ++bit)
+	    count += point.seen_zero.value(bit) && point.seen_one.value(bit);
+      return count > INT_MAX ? INT_MAX : static_cast<int>(count);
 }
 
 int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
 			 const char*definition)
 {
       enum { overflow = -2, error = -1, nocov = 0, ok = 1, partial = 2 };
+      if (op == VPIP_TOGGLE_REQUEST) {
+	    toggle_coverage_requested = true;
+	    return ok;
+      }
       vector<toggle_owner*> selected;
+      set<toggle_owner*> seen;
 
       if (target) {
 	    auto*scope = dynamic_cast<__vpiScope*>(target);
 	    if (!scope || scope->get_type_code() != vpiModule)
 		  return error;
-	    if (hierarchy && toggle_inventory)
-		  select_toggle_tree(scope, nullptr, true, true, selected);
+	    if (hierarchy)
+		  select_toggle_subtree(scope, true, selected, seen);
 	    else
-		  select_toggle_owner(scope, selected);
-      } else {
-	    if (!definition || !*definition)
-		  return error;
-	    bool all_roots = strcmp(definition, "$root") == 0;
-	    if (all_roots && !hierarchy)
-		  return error;
-	    bool found = all_roots;
-	    for (auto*root : vpip_root_table) {
-		  if (found && !toggle_inventory)
-			break;
-		  if (select_toggle_tree(static_cast<__vpiScope*>(root),
-					 all_roots ? nullptr : definition,
-					 hierarchy, all_roots, selected))
-			found = true;
-	    }
-	    if (!found)
-		  return error;
+		  add_toggle_owner(scope, selected, seen);
+      } else if (!select_toggle_definition(definition, hierarchy,
+					   selected, seen)) {
+	    return error;
       }
 
       if (!toggle_inventory)
@@ -3878,13 +3957,21 @@ class vpiScopeModule  : public __vpiScope {
       {
 	    return definition_key_ ? definition_key_ : scope_def_name();
       }
+      const char*coverage_definition_key() const override
+      {
+	    return definition_key();
+      }
       int vpi_get(int code) override
       {
             switch (code) {
                 case IEEE_vpiFsmStateCoverage:
                   return vpip_fsm_coverage(VPIP_FSM_GET, false, this, nullptr);
+                case IEEE_vpiToggleCoverage: {
+                  int value = vpip_toggle_coverage(VPIP_TOGGLE_GET, false,
+						   this, nullptr);
+                  return value == VPIP_TOGGLE_DISABLED ? 0 : value;
+                }
                 case IEEE_vpiStatementCoverage:
-                case IEEE_vpiToggleCoverage:
                   return 0;
                 default:
                   return __vpiScope::vpi_get(code);

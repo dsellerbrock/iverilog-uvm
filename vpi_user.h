@@ -1181,7 +1181,8 @@ enum {
       VPIP_TOGGLE_CHECK = vpipCovCheck,
       VPIP_TOGGLE_GET = vpipCovGet,
       VPIP_TOGGLE_GET_MAX = vpipCovGetMax,
-      VPIP_TOGGLE_DISABLED = -3
+      VPIP_TOGGLE_DISABLED = -3,
+      VPIP_TOGGLE_REQUEST = 6
 };
 extern int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
                                 const char*definition);

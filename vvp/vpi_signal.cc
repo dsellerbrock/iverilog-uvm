@@ -694,6 +694,11 @@ static int signal_get(int code, vpiHandle ref)
                   return vpi_get(vpiAutomatic, rfp->within.parent);
             return rfp->automatic_storage ? 1 : 0;
 
+          case vpiCovered:
+          case vpiCoveredMax:
+          case vpiCoveredCount:
+            return vpip_toggle_signal_property(rfp, code);
+
           case vpiConstantSelect:
             return !rfp->automatic_storage && !rfp->is_netarray &&
                    !rfp->packed_parent;

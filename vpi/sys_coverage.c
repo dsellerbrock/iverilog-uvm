@@ -116,6 +116,19 @@ static int coverage_is_target(vpiHandle arg)
       return vpi_get(vpiType, arg) == vpiModule || coverage_is_string(arg);
 }
 
+static int coverage_get_int(vpiHandle arg, int*result);
+
+static int coverage_may_select_toggle(vpiHandle arg)
+{
+      PLI_INT32 type = vpi_get(vpiType, arg);
+      if (type != vpiConstant && type != vpiParameter)
+            return 1;
+      int value;
+      if (!coverage_get_int(arg, &value))
+            return 1;
+      return value == SV_COV_TOGGLE;
+}
+
 static enum coverage_call_kind coverage_kind(const char*name)
 {
       if (strcmp(name, "$coverage_control") == 0)
@@ -133,6 +146,8 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
       enum coverage_call_kind kind = coverage_kind((const char*)name);
       unsigned expected = kind == COVERAGE_CONTROL ? 4
                         : kind == COVERAGE_QUERY ? 3 : 2;
+      unsigned type_index = kind == COVERAGE_CONTROL ? 1 : 0;
+      vpiHandle type_arg = 0;
       unsigned idx;
 
       assert(callh);
@@ -144,6 +159,8 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
                                          "requires more arguments");
                   return 0;
             }
+            if (idx == type_index)
+                  type_arg = arg;
 
             if ((kind == COVERAGE_CONTROL && idx == 3)
                 || (kind == COVERAGE_QUERY && idx == 2))
@@ -168,7 +185,10 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
       if (argv && vpi_scan(argv)) {
             coverage_compile_error(callh, (const char*)name,
                                    "has too many arguments");
+            return 0;
       }
+      if (type_arg && coverage_may_select_toggle(type_arg))
+            vpip_toggle_coverage(VPIP_TOGGLE_REQUEST, 0, 0, 0);
       return 0;
 }
 

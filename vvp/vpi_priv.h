@@ -388,6 +388,7 @@ class __vpiScope : public __vpiHandle {
       inline const char*scope_name() const { return name_; }
 
       inline const char*scope_def_name() const { return tname_; }
+      virtual const char*coverage_definition_key() const { return tname_; }
 	// TRUE if this is an automatic func/task/block
       inline bool is_automatic() const { return is_automatic_; }
 	// TRUE if this scope owns activation contexts. This is normally the
@@ -621,6 +622,7 @@ extern __vpiScope* vpip_peek_current_scope(void);
 extern void vpip_attach_to_scope(__vpiScope*scope, vpiHandle obj);
 extern void vpip_attach_to_current_scope(vpiHandle obj);
 extern void vpip_init_toggle_coverage();
+extern int vpip_toggle_signal_property(const struct __vpiSignal*signal, int code);
 /* The error state behind vpi_chk_error() (IEEE 1800-2023 38.2), and the
    cbPLIError/cbError callbacks it runs (38.36.3). */
 extern void vpip_clear_error(void);
@@ -808,6 +810,7 @@ struct __vpiSignal : public __vpiHandle {
       unsigned source_lineno = 0;
       bool has_source_location = false;
       bool toggle_coverage_declaration = false;
+      vvp_toggle_point*toggle_point = nullptr;
       signed char charge_strength = vpiUndefined;
 	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire
 	// for a net that carries no more specific declaration.

@@ -3983,6 +3983,15 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 		  if (type == vpiFsmStateCoverage)
 			return vpip_fsm_coverage(operation - vpiCoverageStart,
 			                         false, instance, nullptr);
+		  if (type == vpiToggleCoverage) {
+			int result = vpip_toggle_coverage(operation - vpiCoverageStart,
+							  false, instance, nullptr);
+			if (result == VPIP_TOGGLE_DISABLED)
+			      return (operation == vpiCoverageStop
+				      || operation == vpiCoverageReset)
+				     ? SV_COV_OK : SV_COV_NOCOV;
+			return result;
+		  }
 		  /* fall through */
 		case vpiInterface:
 		case vpiProgram:

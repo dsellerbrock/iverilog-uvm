@@ -3,8 +3,8 @@
 
 issue3943_toggle_2017 normal,-g2017,-s,issue3943_toggle,+ivl-toggle-coverage ivltests gold=issue3943_toggle_on-vvp-stdout.gold
 issue3943_toggle_2023 normal,-g2023,-s,issue3943_toggle,+ivl-toggle-coverage ivltests gold=issue3943_toggle_on-vvp-stdout.gold
-issue3943_toggle_off_2017 normal,-g2017,-s,issue3943_toggle,+expect-disabled ivltests gold=issue3943_toggle_off-vvp-stdout.gold
-issue3943_toggle_off_2023 normal,-g2023,-s,issue3943_toggle,+expect-disabled ivltests gold=issue3943_toggle_off-vvp-stdout.gold
+issue3943_toggle_off_2017 normal,-g2017,-s,issue3943_toggle,+ivl-no-toggle-coverage,+expect-disabled ivltests gold=issue3943_toggle_off-vvp-stdout.gold
+issue3943_toggle_off_2023 normal,-g2023,-s,issue3943_toggle,+ivl-no-toggle-coverage,+expect-disabled ivltests gold=issue3943_toggle_off-vvp-stdout.gold
 issue3944_toggle_2017 normal,-g2017,-s,issue3944_toggle,+ivl-toggle-coverage ivltests gold=issue3944_toggle_on-vvp-stdout.gold
 issue3944_toggle_2023 normal,-g2023,-s,issue3944_toggle,+ivl-toggle-coverage ivltests gold=issue3944_toggle_on-vvp-stdout.gold
 issue3945_toggle_2017 normal,-g2017,-s,issue3945_toggle,+ivl-toggle-coverage ivltests gold=issue3945_toggle_on-vvp-stdout.gold
@@ -3014,7 +3014,7 @@ sv_system_too_many_args_fail CE,-g2017,-s,main ivltests
 sv_system_too_many_args_fail_2023 CE,-g2023,-s,main ivltests
 sv_struct_pattern_member_context_width normal,-g2017,-s,main ivltests gold=sv_struct_pattern_member_context_width.gold
 sv_struct_pattern_member_context_width_2023 normal,-g2023,-s,main ivltests gold=sv_struct_pattern_member_context_width.gold
-sv_ch20_coverage normal,-g2012 ivltests gold=sv_ch20_coverage.gold
+sv_ch20_coverage normal,-g2012,+ivl-no-toggle-coverage ivltests gold=sv_ch20_coverage.gold
 sv_ch20_coverage_bad_domain normal,-g2012 ivltests gold=sv_ch20_coverage_bad_domain.gold
 sv_ch20_coverage_call_fail CE,-g2012 ivltests gold=sv_ch20_coverage_call_fail.gold
 # Bounded reclamation of completed zero-time named-block activations
