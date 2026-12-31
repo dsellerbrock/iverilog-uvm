@@ -99,6 +99,7 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       {
             vvp_set_context_item(context, context_idx_,
                                  prototype_->duplicate());
+            sample_toggle_all_();
       }
 
       void reset_instance(vvp_context_t context) override
@@ -108,6 +109,7 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
             delete old;
             vvp_set_context_item(context, context_idx_,
                                  prototype_->duplicate());
+            sample_toggle_all_();
       }
 
 #ifdef CHECK_WITH_VALGRIND
@@ -122,6 +124,11 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       unsigned vec4_word_width() const override
       { return prototype_->vec4_word_width(); }
       __vpiScope*context_scope() const { return context_scope_; }
+      void set_toggle_point(vvp_toggle_point*point)
+      {
+            toggle_point_ = point;
+            toggle_width_ = prototype_->vec4_word_width();
+      }
 
       void clear() override
       {
@@ -131,6 +138,8 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       void set_word(unsigned adr, const vvp_vector4_t&value) override
       {
             if (vvp_darray*dst = write_instance_()) dst->set_word(adr, value);
+            if (toggle_point_ && toggle_width_)
+                  toggle_point_->sample_word(adr * toggle_width_, value);
       }
       void get_word(unsigned adr, vvp_vector4_t&value) override
       {
@@ -202,9 +211,21 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
             return use ? use : prototype_;
       }
 
+      void sample_toggle_all_() const
+      {
+            if (!toggle_point_ || !toggle_width_) return;
+            for (unsigned adr = 0; adr < prototype_->get_size(); adr += 1) {
+                  vvp_vector4_t value;
+                  prototype_->get_word(adr, value);
+                  toggle_point_->sample_word(adr * toggle_width_, value);
+            }
+      }
+
       vvp_darray*prototype_;
       __vpiScope*context_scope_;
       unsigned context_idx_;
+      vvp_toggle_point*toggle_point_ = nullptr;
+      unsigned toggle_width_ = 0;
 };
 
 vvp_array_t array_find(const char*label)
@@ -3387,6 +3408,18 @@ class object_array_word_value_callback : public array_word_value_callback {
       __vpiArray*const array_;
       vvp_object_t previous_;
 };
+
+void __vpiArray::attach_toggle_point(vvp_toggle_point* point)
+{
+      toggle_point = point;
+      if (!automatic_storage) return;
+      if (vals4) {
+            static_cast<vvp_vector4array_aa*>(vals4)->set_toggle_point(point);
+      } else if (vals) {
+            if (auto*storage = dynamic_cast<vvp_fixed_darray_aa*>(vals))
+                  storage->set_toggle_point(point);
+      }
+}
 
 void __vpiArray::sample_toggle_word_(unsigned address,
                                     const vvp_vector4_t*word)

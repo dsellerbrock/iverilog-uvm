@@ -1827,6 +1827,20 @@ void vvp_net_fil_t::attach_toggle_point(vvp_toggle_point&point)
 	    point.sample(bit, signal.value(bit));
 }
 
+void vvp_net_fil_t::sample_toggle_value(unsigned base, unsigned width,
+				       const vvp_vector4_t&value)
+{
+      if (!toggle_points_) return;
+      for (auto*point = toggle_points_; point; point = point->next) {
+	    if (!point->collecting)
+		  continue;
+	    for (unsigned bit = base; bit < base + width; ++bit) {
+		  if (bit < value.size() && bit < point->seen_zero.size())
+			point->sample(bit, value.value(bit));
+	    }
+      }
+}
+
 void vvp_net_fil_t::run_vector_callbacks(unsigned base, unsigned width,
 					const vvp_vector2_t*force_write)
 {

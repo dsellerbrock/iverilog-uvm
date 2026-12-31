@@ -69,6 +69,16 @@ struct vvp_toggle_point {
 		  seen_one.set_bit(bit, 1);
       }
 
+      void sample_word(unsigned base, const vvp_vector4_t&word)
+      {
+	    if (base >= seen_zero.size()) return;
+	    unsigned limit = word.size();
+	    if (base + limit > seen_zero.size())
+		  limit = seen_zero.size() - base;
+	    for (unsigned bit = 0; bit < limit; bit += 1)
+		  sample(base + bit, word.value(bit));
+      }
+
       vvp_vector2_t seen_zero;
       vvp_vector2_t seen_one;
       const bool&collecting;
@@ -186,6 +196,7 @@ class automatic_signal_base : public vvp_signal_value, public vvp_net_fil_t {
       virtual void force_fil_vec8(const vvp_vector8_t&val, const vvp_vector2_t&mask) override;
       virtual void force_fil_real(double val, const vvp_vector2_t&mask) override;
       virtual void get_value(struct t_vpi_value*value) override;
+      virtual bool toggle_coverage_supported() const { return false; }
 };
 
 /*
@@ -236,6 +247,7 @@ class vvp_fun_signal4_aa : public vvp_fun_signal_vec, public automatic_signal_ba
 	// Part select variants of above
       void recv_vec4_pv(vvp_net_ptr_t port, const vvp_vector4_t&bit,
 			unsigned base, unsigned vwid, vvp_context_t) override;
+      bool toggle_coverage_supported() const override { return true; }
 
 	// Get information about the vector value.
       unsigned   value_size() const override;

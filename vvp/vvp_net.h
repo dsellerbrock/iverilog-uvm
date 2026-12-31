@@ -804,11 +804,14 @@ class vvp_vector4array_aa : public vvp_vector4array_t, public automatic_hooks_s 
       vvp_vector4_t get_word(unsigned idx) const override;
       void set_word(unsigned idx, const vvp_vector4_t&that) override;
 
+      void set_toggle_point(struct vvp_toggle_point*point) { toggle_point_ = point; }
       __vpiScope*context_scope() const { return context_scope_; }
 
     private:
+      void sample_toggle_words_(v4cell*base) const;
       __vpiScope*context_scope_;
       unsigned context_idx_;
+      struct vvp_toggle_point*toggle_point_ = nullptr;
 };
 
 /* vvp_vector2_t
@@ -1475,6 +1478,8 @@ class vvp_net_fil_t  : public vvp_vpi_callback {
       void notify_driver_activity() { run_driver_activity_callbacks(); }
 
       void attach_toggle_point(struct vvp_toggle_point&point);
+      void sample_toggle_value(unsigned base, unsigned width,
+			       const vvp_vector4_t&value);
 
 	// These filter methods are used by the vvp_net_t::send_*()
 	// methods to test the output (from the functor) bit value

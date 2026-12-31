@@ -115,9 +115,11 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
 		  auto&entry = (*toggle_inventory)[owner];
 		  if (auto*array = dynamic_cast<__vpiArray*>(item)) {
 			if (!array->toggle_coverage_declaration) continue;
-			if (array->automatic_storage || (!array->nets
-			    && array->value_kind != __vpiArray::ARRAY_VALUE_VEC4
-			    && array->value_kind != __vpiArray::ARRAY_VALUE_INTEGRAL)) {
+			bool supported_kind = array->nets
+			    || array->value_kind == __vpiArray::ARRAY_VALUE_VEC4
+			    || array->value_kind == __vpiArray::ARRAY_VALUE_INTEGRAL;
+			if (!supported_kind
+			    || (array->automatic_storage && array->nets)) {
 			      entry.unavailable = true;
 			      continue;
 			}
@@ -128,16 +130,24 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
 			      continue;
 			}
 			entry.points.emplace_back(count * width, entry.collecting);
-			array->toggle_point = &entry.points.back();
-			for (unsigned addr = 0; addr < count; addr += 1)
-			      array->sample_toggle_word_(addr, nullptr);
+			array->attach_toggle_point(&entry.points.back());
+			if (!array->automatic_storage)
+			      for (unsigned addr = 0; addr < count; addr += 1)
+				array->sample_toggle_word_(addr, nullptr);
 			continue;
 		  }
 		  auto*signal = dynamic_cast<__vpiSignal*>(item);
 		  if (!signal || !signal->toggle_coverage_declaration)
 			continue;
 		  if (signal->automatic_storage) {
-			entry.unavailable = true;
+			auto*auto_fil = dynamic_cast<automatic_signal_base*>(
+			      signal->node->fil);
+			if (!auto_fil || !auto_fil->toggle_coverage_supported()) {
+			      entry.unavailable = true;
+			      continue;
+			}
+			entry.points.emplace_back(signal->width(), entry.collecting);
+			auto_fil->attach_toggle_point(entry.points.back());
 			continue;
 		  }
 		  entry.points.emplace_back(signal->width(), entry.collecting);

@@ -662,6 +662,7 @@ void vvp_fun_signal4_aa::reset_instance(vvp_context_t context)
 void vvp_fun_signal4_aa::initialize_instance(vvp_context_t context)
 {
       signal4_aa_slot*slot = signal4_aa_get_or_make_slot(context, context_idx_, size_, init_);
+      sample_toggle_value(0, size_, slot->bits);
       net_->send_vec4(slot->bits, context);
 }
 
@@ -711,6 +712,7 @@ void vvp_fun_signal4_aa::recv_vec4(vvp_net_ptr_t ptr, const vvp_vector4_t&bit,
       }
       if (!slot->bits.eeq(bit)) {
             slot->bits = bit;
+            sample_toggle_value(0, size_, slot->bits);
             ptr.ptr()->send_vec4(slot->bits, context);
       }
 }
@@ -731,6 +733,7 @@ void vvp_fun_signal4_aa::recv_vec4_pv(vvp_net_ptr_t ptr, const vvp_vector4_t&bit
             if (base+idx >= slot->bits.size()) break;
             slot->bits.set_bit(base+idx, bit.value(idx));
       }
+      sample_toggle_value(base, wid, slot->bits);
       ptr.ptr()->send_vec4(slot->bits, context);
 }
 

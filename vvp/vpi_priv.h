@@ -1595,6 +1595,7 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       bool automatic_storage;
       bool toggle_coverage_declaration = false;
       vvp_toggle_point*toggle_point = nullptr;
+      void attach_toggle_point(vvp_toggle_point* point);
       void sample_toggle_word_(unsigned address,
 			       const vvp_vector4_t*word = nullptr);
       bool virtual_interface_array_ = false;
