@@ -1441,6 +1441,36 @@ char* draw_vpi_lazy_expr(ivl_expr_t expr)
       return draw_lazy_expr_(expr);
 }
 
+static int expect_label_safe_(const char*s)
+{
+      if (!s || !*s) return 0;
+      unsigned char c = (unsigned char)s[0];
+      return c == '$' || c == '_' || c == '.' || c == '\\'
+	    || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* #3902: the property-expression relation takes one handle label.  A
+   literal has no label of its own, so wrap it in a vpiConstant record. */
+char* draw_vpi_expect_property_expr(ivl_expr_t expr)
+{
+      char*label = draw_vpi_lazy_expr(expr);
+      if (expect_label_safe_(label)) return label;
+      struct lazy_text_ text = {0, 0, 0};
+      if (!lazy_decompile_(expr, &text, LAZY_ARGUMENT)) {
+	    free(text.buf);
+	    text.buf = label ? strdup(label) : strdup("");
+	    text.len = strlen(text.buf);
+      }
+      char kind = lazy_value_kind_(expr);
+      if (!kind) kind = 'u';
+      char*result = draw_lazy_expr_record_(expr, expr, 7, 0,
+					    ivl_expr_width(expr), kind,
+					    text.buf, text.len, 0, 0, 0);
+      free(text.buf);
+      free(label);
+      return result;
+}
+
 /* The decompiled source text of an event operand, for the synthetic
    operation records below. */
 static char* event_operand_text_(ivl_expr_t expr)
@@ -1628,6 +1658,142 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 		  term = wrapped;
 		  term_text = wrapped_text;
 		  eval = gev;
+		  iff_terms[idx] = 1;
+	    }
+	    terms[idx] = term;
+	    texts[idx] = term_text;
+	    evals[idx] = eval;
+      }
+      if (count == 1) {
+	    result = terms[0];
+	    terms[0] = 0;
+      } else {
+	    ivl_expr_t eval = 0;
+	    for (idx = 0 ; idx < count ; idx += 1)
+		  if (evals[idx]) {
+			eval = evals[idx];
+			break;
+		  }
+	    char*ortext = event_join_text_("or", count, texts, iff_terms);
+	    result = draw_event_op_(eval, eval, vpiEventOrOp,
+				    ortext, count, terms);
+	    free(ortext);
+	    if (result) {
+		  for (idx = 0 ; idx < count ; idx += 1) {
+			free(terms[idx]);
+			terms[idx] = 0;
+		  }
+	    }
+      }
+cleanup:
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    free(terms[idx]);
+	    free(texts[idx]);
+      }
+      free(terms);
+      free(texts);
+      free(iff_terms);
+      free(evals);
+      return result;
+}
+
+/* #3902: emit the VPI clocking-event graph of a plain clocked Boolean
+   expect property. Terms keep their source order and polarity; an iff
+   guard wraps its own term; alternatives are an event-or. */
+char* draw_vpi_expect_clock(ivl_statement_t stmt)
+{
+      unsigned count = ivl_stmt_expect_spec_clock_count(stmt);
+      if (count == 0) return 0;
+      char**terms = calloc(count, sizeof *terms);
+      char**texts = calloc(count, sizeof *texts);
+      unsigned char*iff_terms = calloc(count, sizeof *iff_terms);
+      ivl_expr_t*evals = calloc(count, sizeof *evals);
+      unsigned idx;
+      char*result = 0;
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    int edge = ivl_stmt_expect_spec_clock_edge(stmt, idx);
+	    ivl_expr_t expr = ivl_stmt_expect_spec_clock_expr(stmt, idx);
+	    ivl_expr_t guard = ivl_stmt_expect_spec_clock_guard(stmt, idx);
+	    char*term = 0;
+	    char*term_text = 0;
+	    ivl_expr_t eval = 0;
+	    if (!expr) goto cleanup;
+	    char*operand = edge == 0 ? draw_vpi_expect_property_expr(expr)
+				     : draw_vpi_lazy_expr(expr);
+	    if (!operand) goto cleanup;
+	    char*operand_text = event_operand_text_(expr);
+	    if (edge == 1 || edge == 2) {
+		  const char*opname = edge == 1 ? "posedge" : "negedge";
+		  term = draw_event_edge_op_(expr,
+			edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
+			opname, operand);
+		  if (term) {
+			eval = expr;
+			term_text = event_edge_text_(expr, opname);
+		  }
+	    } else if (edge == 3) {
+		  char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
+						 "posedge", operand);
+		  char*neg = draw_event_edge_op_(expr, vpiNegedgeOp,
+						 "negedge", operand);
+		  if (pos && neg) {
+			char*ops[2] = {pos, neg};
+			char*postext = event_edge_text_(expr, "posedge");
+			char*negtext = event_edge_text_(expr, "negedge");
+			char*childtexts[2] = {postext, negtext};
+			char*uniontext = event_join_text_("or", 2,
+							  childtexts, 0);
+			term = draw_event_op_(expr, expr, vpiEventOrOp,
+					      uniontext, 2, ops);
+			if (term) {
+			      eval = expr;
+			      term_text = uniontext;
+			      uniontext = 0;
+			}
+			free(uniontext);
+			free(postext);
+			free(negtext);
+		  }
+		  free(pos);
+		  free(neg);
+	    } else {
+		  term = operand;
+		  operand = 0;
+		  eval = expr;
+		  term_text = operand_text;
+		  operand_text = 0;
+	    }
+	    free(operand_text);
+	    free(operand);
+	    if (!term) {
+		  free(term_text);
+		  goto cleanup;
+	    }
+	    if (guard) {
+		  char*gh = draw_vpi_lazy_expr(guard);
+		  if (!gh) {
+			free(term_text);
+			free(term);
+			goto cleanup;
+		  }
+		  char*guard_text = event_operand_text_(guard);
+		  int wrap_term = strstr(term_text, " or ") != 0;
+		  char*wrapped_text = event_iff_text_(term_text, guard_text,
+						      wrap_term);
+		  char*ops[2] = {term, gh};
+		  char*wrapped = draw_event_op_(expr, guard, vpiIffOp,
+						wrapped_text, 2, ops);
+		  free(term);
+		  free(gh);
+		  free(term_text);
+		  free(guard_text);
+		  if (!wrapped) {
+			free(wrapped_text);
+			goto cleanup;
+		  }
+		  term = wrapped;
+		  term_text = wrapped_text;
+		  eval = guard;
 		  iff_terms[idx] = 1;
 	    }
 	    terms[idx] = term;

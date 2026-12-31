@@ -369,6 +369,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 .iodecl         { return K_IODECL; }
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_expect"  { return K_STMT_EXPECT; }
+".stmt_expect_spec" { return K_STMT_EXPECT_SPEC; }
 ".stmt_at"      { return K_STMT_AT; }
 ".stmt_call"    { return K_STMT_CALL; }
 ".stmt_body"    { return K_STMT_BODY; }

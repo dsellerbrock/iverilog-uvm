@@ -1,0 +1,9 @@
+{
+  "type": "normal",
+  "source": "issue3902_expect_spec.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue3902_expect_spec_2017"],
+  "vpi-sources": ["vpi/issue3902_expect_spec.c"],
+  "output-contains": ["PROPERTY SPEC PASS", "ISSUE3902 PASSED"],
+  "output-not-contains": ["FAIL"]
+}

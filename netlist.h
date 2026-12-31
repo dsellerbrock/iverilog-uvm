@@ -4806,6 +4806,26 @@ class NetBlock  : public NetProc {
       bool expect_else_guard() const { return expect_else_guard_; }
       perm_string expect_label() const { return expect_label_; }
 
+      struct ExpectSpecEvent {
+	    int edge = 0;
+	    NetExpr*expr = nullptr;
+	    NetExpr*guard = nullptr;
+      };
+      void expect_spec(NetExpr*expr, std::vector<ExpectSpecEvent> clocks)
+      {
+	    expect_spec_expr_ = expr;
+	    expect_spec_clocks_ = std::move(clocks);
+      }
+      const NetExpr* expect_spec_expr() const { return expect_spec_expr_; }
+      unsigned expect_spec_clock_count() const
+      { return expect_spec_clocks_.size(); }
+      int expect_spec_clock_edge(unsigned idx) const
+      { return expect_spec_clocks_[idx].edge; }
+      const NetExpr* expect_spec_clock_expr(unsigned idx) const
+      { return expect_spec_clocks_[idx].expr; }
+      const NetExpr* expect_spec_clock_guard(unsigned idx) const
+      { return expect_spec_clocks_[idx].guard; }
+
 	// A lexical or frame wrapper for an expect or its source action.
       void vpi_source_stmt(const NetProc*stmt) { vpi_source_stmt_ = stmt; }
       const NetProc* vpi_source_stmt() const { return vpi_source_stmt_; }
@@ -4875,6 +4895,8 @@ class NetBlock  : public NetProc {
       bool expect_else_guard_ = false;
       perm_string expect_label_;
       const NetProc*expect_dispatch_ = nullptr;
+      NetExpr*expect_spec_expr_ = nullptr;
+      std::vector<ExpectSpecEvent> expect_spec_clocks_;
       const NetProc*vpi_source_stmt_ = nullptr;
 
       NetProc*last_;

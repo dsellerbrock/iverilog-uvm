@@ -5223,6 +5223,47 @@ extern "C" ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass)
       return pass ? expect->pass : expect->fail;
 }
 
+extern "C" ivl_expr_t ivl_stmt_expect_spec_expr(ivl_statement_t net)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      return net->u_.block_.expect_info->spec_expr;
+}
+
+extern "C" unsigned ivl_stmt_expect_spec_clock_count(ivl_statement_t net)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      return net->u_.block_.expect_info->spec_clock_count;
+}
+
+extern "C" int ivl_stmt_expect_spec_clock_edge(ivl_statement_t net,
+						 unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].edge;
+}
+
+extern "C" ivl_expr_t ivl_stmt_expect_spec_clock_expr(ivl_statement_t net,
+							unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].expr;
+}
+
+extern "C" ivl_expr_t ivl_stmt_expect_spec_clock_guard(ivl_statement_t net,
+							 unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].guard;
+}
+
 extern "C" ivl_statement_t ivl_stmt_block_vpi_source(ivl_statement_t net)
 {
       assert(net);

@@ -3241,6 +3241,17 @@ extern int ivl_stmt_is_expect(ivl_statement_t net);
   /* Source expect label and pass/fail action statements. */
 extern const char* ivl_stmt_expect_label(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass);
+  /* IEEE 1800-2017/2023 37.73: property specification of a plain
+     clocked Boolean expect.  The expression and clock list are null/zero
+     for other expect shapes.  Clock edge codes are 0 any, 1 posedge,
+     2 negedge, 3 both edges. */
+extern ivl_expr_t ivl_stmt_expect_spec_expr(ivl_statement_t net);
+extern unsigned ivl_stmt_expect_spec_clock_count(ivl_statement_t net);
+extern int ivl_stmt_expect_spec_clock_edge(ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_expect_spec_clock_expr(ivl_statement_t net,
+							 unsigned idx);
+extern ivl_expr_t ivl_stmt_expect_spec_clock_guard(ivl_statement_t net,
+							  unsigned idx);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */

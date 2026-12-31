@@ -1,0 +1,6 @@
+Compiling vpi/issue3902_expect_spec.c...
+Making issue3902_expect_spec_2017.vpi from  issue3902_expect_spec.o...
+PROPERTY SPEC PASS
+ISSUE3902 PASSED
+PASSED
+vpi/issue3902_expect_spec_2017.v:23: $finish called at 1 (1s)

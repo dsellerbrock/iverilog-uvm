@@ -826,6 +826,8 @@ extern void compile_stmt_at(uint64_t id);
 extern void compile_stmt_call(uint64_t id);
 extern void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
 				uint64_t line, char*file);
+extern void compile_stmt_expect_spec(uint64_t id, char*clock_label,
+				     char*expr_label);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);

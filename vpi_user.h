@@ -322,6 +322,10 @@ typedef struct t_vpi_delay  {
 #define vpiForIncStmt  74 /* increment statement in for loop */
 #define vpiForInitStmt 75 /* initialization statement in for loop */
 #define vpiExpectStmt  674
+/* IEEE 1800-2017/2023 37.73: property specification links of an expect
+   statement (Annex M.2). */
+#define vpiPropertySpec  656
+#define vpiPropertyExpr  657
 #define vpiForeachStmt 675
 #define vpiOrderedWait 671
 #define vpiWaitFork    672

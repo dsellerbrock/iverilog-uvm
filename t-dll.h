@@ -1194,10 +1194,19 @@ struct ivl_force_lhs_s {
       unsigned nchildren;
 };
 
+struct ivl_expect_event_s {
+      int edge;
+      ivl_expr_t expr;
+      ivl_expr_t guard;
+};
+
 struct ivl_expect_stmt_s {
       const char*label;
       ivl_statement_t pass;
       ivl_statement_t fail;
+      ivl_expr_t spec_expr;
+      unsigned spec_clock_count;
+      struct ivl_expect_event_s*spec_clock;
 };
 
 struct ivl_statement_s {

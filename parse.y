@@ -442,7 +442,18 @@ static std::vector<sva_seq_step_t>* sva_boolean_sequence_(PExpr*expr)
 {
       auto*steps = new std::vector<sva_seq_step_t>(1);
       steps->front().expr = expr;
+      steps->front().sva_bool_atom = true;
       return steps;
+}
+
+/* #3902: mark a Boolean-atom chain that a temporal or repetition form
+   has rewritten, so the expect property spec only exposes a plain
+   Boolean property_expr. */
+static void sva_clear_bool_atoms_(std::vector<sva_seq_step_t>*steps)
+{
+      if (!steps) return;
+      for (sva_seq_step_t&step : *steps)
+	    step.sva_bool_atom = false;
 }
 
 /* IEEE 1800-2017/2023 16.10: "The subsequence to which a local variable
@@ -543,6 +554,8 @@ static void sva_apply_bin_delay_(const struct vlltype&loc,
 				 std::vector<sva_seq_step_t>*right,
 				 PExpr*lo, PExpr*hi, bool unbounded_hi)
 {
+	sva_clear_bool_atoms_(left);
+	sva_clear_bool_atoms_(right);
 	std::string graph;
 	pform_sva_capture_delay(*left, graph, false, lo, hi, unbounded_hi,
 				*right);
@@ -584,6 +597,7 @@ static void sva_apply_unary_delay_(const struct vlltype&loc,
 				   std::vector<sva_seq_step_t>*tail,
 				   PExpr*lo, PExpr*hi, bool unbounded_hi)
 {
+	sva_clear_bool_atoms_(tail);
 	std::vector<sva_seq_step_t> none;
 	std::string graph;
 	pform_sva_capture_delay(none, graph, true, lo, hi, unbounded_hi,

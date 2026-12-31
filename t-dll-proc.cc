@@ -919,6 +919,37 @@ bool dll_target::proc_block(const NetBlock*net)
       assert(idx == count);
 
 	stmt_cur_ = save_cur_;
+      if (save_cur_->u_.block_.expect_info
+	  && net->expect_spec_expr()) {
+	    auto*expect = save_cur_->u_.block_.expect_info;
+	    assert(expr_ == 0);
+	    net->expect_spec_expr()->expr_scan(this);
+	    expect->spec_expr = expr_;
+	    expr_ = 0;
+	    expect->spec_clock_count = net->expect_spec_clock_count();
+	    expect->spec_clock = expect->spec_clock_count
+		  ? dll_procedure_new_array<struct ivl_expect_event_s>(
+			expect->spec_clock_count)
+		  : nullptr;
+	    for (unsigned idx = 0 ; idx < expect->spec_clock_count ; idx += 1) {
+		  auto&event = expect->spec_clock[idx];
+		  event.edge = net->expect_spec_clock_edge(idx);
+		  event.expr = nullptr;
+		  event.guard = nullptr;
+		  if (const NetExpr*ce = net->expect_spec_clock_expr(idx)) {
+			assert(expr_ == 0);
+			ce->expr_scan(this);
+			event.expr = expr_;
+			expr_ = 0;
+		  }
+		  if (const NetExpr*cg = net->expect_spec_clock_guard(idx)) {
+			assert(expr_ == 0);
+			cg->expr_scan(this);
+			event.guard = expr_;
+			expr_ = 0;
+		  }
+	    }
+      }
       flag &= attach_vpi_source_assign_(net);
       flag &= attach_vpi_source_wait_(net);
       if (net->has_vpi_source_repeat_control()) {

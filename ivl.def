@@ -639,6 +639,11 @@ ivl_stmt_is_immediate_assertion
 ivl_stmt_is_expect
 ivl_stmt_expect_label
 ivl_stmt_expect_action
+ivl_stmt_expect_spec_expr
+ivl_stmt_expect_spec_clock_count
+ivl_stmt_expect_spec_clock_edge
+ivl_stmt_expect_spec_clock_expr
+ivl_stmt_expect_spec_clock_guard
 ivl_stmt_vif_method
 ivl_stmt_vif_methods
 

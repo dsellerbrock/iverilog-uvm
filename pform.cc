@@ -43226,6 +43226,46 @@ Statement* pform_make_expect(const struct vlltype&loc,
       }
       /* Capture before sequence splicing or the fast path consumes operands. */
       sva_property_graph_scope_t property_graph_scope(pform_sva_property_graph(prop));
+	/* #3902: keep the original clock and Boolean expression of a plain
+	   clocked Boolean property for the VPI property-spec links.  The
+	   execution lowering below clones the clock per wait and moves the
+	   expression into a guard, so clone both now while they are intact. */
+      PEventStatement*spec_clock = nullptr;
+      PExpr*spec_expr = nullptr;
+      bool plain_bool = prop && !prop->tree && !prop->antecedent
+	    && !prop->ante_tree && prop->op_type == 0 && !prop->seq_clk_evt
+	    && !prop->mc_prefix && prop->mc_boundary == -1
+	    && !(prop->mc_more && !prop->mc_more->empty())
+	    && !prop->disable_iff_expr && prop->strength == 0
+	    && !prop->explicit_sequence_strength
+	    && !prop->grouped_property_operator && !prop->property_operator
+	    && !prop->sequence_operator && !prop->grouped_clock && prop->clk_evt
+	    && prop->seq && prop->seq->size() == 1;
+      if (plain_bool) {
+	    const sva_seq_step_t&step = prop->seq->front();
+	    plain_bool = step.sva_bool_atom && sva_step_is_single_boolean_(step)
+		  && !step.explicit_sequence && step.sva_delay_op.empty()
+		  && step.vpi_graph.empty() && step.items.empty() && step.expr;
+      }
+      if (plain_bool) {
+	    const std::vector<PEEvent*>&events =
+		  prop->clk_evt->event_expressions();
+	    if (events.empty())
+		  plain_bool = false;
+	    for (size_t i = 0 ; plain_bool && i < events.size() ; i += 1)
+		  if (!events[i])
+		    plain_bool = false;
+      }
+      if (plain_bool) {
+	    spec_clock = sva_clone_wait_(loc, prop->clk_evt);
+	    spec_expr = sva_clone_expr_(prop->seq->front().expr);
+	    if (!spec_clock || !spec_expr) {
+		  sva_destroy_sequence_clock_(spec_clock);
+		  delete spec_expr;
+		  spec_clock = nullptr;
+		  spec_expr = nullptr;
+	    }
+      }
 	/* 37.52/37.54 (#3903): capture the property's preserved source
 	   cycle-delay graph before either lowering path (the fixed chain or
 	   the automaton) folds the bounds away; sva_register_stmt_ carries
@@ -43329,6 +43369,8 @@ Statement* pform_make_expect(const struct vlltype&loc,
 	    error_count += 1;
 	    delete pass_stmt;
 	    delete else_stmt;
+	    sva_destroy_sequence_clock_(spec_clock);
+	    delete spec_expr;
 	    pform_sva_destroy_property(prop);
 	    std::vector<Statement*> empty;
 	    return sva_block_(loc, empty);
@@ -43392,8 +43434,20 @@ Statement* pform_make_expect(const struct vlltype&loc,
 	    delete prop->seq;      // step exprs stolen (nulled) above
 	    delete prop;
 
-	    return sva_finish_expect_(loc, inst, body, m, pass_stmt, else_stmt);
+	    PBlock*result = sva_finish_expect_(loc, inst, body, m,
+					       pass_stmt, else_stmt);
+	    if (spec_clock && spec_expr)
+		  result->expect_spec(spec_clock, spec_expr);
+	    else {
+		  sva_destroy_sequence_clock_(spec_clock);
+		  delete spec_expr;
+	    }
+	    return result;
       }
+
+	/* A plain Boolean property always takes the fast path above. */
+      sva_destroy_sequence_clock_(spec_clock);
+      delete spec_expr;
 
 	/* ---- M9-11: inline single-attempt automaton driver ----
 	 * st_i / nx_i are 1-bit current/next state registers. Each

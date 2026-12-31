@@ -11126,6 +11126,22 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 		    id, pass, fail, ivl_stmt_lineno(stmt));
 	    emit_vpi_stmt_name_(ivl_stmt_file(stmt));
 	    fputs(";\n", vvp_out);
+	    if (ivl_stmt_expect_spec_expr(stmt)
+		&& ivl_stmt_expect_spec_clock_count(stmt)) {
+	      if (scope != owner)
+		fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	      char*clock = draw_vpi_expect_clock(stmt);
+	      char*prop = draw_vpi_expect_property_expr(
+		    ivl_stmt_expect_spec_expr(stmt));
+	      if (scope != owner)
+		fprintf(vvp_out, "    .scope S_%p;\n", owner);
+	      if (clock && prop) {
+		fprintf(vvp_out, "    .stmt_expect_spec %" PRIu64 ", %s, %s;\n",
+			id, clock, prop);
+	      }
+	      free(clock);
+	      free(prop);
+	    }
 	    return outer_id ? outer_id : id;
       }
 	/* A rewritten source assignment is one node carrying the original

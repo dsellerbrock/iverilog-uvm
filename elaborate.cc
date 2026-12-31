@@ -21015,6 +21015,54 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 		  cur->vpi_source_stmt(tmp);
       }
 
+	// #3902: preserve the original clocking event and Boolean
+	// expression of a plain expect for the VPI property-spec links.
+      if (expect_spec_clock_ && expect_spec_expr_) {
+	    auto elaborate_spec_expr = [&](PExpr*pe) -> NetExpr* {
+		  if (!pe) return nullptr;
+		  PExpr::width_mode_t mode = PExpr::SIZED;
+		  pe->test_width(des, scope, mode);
+		  return pe->elaborate_expr(des, scope, pe->expr_width(),
+					    PExpr::NO_FLAGS);
+	    };
+	    bool ok = true;
+	    std::vector<NetBlock::ExpectSpecEvent> clocks;
+	    for (PEEvent*pe : expect_spec_clock_->event_expressions()) {
+		  NetBlock::ExpectSpecEvent event;
+		  switch (pe->type()) {
+		    case PEEvent::ANYEDGE: event.edge = 0; break;
+		    case PEEvent::POSEDGE: event.edge = 1; break;
+		    case PEEvent::NEGEDGE: event.edge = 2; break;
+		    case PEEvent::EDGE: event.edge = 3; break;
+		    default: event.edge = 0; break;
+		  }
+		  event.expr = elaborate_spec_expr(pe->expr());
+		  event.guard = elaborate_spec_expr(pe->condition());
+		  if (!event.expr || (pe->condition() && !event.guard)) {
+			delete event.expr;
+			delete event.guard;
+			ok = false;
+			break;
+		  }
+		  clocks.push_back(event);
+	    }
+	    NetExpr*spec_expr = ok ? elaborate_spec_expr(expect_spec_expr_)
+				   : nullptr;
+	    if (!ok || !spec_expr) {
+		  delete spec_expr;
+		  for (NetBlock::ExpectSpecEvent&event : clocks) {
+			delete event.expr;
+			delete event.guard;
+		  }
+		  if (des->errors == 0)
+			cerr << get_fileline() << ": error: unable to elaborate "
+			     << "expect property specification." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    cur->expect_spec(spec_expr, std::move(clocks));
+      }
+
       if (type == NetBlock::SEQU)
 	    for (NetProc*sample : named_end_samples)
 		  cur->append(sample);

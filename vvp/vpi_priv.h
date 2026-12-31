@@ -430,6 +430,7 @@ class __vpiScope : public __vpiHandle {
       bool attach_loop_body(class __vpiStmtNode*body);
       std::vector<vpiHandle> statement_nodes;
       std::map<uint64_t, vpiHandle> statement_node_by_id;
+      std::vector<vpiHandle> property_specs;
 	/* Set of types */
       std::map<std::string,class_type*> classes;
         /* Keep an array of items to be automatically allocated */
@@ -487,6 +488,7 @@ class __vpiStmtNode : public __vpiHandle {
       bool add_child(__vpiStmtNode*child);
       bool attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
 			 unsigned line, const char*file);
+      bool attach_expect_spec(vpiHandle spec);
       bool attach_condition(char*symbol, vpiHandle expr);
       bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
       bool attach_repeat(char*symbol, vpiHandle expr);
@@ -511,6 +513,7 @@ class __vpiStmtNode : public __vpiHandle {
 	    vpiHandle fail;
 	    unsigned line;
 	    std::string file;
+	    vpiHandle spec;
       };
       std::unique_ptr<Expect> expect_;
       /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */

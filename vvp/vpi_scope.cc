@@ -652,6 +652,9 @@ static void delete_sub_scopes(__vpiScope *scope)
 	for (size_t idx = 0; idx < scope->statement_nodes.size(); idx += 1)
 	      delete scope->statement_nodes[idx];
 	scope->statement_nodes.clear();
+	for (size_t idx = 0; idx < scope->property_specs.size(); idx += 1)
+	      delete scope->property_specs[idx];
+	scope->property_specs.clear();
 
 	/* Save any class definitions to clean up later. */
       map<std::string, class_type*>::iterator citer;
@@ -1664,6 +1667,28 @@ class __vpiRepeatControl : public __vpiHandle {
       vpiHandle event_ = nullptr;
 };
 
+/* IEEE 1800-2017/2023 37.73: property specification links of a plain
+   clocked Boolean expect statement. */
+class __vpiPropertySpec : public __vpiHandle {
+    public:
+      explicit __vpiPropertySpec(__vpiScope*scope) : scope_(scope) { }
+      int get_type_code(void) const override { return vpiPropertySpec; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiClockingEvent) {
+		  /* A forward reference writes into the persistent slot. */
+		  return clock_;
+	    }
+	    if (code == vpiPropertyExpr) return expr_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+      vpiHandle clock_ = nullptr;
+      vpiHandle expr_ = nullptr;
+    private:
+      __vpiScope*scope_;
+};
+
 __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)
 : scope_(scope), type_(type), blocking_(blocking), name_(vpip_name_string(name)), parent_(0)
 { }
@@ -1710,6 +1735,7 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
       if (expect_) {
 	    if (code == vpiStmt) return expect_->pass;
 	    if (code == vpiElseStmt) return expect_->fail;
+	    if (code == vpiPropertySpec) return expect_->spec;
       }
       if (code == vpiStmt) return body_;
       if (vpiHandle rel = vpip_force_conn_relation(this, code)) return rel;
@@ -1779,7 +1805,15 @@ bool __vpiStmtNode::attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
       }
       if (next != children_.size()) return false;
 
-      expect_.reset(new Expect{pass, fail, line, file});
+      expect_.reset(new Expect{pass, fail, line, file, nullptr});
+      return true;
+}
+
+bool __vpiStmtNode::attach_expect_spec(vpiHandle spec)
+{
+      if (type_ != vpiExpectStmt || !expect_ || expect_->spec || !spec)
+	    return false;
+      expect_->spec = spec;
       return true;
 }
 
@@ -9252,6 +9286,32 @@ void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
 
       yyerror("invalid .stmt_expect metadata");
       compile_errors += 1;
+}
+
+void compile_stmt_expect_spec(uint64_t id, char*clock_label,
+			      char*expr_label)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (!node || node->scope_ != vpip_peek_current_scope()
+	  || !clock_label || !expr_label) {
+	    delete[] clock_label;
+	    delete[] expr_label;
+	    yyerror("invalid .stmt_expect_spec metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      __vpiPropertySpec*spec = new __vpiPropertySpec(node->scope_);
+      if (!node->attach_expect_spec(spec)) {
+	    delete spec;
+	    delete[] clock_label;
+	    delete[] expr_label;
+	    yyerror("invalid .stmt_expect_spec metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      node->scope_->property_specs.push_back(spec);
+      compile_vpi_lookup(&spec->clock_, clock_label);
+      compile_vpi_lookup(&spec->expr_, expr_label);
 }
 
 void compile_vpi_stmt_body(uint64_t owner, uint64_t body)

@@ -359,6 +359,14 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool is_expect() const { return expect_dispatch_ != nullptr; }
       perm_string expect_label() const { return expect_label_; }
       void expect_label(perm_string label) { expect_label_ = label; }
+      void expect_spec(PEventStatement*clk, PExpr*expr)
+      {
+	    expect_spec_clock_ = clk;
+	    expect_spec_expr_ = expr;
+      }
+      const PEventStatement*expect_spec_clock() const
+      { return expect_spec_clock_; }
+      const PExpr*expect_spec_expr() const { return expect_spec_expr_; }
       void forward_expect(const PBlock*stmt) { expect_child_ = stmt; }
       void preserve_expect_action() { preserve_expect_action_ = true; }
       void add_randsequence_production(PTask*production)
@@ -423,6 +431,8 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool expect_else_guard_ = false;
       perm_string expect_label_;
       const Statement*expect_dispatch_ = nullptr;
+      PEventStatement*expect_spec_clock_ = nullptr;
+      PExpr*expect_spec_expr_ = nullptr;
       const PBlock*expect_child_ = nullptr;
       ivl_randsequence_block_t randsequence_block_ = IVL_RANDSEQ_BLOCK_NONE;
       bool randsequence_lane_storage_ = false;

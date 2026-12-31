@@ -211,6 +211,10 @@ extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
    its label, or nil when the expression cannot be described. */
 extern char* draw_vpi_member_default_expr(ivl_expr_t expr);
 char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx);
+/* #3902: clocking-event and property-expression graphs of a plain
+   clocked Boolean expect. */
+extern char* draw_vpi_expect_clock(ivl_statement_t stmt);
+extern char* draw_vpi_expect_property_expr(ivl_expr_t expr);
 extern char* draw_vpi_force_rhs(ivl_expr_t expr);
 extern char* draw_vpi_stmt_condition(ivl_expr_t expr);
 extern char* draw_vpi_stmt_operand(ivl_expr_t expr);
