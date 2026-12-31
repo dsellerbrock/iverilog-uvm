@@ -3419,6 +3419,18 @@ extern "C" const char* ivl_scope_clocking_decl_io_expr(
       return io && !io->target.nil() ? io->target.str() : 0;
 }
 
+extern "C" ivl_expr_t ivl_scope_clocking_decl_io_expr_node(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      if (!net || !net->aux_ || !net->aux_->clocking_io_exprs)
+	    return 0;
+      const std::vector<std::vector<ivl_expr_t> >&list =
+	    *net->aux_->clocking_io_exprs;
+      if (cb_idx >= list.size() || io_idx >= list[cb_idx].size())
+	    return 0;
+      return list[cb_idx][io_idx];
+}
+
 extern "C" int ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
 						    unsigned cb_idx)
 {

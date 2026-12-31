@@ -439,6 +439,9 @@ extern void compile_clocking_property_formal_event(char*label,
 extern void compile_clocking_prop_inst(char*label, char*decl_label);
 extern void compile_clocking_seq_inst(char*label, char*decl_label);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
+extern void compile_clocking_io_decl_label(char*block_label, int direction,
+					   char*name, char*target,
+					   char*expr_label);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);

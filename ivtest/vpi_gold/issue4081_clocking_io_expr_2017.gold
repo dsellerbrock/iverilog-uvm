@@ -1,0 +1,6 @@
+Compiling vpi/issue4081_clocking_io_expr.c...
+Making issue4081_clocking_io_expr_2017.vpi from  issue4081_clocking_io_expr.o...
+CLOCKING IO EXPR PASS
+PASSED (166 checks)
+PASSED
+vpi/issue4081_clocking_io_expr_2017.v:50: $finish called at 2 (1s)

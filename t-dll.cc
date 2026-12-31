@@ -1604,6 +1604,25 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 		  }
 		  scope->ensure_aux_()->clocking_event_terms = all;
 	    }
+	    std::vector<std::vector<ivl_expr_t> >*io_exprs = nullptr;
+	    for (unsigned cb_idx = 0 ; cb_idx < cb_count ; cb_idx += 1) {
+		  unsigned io_count = net->clocking_decl_io_count(cb_idx);
+		  for (unsigned io_idx = 0 ; io_idx < io_count ; io_idx += 1) {
+			NetExpr*tmp = net->clocking_decl_io_expr_node(cb_idx, io_idx);
+			if (!tmp) continue;
+			if (!io_exprs) {
+			      io_exprs = new std::vector<std::vector<ivl_expr_t> >(cb_count);
+			}
+			if ((*io_exprs)[cb_idx].size() < io_count)
+			      (*io_exprs)[cb_idx].resize(io_count, (ivl_expr_t)0);
+			assert(expr_ == 0);
+			tmp->expr_scan(this);
+			(*io_exprs)[cb_idx][io_idx] = expr_;
+			expr_ = 0;
+		  }
+	    }
+	    if (io_exprs)
+		  scope->ensure_aux_()->clocking_io_exprs = io_exprs;
       }
 	/* Event-expression defaults of property and sequence formals
 	   (IEEE 1800-2017 16.8/37.49/37.51, 2023 16.8/37.51/37.53). */

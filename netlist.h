@@ -1620,7 +1620,12 @@ class NetScope : public Definitions, public Attrib {
 						unsigned io_idx) const
 	{ return cb_idx < clocking_decls_.size()
 			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
-		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+			  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+      NetExpr*clocking_decl_io_expr_node(unsigned cb_idx,
+					 unsigned io_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
+			  ? clocking_decls_[cb_idx].io_decls[io_idx].alias_net : 0; }
       const char*clocking_decl_key(unsigned cb_idx) const
 	{ return cb_idx < clocking_decls_.size()
 		  ? clocking_decls_[cb_idx].name.str() : 0; }

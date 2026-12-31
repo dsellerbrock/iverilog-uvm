@@ -2101,6 +2101,14 @@ void NetScope::elaborate_vpi_parameter_exprs(Design*des)
 	    }
 	    vpi_inst_arrays.push_back(arr);
       }
+      for (size_t cb = 0; cb < clocking_decls_.size(); cb += 1)
+	    for (size_t io = 0; io < clocking_decls_[cb].io_decls.size();
+		 io += 1) {
+		  clocking_io_decl_t&decl = clocking_decls_[cb].io_decls[io];
+		  if (decl.alias_expr && !decl.alias_net)
+			decl.alias_net = elaborate_for_vpi(des, this,
+							    decl.alias_expr);
+	    }
       if (type_ != TASK && type_ != FUNC) {
 	    for (map<perm_string,param_expr_t>::iterator cur = parameters.begin()
 		       ; cur != parameters.end() ; ++cur) {

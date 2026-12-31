@@ -1,0 +1,9 @@
+{
+  "type": "normal",
+  "source": "issue4081_clocking_io_expr.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4081_clocking_io_expr"],
+  "vpi-modules": ["issue4081_clocking_io_expr_2023"],
+  "vpi-sources": ["vpi/issue4081_clocking_io_expr.c"],
+  "output-contains": ["CLOCKING IO EXPR PASS", "PASSED"],
+  "output-not-contains": ["FAIL"]
+}

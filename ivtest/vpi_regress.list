@@ -553,3 +553,5 @@ issue3948_toggle_snapshot_2017 normal,-g2017,-s,issue3948_toggle_snapshot issue3
 issue3948_toggle_snapshot_2023 normal,-g2023,-s,issue3948_toggle_snapshot issue3948_toggle_snapshot_vpi.c issue3948_toggle_snapshot_2023.gold
 issue3902_expect_spec_2017 normal,-g2017 issue3902_expect_spec.c issue3902_expect_spec_2017.gold
 issue3902_expect_spec_2023 normal,-g2023 issue3902_expect_spec.c issue3902_expect_spec_2023.gold
+issue4081_clocking_io_expr_2017 normal,-g2017,-s,issue4081_clocking_io_expr issue4081_clocking_io_expr.c issue4081_clocking_io_expr_2017.gold
+issue4081_clocking_io_expr_2023 normal,-g2023,-s,issue4081_clocking_io_expr issue4081_clocking_io_expr.c issue4081_clocking_io_expr_2023.gold

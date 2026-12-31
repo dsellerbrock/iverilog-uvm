@@ -3053,7 +3053,8 @@ class __vpiClockingIODecl : public __vpiHandle {
 			  const char*name, int direction, const char*target)
       : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
 	 direction_(direction),
-	 target_(target && *target ? vpip_name_string(target) : nullptr) { }
+	 target_(target && *target ? vpip_name_string(target) : nullptr),
+	 expr_(nullptr), has_expr_(false) { }
       int get_type_code(void) const override { return vpiClockingIODecl; }
       int vpi_get(int code) override
       {
@@ -3079,9 +3080,12 @@ class __vpiClockingIODecl : public __vpiHandle {
 	    if (code == vpiExpr) return expr_handle_();
 	    return __vpiHandle::vpi_handle(code);
       }
+      vpiHandle* expression_slot() { return &expr_; }
+      void mark_expression() { has_expr_ = true; }
     private:
       vpiHandle expr_handle_()
       {
+	    if (has_expr_) return expr_;
 	    if (!target_ || !*target_) return 0;
 	    std::string full = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
 	    if (!full.empty()) full += ".";
@@ -3093,6 +3097,8 @@ class __vpiClockingIODecl : public __vpiHandle {
       const char*name_;
       int direction_;
       const char*target_;
+      vpiHandle expr_;
+      bool has_expr_;
 };
 
 void compile_clocking_decl(char*label, int named, char*name)
@@ -3237,21 +3243,50 @@ void compile_clocking_property_formal_event(char*label, unsigned formal_idx,
       free(condition_label);
 }
 
-void compile_clocking_io_decl(int direction, char*name, char*target)
+void compile_clocking_io_decl_label(char*block_label, int direction,
+				     char*name, char*target, char*expr_label)
 {
       __vpiScope*scope = vpip_peek_current_scope();
-      assert(scope);
-      __vpiClockingBlock*block = 0;
-      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
-	    block = dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
-	    if (block) break;
+      __vpiClockingBlock*block = block_label
+	    ? dynamic_cast<__vpiClockingBlock*>(
+		  compile_vpi_symbol_lookup(block_label)) : 0;
+      if (block_label && !block) {
+	    fprintf(stderr, "%s:%u: vvp: invalid clocking block label %s "
+		    "for .vpi_clocking_io_decl\n",
+		    yypath, yyline, block_label);
+	    compile_errors += 1;
       }
-      if (block)
-	    block->add_io_decl(new __vpiClockingIODecl(block, scope,
-						      name ? name : "",
-						      direction, target));
+      if (!block && scope && !block_label) {
+	    for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+		  block = dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
+		  if (block) break;
+	    }
+      }
+      bool valid_dir = direction == vpiInput || direction == vpiOutput
+	    || direction == vpiInout;
+      if (!block || !valid_dir || !name || !*name) {
+	    fprintf(stderr, "%s:%u: vvp: invalid .vpi_clocking_io_decl "
+		    "metadata\n", yypath, yyline);
+	    compile_errors += 1;
+	    free(expr_label);
+      } else {
+	    __vpiScope*owner = block->owning_scope();
+	    __vpiClockingIODecl*decl = new __vpiClockingIODecl(
+		  block, owner ? owner : scope, name, direction, target);
+	    if (expr_label) {
+		  decl->mark_expression();
+		  compile_vpi_lookup(decl->expression_slot(), expr_label);
+	    }
+	    block->add_io_decl(decl);
+      }
+      free(block_label);
       delete[] name;
       delete[] target;
+}
+
+void compile_clocking_io_decl(int direction, char*name, char*target)
+{
+      compile_clocking_io_decl_label(0, direction, name, target, 0);
 }
 
 void compile_nettype_decl(char*name, char*alias, char*with)

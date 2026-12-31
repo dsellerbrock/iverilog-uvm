@@ -2343,8 +2343,11 @@ extern int             ivl_scope_clocking_decl_io_direction(ivl_scope_t net,
 							 unsigned cb_idx,
 							 unsigned io_idx);
 extern const char*     ivl_scope_clocking_decl_io_expr(ivl_scope_t net,
-						      unsigned cb_idx,
-						      unsigned io_idx);
+							unsigned cb_idx, unsigned io_idx);
+/* Elaborated mapping expression for an explicit clocking declaration
+   assignment (IEEE 1800-2017/2023 14.3-14.5, 37.46/37.48). */
+extern ivl_expr_t      ivl_scope_clocking_decl_io_expr_node(ivl_scope_t net,
+							unsigned cb_idx, unsigned io_idx);
 extern int             ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
 							unsigned cb_idx);
 extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,

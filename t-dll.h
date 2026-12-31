@@ -1027,6 +1027,7 @@ struct ivl_scope_aux_s {
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
       std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;
+      std::vector<std::vector<ivl_expr_t> >*clocking_io_exprs = nullptr;
       std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
 	property_formal_event_terms = nullptr;
       std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*

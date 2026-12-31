@@ -1476,6 +1476,10 @@ statement
 		{ compile_clocking_seq_inst($1, $3); }
 	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
 		{ compile_clocking_io_decl($2, $3, $4); }
+	|         T_LABEL K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
+		{ compile_clocking_io_decl_label($1, $3, $4, $5, 0); }
+	|         T_LABEL K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING T_SYMBOL ';'
+		{ compile_clocking_io_decl_label($1, $3, $4, $5, $6); }
 
 	|         K_TYPEDEF T_STRING T_NUMBER T_STRING T_STRING ';'
 		{ compile_typedef($2, $3, $4, $5); }

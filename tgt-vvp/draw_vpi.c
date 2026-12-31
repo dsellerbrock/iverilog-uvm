@@ -1471,6 +1471,29 @@ char* draw_vpi_expect_property_expr(ivl_expr_t expr)
       return result;
 }
 
+/* A clocking declaration mapping may be a direct signal reference or an
+   expression handle. Literals have no label of their own, so give them a
+   vpiConstant record; callers always receive a handle label. */
+char* draw_vpi_clocking_io_expr(ivl_expr_t expr)
+{
+      char*label = draw_lazy_expr_mode_(expr, LAZY_DECLARATION);
+      if (expect_label_safe_(label)) return label;
+      struct lazy_text_ text = {0, 0, 0};
+      if (!lazy_decompile_(expr, &text, LAZY_DECLARATION)) {
+	    free(text.buf);
+	    text.buf = label ? strdup(label) : strdup("");
+	    text.len = strlen(text.buf);
+      }
+      char kind = lazy_value_kind_(expr);
+      if (!kind) kind = 'u';
+      char*result = draw_lazy_expr_record_(expr, expr, 7, 0,
+					    ivl_expr_width(expr), kind,
+					    text.buf, text.len, 0, 0, 0);
+      free(text.buf);
+      free(label);
+      return result;
+}
+
 /* The decompiled source text of an event operand, for the synthetic
    operation records below. */
 static char* event_operand_text_(ivl_expr_t expr)
@@ -2448,6 +2471,23 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	  fprintf(vvp_out, " .vpi_clocking_event C_%p_%u, %s;\n",
 		  scope, idx, event_cond);
 	  free(event_cond);
+	}
+	for (unsigned io = 0
+		     ; io < ivl_scope_clocking_decl_io_count(scope, idx)
+		     ; io += 1) {
+	  const char*ioname = ivl_scope_clocking_decl_io_name(scope, idx, io);
+	  const char*iotarget = ivl_scope_clocking_decl_io_expr(scope, idx, io);
+	  ivl_expr_t ioexpr =
+		ivl_scope_clocking_decl_io_expr_node(scope, idx, io);
+	  char*iolabel = ioexpr ? draw_vpi_clocking_io_expr(ioexpr) : 0;
+	  fprintf(vvp_out, "C_%p_%u .vpi_clocking_io_decl %d \"%s\" \"%s\"",
+		  scope, idx,
+		  ivl_scope_clocking_decl_io_direction(scope, idx, io),
+		  ioname ? vvp_mangle_name(ioname) : "",
+		  iotarget ? vvp_mangle_name(iotarget) : "");
+	  if (iolabel) fprintf(vvp_out, " %s", iolabel);
+	  fprintf(vvp_out, ";\n");
+	  free(iolabel);
 	}
       }
       for (idx = 0; idx < base_params; idx += 1) {

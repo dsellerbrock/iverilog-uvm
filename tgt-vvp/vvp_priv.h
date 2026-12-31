@@ -210,6 +210,7 @@ extern char* draw_vpi_lazy_expr(ivl_expr_t expr);
 /* Emit a .vpi_expr record for a declaration default expression and return
    its label, or nil when the expression cannot be described. */
 extern char* draw_vpi_member_default_expr(ivl_expr_t expr);
+extern char* draw_vpi_clocking_io_expr(ivl_expr_t expr);
 char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx);
 /* #3902: clocking-event and property-expression graphs of a plain
    clocked Boolean expect. */

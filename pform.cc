@@ -11157,6 +11157,9 @@ void pform_end_clocking_block(const struct vlltype&loc)
 		  io.name = sig;
 		  io.direction = direction;
 		  io.target = target;
+		  io.alias_expr = alias != cb->decl_assigns.end()
+			? alias->second : nullptr;
+		  io.alias_net = nullptr;
 		  io_decls.push_back(io);
 	    }
 	    std::vector<clocking_decl_t>&decls =
