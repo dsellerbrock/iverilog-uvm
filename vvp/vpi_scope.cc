@@ -97,6 +97,99 @@ static bool is_toggle_design_scope(const __vpiScope*scope)
       return type != vpiPackage && type != vpiClassTypespec;
 }
 
+static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry)
+{
+      bool supported_kind = array->nets
+	  || array->value_kind == __vpiArray::ARRAY_VALUE_VEC4
+	  || array->value_kind == __vpiArray::ARRAY_VALUE_INTEGRAL;
+      if (!supported_kind || (array->automatic_storage && array->nets)) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      unsigned count = array->get_size();
+      unsigned width = array->get_word_size();
+      if (!count || !width || count > UINT_MAX / width) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      entry.points.emplace_back(count * width, entry.collecting);
+      array->attach_toggle_point(&entry.points.back());
+      if (!array->automatic_storage)
+	    for (unsigned addr = 0; addr < count; addr += 1)
+		  array->sample_toggle_word_(addr, nullptr);
+      return true;
+}
+
+static bool inventory_toggle_signal_point(__vpiSignal*signal,
+					       toggle_owner&entry)
+{
+      if (signal->aggregate_struct_net) {
+	    bool any = false;
+	    for (vpiHandle child : signal->aggregate_children) {
+		  if (auto*child_sig = dynamic_cast<__vpiSignal*>(child)) {
+			if (child_sig->aggregate_struct_net) {
+			      if (inventory_toggle_signal_point(child_sig, entry))
+				    any = true;
+			} else if (child_sig->width() && child_sig->node
+				   && child_sig->node->fil) {
+			      entry.points.emplace_back(child_sig->width(),
+							entry.collecting);
+			      child_sig->node->fil->attach_toggle_point(
+						  entry.points.back());
+			      any = true;
+			} else {
+			      entry.unavailable = true;
+			}
+		  } else if (auto*child_arr = dynamic_cast<__vpiArray*>(child)) {
+			if (inventory_toggle_array_point(child_arr, entry))
+			      any = true;
+			else
+			      entry.unavailable = true;
+		  } else {
+			entry.unavailable = true;
+		  }
+	    }
+	    return any;
+      }
+      if (!signal->toggle_coverage_declaration)
+	    return false;
+      if (signal->automatic_storage) {
+	    auto*auto_fil = dynamic_cast<automatic_signal_base*>(
+		  signal->node ? signal->node->fil : nullptr);
+	    if (!auto_fil || !auto_fil->toggle_coverage_supported()) {
+		  entry.unavailable = true;
+		  return false;
+	    }
+	    entry.points.emplace_back(signal->width(), entry.collecting);
+	    auto_fil->attach_toggle_point(entry.points.back());
+	    return true;
+      }
+      if (!signal->node || !signal->node->fil) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      entry.points.emplace_back(signal->width(), entry.collecting);
+      signal->node->fil->attach_toggle_point(entry.points.back());
+      return true;
+}
+
+static bool inventory_toggle_cobject_point(__vpiCobjectVar*cvar,
+					      toggle_owner&entry)
+{
+      if (!cvar->toggle_coverage_declaration)
+	    return false;
+      vvp_fun_signal_object*fun = cvar->signal_object_fun();
+      const class_type*defn = cvar->declared_class_type();
+      if (!fun || !defn || !defn->is_struct_type())
+	    return false;
+      unsigned width = 0;
+      if (!defn->toggle_coverage_layout(width) || !width)
+	    return false;
+      entry.points.emplace_back(width, entry.collecting);
+      fun->attach_toggle_point(&entry.points.back());
+      return true;
+}
+
 static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
 {
       if (!is_toggle_design_scope(scope))
@@ -114,44 +207,25 @@ static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
     	} else if (owner) {
 		  auto&entry = (*toggle_inventory)[owner];
 		  if (auto*array = dynamic_cast<__vpiArray*>(item)) {
+			if (array->aggregate_parent) continue;
 			if (!array->toggle_coverage_declaration) continue;
-			bool supported_kind = array->nets
-			    || array->value_kind == __vpiArray::ARRAY_VALUE_VEC4
-			    || array->value_kind == __vpiArray::ARRAY_VALUE_INTEGRAL;
-			if (!supported_kind
-			    || (array->automatic_storage && array->nets)) {
-			      entry.unavailable = true;
-			      continue;
-			}
-			unsigned count = array->get_size();
-			unsigned width = array->get_word_size();
-			if (!count || !width || count > UINT_MAX / width) {
-			      entry.unavailable = true;
-			      continue;
-			}
-			entry.points.emplace_back(count * width, entry.collecting);
-			array->attach_toggle_point(&entry.points.back());
-			if (!array->automatic_storage)
-			      for (unsigned addr = 0; addr < count; addr += 1)
-				array->sample_toggle_word_(addr, nullptr);
+			inventory_toggle_array_point(array, entry);
+			continue;
+		  }
+		  if (auto*cvar = dynamic_cast<__vpiCobjectVar*>(item)) {
+			inventory_toggle_cobject_point(cvar, entry);
 			continue;
 		  }
 		  auto*signal = dynamic_cast<__vpiSignal*>(item);
-		  if (!signal || !signal->toggle_coverage_declaration)
+		  if (!signal || signal->aggregate_parent)
 			continue;
-		  if (signal->automatic_storage) {
-			auto*auto_fil = dynamic_cast<automatic_signal_base*>(
-			      signal->node->fil);
-			if (!auto_fil || !auto_fil->toggle_coverage_supported()) {
-			      entry.unavailable = true;
-			      continue;
-			}
-			entry.points.emplace_back(signal->width(), entry.collecting);
-			auto_fil->attach_toggle_point(entry.points.back());
+		  if (signal->aggregate_struct_net) {
+			inventory_toggle_signal_point(signal, entry);
 			continue;
 		  }
-		  entry.points.emplace_back(signal->width(), entry.collecting);
-		  signal->node->fil->attach_toggle_point(entry.points.back());
+		  if (!signal->toggle_coverage_declaration)
+			continue;
+		  inventory_toggle_signal_point(signal, entry);
 	    }
       }
 }

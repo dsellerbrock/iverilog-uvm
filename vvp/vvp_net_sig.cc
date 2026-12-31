@@ -49,6 +49,27 @@ class event_callback_boundary_s {
 };
 }
 
+void vvp_fun_signal_object::attach_toggle_point(vvp_toggle_point*point)
+{
+      toggle_point_ = point;
+      if (toggle_point_)
+	    toggle_attach_(get_object());
+}
+
+void vvp_fun_signal_object::toggle_attach_(const vvp_object_t&obj) const
+{
+      if (!toggle_point_) return;
+      if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+	    cobj->attach_toggle_point(toggle_point_);
+}
+
+void vvp_fun_signal_object::toggle_detach_(const vvp_object_t&obj) const
+{
+      if (!toggle_point_) return;
+      if (vvp_cobject*cobj = obj.peek<vvp_cobject>())
+	    cobj->detach_toggle_point(toggle_point_);
+}
+
 vvp_object_t vvp_fun_signal_object::make_default_object() const
 {
       vvp_object_t value;
@@ -3016,6 +3037,8 @@ void vvp_fun_signal_object_sa::store_object(vvp_net_t*net, vvp_object_t bit)
 	    snapshot_object_preponed(value_);
             if (handle_changed && attached_net_ && !value_.test_nil())
                   value_.unregister_signal_alias(attached_net_, 0);
+            if (handle_changed)
+                  toggle_detach_(value_);
 	    value_ = bit;
 	    value_epoch_ = bit_epoch;
             if (handle_changed && attached_net_ && !value_.test_nil())
@@ -3025,6 +3048,8 @@ void vvp_fun_signal_object_sa::store_object(vvp_net_t*net, vvp_object_t bit)
 	      // the variable: carry it onto the newly stored object.
 	    if (handle_changed && attached_net_)
 		  vvp_prop_force_reapply(attached_net_);
+            if (handle_changed)
+                  toggle_attach_(value_);
 
 	    net->send_object(bit, 0);
 	    { event_callback_boundary_s callback_boundary; run_sv_vpi_callbacks(); }
@@ -3129,6 +3154,7 @@ void vvp_fun_signal_object_aa::alloc_instance(vvp_context_t context)
 	    slot->value = make_default_object();
       slot->epoch = slot->value.mutation_epoch();
       vvp_set_context_item(context, context_idx_, slot);
+      toggle_attach_(slot->value);
 }
 
 void vvp_fun_signal_object_aa::reset_instance(vvp_context_t context)
@@ -3136,6 +3162,7 @@ void vvp_fun_signal_object_aa::reset_instance(vvp_context_t context)
       signal_object_aa_slot*slot = signal_object_aa_get_or_make_slot(context, context_idx_);
       if (attached_net_ && !slot->value.test_nil())
             slot->value.unregister_signal_alias(attached_net_, context);
+      toggle_detach_(slot->value);
       if (init_defn_)
 	    slot->value = vvp_object_t(new vvp_cobject(init_defn_));
       else
@@ -3143,6 +3170,7 @@ void vvp_fun_signal_object_aa::reset_instance(vvp_context_t context)
       slot->epoch = slot->value.mutation_epoch();
       slot->root_net = 0;
       slot->root_obj.reset();
+      toggle_attach_(slot->value);
 }
 
 vvp_object_t vvp_fun_signal_object_aa::get_object() const
@@ -3284,10 +3312,14 @@ void vvp_fun_signal_object_aa::recv_object(vvp_net_ptr_t ptr, vvp_object_t bit,
 	    if (handle_changed || slot->epoch != bit_epoch) {
 		  if (handle_changed && attached_net_ && !slot->value.test_nil())
 			slot->value.unregister_signal_alias(attached_net_, context);
+		  if (handle_changed)
+			toggle_detach_(slot->value);
 		  slot->value = bit;
 		  slot->epoch = bit_epoch;
 		  if (handle_changed && attached_net_ && !slot->value.test_nil())
 			slot->value.register_signal_alias(attached_net_, context);
+		  if (handle_changed)
+			toggle_attach_(slot->value);
 		  ptr.ptr()->send_object(bit, context);
 	    }
 	    return;
@@ -3338,10 +3370,12 @@ void vvp_fun_signal_object_aa::recv_object(vvp_net_ptr_t ptr, vvp_object_t bit,
 void vvp_fun_signal_object_aa::release_instance(vvp_context_t context)
 {
       clear_current_alias(context);
-      if (!vvp_object::weak_in_use())
-	    return;
       signal_object_aa_slot*slot =
             signal_object_aa_slot_from_raw(vvp_get_context_item(context, context_idx_));
+      if (slot)
+            toggle_detach_(slot->value);
+      if (!vvp_object::weak_in_use())
+	    return;
       if (!slot)
 	    return;
       slot->value.reset();

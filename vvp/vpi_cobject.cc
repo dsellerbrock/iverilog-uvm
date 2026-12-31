@@ -689,6 +689,16 @@ __vpiCobjectVar::__vpiCobjectVar(__vpiScope*sc, const char*na, vvp_net_t*ne,
 {
 }
 
+const class_type* __vpiCobjectVar::declared_class_type() const
+{
+      return get_declared_class_type_(get_object_fun_(this));
+}
+
+vvp_fun_signal_object* __vpiCobjectVar::signal_object_fun() const
+{
+      return get_object_fun_(this);
+}
+
 int __vpiCobjectVar::get_type_code(void) const
 {
       if (virtual_interface_) return vpiVirtualInterfaceVar;

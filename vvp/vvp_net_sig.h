@@ -63,6 +63,7 @@ struct vvp_toggle_point {
 
       void sample(unsigned bit, vvp_bit4_t value)
       {
+	    if (!collecting) return;
 	    if (value == BIT4_0)
 		  seen_zero.set_bit(bit, 1);
 	    else if (value == BIT4_1)
@@ -444,6 +445,7 @@ class vvp_fun_signal_object : public vvp_fun_signal_base {
              ? default_container_layout_->queue_max_size : 0; }
 
       virtual vvp_object_t get_object() const =0;
+      void attach_toggle_point(vvp_toggle_point*point);
       void enable_sample_hist() { hist_enabled_ = true; }
       void snapshot_object_preponed(const vvp_object_t&value);
       vvp_object_t get_object_preponed() const;
@@ -456,6 +458,9 @@ class vvp_fun_signal_object : public vvp_fun_signal_base {
       vvp_object_t make_default_object() const;
       vvp_object_t prepare_received_container_object(
 	    const vvp_object_t&incoming, const vvp_object_t&current) const;
+      void toggle_attach_(const vvp_object_t&obj) const;
+      void toggle_detach_(const vvp_object_t&obj) const;
+      vvp_toggle_point*toggle_point_ = nullptr;
     private:
       unsigned size_;
       class_type* declared_type_;

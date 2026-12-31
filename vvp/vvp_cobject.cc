@@ -75,6 +75,52 @@ vvp_cobject::vvp_cobject(const class_type*defn)
 	    defn->covgrp_live_add(this);
 }
 
+void vvp_cobject::attach_toggle_point(vvp_toggle_point*point)
+{
+      if (!point) return;
+      for (vvp_toggle_point*cur : toggle_points_)
+	    if (cur == point) return;
+      toggle_points_.push_back(point);
+      sample_toggle_();
+}
+
+void vvp_cobject::detach_toggle_point(vvp_toggle_point*point)
+{
+      for (size_t idx = 0; idx < toggle_points_.size(); idx += 1) {
+	    if (toggle_points_[idx] != point) continue;
+	    toggle_points_.erase(toggle_points_.begin() + idx);
+	    return;
+      }
+}
+
+void vvp_cobject::sample_toggle_() const
+{
+      if (toggle_points_.empty() || !defn_ || !defn_->is_struct_type())
+	    return;
+      if (defn_->is_union_type()) {
+	    if (!union_vec4_) return;
+	    for (vvp_toggle_point*point : toggle_points_)
+		  if (point->collecting)
+			point->sample_word(0, *union_vec4_);
+	    return;
+      }
+      unsigned offset = 0;
+      for (size_t pid = 0; pid < defn_->property_count(); pid += 1) {
+	    unsigned width;
+	    uint64_t count;
+	    if (!defn_->toggle_coverage_property(pid, width, count))
+		  continue;
+	    for (uint64_t idx = 0; idx < count; idx += 1) {
+		  vvp_vector4_t value;
+		  defn_->get_vec4(properties_, pid, value, idx);
+		  for (vvp_toggle_point*point : toggle_points_)
+			if (point->collecting)
+			      point->sample_word(offset, value);
+		  offset += width;
+	    }
+      }
+}
+
 /*
  * M3B-5 (IEEE 1800-2017 18.13): the object's own RNG.
  *
@@ -1159,6 +1205,7 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 		  shared.set_vec(0, member.subvalue(0, copy_width));
 	    *union_vec4_ = shared;
 	    union_active_member_ = (int)pid;
+	    sample_toggle_();
 	    if (old_active != union_active_member_
 	        || !old_shared.eeq(*union_vec4_))
 	          touch();
@@ -1180,10 +1227,12 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
       if (defn_->is_union_type() && old_active != union_active_member_) {
             /* Changing the active union member is itself observable even
                when this member's retained backing value is unchanged. */
+            sample_toggle_();
             touch();
             return;
       }
       if (!old.eeq(stored)) {
+            sample_toggle_();
             unsigned width = old.size() > stored.size()
                            ? old.size() : stored.size();
             for (unsigned bit = 0 ; bit < width ; bit += 1) {
@@ -1489,6 +1538,7 @@ void vvp_cobject::shallow_copy(const vvp_object*obj)
       union_active_member_ = that->union_active_member_;
       if (union_vec4_ && that->union_vec4_)
 	    *union_vec4_ = *that->union_vec4_;
+      sample_toggle_();
       touch();
 
 }

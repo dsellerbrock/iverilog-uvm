@@ -9,6 +9,8 @@ issue3944_toggle_2017 normal,-g2017,-s,issue3944_toggle,+ivl-toggle-coverage ivl
 issue3944_toggle_2023 normal,-g2023,-s,issue3944_toggle,+ivl-toggle-coverage ivltests gold=issue3944_toggle_on-vvp-stdout.gold
 issue3945_toggle_2017 normal,-g2017,-s,issue3945_toggle,+ivl-toggle-coverage ivltests gold=issue3945_toggle_on-vvp-stdout.gold
 issue3945_toggle_2023 normal,-g2023,-s,issue3945_toggle,+ivl-toggle-coverage ivltests gold=issue3945_toggle_on-vvp-stdout.gold
+issue3946_toggle_2017 normal,-g2017,-s,issue3946_toggle,+ivl-toggle-coverage ivltests gold=issue3946_toggle_on-vvp-stdout.gold
+issue3946_toggle_2023 normal,-g2023,-s,issue3946_toggle,+ivl-toggle-coverage ivltests gold=issue3946_toggle_on-vvp-stdout.gold
 
 issue3719_value_plusargs_packed_struct_2017 normal,-g2017,-s,issue3719_value_plusargs_packed_struct,+v=123456789abcdef0123,+p=00112233445566778899aabbccddeeff,+four=12xz,+two=12xz ivltests gold=issue3719_value_plusargs_packed_struct.gold
 issue3719_value_plusargs_packed_struct_2023 normal,-g2023,-s,issue3719_value_plusargs_packed_struct,+v=123456789abcdef0123,+p=00112233445566778899aabbccddeeff,+four=12xz,+two=12xz ivltests gold=issue3719_value_plusargs_packed_struct.gold

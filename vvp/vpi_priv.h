@@ -56,6 +56,7 @@
 
 class class_type;
 class __vpiScope;
+class vvp_fun_signal_object;
 struct vpi_frame_binding;
 class vvp_darray;
 class vvp_fun_arrayport;
@@ -1852,6 +1853,9 @@ class __vpiCobjectVar : public __vpiBaseVar {
       void set_declared_net_type(int type) { declared_net_type_ = type; }
       bool is_nettype_net() const { return declared_net_type_ == vpiNettypeNet; }
       bool is_unpacked_aggregate_net() const override { return is_nettype_net(); }
+      bool toggle_coverage_declaration = false;
+      const class_type* declared_class_type() const;
+      vvp_fun_signal_object* signal_object_fun() const;
 
     private:
       int declared_net_type_ = vpiUndefined;

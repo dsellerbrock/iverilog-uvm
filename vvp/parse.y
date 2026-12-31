@@ -1667,12 +1667,12 @@ statement
   | T_LABEL K_VAR_COBJECT storage_flag T_STRING ';'
       { compile_var_cobject($1, $4, 0, $3); }
   | T_LABEL K_VAR_COBJECT local_flag storage_flag T_STRING ';'
-      { (void)$3; compile_var_cobject($1, $5, 0, $4); }
+      { compile_var_cobject($1, $5, 0, $4, false, false, $3); }
 
   | T_LABEL K_VAR_COBJECT storage_flag T_STRING ',' T_SYMBOL ';'
       { compile_var_cobject($1, $4, $6, $3); }
   | T_LABEL K_VAR_COBJECT local_flag storage_flag T_STRING ',' T_SYMBOL ';'
-      { (void)$3; compile_var_cobject($1, $5, $7, $4); }
+      { compile_var_cobject($1, $5, $7, $4, false, false, $3); }
 
   | T_LABEL K_VAR_VIF local_flag storage_flag T_STRING ';'
       { (void)$3; compile_var_cobject($1, $5, 0, $4, true); }

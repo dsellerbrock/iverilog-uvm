@@ -5572,7 +5572,18 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	      /* Preserve the presence of declarations outside the packed
 		 integral coverage slice. Some unsupported bytecode storage
 		 types do not retain the compiler-local flag in their handles. */
+	    bool supported_aggregate =
+		  ivl_signal_unpacked_struct_member_count(sig) > 0;
+	    if (!supported_aggregate && ivl_signal_dimensions(sig) == 0
+		&& data_type == IVL_VT_NO_TYPE) {
+		  ivl_type_t sig_type = ivl_signal_net_type(sig);
+		  supported_aggregate = sig_type
+			&& ivl_type_base(sig_type) == IVL_VT_NO_TYPE
+			&& ivl_type_properties(sig_type) > 0
+			&& !ivl_type_is_interface(sig_type);
+	    }
 	    if (!ivl_signal_local(sig) && ivl_signal_port(sig) != IVL_SIP_REF
+		&& !supported_aggregate
 		&& (data_type != IVL_VT_LOGIC && data_type != IVL_VT_BOOL
 		    && !signal_is_return_value(sig)))
 		  toggle_coverage_unavailable = 1;

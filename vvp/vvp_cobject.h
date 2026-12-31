@@ -199,6 +199,9 @@ class vvp_cobject : public vvp_object {
 
       void set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx = 0);
       void get_vec4(size_t pid, vvp_vector4_t&val, size_t idx = 0);
+      void attach_toggle_point(vvp_toggle_point*point);
+      void detach_toggle_point(vvp_toggle_point*point);
+      void sample_toggle_() const;
 
 	// IEEE 1800-2023 10.6.2: a forced member of an unpacked struct
 	// variable ignores ordinary stores until it is released. Only the
@@ -429,6 +432,7 @@ class vvp_cobject : public vvp_object {
 
     private:
       const class_type* defn_;
+      std::vector<vvp_toggle_point*> toggle_points_;
 	// Stable for the lifetime of this dynamic class object; exposed through
 	// the IEEE vpiObjId property.
       uint64_t object_id_;

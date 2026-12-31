@@ -163,6 +163,9 @@ class class_type : public __vpiHandle {
 	// back array-typed rand properties.
       const std::string& property_base_type(size_t idx) const;
       unsigned property_vec4_width(size_t idx) const;
+      bool toggle_coverage_property(size_t idx, unsigned&width,
+                                    uint64_t&count) const;
+      bool toggle_coverage_layout(unsigned&width) const;
       const vvp_container_layout_s*property_container_layout(size_t idx) const
       { return properties_.at(idx).container_layout.get(); }
       const vvp_container_layout_t&property_layout(size_t idx) const
