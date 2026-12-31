@@ -3217,6 +3217,38 @@ static bool typedef_has_class_provenance_(
       return false;
 }
 
+ivl_type_t interface_typedef_t::elaborate_type_raw(Design*des, NetScope*s) const
+{
+      NetScope*actual = early_physical_interface_formal_scope(
+	    des, s, formal_, interface_name_, modport_, true);
+      if (!actual) {
+	    cerr << get_fileline() << ": error: `" << formal_
+		 << "' does not name a compatible interface port for typedef `"
+		 << member_ << "'." << endl;
+	    des->errors += 1;
+	    return netvector_t::integer_type();
+      }
+      const Module*actual_mod = actual->module_definition();
+      auto found = actual_mod ? actual_mod->typedefs.find(member_)
+	    : std::map<perm_string, typedef_t*>::const_iterator();
+      if (!actual_mod || found == actual_mod->typedefs.end()
+	  || !found->second) {
+	    cerr << get_fileline() << ": error: `" << member_
+		 << "' is not a type in interface `"
+		 << (actual_mod ? actual_mod->mod_name().str() : "?") << "'."
+		 << endl;
+	    des->errors += 1;
+	    return netvector_t::integer_type();
+      }
+      return found->second->elaborate_type(des, actual);
+}
+
+ostream& interface_typedef_t::debug_dump(ostream&out) const
+{
+      out << formal_ << "." << member_;
+      return out;
+}
+
 ivl_type_t typeref_t::elaborate_type_raw(Design*des, NetScope*s) const
 {
       if (!s) {

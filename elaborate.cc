@@ -10213,6 +10213,37 @@ static bool early_resolve_interface_formal_(
       return true;
 }
 
+NetScope* early_physical_interface_formal_scope(
+      Design*des, NetScope*scope, perm_string formal,
+      perm_string interface_name, perm_string required_modport, bool)
+{
+      if (!des || !scope || formal.nil())
+	    return nullptr;
+      NetScope*module_scope = scope;
+      while (module_scope && !module_scope->instantiation_gate())
+	    module_scope = module_scope->parent();
+      if (!module_scope)
+	    return nullptr;
+      NetScope*actual_scope = nullptr;
+      perm_string selected_modport;
+      std::vector<const NetScope*>stack;
+      if (!early_resolve_interface_formal_(des, module_scope, formal,
+					   actual_scope, selected_modport, stack))
+	    return nullptr;
+      const Module*actual_mod = actual_scope->module_definition();
+      if (!actual_mod || !actual_mod->is_interface)
+	    return nullptr;
+      if (!interface_name.nil() && actual_mod->mod_name() != interface_name)
+	    return nullptr;
+      if (!required_modport.nil()) {
+	    if (!actual_mod->modports.count(required_modport))
+		  return nullptr;
+	    if (!selected_modport.nil() && selected_modport != required_modport)
+		  return nullptr;
+      }
+      return actual_scope;
+}
+
 ivl_type_t early_physical_interface_ident_type(
       Design*des, const PEIdent*self, const symbol_search_results&sr)
 {

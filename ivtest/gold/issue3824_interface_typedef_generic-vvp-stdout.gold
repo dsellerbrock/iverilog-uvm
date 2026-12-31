@@ -1,0 +1,5 @@
+GENERIC W=3 tmp=5 yes=5
+GENERIC W=9 tmp=105 yes=105
+BARE W=3 tmp=5
+BARE W=9 tmp=105
+DONE

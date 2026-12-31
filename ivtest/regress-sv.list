@@ -8122,3 +8122,7 @@ issue3551_forwarded_actual_2017 normal,-g2017,-s,issue3551_forwarded_actual ivlt
 issue3551_forwarded_actual_2023 normal,-g2023,-s,issue3551_forwarded_actual ivltests gold=issue3551_forwarded_actual.gold
 issue3551_data_formal_2017 CE,-g2017,-s,issue3551_data_formal ivltests gold=issue3551_data_formal.gold
 issue3551_data_formal_2023 CE,-g2023,-s,issue3551_data_formal ivltests gold=issue3551_data_formal.gold
+
+# IEEE 1800 6.18/25.10 interface typedef aliases through generic ports
+issue3824_interface_typedef_generic_2017 normal,-g2017,-s,issue3824_interface_typedef_generic ivltests gold=issue3824_interface_typedef_generic.gold
+issue3824_interface_typedef_generic_2023 normal,-g2023,-s,issue3824_interface_typedef_generic ivltests gold=issue3824_interface_typedef_generic.gold

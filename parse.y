@@ -13184,21 +13184,33 @@ type_declaration
 	      if (type) interface_type = dynamic_cast<const interface_type_t*>(
 	            type->get_data_type());
 	}
-	auto interface = interface_type
-	      ? pform_modules.find(interface_type->name) : pform_modules.end();
-	if (interface == pform_modules.end() || !interface->second->is_interface) {
+	if (!interface_type) {
 	      yyerror(@2, "error: `%s` is not an interface port.", $2);
 	      delete $6;
 	} else {
-	      auto type = interface->second->typedefs.find(member_name);
-	      if (type == interface->second->typedefs.end()) {
-	            yyerror(@4, "error: `%s` is not a type in interface `%s`.",
-	                    $4, interface_type->name.str());
-	            delete $6;
+	      bool ok = true;
+	      if (!interface_type->name.nil()) {
+		    auto interface = pform_modules.find(interface_type->name);
+		    if (interface == pform_modules.end()
+			|| !interface->second->is_interface) {
+			  yyerror(@2, "error: `%s` is not an interface port.", $2);
+			  ok = false;
+		    } else if (interface->second->typedefs.find(member_name)
+			       == interface->second->typedefs.end()) {
+			  yyerror(@4, "error: `%s` is not a type in interface `%s`.",
+			          $4, interface_type->name.str());
+			  ok = false;
+		    }
+	      }
+	      if (ok) {
+		    interface_typedef_t*alias = new interface_typedef_t(
+			  port_name, member_name, interface_type->name,
+			  interface_type->modport);
+		    FILE_NAME(alias, @4);
+		    perm_string name = lex_strings.make($5);
+		    pform_set_typedef(@5, name, alias, $6, true);
 	      } else {
-	            typeref_t*alias = pform_make_type_reference(@4, type->second, interface->second);
-	            perm_string name = lex_strings.make($5);
-	            pform_set_typedef(@5, name, alias, $6, true);
+		    delete $6;
 	      }
 	}
 	delete[] $2;

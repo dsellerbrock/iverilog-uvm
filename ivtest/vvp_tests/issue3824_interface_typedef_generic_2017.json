@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3824_interface_typedef_generic_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3824_interface_typedef_generic"],
+  "gold": "issue3824_interface_typedef_generic"
+}
