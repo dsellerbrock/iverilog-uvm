@@ -8132,3 +8132,7 @@ issue3824_interface_typedef_generic_2023 normal,-g2023,-s,issue3824_interface_ty
 # IEEE 1800 6.18/25.10 interface typedef aliases through named ports and forwarding
 issue3823_interface_typedef_named_port_2017 normal,-g2017,-s,issue3823_interface_typedef_named_port ivltests gold=issue3823_interface_typedef_named_port.gold
 issue3823_interface_typedef_named_port_2023 normal,-g2023,-s,issue3823_interface_typedef_named_port ivltests gold=issue3823_interface_typedef_named_port.gold
+
+# IEEE 1800 7.4.5/7.6/10.4.1 runtime-indexed fixed-array property slice assignment
+issue3811_property_runtime_slice_assign_2017 normal,-g2017,-s,issue3811_property_runtime_slice_assign ivltests gold=issue3811_property_runtime_slice_assign.gold
+issue3811_property_runtime_slice_assign_2023 normal,-g2023,-s,issue3811_property_runtime_slice_assign ivltests gold=issue3811_property_runtime_slice_assign.gold

@@ -2561,6 +2561,126 @@ static unsigned int draw_prop_str_array_pattern(int prop_idx,
       return next_idx;
 }
 
+typedef struct runtime_prop_slot_s {
+      int word;
+      int x_flag;
+      int range_flag;
+} runtime_prop_slot_s;
+
+static uint64_t runtime_prop_slice_count_(ivl_type_t type)
+{
+      uint64_t size = 1;
+      unsigned dim;
+      if (!type_is_fixed_uarray_property_(type)) return 0;
+      for (dim = 0; dim < ivl_type_packed_dimensions(type); dim += 1) {
+	    int64_t msb = ivl_type_packed_msb(type, dim);
+	    int64_t lsb = ivl_type_packed_lsb(type, dim);
+	    uint64_t count = msb >= lsb ? (uint64_t)(msb - lsb) + 1
+					: (uint64_t)(lsb - msb) + 1;
+	    if (!count || size > UINT64_MAX / count) return 0;
+	    size *= count;
+      }
+      return size;
+}
+
+static bool draw_runtime_prop_slots_(ivl_expr_t base_expr, ivl_type_t slice_type,
+                                     ivl_type_t property_type,
+                                     runtime_prop_slot_s**out_slots,
+                                     unsigned*out_count)
+{
+      uint64_t count = runtime_prop_slice_count_(slice_type);
+      uint64_t array_count = runtime_prop_slice_count_(property_type);
+      if (!count || !array_count || count > 4096) return false;
+      unsigned wid = ivl_expr_width(base_expr);
+      unsigned count_wid = 1;
+      for (uint64_t v = array_count; v >>= 1; ) count_wid += 1;
+      if (wid < count_wid) wid = count_wid;
+      if (!wid) wid = 1;
+
+      draw_eval_vec4(base_expr);
+      runtime_prop_slot_s* slots = (runtime_prop_slot_s*)calloc(
+	    (size_t)count, sizeof(*slots));
+      if (!slots) return false;
+      for (uint64_t k = 0; k < count; k += 1) {
+	    runtime_prop_slot_s slot;
+	    fprintf(vvp_out, "    %%dup/vec4; runtime property slice base\n");
+	    if (k) {
+		  fprintf(vvp_out, "    %%pushi/vec4 %" PRIu64 ", 0, 64; slice offset\n", k);
+		  fprintf(vvp_out, "    %%add; runtime property slice index\n");
+	    }
+	    fprintf(vvp_out, "    %%dup/vec4; runtime fixed property slot index\n");
+	    fprintf(vvp_out, "    %%ix/vec4%s %d; runtime property slot word\n",
+		    ivl_expr_signed(base_expr) ? "/s" : "", slot.word = allocate_word());
+	    slot.x_flag = allocate_flag();
+	    fprintf(vvp_out, "    %%flag_mov %d, 4; runtime property slot X/Z\n",
+		    slot.x_flag);
+	    fprintf(vvp_out,
+		    "    %%cmpi/u %u, %u, %u; runtime property slot in range\n",
+		    (unsigned)array_count, (unsigned)(array_count >> 32), wid);
+	    slot.range_flag = allocate_flag();
+	    fprintf(vvp_out, "    %%flag_mov %d, 5; runtime property slot in range\n",
+		    slot.range_flag);
+	    slots[k] = slot;
+      }
+      fprintf(vvp_out, "    %%pop/vec4 1; discard runtime property slice base\n");
+      *out_slots = slots;
+      *out_count = (unsigned)count;
+      return true;
+}
+
+static void draw_runtime_prop_store_leaf_(unsigned kind, int prop_idx,
+                                          const char*prop_name,
+                                          const runtime_prop_slot_s* slot,
+                                          ivl_expr_t expr)
+{
+      unsigned lab_bad = local_count++;
+      unsigned lab_done = local_count++;
+      fprintf(vvp_out, "    %%jmp/1xz T_%u.%u, %d; runtime property slot is X/Z\n",
+	      thread_count, lab_bad, slot->x_flag);
+      fprintf(vvp_out, "    %%jmp/0xz T_%u.%u, %d; runtime property slot is OOB\n",
+	      thread_count, lab_bad, slot->range_flag);
+      if (kind == 1)
+	    fprintf(vvp_out, "    %%store/prop/r/i %d, %d; runtime slice into real property %s\n",
+		    prop_idx, slot->word, prop_name);
+      else if (kind == 2)
+	    fprintf(vvp_out, "    %%store/prop/str/i %d, %d; runtime slice into string property %s\n",
+		    prop_idx, slot->word, prop_name);
+      else
+	    fprintf(vvp_out, "    %%store/prop/v/i %d, %d, %u; runtime slice into logic property %s\n",
+		    prop_idx, slot->word, ivl_expr_width(expr), prop_name);
+      fprintf(vvp_out, "    %%jmp T_%u.%u;\n", thread_count, lab_done);
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_bad);
+      if (kind == 1)
+	    fprintf(vvp_out, "    %%pop/real 1; discard invalid real slice value\n");
+      else if (kind == 2)
+	    fprintf(vvp_out, "    %%pop/str 1; discard invalid string slice value\n");
+      else
+	    fprintf(vvp_out, "    %%pop/vec4 1; discard invalid logic slice value\n");
+      fprintf(vvp_out, "T_%u.%u;\n", thread_count, lab_done);
+}
+
+static unsigned draw_runtime_prop_store_values_(unsigned kind, int prop_idx,
+                                                const char*prop_name,
+                                                ivl_expr_t rval,
+                                                const runtime_prop_slot_s* slots,
+                                                unsigned slot_count,
+                                                unsigned next_idx)
+{
+      for (unsigned idx = ivl_expr_parms(rval); idx > 0; idx -= 1) {
+	    ivl_expr_t expr = ivl_expr_parm(rval, idx - 1);
+	    if (ivl_expr_type(expr) == IVL_EX_ARRAY_PATTERN) {
+		  next_idx = draw_runtime_prop_store_values_(kind, prop_idx,
+			prop_name, expr, slots, slot_count, next_idx);
+		  continue;
+	    }
+	    assert(next_idx > 0 && next_idx <= slot_count);
+	    next_idx -= 1;
+	    draw_runtime_prop_store_leaf_(kind, prop_idx, prop_name,
+					  &slots[next_idx], expr);
+      }
+      return next_idx;
+}
+
 static void draw_stmt_assign_vector_opcode(unsigned char opcode, bool is_signed)
 {
       int idx_reg;
@@ -6204,11 +6324,70 @@ static int show_stmt_assign_sig_cobject(ivl_statement_t net, int staged_pattern)
 			rval, checked_pattern_element, 0, prop_idx);
 		  fprintf(vvp_out, "    %%pop/obj 1, 0; pattern receiver\n");
 
-	    } else if (fixed_array_slice) {
+	} else if (fixed_array_slice) {
 		  ivl_type_t slice_element_type = ivl_type_element(lval_type);
+		  bool runtime_slice_base = fixed_slot_expr
+			&& ivl_expr_type(fixed_slot_expr) != IVL_EX_NUMBER
+			&& ivl_expr_type(fixed_slot_expr) != IVL_EX_ULONG;
 
-		  if (ivl_lval_part_off(lval) || ivl_stmt_opcode(net) != 0
+		  if (runtime_slice_base && !ivl_lval_part_off(lval)
+		      && ivl_stmt_opcode(net) == 0
+		      && ivl_expr_type(rval) == IVL_EX_ARRAY_PATTERN
+		      && ivl_expr_condition(rval) == 0) {
+			ivl_variable_type_t element_kind =
+			      ivl_type_base(slice_element_type);
+			runtime_prop_slot_s* slots = 0;
+			unsigned slot_count = 0;
+			unsigned kind = element_kind == IVL_VT_REAL ? 1
+			      : (element_kind == IVL_VT_STRING ? 2 : 0);
+			if ((kind == 0 && element_kind != IVL_VT_BOOL
+			     && element_kind != IVL_VT_LOGIC)
+			    || !draw_runtime_prop_slots_(fixed_slot_expr,
+							 lval_type, prop_type, &slots,
+							 &slot_count)) {
+			      fprintf(stderr, "%s:%u: sorry: runtime fixed "
+				      "unpacked-array property slice element type "
+				      "is not supported.\n", ivl_stmt_file(net),
+				      ivl_stmt_lineno(net));
+			      errors += 1;
+			} else {
+			      unsigned count = kind == 1
+				    ? draw_prop_real_array_pattern_values_(rval)
+				    : (kind == 2
+				       ? draw_prop_str_array_pattern_values_(rval)
+				       : draw_prop_array_pattern_values_(rval));
+			      if (count != slot_count) {
+				    fprintf(stderr, "%s:%u: error: fixed "
+					    "unpacked-array property slice "
+					    "pattern has %u elements, expecting %u.\n",
+					    ivl_stmt_file(net), ivl_stmt_lineno(net),
+					    count, slot_count);
+				    errors += 1;
+			      } else {
+				    draw_runtime_prop_store_values_(
+					  kind, prop_idx,
+					  ivl_type_prop_name(sig_type, prop_idx),
+					  rval, slots, slot_count, count);
+			      }
+			}
+			for (unsigned si = 0; si < slot_count; si += 1) {
+			      clr_word(slots[si].word);
+			      clr_flag(slots[si].x_flag);
+			      clr_flag(slots[si].range_flag);
+			}
+			free(slots);
+			fprintf(vvp_out, "    %%pop/obj 1, 0; runtime fixed property slice store\n");
+
+		  } else if (ivl_lval_part_off(lval) || ivl_stmt_opcode(net) != 0
 		      || ivl_expr_type(rval) != IVL_EX_ARRAY_PATTERN) {
+			fprintf(stderr, "%s:%u: sorry: fixed unpacked-array "
+				"property slices currently require a simple blocking "
+				"assignment-pattern value.\n",
+				ivl_stmt_file(net), ivl_stmt_lineno(net));
+			fprintf(vvp_out,
+				"    %%pop/obj 1, 0; unsupported fixed property slice store\n");
+			errors += 1;
+		  } else if (ivl_expr_condition(rval) != 0) {
 			fprintf(stderr, "%s:%u: sorry: fixed unpacked-array "
 				"property slices currently require a simple blocking "
 				"assignment-pattern value.\n",

@@ -1096,7 +1096,8 @@ class PEIdent : public PExpr {
 						   bool need_const_idx,
 						   bool is_init,
 						   bool read_only_ref,
-						   bool task_ref) const;
+						   bool task_ref,
+						   bool*runtime_indexed_slice = nullptr) const;
       bool elaborate_lval_net_packed_member_(Design*, NetScope*,
 					     NetAssign_*,
 					     pform_name_t member_path, bool is_force) const;

@@ -9372,3 +9372,7 @@ issue3824_interface_typedef_generic_2023 vvp_tests/issue3824_interface_typedef_g
 # IEEE 1800 6.18/25.10 interface typedef aliases through named ports and forwarding
 issue3823_interface_typedef_named_port_2017 vvp_tests/issue3823_interface_typedef_named_port_2017.json
 issue3823_interface_typedef_named_port_2023 vvp_tests/issue3823_interface_typedef_named_port_2023.json
+
+# IEEE 1800 7.4.5/7.6/10.4.1 runtime-indexed fixed-array property slice assignment
+issue3811_property_runtime_slice_assign_2017 vvp_tests/issue3811_property_runtime_slice_assign_2017.json
+issue3811_property_runtime_slice_assign_2023 vvp_tests/issue3811_property_runtime_slice_assign_2023.json

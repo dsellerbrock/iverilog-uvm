@@ -1,0 +1,8 @@
+RED calls=1 h0=89abc h1=13245
+REAL r=0.50|1.25|2.50|3.50
+STRING s=x|p|q|x|x
+PARTIAL calls=1 a=0123c
+NEG calls=3 a=f123c
+XBASE calls=5 a=f123c
+CONST calls=0 a=f112c
+PASS

@@ -18250,7 +18250,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
       bool runtime_indexed_slice = false;
       NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
-      if (runtime_indexed_slice
+      if (runtime_indexed_slice && lv->get_property_idx() < 0 && !lv->nest()
+	  && lv->sig()
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), false)) {
 	    delete lv;
 	    return nullptr;
@@ -18846,7 +18847,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	     * reach tgt-vvp's constant-base draw_array_pattern path. Lower the
 	     * simple procedural form into ordinary word stores instead. */
 	    if (delay_ == 0 && event_ == 0 && count_ == 0
-		&& lv->more == 0 && lv->is_array_slice()) {
+		&& lv->more == 0 && lv->is_array_slice()
+		&& lv->get_property_idx() < 0 && !lv->nest()) {
 		  if (const NetEArrayPattern*pat =
                           dynamic_cast<const NetEArrayPattern*>(rv)) {
                         NetAssign_*src_lv = keep_vpi_source_assignment_(des)
@@ -18866,7 +18868,10 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
                   }
 	    }
 
-	    if (runtime_indexed_slice) {
+	    if (runtime_indexed_slice
+		&& !(lv->is_array_slice() && lv->get_property_idx() >= 0
+		     && dynamic_cast<const NetEArrayPattern*>(rv) != 0
+		     && delay_ == 0 && event_ == 0 && count_ == 0)) {
 		  if (des->errors == errors_before_pattern) {
 			cerr << get_fileline() << ": sorry: this source for a run-time"
 			     << " indexed unpacked-array slice is not yet supported."

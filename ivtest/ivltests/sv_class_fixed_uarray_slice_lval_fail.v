@@ -5,7 +5,6 @@ module test;
     function void reject(int base);
       values[2:1] = '{1, 2};
       values[2:4] = '{1, 2, 3};
-      values[base +: 2] = '{1, 2};
       values[0:0] <= '{0};
     endfunction
 endclass
