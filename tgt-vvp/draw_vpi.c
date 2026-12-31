@@ -878,7 +878,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	  case IVL_EX_SFUNC: {
 	    unsigned idx, first = 0;
 	    int ok = 1, method = 0;
-	    if (mode == LAZY_STATEMENT || mode == LAZY_OPERAND) return 0;
+	    if (mode == LAZY_STATEMENT) return 0;
 	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
 		  ? ivl_scope_basename(ivl_expr_def(expr))
 		  : ivl_expr_name(expr);
@@ -952,7 +952,6 @@ struct vpi_force_func_label_s {
 };
 
 static struct vpi_force_func_label_s*vpi_force_func_labels_ = 0;
-static int vpi_force_rhs_ref_mode_ = 0;
 
 static char* vpi_sfunc_label_(ivl_expr_t expr, char*buf, size_t len)
 {
@@ -1090,15 +1089,19 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
 
-	/* A force RHS system function reuses the call site emitted for the
-	 * statement's ordinary evaluation. Its metadata node is the real call
-	 * handle, resolved by the published label. */
-      if (mode == LAZY_FORCE_RHS && node_type == IVL_EX_SFUNC
-	  && kind && vpi_force_func_label_exists_(node)) {
-	    free(text.buf);
-	    free(ops);
-	    vpi_sfunc_label_(node, buffer, sizeof buffer);
-	    return strdup(buffer);
+	/* A system function in a force RHS or assignment operand reuses one
+	 * call site per elaborated source occurrence. Its metadata node is the
+	 * real call handle, resolved by the published label. */
+      if ((mode == LAZY_FORCE_RHS || mode == LAZY_OPERAND)
+	  && node_type == IVL_EX_SFUNC && kind) {
+	    if (mode == LAZY_OPERAND && !vpi_force_func_label_exists_(node))
+		  draw_vpi_func_call(node);
+	    if (vpi_force_func_label_exists_(node)) {
+		  free(text.buf);
+		  free(ops);
+		  vpi_sfunc_label_(node, buffer, sizeof buffer);
+		  return strdup(buffer);
+	    }
       }
 
       int described = kind && lazy_decompile_(expr, &text, mode);
@@ -1392,14 +1395,11 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  break;
 	    }
 
-      int saved_ref_mode = vpi_force_rhs_ref_mode_;
-      if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
       ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
       char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
                                             record_width, kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
-      vpi_force_rhs_ref_mode_ = saved_ref_mode;
       for (idx = 0; idx < nops; idx += 1) free(ops[idx]);
       free(ops);
       free(text.buf);
@@ -4607,7 +4607,7 @@ void draw_vpi_func_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));
@@ -4635,7 +4635,7 @@ void draw_vpi_rfunc_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref/r %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));
@@ -4659,7 +4659,7 @@ void draw_vpi_sfunc_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref/s %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));
