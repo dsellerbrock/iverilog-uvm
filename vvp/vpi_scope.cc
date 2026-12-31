@@ -98,7 +98,7 @@ static bool is_toggle_design_scope(const __vpiScope*scope)
       return type != vpiPackage && type != vpiClassTypespec;
 }
 
-static string toggle_identity_field_(const string&value)
+static string coverage_identity_field_(const string&value)
 {
       return to_string(value.size()) + ':' + value;
 }
@@ -111,8 +111,8 @@ static string toggle_point_identity_(__vpiScope*owner, vpiHandle item)
       string definition = raw ? raw : "";
       raw = item ? ::vpi_get_str(vpiFullName, item) : nullptr;
       string declaration = raw ? raw : "";
-      return toggle_identity_field_(instance) + toggle_identity_field_(definition)
-           + toggle_identity_field_(declaration);
+      return coverage_identity_field_(instance) + coverage_identity_field_(definition)
+           + coverage_identity_field_(declaration);
 }
 
 static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry,
@@ -7791,11 +7791,14 @@ bool compile_coverage_design(const char*signature)
 // identity order, followed by a checksum of the header and rows.
 static const char coverage_snapshot_magic[] = "IVL_COVERAGE_DB 1\n";
 static const PLI_INT32 coverage_assertion_type = 20;
+static const PLI_INT32 coverage_statement_type = 22;
 static const PLI_INT32 coverage_toggle_type = 23;
 
 static string coverage_snapshot_type_name(PLI_INT32 type)
 {
-      return type == coverage_toggle_type ? "TOGGLE\n" : "ASSERTION\n";
+      if (type == coverage_toggle_type) return "TOGGLE\n";
+      if (type == coverage_statement_type) return "STATEMENT\n";
+      return "ASSERTION\n";
 }
 
 static string coverage_snapshot_prefix(PLI_INT32 type)
@@ -7986,6 +7989,8 @@ static bool coverage_snapshot_read_header(FILE*input, coverage_hash&checksum,
       if (ch != '\n') return false;
       if (len == 9 && memcmp(type, "ASSERTION", 9) == 0)
 	    file_type = coverage_assertion_type;
+      else if (len == 9 && memcmp(type, "STATEMENT", 9) == 0)
+	    file_type = coverage_statement_type;
       else if (len == 6 && memcmp(type, "TOGGLE", 6) == 0)
 	    file_type = coverage_toggle_type;
       else
@@ -8017,6 +8022,18 @@ static bool coverage_snapshot_read_assertion(FILE*input, coverage_hash&checksum,
       }
       return true;
 }
+
+struct stmt_snapshot_row {
+      bool* hit;
+      uint64_t* hits;
+};
+using stmt_rows = map<string, stmt_snapshot_row>;
+
+static bool coverage_statement_rows(stmt_rows&rows);
+static bool coverage_snapshot_read_statement(FILE*input, coverage_hash&checksum,
+					     const stmt_rows&rows,
+					     vector<stmt_snapshot_row>&hits);
+static void coverage_statement_merge(const stmt_snapshot_row&row);
 
 struct toggle_snapshot_pending {
       toggle_snapshot_row row;
@@ -8054,13 +8071,21 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 			       const char*name)
 {
       bool is_assertion = type == coverage_assertion_type;
+      bool is_statement = type == coverage_statement_type;
       bool is_toggle = type == coverage_toggle_type;
-      if (save && !is_assertion && !is_toggle) return 0;
+      if (save && !is_assertion && !is_statement && !is_toggle) return 0;
 
       coverage_rows arows;
+      stmt_rows srows;
       toggle_rows trows;
       if (!save || is_assertion) {
 	    if (!coverage_assertion_rows(arows)) {
+		  if (save) coverage_snapshot_remove(name);
+		  return -1;
+	    }
+      }
+      if (!save || is_statement) {
+	    if (!coverage_statement_rows(srows)) {
 		  if (save) coverage_snapshot_remove(name);
 		  return -1;
 	    }
@@ -8073,7 +8098,8 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
       }
 
       if (save) {
-	    size_t count = is_toggle ? trows.size() : arows.size();
+	    size_t count = is_toggle ? trows.size()
+	                 : is_statement ? srows.size() : arows.size();
 	    if (count == 0) return 0;
 	    if (coverage_design_signature.empty() || !name || !*name) {
 		  coverage_snapshot_remove(name);
@@ -8092,6 +8118,9 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 			contents += coverage_toggle_mask_hex(ref.point->seen_one, base, width);
 			contents += '\n';
 		  }
+	    } else if (is_statement) {
+		  for (const auto&row : srows)
+			contents += row.first + (*row.second.hit ? "1\n" : "0\n");
 	    } else {
 		  for (const auto&row : arows)
 			contents += row.first + (row.second->coverage_hit() ? "1\n" : "0\n");
@@ -8135,6 +8164,17 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 	    if (!is_assertion) return 0;
 	    for (auto*assertion : hits)
 		  assertion->coverage_merge_hit();
+	    return 1;
+      }
+
+      if (file_type == coverage_statement_type) {
+	    vector<stmt_snapshot_row> hits;
+	    if (!coverage_snapshot_read_statement(input, checksum, srows, hits)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_statement) return 0;
+	    for (const auto&row : hits)
+		  coverage_statement_merge(row);
 	    return 1;
       }
 
@@ -9644,6 +9684,58 @@ int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
 	    return enabled ? static_cast<int>(count) : VPIP_STMT_COV_UNAVAILABLE;
 	  default:
 	    return SV_COV_ERROR;
+      }
+}
+
+static bool coverage_statement_rows(stmt_rows&rows)
+{
+      for (auto&entry : stmt_coverage_owners) {
+	    __vpiScope*owner_scope = entry.first;
+	    auto&owner = entry.second;
+	    if (!owner.enabled) continue;
+	    const char*raw = owner_scope ? owner_scope->vpi_get_str(vpiFullName) : nullptr;
+	    string instance = raw ? raw : "";
+	    raw = owner_scope ? owner_scope->coverage_definition_key() : nullptr;
+	    string definition = raw ? raw : "";
+	    for (auto&scoped : owner.points) {
+		  __vpiScope*decl_scope = scoped.first;
+		  raw = decl_scope ? decl_scope->vpi_get_str(vpiFullName) : nullptr;
+		  string scope = raw ? raw : "";
+		  for (auto&point : scoped.second) {
+			string key = coverage_identity_field_(instance)
+			           + coverage_identity_field_(definition)
+			           + coverage_identity_field_(scope)
+			           + "|ordinal=" + to_string(point.first);
+			stmt_snapshot_row row = {&point.second, &owner.hits};
+			if (!rows.emplace(key, row).second) return false;
+		  }
+	    }
+      }
+      return true;
+}
+
+static bool coverage_snapshot_read_statement(FILE*input, coverage_hash&checksum,
+					     const stmt_rows&rows,
+					     vector<stmt_snapshot_row>&hits)
+{
+      for (const auto&row : rows) {
+	    if (!coverage_snapshot_match(input, row.first)) return false;
+	    char bit[2];
+	    if (fread(bit, 1, sizeof bit, input) != sizeof bit
+		|| (bit[0] != '0' && bit[0] != '1') || bit[1] != '\n')
+		  return false;
+	    checksum.add(row.first.data(), row.first.size());
+	    checksum.add(bit, sizeof bit);
+	    if (bit[0] == '1') hits.push_back(row.second);
+      }
+      return true;
+}
+
+static void coverage_statement_merge(const stmt_snapshot_row&row)
+{
+      if (!*row.hit) {
+	    *row.hit = true;
+	    ++*row.hits;
       }
 }
 

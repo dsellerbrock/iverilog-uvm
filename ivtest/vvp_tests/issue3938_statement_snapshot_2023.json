@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3938_statement_snapshot_2023.v",
+  "iverilog-args": ["-g2023", "-pstatement_coverage=1", "-s", "issue3938_statement_snapshot"],
+  "gold": "issue3938_statement_snapshot"
+}

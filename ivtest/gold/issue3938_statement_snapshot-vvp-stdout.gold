@@ -1,0 +1,4 @@
+WARNING: ./ivltests/issue3938_statement_snapshot.sv:115: $coverage_merge returns SV_COV_ERROR because the coverage snapshot is missing, invalid, or from a different design.
+WARNING: ./ivltests/issue3938_statement_snapshot.sv:122: $coverage_merge returns SV_COV_ERROR because the coverage snapshot is missing, invalid, or from a different design.
+WARNING: ./ivltests/issue3938_statement_snapshot.sv:125: $coverage_save returns SV_COV_ERROR because the coverage snapshot could not be saved.
+PASSED

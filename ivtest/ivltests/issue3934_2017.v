@@ -127,8 +127,8 @@ module issue3934;
     check("RESET preserves collecting state", `HITS(`SV_COV_MODULE, dut.gen_leaves.d2), 5);
     check("definition maximum stays fixed", `MAXIMUM(`SV_COV_MODULE, "stmt_cov_delay"), 10);
     check("final root hits", `HITS(`SV_COV_HIER, $root), 27);
-    check("save unavailable", $coverage_save(`SV_COV_STATEMENT, "snapshot"), `SV_COV_ERROR);
-    check("merge unavailable", $coverage_merge(`SV_COV_STATEMENT, "snapshot"), `SV_COV_ERROR);
+    check("statement snapshot save", $coverage_save(`SV_COV_STATEMENT, "work/issue3934_snapshot.db"), `SV_COV_OK);
+    check("statement snapshot merge", $coverage_merge(`SV_COV_STATEMENT, "work/issue3934_snapshot.db"), `SV_COV_OK);
     $display("PASSED");
     $finish;
   end

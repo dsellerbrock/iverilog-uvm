@@ -435,26 +435,6 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             coverage_runtime_warning(callh, (const char*)name,
                  "returns SV_COV_NOCOV because code coverage is not instrumented");
       } else if (kind == COVERAGE_DATABASE) {
-            if (type == SV_COV_STATEMENT) {
-                  if (strcmp((const char*)name, "$coverage_save") == 0) {
-                        int statement_max = vpip_stmt_coverage(VPIP_STMT_COV_GET_MAX, 1, 0, "$root");
-                        if (statement_max > 0 || statement_max == SV_COV_OVERFLOW) {
-                              result = SV_COV_ERROR;
-                              coverage_runtime_warning(callh, (const char*)name,
-                                   "returns SV_COV_ERROR because no code-coverage database backend is available");
-                        } else {
-                              result = SV_COV_NOCOV;
-                              coverage_runtime_warning(callh, (const char*)name,
-                                   "returns SV_COV_NOCOV because no code coverage is available to save");
-                        }
-                  } else {
-                        result = SV_COV_ERROR;
-                        coverage_runtime_warning(callh, (const char*)name,
-                             "returns SV_COV_ERROR because no code-coverage database backend is available");
-                  }
-                  coverage_put_result(callh, result);
-                  return 0;
-            }
             if (type == SV_COV_FSM_STATE) {
                   if (strcmp((const char*)name, "$coverage_save") == 0
                       && !vpi_control(VPIP_FSM_COVERAGE, VPIP_FSM_CHECK, 1,

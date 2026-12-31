@@ -1,0 +1,3 @@
+WARNING: ./ivltests/issue3938_statement_snapshot.sv:12: $coverage_save returns SV_COV_NOCOV because no code coverage is available to save.
+WARNING: ./ivltests/issue3938_statement_snapshot.sv:14: $coverage_merge returns SV_COV_ERROR because the coverage snapshot is missing, invalid, or from a different design.
+PASSED
