@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **28 of 50 verified**.
+Progress: **29 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -39,6 +39,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 27 | #4669 | de815f669 | Clone null operands in assertion expressions | verified; handled `PENull` in `sva_clone_subst_impl_` so immediate-assertion fail-detail expressions containing `null` remain non-null through cloning and elaboration instead of leaving a null IVL argument that aborted the VVP target in `ivl_expr_net_type`; added paired `-g2017`/`-g2023` legacy and JSON regression `issue4669_assert_chandle_null` covering `assert (h != null) else $display("null")`, `h !== null`, and `process` handles with `!=` and `!==` printing `null`, `chandle-bangnull`, `process-null`, `process-bangnull`, and `PASSED`; baseline aborted with `t-dll-api.cc:779 assertion 'net' failed`; focused new legacy and JSON tests 12/12 pass (including #4668); `ivl_target.h` unchanged; Fast Linux run `53042465976` job `164244971286` green on fix head `de815f669` |
 | 28 | #4071 | aa833c7da | Preserve tagged and soft union net VPI metadata | verified; emitted the soft packed union qualifier in VVP vartype descriptors (`W{`), added `ivl_type_is_soft_union` plus `vpiSoft` metadata for soft and hard unions, and exposed tagged packed union net/variable payload member views with active-discriminant enforcement (inactive reads return X and set an error, inactive writes are rejected, active writes preserve the tag); added paired `-g2017`/`-g2023` legacy VPI and JSON regressions `issue4071_tagged_union_net` and a `-g2023` soft union regression `issue4071_soft_union_net`; baseline VPI probe reported missing `vpiSoft` and zero tagged-union `vpiMember` handles; focused new VPI 3/3 and JSON 7/7 pass including updated `issue4053_packed_tagged_typespec`; nearby VPI 27/27, JSON 41/41, and legacy SV 9/9 pass; `ci/check-def-exports.py` 859 exports match; Fast Linux run `53048953713` job `164266345841` green on fix head `aa833c7da` |
 
+| 29 | #3935 | 42c0944a2 | Preserve statement coverage through case, loop, fork, and timing lowering | verified; preserved statement coverage source points through case/casex/casez/inside/matches, constant conditionals with both dead and live arms in the inventory, zero-trip and do-while/forever/foreach loops, fork/join/join_any/join_none including deferred child entry, wait/wait_order/wait fork, cycle delays and timing controls, and clocked case NBAs sampled between edges, while keeping synthetic loop wrappers and bookkeeping out of the source inventory; updated the unavailable module in `issue3934` from newly supported `repeat` to an intra-assignment timing control so its NOCOV/mixed semantics stay covered without weakening expectations; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue3935_2017` and `issue3935_2023` checking exact denominators, hits, dead arms, zero-trip bodies, empty blocks, deferred fork child entry, timing release, and clocked case NBAs; follow-up commit `b553f0b71` restored folded constant-condition handling for VPI source tests and fixed regressions in `issue4549_vpi_expect`, `issue3974_assertion_inventory`, and `issue4053_packed_tagged_typespec`; focused legacy 8/8, nearby coverage legacy 20/20 and JSON 30/30, and the six previously failing JSON tests 6/6 pass; `ivl_target.h` unchanged; Fast Linux run `53056690281` green on fix head `b553f0b71` |
+
 ## Skipped
 
 None yet.
@@ -73,3 +75,4 @@ Fixes #4667
 Fixes #4668
 Fixes #4669
 Fixes #4071
+Fixes #3935
