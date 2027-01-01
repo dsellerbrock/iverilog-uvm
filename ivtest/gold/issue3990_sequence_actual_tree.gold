@@ -1,0 +1,5 @@
+TREE_HIT 25
+TREE_HIT 35
+REP_HIT 35
+PASSED
+ivltests/issue3990_sequence_actual_tree.sv:66: $finish called at 70 (1s)

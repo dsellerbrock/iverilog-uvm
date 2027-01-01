@@ -20375,6 +20375,10 @@ static const LexicalScope* sva_sequence_decl_scope_(
       const sva_scoped_name_t&key, const Module*module);
 static bool sva_splice_delay_(const struct vlltype&loc,
 			     sva_seq_step_t&step, sva_seq_step_t&first);
+static void sva_tree_delete_(sva_stree_t*t, bool with_exprs);
+static sva_stree_t* sva_tree_from_actual_chain_(const struct vlltype&loc,
+						perm_string nm,
+						std::vector<sva_seq_step_t>*chain);
 
 /* Clone the body and its leading clock with one binding of the formals.
    On success the caller owns both the returned steps and clock. */
@@ -20386,7 +20390,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		     const sva_clone_scope_t*decl_context = nullptr,
 		     const sva_clone_scope_t*call_context = nullptr,
 		     const std::vector<perm_string>*caller_locals = nullptr,
-		     sva_property_t**mc_out = nullptr)
+		     sva_property_t**mc_out = nullptr,
+		     sva_stree_t**tree_out = nullptr)
 {
       clock = nullptr;
 	  sva_clone_scope_t empty_context;
@@ -20771,6 +20776,13 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 	       body at the use. The clone above already resolved the actual's
 	       operands in the caller's scope. */
 	    if (PESvaActual*whole = dynamic_cast<PESvaActual*>(st.expr)) {
+		  if (whole->syntax() == PESvaActual::SEQUENCE
+		      && whole->payload() && whole->payload()->tree) {
+			/* Tree-valued sequence actuals are composed after the
+			   whole body has been cloned and substituted. */
+			out->push_back(st);
+			continue;
+		  }
 		  if (whole->syntax() != PESvaActual::SEQUENCE
 		      || !whole->payload() || !whole->payload()->seq
 		      || whole->payload()->tree) {
@@ -21044,7 +21056,15 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  }
 	}
       }
-      if (decl.clk_evt) {
+		  if (tree_out && out) {
+		    sva_stree_t*tree = sva_tree_from_actual_chain_(loc, nm, out);
+		    if (tree) {
+			  *tree_out = tree;
+			  delete out;
+			  out = new std::vector<sva_seq_step_t>;
+		    }
+		  }
+	  if (decl.clk_evt) {
 	    clock = sva_clone_event_control_(decl.clk_evt, loc, &subst, &event_subst);
 	    if (!clock) {
 		  cerr << loc << ": sorry: cannot instantiate the leading clock of "
@@ -21053,8 +21073,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		  pform_sva_destroy_sequence(out);
 		  out = nullptr;
 	    }
-      }
-      for (PExpr*expr : owned_subst) delete expr;
+	  }
+	  for (PExpr*expr : owned_subst) delete expr;
       return out;
 }
 
@@ -28261,7 +28281,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				  const LexicalScope**endpoint_clock_scope = nullptr,
 				  const std::map<const PGenerate*, name_component_t>*
 					generate_components = nullptr,
-				  sva_property_t**mc_out = nullptr)
+				  sva_property_t**mc_out = nullptr,
+				  sva_stree_t**tree_out = nullptr)
 {
       const bool endpoint = endpoint_clock_scope != nullptr;
       if (!module && !pform_cur_module.empty())
@@ -28519,6 +28540,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			      if (!enter(pit->first)) { --splice_depth; return; }
 			      std::vector<sva_seq_step_t>*inst = nullptr;
 			      PEventStatement*clock = nullptr;
+			      sva_stree_t*inst_tree = nullptr;
+			      sva_stree_t**inst_tree_out = tree_out ? &inst_tree : nullptr;
 			      sva_clone_scope_t declaration_context;
 			      std::set<perm_string>local_names;
 			      local_names.insert(pit->second.local_names.begin(),
@@ -28566,7 +28589,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
 					  &declaration_context, &call_context,
-					  caller_locals, mc_out);
+					  caller_locals, mc_out, inst_tree_out);
 			      } else if (endpoint || temporal_call) {
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
@@ -28579,7 +28602,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
 					  &declaration_context, &call_context, caller_locals,
-					  mc_out);
+					  mc_out, inst_tree_out);
 			      } else {
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
@@ -28592,8 +28615,55 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
 					  &declaration_context, &call_context, caller_locals,
-					  mc_out);
+					  mc_out, inst_tree_out);
 			      }
+			  if (inst_tree) {
+				    bool sole = i == 0 && steps.size() == 1
+					  && steps[0].delay_lo == 0
+					  && steps[0].delay_hi == 0
+					  && !steps[0].delay_lo_expr
+					  && !steps[0].delay_hi_expr
+					  && !steps[0].rep_lo_expr
+					  && !steps[0].rep_hi_expr
+					  && steps[0].rep_kind == 0
+					  && steps[0].rep_tail == 0
+					  && !steps[0].fm && steps[0].items.empty();
+				    if (sole && tree_out) {
+					  if (clock) {
+						sva_destroy_sequence_clock_(clock);
+						clock = nullptr;
+					  }
+					  *tree_out = inst_tree;
+					  delete steps[i].expr;
+					  steps.erase(steps.begin() + i);
+					  if (inst) {
+						for (sva_seq_step_t&left : *inst) {
+							  delete left.expr;
+							  sva_destroy_match_items_(left.items);
+							  delete left.delay_lo_expr;
+							  delete left.delay_hi_expr;
+							  delete left.rep_lo_expr;
+							  delete left.rep_hi_expr;
+						}
+						delete inst;
+					  }
+					  active.erase(pit->first);
+					  break;
+				    }
+				    sva_tree_delete_(inst_tree, true);
+				    if (clock) sva_destroy_sequence_clock_(clock);
+				    if (inst) {
+					  pform_sva_destroy_sequence(inst);
+					  inst = nullptr;
+				    }
+				    cerr << loc << ": sorry: cannot compose tree-valued sequence `"
+					 << nm << "' in this chain shape yet "
+					 << "(IEEE 1800-2017/2023 16.8.1)." << endl;
+				    error_count += 1;
+				    if (clock_error) *clock_error = true;
+				    active.erase(pit->first);
+				    break;
+			  }
 			  if (inst) {
 				    if (clock) {
 					  const LexicalScope*clock_scope =
@@ -28987,9 +29057,10 @@ static void sva_splice_property_sequences_(
 	const struct vlltype&loc, std::vector<sva_seq_step_t>&steps,
 	const sva_property_t*prop,
 	const PGenerate*scope = pform_cur_generate,
-	PEventStatement**whole_clock = nullptr,
-	bool*clock_error = nullptr,
-	sva_property_t**mc_out = nullptr)
+	PEventStatement** whole_clock = nullptr,
+	bool* clock_error = nullptr,
+	sva_property_t**mc_out = nullptr,
+	sva_stree_t**tree_out = nullptr)
 {
       std::vector<perm_string> locals;
       if (prop) {
@@ -29002,7 +29073,7 @@ static void sva_splice_property_sequences_(
 				    prop ? &locals : nullptr,
 				    prop ? sva_property_sequence_clock_(prop, &steps) : nullptr,
 				    whole_clock, clock_error, lexical_scope, nullptr,
-				    nullptr, mc_out);
+				    nullptr, mc_out, tree_out);
 }
 
 /* M9-2: consecutive repetition (IEEE 1800-2017 16.9.2). e[*N]
@@ -34069,6 +34140,195 @@ sva_property_t* pform_sva_tree_concat_spec(const struct vlltype&loc,
       p->tree_sorry = tree_sorry;
       p->op_type = 0;
       return p;
+}
+
+static sva_stree_t* sva_tree_from_actual_chain_(const struct vlltype&loc,
+						perm_string nm,
+						std::vector<sva_seq_step_t>*chain)
+{
+      bool has_tree_actual = false;
+      for (const sva_seq_step_t&step : *chain) {
+	    const auto*actual = dynamic_cast<const PESvaActual*>(step.expr);
+	    if (actual && actual->syntax() == PESvaActual::SEQUENCE
+		&& actual->payload() && actual->payload()->tree) {
+		  has_tree_actual = true;
+		  break;
+	    }
+      }
+      if (!has_tree_actual) return nullptr;
+
+      auto destroy_steps = [](std::vector<sva_seq_step_t>&steps) {
+	    for (sva_seq_step_t&step : steps) {
+		  delete step.expr;
+		  sva_destroy_match_items_(step.items);
+		  delete step.delay_lo_expr;
+		  delete step.delay_hi_expr;
+		  delete step.rep_lo_expr;
+		  delete step.rep_hi_expr;
+	    }
+	    steps.clear();
+      };
+      auto make_tree_prop = [](sva_stree_t*tree) {
+	    sva_property_t*prop = new sva_property_t;
+	    prop->tree = tree;
+	    prop->op_type = 0;
+	    return prop;
+      };
+      auto compose = [&](sva_stree_t*left, long delay,
+			 sva_stree_t*right) -> sva_stree_t* {
+	    sva_property_t*prefix = make_tree_prop(left);
+	    sva_property_t*suffix = make_tree_prop(right);
+	    PENumber*count = new PENumber(new verinum((long)delay));
+	    FILE_NAME(count, loc);
+	    sva_property_t*result = pform_sva_tree_concat_spec(loc, prefix,
+							 count, suffix);
+	    if (!result) return nullptr;
+	    sva_stree_t*tree = result->tree;
+	    result->tree = nullptr;
+	    delete result;
+	    return tree;
+      };
+      auto fail = [&](const char*what) -> sva_stree_t* {
+	    cerr << loc << ": sorry: sequence `" << nm << "' " << what
+		 << " (IEEE 1800-2017/2023 16.8.1)." << endl;
+	    error_count += 1;
+	    return nullptr;
+      };
+
+      std::vector<sva_seq_step_t> pending;
+      sva_stree_t*acc = nullptr;
+      for (sva_seq_step_t&step : *chain) {
+	    auto*whole = dynamic_cast<PESvaActual*>(step.expr);
+	    bool tree_actual = whole && whole->syntax() == PESvaActual::SEQUENCE
+		  && whole->payload() && whole->payload()->tree;
+	    if (!tree_actual) {
+		  pending.push_back(step);
+		  step.expr = nullptr;
+		  step.items.clear();
+		  step.delay_lo_expr = nullptr;
+		  step.delay_hi_expr = nullptr;
+		  step.rep_lo_expr = nullptr;
+		  step.rep_hi_expr = nullptr;
+		  continue;
+	    }
+	    const sva_property_t*payload = whole->payload();
+	    if (payload->clk_evt || payload->seq_clk_evt || payload->mc_prefix
+		|| (payload->mc_more && !payload->mc_more->empty())
+		|| step.delay_lo_expr || step.delay_hi_expr
+		|| step.rep_kind || step.rep_tail || step.fm || !step.items.empty()
+		|| step.delay_lo < 0 || step.delay_lo != step.delay_hi
+		|| step.grouped_repeat) {
+		  delete whole;
+		  step.expr = nullptr;
+		  sva_destroy_match_items_(step.items);
+		  delete step.delay_lo_expr;
+		  delete step.delay_hi_expr;
+		  delete step.rep_lo_expr;
+		  delete step.rep_hi_expr;
+		  destroy_steps(pending);
+		  sva_tree_delete_(acc, true);
+		  return fail("cannot compose this tree-valued temporal actual "
+			      "with a clock, delay, repetition or match item yet");
+	    }
+	    long boundary = step.delay_lo;
+	    sva_stree_t*fragment = sva_tree_clone_(loc, payload->tree);
+	    delete whole;
+	    step.expr = nullptr;
+	    if (!fragment) {
+		  destroy_steps(pending);
+		  sva_tree_delete_(acc, true);
+		  return fail("cannot copy its tree-valued temporal actual");
+	    }
+	    if (pending.empty()) {
+		  if (!acc) {
+		    if (boundary != 0) {
+			  sva_tree_delete_(fragment, true);
+			  return fail("has a leading delay on its tree-valued "
+				      "temporal actual");
+		    }
+		    acc = fragment;
+		  } else {
+		    acc = compose(acc, boundary, fragment);
+		    if (!acc) {
+			  sva_tree_delete_(fragment, true);
+			  destroy_steps(pending);
+			  return fail("cannot concatenate its tree-valued "
+				      "temporal actual");
+		    }
+		  }
+		  continue;
+	    }
+	    if (acc) {
+		  long gap = pending.front().delay_lo;
+		  if (pending.front().delay_lo_expr || pending.front().delay_hi_expr
+		      || pending.front().delay_lo < 0
+		      || pending.front().delay_lo != pending.front().delay_hi) {
+		    sva_tree_delete_(fragment, true);
+		    destroy_steps(pending);
+		    sva_tree_delete_(acc, true);
+		    return fail("cannot compose its tree-valued temporal actual "
+				"with a variable continuation delay");
+		  }
+		  pending.front().delay_lo = 0;
+		  pending.front().delay_hi = 0;
+		  std::vector<sva_seq_step_t>*suffix =
+			new std::vector<sva_seq_step_t>(std::move(pending));
+		  pending.clear();
+		  sva_stree_t*suffix_tree = new sva_stree_t;
+		  suffix_tree->chain = suffix;
+		  acc = compose(acc, gap, suffix_tree);
+		  if (!acc) {
+		    sva_tree_delete_(fragment, true);
+		    return fail("cannot combine its sequence body around "
+				"the tree-valued temporal actual");
+		  }
+		  acc = compose(acc, boundary, fragment);
+		  if (!acc) {
+		    sva_tree_delete_(fragment, true);
+		    return fail("cannot combine its sequence body around "
+				"the tree-valued temporal actual");
+		  }
+		  continue;
+	    }
+	    std::vector<sva_seq_step_t>*prefix =
+		  new std::vector<sva_seq_step_t>(std::move(pending));
+	    pending.clear();
+	    sva_stree_t*prefix_tree = new sva_stree_t;
+	    prefix_tree->chain = prefix;
+	    acc = compose(prefix_tree, boundary, fragment);
+	    if (!acc) {
+		  sva_tree_delete_(fragment, true);
+		  return fail("cannot combine its sequence body around "
+			      "the tree-valued temporal actual");
+	    }
+      }
+      if (!pending.empty()) {
+	    if (!acc) {
+		  destroy_steps(pending);
+		  return fail("has an invalid tree-valued temporal actual");
+	    }
+	    long gap = pending.front().delay_lo;
+	    if (pending.front().delay_lo_expr || pending.front().delay_hi_expr
+		|| pending.front().delay_lo < 0
+		|| pending.front().delay_lo != pending.front().delay_hi) {
+		  destroy_steps(pending);
+		  sva_tree_delete_(acc, true);
+		  return fail("cannot compose its tree-valued temporal actual "
+			      "with a variable continuation delay");
+	    }
+	    pending.front().delay_lo = 0;
+	    pending.front().delay_hi = 0;
+	    sva_stree_t*suffix_tree = new sva_stree_t;
+	    suffix_tree->chain = new std::vector<sva_seq_step_t>(
+						 std::move(pending));
+	    pending.clear();
+	    sva_stree_t*combined = compose(acc, gap, suffix_tree);
+	    if (!combined) return fail("cannot compose its tree-valued "
+					   "temporal actual with its continuation");
+	    acc = combined;
+      }
+      destroy_steps(pending);
+      return acc;
 }
 
 sva_property_t* pform_sva_tree_concat_delay(const struct vlltype&loc,
@@ -54411,7 +54671,8 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 	    unsigned errors_before_splice = error_count;
 	    PEventStatement*sequence_clock = nullptr;
 	    sva_splice_property_sequences_(loc, *prop->seq, prop,
-					   pform_cur_generate, &sequence_clock);
+					   pform_cur_generate, &sequence_clock,
+					   nullptr, nullptr, &prop->tree);
 	    if (error_count != errors_before_splice) {
 		  if (sva_sub_request_) sva_sub_request_->error = true;
 		  sva_destroy_sequence_clock_(sequence_clock);
