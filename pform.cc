@@ -28281,8 +28281,9 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				  const LexicalScope**endpoint_clock_scope = nullptr,
 				  const std::map<const PGenerate*, name_component_t>*
 					generate_components = nullptr,
-				  sva_property_t**mc_out = nullptr,
-				  sva_stree_t**tree_out = nullptr)
+				  sva_property_t** mc_out = nullptr,
+				  sva_stree_t** tree_out = nullptr,
+				  std::vector<perm_string>* declared_out = nullptr)
 {
       const bool endpoint = endpoint_clock_scope != nullptr;
       if (!module && !pform_cur_module.empty())
@@ -28317,6 +28318,12 @@ static void sva_splice_sequences_(const struct vlltype&loc,
             return false;
       };
       unsigned entry_errors = error_count;
+      auto record_declared_local = [&](perm_string name) {
+	    if (!declared_out || name.nil()) return;
+	    if (std::find(declared_out->begin(), declared_out->end(), name)
+		== declared_out->end())
+	      declared_out->push_back(name);
+      };
       static int splice_depth = 0;
       if (++splice_depth > 64) {
 	    cerr << loc << ": error: SVA sequence instantiation nested too "
@@ -28358,6 +28365,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			body->clk_evt = nullptr;
 		  }
 		  auto*chain = body->seq;
+		  for (perm_string local : body->local_names)
+			record_declared_local(local);
 		  body->seq = nullptr;
 		  sva_destroy_sequence_clock_(body->clk_evt);
 		  body->clk_evt = nullptr;
@@ -28369,7 +28378,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 		  sva_splice_sequences_(loc, *chain, scope, module, nullptr, false,
 					caller_locals, local_clock,
 					leading && !local_clock ? whole_clock : nullptr,
-					clock_error);
+					clock_error, lexical_scope, nullptr, nullptr,
+					nullptr, nullptr, declared_out);
 		  if (whole_clock && *whole_clock) local_clock = *whole_clock;
 		  delete step.expr;
 		  steps.erase(steps.begin() + i);
@@ -28617,6 +28627,9 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 					  &declaration_context, &call_context, caller_locals,
 					  mc_out, inst_tree_out);
 			      }
+			      if (inst || inst_tree)
+				for (perm_string local : pit->second.local_names)
+				      record_declared_local(local);
 			  if (inst_tree) {
 				    bool sole = i == 0 && steps.size() == 1
 					  && steps[0].delay_lo == 0
@@ -28715,7 +28728,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 							decl_module, decl_prefix, true,
 							caller_locals, local_clock, inner_clock,
 							clock_error, local_clock_scope,
-							endpoint_clock_scope, decl_components);
+							endpoint_clock_scope, decl_components,
+							nullptr, nullptr, declared_out);
 				    else
 					  sva_splice_sequences_(loc, *inst,
 							endpoint || temporal_call
@@ -28724,7 +28738,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 							expr_retained_scope,
 							caller_locals, local_clock, inner_clock,
 							clock_error, local_clock_scope,
-							endpoint_clock_scope);
+							endpoint_clock_scope, nullptr,
+							nullptr, nullptr, declared_out);
 				    active.erase(pit->first);
 				    delete steps[i].expr;
 				    steps.erase(steps.begin() + i);
@@ -28884,9 +28899,12 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 	    std::set<perm_string>local_names;
 	    std::map<sva_scoped_name_t, std::vector<perm_string> >::const_iterator
 		  declared_names = sva_module_sequence_locals.find(seq_key);
-	    if (declared_names != sva_module_sequence_locals.end())
-		  local_names.insert(declared_names->second.begin(),
-				     declared_names->second.end());
+	    if (declared_names != sva_module_sequence_locals.end()) {
+	      local_names.insert(declared_names->second.begin(),
+				 declared_names->second.end());
+	      for (perm_string local : declared_names->second)
+		record_declared_local(local);
+	    }
 	    for (const sva_seq_step_t&step : *seq_body)
 		  for (const sva_match_item_t&item : step.items)
 			if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
@@ -29025,7 +29043,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 	    sva_splice_sequences_(loc, body, seq_key.gen,
 			  decl_module, decl_prefix, retained_declaration,
 			  &nested_locals, local_clock, inner_clock, clock_error,
-			  local_clock_scope, endpoint_clock_scope, decl_components);
+			  local_clock_scope, endpoint_clock_scope, decl_components,
+			  nullptr, nullptr, declared_out);
             active.erase(seq_key);
 	    delete steps[i].expr;
 	    steps.erase(steps.begin() + i);
@@ -29052,28 +29071,41 @@ static const PEventStatement* sva_property_sequence_clock_(
       return nullptr;
 }
 
+static std::vector<perm_string> sva_property_local_bindings_(
+	const sva_property_t*prop)
+{
+      std::vector<perm_string> locals;
+      if (!prop) return locals;
+      locals = prop->local_names;
+      for (perm_string local : prop->local_input_actual_names)
+	    if (std::find(locals.begin(), locals.end(), local) == locals.end())
+	      locals.push_back(local);
+      return locals;
+}
+
 /* Carry visible locals and the chain's clock into named sequence expansion. */
 static void sva_splice_property_sequences_(
 	const struct vlltype&loc, std::vector<sva_seq_step_t>&steps,
-	const sva_property_t*prop,
+	sva_property_t*prop,
 	const PGenerate*scope = pform_cur_generate,
 	PEventStatement** whole_clock = nullptr,
 	bool* clock_error = nullptr,
 	sva_property_t**mc_out = nullptr,
 	sva_stree_t**tree_out = nullptr)
 {
-      std::vector<perm_string> locals;
-      if (prop) {
-	    locals = prop->local_names;
-	    for (perm_string local : prop->local_input_actual_names)
-		  if (std::find(locals.begin(), locals.end(), local) == locals.end())
-			locals.push_back(local);
-      }
+      std::vector<perm_string> locals = sva_property_local_bindings_(prop);
+      std::vector<perm_string> discovered;
       sva_splice_sequences_(loc, steps, scope, nullptr, nullptr, false,
 				    prop ? &locals : nullptr,
 				    prop ? sva_property_sequence_clock_(prop, &steps) : nullptr,
 				    whole_clock, clock_error, lexical_scope, nullptr,
-				    nullptr, mc_out, tree_out);
+				    nullptr, mc_out, tree_out,
+				    prop ? &discovered : nullptr);
+      if (prop)
+	for (perm_string local : discovered)
+	  if (std::find(prop->local_names.begin(), prop->local_names.end(), local)
+	      == prop->local_names.end())
+	    prop->local_names.push_back(local);
 }
 
 /* M9-2: consecutive repetition (IEEE 1800-2017 16.9.2). e[*N]
@@ -35926,7 +35958,8 @@ static int sva_lower_or_local_continuation_(
 	    }
 	    branch->insert(branch->end(), suffix->begin(), suffix->end());
 	    delete suffix;
-	    int result = sva_lower_local_vars_(loc, *branch, prop->local_input_actual_names);
+	    int result = sva_lower_local_vars_(loc, *branch,
+					       sva_property_local_bindings_(prop));
 	    if (result != 0) {
 		  sva_tree_delete_(rewritten, true);
 		  return result;
@@ -39017,11 +39050,28 @@ static int sva_lower_local_vars_(const struct vlltype&loc,
 		  locals[item.lv_name] = 0;
 	    }
       for (perm_string local : initial_locals) locals[local] = 0;
-      if (!has_lv) return 0;
+      if (!has_lv && locals.empty()) return 0;
+
+      sva_lv_set_t local_set;
+      for (std::map<perm_string,unsigned>::const_iterator it = locals.begin()
+	   ; it != locals.end() ; ++it)
+	local_set.insert(it->first);
 
 	/* IEEE 1800-2017/2023 16.10: match items execute in source order. */
       std::map<perm_string,unsigned>assigned;
-      for (size_t k = 0 ; k < steps.size() ; k += 1)
+      for (size_t k = 0 ; k < steps.size() ; k += 1) {
+	    if (steps[k].expr && !local_set.empty()) {
+		sva_lv_set_t reads, passed;
+		sva_lv_reads_(steps[k].expr, local_set, reads, passed);
+		for (perm_string name : reads) {
+			if (assigned.count(name)) continue;
+			cerr << loc << ": error: assertion local variable `"
+			     << name << "' is read before it is assigned."
+			     << endl;
+			error_count += 1;
+			return 1;
+		}
+	    }
 	    for (size_t m = 0 ; m < steps[k].items.size() ; m += 1) {
 		  const sva_match_item_t&item = steps[k].items[m];
 		  if (item.kind != sva_match_item_t::LOCAL_ASSIGNMENT
@@ -39042,6 +39092,8 @@ static int sva_lower_local_vars_(const struct vlltype&loc,
 		  }
 		  assigned[item.lv_name] = 1;
 	    }
+      }
+      if (!has_lv) return 0;
 
 	/* A value a procedural assertion saved (16.14.6.1) is per attempt
 	   and differs between attempts that start in the same tick, so it
@@ -40020,7 +40072,7 @@ static bool sva_lower_endpoint_methods_(const struct vlltype&loc,
    (the tree dispatch used to bypass the lowering entirely). */
 static bool sva_lower_endpoint_methods_tree_(const struct vlltype&loc,
 					     sva_stree_t*t,
-					     const sva_property_t*prop,
+					     sva_property_t*prop,
 					     const PEventStatement*clock)
 {
       if (!t) return true;
@@ -55947,11 +55999,12 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       }
       bool slot_lv = impl_lv;
       if (!impl_lv) {
-	    int lv_s = sva_lower_local_vars_(loc, *prop->seq,
-					      prop->local_input_actual_names);
+	    std::vector<perm_string> local_bindings =
+		  sva_property_local_bindings_(prop);
+	    int lv_s = sva_lower_local_vars_(loc, *prop->seq, local_bindings);
 	    int lv_a = prop->antecedent
 		       ? sva_lower_local_vars_(loc, *prop->antecedent,
-					       prop->local_input_actual_names) : 0;
+					       local_bindings) : 0;
 	    if (lv_s == 1 || lv_a == 1) {
 		  delete fail_stmt;
 		  delete pass_stmt;
