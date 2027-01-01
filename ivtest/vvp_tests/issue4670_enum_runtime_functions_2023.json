@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4670_enum_runtime_functions_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "issue4670_enum_runtime_functions"
+  ],
+  "output-contains": [
+    "ok",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error",
+    "FATAL"
+  ]
+}

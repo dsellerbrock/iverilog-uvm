@@ -212,6 +212,7 @@ unsigned is_numeric_obj(vpiHandle obj)
       case vpiRealVar:
       case vpiReg:
       case vpiTimeVar:
+      case vpiEnumVar:
 	rtn = 1;
 	break;
     }
