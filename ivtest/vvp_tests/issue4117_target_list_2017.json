@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4117_target_list.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4117/lib.map",
+    "-livltests/issue4117/a.v",
+    "-livltests/issue4117/b.v"
+  ],
+  "gold": "issue4117_target_list"
+}

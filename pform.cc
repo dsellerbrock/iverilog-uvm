@@ -6082,6 +6082,23 @@ static bind_instance_filter_t* bind_make_filter_(
       return filter;
 }
 
+static bind_instance_filter_t* bind_make_configured_filter_(
+		const LineInfo&li, const pform_name_t&path, Module*origin,
+		PGenerate*origin_generate)
+{
+      bind_instance_filter_t::mode_t mode = bind_instance_filter_t::ABSOLUTE;
+      PGenerate*relative_base_generate = 0;
+      if (!path.empty() && path.front().name != "$root" && origin
+	  && bind_find_relative_base_(origin, origin_generate,
+				      path.front().name,
+				      relative_base_generate))
+	    mode = bind_instance_filter_t::RELATIVE;
+      else
+	    relative_base_generate = 0;
+      return bind_make_filter_(li, path, mode, origin, origin_generate,
+			       relative_base_generate);
+}
+
 static vector<PGModule*> bind_apply_one(
 		Module*scope, pending_bind_t&bind,
 		const std::vector<bind_instance_filter_t*>&inst_filter,
@@ -6200,11 +6217,22 @@ struct deferred_bind_t {
       PGenerate*origin_generate;
       vector<bind_application_t>applications;
       vector<bind_instance_filter_t*>filters;
+      set<const NetScope*>owner_subset;
       set<const NetScope*>processed_owners;
       bool definition_registered;
       bool definition_duplicate_reported;
 };
 static vector<deferred_bind_t> deferred_binds;
+
+struct configured_bind_t {
+      pending_bind_t*source;
+      vector<bind_instance_filter_t*>filters;
+      Module*target_module;
+      bool target_scope_list;
+      bool target_scope_designwide;
+      bool resolved;
+};
+static vector<configured_bind_t> configured_binds;
 
 static void bind_discard_filters_(vector<bind_instance_filter_t*>&filters)
 {
@@ -6368,6 +6396,21 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 		  ivl_assert(bind->li, bind->inst_paths
 			     && bind->inst_paths->size() == 1);
 		  const pform_name_t&path = bind->inst_paths->front();
+		  if (config_active() && bind->origin) {
+			configured_bind_t rec;
+			rec.source = bind;
+			rec.target_module = 0;
+			rec.target_scope_list = false;
+			rec.target_scope_designwide = false;
+			rec.resolved = false;
+			rec.filters.push_back(bind_make_configured_filter_(
+			      bind->li, path, bind->origin,
+			      bind->origin_generate));
+			configured_binds.push_back(rec);
+			if (pform_modules.find(bind->type) != pform_modules.end())
+			      bind->uses_module_type = true;
+			continue;
+		  }
 		  bind_instance_filter_t::mode_t mode;
 		  PGenerate*relative_base_generate = 0;
 		  bind_resolve_instance_path_types_(
@@ -6405,6 +6448,32 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			      bind->origin_generate, relative_base_generate));
 		  }
 
+		  if (target_mods.empty() && config_active() && bind->origin) {
+			configured_bind_t rec;
+			rec.source = bind;
+			rec.target_module = 0;
+			rec.target_scope_list = bind->inst_paths != 0;
+			rec.target_scope_designwide = bind->inst_paths == 0;
+			rec.resolved = false;
+			if (bind->inst_paths) {
+			      for (list<pform_name_t>::const_iterator pp
+					   = bind->inst_paths->begin()
+				     ; pp != bind->inst_paths->end() ; ++pp)
+				    rec.filters.push_back(bind_make_configured_filter_(
+					  bind->li, *pp, bind->origin,
+					  bind->origin_generate));
+			} else {
+			      pform_name_t empty_path;
+			      rec.filters.push_back(bind_make_filter_(
+					bind->li, empty_path,
+					bind_instance_filter_t::DEFINITION,
+					bind->origin, bind->origin_generate, 0));
+			}
+			configured_binds.push_back(rec);
+			if (pform_modules.find(bind->type) != pform_modules.end())
+			      bind->uses_module_type = true;
+			continue;
+		  }
 		  if (target_mods.empty()) {
 			Module*match = bind_resolve_target_module_(bind->target);
 			if (match) {
@@ -6693,6 +6762,295 @@ static bool bind_is_origin_scope_(const NetScope*scope,
 					   filter->origin_generate);
 }
 
+static bool bind_configured_component_match_(const NetScope*scope,
+					     const name_component_t&expected)
+{
+      hname_t actual = scope->fullname();
+      if (actual.peek_name() != expected.name)
+	    return false;
+      if (expected.index.size() != actual.has_numbers())
+	    return false;
+      if (expected.index.empty())
+	    return true;
+
+      vector<int> indices;
+      for (const index_component_t&select : expected.index) {
+	    if (select.sel != index_component_t::SEL_BIT)
+		  return false;
+	    const PENumber*num = dynamic_cast<const PENumber*>(select.msb);
+	    if (!num)
+		  return false;
+	    int index;
+	    if (!verinum_to_scope_index(num->value(), index))
+		  return false;
+	    indices.push_back(index);
+      }
+      return indices == actual.peek_numbers();
+}
+
+static const NetScope* bind_relative_base_scope_(
+		const NetScope*owner, const bind_instance_filter_t*filter);
+
+static bool bind_configured_filter_match_(
+		const vector<const NetScope*>&chain,
+		const bind_instance_filter_t*filter,
+		const NetScope*owner)
+{
+      if (filter->mode == bind_instance_filter_t::DEFINITION)
+	    return true;
+      if (filter->mode == bind_instance_filter_t::ABSOLUTE) {
+	    if (!owner || chain.size() != filter->path.size())
+		  return false;
+	    size_t idx = 0;
+	    for (pform_name_t::const_iterator cur = filter->path.begin()
+			 ; cur != filter->path.end() ; ++cur, ++idx) {
+		  if (!bind_configured_component_match_(chain[idx], *cur))
+			return false;
+	    }
+	    return true;
+      }
+      if (filter->mode != bind_instance_filter_t::RELATIVE)
+	    return false;
+
+      const NetScope*base = bind_relative_base_scope_(owner, filter);
+      if (!base)
+	    return false;
+      size_t start = chain.size();
+      for (size_t idx = chain.size() ; idx > 0 ; idx -= 1) {
+	    if (chain[idx - 1] == base) {
+		  start = idx;
+		  break;
+	    }
+      }
+      if (start == chain.size() || chain.size() - start != filter->path.size())
+	    return false;
+      size_t idx = 0;
+      for (pform_name_t::const_iterator cur = filter->path.begin()
+		   ; cur != filter->path.end() ; ++cur, ++idx) {
+	    if (!bind_configured_component_match_(chain[start + idx], *cur))
+		  return false;
+      }
+      return true;
+}
+
+static Module* bind_configured_resolve_target_(const configured_bind_t&rec,
+						const NetScope*owner)
+{
+      Module*mod = 0;
+      if (config_resolve_bind_target(owner, rec.source->target, mod))
+	    return mod;
+      return bind_resolve_target_module_(rec.source->target);
+}
+
+static void bind_resolve_configured_binds_(Design*des,
+					   const vector<NetScope*>&scopes,
+					   bool&changed)
+{
+      for (size_t ci = 0 ; ci < configured_binds.size() ; ++ci) {
+	    configured_bind_t&rec = configured_binds[ci];
+	    if (rec.resolved)
+		  continue;
+
+	    vector<NetScope*>owners;
+	    for (vector<NetScope*>::const_iterator scope = scopes.begin()
+		       ; scope != scopes.end() ; ++scope) {
+		  if (bind_is_origin_scope_(*scope, rec.source->origin,
+					   rec.source->origin_generate))
+			owners.push_back(*scope);
+	    }
+	    if (owners.empty())
+		  continue;
+
+	    rec.resolved = true;
+	    if (rec.target_scope_designwide || rec.target_scope_list) {
+		  map<Module*,vector<NetScope*> > groups;
+		  vector<Module*>group_order;
+		  set<const bind_instance_filter_t*>mismatch_reported;
+		  bool bad = false;
+		  bool target_missing = false;
+		  bool target_kind_reported = false;
+		  for (vector<NetScope*>::iterator owner = owners.begin()
+			 ; owner != owners.end() ; ++owner) {
+		    Module*tmod = bind_configured_resolve_target_(rec, *owner);
+		    if (!tmod) {
+			  if (!target_missing) {
+				cerr << rec.source->li.get_fileline()
+				     << ": error: bind target module/interface '"
+				     << rec.source->target
+				     << "' is not defined in this compilation."
+				     << endl;
+				des->errors += 1;
+				target_missing = true;
+			  }
+			  bad = true;
+			  continue;
+		    }
+		    if (tmod->is_checker || tmod->program_block) {
+			  if (!target_kind_reported) {
+				cerr << rec.source->li.get_fileline()
+				     << ": error: bind target '" << tmod->mod_name()
+				     << "' is a "
+				     << (tmod->is_checker ? "checker"
+						 : "program block")
+				     << "; a bind target scope shall be a module or interface."
+				     << endl;
+				des->errors += 1;
+				target_kind_reported = true;
+			  }
+			  bad = true;
+			  continue;
+		    }
+
+		    bool owner_bad = false;
+		    if (rec.target_scope_list) {
+		      for (vector<bind_instance_filter_t*>::iterator filter
+			     = rec.filters.begin() ; filter != rec.filters.end()
+			     ; ++filter) {
+			for (vector<NetScope*>::const_iterator scope
+			       = scopes.begin() ; scope != scopes.end() ; ++scope) {
+			  if ((*scope)->type() != NetScope::MODULE)
+				continue;
+			  vector<const NetScope*>chain;
+			  for (const NetScope*at = *scope ; at ; at = at->parent())
+				chain.push_back(at);
+			  reverse(chain.begin(), chain.end());
+			  if (!bind_configured_filter_match_(chain, *filter,
+						       *owner))
+				continue;
+			  Module*def = const_cast<Module*>(
+				(*scope)->module_definition());
+			  if (def != tmod) {
+				if (mismatch_reported.insert(*filter).second) {
+				      cerr << rec.source->li.get_fileline()
+					   << ": error: bind instance list entry '"
+					   << (*filter)->path
+					   << "' is an instance of module '"
+					   << (def ? def->mod_name() : "")
+					   << "', not of the bind target '"
+					   << rec.source->target << "'." << endl;
+				      des->errors += 1;
+				}
+				owner_bad = true;
+				bad = true;
+			      }
+			}
+		      }
+		    }
+		    if (owner_bad)
+		      continue;
+		    if (groups.find(tmod) == groups.end())
+		      group_order.push_back(tmod);
+		    groups[tmod].push_back(*owner);
+		  }
+		  if (bad) {
+		    bind_discard_filters_(rec.filters);
+		    continue;
+		  }
+
+		  bind_instance_filters.insert(bind_instance_filters.end(),
+					       rec.filters.begin(),
+					       rec.filters.end());
+		  for (vector<Module*>::iterator mod = group_order.begin()
+			     ; mod != group_order.end() ; ++mod) {
+		    vector<NetScope*>&group_owners = groups[*mod];
+		    if (rec.target_scope_designwide
+			&& group_owners.size() > 1) {
+			  cerr << rec.source->li.get_fileline() << ": error: a "
+			       << "designwide bind directive is elaborated "
+			       << group_owners.size() << " times because its "
+			       << "containing scope has multiple instances; the "
+			       << "bound instance name would be introduced more "
+			       << "than once." << endl;
+			  des->errors += 1;
+			  continue;
+		    }
+		    deferred_bind_t deferred;
+		    deferred.li = rec.source->li;
+		    deferred.origin = rec.source->origin;
+		    deferred.origin_generate = rec.source->origin_generate;
+		    deferred.filters = rec.filters;
+		    for (vector<NetScope*>::iterator owner
+			   = group_owners.begin()
+			   ; owner != group_owners.end() ; ++owner)
+			  deferred.owner_subset.insert(*owner);
+		    deferred.definition_registered = false;
+		    deferred.definition_duplicate_reported = false;
+		    Module*target_checker
+			= bind_find_target_checker_(*mod, rec.source->type);
+		    if (!target_checker
+			&& pform_modules.find(rec.source->type)
+			     != pform_modules.end())
+			  rec.source->uses_module_type = true;
+		    bind_application_t application;
+		    application.target = *mod;
+		    application.gates = bind_apply_one(*mod, *rec.source,
+						       rec.filters,
+						       target_checker);
+		    bind_applications.push_back(application);
+		    deferred.applications.push_back(application);
+		    deferred_binds.push_back(deferred);
+		  }
+		  changed = true;
+		  continue;
+	    }
+
+	    vector<Module*>target_mods;
+	    for (vector<NetScope*>::iterator owner = owners.begin()
+			 ; owner != owners.end() ; ++owner) {
+		  for (vector<bind_instance_filter_t*>::iterator filter
+			 = rec.filters.begin() ; filter != rec.filters.end()
+			 ; ++filter) {
+		    for (vector<NetScope*>::const_iterator scope = scopes.begin()
+			   ; scope != scopes.end() ; ++scope) {
+			  if ((*scope)->type() != NetScope::MODULE)
+				continue;
+			  vector<const NetScope*>chain;
+			  for (const NetScope*at = *scope ; at ; at = at->parent())
+			    chain.push_back(at);
+			  reverse(chain.begin(), chain.end());
+			  if (!bind_configured_filter_match_(chain, *filter,
+							    *owner))
+				continue;
+			  Module*def = const_cast<Module*>(
+				(*scope)->module_definition());
+			  if (find(target_mods.begin(), target_mods.end(), def)
+			      == target_mods.end())
+			    target_mods.push_back(def);
+			}
+		  }
+	    }
+	    bind_instance_filters.insert(bind_instance_filters.end(),
+					 rec.filters.begin(), rec.filters.end());
+		    deferred_bind_t deferred;
+		    deferred.li = rec.source->li;
+		    deferred.origin = rec.source->origin;
+		    deferred.origin_generate = rec.source->origin_generate;
+		    deferred.filters = rec.filters;
+		    deferred.definition_registered = false;
+		    deferred.definition_duplicate_reported = false;
+		    for (vector<Module*>::iterator mod = target_mods.begin()
+			   ; mod != target_mods.end() ; ++mod) {
+			  if (!*mod)
+				continue;
+			  Module*target_checker
+				= bind_find_target_checker_(*mod, rec.source->type);
+			  if (!target_checker
+			      && pform_modules.find(rec.source->type)
+				   != pform_modules.end())
+				rec.source->uses_module_type = true;
+			  bind_application_t application;
+			  application.target = *mod;
+			  application.gates = bind_apply_one(*mod, *rec.source,
+							     rec.filters,
+							     target_checker);
+			  bind_applications.push_back(application);
+			  deferred.applications.push_back(application);
+		    }
+		    deferred_binds.push_back(deferred);
+		    changed = true;
+      }
+}
+
 static const NetScope* bind_relative_base_scope_(
 		const NetScope*owner, const bind_instance_filter_t*filter)
 {
@@ -6765,6 +7123,8 @@ bool pform_activate_deferred_binds(Design*des)
 	    changed = true;
       }
 
+      bind_resolve_configured_binds_(des, scopes, changed);
+
       for (vector<deferred_bind_t>::iterator cur = deferred_binds.begin()
 		 ; cur != deferred_binds.end() ; ++cur) {
 	    vector<NetScope*>owners;
@@ -6772,6 +7132,9 @@ bool pform_activate_deferred_binds(Design*des)
 	    for (vector<NetScope*>::iterator scope = scopes.begin()
 		       ; scope != scopes.end() ; ++scope) {
 		  if (!bind_is_origin_scope_(*scope, cur->filters.front()))
+			continue;
+		  if (!cur->owner_subset.empty()
+		      && !cur->owner_subset.count(*scope))
 			continue;
 		  owners.push_back(*scope);
 		  if (!cur->processed_owners.count(*scope))

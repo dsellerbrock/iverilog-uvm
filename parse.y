@@ -7604,6 +7604,18 @@ bind_directive
 	delete[]$2;
 	delete[]$5.text;
       }
+  | K_bind TYPE_IDENTIFIER ':' bind_instance_path_list IDENTIFIER parameter_value_opt gate_instance_list ';'
+      { pform_bind_directive(@1, lex_strings.make($2.text),
+			     lex_strings.make($5), $6, $7, $4);
+	delete[]$2.text;
+	delete[]$5;
+      }
+  | K_bind TYPE_IDENTIFIER ':' bind_instance_path_list TYPE_IDENTIFIER parameter_value_opt gate_instance_list ';'
+      { pform_bind_directive(@1, lex_strings.make($2.text),
+			     lex_strings.make($5.text), $6, $7, $4);
+	delete[]$2.text;
+	delete[]$5.text;
+      }
   | K_bind IDENTIFIER ':' error ';'
       { yyerror(@1, "error: malformed bind target instance list. "
 	        "Supported: bind <module> : <inst>[, <inst>...] "

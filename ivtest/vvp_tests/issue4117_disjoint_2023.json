@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4117_disjoint.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4117/disjoint.map",
+    "-livltests/issue4117/disjoint_a.v",
+    "-livltests/issue4117/disjoint_b.v"
+  ],
+  "gold": "issue4117_disjoint"
+}

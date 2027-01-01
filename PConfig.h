@@ -142,6 +142,10 @@ extern Module* config_resolve_interface_cell(const NetScope*scope, perm_string n
 					     bool*handled = nullptr);
   /* 23.11/33.4.1: resolve a bind target name through the selected config. */
 extern bool config_resolve_bind_target(perm_string type, Module*&mod);
+  /* Resolve a bind target through the configuration mapping of the
+     directive occurrence OWNER. */
+extern bool config_resolve_bind_target(const NetScope*owner,
+				       perm_string type, Module*&mod);
   /* 33.4.3: a config override takes precedence over a defparam. */
 extern bool config_param_locked(const NetScope*scope, perm_string name);
   /* 33.4.3: restrictions on the expressions in config parameter overrides. */

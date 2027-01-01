@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4117_interface_dw.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4117/if.map",
+    "-livltests/issue4117/if_a.v",
+    "-livltests/issue4117/if_b.v"
+  ],
+  "gold": "issue4117_interface_dw"
+}

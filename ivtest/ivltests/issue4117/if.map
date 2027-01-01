@@ -1,0 +1,2 @@
+library a if_a.v;
+library b if_b.v;

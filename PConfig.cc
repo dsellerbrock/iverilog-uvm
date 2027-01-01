@@ -963,6 +963,28 @@ bool config_resolve_bind_target(perm_string type, Module*&mod)
       return handled;
 }
 
+bool config_resolve_bind_target(const NetScope*owner, perm_string type,
+				Module*&mod)
+{
+      mod = nullptr;
+      if (!owner || scope_context.empty())
+	    return false;
+      const NetScope*mod_scope = owner;
+      while (mod_scope && mod_scope->type() != NetScope::MODULE)
+	    mod_scope = mod_scope->parent();
+      if (!mod_scope)
+	    return false;
+      auto cur = scope_context.find(mod_scope);
+      if (cur == scope_context.end() || !cur->second.cfg)
+	    return false;
+      perm_string parent_library;
+      if (mod_scope->module_definition())
+	    parent_library = mod_scope->module_definition()->library;
+      mod = config_lookup_cell_rules_(cur->second.cfg, cur->second,
+				      type, parent_library);
+      return true;
+}
+
 /* 33.4.3: the named overrides of a use clause. #() sets all the parameters
    back to their defaults and .P() sets P back. */
 static void apply_params(Design*des, const rule_t&rule, NetScope*scope,

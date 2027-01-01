@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4117_path.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4117/path.map",
+    "-livltests/issue4117/path_a.v",
+    "-livltests/issue4117/path_b.v"
+  ],
+  "gold": "issue4117_path"
+}

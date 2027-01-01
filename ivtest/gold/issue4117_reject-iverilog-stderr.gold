@@ -1,0 +1,2 @@
+ivltests/issue4117_reject.sv:16: error: bind instance list entry 'ua' is an instance of module 'bus', not of the bind target 'bus'.
+1 error(s) during elaboration.
