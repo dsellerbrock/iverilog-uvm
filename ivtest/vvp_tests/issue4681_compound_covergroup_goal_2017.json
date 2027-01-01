@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4681_compound_covergroup_goal.sv",
+    "iverilog-args" : [ "-g2017", "-s", "issue4681_compound_covergroup_goal" ],
+    "gold"          : "issue4681_compound_covergroup_goal"
+}

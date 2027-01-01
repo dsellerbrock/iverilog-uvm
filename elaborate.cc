@@ -59838,7 +59838,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 	      // constructor-dependent values remain instance initializers.
 	    auto opt_goal = [&](PExpr*expr) -> std::pair<unsigned,PExpr*> {
 		  if (!expr) return std::make_pair(100u, static_cast<PExpr*>(nullptr));
-		  NetExpr*value = is_direct_ctor_formal(expr) ? nullptr
+		  NetExpr*value = uses_ctor_formal(expr) ? nullptr
 			: elab_and_eval(des, class_scope_, expr,
 					&netvector_t::atom2s32, false);
 		  if (NetEConst*constant = dynamic_cast<NetEConst*>(value)) {
