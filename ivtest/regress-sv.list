@@ -8180,3 +8180,5 @@ issue3936_reducer_2017 normal,-g2017 ivltests gold=issue3936_reducer.gold
 issue3936_reducer_2023 normal,-g2023 ivltests gold=issue3936_reducer.gold
 issue3937_2017 normal,-g2017,-sissue3937 ivltests gold=issue3937.gold
 issue3937_2023 normal,-g2023,-sissue3937 ivltests gold=issue3937.gold
+issue3931_2017 normal,-g2017,-s,test ivltests gold=issue3931_2017.gold
+issue3931_2023 normal,-g2023,-s,test ivltests gold=issue3931_2023.gold

@@ -1144,6 +1144,9 @@ struct Z3Builder {
       vector<constraint_real_order_pair_t> real_order_pairs;
       vector<Z3_ast> real_order_hard_assertions;
       map<Z3_ast, vector<double> > real_inside_points;
+      // Finite multi-member real `inside' sets keyed by the asserted
+      // disjunction. Each interval is closed; points are zero-width intervals.
+      map<Z3_ast, pair<Z3_ast, vector<constraint_real_bounds_t> > > real_inside_unions;
       // Keep binary64 leaves out of the integral element samplers.
       map<pair<unsigned,unsigned>, Z3_ast> real_elem_vars;
       // Real container element keys in real_elem_vars (dynamic arrays/queues).
@@ -3468,6 +3471,51 @@ static void restrict_real_interval_(constraint_real_bounds_t&bounds,
 	    lower(false);
 	    upper(false);
       }
+}
+
+static bool intersect_real_interval_(const constraint_real_bounds_t&a,
+				    const constraint_real_bounds_t&b,
+				    constraint_real_bounds_t&out)
+{
+      out = a;
+      if (b.has_lower) {
+	    if (!out.has_lower || b.lower > out.lower) {
+		  out.lower = b.lower;
+		  out.lower_open = b.lower_open;
+		  out.has_lower = true;
+	    } else if (b.lower == out.lower) {
+		  out.lower_open = out.lower_open || b.lower_open;
+	    }
+      }
+      if (b.has_upper) {
+	    if (!out.has_upper || b.upper < out.upper) {
+		  out.upper = b.upper;
+		  out.upper_open = b.upper_open;
+		  out.has_upper = true;
+	    } else if (b.upper == out.upper) {
+		  out.upper_open = out.upper_open || b.upper_open;
+	    }
+      }
+      if (out.has_lower && out.has_upper
+	  && (out.lower > out.upper
+	      || (out.lower == out.upper
+		  && (out.lower_open || out.upper_open))))
+	    return false;
+      return true;
+}
+
+static vector<constraint_real_bounds_t> intersect_real_interval_lists_(
+					const vector<constraint_real_bounds_t>&a,
+					const vector<constraint_real_bounds_t>&b)
+{
+      vector<constraint_real_bounds_t> out;
+      for (const auto&left : a)
+	    for (const auto&right : b) {
+		  constraint_real_bounds_t both;
+		  if (intersect_real_interval_(left, right, both))
+			out.push_back(both);
+	    }
+      return out;
 }
 
 static void record_real_bound_(Z3Builder&b, bool mandatory,
@@ -7085,9 +7133,23 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 	    Z3_ast real_range_ge = nullptr;
 	    Z3_ast real_range_le = nullptr;
 	    vector<Z3_ast> real_points;
+	    vector<constraint_real_bounds_t> real_inside_intervals;
+	    bool real_inside_union_ok = array_real;
 	    auto real_point_eq = [&](Z3_ast value) {
 		  Z3_ast point = z3_to_real_(b, value);
 		  if (scalar_real || array_real) real_points.push_back(point);
+		  if (array_real) {
+		    double point_value = 0.0;
+		    if (z3_real_constant_fold_(b, value, point_value)
+			&& isfinite(point_value)) {
+			constraint_real_bounds_t only;
+			only.has_lower = only.has_upper = true;
+			only.lower = only.upper = point_value;
+			real_inside_intervals.push_back(only);
+		    } else {
+			real_inside_union_ok = false;
+		    }
+		  }
 		  return Z3_mk_fpa_eq(b.ctx, z3_to_real_(b, subject), point);
 	    };
 
@@ -7169,6 +7231,22 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 			      real_range_upper = hi_raw;
 			      real_range_ge = c1;
 			      real_range_le = c2;
+			}
+			if (array_real) {
+			  double lo_value = 0.0, hi_value = 0.0;
+			  bool lo_ok = lo_raw && z3_real_constant_fold_(
+				b, lo_raw, lo_value) && isfinite(lo_value);
+			  bool hi_ok = hi_raw && z3_real_constant_fold_(
+				b, hi_raw, hi_value) && isfinite(hi_value);
+			  if (lo_ok && hi_ok && lo_value <= hi_value) {
+			      constraint_real_bounds_t range;
+			      range.has_lower = range.has_upper = true;
+			      range.lower = lo_value;
+			      range.upper = hi_value;
+			      real_inside_intervals.push_back(range);
+			  } else {
+			      real_inside_union_ok = false;
+			  }
 			}
 		  }
 			if (c1 && c2) {
@@ -7485,6 +7563,10 @@ static Z3_ast build_z3_expr(IRParser& par, Z3Builder& b, Z3_lbool*guard, bool si
 		  : Z3_mk_or(b.ctx, (unsigned)clauses.size(), clauses.data());
 	    if (real_points.size() == clauses.size())
 		  b.real_point_atoms.emplace(result, make_pair(subject, std::move(real_points)));
+	    if (array_real && clauses.size() > 1 && real_inside_union_ok
+		&& real_inside_intervals.size() == clauses.size())
+		  b.real_inside_unions.emplace(result,
+			make_pair(subject, std::move(real_inside_intervals)));
 	    return result;
       }
 
@@ -11107,6 +11189,8 @@ struct z3_real_axis_t {
       constraint_real_bounds_t bounds;
       bool has_points = false;
       vector<double> points;
+      bool has_union = false;
+      vector<constraint_real_bounds_t> intervals;
 };
 
 static bool z3_finite_real_constant_(Z3Builder&b, Z3_ast fp, double&number)
@@ -11248,6 +11332,21 @@ static bool z3_fixed_real_domains_(Z3Builder&b, Z3_optimize opt,
 		  point_clauses.push_back(clause);
 		  continue;
 	    }
+	    auto union_set = b.real_inside_unions.find(clause);
+	    if (union_set != b.real_inside_unions.end()
+		&& tracked.count(union_set->second.first)) {
+		  Z3_ast var = union_set->second.first;
+		  z3_real_axis_t&domain = domains[var];
+		  if (!domain.has_union) {
+			domain.has_union = true;
+			domain.intervals = union_set->second.second;
+		  } else {
+			domain.intervals = intersect_real_interval_lists_(
+			      domain.intervals, union_set->second.second);
+			if (domain.intervals.empty()) return false;
+		  }
+		  continue;
+	    }
 	    if (Z3_get_ast_kind(ctx, clause) == Z3_APP_AST) {
 		  Z3_app app = Z3_to_app(ctx, clause);
 		  Z3_decl_kind kind = Z3_get_decl_kind(ctx, Z3_get_app_decl(ctx, app));
@@ -11286,7 +11385,7 @@ static bool z3_fixed_real_domains_(Z3Builder&b, Z3_optimize opt,
       }
       for (Z3_ast clause : point_clauses) {
 	    const auto&atom = b.real_point_atoms.at(clause);
-	    if (!parent.count(atom.first)) return false;
+	    if (!parent.count(atom.first) && !tracked.count(atom.first)) return false;
 	    set<double> values;
 	    for (Z3_ast value : atom.second) {
 		  double point;
@@ -11307,11 +11406,12 @@ static bool z3_fixed_real_domains_(Z3Builder&b, Z3_optimize opt,
       map<Z3_ast, size_t> component_index;
       for (Z3_ast var : ordered) {
 	    if (parent.count(var)) {
+		  if (domains.count(var) && domains.at(var).has_union) return false;
 		  auto entry = component_index.emplace(root(var), components.size());
 		  if (entry.second) components.emplace_back();
 		  components[entry.first->second].push_back(var);
 	    } else if (domains.count(var) && b.is_real_elem(var)
-		&& !domains.at(var).has_points
+		&& !domains.at(var).has_points && !domains.at(var).has_union
 		&& (!domains.at(var).bounds.has_lower || !domains.at(var).bounds.has_upper)) {
 		  return false;
 	    }
@@ -14927,6 +15027,88 @@ static double z3_draw_unit_real_(z3_rng_stream_t&rng)
       return (double)sample / 9007199254740992.0;
 }
 
+/* Sample one fixed real element leaf from its finite points, its finite
+ * interval union, or its single interval bounds. The solver pin feasibility
+ * is checked before the caller commits the value. */
+static bool z3_sample_real_axis_(Z3_context ctx, Z3_solver solver,
+      Z3_ast variable, const z3_real_axis_t&axis, z3_rng_stream_t&rng,
+      uint64_t&bits)
+{
+      if (axis.has_points) {
+	vector<double> points;
+	for (double point : axis.points)
+	  if (isfinite(point)) points.push_back(point == 0.0 ? 0.0 : point);
+	if (points.empty()) return false;
+	uint64_t start = 0;
+	if (!rng.try_uniform_u64(points.size(), start))
+	  start = rng.next() % points.size();
+	for (size_t attempt = 0; attempt < points.size(); ++attempt) {
+	  uint64_t value_bits = z3_real_bits_(points[(start + attempt) % points.size()]);
+	  Z3_ast value = Z3_mk_unsigned_int64(ctx, value_bits,
+		Z3_get_sort(ctx, variable));
+	  Z3_solver_push(ctx, solver);
+	  Z3_solver_assert(ctx, solver, Z3_mk_eq(ctx, variable, value));
+	  Z3_lbool feasible = Z3_solver_check(ctx, solver);
+	  Z3_solver_pop(ctx, solver, 1);
+	  if (feasible == Z3_L_TRUE) {
+		bits = value_bits;
+		return true;
+	  }
+	  if (feasible == Z3_L_UNDEF) return false;
+	}
+	return false;
+      }
+      if (axis.has_union) {
+	vector<constraint_real_bounds_t> parts;
+	for (const auto&interval : axis.intervals) {
+	  constraint_real_bounds_t merged;
+	  if (!intersect_real_interval_(interval, axis.bounds, merged)) continue;
+	  double lower = merged.has_lower ? merged.lower
+		: -numeric_limits<double>::max();
+	  double upper = merged.has_upper ? merged.upper
+		: numeric_limits<double>::max();
+	  if (merged.has_lower && merged.lower_open)
+		lower = nextafter(lower, numeric_limits<double>::infinity());
+	  if (merged.has_upper && merged.upper_open)
+		upper = nextafter(upper, -numeric_limits<double>::infinity());
+	  if (!isfinite(lower) || !isfinite(upper) || lower > upper) continue;
+	  parts.push_back(merged);
+	}
+	if (parts.empty()) return false;
+	vector<long double> weights;
+	long double total = 0.0L;
+	for (const auto&part : parts) {
+	  double lower = part.lower, upper = part.upper;
+	  if (part.lower_open)
+		lower = nextafter(lower, numeric_limits<double>::infinity());
+	  if (part.upper_open)
+		upper = nextafter(upper, -numeric_limits<double>::infinity());
+	  long double width = upper > lower
+		? (long double)upper - (long double)lower : 1.0e-30L;
+	  weights.push_back(width);
+	  total += width;
+	}
+	double unit = z3_draw_unit_real_(rng);
+	long double pick = (long double)unit * total;
+	size_t choice = 0;
+	for (size_t idx = 0; idx < weights.size(); ++idx) {
+	  if (pick < weights[idx] || idx + 1 == weights.size()) {
+		choice = idx;
+		break;
+	  }
+	  pick -= weights[idx];
+	}
+	for (size_t attempt = 0; attempt < parts.size(); ++attempt) {
+	  size_t idx = (choice + attempt) % parts.size();
+	  if (z3_sample_real_candidate_(ctx, solver, variable,
+		parts[idx], rng, bits)) return true;
+	}
+	return false;
+      }
+      return z3_sample_real_candidate_(ctx, solver, variable, axis.bounds,
+	    rng, bits);
+}
+
 /* IEEE 1800-2023 18.5.9: joint numeric-area sampling for two direct scalar
  * real properties with unary interval bounds and one direct order relation.
  * The legal rectangle is split into the below-overlap rectangle, the
@@ -16146,8 +16328,8 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			// No live constraint uses this leaf. Pin the prefill.
 			bits = z3_real_bits_(builder.object(idx)->get_real(
 			      builder.local_index(idx), leaf.first.second));
-		  } else if (!z3_sample_real_candidate_(ctx, base, var, domain->second.bounds,
-							property_rng(idx), bits))
+		  } else if (!z3_sample_real_axis_(ctx, base, var, domain->second,
+						    property_rng(idx), bits))
 			return fail_joint("could not sample the fixed real-array interval");
 		  Z3_ast value = Z3_mk_unsigned_int64(ctx, bits, Z3_get_sort(ctx, var));
 		  Z3_ast pin = Z3_mk_eq(ctx, var, value);
