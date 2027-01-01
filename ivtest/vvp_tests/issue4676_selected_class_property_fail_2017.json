@@ -1,0 +1,6 @@
+{
+    "type"          : "CE",
+    "source"        : "issue4676_selected_class_property_fail.sv",
+    "iverilog-args" : [ "-g2017", "-s", "issue4676_selected_class_property_fail" ],
+    "gold"          : "issue4676_selected_class_property_fail"
+}

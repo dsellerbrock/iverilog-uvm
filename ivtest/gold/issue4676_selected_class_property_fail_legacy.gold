@@ -1,0 +1,7 @@
+./ivltests/issue4676_selected_class_property_fail.sv:14: error: procedural continuous assignment target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.1).
+./ivltests/issue4676_selected_class_property_fail.sv:15: error: procedural continuous assignment target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.1).
+./ivltests/issue4676_selected_class_property_fail.sv:16: error: force/release target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.2).
+./ivltests/issue4676_selected_class_property_fail.sv:17: error: force/release target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.2).
+./ivltests/issue4676_selected_class_property_fail.sv:18: error: procedural continuous assignment target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.1).
+./ivltests/issue4676_selected_class_property_fail.sv:19: error: force/release target shall not be a bit-select or part-select of a variable (IEEE 1800-2017/2023 10.6.2).
+6 error(s) during elaboration.

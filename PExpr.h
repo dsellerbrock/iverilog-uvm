@@ -1094,6 +1094,7 @@ class PEIdent : public PExpr {
 						   pform_name_t,
 						   const std::list<index_component_t>&base_index,
 						   bool need_const_idx,
+						   bool is_cassign,
 						   bool is_init,
 						   bool read_only_ref,
 						   bool task_ref,
