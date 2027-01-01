@@ -2911,6 +2911,9 @@ static int prepare_force_array_lval_(ivl_lval_t lval, int*off_index)
 static int force_link_rhs_is_signal_(ivl_statement_t net, ivl_expr_t rval);
 static void force_link_rval(ivl_statement_t net, ivl_lval_t lval,
 			    ivl_expr_t rval);
+static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
+				 ivl_expr_t rval, ivl_expr_t link,
+				 const char*identity);
 
 static void cast_force_lval_vec4_(ivl_lval_t lval)
 {
@@ -3362,6 +3365,11 @@ static int show_stmt_cassign(ivl_statement_t net)
       assert(rval);
 
       sig = ivl_lval_sig(ivl_stmt_lval(net, 0));
+      if (ivl_stmt_lvals(net) == 1
+	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig)
+	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0),
+					 rval, link, "assign");
+
       if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL) {
 
 	    draw_eval_real(ivl_stmt_rval(net));
@@ -3416,6 +3424,13 @@ static int show_stmt_deassign_body_(ivl_statement_t net)
 {
       ivl_signal_t sig = ivl_lval_sig(ivl_stmt_lval(net, 0));
       unsigned lidx;
+
+      if (ivl_stmt_lvals(net) == 1
+	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig) {
+	    fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
+		    ivl_lval_property_idx(ivl_stmt_lval(net, 0)));
+	    return 0;
+      }
 
       if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL) {
 	    ivl_lval_t lval;
@@ -3686,11 +3701,11 @@ static int force_class_handle_is_scalar_(ivl_signal_t sig)
  * continuously through %force/link/prop.
  */
 static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
-				 ivl_expr_t rval)
+				 ivl_expr_t rval, ivl_expr_t link,
+				 const char*identity)
 {
       ivl_signal_t sig = ivl_lval_sig(lval);
       int pidx = ivl_lval_property_idx(lval);
-      ivl_expr_t link = ivl_stmt_force_link_rval(net);
 
       if (link != rval && ivl_expr_type(link) == IVL_EX_CONCAT) {
 	    assert(ivl_expr_parms(link) == 1);
@@ -3699,7 +3714,7 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 
       if (ivl_expr_value(rval) == IVL_VT_REAL) {
 	    draw_eval_real(rval);
-	    emit_force_release_identity(net, "force");
+	    emit_force_release_identity(net, identity);
 	    fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
 	    emit_force_release_identity_end();
       } else {
@@ -3707,7 +3722,7 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 	    draw_eval_vec4(rval);
 	    resize_force_vec4_wid_(rval, wid);
 	    cast_force_lval_vec4_(lval);
-	    emit_force_release_identity(net, "force");
+	    emit_force_release_identity(net, identity);
 	    fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
 		    sig, pidx, wid);
 	    emit_force_release_identity_end();
@@ -3783,7 +3798,8 @@ static int show_stmt_force(ivl_statement_t net)
       if (ivl_stmt_lvals(net) == 1
 	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0
 	  && ivl_lval_sig(ivl_stmt_lval(net, 0)))
-	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0), rval);
+	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0), rval,
+					 ivl_stmt_force_link_rval(net), "force");
 
 	/* A whole net of an unpacked struct nettype (IEEE 1800-2023 6.6.7,
 	   ruling on #2769): force a value copy of the object RHS, and follow
