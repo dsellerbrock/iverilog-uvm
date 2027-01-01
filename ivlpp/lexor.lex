@@ -474,6 +474,7 @@ static int comment_enter = 0;
 static int pragma_enter = 0;
 static int string_enter = 0;
 static int macro_quote_flag = 0;
+static int macro_triple_quote_flag = 0;
 static int prev_state = 0;
 
 static char* ma_delimiter_stack = 0;
@@ -1185,6 +1186,14 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
   /* If we are expanding a macro, handle the SV `" override. This avoids
    * entering CSTRING state, thus allowing nested macro expansions.
    */
+  /* If we are expanding a macro, handle the SV `\""" triple-quoted
+   * override. Raw newlines stay in triple-quoted strings.
+   */
+`\"\"\" { if (!istack->file) {
+	fputs("\"\"\"", yyout);
+	macro_triple_quote_flag = !macro_triple_quote_flag;
+    } else REJECT; }
+
 `\" { if (!istack->file) {
 	fputc('"', yyout);
 	macro_quote_flag = !macro_quote_flag;
@@ -1202,7 +1211,8 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 
 <MA_START>(\n|"\r\n"|"\n\r"|\r){W}? {
     istack->lineno += 1;
-    fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout);
+    fputc((!istack->file && macro_quote_flag
+	   && !macro_triple_quote_flag) ? ' ' : '\n', yyout);
 }
 
 <MA_START>. {
@@ -1268,7 +1278,8 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 <MA_ADD>(\n|"\r\n"|"\n\r"|\r){W}? {
     macro_add_to_arg(1);
     istack->lineno += 1;
-    fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout);
+    fputc((!istack->file && macro_quote_flag
+	   && !macro_triple_quote_flag) ? ' ' : '\n', yyout);
 }
 
 <MA_ADD>`` { if (istack->file && sv_enabled) outside_paste_diagnostic(); macro_add_to_arg(0); }
@@ -1286,7 +1297,8 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 \r\n    |
 \n      |
 \r      { istack->lineno += 1;
-	   fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout); }
+	   fputc((!istack->file && macro_quote_flag
+	   && !macro_triple_quote_flag) ? ' ' : '\n', yyout); }
 
  /* Absorb the rest of the line when a broken directive is detected. */
 <ERROR_LINE>[^\r\n]* { yy_pop_state(); }
@@ -2927,6 +2939,7 @@ static void open_input_file(struct include_stack_t*isp)
 {
       const char*cp;
       macro_quote_flag = 0;
+      macro_triple_quote_flag = 0;
       int is_vhdl = 0;
       unsigned idx;
 
@@ -3025,7 +3038,10 @@ static int load_next_input(void)
     }
 
     if (isp->stringify_flag) fputc('"', yyout);
-    if (istack && istack->file) macro_quote_flag = 0;
+    if (istack && istack->file) {
+	macro_quote_flag = 0;
+	macro_triple_quote_flag = 0;
+    }
 
     free(isp);
 
@@ -3210,6 +3226,7 @@ void reset_lexor(FILE* out, char* paths[])
     macro_expansion_depth = 0;
     macro_expansion_count = 0;
     macro_quote_flag = 0;
+    macro_triple_quote_flag = 0;
     macro_expansion_limit_reported = 0;
 
     isp = malloc(sizeof(struct include_stack_t));
