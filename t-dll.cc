@@ -555,6 +555,15 @@ ivl_signal_t dll_target::find_signal(const NetNet*net)
 {
       assert(net);
       ivl_signal_t signal = net->target_signal();
+      if (!signal) {
+	    /* Event observer expressions can be exported before the ordinary
+	     * signal pass reaches their declaring scope. A shared nexus may
+	     * already be locked to another NetNet, so materialize this exact
+	     * signal here instead of relying on the nexus link list. */
+	    scope(net->scope());
+	    this->signal(net);
+	    signal = net->target_signal();
+      }
       assert(signal);
       return signal;
 }

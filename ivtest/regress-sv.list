@@ -8186,3 +8186,5 @@ issue4667_macro_string_multiline_args_2017 normal,-g2017,-Iivltests,-s,t ivltest
 issue4667_macro_string_multiline_args_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4667_macro_string_multiline_args.gold
 issue4670_enum_runtime_functions_2017 normal,-g2017,-Iivltests,-s,issue4670_enum_runtime_functions ivltests gold=issue4670_enum_runtime_functions.gold
 issue4670_enum_runtime_functions_2023 normal,-g2023,-Iivltests,-s,issue4670_enum_runtime_functions ivltests gold=issue4670_enum_runtime_functions.gold
+issue4671_disable_iff_function_port_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
+issue4671_disable_iff_function_port_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
