@@ -235,21 +235,6 @@ static int coverage_control_valid(int value)
           || value == SV_COV_RESET || value == SV_COV_CHECK;
 }
 
-static int coverage_has_module_definition(const char*name, vpiHandle scope)
-{
-      vpiHandle iter = vpi_iterate(vpiModule, scope);
-      vpiHandle item;
-
-      while (iter && (item = vpi_scan(iter))) {
-            const char*defname = vpi_get_str(vpiDefName, item);
-            if (defname && strcmp(defname, name) == 0)
-                  return 1;
-            if (coverage_has_module_definition(name, item))
-                  return 1;
-      }
-      return 0;
-}
-
 static int coverage_target_valid(vpiHandle arg)
 {
       s_vpi_value val;
@@ -261,11 +246,7 @@ static int coverage_target_valid(vpiHandle arg)
 
       val.format = vpiStringVal;
       vpi_get_value(arg, &val);
-      if (!val.value.str || !*val.value.str)
-            return 0;
-      if (strcmp(val.value.str, "$root") == 0)
-            return 1;
-      return coverage_has_module_definition(val.value.str, 0);
+      return val.value.str && *val.value.str;
 }
 
 static void coverage_put_result(vpiHandle callh, int result)

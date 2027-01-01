@@ -302,27 +302,75 @@ static void select_toggle_subtree(__vpiScope*scope, bool include_self,
       }
 }
 
-static void collect_toggle_modules(__vpiScope*scope,
+static void collect_design_modules(__vpiScope*scope,
 				   vector<__vpiScope*>&modules)
 {
-      if (!is_toggle_design_scope(scope))
+      if (!scope || !is_toggle_design_scope(scope))
 	    return;
       if (scope->get_type_code() == vpiModule)
 	    modules.push_back(scope);
       for (auto*item : scope->intern) {
 	    auto*child = dynamic_cast<__vpiScope*>(item);
 	    if (child && child->scope == scope)
-		  collect_toggle_modules(child, modules);
+		  collect_design_modules(child, modules);
       }
+}
+
+static void collect_design_module_subtree(__vpiScope*scope, bool include_self,
+					  set<__vpiScope*>&selected)
+{
+      if (!scope || !is_toggle_design_scope(scope))
+	    return;
+      if (include_self && scope->get_type_code() == vpiModule)
+	    selected.insert(scope);
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  collect_design_module_subtree(child, true, selected);
+      }
+}
+
+/* Resolve a definition name to its module instances. A qualified key
+   matches exactly. A bare name may match a top-level definition or a
+   nested definition leaf, but only one definition may own the name;
+   otherwise it is ambiguous and invalid. */
+static bool resolve_coverage_definition(const char*definition,
+					vector<__vpiScope*>&matched)
+{
+      if (!definition || !*definition
+	  || strcmp(definition, "$root") == 0)
+	    return false;
+      vector<__vpiScope*> modules;
+      for (auto*root : vpip_root_table)
+	    collect_design_modules(static_cast<__vpiScope*>(root), modules);
+      bool qualified = strchr(definition, '.') != nullptr;
+      set<string> definitions;
+      for (auto*module : modules) {
+	    const char*key = module->coverage_definition_key();
+	    const char*leaf = module->scope_def_name();
+	    bool hit = key && strcmp(key, definition) == 0;
+	    if (!hit && !qualified && leaf
+		&& strcmp(leaf, definition) == 0)
+		  hit = true;
+	    if (!hit) continue;
+	    if (key)
+		  definitions.insert(key);
+	    matched.push_back(module);
+      }
+      if (matched.empty())
+	    return false;
+      if (!qualified && definitions.size() != 1) {
+	    matched.clear();
+	    return false;
+      }
+      return true;
 }
 
 static bool select_toggle_definition(const char*definition, bool hierarchy,
 				     vector<toggle_owner*>&selected,
 				     set<toggle_owner*>&seen)
 {
-      if (!definition || !*definition)
-	    return false;
-      if (strcmp(definition, "$root") == 0) {
+      if (definition && strcmp(definition, "$root") == 0) {
 	    if (!hierarchy)
 		  return false;
 	    for (auto*root : vpip_root_table)
@@ -330,37 +378,9 @@ static bool select_toggle_definition(const char*definition, bool hierarchy,
 					selected, seen);
 	    return true;
       }
-
-      vector<__vpiScope*> modules;
-      for (auto*root : vpip_root_table)
-	    collect_toggle_modules(static_cast<__vpiScope*>(root), modules);
-
       vector<__vpiScope*> matched;
-      if (strchr(definition, '.')) {
-	    for (auto*module : modules) {
-		  const char*key = module->coverage_definition_key();
-		  if (key && strcmp(key, definition) == 0)
-			matched.push_back(module);
-	    }
-      } else {
-	    set<string> definitions;
-	    vector<__vpiScope*> candidates;
-	    for (auto*module : modules) {
-		  const char*key = module->coverage_definition_key();
-		  const char*leaf = module->scope_def_name();
-		  if ((key && strcmp(key, definition) == 0)
-		      || (leaf && strcmp(leaf, definition) == 0)) {
-			definitions.insert(key ? key : "");
-			candidates.push_back(module);
-		  }
-	    }
-	    if (definitions.size() != 1)
-		  return false;
-	    matched = candidates;
-      }
-      if (matched.empty())
+      if (!resolve_coverage_definition(definition, matched))
 	    return false;
-
       for (auto*module : matched) {
 	    if (hierarchy)
 		  select_toggle_subtree(module, true, selected, seen);
@@ -4114,61 +4134,61 @@ int vpip_fsm_coverage(int op, bool hierarchy, vpiHandle instance,
 	    return SV_COV_ERROR;
 
       bool root = definition && strcmp(definition, "$root") == 0;
-      bool valid_target = root;
-      bool search_definition = definition && !root;
-      vector<pair<__vpiScope*, bool>> pending;
+      bool valid_target = false;
+      set<__vpiScope*> selected;
       if (instance) {
 	    auto*mod = dynamic_cast<vpiScopeModule*>(instance);
 	    if (!mod)
 		  return SV_COV_ERROR;
-	    pending.emplace_back(mod, true);
+	    if (hierarchy)
+		  collect_design_module_subtree(mod, true, selected);
+	    else
+		  selected.insert(mod);
 	    valid_target = true;
       } else if (!definition || !*definition) {
 	    return SV_COV_ERROR;
-      } else if (!root || hierarchy) {
+      } else if (root) {
 	    /* $root itself is a pseudo-scope with no module coverage. */
-	    for (vpiHandle handle : vpip_root_table)
-		  if (auto*scope = dynamic_cast<__vpiScope*>(handle))
-			pending.emplace_back(scope, root);
+	    if (hierarchy)
+		  for (vpiHandle handle : vpip_root_table)
+			if (auto*scope = dynamic_cast<__vpiScope*>(handle))
+			      collect_design_module_subtree(scope, true, selected);
+	    valid_target = true;
+      } else {
+	    vector<__vpiScope*> matched;
+	    if (!resolve_coverage_definition(definition, matched))
+		  return SV_COV_ERROR;
+	    for (auto*module : matched) {
+		  if (hierarchy)
+			collect_design_module_subtree(module, true, selected);
+		  else
+			selected.insert(module);
+	    }
+	    valid_target = true;
       }
 
       bool covered = false;
       bool uncovered = false;
       int total = 0;
-      while (!pending.empty()) {
-	    __vpiScope*scope = pending.back().first;
-	    bool selected = pending.back().second;
-	    pending.pop_back();
-	    if (auto*mod = dynamic_cast<vpiScopeModule*>(scope)) {
-		  if (search_definition && strcmp(definition, mod->scope_def_name()) == 0)
-			selected = true;
-		  if (selected) {
-			valid_target = true;
-			covered |= !mod->fsms.empty();
-			uncovered |= mod->fsms.empty();
-			for (const auto&fsm : mod->fsms) {
-			      if (op == VPIP_FSM_START || op == VPIP_FSM_STOP) {
-				    fsm->enabled = op == VPIP_FSM_START;
-			      } else if (op == VPIP_FSM_RESET) {
-				    for (auto&state : fsm->states)
-					  state.second = false;
-				    fsm->hits = 0;
-			      } else if (op != VPIP_FSM_CHECK && total >= 0) {
-				    size_t count = op == VPIP_FSM_GET
-						 ? fsm->hits : fsm->states.size();
-				    total = count > static_cast<size_t>(INT_MAX - total)
-					  ? SV_COV_OVERFLOW : total + static_cast<int>(count);
-			      }
-			}
+      for (__vpiScope*scope : selected) {
+	    auto*mod = dynamic_cast<vpiScopeModule*>(scope);
+	    if (!mod) continue;
+	    covered |= !mod->fsms.empty();
+	    uncovered |= mod->fsms.empty();
+	    for (const auto&fsm : mod->fsms) {
+		  if (op == VPIP_FSM_START || op == VPIP_FSM_STOP) {
+			fsm->enabled = op == VPIP_FSM_START;
+		  } else if (op == VPIP_FSM_RESET) {
+			for (auto&state : fsm->states)
+			      state.second = false;
+			fsm->hits = 0;
+		  } else if (op != VPIP_FSM_CHECK && total >= 0) {
+			size_t count = op == VPIP_FSM_GET
+				 ? fsm->hits : fsm->states.size();
+			total = count > static_cast<size_t>(INT_MAX - total)
+			  ? SV_COV_OVERFLOW : total + static_cast<int>(count);
 		  }
 	    }
-	    /* Visit each instance once, even if it matches a definition
-	       and is already selected through an ancestor. */
-	    if (hierarchy || search_definition)
-		  for (vpiHandle item : scope->intern)
-			if (auto*child = dynamic_cast<__vpiScope*>(item))
-			      if (child->scope == scope)
-				    pending.emplace_back(child, hierarchy && selected);
       }
       if (!valid_target)
 	    return SV_COV_ERROR;
@@ -8287,23 +8307,10 @@ PLI_INT32 vpip_assertion_coverage(PLI_INT32 op, PLI_INT32 hierarchical,
 	    selected.insert(module);
       } else if (!root) {
 	    if (!definition || !*definition) return -1;
-	      // Walk through generate scopes to find module instances. Each
-	      // scope has a single parent, and the registry is visited once.
-	    std::vector<vpiHandle> pending(vpip_root_table);
-	    while (!pending.empty()) {
-		  auto*scope = dynamic_cast<__vpiScope*>(pending.back());
-		  pending.pop_back();
-		  if (!scope) continue;
-		  if (auto*module = dynamic_cast<vpiScopeModule*>(scope))
-			if (strcmp(definition, module->definition_key()) == 0)
-			      selected.insert(module);
-		  for (auto*item : scope->intern) {
-			auto*child = dynamic_cast<__vpiScope*>(item);
-			if (child && child->scope == scope)
-			      pending.push_back(child);
-		  }
-	    }
-	    if (selected.empty()) return -1;
+	    std::vector<__vpiScope*> matched;
+	    if (!resolve_coverage_definition(definition, matched)) return -1;
+	    for (auto*module : matched)
+		  selected.insert(module);
       }
 
       bool available = false;
@@ -9641,23 +9648,6 @@ stmt_coverage_owner* find_stmt_coverage_owner(__vpiScope*scope)
       return found == stmt_coverage_owners.end() ? nullptr : &found->second;
 }
 
-void select_stmt_coverage_modules(vpiHandle item, bool selected, bool hierarchy,
-				  const char*definition, std::set<__vpiScope*>& owners)
-{
-      int type = item->get_type_code();
-      if (type != vpiModule && type != vpiGenScope) return;
-      auto*scope = static_cast<__vpiScope*>(item);
-      if (type == vpiModule) {
-	    if (definition && strcmp(scope->scope_def_name(), definition) == 0)
-		  selected = true;
-	    if (selected) owners.insert(scope);
-	    selected = selected && hierarchy;
-      }
-      if (selected || definition)
-	    for (vpiHandle child : scope->intern)
-		  select_stmt_coverage_modules(child, selected, hierarchy, definition, owners);
-}
-
 } // namespace
 
 bool vpip_stmt_coverage_active = false;
@@ -9736,11 +9726,32 @@ int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
       std::set<__vpiScope*> selected;
       bool all_roots = !instance && definition && strcmp(definition, "$root") == 0;
       if (instance && instance->get_type_code() == vpiModule) {
-	    select_stmt_coverage_modules(instance, true, hierarchy, nullptr, selected);
+	    auto*scope = static_cast<__vpiScope*>(instance);
+	    if (hierarchy)
+		  collect_design_module_subtree(scope, true, selected);
+	    else
+		  selected.insert(scope);
       } else if (definition && *definition) {
-	    for (vpiHandle root : vpip_root_table)
-		  select_stmt_coverage_modules(root, all_roots, hierarchy,
-					       all_roots ? nullptr : definition, selected);
+	    if (all_roots) {
+		  for (vpiHandle root : vpip_root_table) {
+			auto*scope = dynamic_cast<__vpiScope*>(root);
+			if (!scope) continue;
+			if (hierarchy)
+			      collect_design_module_subtree(scope, true, selected);
+			else if (scope->get_type_code() == vpiModule)
+			      selected.insert(scope);
+		  }
+	    } else {
+		  vector<__vpiScope*> matched;
+		  if (!resolve_coverage_definition(definition, matched))
+			return SV_COV_ERROR;
+		  for (auto*module : matched) {
+			if (hierarchy)
+			      collect_design_module_subtree(module, true, selected);
+			else
+			      selected.insert(module);
+		  }
+	    }
       }
       if (selected.empty() && !all_roots) return SV_COV_ERROR;
 
