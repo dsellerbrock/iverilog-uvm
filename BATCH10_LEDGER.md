@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **35 of 50 verified**.
+Progress: **36 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -49,6 +49,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 34 | #4671 | 0881ce172 | Materialize missing event observer signals in target export | verified; made `dll_target::find_signal` materialize a missing signal in its own scope when its shared nexus was already linked to another `NetNet`, so `disable iff` with a function call plus an input port passed to a submodule no longer aborts on the `signal` assertion in `t-dll.cc`; added paired `-g2017`/`-g2023` legacy and JSON regression `issue4671_disable_iff_function_port`; baseline aborted with `t-dll.cc:558: Assertion signal failed`; focused issue4667/issue4668/issue4670/issue4671/issue4672 legacy 18/18 and JSON 18/18 pass; nearby macro-string, sampled, disable-iff and class-specialization tests legacy 135/135 and JSON 165/165 pass; `ivl_target.h` unchanged; Fast Linux run `53087004371` job `164389613322` green on fix head `ca57b4892` |
 | 35 | #4672 | ca57b4892 | Bind pending sampled calls within their generate scope | verified; recorded the active generate scope on pending sampled-value calls and restricted procedural capture to matching generate scopes, so a deferred assertion helper is no longer captured by a same-line assertion inside a later generate block; added paired `-g2017`/`-g2023` legacy and JSON regression `issue4672_same_line_assertions` with both assertions on the same source line; baseline failed with `Unable to bind wire/reg/memory _ivl_sva1_hist1 in t`; focused issue4667/issue4668/issue4670/issue4671/issue4672 legacy 18/18 and JSON 18/18 pass; nearby macro-string, sampled, disable-iff and class-specialization tests legacy 135/135 and JSON 165/165 pass; `ivl_target.h` unchanged; Fast Linux run `53087004371` job `164389613322` green on fix head `ca57b4892` |
 
+| 36 | #4673 | 24318d2c9 | Preserve key width and signedness in array ordering | verified; preserved the integral with-expression width and signedness in the elaborated key queue for fixed-size arrays, queues and dynamic arrays, emitted width-matched key queues and vector stores in `tgt-vvp`, and compared integral keys as vec4 vectors with signed or unsigned semantics in `vvp/vthread.cc` (separate signed direct sort opcodes keep the `net2` field intact); added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4673_keyed_order_key_width` covering 64-bit signed sort/rsort, negative signed keys, unsigned 32-bit keys, 128-bit keys, fixed arrays, queues, dynamic arrays, and wide `unique with` keys; pre-fix baseline probes on `f8fd6b003` sorted longint arrays/queues/darrays by low-32-bit signed truncation (`a='{7000000000, 2, 3, 5000000000}`) and misordered unsigned keys (`u='{2147483648, 4294967294, 2, 3}`); focused legacy 10/10 and JSON 13/13 pass including `issue4597`, `issue4598`, `issue4557`, `issue4010`, and unique scalar/fixed tests; `ivl_target.h` unchanged; Fast Linux run `53094509574` job `164413370120` green on fix head `24318d2c9` |
 
 ## Skipped
 
@@ -91,3 +92,4 @@ Fixes #3931
 Fixes #4672
 Fixes #4671
 Fixes #4670
+Fixes #4673
