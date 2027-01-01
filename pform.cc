@@ -25716,8 +25716,18 @@ struct sampled_pending_t {
 	   current, otherwise the operand is mixed and the history builder
 	   must keep these reads in the consumer scope. */
       std::vector<const PExpr*> current_roots;
+	/* Generate scope where the call was parsed. A pending call can only
+	   be captured by a behavior in that same generate scope; source line
+	   and file alone are not enough when two assertions (or an assertion
+	   and a later generated block) share one line. */
+      PGenerate*generate = nullptr;
 };
 static std::vector<sampled_pending_t> sampled_pending_;
+
+static bool sampled_pending_owner_matches_(const sampled_pending_t&p)
+{
+      return p.generate == pform_cur_generate;
+}
 
 static bool pform_ident_is_automatic_(LexicalScope*scope,
 				      const PEIdent*id)
@@ -26081,6 +26091,7 @@ void pform_note_sampled_call(const struct vlltype&loc, PECallFunction*cf)
       sampled_pending_t p;
       p.call = cf;
       p.loc = loc;
+      p.generate = pform_cur_generate;
       p.automatic_operand = pform_is_auto_sampled_value_(lexical_scope, cf);
       p.automatic_bit_select =
 	    pform_past_automatic_bit_select_(lexical_scope, cf);
@@ -26950,7 +26961,8 @@ static void pform_bind_procedural_sampled_(ivl_process_type_t type,
 		  const char*file = outer->get_file() ? outer->get_file().str() : nullptr;
 		  for (sampled_pending_t&pending : sampled_pending_)
 			if (file && pending.loc.text && !strcmp(file, pending.loc.text)
-			    && pending.loc.first_line >= (int)outer->get_lineno())
+			    && pending.loc.first_line >= (int)outer->get_lineno()
+			    && sampled_pending_owner_matches_(pending))
 			      pending.blocking_delay = true;
 	    }
 	    return;
@@ -26972,7 +26984,8 @@ static void pform_bind_procedural_sampled_(ivl_process_type_t type,
 	    const char*pfile = p.call->get_file() ? p.call->get_file().str()
 					          : nullptr;
 	    bool inside = !p.blocking_delay && evfile && pfile && !strcmp(evfile, pfile)
-			  && p.call->get_lineno() >= evline;
+			  && p.call->get_lineno() >= evline
+			  && sampled_pending_owner_matches_(p);
 	    if (inside) mine.push_back(p);
 	    else rest.push_back(p);
       }
@@ -27200,6 +27213,7 @@ static void pform_bind_sampled_call_impl_(const struct vlltype&loc,
       sampled_pending_t pending;
       pending.call = cf;
       pending.loc = loc;
+      pending.generate = pform_cur_generate;
       pending.automatic_operand = pform_is_auto_sampled_value_(lexical_scope,
 									 cf);
       pending.automatic_bit_select =
