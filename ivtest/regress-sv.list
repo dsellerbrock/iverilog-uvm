@@ -8192,3 +8192,5 @@ issue4671_disable_iff_function_port_2017 normal,-g2017,-Iivltests,-s,t ivltests 
 issue4671_disable_iff_function_port_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
 issue4672_same_line_assertions_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4672_same_line_assertions.gold
 issue4672_same_line_assertions_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4672_same_line_assertions.gold
+issue4673_keyed_order_key_width_2017 normal,-g2017,-s,issue4673_keyed_order_key_width ivltests gold=issue4673_keyed_order_key_width-vvp-stdout.gold
+issue4673_keyed_order_key_width_2023 normal,-g2023,-s,issue4673_keyed_order_key_width ivltests gold=issue4673_keyed_order_key_width-vvp-stdout.gold

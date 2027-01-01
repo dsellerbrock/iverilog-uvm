@@ -8487,9 +8487,20 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 
 	    note_array_signal_use(arr_sig);
 	    ivl_variable_type_t key_vt = ivl_expr_value(pred);
-	    const char*keys_enc =
-		  (key_vt == IVL_VT_STRING) ? "S" :
-		  (key_vt == IVL_VT_REAL)   ? "r" : "sb32";
+	    unsigned pred_wid = ivl_expr_width(pred);
+	    if (pred_wid == 0) pred_wid = 1;
+	    char keys_enc_buf[32];
+	    const char*keys_enc;
+	    if (key_vt == IVL_VT_STRING)
+		  keys_enc = "S";
+	    else if (key_vt == IVL_VT_REAL)
+		  keys_enc = "r";
+	    else {
+		  snprintf(keys_enc_buf, sizeof keys_enc_buf, "%s%u",
+			   ivl_expr_signed(pred) ? "sb" : "b", pred_wid);
+		  keys_enc = keys_enc_buf;
+		  if (ivl_expr_signed(pred)) mode |= 2;
+	    }
 	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", keys_enc);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", keys_sig);
@@ -8522,14 +8533,10 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
 	    } else {
-		  unsigned pred_wid = ivl_expr_width(pred);
 		  draw_eval_vec4(pred);
-		  if (pred_wid != 32) {
-			fprintf(vvp_out, "    %%pad/%s 32;\n",
-				ivl_expr_signed(pred) ? "s" : "u");
-		  }
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n", keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
+			  keys_sig, pred_wid);
 	    }
 
 	    fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", idx_sig);
@@ -8654,11 +8661,23 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 
 	    /* Step 1: keys = empty queue, typed by the with expression
 	       (IEEE 1800-2017 7.12.2): string and real keys keep their
-	       full value; everything else is a signed 32-bit key. */
+	       full value; integral keys keep their width and signedness. */
 	    ivl_variable_type_t key_vt = ivl_expr_value(pred);
-	    const char*keys_enc =
-		  (key_vt == IVL_VT_STRING) ? "S" :
-		  (key_vt == IVL_VT_REAL)   ? "r" : "sb32";
+	    unsigned pred_wid = ivl_expr_width(pred);
+	    if (pred_wid == 0) pred_wid = 1;
+	    char keys_enc_buf[32];
+	    const char*keys_enc;
+	    int key_signed = 0;
+	    if (key_vt == IVL_VT_STRING)
+		  keys_enc = "S";
+	    else if (key_vt == IVL_VT_REAL)
+		  keys_enc = "r";
+	    else {
+		  key_signed = ivl_expr_signed(pred) ? 1 : 0;
+		  snprintf(keys_enc_buf, sizeof keys_enc_buf, "%s%u",
+			   key_signed ? "sb" : "b", pred_wid);
+		  keys_enc = keys_enc_buf;
+	    }
 	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", keys_enc);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", keys_sig);
@@ -8694,16 +8713,10 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n",
 			  keys_sig);
 	    } else {
-		  unsigned pred_wid = ivl_expr_width(pred);
 		  draw_eval_vec4(pred);
-		  /* Pad/truncate to 32-bit signed for keys queue. */
-		  if (pred_wid != 32) {
-			fprintf(vvp_out, "    %%pad/%s 32;\n",
-				ivl_expr_signed(pred) ? "s" : "u");
-		  }
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n",
-			  keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
+			  keys_sig, pred_wid);
 	    }
 
 	    /* idx_sig += 1 */
@@ -8719,18 +8732,20 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    if (object_receiver && is_unique) {
 		  fprintf(vvp_out, "    %%qunique/keys/o v%p_0;\n", keys_sig);
 	    } else if (object_receiver && is_rsort) {
-		  fprintf(vvp_out, "    %%qrsort/keys/o v%p_0;\n", keys_sig);
+		  fprintf(vvp_out, "    %%qrsort/keys/o v%p_0, %d;\n",
+			  keys_sig, key_signed);
 	    } else if (object_receiver) {
-		  fprintf(vvp_out, "    %%qsort/keys/o v%p_0;\n", keys_sig);
+		  fprintf(vvp_out, "    %%qsort/keys/o v%p_0, %d;\n",
+			  keys_sig, key_signed);
 	    } else if (is_unique) {
 		  fprintf(vvp_out, "    %%qunique/keys v%p_0, v%p_0;\n",
 			  q_sig, keys_sig);
 	    } else if (is_rsort) {
-		  fprintf(vvp_out, "    %%qrsort/keys v%p_0, v%p_0;\n",
-			  q_sig, keys_sig);
+		  fprintf(vvp_out, "    %%qrsort/keys%s v%p_0, v%p_0;\n",
+			  key_signed ? "/s" : "", q_sig, keys_sig);
 	    } else {
-		  fprintf(vvp_out, "    %%qsort/keys v%p_0, v%p_0;\n",
-			  q_sig, keys_sig);
+		  fprintf(vvp_out, "    %%qsort/keys%s v%p_0, v%p_0;\n",
+			  key_signed ? "/s" : "", q_sig, keys_sig);
 	    }
 	    return 0;
       }

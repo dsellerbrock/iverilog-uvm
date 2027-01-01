@@ -27419,6 +27419,13 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 								key_elem = &netstring_t::type_string;
 							  else if (pred_expr->expr_type() == IVL_VT_REAL)
 								key_elem = &netreal_t::type_real;
+							  else {
+								unsigned kw = pred_expr->expr_width();
+								if (kw == 0) kw = 1;
+								key_elem = new netvector_t(
+								      pred_expr->expr_type(), (long)kw - 1,
+								      0, pred_expr->has_sign());
+							  }
 							  netqueue_t*keys_qtype = new netqueue_t(
 								key_elem, -1, false);
 							  NetNet*keys_net = new NetNet(scope, scope->local_symbol(),
@@ -27603,6 +27610,13 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    key_elem = &netstring_t::type_string;
 			      else if (pred_expr->expr_type() == IVL_VT_REAL)
 				    key_elem = &netreal_t::type_real;
+			      else {
+				    unsigned kw = pred_expr->expr_width();
+				    if (kw == 0) kw = 1;
+				    key_elem = new netvector_t(
+					  pred_expr->expr_type(), (long)kw - 1,
+					  0, pred_expr->has_sign());
+			      }
 			      netqueue_t*keys_qtype =
 				    new netqueue_t(key_elem, -1, false);
 			      NetNet*keys_net = new NetNet(scope,

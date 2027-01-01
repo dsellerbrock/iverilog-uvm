@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4673_keyed_order_key_width.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4673_keyed_order_key_width"],
+  "gold": "issue4673_keyed_order_key_width"
+}

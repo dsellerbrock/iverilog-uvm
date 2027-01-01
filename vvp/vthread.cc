@@ -4198,7 +4198,7 @@ bool of_UARR_ORDER_SLICE_DYN(vthread_t thr, vvp_code_t cp)
 }
 
 static bool uarr_order_by_keys_(vvp_array_t arr, vvp_darray*keys_arr,
-				bool reverse)
+				bool reverse, bool signed_cmp)
 {
       if (!arr || !keys_arr) return false;
       unsigned sz = arr->get_size();
@@ -4226,19 +4226,14 @@ static bool uarr_order_by_keys_(vvp_array_t arr, vvp_darray*keys_arr,
 			               : keys[a] < keys[b];
 		      });
       } else {
-	    std::vector<int32_t> keys(sz, 0);
-	    for (unsigned i = 0 ; i < sz ; i += 1) {
-		  vvp_vector4_t kv;
-		  keys_arr->get_word(i, kv);
-		  uint64_t u = 0;
-		  bool overflow = false;
-		  vector4_to_value(kv, overflow, u);
-		  keys[i] = (int32_t)u;
-	    }
+	    std::vector<vvp_vector4_t> keys(sz);
+	    for (unsigned i = 0 ; i < sz ; i += 1)
+		  keys_arr->get_word(i, keys[i]);
+	    auto lt = signed_cmp ? vec4_slt_ : vec4_lt_;
 	    std::sort(perm.begin(), perm.end(),
 		      [&](size_t a, size_t b) {
-			return reverse ? keys[b] < keys[a]
-			               : keys[a] < keys[b];
+			return reverse ? lt(keys[b], keys[a])
+			               : lt(keys[a], keys[b]);
 		      });
       }
       std::vector<vvp_vector4_t> words(sz);
@@ -4256,7 +4251,8 @@ bool of_UARR_ORDER_KEYS(vthread_t thr, vvp_code_t cp)
       thr->pop_object(keys_obj);
       vvp_darray*keys_arr = keys_obj.peek<vvp_darray>();
       unsigned mode = cp->bit_idx[0];
-      uarr_order_by_keys_(arr, keys_arr, (mode & 1) != 0);
+      uarr_order_by_keys_(arr, keys_arr, (mode & 1) != 0,
+			  (mode & 2) != 0);
       return true;
 }
 
@@ -5070,10 +5066,23 @@ bool of_QUNIQUE_IDX(vthread_t thr, vvp_code_t cp)
  * q is in ascending (sort) or descending (rsort) order of keys.
  * The key type follows the with expression (IEEE 1800-2017 7.12.2:
  * the relational operators shall be defined for the type of the
- * expression): signed 32-bit integral, string, or real. */
+ * expression): integral (width and signedness preserved), string, or real. */
+template<typename KEY>
+static bool qsort_key_lt_(const KEY&a, const KEY&b, bool signed_cmp)
+{
+      (void)signed_cmp;
+      return a < b;
+}
+
+static bool qsort_key_lt_(const vvp_vector4_t&a, const vvp_vector4_t&b,
+                          bool signed_cmp)
+{
+      return signed_cmp ? vec4_slt_(a, b) : vec4_lt_(a, b);
+}
+
 template<typename ELEM, typename KEY>
 static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
-                                    bool reverse)
+                                    bool reverse, bool signed_cmp)
 {
       size_t sz = q->get_size();
       vector<ELEM> qvals(sz);
@@ -5082,8 +5091,8 @@ static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
       for (size_t i = 0; i < sz; i++) perm[i] = i;
       std::sort(perm.begin(), perm.end(),
                 [&](size_t a, size_t b) {
-                      return reverse ? keys[b] < keys[a]
-                                     : keys[a] < keys[b];
+                      return reverse ? qsort_key_lt_(keys[b], keys[a], signed_cmp)
+                                     : qsort_key_lt_(keys[a], keys[b], signed_cmp);
                 });
       reorder_queue_rand_modes_(q, perm);
       vector<ELEM> sorted(sz);
@@ -5093,20 +5102,20 @@ static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
 
 template<typename KEY>
 static void qsort_by_keys_elem_dispatch_(vvp_darray*q, vector<KEY>&keys,
-                                         bool reverse)
+                                         bool reverse, bool signed_cmp)
 {
       if (dynamic_cast<vvp_queue_real*>(q) || dynamic_cast<vvp_darray_real*>(q))
-            qsort_with_keys_helper_<double, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<double, KEY>(q, keys, reverse, signed_cmp);
       else if (dynamic_cast<vvp_queue_string*>(q) || dynamic_cast<vvp_darray_string*>(q))
-            qsort_with_keys_helper_<string, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<string, KEY>(q, keys, reverse, signed_cmp);
       else if (dynamic_cast<vvp_queue_object*>(q) || dynamic_cast<vvp_darray_object*>(q))
-            qsort_with_keys_helper_<vvp_object_t, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<vvp_object_t, KEY>(q, keys, reverse, signed_cmp);
       else
-            qsort_with_keys_helper_<vvp_vector4_t, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<vvp_vector4_t, KEY>(q, keys, reverse, signed_cmp);
 }
 
 static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
-                                      bool reverse)
+                                      bool reverse, bool signed_cmp)
 {
       if (!q || !keys_arr) return false;
       size_t sz = q->get_size();
@@ -5117,7 +5126,7 @@ static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
             vector<string> keys(sz);
             for (size_t i = 0; i < sz; i++)
                   keys_arr->get_word((unsigned)i, keys[i]);
-            qsort_by_keys_elem_dispatch_<string>(q, keys, reverse);
+            qsort_by_keys_elem_dispatch_<string>(q, keys, reverse, signed_cmp);
             return true;
       }
 
@@ -5126,51 +5135,55 @@ static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
             vector<double> keys(sz, 0.0);
             for (size_t i = 0; i < sz; i++)
                   keys_arr->get_word((unsigned)i, keys[i]);
-            qsort_by_keys_elem_dispatch_<double>(q, keys, reverse);
+            qsort_by_keys_elem_dispatch_<double>(q, keys, reverse, signed_cmp);
             return true;
       }
 
-      // Default: signed 32-bit integral keys.
-      vector<int32_t> keys(sz, 0);
-      for (size_t i = 0; i < sz; i++) {
-            vvp_vector4_t kv;
-            keys_arr->get_word((unsigned)i, kv);
-            uint64_t u = 0;
-            bool overflow = false;
-            vector4_to_value(kv, overflow, u);
-            keys[i] = (int32_t)u;
-      }
-      qsort_by_keys_elem_dispatch_<int32_t>(q, keys, reverse);
+      vector<vvp_vector4_t> keys(sz);
+      for (size_t i = 0; i < sz; i++)
+            keys_arr->get_word((unsigned)i, keys[i]);
+      qsort_by_keys_elem_dispatch_<vvp_vector4_t>(q, keys, reverse, signed_cmp);
+      return true;
+}
+
+static bool qsort_keys_direct_(vvp_code_t cp, bool reverse, bool signed_cmp)
+{
+      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
+      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
+      if (!qfun || !kfun) return true;
+      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
+      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
+      qsort_with_keys_dispatch_(q, k, reverse, signed_cmp);
       return true;
 }
 
 bool of_QSORT_KEYS(vthread_t thr, vvp_code_t cp)
 {
       (void)thr;
-      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
-      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
-      if (!qfun || !kfun) return true;
-      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
-      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
-      qsort_with_keys_dispatch_(q, k, false);
-      return true;
+      return qsort_keys_direct_(cp, false, false);
+}
+
+bool of_QSORT_KEYS_S(vthread_t thr, vvp_code_t cp)
+{
+      (void)thr;
+      return qsort_keys_direct_(cp, false, true);
 }
 
 bool of_QRSORT_KEYS(vthread_t thr, vvp_code_t cp)
 {
       (void)thr;
-      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
-      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
-      if (!qfun || !kfun) return true;
-      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
-      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
-      qsort_with_keys_dispatch_(q, k, true);
-      return true;
+      return qsort_keys_direct_(cp, true, false);
+}
+
+bool of_QRSORT_KEYS_S(vthread_t thr, vvp_code_t cp)
+{
+      (void)thr;
+      return qsort_keys_direct_(cp, true, true);
 }
 
 static bool qsort_keys_object_receiver_(vthread_t thr, vvp_code_t cp,
-                                        bool reverse, const char*opcode,
-                                        const char*where)
+                                        bool reverse, bool signed_cmp,
+                                        const char*opcode, const char*where)
 {
       vvp_object_t recv, root_obj;
       vvp_net_t*root_net = 0;
@@ -5181,20 +5194,24 @@ static bool qsort_keys_object_receiver_(vthread_t thr, vvp_code_t cp,
       vvp_darray*k = kfun ? kfun->get_object().peek<vvp_darray>() : 0;
       if (!q || !k) return true;
 
-      if (qsort_with_keys_dispatch_(q, k, reverse))
+      if (qsort_with_keys_dispatch_(q, k, reverse, signed_cmp))
             notify_mutated_object_root_(thr, recv, root_net, root_obj, where);
       return true;
 }
 
 bool of_QSORT_KEYS_O(vthread_t thr, vvp_code_t cp)
 {
-      return qsort_keys_object_receiver_(thr, cp, false, "%qsort/keys/o",
+      return qsort_keys_object_receiver_(thr, cp, false,
+                                         cp->bit_idx[0] != 0,
+                                         "%qsort/keys/o",
                                          "queue-sort-keys-object");
 }
 
 bool of_QRSORT_KEYS_O(vthread_t thr, vvp_code_t cp)
 {
-      return qsort_keys_object_receiver_(thr, cp, true, "%qrsort/keys/o",
+      return qsort_keys_object_receiver_(thr, cp, true,
+                                         cp->bit_idx[0] != 0,
+                                         "%qrsort/keys/o",
                                          "queue-rsort-keys-object");
 }
 
