@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **44 of 50 verified**.
+Progress: **45 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -59,6 +59,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 43 | #4674 | 1415856dc | Preserve local binding in parameterized sequences | verified; left assertion-local identifiers without a declaration lookup scope while cloning a parameterized sequence instance so local-variable lowering and formal substitution can still replace them, fixing initialized locals in clocked parameterized sequences; added paired `-g2017`/`-g2023` legacy and JSON regression `issue4674_sequence_local_decl` covering a parameterized sequence with an initialized local read across `##1`, a one-step parameterized sequence, and an unparameterized control; baseline failed compilation with `Unable to bind wire/reg/memory 'ready'` (2 errors); focused legacy 8/8 and JSON 14/14 pass including `issue708_sequence_event_*`, `issue1378_local_sequence_actual_*`, `issue2988_sequence_formal_valid_*`, `issue2988_typed_sequence_formal_*`, `issue3990_sequence_actual_tree_*`, and `issue4425_pass_controls_*`; `ivl_target.h` unchanged; Bison conflict signature unchanged (no parse.y change); Fast Linux run `53138246029` job `164549908575` green on fix head `1415856dc` |
 | 44 | #4675 | 9c48a8ee9 | Diagnose uninitialized assertion locals read before assignment | verified; propagated declared assertion-local names from spliced named sequences into the enclosing property local list, included declared locals in lowering even without initializer or match-item assignments, and checked chain expressions for reads before assignment so uninitialized parameterized sequences, plain sequences, and properties report the assertion-local diagnostic instead of an unresolved module binding; added paired `-g2017`/`-g2023` legacy and JSON compile-error regression `issue4675_uninitialized_sequence_local` covering parameterized and plain uninitialized sequence locals with exact two-error golds; baseline batch head failed with `Unable to bind wire/reg/memory 'ready'` for both declarations; focused legacy 15/15 and JSON 22/22 pass including `issue4674_sequence_local_decl_*`, `issue1375_sva_local_update_unassigned_*`, `issue4191_sva_local_incdec_unassigned_*`, `issue726_property_local_unassigned_actual_fail_*`, `issue1374_sva_local_variable_selects_*`, `issue1372_sequence_or_local_flow_*`, `issue708_sequence_event_*`, `issue3990_sequence_actual_tree_*`, and `issue4425_pass_controls_*`; broader SVA-local sweep passed 50/52 legacy and 43/45 JSON with the only failures being pre-existing `sva_local_init_multiclock` also failing identically on untouched batch head `fb0e3c1a6`; `ivl_target.h` unchanged; Fast Linux run `53142201726` job `164562279465` green on fix head `9c48a8ee9` |
 
+| 45 | #4676 | f6c2b4ba0 | Reject selected class-property procedural targets | verified; applied the IEEE 1800 10.6.1/10.6.2 selected-variable diagnostic in `PEIdent::elaborate_lval_net_class_member_()` by counting unpacked container ranks and rejecting packed bit/part selects and packed struct members of class properties; added paired `-g2017`/`-g2023` legacy and JSON compile-error regression `issue4676_selected_class_property_fail` covering `assign`/`deassign` bit/part selects and `force`/`release` bit/part selects including fixed-array property elements with exact six-error golds; baseline selected class-property probes compiled with rc=0 and then aborted vvp at `of_CASSIGN_VEC4_OFF`/`of_FORCE_VEC4_OFF`; focused legacy 8/8 and JSON 8/8 pass including `sv_force_partial_live_overlap`, `issue4288_force_packed_struct_member_fail_*`, `issue4288_force_legal_targets_*`, and `sv_packed_subfield_release`; `ivl_target.h` unchanged; Fast Linux run `53150287227` job `164587719263` green on fix head `f6c2b4ba0` |
+
 ## Skipped
 
 None yet.
@@ -109,3 +111,4 @@ Fixes #3990
 Fixes #4425
 Fixes #4674
 Fixes #4675
+Fixes #4676
