@@ -20373,6 +20373,8 @@ static bool sva_prepend_property_formal_inits_(
 
 static const LexicalScope* sva_sequence_decl_scope_(
       const sva_scoped_name_t&key, const Module*module);
+static bool sva_splice_delay_(const struct vlltype&loc,
+			     sva_seq_step_t&step, sva_seq_step_t&first);
 
 /* Clone the body and its leading clock with one binding of the formals.
    On success the caller owns both the returned steps and clock. */
@@ -20383,7 +20385,8 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 		     PEventStatement*&clock,
 		     const sva_clone_scope_t*decl_context = nullptr,
 		     const sva_clone_scope_t*call_context = nullptr,
-		     const std::vector<perm_string>*caller_locals = nullptr)
+		     const std::vector<perm_string>*caller_locals = nullptr,
+		     sva_property_t**mc_out = nullptr)
 {
       clock = nullptr;
 	  sva_clone_scope_t empty_context;
@@ -20786,6 +20789,95 @@ sva_instantiate_seq_(const struct vlltype&loc, perm_string nm,
 			sva_destroy_local_init_steps_(initializers);
 			for (PExpr*expr : owned_subst) delete expr;
 			return nullptr;
+		  }
+		  sva_property_t*actual_payload =
+			const_cast<sva_property_t*>(whole->payload());
+		  bool clocked_actual = actual_payload->clk_evt
+			|| actual_payload->seq_clk_evt || actual_payload->mc_prefix
+			|| (actual_payload->mc_more && !actual_payload->mc_more->empty());
+		  if (clocked_actual && mc_out && !*mc_out
+		      && !actual_payload->clk_evt
+		      && actual_payload->seq_clk_evt
+		      && actual_payload->mc_prefix
+		      && (!actual_payload->mc_more
+			  || actual_payload->mc_more->empty())
+		      && !st.delay_lo_expr && !st.delay_hi_expr
+		      && !st.rep_lo_expr && !st.rep_hi_expr
+		      && st.rep_kind == 0 && st.delay_lo >= 0 && st.delay_hi >= 0) {
+			if (!actual_payload->mc_prefix->empty()
+			    && !sva_splice_delay_(loc, st,
+						 actual_payload->mc_prefix->front())) {
+			      error_count += 1;
+			      delete whole;
+			      st.expr = nullptr;
+			      sva_destroy_match_items_(st.items);
+			      pform_sva_destroy_sequence(out);
+			      sva_destroy_local_init_steps_(initializers);
+			      for (PExpr*expr : owned_subst) delete expr;
+			      return nullptr;
+			}
+			for (const sva_seq_step_t&prefix_step :
+			       *actual_payload->mc_prefix)
+			  out->push_back(prefix_step);
+			actual_payload->mc_prefix->clear();
+			delete actual_payload->mc_prefix;
+			actual_payload->mc_prefix = nullptr;
+			sva_property_t*frag = new sva_property_t;
+			frag->op_type = 0;
+			frag->mc_prefix = out;
+			out = new std::vector<sva_seq_step_t>;
+			frag->seq_clk_evt = actual_payload->seq_clk_evt;
+			actual_payload->seq_clk_evt = nullptr;
+			frag->seq = whole->take_sequence();
+			frag->mc_boundary = actual_payload->mc_boundary;
+			*mc_out = frag;
+			delete whole;
+			st.expr = nullptr;
+			sva_destroy_match_items_(st.items);
+			continue;
+		  }
+		  if (clocked_actual) {
+			bool leading = out->empty() && !clock
+			      && !actual_payload->seq_clk_evt
+			      && !actual_payload->mc_prefix
+			      && (!actual_payload->mc_more
+				  || actual_payload->mc_more->empty());
+			if (!leading || !actual_payload->clk_evt) {
+			      cerr << loc << ": sorry: clock flow through sequence `" << nm
+				   << "' actual is not supported with this chain shape "
+				   << "yet (IEEE 1800-2017/2023 16.13)." << endl;
+			      error_count += 1;
+			      delete whole;
+			      st.expr = nullptr;
+			      sva_destroy_match_items_(st.items);
+			      delete st.delay_lo_expr;
+			      delete st.delay_hi_expr;
+			      delete st.rep_lo_expr;
+			      delete st.rep_hi_expr;
+			      pform_sva_destroy_sequence(out);
+			      sva_destroy_local_init_steps_(initializers);
+			      for (PExpr*expr : owned_subst) delete expr;
+			      return nullptr;
+			}
+			clock = sva_clone_event_control_(actual_payload->clk_evt,
+							 loc);
+			if (!clock) {
+			      cerr << loc << ": sorry: cannot copy the leading clock of "
+				   << "the temporal actual for sequence `" << nm
+				   << "'." << endl;
+			      error_count += 1;
+			      delete whole;
+			      st.expr = nullptr;
+			      sva_destroy_match_items_(st.items);
+			      delete st.delay_lo_expr;
+			      delete st.delay_hi_expr;
+			      delete st.rep_lo_expr;
+			      delete st.rep_hi_expr;
+			      pform_sva_destroy_sequence(out);
+			      sva_destroy_local_init_steps_(initializers);
+			      for (PExpr*expr : owned_subst) delete expr;
+			      return nullptr;
+			}
 		  }
 		  std::vector<sva_seq_step_t>*steps = whole->take_sequence();
 		  delete whole;
@@ -28168,7 +28260,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				  const LexicalScope*local_clock_scope = lexical_scope,
 				  const LexicalScope**endpoint_clock_scope = nullptr,
 				  const std::map<const PGenerate*, name_component_t>*
-					generate_components = nullptr)
+					generate_components = nullptr,
+				  sva_property_t**mc_out = nullptr)
 {
       const bool endpoint = endpoint_clock_scope != nullptr;
       if (!module && !pform_cur_module.empty())
@@ -28395,12 +28488,32 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 			const auto&declarations = retained ? retained->parameterized
 							     : sva_param_sequences;
 			if (pit != declarations.end() && pit->second.body) {
+			      bool temporal_default = false;
+			      {
+				std::set<perm_string> supplied;
+				size_t pos = 0;
+				for (const named_pexpr_t&p : cf->get_parms()) {
+				  if (p.name.nil()) {
+				    if (pos < pit->second.formals.size() && p.parm)
+				      supplied.insert(pit->second.formals[pos].name);
+				    pos += 1;
+				  } else if (p.parm) supplied.insert(p.name);
+				}
+				for (const sva_sequence_formal_t&formal : pit->second.formals)
+				  if (!supplied.count(formal.name)
+				      && dynamic_cast<const PESvaActual*>(formal.default_expr)) {
+				    temporal_default = true;
+				    break;
+				  }
+			      }
 			      const bool temporal_call = sva_call_has_temporal_actual_(cf)
+				    || temporal_default
 				    || std::any_of(pit->second.body->begin(),
 					 pit->second.body->end(), [](const sva_seq_step_t&step) {
 					       return sva_call_has_temporal_actual_(step.expr);
 					 });
-			      if (whole_clock && !endpoint && !pit->second.clk_evt) break;
+			      if (whole_clock && !endpoint && !pit->second.clk_evt
+				  && !temporal_call) break;
 			      if (endpoint && !sva_endpoint_splice_step_(loc, nm, steps[i]))
 				    break;
 			      if (!enter(pit->first)) { --splice_depth; return; }
@@ -28453,7 +28566,7 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
 					  &declaration_context, &call_context,
-					  caller_locals);
+					  caller_locals, mc_out);
 			      } else if (endpoint || temporal_call) {
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
@@ -28465,7 +28578,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  &declaration_context, &call_context, caller_locals);
+					  &declaration_context, &call_context, caller_locals,
+					  mc_out);
 			      } else {
 				    sva_clone_scope_t call_context;
 				    call_context.module = expr_module;
@@ -28477,7 +28591,8 @@ static void sva_splice_sequences_(const struct vlltype&loc,
 					      : static_cast<const LexicalScope*>(expr_module)));
 				    inst = sva_instantiate_seq_(
 					  loc, nm, pit->second, cf->get_parms(), clock,
-					  &declaration_context, &call_context, caller_locals);
+					  &declaration_context, &call_context, caller_locals,
+					  mc_out);
 			      }
 			  if (inst) {
 				    if (clock) {
@@ -28873,7 +28988,8 @@ static void sva_splice_property_sequences_(
 	const sva_property_t*prop,
 	const PGenerate*scope = pform_cur_generate,
 	PEventStatement**whole_clock = nullptr,
-	bool*clock_error = nullptr)
+	bool*clock_error = nullptr,
+	sva_property_t**mc_out = nullptr)
 {
       std::vector<perm_string> locals;
       if (prop) {
@@ -28883,9 +28999,10 @@ static void sva_splice_property_sequences_(
 			locals.push_back(local);
       }
       sva_splice_sequences_(loc, steps, scope, nullptr, nullptr, false,
-			    prop ? &locals : nullptr,
-			    prop ? sva_property_sequence_clock_(prop, &steps) : nullptr,
-			    whole_clock, clock_error);
+				    prop ? &locals : nullptr,
+				    prop ? sva_property_sequence_clock_(prop, &steps) : nullptr,
+				    whole_clock, clock_error, lexical_scope, nullptr,
+				    nullptr, mc_out);
 }
 
 /* M9-2: consecutive repetition (IEEE 1800-2017 16.9.2). e[*N]
@@ -44529,6 +44646,52 @@ static bool sva_expand_whole_hier_sequence_(const struct vlltype&loc,
       return true;
 }
 
+static bool sva_sequence_actual_leading_clock_(const PExpr*expr)
+{
+      const auto*actual = dynamic_cast<const PESvaActual*>(expr);
+      if (!actual || actual->syntax() != PESvaActual::SEQUENCE
+	  || !actual->payload() || !actual->payload()->clk_evt)
+	return false;
+      return !actual->payload()->seq_clk_evt
+	  && !actual->payload()->mc_prefix
+	  && (!actual->payload()->mc_more
+	      || actual->payload()->mc_more->empty());
+}
+
+static bool sva_sequence_decl_leading_clock_(
+      const sva_param_seq_t&decl,
+      const std::vector<named_pexpr_t>*parms)
+{
+      if (decl.clk_evt) return true;
+      if (!decl.body || decl.body->empty()) return false;
+      const sva_seq_step_t&first = decl.body->front();
+      if (!first.expr || first.delay_lo != 0 || first.delay_hi != 0)
+	return false;
+      std::vector<const named_pexpr_t*> actuals(decl.formals.size(), nullptr);
+      size_t positional = 0;
+      if (parms) {
+	for (const named_pexpr_t&actual : *parms) {
+		  size_t idx = decl.formals.size();
+		  if (actual.name.nil()) {
+			while (positional < decl.formals.size()
+			       && actuals[positional]) ++positional;
+			idx = positional++;
+		  } else {
+			for (size_t k = 0 ; k < decl.formals.size() ; k += 1)
+			  if (decl.formals[k].name == actual.name) { idx = k; break; }
+		  }
+		  if (idx < actuals.size()) actuals[idx] = &actual;
+	}
+      }
+      for (size_t k = 0 ; k < decl.formals.size() ; k += 1) {
+	if (!first.expr->refs_name(decl.formals[k].name)) continue;
+	const PExpr*actual = actuals[k] && actuals[k]->parm
+		? actuals[k]->parm : decl.formals[k].default_expr;
+	if (sva_sequence_actual_leading_clock_(actual)) return true;
+      }
+      return false;
+}
+
 static bool sva_whole_sequence_has_clock_(const sva_property_t*prop,
 					 const Module*module,
 					 const PGenerate*generate,
@@ -44548,8 +44711,9 @@ static bool sva_whole_sequence_has_clock_(const sva_property_t*prop,
       perm_string name = path.back().name;
       if (path.size() == 1) {
 	    auto it = sva_resolve_(sva_param_sequences, name, generate);
-	    return it != sva_param_sequences.end() && it->second.clk_evt;
-      }
+	    return it != sva_param_sequences.end()
+		  && sva_sequence_decl_leading_clock_(it->second, &call->get_parms());
+	  }
       if (!sva_hier_sequence_scope_(path, module, generate, nullptr, target,
 				    &unresolved))
 	    return unresolved && allow_unparsed;
@@ -44558,8 +44722,9 @@ static bool sva_whole_sequence_has_clock_(const sva_property_t*prop,
 						    name, target.generate, key))
 	    return false;
       auto it = retained->parameterized.find(key);
-      return it != retained->parameterized.end() && it->second.clk_evt;
-}
+	  return it != retained->parameterized.end()
+		  && sva_sequence_decl_leading_clock_(it->second, &call->get_parms());
+      }
 
 /* True when `ctl' textually encloses an assertion parked at `loc'.
  *
@@ -55258,17 +55423,115 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 	    }
       }
       bool clock_error = false;
+      bool merged_mc = false;
+      sva_property_t*mc_frag = nullptr;
       sva_splice_property_sequences_(loc, *prop->seq, prop,
 				     pform_cur_generate, nullptr, &clock_error);
-      if (prop->antecedent && !clock_error)
-	    sva_splice_property_sequences_(loc, *prop->antecedent, prop,
+      if (prop->antecedent && !clock_error
+	  && (prop->op_type == 1 || prop->op_type == 2))
+	sva_splice_property_sequences_(loc, *prop->antecedent, prop,
+					   pform_cur_generate, nullptr, &clock_error,
+					   &mc_frag);
+      else if (prop->antecedent && !clock_error)
+	sva_splice_property_sequences_(loc, *prop->antecedent, prop,
 					   pform_cur_generate, nullptr, &clock_error);
+      if (mc_frag && !clock_error) {
+	if (!prop->seq || prop->seq->empty()
+	    || (prop->op_type != 1 && prop->op_type != 2)) {
+	      cerr << loc << ": sorry: clock flow through a sequence actual "
+		   << "in this implication shape is not supported yet "
+		   << "(IEEE 1800-2017/2023 16.13)." << endl;
+	      error_count += 1;
+	      clock_error = true;
+	      pform_sva_destroy_property(mc_frag);
+	      mc_frag = nullptr;
+	    } else {
+	      PEventStatement*saved_clk = prop->clk_evt;
+	      prop->clk_evt = nullptr;
+	      sva_property_t*saved = prop;
+	      std::vector<sva_seq_step_t>*conseq = saved->seq;
+	      saved->seq = nullptr;
+	      sva_property_t*combined =
+		    pform_sva_multiclock_grouped_sequence_implication(
+			  loc, saved->op_type, nullptr, nullptr, mc_frag,
+			  conseq, nullptr, nullptr);
+	      mc_frag = nullptr;
+	      if (!combined) {
+		error_count += 1;
+		clock_error = true;
+		delete saved_clk;
+		pform_sva_destroy_property(saved);
+	      } else {
+		combined->clk_evt = saved_clk;
+		combined->disable_iff_expr = saved->disable_iff_expr;
+		saved->disable_iff_expr = nullptr;
+		combined->local_names = saved->local_names;
+		combined->local_input_actual_names =
+				  saved->local_input_actual_names;
+		combined->sequence_cover = saved->sequence_cover;
+		combined->strength = saved->strength;
+		pform_sva_destroy_property(saved);
+		prop = combined;
+		merged_mc = true;
+	      }
+	    }
+      }
       if (clock_error) {
 	    if (sva_sub_request_) sva_sub_request_->error = true;
 	    delete fail_stmt;
 	    delete pass_stmt;
 	    pform_sva_destroy_property(prop);
 	    return;
+      }
+      if (merged_mc && prop->seq_clk_evt) {
+	if (!endpoint && !prop->disable_iff_expr) {
+	      PExpr*disable = sva_default_disable_for_scope_(lexical_scope);
+	      prop->disable_iff_expr = sva_clone_expr_(disable);
+	      if (disable && !prop->disable_iff_expr) {
+		cerr << loc << ": sorry: cannot preserve this "
+		     << "default disable iff in a multiclocked property." << endl;
+		error_count += 1;
+		delete fail_stmt;
+		delete pass_stmt;
+		pform_sva_destroy_property(prop);
+		return;
+	      }
+	}
+	if (prop->mc_more) {
+	      for (sva_mc_seg_t&segment : *prop->mc_more) {
+		if (!segment.inherit_property_clock) continue;
+		if (!prop->clk_evt) {
+		      cerr << loc << ": sorry: a parenthesized multiclocked "
+			   << "sequence needs an enclosing property clock to "
+			   << "resume clock flow after the parentheses."
+			   << endl;
+		      error_count += 1;
+		      delete fail_stmt;
+		      delete pass_stmt;
+		      pform_sva_destroy_property(prop);
+		      return;
+		}
+		segment.clk_evt = sva_clone_event_control_(prop->clk_evt, loc);
+		if (!segment.clk_evt) {
+		      cerr << loc << ": sorry: cannot preserve the enclosing "
+			   << "property clock after a parenthesized multiclocked "
+			   << "sequence."
+			   << endl;
+		      error_count += 1;
+		      delete fail_stmt;
+		      delete pass_stmt;
+		      pform_sva_destroy_property(prop);
+		      return;
+		}
+		segment.inherit_property_clock = false;
+	      }
+	}
+	if (prop->mc_more && !prop->mc_more->empty())
+	  pform_make_multiclock_chain_assertion_(loc, prop, fail_stmt,
+							 pass_stmt, kind);
+	else
+	  pform_make_multiclock_assertion_(loc, prop, fail_stmt, pass_stmt, kind);
+	return;
       }
 
       if (sva_future_try_single_step_(loc, prop, fail_stmt, pass_stmt, kind))

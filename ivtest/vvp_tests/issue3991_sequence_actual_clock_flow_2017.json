@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue3991_sequence_actual_clock_flow_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions",
+    "-Iivltests",
+    "-s",
+    "main"
+  ],
+  "output-contains": [
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "FAILED"
+  ]
+}
