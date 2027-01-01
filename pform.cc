@@ -29083,6 +29083,53 @@ static std::vector<perm_string> sva_property_local_bindings_(
       return locals;
 }
 
+static void sva_collect_local_assignments_(
+	const std::vector<sva_seq_step_t>*steps, sva_lv_set_t&assigned)
+{
+      if (!steps) return;
+      for (const sva_seq_step_t&step : *steps)
+	for (const sva_match_item_t&item : step.items)
+	  if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
+	      && !item.lv_name.nil())
+	    assigned.insert(item.lv_name);
+}
+
+static void sva_collect_local_assignments_(const sva_stree_t*tree,
+					   sva_lv_set_t&assigned)
+{
+      if (!tree) return;
+      sva_collect_local_assignments_(tree->chain, assigned);
+      for (const sva_match_item_t&item : tree->items)
+	if (item.kind == sva_match_item_t::LOCAL_ASSIGNMENT
+	    && !item.lv_name.nil())
+	  assigned.insert(item.lv_name);
+      sva_collect_local_assignments_(tree->a, assigned);
+      sva_collect_local_assignments_(tree->b, assigned);
+}
+
+/* Locals declared in a property/sequence that have no match-item assignment
+   anywhere in that property are the only ones the linear read-before-assign
+   check can diagnose safely; locals assigned in another part of a multiclock
+   or tree property, or initialized by a procedural capture, have a value. */
+static sva_lv_set_t sva_property_unassigned_locals_(const sva_property_t*prop)
+{
+      sva_lv_set_t assigned;
+      sva_lv_set_t unassigned;
+      if (!prop) return unassigned;
+      sva_collect_local_assignments_(prop->mc_prefix, assigned);
+      sva_collect_local_assignments_(prop->antecedent, assigned);
+      sva_collect_local_assignments_(prop->seq, assigned);
+      sva_collect_local_assignments_(prop->ante_tree, assigned);
+      sva_collect_local_assignments_(prop->tree, assigned);
+      if (prop->mc_more)
+	for (const sva_mc_seg_t&segment : *prop->mc_more)
+	  sva_collect_local_assignments_(segment.chain, assigned);
+      for (perm_string local : sva_property_local_bindings_(prop))
+	if (!assigned.count(local) && !sva_capture_src_.count(local))
+	  unassigned.insert(local);
+      return unassigned;
+}
+
 /* Carry visible locals and the chain's clock into named sequence expansion. */
 static void sva_splice_property_sequences_(
 	const struct vlltype&loc, std::vector<sva_seq_step_t>&steps,
@@ -33973,7 +34020,8 @@ sva_property_t* pform_sva_tree_concat(const struct vlltype&loc,
 
 static int sva_lower_local_vars_(const struct vlltype&loc,
 				 std::vector<sva_seq_step_t>&steps,
-				 const std::vector<perm_string>&initial_locals);
+				 const std::vector<perm_string>&initial_locals,
+				 const sva_lv_set_t*report_unassigned = nullptr);
 
 /* Distribute a deterministic prefix that assigns one local variable into
    read-only deterministic branches of a fixed sequence tree.  Lowering the
@@ -35885,7 +35933,8 @@ static bool sva_nfa_plan_path_locals_(const sva_nfa_t&nfa,
 
 static int sva_lower_local_vars_(const struct vlltype&loc,
 				 std::vector<sva_seq_step_t>&steps,
-				 const std::vector<perm_string>&initial_locals);
+				 const std::vector<perm_string>&initial_locals,
+				 const sva_lv_set_t*report_unassigned);
 
 /* IEEE 1800-2017/2023 16.10: each successful OR operand continues with
    its own local values. For fixed chains, copy the continuation into each
@@ -39035,7 +39084,8 @@ static PExpr* sva_local_default_value_(const struct vlltype&loc,
 
 static int sva_lower_local_vars_(const struct vlltype&loc,
 				 std::vector<sva_seq_step_t>&steps,
-				 const std::vector<perm_string>&initial_locals)
+				 const std::vector<perm_string>&initial_locals,
+				 const sva_lv_set_t*report_unassigned)
 {
       bool has_lv = false;
       bool has_selected = false;
@@ -39052,17 +39102,13 @@ static int sva_lower_local_vars_(const struct vlltype&loc,
       for (perm_string local : initial_locals) locals[local] = 0;
       if (!has_lv && locals.empty()) return 0;
 
-      sva_lv_set_t local_set;
-      for (std::map<perm_string,unsigned>::const_iterator it = locals.begin()
-	   ; it != locals.end() ; ++it)
-	local_set.insert(it->first);
-
 	/* IEEE 1800-2017/2023 16.10: match items execute in source order. */
       std::map<perm_string,unsigned>assigned;
       for (size_t k = 0 ; k < steps.size() ; k += 1) {
-	    if (steps[k].expr && !local_set.empty()) {
+	    if (report_unassigned && !report_unassigned->empty()
+		&& steps[k].expr) {
 		sva_lv_set_t reads, passed;
-		sva_lv_reads_(steps[k].expr, local_set, reads, passed);
+		sva_lv_reads_(steps[k].expr, *report_unassigned, reads, passed);
 		for (perm_string name : reads) {
 			if (assigned.count(name)) continue;
 			cerr << loc << ": error: assertion local variable `"
@@ -56001,10 +56047,14 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       if (!impl_lv) {
 	    std::vector<perm_string> local_bindings =
 		  sva_property_local_bindings_(prop);
-	    int lv_s = sva_lower_local_vars_(loc, *prop->seq, local_bindings);
+	    sva_lv_set_t unassigned;
+	    if (!sva_sub_request_)
+	      unassigned = sva_property_unassigned_locals_(prop);
+	    int lv_s = sva_lower_local_vars_(loc, *prop->seq, local_bindings,
+					     &unassigned);
 	    int lv_a = prop->antecedent
 		       ? sva_lower_local_vars_(loc, *prop->antecedent,
-					       local_bindings) : 0;
+					       local_bindings, &unassigned) : 0;
 	    if (lv_s == 1 || lv_a == 1) {
 		  delete fail_stmt;
 		  delete pass_stmt;
