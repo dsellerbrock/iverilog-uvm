@@ -120,7 +120,14 @@ extern int config_select_roots(std::list<perm_string>&roots);
 extern void config_root_scope(Design*des, NetScope*scope, const Module*mod,
 			      std::map<perm_string,PExpr*>&replace);
 extern bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
-			perm_string type, Module*&mod, PUdp*&udp);
+			 perm_string type, Module*&mod, PUdp*&udp);
+  /* Resolve a bind instantiation's cell through the configuration of the
+     directive's declaration scope occurrence OWNER. */
+extern bool config_bind_from_directive(Design*des, const PGModule*inst,
+				      const NetScope*owner, const NetScope*sc,
+				      perm_string type, Module*&mod, PUdp*&udp);
+  /* True when any configuration has been selected for the design. */
+extern bool config_active();
   /* Says where a config looked for the cell of an instance left unbound. */
 extern void config_explain_unbound(const PGModule*inst, const NetScope*sc);
 extern void config_instance_scope(Design*des, const PGModule*inst,

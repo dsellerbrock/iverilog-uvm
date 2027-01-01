@@ -84,6 +84,10 @@ struct bind_instance_filter_t : public LineInfo {
         // reevaluate select expressions nor repeat diagnostics.
       mutable std::set<const NetScope*>evaluated_targets;
       mutable std::set<const NetScope*>selected_targets;
+        // The declaration-scope occurrence that selected each accepted target.
+        // Bind instantiations resolve their cell through this occurrence's
+        // configuration mapping.
+      mutable std::map<const NetScope*,const NetScope*>selected_owners;
 };
 
 /*
@@ -349,6 +353,7 @@ class PGModule  : public PGate {
       unsigned lexical_pos_ = 0;
       std::vector<bind_instance_filter_t*> bind_filter_;
       bool bind_filter_ok_(Design*des, NetScope*sc) const;
+      const NetScope* bind_selected_owner_(const NetScope*sc) const;
       bool is_bind_instance_;
       bool bind_disabled_;
       mutable std::set<const NetScope*> bind_rejected_scopes_;

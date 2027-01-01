@@ -12966,9 +12966,20 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 		  continue;
 	    }
 
+	    const NetScope*selected_owner = 0;
 	    bool match = false;
 	    if (filter->mode == bind_instance_filter_t::DEFINITION) {
 		  match = true;
+		  if (filter->origin) {
+			for (size_t idx = chain.size() ; idx > 0 ; --idx) {
+			      const NetScope*scope = chain[idx-1];
+			      if (scope->type() == NetScope::MODULE
+				  && scope->module_definition() == filter->origin) {
+				    selected_owner = scope;
+				    break;
+			      }
+			}
+		  }
 	    } else if (filter->mode == bind_instance_filter_t::ABSOLUTE) {
 		  if (filter->origin) {
 			for (set<const NetScope*>::const_iterator owner
@@ -12980,6 +12991,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 			      if (!occurrence_match)
 				    continue;
 			      filter->matched_origins.insert(*owner);
+			      if (!match)
+				selected_owner = *owner;
 			      if (match
 				  && filter->duplicate_targets.insert(sc).second) {
 				    cerr << filter->get_fileline() << ": error: bind "
@@ -13018,6 +13031,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 			      if (!occurrence_match)
 				    continue;
 			      filter->matched_origins.insert(owner);
+			      if (!match)
+				selected_owner = owner;
 			      if (match
 				  && filter->duplicate_targets.insert(sc).second) {
 				    cerr << filter->get_fileline() << ": error: bind "
@@ -13034,6 +13049,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 	    filter->evaluated_targets.insert(sc);
 	    if (match) {
 		  filter->selected_targets.insert(sc);
+		  if (selected_owner)
+			filter->selected_owners[sc] = selected_owner;
 		  if (filter->mode != bind_instance_filter_t::RELATIVE)
 			filter->matched = true;
 		  selected_count += 1;
@@ -13048,6 +13065,22 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 	    des->errors += 1;
       }
       return selected_count != 0;
+}
+
+const NetScope* PGModule::bind_selected_owner_(const NetScope*sc) const
+{
+      for (vector<bind_instance_filter_t*>::const_iterator cur
+		 = bind_filter_.begin()
+		 ; cur != bind_filter_.end() ; ++cur) {
+	    const bind_instance_filter_t*filter = *cur;
+	    if (!filter->selected_targets.count(sc))
+	      continue;
+	    map<const NetScope*,const NetScope*>::const_iterator owner
+		  = filter->selected_owners.find(sc);
+	    if (owner != filter->selected_owners.end())
+	      return owner->second;
+      }
+      return 0;
 }
 
 bool PGModule::elaborate_sig(Design*des, NetScope*scope) const
@@ -13154,15 +13187,30 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 
 	    const Module*target_definition = sc->module_definition();
 	    const Module*bound_definition = bound_type_;
+	    bool bound_primitive = false;
+	    bool directive_config = false;
 	    if (!bound_definition) {
+		  const NetScope*owner = bind_selected_owner_(sc);
+		  Module*configured_mod = 0;
+		  PUdp*configured_udp = 0;
+		  if (owner
+		      && config_bind_from_directive(des, this, owner, sc, type_,
+						   configured_mod,
+						   configured_udp)) {
+			bound_definition = configured_mod;
+			bound_primitive = configured_udp != 0;
+			directive_config = true;
+		  }
+	    }
+	    if (!bound_definition && !directive_config) {
 		  map<perm_string,Module*>::const_iterator found
 			= pform_modules.find(type_);
 		  if (found != pform_modules.end())
 			bound_definition = found->second;
+		  bound_primitive
+			= pform_primitives.find(type_) != pform_primitives.end();
 	    }
-	    bool bound_primitive
-		  = pform_primitives.find(type_) != pform_primitives.end();
-	    if (!bound_definition && !bound_primitive) {
+	    if (!bound_definition && !bound_primitive && !directive_config) {
 		  int parser_errors = 0;
 		  if (load_module(type_, parser_errors)) {
 			map<perm_string,Module*>::const_iterator found

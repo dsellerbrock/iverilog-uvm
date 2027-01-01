@@ -8194,3 +8194,9 @@ issue4672_same_line_assertions_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=
 issue4672_same_line_assertions_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4672_same_line_assertions.gold
 issue4673_keyed_order_key_width_2017 normal,-g2017,-s,issue4673_keyed_order_key_width ivltests gold=issue4673_keyed_order_key_width-vvp-stdout.gold
 issue4673_keyed_order_key_width_2023 normal,-g2023,-s,issue4673_keyed_order_key_width ivltests gold=issue4673_keyed_order_key_width-vvp-stdout.gold
+issue4116_bind_cell_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4116/lib.map,-livltests/issue4116/a.v,-livltests/issue4116/b.v ivltests/issue4116 gold=issue4116_bind_cell.gold
+issue4116_bind_cell_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4116/lib.map,-livltests/issue4116/a.v,-livltests/issue4116/b.v ivltests/issue4116 gold=issue4116_bind_cell.gold
+issue4116_two_occurrences_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4116/two.map,-livltests/issue4116/two_a.v,-livltests/issue4116/two_b.v ivltests/issue4116 gold=issue4116_two_occurrences.gold
+issue4116_two_occurrences_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4116/two.map,-livltests/issue4116/two_a.v,-livltests/issue4116/two_b.v ivltests/issue4116 gold=issue4116_two_occurrences.gold
+issue4116_kind_fail_2017 CE,-g2017,-s,cfg,--libmap=ivltests/issue4116/kind.map,-livltests/issue4116/a.v,-livltests/issue4116/kind_b.v ivltests/issue4116 gold=issue4116_kind_fail_legacy.gold
+issue4116_kind_fail_2023 CE,-g2023,-s,cfg,--libmap=ivltests/issue4116/kind.map,-livltests/issue4116/a.v,-livltests/issue4116/kind_b.v ivltests/issue4116 gold=issue4116_kind_fail_legacy.gold

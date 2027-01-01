@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4116_two_occurrences.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4116/two.map",
+    "-livltests/issue4116/two_a.v",
+    "-livltests/issue4116/two_b.v"
+  ],
+  "gold": "issue4116_two_occurrences"
+}

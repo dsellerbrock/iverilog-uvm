@@ -837,6 +837,11 @@ struct binding_t {
 
 static map<const NetScope*,context_t> scope_context;
 static map<pair<const NetScope*,const PGModule*>,binding_t> bindings;
+/* Bind instantiations use their directive declaration occurrence's mapping.
+   Keep that mapping keyed per insertion so later elaboration passes select
+   the same cell and inherit the same configuration context. */
+static map<pair<const NetScope*,const PGModule*>,
+	   pair<context_t,perm_string> > directive_bindings;
 static set<pair<const NetScope*,const PGModule*> > reported;
 static map<pair<const NetScope*,const PGModule*>,
 	   pair<const PConfig*,vector<perm_string> > > unbound;
@@ -1056,19 +1061,19 @@ static const context_t* enclosing_context(const NetScope*sc,
       return cur == scope_context.end()? 0 : &cur->second;
 }
 
-bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
-		 perm_string type, Module*&mod, PUdp*&udp)
+bool config_active()
+{
+      return !root_config.empty();
+}
+
+static bool config_bind_resolve_(Design*des, const PGModule*inst,
+				 const NetScope*sc, perm_string type,
+				 const PConfig*cfg, context_t res_context,
+				 perm_string parent_library,
+				 Module*&mod, PUdp*&udp)
 {
       mod = 0;
       udp = 0;
-      if (scope_context.empty())
-	    return false;
-
-      const NetScope*parent;
-      const context_t*ctx = enclosing_context(sc, parent);
-      if (ctx == 0)
-	    return false;
-
       pair<const NetScope*,const PGModule*> key (sc, inst);
       map<pair<const NetScope*,const PGModule*>,binding_t>::const_iterator
 	    known = bindings.find(key);
@@ -1078,11 +1083,8 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
 	    return true;
       }
 
-      const PConfig*cfg = ctx->cfg;
-      perm_string parent_library = parent->module_definition()->library;
-
       binding_t res;
-      res.context = child_context(*ctx, inst, sc == parent);
+      res.context = res_context;
 
 	/* The selection clauses, most specific first: instance, cell with
 	   a library, cell, default. The default liblist is already in the
@@ -1199,6 +1201,77 @@ bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
       mod = res.mod;
       udp = res.udp;
       return true;
+}
+
+bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
+		 perm_string type, Module*&mod, PUdp*&udp)
+{
+      mod = 0;
+      udp = 0;
+      if (scope_context.empty())
+	    return false;
+
+      const NetScope*parent;
+      const context_t*ctx = enclosing_context(sc, parent);
+      if (ctx == 0)
+	    return false;
+
+      pair<const NetScope*,const PGModule*> key (sc, inst);
+      map<pair<const NetScope*,const PGModule*>,binding_t>::const_iterator
+	    known = bindings.find(key);
+      if (known != bindings.end()) {
+	    mod = known->second.mod;
+	    udp = known->second.udp;
+	    return true;
+      }
+
+      const PConfig*cfg = ctx->cfg;
+      perm_string parent_library = parent->module_definition()->library;
+      context_t res_context;
+      auto directive = directive_bindings.find(key);
+      if (directive != directive_bindings.end()) {
+	    res_context = directive->second.first;
+	    parent_library = directive->second.second;
+      } else {
+	    res_context = child_context(*ctx, inst, sc == parent);
+      }
+      return config_bind_resolve_(des, inst, sc, type, cfg, res_context,
+				  parent_library, mod, udp);
+}
+
+bool config_bind_from_directive(Design*des, const PGModule*inst,
+				const NetScope*owner, const NetScope*sc,
+				perm_string type, Module*&mod, PUdp*&udp)
+{
+      mod = 0;
+      udp = 0;
+      if (!owner || scope_context.empty())
+	    return false;
+
+      const NetScope*dir_parent;
+      const context_t*dir_ctx = enclosing_context(owner, dir_parent);
+      if (dir_ctx == 0 || dir_ctx->cfg == 0)
+	    return false;
+
+      const NetScope*target_parent;
+      const context_t*target_ctx = enclosing_context(sc, target_parent);
+
+      context_t res_context;
+      res_context.cfg = dir_ctx->cfg;
+      res_context.liblist = dir_ctx->liblist;
+      if (target_ctx) {
+	    res_context.path = target_ctx->path;
+	    if (target_parent == sc && !inst->is_array()
+		&& !res_context.path.empty())
+		  res_context.path.push_back(inst->get_name());
+      }
+
+      perm_string parent_library = dir_parent && dir_parent->module_definition()
+	    ? dir_parent->module_definition()->library : perm_string();
+      pair<const NetScope*,const PGModule*> key (sc, inst);
+      directive_bindings[key] = make_pair(res_context, parent_library);
+      return config_bind_resolve_(des, inst, sc, type, dir_ctx->cfg,
+				  res_context, parent_library, mod, udp);
 }
 
 void config_explain_unbound(const PGModule*inst, const NetScope*sc)

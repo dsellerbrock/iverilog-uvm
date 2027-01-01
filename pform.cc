@@ -6511,7 +6511,8 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 	  }
 	  Module*selected_definition = target_checker
 		? target_checker : bound_definition;
-		  if (target_scope_form && definition_target
+		  bool config_controlled = config_active();
+		  if (!config_controlled && target_scope_form && definition_target
 		      && ((selected_definition && selected_definition == target_mod)
 			  || (!selected_definition
 			      && bind->type == target_mod->mod_name()))) {
@@ -6522,7 +6523,8 @@ static void bind_resolve_batch_(const vector<pending_bind_t*>&batch,
 			bad_target = true;
 			continue;
 		  }
-		  if (target_scope_form && target_mod->is_interface && selected_definition
+		  if (!config_controlled && target_scope_form && target_mod->is_interface
+		      && selected_definition
 		      && !selected_definition->is_interface
 		      && !selected_definition->is_checker) {
 			cerr << bind->li.get_fileline() << ": error: "
