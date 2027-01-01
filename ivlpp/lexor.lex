@@ -1202,7 +1202,7 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 
 <MA_START>(\n|"\r\n"|"\n\r"|\r){W}? {
     istack->lineno += 1;
-    fputc('\n', yyout);
+    fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout);
 }
 
 <MA_START>. {
@@ -1268,7 +1268,7 @@ keywords (line|include|define|undef|ifdef|ifndef|else|elsif|endif)
 <MA_ADD>(\n|"\r\n"|"\n\r"|\r){W}? {
     macro_add_to_arg(1);
     istack->lineno += 1;
-    fputc('\n', yyout);
+    fputc((!istack->file && macro_quote_flag) ? ' ' : '\n', yyout);
 }
 
 <MA_ADD>`` { if (istack->file && sv_enabled) outside_paste_diagnostic(); macro_add_to_arg(0); }

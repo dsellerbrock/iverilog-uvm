@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4667_macro_string_multiline_args_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    " if (v > 2) {     v < (1 << 4) - 1;   }",
+    "ok",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

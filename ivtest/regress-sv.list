@@ -8182,3 +8182,5 @@ issue3937_2017 normal,-g2017,-sissue3937 ivltests gold=issue3937.gold
 issue3937_2023 normal,-g2023,-sissue3937 ivltests gold=issue3937.gold
 issue3931_2017 normal,-g2017,-s,test ivltests gold=issue3931_2017.gold
 issue3931_2023 normal,-g2023,-s,test ivltests gold=issue3931_2023.gold
+issue4667_macro_string_multiline_args_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4667_macro_string_multiline_args.gold
+issue4667_macro_string_multiline_args_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4667_macro_string_multiline_args.gold
