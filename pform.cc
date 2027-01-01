@@ -16406,8 +16406,8 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 	  lookup = sva_clone_scope_.concrete_scope;
     cp->set_lookup_scope(lookup);
     cp->set_sva_local_ref(local_ref);
-    cp->set_sva_lookup_scope(
-	  sva_clone_lookup_scope_(id->path().sva_lookup_scope, qualify));
+    cp->set_sva_lookup_scope(local_ref ? nullptr
+	  : sva_clone_lookup_scope_(id->path().sva_lookup_scope, qualify));
 	    cp->set_bound_let(let);
 	    cp->set_clocking_assertion_local(id->clocking_assertion_local());
 	    cp->set_sva_let_free_name(let_free_name

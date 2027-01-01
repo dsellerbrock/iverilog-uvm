@@ -8222,3 +8222,5 @@ issue3991_sequence_actual_clock_flow_2017 normal,-g2017,-gassertions,-Iivltests,
 issue3991_sequence_actual_clock_flow_2023 normal,-g2023,-gassertions,-Iivltests,-s,main ivltests gold=issue3991_sequence_actual_clock_flow.gold
 issue3990_sequence_actual_tree_2017 normal,-g2017,-gassertions,-Iivltests,-s,main ivltests gold=issue3990_sequence_actual_tree.gold
 issue3990_sequence_actual_tree_2023 normal,-g2023,-gassertions,-Iivltests,-s,main ivltests gold=issue3990_sequence_actual_tree.gold
+issue4674_sequence_local_decl_2017 normal,-g2017,-gassertions,-Iivltests,-s,issue4674_sequence_local_decl ivltests gold=issue4674_sequence_local_decl.gold
+issue4674_sequence_local_decl_2023 normal,-g2023,-gassertions,-Iivltests,-s,issue4674_sequence_local_decl ivltests gold=issue4674_sequence_local_decl.gold
