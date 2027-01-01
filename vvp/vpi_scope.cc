@@ -6945,7 +6945,8 @@ class __vpiAssertion : public __vpiHandle {
 		  }
 		  return killed;
 	    }
-	    bool notify = callbacks && (idx_ >= 0 || deferred_source_id_);
+	    bool notify = callbacks && (idx_ >= 0 || deferred_source_id_
+				 || immediate_source_id_);
 	    if (ctl == 1 || ctl == 2) {
 		  bool was_locked = locked_;
 		  locked_ = ctl == 1;
@@ -8670,8 +8671,10 @@ PLI_INT32 vpip_assertion_lock_control(PLI_INT32 operation, vpiHandle handle)
    and vpiAssertionEnableFailAction apply to one exact assertion statement
    and return 1. They change the same per-assertion action bits the system
    forms (639-642) and the HDL tasks (20.12) use, so the synthesized
-   checker's action guard sees the new value. Only a concurrent assertion
-   handle is accepted. */
+   checker, immediate-deferred report, or procedural guard sees the new
+   value. Concurrent, deferred, immediate and immediate-cover assertion
+   statement handles are accepted; scopes and property/sequence instance
+   handles are not. */
 PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation, vpiHandle handle)
 {
       int ctl;
@@ -8683,37 +8686,40 @@ PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation, vpiHandle handle)
 	  default: return 0;
       }
       __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
-      if (!obj || !obj->is_concurrent()) {
-	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
-		       "assertion statement handle.\n", (int)operation);
+      if (!obj) {
+	    vpi_printf("VPI error: vpi_control(%d) needs an assertion "
+		       "statement handle.\n", (int)operation);
 	    return 0;
       }
-      obj->note_vpi_action_control((int)operation);
+      if (obj->is_concurrent())
+	    obj->note_vpi_action_control((int)operation);
       obj->apply_control(ctl, true);
       return 1;
 }
 
 /* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisableVacuousAction,
    assertion) and vpi_control(vpiAssertionEnableNonvacuousAction,
-   assertion) apply to one exact assertion statement and return 1. They change the same
-   per-assertion pass bits the system forms (643/644) and the HDL tasks
-   (20.12) use, so the synthesized checker's action guard sees the new value.
-   Only a concurrent assertion handle is accepted: a scope, a deferred or
-   immediate assertion, an expect, or a property/sequence instance handle is
-   a VPI error, not a silent success. */
+   assertion) apply to one exact assertion statement and return 1. They change
+   the same per-assertion pass bits the system forms (643/644) and the HDL
+   tasks (20.12) use, so the synthesized checker, immediate-deferred report,
+   or procedural guard sees the new value. Concurrent, deferred, immediate
+   and immediate-cover assertion statement handles are accepted. A scope, an
+   expect, or a property/sequence instance handle is a VPI error, not a
+   silent success. */
 PLI_INT32 vpip_assertion_exact_control(PLI_INT32 operation, vpiHandle handle)
 {
       int ctl = operation == vpiAssertionDisableVacuousAction ? 11 : 10;
       __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
-      if (!obj || !obj->is_concurrent() || obj->is_expect_assertion()) {
-	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
-		       "assertion statement handle.\n", (int)operation);
+      if (!obj || obj->is_expect_assertion()) {
+	    vpi_printf("VPI error: vpi_control(%d) needs an assertion "
+		       "statement handle.\n", (int)operation);
 	    return 0;
       }
 	/* 39.5.1 exempts attempts already in progress; this lowering does not
 	   record when an attempt started, so say so once, as the system form
 	   does. */
-      obj->note_vpi_action_control((int)operation);
+      if (obj->is_concurrent())
+	    obj->note_vpi_action_control((int)operation);
       obj->apply_control(ctl, true);
       return 1;
 }
