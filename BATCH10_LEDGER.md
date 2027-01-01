@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **46 of 50 verified**.
+Progress: **47 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -62,6 +62,7 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 45 | #4676 | f6c2b4ba0 | Reject selected class-property procedural targets | verified; applied the IEEE 1800 10.6.1/10.6.2 selected-variable diagnostic in `PEIdent::elaborate_lval_net_class_member_()` by counting unpacked container ranks and rejecting packed bit/part selects and packed struct members of class properties; added paired `-g2017`/`-g2023` legacy and JSON compile-error regression `issue4676_selected_class_property_fail` covering `assign`/`deassign` bit/part selects and `force`/`release` bit/part selects including fixed-array property elements with exact six-error golds; baseline selected class-property probes compiled with rc=0 and then aborted vvp at `of_CASSIGN_VEC4_OFF`/`of_FORCE_VEC4_OFF`; focused legacy 8/8 and JSON 8/8 pass including `sv_force_partial_live_overlap`, `issue4288_force_packed_struct_member_fail_*`, `issue4288_force_legal_targets_*`, and `sv_packed_subfield_release`; `ivl_target.h` unchanged; Fast Linux run `53150287227` job `164587719263` green on fix head `f6c2b4ba0` |
 
 | 46 | #4677 | 17e60eea9 | Support whole class-property procedural assign and deassign | verified; routed whole class-property `assign`/`deassign` lvalues in `tgt-vvp/vvp_process.c` through the existing property-force/release runtime path instead of the signal vector-force path that asserted on class-handle width; preserved constant, live-signal, and real sources plus release behavior; added paired `-g2017`/`-g2023` legacy and JSON runtime regression `issue4677_class_property_cassign` checking constant assign/deassign, live vector source tracking, ignored stores while active, post-deassign write/release, and real-property assign tracking; baseline compiled aborted with `force_vector_to_lval` assertion rc=134 in both editions; focused legacy 8/8 and JSON 12/12 pass including `issue4676_selected_class_property_fail_*`, `issue4288_force_legal_targets_*`, `issue3899_proc_cont_rhs_member_force_*`, `issue2769_force_struct_member_*`, and `issue4160_uvm_hdl_force_array_*`; `ivl_target.h` unchanged; Fast Linux run `53153133440` job `164596640619` green on fix head `17e60eea9` |
+| 47 | #4678 | 55cb68522 | Sample edge-qualified class-property covergroup events | verified; extended `embedded_covergroup_direct_event_prop_()` in `elaborate.cc` to accept `posedge`/`negedge` on a bare class property and carried the edge direction through `ivl_type_covgrp_event_edge`, `.covgrp_event <prop> <edge>`, and VVP covergroup metadata; updated the per-object property-change callback in `vvp_cobject.cc`/`vthread.cc` to compute the bit-0 transition mask from old/new property values and sample only the owning covergroup instance on the requested edge; added paired `-g2017`/`-g2023` legacy and JSON runtime regression `issue4678_class_property_covergroup_event` checking no initial edge, independent per-owner posedge/negedge sampling, no sample on a same-level property write, and a second posedge; baseline failed compilation in both editions with `Unable to bind wire/reg/memory clk in $unit` and a skipped-event warning; focused legacy 14/14 and JSON 11/11 pass including `issue624_embedded_covergroup_event_*`, `sv_covergroup_class_event`, `sv_covergroup_class_inheritance_event_2023`, `issue4664_covergroup_ref_event_or_*`, `issue4665_covergroup_ref_function_new_*`, `issue4677_class_property_cassign_*`, `issue4676_selected_class_property_fail_*`, and `issue4085_covergroup_method_block_event_*`; `ci/check-def-exports.py` reports 860 `ivl.def` exports match; Fast Linux run `53157101132` job `164609082643` green on fix head `55cb68522` |
 
 ## Skipped
 
@@ -115,3 +116,4 @@ Fixes #4674
 Fixes #4675
 Fixes #4676
 Fixes #4677
+Fixes #4678
