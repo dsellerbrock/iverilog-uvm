@@ -3776,12 +3776,13 @@ void compile_class_covgrp_parent(uint64_t prop)
       compile_class->set_covgrp_parent_prop((int)prop);
 }
 
-void compile_class_covgrp_event(uint64_t prop)
+void compile_class_covgrp_event(uint64_t prop, uint64_t edge)
 {
       if (!compile_class || !compile_class->is_covergroup() || prop == 0
-	  || prop - 1 > INT_MAX)
+	  || prop - 1 > INT_MAX || edge > 2)
 	    return;
       compile_class->set_covgrp_event_prop((int)(prop - 1));
+      compile_class->set_covgrp_event_edge((int)edge);
 }
 
 void compile_class_covgrp_src(uint64_t srcprop, uint64_t guardsrc)

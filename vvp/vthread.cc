@@ -13696,7 +13696,7 @@ class covgrp_embedded_sample_event_s : public vvp_gen_event_s {
 };
 
 void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
-					       unsigned property)
+					       unsigned property, int edge_mask)
 {
 	if (!parent) return;
 	static const std::vector<const class_type*> event_types = []() {
@@ -13712,6 +13712,10 @@ void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
 	      if ((int)property != defn->covgrp_event_prop()
 		  || defn->covgrp_parent_prop() < 0
 		  || property >= parent->get_defn()->property_count())
+		    continue;
+	      int need_edge = defn->covgrp_event_edge();
+	      if ((need_edge == 1 && !(edge_mask & 1))
+		  || (need_edge == 2 && !(edge_mask & 2)))
 		    continue;
 	      const class_type*owner_type = defn->property_declared_class_type(
 		    (size_t)defn->covgrp_parent_prop());

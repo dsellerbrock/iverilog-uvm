@@ -41817,17 +41817,27 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope,
    mutations of that parent can sample the owning instance. */
 static int embedded_covergroup_direct_event_prop_(
 	const netclass_t*parent_ct,
-	const class_type_t::pform_covergroup_t*cgdef)
+	const class_type_t::pform_covergroup_t*cgdef,
+	int*edge_out)
 {
 	if (!parent_ct || !cgdef || cgdef->sample_events.size() != 1)
 	      return -1;
 	const PEEvent*event = cgdef->sample_events.front();
-	if (!event || event->type() != PEEvent::ANYEDGE) return -1;
+	if (!event) return -1;
+	int edge = 0;
+	switch (event->type()) {
+	  case PEEvent::ANYEDGE: edge = 0; break;
+	  case PEEvent::POSEDGE: edge = 1; break;
+	  case PEEvent::NEGEDGE: edge = 2; break;
+	  default: return -1;
+	}
 	const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 	if (!id || id->path().package || id->path().name.size() != 1
 	    || !id->path().name.front().index.empty())
 	      return -1;
-	return parent_ct->property_idx_from_name(id->path().name.front().name);
+	int prop = parent_ct->property_idx_from_name(id->path().name.front().name);
+	if (prop >= 0 && edge_out) *edge_out = edge;
+	return prop;
 }
 
 static void report_unsupported_covergroup_block_event_(NetScope*scope,
@@ -41906,10 +41916,12 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 		  const netclass_t*cgct = dynamic_cast<const netclass_t*>(
 			parent_ct->get_prop_type(cgp));
 		  if (!cgct || cgct->covgrp_parent_prop() < 0) continue;
+		  int event_edge = 0;
 		  int event_prop = embedded_covergroup_direct_event_prop_(
-			parent_ct, cgdef);
+			parent_ct, cgdef, &event_edge);
 		  if (event_prop >= 0) {
 			const_cast<netclass_t*>(cgct)->set_covgrp_event_prop(event_prop);
+			const_cast<netclass_t*>(cgct)->set_covgrp_event_edge(event_edge);
 			continue;
 		  }
 

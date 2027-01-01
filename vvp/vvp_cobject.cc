@@ -45,7 +45,7 @@ extern bool vvp_object_value_equal(const vvp_object_t&left,
                                    const vvp_object_t&right);
 extern void vvp_covgrp_finalize_parent_bins(vvp_cobject*cobj);
 extern void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
-					       unsigned property);
+					       unsigned property, int edge_mask);
 
 static uint64_t next_class_object_id_()
 {
@@ -1243,7 +1243,18 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
                   if (old_bit != new_bit)
                         touch((unsigned)pid, (unsigned)idx, bit);
             }
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    int edge_mask = 0;
+	    if (old.size() && stored.size()) {
+		  vvp_bit4_t old_bit = old.value(0);
+		  vvp_bit4_t new_bit = stored.value(0);
+		  if ((old_bit == BIT4_0 && new_bit != BIT4_0)
+		      || (new_bit == BIT4_1 && old_bit != BIT4_1))
+			edge_mask |= 1;
+		  if ((old_bit == BIT4_1 && new_bit != BIT4_1)
+		      || (new_bit == BIT4_0 && old_bit != BIT4_0))
+			edge_mask |= 2;
+	    }
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, edge_mask);
       }
 }
 
@@ -1338,7 +1349,7 @@ void vvp_cobject::set_real(size_t pid, double val, size_t idx)
       }
       if (changed) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 
@@ -1365,7 +1376,7 @@ void vvp_cobject::set_string(size_t pid, const string&val, size_t idx)
       }
       if (old != stored) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 
@@ -1439,7 +1450,7 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
       if (old != stored
 	  || (!replaces_container && !vvp_object_value_equal(old_copy, stored))) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 

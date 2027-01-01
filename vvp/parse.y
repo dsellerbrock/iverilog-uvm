@@ -2000,6 +2000,8 @@ class_property
       { compile_class_covgrp_parent($2); }
   | K_COVGRP_EVENT T_NUMBER
       { compile_class_covgrp_event($2); }
+  | K_COVGRP_EVENT T_NUMBER T_NUMBER
+      { compile_class_covgrp_event($2, $3); }
   | K_COVGRP_SRC T_NUMBER T_NUMBER
       { compile_class_covgrp_src($2, $3); }
   | K_COVGRP_SRC_EXPR T_NUMBER T_STRING
