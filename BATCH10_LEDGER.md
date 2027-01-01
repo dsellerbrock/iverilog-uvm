@@ -1,6 +1,6 @@
 # Batch 10: Freebuff compiler fixes
 
-Progress: **49 of 50 verified**.
+Progress: **50 of 50 verified**.
 
 Merge rule: merge this batch only when it has 50 verified fixes and the full `test` workflow passes on the batch branch.
 
@@ -66,6 +66,8 @@ Merge rule: merge this batch only when it has 50 verified fixes and the full `te
 | 48 | #4679 | 95f97a033 | Support force/release of unpacked-struct array member elements | verified; removed the whole-member `lval->word()` rejection for unpacked struct variables in `elaborate.cc`, routed fixed-array member element `force`/`release`/`assign`/`deassign` through new indexed property-force opcodes (`%force/prop/v/i`, `%force/prop/r/i`, `%release/prop/i`) in `tgt-vvp/vvp_process.c`, `vvp/compile.cc`, `vvp/codes.h`, and `vvp/vthread.cc`, and keyed `vvp_cobject` property freezing by `(pid, idx)` so forcing one element does not block sibling writes; added paired `-g2017`/`-g2023` legacy and JSON runtime regression `issue4679_unpacked_struct_array_force` checking live signal tracking, isolated sibling writes, release behavior, constant and dynamic-index elements, and real member elements; baseline failed compilation in both editions with `sorry: force of the unpacked struct 'u' is not supported.`; focused new legacy and JSON tests 2/2 pass; nearby `issue2769_force_struct_member`, `issue3899_proc_cont_rhs_member_force`, `issue4288_force_legal_targets`, `issue4676_selected_class_property_fail`, `issue4677_class_property_cassign`, and `issue4678_class_property_covergroup_event` legacy 12/12 and JSON 14/14 pass; `ivl_target.h` unchanged; Fast Linux run `53164419577` job `164632085796` green on fix head `95f97a033` |
 | 49 | #4680 | c660c620e | Preserve unsupported constraint markers in .v sources | verified; fixed `substitute_class_slots_` in `vvp/vvp_z3.cc` to copy `(unsupported ...)` markers intact instead of scanning the `v:` suffix of a `.v:` filename as a class constraint function capture token; updated the existing strict constraint regression gold files from the misleading `malformed class constraint function capture` error to the intended unsupported-item diagnostic naming the source site; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4680_unsupported_constraint_marker` using a `.v` source, with baseline legacy 0/2 and JSON 0/2 failing with `malformed class constraint function capture` and fixed focused tests legacy 8/8 and JSON 10/10 passing including `sv_constraint_solve_before_packed_member_unsafe_strict` and its 2023 variant, `sv_constraint_state_packed_select_invalid` editions, `sv_constraint_fixed_array_packed_member_x_index` editions, and `issue4156_inline_unsafe` editions; `ivl_target.h` unchanged; Fast Linux run `53168649243` job `164645420867` green on fix head `c660c620e` |
 
+| 50 | #4681 | fb7c4b8cf | Defer compound covergroup goal expressions using constructor formals | verified; changed `opt_goal` in `elaborate.cc` to defer any expression that references a covergroup constructor formal via `uses_ctor_formal` instead of only a bare formal, so `option.goal = initial_goal + 1` reaches the per-instance option wrapper rather than failing an early class-scope probe; added paired `-g2017`/`-g2023` legacy and JSON regressions `issue4681_compound_covergroup_goal` constructing two instances with constructor goals 50 and 75 and checking runtime `option.goal` values 51 and 76; baseline legacy 0/2 and JSON 0/2 failed compilation with `Unable to bind wire/reg/memory initial_goal in $unit.cg`, fixed new tests 2/2 pass in each runner, focused legacy 13/13 and JSON 13/13 pass including all `sv_covergroup_item_goal_comment` variants and `sv_covergroup_procedural_item_options`, and the embedded covergroup extension compound-goal probe that was red now prints `PASS`; `ivl_target.h` unchanged; Fast Linux run `53172846558` job `164658700175` green on fix head `fb7c4b8cf` |
+
 ## Skipped
 
 None yet.
@@ -121,3 +123,4 @@ Fixes #4677
 Fixes #4678
 Fixes #4679
 Fixes #4680
+Fixes #4681
