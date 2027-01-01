@@ -8216,3 +8216,5 @@ issue4117_type_target_2017 normal,-g2017,-s,type_top ivltests/issue4117 gold=iss
 issue4117_type_target_2023 normal,-g2023,-s,type_top ivltests/issue4117 gold=issue4117_type_target.gold
 issue4117_disjoint_2017 normal,-g2017,-s,cfg,--libmap=ivltests/issue4117/disjoint.map,-livltests/issue4117/disjoint_a.v,-livltests/issue4117/disjoint_b.v ivltests/issue4117 gold=issue4117_disjoint.gold
 issue4117_disjoint_2023 normal,-g2023,-s,cfg,--libmap=ivltests/issue4117/disjoint.map,-livltests/issue4117/disjoint_a.v,-livltests/issue4117/disjoint_b.v ivltests/issue4117 gold=issue4117_disjoint.gold
+issue3993_sequence_formal_matched_cross_clock_2017 normal,-g2017,-gassertions,-Iivltests,-s,issue3993_sequence_formal_matched_cross_clock ivltests gold=issue3993_sequence_formal_matched_cross_clock.gold
+issue3993_sequence_formal_matched_cross_clock_2023 normal,-g2023,-gassertions,-Iivltests,-s,issue3993_sequence_formal_matched_cross_clock ivltests gold=issue3993_sequence_formal_matched_cross_clock.gold

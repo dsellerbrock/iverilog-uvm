@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue3993_sequence_formal_matched_cross_clock_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-Iivltests",
+    "-s",
+    "issue3993_sequence_formal_matched_cross_clock"
+  ],
+  "output-contains": [
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "FAILED"
+  ]
+}

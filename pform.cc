@@ -39254,6 +39254,97 @@ static PExpr* sva_matched_cross_clock_(const struct vlltype&loc,
       return pending;
 }
 
+/* Instantiated source for `q.matched' across clock domains. Unlike a named
+   source, each actual owns its match monitor state so different actuals
+   bound to the same formal never share a request counter. */
+static PExpr* sva_matched_cross_clock_payload_(const struct vlltype&loc,
+						perm_string label,
+						const sva_property_t*body,
+						const PEventStatement*dest,
+						bool&failed)
+{
+      if (!body) return nullptr;
+      const PEventStatement*src = body->clk_evt ? body->clk_evt
+	    : body->seq_clk_evt;
+      if (!src) return nullptr;
+      if (!dest) {
+	    const Module*mod = sva_default_clocking_owner_(lexical_scope);
+	    if (mod && !mod->default_clocking.nil()) {
+		  std::map<perm_string,Module::PClocking*>::const_iterator cb =
+			mod->clocking_blocks.find(mod->default_clocking);
+		  if (cb != mod->clocking_blocks.end()) dest = cb->second->event;
+	    }
+      }
+      if (!dest || sva_event_controls_identical_(src, dest))
+	    return nullptr;
+      if (body->seq_clk_evt || body->mc_prefix || body->antecedent
+	  || body->ante_tree || body->tree || !body->seq
+	  || (body->mc_more && !body->mc_more->empty())
+	  || body->op_type != 0 || body->disable_iff_expr
+	  || !body->local_names.empty()) {
+	    cerr << loc << ": sorry: `" << label << ".matched' across clock "
+		 << "domains is supported only for a singly clocked sequence "
+		 << "without local variables; the assertion is dropped." << endl;
+	    error_count += 1;
+	    failed = true;
+	    return nullptr;
+      }
+
+      std::map<perm_string,PExpr*> no_subst;
+      sva_property_t*monitor = new sva_property_t;
+      monitor->op_type = 0;
+      monitor->sequence_cover = true;
+      monitor->clk_evt = sva_clone_event_control_(src, loc);
+      monitor->seq = body->seq
+	    ? sva_clone_steps_subst_(loc, body->seq, no_subst) : nullptr;
+      monitor->tree = body->tree ? sva_tree_clone_(loc, body->tree) : nullptr;
+      if (!monitor->clk_evt || (body->seq && !monitor->seq)
+	  || (body->tree && !monitor->tree)
+	  || (!monitor->seq && !monitor->tree)) {
+	    pform_sva_destroy_property(monitor);
+	    cerr << loc << ": sorry: `" << label << ".matched' cannot "
+		 << "be monitored on its source clock in this form; the "
+		 << "assertion is dropped." << endl;
+	    error_count += 1;
+	    failed = true;
+	    return nullptr;
+      }
+      unsigned inst = sva_gensym_counter++;
+      perm_string req = sva_make_reg_(loc, inst, "matchreq", 0, true);
+      PProcess*ip = pform_make_behavior(IVL_PR_INITIAL,
+	    sva_assign_(loc, req, sva_num32_(loc, 0)), nullptr);
+      FILE_NAME(ip, loc);
+      PEBinary*inc = new PEBinary('+', sva_id_(loc, req), sva_num32_(loc, 1));
+      FILE_NAME(inc, loc);
+      PBlock*no_failure_action = new PBlock(PBlock::BL_SEQ);
+      FILE_NAME(no_failure_action, loc);
+      sva_static_checker_scope_t static_checker;
+      pform_make_assertion(loc, monitor, no_failure_action,
+			   sva_assign_(loc, req, inc), 2);
+
+      PEventStatement*tick = sva_clone_event_control_(dest, loc);
+      if (!tick) {
+	    cerr << loc << ": sorry: the destination clock of `" << label
+		 << ".matched' cannot be copied; the assertion is "
+		 << "dropped." << endl;
+	    error_count += 1;
+	    failed = true;
+	    return nullptr;
+      }
+      inst = sva_gensym_counter++;
+      perm_string ack = sva_make_reg_(loc, inst, "matchack", 0, true);
+      ip = pform_make_behavior(IVL_PR_INITIAL,
+	    sva_assign_(loc, ack, sva_num32_(loc, 0)), nullptr);
+      FILE_NAME(ip, loc);
+      tick->set_statement(sva_assign_nb_(loc, ack, sva_id_(loc, req)));
+      PProcess*pp = pform_make_behavior(IVL_PR_ALWAYS, tick, nullptr);
+      FILE_NAME(pp, loc);
+      pform_mark_generated_verification_process_(pp);
+      PEBComp*pending = new PEBComp('n', sva_id_(loc, req), sva_id_(loc, ack));
+      FILE_NAME(pending, loc);
+      return pending;
+}
+
 /* A named property can carry the default clock as a marker until
    elaboration. Endpoint identity must use the block's actual event. */
 static const PEventStatement* sva_triggered_clock_(const PEventStatement*clock,
@@ -39378,11 +39469,40 @@ static PExpr* sva_rewrite_endpoint_expr_(const struct vlltype&loc,
         || member_name == perm_string::literal("matched")) {
       if (PESvaActual*actual = dynamic_cast<PESvaActual*>(member->base())) {
         const sva_property_t*payload = actual->payload();
+        const bool matched = member_name == perm_string::literal("matched");
+        const bool clocked = payload
+              && (payload->clk_evt || payload->seq_clk_evt);
         if (actual->syntax() == PESvaActual::SEQUENCE && payload
-            && payload->seq && !payload->tree && !payload->clk_evt
-            && !payload->seq_clk_evt && !payload->mc_prefix
-            && !payload->mc_more && !payload->antecedent
-            && payload->op_type == 0) {
+            && matched && clocked) {
+          PESvaActual*copy = static_cast<PESvaActual*>(
+                sva_clone_subst_(actual, nullptr));
+          if (!copy) {
+            cerr << loc << ": sorry: cannot copy sequence actual used with `"
+                 << member_name << "'." << endl;
+            error_count += 1;
+            failed = true;
+            return e;
+          }
+          sva_property_t*copy_payload = copy->take_property();
+          delete copy;
+          PExpr*ind = sva_matched_cross_clock_payload_(
+                loc, perm_string::literal("sequence actual"),
+                copy_payload, clock, failed);
+          if (!ind && !failed && copy_payload->seq)
+            ind = sva_endpoint_indicator_body_(
+                  loc, perm_string::literal("sequence actual"), member_name,
+                  *copy_payload->seq, failed);
+          pform_sva_destroy_property(copy_payload);
+          if (ind) {
+            delete e;
+            return ind;
+          }
+          if (failed) return e;
+        }
+        if (actual->syntax() == PESvaActual::SEQUENCE && payload
+            && payload->seq && !payload->tree && !clocked
+            && !payload->mc_prefix && !payload->mc_more
+            && !payload->antecedent && payload->op_type == 0) {
           PESvaActual*copy = static_cast<PESvaActual*>(
                 sva_clone_subst_(actual, nullptr));
           if (!copy) {
@@ -39403,6 +39523,25 @@ static PExpr* sva_rewrite_endpoint_expr_(const struct vlltype&loc,
             return ind;
           }
           if (failed) return e;
+        }
+      }
+    }
+    if (member_name == perm_string::literal("matched")) {
+      PEIdent*sequence = dynamic_cast<PEIdent*>(member->base());
+      if (sequence && !sequence->path().package
+          && sequence->path().name.size() == 1
+          && sequence->path().name.front().index.empty()) {
+        perm_string seqname = sequence->path().name.front().name;
+        PExpr*ind = sva_matched_cross_clock_(loc, seqname, clock, failed);
+        if (!ind && !failed) {
+          auto seq = sva_resolve_(sva_module_sequences, seqname);
+          if (seq != sva_module_sequences.end() && seq->second)
+            ind = sva_endpoint_indicator_body_(
+                  loc, seq->first.name, member_name, *seq->second, failed);
+        }
+        if (ind) {
+          delete e;
+          return ind;
         }
       }
     }
