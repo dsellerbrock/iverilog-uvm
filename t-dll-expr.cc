@@ -474,6 +474,12 @@ void dll_target::expr_last(const NetELast*net)
       FILE_NAME(expr, net);
 
       expr->u_.sfunc_.name_ = "$high";
+	/* Synthetic calls have no NetESFunc source id. Give each one a
+	   unique high-half id so VPI call-site sharing cannot merge two
+	   different queue/select expressions. */
+      static uint64_t synthetic_last_id = 0;
+      expr->u_.sfunc_.source_id_ =
+	    (uint64_t(1) << 63) | (++synthetic_last_id);
 
       ivl_signal_t sig = find_signal(net->sig());
 
