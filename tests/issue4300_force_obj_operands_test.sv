@@ -89,7 +89,7 @@ module issue4300_force_obj_operands_test;
     check("member forces", got,
 	  "L=IntVar:i=3|R=Constant;L=RealVar:r=3.5|R=Constant");
     got = $ivl_force_operands("issue4300_force_obj_operands_test.do_nettype_force");
-    check("nettype force", got, "L=StructVar:f|R=StructVar:v2");
+    check("nettype force", got, "L=StructNet:f|R=StructVar:v2");
 
     if (bad != 0)
       $fatal(1, "%0d operand check failures", bad);
