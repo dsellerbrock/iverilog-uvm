@@ -1169,20 +1169,22 @@ vvp_net_t* vvp_cobject::get_inst_event(uint32_t slot)
 
 int vvp_cobject::force_bypass = 0;
 
-void vvp_cobject::freeze_prop(size_t pid, bool frozen)
+void vvp_cobject::freeze_prop(size_t pid, size_t idx, bool frozen)
 {
+      std::pair<size_t,size_t> key = std::make_pair(pid, idx);
       if (frozen) {
-	    if (!frozen_props_) frozen_props_ = new std::set<size_t>;
-	    frozen_props_->insert(pid);
+	    if (!frozen_props_)
+		  frozen_props_ = new std::set<std::pair<size_t,size_t> >;
+	    frozen_props_->insert(key);
       } else if (frozen_props_) {
-	    frozen_props_->erase(pid);
+	    frozen_props_->erase(key);
 	    if (frozen_props_->empty()) { delete frozen_props_; frozen_props_ = nullptr; }
       }
 }
 
 void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 {
-      if (prop_store_blocked_(pid))
+      if (prop_store_blocked_(pid, idx))
 	    return;
       if (!union_member_access_ok_(pid))
 	    return;
@@ -1326,7 +1328,7 @@ bool vvp_cobject::get_ref_binding(size_t pid, vvp_object_t&binding) const
 
 void vvp_cobject::set_real(size_t pid, double val, size_t idx)
 {
-      if (prop_store_blocked_(pid))
+      if (prop_store_blocked_(pid, idx))
 	    return;
       if (!union_member_access_ok_(pid))
 	    return;

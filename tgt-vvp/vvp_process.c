@@ -2914,6 +2914,7 @@ static void force_link_rval(ivl_statement_t net, ivl_lval_t lval,
 static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 				 ivl_expr_t rval, ivl_expr_t link,
 				 const char*identity);
+static int force_prop_word_register_(ivl_lval_t lval);
 
 static void cast_force_lval_vec4_(ivl_lval_t lval)
 {
@@ -3427,8 +3428,14 @@ static int show_stmt_deassign_body_(ivl_statement_t net)
 
       if (ivl_stmt_lvals(net) == 1
 	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig) {
-	    fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
-		    ivl_lval_property_idx(ivl_stmt_lval(net, 0)));
+	    ivl_lval_t lval = ivl_stmt_lval(net, 0);
+	    int word_reg = force_prop_word_register_(lval);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
+			  ivl_lval_property_idx(lval));
+	    else
+		  fprintf(vvp_out, "    %%release/prop/i v%p_0, %d, %d;\n", sig,
+			  ivl_lval_property_idx(lval), word_reg);
 	    return 0;
       }
 
@@ -3700,12 +3707,24 @@ static int force_class_handle_is_scalar_(ivl_signal_t sig)
  * %force/prop/v or %force/prop/r; a signal RHS is then followed
  * continuously through %force/link/prop.
  */
+/* Evaluate the word index of a fixed-array member into an index register.
+   Return -1 for a whole scalar property (no word index). */
+static int force_prop_word_register_(ivl_lval_t lval)
+{
+      ivl_expr_t word = ivl_lval_idx(lval);
+      if (!word) return -1;
+      int reg = allocate_word();
+      draw_eval_expr_into_integer(word, reg);
+      return reg;
+}
+
 static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 				 ivl_expr_t rval, ivl_expr_t link,
 				 const char*identity)
 {
       ivl_signal_t sig = ivl_lval_sig(lval);
       int pidx = ivl_lval_property_idx(lval);
+      int word_reg = force_prop_word_register_(lval);
 
       if (link != rval && ivl_expr_type(link) == IVL_EX_CONCAT) {
 	    assert(ivl_expr_parms(link) == 1);
@@ -3715,7 +3734,11 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
       if (ivl_expr_value(rval) == IVL_VT_REAL) {
 	    draw_eval_real(rval);
 	    emit_force_release_identity(net, identity);
-	    fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
+	    else
+		  fprintf(vvp_out, "    %%force/prop/r/i v%p_0, %d, %d;\n",
+			  sig, pidx, word_reg);
 	    emit_force_release_identity_end();
       } else {
 	    unsigned wid = ivl_lval_width(lval);
@@ -3723,8 +3746,12 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 	    resize_force_vec4_wid_(rval, wid);
 	    cast_force_lval_vec4_(lval);
 	    emit_force_release_identity(net, identity);
-	    fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
-		    sig, pidx, wid);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
+			  sig, pidx, wid);
+	    else
+		  fprintf(vvp_out, "    %%force/prop/v/i v%p_0, %d, %d;\n",
+			  sig, pidx, word_reg);
 	    emit_force_release_identity_end();
       }
 
@@ -4104,8 +4131,14 @@ static int show_stmt_release(ivl_statement_t net)
 	   10.6.2, ruling on #2769). */
       if (ivl_stmt_lvals(net) == 1
 	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig) {
-	    fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
-		    ivl_lval_property_idx(ivl_stmt_lval(net, 0)));
+	    ivl_lval_t lval = ivl_stmt_lval(net, 0);
+	    int word_reg = force_prop_word_register_(lval);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
+			  ivl_lval_property_idx(lval));
+	    else
+		  fprintf(vvp_out, "    %%release/prop/i v%p_0, %d, %d;\n", sig,
+			  ivl_lval_property_idx(lval), word_reg);
 	    return 0;
       }
       if (ivl_stmt_lvals(net) == 1 && sig

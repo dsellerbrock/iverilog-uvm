@@ -36955,7 +36955,6 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 			&& !sig->declared_user_nettype() && !sig->user_nettype();
 		  ivl_variable_type_t mtype = lval->expr_type();
 		  bool member_ok = variable && lval->get_property_idx() >= 0
-			&& !lval->word()
 			&& (mtype == IVL_VT_LOGIC || mtype == IVL_VT_BOOL
 			    || mtype == IVL_VT_REAL);
 		  bool net_ok = !variable && lval->get_property_idx() < 0

@@ -25593,18 +25593,21 @@ bool of_FLAG_SET_VEC4(vthread_t thr, vvp_code_t cp)
  * value until the next assignment, as for any forced variable.
  */
 class prop_force_relay;
+typedef std::pair<size_t,size_t> prop_force_key_t;
 struct prop_force_entry_s {
       bool is_real = false;
+      size_t idx = 0;
       vvp_vector4_t vec;
       double real = 0.0;
       vvp_object_t frozen;		// the object the member is frozen on
       prop_force_relay*relay = nullptr;	// continuous RHS, if any
 };
-static std::map<vvp_net_t*, std::map<size_t, prop_force_entry_s> > prop_forces_;
+static std::map<vvp_net_t*, std::map<prop_force_key_t, prop_force_entry_s> > prop_forces_;
 	// %force/prop/v or /r records its target for an immediately
 	// following %force/link/prop (no other instruction runs in between).
 static vvp_net_t*prop_force_pending_net_ = nullptr;
 static size_t prop_force_pending_pid_ = 0;
+static size_t prop_force_pending_idx_ = 0;
 
 static vvp_cobject* prop_force_object_(vvp_net_t*net, vvp_object_t&ref)
 {
@@ -25614,27 +25617,29 @@ static vvp_cobject* prop_force_object_(vvp_net_t*net, vvp_object_t&ref)
       return ref.peek<vvp_cobject>();
 }
 
-static void prop_force_apply_(vvp_net_t*net, size_t pid, prop_force_entry_s&ent)
+static void prop_force_apply_(vvp_net_t*net, size_t pid, size_t idx,
+			      prop_force_entry_s&ent)
 {
       vvp_object_t ref;
       vvp_cobject*cobj = prop_force_object_(net, ref);
       if (!cobj) return;
+      if (idx >= cobj->get_defn()->property_array_size(pid)) return;
       if (ent.frozen != ref) {
 	    if (vvp_cobject*old = ent.frozen.peek<vvp_cobject>())
-		  old->freeze_prop(pid, false);
+		  old->freeze_prop(pid, idx, false);
 	    ent.frozen = ref;
       }
       vvp_cobject::force_bypass += 1;
-      if (ent.is_real) cobj->set_real(pid, ent.real);
-      else cobj->set_vec4(pid, ent.vec);
+      if (ent.is_real) cobj->set_real(pid, ent.real, idx);
+      else cobj->set_vec4(pid, ent.vec, idx);
       vvp_cobject::force_bypass -= 1;
-      cobj->freeze_prop(pid, true);
+      cobj->freeze_prop(pid, idx, true);
 }
 
 class prop_force_relay : public vvp_net_fun_t {
     public:
-      prop_force_relay(vvp_net_t*target, size_t pid, unsigned wid)
-      : target_(target), pid_(pid), wid_(wid) { }
+      prop_force_relay(vvp_net_t*target, size_t pid, size_t idx, unsigned wid)
+      : target_(target), pid_(pid), idx_(idx), wid_(wid) { }
       void recv_vec4(vvp_net_ptr_t, const vvp_vector4_t&bit, vvp_context_t) override
       {
 	    prop_force_entry_s*ent = entry_();
@@ -25642,14 +25647,14 @@ class prop_force_relay : public vvp_net_fun_t {
 	    vvp_vector4_t val = bit;
 	    if (wid_ && val.size() != wid_) val.resize(wid_);
 	    ent->vec = val;
-	    prop_force_apply_(target_, pid_, *ent);
+	    prop_force_apply_(target_, pid_, idx_, *ent);
       }
       void recv_real(vvp_net_ptr_t, double bit, vvp_context_t) override
       {
 	    prop_force_entry_s*ent = entry_();
 	    if (!ent || !ent->is_real) return;
 	    ent->real = bit;
-	    prop_force_apply_(target_, pid_, *ent);
+	    prop_force_apply_(target_, pid_, idx_, *ent);
       }
       bool active = true;
     private:
@@ -25658,21 +25663,24 @@ class prop_force_relay : public vvp_net_fun_t {
 	    if (!active) return nullptr;
 	    auto net = prop_forces_.find(target_);
 	    if (net == prop_forces_.end()) return nullptr;
-	    auto ent = net->second.find(pid_);
+	    auto ent = net->second.find(std::make_pair(pid_, idx_));
 	    if (ent == net->second.end() || ent->second.relay != this) return nullptr;
 	    return &ent->second;
       }
       vvp_net_t*target_;
       size_t pid_;
+      size_t idx_;
       unsigned wid_;
 };
 
-static prop_force_entry_s& prop_force_begin_(vvp_net_t*net, size_t pid)
+static prop_force_entry_s& prop_force_begin_(vvp_net_t*net, size_t pid,
+					      size_t idx)
 {
-      prop_force_entry_s&ent = prop_forces_[net][pid];
+      prop_force_entry_s&ent = prop_forces_[net][std::make_pair(pid, idx)];
       if (ent.relay) { ent.relay->active = false; ent.relay = nullptr; }
       prop_force_pending_net_ = net;
       prop_force_pending_pid_ = pid;
+      prop_force_pending_idx_ = idx;
       return ent;
 }
 
@@ -25682,7 +25690,8 @@ void vvp_prop_force_reapply(vvp_net_t*net)
       auto found = prop_forces_.find(net);
       if (found == prop_forces_.end()) return;
       for (auto&cur : found->second)
-	    prop_force_apply_(net, cur.first, cur.second);
+	    prop_force_apply_(net, cur.first.first, cur.first.second,
+			      cur.second);
 }
 
 /* %force/prop/v <var>, <pid>, <wid>: pop a vec4 and force it into
@@ -25692,10 +25701,29 @@ bool of_FORCE_PROP_V(vthread_t thr, vvp_code_t cp)
       vvp_vector4_t val = thr->pop_vec4();
       unsigned wid = cp->bit_idx[1];
       if (wid && val.size() != wid) val.resize(wid);
-      prop_force_entry_s&ent = prop_force_begin_(cp->net, cp->bit_idx[0]);
+      size_t pid = cp->bit_idx[0];
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, 0);
       ent.is_real = false;
+      ent.idx = 0;
       ent.vec = val;
-      prop_force_apply_(cp->net, cp->bit_idx[0], ent);
+      prop_force_apply_(cp->net, pid, 0, ent);
+      return true;
+}
+
+/* %force/prop/v/i <var>, <pid>, <idx_reg>: force one fixed-array member
+   element selected by the computed index register. */
+bool of_FORCE_PROP_V_I(vthread_t thr, vvp_code_t cp)
+{
+      vvp_vector4_t val = thr->pop_vec4();
+      size_t pid = cp->bit_idx[0];
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, idx);
+      ent.is_real = false;
+      ent.idx = idx;
+      ent.vec = val;
+      prop_force_apply_(cp->net, pid, idx, ent);
       return true;
 }
 
@@ -25703,10 +25731,28 @@ bool of_FORCE_PROP_V(vthread_t thr, vvp_code_t cp)
 bool of_FORCE_PROP_R(vthread_t thr, vvp_code_t cp)
 {
       double val = thr->pop_real();
-      prop_force_entry_s&ent = prop_force_begin_(cp->net, cp->bit_idx[0]);
+      size_t pid = cp->bit_idx[0];
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, 0);
       ent.is_real = true;
+      ent.idx = 0;
       ent.real = val;
-      prop_force_apply_(cp->net, cp->bit_idx[0], ent);
+      prop_force_apply_(cp->net, pid, 0, ent);
+      return true;
+}
+
+/* %force/prop/r/i <var>, <pid>, <idx_reg>: force a real member element. */
+bool of_FORCE_PROP_R_I(vthread_t thr, vvp_code_t cp)
+{
+      double val = thr->pop_real();
+      size_t pid = cp->bit_idx[0];
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, idx);
+      ent.is_real = true;
+      ent.idx = idx;
+      ent.real = val;
+      prop_force_apply_(cp->net, pid, idx, ent);
       return true;
 }
 
@@ -25716,18 +25762,33 @@ bool of_FORCE_LINK_PROP(vthread_t, vvp_code_t cp)
 {
       vvp_net_t*net = prop_force_pending_net_;
       size_t pid = prop_force_pending_pid_;
+      size_t idx = prop_force_pending_idx_;
       prop_force_pending_net_ = nullptr;
       if (net != cp->net || !cp->net2) return true;
       auto found = prop_forces_.find(net);
       if (found == prop_forces_.end()) return true;
-      auto ent = found->second.find(pid);
+      auto ent = found->second.find(std::make_pair(pid, idx));
       if (ent == found->second.end()) return true;
       unsigned wid = ent->second.is_real ? 0 : ent->second.vec.size();
       vvp_net_t*node = new vvp_net_t;
-      prop_force_relay*relay = new prop_force_relay(net, pid, wid);
+      prop_force_relay*relay = new prop_force_relay(net, pid, idx, wid);
       node->fun = relay;
       ent->second.relay = relay;
       cp->net2->link(vvp_net_ptr_t(node, 0));
+      return true;
+}
+
+static bool release_prop_(vvp_net_t*net, size_t pid, size_t idx)
+{
+      auto found = prop_forces_.find(net);
+      if (found == prop_forces_.end()) return true;
+      auto ent = found->second.find(std::make_pair(pid, idx));
+      if (ent == found->second.end()) return true;
+      if (ent->second.relay) ent->second.relay->active = false;
+      if (vvp_cobject*cobj = ent->second.frozen.peek<vvp_cobject>())
+	    cobj->freeze_prop(pid, idx, false);
+      found->second.erase(ent);
+      if (found->second.empty()) prop_forces_.erase(found);
       return true;
 }
 
@@ -25735,17 +25796,18 @@ bool of_FORCE_LINK_PROP(vthread_t, vvp_code_t cp)
    its value until the next assignment (IEEE 1800-2023 10.6.2). */
 bool of_RELEASE_PROP(vthread_t, vvp_code_t cp)
 {
-      auto found = prop_forces_.find(cp->net);
-      if (found == prop_forces_.end()) return true;
+      return release_prop_(cp->net, cp->bit_idx[0], 0);
+}
+
+/* %release/prop/i <var>, <pid>, <idx_reg>: release one fixed-array
+   member element selected by the computed index register. */
+bool of_RELEASE_PROP_I(vthread_t thr, vvp_code_t cp)
+{
       size_t pid = cp->bit_idx[0];
-      auto ent = found->second.find(pid);
-      if (ent == found->second.end()) return true;
-      if (ent->second.relay) ent->second.relay->active = false;
-      if (vvp_cobject*cobj = ent->second.frozen.peek<vvp_cobject>())
-	    cobj->freeze_prop(pid, false);
-      found->second.erase(ent);
-      if (found->second.empty()) prop_forces_.erase(found);
-      return true;
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      return release_prop_(cp->net, pid, idx);
 }
 
 /*
