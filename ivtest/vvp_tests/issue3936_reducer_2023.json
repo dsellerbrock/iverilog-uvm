@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3936_reducer_2017.v",
+  "iverilog-args": ["-g2023"],
+  "gold": "issue3936_reducer"
+}

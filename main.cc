@@ -1251,6 +1251,29 @@ int main(int argc, char*argv[])
       flag_tmp = flags["DISABLE_CONCATZ_GENERATION"];
       if (flag_tmp) disable_concatz_generation = strcmp(flag_tmp,"true")==0;
 
+	/* A source design containing a Chapter 40 coverage call that can
+	   select statement coverage requests instrumentation automatically. */
+      if (flags.find("statement_coverage") == flags.end()) {
+	    for (unsigned idx = 0; idx < source_files.size(); idx += 1) {
+		  const char*path = source_files[idx];
+		  if (strcmp(path, "-") == 0) {
+			/* The iverilog driver pipes preprocessed source on stdin. */
+			string input;
+			char buf[4096];
+			size_t got;
+			while ((got = fread(buf, 1, sizeof buf, stdin)) > 0)
+			      input.append(buf, got);
+			if (pform_text_requests_statement_coverage(input.c_str()))
+			      flags["statement_coverage"] = strdup("1");
+			pform_set_stdin_replay(input.c_str());
+		  } else if (pform_source_requests_statement_coverage(path)) {
+			flags["statement_coverage"] = strdup("1");
+		  }
+		  if (flags.find("statement_coverage") != flags.end())
+			break;
+		}
+      }
+
 	/* Parse the input. Make the pform. */
       int rc = 0;
 	/* The library mapping is read before any source file (33.3.1). */
@@ -1644,3 +1667,4 @@ void pre_process_failed(const char*text)
       assert(rem[0] == ')');
       pre_process_fail_count += res;
 }
+

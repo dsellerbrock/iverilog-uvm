@@ -4770,6 +4770,16 @@ int emit_vpi_primitive_metadata_scope(ivl_scope_t scope, void *unused)
       return ivl_scope_children(scope, emit_vpi_primitive_metadata_scope, 0);
 }
 
+static int scope_statement_coverage_enabled_(ivl_scope_t scope)
+{
+      ivl_scope_t owner = scope;
+      while (owner && ivl_scope_type(owner) != IVL_SCT_MODULE)
+	    owner = ivl_scope_parent(owner);
+      return owner && ivl_scope_stmt_coverage(owner)
+	    && strcmp(ivl_design_flag(vvp_get_saved_design(),
+				      "statement_coverage"), "1") == 0;
+}
+
 int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 {
       unsigned idx;
@@ -5669,6 +5679,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       if (ivl_scope_type(net) == IVL_SCT_TASK
 	  || (ivl_scope_type(net) == IVL_SCT_FUNCTION
 	      && (vpi_stmt_conditions_flag
+		  || scope_statement_coverage_enabled_(net)
 		  || (parent && (ivl_scope_type(parent) == IVL_SCT_CLASS
 				 || ivl_scope_type(parent) == IVL_SCT_PACKAGE))))) {
 	    ivl_scope_children(net, (ivl_scope_f*) draw_scope, net);

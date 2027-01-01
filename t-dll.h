@@ -1225,7 +1225,9 @@ struct ivl_statement_s {
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
       ivl_statement_repeat_s*source_repeat_ = nullptr;
       ivl_expr_t vpi_source_wait_condition_ = nullptr;
-      const NetProc*coverage_source = nullptr;
+      unsigned statement_coverage_ordinal_ = 0;
+      unsigned statement_coverage_enclosing_count_ = 0;
+      unsigned*statement_coverage_enclosing_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1456,7 +1458,19 @@ static inline void FILE_NAME(ivl_statement_t stmt, const LineInfo*info)
 static inline void FILE_NAME(ivl_statement_t stmt, const NetProc*proc)
 {
       FILE_NAME(stmt, static_cast<const LineInfo*>(proc));
-      stmt->coverage_source = proc->statement_coverage_ordinal ? proc : nullptr;
+      stmt->statement_coverage_ordinal_ = proc->statement_coverage_ordinal;
+      const auto&enclosing = proc->enclosing_coverage_ordinals;
+      if (enclosing && !enclosing->empty()) {
+	    stmt->statement_coverage_enclosing_count_ = enclosing->size();
+	    stmt->statement_coverage_enclosing_ =
+		  dll_procedure_new_array<unsigned>(enclosing->size());
+	    if (stmt->statement_coverage_enclosing_)
+		  for (unsigned idx = 0 ; idx < enclosing->size() ; idx += 1)
+			stmt->statement_coverage_enclosing_[idx] = (*enclosing)[idx];
+      } else {
+	    stmt->statement_coverage_enclosing_count_ = 0;
+	    stmt->statement_coverage_enclosing_ = nullptr;
+      }
 }
 
 static inline void FILE_NAME(ivl_switch_t net, const LineInfo*info)

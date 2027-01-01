@@ -58,6 +58,9 @@ extern void pform_dump(std::ostream&out, const PTaskFunc*tf);
  * through the command specified by ivlpp_string before being parsed.
  */
 extern int pform_parse(const char*path);
+extern bool pform_text_requests_statement_coverage(const char*text);
+extern bool pform_source_requests_statement_coverage(const char*path);
+extern void pform_set_stdin_replay(const char*text);
 extern std::string lexor_coverage_input_fingerprint();
 
 extern int pform_finish();

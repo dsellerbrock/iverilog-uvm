@@ -21,6 +21,8 @@
 # include "config.h"
 
 # include  <algorithm>
+# include  <fstream>
+# include  <cctype>
 # include  <initializer_list>
 # include  <cstdarg>
 # include  "compiler.h"
@@ -38,6 +40,9 @@
 # include  "Statement.h"
 # include  "PTimingCheck.h"
 # include  "netmisc.h"
+
+extern Statement* pform_coverage_source_statement(Statement*, bool);
+static unsigned pform_next_statement_coverage_ordinal_();
 # include  "vpi_user.h"
 # include  "netvector.h"
 # include  "pform_sva_nfa.h"
@@ -8895,6 +8900,8 @@ static void pform_bind_checker_ff_sampled_(ivl_process_type_t type,
  * because named/parameterized properties recurse through
  * pform_make_assertion(). */
 static unsigned pform_generated_verification_depth_ = 0;
+static unsigned sva_static_coverage_ordinal_ = 0;
+static bool sva_static_coverage_claimed_ = false;
 
 class pform_generated_verification_scope_t {
     public:
@@ -9032,6 +9039,12 @@ PProcess* pform_make_behavior(ivl_process_type_t type, Statement*st,
       PProcess*pp = new PProcess(type, st);
       pp->source_body(source_body);
       pform_mark_generated_verification_process_(pp);
+      if (type == IVL_PR_ALWAYS && pform_generated_verification_depth_ > 0
+	  && sva_static_coverage_ordinal_ != 0
+	  && !sva_static_coverage_claimed_) {
+	    pp->statement_coverage_ordinal(sva_static_coverage_ordinal_);
+	    sva_static_coverage_claimed_ = true;
+      }
 
 	// If we are in a part of the code where the meta-comment
 	// synthesis translate_off is in effect, then implicitly add
@@ -21110,6 +21123,13 @@ static PExpr* sva_clone_stmt_expr_(PExpr*e)
       return sva_clone_subst_(e, sva_stmt_subst_);
 }
 
+static void sva_copy_statement_coverage_(Statement*out, const Statement*in)
+{
+      if (out && in && in->coverage_ordinal())
+	    out->mark_coverage_source(in->coverage_ordinal(),
+				      in->coverage_supported());
+}
+
 static Statement* sva_clone_stmt_(Statement*st)
 {
       if (!st) return nullptr;
@@ -21140,6 +21160,7 @@ static Statement* sva_clone_stmt_(Statement*st)
 		  out->set_scoped_type_prefix();
 	    out->set_lineno(ct->get_lineno());
 	    out->set_file(ct->get_file());
+	    sva_copy_statement_coverage_(out, ct);
 	    return out;
       }
 
@@ -21151,6 +21172,7 @@ static Statement* sva_clone_stmt_(Statement*st)
 	    PAssignNB*out = new PAssignNB(lv, rv);
 	    out->set_lineno(an->get_lineno());
 	    out->set_file(an->get_file());
+	    sva_copy_statement_coverage_(out, an);
 	    return out;
       }
 
@@ -21163,6 +21185,7 @@ static Statement* sva_clone_stmt_(Statement*st)
 				   : new PAssign(lv, rv);
 	    out->set_lineno(as->get_lineno());
 	    out->set_file(as->get_file());
+	    sva_copy_statement_coverage_(out, as);
 	    return out;
       }
 
@@ -21184,6 +21207,7 @@ static Statement* sva_clone_stmt_(Statement*st)
 		  out->immediate_assertion();
 	    out->set_lineno(cd->get_lineno());
 	    out->set_file(cd->get_file());
+	    sva_copy_statement_coverage_(out, cd);
 	    return out;
       }
 
@@ -21203,11 +21227,15 @@ static Statement* sva_clone_stmt_(Statement*st)
 	    out->set_statement(out_list);
 	    out->set_lineno(bk->get_lineno());
 	    out->set_file(bk->get_file());
+	    sva_copy_statement_coverage_(out, bk);
 	    return out;
       }
 
-      if (dynamic_cast<PNoop*> (st))
-	    return new PNoop;
+      if (dynamic_cast<PNoop*> (st)) {
+	    PNoop*out = new PNoop;
+	    sva_copy_statement_coverage_(out, st);
+	    return out;
+      }
 
       return nullptr;
 }
@@ -53522,6 +53550,26 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       const perm_string endpoint_event = prop ? prop->endpoint_event : perm_string();
       const bool endpoint = !endpoint_event.nil();
       sva_rec_pending_neg_.clear();   /* not inside a declaration */
+      class sva_static_coverage_guard_ {
+       public:
+        explicit sva_static_coverage_guard_(unsigned proc_id)
+        : saved_(sva_static_coverage_ordinal_),
+          saved_claimed_(sva_static_coverage_claimed_) {
+              if (saved_ == 0 && proc_id == 0) {
+                    sva_static_coverage_ordinal_ =
+                          pform_next_statement_coverage_ordinal_();
+                    sva_static_coverage_claimed_ = false;
+              }
+        }
+        ~sva_static_coverage_guard_()
+        {
+              sva_static_coverage_ordinal_ = saved_;
+              sva_static_coverage_claimed_ = saved_claimed_;
+        }
+       private:
+        unsigned saved_;
+        bool saved_claimed_;
+      } static_coverage_guard_(proc_id);
       pform_generated_verification_scope_t verification_scope;
       sva_assertion_label_scope_t assertion_label_scope(label, kind, proc_id);
       sva_const_reads_scope_t const_reads_scope;
@@ -56281,6 +56329,283 @@ static void pform_parse_builtin_std_()
       allow_timeprec_decl = save_timeprec;
 }
 
+
+/* Source statement coverage ordinals are shared by the parser and the
+   assertion lowering in this file. Keep the request decision in one
+   place; the command line flag is also set when a source design contains
+   a Chapter 40 coverage call that can select statement coverage. */
+static bool statement_coverage_requested_()
+{
+      extern map<string,const char*> flags;
+      static const bool requested = []() {
+	    const auto flag = flags.find("statement_coverage");
+	    return flag != flags.end() && strcmp(flag->second, "1") == 0;
+      }();
+      return requested;
+}
+
+static unsigned statement_coverage_ordinal_counter_ = 0;
+
+Statement* pform_coverage_source_statement(Statement*stmt, bool supported)
+{
+      if (statement_coverage_requested_() && stmt
+	  && stmt->coverage_ordinal() == 0) {
+	    assert(statement_coverage_ordinal_counter_ != UINT_MAX);
+	    stmt->mark_coverage_source(++statement_coverage_ordinal_counter_,
+				       supported);
+      }
+      return stmt;
+}
+
+static unsigned pform_next_statement_coverage_ordinal_()
+{
+      if (!statement_coverage_requested_())
+	    return 0;
+      assert(statement_coverage_ordinal_counter_ != UINT_MAX);
+      return ++statement_coverage_ordinal_counter_;
+}
+
+static string trim_coverage_arg_(const string&raw)
+{
+      size_t first = 0, last = raw.size();
+      while (first < last && isspace(static_cast<unsigned char>(raw[first])))
+	    first += 1;
+      while (last > first && isspace(static_cast<unsigned char>(raw[last-1])))
+	    last -= 1;
+      string out = raw.substr(first, last - first);
+      if (!out.empty() && out[0] == '`')
+	    out.erase(0, 1);
+      return out;
+}
+
+/* True if this type argument is a compile-time constant other than
+   SV_COV_STATEMENT (22). Unknown identifiers and expressions may be
+   run-time values, so they request statement coverage. */
+static bool coverage_type_may_be_statement_(const string&raw)
+{
+      string arg = trim_coverage_arg_(raw);
+      if (arg.empty())
+	    return true;
+      if (arg == "SV_COV_STATEMENT")
+	    return true;
+      if (arg == "SV_COV_TOGGLE" || arg == "SV_COV_ASSERTION"
+	  || arg == "SV_COV_FSM_STATE")
+	    return false;
+
+      string digits;
+      if (arg.size() > 0 && isdigit(static_cast<unsigned char>(arg[0]))) {
+	    size_t pos = 0;
+	    while (pos < arg.size()
+		   && isdigit(static_cast<unsigned char>(arg[pos])))
+		  pos += 1;
+	    if (pos == arg.size())
+		  return strtoul(arg.c_str(), nullptr, 10) == 22;
+      }
+      /* Based literal, optionally sized: 32'd22, 'h16, 8'sb10110. */
+      size_t tick = arg.find('\'');
+      if (tick != string::npos) {
+	    size_t pos = tick + 1;
+	    if (pos < arg.size() && (arg[pos] == 's' || arg[pos] == 'S'))
+		  pos += 1;
+	    if (pos >= arg.size()) return true;
+	    char basech = static_cast<char>(tolower(
+		  static_cast<unsigned char>(arg[pos++])));
+	    int base = 0;
+	    if (basech == 'd') base = 10;
+	    else if (basech == 'h') base = 16;
+	    else if (basech == 'b') base = 2;
+	    else if (basech == 'o') base = 8;
+	    if (base && pos < arg.size()) {
+		  bool clean = true;
+		  for (size_t idx = pos; idx < arg.size(); idx += 1) {
+			char ch = static_cast<char>(tolower(
+			      static_cast<unsigned char>(arg[idx])));
+			if (ch == '_') continue;
+			bool ok = base == 2 ? (ch == '0' || ch == '1')
+				: base == 8 ? (ch >= '0' && ch <= '7')
+				: base == 10 ? isdigit(static_cast<unsigned char>(ch))
+				: isxdigit(static_cast<unsigned char>(ch));
+			if (!ok) { clean = false; break; }
+		  }
+		  if (clean) {
+			string value;
+			for (size_t idx = pos; idx < arg.size(); idx += 1)
+			      if (arg[idx] != '_') value.push_back(arg[idx]);
+			return strtoul(value.c_str(), nullptr, base) == 22;
+		  }
+	    }
+      }
+      return true;
+}
+
+static bool coverage_text_requests_statement_(const string&text)
+{
+      size_t pos = 0;
+      while (pos < text.size()) {
+	    char ch = text[pos];
+	    if (ch == '/' && pos + 1 < text.size() && text[pos+1] == '/') {
+		  pos += 2;
+		  while (pos < text.size() && text[pos] != '\n') pos += 1;
+		  continue;
+	    }
+	    if (ch == '/' && pos + 1 < text.size() && text[pos+1] == '*') {
+		  pos += 2;
+		  while (pos + 1 < text.size()
+			 && !(text[pos] == '*' && text[pos+1] == '/')) pos += 1;
+		  pos = pos + 1 < text.size() ? pos + 2 : text.size();
+		  continue;
+	    }
+	    if (ch == '"') {
+		  pos += 1;
+		  while (pos < text.size()) {
+			if (text[pos] == '\\' && pos + 1 < text.size()) {
+			      pos += 2;
+			      continue;
+			}
+			if (text[pos] == '"') { pos += 1; break; }
+			pos += 1;
+		  }
+		  continue;
+	    }
+	    if (ch != '$' || text.compare(pos, 10, "$coverage_") != 0) {
+		  pos += 1;
+		  continue;
+	    }
+	    size_t name_start = pos;
+	    pos += 1;
+	    while (pos < text.size()
+		   && (isalnum(static_cast<unsigned char>(text[pos]))
+		       || text[pos] == '_' || text[pos] == '$'))
+		  pos += 1;
+	    string name = text.substr(name_start, pos - name_start);
+	    int type_index = -1;
+	    if (name == "$coverage_control") type_index = 1;
+	    else if (name == "$coverage_get" || name == "$coverage_get_max"
+		     || name == "$coverage_save" || name == "$coverage_merge")
+		  type_index = 0;
+	    else continue;
+
+	    size_t scan = pos;
+	    while (scan < text.size()
+		   && isspace(static_cast<unsigned char>(text[scan])))
+		  scan += 1;
+	    if (scan >= text.size() || text[scan] != '(') continue;
+	    scan += 1;
+	    std::vector<string> args(1);
+	    int depth = 0;
+	    bool in_string = false;
+	    while (scan < text.size()) {
+		  char c = text[scan++];
+		  if (in_string) {
+			if (c == '\\' && scan < text.size()) {
+			      args.back().push_back(c);
+			      args.back().push_back(text[scan++]);
+			      continue;
+			}
+			args.back().push_back(c);
+			if (c == '"') in_string = false;
+			continue;
+		  }
+		  if (c == '"') {
+			in_string = true;
+			args.back().push_back(c);
+			continue;
+		  }
+		  if (c == '/' && scan < text.size() && text[scan] == '/') {
+			scan += 2;
+			while (scan < text.size() && text[scan] != '\n') scan += 1;
+			continue;
+		  }
+		  if (c == '/' && scan < text.size() && text[scan] == '*') {
+			scan += 2;
+			while (scan + 1 < text.size()
+			       && !(text[scan] == '*' && text[scan+1] == '/'))
+			      scan += 1;
+			scan = scan + 1 < text.size() ? scan + 2 : text.size();
+			continue;
+		  }
+		  if (c == '(' || c == '[' || c == '{') {
+			depth += 1;
+			args.back().push_back(c);
+			continue;
+		  }
+		  if (c == ')' || c == ']' || c == '}') {
+			if (c == ')' && depth == 0) break;
+			if (depth > 0) depth -= 1;
+			args.back().push_back(c);
+			continue;
+		  }
+		  if (c == ',' && depth == 0) {
+			args.push_back(string());
+			continue;
+		  }
+		  args.back().push_back(c);
+	    }
+	    if (type_index >= 0 && type_index < static_cast<int>(args.size())
+		&& coverage_type_may_be_statement_(args[type_index]))
+		  return true;
+      }
+      return false;
+}
+
+static bool coverage_scan_file_(const string&path, unsigned depth,
+				std::set<string>&visited)
+{
+      if (depth > 8) return false;
+      if (!visited.insert(path).second) return false;
+      std::ifstream in(path.c_str(), std::ios::binary);
+      if (!in) return false;
+      string text((std::istreambuf_iterator<char>(in)),
+		  std::istreambuf_iterator<char>());
+      if (coverage_text_requests_statement_(text))
+	    return true;
+
+      /* Follow simple local `include "path" directives so an edition
+	 wrapper that only includes the shared source still enables
+	 collection before the parser starts. */
+      size_t pos = 0;
+      string dir;
+      size_t slash = path.find_last_of("/\\");
+      if (slash != string::npos) dir = path.substr(0, slash + 1);
+      while ((pos = text.find("`include", pos)) != string::npos) {
+	    pos += 8;
+	    while (pos < text.size()
+		   && isspace(static_cast<unsigned char>(text[pos])))
+		  pos += 1;
+	    if (pos >= text.size() || text[pos] != '"') continue;
+	    pos += 1;
+	    size_t end = text.find('"', pos);
+	    if (end == string::npos) break;
+	    string inc = text.substr(pos, end - pos);
+	    pos = end + 1;
+	    if (coverage_scan_file_(inc, depth + 1, visited)) return true;
+	    if (!dir.empty()
+		&& coverage_scan_file_(dir + inc, depth + 1, visited))
+		  return true;
+      }
+      return false;
+}
+
+bool pform_text_requests_statement_coverage(const char*text)
+{
+      if (!text) return false;
+      return coverage_text_requests_statement_(string(text));
+}
+
+bool pform_source_requests_statement_coverage(const char*path)
+{
+      if (!path || strcmp(path, "-") == 0) return false;
+      std::set<string> visited;
+      return coverage_scan_file_(path, 0, visited);
+}
+
+static string pform_stdin_replay_;
+
+void pform_set_stdin_replay(const char*text)
+{
+      pform_stdin_replay_ = text ? text : "";
+}
+
 int pform_parse(const char*path)
 {
         /* A fatal parse can bypass the grammar's module-item recovery.  A
@@ -56288,8 +56613,27 @@ int pform_parse(const char*path)
            pending prototype into the next file of the compilation unit. */
       pform_abort_modport_item();
       vl_file = path;
+      bool stdin_replay = false;
       if (strcmp(path, "-") == 0) {
-	    vl_input = stdin;
+	    if (!pform_stdin_replay_.empty()) {
+		  FILE*replay = tmpfile();
+		  if (replay == 0) {
+			cerr << "Unable to replay standard input." << endl;
+			return 1;
+		  }
+		  if (fwrite(pform_stdin_replay_.data(), 1,
+			     pform_stdin_replay_.size(), replay)
+		      != pform_stdin_replay_.size()) {
+			cerr << "Unable to replay standard input." << endl;
+			fclose(replay);
+			return 1;
+		  }
+		  rewind(replay);
+		  vl_input = replay;
+		  stdin_replay = true;
+	    } else {
+		  vl_input = stdin;
+	    }
       } else if (ivlpp_string && !lexor_libmap_mode) {
 	      /* A library map file is not preprocessed (IEEE 1800 33.3.2). */
 	    char*cmdline = static_cast<char*>(malloc(strlen(ivlpp_string) +
@@ -56375,7 +56719,9 @@ int pform_parse(const char*path)
 	/* Package and compilation-unit declarations outlive modules. */
       sva_rec_check_scope_();
 
-      if (vl_input != stdin) {
+      if (stdin_replay) {
+	    fclose(vl_input);
+      } else if (vl_input != stdin) {
 	    if (ivlpp_string)
 		  pclose(vl_input);
 	    else

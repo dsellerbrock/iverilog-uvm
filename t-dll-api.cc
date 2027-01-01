@@ -5162,15 +5162,11 @@ extern "C" unsigned ivl_stmt_lineno(ivl_statement_t net)
 extern "C" unsigned ivl_stmt_coverage_ordinal(ivl_statement_t net, unsigned index)
 {
       assert(net);
-      const NetProc*source = net->coverage_source;
-      if (!source) return 0;
-      const auto& enclosing = source->enclosing_coverage_ordinals;
-      if (enclosing) {
-	    if (index < enclosing->size())
-		  return (*enclosing)[enclosing->size() - index - 1];
-	    index -= enclosing->size();
-      }
-      return index == 0 ? source->statement_coverage_ordinal : 0;
+      const unsigned count = net->statement_coverage_enclosing_count_;
+      if (index < count)
+	    return net->statement_coverage_enclosing_[count - index - 1];
+      index -= count;
+      return index == 0 ? net->statement_coverage_ordinal_ : 0;
 }
 
 extern "C" ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net)

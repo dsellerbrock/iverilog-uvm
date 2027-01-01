@@ -13333,16 +13333,6 @@ static void disable_statement_coverage(NetScope*scope)
 	    owner->statement_coverage_unavailable = true;
 }
 
-static bool has_coverage_source(const Statement*stmt)
-{
-      if (!stmt) return false;
-      if (stmt->coverage_ordinal()) return true;
-      if (const PBlock*block = dynamic_cast<const PBlock*>(stmt))
-	    for (const Statement*child : block->statements())
-		  if (has_coverage_source(child)) return true;
-      return false;
-}
-
 NetProc* Statement::elaborate_covered(Design*des, NetScope*scope) const
 {
       NetScope*owner = statement_coverage_owner(scope);
@@ -22527,7 +22517,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
       const unsigned errors_before_condition = des->errors;
       NetExpr*expr = elab_and_eval(des, scope, expr_, -1);
       if (expr == 0) {
-	    if (coverage_supported()) disable_statement_coverage(scope);
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    /* If the expression already produced a hard diagnostic, do not
 	       obscure it with the compile-progress warning or fabricate an
 	       else-only statement. The fallback below is reserved for the
@@ -22586,7 +22576,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	// action block as observable verification behavior.
       if (!is_immediate_assertion()) {
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
-	    if (!coverage_supported()) disable_statement_coverage(scope);
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    verinum val = ce->value();
 	    if (debug_elaborate) {
 		  cerr << get_fileline() << ": debug: Condition expression "
@@ -22659,7 +22649,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	    // variables with class-type keys) have width 0. Replace with a
 	    // 1-bit true constant so the if-branch elaborates.
 	    if (gn_system_verilog() && expr->expr_type() == IVL_VT_CLASS) {
-		  if (coverage_supported()) disable_statement_coverage(scope);
+		  if (coverage_unsupported()) disable_statement_coverage(scope);
 		  delete expr;
 		  expr = make_const_val(1);
 		  source_if = IVL_IF_NONE;
@@ -35187,7 +35177,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       }
 
       if (ignored_class_property_event_expr && expr_count == 0 && wa->nevents() == 0) {
-	    if (coverage_supported()) disable_statement_coverage(scope);
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    if (!warned_event_control_empty_set) {
 		  cerr << get_fileline() << ": warning: event control has empty event set; "
 		       << "ignoring event control (compile-progress fallback,"
@@ -35262,7 +35252,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       //  - Automatic (class tasks/functions): return just the body (skip wait)
       //    because E_0x0 is invalid inside automatic scopes.
       if (gn_system_verilog() && wa->nevents() == 0 && !wa->has_t0_trigger()) {
-	    if (coverage_supported()) disable_statement_coverage(scope);
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    if (scope->is_auto()) {
 		  // Can't use E_0x0 in automatic scope — skip the wait entirely.
 		  NetProc*body = wa->statement();
@@ -38507,10 +38497,6 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 
       scope->set_elab_stage(3);
 
-      if (strcmp(des->get_flag("statement_coverage"), "1") == 0
-	  && has_coverage_source(statement_))
-	    disable_statement_coverage(scope);
-
       if (def == 0) {
 	    cerr << get_fileline() << ": internal error: "
 		 << "No function definition for function "
@@ -38536,7 +38522,7 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 	    }
 	    {
 		  PExprProceduralContextGuard procedural_context(true);
-		  st = statement_->elaborate(des, scope);
+		  st = statement_->elaborate_statement(des, scope);
 	    }
 	    if (st == 0) {
 		  cerr << statement_->get_fileline() << ": error: Unable to elaborate "
@@ -39155,10 +39141,6 @@ void PTask::elaborate(Design*des, NetScope*task) const
       task->set_elab_stage(3);
       ivl_assert(*this, def);
 
-      if (strcmp(des->get_flag("statement_coverage"), "1") == 0
-	  && has_coverage_source(statement_))
-	    disable_statement_coverage(task);
-
       /* An exported task can be entered from C without an SV call site. */
       if (gn_commercial_unsafe_flag && is_dpi_export())
 	unsafe_task_calls_.push_back(make_pair(nullptr, task));
@@ -39172,7 +39154,7 @@ void PTask::elaborate(Design*des, NetScope*task) const
       } else {
 	    {
 		  PExprProceduralContextGuard procedural_context(true);
-		  st = statement_->elaborate(des, task);
+		  st = statement_->elaborate_statement(des, task);
 	    }
 	    if (st == 0) {
 		  cerr << statement_->get_fileline() << ": Unable to elaborate "
@@ -39560,6 +39542,28 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
       scope->in_final(false);
       if (cur == 0) {
 	    return false;
+      }
+
+      if (unsigned proc_ordinal = statement_coverage_ordinal()) {
+	    NetProc*coverage_proc = cur;
+	    if (type() == IVL_PR_ALWAYS && is_generated_verification()) {
+		  /* A static concurrent assertion is evaluated when its clock
+		     event fires, not when the generated monitor starts waiting. */
+		  if (NetEvWait*wait = dynamic_cast<NetEvWait*>(coverage_proc))
+			if (wait->statement())
+			      coverage_proc = wait->statement();
+	    }
+	    NetScope*owner = statement_coverage_owner(scope);
+	    if (owner && !owner->statement_coverage_unavailable) {
+		  if (coverage_proc->statement_coverage_ordinal) {
+			if (!coverage_proc->enclosing_coverage_ordinals)
+			      coverage_proc->enclosing_coverage_ordinals.reset(
+				    new vector<unsigned>);
+			coverage_proc->enclosing_coverage_ordinals->push_back(proc_ordinal);
+		  } else {
+			coverage_proc->statement_coverage_ordinal = proc_ordinal;
+		  }
+	    }
       }
 
       NetProc*vpi_source_root = nullptr;

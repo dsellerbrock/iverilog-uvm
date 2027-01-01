@@ -57,7 +57,7 @@ class PProcess : public LineInfo {
       PProcess(ivl_process_type_t t, Statement*st)
       : type_(t), statement_(st), source_body_(nullptr),
         generated_verification_(false), source_static_process_(false),
-        source_type_(IVL_PR_NONE) { }
+        source_type_(IVL_PR_NONE), statement_coverage_ordinal_(0) { }
 
       virtual ~PProcess() override;
 
@@ -83,6 +83,11 @@ class PProcess : public LineInfo {
       void source_type(ivl_process_type_t t) { source_type_ = t; }
       ivl_process_type_t source_type() const { return source_type_; }
 
+      void statement_coverage_ordinal(unsigned ordinal)
+      { statement_coverage_ordinal_ = ordinal; }
+      unsigned statement_coverage_ordinal() const
+      { return statement_coverage_ordinal_; }
+
 	/* The source statement before generated wrappers such as the
 	   implicit sensitivity control of always_comb/always_latch. */
       void source_body(Statement*s) { source_body_ = s; }
@@ -99,6 +104,7 @@ class PProcess : public LineInfo {
       bool generated_verification_;
       bool source_static_process_;
       ivl_process_type_t source_type_;
+      unsigned statement_coverage_ordinal_;
 };
 
 /*
@@ -122,10 +128,12 @@ class Statement : virtual public LineInfo {
 	    if (coverage_ordinal_ == 0) {
 		  coverage_ordinal_ = ordinal;
 		  coverage_supported_ = supported;
+		  coverage_unsupported_ = !supported;
 	    }
       }
       unsigned coverage_ordinal() const { return coverage_ordinal_; }
       bool coverage_supported() const { return coverage_supported_; }
+      bool coverage_unsupported() const { return coverage_unsupported_; }
 
       NetProc* elaborate_statement(Design*des, NetScope*scope) const
       {
@@ -174,6 +182,7 @@ class Statement : virtual public LineInfo {
       NetProc* elaborate_covered(Design*des, NetScope*scope) const;
       unsigned coverage_ordinal_ = 0;
       bool coverage_supported_ = false;
+      bool coverage_unsupported_ = false;
 };
 
 /*

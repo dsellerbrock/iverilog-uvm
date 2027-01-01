@@ -8,7 +8,9 @@ module issue3938_dut(input bit clk, input bit sel);
 endmodule
 
 module issue3938_no_data;
+  bit x;
   initial begin
+    x = #1 !x;  // unsupported statement keeps this owner without coverage data
     if ($coverage_save(`SV_COV_STATEMENT, "work/issue3938_no_data.db") !== 0)
       $fatal(1, "save without statement data did not return NOCOV");
     if ($coverage_merge(`SV_COV_STATEMENT, "work/issue3938_no_data.db") !== -1)

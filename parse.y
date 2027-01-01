@@ -45,19 +45,11 @@
 
 using namespace std;
 
+extern Statement* pform_coverage_source_statement(Statement*, bool);
+
 static Statement* coverage_source_statement(Statement*stmt, bool supported)
 {
-      extern map<string, const char*> flags;
-      static const bool requested = [] {
-	    const auto flag = flags.find("statement_coverage");
-	    return flag != flags.end() && strcmp(flag->second, "1") == 0;
-      }();
-      static unsigned next_ordinal = 0;
-      if (requested && stmt && stmt->coverage_ordinal() == 0) {
-	    assert(next_ordinal != UINT_MAX);
-	    stmt->mark_coverage_source(++next_ordinal, supported);
-      }
-      return stmt;
+      return pform_coverage_source_statement(stmt, supported);
 }
 
 /* Count reductions inside assertion actions, including those in nested
@@ -22016,7 +22008,7 @@ subroutine_call
 statement_item
   : statement_item_unmarked
       { const PAssign_*assign = dynamic_cast<const PAssign_*>($1);
-	$$ = coverage_source_statement($1, assign && !assign->has_timing_control());
+	$$ = coverage_source_statement($1, !assign || !assign->has_timing_control());
       }
   ;
 

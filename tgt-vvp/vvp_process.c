@@ -10171,6 +10171,16 @@ static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope);
 
 static int emit_statement_coverage_;
 
+static int scope_emits_statement_coverage_(ivl_scope_t scope)
+{
+      ivl_scope_t owner = scope;
+      while (owner && ivl_scope_type(owner) != IVL_SCT_MODULE)
+	    owner = ivl_scope_parent(owner);
+      return owner && ivl_scope_stmt_coverage(owner)
+	    && strcmp(ivl_design_flag(vvp_get_saved_design(),
+				      "statement_coverage"), "1") == 0;
+}
+
 static void emit_stmt_coverage_records_(ivl_statement_t stmt, const char*record)
 {
       unsigned idx, ordinal;
@@ -10523,11 +10533,7 @@ int draw_process(ivl_process_t net, void*x)
       local_count = 0;
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
 
-      ivl_scope_t coverage_owner = scope;
-      while (coverage_owner && ivl_scope_type(coverage_owner) != IVL_SCT_MODULE)
-	    coverage_owner = ivl_scope_parent(coverage_owner);
-      emit_statement_coverage_ = coverage_owner && ivl_scope_stmt_coverage(coverage_owner)
-	    && strcmp(ivl_design_flag(vvp_get_saved_design(), "statement_coverage"), "1") == 0;
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
 
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */
@@ -11378,6 +11384,9 @@ int draw_task_definition(ivl_scope_t scope)
       if (def == 0)
 	    return 0;
 
+      int saved_statement_coverage = emit_statement_coverage_;
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
+
 	/* Preserve task/function source statements for the VPI statement
 	 * relation. The root uses parent id zero; child records follow it in
 	 * preorder so the runtime can build stable parent/child handles. */
@@ -11393,6 +11402,7 @@ int draw_task_definition(ivl_scope_t scope)
 
       fprintf(vvp_out, "    %%end;\n");
 
+      emit_statement_coverage_ = saved_statement_coverage;
       thread_count += 1;
       free(label);
       return rc;
@@ -11943,6 +11953,9 @@ int draw_func_definition(ivl_scope_t scope)
       if (def == 0)
 	    return 0;
 
+      int saved_statement_coverage = emit_statement_coverage_;
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
+
 	/* Functions use the same source statement relation as tasks. */
       emit_vpi_task_stmt_tree_(def, scope);
       label = strdup(vvp_mangle_id(ivl_scope_name(scope)));
@@ -11960,6 +11973,7 @@ int draw_func_definition(ivl_scope_t scope)
 
       fprintf(vvp_out, "    %%end;\n");
 
+      emit_statement_coverage_ = saved_statement_coverage;
       thread_count += 1;
       free(label);
       return rc;
