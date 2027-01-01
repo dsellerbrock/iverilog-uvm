@@ -20,6 +20,7 @@
 
 # include "config.h"
 bool pform_procedural_expr_context = false;
+bool pform_procedural_cassign_lval = false;
 bool pform_checker_assign_rval_context = false;
 bool pform_default_argument_context = false;
 bool pform_default_argument_requires_procedural_context = false;

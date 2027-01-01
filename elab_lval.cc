@@ -4750,6 +4750,7 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 	    }
 
 	    if (gn_system_verilog() && need_const_idx
+		&& pform_procedural_cassign_lval
 		&& ((owner_struct && owner_struct->packed())
 		    || (member_cur.index.size()
 			&& procedural_continuous_property_select_(ptype,

@@ -342,6 +342,9 @@ class PExpr : public LineInfo {
 // statement. IEEE 1800-2017/2023 13.4 restricts function calls with output,
 // inout, or non-const ref arguments to this context.
 extern bool pform_procedural_expr_context;
+// True while elaborating the l-value of a procedural continuous
+// assignment, deassign, force, or release statement.
+extern bool pform_procedural_cassign_lval;
 extern bool pform_sva_action_block_active;
 extern bool pform_default_argument_context;
 extern bool pform_default_argument_requires_procedural_context;
@@ -355,6 +358,17 @@ class PExprProceduralContextGuard {
       { pform_procedural_expr_context = enable; }
       ~PExprProceduralContextGuard()
       { pform_procedural_expr_context = old_; }
+    private:
+      bool old_;
+};
+
+class PExprProcCassignLvalGuard {
+    public:
+      PExprProcCassignLvalGuard()
+      : old_(pform_procedural_cassign_lval)
+      { pform_procedural_cassign_lval = true; }
+      ~PExprProcCassignLvalGuard()
+      { pform_procedural_cassign_lval = old_; }
     private:
       bool old_;
 };

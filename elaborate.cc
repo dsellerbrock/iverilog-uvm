@@ -31214,7 +31214,11 @@ NetCAssign* PCAssign::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, true, false);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_cassign_lval;
+	    lval = lval_->elaborate_lval(des, scope, true, false);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -31270,7 +31274,11 @@ NetDeassign* PDeassign::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, true, false);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_cassign_lval;
+	    lval = lval_->elaborate_lval(des, scope, true, false);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -36932,7 +36940,11 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, false, true);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_lval_context;
+	    lval = lval_->elaborate_lval(des, scope, false, true);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -38708,7 +38720,11 @@ NetProc* PRelease::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, false, true);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_lval_context;
+	    lval = lval_->elaborate_lval(des, scope, false, true);
+      }
       if (lval == 0)
 	    return 0;
 
