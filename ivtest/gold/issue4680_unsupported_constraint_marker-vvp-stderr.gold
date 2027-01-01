@@ -1,0 +1,1 @@
+ERROR: constraint state read: the constraint item at ivltests/issue4680_unsupported_constraint_marker.v:6 is not supported by the constraint solver; randomize() fails rather than ignore it.

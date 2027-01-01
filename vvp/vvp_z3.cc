@@ -8904,6 +8904,14 @@ static bool substitute_class_slots_(const string&ir,
       const char*begin = ir.c_str();
       const char*p = begin;
       while (*p) {
+            if (strncmp(p, "(unsupported ", 13) == 0) {
+                  const char*close = strchr(p, ')');
+                  if (close) {
+                        result.append(p, close + 1 - p);
+                        p = close + 1;
+                        continue;
+                  }
+            }
             bool token_start = p == begin
                   || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
             if (!token_start || p[0] != 'v' || p[1] != ':') {
