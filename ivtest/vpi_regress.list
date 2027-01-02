@@ -576,3 +576,5 @@ issue4025_reset_explicit_clock_2017 normal,-g2017,-gassertions issue4025_reset_e
 issue4025_reset_explicit_clock_2023 normal,-g2023,-gassertions issue4025_reset_explicit_clock.c issue4025_reset_explicit_clock_2023.gold
 issue4062_strong_composite_2017 normal,-g2017,-gassertions issue4062_strong_composite.c issue4062_strong_composite_2017.gold
 issue4062_strong_composite_2023 normal,-g2023,-gassertions issue4062_strong_composite.c issue4062_strong_composite_2023.gold
+issue4063_cover_composite_2017 normal,-g2017,-gassertions issue4063_cover_composite.c issue4063_cover_composite_2017.gold
+issue4063_cover_composite_2023 normal,-g2023,-gassertions issue4063_cover_composite.c issue4063_cover_composite_2023.gold

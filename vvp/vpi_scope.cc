@@ -6631,6 +6631,8 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    if (code == vpiAssertAttemptCovered) return attempts_;
 	    if (code == vpiAssertSuccessCovered) return successes_;
+	    if (code == vpiAssertVacuousSuccessCovered)
+		  return vacuous_successes_;
 	    /* IEEE 1800-2017/2023 40.5.2: an assertion that has succeeded at
 	       least once is covered, its maximum is the number of successes,
 	       and the failure-covered count is the number of failures. */
@@ -7565,6 +7567,7 @@ class __vpiAssertion : public __vpiHandle {
 		    attempts_ += 1;
 	    if (reason == cbAssertionStart) attempts_ += 1;
 	    else if (reason == cbAssertionSuccess) successes_ += 1;
+	    else if (reason == cbAssertionVacuousSuccess) vacuous_successes_ += 1;
 	    else if (reason == cbAssertionFailure) failures_ += 1;
 	    if (cbs_.empty()) return;
 	    /* Control and action-state events are not associated with a
@@ -7680,6 +7683,7 @@ class __vpiAssertion : public __vpiHandle {
       std::vector<assert_cb_t> cbs_;
       int attempts_ = 0;
       int successes_ = 0;
+      int vacuous_successes_ = 0;
       int failures_ = 0;
       bool coverage_enabled_ = true;
       bool coverage_hit_ = false;

@@ -1,0 +1,22 @@
+{
+  "type": "normal",
+  "source": "issue4063_cover_composite.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue4063_cover_composite_2017"],
+  "vpi-sources": ["vpi/issue4063_cover_composite.c"],
+  "output-contains": [
+    "ACTIONS nonvac=2 vac=1 false=0 dis=1 imp=1 final_strong=1 final_weak=0",
+    "PASSED",
+    "COUNTS cp_nonvac attempt=2 success=2 vac=0",
+    "COUNTS cp_vac attempt=2 success=0 vac=2",
+    "COUNTS cp_false attempt=2 success=0 vac=0",
+    "COUNTS cp_dis attempt=2 success=1 vac=0",
+    "COUNTS cp_imp attempt=2 success=0 vac=2",
+    "COUNTS cp_final_strong attempt=2 success=1 vac=0",
+    "COUNTS cp_final_weak attempt=2 success=0 vac=0"
+  ],
+  "output-not-contains": ["FAILED", "ERROR"]
+}

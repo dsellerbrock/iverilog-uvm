@@ -23065,7 +23065,8 @@ static Statement* sva_report_stmt_(const struct vlltype&loc, unsigned inst,
       FILE_NAME(rep, loc);
       if (reason == SVA_CB_START || reason == SVA_CB_SUCCESS
 	  || reason == vpipAssertReportCoverageSuccess
-	  || reason == vpipAssertReportDispatchSuccess)
+	  || reason == vpipAssertReportDispatchSuccess
+	  || reason == vpipAssertReportDispatchVacuousSuccess)
 	    return rep;
 
       std::list<named_pexpr_t> no_parms;
@@ -49528,6 +49529,8 @@ struct sva_comp_ctx_t {
 	// The assertion's fail action (borrowed). Strong temporal operators
 	// clone it for their end-of-simulation obligation check (#3013).
       Statement*fail_stmt = nullptr;
+	// A cover property context makes bare sequence operands strong.
+      bool cover = false;
 };
 
 static void sva_comp_sorry_(const struct vlltype&loc, const char*what)
@@ -49582,6 +49585,9 @@ static bool sva_comp_check_leaf_clock_(const sva_comp_ctx_t&ctx,
 static bool sva_comp_leaf_(const sva_comp_ctx_t&ctx, sva_property_t*leaf,
 			   sva_nfa_sub_t&req)
 {
+      if (ctx.cover && leaf->op_type == 0
+	  && !leaf->explicit_sequence_strength)
+	    leaf->strength = 1;
       if (!sva_comp_check_leaf_clock_(ctx, leaf)) {
 	    pform_sva_destroy_property(leaf);
 	    return false;
@@ -51831,10 +51837,25 @@ static void sva_comp_proc_dispatch_(const struct vlltype&loc, unsigned inst,
       }
 
       if (cover) {
-	    if (pass)
-		  spawn->set_statement({sva_action_guard_(loc, SVA_SPACE_CONCURRENT,
-			inst, SVA_STATE_PASS_ACTION, pass)});
-      } else {
+		    std::vector<Statement*> on_pass;
+		    on_pass.push_back(sva_if_(loc, sva_comp_eq_(loc, snapshot, 2),
+			  sva_report_stmt_(loc, inst,
+					   vpipAssertReportDispatchVacuousSuccess),
+			  sva_report_stmt_(loc, inst,
+					   vpipAssertReportDispatchSuccess)));
+		    if (pass && sva_self_guarded_actions_.count(pass)) {
+			  on_pass.push_back(pass);
+		    } else if (pass) {
+			  PExpr*enabled = new PETernary(sva_comp_eq_(loc, snapshot, 2),
+				sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst,
+					       SVA_STATE_VACUOUS_ACTION),
+				sva_state_bool_(loc, SVA_SPACE_CONCURRENT, inst,
+					       SVA_STATE_PASS_ACTION));
+			  FILE_NAME(enabled, loc);
+			  on_pass.push_back(sva_if_(loc, enabled, pass, nullptr));
+		    }
+		    spawn->set_statement({sva_block_(loc, on_pass)});
+	      } else {
 	    std::vector<Statement*> on_pass, on_fail;
 	    on_pass.push_back(sva_if_(loc, sva_comp_eq_(loc, snapshot, 2),
 		  sva_report_stmt_(loc, inst, vpipAssertReportDispatchVacuousSuccess),
@@ -52022,6 +52043,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       ctx.clk = semantic_clk;
       ctx.hist_idx = &hist_idx;
       ctx.fail_stmt = fail_stmt;
+      ctx.cover = cover;
       if (!imports.empty()) {
 	    ctx.imports = &imports;
 	    ctx.import_from = &import_sources;
@@ -52246,7 +52268,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       sva_comp_append_(body, rcode.tick);
 
 	/* Fail or cover actions: one copy per clock domain that can decide. */
-      Statement*action = cover ? pass_stmt : fail_stmt;
+      Statement*action = cover ? nullptr : fail_stmt;
       if (!action && !endpoint && !cover) {
 	    std::list<named_pexpr_t> no_args;
 	    PCallTask*err = new PCallTask(lex_strings.make("$error"), no_args);
@@ -52259,7 +52281,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    : (pass_stmt ? sva_clone_stmt_(pass_stmt) : nullptr);
       std::vector<Statement*> actions (1, action);
       for (size_t d = 0 ; !proc_each && !endpoint && d < m.domains.size() ; d += 1) {
-	    Statement*copy = sva_clone_stmt_(action);
+	    Statement*copy = action ? sva_clone_stmt_(action) : nullptr;
 	    if (action && !copy) {
 		  sva_comp_sorry_(loc, "the action block of this property "
 				  "cannot be duplicated for each of its "
@@ -52272,7 +52294,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    sva_comp_proc_dispatch_(loc, inst, ready, verdict, sequence,
 				    cnt, caps, saved, pass_stmt,
 				    cover ? nullptr : action, cover);
-      else if (!endpoint && !cover)
+      else if (!endpoint)
 	    sva_pass_dispatcher_(loc, inst, pass_req, vac_req, pass_stmt);
 
 	/* Decide: each live attempt reports once, then every operand's slot
@@ -52294,18 +52316,31 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       for (long k = 0 ; k < K ; k += 1) {
 	    std::vector<Statement*> done;
 	    if (cover) {
-		  std::vector<Statement*> hit = {sva_report_stmt_(loc, inst, SVA_CB_SUCCESS)};
+		  done.push_back(sva_coverage_success_(loc, inst,
+			sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+					   sva_comp_eq_(loc, m.vd[k], 2))));
 		  if (proc_each) {
-			hit.push_back(sva_assign_(loc, verdict[k], sva_num32_(loc, 1)));
-			hit.push_back(sva_assign_(loc, ready, new PEBinary('+',
-			      sva_id_(loc, ready), sva_num32_(loc, 1))));
-		  } else if (fail_action) {
-			hit.push_back(sva_assign_(loc, r_p,
-			      new PEBinary('+', sva_id_(loc, r_p), one(k))));
+			done.push_back(sva_if_(loc,
+				sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+						   sva_comp_eq_(loc, m.vd[k], 2)),
+				sva_block_(loc, {
+					sva_assign_(loc, verdict[k], sva_id_(loc, m.vd[k])),
+					sva_assign_(loc, ready, new PEBinary('+',
+					      sva_id_(loc, ready), sva_num32_(loc, 1))) }),
+				nullptr));
+		  } else if (!endpoint) {
+			done.push_back(sva_if_(loc, sva_comp_eq_(loc, m.vd[k], 1),
+				sva_assign_(loc, r_p,
+				  new PEBinary('+', sva_id_(loc, r_p), one(k))),
+				nullptr));
+			done.push_back(sva_if_(loc, sva_comp_eq_(loc, m.vd[k], 2),
+				sva_block_(loc, {
+					sva_assign_(loc, r_p,
+					  new PEBinary('+', sva_id_(loc, r_p), one(k))),
+					sva_assign_(loc, r_vac,
+					  new PEBinary('+', sva_id_(loc, r_vac), one(k))) }),
+				nullptr));
 		  }
-		  done.push_back(sva_if_(loc, sva_comp_eq_(loc, m.vd[k], 1),
-			sva_block_(loc, hit),
-			sva_coverage_success_(loc, inst, sva_comp_eq_(loc, m.vd[k], 2))));
 	    } else if (proc_each) {
 		  PExpr*passed = sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
 						   sva_comp_eq_(loc, m.vd[k], 2));
@@ -52343,21 +52378,13 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
       sweep(body);
       if (proc_each || endpoint) return;
-	    if (cover) {
-		  if (fail_action) {
-			body.push_back(sva_repeat_(loc, sva_id_(loc, r_p),
-			      sva_cover_spawn_(loc, inst, fail_action)));
-			body.push_back(sva_assign_(loc, r_p, sva_num32_(loc, 0)));
-		  }
-		  return;
-	    }
 
 	/* Pass (nonvacuous and vacuous, via the shared Reactive dispatcher)
 	   then fail, once per decided attempt, in the order of the slot
 	   engine. */
       {
 	    std::vector<Statement*> hit;
-	    hit.push_back(sva_coverage_success_(loc, inst));
+	    if (!cover) hit.push_back(sva_coverage_success_(loc, inst));
 	    PExpr*nonvac = new PEBinary('-', sva_id_(loc, r_p), sva_id_(loc, r_vac));
 	    hit.push_back(sva_assign_(loc, pass_req,
 		  new PEBinary('+', sva_id_(loc, pass_req), nonvac)));
@@ -52369,7 +52396,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    FILE_NAME(any, loc);
 	    body.push_back(sva_if_(loc, any, sva_block_(loc, hit), nullptr));
       }
-      {
+      if (!cover) {
 	    std::vector<Statement*> hit;
 	    hit.push_back(sva_repeat_(loc, sva_id_(loc, r_f),
 				      sva_fail_action_(loc, inst, fail_action)));
@@ -52385,7 +52412,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	/* Strong sequence operands pending at end of simulation fail their
 	   attempt without advancing the clock. Re-evaluate the composite and
 	   report the outer failure once through the final-phase action path. */
-      if (!m.finish.empty() && !cover && !endpoint && !proc_each) {
+      if (!m.finish.empty() && !endpoint && !proc_each) {
 	    std::vector<Statement*> fin;
 	    for (Statement*st : m.finish) {
 		  Statement*c = sva_clone_stmt_(st);
@@ -52397,21 +52424,51 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 		  assert(c);
 		  fin.push_back(c);
 	    }
-	    for (long k = 0 ; k < K ; k += 1) {
-		  PExpr*passed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
-			sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
-				   sva_comp_eq_(loc, m.vd[k], 2)));
-		  PExpr*failed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
-			sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 3),
-				   sva_comp_eq_(loc, m.vd[k], 4)));
-		  Statement*pact = final_pass
-			? sva_clone_stmt_(final_pass) : nullptr;
-		  if (pact) fin.push_back(sva_if_(loc, passed,
-				sva_pass_action_(loc, inst, pact, false), nullptr));
-		  Statement*act = final_action
-			? sva_clone_stmt_(final_action) : nullptr;
-		  if (act) fin.push_back(sva_if_(loc, failed,
-				sva_fail_action_(loc, inst, act), nullptr));
+	    if (cover) {
+		  for (long k = 0 ; k < K ; k += 1)
+			fin.push_back(sva_coverage_success_(loc, inst,
+			      sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+				sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+						   sva_comp_eq_(loc, m.vd[k], 2)))));
+		  fin.push_back(sva_reactive_wait_(loc));
+		  for (long k = 0 ; k < K ; k += 1) {
+			PExpr*ok = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+				sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+						   sva_comp_eq_(loc, m.vd[k], 2)));
+			std::vector<Statement*> nonvac;
+			nonvac.push_back(sva_report_stmt_(loc, inst, SVA_CB_SUCCESS));
+			Statement*act_n = pass_stmt ? sva_clone_stmt_(pass_stmt) : nullptr;
+			if (act_n) nonvac.push_back(sva_action_guard_(loc,
+			      SVA_SPACE_CONCURRENT, inst, SVA_STATE_PASS_ACTION, act_n));
+			std::vector<Statement*> vac;
+			vac.push_back(sva_report_stmt_(loc, inst,
+			      vpipAssertReportDispatchVacuousSuccess));
+			Statement*act_v = pass_stmt ? sva_clone_stmt_(pass_stmt) : nullptr;
+			if (act_v) vac.push_back(sva_action_guard_(loc,
+			      SVA_SPACE_CONCURRENT, inst, SVA_STATE_VACUOUS_ACTION, act_v));
+			Statement*dispatch = sva_if_(loc,
+			      sva_comp_eq_(loc, m.vd[k], 1),
+			      sva_block_(loc, nonvac), sva_block_(loc, vac));
+			fin.push_back(sva_if_(loc, ok,
+			      sva_repeat_(loc, one(k), dispatch), nullptr));
+		  }
+	    } else {
+		  for (long k = 0 ; k < K ; k += 1) {
+			PExpr*passed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+				sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+						   sva_comp_eq_(loc, m.vd[k], 2)));
+			PExpr*failed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+				sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 3),
+						   sva_comp_eq_(loc, m.vd[k], 4)));
+			Statement*pact = final_pass
+			      ? sva_clone_stmt_(final_pass) : nullptr;
+			if (pact) fin.push_back(sva_if_(loc, passed,
+				    sva_pass_action_(loc, inst, pact, false), nullptr));
+			Statement*act = final_action
+			      ? sva_clone_stmt_(final_action) : nullptr;
+			if (act) fin.push_back(sva_if_(loc, failed,
+				    sva_fail_action_(loc, inst, act), nullptr));
+		  }
 	    }
 	    PProcess*fp = pform_make_behavior(IVL_PR_FINAL,
 		  sva_block_(loc, fin), nullptr);

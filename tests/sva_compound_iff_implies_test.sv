@@ -79,7 +79,7 @@ module sva_compound_iff_implies_test;
         implies_pass != 3 || implies_fail != 1 ||
         vacuous_iff != 4 || vacuous_implies != 4 ||
         associated != 8 || failed != 0 || covered != 4 ||
-        fully_vacuous_cover != 0 || actual_pass != 4) begin
+        fully_vacuous_cover != 4 || actual_pass != 4) begin
       $display("FAIL iff %0d/%0d implies %0d/%0d",
                iff_pass, iff_fail, implies_pass, implies_fail);
       $display("FAIL vacuous iff %0d implies %0d", vacuous_iff, vacuous_implies);
