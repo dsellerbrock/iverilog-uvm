@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4684_packed_runtime_functions_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok 1",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}
