@@ -1,0 +1,6 @@
+Compiling vpi/issue3575_packed_member_array.c...
+Making issue3575_packed_member_array_2017.vpi from  issue3575_packed_member_array.o...
+PASSED (36 checks)
+PASSED
+SV PASS
+./ivltests/issue3575_packed_member_array.sv:35: $finish called at 2 (1s)

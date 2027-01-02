@@ -1695,6 +1695,8 @@ extern vpiHandle vpip_array_dim_index(__vpiArray*array,
 				      const std::vector<int>&indices, int idx);
 
 extern vpiHandle vpip_array_word_packed_index(vpiHandle word, int idx);
+extern vpiHandle vpip_array_word_member_by_name(vpiHandle base, const char*name);
+extern vpiHandle vpip_array_word_member_iter(vpiHandle base);
 
 	// The vpiIndex handle of a net-array word whose id.index is ID_INDEX.
 	// A word of a multidimensional array gets its rightmost index; ALL,
