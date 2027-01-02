@@ -13076,6 +13076,15 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 
 	 {
 	   for (unsigned ci = 0; ci < ncp; ++ci) {
+	     const std::string&ir = actual_defn->covgrp_sample_ir(ci);
+	     if (!ir.empty()) {
+	       uint64_t v = 0;
+	       vvp_vector4_t w;
+	       if (actual_defn->covgrp_eval_sample_wide_ir(cobj, ir, v, w)) {
+		 cp_vals[ci] = v;
+		 wide_vals[ci] = w;
+	       }
+	     }
 	     const std::string&gir = actual_defn->covgrp_guard_ir(ci);
 	     if (!gir.empty()) {
 	       uint64_t gv = 0;

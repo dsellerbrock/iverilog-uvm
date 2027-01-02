@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4064_covergroup_extension_sample_values_2023.v",
+  "iverilog-args": ["-g2023", "-s", "test"],
+  "output-contains": ["PASSED"]
+}

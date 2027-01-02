@@ -28535,6 +28535,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				};
 				    // Coverpoint values in payload order.
 				    for (unsigned cpi = 0; cpi < ncp; ++cpi) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_sample_ir(cpi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  if (class_sample) {
 						argv.push_back(elaborate_class_expression(
 						      cgtype->covgrp_cp_expr(cpi), "coverpoint", cpi, false));

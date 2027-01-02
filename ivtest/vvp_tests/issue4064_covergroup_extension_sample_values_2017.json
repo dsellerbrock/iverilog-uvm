@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "issue4064_covergroup_extension_sample_values_2017.v",
+  "iverilog-args": ["-g2017", "-s", "test"]
+}
