@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4691_string_high_bit_vec4.sv",
+  "iverilog-args": ["-g2017", "-s", "issue4691"],
+  "gold": "issue4691_string_high_bit_vec4"
+}
