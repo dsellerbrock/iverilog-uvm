@@ -28526,6 +28526,62 @@ static NetExpr* paren_less_class_method_call_(Design*des, NetScope*scope,
       return res;
 }
 
+/* Array parameters hold a synthetic scalar placeholder in symbol search.
+ * For a selected string element, test_width needs the string payload width
+ * from the materialized constant elements rather than that placeholder. */
+static unsigned string_array_param_width_(Design*des, const NetScope*scope,
+					  perm_string name)
+{
+      if (!scope)
+	    return 1;
+      std::map<perm_string,NetScope::param_expr_t>::const_iterator pit =
+	    scope->parameters.find(name);
+      if (pit == scope->parameters.end() || !pit->second.array_bounds_known
+	  || pit->second.array_dims.empty())
+	    return 1;
+
+      const netranges_t&dims = pit->second.array_dims;
+      std::vector<long> lo(dims.size()), hi(dims.size());
+      size_t total = 1;
+      for (size_t idx = 0; idx < dims.size(); idx += 1) {
+	    long l = dims[idx].get_msb();
+	    long r = dims[idx].get_lsb();
+	    lo[idx] = std::min(l, r);
+	    hi[idx] = std::max(l, r);
+	    total *= (size_t)dims[idx].width();
+      }
+      if (total == 0)
+	    return 1;
+
+      unsigned max_width = 1;
+      std::vector<long> idx(lo);
+      for (size_t slot = 0; slot < total; slot += 1) {
+	    string elem_str = name.str();
+	    for (size_t dim = 0; dim < idx.size(); dim += 1) {
+		  char suffix[64];
+		  snprintf(suffix, sizeof(suffix), "[%ld]", idx[dim]);
+		  elem_str += suffix;
+	    }
+	    ivl_type_t elem_type = nullptr;
+	    const NetExpr*elem = const_cast<NetScope*>(scope)->get_parameter(
+		  des, lex_strings.make(elem_str.c_str()), elem_type);
+	    const NetEConst*constant = dynamic_cast<const NetEConst*>(elem);
+	    if (!constant || !constant->value().is_string())
+		  return 1;
+	    unsigned width = std::max(constant->expr_width(),
+				      (unsigned)constant->value().len());
+	    if (width > max_width)
+		  max_width = width;
+	    for (size_t dim = dims.size(); dim-- > 0; ) {
+		  idx[dim] += 1;
+		  if (idx[dim] <= hi[dim])
+			break;
+		  idx[dim] = lo[dim];
+	    }
+      }
+      return max_width;
+}
+
 unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
 {
       pform_name_t clocking_path;
@@ -28977,6 +29033,24 @@ unsigned PEIdent::test_width(Design*des, NetScope*scope, width_mode_t&mode)
 		  min_width_   = expr_width_;
 		  signed_flag_ = type->get_signed();
 		  return expr_width_;
+	    }
+	    /* A selected element of an unpacked string parameter array has the
+	     * declared string type even though its constant value is a flat
+	     * string vector (NetEConst reports that as BOOL). */
+	    if (type && type->base_type() == IVL_VT_STRING && use_depth == 0
+		&& (!path_.back().index.empty() || !sr.path_tail.empty())) {
+		  unsigned width = 1;
+		  if (sr.scope && !sr.path_head.empty()
+		      && sr.scope->is_array_parameter(sr.path_head.back().name))
+		    width = string_array_param_width_(des, sr.scope,
+						      sr.path_head.back().name);
+		  else
+		    width = test_width_parameter_(sr.par_val, mode);
+		  expr_type_ = IVL_VT_STRING;
+		  expr_width_ = width;
+		  min_width_ = width;
+		  signed_flag_ = false;
+		  return width;
 	    }
 	    if (type && sr.scope && !sr.path_head.empty()
 		&& !path_.back().index.empty()) {
