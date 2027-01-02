@@ -728,6 +728,12 @@ class class_type : public __vpiHandle {
       { static const std::string empty;
 	size_t idx = covgrp_src_count() + cp;
 	return idx < covgrp_sample_irs_.size() ? covgrp_sample_irs_[idx] : empty; }
+      const std::string& covgrp_item_guard_ir(size_t item) const
+      { return covgrp_guard_ir(item); }
+      const std::string& covgrp_bin_guard_ir(size_t gi) const
+      { static const std::string empty;
+	size_t idx = covgrp_src_count() + covgrp_item_count() + gi;
+	return idx < covgrp_sample_irs_.size() ? covgrp_sample_irs_[idx] : empty; }
       size_t covgrp_src_count() const { return covgrp_srcprops_.size(); }
       void covgrp_live_add(class vvp_cobject*obj) const;
       void covgrp_live_remove(class vvp_cobject*obj) const;

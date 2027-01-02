@@ -915,11 +915,33 @@ void draw_class_in_scope(ivl_type_t classtype)
 			fprintf(vvp_out, " .covgrp_src_expr %u \"%s\"\n",
 				idx, sample_ir);
 		  }
-		  for (idx = 0 ; idx < ncp ; idx += 1) {
-		  const char*guard_ir = ivl_type_covgrp_sample_ir(classtype, ncp + idx);
+		  int ngitems = ivl_type_covgrp_items(classtype);
+		  for (idx = 0 ; idx < ngitems ; idx += 1) {
+		  const char*guard_ir = ivl_type_covgrp_sample_ir(classtype,
+								ncp + idx);
 		  if (guard_ir && *guard_ir)
 			fprintf(vvp_out, " .covgrp_src_expr %u \"%s\"\n",
 				(unsigned)(ncp + idx), guard_ir);
+		  }
+		  int ngbin = 0;
+		  for (idx = 0 ; idx < nb ; idx += 1) {
+		  int gi = ivl_type_covgrp_bin_guard(classtype, idx);
+		  if (gi >= ngbin) ngbin = gi + 1;
+		  }
+		  for (idx = 0 ; idx < nd ; idx += 1) {
+		  int gi = ivl_type_covgrp_dyn_bin_guard(classtype, idx);
+		  if (gi >= ngbin) ngbin = gi + 1;
+		  }
+		  for (idx = 0 ; idx < nxb ; idx += 1) {
+		  int gi = ivl_type_covgrp_cross_bin_guard(classtype, idx);
+		  if (gi >= ngbin) ngbin = gi + 1;
+		  }
+		  for (idx = 0 ; idx < ngbin ; idx += 1) {
+		  const char*guard_ir = ivl_type_covgrp_sample_ir(classtype,
+								ncp + ngitems + idx);
+		  if (guard_ir && *guard_ir)
+			fprintf(vvp_out, " .covgrp_src_expr %u \"%s\"\n",
+				(unsigned)(ncp + ngitems + idx), guard_ir);
 		  }
 	    }
       }

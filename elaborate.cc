@@ -28573,6 +28573,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    // value is fine — it is just another
 				    // sample() argument).
 				    for (unsigned cpi = 0; cpi < ncp; ++cpi) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_guard_ir(cpi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_cp_guard(cpi);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -28609,6 +28617,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				      // cross item without perturbing cp_sampled[].
 				    for (size_t item = ncp;
 					 item < cgtype->covgrp_item_count(); ++item) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_guard_ir(item).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_item_guard(item);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -28642,6 +28658,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    unsigned nbinguards = static_cast<unsigned>(
 					  cgtype->covgrp_bin_guard_count());
 				    for (unsigned gi = 0; gi < nbinguards; gi++) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_bin_guard_ir(gi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_bin_guard(gi);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -59139,9 +59163,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 			  cg_class->set_scope_ready(true);
 			  cg_class->set_body_elaborated(true);
 			  cg_class->set_is_covergroup(true);
-			  if (cgdef->is_extension)
-				set_covgrp_extension_class(cgdef->name, cg_class);
+		      if (cgdef->is_extension)
+			set_covgrp_extension_class(cgdef->name, cg_class);
 		    }
+		    if (cgdef->is_extension)
+		      cg_class->set_covgrp_is_extension(true);
 
 		      // Constructor formals are immutable per-instance state of
 		      // the covergroup (19.3). Materialize them as the leading
@@ -62321,8 +62347,18 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      reject_shadowed_covgrp_expr(bin.iff_expr,
 							  bin_decl_class, item);
 				}
+				string bin_guard_ir;
+				if (!cg_standalone && bin.iff_expr) {
+				      bin_guard_ir = pexpr_to_covergroup_sample_ir(
+					    bin.iff_expr, cg_class, this, des, class_scope_);
+				      if (!bin_guard_ir.empty()
+					  && !covergroup_sample_ir_supported_(bin_guard_ir,
+								cg_class, this))
+					bin_guard_ir.clear();
+				}
 				if (!cg_standalone && cgdef->is_extension
-				    && bin.declared_by_extension && bin.iff_expr) {
+				    && bin.declared_by_extension && bin.iff_expr
+				    && bin_guard_ir.empty()) {
 				      cerr << pclass->get_fileline() << ": sorry: covergroup '"
 				   << cgdef->name << "' extension bin '"
 				   << (bin.name.nil() ? "(unnamed)" : bin.name.str())
@@ -62333,6 +62369,8 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				unsigned bin_guard = bin.iff_expr
 				      ? cg_class->add_covgrp_bin_guard(bin.iff_expr)
 				      : netclass_t::COVGRP_NO_GUARD;
+				if (bin.iff_expr)
+				      cg_class->add_covgrp_bin_guard_ir(bin_guard_ir);
 				std::string bstem = std::string("__bin_")
 						  + std::string(cp.label.str())
 						+ "_" + std::string(bin.name.str());
@@ -65146,9 +65184,18 @@ empty_after_distribute_filter = distribute_filter_valid
 			    x_guard_src =
 				  cross_decl_class->property_idx_from_name(gname);
 			  }
+			  string x_guard_ir;
+			  if (!cg_standalone && cross.iff_expr && x_guard_src < 0) {
+				x_guard_ir = pexpr_to_covergroup_sample_ir(
+				      cross.iff_expr, cg_class, this, des, class_scope_);
+				if (!x_guard_ir.empty()
+				    && !covergroup_sample_ir_supported_(x_guard_ir,
+							  cg_class, this))
+				      x_guard_ir.clear();
+			  }
 			  if (!cg_standalone && cgdef->is_extension
 			      && cross.declared_by_extension && cross.iff_expr
-			      && x_guard_src < 0) {
+			      && x_guard_src < 0 && x_guard_ir.empty()) {
 				cerr << pclass->get_fileline() << ": sorry: covergroup '"
 				     << cgdef->name << "' extension cross '"
 				     << (cross.label.nil() ? "(unnamed)" : cross.label.str())
@@ -65180,7 +65227,8 @@ empty_after_distribute_filter = distribute_filter_valid
 						cross_goal_comment_props[cross_idx].first,
 						cross_goal_comment_props[cross_idx].second,
 					x_goal.second, x_comment.second,
-					x_goal.first, x_comment.first);
+						x_goal.first, x_comment.first);
+			  cg_class->add_covgrp_cp_guard_ir(x_guard_ir);
 		  cg_class->set_covgrp_item_option_irs(item_idx,
 			x_at_least_ir, -1, std::string());
 			  cg_class->set_covgrp_item_type_comment(item_idx,
@@ -65203,8 +65251,29 @@ empty_after_distribute_filter = distribute_filter_valid
 		      for (xbin_t&cb : cross.bins) {
 			    if (cb.iff_expr) {
 				  has_bin_iff = true;
+				  string cb_guard_ir;
+				  if (!cg_standalone) {
+					cb_guard_ir = pexpr_to_covergroup_sample_ir(
+					      cb.iff_expr, cg_class, this, des,
+					      class_scope_);
+					if (!cb_guard_ir.empty()
+					    && !covergroup_sample_ir_supported_(
+						  cb_guard_ir, cg_class, this))
+					      cb_guard_ir.clear();
+				  }
+				  if (!cg_standalone && cgdef->is_extension
+				      && cb_guard_ir.empty()) {
+					cerr << pclass->get_fileline() << ": sorry: covergroup '"
+					     << cgdef->name << "' extension cross bin '"
+					     << (cb.name.nil() ? "(unnamed)" : cb.name.str())
+					     << "' has an iff guard that cannot be sampled through a "
+					     << "base-class handle (IEEE 1800-2023 19.4.1)."
+					     << endl;
+					des->errors += 1;
+				  }
 				  cb.iff_guard_idx = static_cast<int>(
 					cg_class->add_covgrp_bin_guard(cb.iff_expr));
+				  cg_class->add_covgrp_bin_guard_ir(cb_guard_ir);
 			    }
 		      }
 	      auto cross_set_prop = [&](const PExpr*expr) -> int {

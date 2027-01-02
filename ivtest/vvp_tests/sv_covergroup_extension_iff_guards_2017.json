@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "sv_covergroup_extension_iff_guards_2017.v",
+  "iverilog-args": ["-g2017", "-s", "test"]
+}
