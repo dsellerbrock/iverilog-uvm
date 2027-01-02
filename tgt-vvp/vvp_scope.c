@@ -854,10 +854,8 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
       if (ivl_signal_dimensions(sig) == 0 && type &&
           (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
            ivl_signal_data_type(sig) == IVL_VT_QUEUE)) {
-	    ivl_type_t element = ivl_type_element(type);
-	    type = element && ivl_type_enum(element)
-		  ? element : packed_struct_container_leaf_(type);
-	    if (!type) return;
+	    note_signal_vartype_rec_(sig, type, suffix);
+	    return;
       }
       if (type && ivl_signal_dimensions(sig) == 0 &&
           ivl_signal_packed_dimensions(sig) > 1 &&
@@ -1487,14 +1485,30 @@ void emit_vartypes(void)
 			leaf_type = elem;
 		  }
 		  const char*leaf_name = ivl_type_typedef_name(leaf_type);
-		  for (unsigned adx = 0; !array_word &&
-		       adx < ivl_signal_typedef_aliases(sig); adx += 1) {
-			const char*alias = ivl_signal_typedef_alias(sig, adx);
-			if (own_name && alias && strcmp(own_name, alias) == 0)
-			      break; // the type and its element chain append lower names
-			if (leaf_name && alias && strcmp(leaf_name, alias) == 0)
-			      break; // an element typedef does not name the array root
-			vartype_put_name_(&buf, alias);
+		  const bool container_type =
+			ivl_type_base(type) == IVL_VT_DARRAY ||
+			ivl_type_base(type) == IVL_VT_QUEUE;
+		  if (container_type) {
+			if (own_name) {
+			      for (unsigned adx = 0; !array_word &&
+				   adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+				    const char*alias = ivl_signal_typedef_alias(sig, adx);
+				    if (!alias) continue;
+				    if (strcmp(alias, own_name) == 0) break;
+				    vartype_put_name_(&buf, alias);
+			      }
+			      vartype_put_name_(&buf, own_name);
+			}
+		  } else {
+			for (unsigned adx = 0; !array_word &&
+			     adx < ivl_signal_typedef_aliases(sig); adx += 1) {
+			      const char*alias = ivl_signal_typedef_alias(sig, adx);
+			      if (own_name && alias && strcmp(own_name, alias) == 0)
+				    break; // the type and its element chain append lower names
+			      if (leaf_name && alias && strcmp(leaf_name, alias) == 0)
+				    break; // an element typedef does not name the array root
+			      vartype_put_name_(&buf, alias);
+			}
 		  }
 		  type_width = ivl_type_is_packed_array(type)
 			    ? param_packed_spec_(&buf, type)

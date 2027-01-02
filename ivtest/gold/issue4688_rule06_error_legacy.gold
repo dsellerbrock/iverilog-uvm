@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule06_error.v:1: error: a string-indexed associative array requires a string index (IEEE 1800-2017/2023 7.8.2).
+1 error(s) during elaboration.

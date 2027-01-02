@@ -1376,6 +1376,22 @@ struct __vpiArrayBase {
       virtual int get_word_vpi_index(unsigned idx) const
 	{ return get_word_declared_index(idx); }
 
+	// Packed aggregate element metadata and slice access shared by fixed,
+	// dynamic, queue and associative array word member views.
+      virtual vpiHandle word_typespec() const { return 0; }
+      virtual bool word_is_automatic() const { return false; }
+      virtual bool word_is_net() const { return false; }
+      virtual bool word_is_forceable() const { return false; }
+      virtual bool word_get_slice(unsigned word, unsigned base,
+				  unsigned width, vvp_vector4_t&out)
+	{ (void)word; (void)base; (void)width; (void)out; return false; }
+      virtual bool word_put_slice(unsigned word, unsigned base,
+				  unsigned width, const vvp_vector4_t&val,
+				  int flags)
+	{ (void)word; (void)base; (void)width; (void)val; (void)flags;
+	  return false; }
+      std::map<std::string, vpiHandle> packed_views;
+
     // vpi_iterate is already defined by vpiHandle, so to avoid problems with
     // classes inheriting from vpiHandle and vpiArrayBase just share the common
     // code in the following function
@@ -1434,6 +1450,15 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       __vpiScope*get_scope() const override { return scope; }
 
       int get_word_size() const override;
+      vpiHandle word_typespec() const override;
+      bool word_is_automatic() const override { return automatic_storage; }
+      bool word_is_net() const override { return nets != 0; }
+      bool word_is_forceable() const override
+	{ return is_forceable_vec4_array(); }
+      bool word_get_slice(unsigned word, unsigned base, unsigned width,
+			  vvp_vector4_t&out) override;
+      bool word_put_slice(unsigned word, unsigned base, unsigned width,
+			  const vvp_vector4_t&val, int flags) override;
       char*get_word_str(struct __vpiArrayWord*word, int code) override;
       void get_word_value(struct __vpiArrayWord*word, p_vpi_value vp) override;
       void put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags) override;
@@ -1635,7 +1660,6 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
 
       std::vector<__vpiSignal::packed_range_t> packed_ranges;
       std::vector<__vpiSignal::packed_range_t> unpacked_ranges;
-      std::map<std::string, vpiHandle> packed_views;
 
 private:
       bool is_interconnect_ = false;
@@ -1695,6 +1719,8 @@ extern vpiHandle vpip_array_dim_index(__vpiArray*array,
 				      const std::vector<int>&indices, int idx);
 
 extern vpiHandle vpip_array_word_packed_index(vpiHandle word, int idx);
+extern vpiHandle vpip_array_word_member_by_name(vpiHandle base, const char*name);
+extern vpiHandle vpip_array_word_member_iter(vpiHandle base);
 
 	// The vpiIndex handle of a net-array word whose id.index is ID_INDEX.
 	// A word of a multidimensional array gets its rightmost index; ALL,
@@ -1718,11 +1744,14 @@ class __vpiDarrayVar : public __vpiBaseVar, public __vpiArrayBase {
 	// correctly instead of as large unsigned numbers.
       void set_element_signed(bool flag) { element_signed_ = flag; }
       bool element_signed() const { return element_signed_; }
+      vpiHandle array_typespec = 0;
       vpiHandle element_typespec = 0;
       // A nested container's typespec belongs to its packed vector leaf.
       // The immediate VPI word is an object and has no such typespec.
       vpiHandle packed_leaf_typespec = nullptr;
       unsigned declared_element_width = 0;
+      int declared_array_type() const { return default_array_type_; }
+      void set_declared_array_type(int kind) { default_array_type_ = kind; }
       virtual const vvp_container_layout_s*container_layout() const;
       void set_assoc_readmem_type(unsigned element_width,
 				  unsigned index_width,
@@ -1758,6 +1787,12 @@ class __vpiDarrayVar : public __vpiBaseVar, public __vpiArrayBase {
       vvp_darray*get_vvp_darray_value() const { return get_vvp_darray(); }
 
       int get_word_size() const override;
+      vpiHandle word_typespec() const override;
+      bool word_is_automatic() const override { return automatic_storage(); }
+      bool word_get_slice(unsigned word, unsigned base, unsigned width,
+			  vvp_vector4_t&out) override;
+      bool word_put_slice(unsigned word, unsigned base, unsigned width,
+			  const vvp_vector4_t&val, int flags) override;
       char*get_word_str(struct __vpiArrayWord*word, int code) override;
       void get_word_value(struct __vpiArrayWord*word, p_vpi_value vp) override;
       void put_word_value(struct __vpiArrayWord*word, p_vpi_value vp, int flags) override;

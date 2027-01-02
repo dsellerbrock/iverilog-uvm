@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4685_package_string_array_index_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok 1 2",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

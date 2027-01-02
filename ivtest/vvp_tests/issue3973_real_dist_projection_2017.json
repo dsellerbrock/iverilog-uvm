@@ -1,0 +1,5 @@
+{
+  "type": "CE",
+  "source": "issue3973_real_dist_projection_2017.v",
+  "iverilog-args": ["-g2017", "-Iivltests", "-s", "issue3973_real_dist_projection"]
+}

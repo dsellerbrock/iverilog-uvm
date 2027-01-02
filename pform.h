@@ -1268,6 +1268,7 @@ struct sva_nfa_sub_t {
       bool error = false;   // a diagnostic was already emitted
       long K = 0;
       std::vector<Statement*> pre, body, post, init;
+      std::vector<Statement*> finish;   // end-of-simulation settlement
       std::vector< std::vector<Statement*> > inject;  // per slot
       std::vector< std::vector<Statement*> > kill;    // per slot
       std::vector<perm_string> vd;                    // per slot

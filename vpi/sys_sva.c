@@ -116,7 +116,10 @@ static PLI_INT32 sva_state_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       rv.format = vpiIntVal;
       rv.value.integer = vpip_assertion_state(vpi_handle(vpiScope, callh),
 					      space, id, what);
-      if (rv.value.integer < 0) rv.value.integer = 1;
+      if (rv.value.integer < 0
+	  && what != vpipAssertStateResetGenerationLo
+	  && what != vpipAssertStateResetGenerationHi)
+	    rv.value.integer = 1;
       vpi_put_value(callh, &rv, 0, vpiNoDelay);
       return 0;
 }

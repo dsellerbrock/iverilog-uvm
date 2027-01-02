@@ -1,0 +1,9 @@
+Compiling vpi/issue4025_reset_explicit_clock.c...
+Making issue4025_reset_explicit_clock_2023.vpi from  issue4025_reset_explicit_clock.o...
+./ivltests/issue4025_reset_explicit_clock.sv:17: warning: this operand cannot be sampled in the Preponed region (IEEE 1800-2017 16.5.1) and is read live; a blocking write to it in the same time slot as the clock will be visible.
+./ivltests/issue4025_reset_explicit_clock.sv:17: warning: this operand cannot be sampled in the Preponed region (IEEE 1800-2017 16.5.1) and is read live; a blocking write to it in the same time slot as the clock will be visible.
+./ivltests/issue4025_reset_explicit_clock.sv:17: warning: this operand cannot be sampled in the Preponed region (IEEE 1800-2017 16.5.1) and is read live; a blocking write to it in the same time slot as the clock will be visible.
+./ivltests/issue4025_reset_explicit_clock.sv:17: warning: this operand cannot be sampled in the Preponed region (IEEE 1800-2017 16.5.1) and is read live; a blocking write to it in the same time slot as the clock will be visible.
+SysReset(sub)=1
+PASSED
+./ivltests/issue4025_reset_explicit_clock.sv:85: $finish called at 46 (1ns)

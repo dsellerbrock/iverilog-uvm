@@ -1,0 +1,6 @@
+Compiling vpi/issue4689_packed_member_darray.c...
+Making issue4689_packed_member_darray_2023.vpi from  issue4689_packed_member_darray.o...
+PASSED (48 checks)
+PASSED
+SV PASS
+./ivltests/issue4689_packed_member_darray.sv:38: $finish called at 2 (1s)

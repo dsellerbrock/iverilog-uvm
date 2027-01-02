@@ -1,0 +1,9 @@
+issue3973_real_dist_projection_2017 CE,-g2017,-Iivltests,-s,issue3973_real_dist_projection ivltests
+issue3973_real_dist_projection_2023 normal,-g2023,-Iivltests,-s,issue3973_real_dist_projection ivltests gold=issue3973_real_dist_projection.gold
+issue3539_real_dist_ranges_2023 normal,-g2023,-s,issue3539_real_dist_ranges ivltests gold=issue3539_real_dist_ranges.gold
+sv_constraint_rand_real_dist_points_2023 normal,-g2023,-s,test ivltests gold=sv_constraint_rand_real_dist_points_2023.gold
+issue3204_real_dist_good_2017 normal,-g2017,-s,top ivltests gold=issue3204_real_dist_good_2017.gold
+issue3204_real_dist_good_2023 normal,-g2023,-s,top,-DTEST_2023 ivltests gold=issue3204_real_dist_good_2023.gold
+sv_randomize_joint_ordered_dist_2023 normal,-g2023 ivltests gold=sv_randomize_joint_ordered_dist.gold
+sv_randomize_joint_unordered_dist_clipped_2023 normal,-g2023 ivltests gold=sv_randomize_joint_unordered_dist_clipped.gold
+sv_dist_large_exact_probability_2023 normal,-g2023 ivltests gold=sv_dist_large_exact_probability_2023.gold

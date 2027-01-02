@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4068_struct_net_type_strings.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4068_struct_net_type_strings_2017"],
+  "vpi-sources": ["vpi/issue4068_struct_net_type_strings.c"],
+  "output-contains": ["VPI STRUCT UNION TYPE STRINGS PASS", "PASSED"]
+}

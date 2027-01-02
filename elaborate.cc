@@ -4877,14 +4877,16 @@ static void finalize_interface_continuous_drivers_(Design*des)
 		|| !reported_clocking_output_continuous_writes_.insert(
 		      pending.signal).second)
 		  continue;
-	    cerr << pending.location->get_fileline() << ": error: Variable '"
-		 << pending.signal->name()
-		 << "' is associated with an output clockvar of clocking block '"
-		 << clockvar->second
-		 << "' and cannot be driven by a continuous assignment (including a "
-		    "primitive output or module output port connection) "
-		    "(IEEE 1800-2017/2023 14.16.2)." << endl;
-	    des->errors += 1;
+	    cerr << pending.location->get_fileline()
+	 << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	 << "Variable '" << pending.signal->name()
+	 << "' is associated with an output clockvar of clocking block '"
+	 << clockvar->second
+	 << "' and cannot be driven by a continuous assignment (including a "
+	    "primitive output or module output port connection) "
+	    "(IEEE 1800-2017/2023 14.16.2)." << endl;
+    if (!gn_commercial_unsafe_flag)
+	  des->errors += 1;
       }
       pending_clocking_output_continuous_writes_.clear();
 
@@ -28535,6 +28537,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				};
 				    // Coverpoint values in payload order.
 				    for (unsigned cpi = 0; cpi < ncp; ++cpi) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_sample_ir(cpi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  if (class_sample) {
 						argv.push_back(elaborate_class_expression(
 						      cgtype->covgrp_cp_expr(cpi), "coverpoint", cpi, false));
@@ -28573,6 +28583,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    // value is fine — it is just another
 				    // sample() argument).
 				    for (unsigned cpi = 0; cpi < ncp; ++cpi) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_guard_ir(cpi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_cp_guard(cpi);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -28609,6 +28627,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				      // cross item without perturbing cp_sampled[].
 				    for (size_t item = ncp;
 					 item < cgtype->covgrp_item_count(); ++item) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_cp_guard_ir(item).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_item_guard(item);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -28642,6 +28668,14 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    unsigned nbinguards = static_cast<unsigned>(
 					  cgtype->covgrp_bin_guard_count());
 				    for (unsigned gi = 0; gi < nbinguards; gi++) {
+					  if (cgtype->covgrp_is_extension()
+					      && !cgtype->covgrp_bin_guard_ir(gi).empty()) {
+						NetEConst*v = new NetEConst(
+						      verinum((uint64_t)0, 32));
+						v->set_line(*this);
+						argv.push_back(v);
+						continue;
+					  }
 					  PExpr*gexpr = cgtype->covgrp_bin_guard(gi);
 					  if (class_sample && gexpr) {
 						argv.push_back(elaborate_class_expression(gexpr,
@@ -29983,7 +30017,8 @@ NetProc* PCallTask::elaborate_build_call_(Design*des, NetScope*scope,
 	    return copy;
       };
 
-      if (!lane && task->type() == NetScope::TASK && task->is_auto())
+      if (!lane && task->is_auto()
+	  && (task->type() == NetScope::TASK || task->type() == NetScope::FUNC))
 	    block->automatic_task_call(task);
 
       if (!use_this && scope_method_uses_implicit_this(des, task)) {
@@ -37317,6 +37352,7 @@ static NetProc* prepend_foreach_selector_evaluation_(Design*des,
                                                      NetProc*loop)
 {
       if (!loop || path.empty() || path.back().index.empty()) return loop;
+      NetScope*selector_scope = scope && scope->parent() ? scope->parent() : scope;
       NetBlock*block = nullptr;
       for (const index_component_t&select : path.back().index) {
             if (select.sel != index_component_t::SEL_BIT || !select.msb
@@ -37329,7 +37365,7 @@ static NetProc* prepend_foreach_selector_evaluation_(Design*des,
                   return nullptr;
             }
 
-            NetExpr*expr = elab_and_eval(des, scope, select.msb, -1, false);
+            NetExpr*expr = elab_and_eval(des, selector_scope, select.msb, -1, false);
             if (!expr) {
                   delete block;
                   delete loop;
@@ -37487,6 +37523,31 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 
+	    /* A selected prefix is evaluated in the enclosing scope. If its
+	       expression reuses a loop variable name from this foreach, evaluate
+	       the target in the parent scope so the loop variable cannot shadow
+	       an enclosing selector. Unrelated unresolved names keep their
+	       existing diagnostics in the foreach scope. */
+	    NetScope*target_scope = scope;
+	    if (scope && scope->parent()) {
+	  for (const auto&component : array_path_) {
+		for (const auto&select : component.index) {
+		      if (select.sel != index_component_t::SEL_BIT || !select.msb
+			  || select.lsb)
+			continue;
+		      for (perm_string loop_var : index_vars_)
+			if (!loop_var.nil() && select.msb->refs_name(loop_var)) {
+			      target_scope = scope->parent();
+			      break;
+			}
+		      if (target_scope != scope)
+			break;
+		}
+		if (target_scope != scope)
+		  break;
+	  }
+	    }
+
 	    /* A selector prefix that consumes only some of a class property's
 	       fixed dimensions (`foreach (h.mem[i][j])' with `mem[A][B][key]')
 	       has no expression form: the remainder is a sub-array of a
@@ -37500,7 +37561,7 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 		  whole_path.back().index.clear();
 		  ivl_type_t whole_type = 0;
 		  NetExpr*whole = elaborate_foreach_target_expr_(
-			des, *this, lexical_pos_, scope, whole_path, whole_type);
+			des, *this, lexical_pos_, target_scope, whole_path, whole_type);
 		  const netsarray_t*sdims = dynamic_cast<const netsarray_t*>(whole_type);
 		  if (sdims && selector_count < sdims->static_dimensions().size()) {
 			netranges_t rest(sdims->static_dimensions().begin()
@@ -37518,7 +37579,7 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 
 	    ivl_type_t ptype = 0;
 	    NetExpr*array_expr = elaborate_foreach_target_expr_(
-		  des, *this, lexical_pos_, scope, array_path_, ptype);
+		  des, *this, lexical_pos_, target_scope, array_path_, ptype);
 
 	    if (!array_expr) {
 		  cerr << get_fileline() << ": error:"
@@ -43594,6 +43655,11 @@ static const vector<perm_string>*constraint_inline_member_names_ = nullptr;
  * retain the function-result four-state check at solve time. */
 static vector<bool>*constraint_inline_function_slots_ = nullptr;
 static vector<NetExpr*>*constraint_inline_prebuilt_value_slots_ = nullptr;
+/* Properties explicitly listed in randomize(a, b) are random for that call
+ * even without a rand/randc qualifier (IEEE 1800-2017 18.11). Keep the
+ * selected property set while translating the inline with-clause. */
+const netclass_t*constraint_explicit_random_cls_ = nullptr;
+const vector<bool>*constraint_explicit_random_props_ = nullptr;
 
 static bool constraint_inline_target_name_(perm_string name)
 {
@@ -43977,11 +44043,13 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 		  || tok.compare(0, 2, "s:") == 0;
 	    bool delem_header = !tok.empty()
 		  && isdigit((unsigned char)tok[0]) && tok.find(':') != string::npos;
+	    bool handle_operand = tok.compare(0, 2, "h:") == 0;
 	    bool loop_header = tok == "L";
 	      // skelem's constant string key: x followed by its hex bytes.
 	    bool key_hex = !tok.empty() && tok[0] == 'x'
 		  && tok.find_first_not_of("0123456789abcdef", 1) == string::npos;
-	    out.parsed = typed_terminal || delem_header || loop_header || key_hex;
+	    out.parsed = typed_terminal || handle_operand || delem_header
+		  || loop_header || key_hex;
 	    out.self_safe = out.parsed;
 	    out.terminal = typed_terminal;
 	    out.solver_storage = tok.compare(0, 2, "p:") == 0
@@ -44128,7 +44196,28 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 	    out.terminal = out.args.size() == 2
 		  && out.args[0].terminal && out.args[1].terminal;
 	    return out;
-      }
+	}
+	if (out.op == "heq" || out.op == "hne") {
+	    out.width = 1;
+	    out.is_signed = false;
+	    out.self_safe = args_self_safe();
+	    out.terminal = out.self_safe && out.args.size() == 2;
+	    return out;
+	}
+	if (out.op == "hselectfield") {
+	    /* Header: MEMBER:WIDTH[:s]. The runtime evaluates the condition
+	     * self-determined and materializes an exact-width select value. */
+	    if (out.args.size() == 4 && out.args[0].parsed
+		&& out.args[0].self_safe && out.args[1].parsed
+		&& out.args[1].self_safe && out.args[2].parsed
+		&& out.args[3].parsed) {
+		  out.width = out.args[0].width ? out.args[0].width : 1;
+		  out.is_signed = out.args[0].is_signed;
+		  out.self_safe = true;
+		  out.terminal = true;
+	    }
+	    return out;
+	}
       if (out.op == "part") {
 	    out.self_safe = args_self_safe();
 	    if (out.args.size() == 3 && out.args[0].terminal
@@ -45631,12 +45720,22 @@ static bool constraint_ir_references_randc_(const string&ir,
  * variables used as function arguments shall establish an implicit variable
  * ordering or priority." Intrinsic solver operations such as countones,
  * onehot and onehot0 retain their operand tokens. Classify by IR, not names. */
+static bool constraint_explicit_prop_random_(const netclass_t*cls,
+					       unsigned long idx)
+{
+      return cls && cls == constraint_explicit_random_cls_
+	    && constraint_explicit_random_props_
+	    && idx < constraint_explicit_random_props_->size()
+	    && (*constraint_explicit_random_props_)[(size_t)idx];
+}
+
 static bool constraint_ir_references_rand_(const string&ir,
 					   const netclass_t*cls)
 {
       auto prop_random = [&](unsigned long idx) -> bool {
 	    if (!cls || scope_randomize_emit_ctx_
-		|| idx >= cls->get_properties())
+		|| idx >= cls->get_properties()
+		|| constraint_explicit_prop_random_(cls, idx))
 		  return true;
 	    property_qualifier_t qual = cls->get_prop_qual((size_t)idx);
 	    return qual.test_rand() || qual.test_randc();
@@ -45650,7 +45749,17 @@ static bool constraint_ir_references_rand_(const string&ir,
 		  continue;
 	    char*end = nullptr;
 
-	    if ((p[0] == 'p' || p[0] == 'e' || p[0] == 'q'
+	    if (strncmp(p, "hselectfield", 12) == 0
+		  && !(isalnum((unsigned char)p[12]) || p[12] == '_')) {
+		  const char*q = p + 12;
+		  while (isspace((unsigned char)*q)) q += 1;
+		  unsigned long idx = strtoul(q, &end, 10);
+		  if (end != q && *end == ':' && prop_random(idx))
+			return true;
+		  continue;
+	    }
+
+    if ((p[0] == 'p' || p[0] == 'e' || p[0] == 'q'
 		 || p[0] == 's' || p[0] == 'u') && p[1] == ':') {
 		  unsigned long idx = strtoul(p + 2, &end, 10);
 		  if (end != p + 2 && *end == ':' && prop_random(idx))
@@ -45859,9 +45968,10 @@ static bool constraint_state_member_visible_(const netclass_t*type,
  * 64 bits; extend when alias coverage needs arrays or wider fields. */
 static bool constraint_inline_alias_field_ir_(const PEIdent*id,
 						       const NetScope*scope,
+						       const netclass_t*cls,
 						       string&ir)
 {
-      if (!id || !scope || !constraint_ir_design_ctx_
+      if (!id || !scope || !cls || !constraint_ir_design_ctx_
           || !scope_randomize_object_slots_
           || id->path().package || id->has_scoped_type_prefix()
           || id->path().name.size() < 2)
@@ -45884,11 +45994,13 @@ static bool constraint_inline_alias_field_ir_(const PEIdent*id,
       const netclass_t*owner = object->expr_type() == IVL_VT_CLASS
             ? dynamic_cast<const netclass_t*>(object->net_type()) : nullptr;
       int property = owner
-            ? owner->property_idx_from_name(id->path().name.back().name) : -1;
-      if (!owner || owner->is_interface() || property < 0) {
-            delete object;
-            return false;
-      }
+		    ? owner->property_idx_from_name(id->path().name.back().name) : -1;
+	      if (!owner || owner->is_interface() || property < 0
+		  || (!cls->type_compatible(owner)
+		      && !owner->type_compatible(cls))) {
+		    delete object;
+		    return false;
+	      }
       if (!constraint_state_member_visible_(owner, (unsigned)property,
                                             scope, id)) {
             delete object;
@@ -52262,7 +52374,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    if ((!target_path || rooted_target_object) && !local_qualified
 		&& cls && value_slots) {
 	  string alias_ir;
-	  if (constraint_inline_alias_field_ir_(id, scope, alias_ir))
+	  if (constraint_inline_alias_field_ir_(id, scope, cls, alias_ir))
 		return alias_ir;
 	    }
 
@@ -59139,9 +59251,11 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 			  cg_class->set_scope_ready(true);
 			  cg_class->set_body_elaborated(true);
 			  cg_class->set_is_covergroup(true);
-			  if (cgdef->is_extension)
-				set_covgrp_extension_class(cgdef->name, cg_class);
+		      if (cgdef->is_extension)
+			set_covgrp_extension_class(cgdef->name, cg_class);
 		    }
+		    if (cgdef->is_extension)
+		      cg_class->set_covgrp_is_extension(true);
 
 		      // Constructor formals are immutable per-instance state of
 		      // the covergroup (19.3). Materialize them as the leading
@@ -62321,8 +62435,18 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				      reject_shadowed_covgrp_expr(bin.iff_expr,
 							  bin_decl_class, item);
 				}
+				string bin_guard_ir;
+				if (!cg_standalone && bin.iff_expr) {
+				      bin_guard_ir = pexpr_to_covergroup_sample_ir(
+					    bin.iff_expr, cg_class, this, des, class_scope_);
+				      if (!bin_guard_ir.empty()
+					  && !covergroup_sample_ir_supported_(bin_guard_ir,
+								cg_class, this))
+					bin_guard_ir.clear();
+				}
 				if (!cg_standalone && cgdef->is_extension
-				    && bin.declared_by_extension && bin.iff_expr) {
+				    && bin.declared_by_extension && bin.iff_expr
+				    && bin_guard_ir.empty()) {
 				      cerr << pclass->get_fileline() << ": sorry: covergroup '"
 				   << cgdef->name << "' extension bin '"
 				   << (bin.name.nil() ? "(unnamed)" : bin.name.str())
@@ -62333,6 +62457,8 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 				unsigned bin_guard = bin.iff_expr
 				      ? cg_class->add_covgrp_bin_guard(bin.iff_expr)
 				      : netclass_t::COVGRP_NO_GUARD;
+				if (bin.iff_expr)
+				      cg_class->add_covgrp_bin_guard_ir(bin_guard_ir);
 				std::string bstem = std::string("__bin_")
 						  + std::string(cp.label.str())
 						+ "_" + std::string(bin.name.str());
@@ -65146,9 +65272,18 @@ empty_after_distribute_filter = distribute_filter_valid
 			    x_guard_src =
 				  cross_decl_class->property_idx_from_name(gname);
 			  }
+			  string x_guard_ir;
+			  if (!cg_standalone && cross.iff_expr && x_guard_src < 0) {
+				x_guard_ir = pexpr_to_covergroup_sample_ir(
+				      cross.iff_expr, cg_class, this, des, class_scope_);
+				if (!x_guard_ir.empty()
+				    && !covergroup_sample_ir_supported_(x_guard_ir,
+							  cg_class, this))
+				      x_guard_ir.clear();
+			  }
 			  if (!cg_standalone && cgdef->is_extension
 			      && cross.declared_by_extension && cross.iff_expr
-			      && x_guard_src < 0) {
+			      && x_guard_src < 0 && x_guard_ir.empty()) {
 				cerr << pclass->get_fileline() << ": sorry: covergroup '"
 				     << cgdef->name << "' extension cross '"
 				     << (cross.label.nil() ? "(unnamed)" : cross.label.str())
@@ -65180,7 +65315,8 @@ empty_after_distribute_filter = distribute_filter_valid
 						cross_goal_comment_props[cross_idx].first,
 						cross_goal_comment_props[cross_idx].second,
 					x_goal.second, x_comment.second,
-					x_goal.first, x_comment.first);
+						x_goal.first, x_comment.first);
+			  cg_class->add_covgrp_cp_guard_ir(x_guard_ir);
 		  cg_class->set_covgrp_item_option_irs(item_idx,
 			x_at_least_ir, -1, std::string());
 			  cg_class->set_covgrp_item_type_comment(item_idx,
@@ -65203,8 +65339,29 @@ empty_after_distribute_filter = distribute_filter_valid
 		      for (xbin_t&cb : cross.bins) {
 			    if (cb.iff_expr) {
 				  has_bin_iff = true;
+				  string cb_guard_ir;
+				  if (!cg_standalone) {
+					cb_guard_ir = pexpr_to_covergroup_sample_ir(
+					      cb.iff_expr, cg_class, this, des,
+					      class_scope_);
+					if (!cb_guard_ir.empty()
+					    && !covergroup_sample_ir_supported_(
+						  cb_guard_ir, cg_class, this))
+					      cb_guard_ir.clear();
+				  }
+				  if (!cg_standalone && cgdef->is_extension
+				      && cb_guard_ir.empty()) {
+					cerr << pclass->get_fileline() << ": sorry: covergroup '"
+					     << cgdef->name << "' extension cross bin '"
+					     << (cb.name.nil() ? "(unnamed)" : cb.name.str())
+					     << "' has an iff guard that cannot be sampled through a "
+					     << "base-class handle (IEEE 1800-2023 19.4.1)."
+					     << endl;
+					des->errors += 1;
+				  }
 				  cb.iff_guard_idx = static_cast<int>(
 					cg_class->add_covgrp_bin_guard(cb.iff_expr));
+				  cg_class->add_covgrp_bin_guard_ir(cb_guard_ir);
 			    }
 		      }
 	      auto cross_set_prop = [&](const PExpr*expr) -> int {
@@ -66995,12 +67152,15 @@ bool Design::check_proc_delay() const
 				      continue;
 				if (!reported) {
 				      cerr << pr->get_fileline()
-					   << ": error: always_comb process writes a variable "
+					   << (gn_commercial_unsafe_flag
+					       ? ": warning: " : ": error: ")
+					   << "always_comb process writes a variable "
 					      "also written by another always_comb process at "
 					   << prior.process->get_fileline() << "." << endl;
 				      reported = true;
 				}
-				result = true;
+				if (!gn_commercial_unsafe_flag)
+				  result = true;
 				break;
 			  }
 		    }

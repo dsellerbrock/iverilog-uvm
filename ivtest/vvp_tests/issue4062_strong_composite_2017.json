@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4062_strong_composite.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue4062_strong_composite_2017"],
+  "vpi-sources": ["vpi/issue4062_strong_composite.c"],
+  "output-contains": [
+    "CB_FAIL_MISMATCH",
+    "CB_COUNTS fail=1",
+    "FAIL_ACTION_MISMATCH",
+    "ACTIONS fail_action=1 pass_action=1",
+    "PASSED"
+  ],
+  "output-not-contains": ["FAILED", "ERROR"]
+}

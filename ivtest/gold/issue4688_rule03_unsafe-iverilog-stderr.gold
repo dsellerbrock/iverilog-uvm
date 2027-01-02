@@ -1,0 +1,1 @@
+ivltests/issue4688_rule03_unsafe.v:1: warning: Variable declarations must precede statements in a procedural block (IEEE 1800-2017/2023 6.21); accepted under -gcommercial-unsafe.

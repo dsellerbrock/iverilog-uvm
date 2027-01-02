@@ -562,13 +562,31 @@ bool symbol_search(const LineInfo*li, Design*des, NetScope*scope,
 				return true;
 			  }
 		    }
-			if (prefix_scope || (net->lexical_pos() <= lexical_pos)) {
-			      path.push_back(path_tail);
-			      res->scope = scope;
-			      res->net = net;
-			      res->type = net->net_type();
-			      res->path_head = path;
-			      return true;
+			if (prefix_scope || (net->lexical_pos() <= lexical_pos)
+			    || gn_commercial_unsafe_flag) {
+			  if (!prefix_scope && net->lexical_pos() > lexical_pos
+			      && gn_commercial_unsafe_flag
+			      && !symbol_search_quiet_flag) {
+			    static set<string> reported;
+			    ostringstream key;
+			    key << li->get_fileline() << '\x1f' << path_tail.name;
+			    if (reported.insert(key.str()).second) {
+			      cerr << li->get_fileline()
+				   << ": warning: Unable to bind wire/reg/memory `"
+				   << path_tail.name << "' in `"
+				   << scope_path(scope) << "'" << endl;
+			      cerr << net->get_fileline() << ":      : "
+				   << "A symbol with that name was declared here. "
+				   << "Check for declaration after use "
+				   << "(accepted under -gcommercial-unsafe)." << endl;
+			    }
+			  }
+			  path.push_back(path_tail);
+			  res->scope = scope;
+			  res->net = net;
+			  res->type = net->net_type();
+			  res->path_head = path;
+			  return true;
 			} else if (!res->decl_after_use) {
 			      res->decl_after_use = net;
 			}

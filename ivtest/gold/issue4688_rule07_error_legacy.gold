@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule07_error.v:2: error: Function `f' with output, inout, or ref arguments may only be called in a procedural statement (IEEE 1800-2017/2023 13.4).
+1 error(s) during elaboration.

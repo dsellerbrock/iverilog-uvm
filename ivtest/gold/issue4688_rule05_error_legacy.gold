@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule05_error.v:1: error: An integral value assigned to a string requires a cast, e.g. string'(...) (IEEE 1800-2017/2023 6.16).
+1 error(s) during elaboration.

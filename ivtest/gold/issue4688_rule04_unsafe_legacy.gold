@@ -1,0 +1,4 @@
+./ivltests/issue4688_rule04_unsafe.v:2: warning: Unable to bind wire/reg/memory `st' in `t'
+./ivltests/issue4688_rule04_unsafe.v:3:      : A symbol with that name was declared here. Check for declaration after use (accepted under -gcommercial-unsafe).
+ok
+./ivltests/issue4688_rule04_unsafe.v:4: $finish called at 5 (1s)

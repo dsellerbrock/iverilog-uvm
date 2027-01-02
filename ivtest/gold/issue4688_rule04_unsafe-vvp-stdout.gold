@@ -1,0 +1,2 @@
+ok
+ivltests/issue4688_rule04_unsafe.v:4: $finish called at 5 (1s)

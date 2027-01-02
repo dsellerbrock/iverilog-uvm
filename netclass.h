@@ -1036,14 +1036,32 @@ class netclass_t : public ivl_type_s {
       { covgrp_cp_sample_irs_.push_back(ir); }
       void add_covgrp_cp_guard_ir(const std::string&ir)
       { covgrp_cp_guard_irs_.push_back(ir); }
+      void add_covgrp_bin_guard_ir(const std::string&ir)
+      { covgrp_bin_guard_irs_.push_back(ir); }
       const std::string& covgrp_cp_sample_ir(unsigned cp_idx) const {
 	    static const std::string empty;
 	    if (cp_idx < covgrp_cp_sample_irs_.size())
 		  return covgrp_cp_sample_irs_[cp_idx];
 	    unsigned guard_idx = cp_idx - covgrp_cp_sample_irs_.size();
-	    return guard_idx < covgrp_cp_guard_irs_.size()
-		  ? covgrp_cp_guard_irs_[guard_idx] : empty;
+	    if (guard_idx < covgrp_cp_guard_irs_.size())
+		  return covgrp_cp_guard_irs_[guard_idx];
+	    guard_idx -= covgrp_cp_guard_irs_.size();
+	    return guard_idx < covgrp_bin_guard_irs_.size()
+		  ? covgrp_bin_guard_irs_[guard_idx] : empty;
       }
+      const std::string& covgrp_cp_guard_ir(unsigned item_idx) const {
+	    static const std::string empty;
+	    return item_idx < covgrp_cp_guard_irs_.size()
+		  ? covgrp_cp_guard_irs_[item_idx] : empty;
+      }
+      const std::string& covgrp_bin_guard_ir(unsigned gi) const {
+	    static const std::string empty;
+	    return gi < covgrp_bin_guard_irs_.size()
+		  ? covgrp_bin_guard_irs_[gi] : empty;
+      }
+      bool covgrp_is_extension() const { return covgrp_is_extension_; }
+      void set_covgrp_is_extension(bool f)
+      { covgrp_is_extension_ = f; }
       void set_covgrp_parent_prop(int p) { covgrp_parent_prop_ = p; }
       int covgrp_parent_prop() const { return covgrp_parent_prop_; }
       void set_covgrp_event_prop(int p) { covgrp_event_prop_ = p; }
@@ -1089,6 +1107,8 @@ class netclass_t : public ivl_type_s {
       std::vector<int> covgrp_cp_guardsrcs_;
       std::vector<std::string> covgrp_cp_sample_irs_;
       std::vector<std::string> covgrp_cp_guard_irs_;
+      std::vector<std::string> covgrp_bin_guard_irs_;
+      bool covgrp_is_extension_ = false;
       int covgrp_parent_prop_ = -1;
       int covgrp_event_prop_ = -1;
       int covgrp_event_edge_ = 0;

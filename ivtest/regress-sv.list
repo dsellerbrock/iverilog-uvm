@@ -2023,8 +2023,12 @@ sv_covergroup_class_inheritance_2023 normal,-g2023 ivltests gold=sv_covergroup_c
 sv_covergroup_class_inheritance_expr_2023 normal,-g2023 ivltests
 sv_covergroup_class_inheritance_missing_base_2023 CE,-g2023 ivltests gold=sv_covergroup_class_inheritance_missing_base_2023.gold
 sv_covergroup_extension_sample_formal_2023 normal,-g2023 ivltests
-sv_covergroup_extension_4state_source_2023 CE,-g2023 ivltests
-sv_covergroup_extension_iff_guards_2023 CE,-g2023 ivltests
+sv_covergroup_extension_4state_source_2017 CE,-g2017 ivltests
+sv_covergroup_extension_4state_source_2023 normal,-g2023 ivltests gold=sv_covergroup_extension_4state_source_2023.gold
+issue4064_covergroup_extension_sample_values_2017 CE,-g2017 ivltests
+issue4064_covergroup_extension_sample_values_2023 normal,-g2023 ivltests gold=issue4064_covergroup_extension_sample_values_2023.gold
+sv_covergroup_extension_iff_guards_2017 CE,-g2017 ivltests
+sv_covergroup_extension_iff_guards_2023 normal,-g2023 ivltests gold=sv_covergroup_extension_iff_guards_2023.gold
 sv_covergroup_class_inheritance_cross_guard_2017 CE,-g2017 ivltests
 sv_covergroup_class_inheritance_cross_guard_2023 normal,-g2023 ivltests
 sv_covergroup_class_inheritance_shadowed_source_2023 normal,-g2023 ivltests
@@ -8170,6 +8174,8 @@ issue4668_class_specialization_type_param_2017 normal,-g2017,-Iivltests,-s,t ivl
 issue4668_class_specialization_type_param_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4668_class_specialization_type_param.gold
 issue4668_class_specialization_param_mismatch_fail_2017 CE,-g2017,-Iivltests ivltests gold=issue4668_class_specialization_param_mismatch_fail.gold
 issue4668_class_specialization_param_mismatch_fail_2023 CE,-g2023,-Iivltests ivltests gold=issue4668_class_specialization_param_mismatch_fail.gold
+issue4683_class_specialization_subclass_arg_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4683_class_specialization_subclass_arg.gold
+issue4683_class_specialization_subclass_arg_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4683_class_specialization_subclass_arg.gold
 issue4669_assert_chandle_null_2017 normal,-g2017,-Iivltests,-s,issue4669_assert_chandle_null ivltests gold=issue4669_assert_chandle_null.gold
 issue4669_assert_chandle_null_2023 normal,-g2023,-Iivltests,-s,issue4669_assert_chandle_null ivltests gold=issue4669_assert_chandle_null.gold
 issue3935_2017 normal,-g2017,-pstatement_coverage=1,-sissue3935 ivltests gold=issue3935.gold
@@ -8188,6 +8194,42 @@ issue4668_class_specialization_two_level_2017 normal,-g2017,-Iivltests,-s,t ivlt
 issue4668_class_specialization_two_level_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4668_class_specialization_two_level.gold
 issue4670_enum_runtime_functions_2017 normal,-g2017,-Iivltests,-s,issue4670_enum_runtime_functions ivltests gold=issue4670_enum_runtime_functions.gold
 issue4670_enum_runtime_functions_2023 normal,-g2023,-Iivltests,-s,issue4670_enum_runtime_functions ivltests gold=issue4670_enum_runtime_functions.gold
+issue4684_packed_runtime_functions_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4684_packed_runtime_functions.gold
+issue4684_packed_runtime_functions_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4684_packed_runtime_functions.gold
+issue4688_always_comb_shared_function_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4688_always_comb_shared_function.gold
+issue4688_always_comb_shared_function_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4688_always_comb_shared_function.gold
+issue4688_rule01_error CE,-g2017,-s,t ivltests gold=issue4688_rule01_error_legacy.gold
+issue4688_rule01_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule01_unsafe_legacy.gold
+issue4688_rule02_error CE,-g2017,-s,t ivltests gold=issue4688_rule02_error_legacy.gold
+issue4688_rule02_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule02_unsafe_legacy.gold
+issue4688_rule03_error CE,-g2017,-s,t ivltests gold=issue4688_rule03_error_legacy.gold
+issue4688_rule03_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule03_unsafe_legacy.gold
+issue4688_rule04_error CE,-g2017,-s,t ivltests gold=issue4688_rule04_error_legacy.gold
+issue4688_rule04_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule04_unsafe_legacy.gold
+issue4688_rule05_error CE,-g2017,-s,t ivltests gold=issue4688_rule05_error_legacy.gold
+issue4688_rule05_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule05_unsafe_legacy.gold
+issue4688_rule06_error CE,-g2017,-s,t ivltests gold=issue4688_rule06_error_legacy.gold
+issue4688_rule06_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule06_unsafe_legacy.gold
+issue4688_rule07_error CE,-g2017,-s,t ivltests gold=issue4688_rule07_error_legacy.gold
+issue4688_rule07_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule07_unsafe_legacy.gold
+issue4688_rule08_error CE,-g2017,-s,t ivltests gold=issue4688_rule08_error_legacy.gold
+issue4688_rule08_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule08_unsafe_legacy.gold
+issue4688_rule09_error CE,-g2017,-s,t ivltests gold=issue4688_rule09_error_legacy.gold
+issue4688_rule09_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule09_unsafe_legacy.gold
+issue4688_rule10_error CE,-g2017,-s,t ivltests gold=issue4688_rule10_error_legacy.gold
+issue4688_rule10_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule10_unsafe_legacy.gold
+issue4688_rule11_error CE,-g2017,-s,t ivltests gold=issue4688_rule11_error_legacy.gold
+issue4688_rule11_unsafe normal,-g2017,-gcommercial-unsafe,-s,t ivltests gold=issue4688_rule11_unsafe_legacy.gold
+issue4685_package_string_array_index_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4685_package_string_array_index.gold
+issue4685_package_string_array_index_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4685_package_string_array_index.gold
+issue4685_vif_foreach_string_key_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4685_vif_foreach_string_key.gold
+issue4685_vif_foreach_string_key_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4685_vif_foreach_string_key.gold
+issue4686_std_randomize_class_member_dist_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4686_std_randomize_class_member_dist.gold
+issue4686_std_randomize_class_member_dist_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4686_std_randomize_class_member_dist.gold
+issue4687_dist_class_member_weights_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4687_dist_class_member_weights.gold
+issue4687_dist_class_member_weights_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4687_dist_class_member_weights.gold
+issue4687_dist_guarded_large_range_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4687_dist_guarded_large_range.gold
+issue4687_dist_guarded_large_range_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4687_dist_guarded_large_range.gold
 issue4671_disable_iff_function_port_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
 issue4671_disable_iff_function_port_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
 issue4672_same_line_assertions_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4672_same_line_assertions.gold
@@ -8238,3 +8280,15 @@ issue4680_unsupported_constraint_marker_2017 normal,-g2017,-s,issue4680_unsuppor
 issue4680_unsupported_constraint_marker_2023 normal,-g2023,-s,issue4680_unsupported_constraint_marker ivltests gold=issue4680_unsupported_constraint_marker.gold
 issue4681_compound_covergroup_goal_2017 normal,-g2017,-s,issue4681_compound_covergroup_goal ivltests gold=issue4681_compound_covergroup_goal-vvp-stdout.gold
 issue4681_compound_covergroup_goal_2023 normal,-g2023,-s,issue4681_compound_covergroup_goal ivltests gold=issue4681_compound_covergroup_goal-vvp-stdout.gold
+issue3992_sequence_formal_triggered_2017 normal,-g2017,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered ivltests gold=issue3992_sequence_formal_triggered.gold
+issue3992_sequence_formal_triggered_2023 normal,-g2023,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered ivltests gold=issue3992_sequence_formal_triggered.gold
+issue3992_sequence_formal_triggered_clock_error_2017 CE,-g2017,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered_clock_error ivltests gold=issue3992_sequence_formal_triggered_clock_error.gold
+issue3992_sequence_formal_triggered_clock_error_2023 CE,-g2023,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered_clock_error ivltests gold=issue3992_sequence_formal_triggered_clock_error.gold
+issue3973_real_dist_projection_2017 CE,-g2017,-Iivltests,-s,issue3973_real_dist_projection ivltests
+issue3973_real_dist_projection_2023 normal,-g2023,-Iivltests,-s,issue3973_real_dist_projection ivltests gold=issue3973_real_dist_projection.gold
+issue4691_string_high_bit_vec4_2017 normal,-g2017,-s,issue4691 ivltests gold=issue4691_string_high_bit_vec4.gold
+issue4691_string_high_bit_vec4_2023 normal,-g2023,-s,issue4691 ivltests gold=issue4691_string_high_bit_vec4.gold
+issue4692_foreach_selector_loop_var_2017 CE,-g2017,-s,issue4692_foreach_selector_loop_var ivltests gold=issue4692_foreach_selector_loop_var.gold
+issue4692_foreach_selector_loop_var_2023 CE,-g2023,-s,issue4692_foreach_selector_loop_var ivltests gold=issue4692_foreach_selector_loop_var.gold
+issue4692_foreach_selector_outer_shadow_2017 normal,-g2017,-s,issue4692_foreach_selector_outer_shadow ivltests gold=issue4692_foreach_selector_outer_shadow.gold
+issue4692_foreach_selector_outer_shadow_2023 normal,-g2023,-s,issue4692_foreach_selector_outer_shadow ivltests gold=issue4692_foreach_selector_outer_shadow.gold

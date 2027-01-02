@@ -1,0 +1,3 @@
+./ivltests/issue4688_rule04_error.v:2: error: Unable to bind wire/reg/memory `st' in `t'
+./ivltests/issue4688_rule04_error.v:3:      : A symbol with that name was declared here. Check for declaration after use.
+1 error(s) during elaboration.

@@ -1,0 +1,1 @@
+`include "ivltests/issue4064_covergroup_extension_sample_values_2023.v"

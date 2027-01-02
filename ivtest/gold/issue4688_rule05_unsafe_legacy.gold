@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule05_unsafe.v:1: warning: An integral value assigned to a string requires a cast, e.g. string'(...) (IEEE 1800-2017/2023 6.16).
+ok 7

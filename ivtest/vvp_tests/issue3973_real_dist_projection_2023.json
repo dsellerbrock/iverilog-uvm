@@ -1,0 +1,7 @@
+{
+  "type": "normal",
+  "source": "issue3973_real_dist_projection_2023.v",
+  "iverilog-args": ["-g2023", "-Iivltests", "-s", "issue3973_real_dist_projection"],
+  "output-contains": ["PASSED"],
+  "output-not-contains": ["FAIL"]
+}

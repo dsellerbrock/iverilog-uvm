@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4685_vif_foreach_string_key_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok x 5",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

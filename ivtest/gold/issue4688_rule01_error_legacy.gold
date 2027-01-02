@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule01_error.v:2: error: Interface `bus_if' contains a hierarchical reference outside its body or a port referencing another interface and may not be used as a virtual-interface type (IEEE 1800-2017/2023 25.9).
+1 error(s) during elaboration.

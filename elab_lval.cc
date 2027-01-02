@@ -1609,12 +1609,17 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 	  && procedural_continuous_var_select_(reg, name_tail, tail_path)) {
 	    const char*kind = is_cassign ? "procedural continuous assignment"
 					 : "force/release";
-	    const char*clause = is_cassign ? "10.6.1" : "10.6.2";
-	    cerr << get_fileline() << ": error: " << kind
-		 << " target shall not be a bit-select or part-select of a variable "
-		 << "(IEEE 1800-2017/2023 " << clause << ")." << endl;
-	    des->errors += 1;
-	    return nullptr;
+    const char*clause = is_cassign ? "10.6.1" : "10.6.2";
+    const bool unsafe_force = is_force && !is_cassign
+	  && gn_commercial_unsafe_flag;
+    cerr << get_fileline()
+	 << (unsafe_force ? ": warning: " : ": error: ") << kind
+	 << " target shall not be a bit-select or part-select of a variable "
+	 << "(IEEE 1800-2017/2023 " << clause << ")." << endl;
+    if (!unsafe_force) {
+	  des->errors += 1;
+	  return nullptr;
+    }
       }
 
 	// IEEE 1800-2017/2023 10.6.2: unlike ordinary nets, a net with a

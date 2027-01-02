@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule11_unsafe.v:1: warning: always_comb process writes a variable also written by another always_comb process at ./ivltests/issue4688_rule11_unsafe.v:1.
+ok

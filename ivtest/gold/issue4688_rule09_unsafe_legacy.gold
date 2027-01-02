@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule09_unsafe.v:1: warning: ref formal `s' shall not be referenced within fork...join_any or fork...join_none except in a fork block-item initializer value expression (IEEE 1800-2017/2023 9.3.2).
+ok 4

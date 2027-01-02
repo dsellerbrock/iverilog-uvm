@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule01_unsafe.v:2: warning: Interface `bus_if' contains a hierarchical reference outside its body or a port referencing another interface and may not be used as a virtual-interface type (IEEE 1800-2017/2023 25.9).
+ok 1

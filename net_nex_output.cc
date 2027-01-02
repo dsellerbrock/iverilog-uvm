@@ -305,7 +305,13 @@ void NetAssignBase::nex_output(NexusSet&out)
    process; keep actuals (including lvalue indices) in its dependency sets. */
 void NetBlock::add_call_external(NexusSet&out, const NexusSet&in) const
 {
-      const NetTaskDef*def = automatic_task_call_ ? automatic_task_call_->task_def() : nullptr;
+      const NetBaseDef*def = nullptr;
+      if (automatic_task_call_) {
+	    if (automatic_task_call_->type() == NetScope::FUNC)
+	      def = automatic_task_call_->func_def();
+	    else
+	      def = automatic_task_call_->task_def();
+      }
       for (unsigned i = 0; i < in.size(); ++i) {
 	    NexusSet::elem_t&item = const_cast<NexusSet&>(in).at(i);
 	    Nexus*nex = item.lnk.nexus();

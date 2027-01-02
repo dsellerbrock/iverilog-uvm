@@ -13019,6 +13019,15 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 		   uint64_t guard_value = 0;
 		   if (read_parent_value(guardprop, false, guard_value, nullptr))
 			 dynamic_cross_guards[cross_idx] = (guard_value & 1) ? 1 : 0;
+	     } else if (!actual_defn->covgrp_item_guard_ir(item).empty()) {
+		   uint64_t guard_value = 0;
+		   vvp_vector4_t guard_wide;
+		   if (actual_defn->covgrp_eval_sample_wide_ir(
+			 cobj, actual_defn->covgrp_item_guard_ir(item),
+			 guard_value, guard_wide))
+		     dynamic_cross_guards[cross_idx] = (guard_value & 1) ? 1 : 0;
+		   else
+		     dynamic_cross_guards[cross_idx] = 0;
 	     } else if (actual_defn->covgrp_item(item).has_guard != 0
 		 && cross_idx < cross_guards.size()) {
 		   dynamic_cross_guards[cross_idx] = cross_guards[cross_idx];
@@ -13044,6 +13053,17 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 	       for (size_t gi = 0; gi < bin_guards.size()
 		   && gi < dynamic_bin_guards.size(); ++gi)
 	     dynamic_bin_guards[gi] = bin_guards[gi];
+	       for (size_t gi = 0; gi < dynamic_bin_guards.size(); ++gi) {
+		   if (actual_defn->covgrp_bin_guard_ir(gi).empty()) continue;
+		   uint64_t guard_value = 0;
+		   vvp_vector4_t guard_wide;
+		   if (actual_defn->covgrp_eval_sample_wide_ir(
+			   cobj, actual_defn->covgrp_bin_guard_ir(gi),
+			   guard_value, guard_wide))
+		     dynamic_bin_guards[gi] = (guard_value & 1) ? 1 : 0;
+		   else
+		     dynamic_bin_guards[gi] = 0;
+	       }
 	       if (source_error) {
 	     vpip_set_return_value(1);
 	     return true;
@@ -13054,6 +13074,44 @@ static bool covgrp_sample_(vthread_t thr, vvp_code_t cp, bool dynamic_type)
 	       return true;
 	 }
 
+	 {
+	   for (unsigned ci = 0; ci < ncp; ++ci) {
+	     const std::string&ir = actual_defn->covgrp_sample_ir(ci);
+	     if (!ir.empty()) {
+	       uint64_t v = 0;
+	       vvp_vector4_t w;
+	       if (actual_defn->covgrp_eval_sample_wide_ir(cobj, ir, v, w)) {
+		 cp_vals[ci] = v;
+		 wide_vals[ci] = w;
+	       }
+	     }
+	     const std::string&gir = actual_defn->covgrp_guard_ir(ci);
+	     if (!gir.empty()) {
+	       uint64_t gv = 0;
+	       vvp_vector4_t gw;
+	       if (actual_defn->covgrp_eval_sample_wide_ir(cobj, gir, gv, gw))
+		 guards[ci] = (gv & 1) ? 1 : 0;
+	     }
+	   }
+	   size_t item_count = actual_defn->covgrp_item_count();
+	   for (size_t item = ncp; item < item_count; ++item) {
+	     const std::string&gir = actual_defn->covgrp_item_guard_ir(item);
+	     size_t cross_idx = item - ncp;
+	     if (gir.empty() || cross_idx >= cross_guards.size()) continue;
+	     uint64_t gv = 0;
+	     vvp_vector4_t gw;
+	     if (actual_defn->covgrp_eval_sample_wide_ir(cobj, gir, gv, gw))
+	       cross_guards[cross_idx] = (gv & 1) ? 1 : 0;
+	   }
+	   for (size_t gi = 0; gi < bin_guards.size(); ++gi) {
+	     const std::string&gir = actual_defn->covgrp_bin_guard_ir(gi);
+	     if (gir.empty()) continue;
+	     uint64_t gv = 0;
+	     vvp_vector4_t gw;
+	     if (actual_defn->covgrp_eval_sample_wide_ir(cobj, gir, gv, gw))
+	       bin_guards[gi] = (gv & 1) ? 1 : 0;
+	   }
+	 }
 	 covgrp_sample_core_(cobj, ncp, cp_vals, wide_vals, guards, cross_guards,
 			     bin_guards);
       return true;

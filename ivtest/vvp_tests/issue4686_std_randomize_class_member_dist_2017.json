@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4686_std_randomize_class_member_dist_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "member 1",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

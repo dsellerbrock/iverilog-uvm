@@ -1,0 +1,2 @@
+ivltests/issue4688_rule11_error.v:1: error: always_comb process writes a variable also written by another always_comb process at ivltests/issue4688_rule11_error.v:1.
+Elaboration failed

@@ -1,0 +1,2 @@
+./ivltests/issue4688_rule08_unsafe.v:2: warning: Variable 'o' is associated with an output clockvar of clocking block 'cb' and cannot be driven by a continuous assignment (including a primitive output or module output port connection) (IEEE 1800-2017/2023 14.16.2).
+ok 1

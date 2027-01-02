@@ -709,15 +709,14 @@ const char* vpi_type_as_string(PLI_INT32 code)
 
 namespace {
 
-int internal_object_type_(vpiHandle ref, int property = vpiType,
-                          bool for_string = false)
+int internal_object_type_(vpiHandle ref, int property = vpiType)
 {
       if (property == vpiType)
 	    if (int interconnect_type = ref->interconnect_vpi_type())
 		  return interconnect_type;
 
-      // Preserve the distinction between numeric and string type lookups.
-      int type = for_string ? ref->get_type_code() : ref->get_vpi_type_code();
+      // Numeric and string type lookups must report the same public object type.
+      int type = ref->get_vpi_type_code();
       if (type == vpiAssertion) {
 	    int assertion_type = ref->vpi_get(vpiType);
 	    if (assertion_type != vpiUndefined) return assertion_type;
@@ -822,7 +821,7 @@ char* vpi_get_str(PLI_INT32 property, vpiHandle ref)
       ref = frame_call.target;
 
       if (property == vpiType || property == _vpiInternalType) {
-	    int type = internal_object_type_(ref, property, true);
+	    int type = internal_object_type_(ref, property);
 	    if (property == vpiType)
 		  type = compat_type_(VPIP_COMPAT_1800v2012, ref, type);
 	    if (vpi_trace) {
@@ -2899,6 +2898,46 @@ static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
       return clocking_child_by_name_(base, last_dot + 1);
 }
 
+static vpiHandle packed_struct_member_descent_(const char*name,
+                                               vpiHandle scope)
+{
+      const char*last_dot = strrchr(name, '.');
+      if (!last_dot || last_dot == name) return 0;
+      std::string prefix(name, last_dot - name);
+      vpiHandle base = vpi_handle_by_name(prefix.c_str(), scope);
+      if (!base) return 0;
+
+      const char*leaf = last_dot + 1;
+      std::string member_name;
+      const char*suffix = nullptr;
+      if (*leaf == '\\') {
+	    const char*end = strchr(leaf, ' ');
+	    if (!end) return 0;
+	    member_name.assign(leaf + 1, end - leaf - 1);
+	    suffix = end + 1;
+      } else {
+	    const char*open = strchr(leaf, '[');
+	    if (open) {
+		  member_name.assign(leaf, open - leaf);
+		  suffix = open;
+	    } else {
+		  member_name = leaf;
+	    }
+      }
+      vpiHandle member = vpip_packed_member_by_name(base,
+						     member_name.c_str());
+      if (!member) member = vpip_array_word_member_by_name(
+		    base, member_name.c_str());
+      if (!member) return 0;
+      while (suffix && *suffix) {
+	    PLI_INT32 index;
+	    if (!parse_index_(suffix, index)) return 0;
+	    member = vpi_handle_by_index(member, index);
+	    if (!member) return 0;
+      }
+      return member;
+}
+
 static vpiHandle unpacked_struct_member_descent_(const char*name,
                                                  vpiHandle scope)
 {
@@ -3057,6 +3096,8 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	      // The prefix may be an unpacked-struct net or a class variable.
 	    if (vpiHandle member = unpacked_struct_member_descent_(name, scope))
 		  return member;
+	    if (vpiHandle member = packed_struct_member_descent_(name, scope))
+		  return member;
 	    if (vpiHandle member = class_member_descent_(name, scope))
 		  return member;
 	    if (vpiHandle io = clocking_io_descent_(name, scope))
@@ -3139,6 +3180,8 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	// whose prefix is a net aggregate or class variable.
       if (out == 0)
 	    out = unpacked_struct_member_descent_(name, scope);
+      if (out == 0)
+	    out = packed_struct_member_descent_(name, scope);
       if (out == 0)
 	    out = class_member_descent_(name, scope);
 

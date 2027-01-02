@@ -13623,7 +13623,501 @@ static bool z3_resolve_dist_exact(Z3_context ctx, Z3_solver base,
 					false, indeterminate);
 }
 
-static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
+/* IEEE 1800-2017/2023 real dist projection.  Split every direct real
+ * subject range at all ground comparison endpoints, prove each cell with one
+ * solver check, and keep original item weights for nonempty projections.
+ * Wholly discrete projections draw uniformly among surviving points. */
+struct z3_real_dist_projection_t {
+      struct point_t {
+	    double value;
+	    uint64_t bits;
+      };
+      struct interval_t {
+	    double lower;
+	    double upper;
+	    bool lower_open;
+	    bool upper_open;
+      };
+      uint64_t weight = 0;
+      vector<point_t> points;
+      vector<interval_t> intervals;
+};
+
+static Z3_decl_kind z3_real_dist_kind_(Z3_context ctx, Z3_ast ast)
+{
+      Z3_app app = Z3_to_app(ctx, ast);
+      return Z3_get_decl_kind(ctx, Z3_get_app_decl(ctx, app));
+}
+
+static bool z3_real_dist_collect_pins_(Z3_context ctx, Z3_ast ast,
+      vector<Z3_ast>&from, vector<Z3_ast>&to, set<unsigned>&seen)
+{
+      if (!ast) return true;
+      Z3_app app = Z3_to_app(ctx, ast);
+      Z3_decl_kind kind = z3_real_dist_kind_(ctx, ast);
+      if (kind == Z3_OP_AND) {
+	    unsigned n = Z3_get_app_num_args(ctx, app);
+	    for (unsigned i = 0; i < n; ++i)
+		  if (!z3_real_dist_collect_pins_(ctx,
+				Z3_get_app_arg(ctx, app, i), from, to, seen))
+			return false;
+	    return true;
+      }
+      if (kind != Z3_OP_EQ || Z3_get_app_num_args(ctx, app) != 2)
+	    return true;
+      Z3_ast a = Z3_get_app_arg(ctx, app, 0);
+      Z3_ast b = Z3_get_app_arg(ctx, app, 1);
+      Z3_sort sort_a = Z3_get_sort(ctx, a);
+      if (Z3_get_sort_kind(ctx, sort_a) != Z3_BV_SORT
+	  || Z3_get_bv_sort_size(ctx, sort_a) > 64)
+	    return true;
+      Z3_ast sa = Z3_simplify(ctx, a);
+      Z3_ast sb = Z3_simplify(ctx, b);
+      uint64_t raw = 0;
+      bool a_ground = z3_ground_uint64(ctx, sa, raw);
+      uint64_t a_bits = raw;
+      raw = 0;
+      bool b_ground = z3_ground_uint64(ctx, sb, raw);
+      uint64_t b_bits = raw;
+      auto variable = [&](Z3_ast x) {
+	    return z3_real_dist_kind_(ctx, x) == Z3_OP_UNINTERPRETED;
+      };
+      auto remember = [&](Z3_ast var, uint64_t bits) {
+	    unsigned id = Z3_get_ast_id(ctx, var);
+	    if (seen.insert(id).second) {
+		  from.push_back(var);
+		  to.push_back(Z3_mk_unsigned_int64(ctx, bits,
+			Z3_get_sort(ctx, var)));
+	    }
+      };
+      if (a_ground && !b_ground && variable(b)) remember(b, a_bits);
+      if (b_ground && !a_ground && variable(a)) remember(a, b_bits);
+      return true;
+}
+
+static Z3_ast z3_real_dist_substitute_(Z3_context ctx, Z3_ast ast,
+      const vector<Z3_ast>&from, const vector<Z3_ast>&to)
+{
+      Z3_ast substituted = ast;
+      if (!from.empty())
+	    substituted = Z3_substitute(ctx, ast, (unsigned)from.size(),
+					from.data(), to.data());
+      return Z3_simplify(ctx, substituted);
+}
+
+static bool z3_real_dist_ground_double_(Z3_context ctx, Z3_ast ast,
+      const vector<Z3_ast>&from, const vector<Z3_ast>&to, double&value)
+{
+      Z3_ast simplified = z3_real_dist_substitute_(ctx, ast, from, to);
+      if (Z3_get_sort_kind(ctx, Z3_get_sort(ctx, simplified))
+	  != Z3_FLOATING_POINT_SORT)
+	    return false;
+      Z3_ast bits = Z3_simplify(ctx,
+		  Z3_mk_fpa_to_ieee_bv(ctx, simplified));
+      uint64_t raw = 0;
+      if (!z3_ground_uint64(ctx, bits, raw)) return false;
+      memcpy(&value, &raw, sizeof value);
+      return true;
+}
+
+static bool z3_real_dist_contains_subject_(Z3_context ctx, Z3_ast ast,
+      Z3_ast subject, map<unsigned,char>&cache)
+{
+      if (!ast) return false;
+      if (Z3_is_eq_ast(ctx, ast, subject)) return true;
+      unsigned id = Z3_get_ast_id(ctx, ast);
+      auto found = cache.find(id);
+      if (found != cache.end()) return found->second != 0;
+      bool contains = false;
+      Z3_app app = Z3_to_app(ctx, ast);
+      unsigned n = Z3_get_app_num_args(ctx, app);
+      for (unsigned i = 0; i < n && !contains; ++i)
+	    contains = z3_real_dist_contains_subject_(ctx,
+		  Z3_get_app_arg(ctx, app, i), subject, cache);
+      cache[id] = contains ? 1 : 0;
+      return contains;
+}
+
+static bool z3_real_dist_partition_walk_(Z3_context ctx, Z3_ast ast,
+      Z3_ast subject, const vector<Z3_ast>&from, const vector<Z3_ast>&to,
+      vector<double>&endpoints, map<unsigned,char>&cache)
+{
+      if (!ast) return true;
+      if (!z3_real_dist_contains_subject_(ctx, ast, subject, cache))
+	    return true;
+      Z3_app app = Z3_to_app(ctx, ast);
+      Z3_decl_kind kind = z3_real_dist_kind_(ctx, ast);
+      switch (kind) {
+	case Z3_OP_AND:
+	case Z3_OP_OR:
+	case Z3_OP_IMPLIES:
+	case Z3_OP_XOR:
+	case Z3_OP_IFF:
+	case Z3_OP_ITE:
+	case Z3_OP_EQ: {
+	      if (kind == Z3_OP_EQ
+		  && Z3_get_sort_kind(ctx, Z3_get_sort(ctx, ast)) != Z3_BOOL_SORT)
+		    return false;
+	      unsigned n = Z3_get_app_num_args(ctx, app);
+	      for (unsigned i = 0; i < n; ++i)
+		    if (!z3_real_dist_partition_walk_(ctx,
+				  Z3_get_app_arg(ctx, app, i), subject,
+				  from, to, endpoints, cache))
+			  return false;
+	      return true;
+	}
+	case Z3_OP_NOT:
+	      return z3_real_dist_partition_walk_(ctx,
+		    Z3_get_app_arg(ctx, app, 0), subject, from, to,
+		    endpoints, cache);
+	case Z3_OP_FPA_LT:
+	case Z3_OP_FPA_GT:
+	case Z3_OP_FPA_LE:
+	case Z3_OP_FPA_GE:
+	case Z3_OP_FPA_EQ: {
+	      Z3_ast lhs = Z3_get_app_arg(ctx, app, 0);
+	      Z3_ast rhs = Z3_get_app_arg(ctx, app, 1);
+	      bool lhs_subject = Z3_is_eq_ast(ctx, lhs, subject);
+	      bool rhs_subject = Z3_is_eq_ast(ctx, rhs, subject);
+	      if (lhs_subject && rhs_subject) return true;
+	      if (lhs_subject == rhs_subject) return false;
+	      Z3_ast other = lhs_subject ? rhs : lhs;
+	      if (z3_real_dist_contains_subject_(ctx, other, subject, cache))
+		    return false;
+	      double endpoint = 0.0;
+	      if (!z3_real_dist_ground_double_(ctx, other, from, to,
+						     endpoint))
+			return false;
+	      if (isfinite(endpoint)) endpoints.push_back(endpoint);
+	      return true;
+	}
+	default:
+	      return false;
+      }
+}
+
+static bool z3_real_dist_cell_feasible_(Z3_context ctx, Z3_solver base,
+      Z3_ast pinned_formula, Z3_ast subject, uint64_t bits, bool&feasible)
+{
+      Z3_ast value = Z3_mk_unsigned_int64(ctx, bits,
+		Z3_get_sort(ctx, subject));
+      Z3_ast replaced = Z3_simplify(ctx,
+		Z3_substitute(ctx, pinned_formula, 1, &subject, &value));
+      Z3_lbool truth = Z3_get_bool_value(ctx, replaced);
+      if (truth == Z3_L_FALSE) {
+	    feasible = false;
+	    return true;
+      }
+      if (truth == Z3_L_TRUE) {
+	    feasible = true;
+	    return true;
+      }
+      Z3_solver_push(ctx, base);
+      Z3_solver_assert(ctx, base, Z3_mk_eq(ctx, subject, value));
+      Z3_lbool result = Z3_solver_check(ctx, base);
+      Z3_solver_pop(ctx, base, 1);
+      if (result == Z3_L_UNDEF) return false;
+      feasible = result == Z3_L_TRUE;
+      return true;
+}
+
+static bool z3_real_dist_sample_between_(double lower, double upper,
+      double&value)
+{
+      if (!(lower < upper)) return false;
+      double candidate = nextafter(lower, numeric_limits<double>::infinity());
+      if (!(candidate < upper)) return false;
+      value = candidate;
+      return true;
+}
+
+static bool z3_real_dist_project_item_(Z3_context ctx, Z3_solver base,
+      Z3_ast pinned_formula, Z3_ast subject,
+      const vector<double>&global_endpoints,
+      bool is_point, double point_value, uint64_t point_bits,
+      double range_lower, double range_upper, uint64_t weight,
+      z3_real_dist_projection_t&projection)
+{
+      projection = z3_real_dist_projection_t();
+      projection.weight = weight;
+      if (!weight) return true;
+      map<double,z3_real_dist_projection_t::point_t> legal_points;
+      vector<z3_real_dist_projection_t::interval_t> legal_intervals;
+      auto test_point = [&](double value, uint64_t bits) -> bool {
+	    bool feasible = false;
+	    if (!z3_real_dist_cell_feasible_(ctx, base, pinned_formula,
+					     subject, bits, feasible))
+		  return false;
+	    if (feasible)
+		  legal_points[value] =
+			z3_real_dist_projection_t::point_t{value, bits};
+	    return true;
+      };
+      if (is_point) {
+	    if (!isfinite(point_value)) return false;
+	    if (!test_point(point_value, point_bits)) return false;
+      } else {
+	    if (!isfinite(range_lower) || !isfinite(range_upper)
+		|| range_lower > range_upper) return false;
+	    vector<double> endpoints;
+	    endpoints.push_back(range_lower);
+	    endpoints.push_back(range_upper);
+	    for (double endpoint : global_endpoints)
+		  if (endpoint >= range_lower && endpoint <= range_upper)
+			endpoints.push_back(endpoint);
+	    sort(endpoints.begin(), endpoints.end());
+	    endpoints.erase(unique(endpoints.begin(), endpoints.end()),
+			  endpoints.end());
+	    for (double endpoint : endpoints)
+		  if (!test_point(endpoint, z3_real_bits_(endpoint)))
+			return false;
+	    for (size_t i = 0; i + 1 < endpoints.size(); ++i) {
+		  double lower = endpoints[i];
+		  double upper = endpoints[i + 1];
+		  double sample = 0.0;
+		  if (!z3_real_dist_sample_between_(lower, upper, sample))
+			continue;
+		  bool feasible = false;
+		  if (!z3_real_dist_cell_feasible_(ctx, base, pinned_formula,
+						    subject,
+						    z3_real_bits_(sample),
+						    feasible))
+			return false;
+		  if (feasible) {
+			z3_real_dist_projection_t::interval_t interval;
+			interval.lower = lower;
+			interval.upper = upper;
+			interval.lower_open = true;
+			interval.upper_open = true;
+			legal_intervals.push_back(interval);
+		  }
+	    }
+      }
+      sort(legal_intervals.begin(), legal_intervals.end(),
+	    [](const z3_real_dist_projection_t::interval_t&a,
+	       const z3_real_dist_projection_t::interval_t&b) {
+		  if (a.lower != b.lower) return a.lower < b.lower;
+		  return a.upper < b.upper;
+	    });
+      set<double> used_points;
+      vector<z3_real_dist_projection_t::interval_t> merged;
+      for (auto interval : legal_intervals) {
+	    auto lower_point = legal_points.find(interval.lower);
+	    if (lower_point != legal_points.end()) {
+		  interval.lower_open = false;
+		  used_points.insert(interval.lower);
+	    }
+	    auto upper_point = legal_points.find(interval.upper);
+	    if (upper_point != legal_points.end()) {
+		  interval.upper_open = false;
+		  used_points.insert(interval.upper);
+	    }
+	    if (!merged.empty()
+		&& merged.back().upper == interval.lower
+		&& !merged.back().upper_open && !interval.lower_open) {
+		  merged.back().upper = interval.upper;
+		  merged.back().upper_open = interval.upper_open;
+		  continue;
+	    }
+	    merged.push_back(interval);
+      }
+      if (!merged.empty()) {
+	    for (const auto&p : legal_points)
+		  if (!used_points.count(p.first)) return false;
+	    projection.intervals = merged;
+      } else {
+	    for (const auto&p : legal_points)
+		  projection.points.push_back(p.second);
+      }
+      return true;
+}
+
+static bool z3_real_dist_sample_projection_(Z3_context ctx,
+      const z3_real_dist_projection_t&projection, z3_rng_stream_t&rng,
+      uint64_t&bits)
+{
+      if (!projection.points.empty()) {
+	    size_t index = rng.uniform_index(projection.points.size());
+	    bits = projection.points[index].bits;
+	    return true;
+      }
+      if (projection.intervals.empty()) return false;
+      vector<double> lower(projection.intervals.size());
+      vector<double> upper(projection.intervals.size());
+      vector<long double> length(projection.intervals.size());
+      long double total = 0.0L;
+      for (size_t i = 0; i < projection.intervals.size(); ++i) {
+	    const auto&interval = projection.intervals[i];
+	    lower[i] = interval.lower_open
+		  ? nextafter(interval.lower,
+				numeric_limits<double>::infinity())
+		  : interval.lower;
+	    upper[i] = interval.upper_open
+		  ? nextafter(interval.upper,
+				-numeric_limits<double>::infinity())
+		  : interval.upper;
+	    if (lower[i] > upper[i]) return false;
+	    length[i] = (long double)upper[i] - (long double)lower[i];
+	    if (length[i] < 0.0L) length[i] = 0.0L;
+	    total += length[i];
+      }
+      if (!(total > 0.0L)) {
+	    for (size_t i = 0; i < projection.intervals.size(); ++i)
+		  if (lower[i] == upper[i]) {
+			bits = z3_real_bits_(lower[i]);
+			return true;
+		  }
+	    return false;
+      }
+      uint64_t sample = ((uint64_t)rng.next() << 21)
+	    | (uint64_t)(rng.next() & 0x1fffff);
+      long double unit = (long double)sample / 9007199254740992.0L;
+      long double ticket = unit * total;
+      size_t selected = projection.intervals.size() - 1;
+      for (size_t i = 0; i < projection.intervals.size(); ++i) {
+	    if (ticket < length[i]) {
+		  selected = i;
+		  break;
+	    }
+	    ticket -= length[i];
+      }
+      double value = z3_draw_real_interval_(lower[selected],
+					    upper[selected], rng);
+      bits = z3_real_bits_(value);
+      return true;
+}
+
+/* Return 1 on success, 0 when the constraint shape is outside the partition
+ * path, and -1 when the partition proved that no item is feasible. */
+static int z3_resolve_real_dist_partition_(Z3_context ctx, Z3_solver base,
+					   Z3_optimize opt,
+					   const Z3Builder::DistSpec&spec,
+					   z3_rng_stream_t&rng)
+{
+      if (!spec.real_subject || !spec.real_points_supported
+	  || (spec.real_points.empty() && spec.real_ranges.empty()))
+	    return 0;
+      vector<Z3_ast> from;
+      vector<Z3_ast> to;
+      set<unsigned> seen;
+      Z3_ast_vector assertions = Z3_solver_get_assertions(ctx, base);
+      Z3_ast_vector_inc_ref(ctx, assertions);
+      unsigned assertion_count = Z3_ast_vector_size(ctx, assertions);
+      vector<Z3_ast> asts;
+      for (unsigned i = 0; i < assertion_count; ++i)
+	    asts.push_back(Z3_ast_vector_get(ctx, assertions, i));
+      Z3_ast_vector_dec_ref(ctx, assertions);
+      for (Z3_ast ast : asts)
+	    if (!z3_real_dist_collect_pins_(ctx, ast, from, to, seen))
+		  return 0;
+      Z3_sort real_sort = Z3_mk_fpa_sort_double(ctx);
+      Z3_ast subject = Z3_mk_fpa_to_fp_bv(ctx, spec.subject, real_sort);
+      vector<double> endpoints;
+      for (const auto&point : spec.real_points) {
+	    uint64_t raw = 0;
+	    if (z3_ground_uint64(ctx, point.value, raw)) {
+		  double value = 0.0;
+		  memcpy(&value, &raw, sizeof value);
+		  if (isfinite(value)) endpoints.push_back(value);
+	    }
+      }
+      for (const auto&range : spec.real_ranges) {
+	    if (isfinite(range.lower)) endpoints.push_back(range.lower);
+	    if (isfinite(range.upper)) endpoints.push_back(range.upper);
+      }
+      map<unsigned,char> contains_cache;
+      for (Z3_ast ast : asts)
+	    if (!z3_real_dist_partition_walk_(ctx, ast, subject, from, to,
+					      endpoints, contains_cache))
+		  return 0;
+      sort(endpoints.begin(), endpoints.end());
+      endpoints.erase(unique(endpoints.begin(), endpoints.end()),
+			endpoints.end());
+      Z3_ast base_formula = nullptr;
+      if (asts.empty()) base_formula = Z3_mk_true(ctx);
+      else if (asts.size() == 1) base_formula = asts[0];
+      else base_formula = Z3_mk_and(ctx, (unsigned)asts.size(), asts.data());
+      Z3_ast pinned_formula = z3_real_dist_substitute_(ctx,
+		base_formula, from, to);
+      vector<z3_real_dist_projection_t> projections;
+      uint64_t total_weight = 0;
+      for (const auto&point : spec.real_points) {
+	    if (!point.weight) continue;
+	    uint64_t raw = 0;
+	    if (!z3_ground_uint64(ctx, point.value, raw)) return 0;
+	    double value = 0.0;
+	    memcpy(&value, &raw, sizeof value);
+	    z3_real_dist_projection_t projection;
+	    if (!z3_real_dist_project_item_(ctx, base, pinned_formula,
+					    spec.subject, endpoints, true, value, raw,
+					    0.0, 0.0, point.weight, projection))
+		  return 0;
+	    if (projection.points.empty() && projection.intervals.empty())
+		  continue;
+	    if (UINT64_MAX - total_weight < projection.weight) return 0;
+	    total_weight += projection.weight;
+	    projections.push_back(projection);
+      }
+      for (const auto&range : spec.real_ranges) {
+	    if (!range.weight) continue;
+	    z3_real_dist_projection_t projection;
+	    if (!z3_real_dist_project_item_(ctx, base, pinned_formula,
+					    spec.subject, endpoints, false, 0.0, 0,
+					    range.lower, range.upper, range.weight,
+					    projection))
+		  return 0;
+	    if (projection.points.empty() && projection.intervals.empty())
+		  continue;
+	    if (UINT64_MAX - total_weight < projection.weight) return 0;
+	    total_weight += projection.weight;
+	    projections.push_back(projection);
+      }
+      if (projections.empty() || !total_weight) return -1;
+      uint64_t ticket = rng.uniform_u64(total_weight);
+      for (const auto&projection : projections) {
+	    if (ticket >= projection.weight) {
+		  ticket -= projection.weight;
+		  continue;
+	    }
+	    uint64_t bits = 0;
+	    if (!z3_real_dist_sample_projection_(ctx, projection, rng, bits))
+		  return -1;
+	    Z3_ast value = Z3_mk_unsigned_int64(ctx, bits,
+			Z3_get_sort(ctx, spec.subject));
+	    Z3_ast pin = Z3_mk_eq(ctx, spec.subject, value);
+	    Z3_solver_assert(ctx, base, pin);
+	    Z3_optimize_assert(ctx, opt, pin);
+	    return 1;
+      }
+      return -1;
+}
+
+static bool z3_real_subject_unique_bits_(Z3_context ctx, Z3_solver base,
+      Z3_ast subject, uint64_t&bits, bool&unique)
+{
+      unique = false;
+      Z3_lbool result = Z3_solver_check(ctx, base);
+      if (result != Z3_L_TRUE) return false;
+      Z3_model model = Z3_solver_get_model(ctx, base);
+      if (!model) return false;
+      Z3_model_inc_ref(ctx, model);
+      uint64_t value = 0;
+      bool ok = z3_eval_uint64(ctx, model, subject, value);
+      Z3_model_dec_ref(ctx, model);
+      if (!ok) return false;
+      Z3_solver_push(ctx, base);
+      Z3_ast different = Z3_mk_not(ctx, Z3_mk_eq(ctx, subject,
+		Z3_mk_unsigned_int64(ctx, value, Z3_get_sort(ctx, subject))));
+      Z3_solver_assert(ctx, base, different);
+      Z3_lbool other = Z3_solver_check(ctx, base);
+      Z3_solver_pop(ctx, base, 1);
+      if (other == Z3_L_UNDEF) return false;
+      bits = value;
+      unique = other == Z3_L_FALSE;
+      return true;
+}
+
+static bool z3_resolve_real_dist_points_legacy(Z3_context ctx, Z3_solver base,
 					 Z3_optimize opt,
 					 const Z3Builder::DistSpec&spec,
 					 z3_rng_stream_t&rng)
@@ -13765,6 +14259,17 @@ static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
 	    return true;
       }
       return false;
+}
+
+static bool z3_resolve_real_dist_points(Z3_context ctx, Z3_solver base,
+					 Z3_optimize opt,
+					 const Z3Builder::DistSpec&spec,
+					 z3_rng_stream_t&rng)
+{
+      int partitioned = z3_resolve_real_dist_partition_(ctx, base, opt, spec,
+							rng);
+      if (partitioned >= 0) return partitioned == 1;
+      return z3_resolve_real_dist_points_legacy(ctx, base, opt, spec, rng);
 }
 
 /* IEEE 1800-2017 18.5.10 / 1800-2023 18.5.9: sample complete legal
@@ -17393,12 +17898,19 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	    bool indeterminate = false;
 	    bool exact_supported = spec.exact_supported;
 	    Z3Builder::DistSpec exact_spec = spec;
+	    exact_spec.subject = Z3_simplify(ctx,
+		  builder.resolve_constant_aliases(spec.subject));
+	    vector<Z3_ast> resolved_guards;
+	    for (Z3_ast guard : spec.guards)
+		  resolved_guards.push_back(Z3_simplify(ctx,
+			builder.resolve_constant_aliases(guard)));
+	    exact_spec.guards = resolved_guards;
 	    bool dynamic_weights = any_of(spec.branches.begin(), spec.branches.end(),
 		  [](const Z3Builder::DistBranch&branch) {
 			return branch.weight_expression != nullptr;
 		  });
 	    if (!exact_supported
-		&& spec.exact_supported_without_guard && !spec.guards.empty()) {
+		&& spec.exact_supported_without_guard && !exact_spec.guards.empty()) {
 		  // A guarded distribution can use exact sampling only if its
 		  // complete enclosing guard is proved active in this solve context.
 		  // A proved-inactive guard contributes no distribution preference;
@@ -17411,7 +17923,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  } else {
 			bool inactive = false;
 			bool unresolved = false;
-			for (Z3_ast guard : spec.guards) {
+			for (Z3_ast guard : exact_spec.guards) {
 			      Z3_solver_push(ctx, base);
 			      Z3_solver_assert(ctx, base, guard);
 			      Z3_lbool active_result = Z3_solver_check(ctx, base);
@@ -17429,20 +17941,87 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			}
 			if (inactive) return true;
 			if (unresolved) {
-			      indeterminate = true;
+			      // A conditional large-range dist is exact when the guard
+			      // variables are decided first (uniformly over their feasible
+			      // projection), then the active fiber uses the weighted draw.
+			      // An inactive fiber leaves the subject to ordinary sampling.
+			      bool guard_sampled = false;
+			      if (spec.requires_large_exact) {
+				    Z3_ast active_guard = exact_spec.guards.size() == 1
+					  ? exact_spec.guards.front()
+					  : Z3_mk_and(ctx,
+						(unsigned)exact_spec.guards.size(),
+						exact_spec.guards.data());
+				    std::set<Z3_ast> guard_constants;
+				    bool vars_ok = z3_collect_constants_(ctx,
+					  active_guard, guard_constants)
+					  && !guard_constants.empty();
+				    for (Z3_ast var : guard_constants) {
+					  if (var == exact_spec.subject
+					      || Z3_get_sort_kind(ctx, Z3_get_sort(ctx, var))
+						    != Z3_BV_SORT)
+						vars_ok = false;
+				    }
+				    if (vars_ok) {
+					  vector<Z3_ast> guard_vars(guard_constants.begin(),
+						guard_constants.end());
+					  vector<vector<Z3_ast> > guard_stages(1,
+						guard_vars);
+					  Z3_lbool pinned = z3_bdd_pin_stages_(ctx,
+						base, opt, guard_stages,
+						&owner_rng(spec.rng_owner));
+					  if (pinned == Z3_L_TRUE) {
+						Z3_lbool active_result =
+						      Z3_solver_check_assumptions(ctx, base,
+							    1, &active_guard);
+						if (active_result == Z3_L_TRUE) {
+						      exact_supported = true;
+						      guard_sampled = true;
+						} else if (active_result == Z3_L_FALSE) {
+						      return true;
+						}
+					  }
+				    }
+			      }
+			      if (!guard_sampled) indeterminate = true;
 			} else {
 			      exact_supported = true;
 			}
 		  }
-	    }
+		}
 	    exact_spec.exact_supported = exact_supported;
-	    if (spec.real_subject && dist_resolved_vars.count(spec.subject)) {
-		  fprintf(stderr, "ERROR: additional real-valued dist sampling "
-			  "is not supported for this property.\n");
-		  return false;
-	    }
-	    if (spec.real_subject && exact_supported
-		&& !dist_resolved_vars.count(spec.subject)) {
+	    if (spec.real_subject && dist_resolved_vars.count(spec.subject))
+		  return true;
+	    if (spec.real_subject && exact_supported) {
+		  bool duplicate_real = false;
+		  for (size_t other_index = 0;
+		       other_index < builder.dist_specs.size(); ++other_index) {
+			if (other_index == spec_index) continue;
+			const Z3Builder::DistSpec&other =
+			      builder.dist_specs[other_index];
+			if (other.real_subject && other.subject == spec.subject
+			    && !dist_disabled(other) && dist_active(other)) {
+				  duplicate_real = true;
+				  break;
+			}
+		  }
+		  if (duplicate_real) {
+			uint64_t unique_bits = 0;
+			bool unique = false;
+			if (!z3_real_subject_unique_bits_(ctx, base, spec.subject,
+						  unique_bits, unique) || !unique) {
+				  fprintf(stderr, "ERROR: additional real-valued dist "
+					  "sampling is not supported for this property.\n");
+				  return false;
+			}
+			Z3_ast pin = Z3_mk_eq(ctx, spec.subject,
+			      Z3_mk_unsigned_int64(ctx, unique_bits,
+					    Z3_get_sort(ctx, spec.subject)));
+			Z3_solver_assert(ctx, base, pin);
+			Z3_optimize_assert(ctx, opt, pin);
+			dist_resolved_vars.insert(spec.subject);
+			return true;
+		  }
 		  resolved = z3_resolve_real_dist_points(ctx, base, opt, spec,
 						 owner_rng(spec.rng_owner));
 		  if (!resolved) {
@@ -17474,7 +18053,10 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  resolved = z3_resolve_dist_exact(ctx, base, opt, exact_spec, owner_rng(spec.rng_owner),
 							 chosen, false, false,
 							 &indeterminate);
-		  if (resolved) dist_resolved_vars.insert(spec.subject);
+		  if (resolved) {
+			  dist_resolved_vars.insert(spec.subject);
+			  dist_resolved_vars.insert(exact_spec.subject);
+		  }
 	    }
 	    if (!resolved && spec.requires_large_exact && indeterminate) {
 		  fprintf(stderr, "ERROR: exact dist sampling failed: the large-range "

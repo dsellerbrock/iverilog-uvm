@@ -3084,11 +3084,15 @@ NetExpr* elab_assoc_index(Design*des, NetScope*scope, PExpr*expr,
 	    if (des->errors != errors_before)
 		  return nullptr;
 	    if (expr->expr_type() != IVL_VT_STRING) {
-		  cerr << expr->get_fileline() << ": error: a string-indexed "
+		  cerr << expr->get_fileline()
+		       << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		       << "a string-indexed "
 		       << "associative array requires a string index "
 		       << "(IEEE 1800-2017/2023 7.8.2)." << endl;
-		  des->errors += 1;
-		  return nullptr;
+		  if (!gn_commercial_unsafe_flag) {
+			des->errors += 1;
+			return nullptr;
+		  }
 	    }
       }
       if (queue && queue->assoc_compat()) {
@@ -5093,12 +5097,14 @@ bool check_ref_formal_detached_fork_use(Design*des, const NetNet*port,
 	  || !body->detached_fork_refs_name(port->name()))
 	    return false;
 
-      cerr << port->get_fileline() << ": error: ref formal `"
-	   << port->name()
+      cerr << port->get_fileline()
+	   << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	   << "ref formal `" << port->name()
 	   << "' shall not be referenced within fork...join_any or "
 	      "fork...join_none except in a fork block-item initializer "
 	      "value expression (IEEE 1800-2017/2023 9.3.2)." << endl;
-      des->errors += 1;
+      if (!gn_commercial_unsafe_flag)
+	    des->errors += 1;
       return true;
 }
 

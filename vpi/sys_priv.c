@@ -213,6 +213,11 @@ unsigned is_numeric_obj(vpiHandle obj)
       case vpiReg:
       case vpiTimeVar:
       case vpiEnumVar:
+      case vpiPackedArrayVar:
+      case vpiStructVar:
+      case vpiUnionVar:
+      case vpiStructNet:
+      case vpiUnionNet:
 	rtn = 1;
 	break;
     }

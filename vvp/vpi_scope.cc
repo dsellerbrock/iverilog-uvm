@@ -6631,6 +6631,8 @@ class __vpiAssertion : public __vpiHandle {
       {
 	    if (code == vpiAssertAttemptCovered) return attempts_;
 	    if (code == vpiAssertSuccessCovered) return successes_;
+	    if (code == vpiAssertVacuousSuccessCovered)
+		  return vacuous_successes_;
 	    /* IEEE 1800-2017/2023 40.5.2: an assertion that has succeeded at
 	       least once is covered, its maximum is the number of successes,
 	       and the failure-covered count is the number of failures. */
@@ -6929,6 +6931,7 @@ class __vpiAssertion : public __vpiHandle {
 	    if (ctl == 12 || ctl == 13) {
 		  bool killed;
 		  locked_ = false;
+		  if (ctl == 12) reset_generation_ += 1;
 		  killed = apply_control(5, callbacks);
 		    /* 39.5.1: the initial state; "By default, stepping is
 		       disabled for all assertions" (39.5.2). */
@@ -7036,6 +7039,10 @@ class __vpiAssertion : public __vpiHandle {
 		case vpipAssertStateFailAction:     return fail_action_;
 		case vpipAssertStatePassAction:     return pass_nonvacuous_;
 		case vpipAssertStateVacuousAction:  return pass_vacuous_;
+		case vpipAssertStateResetGenerationLo:
+		  return (PLI_INT32)(uint32_t)(reset_generation_ & UINT64_C(0xffffffff));
+		case vpipAssertStateResetGenerationHi:
+		  return (PLI_INT32)(uint32_t)(reset_generation_ >> 32);
 		default: return -1;
 	    }
 	}
@@ -7560,6 +7567,7 @@ class __vpiAssertion : public __vpiHandle {
 		    attempts_ += 1;
 	    if (reason == cbAssertionStart) attempts_ += 1;
 	    else if (reason == cbAssertionSuccess) successes_ += 1;
+	    else if (reason == cbAssertionVacuousSuccess) vacuous_successes_ += 1;
 	    else if (reason == cbAssertionFailure) failures_ += 1;
 	    if (cbs_.empty()) return;
 	    /* Control and action-state events are not associated with a
@@ -7675,6 +7683,7 @@ class __vpiAssertion : public __vpiHandle {
       std::vector<assert_cb_t> cbs_;
       int attempts_ = 0;
       int successes_ = 0;
+      int vacuous_successes_ = 0;
       int failures_ = 0;
       bool coverage_enabled_ = true;
       bool coverage_hit_ = false;
@@ -7712,6 +7721,7 @@ class __vpiAssertion : public __vpiHandle {
       std::vector<__vpiSourceNode*> source_graph_;
       bool enabled_ = true;
       unsigned kill_generation_ = 0;
+      uint64_t reset_generation_ = 0;
       bool fail_action_ = true;
       bool pass_nonvacuous_ = true;
       bool pass_vacuous_ = true;

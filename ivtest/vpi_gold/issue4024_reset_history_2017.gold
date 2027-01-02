@@ -1,0 +1,7 @@
+Compiling vpi/issue4024_reset_history.c...
+Making issue4024_reset_history_2017.vpi from  issue4024_reset_history.o...
+SysReset(sub)=1
+SysKill(killer)=1
+SysOn(killer)=1
+PASSED
+./ivltests/issue4024_reset_history.sv:103: $finish called at 106 (1ns)

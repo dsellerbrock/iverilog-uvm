@@ -1,0 +1,1 @@
+`include "issue3992_sequence_formal_triggered_clock_error.sv"

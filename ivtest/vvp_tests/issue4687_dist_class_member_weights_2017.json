@@ -1,0 +1,19 @@
+{
+  "type": "normal",
+  "source": "issue4687_dist_class_member_weights_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "case1 1",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error",
+    "could not be evaluated",
+    "unsupported"
+  ]
+}
