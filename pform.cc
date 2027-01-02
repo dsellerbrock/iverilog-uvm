@@ -16662,6 +16662,12 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 		  cp->set_sampled_global_clock();
 	    if (cf->sampled_explicit_clock())
 		  cp->set_sampled_explicit_clock();
+	    if (cf->sampled_explicit_events()) {
+		  PExpr*event_copy = sva_clone_subst_(cf->sampled_explicit_events(), subst);
+		  if (!event_copy) { delete cp; return nullptr; }
+		  cp->set_sampled_explicit_events(
+			dynamic_cast<PEEventList*>(event_copy));
+	    }
 	    std::vector<PExpr*> with;
 	    for (PExpr*source : cf->with_constraints()) {
 		  PExpr*item = sva_clone_subst_(source, subst);
@@ -19510,8 +19516,10 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 			}
 		  }
 	    }
-	    if (PExpr*done = cf->sampled_subst())
-		  return sva_clone_expr_(done);
+	    if (!(cf->sampled_explicit_events()
+		  && !pform_procedural_sampling_context_))
+	      if (PExpr*done = cf->sampled_subst())
+			return sva_clone_expr_(done);
 	    if (cf->receiver_expr()) return nullptr;
 	    bool sampled_call = !cf->path().package
 		  && cf->path().name.size() == 1
@@ -19540,6 +19548,17 @@ static PExpr* sva_wrap_preponed_impl_(PExpr*e,
 	    PECallFunction*cp = cf->path().package
 		  ? new PECallFunction(cf->path().package, cf->path().name, np)
 		  : new PECallFunction(cf->path().name, np);
+	    if (cf->sampled_global_clock())
+	      cp->set_sampled_global_clock();
+	    if (cf->sampled_explicit_clock())
+	      cp->set_sampled_explicit_clock();
+	    if (cf->sampled_explicit_events()) {
+	      PExpr*event_copy = sva_clone_subst_(
+			cf->sampled_explicit_events(), nullptr);
+	      if (!event_copy) { delete cp; return nullptr; }
+	      cp->set_sampled_explicit_events(
+			dynamic_cast<PEEventList*>(event_copy));
+	    }
 	    if (cf->leading_type_args()) {
 		  parmvalue_t*type_args = sva_clone_parmvalue_(
 			cf->leading_type_args(), nullptr);
@@ -21928,6 +21947,10 @@ static PExpr* sva_num64_(const struct vlltype&loc, uint64_t value)
 }
 
 static PExpr* sva_reset_tag_expr_(const struct vlltype&loc, unsigned owner);
+
+static PExpr* sva_bind_assertion_explicit_sampled_(
+				   const struct vlltype&loc, PECallFunction*cf,
+				   unsigned inst, unsigned&hist_idx);
 
 /* The global-clock binder retains the unwrapped operand for startup. */
 static const PECallFunction* sva_global_seed_call_ = nullptr;
@@ -25700,6 +25723,14 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 		 sampled expression, bound on an earlier pass): reuse
 		 that substitution rather than building a second,
 		 identical history chain for the same call site. */
+	    if (!cur_live && cf->sampled_explicit_events()
+		&& !cf->sampled_global_clock()) {
+		  if (cf->sampled_assertion_bound() && cf->sampled_subst())
+			return cf->sampled_subst();
+		  if (PExpr*done = sva_bind_assertion_explicit_sampled_(
+				loc, cf, inst, hist_idx))
+			return done;
+	    }
 	    if (cf->sampled_global_clock() && !cf->sampled_subst())
 		  sva_bind_deferred_global_sampled_call_(loc, cf);
 	    if (PExpr*done = cf->sampled_subst())
@@ -27795,6 +27826,68 @@ static void pform_make_sampled_history_process_(
       }
 }
 
+/* Build a separate explicit-clock sampler for one elaborated assertion
+   instance. The parse-time standalone sampler may be shared by every
+   consumer of a named property; the assertion checker owns its own
+   history and reset generation instead. */
+static PExpr* sva_bind_assertion_explicit_sampled_(
+				   const struct vlltype&loc, PECallFunction*cf,
+				   unsigned inst, unsigned&hist_idx)
+{
+      PEEventList*events = cf ? cf->sampled_explicit_events() : nullptr;
+      if (!events || events->events().empty()) return nullptr;
+      std::vector<PEEvent*> event_list;
+      for (PEEvent*source : events->events()) {
+	    if (!source) continue;
+	    PExpr*expr = sva_clone_expr_(source->expr());
+	    PExpr*cond = source->condition()
+		  ? sva_clone_expr_(source->condition()) : nullptr;
+	    if (!expr || (source->condition() && !cond)) {
+		  delete expr;
+		  delete cond;
+		  for (PEEvent*prior : event_list) {
+			delete prior->expr();
+			delete prior->condition();
+			delete prior;
+		  }
+		  return nullptr;
+	    }
+	    PEEvent*copy = new PEEvent(source->type(), expr, cond);
+	    FILE_NAME(copy, loc);
+	    event_list.push_back(copy);
+      }
+      if (event_list.empty()) return nullptr;
+      PEventStatement*sampling_event = new PEventStatement(event_list);
+      FILE_NAME(sampling_event, loc);
+
+      sampled_pending_t pending;
+      pending.call = cf;
+      pending.loc = loc;
+      pending.generate = pform_cur_generate;
+      pending.automatic_operand = false;
+      pending.automatic_bit_select = false;
+      std::vector<Statement*> pre, post, init;
+      sva_sampled_names_t sampled;
+      unsigned live_operands = 0;
+      cf->set_sampled_subst(nullptr);
+      pform_capture_procedural_sampled_(pending, inst, hist_idx,
+					pre, post, init, sampled,
+					live_operands, sampling_event);
+      if (live_operands != 0 || !cf->sampled_subst()) {
+	    sva_destroy_sequence_clock_(sampling_event);
+	    return nullptr;
+      }
+      if (!post.empty()) {
+	    pform_enable_procedural_sampled_history_(loc, sampled, init);
+	    pform_make_sampled_history_process_(loc,
+					sampling_event->event_expressions(),
+					post, init);
+      }
+      sva_destroy_sequence_clock_(sampling_event);
+      cf->set_sampled_assertion_bound();
+      return cf->sampled_subst();
+}
+
 /* A global tick marks which time slot to capture. Each reader reconstructs
    the operand from samples strictly older than that reader's time slot. */
 static void pform_bind_global_past_(const struct vlltype&loc, PECallFunction*cf,
@@ -27905,6 +27998,25 @@ static void pform_bind_sampled_call_impl_(const struct vlltype&loc,
 	    && !strcmp(peek_tail_name(clock_call->path().name).str(),
 		       "$global_clock");
       cf->set_sampled_explicit_clock();
+      if (!cf->sampled_explicit_events()) {
+	    PEEventList*events = new PEEventList;
+	    bool ok = true;
+	    const std::vector<PEEvent*>&evs = ev->event_expressions();
+	    for (size_t i = 0 ; i < evs.size() ; i += 1) {
+		  if (!evs[i]) continue;
+		  PExpr*src = sva_clone_expr_(evs[i]->expr());
+		  PExpr*cond = evs[i]->condition()
+			? sva_clone_expr_(evs[i]->condition()) : nullptr;
+		  if (!src || (evs[i]->condition() && !cond)) {
+			delete src; delete cond; ok = false; break;
+		  }
+		  PEEvent*copy = new PEEvent(evs[i]->type(), src, cond);
+		  FILE_NAME(copy, loc);
+		  events->append(copy);
+	    }
+	    if (ok) cf->set_sampled_explicit_events(events);
+	    else delete events;
+      }
       if (global_seed && defer_decl_formals
 	  && pform_sva_call_refs_decl_formal_(cf)) {
 	    /* Keep a named declaration's global-clock call and its formal
@@ -56757,6 +56869,9 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
 		       << "assertion runs without it." << endl;
 	    }
       }
+      if (disable)
+	    disable = sva_rewrite_sampled_(loc, disable, inst, hist_idx,
+					  pre, post, init_zero);
 
 	/* Apply the SAME Preponed rewrite used by the automaton engine before
 	   binding sampled-value functions.  Besides fixing the legacy engine's

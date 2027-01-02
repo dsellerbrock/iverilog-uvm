@@ -1,0 +1,15 @@
+{
+  "type": "normal",
+  "source": "issue4025_reset_explicit_clock.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue4025_reset_explicit_clock_2017"],
+  "vpi-sources": ["vpi/issue4025_reset_explicit_clock.c"],
+  "output-contains": [
+    "SysReset(sub)=1",
+    "PASSED"
+  ],
+  "output-not-contains": ["FAIL"]
+}

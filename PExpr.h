@@ -1930,6 +1930,14 @@ class PECallFunction : public PExpr {
       void set_sampled_global_clock(bool flag = true)
             { sampled_global_clock_ = flag; }
       bool sampled_global_clock() const { return sampled_global_clock_; }
+      void set_sampled_explicit_events(PEEventList*events)
+            { sampled_explicit_events_ = events; }
+      PEEventList*sampled_explicit_events() const
+            { return sampled_explicit_events_; }
+      void set_sampled_assertion_bound(bool flag = true)
+            { sampled_assertion_bound_ = flag; }
+      bool sampled_assertion_bound() const
+            { return sampled_assertion_bound_; }
 
     private:
       const PExpr*queue_last_selector_ = nullptr;
@@ -1941,6 +1949,8 @@ class PECallFunction : public PExpr {
       bool sampled_default_clock_ = false;
       bool sampled_explicit_clock_ = false;
       bool sampled_global_clock_ = false;
+      PEEventList*sampled_explicit_events_ = nullptr;
+      bool sampled_assertion_bound_ = false;
       pform_scoped_name_t path_;
       std::vector<named_pexpr_t> parms_;
       std::unique_ptr<std::vector<std::unique_ptr<PESvaActual>>> sva_actuals_;
