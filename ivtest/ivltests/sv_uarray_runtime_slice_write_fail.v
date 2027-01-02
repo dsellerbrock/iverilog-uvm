@@ -19,8 +19,8 @@ module sv_uarray_runtime_slice_write_fail;
     dest[i +: 2] = one;
     dest[i +: 2] <= wrong_type;
     dest[i +: 2] = '{1};
-    dest[i +: 2] = #1 source;
-    dest[i +: 2] <= #1 source;
+    // dest[i +: 2] = #1 source; is covered by the timing regression.
+    // dest[i +: 2] <= #1 source; is covered by the timing regression.
     dest[i +: 2] = wrong_queue;
     dest[i +: 2] <= wrong_dynamic;
     dest[i +: 2] = '{0:1, default:2};

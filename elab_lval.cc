@@ -151,6 +151,34 @@ static bool procedural_continuous_var_select_(NetNet*reg,
       return false;
 }
 
+/* A selected class property is a bit/part-select of a variable (IEEE 1800
+ * 10.6.1/10.6.2) when the final index reaches packed bits after all the
+ * property's unpacked dimensions. */
+static bool procedural_continuous_property_select_(ivl_type_t type,
+						  const std::list<index_component_t>&indices)
+{
+      unsigned ranks = 0;
+      ivl_type_t cur = type;
+      while (cur) {
+	    if (const netdarray_t*darray = dynamic_cast<const netdarray_t*>(cur)) {
+		  ranks += 1;
+		  cur = darray->element_type();
+	    } else if (const netuarray_t*uarray =
+			 dynamic_cast<const netuarray_t*>(cur)) {
+		  ranks += uarray->static_dimensions().size();
+		  cur = uarray->element_type();
+	    } else if (const netqueue_t*queue =
+			 dynamic_cast<const netqueue_t*>(cur)) {
+		  ranks += 1;
+		  cur = queue->element_type();
+	    } else {
+		  break;
+	    }
+      }
+      return indices.size() > ranks && cur && cur->packed()
+	    && cur->packed_width() > 0;
+}
+
 using namespace std;
 
 /* Reuse the live last-index expression used by queue reads. Ordinary indices
@@ -1869,8 +1897,8 @@ NetAssign_*PEIdent::elaborate_lval_var_(Design *des, NetScope *scope,
 		  return elaborate_lval_net_class_member_(des, scope, member_root_type,
 							  reg, tail_path, base_index,
 							  is_cassign || is_force,
-							  is_init, read_only_ref,
-							  task_ref);
+							  is_cassign, is_init, read_only_ref,
+							  task_ref, runtime_indexed_slice);
       }
 
 
@@ -4007,8 +4035,9 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 				    ivl_type_t root_type, NetNet*sig,
 				    pform_name_t member_path,
 				    const list<index_component_t>&base_index,
-				    bool need_const_idx, bool is_init,
-				    bool read_only_ref, bool task_ref) const
+				    bool need_const_idx, bool is_cassign, bool is_init,
+				    bool read_only_ref, bool task_ref,
+				    bool*runtime_indexed_slice) const
 {
       if (debug_elaborate) {
 	    cerr << get_fileline() << ": PEIdent::elaborate_lval_net_class_member_: "
@@ -4487,8 +4516,9 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 				    return elaborate_lval_net_class_member_(
 					  des, scope, psig->net_type(), psig,
 					  member_path, member_cur.index,
-					  need_const_idx, is_init,
-					  read_only_ref, false);
+					  need_const_idx, is_cassign, is_init,
+					  read_only_ref, false,
+					  runtime_indexed_slice);
 			      }
 			      cerr << get_fileline() << ": sorry: member"
 				   << " access into an indexed static-property"
@@ -4719,6 +4749,23 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 		  next_modport = member->interface_modport;
 	    }
 
+	    if (gn_system_verilog() && need_const_idx
+		&& pform_procedural_cassign_lval
+		&& ((owner_struct && owner_struct->packed())
+		    || (member_cur.index.size()
+			&& procedural_continuous_property_select_(ptype,
+								  member_cur.index)))) {
+		  const char*kind = is_cassign ? "procedural continuous assignment"
+					       : "force/release";
+		  const char*clause = is_cassign ? "10.6.1" : "10.6.2";
+		  cerr << get_fileline() << ": error: " << kind
+		       << " target shall not be a bit-select or part-select of a variable "
+		       << "(IEEE 1800-2017/2023 " << clause << ")." << endl;
+		  des->errors += 1;
+		  delete lv;
+		  return 0;
+	    }
+
 	    lv = lv? new NetAssign_(lv) : new NetAssign_(sig);
 	    lv->set_property(method_name, pidx);
 
@@ -4829,7 +4876,8 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 			int range_slice_rc = member_path.empty() && utype
 			      ? decode_fixed_uarray_slice_select(
 				    des, scope, *this, member_cur.index, utype,
-				    range_slice)
+				    range_slice, false,
+				    runtime_indexed_slice != nullptr)
 			      : 0;
 			if (range_slice_rc < 0) {
 			      delete lv;
@@ -4850,8 +4898,15 @@ NetAssign_* PEIdent::elaborate_lval_net_class_member_(Design*des, NetScope*scope
 			      slice_dims.push_back(range_slice.selected_range);
 			      ivl_type_t slice_type = new netuarray_t(
 				    slice_dims, range_slice.element_type);
-			      NetEConst*base = make_const_val_s(
-				    range_slice.canonical_base);
+			      NetExpr*base = range_slice.runtime_base;
+			      if (base) {
+				    *runtime_indexed_slice = true;
+			      } else {
+				    NetEConst*constant = make_const_val_s(
+					  range_slice.canonical_base);
+				    constant->set_line(*this);
+				    base = constant;
+			      }
 			      base->set_line(*this);
 			      lv->set_array_slice(base, slice_type);
 			      ptype = slice_type;

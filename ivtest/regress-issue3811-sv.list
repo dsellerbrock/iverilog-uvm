@@ -1,0 +1,2 @@
+issue3811_property_runtime_slice_assign_2017 normal,-g2017,-s,issue3811_property_runtime_slice_assign ivltests gold=issue3811_property_runtime_slice_assign.gold
+issue3811_property_runtime_slice_assign_2023 normal,-g2023,-s,issue3811_property_runtime_slice_assign ivltests gold=issue3811_property_runtime_slice_assign.gold

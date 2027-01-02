@@ -163,13 +163,19 @@ class net_type_resolv_t : public resolv_list_s {
             if (!obj && !message_flag) return false;
 
             if (auto*sig = dynamic_cast<__vpiSignal*>(obj)) {
-                  if (sig->get_type_code() == vpiNet && !sig->is_netarray) {
+                  if (net_type_ != vpiNettypeNet
+                      && sig->get_type_code() == vpiNet && !sig->is_netarray) {
                         sig->declared_net_type = net_type_;
                         return true;
                   }
             } else if (auto*array = dynamic_cast<__vpiArray*>(obj)) {
-                  if (array->nets) {
+                  if (net_type_ != vpiNettypeNet && array->nets) {
                         array->declared_net_type = net_type_;
+                        return true;
+                  }
+            } else if (auto*var = dynamic_cast<__vpiCobjectVar*>(obj)) {
+                  if (net_type_ == vpiNettypeNet) {
+                        var->set_declared_net_type(net_type_);
                         return true;
                   }
             }
@@ -561,7 +567,8 @@ void compile_var_queue(char*label, char*name, unsigned size,
 
 void compile_var_cobject(char*label, char*name, char*type, int lifetime_flag,
                          bool virtual_interface,
-                         bool virtual_interface_modport)
+                         bool virtual_interface_modport,
+                         bool local_flag)
 {
       vvp_net_t*net = new vvp_net_t;
       bool use_auto = use_automatic_storage_(lifetime_flag);
@@ -603,6 +610,8 @@ void compile_var_cobject(char*label, char*name, char*type, int lifetime_flag,
       vpiHandle obj = vpip_make_cobject_var(name, net, use_auto,
                                             virtual_interface,
                                             virtual_interface_modport);
+      if (!local_flag && !virtual_interface && name)
+            static_cast<__vpiCobjectVar*>(obj)->toggle_coverage_declaration = true;
       compile_vpi_symbol(label, obj);
 
       vpip_attach_to_current_scope(obj);
@@ -672,7 +681,10 @@ void compile_variable(char*label, char*name,
 	// If the signal has a name, then it goes into the current
 	// scope as a signal.
       if (name) {
-	    if (obj && !local_flag) vpip_attach_to_current_scope(obj);
+	    if (!local_flag) {
+		  static_cast<__vpiSignal*>(obj)->toggle_coverage_declaration = true;
+		  vpip_attach_to_current_scope(obj);
+	    }
             if (!use_auto) {
 		  if (init == BIT4_X && !decl_init) {
 			/* Deliver an uninitialized four-state variable's current
@@ -719,7 +731,8 @@ void compile_vpi_source_location(char*label, uint64_t file_idx,
 void compile_vpi_net_type(char*label, uint64_t net_type)
 {
 	  /* vpiNone is not a declared net kind and is never emitted. */
-      if (net_type >= vpiWire && net_type <= vpiUwire && net_type != vpiNone) {
+      if ((net_type >= vpiWire && net_type <= vpiUwire
+           && net_type != vpiNone) || net_type == vpiNettypeNet) {
             resolv_submit(new net_type_resolv_t(label, (int)net_type));
             return;
       }
@@ -1061,8 +1074,10 @@ static void do_compile_net(vvp_net_t*node, vvp_array_t array,
 
       if (array)
 	    array->attach_word(array_addr, obj);
-      else if (obj)
-	    vpip_attach_to_scope(scope,obj);
+      else if (obj) {
+	    static_cast<__vpiSignal*>(obj)->toggle_coverage_declaration = true;
+	    vpip_attach_to_scope(scope, obj);
+      }
 
       free(my_label);
       delete[] name;

@@ -53,6 +53,11 @@ NetBlock::NetBlock(Type t, NetScope*ss)
 
 NetBlock::~NetBlock()
 {
+      delete expect_spec_expr_;
+      for (ExpectSpecEvent&event : expect_spec_clocks_) {
+	    delete event.expr;
+	    delete event.guard;
+      }
       while (last_ != 0) {
 	    if (last_->next_ == last_) {
 		  delete last_;

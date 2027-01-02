@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3937_2017.v",
+  "iverilog-args": ["-g2023", "-s", "issue3937"],
+  "gold": "issue3937"
+}

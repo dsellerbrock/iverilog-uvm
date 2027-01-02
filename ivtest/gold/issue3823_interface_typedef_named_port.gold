@@ -1,0 +1,4 @@
+NAMED W=9 tmp=1 lit=1
+WIDE base=9 local=9 l=1ff
+NAMED W=4 tmp=1 lit=1
+DONE

@@ -2280,7 +2280,7 @@ static void append_cache_expr_key_(Design*des, NetScope*call_scope,
 	      ? lookup_scope->get_class_scope() : 0;
 	const PClass*pclass = class_scope ? class_scope->class_pform() : 0;
 	out << "<forwarded-value-param@" << (const void*)pclass
-	    << ":expr@" << (const void*)expr << ">";
+	    << ":expr@" << cached_pexpr_dump_(expr) << ">";
 	close_forward();
 	return;
       }
@@ -5854,13 +5854,28 @@ bool Module::elaborate_scope(Design*des, NetScope*scope,
       }
 
 	// Gates include modules, which might introduce new scopes, so
-	// scan all of them to create those scopes.
+	// scan all of them to create those scopes. Interface instances are
+	// elaborated first so an interface port binding can find its concrete
+	// provider scope regardless of instantiation source order.
 
       typedef list<PGate*>::const_iterator gates_it_t;
-      for (gates_it_t cur = gates_.begin()
-		 ; cur != gates_.end() ; ++ cur ) {
-
-	    (*cur) -> elaborate_scope(des, scope);
+      for (int pass = 0; pass < 2; pass += 1) {
+	    for (gates_it_t cur = gates_.begin()
+		   ; cur != gates_.end() ; ++ cur ) {
+		  bool interface_instance = false;
+		  if (PGModule*inst = dynamic_cast<PGModule*>(*cur)) {
+			Module*mod = inst->bound_type();
+			if (!mod) {
+			      auto found = pform_modules.find(inst->get_type());
+			      if (found != pform_modules.end())
+				mod = found->second;
+			}
+			interface_instance = mod && mod->is_interface;
+		  }
+		  if (interface_instance != (pass == 0))
+			continue;
+		  (*cur)->elaborate_scope(des, scope);
+	    }
       }
 
 

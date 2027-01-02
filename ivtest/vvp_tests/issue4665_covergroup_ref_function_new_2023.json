@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4665_covergroup_ref_function_new.v",
+  "iverilog-args": ["-g2023", "-s", "issue4665_covergroup_ref_function_new"],
+  "gold": "issue4665_covergroup_ref_function_new"
+}

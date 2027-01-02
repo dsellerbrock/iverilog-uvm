@@ -322,6 +322,10 @@ typedef struct t_vpi_delay  {
 #define vpiForIncStmt  74 /* increment statement in for loop */
 #define vpiForInitStmt 75 /* initialization statement in for loop */
 #define vpiExpectStmt  674
+/* IEEE 1800-2017/2023 37.73: property specification links of an expect
+   statement (Annex M.2). */
+#define vpiPropertySpec  656
+#define vpiPropertyExpr  657
 #define vpiForeachStmt 675
 #define vpiOrderedWait 671
 #define vpiWaitFork    672
@@ -1173,6 +1177,34 @@ extern PLI_INT32 vpip_assertion_coverage(PLI_INT32 op, PLI_INT32 hierarchical,
 /* Internal Clause 40 snapshot API. The coverage type is the HDL constant. */
 extern PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
                                        const char*name);
+/* Private bridge for the built-in live toggle coverage functions. */
+enum {
+      VPIP_TOGGLE_START = vpipCovStart,
+      VPIP_TOGGLE_STOP = vpipCovStop,
+      VPIP_TOGGLE_RESET = vpipCovReset,
+      VPIP_TOGGLE_CHECK = vpipCovCheck,
+      VPIP_TOGGLE_GET = vpipCovGet,
+      VPIP_TOGGLE_GET_MAX = vpipCovGetMax,
+      VPIP_TOGGLE_DISABLED = -3,
+      VPIP_TOGGLE_REQUEST = 6
+};
+extern int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
+                                const char*definition);
+/* Internal bridge for live statement coverage. Control operations use
+   the SV_COV_START through SV_COV_CHECK values. */
+#define VPIP_STMT_COV_GET 4
+#define VPIP_STMT_COV_GET_MAX 5
+#define VPIP_STMT_COV_UNAVAILABLE (-3)
+extern int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
+                             const char*definition);
+/* Private vpi_control dispatch for the code coverage system functions.
+ * Arguments: operation, hierarchical flag, instance, definition,
+ * and optional int* receiving whether any coverage is available. */
+#define VPIP_FSM_COVERAGE 0x49564653
+enum {
+      VPIP_FSM_START, VPIP_FSM_STOP, VPIP_FSM_RESET, VPIP_FSM_CHECK,
+      VPIP_FSM_GET, VPIP_FSM_GET_MAX
+};
 
 extern s_vpi_vecval vpip_calc_clog2(vpiHandle arg);
 
@@ -1440,7 +1472,7 @@ extern int vpip_sample_evcd_inout(vpiHandle ref, unsigned component,
  */
 
 // Increment the version number any time vpip_routines_s is changed.
-static const PLI_UINT32 vpip_routines_version = 26;
+static const PLI_UINT32 vpip_routines_version = 28;
 
 typedef struct {
     vpiHandle   (*register_cb)(p_cb_data);
@@ -1516,6 +1548,7 @@ typedef struct {
                                                vpiHandle, vpiHandle);
     void        (*print_finish_stats)(void);
     int         (*covgrp_db)(int, const char*);
+    int         (*stmt_coverage)(int, int, vpiHandle, const char*);
     void        (*assertion_step_row)(PLI_INT32, vpiHandle, PLI_INT32,
                                       PLI_INT32, PLI_INT32, PLI_INT32,
                                       PLI_INT32, const char*const*,
@@ -1553,6 +1586,7 @@ typedef struct {
     void        (*assertion_nexttime)(vpiHandle, PLI_INT32);
     void        (*assertion_report_at)(PLI_INT32, PLI_INT32, vpiHandle,
 				       const s_vpi_time*);
+    int         (*toggle_coverage)(int, int, vpiHandle, const char*);
 } vpip_routines_s;
 
 extern DLLEXPORT PLI_UINT32 vpip_set_callback(vpip_routines_s*routines, PLI_UINT32 version);

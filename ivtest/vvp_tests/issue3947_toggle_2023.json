@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3947_toggle.sv",
+  "iverilog-args": ["-g2023", "-s", "issue3947_toggle"],
+  "vpi-modules": ["issue3947_toggle_vpi_2023"],
+  "vpi-sources": ["vpi/issue3947_toggle_vpi.c"],
+  "gold": "issue3947_toggle"
+}

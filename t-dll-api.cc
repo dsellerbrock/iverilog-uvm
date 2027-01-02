@@ -3419,6 +3419,18 @@ extern "C" const char* ivl_scope_clocking_decl_io_expr(
       return io && !io->target.nil() ? io->target.str() : 0;
 }
 
+extern "C" ivl_expr_t ivl_scope_clocking_decl_io_expr_node(
+      ivl_scope_t net, unsigned cb_idx, unsigned io_idx)
+{
+      if (!net || !net->aux_ || !net->aux_->clocking_io_exprs)
+	    return 0;
+      const std::vector<std::vector<ivl_expr_t> >&list =
+	    *net->aux_->clocking_io_exprs;
+      if (cb_idx >= list.size() || io_idx >= list[cb_idx].size())
+	    return 0;
+      return list[cb_idx][io_idx];
+}
+
 extern "C" int ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
 						    unsigned cb_idx)
 {
@@ -3829,6 +3841,14 @@ extern "C" unsigned ivl_scope_lineno(ivl_scope_t net)
       assert(net);
       assert(net->net_);
       return net->net_->get_lineno();
+}
+
+extern "C" int ivl_scope_stmt_coverage(ivl_scope_t net)
+{
+      assert(net);
+      return net->net_ && net->type_ == IVL_SCT_MODULE
+	    && !net->is_program && !net->is_interface
+	    && !net->net_->statement_coverage_unavailable;
 }
 
 extern "C" unsigned ivl_scope_logs(ivl_scope_t net)
@@ -4437,6 +4457,22 @@ extern "C" unsigned ivl_scope_contassigns(ivl_scope_t net)
 	   ? net->aux_->contassigns->size() : 0;
 }
 
+extern "C" unsigned ivl_scope_fsm_states(ivl_scope_t net)
+{
+      return net->aux_ && net->aux_->fsm_states
+	   ? net->aux_->fsm_states->size() : 0;
+}
+
+extern "C" const char* ivl_scope_fsm_state(ivl_scope_t net, unsigned idx,
+                                          ivl_signal_t*signal, int*has_initializer)
+{
+      assert(idx < ivl_scope_fsm_states(net));
+      const auto&fsm = (*net->aux_->fsm_states)[idx];
+      *signal = fsm.signal;
+      *has_initializer = fsm.has_initializer;
+      return fsm.encodings.c_str();
+}
+
 extern "C" ivl_contassign_t ivl_scope_contassign(ivl_scope_t net, unsigned idx)
 {
       assert(net);
@@ -4924,6 +4960,50 @@ extern "C" int ivl_signal_is_interconnect(ivl_signal_t net)
       return net->net_->is_interconnect();
 }
 
+extern "C" int ivl_signal_is_user_nettype(ivl_signal_t net)
+{
+      assert(net);
+      assert(net->net_);
+      return net->net_->user_nettype() != 0;
+}
+
+static const netstruct_t* builtin_struct_net_record_(ivl_signal_t net)
+{
+      if (!net || !net->net_)
+	    return 0;
+      const netstruct_t*record = net->net_->struct_type();
+      if (!record || record->packed() || record->union_flag())
+	    return 0;
+      if (record->members().empty()
+	  || !net->net_->resolve_builtin_net_struct_member(0))
+	    return 0;
+      return record;
+}
+
+extern "C" unsigned ivl_signal_unpacked_struct_member_count(ivl_signal_t net)
+{
+      const netstruct_t*record = builtin_struct_net_record_(net);
+      return record ? record->members().size() : 0;
+}
+
+extern "C" ivl_signal_t ivl_signal_unpacked_struct_member(ivl_signal_t net,
+                                                             unsigned idx)
+{
+      if (!builtin_struct_net_record_(net))
+	    return 0;
+      NetNet*member = net->net_->resolve_builtin_net_struct_member(idx);
+      return member ? member->target_signal() : 0;
+}
+
+extern "C" const char* ivl_signal_unpacked_struct_member_name(ivl_signal_t net,
+                                                                unsigned idx)
+{
+      const netstruct_t*record = builtin_struct_net_record_(net);
+      if (!record || idx >= record->members().size())
+	    return 0;
+      return record->members()[idx].name;
+}
+
 extern "C" int ivl_signal_interconnect_declared_shape(ivl_signal_t net)
 {
       assert(net);
@@ -5079,6 +5159,16 @@ extern "C" unsigned ivl_stmt_lineno(ivl_statement_t net)
       return net->lineno;
 }
 
+extern "C" unsigned ivl_stmt_coverage_ordinal(ivl_statement_t net, unsigned index)
+{
+      assert(net);
+      const unsigned count = net->statement_coverage_enclosing_count_;
+      if (index < count)
+	    return net->statement_coverage_enclosing_[count - index - 1];
+      index -= count;
+      return index == 0 ? net->statement_coverage_ordinal_ : 0;
+}
+
 extern "C" ivl_scope_t ivl_stmt_block_scope(ivl_statement_t net)
 {
       assert(net);
@@ -5139,6 +5229,47 @@ extern "C" ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass)
       assert(net->u_.block_.expect_info);
       const auto*expect = net->u_.block_.expect_info;
       return pass ? expect->pass : expect->fail;
+}
+
+extern "C" ivl_expr_t ivl_stmt_expect_spec_expr(ivl_statement_t net)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      return net->u_.block_.expect_info->spec_expr;
+}
+
+extern "C" unsigned ivl_stmt_expect_spec_clock_count(ivl_statement_t net)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      return net->u_.block_.expect_info->spec_clock_count;
+}
+
+extern "C" int ivl_stmt_expect_spec_clock_edge(ivl_statement_t net,
+						 unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].edge;
+}
+
+extern "C" ivl_expr_t ivl_stmt_expect_spec_clock_expr(ivl_statement_t net,
+							unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].expr;
+}
+
+extern "C" ivl_expr_t ivl_stmt_expect_spec_clock_guard(ivl_statement_t net,
+							 unsigned idx)
+{
+      assert(ivl_stmt_is_expect(net));
+      assert(net->u_.block_.expect_info);
+      assert(idx < net->u_.block_.expect_info->spec_clock_count);
+      return net->u_.block_.expect_info->spec_clock[idx].guard;
 }
 
 extern "C" ivl_statement_t ivl_stmt_block_vpi_source(ivl_statement_t net)
@@ -6424,6 +6555,12 @@ extern "C" int ivl_type_is_tagged_union(ivl_type_t net)
       return record && record->union_flag() && record->tagged_flag();
 }
 
+extern "C" int ivl_type_is_soft_union(ivl_type_t net)
+{
+      const netstruct_t*record = dynamic_cast<const netstruct_t*>(net);
+      return record && record->union_flag() && record->soft_union_flag();
+}
+
 extern "C" int ivl_type_is_chandle(ivl_type_t net)
 {
       return net == &netvector_t::chandle_type;
@@ -7475,6 +7612,14 @@ extern "C" int ivl_type_covgrp_event_prop(ivl_type_t net)
       if (class_type)
 	    return class_type->covgrp_event_prop();
       return -1;
+}
+
+extern "C" int ivl_type_covgrp_event_edge(ivl_type_t net)
+{
+      const netclass_t*class_type = dynamic_cast<const netclass_t*>(net);
+      if (class_type)
+	    return class_type->covgrp_event_edge();
+      return 0;
 }
 
 extern "C" int ivl_type_covgrp_owner_prop(ivl_type_t net)

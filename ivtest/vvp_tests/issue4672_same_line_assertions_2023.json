@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4672_same_line_assertions_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

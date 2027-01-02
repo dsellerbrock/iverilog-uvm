@@ -1,0 +1,2 @@
+./ivltests/issue4675_uninitialized_sequence_local.sv:17: error: assertion local variable `ready' is read before it is assigned.
+./ivltests/issue4675_uninitialized_sequence_local.sv:18: error: assertion local variable `ready' is read before it is assigned.

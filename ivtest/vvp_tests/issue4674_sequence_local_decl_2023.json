@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4674_sequence_local_decl_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-Iivltests",
+    "-s",
+    "issue4674_sequence_local_decl"
+  ],
+  "output-contains": [
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "FAILED"
+  ]
+}

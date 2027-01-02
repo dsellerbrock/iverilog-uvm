@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue3811_property_runtime_slice_assign_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3811_property_runtime_slice_assign"],
+  "gold": "issue3811_property_runtime_slice_assign"
+}

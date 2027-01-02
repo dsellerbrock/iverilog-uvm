@@ -30,6 +30,7 @@
 
 class PEvent;
 class PExpr;
+class NetExpr;
 class PFunction;
 class PPackage;
 class AProcess;
@@ -61,6 +62,8 @@ struct clocking_io_decl_t {
       perm_string name;
       int direction;
       perm_string target;
+      PExpr* alias_expr;
+      NetExpr* alias_net;
 };
 
 struct sva_sequence_formal_type_t {

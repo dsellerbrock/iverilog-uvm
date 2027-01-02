@@ -196,6 +196,7 @@ struct name_component_t {
 
 struct decl_assignment_t {
       pform_ident_t name;
+      int token_pos = 0;
       std::list<pform_range_t>index;
       std::unique_ptr<PExpr> expr;
 };
@@ -317,6 +318,32 @@ private:
       PScope *scope;
       mutable typedef_t *type;
       parmvalue_t* overrides;
+};
+
+/* IEEE 1800-2017/2023 6.18 and 25.10: a typedef selected through an
+   interface port (`typedef p.member alias;`). The concrete interface
+   instance is known only when the consumer module is instantiated, so keep
+   the physical formal and member names until elaboration. */
+struct interface_typedef_t : public data_type_t {
+      interface_typedef_t(perm_string formal, perm_string member,
+                          perm_string interface_name = perm_string(),
+                          perm_string modport = perm_string())
+      : formal_(formal), member_(member), interface_name_(interface_name),
+        modport_(modport) { }
+
+      ivl_type_t elaborate_type_raw(Design*des, NetScope*scope) const override;
+      std::ostream& debug_dump(std::ostream&out) const override;
+
+      perm_string formal() const { return formal_; }
+      perm_string member() const { return member_; }
+      perm_string interface_name() const { return interface_name_; }
+      perm_string modport() const { return modport_; }
+
+private:
+      perm_string formal_;
+      perm_string member_;
+      perm_string interface_name_;
+      perm_string modport_;
 };
 
 /* A typedef selected from a class scope whose left-hand class may itself be

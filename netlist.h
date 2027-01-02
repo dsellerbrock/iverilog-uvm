@@ -1620,7 +1620,12 @@ class NetScope : public Definitions, public Attrib {
 						unsigned io_idx) const
 	{ return cb_idx < clocking_decls_.size()
 			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
-		  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+			  ? &clocking_decls_[cb_idx].io_decls[io_idx] : 0; }
+      NetExpr*clocking_decl_io_expr_node(unsigned cb_idx,
+					 unsigned io_idx) const
+	{ return cb_idx < clocking_decls_.size()
+			&& io_idx < clocking_decls_[cb_idx].io_decls.size()
+			  ? clocking_decls_[cb_idx].io_decls[io_idx].alias_net : 0; }
       const char*clocking_decl_key(unsigned cb_idx) const
 	{ return cb_idx < clocking_decls_.size()
 		  ? clocking_decls_[cb_idx].name.str() : 0; }
@@ -1936,6 +1941,8 @@ class NetScope : public Definitions, public Attrib {
       PLet* find_let(const Design*des, perm_string nm,
 		     unsigned lexical_pos, const NetScope**owner) const;
       inline TYPE type() const { return type_; }
+
+      bool statement_coverage_unavailable = false;
       void print_type(std::ostream&) const;
 
 	// This provides a link to the variable initialization process
@@ -2380,6 +2387,15 @@ class NetScope : public Definitions, public Attrib {
 	    std::vector<NetExpr*> delays;
       };
       std::vector<contassign_t> contassigns;
+
+	/* Explicit FSM state coverage. Encodings are MSB first and resolved
+	   using this instance's final parameters. */
+      struct fsm_state_t {
+	    std::unique_ptr<NetESignal> signal;
+	    std::set<std::string> states;
+	    bool has_initializer;
+      };
+      std::unique_ptr<std::vector<fsm_state_t>> fsm_states;
 
 	/* Defparam statements of this scope once resolved, kept for VPI
 	   (37.28): the target parameter and the r-value elaborated here. */
@@ -4186,6 +4202,9 @@ class NetProc : public virtual LineInfo {
       explicit NetProc();
       virtual ~NetProc() override;
 
+      unsigned statement_coverage_ordinal = 0;
+      std::unique_ptr<std::vector<unsigned>> enclosing_coverage_ordinals;
+
 	// Find the nexa that are input by the statement. This is used
 	// for example by @* to find the inputs to the process for the
 	// sensitivity list.
@@ -4792,6 +4811,26 @@ class NetBlock  : public NetProc {
       bool expect_else_guard() const { return expect_else_guard_; }
       perm_string expect_label() const { return expect_label_; }
 
+      struct ExpectSpecEvent {
+	    int edge = 0;
+	    NetExpr*expr = nullptr;
+	    NetExpr*guard = nullptr;
+      };
+      void expect_spec(NetExpr*expr, std::vector<ExpectSpecEvent> clocks)
+      {
+	    expect_spec_expr_ = expr;
+	    expect_spec_clocks_ = std::move(clocks);
+      }
+      const NetExpr* expect_spec_expr() const { return expect_spec_expr_; }
+      unsigned expect_spec_clock_count() const
+      { return expect_spec_clocks_.size(); }
+      int expect_spec_clock_edge(unsigned idx) const
+      { return expect_spec_clocks_[idx].edge; }
+      const NetExpr* expect_spec_clock_expr(unsigned idx) const
+      { return expect_spec_clocks_[idx].expr; }
+      const NetExpr* expect_spec_clock_guard(unsigned idx) const
+      { return expect_spec_clocks_[idx].guard; }
+
 	// A lexical or frame wrapper for an expect or its source action.
       void vpi_source_stmt(const NetProc*stmt) { vpi_source_stmt_ = stmt; }
       const NetProc* vpi_source_stmt() const { return vpi_source_stmt_; }
@@ -4861,6 +4900,8 @@ class NetBlock  : public NetProc {
       bool expect_else_guard_ = false;
       perm_string expect_label_;
       const NetProc*expect_dispatch_ = nullptr;
+      NetExpr*expect_spec_expr_ = nullptr;
+      std::vector<ExpectSpecEvent> expect_spec_clocks_;
       const NetProc*vpi_source_stmt_ = nullptr;
 
       NetProc*last_;

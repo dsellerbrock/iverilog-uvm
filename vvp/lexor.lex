@@ -186,6 +186,8 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_source_location" { return K_vpi_source_location; }
 ".vpi_charge_strength" { return K_vpi_charge_strength; }
 ".vpi_net_type" { return K_vpi_net_type; }
+".vpi_unpacked_struct_net" { return K_VPI_UNPACKED_STRUCT_NET; }
+".vpi_unpacked_struct_member" { return K_VPI_UNPACKED_STRUCT_MEMBER; }
 ".vpi_interconnect" { return K_vpi_interconnect; }
 ".vpi_primitive" { return K_vpi_primitive; }
 ".vpi_primterm" { return K_vpi_primterm; }
@@ -341,6 +343,7 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".vpi_alias_expr" { return K_VPI_ALIAS_EXPR; }
 ".vpi_alias_access" { return K_VPI_ALIAS_ACCESS; }
 ".vpi_alias_source" { return K_VPI_ALIAS_SOURCE; }
+".fsm/state"      { return K_FSM_STATE; }
 ".vpi_param_expr" { return K_VPI_PARAM_EXPR; }
 ".vpi_defparam" { return K_VPI_DEFPARAM; }
 ".vpi_port_conn" { return K_VPI_PORT_CONN; }
@@ -362,13 +365,18 @@ inline uint64_t strtouint64(const char*str, char**endptr, int base)
 ".scope"        { return K_SCOPE; }
 ".scope/binding" { return K_SCOPE_BINDING; }
 ".scope/defkey" { return K_SCOPE_DEFKEY; }
+".toggle_coverage_unavailable" { return K_TOGGLE_COVERAGE_UNAVAILABLE; }
 .iodecl         { return K_IODECL; }
 ".stmt_node"    { return K_STMT_NODE; }
 ".stmt_expect"  { return K_STMT_EXPECT; }
+".stmt_expect_spec" { return K_STMT_EXPECT_SPEC; }
 ".stmt_at"      { return K_STMT_AT; }
 ".stmt_call"    { return K_STMT_CALL; }
 ".stmt_body"    { return K_STMT_BODY; }
 ".vpi_stmt_for_scope" { return K_VPI_STMT_FOR_SCOPE; }
+".stmt_cov_owner" { return K_STMT_COV_OWNER; }
+".stmt_cov_point" { return K_STMT_COV_POINT; }
+".stmt_cov_at"    { return K_STMT_COV_AT; }
 ".vpi_3041_condition" { return K_VPI_3041_CONDITION; }
 ".vpi_3042_operand" { return K_VPI_3042_OPERAND; }
 ".vpi_3047_repeat" { return K_VPI_3047_REPEAT; }

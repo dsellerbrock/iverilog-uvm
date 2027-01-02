@@ -123,6 +123,9 @@ struct sva_seq_step_t {
       PExpr* delay_hi_expr = nullptr;
       // Delay or repetition syntax can normalize to an unmodified tick.
       bool explicit_sequence = false;
+      // #3902: this step was produced directly from a Boolean atom,
+      // before any temporal/repetition wrapper touched the chain.
+      bool sva_bool_atom = false;
       long rep_tail = 0;    // e[*m:n] expands to [*m]; the final
 			    // expanded step carries n-m here. Valid
 			    // only in the last chain position

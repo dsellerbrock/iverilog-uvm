@@ -99,6 +99,7 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       {
             vvp_set_context_item(context, context_idx_,
                                  prototype_->duplicate());
+            sample_toggle_all_();
       }
 
       void reset_instance(vvp_context_t context) override
@@ -108,6 +109,7 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
             delete old;
             vvp_set_context_item(context, context_idx_,
                                  prototype_->duplicate());
+            sample_toggle_all_();
       }
 
 #ifdef CHECK_WITH_VALGRIND
@@ -122,6 +124,11 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       unsigned vec4_word_width() const override
       { return prototype_->vec4_word_width(); }
       __vpiScope*context_scope() const { return context_scope_; }
+      void set_toggle_point(vvp_toggle_point*point)
+      {
+            toggle_point_ = point;
+            toggle_width_ = prototype_->vec4_word_width();
+      }
 
       void clear() override
       {
@@ -131,6 +138,8 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
       void set_word(unsigned adr, const vvp_vector4_t&value) override
       {
             if (vvp_darray*dst = write_instance_()) dst->set_word(adr, value);
+            if (toggle_point_ && toggle_width_)
+                  toggle_point_->sample_word(adr * toggle_width_, value);
       }
       void get_word(unsigned adr, vvp_vector4_t&value) override
       {
@@ -202,9 +211,21 @@ class vvp_fixed_darray_aa : public vvp_darray, public automatic_hooks_s {
             return use ? use : prototype_;
       }
 
+      void sample_toggle_all_() const
+      {
+            if (!toggle_point_ || !toggle_width_) return;
+            for (unsigned adr = 0; adr < prototype_->get_size(); adr += 1) {
+                  vvp_vector4_t value;
+                  prototype_->get_word(adr, value);
+                  toggle_point_->sample_word(adr * toggle_width_, value);
+            }
+      }
+
       vvp_darray*prototype_;
       __vpiScope*context_scope_;
       unsigned context_idx_;
+      vvp_toggle_point*toggle_point_ = nullptr;
+      unsigned toggle_width_ = 0;
 };
 
 vvp_array_t array_find(const char*label)
@@ -852,11 +873,27 @@ char*__vpiArray::get_word_str(struct __vpiArrayWord*word, int code)
 	    return simple_set_rbuf_str(file_names[0]);
       }
 
+      char sidx [64];
+      if (is_multidim())
+	    sidx[0] = 0;
+      else
+	    snprintf(sidx, 63, "%d", (int)index + first_addr.get_value());
+      if (aggregate_name) {
+	    std::string local = aggregate_name;
+	    local += "[";
+	    local += is_multidim() ? word_index_text(index) : sidx;
+	    local += "]";
+	    if (code == vpiName) return simple_set_rbuf_str(local.c_str());
+	    const char*base = aggregate_parent
+		  ? ::vpi_get_str(vpiFullName, aggregate_parent) : nullptr;
+	    std::string full = base ? base : "";
+	    if (!full.empty()) full += ".";
+	    full += local;
+	    return simple_set_rbuf_str(full.c_str());
+      }
       if (is_multidim())
 	    return generic_get_str(code, get_scope(), name,
 				   word_index_text(index).c_str());
-      char sidx [64];
-      snprintf(sidx, 63, "%d", (int)index + first_addr.get_value());
       return generic_get_str(code, get_scope(), name, sidx);
 }
 
@@ -1087,6 +1124,9 @@ int __vpiArray::vpi_get(int code)
 	    if (is_interconnect_) return vpiInterconnect;
 	    return nets ? declared_net_type : 0;
 
+	  case vpiStructUnionMember:
+	    return aggregate_parent ? 1 : 0;
+
 	  case vpiArrayType:
 	    return vpiStaticArray;
 
@@ -1110,6 +1150,17 @@ char* __vpiArray::vpi_get_str(int code)
             return simple_set_rbuf_str(file_names[0]);
       }
 
+      if (aggregate_name && aggregate_parent
+	  && (code == vpiName || code == vpiFullName)) {
+	    if (code == vpiName)
+		  return simple_set_rbuf_str(aggregate_name);
+	    const char*base = ::vpi_get_str(vpiFullName, aggregate_parent);
+	    std::string full = base ? base : "";
+	    if (!full.empty()) full += ".";
+	    full += aggregate_name;
+	    return simple_set_rbuf_str(full.c_str());
+      }
+
       return generic_get_str(code, scope, name, NULL);
 }
 
@@ -1119,6 +1170,10 @@ vpiHandle __vpiArray::vpi_handle(int code)
 	    return index_const(code == vpiLeftRange ? unpacked_ranges[0].left
 						    : unpacked_ranges[0].right);
       switch (code) {
+	  case vpiParent:
+	    if (aggregate_parent) return aggregate_parent;
+	    return 0;
+
           case vpiTypespec:
             return array_typespec;
 
@@ -2711,6 +2766,7 @@ void compile_var_array(char*label, char*name, int last, int first,
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
 
       arr->automatic_storage = fixed_array_is_automatic_(storage_flag);
+      arr->toggle_coverage_declaration = name && *name;
       arr->value_kind = __vpiArray::ARRAY_VALUE_VEC4;
       arr->integer_array = signed_flag == 2;
 
@@ -2745,6 +2801,7 @@ void compile_var2_array(char*label, char*name, int last, int first,
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
 
       arr->automatic_storage = fixed_array_is_automatic_(storage_flag);
+      arr->toggle_coverage_declaration = name && *name;
       arr->value_kind = __vpiArray::ARRAY_VALUE_INTEGRAL;
 
 	/* Make the words. */
@@ -2911,6 +2968,7 @@ void compile_net_array(char*label, char*name, int last, int first,
       vpiHandle obj = vpip_make_array(label, name, first, last, false);
 
       struct __vpiArray*arr = dynamic_cast<__vpiArray*>(obj);
+      arr->toggle_coverage_declaration = name && *name;
       arr->nets = static_cast<vpiHandle*>(calloc(arr->get_size(), sizeof(vpiHandle)));
 
       count_net_arrays += 1;
@@ -3351,9 +3409,58 @@ class object_array_word_value_callback : public array_word_value_callback {
       vvp_object_t previous_;
 };
 
+void __vpiArray::attach_toggle_point(vvp_toggle_point* point)
+{
+      toggle_point = point;
+      if (!automatic_storage) return;
+      if (vals4) {
+            static_cast<vvp_vector4array_aa*>(vals4)->set_toggle_point(point);
+      } else if (vals) {
+            if (auto*storage = dynamic_cast<vvp_fixed_darray_aa*>(vals))
+                  storage->set_toggle_point(point);
+      }
+}
+
+void __vpiArray::sample_toggle_word_(unsigned address,
+                                    const vvp_vector4_t*word)
+{
+      if (!toggle_point || address >= get_size()) return;
+      unsigned width = get_word_size();
+      if (!width) return;
+      vvp_vector4_t value;
+      if (word) value = *word;
+      else value = get_word((unsigned)address);
+      unsigned base = (unsigned)address * width;
+      if (base >= toggle_point->seen_zero.size()) return;
+      unsigned limit = width;
+      if (base + limit > toggle_point->seen_zero.size())
+	    limit = toggle_point->seen_zero.size() - base;
+      for (unsigned bit = 0; bit < limit && bit < value.size(); bit += 1)
+	    toggle_point->sample(base + bit, value.value(bit));
+}
+
 void __vpiArray::notify_word_change_(unsigned long addr, vvp_context_t frame,
                                     const vvp_vector4_t*sample)
 {
+      bool has_toggle_point = toggle_point != nullptr;
+      for (__vpiArray*view : value_views_)
+	    if (view->toggle_point) {
+		  has_toggle_point = true;
+		  break;
+	    }
+      if (has_toggle_point && addr < get_size()) {
+	    vvp_vector4_t visible;
+	    if (sample) visible = *sample;
+	    else visible = get_word((unsigned)addr);
+	    if (value_views_.empty()) {
+		  if (toggle_point)
+			sample_toggle_word_((unsigned)addr, &visible);
+	    } else {
+		  for (__vpiArray*view : value_views_)
+			if (view->toggle_point)
+			      view->sample_toggle_word_((unsigned)addr, &visible);
+	    }
+      }
       if (!word_ref_relays_.empty() && addr < get_size()) {
             auto range = word_ref_relays_.equal_range(static_cast<unsigned>(addr));
             if (range.first != range.second) {
@@ -3923,6 +4030,7 @@ void compile_array_alias(char*label, char*name, char*src)
       obj->element_defn_ = mem->canonical_value_owner_()->element_defn_;
       obj->value_owner_ = mem->canonical_value_owner_();
       obj->value_owner_->value_views_.push_back(obj);
+      obj->toggle_coverage_declaration = name && *name;
 
       obj->ports_ = 0;
       obj->vpi_callbacks = 0;

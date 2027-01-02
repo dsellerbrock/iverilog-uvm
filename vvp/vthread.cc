@@ -4198,7 +4198,7 @@ bool of_UARR_ORDER_SLICE_DYN(vthread_t thr, vvp_code_t cp)
 }
 
 static bool uarr_order_by_keys_(vvp_array_t arr, vvp_darray*keys_arr,
-				bool reverse)
+				bool reverse, bool signed_cmp)
 {
       if (!arr || !keys_arr) return false;
       unsigned sz = arr->get_size();
@@ -4226,19 +4226,14 @@ static bool uarr_order_by_keys_(vvp_array_t arr, vvp_darray*keys_arr,
 			               : keys[a] < keys[b];
 		      });
       } else {
-	    std::vector<int32_t> keys(sz, 0);
-	    for (unsigned i = 0 ; i < sz ; i += 1) {
-		  vvp_vector4_t kv;
-		  keys_arr->get_word(i, kv);
-		  uint64_t u = 0;
-		  bool overflow = false;
-		  vector4_to_value(kv, overflow, u);
-		  keys[i] = (int32_t)u;
-	    }
+	    std::vector<vvp_vector4_t> keys(sz);
+	    for (unsigned i = 0 ; i < sz ; i += 1)
+		  keys_arr->get_word(i, keys[i]);
+	    auto lt = signed_cmp ? vec4_slt_ : vec4_lt_;
 	    std::sort(perm.begin(), perm.end(),
 		      [&](size_t a, size_t b) {
-			return reverse ? keys[b] < keys[a]
-			               : keys[a] < keys[b];
+			return reverse ? lt(keys[b], keys[a])
+			               : lt(keys[a], keys[b]);
 		      });
       }
       std::vector<vvp_vector4_t> words(sz);
@@ -4256,7 +4251,8 @@ bool of_UARR_ORDER_KEYS(vthread_t thr, vvp_code_t cp)
       thr->pop_object(keys_obj);
       vvp_darray*keys_arr = keys_obj.peek<vvp_darray>();
       unsigned mode = cp->bit_idx[0];
-      uarr_order_by_keys_(arr, keys_arr, (mode & 1) != 0);
+      uarr_order_by_keys_(arr, keys_arr, (mode & 1) != 0,
+			  (mode & 2) != 0);
       return true;
 }
 
@@ -5070,10 +5066,23 @@ bool of_QUNIQUE_IDX(vthread_t thr, vvp_code_t cp)
  * q is in ascending (sort) or descending (rsort) order of keys.
  * The key type follows the with expression (IEEE 1800-2017 7.12.2:
  * the relational operators shall be defined for the type of the
- * expression): signed 32-bit integral, string, or real. */
+ * expression): integral (width and signedness preserved), string, or real. */
+template<typename KEY>
+static bool qsort_key_lt_(const KEY&a, const KEY&b, bool signed_cmp)
+{
+      (void)signed_cmp;
+      return a < b;
+}
+
+static bool qsort_key_lt_(const vvp_vector4_t&a, const vvp_vector4_t&b,
+                          bool signed_cmp)
+{
+      return signed_cmp ? vec4_slt_(a, b) : vec4_lt_(a, b);
+}
+
 template<typename ELEM, typename KEY>
 static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
-                                    bool reverse)
+                                    bool reverse, bool signed_cmp)
 {
       size_t sz = q->get_size();
       vector<ELEM> qvals(sz);
@@ -5082,8 +5091,8 @@ static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
       for (size_t i = 0; i < sz; i++) perm[i] = i;
       std::sort(perm.begin(), perm.end(),
                 [&](size_t a, size_t b) {
-                      return reverse ? keys[b] < keys[a]
-                                     : keys[a] < keys[b];
+                      return reverse ? qsort_key_lt_(keys[b], keys[a], signed_cmp)
+                                     : qsort_key_lt_(keys[a], keys[b], signed_cmp);
                 });
       reorder_queue_rand_modes_(q, perm);
       vector<ELEM> sorted(sz);
@@ -5093,20 +5102,20 @@ static void qsort_with_keys_helper_(vvp_darray*q, vector<KEY>&keys,
 
 template<typename KEY>
 static void qsort_by_keys_elem_dispatch_(vvp_darray*q, vector<KEY>&keys,
-                                         bool reverse)
+                                         bool reverse, bool signed_cmp)
 {
       if (dynamic_cast<vvp_queue_real*>(q) || dynamic_cast<vvp_darray_real*>(q))
-            qsort_with_keys_helper_<double, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<double, KEY>(q, keys, reverse, signed_cmp);
       else if (dynamic_cast<vvp_queue_string*>(q) || dynamic_cast<vvp_darray_string*>(q))
-            qsort_with_keys_helper_<string, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<string, KEY>(q, keys, reverse, signed_cmp);
       else if (dynamic_cast<vvp_queue_object*>(q) || dynamic_cast<vvp_darray_object*>(q))
-            qsort_with_keys_helper_<vvp_object_t, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<vvp_object_t, KEY>(q, keys, reverse, signed_cmp);
       else
-            qsort_with_keys_helper_<vvp_vector4_t, KEY>(q, keys, reverse);
+            qsort_with_keys_helper_<vvp_vector4_t, KEY>(q, keys, reverse, signed_cmp);
 }
 
 static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
-                                      bool reverse)
+                                      bool reverse, bool signed_cmp)
 {
       if (!q || !keys_arr) return false;
       size_t sz = q->get_size();
@@ -5117,7 +5126,7 @@ static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
             vector<string> keys(sz);
             for (size_t i = 0; i < sz; i++)
                   keys_arr->get_word((unsigned)i, keys[i]);
-            qsort_by_keys_elem_dispatch_<string>(q, keys, reverse);
+            qsort_by_keys_elem_dispatch_<string>(q, keys, reverse, signed_cmp);
             return true;
       }
 
@@ -5126,51 +5135,55 @@ static bool qsort_with_keys_dispatch_(vvp_darray*q, vvp_darray*keys_arr,
             vector<double> keys(sz, 0.0);
             for (size_t i = 0; i < sz; i++)
                   keys_arr->get_word((unsigned)i, keys[i]);
-            qsort_by_keys_elem_dispatch_<double>(q, keys, reverse);
+            qsort_by_keys_elem_dispatch_<double>(q, keys, reverse, signed_cmp);
             return true;
       }
 
-      // Default: signed 32-bit integral keys.
-      vector<int32_t> keys(sz, 0);
-      for (size_t i = 0; i < sz; i++) {
-            vvp_vector4_t kv;
-            keys_arr->get_word((unsigned)i, kv);
-            uint64_t u = 0;
-            bool overflow = false;
-            vector4_to_value(kv, overflow, u);
-            keys[i] = (int32_t)u;
-      }
-      qsort_by_keys_elem_dispatch_<int32_t>(q, keys, reverse);
+      vector<vvp_vector4_t> keys(sz);
+      for (size_t i = 0; i < sz; i++)
+            keys_arr->get_word((unsigned)i, keys[i]);
+      qsort_by_keys_elem_dispatch_<vvp_vector4_t>(q, keys, reverse, signed_cmp);
+      return true;
+}
+
+static bool qsort_keys_direct_(vvp_code_t cp, bool reverse, bool signed_cmp)
+{
+      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
+      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
+      if (!qfun || !kfun) return true;
+      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
+      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
+      qsort_with_keys_dispatch_(q, k, reverse, signed_cmp);
       return true;
 }
 
 bool of_QSORT_KEYS(vthread_t thr, vvp_code_t cp)
 {
       (void)thr;
-      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
-      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
-      if (!qfun || !kfun) return true;
-      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
-      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
-      qsort_with_keys_dispatch_(q, k, false);
-      return true;
+      return qsort_keys_direct_(cp, false, false);
+}
+
+bool of_QSORT_KEYS_S(vthread_t thr, vvp_code_t cp)
+{
+      (void)thr;
+      return qsort_keys_direct_(cp, false, true);
 }
 
 bool of_QRSORT_KEYS(vthread_t thr, vvp_code_t cp)
 {
       (void)thr;
-      vvp_fun_signal_object*qfun = vvp_fun_as_signal_object(cp->net->fun);
-      vvp_fun_signal_object*kfun = vvp_fun_as_signal_object(cp->net2->fun);
-      if (!qfun || !kfun) return true;
-      vvp_darray*q = qfun->get_object().peek<vvp_darray>();
-      vvp_darray*k = kfun->get_object().peek<vvp_darray>();
-      qsort_with_keys_dispatch_(q, k, true);
-      return true;
+      return qsort_keys_direct_(cp, true, false);
+}
+
+bool of_QRSORT_KEYS_S(vthread_t thr, vvp_code_t cp)
+{
+      (void)thr;
+      return qsort_keys_direct_(cp, true, true);
 }
 
 static bool qsort_keys_object_receiver_(vthread_t thr, vvp_code_t cp,
-                                        bool reverse, const char*opcode,
-                                        const char*where)
+                                        bool reverse, bool signed_cmp,
+                                        const char*opcode, const char*where)
 {
       vvp_object_t recv, root_obj;
       vvp_net_t*root_net = 0;
@@ -5181,20 +5194,24 @@ static bool qsort_keys_object_receiver_(vthread_t thr, vvp_code_t cp,
       vvp_darray*k = kfun ? kfun->get_object().peek<vvp_darray>() : 0;
       if (!q || !k) return true;
 
-      if (qsort_with_keys_dispatch_(q, k, reverse))
+      if (qsort_with_keys_dispatch_(q, k, reverse, signed_cmp))
             notify_mutated_object_root_(thr, recv, root_net, root_obj, where);
       return true;
 }
 
 bool of_QSORT_KEYS_O(vthread_t thr, vvp_code_t cp)
 {
-      return qsort_keys_object_receiver_(thr, cp, false, "%qsort/keys/o",
+      return qsort_keys_object_receiver_(thr, cp, false,
+                                         cp->bit_idx[0] != 0,
+                                         "%qsort/keys/o",
                                          "queue-sort-keys-object");
 }
 
 bool of_QRSORT_KEYS_O(vthread_t thr, vvp_code_t cp)
 {
-      return qsort_keys_object_receiver_(thr, cp, true, "%qrsort/keys/o",
+      return qsort_keys_object_receiver_(thr, cp, true,
+                                         cp->bit_idx[0] != 0,
+                                         "%qrsort/keys/o",
                                          "queue-rsort-keys-object");
 }
 
@@ -13679,7 +13696,7 @@ class covgrp_embedded_sample_event_s : public vvp_gen_event_s {
 };
 
 void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
-					       unsigned property)
+					       unsigned property, int edge_mask)
 {
 	if (!parent) return;
 	static const std::vector<const class_type*> event_types = []() {
@@ -13695,6 +13712,10 @@ void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
 	      if ((int)property != defn->covgrp_event_prop()
 		  || defn->covgrp_parent_prop() < 0
 		  || property >= parent->get_defn()->property_count())
+		    continue;
+	      int need_edge = defn->covgrp_event_edge();
+	      if ((need_edge == 1 && !(edge_mask & 1))
+		  || (need_edge == 2 && !(edge_mask & 2)))
 		    continue;
 	      const class_type*owner_type = defn->property_declared_class_type(
 		    (size_t)defn->covgrp_parent_prop());
@@ -15903,6 +15924,8 @@ void vthread_run(vthread_t thr)
 			do {
 			      cp = thr->pc;
 			      thr->pc += 1;
+			      if (vpip_stmt_coverage_active && cp->opcode == of_NOOP)
+				vpip_record_stmt_coverage(cp);
 			      frame_note_statement_(thr, cp);
 			      if (vpip_statement_callbacks_active)
 				    vpip_run_statement_callbacks(cp, thr);
@@ -15923,6 +15946,8 @@ void vthread_run(vthread_t thr)
 			      trace_step = step_trace_enabled_(step_scope_name);
 			}
 			thr->pc += 1;
+			if (vpip_stmt_coverage_active && cp->opcode == of_NOOP)
+			      vpip_record_stmt_coverage(cp);
 			frame_note_statement_(thr, cp);
 			if (vpip_statement_callbacks_active)
 			      vpip_run_statement_callbacks(cp, thr);
@@ -25568,18 +25593,21 @@ bool of_FLAG_SET_VEC4(vthread_t thr, vvp_code_t cp)
  * value until the next assignment, as for any forced variable.
  */
 class prop_force_relay;
+typedef std::pair<size_t,size_t> prop_force_key_t;
 struct prop_force_entry_s {
       bool is_real = false;
+      size_t idx = 0;
       vvp_vector4_t vec;
       double real = 0.0;
       vvp_object_t frozen;		// the object the member is frozen on
       prop_force_relay*relay = nullptr;	// continuous RHS, if any
 };
-static std::map<vvp_net_t*, std::map<size_t, prop_force_entry_s> > prop_forces_;
+static std::map<vvp_net_t*, std::map<prop_force_key_t, prop_force_entry_s> > prop_forces_;
 	// %force/prop/v or /r records its target for an immediately
 	// following %force/link/prop (no other instruction runs in between).
 static vvp_net_t*prop_force_pending_net_ = nullptr;
 static size_t prop_force_pending_pid_ = 0;
+static size_t prop_force_pending_idx_ = 0;
 
 static vvp_cobject* prop_force_object_(vvp_net_t*net, vvp_object_t&ref)
 {
@@ -25589,27 +25617,29 @@ static vvp_cobject* prop_force_object_(vvp_net_t*net, vvp_object_t&ref)
       return ref.peek<vvp_cobject>();
 }
 
-static void prop_force_apply_(vvp_net_t*net, size_t pid, prop_force_entry_s&ent)
+static void prop_force_apply_(vvp_net_t*net, size_t pid, size_t idx,
+			      prop_force_entry_s&ent)
 {
       vvp_object_t ref;
       vvp_cobject*cobj = prop_force_object_(net, ref);
       if (!cobj) return;
+      if (idx >= cobj->get_defn()->property_array_size(pid)) return;
       if (ent.frozen != ref) {
 	    if (vvp_cobject*old = ent.frozen.peek<vvp_cobject>())
-		  old->freeze_prop(pid, false);
+		  old->freeze_prop(pid, idx, false);
 	    ent.frozen = ref;
       }
       vvp_cobject::force_bypass += 1;
-      if (ent.is_real) cobj->set_real(pid, ent.real);
-      else cobj->set_vec4(pid, ent.vec);
+      if (ent.is_real) cobj->set_real(pid, ent.real, idx);
+      else cobj->set_vec4(pid, ent.vec, idx);
       vvp_cobject::force_bypass -= 1;
-      cobj->freeze_prop(pid, true);
+      cobj->freeze_prop(pid, idx, true);
 }
 
 class prop_force_relay : public vvp_net_fun_t {
     public:
-      prop_force_relay(vvp_net_t*target, size_t pid, unsigned wid)
-      : target_(target), pid_(pid), wid_(wid) { }
+      prop_force_relay(vvp_net_t*target, size_t pid, size_t idx, unsigned wid)
+      : target_(target), pid_(pid), idx_(idx), wid_(wid) { }
       void recv_vec4(vvp_net_ptr_t, const vvp_vector4_t&bit, vvp_context_t) override
       {
 	    prop_force_entry_s*ent = entry_();
@@ -25617,14 +25647,14 @@ class prop_force_relay : public vvp_net_fun_t {
 	    vvp_vector4_t val = bit;
 	    if (wid_ && val.size() != wid_) val.resize(wid_);
 	    ent->vec = val;
-	    prop_force_apply_(target_, pid_, *ent);
+	    prop_force_apply_(target_, pid_, idx_, *ent);
       }
       void recv_real(vvp_net_ptr_t, double bit, vvp_context_t) override
       {
 	    prop_force_entry_s*ent = entry_();
 	    if (!ent || !ent->is_real) return;
 	    ent->real = bit;
-	    prop_force_apply_(target_, pid_, *ent);
+	    prop_force_apply_(target_, pid_, idx_, *ent);
       }
       bool active = true;
     private:
@@ -25633,21 +25663,24 @@ class prop_force_relay : public vvp_net_fun_t {
 	    if (!active) return nullptr;
 	    auto net = prop_forces_.find(target_);
 	    if (net == prop_forces_.end()) return nullptr;
-	    auto ent = net->second.find(pid_);
+	    auto ent = net->second.find(std::make_pair(pid_, idx_));
 	    if (ent == net->second.end() || ent->second.relay != this) return nullptr;
 	    return &ent->second;
       }
       vvp_net_t*target_;
       size_t pid_;
+      size_t idx_;
       unsigned wid_;
 };
 
-static prop_force_entry_s& prop_force_begin_(vvp_net_t*net, size_t pid)
+static prop_force_entry_s& prop_force_begin_(vvp_net_t*net, size_t pid,
+					      size_t idx)
 {
-      prop_force_entry_s&ent = prop_forces_[net][pid];
+      prop_force_entry_s&ent = prop_forces_[net][std::make_pair(pid, idx)];
       if (ent.relay) { ent.relay->active = false; ent.relay = nullptr; }
       prop_force_pending_net_ = net;
       prop_force_pending_pid_ = pid;
+      prop_force_pending_idx_ = idx;
       return ent;
 }
 
@@ -25657,7 +25690,8 @@ void vvp_prop_force_reapply(vvp_net_t*net)
       auto found = prop_forces_.find(net);
       if (found == prop_forces_.end()) return;
       for (auto&cur : found->second)
-	    prop_force_apply_(net, cur.first, cur.second);
+	    prop_force_apply_(net, cur.first.first, cur.first.second,
+			      cur.second);
 }
 
 /* %force/prop/v <var>, <pid>, <wid>: pop a vec4 and force it into
@@ -25667,10 +25701,29 @@ bool of_FORCE_PROP_V(vthread_t thr, vvp_code_t cp)
       vvp_vector4_t val = thr->pop_vec4();
       unsigned wid = cp->bit_idx[1];
       if (wid && val.size() != wid) val.resize(wid);
-      prop_force_entry_s&ent = prop_force_begin_(cp->net, cp->bit_idx[0]);
+      size_t pid = cp->bit_idx[0];
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, 0);
       ent.is_real = false;
+      ent.idx = 0;
       ent.vec = val;
-      prop_force_apply_(cp->net, cp->bit_idx[0], ent);
+      prop_force_apply_(cp->net, pid, 0, ent);
+      return true;
+}
+
+/* %force/prop/v/i <var>, <pid>, <idx_reg>: force one fixed-array member
+   element selected by the computed index register. */
+bool of_FORCE_PROP_V_I(vthread_t thr, vvp_code_t cp)
+{
+      vvp_vector4_t val = thr->pop_vec4();
+      size_t pid = cp->bit_idx[0];
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, idx);
+      ent.is_real = false;
+      ent.idx = idx;
+      ent.vec = val;
+      prop_force_apply_(cp->net, pid, idx, ent);
       return true;
 }
 
@@ -25678,10 +25731,28 @@ bool of_FORCE_PROP_V(vthread_t thr, vvp_code_t cp)
 bool of_FORCE_PROP_R(vthread_t thr, vvp_code_t cp)
 {
       double val = thr->pop_real();
-      prop_force_entry_s&ent = prop_force_begin_(cp->net, cp->bit_idx[0]);
+      size_t pid = cp->bit_idx[0];
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, 0);
       ent.is_real = true;
+      ent.idx = 0;
       ent.real = val;
-      prop_force_apply_(cp->net, cp->bit_idx[0], ent);
+      prop_force_apply_(cp->net, pid, 0, ent);
+      return true;
+}
+
+/* %force/prop/r/i <var>, <pid>, <idx_reg>: force a real member element. */
+bool of_FORCE_PROP_R_I(vthread_t thr, vvp_code_t cp)
+{
+      double val = thr->pop_real();
+      size_t pid = cp->bit_idx[0];
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      prop_force_entry_s&ent = prop_force_begin_(cp->net, pid, idx);
+      ent.is_real = true;
+      ent.idx = idx;
+      ent.real = val;
+      prop_force_apply_(cp->net, pid, idx, ent);
       return true;
 }
 
@@ -25691,18 +25762,33 @@ bool of_FORCE_LINK_PROP(vthread_t, vvp_code_t cp)
 {
       vvp_net_t*net = prop_force_pending_net_;
       size_t pid = prop_force_pending_pid_;
+      size_t idx = prop_force_pending_idx_;
       prop_force_pending_net_ = nullptr;
       if (net != cp->net || !cp->net2) return true;
       auto found = prop_forces_.find(net);
       if (found == prop_forces_.end()) return true;
-      auto ent = found->second.find(pid);
+      auto ent = found->second.find(std::make_pair(pid, idx));
       if (ent == found->second.end()) return true;
       unsigned wid = ent->second.is_real ? 0 : ent->second.vec.size();
       vvp_net_t*node = new vvp_net_t;
-      prop_force_relay*relay = new prop_force_relay(net, pid, wid);
+      prop_force_relay*relay = new prop_force_relay(net, pid, idx, wid);
       node->fun = relay;
       ent->second.relay = relay;
       cp->net2->link(vvp_net_ptr_t(node, 0));
+      return true;
+}
+
+static bool release_prop_(vvp_net_t*net, size_t pid, size_t idx)
+{
+      auto found = prop_forces_.find(net);
+      if (found == prop_forces_.end()) return true;
+      auto ent = found->second.find(std::make_pair(pid, idx));
+      if (ent == found->second.end()) return true;
+      if (ent->second.relay) ent->second.relay->active = false;
+      if (vvp_cobject*cobj = ent->second.frozen.peek<vvp_cobject>())
+	    cobj->freeze_prop(pid, idx, false);
+      found->second.erase(ent);
+      if (found->second.empty()) prop_forces_.erase(found);
       return true;
 }
 
@@ -25710,17 +25796,18 @@ bool of_FORCE_LINK_PROP(vthread_t, vvp_code_t cp)
    its value until the next assignment (IEEE 1800-2023 10.6.2). */
 bool of_RELEASE_PROP(vthread_t, vvp_code_t cp)
 {
-      auto found = prop_forces_.find(cp->net);
-      if (found == prop_forces_.end()) return true;
+      return release_prop_(cp->net, cp->bit_idx[0], 0);
+}
+
+/* %release/prop/i <var>, <pid>, <idx_reg>: release one fixed-array
+   member element selected by the computed index register. */
+bool of_RELEASE_PROP_I(vthread_t thr, vvp_code_t cp)
+{
       size_t pid = cp->bit_idx[0];
-      auto ent = found->second.find(pid);
-      if (ent == found->second.end()) return true;
-      if (ent->second.relay) ent->second.relay->active = false;
-      if (vvp_cobject*cobj = ent->second.frozen.peek<vvp_cobject>())
-	    cobj->freeze_prop(pid, false);
-      found->second.erase(ent);
-      if (found->second.empty()) prop_forces_.erase(found);
-      return true;
+      size_t idx_reg = cp->bit_idx[1];
+      assert(idx_reg < vthread_s::WORDS_COUNT);
+      size_t idx = thr->words[idx_reg].w_uint;
+      return release_prop_(cp->net, pid, idx);
 }
 
 /*
@@ -41642,6 +41729,57 @@ bool of_ASSIGN_PROP_V_BITSX(vthread_t thr, vvp_code_t cp)
 bool of_ASSIGN_PROP_V_BITSUX(vthread_t thr, vvp_code_t cp)
 {
       return assign_prop_v_bitsx_(thr, cp, false);
+}
+
+/*
+ * %assign/prop/v/i <pid>, <delay>, <idx_reg>
+ *
+ * Nonblocking store of the vec4 popped from the stack into element <idx> of
+ * the unpacked-array vec4 property <pid> of the popped receiver (IEEE 1800
+ * 10.4.2). The element index, receiver and value are captured now; the update
+ * runs in NBA after <delay> ticks or after the pending event control.
+ */
+bool of_ASSIGN_PROP_V_I(vthread_t thr, vvp_code_t cp)
+{
+      bool synchronous_drive = thr->synchronous_drive;
+      thr->synchronous_drive = false;
+      unsigned pid = cp->number;
+      unsigned delay = cp->bit_idx[0];
+      unsigned idx_reg = cp->bit_idx[1];
+      if (idx_reg >= vthread_s::WORDS_COUNT)
+            return false;
+
+      vvp_vector4_t val = thr->pop_vec4();
+      vvp_object_t root_obj = thr->peek_object_root(0);
+      vvp_object_t obj;
+      thr->pop_object(obj);
+      if (obj.test_nil())
+            return true;
+
+      vvp_cobject*cobj = obj.peek<vvp_cobject>();
+      vvp_vinterface*vif = obj.peek<vvp_vinterface>();
+      const class_type*defn = cobj ? cobj->get_defn() : vif ? vif->get_defn() : 0;
+      int64_t idx = thr->words[idx_reg].w_int;
+      if (!defn || pid >= defn->property_count() || idx < 0
+          || (uint64_t)idx >= defn->property_array_size(pid))
+            return true;
+
+      if (thr->ecount != 0) {
+            if (thr->event_hooks)
+                  schedule_evctl_prop_vec4_bits(obj, pid, 0, val, root_obj,
+                                                thr->event_hooks, thr->ecount,
+                                                vthread_is_reactive(thr) || synchronous_drive,
+                                                false, (size_t)idx);
+            else
+                  schedule_evctl_prop_vec4_bits(obj, pid, 0, val, root_obj,
+                                                thr->event, thr->ecount,
+                                                vthread_is_reactive(thr) || synchronous_drive,
+                                                false, (size_t)idx);
+      } else
+            schedule_assign_prop_vec4_bits(obj, pid, 0, val, root_obj, delay,
+                                           vthread_is_reactive(thr) || synchronous_drive,
+                                           false, (size_t)idx);
+      return true;
 }
 
 /*

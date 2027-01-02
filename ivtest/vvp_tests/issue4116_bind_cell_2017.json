@@ -1,0 +1,13 @@
+{
+  "type": "normal",
+  "source": "issue4116_bind_cell.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4116/lib.map",
+    "-livltests/issue4116/a.v",
+    "-livltests/issue4116/b.v"
+  ],
+  "gold": "issue4116_bind_cell"
+}

@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4680_unsupported_constraint_marker.v",
+    "iverilog-args" : [ "-g2023", "-s", "issue4680_unsupported_constraint_marker" ],
+    "gold"          : "issue4680_unsupported_constraint_marker"
+}

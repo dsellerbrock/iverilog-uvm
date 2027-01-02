@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4071_soft_union_net.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4071_soft_union_net"],
+  "vpi-modules": ["issue4071_soft_union_net_2023"],
+  "vpi-sources": ["vpi/issue4071_soft_union_net.c"],
+  "output-contains": ["SOFT UNION NET PASS", "PASSED"]
+}

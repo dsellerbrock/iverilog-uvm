@@ -2911,6 +2911,10 @@ static int prepare_force_array_lval_(ivl_lval_t lval, int*off_index)
 static int force_link_rhs_is_signal_(ivl_statement_t net, ivl_expr_t rval);
 static void force_link_rval(ivl_statement_t net, ivl_lval_t lval,
 			    ivl_expr_t rval);
+static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
+				 ivl_expr_t rval, ivl_expr_t link,
+				 const char*identity);
+static int force_prop_word_register_(ivl_lval_t lval);
 
 static void cast_force_lval_vec4_(ivl_lval_t lval)
 {
@@ -3362,6 +3366,11 @@ static int show_stmt_cassign(ivl_statement_t net)
       assert(rval);
 
       sig = ivl_lval_sig(ivl_stmt_lval(net, 0));
+      if (ivl_stmt_lvals(net) == 1
+	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig)
+	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0),
+					 rval, link, "assign");
+
       if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL) {
 
 	    draw_eval_real(ivl_stmt_rval(net));
@@ -3416,6 +3425,19 @@ static int show_stmt_deassign_body_(ivl_statement_t net)
 {
       ivl_signal_t sig = ivl_lval_sig(ivl_stmt_lval(net, 0));
       unsigned lidx;
+
+      if (ivl_stmt_lvals(net) == 1
+	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig) {
+	    ivl_lval_t lval = ivl_stmt_lval(net, 0);
+	    int word_reg = force_prop_word_register_(lval);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
+			  ivl_lval_property_idx(lval));
+	    else
+		  fprintf(vvp_out, "    %%release/prop/i v%p_0, %d, %d;\n", sig,
+			  ivl_lval_property_idx(lval), word_reg);
+	    return 0;
+      }
 
       if (sig && ivl_signal_data_type(sig) == IVL_VT_REAL) {
 	    ivl_lval_t lval;
@@ -3685,12 +3707,24 @@ static int force_class_handle_is_scalar_(ivl_signal_t sig)
  * %force/prop/v or %force/prop/r; a signal RHS is then followed
  * continuously through %force/link/prop.
  */
+/* Evaluate the word index of a fixed-array member into an index register.
+   Return -1 for a whole scalar property (no word index). */
+static int force_prop_word_register_(ivl_lval_t lval)
+{
+      ivl_expr_t word = ivl_lval_idx(lval);
+      if (!word) return -1;
+      int reg = allocate_word();
+      draw_eval_expr_into_integer(word, reg);
+      return reg;
+}
+
 static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
-				 ivl_expr_t rval)
+				 ivl_expr_t rval, ivl_expr_t link,
+				 const char*identity)
 {
       ivl_signal_t sig = ivl_lval_sig(lval);
       int pidx = ivl_lval_property_idx(lval);
-      ivl_expr_t link = ivl_stmt_force_link_rval(net);
+      int word_reg = force_prop_word_register_(lval);
 
       if (link != rval && ivl_expr_type(link) == IVL_EX_CONCAT) {
 	    assert(ivl_expr_parms(link) == 1);
@@ -3699,17 +3733,25 @@ static int show_stmt_force_prop_(ivl_statement_t net, ivl_lval_t lval,
 
       if (ivl_expr_value(rval) == IVL_VT_REAL) {
 	    draw_eval_real(rval);
-	    emit_force_release_identity(net, "force");
-	    fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
+	    emit_force_release_identity(net, identity);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%force/prop/r v%p_0, %d;\n", sig, pidx);
+	    else
+		  fprintf(vvp_out, "    %%force/prop/r/i v%p_0, %d, %d;\n",
+			  sig, pidx, word_reg);
 	    emit_force_release_identity_end();
       } else {
 	    unsigned wid = ivl_lval_width(lval);
 	    draw_eval_vec4(rval);
 	    resize_force_vec4_wid_(rval, wid);
 	    cast_force_lval_vec4_(lval);
-	    emit_force_release_identity(net, "force");
-	    fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
-		    sig, pidx, wid);
+	    emit_force_release_identity(net, identity);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%force/prop/v v%p_0, %d, %u;\n",
+			  sig, pidx, wid);
+	    else
+		  fprintf(vvp_out, "    %%force/prop/v/i v%p_0, %d, %d;\n",
+			  sig, pidx, word_reg);
 	    emit_force_release_identity_end();
       }
 
@@ -3783,7 +3825,8 @@ static int show_stmt_force(ivl_statement_t net)
       if (ivl_stmt_lvals(net) == 1
 	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0
 	  && ivl_lval_sig(ivl_stmt_lval(net, 0)))
-	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0), rval);
+	    return show_stmt_force_prop_(net, ivl_stmt_lval(net, 0), rval,
+					 ivl_stmt_force_link_rval(net), "force");
 
 	/* A whole net of an unpacked struct nettype (IEEE 1800-2023 6.6.7,
 	   ruling on #2769): force a value copy of the object RHS, and follow
@@ -4088,8 +4131,14 @@ static int show_stmt_release(ivl_statement_t net)
 	   10.6.2, ruling on #2769). */
       if (ivl_stmt_lvals(net) == 1
 	  && ivl_lval_property_idx(ivl_stmt_lval(net, 0)) >= 0 && sig) {
-	    fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
-		    ivl_lval_property_idx(ivl_stmt_lval(net, 0)));
+	    ivl_lval_t lval = ivl_stmt_lval(net, 0);
+	    int word_reg = force_prop_word_register_(lval);
+	    if (word_reg < 0)
+		  fprintf(vvp_out, "    %%release/prop v%p_0, %d;\n", sig,
+			  ivl_lval_property_idx(lval));
+	    else
+		  fprintf(vvp_out, "    %%release/prop/i v%p_0, %d, %d;\n", sig,
+			  ivl_lval_property_idx(lval), word_reg);
 	    return 0;
       }
       if (ivl_stmt_lvals(net) == 1 && sig
@@ -8487,9 +8536,20 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 
 	    note_array_signal_use(arr_sig);
 	    ivl_variable_type_t key_vt = ivl_expr_value(pred);
-	    const char*keys_enc =
-		  (key_vt == IVL_VT_STRING) ? "S" :
-		  (key_vt == IVL_VT_REAL)   ? "r" : "sb32";
+	    unsigned pred_wid = ivl_expr_width(pred);
+	    if (pred_wid == 0) pred_wid = 1;
+	    char keys_enc_buf[32];
+	    const char*keys_enc;
+	    if (key_vt == IVL_VT_STRING)
+		  keys_enc = "S";
+	    else if (key_vt == IVL_VT_REAL)
+		  keys_enc = "r";
+	    else {
+		  snprintf(keys_enc_buf, sizeof keys_enc_buf, "%s%u",
+			   ivl_expr_signed(pred) ? "sb" : "b", pred_wid);
+		  keys_enc = keys_enc_buf;
+		  if (ivl_expr_signed(pred)) mode |= 2;
+	    }
 	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", keys_enc);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", keys_sig);
@@ -8522,14 +8582,10 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n", keys_sig);
 	    } else {
-		  unsigned pred_wid = ivl_expr_width(pred);
 		  draw_eval_vec4(pred);
-		  if (pred_wid != 32) {
-			fprintf(vvp_out, "    %%pad/%s 32;\n",
-				ivl_expr_signed(pred) ? "s" : "u");
-		  }
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n", keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
+			  keys_sig, pred_wid);
 	    }
 
 	    fprintf(vvp_out, "    %%load/vec4 v%p_0;\n", idx_sig);
@@ -8654,11 +8710,23 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 
 	    /* Step 1: keys = empty queue, typed by the with expression
 	       (IEEE 1800-2017 7.12.2): string and real keys keep their
-	       full value; everything else is a signed 32-bit key. */
+	       full value; integral keys keep their width and signedness. */
 	    ivl_variable_type_t key_vt = ivl_expr_value(pred);
-	    const char*keys_enc =
-		  (key_vt == IVL_VT_STRING) ? "S" :
-		  (key_vt == IVL_VT_REAL)   ? "r" : "sb32";
+	    unsigned pred_wid = ivl_expr_width(pred);
+	    if (pred_wid == 0) pred_wid = 1;
+	    char keys_enc_buf[32];
+	    const char*keys_enc;
+	    int key_signed = 0;
+	    if (key_vt == IVL_VT_STRING)
+		  keys_enc = "S";
+	    else if (key_vt == IVL_VT_REAL)
+		  keys_enc = "r";
+	    else {
+		  key_signed = ivl_expr_signed(pred) ? 1 : 0;
+		  snprintf(keys_enc_buf, sizeof keys_enc_buf, "%s%u",
+			   key_signed ? "sb" : "b", pred_wid);
+		  keys_enc = keys_enc_buf;
+	    }
 	    fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
 	    fprintf(vvp_out, "    %%new/queue \"%s\";\n", keys_enc);
 	    fprintf(vvp_out, "    %%store/obj v%p_0;\n", keys_sig);
@@ -8694,16 +8762,10 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 		  fprintf(vvp_out, "    %%store/qb/r v%p_0, 5;\n",
 			  keys_sig);
 	    } else {
-		  unsigned pred_wid = ivl_expr_width(pred);
 		  draw_eval_vec4(pred);
-		  /* Pad/truncate to 32-bit signed for keys queue. */
-		  if (pred_wid != 32) {
-			fprintf(vvp_out, "    %%pad/%s 32;\n",
-				ivl_expr_signed(pred) ? "s" : "u");
-		  }
 		  fprintf(vvp_out, "    %%ix/load 5, 0, 0;\n");
-		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, 32;\n",
-			  keys_sig);
+		  fprintf(vvp_out, "    %%store/qb/v v%p_0, 5, %u;\n",
+			  keys_sig, pred_wid);
 	    }
 
 	    /* idx_sig += 1 */
@@ -8719,18 +8781,20 @@ static int show_system_task_call(ivl_statement_t net, ivl_scope_t sscope)
 	    if (object_receiver && is_unique) {
 		  fprintf(vvp_out, "    %%qunique/keys/o v%p_0;\n", keys_sig);
 	    } else if (object_receiver && is_rsort) {
-		  fprintf(vvp_out, "    %%qrsort/keys/o v%p_0;\n", keys_sig);
+		  fprintf(vvp_out, "    %%qrsort/keys/o v%p_0, %d;\n",
+			  keys_sig, key_signed);
 	    } else if (object_receiver) {
-		  fprintf(vvp_out, "    %%qsort/keys/o v%p_0;\n", keys_sig);
+		  fprintf(vvp_out, "    %%qsort/keys/o v%p_0, %d;\n",
+			  keys_sig, key_signed);
 	    } else if (is_unique) {
 		  fprintf(vvp_out, "    %%qunique/keys v%p_0, v%p_0;\n",
 			  q_sig, keys_sig);
 	    } else if (is_rsort) {
-		  fprintf(vvp_out, "    %%qrsort/keys v%p_0, v%p_0;\n",
-			  q_sig, keys_sig);
+		  fprintf(vvp_out, "    %%qrsort/keys%s v%p_0, v%p_0;\n",
+			  key_signed ? "/s" : "", q_sig, keys_sig);
 	    } else {
-		  fprintf(vvp_out, "    %%qsort/keys v%p_0, v%p_0;\n",
-			  q_sig, keys_sig);
+		  fprintf(vvp_out, "    %%qsort/keys%s v%p_0, v%p_0;\n",
+			  key_signed ? "/s" : "", q_sig, keys_sig);
 	    }
 	    return 0;
       }
@@ -10168,6 +10232,27 @@ void draw_call_site_entry(void)
 
 static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope);
 
+
+static int emit_statement_coverage_;
+
+static int scope_emits_statement_coverage_(ivl_scope_t scope)
+{
+      ivl_scope_t owner = scope;
+      while (owner && ivl_scope_type(owner) != IVL_SCT_MODULE)
+	    owner = ivl_scope_parent(owner);
+      return owner && ivl_scope_stmt_coverage(owner)
+	    && strcmp(ivl_design_flag(vvp_get_saved_design(),
+				      "statement_coverage"), "1") == 0;
+}
+
+static void emit_stmt_coverage_records_(ivl_statement_t stmt, const char*record)
+{
+      unsigned idx, ordinal;
+      if (!emit_statement_coverage_ || !stmt) return;
+      for (idx = 0; (ordinal = ivl_stmt_coverage_ordinal(stmt, idx)) != 0; ++idx)
+	    fprintf(vvp_out, "    .stmt_cov_%s %u;\n", record, ordinal);
+}
+
 int show_statement(ivl_statement_t net, ivl_scope_t sscope)
 {
       uint64_t saved_stmt_id = current_vpi_stmt_id_;
@@ -10244,6 +10329,8 @@ static int show_statement_body_(ivl_statement_t net, ivl_scope_t sscope)
                   return 1;
             }
       }
+
+      emit_stmt_coverage_records_(net, "at");
 
 	/* Loop headers place their callback at the control-flow target so a
 	   re-entry reaches the callback before the next condition/body. */
@@ -10510,6 +10597,8 @@ int draw_process(ivl_process_t net, void*x)
       local_count = 0;
       fprintf(vvp_out, "    .scope S_%p;\n", scope);
 
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
+
 	/* Keep statement handles and their execution points as side metadata.
 	   The .stmt_at directives below do not add instructions to the thread. */
 	  reset_vpi_stmt_ids_();
@@ -10597,6 +10686,7 @@ int draw_process(ivl_process_t net, void*x)
 	/* Draw the contents of the thread. */
       rc += show_statement(stmt, scope);
       contassign_top_wait_ = 0;
+      emit_statement_coverage_ = 0;
       if (pure_comb_flag)
 	    pure_comb_top_wait_ = 0;
 
@@ -11049,6 +11139,7 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
       uint64_t node_parent = parent;
       unsigned idx, count = 0;
       unsigned wrappers = 0;
+      emit_stmt_coverage_records_(stmt, "point");
       ivl_expr_t source_wait_condition;
       ivl_statement_t source_wait_body;
       uint64_t source_wait_body_id;
@@ -11063,6 +11154,11 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 	    }
 	    return 0;
       }
+      /* A coverage point can retain an otherwise elided singleton block.
+	 Keep that block transparent to VPI statement traversal. */
+      if (ivl_stmt_coverage_ordinal(stmt, 0) && ivl_statement_type(stmt) == IVL_ST_BLOCK
+	  && !ivl_stmt_block_scope(stmt) && ivl_stmt_block_count(stmt) == 1)
+	    return emit_vpi_stmt_tree_(ivl_stmt_block_stmt(stmt, 0), parent, owner, scope);
       if (ivl_statement_type(stmt) == IVL_ST_BLOCK) {
 	    ivl_statement_t source = ivl_stmt_block_vpi_source(stmt);
 	    if (source) {
@@ -11100,6 +11196,22 @@ static uint64_t emit_vpi_stmt_tree_(ivl_statement_t stmt, uint64_t parent,
 		    id, pass, fail, ivl_stmt_lineno(stmt));
 	    emit_vpi_stmt_name_(ivl_stmt_file(stmt));
 	    fputs(";\n", vvp_out);
+	    if (ivl_stmt_expect_spec_expr(stmt)
+		&& ivl_stmt_expect_spec_clock_count(stmt)) {
+	      if (scope != owner)
+		fprintf(vvp_out, "    .scope S_%p;\n", scope);
+	      char*clock = draw_vpi_expect_clock(stmt);
+	      char*prop = draw_vpi_expect_property_expr(
+		    ivl_stmt_expect_spec_expr(stmt));
+	      if (scope != owner)
+		fprintf(vvp_out, "    .scope S_%p;\n", owner);
+	      if (clock && prop) {
+		fprintf(vvp_out, "    .stmt_expect_spec %" PRIu64 ", %s, %s;\n",
+			id, clock, prop);
+	      }
+	      free(clock);
+	      free(prop);
+	    }
 	    return outer_id ? outer_id : id;
       }
 	/* A rewritten source assignment is one node carrying the original
@@ -11336,6 +11448,9 @@ int draw_task_definition(ivl_scope_t scope)
       if (def == 0)
 	    return 0;
 
+      int saved_statement_coverage = emit_statement_coverage_;
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
+
 	/* Preserve task/function source statements for the VPI statement
 	 * relation. The root uses parent id zero; child records follow it in
 	 * preorder so the runtime can build stable parent/child handles. */
@@ -11351,6 +11466,7 @@ int draw_task_definition(ivl_scope_t scope)
 
       fprintf(vvp_out, "    %%end;\n");
 
+      emit_statement_coverage_ = saved_statement_coverage;
       thread_count += 1;
       free(label);
       return rc;
@@ -11901,6 +12017,9 @@ int draw_func_definition(ivl_scope_t scope)
       if (def == 0)
 	    return 0;
 
+      int saved_statement_coverage = emit_statement_coverage_;
+      emit_statement_coverage_ = scope_emits_statement_coverage_(scope);
+
 	/* Functions use the same source statement relation as tasks. */
       emit_vpi_task_stmt_tree_(def, scope);
       label = strdup(vvp_mangle_id(ivl_scope_name(scope)));
@@ -11918,6 +12037,7 @@ int draw_func_definition(ivl_scope_t scope)
 
       fprintf(vvp_out, "    %%end;\n");
 
+      emit_statement_coverage_ = saved_statement_coverage;
       thread_count += 1;
       free(label);
       return rc;

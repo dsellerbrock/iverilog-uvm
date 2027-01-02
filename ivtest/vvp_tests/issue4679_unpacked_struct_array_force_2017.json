@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4679_unpacked_struct_array_force.sv",
+    "iverilog-args" : [ "-g2017", "-s", "issue4679_unpacked_struct_array_force" ],
+    "gold"          : "issue4679_unpacked_struct_array_force"
+}

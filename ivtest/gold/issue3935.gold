@@ -1,0 +1,2 @@
+PASSED
+./ivltests/issue3935_2017.v:141: $finish called at 7 (1s)

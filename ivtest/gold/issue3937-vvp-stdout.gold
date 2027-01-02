@@ -1,0 +1,5 @@
+WARNING: ivltests/issue3937_2017.v:54: $coverage_control received an invalid argument and returns SV_COV_ERROR.
+WARNING: ivltests/issue3937_2017.v:57: $coverage_get_max received an invalid argument and returns SV_COV_ERROR.
+WARNING: ivltests/issue3937_2017.v:60: $coverage_control received an invalid argument and returns SV_COV_ERROR.
+PASSED
+ivltests/issue3937_2017.v:73: $finish called at 1 (1s)

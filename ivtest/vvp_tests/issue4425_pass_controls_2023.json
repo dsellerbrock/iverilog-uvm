@@ -1,0 +1,39 @@
+{
+  "type": "normal",
+  "source": "issue4425_pass_controls.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-s",
+    "issue4425_pass_controls"
+  ],
+  "vpi-modules": [
+    "issue4425_pass_controls_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue4425_pass_controls.c"
+  ],
+  "output-contains": [
+    "CTL line=12 op=633 rc=1",
+    "CTL line=15 op=633 rc=1",
+    "CTL line=15 op=638 rc=1",
+    "CTL line=17 op=633 rc=1",
+    "CTL line=20 op=633 rc=1",
+    "CTL line=20 op=638 rc=1",
+    "CTL line=22 op=633 rc=1",
+    "CTL line=22 op=638 rc=1",
+    "CTL line=25 op=633 rc=1",
+    "CTL line=28 op=633 rc=1",
+    "CTL line=28 op=638 rc=1",
+    "DA_ON_RAN",
+    "DA_Q_RAN",
+    "COUNTS ia_off=0 ia_on=1 ic_off=0 ic_on=1",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "DA_OFF_RAN",
+    "FAIL",
+    "FAILED",
+    "missing=1"
+  ]
+}

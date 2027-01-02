@@ -555,6 +555,15 @@ ivl_signal_t dll_target::find_signal(const NetNet*net)
 {
       assert(net);
       ivl_signal_t signal = net->target_signal();
+      if (!signal) {
+	    /* Event observer expressions can be exported before the ordinary
+	     * signal pass reaches their declaring scope. A shared nexus may
+	     * already be locked to another NetNet, so materialize this exact
+	     * signal here instead of relying on the nexus link list. */
+	    scope(net->scope());
+	    this->signal(net);
+	    signal = net->target_signal();
+      }
       assert(signal);
       return signal;
 }
@@ -1298,6 +1307,20 @@ bool dll_target::order_processes(vector<target_process_ref_t>&processes)
 void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 {
       const NetScope*net = scope->net_;
+      if (net && net->fsm_states) {
+	    auto*states = new vector<ivl_fsm_state_s>;
+	    for (const auto&fsm : *net->fsm_states) {
+		  string encodings;
+		  for (const string&state : fsm.states) {
+			if (!encodings.empty())
+			      encodings += ' ';
+			encodings += state;
+		  }
+		  states->push_back({find_signal(fsm.signal->sig()),
+		                     std::move(encodings), fsm.has_initializer});
+	    }
+	    scope->ensure_aux_()->fsm_states = states;
+      }
       if (ivl_scope_t decl = ivl_scope_class_chain(scope)) {
 	    const auto&args = decl->net_->class_def()->vpi_chain_args();
 	    auto*list = new vector<ivl_expr_t>;
@@ -1590,6 +1613,25 @@ void dll_target::make_scope_contassigns_(ivl_scope_t scope)
 		  }
 		  scope->ensure_aux_()->clocking_event_terms = all;
 	    }
+	    std::vector<std::vector<ivl_expr_t> >*io_exprs = nullptr;
+	    for (unsigned cb_idx = 0 ; cb_idx < cb_count ; cb_idx += 1) {
+		  unsigned io_count = net->clocking_decl_io_count(cb_idx);
+		  for (unsigned io_idx = 0 ; io_idx < io_count ; io_idx += 1) {
+			NetExpr*tmp = net->clocking_decl_io_expr_node(cb_idx, io_idx);
+			if (!tmp) continue;
+			if (!io_exprs) {
+			      io_exprs = new std::vector<std::vector<ivl_expr_t> >(cb_count);
+			}
+			if ((*io_exprs)[cb_idx].size() < io_count)
+			      (*io_exprs)[cb_idx].resize(io_count, (ivl_expr_t)0);
+			assert(expr_ == 0);
+			tmp->expr_scan(this);
+			(*io_exprs)[cb_idx][io_idx] = expr_;
+			expr_ = 0;
+		  }
+	    }
+	    if (io_exprs)
+		  scope->ensure_aux_()->clocking_io_exprs = io_exprs;
       }
 	/* Event-expression defaults of property and sequence formals
 	   (IEEE 1800-2017 16.8/37.49/37.51, 2023 16.8/37.51/37.53). */

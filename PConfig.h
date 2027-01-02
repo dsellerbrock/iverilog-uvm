@@ -120,7 +120,14 @@ extern int config_select_roots(std::list<perm_string>&roots);
 extern void config_root_scope(Design*des, NetScope*scope, const Module*mod,
 			      std::map<perm_string,PExpr*>&replace);
 extern bool config_bind(Design*des, const PGModule*inst, const NetScope*sc,
-			perm_string type, Module*&mod, PUdp*&udp);
+			 perm_string type, Module*&mod, PUdp*&udp);
+  /* Resolve a bind instantiation's cell through the configuration of the
+     directive's declaration scope occurrence OWNER. */
+extern bool config_bind_from_directive(Design*des, const PGModule*inst,
+				      const NetScope*owner, const NetScope*sc,
+				      perm_string type, Module*&mod, PUdp*&udp);
+  /* True when any configuration has been selected for the design. */
+extern bool config_active();
   /* Says where a config looked for the cell of an instance left unbound. */
 extern void config_explain_unbound(const PGModule*inst, const NetScope*sc);
 extern void config_instance_scope(Design*des, const PGModule*inst,
@@ -135,6 +142,10 @@ extern Module* config_resolve_interface_cell(const NetScope*scope, perm_string n
 					     bool*handled = nullptr);
   /* 23.11/33.4.1: resolve a bind target name through the selected config. */
 extern bool config_resolve_bind_target(perm_string type, Module*&mod);
+  /* Resolve a bind target through the configuration mapping of the
+     directive occurrence OWNER. */
+extern bool config_resolve_bind_target(const NetScope*owner,
+				       perm_string type, Module*&mod);
   /* 33.4.3: a config override takes precedence over a defparam. */
 extern bool config_param_locked(const NetScope*scope, perm_string name);
   /* 33.4.3: restrictions on the expressions in config parameter overrides. */

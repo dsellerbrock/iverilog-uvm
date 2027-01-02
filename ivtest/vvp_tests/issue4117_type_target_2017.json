@@ -1,0 +1,10 @@
+{
+  "type": "normal",
+  "source": "issue4117_type_target.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-s",
+    "type_top"
+  ],
+  "gold": "issue4117_type_target"
+}

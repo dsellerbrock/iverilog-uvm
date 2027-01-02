@@ -1,0 +1,6 @@
+{
+    "type"          : "CE",
+    "source"        : "issue4675_uninitialized_sequence_local.sv",
+    "iverilog-args" : [ "-g2017", "-s", "issue4675_uninitialized_sequence_local" ],
+    "gold"          : "issue4675_uninitialized_sequence_local"
+}

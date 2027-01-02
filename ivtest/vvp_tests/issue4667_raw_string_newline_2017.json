@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue4667_raw_string_newline_2017.v",
+  "iverilog-args": ["-g2017", "-Iivltests"],
+  "gold": "issue4667_raw_string_newline"
+}

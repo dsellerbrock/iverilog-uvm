@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4677_class_property_cassign.sv",
+    "iverilog-args" : [ "-g2023", "-s", "issue4677_class_property_cassign" ],
+    "gold"          : "issue4677_class_property_cassign"
+}

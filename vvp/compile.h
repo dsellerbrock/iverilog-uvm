@@ -83,6 +83,8 @@ extern void compile_vpi_source_location(char*label, uint64_t file_idx,
                                         uint64_t lineno);
 extern void compile_vpi_charge_strength(char*label, uint64_t strength);
 extern void compile_vpi_net_type(char*label, uint64_t net_type);
+extern void compile_unpacked_struct_net(char*label, char*name, uint64_t count);
+extern void compile_unpacked_struct_net_member(char*label, uint64_t idx, char*name, char*child_label);
 extern void compile_vpi_interconnect(char*label, uint64_t packed_rank);
 extern bool compile_lookup_code_scope(const char*label, vvp_code_t*code,
                                       __vpiScope**scope, bool exact = false);
@@ -437,6 +439,9 @@ extern void compile_clocking_property_formal_event(char*label,
 extern void compile_clocking_prop_inst(char*label, char*decl_label);
 extern void compile_clocking_seq_inst(char*label, char*decl_label);
 extern void compile_clocking_io_decl(int direction, char*name, char*target);
+extern void compile_clocking_io_decl_label(char*block_label, int direction,
+					   char*name, char*target,
+					   char*expr_label);
 extern void compile_typedef(char*name, long type, char*defname, char*modport);
 
 extern void compile_vpi_symbol(const char*label, vpiHandle obj);
@@ -563,6 +568,7 @@ extern void compile_vpi_port_conn(long index, long flags, unsigned argc,
 				  vpiHandle*argv);
 extern void compile_vpi_defparam(char*param, long file_idx, long lineno,
 				 unsigned argc, vpiHandle*argv);
+extern void compile_fsm_state(char*signal, uint64_t has_initializer, char*encodings);
 extern void compile_vpi_contassign(char*label, long flags, long str0,
 				   long str1, long file_idx, long lineno,
 				   char*driver, unsigned argc, vpiHandle*argv);
@@ -823,6 +829,8 @@ extern void compile_stmt_at(uint64_t id);
 extern void compile_stmt_call(uint64_t id);
 extern void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
 				uint64_t line, char*file);
+extern void compile_stmt_expect_spec(uint64_t id, char*clock_label,
+				     char*expr_label);
 extern void compile_vpi_stmt_body(uint64_t owner, uint64_t body);
 extern void compile_vpi_stmt_for_scope(char*scope_label, uint64_t body_id);
 extern void compile_vpi_3041_condition(uint64_t id, char*symbol, vpiHandle expr);
@@ -880,7 +888,8 @@ extern void compile_var_darray(char*label, char*name, unsigned size,
 extern void compile_var_cobject(char*label, char*name, char*type,
 				int lifetime_flag,
 				bool virtual_interface = false,
-				bool virtual_interface_modport = false);
+				bool virtual_interface_modport = false,
+				bool local_flag = false);
 extern void compile_var_queue(char*label, char*name, unsigned size,
 			      char*type, int lifetime_flag,
 			      bool element_signed = false,
@@ -1036,7 +1045,7 @@ extern void compile_class_covgrp_item_option_values(uint64_t item_idx,
 extern void compile_class_covgrp_item_guard(uint64_t item_idx,
 					    uint64_t has_guard);
 extern void compile_class_covgrp_parent(uint64_t prop);
-extern void compile_class_covgrp_event(uint64_t prop);
+extern void compile_class_covgrp_event(uint64_t prop, uint64_t edge = 0);
 extern void compile_class_covgrp_src(uint64_t srcprop, uint64_t guardsrc);
 extern void compile_class_covgrp_sample_ir(uint64_t cp, char*ir);
 extern void compile_class_done(void);

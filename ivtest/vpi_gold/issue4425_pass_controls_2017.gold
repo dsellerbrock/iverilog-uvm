@@ -1,0 +1,18 @@
+Compiling vpi/issue4425_pass_controls.c...
+Making issue4425_pass_controls_2017.vpi from  issue4425_pass_controls.o...
+CTL line=12 op=633 rc=1
+CTL line=15 op=633 rc=1
+CTL line=15 op=638 rc=1
+CTL line=17 op=633 rc=1
+CTL line=20 op=633 rc=1
+CTL line=20 op=638 rc=1
+CTL line=22 op=633 rc=1
+CTL line=22 op=638 rc=1
+CTL line=25 op=633 rc=1
+CTL line=28 op=633 rc=1
+CTL line=28 op=638 rc=1
+DA_ON_RAN
+DA_Q_RAN
+COUNTS ia_off=0 ia_on=1 ic_off=0 ic_on=1
+PASSED
+./ivltests/issue4425_pass_controls.sv:36: $finish called at 2 (1s)

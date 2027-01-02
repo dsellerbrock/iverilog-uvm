@@ -20,6 +20,7 @@
 
 # include "config.h"
 bool pform_procedural_expr_context = false;
+bool pform_procedural_cassign_lval = false;
 bool pform_checker_assign_rval_context = false;
 bool pform_default_argument_context = false;
 bool pform_default_argument_requires_procedural_context = false;
@@ -404,6 +405,18 @@ string randomize_arg_selector(const std::vector<named_pexpr_t>&parms,
 			if (des) des->errors += 1;
 			return "*";
 		  }
+	    }
+	    if (type && generation_flag < GN_VER2023) {
+		const netdarray_t*darray = dynamic_cast<const netdarray_t*>(type);
+		ivl_type_t leaf = darray ? darray->element_type() : 0;
+		if (leaf == &netreal_t::type_real
+		    || leaf == &netreal_t::type_shortreal) {
+		  cerr << loc->get_fileline() << ": error: IEEE 1800-2017 18.4 "
+		       << "does not permit randomizing a real dynamic array or queue."
+		       << endl;
+		  if (des) des->errors += 1;
+		  return "*";
+		}
 	    }
 	    if (!sel.empty()) sel += ",";
 	    sel += to_string(pid);

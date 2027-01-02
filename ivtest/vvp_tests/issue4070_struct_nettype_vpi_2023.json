@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4070_struct_nettype_vpi.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "top"
+  ],
+  "vpi-modules": [
+    "issue4070_struct_nettype_vpi_2023"
+  ],
+  "vpi-sources": [
+    "vpi/issue4070_struct_nettype_vpi.c"
+  ],
+  "gold": "issue4070_struct_nettype_vpi"
+}

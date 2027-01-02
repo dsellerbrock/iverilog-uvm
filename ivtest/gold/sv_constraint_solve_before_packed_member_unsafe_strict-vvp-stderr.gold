@@ -1,1 +1,1 @@
-ERROR: constraint state read: malformed class constraint function capture.
+ERROR: constraint state read: the constraint item at ivltests/sv_constraint_solve_before_packed_member_unsafe_strict.v:10 is not supported by the constraint solver; randomize() fails rather than ignore it.

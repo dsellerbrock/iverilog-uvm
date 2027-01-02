@@ -45,7 +45,7 @@ extern bool vvp_object_value_equal(const vvp_object_t&left,
                                    const vvp_object_t&right);
 extern void vvp_covgrp_finalize_parent_bins(vvp_cobject*cobj);
 extern void vvp_covgrp_parent_property_changed(vvp_cobject*parent,
-					       unsigned property);
+					       unsigned property, int edge_mask);
 
 static uint64_t next_class_object_id_()
 {
@@ -73,6 +73,52 @@ vvp_cobject::vvp_cobject(const class_type*defn)
 	// instances' effective option.at_least values.
 	if (defn->is_covergroup())
 	    defn->covgrp_live_add(this);
+}
+
+void vvp_cobject::attach_toggle_point(vvp_toggle_point*point)
+{
+      if (!point) return;
+      for (vvp_toggle_point*cur : toggle_points_)
+	    if (cur == point) return;
+      toggle_points_.push_back(point);
+      sample_toggle_();
+}
+
+void vvp_cobject::detach_toggle_point(vvp_toggle_point*point)
+{
+      for (size_t idx = 0; idx < toggle_points_.size(); idx += 1) {
+	    if (toggle_points_[idx] != point) continue;
+	    toggle_points_.erase(toggle_points_.begin() + idx);
+	    return;
+      }
+}
+
+void vvp_cobject::sample_toggle_() const
+{
+      if (toggle_points_.empty() || !defn_ || !defn_->is_struct_type())
+	    return;
+      if (defn_->is_union_type()) {
+	    if (!union_vec4_) return;
+	    for (vvp_toggle_point*point : toggle_points_)
+		  if (point->collecting)
+			point->sample_word(0, *union_vec4_);
+	    return;
+      }
+      unsigned offset = 0;
+      for (size_t pid = 0; pid < defn_->property_count(); pid += 1) {
+	    unsigned width;
+	    uint64_t count;
+	    if (!defn_->toggle_coverage_property(pid, width, count))
+		  continue;
+	    for (uint64_t idx = 0; idx < count; idx += 1) {
+		  vvp_vector4_t value;
+		  defn_->get_vec4(properties_, pid, value, idx);
+		  for (vvp_toggle_point*point : toggle_points_)
+			if (point->collecting)
+			      point->sample_word(offset, value);
+		  offset += width;
+	    }
+      }
 }
 
 /*
@@ -1123,20 +1169,22 @@ vvp_net_t* vvp_cobject::get_inst_event(uint32_t slot)
 
 int vvp_cobject::force_bypass = 0;
 
-void vvp_cobject::freeze_prop(size_t pid, bool frozen)
+void vvp_cobject::freeze_prop(size_t pid, size_t idx, bool frozen)
 {
+      std::pair<size_t,size_t> key = std::make_pair(pid, idx);
       if (frozen) {
-	    if (!frozen_props_) frozen_props_ = new std::set<size_t>;
-	    frozen_props_->insert(pid);
+	    if (!frozen_props_)
+		  frozen_props_ = new std::set<std::pair<size_t,size_t> >;
+	    frozen_props_->insert(key);
       } else if (frozen_props_) {
-	    frozen_props_->erase(pid);
+	    frozen_props_->erase(key);
 	    if (frozen_props_->empty()) { delete frozen_props_; frozen_props_ = nullptr; }
       }
 }
 
 void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 {
-      if (prop_store_blocked_(pid))
+      if (prop_store_blocked_(pid, idx))
 	    return;
       if (!union_member_access_ok_(pid))
 	    return;
@@ -1159,6 +1207,7 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
 		  shared.set_vec(0, member.subvalue(0, copy_width));
 	    *union_vec4_ = shared;
 	    union_active_member_ = (int)pid;
+	    sample_toggle_();
 	    if (old_active != union_active_member_
 	        || !old_shared.eeq(*union_vec4_))
 	          touch();
@@ -1180,10 +1229,12 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
       if (defn_->is_union_type() && old_active != union_active_member_) {
             /* Changing the active union member is itself observable even
                when this member's retained backing value is unchanged. */
+            sample_toggle_();
             touch();
             return;
       }
       if (!old.eeq(stored)) {
+            sample_toggle_();
             unsigned width = old.size() > stored.size()
                            ? old.size() : stored.size();
             for (unsigned bit = 0 ; bit < width ; bit += 1) {
@@ -1194,7 +1245,18 @@ void vvp_cobject::set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx)
                   if (old_bit != new_bit)
                         touch((unsigned)pid, (unsigned)idx, bit);
             }
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    int edge_mask = 0;
+	    if (old.size() && stored.size()) {
+		  vvp_bit4_t old_bit = old.value(0);
+		  vvp_bit4_t new_bit = stored.value(0);
+		  if ((old_bit == BIT4_0 && new_bit != BIT4_0)
+		      || (new_bit == BIT4_1 && old_bit != BIT4_1))
+			edge_mask |= 1;
+		  if ((old_bit == BIT4_1 && new_bit != BIT4_1)
+		      || (new_bit == BIT4_0 && old_bit != BIT4_0))
+			edge_mask |= 2;
+	    }
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, edge_mask);
       }
 }
 
@@ -1266,7 +1328,7 @@ bool vvp_cobject::get_ref_binding(size_t pid, vvp_object_t&binding) const
 
 void vvp_cobject::set_real(size_t pid, double val, size_t idx)
 {
-      if (prop_store_blocked_(pid))
+      if (prop_store_blocked_(pid, idx))
 	    return;
       if (!union_member_access_ok_(pid))
 	    return;
@@ -1289,7 +1351,7 @@ void vvp_cobject::set_real(size_t pid, double val, size_t idx)
       }
       if (changed) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 
@@ -1316,7 +1378,7 @@ void vvp_cobject::set_string(size_t pid, const string&val, size_t idx)
       }
       if (old != stored) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 
@@ -1390,7 +1452,7 @@ void vvp_cobject::set_object(size_t pid, const vvp_object_t&val, size_t idx)
       if (old != stored
 	  || (!replaces_container && !vvp_object_value_equal(old_copy, stored))) {
 	    touch((unsigned)pid, (unsigned)idx);
-	    vvp_covgrp_parent_property_changed(this, (unsigned)pid);
+	    vvp_covgrp_parent_property_changed(this, (unsigned)pid, 0);
       }
 }
 
@@ -1489,6 +1551,7 @@ void vvp_cobject::shallow_copy(const vvp_object*obj)
       union_active_member_ = that->union_active_member_;
       if (union_vec4_ && that->union_vec4_)
 	    *union_vec4_ = *that->union_vec4_;
+      sample_toggle_();
       touch();
 
 }

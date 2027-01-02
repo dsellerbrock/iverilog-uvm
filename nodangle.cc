@@ -227,9 +227,9 @@ void nodangle_f::signal(Design*, NetNet*sig)
 	   their actual net storage is in the separately elaborated members. */
       bool struct_anchor = sig->resolve_builtin_net_struct_member(0) != 0;
 
-	/* Preserve declared nets and variables for VPI, except the aggregate
-	   anchor which is not itself an emit-ready net. */
-      if (!sig->local_flag() && !struct_anchor)
+	/* Preserve declared nets and variables for VPI, including built-in
+	   unpacked-struct aggregate anchors, whose members are the storage. */
+      if (struct_anchor || !sig->local_flag())
 	    return;
 
 	/* Cannot delete the ports of tasks, functions or modules. There

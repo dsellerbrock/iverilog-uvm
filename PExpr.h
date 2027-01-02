@@ -342,6 +342,9 @@ class PExpr : public LineInfo {
 // statement. IEEE 1800-2017/2023 13.4 restricts function calls with output,
 // inout, or non-const ref arguments to this context.
 extern bool pform_procedural_expr_context;
+// True while elaborating the l-value of a procedural continuous
+// assignment, deassign, force, or release statement.
+extern bool pform_procedural_cassign_lval;
 extern bool pform_sva_action_block_active;
 extern bool pform_default_argument_context;
 extern bool pform_default_argument_requires_procedural_context;
@@ -355,6 +358,17 @@ class PExprProceduralContextGuard {
       { pform_procedural_expr_context = enable; }
       ~PExprProceduralContextGuard()
       { pform_procedural_expr_context = old_; }
+    private:
+      bool old_;
+};
+
+class PExprProcCassignLvalGuard {
+    public:
+      PExprProcCassignLvalGuard()
+      : old_(pform_procedural_cassign_lval)
+      { pform_procedural_cassign_lval = true; }
+      ~PExprProcCassignLvalGuard()
+      { pform_procedural_cassign_lval = old_; }
     private:
       bool old_;
 };
@@ -724,7 +738,8 @@ class PESvaActual final : public PExpr {
       enum syntax_t { SEQUENCE, PROPERTY };
 
       PESvaActual(syntax_t syntax, sva_property_t*payload, LexicalScope*scope);
-      PESvaActual(const PESvaActual&source, sva_property_t*payload);
+      PESvaActual(const PESvaActual&source, sva_property_t*payload,
+		  bool needs_formal_subst);
       ~PESvaActual() override;
 
       syntax_t syntax() const { return syntax_; }
@@ -738,6 +753,7 @@ class PESvaActual final : public PExpr {
 	{ return local_names_; }
       void set_local_names(std::vector<perm_string> names)
 	{ uses_local_ = !names.empty(); local_names_.swap(names); }
+      bool needs_formal_subst() const { return needs_formal_subst_; }
       std::vector<struct sva_seq_step_t>* take_sequence();
       sva_property_t* take_property();
 
@@ -761,6 +777,7 @@ class PESvaActual final : public PExpr {
 	   list lets the clone tell it apart from an unhoistable caller
 	   local. */
       std::vector<perm_string> local_names_;
+      bool needs_formal_subst_ = false;
       mutable bool diagnosed_ = false;
 };
 
@@ -1091,9 +1108,11 @@ class PEIdent : public PExpr {
 						   pform_name_t,
 						   const std::list<index_component_t>&base_index,
 						   bool need_const_idx,
+						   bool is_cassign,
 						   bool is_init,
 						   bool read_only_ref,
-						   bool task_ref) const;
+						   bool task_ref,
+						   bool*runtime_indexed_slice = nullptr) const;
       bool elaborate_lval_net_packed_member_(Design*, NetScope*,
 					     NetAssign_*,
 					     pform_name_t member_path, bool is_force) const;
@@ -1855,6 +1874,9 @@ class PECallFunction : public PExpr {
 
       const pform_scoped_name_t& path() const { return path_; }
       const std::vector<named_pexpr_t>& get_parms() const { return parms_; }
+      // The parser and SVA cloner transfer their fresh temporal arguments.
+      // Other arguments in a call can be borrowed.
+      void own_sva_actuals();
       PExpr* receiver_expr() const { return receiver_; }
       virtual void dump(std::ostream &) const override;
 
@@ -1921,6 +1943,7 @@ class PECallFunction : public PExpr {
       bool sampled_global_clock_ = false;
       pform_scoped_name_t path_;
       std::vector<named_pexpr_t> parms_;
+      std::unique_ptr<std::vector<std::unique_ptr<PESvaActual>>> sva_actuals_;
       std::vector<PExpr*> with_constraints_;
       bool randomize_with_identifier_list_present_ = false;
       std::vector<perm_string> randomize_with_identifiers_;

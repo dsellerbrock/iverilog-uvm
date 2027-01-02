@@ -1,0 +1,2 @@
+ivltests/issue4116_kind_fail.sv:11: error: module 'helper' cannot be bound into interface 'leaf'; an interface target requires an interface or checker instantiation.
+1 error(s) during elaboration.

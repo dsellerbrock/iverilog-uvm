@@ -878,7 +878,7 @@ static int lazy_decompile_(ivl_expr_t expr, struct lazy_text_*t,
 	  case IVL_EX_SFUNC: {
 	    unsigned idx, first = 0;
 	    int ok = 1, method = 0;
-	    if (mode == LAZY_STATEMENT || mode == LAZY_OPERAND) return 0;
+	    if (mode == LAZY_STATEMENT) return 0;
 	    const char*name = ivl_expr_type(expr) == IVL_EX_UFUNC
 		  ? ivl_scope_basename(ivl_expr_def(expr))
 		  : ivl_expr_name(expr);
@@ -947,12 +947,19 @@ static unsigned lazy_expr_count_ = 0;
    label, or a leaf's ordinary VPI argument. Returns nil when EXPR has a
    shape the records cannot describe; the caller then evaluates eagerly. */
 struct vpi_force_func_label_s {
-      ivl_expr_t expr;
+      uint64_t id;
       struct vpi_force_func_label_s*next;
 };
 
 static struct vpi_force_func_label_s*vpi_force_func_labels_ = 0;
-static int vpi_force_rhs_ref_mode_ = 0;
+
+/* Compiler-internal system functions are lowered by the ordinary evaluator
+   and are not registered VPI calls with a call descriptor to share. */
+static int lazy_share_sfunc_(ivl_expr_t expr)
+{
+      const char*name = ivl_expr_name(expr);
+      return name && strncmp(name, "$ivl_", 5) != 0;
+}
 
 static char* vpi_sfunc_label_(ivl_expr_t expr, char*buf, size_t len)
 {
@@ -966,7 +973,7 @@ static int vpi_force_func_label_exists_(ivl_expr_t expr)
       struct vpi_force_func_label_s*cur;
       uint64_t id = (uint64_t)ivl_expr_sfunc_source_id(expr);
       for (cur = vpi_force_func_labels_; cur; cur = cur->next)
-            if ((uint64_t)ivl_expr_sfunc_source_id(cur->expr) == id)
+            if (cur->id == id)
                   return 1;
       return 0;
 }
@@ -974,7 +981,7 @@ static int vpi_force_func_label_exists_(ivl_expr_t expr)
 static void vpi_force_func_label_note_(ivl_expr_t expr)
 {
       struct vpi_force_func_label_s*node = malloc(sizeof *node);
-      node->expr = expr;
+      node->id = (uint64_t)ivl_expr_sfunc_source_id(expr);
       node->next = vpi_force_func_labels_;
       vpi_force_func_labels_ = node;
 }
@@ -1090,15 +1097,22 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
       int type = LAZY_vpiOperation, op_type = 0;
       char buffer[64];
 
-	/* A force RHS system function reuses the call site emitted for the
-	 * statement's ordinary evaluation. Its metadata node is the real call
-	 * handle, resolved by the published label. */
-      if (mode == LAZY_FORCE_RHS && node_type == IVL_EX_SFUNC
-	  && kind && vpi_force_func_label_exists_(node)) {
-	    free(text.buf);
-	    free(ops);
-	    vpi_sfunc_label_(node, buffer, sizeof buffer);
-	    return strdup(buffer);
+	/* A system function in a force RHS or assignment operand reuses one
+	 * call site per elaborated source occurrence. Its metadata node is the
+	 * real call handle, resolved by the published label. */
+      if ((mode == LAZY_FORCE_RHS || mode == LAZY_OPERAND)
+	  && node_type == IVL_EX_SFUNC && kind && lazy_share_sfunc_(node)) {
+	    if (mode == LAZY_OPERAND && !vpi_force_func_label_exists_(node)) {
+		  if (kind == 'r') draw_vpi_rfunc_call(node);
+		  else if (kind == 'S') draw_vpi_sfunc_call(node);
+		  else draw_vpi_func_call(node);
+	    }
+	    if (vpi_force_func_label_exists_(node)) {
+		  free(text.buf);
+		  free(ops);
+		  vpi_sfunc_label_(node, buffer, sizeof buffer);
+		  return strdup(buffer);
+	    }
       }
 
       int described = kind && lazy_decompile_(expr, &text, mode);
@@ -1392,14 +1406,11 @@ static char* draw_lazy_expr_mode_(ivl_expr_t expr, enum lazy_expr_mode_ mode)
 		  break;
 	    }
 
-      int saved_ref_mode = vpi_force_rhs_ref_mode_;
-      if (mode == LAZY_FORCE_RHS) vpi_force_rhs_ref_mode_ = 1;
       ivl_expr_t thunk_expr = is_inferred_expr_(expr) ? 0 : expr;
       char*result = draw_lazy_expr_record_(expr, thunk_expr, type, op_type,
                                             record_width, kind,
                                             text.buf, described ? text.len : 0,
                                             nops, ops, 0);
-      vpi_force_rhs_ref_mode_ = saved_ref_mode;
       for (idx = 0; idx < nops; idx += 1) free(ops[idx]);
       free(ops);
       free(text.buf);
@@ -1428,6 +1439,59 @@ static char* draw_formal_expr_(ivl_expr_t expr)
 char* draw_vpi_lazy_expr(ivl_expr_t expr)
 {
       return draw_lazy_expr_(expr);
+}
+
+static int expect_label_safe_(const char*s)
+{
+      if (!s || !*s) return 0;
+      unsigned char c = (unsigned char)s[0];
+      return c == '$' || c == '_' || c == '.' || c == '\\'
+	    || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* #3902: the property-expression relation takes one handle label.  A
+   literal has no label of its own, so wrap it in a vpiConstant record. */
+char* draw_vpi_expect_property_expr(ivl_expr_t expr)
+{
+      char*label = draw_vpi_lazy_expr(expr);
+      if (expect_label_safe_(label)) return label;
+      struct lazy_text_ text = {0, 0, 0};
+      if (!lazy_decompile_(expr, &text, LAZY_ARGUMENT)) {
+	    free(text.buf);
+	    text.buf = label ? strdup(label) : strdup("");
+	    text.len = strlen(text.buf);
+      }
+      char kind = lazy_value_kind_(expr);
+      if (!kind) kind = 'u';
+      char*result = draw_lazy_expr_record_(expr, expr, 7, 0,
+					    ivl_expr_width(expr), kind,
+					    text.buf, text.len, 0, 0, 0);
+      free(text.buf);
+      free(label);
+      return result;
+}
+
+/* A clocking declaration mapping may be a direct signal reference or an
+   expression handle. Literals have no label of their own, so give them a
+   vpiConstant record; callers always receive a handle label. */
+char* draw_vpi_clocking_io_expr(ivl_expr_t expr)
+{
+      char*label = draw_lazy_expr_mode_(expr, LAZY_DECLARATION);
+      if (expect_label_safe_(label)) return label;
+      struct lazy_text_ text = {0, 0, 0};
+      if (!lazy_decompile_(expr, &text, LAZY_DECLARATION)) {
+	    free(text.buf);
+	    text.buf = label ? strdup(label) : strdup("");
+	    text.len = strlen(text.buf);
+      }
+      char kind = lazy_value_kind_(expr);
+      if (!kind) kind = 'u';
+      char*result = draw_lazy_expr_record_(expr, expr, 7, 0,
+					    ivl_expr_width(expr), kind,
+					    text.buf, text.len, 0, 0, 0);
+      free(text.buf);
+      free(label);
+      return result;
 }
 
 /* The decompiled source text of an event operand, for the synthetic
@@ -1617,6 +1681,142 @@ char* draw_vpi_clocking_event(ivl_scope_t scope, unsigned cb_idx)
 		  term = wrapped;
 		  term_text = wrapped_text;
 		  eval = gev;
+		  iff_terms[idx] = 1;
+	    }
+	    terms[idx] = term;
+	    texts[idx] = term_text;
+	    evals[idx] = eval;
+      }
+      if (count == 1) {
+	    result = terms[0];
+	    terms[0] = 0;
+      } else {
+	    ivl_expr_t eval = 0;
+	    for (idx = 0 ; idx < count ; idx += 1)
+		  if (evals[idx]) {
+			eval = evals[idx];
+			break;
+		  }
+	    char*ortext = event_join_text_("or", count, texts, iff_terms);
+	    result = draw_event_op_(eval, eval, vpiEventOrOp,
+				    ortext, count, terms);
+	    free(ortext);
+	    if (result) {
+		  for (idx = 0 ; idx < count ; idx += 1) {
+			free(terms[idx]);
+			terms[idx] = 0;
+		  }
+	    }
+      }
+cleanup:
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    free(terms[idx]);
+	    free(texts[idx]);
+      }
+      free(terms);
+      free(texts);
+      free(iff_terms);
+      free(evals);
+      return result;
+}
+
+/* #3902: emit the VPI clocking-event graph of a plain clocked Boolean
+   expect property. Terms keep their source order and polarity; an iff
+   guard wraps its own term; alternatives are an event-or. */
+char* draw_vpi_expect_clock(ivl_statement_t stmt)
+{
+      unsigned count = ivl_stmt_expect_spec_clock_count(stmt);
+      if (count == 0) return 0;
+      char**terms = calloc(count, sizeof *terms);
+      char**texts = calloc(count, sizeof *texts);
+      unsigned char*iff_terms = calloc(count, sizeof *iff_terms);
+      ivl_expr_t*evals = calloc(count, sizeof *evals);
+      unsigned idx;
+      char*result = 0;
+      for (idx = 0 ; idx < count ; idx += 1) {
+	    int edge = ivl_stmt_expect_spec_clock_edge(stmt, idx);
+	    ivl_expr_t expr = ivl_stmt_expect_spec_clock_expr(stmt, idx);
+	    ivl_expr_t guard = ivl_stmt_expect_spec_clock_guard(stmt, idx);
+	    char*term = 0;
+	    char*term_text = 0;
+	    ivl_expr_t eval = 0;
+	    if (!expr) goto cleanup;
+	    char*operand = edge == 0 ? draw_vpi_expect_property_expr(expr)
+				     : draw_vpi_lazy_expr(expr);
+	    if (!operand) goto cleanup;
+	    char*operand_text = event_operand_text_(expr);
+	    if (edge == 1 || edge == 2) {
+		  const char*opname = edge == 1 ? "posedge" : "negedge";
+		  term = draw_event_edge_op_(expr,
+			edge == 1 ? vpiPosedgeOp : vpiNegedgeOp,
+			opname, operand);
+		  if (term) {
+			eval = expr;
+			term_text = event_edge_text_(expr, opname);
+		  }
+	    } else if (edge == 3) {
+		  char*pos = draw_event_edge_op_(expr, vpiPosedgeOp,
+						 "posedge", operand);
+		  char*neg = draw_event_edge_op_(expr, vpiNegedgeOp,
+						 "negedge", operand);
+		  if (pos && neg) {
+			char*ops[2] = {pos, neg};
+			char*postext = event_edge_text_(expr, "posedge");
+			char*negtext = event_edge_text_(expr, "negedge");
+			char*childtexts[2] = {postext, negtext};
+			char*uniontext = event_join_text_("or", 2,
+							  childtexts, 0);
+			term = draw_event_op_(expr, expr, vpiEventOrOp,
+					      uniontext, 2, ops);
+			if (term) {
+			      eval = expr;
+			      term_text = uniontext;
+			      uniontext = 0;
+			}
+			free(uniontext);
+			free(postext);
+			free(negtext);
+		  }
+		  free(pos);
+		  free(neg);
+	    } else {
+		  term = operand;
+		  operand = 0;
+		  eval = expr;
+		  term_text = operand_text;
+		  operand_text = 0;
+	    }
+	    free(operand_text);
+	    free(operand);
+	    if (!term) {
+		  free(term_text);
+		  goto cleanup;
+	    }
+	    if (guard) {
+		  char*gh = draw_vpi_lazy_expr(guard);
+		  if (!gh) {
+			free(term_text);
+			free(term);
+			goto cleanup;
+		  }
+		  char*guard_text = event_operand_text_(guard);
+		  int wrap_term = strstr(term_text, " or ") != 0;
+		  char*wrapped_text = event_iff_text_(term_text, guard_text,
+						      wrap_term);
+		  char*ops[2] = {term, gh};
+		  char*wrapped = draw_event_op_(expr, guard, vpiIffOp,
+						wrapped_text, 2, ops);
+		  free(term);
+		  free(gh);
+		  free(term_text);
+		  free(guard_text);
+		  if (!wrapped) {
+			free(wrapped_text);
+			goto cleanup;
+		  }
+		  term = wrapped;
+		  term_text = wrapped_text;
+		  eval = guard;
 		  iff_terms[idx] = 1;
 	    }
 	    terms[idx] = term;
@@ -2271,6 +2471,23 @@ void draw_vpi_objects_in_scope(ivl_scope_t scope)
 	  fprintf(vvp_out, " .vpi_clocking_event C_%p_%u, %s;\n",
 		  scope, idx, event_cond);
 	  free(event_cond);
+	}
+	for (unsigned io = 0
+		     ; io < ivl_scope_clocking_decl_io_count(scope, idx)
+		     ; io += 1) {
+	  const char*ioname = ivl_scope_clocking_decl_io_name(scope, idx, io);
+	  const char*iotarget = ivl_scope_clocking_decl_io_expr(scope, idx, io);
+	  ivl_expr_t ioexpr =
+		ivl_scope_clocking_decl_io_expr_node(scope, idx, io);
+	  char*iolabel = ioexpr ? draw_vpi_clocking_io_expr(ioexpr) : 0;
+	  fprintf(vvp_out, "C_%p_%u .vpi_clocking_io_decl %d \"%s\" \"%s\"",
+		  scope, idx,
+		  ivl_scope_clocking_decl_io_direction(scope, idx, io),
+		  ioname ? vvp_mangle_name(ioname) : "",
+		  iotarget ? vvp_mangle_name(iotarget) : "");
+	  if (iolabel) fprintf(vvp_out, " %s", iolabel);
+	  fprintf(vvp_out, ";\n");
+	  free(iolabel);
 	}
       }
       for (idx = 0; idx < base_params; idx += 1) {
@@ -4607,7 +4824,7 @@ void draw_vpi_func_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));
@@ -4635,7 +4852,7 @@ void draw_vpi_rfunc_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref/r %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));
@@ -4659,7 +4876,7 @@ void draw_vpi_sfunc_call(ivl_expr_t fnet)
       char call_string[1024];
       char label[64];
 
-      if (vpi_force_rhs_ref_mode_ && vpi_force_func_label_exists_(fnet)) {
+      if (vpi_force_func_label_exists_(fnet)) {
 	    snprintf(call_string, sizeof(call_string),
 		     "    %%vpi_func_ref/s %s",
 		     vpi_sfunc_label_(fnet, label, sizeof label));

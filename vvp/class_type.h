@@ -163,6 +163,9 @@ class class_type : public __vpiHandle {
 	// back array-typed rand properties.
       const std::string& property_base_type(size_t idx) const;
       unsigned property_vec4_width(size_t idx) const;
+      bool toggle_coverage_property(size_t idx, unsigned&width,
+                                    uint64_t&count) const;
+      bool toggle_coverage_layout(unsigned&width) const;
       const vvp_container_layout_s*property_container_layout(size_t idx) const
       { return properties_.at(idx).container_layout.get(); }
       const vvp_container_layout_t&property_layout(size_t idx) const
@@ -703,6 +706,8 @@ class class_type : public __vpiHandle {
       int covgrp_parent_prop() const { return covgrp_parent_prop_; }
       void set_covgrp_event_prop(int p) { covgrp_event_prop_ = p; }
       int covgrp_event_prop() const { return covgrp_event_prop_; }
+      void set_covgrp_event_edge(int e) { covgrp_event_edge_ = e; }
+      int covgrp_event_edge() const { return covgrp_event_edge_; }
       void add_covgrp_src(int srcprop, int guardsrc)
       { covgrp_srcprops_.push_back(srcprop);
 	covgrp_guardsrcs_.push_back(guardsrc);
@@ -795,6 +800,7 @@ class class_type : public __vpiHandle {
       mutable std::map<unsigned,cov_cross_type_t> covgrp_cross_type_;
       int covgrp_parent_prop_ = -1;
       int covgrp_event_prop_ = -1;
+      int covgrp_event_edge_ = 0;
       std::vector<int> covgrp_srcprops_;
       std::vector<int> covgrp_guardsrcs_;
       std::vector<std::string> covgrp_sample_irs_;

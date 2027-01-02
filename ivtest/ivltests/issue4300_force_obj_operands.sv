@@ -51,7 +51,7 @@ module t;
       $fatal(1);
     end
     got = $ivl_force_operands("t.do_nettype");
-    if (got != "L=StructVar:f|R=StructVar:v2") begin
+    if (got != "L=StructNet:f|R=StructVar:v2") begin
       $display("VPI FORCE OBJ OPERANDS FAILED: '%s'", got);
       $fatal(1);
     end

@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue3948_toggle_snapshot_2017.sv",
+  "iverilog-args": ["-g2017", "-s", "issue3948_toggle_snapshot"],
+  "vpi-modules": ["issue3948_toggle_snapshot_vpi_2017"],
+  "vpi-sources": ["vpi/issue3948_toggle_snapshot_vpi.c"],
+  "gold": "issue3948_toggle_snapshot"
+}

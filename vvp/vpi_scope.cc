@@ -39,6 +39,7 @@
 # include  <memory>
 # include  <set>
 # include  <utility>
+# include  <unordered_map>
 #ifdef CHECK_WITH_VALGRIND
 # include  "vvp_cleanup.h"
 #endif
@@ -73,6 +74,436 @@ using namespace std;
 
 static vector<vpiHandle> vpip_root_table;
 static vector<vpiHandle> class_definitions;
+
+namespace {
+
+struct toggle_owner {
+      bool collecting = true;
+      bool unavailable = false;
+      list<vvp_toggle_point> points;
+};
+
+static unique_ptr<map<__vpiScope*, toggle_owner>> toggle_inventory;
+static bool toggle_coverage_requested = false;
+
+static bool is_toggle_owner(const __vpiScope*scope)
+{
+      int type = scope->get_type_code();
+      return type == vpiModule || type == vpiInterface || type == vpiProgram;
+}
+
+static bool is_toggle_design_scope(const __vpiScope*scope)
+{
+      int type = scope->get_type_code();
+      return type != vpiPackage && type != vpiClassTypespec;
+}
+
+static string coverage_identity_field_(const string&value)
+{
+      return to_string(value.size()) + ':' + value;
+}
+
+static string toggle_point_identity_(__vpiScope*owner, vpiHandle item)
+{
+      const char*raw = owner ? owner->vpi_get_str(vpiFullName) : nullptr;
+      string instance = raw ? raw : "";
+      raw = owner ? owner->coverage_definition_key() : nullptr;
+      string definition = raw ? raw : "";
+      raw = item ? ::vpi_get_str(vpiFullName, item) : nullptr;
+      string declaration = raw ? raw : "";
+      return coverage_identity_field_(instance) + coverage_identity_field_(definition)
+           + coverage_identity_field_(declaration);
+}
+
+static bool inventory_toggle_array_point(__vpiArray*array, toggle_owner&entry,
+					 __vpiScope*owner)
+{
+      bool supported_kind = array->nets
+	  || array->value_kind == __vpiArray::ARRAY_VALUE_VEC4
+	  || array->value_kind == __vpiArray::ARRAY_VALUE_INTEGRAL;
+      if (!supported_kind || (array->automatic_storage && array->nets)) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      unsigned count = array->get_size();
+      unsigned width = array->get_word_size();
+      if (!count || !width || count > UINT_MAX / width) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      entry.points.emplace_back(count * width, entry.collecting);
+      auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, array);
+      point.snapshot_word_width = width;
+      point.snapshot_word_count = count;
+      array->attach_toggle_point(&point);
+      if (!array->automatic_storage)
+	    for (unsigned addr = 0; addr < count; addr += 1)
+		  array->sample_toggle_word_(addr, nullptr);
+      return true;
+}
+
+static bool inventory_toggle_signal_point(__vpiSignal*signal,
+					       toggle_owner&entry,
+					       __vpiScope*owner)
+{
+      if (signal->aggregate_struct_net) {
+	    bool any = false;
+	    for (vpiHandle child : signal->aggregate_children) {
+		  if (auto*child_sig = dynamic_cast<__vpiSignal*>(child)) {
+			if (child_sig->aggregate_struct_net) {
+			      if (inventory_toggle_signal_point(child_sig, entry, owner))
+				    any = true;
+			} else if (child_sig->width() && child_sig->node
+				   && child_sig->node->fil) {
+			      entry.points.emplace_back(child_sig->width(),
+							entry.collecting);
+			      auto&point = entry.points.back();
+			      point.snapshot_identity = toggle_point_identity_(owner, child_sig);
+			      point.snapshot_word_width = child_sig->width();
+			      point.snapshot_word_count = 1;
+			      child_sig->toggle_point = &point;
+			      child_sig->node->fil->attach_toggle_point(point);
+			      any = true;
+			} else {
+			      entry.unavailable = true;
+			}
+		  } else if (auto*child_arr = dynamic_cast<__vpiArray*>(child)) {
+			if (inventory_toggle_array_point(child_arr, entry, owner))
+			      any = true;
+			else
+			      entry.unavailable = true;
+		  } else {
+			entry.unavailable = true;
+		  }
+	    }
+	    return any;
+      }
+      if (!signal->toggle_coverage_declaration)
+	    return false;
+      if (signal->automatic_storage) {
+	    auto*auto_fil = dynamic_cast<automatic_signal_base*>(
+		  signal->node ? signal->node->fil : nullptr);
+	    if (!auto_fil || !auto_fil->toggle_coverage_supported()) {
+		  entry.unavailable = true;
+		  return false;
+	    }
+	    entry.points.emplace_back(signal->width(), entry.collecting);
+	    auto&point = entry.points.back();
+	    point.snapshot_identity = toggle_point_identity_(owner, signal);
+	    point.snapshot_word_width = signal->width();
+	    point.snapshot_word_count = 1;
+	    signal->toggle_point = &point;
+	    auto_fil->attach_toggle_point(point);
+	    return true;
+      }
+      if (!signal->node || !signal->node->fil) {
+	    entry.unavailable = true;
+	    return false;
+      }
+      entry.points.emplace_back(signal->width(), entry.collecting);
+      auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, signal);
+      point.snapshot_word_width = signal->width();
+      point.snapshot_word_count = 1;
+      signal->toggle_point = &point;
+      signal->node->fil->attach_toggle_point(point);
+      return true;
+}
+
+static bool inventory_toggle_cobject_point(__vpiCobjectVar*cvar,
+					      toggle_owner&entry,
+					      __vpiScope*owner)
+{
+      if (!cvar->toggle_coverage_declaration)
+	    return false;
+      vvp_fun_signal_object*fun = cvar->signal_object_fun();
+      const class_type*defn = cvar->declared_class_type();
+      if (!fun || !defn || !defn->is_struct_type())
+	    return false;
+      unsigned width = 0;
+      if (!defn->toggle_coverage_layout(width) || !width)
+	    return false;
+      entry.points.emplace_back(width, entry.collecting);
+      auto&point = entry.points.back();
+      point.snapshot_identity = toggle_point_identity_(owner, cvar);
+      point.snapshot_word_width = width;
+      point.snapshot_word_count = 1;
+      fun->attach_toggle_point(&point);
+      return true;
+}
+
+static void inventory_toggle_scope(__vpiScope*scope, __vpiScope*owner)
+{
+      if (!is_toggle_design_scope(scope))
+	    return;
+      if (is_toggle_owner(scope))
+	    owner = scope;
+
+      if (owner && scope->toggle_coverage_unavailable)
+	    (*toggle_inventory)[owner].unavailable = true;
+
+      for (auto*item : scope->intern) {
+	    if (auto*child = dynamic_cast<__vpiScope*>(item)) {
+		  if (child->scope == scope)
+			inventory_toggle_scope(child, owner);
+    	} else if (owner) {
+		  auto&entry = (*toggle_inventory)[owner];
+		  if (auto*array = dynamic_cast<__vpiArray*>(item)) {
+			if (array->aggregate_parent) continue;
+			if (!array->toggle_coverage_declaration) continue;
+			inventory_toggle_array_point(array, entry, owner);
+			continue;
+		  }
+		  if (auto*cvar = dynamic_cast<__vpiCobjectVar*>(item)) {
+			inventory_toggle_cobject_point(cvar, entry, owner);
+			continue;
+		  }
+		  auto*signal = dynamic_cast<__vpiSignal*>(item);
+		  if (!signal || signal->aggregate_parent)
+			continue;
+		  if (signal->aggregate_struct_net) {
+			inventory_toggle_signal_point(signal, entry, owner);
+			continue;
+		  }
+		  if (!signal->toggle_coverage_declaration)
+			continue;
+		  inventory_toggle_signal_point(signal, entry, owner);
+	    }
+      }
+}
+
+static void add_toggle_owner(__vpiScope*scope,
+			     vector<toggle_owner*>&selected,
+			     set<toggle_owner*>&seen)
+{
+      if (!toggle_inventory)
+	    return;
+      auto entry = toggle_inventory->find(scope);
+      if (entry == toggle_inventory->end())
+	    return;
+      if (seen.insert(&entry->second).second)
+	    selected.push_back(&entry->second);
+}
+
+static void select_toggle_subtree(__vpiScope*scope, bool include_self,
+				  vector<toggle_owner*>&selected,
+				  set<toggle_owner*>&seen)
+{
+      if (!is_toggle_design_scope(scope))
+	    return;
+      if (include_self && is_toggle_owner(scope))
+	    add_toggle_owner(scope, selected, seen);
+      // Walk each linked scope once; generate containers do not own points.
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  select_toggle_subtree(child, true, selected, seen);
+      }
+}
+
+static void collect_design_modules(__vpiScope*scope,
+				   vector<__vpiScope*>&modules)
+{
+      if (!scope || !is_toggle_design_scope(scope))
+	    return;
+      if (scope->get_type_code() == vpiModule)
+	    modules.push_back(scope);
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  collect_design_modules(child, modules);
+      }
+}
+
+static void collect_design_module_subtree(__vpiScope*scope, bool include_self,
+					  set<__vpiScope*>&selected)
+{
+      if (!scope || !is_toggle_design_scope(scope))
+	    return;
+      if (include_self && scope->get_type_code() == vpiModule)
+	    selected.insert(scope);
+      for (auto*item : scope->intern) {
+	    auto*child = dynamic_cast<__vpiScope*>(item);
+	    if (child && child->scope == scope)
+		  collect_design_module_subtree(child, true, selected);
+      }
+}
+
+/* Resolve a definition name to its module instances. A qualified key
+   matches exactly. A bare name may match a top-level definition or a
+   nested definition leaf, but only one definition may own the name;
+   otherwise it is ambiguous and invalid. */
+static bool resolve_coverage_definition(const char*definition,
+					vector<__vpiScope*>&matched)
+{
+      if (!definition || !*definition
+	  || strcmp(definition, "$root") == 0)
+	    return false;
+      vector<__vpiScope*> modules;
+      for (auto*root : vpip_root_table)
+	    collect_design_modules(static_cast<__vpiScope*>(root), modules);
+      bool qualified = strchr(definition, '.') != nullptr;
+      set<string> definitions;
+      for (auto*module : modules) {
+	    const char*key = module->coverage_definition_key();
+	    const char*leaf = module->scope_def_name();
+	    bool hit = key && strcmp(key, definition) == 0;
+	    if (!hit && !qualified && leaf
+		&& strcmp(leaf, definition) == 0)
+		  hit = true;
+	    if (!hit) continue;
+	    if (key)
+		  definitions.insert(key);
+	    matched.push_back(module);
+      }
+      if (matched.empty())
+	    return false;
+      if (!qualified && definitions.size() != 1) {
+	    matched.clear();
+	    return false;
+      }
+      return true;
+}
+
+static bool select_toggle_definition(const char*definition, bool hierarchy,
+				     vector<toggle_owner*>&selected,
+				     set<toggle_owner*>&seen)
+{
+      if (definition && strcmp(definition, "$root") == 0) {
+	    if (!hierarchy)
+		  return false;
+	    for (auto*root : vpip_root_table)
+		  select_toggle_subtree(static_cast<__vpiScope*>(root), true,
+					selected, seen);
+	    return true;
+      }
+      vector<__vpiScope*> matched;
+      if (!resolve_coverage_definition(definition, matched))
+	    return false;
+      for (auto*module : matched) {
+	    if (hierarchy)
+		  select_toggle_subtree(module, true, selected, seen);
+	    else if (is_toggle_owner(module))
+		  add_toggle_owner(module, selected, seen);
+      }
+      return true;
+}
+
+} // namespace
+
+void vpip_init_toggle_coverage()
+{
+      s_vpi_vlog_info info;
+      vpi_get_vlog_info(&info);
+      bool opt_in = false;
+      bool opt_out = false;
+      for (int idx = 0; idx < info.argc; ++idx) {
+	    if (strcmp(info.argv[idx], "+ivl-toggle-coverage") == 0)
+		  opt_in = true;
+	    else if (strcmp(info.argv[idx], "+ivl-no-toggle-coverage") == 0)
+		  opt_out = true;
+      }
+      if (opt_out || (!opt_in && !toggle_coverage_requested))
+	    return;
+      toggle_inventory.reset(new map<__vpiScope*, toggle_owner>);
+      for (auto*root : vpip_root_table)
+	    inventory_toggle_scope(static_cast<__vpiScope*>(root), nullptr);
+}
+
+int vpip_toggle_signal_property(const __vpiSignal* signal, int code)
+{
+      if (!signal || !signal->toggle_point || !toggle_inventory)
+	    return 0;
+      const vvp_toggle_point&point = *signal->toggle_point;
+      unsigned width = point.seen_zero.size();
+      if (code == vpiCoveredMax)
+	    return width > INT_MAX ? INT_MAX : static_cast<int>(width);
+      if (code != vpiCovered && code != vpiCoveredCount)
+	    return vpiUndefined;
+      unsigned count = 0;
+      for (unsigned bit = 0; bit < width; ++bit)
+	    count += point.seen_zero.value(bit) && point.seen_one.value(bit);
+      return count > INT_MAX ? INT_MAX : static_cast<int>(count);
+}
+
+int vpip_toggle_coverage(int op, int hierarchy, vpiHandle target,
+			 const char*definition)
+{
+      enum { overflow = -2, error = -1, nocov = 0, ok = 1, partial = 2 };
+      if (op == VPIP_TOGGLE_REQUEST) {
+	    toggle_coverage_requested = true;
+	    return ok;
+      }
+      vector<toggle_owner*> selected;
+      set<toggle_owner*> seen;
+
+      if (target) {
+	    auto*scope = dynamic_cast<__vpiScope*>(target);
+	    if (!scope || scope->get_type_code() != vpiModule)
+		  return error;
+	    if (hierarchy)
+		  select_toggle_subtree(scope, true, selected, seen);
+	    else
+		  add_toggle_owner(scope, selected, seen);
+      } else if (!select_toggle_definition(definition, hierarchy,
+					   selected, seen)) {
+	    return error;
+      }
+
+      if (!toggle_inventory)
+	    return VPIP_TOGGLE_DISABLED;
+
+      bool measured = false;
+      bool unavailable = false;
+      int total = 0;
+      for (auto*entry : selected) {
+	    measured |= !entry->points.empty();
+	    unavailable |= entry->unavailable;
+	    switch (op) {
+		case VPIP_TOGGLE_START:
+		case VPIP_TOGGLE_STOP:
+		  entry->collecting = op == VPIP_TOGGLE_START;
+		  break;
+		case VPIP_TOGGLE_RESET:
+		  for (auto&point : entry->points) {
+			unsigned width = point.seen_zero.size();
+			point.seen_zero = vvp_vector2_t(vvp_vector2_t::FILL0, width);
+			point.seen_one = vvp_vector2_t(vvp_vector2_t::FILL0, width);
+		  }
+		  break;
+		case VPIP_TOGGLE_GET:
+		case VPIP_TOGGLE_GET_MAX:
+		  for (const auto&point : entry->points) {
+			unsigned width = point.seen_zero.size();
+			unsigned count = width;
+			if (op == VPIP_TOGGLE_GET) {
+			      count = 0;
+			      for (unsigned bit = 0; bit < width; ++bit)
+				    count += point.seen_zero.value(bit) && point.seen_one.value(bit);
+			}
+			if (count > static_cast<unsigned>(INT_MAX - total))
+			      return overflow;
+			total += count;
+		  }
+		  break;
+	    }
+      }
+
+      switch (op) {
+	  case VPIP_TOGGLE_GET:
+	  case VPIP_TOGGLE_GET_MAX:
+	    return total;
+	  case VPIP_TOGGLE_STOP:
+	  case VPIP_TOGGLE_RESET:
+	    return ok;
+	  case VPIP_TOGGLE_START:
+	  case VPIP_TOGGLE_CHECK:
+	    return !measured ? nocov : unavailable ? partial : ok;
+	  default:
+	    return error;
+      }
+}
 
 static vpiHandle make_subset_iterator_(int type_code, const vector<vpiHandle>&table);
 static vpiHandle class_definition_iter(__vpiScope*scope);
@@ -184,6 +615,8 @@ static void delete_sub_scopes(__vpiScope *scope)
 		  break;
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		  if (dynamic_cast<__vpiCobjectVar*>(item))
 		        class_delete(item);
 		  else
@@ -239,6 +672,9 @@ static void delete_sub_scopes(__vpiScope *scope)
 	for (size_t idx = 0; idx < scope->statement_nodes.size(); idx += 1)
 	      delete scope->statement_nodes[idx];
 	scope->statement_nodes.clear();
+	for (size_t idx = 0; idx < scope->property_specs.size(); idx += 1)
+	      delete scope->property_specs[idx];
+	scope->property_specs.clear();
 
 	/* Save any class definitions to clean up later. */
       map<std::string, class_type*>::iterator citer;
@@ -1251,6 +1687,28 @@ class __vpiRepeatControl : public __vpiHandle {
       vpiHandle event_ = nullptr;
 };
 
+/* IEEE 1800-2017/2023 37.73: property specification links of a plain
+   clocked Boolean expect statement. */
+class __vpiPropertySpec : public __vpiHandle {
+    public:
+      explicit __vpiPropertySpec(__vpiScope*scope) : scope_(scope) { }
+      int get_type_code(void) const override { return vpiPropertySpec; }
+      vpiHandle vpi_handle(int code) override
+      {
+	    if (code == vpiClockingEvent) {
+		  /* A forward reference writes into the persistent slot. */
+		  return clock_;
+	    }
+	    if (code == vpiPropertyExpr) return expr_;
+	    if (code == vpiScope) return scope_;
+	    return __vpiHandle::vpi_handle(code);
+      }
+      vpiHandle clock_ = nullptr;
+      vpiHandle expr_ = nullptr;
+    private:
+      __vpiScope*scope_;
+};
+
 __vpiStmtNode::__vpiStmtNode(int type, const char*name, __vpiScope*scope, int blocking)
 : scope_(scope), type_(type), blocking_(blocking), name_(vpip_name_string(name)), parent_(0)
 { }
@@ -1297,6 +1755,7 @@ vpiHandle __vpiStmtNode::vpi_handle(int code)
       if (expect_) {
 	    if (code == vpiStmt) return expect_->pass;
 	    if (code == vpiElseStmt) return expect_->fail;
+	    if (code == vpiPropertySpec) return expect_->spec;
       }
       if (code == vpiStmt) return body_;
       if (vpiHandle rel = vpip_force_conn_relation(this, code)) return rel;
@@ -1366,7 +1825,15 @@ bool __vpiStmtNode::attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
       }
       if (next != children_.size()) return false;
 
-      expect_.reset(new Expect{pass, fail, line, file});
+      expect_.reset(new Expect{pass, fail, line, file, nullptr});
+      return true;
+}
+
+bool __vpiStmtNode::attach_expect_spec(vpiHandle spec)
+{
+      if (type_ != vpiExpectStmt || !expect_ || expect_->spec || !spec)
+	    return false;
+      expect_->spec = spec;
       return true;
 }
 
@@ -1770,7 +2237,8 @@ static int compare_types(int code, vpiHandle item)
 	    return 1;
 
       if (code == vpiNet &&
-          (type == vpiInterconnectNet || type == vpiInterconnectArray))
+          (type == vpiInterconnectNet || type == vpiInterconnectArray
+	   || type == vpiStructNet || type == vpiUnionNet))
 	    return 1;
 
       // SystemVerilog variable arrays use vpiRegArray for iteration,
@@ -2605,7 +3073,8 @@ class __vpiClockingIODecl : public __vpiHandle {
 			  const char*name, int direction, const char*target)
       : parent_(parent), scope_(scope), name_(vpip_name_string(name)),
 	 direction_(direction),
-	 target_(target && *target ? vpip_name_string(target) : nullptr) { }
+	 target_(target && *target ? vpip_name_string(target) : nullptr),
+	 expr_(nullptr), has_expr_(false) { }
       int get_type_code(void) const override { return vpiClockingIODecl; }
       int vpi_get(int code) override
       {
@@ -2631,9 +3100,12 @@ class __vpiClockingIODecl : public __vpiHandle {
 	    if (code == vpiExpr) return expr_handle_();
 	    return __vpiHandle::vpi_handle(code);
       }
+      vpiHandle* expression_slot() { return &expr_; }
+      void mark_expression() { has_expr_ = true; }
     private:
       vpiHandle expr_handle_()
       {
+	    if (has_expr_) return expr_;
 	    if (!target_ || !*target_) return 0;
 	    std::string full = scope_ ? scope_->vpi_get_str(vpiFullName) : "";
 	    if (!full.empty()) full += ".";
@@ -2645,6 +3117,8 @@ class __vpiClockingIODecl : public __vpiHandle {
       const char*name_;
       int direction_;
       const char*target_;
+      vpiHandle expr_;
+      bool has_expr_;
 };
 
 void compile_clocking_decl(char*label, int named, char*name)
@@ -2789,21 +3263,50 @@ void compile_clocking_property_formal_event(char*label, unsigned formal_idx,
       free(condition_label);
 }
 
-void compile_clocking_io_decl(int direction, char*name, char*target)
+void compile_clocking_io_decl_label(char*block_label, int direction,
+				     char*name, char*target, char*expr_label)
 {
       __vpiScope*scope = vpip_peek_current_scope();
-      assert(scope);
-      __vpiClockingBlock*block = 0;
-      for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
-	    block = dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
-	    if (block) break;
+      __vpiClockingBlock*block = block_label
+	    ? dynamic_cast<__vpiClockingBlock*>(
+		  compile_vpi_symbol_lookup(block_label)) : 0;
+      if (block_label && !block) {
+	    fprintf(stderr, "%s:%u: vvp: invalid clocking block label %s "
+		    "for .vpi_clocking_io_decl\n",
+		    yypath, yyline, block_label);
+	    compile_errors += 1;
       }
-      if (block)
-	    block->add_io_decl(new __vpiClockingIODecl(block, scope,
-						      name ? name : "",
-						      direction, target));
+      if (!block && scope && !block_label) {
+	    for (size_t idx = scope->intern.size() ; idx-- > 0 ; ) {
+		  block = dynamic_cast<__vpiClockingBlock*>(scope->intern[idx]);
+		  if (block) break;
+	    }
+      }
+      bool valid_dir = direction == vpiInput || direction == vpiOutput
+	    || direction == vpiInout;
+      if (!block || !valid_dir || !name || !*name) {
+	    fprintf(stderr, "%s:%u: vvp: invalid .vpi_clocking_io_decl "
+		    "metadata\n", yypath, yyline);
+	    compile_errors += 1;
+	    free(expr_label);
+      } else {
+	    __vpiScope*owner = block->owning_scope();
+	    __vpiClockingIODecl*decl = new __vpiClockingIODecl(
+		  block, owner ? owner : scope, name, direction, target);
+	    if (expr_label) {
+		  decl->mark_expression();
+		  compile_vpi_lookup(decl->expression_slot(), expr_label);
+	    }
+	    block->add_io_decl(decl);
+      }
+      free(block_label);
       delete[] name;
       delete[] target;
+}
+
+void compile_clocking_io_decl(int direction, char*name, char*target)
+{
+      compile_clocking_io_decl_label(0, direction, name, target, 0);
 }
 
 void compile_nettype_decl(char*name, char*alias, char*with)
@@ -3580,23 +4083,128 @@ class vpiScopeModule  : public __vpiScope {
       {
 	    return definition_key_ ? definition_key_ : scope_def_name();
       }
+      const char*coverage_definition_key() const override
+      {
+	    return definition_key();
+      }
       int vpi_get(int code) override
       {
-            /* These coverage types are not instrumented. */
             switch (code) {
                 case IEEE_vpiFsmStateCoverage:
+                  return vpip_fsm_coverage(VPIP_FSM_GET, false, this, nullptr);
+                case IEEE_vpiToggleCoverage: {
+                  int value = vpip_toggle_coverage(VPIP_TOGGLE_GET, false,
+						   this, nullptr);
+                  return value == VPIP_TOGGLE_DISABLED ? 0 : value;
+                }
                 case IEEE_vpiStatementCoverage:
-                case IEEE_vpiToggleCoverage:
                   return 0;
                 default:
                   return __vpiScope::vpi_get(code);
             }
       }
+      std::vector<std::unique_ptr<fsm_state_coverage>> fsms;
     private:
       const char*library_ = "work";
       const char*config_ = nullptr;
       const char*definition_key_ = nullptr;
 };
+
+void vpip_add_fsm_state_coverage(__vpiScope*scope, vvp_vpi_callback*filter,
+                                bool has_initializer,
+                                std::map<std::string, bool> states)
+{
+      auto*mod = static_cast<vpiScopeModule*>(scope);
+      std::unique_ptr<fsm_state_coverage> fsm(new fsm_state_coverage);
+      fsm->states = std::move(states);
+      filter->add_fsm_state_observer(fsm.get(), has_initializer);
+      mod->fsms.push_back(std::move(fsm));
+}
+
+int vpip_fsm_coverage(int op, bool hierarchy, vpiHandle instance,
+                      const char*definition, int*available)
+{
+      enum {
+	    SV_COV_OVERFLOW = -2, SV_COV_ERROR = -1, SV_COV_NOCOV = 0,
+	    SV_COV_OK = 1, SV_COV_PARTIAL = 2
+      };
+      if (available)
+	    *available = 0;
+      if (op < VPIP_FSM_START || op > VPIP_FSM_GET_MAX)
+	    return SV_COV_ERROR;
+
+      bool root = definition && strcmp(definition, "$root") == 0;
+      bool valid_target = false;
+      set<__vpiScope*> selected;
+      if (instance) {
+	    auto*mod = dynamic_cast<vpiScopeModule*>(instance);
+	    if (!mod)
+		  return SV_COV_ERROR;
+	    if (hierarchy)
+		  collect_design_module_subtree(mod, true, selected);
+	    else
+		  selected.insert(mod);
+	    valid_target = true;
+      } else if (!definition || !*definition) {
+	    return SV_COV_ERROR;
+      } else if (root) {
+	    /* $root itself is a pseudo-scope with no module coverage. */
+	    if (hierarchy)
+		  for (vpiHandle handle : vpip_root_table)
+			if (auto*scope = dynamic_cast<__vpiScope*>(handle))
+			      collect_design_module_subtree(scope, true, selected);
+	    valid_target = true;
+      } else {
+	    vector<__vpiScope*> matched;
+	    if (!resolve_coverage_definition(definition, matched))
+		  return SV_COV_ERROR;
+	    for (auto*module : matched) {
+		  if (hierarchy)
+			collect_design_module_subtree(module, true, selected);
+		  else
+			selected.insert(module);
+	    }
+	    valid_target = true;
+      }
+
+      bool covered = false;
+      bool uncovered = false;
+      int total = 0;
+      for (__vpiScope*scope : selected) {
+	    auto*mod = dynamic_cast<vpiScopeModule*>(scope);
+	    if (!mod) continue;
+	    covered |= !mod->fsms.empty();
+	    uncovered |= mod->fsms.empty();
+	    for (const auto&fsm : mod->fsms) {
+		  if (op == VPIP_FSM_START || op == VPIP_FSM_STOP) {
+			fsm->enabled = op == VPIP_FSM_START;
+		  } else if (op == VPIP_FSM_RESET) {
+			for (auto&state : fsm->states)
+			      state.second = false;
+			fsm->hits = 0;
+		  } else if (op != VPIP_FSM_CHECK && total >= 0) {
+			size_t count = op == VPIP_FSM_GET
+				 ? fsm->hits : fsm->states.size();
+			total = count > static_cast<size_t>(INT_MAX - total)
+			  ? SV_COV_OVERFLOW : total + static_cast<int>(count);
+		  }
+	    }
+      }
+      if (!valid_target)
+	    return SV_COV_ERROR;
+      if (available)
+	    *available = covered;
+      switch (op) {
+	  case VPIP_FSM_CHECK:
+	  case VPIP_FSM_START:
+	    return covered ? (uncovered ? SV_COV_PARTIAL : SV_COV_OK) : SV_COV_NOCOV;
+	  case VPIP_FSM_STOP:
+	  case VPIP_FSM_RESET:
+	    return SV_COV_OK;
+	  default:
+	    return total;
+      }
+}
 
 /* Program-block instance scope (IEEE 1800-2017 clause 24): threads
    whose scope chain includes one of these schedule in the Reactive
@@ -6337,7 +6945,8 @@ class __vpiAssertion : public __vpiHandle {
 		  }
 		  return killed;
 	    }
-	    bool notify = callbacks && (idx_ >= 0 || deferred_source_id_);
+	    bool notify = callbacks && (idx_ >= 0 || deferred_source_id_
+				 || immediate_source_id_);
 	    if (ctl == 1 || ctl == 2) {
 		  bool was_locked = locked_;
 		  locked_ = ctl == 1;
@@ -7268,14 +7877,24 @@ bool compile_coverage_design(const char*signature)
       return true;
 }
 
-// Clause 40 snapshots contain one coverage type. Assertion rows are in
-// canonical identity order, followed by a checksum of the header and rows.
+// Clause 40 snapshots contain one coverage type. Rows are in canonical
+// identity order, followed by a checksum of the header and rows.
 static const char coverage_snapshot_magic[] = "IVL_COVERAGE_DB 1\n";
 static const PLI_INT32 coverage_assertion_type = 20;
+static const PLI_INT32 coverage_statement_type = 22;
+static const PLI_INT32 coverage_toggle_type = 23;
 
-static string coverage_snapshot_prefix()
+static string coverage_snapshot_type_name(PLI_INT32 type)
 {
-      return coverage_snapshot_magic + coverage_design_signature + "\nASSERTION\n";
+      if (type == coverage_toggle_type) return "TOGGLE\n";
+      if (type == coverage_statement_type) return "STATEMENT\n";
+      return "ASSERTION\n";
+}
+
+static string coverage_snapshot_prefix(PLI_INT32 type)
+{
+      return coverage_snapshot_magic + coverage_design_signature + "\n"
+           + coverage_snapshot_type_name(type);
 }
 
 static int coverage_snapshot_stat(const char*path, struct stat*status)
@@ -7348,31 +7967,139 @@ static bool coverage_snapshot_match(FILE*file, const string&expected)
 
 using coverage_rows = map<string, __vpiAssertion*>;
 
-static bool coverage_snapshot_read(const char*path, const coverage_rows&rows,
-				    vector<__vpiAssertion*>&hits)
-{
-      int flags = O_RDONLY;
-#ifdef O_BINARY
-      flags |= O_BINARY;
-#endif
-#ifdef O_NONBLOCK
-      flags |= O_NONBLOCK;
-#endif
-      int fd = open(path, flags);
-      if (fd < 0) return false;
-      struct stat status;
-      FILE*input = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
-		 ? fdopen(fd, "rb") : nullptr;
-      if (!input) {
-	    close(fd);
-	    return false;
-      }
-      unique_ptr<FILE, decltype(&fclose)> file(input, fclose);
+struct toggle_snapshot_row {
+      vvp_toggle_point* point;
+      unsigned word_index;
+      unsigned word_width;
+};
+using toggle_rows = map<string, toggle_snapshot_row>;
 
-      coverage_hash checksum;
-      const string prefix = coverage_snapshot_prefix();
-      if (!coverage_snapshot_match(input, prefix)) return false;
-      checksum.add(prefix.data(), prefix.size());
+static bool coverage_assertion_rows(coverage_rows&rows)
+{
+      for (auto*assertion : assertion_registry) {
+	    if (assertion->coverable() &&
+		!rows.emplace(assertion->coverage_identity(), assertion).second)
+		  return false;
+      }
+      return true;
+}
+
+static bool coverage_toggle_rows(toggle_rows&rows)
+{
+      if (!toggle_inventory) return true;
+      for (auto&owner : *toggle_inventory) {
+	    for (auto&point : owner.second.points) {
+		  unsigned width = point.seen_zero.size();
+		  unsigned word_width = point.snapshot_word_width;
+		  unsigned word_count = point.snapshot_word_count;
+		  if (!word_width || !word_count || word_count > UINT_MAX / word_width
+		      || width != word_width * word_count)
+			return false;
+		  for (unsigned word = 0; word < word_count; word += 1) {
+			string key = point.snapshot_identity + "|word=" + to_string(word)
+			             + "|width=" + to_string(word_width);
+			toggle_snapshot_row row = {&point, word, word_width};
+			if (!rows.emplace(key, row).second) return false;
+		  }
+	    }
+      }
+      return true;
+}
+
+static string coverage_toggle_mask_hex(const vvp_vector2_t&mask,
+				       unsigned base, unsigned width)
+{
+      static const char digits[] = "0123456789abcdef";
+      string hex((width + 3) / 4, '0');
+      for (size_t nibble = 0; nibble < hex.size(); nibble += 1) {
+	    unsigned value = 0;
+	    for (unsigned bit = 0; bit < 4; bit += 1) {
+		  unsigned pos = nibble * 4 + bit;
+		  if (pos < width && mask.value(base + pos)) value |= 1u << bit;
+	    }
+	    hex[nibble] = digits[value];
+      }
+      return hex;
+}
+
+static int coverage_toggle_hex_value(char ch)
+{
+      if (ch >= '0' && ch <= '9') return ch - '0';
+      if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+      if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+      return -1;
+}
+
+static bool coverage_toggle_mask_valid(const char*text, unsigned width)
+{
+      size_t hexlen = (width + 3) / 4;
+      for (size_t idx = 0; idx < hexlen; idx += 1) {
+	    int value = coverage_toggle_hex_value(text[idx]);
+	    if (value < 0) return false;
+	    if (idx + 1 == hexlen && (width & 3) != 0
+		&& (value >> (width & 3)) != 0)
+		  return false;
+      }
+      return true;
+}
+
+static void coverage_toggle_mask_apply(vvp_vector2_t&mask, unsigned base,
+				       unsigned width, const char*text)
+{
+      size_t hexlen = (width + 3) / 4;
+      for (size_t nibble = 0; nibble < hexlen; nibble += 1) {
+	    int value = coverage_toggle_hex_value(text[nibble]);
+	    for (unsigned bit = 0; bit < 4; bit += 1) {
+		  unsigned pos = nibble * 4 + bit;
+		  if (pos < width && (value & (1 << bit)))
+			mask.set_bit(base + pos, 1);
+	    }
+      }
+}
+
+static bool coverage_snapshot_read_header(FILE*input, coverage_hash&checksum,
+					  PLI_INT32&file_type)
+{
+      if (coverage_design_signature.empty()) return false;
+      const string magic = coverage_snapshot_magic;
+      const string signature = coverage_design_signature + '\n';
+      if (!coverage_snapshot_match(input, magic)
+	  || !coverage_snapshot_match(input, signature))
+	    return false;
+      checksum.add(magic.data(), magic.size());
+      checksum.add(signature.data(), signature.size());
+
+      char type[16];
+      size_t len = 0;
+      int ch;
+      while ((ch = fgetc(input)) != EOF && ch != '\n') {
+	    if (len + 1 >= sizeof type) return false;
+	    type[len++] = static_cast<char>(ch);
+      }
+      if (ch != '\n') return false;
+      if (len == 9 && memcmp(type, "ASSERTION", 9) == 0)
+	    file_type = coverage_assertion_type;
+      else if (len == 9 && memcmp(type, "STATEMENT", 9) == 0)
+	    file_type = coverage_statement_type;
+      else if (len == 6 && memcmp(type, "TOGGLE", 6) == 0)
+	    file_type = coverage_toggle_type;
+      else
+	    return false;
+      type[len++] = '\n';
+      checksum.add(type, len);
+      return true;
+}
+
+static bool coverage_snapshot_finish(FILE*input, coverage_hash&checksum)
+{
+      return coverage_snapshot_match(input, "END " + checksum.hex() + '\n')
+	    && fgetc(input) == EOF && !ferror(input);
+}
+
+static bool coverage_snapshot_read_assertion(FILE*input, coverage_hash&checksum,
+					     const coverage_rows&rows,
+					     vector<__vpiAssertion*>&hits)
+{
       for (const auto&row : rows) {
 	    if (!coverage_snapshot_match(input, row.first)) return false;
 	    char bit[2];
@@ -7383,35 +8110,110 @@ static bool coverage_snapshot_read(const char*path, const coverage_rows&rows,
 	    checksum.add(bit, sizeof bit);
 	    if (bit[0] == '1') hits.push_back(row.second);
       }
-      return coverage_snapshot_match(input, "END " + checksum.hex() + '\n')
-	    && fgetc(input) == EOF && !ferror(input);
+      return true;
+}
+
+struct stmt_snapshot_row {
+      bool* hit;
+      uint64_t* hits;
+};
+using stmt_rows = map<string, stmt_snapshot_row>;
+
+static bool coverage_statement_rows(stmt_rows&rows);
+static bool coverage_snapshot_read_statement(FILE*input, coverage_hash&checksum,
+					     const stmt_rows&rows,
+					     vector<stmt_snapshot_row>&hits);
+static void coverage_statement_merge(const stmt_snapshot_row&row);
+
+struct toggle_snapshot_pending {
+      toggle_snapshot_row row;
+      string zero;
+      string one;
+};
+
+static bool coverage_snapshot_read_toggle(FILE*input, coverage_hash&checksum,
+					  const toggle_rows&rows,
+					  vector<toggle_snapshot_pending>&pending)
+{
+      for (const auto&row : rows) {
+	    if (!coverage_snapshot_match(input, row.first)) return false;
+	    checksum.add(row.first.data(), row.first.size());
+	    unsigned width = row.second.word_width;
+	    size_t hexlen = (width + 3) / 4;
+	    string tail(2 * hexlen + 3, '\0');
+	    if (fread(&tail[0], 1, tail.size(), input) != tail.size()
+		|| tail[0] != ' ' || tail[1 + hexlen] != ' '
+		|| tail[tail.size() - 1] != '\n'
+		|| !coverage_toggle_mask_valid(tail.data() + 1, width)
+		|| !coverage_toggle_mask_valid(tail.data() + 2 + hexlen, width))
+		  return false;
+	    checksum.add(tail.data(), tail.size());
+	    toggle_snapshot_pending entry;
+	    entry.row = row.second;
+	    entry.zero = tail.substr(1, hexlen);
+	    entry.one = tail.substr(2 + hexlen, hexlen);
+	    pending.push_back(entry);
+      }
+      return true;
 }
 
 PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 			       const char*name)
 {
-      if (save && type != coverage_assertion_type) return 0;
+      bool is_assertion = type == coverage_assertion_type;
+      bool is_statement = type == coverage_statement_type;
+      bool is_toggle = type == coverage_toggle_type;
+      if (save && !is_assertion && !is_statement && !is_toggle) return 0;
 
-      coverage_rows rows;
-      for (auto*assertion : assertion_registry) {
-	    if (assertion->coverable() &&
-		!rows.emplace(assertion->coverage_identity(), assertion).second) {
+      coverage_rows arows;
+      stmt_rows srows;
+      toggle_rows trows;
+      if (!save || is_assertion) {
+	    if (!coverage_assertion_rows(arows)) {
+		  if (save) coverage_snapshot_remove(name);
+		  return -1;
+	    }
+      }
+      if (!save || is_statement) {
+	    if (!coverage_statement_rows(srows)) {
+		  if (save) coverage_snapshot_remove(name);
+		  return -1;
+	    }
+      }
+      if (!save || is_toggle) {
+	    if (!coverage_toggle_rows(trows)) {
 		  if (save) coverage_snapshot_remove(name);
 		  return -1;
 	    }
       }
 
-      if (save && rows.empty()) return 0;
-      if (rows.empty() || coverage_design_signature.empty() || !name || !*name) {
-	    if (save) coverage_snapshot_remove(name);
-	    return -1;
-      }
-
       if (save) {
-	    string contents = coverage_snapshot_prefix();
-	    for (const auto&row : rows) {
-		  contents += row.first;
-		  contents += row.second->coverage_hit() ? "1\n" : "0\n";
+	    size_t count = is_toggle ? trows.size()
+	                 : is_statement ? srows.size() : arows.size();
+	    if (count == 0) return 0;
+	    if (coverage_design_signature.empty() || !name || !*name) {
+		  coverage_snapshot_remove(name);
+		  return -1;
+	    }
+	    string contents = coverage_snapshot_prefix(type);
+	    if (is_toggle) {
+		  for (const auto&row : trows) {
+			const toggle_snapshot_row&ref = row.second;
+			unsigned width = ref.word_width;
+			unsigned base = ref.word_index * width;
+			contents += row.first;
+			contents += ' ';
+			contents += coverage_toggle_mask_hex(ref.point->seen_zero, base, width);
+			contents += ' ';
+			contents += coverage_toggle_mask_hex(ref.point->seen_one, base, width);
+			contents += '\n';
+		  }
+	    } else if (is_statement) {
+		  for (const auto&row : srows)
+			contents += row.first + (*row.second.hit ? "1\n" : "0\n");
+	    } else {
+		  for (const auto&row : arows)
+			contents += row.first + (row.second->coverage_hit() ? "1\n" : "0\n");
 	    }
 	    coverage_hash checksum;
 	    checksum.add(contents.data(), contents.size());
@@ -7419,12 +8221,72 @@ PLI_INT32 vpip_coverage_snapshot(PLI_INT32 save, PLI_INT32 type,
 	    return coverage_snapshot_write(name, contents) ? 1 : -1;
       }
 
-      vector<__vpiAssertion*> hits;
-      if (!coverage_snapshot_read(name, rows, hits)) return -1;
-      if (type != coverage_assertion_type) return 0;
-      for (auto*assertion : hits)
-	    assertion->coverage_merge_hit();
-      return 1;
+      if (coverage_design_signature.empty() || !name || !*name) return -1;
+
+      int flags = O_RDONLY;
+#ifdef O_BINARY
+      flags |= O_BINARY;
+#endif
+#ifdef O_NONBLOCK
+      flags |= O_NONBLOCK;
+#endif
+      int fd = open(name, flags);
+      if (fd < 0) return -1;
+      struct stat status;
+      FILE*input = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
+		  ? fdopen(fd, "rb") : nullptr;
+      if (!input) {
+	    close(fd);
+	    return -1;
+      }
+      unique_ptr<FILE, decltype(&fclose)> file(input, fclose);
+
+      coverage_hash checksum;
+      PLI_INT32 file_type = 0;
+      if (!coverage_snapshot_read_header(input, checksum, file_type))
+	    return -1;
+
+      if (file_type == coverage_assertion_type) {
+	    vector<__vpiAssertion*> hits;
+	    if (!coverage_snapshot_read_assertion(input, checksum, arows, hits)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_assertion) return 0;
+	    for (auto*assertion : hits)
+		  assertion->coverage_merge_hit();
+	    return 1;
+      }
+
+      if (file_type == coverage_statement_type) {
+	    vector<stmt_snapshot_row> hits;
+	    if (!coverage_snapshot_read_statement(input, checksum, srows, hits)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_statement) return 0;
+	    for (const auto&row : hits)
+		  coverage_statement_merge(row);
+	    return 1;
+      }
+
+      if (file_type == coverage_toggle_type) {
+	    vector<toggle_snapshot_pending> pending;
+	    if (!coverage_snapshot_read_toggle(input, checksum, trows, pending)
+		|| !coverage_snapshot_finish(input, checksum))
+		  return -1;
+	    if (!is_toggle) return 0;
+	    for (const auto&entry : pending) {
+		  const toggle_snapshot_row&ref = entry.row;
+		  unsigned width = ref.word_width;
+		  unsigned base = ref.word_index * width;
+		  coverage_toggle_mask_apply(ref.point->seen_zero, base, width,
+					     entry.zero.c_str());
+		  coverage_toggle_mask_apply(ref.point->seen_one, base, width,
+					     entry.one.c_str());
+	    }
+	    return 1;
+      }
+
+      return -1;
 }
 
 static bool coverage_instance_(const __vpiScope*scope)
@@ -7446,23 +8308,10 @@ PLI_INT32 vpip_assertion_coverage(PLI_INT32 op, PLI_INT32 hierarchical,
 	    selected.insert(module);
       } else if (!root) {
 	    if (!definition || !*definition) return -1;
-	      // Walk through generate scopes to find module instances. Each
-	      // scope has a single parent, and the registry is visited once.
-	    std::vector<vpiHandle> pending(vpip_root_table);
-	    while (!pending.empty()) {
-		  auto*scope = dynamic_cast<__vpiScope*>(pending.back());
-		  pending.pop_back();
-		  if (!scope) continue;
-		  if (auto*module = dynamic_cast<vpiScopeModule*>(scope))
-			if (strcmp(definition, module->definition_key()) == 0)
-			      selected.insert(module);
-		  for (auto*item : scope->intern) {
-			auto*child = dynamic_cast<__vpiScope*>(item);
-			if (child && child->scope == scope)
-			      pending.push_back(child);
-		  }
-	    }
-	    if (selected.empty()) return -1;
+	    std::vector<__vpiScope*> matched;
+	    if (!resolve_coverage_definition(definition, matched)) return -1;
+	    for (auto*module : matched)
+		  selected.insert(module);
       }
 
       bool available = false;
@@ -7822,8 +8671,10 @@ PLI_INT32 vpip_assertion_lock_control(PLI_INT32 operation, vpiHandle handle)
    and vpiAssertionEnableFailAction apply to one exact assertion statement
    and return 1. They change the same per-assertion action bits the system
    forms (639-642) and the HDL tasks (20.12) use, so the synthesized
-   checker's action guard sees the new value. Only a concurrent assertion
-   handle is accepted. */
+   checker, immediate-deferred report, or procedural guard sees the new
+   value. Concurrent, deferred, immediate and immediate-cover assertion
+   statement handles are accepted; scopes and property/sequence instance
+   handles are not. */
 PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation, vpiHandle handle)
 {
       int ctl;
@@ -7835,37 +8686,40 @@ PLI_INT32 vpip_assertion_action_control(PLI_INT32 operation, vpiHandle handle)
 	  default: return 0;
       }
       __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
-      if (!obj || !obj->is_concurrent()) {
-	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
-		       "assertion statement handle.\n", (int)operation);
+      if (!obj) {
+	    vpi_printf("VPI error: vpi_control(%d) needs an assertion "
+		       "statement handle.\n", (int)operation);
 	    return 0;
       }
-      obj->note_vpi_action_control((int)operation);
+      if (obj->is_concurrent())
+	    obj->note_vpi_action_control((int)operation);
       obj->apply_control(ctl, true);
       return 1;
 }
 
 /* IEEE 1800-2017/2023 39.5.2: vpi_control(vpiAssertionDisableVacuousAction,
    assertion) and vpi_control(vpiAssertionEnableNonvacuousAction,
-   assertion) apply to one exact assertion statement and return 1. They change the same
-   per-assertion pass bits the system forms (643/644) and the HDL tasks
-   (20.12) use, so the synthesized checker's action guard sees the new value.
-   Only a concurrent assertion handle is accepted: a scope, a deferred or
-   immediate assertion, an expect, or a property/sequence instance handle is
-   a VPI error, not a silent success. */
+   assertion) apply to one exact assertion statement and return 1. They change
+   the same per-assertion pass bits the system forms (643/644) and the HDL
+   tasks (20.12) use, so the synthesized checker, immediate-deferred report,
+   or procedural guard sees the new value. Concurrent, deferred, immediate
+   and immediate-cover assertion statement handles are accepted. A scope, an
+   expect, or a property/sequence instance handle is a VPI error, not a
+   silent success. */
 PLI_INT32 vpip_assertion_exact_control(PLI_INT32 operation, vpiHandle handle)
 {
       int ctl = operation == vpiAssertionDisableVacuousAction ? 11 : 10;
       __vpiAssertion*obj = dynamic_cast<__vpiAssertion*>(handle);
-      if (!obj || !obj->is_concurrent() || obj->is_expect_assertion()) {
-	    vpi_printf("VPI error: vpi_control(%d) needs a concurrent "
-		       "assertion statement handle.\n", (int)operation);
+      if (!obj || obj->is_expect_assertion()) {
+	    vpi_printf("VPI error: vpi_control(%d) needs an assertion "
+		       "statement handle.\n", (int)operation);
 	    return 0;
       }
 	/* 39.5.1 exempts attempts already in progress; this lowering does not
 	   record when an attempt started, so say so once, as the system form
 	   does. */
-      obj->note_vpi_action_control((int)operation);
+      if (obj->is_concurrent())
+	    obj->note_vpi_action_control((int)operation);
       obj->apply_control(ctl, true);
       return 1;
 }
@@ -8482,6 +9336,32 @@ void compile_stmt_expect(uint64_t id, uint64_t pass_id, uint64_t fail_id,
       compile_errors += 1;
 }
 
+void compile_stmt_expect_spec(uint64_t id, char*clock_label,
+			      char*expr_label)
+{
+      __vpiStmtNode*node = find_stmt_node_(id);
+      if (!node || node->scope_ != vpip_peek_current_scope()
+	  || !clock_label || !expr_label) {
+	    delete[] clock_label;
+	    delete[] expr_label;
+	    yyerror("invalid .stmt_expect_spec metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      __vpiPropertySpec*spec = new __vpiPropertySpec(node->scope_);
+      if (!node->attach_expect_spec(spec)) {
+	    delete spec;
+	    delete[] clock_label;
+	    delete[] expr_label;
+	    yyerror("invalid .stmt_expect_spec metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      node->scope_->property_specs.push_back(spec);
+      compile_vpi_lookup(&spec->clock_, clock_label);
+      compile_vpi_lookup(&spec->expr_, expr_label);
+}
+
 void compile_vpi_stmt_body(uint64_t owner, uint64_t body)
 {
       __vpiStmtNode*node = find_stmt_node_(owner);
@@ -8735,6 +9615,245 @@ void compile_stmt_call(uint64_t id)
 
       vvp_code_t code = codespace_next();
       vpip_note_call_site_code(code, node);
+}
+
+namespace {
+
+struct stmt_coverage_owner {
+      bool enabled;
+      bool collecting;
+      uint64_t maximum = 0;
+      uint64_t hits = 0;
+      /* Generate iterations share lexical ordinals, but have distinct
+	 elaborated scopes. Each declared point has a stable hit bit. */
+      std::map<__vpiScope*, std::map<unsigned, bool>> points;
+
+      explicit stmt_coverage_owner(bool enable)
+      : enabled(enable), collecting(enable) {}
+};
+
+struct stmt_coverage_entry {
+      stmt_coverage_owner* owner;
+      bool* hit;
+};
+
+std::map<__vpiScope*, stmt_coverage_owner> stmt_coverage_owners;
+std::unordered_map<vvp_code_t, stmt_coverage_entry> stmt_coverage_entries;
+
+stmt_coverage_owner* find_stmt_coverage_owner(__vpiScope*scope)
+{
+      while (scope && scope->get_type_code() != vpiModule) {
+	    int type = scope->get_type_code();
+	    if (type != vpiGenScope && type != vpiNamedBegin
+		&& type != vpiFor && type != vpiForeachStmt
+		&& type != vpiTask && type != vpiFunction)
+		  return nullptr;
+	    scope = scope->scope;
+      }
+      auto found = stmt_coverage_owners.find(scope);
+      return found == stmt_coverage_owners.end() ? nullptr : &found->second;
+}
+
+} // namespace
+
+bool vpip_stmt_coverage_active = false;
+
+void compile_stmt_cov_owner(uint64_t enabled)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      if (!scope || scope->get_type_code() != vpiModule || enabled > 1
+	  || !stmt_coverage_owners.emplace(scope, stmt_coverage_owner(enabled != 0)).second) {
+	    yyerror("invalid .stmt_cov_owner metadata");
+	    compile_errors += 1;
+      }
+}
+
+void compile_stmt_cov_point(uint64_t ordinal)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      stmt_coverage_owner*owner = find_stmt_coverage_owner(scope);
+      if (!owner || !owner->enabled || ordinal == 0 || ordinal > UINT_MAX
+	  || (scope->get_type_code() != vpiModule
+	      && scope->get_type_code() != vpiGenScope
+	      && scope->get_type_code() != vpiTask
+	      && scope->get_type_code() != vpiFunction)) {
+	    yyerror("invalid .stmt_cov_point metadata");
+	    compile_errors += 1;
+	    return;
+      }
+      if (owner->points[scope].emplace(static_cast<unsigned>(ordinal), false).second)
+	    ++owner->maximum;
+}
+
+void compile_stmt_cov_at(uint64_t ordinal)
+{
+      __vpiScope*scope = vpip_peek_current_scope();
+      stmt_coverage_owner*owner = find_stmt_coverage_owner(scope);
+      if (owner && owner->enabled && ordinal != 0 && ordinal <= UINT_MAX) {
+	    for (__vpiScope*cur = scope; cur; cur = cur->scope) {
+		  auto declaration = owner->points.find(cur);
+		  if (declaration != owner->points.end()) {
+			auto point = declaration->second.find(static_cast<unsigned>(ordinal));
+			if (point != declaration->second.end()) {
+			      /* Give each entry its own address, including empty
+				 blocks and other points with no emitted opcode. */
+			      vvp_code_t code = codespace_allocate();
+			      code->opcode = of_NOOP;
+			      stmt_coverage_entries.emplace(code,
+				    stmt_coverage_entry{owner, &point->second});
+			      vpip_stmt_coverage_active = true;
+			      return;
+			}
+		  }
+		  if (cur->get_type_code() == vpiModule) break;
+	    }
+      }
+      yyerror("invalid .stmt_cov_at reference");
+      compile_errors += 1;
+}
+
+void vpip_record_stmt_coverage(vvp_code_t code)
+{
+      auto entry = stmt_coverage_entries.find(code);
+      if (entry == stmt_coverage_entries.end()) return;
+      const auto& point = entry->second;
+      if (point.owner->collecting && !*point.hit) {
+	    *point.hit = true;
+	    ++point.owner->hits;
+      }
+}
+
+int vpip_stmt_coverage(int op, int hierarchy, vpiHandle instance,
+		       const char*definition)
+{
+      enum { SV_COV_START, SV_COV_STOP, SV_COV_RESET, SV_COV_CHECK };
+      enum { SV_COV_OVERFLOW = -2, SV_COV_ERROR = -1, SV_COV_NOCOV = 0,
+	     SV_COV_OK = 1, SV_COV_PARTIAL = 2 };
+      std::set<__vpiScope*> selected;
+      bool all_roots = !instance && definition && strcmp(definition, "$root") == 0;
+      if (instance && instance->get_type_code() == vpiModule) {
+	    auto*scope = static_cast<__vpiScope*>(instance);
+	    if (hierarchy)
+		  collect_design_module_subtree(scope, true, selected);
+	    else
+		  selected.insert(scope);
+      } else if (definition && *definition) {
+	    if (all_roots) {
+		  for (vpiHandle root : vpip_root_table) {
+			auto*scope = dynamic_cast<__vpiScope*>(root);
+			if (!scope) continue;
+			if (hierarchy)
+			      collect_design_module_subtree(scope, true, selected);
+			else if (scope->get_type_code() == vpiModule)
+			      selected.insert(scope);
+		  }
+	    } else {
+		  vector<__vpiScope*> matched;
+		  if (!resolve_coverage_definition(definition, matched))
+			return SV_COV_ERROR;
+		  for (auto*module : matched) {
+			if (hierarchy)
+			      collect_design_module_subtree(module, true, selected);
+			else
+			      selected.insert(module);
+		  }
+	    }
+      }
+      if (selected.empty() && !all_roots) return SV_COV_ERROR;
+
+      size_t enabled = 0;
+      uint64_t count = 0;
+      for (__vpiScope*scope : selected) {
+	    auto found = stmt_coverage_owners.find(scope);
+	    if (found == stmt_coverage_owners.end() || !found->second.enabled)
+		  continue;
+	    auto& owner = found->second;
+	    ++enabled;
+	    switch (op) {
+		case SV_COV_START: owner.collecting = true; break;
+		case SV_COV_STOP: owner.collecting = false; break;
+		case SV_COV_RESET:
+		  if (owner.hits) {
+			for (auto& scoped_points : owner.points)
+			      for (auto& point : scoped_points.second)
+				    point.second = false;
+			owner.hits = 0;
+		  }
+		  break;
+		case SV_COV_CHECK: break;
+		case VPIP_STMT_COV_GET: count += owner.hits; break;
+		case VPIP_STMT_COV_GET_MAX: count += owner.maximum; break;
+		default: return SV_COV_ERROR;
+	    }
+	    if (count > INT_MAX) return SV_COV_OVERFLOW;
+      }
+
+      switch (op) {
+	  case SV_COV_START:
+	  case SV_COV_CHECK:
+	    if (enabled == 0) return SV_COV_NOCOV;
+	    return enabled == selected.size() ? SV_COV_OK : SV_COV_PARTIAL;
+	  case SV_COV_STOP:
+	  case SV_COV_RESET:
+	    return SV_COV_OK;
+	  case VPIP_STMT_COV_GET:
+	  case VPIP_STMT_COV_GET_MAX:
+	    return enabled ? static_cast<int>(count) : VPIP_STMT_COV_UNAVAILABLE;
+	  default:
+	    return SV_COV_ERROR;
+      }
+}
+
+static bool coverage_statement_rows(stmt_rows&rows)
+{
+      for (auto&entry : stmt_coverage_owners) {
+	    __vpiScope*owner_scope = entry.first;
+	    auto&owner = entry.second;
+	    if (!owner.enabled) continue;
+	    const char*raw = owner_scope ? owner_scope->vpi_get_str(vpiFullName) : nullptr;
+	    string instance = raw ? raw : "";
+	    raw = owner_scope ? owner_scope->coverage_definition_key() : nullptr;
+	    string definition = raw ? raw : "";
+	    for (auto&scoped : owner.points) {
+		  __vpiScope*decl_scope = scoped.first;
+		  raw = decl_scope ? decl_scope->vpi_get_str(vpiFullName) : nullptr;
+		  string scope = raw ? raw : "";
+		  for (auto&point : scoped.second) {
+			string key = coverage_identity_field_(instance)
+			           + coverage_identity_field_(definition)
+			           + coverage_identity_field_(scope)
+			           + "|ordinal=" + to_string(point.first);
+			stmt_snapshot_row row = {&point.second, &owner.hits};
+			if (!rows.emplace(key, row).second) return false;
+		  }
+	    }
+      }
+      return true;
+}
+
+static bool coverage_snapshot_read_statement(FILE*input, coverage_hash&checksum,
+					     const stmt_rows&rows,
+					     vector<stmt_snapshot_row>&hits)
+{
+      for (const auto&row : rows) {
+	    if (!coverage_snapshot_match(input, row.first)) return false;
+	    char bit[2];
+	    if (fread(bit, 1, sizeof bit, input) != sizeof bit
+		|| (bit[0] != '0' && bit[0] != '1') || bit[1] != '\n')
+		  return false;
+	    checksum.add(row.first.data(), row.first.size());
+	    checksum.add(bit, sizeof bit);
+	    if (bit[0] == '1') hits.push_back(row.second);
+      }
+      return true;
+}
+
+static void coverage_statement_merge(const stmt_snapshot_row&row)
+{
+      if (!*row.hit) {
+	    *row.hit = true;
+	    ++*row.hits;
+      }
 }
 
 /*
@@ -9261,6 +10380,8 @@ vpiHandle vpiPortInfo::low_conn_(void)
 		case vpiRealVar:
 		case vpiStringVar:
 		case vpiStructVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		case vpiEnumVar:
 		  {
 			const char*name = item->vpi_get_str(vpiName);

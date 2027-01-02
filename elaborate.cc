@@ -10213,6 +10213,37 @@ static bool early_resolve_interface_formal_(
       return true;
 }
 
+NetScope* early_physical_interface_formal_scope(
+      Design*des, NetScope*scope, perm_string formal,
+      perm_string interface_name, perm_string required_modport, bool)
+{
+      if (!des || !scope || formal.nil())
+	    return nullptr;
+      NetScope*module_scope = scope;
+      while (module_scope && !module_scope->instantiation_gate())
+	    module_scope = module_scope->parent();
+      if (!module_scope)
+	    return nullptr;
+      NetScope*actual_scope = nullptr;
+      perm_string selected_modport;
+      std::vector<const NetScope*>stack;
+      if (!early_resolve_interface_formal_(des, module_scope, formal,
+					   actual_scope, selected_modport, stack))
+	    return nullptr;
+      const Module*actual_mod = actual_scope->module_definition();
+      if (!actual_mod || !actual_mod->is_interface)
+	    return nullptr;
+      if (!interface_name.nil() && actual_mod->mod_name() != interface_name)
+	    return nullptr;
+      if (!required_modport.nil()) {
+	    if (!actual_mod->modports.count(required_modport))
+		  return nullptr;
+	    if (!selected_modport.nil() && selected_modport != required_modport)
+		  return nullptr;
+      }
+      return actual_scope;
+}
+
 ivl_type_t early_physical_interface_ident_type(
       Design*des, const PEIdent*self, const symbol_search_results&sr)
 {
@@ -12935,9 +12966,20 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 		  continue;
 	    }
 
+	    const NetScope*selected_owner = 0;
 	    bool match = false;
 	    if (filter->mode == bind_instance_filter_t::DEFINITION) {
 		  match = true;
+		  if (filter->origin) {
+			for (size_t idx = chain.size() ; idx > 0 ; --idx) {
+			      const NetScope*scope = chain[idx-1];
+			      if (scope->type() == NetScope::MODULE
+				  && scope->module_definition() == filter->origin) {
+				    selected_owner = scope;
+				    break;
+			      }
+			}
+		  }
 	    } else if (filter->mode == bind_instance_filter_t::ABSOLUTE) {
 		  if (filter->origin) {
 			for (set<const NetScope*>::const_iterator owner
@@ -12949,6 +12991,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 			      if (!occurrence_match)
 				    continue;
 			      filter->matched_origins.insert(*owner);
+			      if (!match)
+				selected_owner = *owner;
 			      if (match
 				  && filter->duplicate_targets.insert(sc).second) {
 				    cerr << filter->get_fileline() << ": error: bind "
@@ -12987,6 +13031,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 			      if (!occurrence_match)
 				    continue;
 			      filter->matched_origins.insert(owner);
+			      if (!match)
+				selected_owner = owner;
 			      if (match
 				  && filter->duplicate_targets.insert(sc).second) {
 				    cerr << filter->get_fileline() << ": error: bind "
@@ -13003,6 +13049,8 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 	    filter->evaluated_targets.insert(sc);
 	    if (match) {
 		  filter->selected_targets.insert(sc);
+		  if (selected_owner)
+			filter->selected_owners[sc] = selected_owner;
 		  if (filter->mode != bind_instance_filter_t::RELATIVE)
 			filter->matched = true;
 		  selected_count += 1;
@@ -13017,6 +13065,22 @@ bool PGModule::bind_filter_ok_(Design*des, NetScope*sc) const
 	    des->errors += 1;
       }
       return selected_count != 0;
+}
+
+const NetScope* PGModule::bind_selected_owner_(const NetScope*sc) const
+{
+      for (vector<bind_instance_filter_t*>::const_iterator cur
+		 = bind_filter_.begin()
+		 ; cur != bind_filter_.end() ; ++cur) {
+	    const bind_instance_filter_t*filter = *cur;
+	    if (!filter->selected_targets.count(sc))
+	      continue;
+	    map<const NetScope*,const NetScope*>::const_iterator owner
+		  = filter->selected_owners.find(sc);
+	    if (owner != filter->selected_owners.end())
+	      return owner->second;
+      }
+      return 0;
 }
 
 bool PGModule::elaborate_sig(Design*des, NetScope*scope) const
@@ -13123,15 +13187,30 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
 
 	    const Module*target_definition = sc->module_definition();
 	    const Module*bound_definition = bound_type_;
+	    bool bound_primitive = false;
+	    bool directive_config = false;
 	    if (!bound_definition) {
+		  const NetScope*owner = bind_selected_owner_(sc);
+		  Module*configured_mod = 0;
+		  PUdp*configured_udp = 0;
+		  if (owner
+		      && config_bind_from_directive(des, this, owner, sc, type_,
+						   configured_mod,
+						   configured_udp)) {
+			bound_definition = configured_mod;
+			bound_primitive = configured_udp != 0;
+			directive_config = true;
+		  }
+	    }
+	    if (!bound_definition && !directive_config) {
 		  map<perm_string,Module*>::const_iterator found
 			= pform_modules.find(type_);
 		  if (found != pform_modules.end())
 			bound_definition = found->second;
+		  bound_primitive
+			= pform_primitives.find(type_) != pform_primitives.end();
 	    }
-	    bool bound_primitive
-		  = pform_primitives.find(type_) != pform_primitives.end();
-	    if (!bound_definition && !bound_primitive) {
+	    if (!bound_definition && !bound_primitive && !directive_config) {
 		  int parser_errors = 0;
 		  if (load_module(type_, parser_errors)) {
 			map<perm_string,Module*>::const_iterator found
@@ -13288,6 +13367,40 @@ void PGModule::elaborate_scope(Design*des, NetScope*sc) const
       }
 }
 
+
+static NetScope* statement_coverage_owner(NetScope*scope)
+{
+      while (scope && scope->type() != NetScope::MODULE)
+	    scope = scope->parent();
+      return scope;
+}
+
+static void disable_statement_coverage(NetScope*scope)
+{
+      if (NetScope*owner = statement_coverage_owner(scope))
+	    owner->statement_coverage_unavailable = true;
+}
+
+NetProc* Statement::elaborate_covered(Design*des, NetScope*scope) const
+{
+      NetScope*owner = statement_coverage_owner(scope);
+      if (owner && !coverage_supported())
+	    owner->statement_coverage_unavailable = true;
+
+      NetProc*proc = elaborate(des, scope);
+      if (proc && owner && !owner->statement_coverage_unavailable) {
+	    /* A singleton block and its child can share a lowered node.
+	       Keep both entries without changing the procedure's shape. */
+	    if (proc->statement_coverage_ordinal) {
+		  if (!proc->enclosing_coverage_ordinals)
+			proc->enclosing_coverage_ordinals.reset(new vector<unsigned>);
+		  proc->enclosing_coverage_ordinals->push_back(coverage_ordinal());
+	    } else {
+		  proc->statement_coverage_ordinal = coverage_ordinal();
+	    }
+      }
+      return proc;
+}
 
 NetProc* Statement::elaborate(Design*des, NetScope*) const
 {
@@ -15865,6 +15978,203 @@ static bool check_runtime_uarray_slice_pattern_(Design*des,
       return true;
 }
 
+struct uarray_slice_rhs_snapshot_t {
+      NetProc*prelude = nullptr;
+      NetNet*snapshot = nullptr;
+      const netuarray_t*fixed_type = nullptr;
+      NetExpr*same_count = nullptr;
+};
+
+/* Snapshot a typed aggregate RHS into slice-shaped private storage before an
+ * intra-assignment delay or event suspension. The caller applies same_count
+ * to the stores so an invalid dynamic-array size cannot copy stale words. */
+static bool snapshot_uarray_slice_rhs_(Design*des, NetScope*scope,
+				       const LineInfo&loc, const NetAssign_*lv,
+				       const NetExpr*value,
+				       uarray_slice_rhs_snapshot_t&out)
+{
+      if (!value || !lv->is_array_slice() || !lv->sig() || lv->nest()
+	  || lv->get_property_idx() >= 0)
+	    return false;
+      bool projected = lv->array_slice_coordinate() != nullptr;
+      const auto*pattern = dynamic_cast<const NetEArrayPattern*>(value);
+      if (!projected && lv->sig()->unpacked_dimensions() != 1)
+	    return false;
+
+      const netuarray_t*dst_type = dynamic_cast<const netuarray_t*>(lv->net_type());
+      if (!dst_type || (!pattern && dst_type->static_dimensions().size() != 1))
+	    return false;
+      ivl_type_t value_type = value->net_type();
+      if (const NetESignal*se = dynamic_cast<const NetESignal*>(value))
+	if (!se->word_index() && se->sig())
+	  value_type = se->sig()->array_type();
+      const netdarray_t*container =
+	    dynamic_cast<const netdarray_t*>(value_type);
+      const netqueue_t*queue = dynamic_cast<const netqueue_t*>(container);
+      const netuarray_t*fixed = dynamic_cast<const netuarray_t*>(value_type);
+      if (!pattern && (!container || (queue && queue->assoc_compat())) && !fixed)
+	    return false;
+
+      unsigned long count = dst_type->static_dimensions()[0].width();
+      bool compatible = pattern ? fixed && dst_type->type_equivalent(fixed)
+	: container ? uarray_element_equivalent_container_(dst_type, container)
+	: fixed->static_dimensions().size() == 1
+	  && uarray_copy_shapes_compatible_(
+		dst_type, fixed->static_dimensions()[0].width(), fixed->element_type());
+      if (!compatible) {
+	    cerr << loc.get_fileline() << ": error: unpacked array slice and "
+		 << "source require equivalent element types and equal element counts."
+		 << endl;
+	    des->errors += 1;
+	    return true;
+      }
+
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      NetExpr*source = value->dup_expr();
+      NetExpr*same_count = nullptr;
+      if (container) {
+	    NetNet*captured = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+					container);
+	    captured->local_flag(true);
+	    captured->set_line(loc);
+	    if (scope->is_auto()) captured->lifetime_override(IVL_VLT_AUTOMATIC);
+	    NetAssign*save = new NetAssign(new NetAssign_(captured), source);
+	    save->set_line(loc);
+	    save->synth_generated_snapshot();
+	    block->append(save);
+	    source = new NetESignal(captured);
+	    NetESFunc*size = new NetESFunc("$ivl_array_query$size",
+					   &netvector_t::atom2u32, 2);
+	    size->set_line(loc);
+	    size->parm(0, source->dup_expr());
+	    size->parm(1, make_const_val(1));
+	    same_count = new NetEBComp('E', size, make_const_val(count));
+	    same_count->set_line(loc);
+      }
+
+      const netuarray_t*snapshot_type = pattern ? fixed : dst_type;
+      NetNet*snapshot = new NetNet(scope, scope->local_symbol(), NetNet::REG,
+				   snapshot_type->static_dimensions(),
+				   snapshot_type->element_type());
+      snapshot->local_flag(true);
+      snapshot->set_line(loc);
+      if (scope->is_auto()) snapshot->lifetime_override(IVL_VLT_AUTOMATIC);
+      NetAssign*materialize = new NetAssign(new NetAssign_(snapshot), source);
+      materialize->set_line(loc);
+      block->append(materialize);
+
+      out.prelude = block;
+      out.snapshot = snapshot;
+      out.fixed_type = fixed;
+      out.same_count = same_count;
+      return true;
+}
+
+static NetExpr* make_uarray_slice_captured_word_(const LineInfo&loc,
+						  const NetAssign_*lv,
+						  NetNet*base,
+						  const uarray_slice_projection_t*projection,
+						  unsigned long word,
+						  bool checked)
+{
+      if (projection && *projection)
+	    return projection->word(loc, base, make_const_val_s(word));
+      NetESignal*base_read = new NetESignal(base);
+      base_read->set_line(loc);
+      NetEConst*offset = make_const_val_s(word);
+      offset->set_line(loc);
+      NetExpr*dst_word = new NetEBAdd('+', base_read,
+				      pad_to_width(offset, 64, loc), 64, true);
+      dst_word->set_line(loc);
+      if (checked)
+	    dst_word = make_checked_uarray_index(
+		  dst_word, 0, lv->sig()->unpacked_count(), loc);
+      return dst_word;
+}
+
+static unsigned long uarray_slice_source_word_(const netuarray_t*dst_type,
+						const netuarray_t*fixed_type,
+						unsigned long count,
+						unsigned long word)
+{
+      if (fixed_type && fixed_type != dst_type)
+	    return uarray_source_offset_(dst_type->static_dimensions(),
+					 fixed_type->static_dimensions(), count, word);
+      return word;
+}
+
+static NetProc* make_uarray_slice_blocking_store_(NetScope*scope,
+						  const LineInfo&loc,
+						  NetAssign_*lv,
+						  NetNet*snapshot,
+						  const netuarray_t*fixed_type,
+						  bool checked_destination,
+						  NetExpr*same_count)
+{
+      NetBlock*block = new NetBlock(NetBlock::SEQU, 0);
+      block->set_line(loc);
+      NetNet*base = snapshot_uarray_slice_base_(
+	    scope, loc, lv->word(), block);
+      uarray_slice_projection_t projection(scope, loc, lv, block);
+      const netuarray_t*dst_type =
+	    dynamic_cast<const netuarray_t*>(lv->net_type());
+      unsigned long count = snapshot->unpacked_count();
+      NetBlock*stores = new NetBlock(NetBlock::SEQU, 0);
+      stores->set_line(loc);
+      for (unsigned long word = 0; word < count; ++word) {
+	    NetAssign_*dst = new NetAssign_(lv->sig());
+	    dst->set_word(make_uarray_slice_captured_word_(
+		  loc, lv, base, &projection, word, checked_destination));
+	    preserve_array_write_range_(dst, lv);
+	    unsigned long src_word = uarray_slice_source_word_(
+		  dst_type, fixed_type, count, word);
+	    NetEConst*src_index = make_const_val_s(src_word);
+	    src_index->set_line(loc);
+	    NetESignal*rhs = new NetESignal(snapshot, src_index);
+	    rhs->set_line(loc);
+	    NetAssign*store = new NetAssign(dst, rhs);
+	    store->set_line(loc);
+	    stores->append(store);
+      }
+      if (same_count) {
+	    NetCondit*cond = new NetCondit(same_count, stores, nullptr);
+	    cond->set_line(loc);
+	    block->append(cond);
+      } else {
+	    block->append(stores);
+      }
+      return block;
+}
+
+static NetExpr* elaborate_timed_uarray_slice_rval_(Design*des, NetScope*scope,
+						  const LineInfo&loc,
+						  const PExpr*source)
+{
+      const PEIdent*rid = dynamic_cast<const PEIdent*>(source);
+      if (!rid || rid->path().name.empty()
+	  || !rid->path().name.back().index.empty())
+	return nullptr;
+      symbol_search_results sr;
+      if (!symbol_search(&loc, des, scope, rid->path(), rid->lexical_pos(), &sr)
+	  || !sr.net || !sr.path_tail.empty()
+	  || sr.net->unpacked_dimensions() != 1)
+	return nullptr;
+      NetESignal*value = new NetESignal(sr.net);
+      value->set_line(loc);
+      return value;
+}
+
+static NetEvWait* duplicate_uarray_event_wait_(const NetEvWait*event)
+{
+      if (!event) return nullptr;
+      NetEvWait*dup = new NetEvWait(nullptr);
+      dup->set_line(*event);
+      for (unsigned idx = 0; idx < event->nevents(); ++idx)
+	    dup->add_event(const_cast<NetEvent*>(event->event(idx)));
+      return dup;
+}
+
 /* A direct identifier with a partial prefix of a fixed unpacked
  * array denotes the remaining subarray. The procedural expression IR has no
  * aggregate NetExpr for this value, so decode the source before ordinary
@@ -18020,10 +18330,10 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	/* elaborate the lval. This detects any part selects and mux
 	   expressions that might exist. */
       bool runtime_indexed_slice = false;
-      NetAssign_*lv = elaborate_lval(des, scope,
-	    has_timing_control() ? nullptr : &runtime_indexed_slice);
+      NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
-      if (runtime_indexed_slice
+      if (runtime_indexed_slice && lv->get_property_idx() < 0 && !lv->nest()
+	  && lv->sig()
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), false)) {
 	    delete lv;
 	    return nullptr;
@@ -18290,6 +18600,117 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
         return wrap_vpi_source_assign_(des, *this, store, src_lv, src_rv);
 	    }
 
+	    if (runtime_indexed_slice && has_timing_control()) {
+		if (!check_runtime_uarray_slice_pattern_(des, *this, rval())) {
+		    delete lv;
+		    delete delay;
+		    return nullptr;
+		}
+		NetExpr*rv_slice = elaborate_timed_uarray_slice_rval_(
+		      des, scope, *this, rval());
+		if (!rv_slice)
+		  rv_slice = elaborate_rval_(des, scope, lv_net_type);
+		if (!rv_slice) {
+		    delete lv;
+		    delete delay;
+		    return nullptr;
+		}
+		uarray_slice_rhs_snapshot_t snap;
+		bool handled = snapshot_uarray_slice_rhs_(
+		      des, scope, *this, lv, rv_slice, snap);
+		if (!handled || !snap.snapshot) {
+		    if (!handled) {
+			cerr << get_fileline() << ": sorry: this source for a "
+			     << "run-time indexed unpacked-array slice is not yet "
+			     << "supported." << endl;
+			des->errors += 1;
+		    }
+		    if (snap.prelude) delete snap.prelude;
+		    if (snap.same_count) delete snap.same_count;
+		    delete lv;
+		    delete delay;
+		    delete rv_slice;
+		    return nullptr;
+		}
+		NetProc*store = make_uarray_slice_blocking_store_(
+		      scope, *this, lv, snap.snapshot, snap.fixed_type,
+		      true, snap.same_count);
+		NetBlock*bl = new NetBlock(NetBlock::SEQU, 0);
+		bl->set_line(*this);
+		bl->append(snap.prelude);
+		if (event_) {
+		    if (delay) {
+			delete delay;
+			delay = 0;
+		    }
+		    if (count_) {
+			NetExpr*count = elab_and_eval(des, scope, count_, -1);
+			if (count == 0) {
+			    cerr << get_fileline() << ": Unable to "
+			         << "elaborate repeat expression." << endl;
+			    des->errors += 1;
+			    delete store;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			NetProc*st = event_->elaborate(des, scope);
+			if (st == 0) {
+			    cerr << event_->get_fileline() << ": error: "
+			         << "unable to elaborate event expression."
+			         << endl;
+			    des->errors += 1;
+			    delete count;
+			    delete store;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			st->set_line(*this);
+			if (const NetEConst*ce = dynamic_cast<NetEConst*>(count)) {
+			    long val = ce->value().as_long();
+			    if (val <= 0) {
+				delete count;
+				delete st;
+				st = 0;
+			    } else if (val == 1) {
+				delete count;
+			    } else {
+				st = new NetRepeat(count, st);
+				st->set_line(*this);
+			    }
+			} else {
+			    st = new NetRepeat(count, st);
+			    st->set_line(*this);
+			}
+			if (st) bl->append(st);
+			bl->append(store);
+		    } else {
+			NetProc*st = event_->elaborate_st(des, scope, store);
+			if (st == 0) {
+			    cerr << event_->get_fileline() << ": error: "
+			         << "unable to elaborate event expression."
+			         << endl;
+			    des->errors += 1;
+			    delete lv;
+			    delete rv_slice;
+			    return nullptr;
+			}
+			st->set_line(*this);
+			bl->append(st);
+		    }
+		} else {
+		    NetPDelay*de = new NetPDelay(delay, store);
+		    de->set_line(*this);
+		    bl->append(de);
+		    delay = 0;
+		}
+		delete lv;
+		delete rv_slice;
+		delete delay;
+		return bl;
+	    }
+
 	    if (delay_ == 0 && event_ == 0 && count_ == 0) {
 		  bool handled = false;
 		  NetProc*copy = make_uarray_multidim_prefix_copy_(
@@ -18508,7 +18929,8 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
 	     * reach tgt-vvp's constant-base draw_array_pattern path. Lower the
 	     * simple procedural form into ordinary word stores instead. */
 	    if (delay_ == 0 && event_ == 0 && count_ == 0
-		&& lv->more == 0 && lv->is_array_slice()) {
+		&& lv->more == 0 && lv->is_array_slice()
+		&& lv->get_property_idx() < 0 && !lv->nest()) {
 		  if (const NetEArrayPattern*pat =
                           dynamic_cast<const NetEArrayPattern*>(rv)) {
                         NetAssign_*src_lv = keep_vpi_source_assignment_(des)
@@ -18528,7 +18950,10 @@ NetProc* PAssign::elaborate_unwrapped_(Design*des, NetScope*scope) const
                   }
 	    }
 
-	    if (runtime_indexed_slice) {
+	    if (runtime_indexed_slice
+		&& !(lv->is_array_slice() && lv->get_property_idx() >= 0
+		     && dynamic_cast<const NetEArrayPattern*>(rv) != 0
+		     && delay_ == 0 && event_ == 0 && count_ == 0)) {
 		  if (des->errors == errors_before_pattern) {
 			cerr << get_fileline() << ": sorry: this source for a run-time"
 			     << " indexed unpacked-array slice is not yet supported."
@@ -19590,10 +20015,13 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 
 	/* Elaborate the l-value. */
       bool runtime_indexed_slice = false;
-      NetAssign_*lv = elaborate_lval(des, scope,
-	    has_timing_control() ? nullptr : &runtime_indexed_slice);
+      NetAssign_*lv = elaborate_lval(des, scope, &runtime_indexed_slice);
       if (lv == 0) return 0;
-      if (runtime_indexed_slice
+      const bool property_slice_nb = lv->is_array_slice()
+            && (lv->get_property_idx() >= 0 || lv->nest());
+      const bool timed_runtime_slice = runtime_indexed_slice
+	    && has_timing_control() && !property_slice_nb;
+      if (runtime_indexed_slice && !property_slice_nb
 	  && !check_uarray_slice_leaf_(des, *this, lv->sig(), true)) {
 	    delete lv;
 	    return nullptr;
@@ -19635,8 +20063,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	 * reach it can silently schedule a write to the root class-handle signal.
 	 * Keep every property-backed slice loud until that aggregate receiver
 	 * snapshot exists. */
-      if (lv->is_array_slice()
-	  && (lv->get_property_idx() >= 0 || lv->nest())) {
+      if (property_slice_nb
+	  && !dynamic_cast<const PEAssignPattern*>(rval())) {
 	    cerr << get_fileline() << ": sorry: non-blocking assignment to a "
 		 << "fixed unpacked-array class or aggregate property slice is "
 		 << "not yet supported." << endl;
@@ -19812,7 +20240,11 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	    return nullptr;
       }
       unsigned errors_before_rval = des->errors;
-      NetExpr*rv = elaborate_rval_(des, scope, lv->net_type(), lv->expr_type(), count_lval_width(lv));
+      NetExpr*rv = nullptr;
+      if (timed_runtime_slice)
+	    rv = elaborate_timed_uarray_slice_rval_(des, scope, *this, rval());
+      if (!rv)
+	    rv = elaborate_rval_(des, scope, lv->net_type(), lv->expr_type(), count_lval_width(lv));
       if (rv == 0) {
 	    if (runtime_indexed_slice)
 		  delete lv;
@@ -19823,7 +20255,7 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	   callee's return-array storage by the vvp target. For an NBA, first copy
 	   the complete result to private storage and only then schedule its words;
 	   the generic vector NBA representation cannot carry the aggregate itself. */
-      if (lv->more == 0
+      if (!timed_runtime_slice && lv->more == 0
 	  && dynamic_cast<const netuarray_t*>(lv->net_type())) {
 	    if (const NetEUFunc*ufn = dynamic_cast<const NetEUFunc*>(rv)) {
 		  const NetESignal*result = ufn->result_sig();
@@ -19879,8 +20311,9 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 	   Nothing below this point can carry the shape, so a form that
 	   cannot be lowered exactly is refused here rather than left to
 	   crash. */
-      if (lv->more == 0 && dynamic_cast<const netuarray_t*>(lv->net_type())) {
-	    if (const NetEArrayPattern*pat =
+      if (!timed_runtime_slice && !property_slice_nb && lv->more == 0
+	  && dynamic_cast<const netuarray_t*>(lv->net_type())) {
+	if (const NetEArrayPattern*pat =
 		dynamic_cast<const NetEArrayPattern*>(rv)) {
 		  if (event_ != 0 || count_ != 0) {
 			cerr << get_fileline() << ": sorry: an intra-assignment "
@@ -19917,7 +20350,8 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  return 0;
 	    }
       }
-      if (runtime_indexed_slice) {
+      if (runtime_indexed_slice && !timed_runtime_slice
+	  && !property_slice_nb) {
 	    cerr << get_fileline() << ": sorry: this source for a run-time"
 		 << " indexed unpacked-array slice is not yet supported." << endl;
 	    des->errors += 1;
@@ -20103,6 +20537,127 @@ NetProc* PAssignNB::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
       }
+
+	if (timed_runtime_slice) {
+	    uarray_slice_rhs_snapshot_t snap;
+	    bool handled = snapshot_uarray_slice_rhs_(
+		  des, scope, *this, lv, rv, snap);
+	    if (!handled || !snap.snapshot) {
+		if (!handled) {
+		    cerr << get_fileline() << ": sorry: this source for a run-time"
+		         << " indexed unpacked-array slice is not yet supported."
+		         << endl;
+		    des->errors += 1;
+		}
+		if (snap.prelude) delete snap.prelude;
+		if (snap.same_count) delete snap.same_count;
+		delete event;
+		delete count;
+		delete delay;
+		delete lv;
+		delete rv;
+		return nullptr;
+	    }
+	    NetBlock*outer = new NetBlock(NetBlock::SEQU, 0);
+	    outer->set_line(*this);
+	    outer->append(snap.prelude);
+	    NetBlock*body = new NetBlock(NetBlock::SEQU, 0);
+	    body->set_line(*this);
+	    NetNet*base = snapshot_uarray_slice_base_(
+		  scope, *this, lv->word(), body);
+	    uarray_slice_projection_t projection(scope, *this, lv, body);
+	    NetExpr*delay_template = nullptr;
+	    if (delay) {
+		if (dynamic_cast<NetEConst*>(delay))
+		  delay_template = delay->dup_expr();
+		else {
+		    ivl_type_t dtype = delay->net_type();
+		    if (!dtype)
+		      dtype = new netvector_t(delay->expr_type(),
+				      delay->expr_width() - 1, 0,
+				      delay->has_sign());
+		    NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+				    NetNet::REG, dtype);
+		    tmp->local_flag(true);
+		    tmp->set_line(*this);
+		    if (scope->is_auto())
+		      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+		    NetAssign*init = new NetAssign(
+			  new NetAssign_(tmp), delay->dup_expr());
+		    init->set_line(*this);
+		    body->append(init);
+		    delay_template = new NetESignal(tmp);
+		    delay_template->set_line(*this);
+		}
+	    }
+	    NetExpr*count_template = nullptr;
+	    if (count) {
+		if (dynamic_cast<NetEConst*>(count))
+		  count_template = count->dup_expr();
+		else {
+		    ivl_type_t ctype = count->net_type();
+		    if (!ctype)
+		      ctype = new netvector_t(count->expr_type(),
+				      count->expr_width() - 1, 0,
+				      count->has_sign());
+		    NetNet*tmp = new NetNet(scope, scope->local_symbol(),
+				    NetNet::REG, ctype);
+		    tmp->local_flag(true);
+		    tmp->set_line(*this);
+		    if (scope->is_auto())
+		      tmp->lifetime_override(IVL_VLT_AUTOMATIC);
+		    NetAssign*init = new NetAssign(
+			  new NetAssign_(tmp), count->dup_expr());
+		    init->set_line(*this);
+		    body->append(init);
+		    count_template = new NetESignal(tmp);
+		    count_template->set_line(*this);
+		}
+	    }
+	    const netuarray_t*dst_type =
+		  dynamic_cast<const netuarray_t*>(lv->net_type());
+	    unsigned long total = snap.snapshot->unpacked_count();
+	    NetBlock*sched = new NetBlock(NetBlock::SEQU, 0);
+	    sched->set_line(*this);
+	    for (unsigned long word = 0; word < total; ++word) {
+		NetAssign_*dst = new NetAssign_(lv->sig());
+		dst->set_word(make_uarray_slice_captured_word_(
+			  *this, lv, base, &projection, word, true));
+		preserve_array_write_range_(dst, lv);
+		unsigned long src_word = uarray_slice_source_word_(
+			  dst_type, snap.fixed_type, total, word);
+		NetEConst*src_index = make_const_val_s(src_word);
+		src_index->set_line(*this);
+		NetESignal*rhs = new NetESignal(snap.snapshot, src_index);
+		rhs->set_line(*this);
+		NetEvWait*evcopy = duplicate_uarray_event_wait_(event);
+		NetExpr*wcount = count_template
+		      ? count_template->dup_expr() : nullptr;
+		NetExpr*wdelay = delay_template
+		      ? delay_template->dup_expr() : nullptr;
+		NetAssignNB*nb = new NetAssignNB(dst, rhs, evcopy, wcount);
+		nb->set_line(*this);
+		nb->set_delay(wdelay);
+		nb->set_clocking_drive(clocking_drive_);
+		sched->append(nb);
+	    }
+	    if (snap.same_count) {
+		NetCondit*cond = new NetCondit(snap.same_count, sched, nullptr);
+		cond->set_line(*this);
+		body->append(cond);
+	    } else {
+		body->append(sched);
+	    }
+	    outer->append(body);
+	    delete delay_template;
+	    delete count_template;
+	    delete event;
+	    delete count;
+	    delete delay;
+	    delete lv;
+	    delete rv;
+	    return guard_function_background_event_(scope, *this, outer);
+	}
 
 	/* All done with this node. Mark its line number and check it in. */
       NetAssignNB*cur = new NetAssignNB(lv, rv, event, count);
@@ -20416,7 +20971,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	  && (randsequence_block_ == IVL_RANDSEQ_BLOCK_NONE)
 	  && !preserve_expect_action_ && !is_expect() && !is_expect_stmt()) {
     ivl_assert(*this, list_[0]);
-    NetProc*tmp = list_[0]->elaborate(des, nscope);
+    NetProc*tmp = list_[0]->elaborate_statement(des, nscope);
     if (tmp && vpi_source_body_)
       tmp->add_vpi_source_begin_wrapper();
     return tmp;
@@ -20464,7 +21019,7 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 
-	    NetProc*tmp = list_[idx]->elaborate(des, nscope);
+	    NetProc*tmp = list_[idx]->elaborate_statement(des, nscope);
 	    if (source_event_control_ && list_[idx] == source_event_body_)
 	      source_event_body = tmp;
 	      // If the statement fails to elaborate, then simply
@@ -20484,7 +21039,8 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 	      // release join_any (IEEE 1800-2017/2023 9.3.2, Table 9-1).
 	    if (NetBlock*tbl = dynamic_cast<NetBlock*>(tmp))
 		  if (type == NetBlock::SEQU && tbl->proc_first() == 0
-		      && tbl->expect_action() == NetBlock::ExpectAction::None) {
+		      && tbl->expect_action() == NetBlock::ExpectAction::None
+		      && !tbl->statement_coverage_ordinal) {
 			delete tbl;
 			continue;
 		  }
@@ -20495,6 +21051,54 @@ NetProc* PBlock::elaborate(Design*des, NetScope*scope) const
 				       expect_label_);
 	    if (list_[idx] == expect_child_)
 		  cur->vpi_source_stmt(tmp);
+      }
+
+	// #3902: preserve the original clocking event and Boolean
+	// expression of a plain expect for the VPI property-spec links.
+      if (expect_spec_clock_ && expect_spec_expr_) {
+	    auto elaborate_spec_expr = [&](PExpr*pe) -> NetExpr* {
+		  if (!pe) return nullptr;
+		  PExpr::width_mode_t mode = PExpr::SIZED;
+		  pe->test_width(des, scope, mode);
+		  return pe->elaborate_expr(des, scope, pe->expr_width(),
+					    PExpr::NO_FLAGS);
+	    };
+	    bool ok = true;
+	    std::vector<NetBlock::ExpectSpecEvent> clocks;
+	    for (PEEvent*pe : expect_spec_clock_->event_expressions()) {
+		  NetBlock::ExpectSpecEvent event;
+		  switch (pe->type()) {
+		    case PEEvent::ANYEDGE: event.edge = 0; break;
+		    case PEEvent::POSEDGE: event.edge = 1; break;
+		    case PEEvent::NEGEDGE: event.edge = 2; break;
+		    case PEEvent::EDGE: event.edge = 3; break;
+		    default: event.edge = 0; break;
+		  }
+		  event.expr = elaborate_spec_expr(pe->expr());
+		  event.guard = elaborate_spec_expr(pe->condition());
+		  if (!event.expr || (pe->condition() && !event.guard)) {
+			delete event.expr;
+			delete event.guard;
+			ok = false;
+			break;
+		  }
+		  clocks.push_back(event);
+	    }
+	    NetExpr*spec_expr = ok ? elaborate_spec_expr(expect_spec_expr_)
+				   : nullptr;
+	    if (!ok || !spec_expr) {
+		  delete spec_expr;
+		  for (NetBlock::ExpectSpecEvent&event : clocks) {
+			delete event.expr;
+			delete event.guard;
+		  }
+		  if (des->errors == 0)
+			cerr << get_fileline() << ": error: unable to elaborate "
+			     << "expect property specification." << endl;
+		  des->errors += 1;
+		  return nullptr;
+	    }
+	    cur->expect_spec(spec_expr, std::move(clocks));
       }
 
       if (type == NetBlock::SEQU)
@@ -20838,7 +21442,7 @@ NetProc* PRandCase::elaborate(Design*des, NetScope*scope) const
       }
       for (int idx = (int)nitems - 2 ; idx >= 0 ; idx -= 1) {
 	    PCase::Item*cur = (*items_)[idx];
-	    NetProc*st = cur->stat ? cur->stat->elaborate(des, scope)
+	    NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope)
 				   : new NetBlock(NetBlock::SEQU, 0);
 	    if (st == 0) {
 		  delete top;
@@ -21317,7 +21921,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 	    for (unsigned idx = 0 ; idx < items_->size() ; idx += 1) {
 		  PCase::Item*cur = (*items_)[idx];
 		  if (cur->expr.empty()) {
-			NetProc*st = cur->stat ? cur->stat->elaborate(des, scope) : 0;
+			NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope) : 0;
 		    res->set_case(inum++, 0, st, idx);
 			continue;
 		  }
@@ -21345,7 +21949,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 			NetEConst*item = new NetEConst(verinum(match
 						? verinum::V1 : verinum::V0));
 			item->set_line(*cur_expr);
-			NetProc*st = cur->stat ? cur->stat->elaborate(des, scope) : 0;
+			NetProc*st = cur->stat ? cur->stat->elaborate_statement(des, scope) : 0;
 		    res->set_case(inum++, item, st, idx);
 		  }
 	    }
@@ -21520,7 +22124,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 		       default case. */
 		  NetProc*st = 0;
 		  if (cur->stat)
-			st = cur->stat->elaborate(des, scope);
+			st = cur->stat->elaborate_statement(des, scope);
 
 		  res->set_case(inum, 0, st, idx);
 		  inum += 1;
@@ -21542,7 +22146,7 @@ NetProc* PCase::elaborate(Design*des, NetScope*scope) const
 
 		  NetProc*st = 0;
 		  if (cur->stat)
-			st = cur->stat->elaborate(des, scope);
+			st = cur->stat->elaborate_statement(des, scope);
 
 		  res->set_case(inum, gu, st, idx);
 		  inum += 1;
@@ -21925,7 +22529,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 		  return 0;
 	    immediate_assertion_action_scope_t action_scope(
 		  is_immediate_assertion());
-	    return stmt->elaborate(des, scope);
+	    return stmt->elaborate_statement(des, scope);
       };
 
       ivl_if_kind_t source_if = IVL_IF_NONE;
@@ -21961,6 +22565,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
       const unsigned errors_before_condition = des->errors;
       NetExpr*expr = elab_and_eval(des, scope, expr_, -1);
       if (expr == 0) {
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    /* If the expression already produced a hard diagnostic, do not
 	       obscure it with the compile-progress warning or fabricate an
 	       else-only statement. The fallback below is reserved for the
@@ -22019,6 +22624,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	// action block as observable verification behavior.
       if (!is_immediate_assertion()) {
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    verinum val = ce->value();
 	    if (debug_elaborate) {
 		  cerr << get_fileline() << ": debug: Condition expression "
@@ -22030,6 +22636,25 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 		  reduced = reduced | val[idx];
 
 	    const bool take_if = reduced == verinum::V1;
+	    if (coverage_supported()) {
+		  NetProc*arm_if = elaborate_clause(if_);
+		  NetProc*arm_else = elaborate_clause(else_);
+		  NetExpr*truth = new NetEConst(verinum(
+			take_if ? verinum::V1 : verinum::V0, 1));
+		  truth->set_line(*expr);
+		  /* Keep the real conditional shape so both source arms remain in
+		     the statement inventory, while the constant expression still
+		     steers execution to the chosen arm. */
+		  NetCondit*res = new NetCondit(truth, arm_if, arm_else);
+		  if (keep_source)
+			res->set_source_if(source_if, expr,
+					  std::unique_ptr<NetExpr>(expr));
+		  else
+			delete expr;
+		  res->set_line(*this);
+		  return res;
+		}
+
 	    if (keep_source) {
 		  NetProc*arm = elaborate_clause(take_if ? if_ : else_);
 		  NetExpr*truth = new NetEConst(verinum(
@@ -22037,10 +22662,11 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 		  truth->set_line(*expr);
 		  NetCondit*res = new NetCondit(truth, take_if ? arm : nullptr,
 					       take_if ? nullptr : arm, true);
-		  res->set_source_if(source_if, expr, std::unique_ptr<NetExpr>(expr));
+		  res->set_source_if(source_if, expr,
+				    std::unique_ptr<NetExpr>(expr));
 		  res->set_line(*this);
 		  return res;
-	    }
+		}
 
 	    delete expr;
 	    if (Statement*selected = take_if ? if_ : else_)
@@ -22071,6 +22697,7 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	    // variables with class-type keys) have width 0. Replace with a
 	    // 1-bit true constant so the if-branch elaborates.
 	    if (gn_system_verilog() && expr->expr_type() == IVL_VT_CLASS) {
+		  if (coverage_unsupported()) disable_statement_coverage(scope);
 		  delete expr;
 		  expr = make_const_val(1);
 		  source_if = IVL_IF_NONE;
@@ -22099,7 +22726,8 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 	// null statements.
       if (const NetBlock*tmp = dynamic_cast<NetBlock*>(i)) {
 	    if (tmp->proc_first() == 0
-		&& tmp->expect_action() == NetBlock::ExpectAction::None) {
+		&& tmp->expect_action() == NetBlock::ExpectAction::None
+		&& !tmp->statement_coverage_ordinal) {
 		  delete i;
 		  i = 0;
 	    }
@@ -22107,7 +22735,8 @@ NetProc* PCondit::elaborate(Design*des, NetScope*scope) const
 
       if (const NetBlock*tmp = dynamic_cast<NetBlock*>(e)) {
 	    if (tmp->proc_first() == 0
-		&& tmp->expect_action() == NetBlock::ExpectAction::None) {
+		&& tmp->expect_action() == NetBlock::ExpectAction::None
+		&& !tmp->statement_coverage_ordinal) {
 		  delete e;
 		  e = 0;
 	    }
@@ -26838,6 +27467,13 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 								key_elem = &netstring_t::type_string;
 							  else if (pred_expr->expr_type() == IVL_VT_REAL)
 								key_elem = &netreal_t::type_real;
+							  else {
+								unsigned kw = pred_expr->expr_width();
+								if (kw == 0) kw = 1;
+								key_elem = new netvector_t(
+								      pred_expr->expr_type(), (long)kw - 1,
+								      0, pred_expr->has_sign());
+							  }
 							  netqueue_t*keys_qtype = new netqueue_t(
 								key_elem, -1, false);
 							  NetNet*keys_net = new NetNet(scope, scope->local_symbol(),
@@ -27022,6 +27658,13 @@ NetProc* PCallTask::elaborate_named_receiver_method_(Design*des, NetScope*scope,
 				    key_elem = &netstring_t::type_string;
 			      else if (pred_expr->expr_type() == IVL_VT_REAL)
 				    key_elem = &netreal_t::type_real;
+			      else {
+				    unsigned kw = pred_expr->expr_width();
+				    if (kw == 0) kw = 1;
+				    key_elem = new netvector_t(
+					  pred_expr->expr_type(), (long)kw - 1,
+					  0, pred_expr->has_sign());
+			      }
 			      netqueue_t*keys_qtype =
 				    new netqueue_t(key_elem, -1, false);
 			      NetNet*keys_net = new NetNet(scope,
@@ -30571,7 +31214,11 @@ NetCAssign* PCAssign::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, true, false);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_cassign_lval;
+	    lval = lval_->elaborate_lval(des, scope, true, false);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -30627,7 +31274,11 @@ NetDeassign* PDeassign::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, true, false);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_cassign_lval;
+	    lval = lval_->elaborate_lval(des, scope, true, false);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -30769,7 +31420,7 @@ NetProc* PCycleDelay::elaborate(Design*des, NetScope*scope) const
 		  delete count_expr;
 	    }
 	    if (statement_) {
-		  NetProc*sub = statement_->elaborate(des, scope);
+		  NetProc*sub = statement_->elaborate_statement(des, scope);
 		  if (sub == 0) {
 			delete proc;
 			delete save;
@@ -30817,7 +31468,7 @@ NetProc* PCycleDelay::elaborate(Design*des, NetScope*scope) const
       if (statement_ == 0)
 	    return rep;
 
-      NetProc*sub = statement_->elaborate(des, scope);
+      NetProc*sub = statement_->elaborate_statement(des, scope);
       if (sub == 0) {
 	    delete rep;
 	    return 0;
@@ -30857,7 +31508,7 @@ NetProc* PDelayStatement::elaborate(Design*des, NetScope*scope) const
       if (const NetEConst*tmp = dynamic_cast<NetEConst*>(dex)) {
 	    if (statement_)
 		  obj = new NetPDelay(tmp->value().as_ulong64(),
-		                      statement_->elaborate(des, scope));
+		                      statement_->elaborate_statement(des, scope));
 	    else
 		  obj = new NetPDelay(tmp->value().as_ulong64(), 0);
 
@@ -30865,7 +31516,7 @@ NetProc* PDelayStatement::elaborate(Design*des, NetScope*scope) const
 
       } else {
 	    if (statement_)
-		  obj = new NetPDelay(dex, statement_->elaborate(des, scope));
+		  obj = new NetPDelay(dex, statement_->elaborate_statement(des, scope));
 	    else
 		  obj = new NetPDelay(dex, 0);
       }
@@ -30972,7 +31623,7 @@ NetProc* PDoWhile::elaborate(Design*des, NetScope*scope) const
       }
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       if (ce == 0 || sub == 0) {
@@ -32376,8 +33027,11 @@ static void prepare_event_leaf_(Design*des, NetScope*scope,
 
       std::vector<class_property_mutation_dep_t> object_deps;
       collect_class_property_mutation_deps_(expr, object_deps);
-      res.kind.object = event->type() == PEEvent::ANYEDGE
-			&& !object_deps.empty();
+      res.kind.object = !object_deps.empty()
+			&& (event->type() == PEEvent::ANYEDGE
+			    || event->type() == PEEvent::POSEDGE
+			    || event->type() == PEEvent::NEGEDGE
+			    || event->type() == PEEvent::EDGE);
 
       std::vector<vif_member_path_t> vif_paths;
       collect_vif_member_paths_(expr, vif_paths);
@@ -32417,6 +33071,7 @@ static bool prepare_event_list_(Design*des, NetScope*scope,
       bool has_non_vif = false;
       bool has_compound_dynamic = false;
       bool has_class_event = false;
+      bool has_edge_object = false;
       for (unsigned idx = 0; idx < events.size(); idx += 1) {
 	    prepare_event_leaf_(des, scope, loc, events[idx], prepared[idx]);
 	    const event_leaf_dynamic_kind_t&kind = prepared[idx].kind;
@@ -32434,9 +33089,11 @@ static bool prepare_event_list_(Design*des, NetScope*scope,
 	    has_non_vif = has_non_vif || !kind.vif || kind.object;
 	    has_compound_dynamic = has_compound_dynamic || kind.compound
 		|| kind.size_observer || kind.select_freeze;
+	    has_edge_object = has_edge_object
+		|| (kind.object && events[idx]->type() != PEEvent::ANYEDGE);
       }
       return events.size() > 1
-	  && (has_class_event || has_compound_dynamic
+	  && (has_class_event || has_compound_dynamic || has_edge_object
 	      || (has_object && has_non_object) || (has_vif && has_non_vif));
 }
 
@@ -34590,6 +35247,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       }
 
       if (ignored_class_property_event_expr && expr_count == 0 && wa->nevents() == 0) {
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    if (!warned_event_control_empty_set) {
 		  cerr << get_fileline() << ": warning: event control has empty event set; "
 		       << "ignoring event control (compile-progress fallback,"
@@ -34664,6 +35322,7 @@ NetProc* PEventStatement::elaborate_st(Design*des, NetScope*scope,
       //  - Automatic (class tasks/functions): return just the body (skip wait)
       //    because E_0x0 is invalid inside automatic scopes.
       if (gn_system_verilog() && wa->nevents() == 0 && !wa->has_t0_trigger()) {
+	    if (coverage_unsupported()) disable_statement_coverage(scope);
 	    if (scope->is_auto()) {
 		  // Can't use E_0x0 in automatic scope — skip the wait entirely.
 		  NetProc*body = wa->statement();
@@ -35382,7 +36041,7 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
       if (has_conditional_event_()) {
 	    NetProc*enet = nullptr;
 	    if (statement_) {
-		  enet = statement_->elaborate(des, scope);
+		  enet = statement_->elaborate_statement(des, scope);
 		  if (!enet) return nullptr;
 	    } else {
 		  enet = new NetBlock(NetBlock::SEQU, nullptr);
@@ -35408,7 +36067,7 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
 			NetESignal*handle = new NetESignal(sr.net);
 			handle->set_line(*this);
 			NetProc*body = statement_
-			      ? statement_->elaborate(des, scope) : nullptr;
+			      ? statement_->elaborate_statement(des, scope) : nullptr;
 			if (statement_ && !body) {
 			      delete handle;
 			      return nullptr;
@@ -35460,7 +36119,7 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
 					      *this, id->path(), id->lexical_pos(), slot)) {
 			      NetProc*body = 0;
 			      if (statement_) {
-				    body = statement_->elaborate(des, scope);
+				    body = statement_->elaborate_statement(des, scope);
 				    if (body == 0) { delete obj; return 0; }
 			      }
 			      NetEvWaitObj*wa = new NetEvWaitObj(obj, slot);
@@ -35487,7 +36146,7 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
 					*this, id->path(), id->lexical_pos(), idx)) {
 			NetProc*body = 0;
 			if (statement_) {
-			      body = statement_->elaborate(des, scope);
+			      body = statement_->elaborate_statement(des, scope);
 			      if (body == 0) { delete idx; return 0; }
 			}
 			NetEvWaitArr*wa = new NetEvWaitArr(ev, idx);
@@ -35500,7 +36159,7 @@ NetProc* PEventStatement::elaborate(Design*des, NetScope*scope,
 
       NetProc*enet = 0;
       if (statement_) {
-	    enet = statement_->elaborate(des, scope);
+	    enet = statement_->elaborate_statement(des, scope);
 	    if (enet == 0)
 		  return 0;
 
@@ -35609,7 +36268,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       }
 
       NetProc*success = statement_
-	    ? statement_->elaborate(des, scope)
+	    ? statement_->elaborate_statement(des, scope)
 	    : new NetBlock(NetBlock::SEQU, nullptr);
       if (!success)
 	    return nullptr;
@@ -35617,7 +36276,7 @@ NetProc* PEventStatement::elaborate_wait_order_(Design*des,
       NetProc*failure = nullptr;
       if (wait_order_else_) {
 	    failure = else_statement_
-		  ? else_statement_->elaborate(des, scope)
+		  ? else_statement_->elaborate_statement(des, scope)
 		  : new NetBlock(NetBlock::SEQU, nullptr);
 	    if (!failure) {
 		  delete success;
@@ -35659,7 +36318,7 @@ NetProc* PForever::elaborate(Design*des, NetScope*scope) const
       loop_context_guard_t loop_context(des, scope);
       NetProc*stat;
       if (statement_)
-	    stat = statement_->elaborate(des, scope);
+	    stat = statement_->elaborate_statement(des, scope);
       else
 	    stat = new NetBlock(NetBlock::SEQU, 0);
       if (stat == 0) return 0;
@@ -36281,7 +36940,11 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, false, true);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_lval_context;
+	    lval = lval_->elaborate_lval(des, scope, false, true);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -36304,7 +36967,6 @@ NetForce* PForce::elaborate(Design*des, NetScope*scope) const
 			&& !sig->declared_user_nettype() && !sig->user_nettype();
 		  ivl_variable_type_t mtype = lval->expr_type();
 		  bool member_ok = variable && lval->get_property_idx() >= 0
-			&& !lval->word()
 			&& (mtype == IVL_VT_LOGIC || mtype == IVL_VT_BOOL
 			    || mtype == IVL_VT_REAL);
 		  bool net_ok = !variable && lval->get_property_idx() < 0
@@ -37287,7 +37949,7 @@ NetProc* PForeach::elaborate_static_array_(Design*des, NetScope*scope,
 
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       return elaborate_static_array_prefix_(des, scope, dims,
@@ -37447,7 +38109,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
       if (index_var_start >= index_vars_.size()) {
 	    delete array_expr;
 	    if (statement_)
-		  return statement_->elaborate(des, scope);
+		  return statement_->elaborate_statement(des, scope);
 	    return new NetBlock(NetBlock::SEQU, 0);
       }
 
@@ -37485,7 +38147,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
 		  return nullptr;
 	    }
 	    delete array_expr;
-	    NetProc*sub = statement_ ? statement_->elaborate(des, scope)
+	    NetProc*sub = statement_ ? statement_->elaborate_statement(des, scope)
 				     : new NetBlock(NetBlock::SEQU, 0);
 	    return elaborate_static_array_prefix_(des, scope, dims, count, sub,
 						   index_var_start);
@@ -37589,7 +38251,7 @@ NetProc* PForeach::elaborate_runtime_array_(Design*des, NetScope*scope,
 		  return 0;
 	    }
       } else if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       } else {
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       }
@@ -37653,7 +38315,7 @@ NetProc* PForeach::elaborate_assoc_array_(Design*des, NetScope*scope,
 	  return nullptr;
 	}
 	delete array_expr;
-	NetProc*sub = statement_ ? statement_->elaborate(des, scope)
+	NetProc*sub = statement_ ? statement_->elaborate_statement(des, scope)
 				 : new NetBlock(NetBlock::SEQU, 0);
 	if (!count) {
 	  delete sub;
@@ -37698,7 +38360,7 @@ NetProc* PForeach::elaborate_assoc_array_(Design*des, NetScope*scope,
 		  return 0;
 	    }
       } else if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       } else {
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       }
@@ -37786,7 +38448,7 @@ NetProc* PForStatement::elaborate(Design*des, NetScope*scope) const
       // reported so it's OK that the netlist is bogus.
       NetProc*sub;
       if (statement_) {
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
 	    if (sub == 0)
 		  error_flag = true;
       } else {
@@ -37933,7 +38595,7 @@ void PFunction::elaborate(Design*des, NetScope*scope) const
 	    }
 	    {
 		  PExprProceduralContextGuard procedural_context(true);
-		  st = statement_->elaborate(des, scope);
+		  st = statement_->elaborate_statement(des, scope);
 	    }
 	    if (st == 0) {
 		  cerr << statement_->get_fileline() << ": error: Unable to elaborate "
@@ -38058,7 +38720,11 @@ NetProc* PRelease::elaborate(Design*des, NetScope*scope) const
 	    return 0;
       }
 
-      NetAssign_*lval = lval_->elaborate_lval(des, scope, false, true);
+      NetAssign_*lval;
+      {
+	    PExprProcCassignLvalGuard proc_lval_context;
+	    lval = lval_->elaborate_lval(des, scope, false, true);
+      }
       if (lval == 0)
 	    return 0;
 
@@ -38101,7 +38767,7 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 
       NetProc*stat;
       if (statement_)
-	    stat = statement_->elaborate(des, scope);
+	    stat = statement_->elaborate_statement(des, scope);
       else
 	    stat = new NetBlock(NetBlock::SEQU, 0);
       if (stat == 0) return 0;
@@ -38110,7 +38776,7 @@ NetProc* PRepeat::elaborate(Design*des, NetScope*scope) const
 	// iteration counts.
       if (const NetEConst*ce = dynamic_cast<NetEConst*>(expr)) {
 	    long val = ce->value().as_long();
-	    if (!preserve_expect_action_) {
+	    if (!preserve_expect_action_ && !coverage_supported()) {
 		  if (val <= 0) {
 			delete expr;
 			delete stat;
@@ -38565,7 +39231,7 @@ void PTask::elaborate(Design*des, NetScope*task) const
       } else {
 	    {
 		  PExprProceduralContextGuard procedural_context(true);
-		  st = statement_->elaborate(des, task);
+		  st = statement_->elaborate_statement(des, task);
 	    }
 	    if (st == 0) {
 		  cerr << statement_->get_fileline() << ": Unable to elaborate "
@@ -38872,7 +39538,7 @@ NetProc* PWhile::elaborate(Design*des, NetScope*scope) const
       }
       NetProc*sub;
       if (statement_)
-	    sub = statement_->elaborate(des, scope);
+	    sub = statement_->elaborate_statement(des, scope);
       else
 	    sub = new NetBlock(NetBlock::SEQU, 0);
       if (ce == 0 || sub == 0) {
@@ -38925,8 +39591,11 @@ static NetProc* find_vpi_source_block_(NetProc*cur)
 bool PProcess::elaborate(Design*des, NetScope*scope) const
 {
 	  if (const PBlock*block = dynamic_cast<const PBlock*>(statement_))
-	    if (block->is_concurrent_assertion_only())
+	    if (block->is_concurrent_assertion_only()) {
+		  if (block->coverage_ordinal())
+			disable_statement_coverage(scope);
 		  return true;
+	    }
 
 	/* Mark the explicit outer source block before elaboration may
 	   collapse it or wrap it in generated allocation statements. */
@@ -38944,12 +39613,34 @@ bool PProcess::elaborate(Design*des, NetScope*scope) const
 		  checker_ff_live = pform_checker_ff_prepare_process(des, scope,
 						statement_, checker_ff_nets);
 	    if (checker_ff_live) scope->set_checker_ff_live_nets(checker_ff_nets);
-	    cur = statement_->elaborate(des, scope);
+	    cur = statement_->elaborate_statement(des, scope);
 	    if (checker_ff_live) scope->clear_checker_ff_live_nets();
       }
       scope->in_final(false);
       if (cur == 0) {
 	    return false;
+      }
+
+      if (unsigned proc_ordinal = statement_coverage_ordinal()) {
+	    NetProc*coverage_proc = cur;
+	    if (type() == IVL_PR_ALWAYS && is_generated_verification()) {
+		  /* A static concurrent assertion is evaluated when its clock
+		     event fires, not when the generated monitor starts waiting. */
+		  if (NetEvWait*wait = dynamic_cast<NetEvWait*>(coverage_proc))
+			if (wait->statement())
+			      coverage_proc = wait->statement();
+	    }
+	    NetScope*owner = statement_coverage_owner(scope);
+	    if (owner && !owner->statement_coverage_unavailable) {
+		  if (coverage_proc->statement_coverage_ordinal) {
+			if (!coverage_proc->enclosing_coverage_ordinals)
+			      coverage_proc->enclosing_coverage_ordinals.reset(
+				    new vector<unsigned>);
+			coverage_proc->enclosing_coverage_ordinals->push_back(proc_ordinal);
+		  } else {
+			coverage_proc->statement_coverage_ordinal = proc_ordinal;
+		  }
+	    }
       }
 
       NetProc*vpi_source_root = nullptr;
@@ -41141,17 +41832,27 @@ static void elaborate_qualified_block_event_samples_(Design*des, NetScope*scope,
    mutations of that parent can sample the owning instance. */
 static int embedded_covergroup_direct_event_prop_(
 	const netclass_t*parent_ct,
-	const class_type_t::pform_covergroup_t*cgdef)
+	const class_type_t::pform_covergroup_t*cgdef,
+	int*edge_out)
 {
 	if (!parent_ct || !cgdef || cgdef->sample_events.size() != 1)
 	      return -1;
 	const PEEvent*event = cgdef->sample_events.front();
-	if (!event || event->type() != PEEvent::ANYEDGE) return -1;
+	if (!event) return -1;
+	int edge = 0;
+	switch (event->type()) {
+	  case PEEvent::ANYEDGE: edge = 0; break;
+	  case PEEvent::POSEDGE: edge = 1; break;
+	  case PEEvent::NEGEDGE: edge = 2; break;
+	  default: return -1;
+	}
 	const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 	if (!id || id->path().package || id->path().name.size() != 1
 	    || !id->path().name.front().index.empty())
 	      return -1;
-	return parent_ct->property_idx_from_name(id->path().name.front().name);
+	int prop = parent_ct->property_idx_from_name(id->path().name.front().name);
+	if (prop >= 0 && edge_out) *edge_out = edge;
+	return prop;
 }
 
 static void report_unsupported_covergroup_block_event_(NetScope*scope,
@@ -41167,19 +41868,17 @@ static void report_unsupported_covergroup_block_event_(NetScope*scope,
 }
 
 /* Return the synthesized property for a direct ref constructor formal used
-   as a standalone covergroup's sole clocking-event expression. The sampler
-   itself lives in the enclosing scope, so the source identifier cannot be
-   resolved there. Keeping the property access on the covergroup object lets
-   the event-expression observer follow the per-instance ref binding. */
+   as a standalone covergroup clocking-event leaf. The sampler itself lives
+   in the enclosing scope, so the source identifier cannot be resolved
+   there. Keeping the property access on the covergroup object lets the
+   event-expression observer follow the per-instance ref binding. */
 static int standalone_cg_ref_event_property_(
 	const netclass_t*cgct,
-	const class_type_t::pform_covergroup_t*cgdef)
+	const PEEvent*event)
 {
-	if (!cgct || !cgdef || cgdef->sample_events.size() != 1)
+	if (!cgct || !event)
 	      return -1;
-	const PEEvent*event = cgdef->sample_events.front();
-	const PEIdent*id = event
-	      ? dynamic_cast<const PEIdent*>(event->expr()) : nullptr;
+	const PEIdent*id = dynamic_cast<const PEIdent*>(event->expr());
 	if (!id || id->path().package || id->path().size() != 1
 	    || id->path().name.front().local_scope
 	    || !id->path().name.front().index.empty())
@@ -41232,10 +41931,12 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 		  const netclass_t*cgct = dynamic_cast<const netclass_t*>(
 			parent_ct->get_prop_type(cgp));
 		  if (!cgct || cgct->covgrp_parent_prop() < 0) continue;
+		  int event_edge = 0;
 		  int event_prop = embedded_covergroup_direct_event_prop_(
-			parent_ct, cgdef);
+			parent_ct, cgdef, &event_edge);
 		  if (event_prop >= 0) {
 			const_cast<netclass_t*>(cgct)->set_covgrp_event_prop(event_prop);
+			const_cast<netclass_t*>(cgct)->set_covgrp_event_edge(event_edge);
 			continue;
 		  }
 
@@ -41316,7 +42017,6 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    }
 	    perm_string observed_trigger =
 		  covergroup_observed_clocking_event_(des, scope, cgdef);
-	    int ref_event_prop = standalone_cg_ref_event_property_(ct, cgdef);
 
 	    pform_name_t mpath;
 	    mpath.push_back(name_component_t(sig->name()));
@@ -41326,19 +42026,41 @@ static void elaborate_standalone_cg_samplers_(Design*des, NetScope*scope,
 	    PCallTask*call = new PCallTask(mpath, no_parms);
 	    call->set_line(*sig);
 	    std::vector<PEEvent*>sample_events = cgdef->sample_events;
-	    std::unique_ptr<PECachedEventExpr>ref_event_expr;
-	    std::unique_ptr<PEEvent>ref_event;
-	    if (ref_event_prop >= 0) {
-		  const PEEvent*source = cgdef->sample_events.front();
+	    std::vector<std::unique_ptr<PECachedEventExpr>>ref_event_exprs;
+	    std::vector<std::unique_ptr<PEEvent>>ref_events;
+	    for (size_t idx = 0; idx < sample_events.size(); idx += 1) {
+		  const PEEvent*source = sample_events[idx];
+		  int ref_event_prop = standalone_cg_ref_event_property_(ct, source);
+		  if (ref_event_prop < 0) continue;
 		  NetEProperty*property = new NetEProperty(sig,
 						   (size_t)ref_event_prop, nullptr);
 		  property->set_line(*source);
-		  ref_event_expr.reset(new PECachedEventExpr(
-			  source->expr(), unique_ptr<NetExpr>(property)));
-		  ref_event.reset(new PEEvent(source->type(), ref_event_expr.get(),
-					       source->condition()));
-		  ref_event->set_line(*source);
-		  sample_events.assign(1, ref_event.get());
+		  /* A covergroup handle can still be null when the auto-sampler
+		     arms (for example, instances created by a function called from
+		     an initial block). Read the ref binding only after the handle
+		     becomes non-null; the handle's own change wakes the observer
+		     to retarget. */
+		  unsigned width = property->expr_width();
+		  if (width < 1) width = 1;
+		  NetESignal*handle = new NetESignal(sig);
+		  handle->set_line(*source);
+		  NetENull*null_value = new NetENull(sig->net_type());
+		  null_value->set_line(*source);
+		  NetEBComp*nonnull = new NetEBComp('N', handle, null_value);
+		  nonnull->set_line(*source);
+		  verinum zero_value(verinum::V0, width);
+		  NetEConst*zero = new NetEConst(zero_value);
+		  zero->set_line(*source);
+		  NetETernary*guarded = new NetETernary(nonnull, property, zero,
+						 width, property->has_sign());
+		  guarded->set_line(*source);
+		  ref_event_exprs.emplace_back(new PECachedEventExpr(
+			  source->expr(), unique_ptr<NetExpr>(guarded)));
+		  ref_events.emplace_back(new PEEvent(source->type(),
+						  ref_event_exprs.back().get(),
+						  source->condition()));
+		  ref_events.back()->set_line(*source);
+		  sample_events[idx] = ref_events.back().get();
 	    }
 	    PEventStatement*ev = new PEventStatement(sample_events);
 	    ev->set_line(*sig);
@@ -42476,11 +43198,96 @@ static bool procedural_checker_copy(const NetScope*scope)
       return false;
 }
 
+static bool elaborate_fsm_states_(Design*des, NetScope*scope, const Module&mod)
+{
+      set<perm_string> initialized;
+      for (const auto*stmt : mod.var_inits) {
+	    if (auto*init = dynamic_cast<const PAssign*>(stmt))
+		  if (auto*lhs = dynamic_cast<const PEIdent*>(init->lval()))
+			if (lhs->path().name.size() == 1)
+			      initialized.insert(lhs->path().name.front().name);
+      }
+      bool ok = true;
+      set<pair<perm_string, perm_string>> seen;
+      for (const auto&pragma : mod.fsm_state_vectors) {
+	    if (!seen.emplace(pragma.signal, pragma.enum_tag).second)
+		  continue;
+	    NetNet*sig = scope->find_signal(pragma.signal);
+	    if (!sig || !type_is_vectorable(sig->data_type())
+		|| sig->unpacked_dimensions() || sig->vector_width() == 0) {
+		  cerr << pragma.get_fileline() << ": error: FSM state_vector '"
+		       << pragma.signal << "' must name a packed integral signal in "
+		       << scope_path(scope) << "." << endl;
+		  ++des->errors;
+		  ok = false;
+		  continue;
+	    }
+	    set<string> states;
+	    bool valid = true;
+	    auto add_encoding = [&](const verinum&value) {
+		  verinum bits = cast_to_width(value, sig->vector_width());
+		  if (sig->data_type() == IVL_VT_BOOL)
+			bits.cast_to_int2();
+		  string encoding(bits.len(), '0');
+		  for (unsigned idx = 0; idx < bits.len(); ++idx)
+			encoding[bits.len() - 1 - idx] = "01xz"[bits[idx]];
+		  states.insert(std::move(encoding));
+	    };
+	    const vector<perm_string>*params = nullptr;
+	    if (!pragma.enum_tag.nil()) {
+		  auto found = mod.fsm_parameters.find(pragma.enum_tag);
+		  if (found != mod.fsm_parameters.end())
+			params = &found->second;
+	    }
+	    if (params) {
+		  for (perm_string name : *params) {
+		    ivl_type_t type;
+		    auto*value = dynamic_cast<const NetEConst*>(
+			  scope->get_parameter(des, name, type));
+		    if (!value || !type_is_vectorable(value->expr_type())
+			|| scope->is_array_parameter(name)) {
+			  cerr << pragma.get_fileline() << ": error: FSM enum parameter '"
+			       << name << "' must have a packed integral value in "
+			       << scope_path(scope) << "." << endl;
+			  ++des->errors;
+			  valid = false;
+			  continue;
+		    }
+		    add_encoding(value->value());
+		  }
+	    } else {
+		  const netenum_t*enum_type = sig->enumeration();
+		  if (!enum_type) {
+		    cerr << pragma.get_fileline() << ": error: FSM enum '"
+			 << pragma.enum_tag << "' has no tagged parameters in "
+			 << scope_path(scope) << "." << endl;
+		    ++des->errors;
+		    ok = false;
+		    continue;
+		  }
+		  for (size_t idx = 0; idx < enum_type->size(); ++idx)
+		    add_encoding(enum_type->value_at(idx));
+	    }
+	    if (!valid) {
+		  ok = false;
+		  continue;
+	    }
+	    if (!scope->fsm_states)
+		  scope->fsm_states.reset(new vector<NetScope::fsm_state_t>);
+	    scope->fsm_states->push_back(
+		  {unique_ptr<NetESignal>(new NetESignal(sig)), std::move(states),
+		   initialized.count(pragma.signal) != 0});
+      }
+      return ok;
+}
+
 bool Module::elaborate(Design*des, NetScope*scope) const
 {
       bool result_flag = true;
 
       elaborate_specparam_storage_(des, scope);
+      if (!fsm_state_vectors.empty())
+	    result_flag &= elaborate_fsm_states_(des, scope, *this);
 
 	// Elaborate the elaboration tasks.
       for (const auto et : elab_tasks) {
@@ -58178,6 +58985,8 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
       // IEEE 1800-2017 8.25: generic masters and specializations that still
       // forward an unresolved type parameter are not concrete class types.
       bool defer_parameterized_body = false;
+      if (pclass->has_parameter_port_list && !specialized_instance())
+	    defer_parameterized_body = true;
       for (perm_string name : pclass->parameter_order) {
 	    if (class_type_parameter_is_deferred(des, class_scope_, name)) {
 		  defer_parameterized_body = true;
@@ -59045,7 +59854,7 @@ void netclass_t::elaborate(Design*des, PClass*pclass)
 	      // constructor-dependent values remain instance initializers.
 	    auto opt_goal = [&](PExpr*expr) -> std::pair<unsigned,PExpr*> {
 		  if (!expr) return std::make_pair(100u, static_cast<PExpr*>(nullptr));
-		  NetExpr*value = is_direct_ctor_formal(expr) ? nullptr
+		  NetExpr*value = uses_ctor_formal(expr) ? nullptr
 			: elab_and_eval(des, class_scope_, expr,
 					&netvector_t::atom2s32, false);
 		  if (NetEConst*constant = dynamic_cast<NetEConst*>(value)) {

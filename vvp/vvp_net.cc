@@ -2449,6 +2449,7 @@ void vvp_vector4array_aa::alloc_instance(vvp_context_t context)
       }
 
       vvp_set_context_item(context, context_idx_, array);
+      sample_toggle_words_(array);
 }
 
 void vvp_vector4array_aa::reset_instance(vvp_context_t context)
@@ -2474,6 +2475,17 @@ void vvp_vector4array_aa::reset_instance(vvp_context_t context)
                   cell++;
 	    }
       }
+      sample_toggle_words_(static_cast<v4cell*>(
+            vvp_get_context_item(context, context_idx_)));
+}
+
+void vvp_vector4array_aa::sample_toggle_words_(v4cell*base) const
+{
+      if (!toggle_point_ || !base) return;
+      for (unsigned idx = 0; idx < words_; idx += 1) {
+	    vvp_vector4_t value = get_word_(base + idx);
+	    toggle_point_->sample_word(idx * width_, value);
+      }
 }
 
 #ifdef CHECK_WITH_VALGRIND
@@ -2496,6 +2508,8 @@ void vvp_vector4array_aa::set_word(unsigned index, const vvp_vector4_t&that)
       v4cell*cell = base + index;
 
       set_word_(cell, that);
+      if (toggle_point_)
+            toggle_point_->sample_word(index * width_, get_word_(cell));
 }
 
 vvp_vector4_t vvp_vector4array_aa::get_word(unsigned index) const

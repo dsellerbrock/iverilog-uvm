@@ -57,7 +57,7 @@ class PProcess : public LineInfo {
       PProcess(ivl_process_type_t t, Statement*st)
       : type_(t), statement_(st), source_body_(nullptr),
         generated_verification_(false), source_static_process_(false),
-        source_type_(IVL_PR_NONE) { }
+        source_type_(IVL_PR_NONE), statement_coverage_ordinal_(0) { }
 
       virtual ~PProcess() override;
 
@@ -83,6 +83,11 @@ class PProcess : public LineInfo {
       void source_type(ivl_process_type_t t) { source_type_ = t; }
       ivl_process_type_t source_type() const { return source_type_; }
 
+      void statement_coverage_ordinal(unsigned ordinal)
+      { statement_coverage_ordinal_ = ordinal; }
+      unsigned statement_coverage_ordinal() const
+      { return statement_coverage_ordinal_; }
+
 	/* The source statement before generated wrappers such as the
 	   implicit sensitivity control of always_comb/always_latch. */
       void source_body(Statement*s) { source_body_ = s; }
@@ -99,6 +104,7 @@ class PProcess : public LineInfo {
       bool generated_verification_;
       bool source_static_process_;
       ivl_process_type_t source_type_;
+      unsigned statement_coverage_ordinal_;
 };
 
 /*
@@ -116,6 +122,24 @@ class Statement : virtual public LineInfo {
       virtual NetProc* elaborate(Design*des, NetScope*scope) const;
       virtual void elaborate_scope(Design*des, NetScope*scope) const;
       virtual void elaborate_sig(Design*des, NetScope*scope) const;
+
+      void mark_coverage_source(unsigned ordinal, bool supported)
+      {
+	    if (coverage_ordinal_ == 0) {
+		  coverage_ordinal_ = ordinal;
+		  coverage_supported_ = supported;
+		  coverage_unsupported_ = !supported;
+	    }
+      }
+      unsigned coverage_ordinal() const { return coverage_ordinal_; }
+      bool coverage_supported() const { return coverage_supported_; }
+      bool coverage_unsupported() const { return coverage_unsupported_; }
+
+      NetProc* elaborate_statement(Design*des, NetScope*scope) const
+      {
+	    return coverage_ordinal_ ? elaborate_covered(des, scope)
+				     : elaborate(des, scope);
+      }
 
 	// True if this statement (or a sub-statement within the same
 	// activation frame) is a detached fork — a fork/join_none or
@@ -145,6 +169,7 @@ class Statement : virtual public LineInfo {
 
       std::map<perm_string,PExpr*> attributes;
 
+
 	// IEEE 1800-2017 16.17 / 2023 16.17: this statement is the lowered
 	// form of a procedural `expect' statement. VPI exposes the lowered
 	// block as vpiExpectStmt (IEEE 1800-2017 37.73) instead of a plain
@@ -154,6 +179,10 @@ class Statement : virtual public LineInfo {
 
     private:
       bool expect_stmt_ = false;
+      NetProc* elaborate_covered(Design*des, NetScope*scope) const;
+      unsigned coverage_ordinal_ = 0;
+      bool coverage_supported_ = false;
+      bool coverage_unsupported_ = false;
 };
 
 /*
@@ -339,6 +368,14 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool is_expect() const { return expect_dispatch_ != nullptr; }
       perm_string expect_label() const { return expect_label_; }
       void expect_label(perm_string label) { expect_label_ = label; }
+      void expect_spec(PEventStatement*clk, PExpr*expr)
+      {
+	    expect_spec_clock_ = clk;
+	    expect_spec_expr_ = expr;
+      }
+      const PEventStatement*expect_spec_clock() const
+      { return expect_spec_clock_; }
+      const PExpr*expect_spec_expr() const { return expect_spec_expr_; }
       void forward_expect(const PBlock*stmt) { expect_child_ = stmt; }
       void preserve_expect_action() { preserve_expect_action_ = true; }
       void add_randsequence_production(PTask*production)
@@ -403,6 +440,8 @@ class PBlock  : public PScope, public Statement, public PNamedItem {
       bool expect_else_guard_ = false;
       perm_string expect_label_;
       const Statement*expect_dispatch_ = nullptr;
+      PEventStatement*expect_spec_clock_ = nullptr;
+      PExpr*expect_spec_expr_ = nullptr;
       const PBlock*expect_child_ = nullptr;
       ivl_randsequence_block_t randsequence_block_ = IVL_RANDSEQ_BLOCK_NONE;
       bool randsequence_lane_storage_ = false;

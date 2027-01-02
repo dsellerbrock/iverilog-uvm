@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue3990_sequence_actual_tree_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-Iivltests",
+    "-s",
+    "main"
+  ],
+  "output-contains": [
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "FAILED"
+  ]
+}

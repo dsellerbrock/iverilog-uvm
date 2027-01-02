@@ -20,8 +20,10 @@
 /*
  * IEEE 1800-2017 40.3 code-coverage access.
  *
- * VVP collects and persists assertion coverage. Statement, toggle and
- * FSM coverage are unavailable.
+ * VVP collects and persists assertion coverage and supplies opt-in
+ * live statement, toggle, and FSM state coverage. For uninstrumented
+ * coverage, queries and starts return SV_COV_NOCOV, and stops and resets
+ * are successful no-ops after argument validation.
  */
 
 # include "sys_priv.h"
@@ -40,6 +42,7 @@ enum {
       SV_COV_FSM_STATE = 21,
       SV_COV_STATEMENT = 22,
       SV_COV_TOGGLE = 23,
+      SV_COV_OVERFLOW = -2,
       SV_COV_ERROR = -1,
       SV_COV_NOCOV = 0,
       SV_COV_OK = 1
@@ -113,6 +116,19 @@ static int coverage_is_target(vpiHandle arg)
       return vpi_get(vpiType, arg) == vpiModule || coverage_is_string(arg);
 }
 
+static int coverage_get_int(vpiHandle arg, int*result);
+
+static int coverage_may_select_toggle(vpiHandle arg)
+{
+      PLI_INT32 type = vpi_get(vpiType, arg);
+      if (type != vpiConstant && type != vpiParameter)
+            return 1;
+      int value;
+      if (!coverage_get_int(arg, &value))
+            return 1;
+      return value == SV_COV_TOGGLE;
+}
+
 static enum coverage_call_kind coverage_kind(const char*name)
 {
       if (strcmp(name, "$coverage_control") == 0)
@@ -130,6 +146,8 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
       enum coverage_call_kind kind = coverage_kind((const char*)name);
       unsigned expected = kind == COVERAGE_CONTROL ? 4
                         : kind == COVERAGE_QUERY ? 3 : 2;
+      unsigned type_index = kind == COVERAGE_CONTROL ? 1 : 0;
+      vpiHandle type_arg = 0;
       unsigned idx;
 
       assert(callh);
@@ -141,6 +159,8 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
                                          "requires more arguments");
                   return 0;
             }
+            if (idx == type_index)
+                  type_arg = arg;
 
             if ((kind == COVERAGE_CONTROL && idx == 3)
                 || (kind == COVERAGE_QUERY && idx == 2))
@@ -165,7 +185,10 @@ static PLI_INT32 coverage_compiletf(ICARUS_VPI_CONST PLI_BYTE8*name)
       if (argv && vpi_scan(argv)) {
             coverage_compile_error(callh, (const char*)name,
                                    "has too many arguments");
+            return 0;
       }
+      if (type_arg && coverage_may_select_toggle(type_arg))
+            vpip_toggle_coverage(VPIP_TOGGLE_REQUEST, 0, 0, 0);
       return 0;
 }
 
@@ -212,21 +235,6 @@ static int coverage_control_valid(int value)
           || value == SV_COV_RESET || value == SV_COV_CHECK;
 }
 
-static int coverage_has_module_definition(const char*name, vpiHandle scope)
-{
-      vpiHandle iter = vpi_iterate(vpiModule, scope);
-      vpiHandle item;
-
-      while (iter && (item = vpi_scan(iter))) {
-            const char*defname = vpi_get_str(vpiDefName, item);
-            if (defname && strcmp(defname, name) == 0)
-                  return 1;
-            if (coverage_has_module_definition(name, item))
-                  return 1;
-      }
-      return 0;
-}
-
 static int coverage_target_valid(vpiHandle arg)
 {
       s_vpi_value val;
@@ -238,11 +246,7 @@ static int coverage_target_valid(vpiHandle arg)
 
       val.format = vpiStringVal;
       vpi_get_value(arg, &val);
-      if (!val.value.str || !*val.value.str)
-            return 0;
-      if (strcmp(val.value.str, "$root") == 0)
-            return 1;
-      return coverage_has_module_definition(val.value.str, 0);
+      return val.value.str && *val.value.str;
 }
 
 static void coverage_put_result(vpiHandle callh, int result)
@@ -251,6 +255,49 @@ static void coverage_put_result(vpiHandle callh, int result)
       val.format = vpiIntVal;
       val.value.integer = result;
       vpi_put_value(callh, &val, 0, vpiNoDelay);
+}
+
+static int coverage_toggle(int op, int scope, vpiHandle arg)
+{
+      if (vpi_get(vpiType, arg) == vpiModule)
+            return vpip_toggle_coverage(op, scope == SV_COV_HIER, arg, 0);
+      if (coverage_is_string(arg)) {
+            s_vpi_value val;
+            val.format = vpiStringVal;
+            vpi_get_value(arg, &val);
+            return vpip_toggle_coverage(op, scope == SV_COV_HIER, 0,
+                                        val.value.str);
+      }
+      return SV_COV_ERROR;
+}
+
+static int statement_coverage_call(vpiHandle arg, int op, int scope)
+{
+      if (vpi_get(vpiType, arg) == vpiModule)
+            return vpip_stmt_coverage(op, scope == SV_COV_HIER, arg, 0);
+      if (coverage_is_string(arg)) {
+            s_vpi_value val;
+            val.format = vpiStringVal;
+            vpi_get_value(arg, &val);
+            return vpip_stmt_coverage(op, scope == SV_COV_HIER, 0, val.value.str);
+      }
+      return SV_COV_ERROR;
+}
+
+static int coverage_fsm_target(int op, int scope, vpiHandle arg, int*available)
+{
+      vpiHandle instance = 0;
+      const char*definition = 0;
+      if (vpi_get(vpiType, arg) == vpiModule) {
+            instance = arg;
+      } else if (coverage_is_string(arg)) {
+            s_vpi_value val;
+            val.format = vpiStringVal;
+            vpi_get_value(arg, &val);
+            definition = val.value.str;
+      }
+      return vpi_control(VPIP_FSM_COVERAGE, op, scope == SV_COV_HIER,
+                         instance, definition, available);
 }
 
 static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
@@ -266,6 +313,8 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
       int scope = -1;
       int valid = 1;
       int result = SV_COV_ERROR;
+      int fsm_result = SV_COV_NOCOV;
+      int fsm_available = 0;
 
       assert(callh);
       assert(argv);
@@ -285,15 +334,44 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             valid = valid && coverage_get_int(arg, &scope)
                  && coverage_scope_valid(scope);
             target = vpi_scan(argv);
-            valid = valid && (type == SV_COV_ASSERTION
-                            ? coverage_is_target(target)
-                            : coverage_target_valid(target));
+            if (valid && type == SV_COV_STATEMENT) {
+                  int op = control;
+                  if (kind == COVERAGE_QUERY)
+                        op = strcmp((const char*)name, "$coverage_get_max") == 0
+                              ? VPIP_STMT_COV_GET_MAX : VPIP_STMT_COV_GET;
+                  result = statement_coverage_call(target, op, scope);
+                  valid = result != SV_COV_ERROR;
+            } else if (valid && type == SV_COV_FSM_STATE) {
+                  int op = control;
+                  if (kind == COVERAGE_QUERY)
+                        op = strcmp((const char*)name, "$coverage_get") == 0
+                           ? VPIP_FSM_GET : VPIP_FSM_GET_MAX;
+                  fsm_result = coverage_fsm_target(op, scope, target, &fsm_available);
+                  valid = fsm_result != SV_COV_ERROR;
+            } else {
+                  valid = valid && (type == SV_COV_ASSERTION
+                                  ? coverage_is_target(target)
+                                  : (type == SV_COV_TOGGLE
+                                     ? target != 0 : coverage_target_valid(target)));
+            }
       } else {
             database = vpi_scan(argv);
             valid = valid && coverage_is_string(database);
       }
 
       vpi_free_object(argv);
+
+      if (valid && target && type == SV_COV_TOGGLE) {
+            int op = kind == COVERAGE_CONTROL ? control
+                   : strcmp((const char*)name, "$coverage_get_max") == 0
+                     ? VPIP_TOGGLE_GET_MAX : VPIP_TOGGLE_GET;
+            result = coverage_toggle(op, scope, target);
+            valid = result != SV_COV_ERROR;
+            if (valid && result != VPIP_TOGGLE_DISABLED) {
+                  coverage_put_result(callh, result);
+                  return 0;
+            }
+      }
 
       if (valid && target && type == SV_COV_ASSERTION) {
             const char*definition = 0;
@@ -324,11 +402,35 @@ static PLI_INT32 coverage_calltf(ICARUS_VPI_CONST PLI_BYTE8*name)
             return 0;
       }
 
-      if (kind == COVERAGE_QUERY) {
+      if (fsm_available) {
+            result = fsm_result;
+      } else if (type == SV_COV_STATEMENT && kind != COVERAGE_DATABASE) {
+            if (result == VPIP_STMT_COV_UNAVAILABLE
+                || (kind == COVERAGE_CONTROL && result == SV_COV_NOCOV)) {
+                  result = SV_COV_NOCOV;
+                  coverage_runtime_warning(callh, (const char*)name,
+                       "returns SV_COV_NOCOV because code coverage is not instrumented");
+            }
+      } else if (kind == COVERAGE_QUERY) {
             result = SV_COV_NOCOV;
             coverage_runtime_warning(callh, (const char*)name,
                  "returns SV_COV_NOCOV because code coverage is not instrumented");
       } else if (kind == COVERAGE_DATABASE) {
+            if (type == SV_COV_FSM_STATE) {
+                  if (strcmp((const char*)name, "$coverage_save") == 0
+                      && !vpi_control(VPIP_FSM_COVERAGE, VPIP_FSM_CHECK, 1,
+                                      (vpiHandle)0, (const char*)"$root", (int*)0)) {
+                        result = SV_COV_NOCOV;
+                        coverage_runtime_warning(callh, (const char*)name,
+                             "returns SV_COV_NOCOV because no code coverage is available to save");
+                  } else {
+                        result = SV_COV_ERROR;
+                        coverage_runtime_warning(callh, (const char*)name,
+                             "returns SV_COV_ERROR because no code-coverage database backend is available");
+                  }
+                  coverage_put_result(callh, result);
+                  return 0;
+            }
             int save = strcmp((const char*)name, "$coverage_save") == 0;
             s_vpi_value val;
             val.format = vpiStringVal;

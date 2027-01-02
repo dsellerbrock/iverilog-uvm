@@ -45,6 +45,13 @@
 
 using namespace std;
 
+extern Statement* pform_coverage_source_statement(Statement*, bool);
+
+static Statement* coverage_source_statement(Statement*stmt, bool supported)
+{
+      return pform_coverage_source_statement(stmt, supported);
+}
+
 /* Count reductions inside assertion actions, including those in nested
    procedural statements. Immediate assertions do not change this count. */
 static unsigned sva_concurrent_count = 0;
@@ -372,6 +379,24 @@ extern void lex_end_table();
 static data_type_t* param_data_type = 0;
 static bool param_is_local = false;
 static bool param_is_type = false;
+
+extern void pform_tag_fsm_parameters(int type_end, int list_begin, int list_end);
+extern void pform_finish_fsm_pragmas(int module_end);
+
+/* An explicit parameter declaration in an ANSI parameter port list may
+   continue through several comma-separated parameter assignments. */
+static struct {
+      int type_end, begin, end;
+} fsm_parameter_port_decl;
+
+static void finish_fsm_parameter_port_decl()
+{
+      if (fsm_parameter_port_decl.type_end)
+	    pform_tag_fsm_parameters(fsm_parameter_port_decl.type_end,
+	                             fsm_parameter_port_decl.begin,
+	                             fsm_parameter_port_decl.end);
+      fsm_parameter_port_decl = {};
+}
 static bool checker_initial_context = false;
 static type_parameter_restriction_t param_type_restriction =
 	type_parameter_restriction_t::NONE;
@@ -409,7 +434,18 @@ static std::vector<sva_seq_step_t>* sva_boolean_sequence_(PExpr*expr)
 {
       auto*steps = new std::vector<sva_seq_step_t>(1);
       steps->front().expr = expr;
+      steps->front().sva_bool_atom = true;
       return steps;
+}
+
+/* #3902: mark a Boolean-atom chain that a temporal or repetition form
+   has rewritten, so the expect property spec only exposes a plain
+   Boolean property_expr. */
+static void sva_clear_bool_atoms_(std::vector<sva_seq_step_t>*steps)
+{
+      if (!steps) return;
+      for (sva_seq_step_t&step : *steps)
+	    step.sva_bool_atom = false;
 }
 
 /* IEEE 1800-2017/2023 16.10: "The subsequence to which a local variable
@@ -510,6 +546,8 @@ static void sva_apply_bin_delay_(const struct vlltype&loc,
 				 std::vector<sva_seq_step_t>*right,
 				 PExpr*lo, PExpr*hi, bool unbounded_hi)
 {
+	sva_clear_bool_atoms_(left);
+	sva_clear_bool_atoms_(right);
 	std::string graph;
 	pform_sva_capture_delay(*left, graph, false, lo, hi, unbounded_hi,
 				*right);
@@ -551,6 +589,7 @@ static void sva_apply_unary_delay_(const struct vlltype&loc,
 				   std::vector<sva_seq_step_t>*tail,
 				   PExpr*lo, PExpr*hi, bool unbounded_hi)
 {
+	sva_clear_bool_atoms_(tail);
 	std::vector<sva_seq_step_t> none;
 	std::string graph;
 	pform_sva_capture_delay(none, graph, true, lo, hi, unbounded_hi,
@@ -3885,7 +3924,7 @@ static Module::port_t *module_declare_explicit_port(
 %destructor { if ($$) { PEEventList events(std::move(*$$)); delete $$; } }
   event_actual_list event_actual_operand event_actual_atom checker_event_actual_list
 %type <event_statement> event_control
-%type <statement> statement statement_item statement_or_null
+%type <statement> statement statement_item statement_item_unmarked statement_or_null
 %type <statement> compressed_statement
 %type <statement> loop_statement for_step for_step_opt jump_statement
 %type <statement> concurrent_assertion_statement
@@ -7565,6 +7604,18 @@ bind_directive
 	delete[]$2;
 	delete[]$5.text;
       }
+  | K_bind TYPE_IDENTIFIER ':' bind_instance_path_list IDENTIFIER parameter_value_opt gate_instance_list ';'
+      { pform_bind_directive(@1, lex_strings.make($2.text),
+			     lex_strings.make($5), $6, $7, $4);
+	delete[]$2.text;
+	delete[]$5;
+      }
+  | K_bind TYPE_IDENTIFIER ':' bind_instance_path_list TYPE_IDENTIFIER parameter_value_opt gate_instance_list ';'
+      { pform_bind_directive(@1, lex_strings.make($2.text),
+			     lex_strings.make($5.text), $6, $7, $4);
+	delete[]$2.text;
+	delete[]$5.text;
+      }
   | K_bind IDENTIFIER ':' error ';'
       { yyerror(@1, "error: malformed bind target instance list. "
 	        "Supported: bind <module> : <inst>[, <inst>...] "
@@ -8672,6 +8723,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -8691,6 +8743,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -8711,6 +8764,7 @@ variable_decl_assignment /* IEEE1800-2005 A.2.3 */
 
 	decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { $1->pscope_name(), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) {
 	      tmp->index = *$2;
 	      delete $2;
@@ -10474,7 +10528,7 @@ sva_sequence_formals
 	pform_sva_clear_decl_formals();
 	for (const sva_sequence_formal_t&formal : *$1) {
 	  pform_sva_note_decl_formal(formal.name.str());
-	  pform_sva_add_local_formal(formal.name.str());
+	  pform_sva_add_local_formal(formal.name.str(), formal.local_input);
 	}
 	$$ = $1; }
   ;
@@ -13184,21 +13238,33 @@ type_declaration
 	      if (type) interface_type = dynamic_cast<const interface_type_t*>(
 	            type->get_data_type());
 	}
-	auto interface = interface_type
-	      ? pform_modules.find(interface_type->name) : pform_modules.end();
-	if (interface == pform_modules.end() || !interface->second->is_interface) {
+	if (!interface_type) {
 	      yyerror(@2, "error: `%s` is not an interface port.", $2);
 	      delete $6;
 	} else {
-	      auto type = interface->second->typedefs.find(member_name);
-	      if (type == interface->second->typedefs.end()) {
-	            yyerror(@4, "error: `%s` is not a type in interface `%s`.",
-	                    $4, interface_type->name.str());
-	            delete $6;
+	      bool ok = true;
+	      if (!interface_type->name.nil()) {
+		    auto interface = pform_modules.find(interface_type->name);
+		    if (interface == pform_modules.end()
+			|| !interface->second->is_interface) {
+			  yyerror(@2, "error: `%s` is not an interface port.", $2);
+			  ok = false;
+		    } else if (interface->second->typedefs.find(member_name)
+			       == interface->second->typedefs.end()) {
+			  yyerror(@4, "error: `%s` is not a type in interface `%s`.",
+			          $4, interface_type->name.str());
+			  ok = false;
+		    }
+	      }
+	      if (ok) {
+		    interface_typedef_t*alias = new interface_typedef_t(
+			  port_name, member_name, interface_type->name,
+			  interface_type->modport);
+		    FILE_NAME(alias, @4);
+		    perm_string name = lex_strings.make($5);
+		    pform_set_typedef(@5, name, alias, $6, true);
 	      } else {
-	            typeref_t*alias = pform_make_type_reference(@4, type->second, interface->second);
-	            perm_string name = lex_strings.make($5);
-	            pform_set_typedef(@5, name, alias, $6, true);
+		    delete $6;
 	      }
 	}
 	delete[] $2;
@@ -18720,6 +18786,7 @@ module
 		    break;
 	      }
 	}
+	pform_finish_fsm_pragmas(@15.first_column);
 	pform_endmodule($4, in_celldefine, ucd);
       }
     label_opt
@@ -18774,6 +18841,7 @@ checker_declaration
             case UCD_NONE:
             default: ucd = Module::UCD_NONE; break;
         }
+        pform_finish_fsm_pragmas(@15.first_column);
         pform_endmodule($4, in_celldefine, ucd);
       }
     label_opt
@@ -18862,9 +18930,13 @@ module_port_list_opt
 module_parameter_port_list_opt
   :
   | '#' '('
-      { pform_start_parameter_port_list(); }
+      { fsm_parameter_port_decl = {};
+	pform_start_parameter_port_list();
+      }
     module_parameter_port_list_maybe ')'
-      { pform_end_parameter_port_list(); }
+      { finish_fsm_parameter_port_decl();
+	pform_end_parameter_port_list();
+      }
   ;
 
 module_parameter_port_list_maybe
@@ -18885,8 +18957,12 @@ type_param
 
 module_parameter
   : parameter param_type parameter_assign
+      { finish_fsm_parameter_port_decl();
+	fsm_parameter_port_decl = {@2.last_column, @3.first_column, @3.last_column};
+      }
   | localparam param_type parameter_assign
-      { pform_requires_sv(@1, "Local parameter in module parameter port list");
+      { finish_fsm_parameter_port_decl();
+	pform_requires_sv(@1, "Local parameter in module parameter port list");
       }
   ;
 
@@ -18914,7 +18990,13 @@ module_parameter_port_list
         }
       }
     parameter_assign
+      { if ($3)
+	      finish_fsm_parameter_port_decl();
+	else
+	      fsm_parameter_port_decl.end = @5.last_column;
+      }
   | module_parameter_port_list ',' type_param parameter_assign
+      { finish_fsm_parameter_port_decl(); }
   ;
 
 module_item
@@ -19462,7 +19544,10 @@ module_item
 	    yyerror(@2, "error: plain always procedure is not allowed in a checker.");
 	/* IEEE 1800-2023 16.14.5: `always assert property' is static. */
 	Statement*init = pform_sva_static_always_assertion($3);
-	if (init) delete $3;
+	if (init) {
+	      coverage_source_statement(init, false);
+	      delete $3;
+	}
 	PProcess*tmp = pform_make_behavior(init ? IVL_PR_INITIAL : IVL_PR_ALWAYS,
 					   init ? init : $3, $1);
 	tmp->source_type(IVL_PR_ALWAYS);
@@ -20064,6 +20149,7 @@ net_decl_assign
   : IDENTIFIER '=' expression
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	tmp->expr.reset($3);
 	delete[]$1;
 	$$ = tmp;
@@ -20071,6 +20157,7 @@ net_decl_assign
   | NETTYPE_IDENTIFIER '=' expression
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	tmp->expr.reset($3);
 	delete[]$1.text;
 	$$ = tmp;
@@ -20096,6 +20183,7 @@ net_decl_assign_mixed
   : IDENTIFIER dimensions_opt initializer_opt
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) tmp->index.splice(tmp->index.end(), *$2);
 	tmp->expr.reset($3);
 	delete $2;
@@ -20105,6 +20193,7 @@ net_decl_assign_mixed
   | NETTYPE_IDENTIFIER dimensions_opt initializer_opt
       { decl_assignment_t*tmp = new decl_assignment_t;
 	tmp->name = { lex_strings.make($1.text), @1.lexical_pos };
+	tmp->token_pos = @1.first_column;
 	if ($2) tmp->index.splice(tmp->index.end(), *$2);
 	tmp->expr.reset($3);
 	delete $2;
@@ -20184,6 +20273,7 @@ localparam
 
 parameter_declaration
   : parameter_or_localparam param_type parameter_assign_list ';'
+      { pform_tag_fsm_parameters(@2.last_column, @3.first_column, @3.last_column); }
 
 parameter_or_localparam
   : parameter
@@ -21927,7 +22017,14 @@ subroutine_call
       }
   ;
 
-statement_item /* This is roughly statement_item in the LRM */
+statement_item
+  : statement_item_unmarked
+      { const PAssign_*assign = dynamic_cast<const PAssign_*>($1);
+	$$ = coverage_source_statement($1, !assign || !assign->has_timing_control());
+      }
+  ;
+
+statement_item_unmarked /* This is roughly statement_item in the LRM */
 
   /* assign and deassign statements are procedural code to do
      structural assignments, and to turn that structural assignment
@@ -21991,7 +22088,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	check_end_label(@6, "block", $1->label, $6);
 	pform_destroy_procedural_block($1);
 	$1 = nullptr;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   /* Work around ivlpp macro-default-arg expansion that may emit a stray
      ')' token immediately before a begin-end statement block. */
@@ -22006,7 +22103,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	check_end_label(@6, "block", $1->label, $6);
 	pform_destroy_procedural_block($1);
 	$1 = nullptr;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   | K_deassign lpvalue ';'
@@ -22496,7 +22593,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	check_end_label(@6, "block", $1->label, $6);
 	pform_destroy_procedural_block($1);
 	$1 = nullptr;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   /* fork-join blocks are very similar to begin-end blocks. In fact,
@@ -22554,7 +22651,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	check_end_label(@6, "fork", $1->label, $6);
 	pform_destroy_procedural_block($1);
 	$1 = nullptr;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   | K_disable hierarchy_identifier ';'
@@ -22629,7 +22726,7 @@ statement_item /* This is roughly statement_item in the LRM */
       { $$ = $1; }
 
   | loop_statement
-      { $$ = $1; }
+      { $$ = coverage_source_statement($1, true); }
 
   | jump_statement
       { $$ = $1; }
@@ -22637,13 +22734,13 @@ statement_item /* This is roughly statement_item in the LRM */
   | unique_priority K_case '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQ, $4, $6);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   /* SV: `case (x) inside ...` (IEEE 1800-2017 12.5.4) â€” lower to
      membership tests so range items match their whole interval, not
      just the lower bound (see pform_make_case_inside). */
   | unique_priority K_case '(' expression ')' K_inside case_inside_items K_endcase
-      { $$ = pform_make_case_inside(@2, $1, $4, $7); }
+      { $$ = coverage_source_statement(pform_make_case_inside(@2, $1, $4, $7), true); }
   /* Pattern case items introduce implicit item-local scopes. Keep the
      controlling expression on a stack while those items parse so nested
      pattern cases remain independent. */
@@ -22654,17 +22751,17 @@ statement_item /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQ);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casex '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQX, $4, $6);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casez '(' expression ')' case_items K_endcase
       { PCase*tmp = new PCase($1, NetCase::EQZ, $4, $6);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casex '(' expression ')' K_matches
       <case_match_subject>{ current_case_match_subjects.push($4); $$ = $4; }
@@ -22673,7 +22770,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQX);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_casez '(' expression ')' K_matches
       <case_match_subject>{ current_case_match_subjects.push($4); $$ = $4; }
@@ -22682,7 +22779,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	pform_pop_case_match_subject($7);
 	PCaseMatches*tmp = new PCaseMatches($1, $4, $8, NetCase::EQZ);
 	FILE_NAME(tmp, @2);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | unique_priority K_case '(' expression ')' error K_endcase
       { yyerrok; }
@@ -22721,7 +22818,7 @@ statement_item /* This is roughly statement_item in the LRM */
       { PCondit*tmp = new PCondit($3, $5, 0);
 	tmp->parsed_if_statement();
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | pattern_if_prefix %prec less_than_K_else
       { $$ = $1; }
@@ -22739,7 +22836,7 @@ statement_item /* This is roughly statement_item in the LRM */
       { PCondit*tmp = new PCondit($3, $5, $7);
 	tmp->parsed_if_statement();
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | if_qualifier K_if '(' expression ')' statement_or_null %prec less_than_K_else
       { pform_requires_sv(@1, "qualified if statement");
@@ -22797,7 +22894,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	}
 	PDelayStatement*tmp = new PDelayStatement(del, $2);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   /* IEEE 1800-2017 14.11 procedural cycle delay: `## cycle_delay_value
@@ -22807,12 +22904,12 @@ statement_item /* This is roughly statement_item in the LRM */
   | K_CYCLE_DELAY delay_value_simple statement_or_null
       { PCycleDelay*tmp = new PCycleDelay($2, $3);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_CYCLE_DELAY '(' expression ')' statement_or_null
       { PCycleDelay*tmp = new PCycleDelay($3, $5, true);
 	FILE_NAME(tmp, @1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   | event_control statement_or_null
@@ -22829,7 +22926,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	      /* M9-10: a concurrent assertion inside this statement with
 		 no clock of its own inherits this event (16.14.6). */
 	      if (!is_sequence_event) pform_sva_infer_procedural_clock(tmp);
-	      $$ = sequence_stmt;
+	      $$ = coverage_source_statement(sequence_stmt, !is_sequence_event);
 	}
       }
   | '@' '*' statement_or_null
@@ -22837,13 +22934,13 @@ statement_item /* This is roughly statement_item in the LRM */
 	FILE_NAME(tmp, @1);
 	tmp->set_statement($3);
 	tmp->set_source_event_control();
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | '@' '(' '*' ')' statement_or_null
       { PEventStatement*tmp = new PEventStatement;
 	FILE_NAME(tmp, @1);
 	tmp->set_statement($5);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
 
   /* Various assignment statements */
@@ -23092,7 +23189,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	tmp = new PEventStatement(etmp);
 	FILE_NAME(tmp,@1);
 	tmp->set_statement($5);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait_order '(' wait_order_event_list ')' statement_or_null
     K_else statement_or_null
@@ -23104,7 +23201,7 @@ statement_item /* This is roughly statement_item in the LRM */
 	      yyerror(@6, "error: empty wait_order else action requires IEEE 1800-2023.");
 	pform_requires_sv(@1, "wait_order statement");
 	delete $3;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait_order '(' wait_order_event_list ')' statement_or_null
     %prec less_than_K_else
@@ -23114,12 +23211,12 @@ statement_item /* This is roughly statement_item in the LRM */
 	tmp->set_wait_order();
 	pform_requires_sv(@1, "wait_order statement");
 	delete $3;
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_wait K_fork ';'
       { PEventStatement*tmp = new PEventStatement((PEEvent*)0);
 	FILE_NAME(tmp,@1);
-	$$ = tmp;
+	$$ = coverage_source_statement(tmp, true);
       }
   | K_void '\'' '(' subroutine_call ')' ';'
       { $4->void_cast();

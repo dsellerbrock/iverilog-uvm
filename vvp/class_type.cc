@@ -1809,6 +1809,54 @@ unsigned class_type::property_vec4_width(size_t idx) const
       return width ? (unsigned)width : 1;
 }
 
+bool class_type::toggle_coverage_property(size_t idx, unsigned&width,
+                                          uint64_t&count) const
+{
+      if (idx >= properties_.size() || property_is_static(idx))
+	    return false;
+      if (properties_[idx].container_layout)
+	    return false;
+      unsigned word_width = property_vec4_width(idx);
+      if (!word_width)
+	    return false;
+      uint64_t word_count = property_array_size(idx);
+      if (!word_count)
+	    return false;
+      width = word_width;
+      count = word_count;
+      return true;
+}
+
+bool class_type::toggle_coverage_layout(unsigned&width) const
+{
+      if (!is_struct_type_)
+	    return false;
+      if (is_union_type_) {
+	    unsigned shared_width = union_vec4_width();
+	    if (!shared_width)
+		  return false;
+	    width = shared_width;
+	    return true;
+      }
+      uint64_t total = 0;
+      for (size_t idx = 0; idx < properties_.size(); idx += 1) {
+	    unsigned word_width;
+	    uint64_t word_count;
+	    if (!toggle_coverage_property(idx, word_width, word_count))
+		  continue;
+	    if (word_count > UINT64_MAX / word_width)
+		  return false;
+	    uint64_t add = word_count * word_width;
+	    if (total > UINT64_MAX - add)
+		  return false;
+	    total += add;
+      }
+      if (!total || total > numeric_limits<unsigned>::max())
+	    return false;
+      width = static_cast<unsigned>(total);
+      return true;
+}
+
 unsigned class_type::property_typespec_width(size_t idx) const
 {
       const prop_t&prop = properties_.at(idx);
@@ -3728,12 +3776,13 @@ void compile_class_covgrp_parent(uint64_t prop)
       compile_class->set_covgrp_parent_prop((int)prop);
 }
 
-void compile_class_covgrp_event(uint64_t prop)
+void compile_class_covgrp_event(uint64_t prop, uint64_t edge)
 {
       if (!compile_class || !compile_class->is_covergroup() || prop == 0
-	  || prop - 1 > INT_MAX)
+	  || prop - 1 > INT_MAX || edge > 2)
 	    return;
       compile_class->set_covgrp_event_prop((int)(prop - 1));
+      compile_class->set_covgrp_event_edge((int)edge);
 }
 
 void compile_class_covgrp_src(uint64_t srcprop, uint64_t guardsrc)

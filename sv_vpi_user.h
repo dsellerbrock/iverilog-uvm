@@ -163,6 +163,10 @@ EXTERN_C_START
  * union variable is tagged. Shares its value with vpiChandleTypespec; the
  * object that vpi_get() inspects tells the two apart. */
 #define vpiTagged           632
+/* IEEE 1800-2023 Annex M property: true for a soft packed union.
+ * Shares its value with vpiUnionTypespec; the inspected object tells them
+ * apart. */
+#define vpiSoft             639
 
 #define vpiClassDefn        652
 #define vpiMethods          730

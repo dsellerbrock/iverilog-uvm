@@ -547,6 +547,7 @@ const char* vpi_type_as_string(PLI_INT32 code)
 	  case vpiForIncStmt: return "vpiForIncStmt";
 	  case vpiNullStmt: return "vpiNullStmt";
 	  case vpiExpectStmt: return "vpiExpectStmt";
+	  case vpiPropertySpec: return "vpiPropertySpec";
 	  case vpiOrderedWait: return "vpiOrderedWait";
 	  case vpiWaitFork: return "vpiWaitFork";
 	  case vpiDisableFork: return "vpiDisableFork";
@@ -1525,6 +1526,12 @@ void vpi_get_value(vpiHandle expr, s_vpi_value*vp)
 	    return;
       }
 
+      if (expr->is_unpacked_aggregate_net()) {
+	    vp->format = vpiSuppressVal;
+	    vpip_set_error(vpiError, "vpi_get_value: unpacked aggregate net has no value");
+	    return;
+      }
+
 	// Never bother with suppressed values. All the derived
 	// classes can ignore this type.
       if (vp->format == vpiSuppressVal)
@@ -1681,6 +1688,11 @@ vpiHandle vpi_put_value(vpiHandle obj, s_vpi_value*vp,
 
       if (obj->interconnect_vpi_type() == vpiInterconnectArray) {
 	    vpip_set_error(vpiError, "vpi_put_value: interconnect array has no value");
+	    return 0;
+      }
+
+      if (obj->is_unpacked_aggregate_net()) {
+	    vpip_set_error(vpiError, "vpi_put_value: unpacked aggregate net has no value");
 	    return 0;
       }
 
@@ -1966,6 +1978,8 @@ static bool frame_automatic_item_(vpiHandle item)
           case vpiEnumVar:
           case vpiStructVar:
           case vpiUnionVar:
+          case vpiStructNet:
+          case vpiUnionNet:
           case vpiClassVar:
           case vpiPackedArrayVar:
           case vpiArrayVar:
@@ -2885,6 +2899,45 @@ static vpiHandle clocking_io_descent_(const char*name, vpiHandle scope)
       return clocking_child_by_name_(base, last_dot + 1);
 }
 
+static vpiHandle unpacked_struct_member_descent_(const char*name,
+                                                 vpiHandle scope)
+{
+      const char*last_dot = strrchr(name, '.');
+      if (!last_dot || last_dot == name)
+	    return 0;
+      std::string prefix(name, last_dot - name);
+      vpiHandle base = vpi_handle_by_name(prefix.c_str(), scope);
+      if (!base) return 0;
+
+      const char*leaf = last_dot + 1;
+      std::string member_name;
+      const char*suffix = nullptr;
+      if (*leaf == '\\') {
+	    const char*end = strchr(leaf, ' ');
+	    if (!end) return 0;
+	    member_name.assign(leaf + 1, end - leaf - 1);
+	    suffix = end + 1;
+      } else {
+	    const char*open = strchr(leaf, '[');
+	    if (open) {
+		  member_name.assign(leaf, open - leaf);
+		  suffix = open;
+	    } else {
+		  member_name = leaf;
+	    }
+      }
+      vpiHandle member = vpip_unpacked_struct_member_by_name(
+	    base, member_name.c_str());
+      if (!member) return 0;
+      while (suffix && *suffix) {
+	    PLI_INT32 index;
+	    if (!parse_index_(suffix, index)) return 0;
+	    member = vpi_handle_by_index(member, index);
+	    if (!member) return 0;
+      }
+      return member;
+}
+
 vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 {
       vpiHandle hand;
@@ -3001,7 +3054,9 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
       }
 
       if (hand == 0) {
-	      // M12: the prefix may be a class variable, not a scope.
+	      // The prefix may be an unpacked-struct net or a class variable.
+	    if (vpiHandle member = unpacked_struct_member_descent_(name, scope))
+		  return member;
 	    if (vpiHandle member = class_member_descent_(name, scope))
 		  return member;
 	    if (vpiHandle io = clocking_io_descent_(name, scope))
@@ -3080,8 +3135,10 @@ vpiHandle vpi_handle_by_name(const char *name, vpiHandle scope)
 	      }
 	}
 
-	// M12: fall back to class-member descent for dotted paths
-	// whose prefix is a class variable in this scope.
+	// Fall back to aggregate or class-member descent for dotted paths
+	// whose prefix is a net aggregate or class variable.
+      if (out == 0)
+	    out = unpacked_struct_member_descent_(name, scope);
       if (out == 0)
 	    out = class_member_descent_(name, scope);
 
@@ -3900,6 +3957,14 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
       long diag_msg;
 
       switch (operation) {
+	  case VPIP_FSM_COVERAGE: {
+	    int op = va_arg(ap, int);
+	    bool hierarchy = va_arg(ap, int) != 0;
+	    vpiHandle instance = va_arg(ap, vpiHandle);
+	    const char*definition = va_arg(ap, const char*);
+	    int*available = va_arg(ap, int*);
+	    return vpip_fsm_coverage(op, hierarchy, instance, definition, available);
+	  }
 	  case vpiCoverageStart:
 	  case vpiCoverageStop:
 	  case vpiCoverageReset:
@@ -3916,6 +3981,19 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 
 	    switch (instance ? instance->get_type_code() : vpiUndefined) {
 		case vpiModule:
+		  if (type == vpiFsmStateCoverage)
+			return vpip_fsm_coverage(operation - vpiCoverageStart,
+			                         false, instance, nullptr);
+		  if (type == vpiToggleCoverage) {
+			int result = vpip_toggle_coverage(operation - vpiCoverageStart,
+							  false, instance, nullptr);
+			if (result == VPIP_TOGGLE_DISABLED)
+			      return (operation == vpiCoverageStop
+				      || operation == vpiCoverageReset)
+				     ? SV_COV_OK : SV_COV_NOCOV;
+			return result;
+		  }
+		  /* fall through */
 		case vpiInterface:
 		case vpiProgram:
 		case vpiPackage:
@@ -3929,9 +4007,31 @@ extern "C" PLI_INT32 vpi_sim_vcontrol(int operation, va_list ap)
 	    }
 	  }
 
-	  case vpiCoverageMerge:
+	  case vpiCoverageMerge: {
+	    PLI_INT32 type = va_arg(ap, PLI_INT32);
+	    if (type == vpiToggleCoverage) {
+		  const char*name = va_arg(ap, const char*);
+		  return vpip_coverage_snapshot(0, 23, name) == 1 ? 0 : -1;
+	    }
 	    /* The VPI coverage database operation is unavailable. */
 	    return -1;
+	  }
+
+	  case vpiCoverageSave: {
+	    PLI_INT32 type = va_arg(ap, PLI_INT32);
+	    if (type == vpiToggleCoverage) {
+		  const char*name = va_arg(ap, const char*);
+		  return vpip_coverage_snapshot(1, 23, name) == 1 ? 0 : -1;
+	    }
+	    if (type == vpiFsmStateCoverage) {
+		  const char*name = va_arg(ap, const char*);
+		  if (!name || vpip_fsm_coverage(VPIP_FSM_CHECK, true, nullptr, "$root"))
+			return -1;
+		  return 0;
+	    }
+	    fprintf(stderr, "Unsupported VPI control operation %d.\n", operation);
+	    return 0;
+	  }
 
 	  case vpiFinish:
 	  case __ivl_legacy_vpiFinish:
@@ -4418,6 +4518,7 @@ vpip_routines_s vpi_routines = {
     .report_immediate_assertion = vpip_report_immediate_assertion,
     .print_finish_stats         = vpip_print_finish_stats,
     .covgrp_db                  = vpip_covgrp_db,
+    .stmt_coverage              = vpip_stmt_coverage,
     .assertion_step_row         = vpip_assertion_step_row,
     .assertion_step             = vpip_assertion_step,
     .assertion_nfa              = vpip_assertion_nfa,
@@ -4437,5 +4538,6 @@ vpip_routines_s vpi_routines = {
     .assertion_cohort           = vpip_assertion_cohort,
     .assertion_nexttime         = vpip_assertion_nexttime,
     .assertion_report_at        = vpip_assertion_report_at,
+    .toggle_coverage            = vpip_toggle_coverage,
 };
 #endif

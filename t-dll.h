@@ -994,6 +994,12 @@ struct ivl_class_base_param_s {
       bool by_name;
 };
 
+struct ivl_fsm_state_s {
+      ivl_signal_t signal;
+      std::string encodings;
+      bool has_initializer;
+};
+
 struct ivl_clocking_event_term_s {
       int edge;
       bool named;
@@ -1009,6 +1015,7 @@ struct ivl_scope_aux_s {
       std::vector<ivl_switch_t>*switches;
       std::vector<struct ivl_contassign_s>*contassigns;
       std::vector<struct ivl_alias_stmt_s>*alias_stmts;
+      std::vector<ivl_fsm_state_s>*fsm_states;
       std::vector<struct ivl_defparam_s>*defparams;
       std::vector<ivl_expr_t>*port_highconns;
       std::vector<std::pair<ivl_scope_t, const char*> >*port_ifaces;
@@ -1020,6 +1027,7 @@ struct ivl_scope_aux_s {
       std::vector<ivl_class_base_param_s>*class_base_params;
       std::vector<ivl_tchk_t>*tchks;
       std::vector<std::vector<ivl_clocking_event_term_s> >*clocking_event_terms = nullptr;
+      std::vector<std::vector<ivl_expr_t> >*clocking_io_exprs = nullptr;
       std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
 	property_formal_event_terms = nullptr;
       std::vector<std::vector<std::vector<ivl_clocking_event_term_s> > >*
@@ -1187,10 +1195,19 @@ struct ivl_force_lhs_s {
       unsigned nchildren;
 };
 
+struct ivl_expect_event_s {
+      int edge;
+      ivl_expr_t expr;
+      ivl_expr_t guard;
+};
+
 struct ivl_expect_stmt_s {
       const char*label;
       ivl_statement_t pass;
       ivl_statement_t fail;
+      ivl_expr_t spec_expr;
+      unsigned spec_clock_count;
+      struct ivl_expect_event_s*spec_clock;
 };
 
 struct ivl_statement_s {
@@ -1208,6 +1225,9 @@ struct ivl_statement_s {
       ivl_expr_t vpi_source_repeat_count_ = nullptr;
       ivl_statement_repeat_s*source_repeat_ = nullptr;
       ivl_expr_t vpi_source_wait_condition_ = nullptr;
+      unsigned statement_coverage_ordinal_ = 0;
+      unsigned statement_coverage_enclosing_count_ = 0;
+      unsigned*statement_coverage_enclosing_ = nullptr;
 
       union {
 	    struct { /* IVL_ST_ALLOC */
@@ -1433,6 +1453,24 @@ static inline void FILE_NAME(ivl_statement_t stmt, const LineInfo*info)
       stmt->file = info->get_file();
       stmt->lineno = info->get_lineno();
       stmt->origin_ = info;
+}
+
+static inline void FILE_NAME(ivl_statement_t stmt, const NetProc*proc)
+{
+      FILE_NAME(stmt, static_cast<const LineInfo*>(proc));
+      stmt->statement_coverage_ordinal_ = proc->statement_coverage_ordinal;
+      const auto&enclosing = proc->enclosing_coverage_ordinals;
+      if (enclosing && !enclosing->empty()) {
+	    stmt->statement_coverage_enclosing_count_ = enclosing->size();
+	    stmt->statement_coverage_enclosing_ =
+		  dll_procedure_new_array<unsigned>(enclosing->size());
+	    if (stmt->statement_coverage_enclosing_)
+		  for (unsigned idx = 0 ; idx < enclosing->size() ; idx += 1)
+			stmt->statement_coverage_enclosing_[idx] = (*enclosing)[idx];
+      } else {
+	    stmt->statement_coverage_enclosing_count_ = 0;
+	    stmt->statement_coverage_enclosing_ = nullptr;
+      }
 }
 
 static inline void FILE_NAME(ivl_switch_t net, const LineInfo*info)

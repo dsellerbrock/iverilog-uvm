@@ -185,6 +185,9 @@ class PEIdent;
  * an interface formal port, or null when the binding is not available. */
 extern ivl_type_t early_physical_interface_ident_type(
       Design*des, const PEIdent*self, const symbol_search_results&sr);
+extern NetScope* early_physical_interface_formal_scope(
+      Design*des, NetScope*scope, perm_string formal,
+      perm_string interface_name, perm_string required_modport, bool report);
 
 extern ivl_type_t resolve_class_type_reference(Design*des,
                                               NetScope*scope,

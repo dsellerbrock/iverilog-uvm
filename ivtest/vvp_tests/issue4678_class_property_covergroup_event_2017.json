@@ -1,0 +1,6 @@
+{
+    "type"          : "normal",
+    "source"        : "issue4678_class_property_covergroup_event.sv",
+    "iverilog-args" : [ "-g2017", "-s", "issue4678_class_property_covergroup_event" ],
+    "gold"          : "issue4678_class_property_covergroup_event"
+}

@@ -54,6 +54,41 @@ inline double vvp_round_real_binary32(double value)
       return static_cast<double>(static_cast<float>(value));
 }
 
+// One point per bit of a declaration. Collapsed declarations attach
+// separately to the same filter and retain their own masks and owner.
+struct vvp_toggle_point {
+      vvp_toggle_point(unsigned width, const bool&owner_collecting)
+      : seen_zero(vvp_vector2_t::FILL0, width),
+	seen_one(vvp_vector2_t::FILL0, width), collecting(owner_collecting) { }
+
+      void sample(unsigned bit, vvp_bit4_t value)
+      {
+	    if (!collecting) return;
+	    if (value == BIT4_0)
+		  seen_zero.set_bit(bit, 1);
+	    else if (value == BIT4_1)
+		  seen_one.set_bit(bit, 1);
+      }
+
+      void sample_word(unsigned base, const vvp_vector4_t&word)
+      {
+	    if (base >= seen_zero.size()) return;
+	    unsigned limit = word.size();
+	    if (base + limit > seen_zero.size())
+		  limit = seen_zero.size() - base;
+	    for (unsigned bit = 0; bit < limit; bit += 1)
+		  sample(base + bit, word.value(bit));
+      }
+
+      vvp_vector2_t seen_zero;
+      vvp_vector2_t seen_one;
+      const bool&collecting;
+      std::string snapshot_identity;
+      unsigned snapshot_word_width = 0;
+      unsigned snapshot_word_count = 1;
+      vvp_toggle_point*next = nullptr;
+};
+
 /* vvp_fun_signal
  * This node is the place holder in a vvp network for signals,
  * including nets of various sort. The output from a signal follows
@@ -165,6 +200,7 @@ class automatic_signal_base : public vvp_signal_value, public vvp_net_fil_t {
       virtual void force_fil_vec8(const vvp_vector8_t&val, const vvp_vector2_t&mask) override;
       virtual void force_fil_real(double val, const vvp_vector2_t&mask) override;
       virtual void get_value(struct t_vpi_value*value) override;
+      virtual bool toggle_coverage_supported() const { return false; }
 };
 
 /*
@@ -215,6 +251,7 @@ class vvp_fun_signal4_aa : public vvp_fun_signal_vec, public automatic_signal_ba
 	// Part select variants of above
       void recv_vec4_pv(vvp_net_ptr_t port, const vvp_vector4_t&bit,
 			unsigned base, unsigned vwid, vvp_context_t) override;
+      bool toggle_coverage_supported() const override { return true; }
 
 	// Get information about the vector value.
       unsigned   value_size() const override;
@@ -411,6 +448,7 @@ class vvp_fun_signal_object : public vvp_fun_signal_base {
              ? default_container_layout_->queue_max_size : 0; }
 
       virtual vvp_object_t get_object() const =0;
+      void attach_toggle_point(vvp_toggle_point*point);
       void enable_sample_hist() { hist_enabled_ = true; }
       void snapshot_object_preponed(const vvp_object_t&value);
       vvp_object_t get_object_preponed() const;
@@ -423,6 +461,9 @@ class vvp_fun_signal_object : public vvp_fun_signal_base {
       vvp_object_t make_default_object() const;
       vvp_object_t prepare_received_container_object(
 	    const vvp_object_t&incoming, const vvp_object_t&current) const;
+      void toggle_attach_(const vvp_object_t&obj) const;
+      void toggle_detach_(const vvp_object_t&obj) const;
+      vvp_toggle_point*toggle_point_ = nullptr;
     private:
       unsigned size_;
       class_type* declared_type_;

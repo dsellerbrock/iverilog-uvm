@@ -1,0 +1,2 @@
+WARNING: ivltests/issue3947_toggle.sv:81: $coverage_control received an invalid argument and returns SV_COV_ERROR.
+PASSED

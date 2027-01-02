@@ -2343,8 +2343,11 @@ extern int             ivl_scope_clocking_decl_io_direction(ivl_scope_t net,
 							 unsigned cb_idx,
 							 unsigned io_idx);
 extern const char*     ivl_scope_clocking_decl_io_expr(ivl_scope_t net,
-						      unsigned cb_idx,
-						      unsigned io_idx);
+							unsigned cb_idx, unsigned io_idx);
+/* Elaborated mapping expression for an explicit clocking declaration
+   assignment (IEEE 1800-2017/2023 14.3-14.5, 37.46/37.48). */
+extern ivl_expr_t      ivl_scope_clocking_decl_io_expr_node(ivl_scope_t net,
+							unsigned cb_idx, unsigned io_idx);
 extern int             ivl_scope_clocking_decl_input_edge(ivl_scope_t net,
 							unsigned cb_idx);
 extern int             ivl_scope_clocking_decl_output_edge(ivl_scope_t net,
@@ -2528,6 +2531,8 @@ extern int ivl_scope_modport_port_dir(ivl_scope_t net,
                                       unsigned idx, unsigned pidx);
 extern unsigned ivl_scope_is_cell(ivl_scope_t net);
 extern unsigned ivl_scope_lineno(ivl_scope_t net);
+/* True for a module instance with no unsupported source statements. */
+extern int ivl_scope_stmt_coverage(ivl_scope_t net);
 extern unsigned     ivl_scope_logs(ivl_scope_t net);
 extern ivl_net_logic_t ivl_scope_log(ivl_scope_t net, unsigned idx);
 extern unsigned     ivl_scope_lpms(ivl_scope_t net);
@@ -2646,6 +2651,10 @@ extern ivl_signal_t ivl_tchk_notifier(ivl_tchk_t net);
  *    True for a net declaration assignment.
  */
 extern unsigned         ivl_scope_contassigns(ivl_scope_t net);
+/* An explicit FSM and its space-separated, MSB-first state encodings. */
+extern unsigned         ivl_scope_fsm_states(ivl_scope_t net);
+extern const char*      ivl_scope_fsm_state(ivl_scope_t net, unsigned idx,
+                                           ivl_signal_t*signal, int*has_initializer);
 extern ivl_contassign_t ivl_scope_contassign(ivl_scope_t net, unsigned idx);
 extern ivl_expr_t       ivl_contassign_lval(ivl_contassign_t net);
 extern ivl_expr_t       ivl_contassign_rval(ivl_contassign_t net);
@@ -2951,6 +2960,15 @@ extern ivl_variable_type_t ivl_signal_data_type(ivl_signal_t net);
 extern ivl_type_t  ivl_signal_net_type(ivl_signal_t net);
 /* The original interconnect declaration, independent of its resolved type. */
 extern int         ivl_signal_is_interconnect(ivl_signal_t net);
+/* True if the declaration uses a user-defined nettype, resolved or not. */
+extern int         ivl_signal_is_user_nettype(ivl_signal_t net);
+/* Built-in unpacked-struct net anchors expose their bound member nets in
+   declaration order. The count is zero for every other signal. */
+extern unsigned    ivl_signal_unpacked_struct_member_count(ivl_signal_t net);
+extern ivl_signal_t ivl_signal_unpacked_struct_member(ivl_signal_t net,
+                                                       unsigned idx);
+extern const char* ivl_signal_unpacked_struct_member_name(ivl_signal_t net,
+                                                          unsigned idx);
 /* True if the interconnect declaration specified packed or unpacked ranges. */
 extern int         ivl_signal_interconnect_declared_shape(ivl_signal_t net);
 /* The number of packed dimensions in the interconnect declaration. */
@@ -3044,6 +3062,9 @@ extern ivl_statement_type_t ivl_statement_type(ivl_statement_t net);
 
 extern const char* ivl_stmt_file(ivl_statement_t net);
 extern unsigned ivl_stmt_lineno(ivl_statement_t net);
+/* Lexical source ordinals sharing an entry, from outermost to innermost.
+   Zero ends the list. */
+extern unsigned ivl_stmt_coverage_ordinal(ivl_statement_t net, unsigned index);
 
 /*
  * The following functions retrieve specific single values from the
@@ -3223,6 +3244,17 @@ extern int ivl_stmt_is_expect(ivl_statement_t net);
   /* Source expect label and pass/fail action statements. */
 extern const char* ivl_stmt_expect_label(ivl_statement_t net);
 extern ivl_statement_t ivl_stmt_expect_action(ivl_statement_t net, int pass);
+  /* IEEE 1800-2017/2023 37.73: property specification of a plain
+     clocked Boolean expect.  The expression and clock list are null/zero
+     for other expect shapes.  Clock edge codes are 0 any, 1 posedge,
+     2 negedge, 3 both edges. */
+extern ivl_expr_t ivl_stmt_expect_spec_expr(ivl_statement_t net);
+extern unsigned ivl_stmt_expect_spec_clock_count(ivl_statement_t net);
+extern int ivl_stmt_expect_spec_clock_edge(ivl_statement_t net, unsigned idx);
+extern ivl_expr_t ivl_stmt_expect_spec_clock_expr(ivl_statement_t net,
+							 unsigned idx);
+extern ivl_expr_t ivl_stmt_expect_spec_clock_guard(ivl_statement_t net,
+							  unsigned idx);
   /* IVL_ST_BREAK */
 extern ivl_flow_control_t ivl_stmt_break_kind(ivl_statement_t net);
   /* IVL_ST_UTASK IVL_ST_DISABLE */
@@ -3527,6 +3559,8 @@ extern ivl_enumtype_t ivl_type_enum(ivl_type_t net);
 extern int ivl_type_is_union(ivl_type_t net);
 /* Return TRUE specifically for a `union tagged` record. */
 extern int ivl_type_is_tagged_union(ivl_type_t net);
+/* Return TRUE specifically for a `union soft packed` record. */
+extern int ivl_type_is_soft_union(ivl_type_t net);
 extern int ivl_type_is_chandle(ivl_type_t net);
 extern int ivl_type_is_shortreal(ivl_type_t net);
 extern int ivl_type_signed(ivl_type_t net);
@@ -3726,6 +3760,7 @@ extern int      ivl_type_covgrp_item_has_guard(ivl_type_t net, int idx);
      guard property indexes (-1 = none). */
 extern int      ivl_type_covgrp_parent_prop(ivl_type_t net);
 extern int      ivl_type_covgrp_event_prop(ivl_type_t net);
+extern int      ivl_type_covgrp_event_edge(ivl_type_t net);
 extern int      ivl_type_covgrp_owner_prop(ivl_type_t net);
 extern int      ivl_type_covgrp_srcprop(ivl_type_t net, int idx);
 extern int      ivl_type_covgrp_guardsrc(ivl_type_t net, int idx);

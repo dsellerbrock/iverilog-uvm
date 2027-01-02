@@ -1270,8 +1270,12 @@ static unsigned vartype_spec_body_(struct vartype_buf_s*buf, ivl_type_t type,
 			snprintf(open_buf, sizeof open_buf, "G%u{", storage_width);
 			open = open_buf;
 		  }
-	    } else if (ivl_type_is_union(type))
-		  open = unpacked_aggregate ? "u{" : "U{";
+	    } else if (ivl_type_is_union(type)) {
+		  if (!unpacked_aggregate && ivl_type_is_soft_union(type))
+			open = "W{";
+		  else
+			open = unpacked_aggregate ? "u{" : "U{";
+	    }
 	    else if (unpacked_aggregate)
 		  open = "s{";
 	    vartype_put_(buf, open);
@@ -2070,6 +2074,9 @@ static void draw_reg_in_scope(ivl_signal_t sig)
 			  vvp_mangle_name(ivl_signal_basename(sig)),
 			  var_type,
 			  ivl_signal_local(sig)? " Local signal" : "");
+		  if (ivl_signal_is_user_nettype(sig))
+			fprintf(vvp_out, "v%p_0 .vpi_net_type %d;\n", sig,
+				vpiNettypeNet);
 		  note_signal_vartype(sig, "_0");
 	    } else {
 		  fprintf(vvp_out, "v%p_0 .var/%s %s\"%s\";%s\n", sig,
@@ -2144,8 +2151,34 @@ static void draw_reg_in_scope(ivl_signal_t sig)
  * This function draws a net. This is a bit more complicated as we
  * have to find an appropriate functor to connect to the input.
  */
+static void draw_unpacked_struct_net_(ivl_signal_t sig)
+{
+      unsigned count = ivl_signal_unpacked_struct_member_count(sig);
+      fprintf(vvp_out, "v%p .vpi_unpacked_struct_net \"%s\", %u;\n",
+              sig, vvp_mangle_name(ivl_signal_basename(sig)), count);
+      for (unsigned idx = 0; idx < count; idx += 1) {
+            ivl_signal_t member =
+                  ivl_signal_unpacked_struct_member(sig, idx);
+            const char*name =
+                  ivl_signal_unpacked_struct_member_name(sig, idx);
+            if (!member || !name) continue;
+            const char*suffix = "";
+            if (ivl_signal_unpacked_struct_member_count(member) == 0
+                && ivl_signal_dimensions(member) == 0)
+                  suffix = "_0";
+            fprintf(vvp_out,
+                    "v%p .vpi_unpacked_struct_member %u \"%s\", v%p%s;\n",
+                    sig, idx, vvp_mangle_name(name), member, suffix);
+      }
+}
+
 static void draw_net_in_scope(ivl_signal_t sig)
 {
+      if (ivl_signal_unpacked_struct_member_count(sig) > 0) {
+            draw_unpacked_struct_net_(sig);
+            return;
+      }
+
       /* Projections have no separate VVP signal storage. Events and
          synthesized expression inputs are linked to the typed driver. */
       if (ivl_signal_local(sig) && ivl_signal_dimensions(sig) == 0
@@ -4737,6 +4770,16 @@ int emit_vpi_primitive_metadata_scope(ivl_scope_t scope, void *unused)
       return ivl_scope_children(scope, emit_vpi_primitive_metadata_scope, 0);
 }
 
+static int scope_statement_coverage_enabled_(ivl_scope_t scope)
+{
+      ivl_scope_t owner = scope;
+      while (owner && ivl_scope_type(owner) != IVL_SCT_MODULE)
+	    owner = ivl_scope_parent(owner);
+      return owner && ivl_scope_stmt_coverage(owner)
+	    && strcmp(ivl_design_flag(vvp_get_saved_design(),
+				      "statement_coverage"), "1") == 0;
+}
+
 int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 {
       unsigned idx;
@@ -4934,6 +4977,11 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       fprintf(vvp_out, " .timescale %d %d;\n", ivl_scope_time_units(net),
                                                ivl_scope_time_precision(net));
 
+      if (ivl_scope_type(net) == IVL_SCT_MODULE
+	  && !ivl_scope_program(net) && !ivl_scope_is_interface(net)
+	  && strcmp(ivl_design_flag(vvp_get_saved_design(),
+				   "statement_coverage"), "1") == 0)
+	    fprintf(vvp_out, " .stmt_cov_owner %d;\n", ivl_scope_stmt_coverage(net));
 
       int class_definition = 0;
       if (ivl_scope_type(net) == IVL_SCT_CLASS) {
@@ -5078,15 +5126,6 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 		  }
 	    }
 	    free(prop_type_buf.text);
-	    for (unsigned io = 0
-			 ; io < ivl_scope_clocking_decl_io_count(net, idx) ; io += 1) {
-		  const char*ioname = ivl_scope_clocking_decl_io_name(net, idx, io);
-		  const char*ioexpr = ivl_scope_clocking_decl_io_expr(net, idx, io);
-		  fprintf(vvp_out, " .vpi_clocking_io_decl %d \"%s\" \"%s\";\n",
-			  ivl_scope_clocking_decl_io_direction(net, idx, io),
-			  ioname ? vvp_mangle_name(ioname) : "",
-			  ioexpr ? vvp_mangle_name(ioexpr) : "");
-	    }
 	    for (unsigned seq = 0
 			 ; seq < ivl_scope_clocking_decl_sequence_count(net, idx)
 			 ; seq += 1) {
@@ -5530,8 +5569,29 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 	/* Scan the signals (reg and net) and draw the appropriate
 	   statements to make the signal function. */
 
+      int toggle_coverage_unavailable = 0;
       for (idx = 0 ;  idx < ivl_scope_sigs(net) ;  idx += 1) {
 	    ivl_signal_t sig = ivl_scope_sig(net, idx);
+	    ivl_variable_type_t data_type = ivl_signal_data_type(sig);
+
+	      /* Preserve the presence of declarations outside the packed
+		 integral coverage slice. Some unsupported bytecode storage
+		 types do not retain the compiler-local flag in their handles. */
+	    bool supported_aggregate =
+		  ivl_signal_unpacked_struct_member_count(sig) > 0;
+	    if (!supported_aggregate && ivl_signal_dimensions(sig) == 0
+		&& data_type == IVL_VT_NO_TYPE) {
+		  ivl_type_t sig_type = ivl_signal_net_type(sig);
+		  supported_aggregate = sig_type
+			&& ivl_type_base(sig_type) == IVL_VT_NO_TYPE
+			&& ivl_type_properties(sig_type) > 0
+			&& !ivl_type_is_interface(sig_type);
+	    }
+	    if (!ivl_signal_local(sig) && ivl_signal_port(sig) != IVL_SIP_REF
+		&& !supported_aggregate
+		&& (data_type != IVL_VT_LOGIC && data_type != IVL_VT_BOOL
+		    && !signal_is_return_value(sig)))
+		  toggle_coverage_unavailable = 1;
 
 	    switch (ivl_signal_type(sig)) {
 		case IVL_SIT_REG:
@@ -5541,6 +5601,16 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
 		  draw_net_in_scope(sig);
 		  break;
 	    }
+      }
+      if (toggle_coverage_unavailable)
+	    fputs("    .toggle_coverage_unavailable;\n", vvp_out);
+
+      for (idx = 0; idx < ivl_scope_fsm_states(net); ++idx) {
+	    ivl_signal_t sig;
+	    int has_initializer;
+	    const char*states = ivl_scope_fsm_state(net, idx, &sig, &has_initializer);
+	    fprintf(vvp_out, "    .fsm/state v%p_0, %d, \"%s\";\n",
+		    sig, has_initializer, states);
       }
 
 	/* A specparam annotatable by SDF LABEL (IEEE 1800 32.4.3) keeps its
@@ -5609,6 +5679,7 @@ int draw_scope(ivl_scope_t net, ivl_scope_t parent)
       if (ivl_scope_type(net) == IVL_SCT_TASK
 	  || (ivl_scope_type(net) == IVL_SCT_FUNCTION
 	      && (vpi_stmt_conditions_flag
+		  || scope_statement_coverage_enabled_(net)
 		  || (parent && (ivl_scope_type(parent) == IVL_SCT_CLASS
 				 || ivl_scope_type(parent) == IVL_SCT_PACKAGE))))) {
 	    ivl_scope_children(net, (ivl_scope_f*) draw_scope, net);

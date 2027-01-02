@@ -761,15 +761,16 @@ class evctl_prop_vec4 : public evctl {
                       const vvp_vector4_t&value, const vvp_object_t&root_obj,
                       unsigned long ecount, bool reactive)
       : evctl(ecount, reactive), obj_(obj), pid_(pid), bitoff_(0), value_(value),
-        root_obj_(root_obj), bits_(false), signed_offset_(false)
+        root_obj_(root_obj), bits_(false), signed_offset_(false), elem_(0)
       { }
 
       evctl_prop_vec4(const vvp_object_t&obj, unsigned pid, uint64_t bitoff,
                       const vvp_vector4_t&value, const vvp_object_t&root_obj,
-                      unsigned long ecount, bool reactive, bool signed_offset)
+                      unsigned long ecount, bool reactive, bool signed_offset,
+                      size_t elem = 0)
       : evctl(ecount, reactive), obj_(obj), pid_(pid), bitoff_(bitoff),
         value_(value), root_obj_(root_obj), bits_(true),
-        signed_offset_(signed_offset)
+        signed_offset_(signed_offset), elem_(elem)
       { }
 
       void run_run() override
@@ -777,7 +778,7 @@ class evctl_prop_vec4 : public evctl {
             if (bits_)
                   schedule_assign_prop_vec4_bits(obj_, pid_, bitoff_, value_,
                                                  root_obj_, 0, reactive_,
-                                                 signed_offset_, 0, order_);
+                                                 signed_offset_, elem_, order_);
             else
                   schedule_assign_prop_vec4(obj_, pid_, value_, root_obj_,
                                             0, reactive_, order_);
@@ -791,6 +792,7 @@ class evctl_prop_vec4 : public evctl {
       vvp_object_t root_obj_;
       bool bits_;
       bool signed_offset_;
+      size_t elem_;
 };
 
 static void schedule_evctl_prop_vec4_(const vvp_object_t&obj, unsigned pid,
@@ -836,11 +838,12 @@ static void schedule_evctl_prop_vec4_bits_(const vvp_object_t&obj,
                                            waitable_hooks_s*ep,
                                            unsigned long ecount,
                                            bool reactive,
-                                           bool signed_offset)
+                                           bool signed_offset,
+                                           size_t elem = 0)
 {
       assert(ep);
       evctl*cur = new evctl_prop_vec4(obj, pid, bitoff, value, root_obj,
-                                      ecount, reactive, signed_offset);
+                                      ecount, reactive, signed_offset, elem);
       vvp_evctl_prepare(cur);
       cur->link = ep->last;
       cur->hooks = ep;
@@ -853,11 +856,12 @@ void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
                                    const vvp_vector4_t&value,
                                    const vvp_object_t&root_obj,
                                    vvp_net_t*event, unsigned long ecount,
-                                   bool reactive, bool signed_offset)
+                                   bool reactive, bool signed_offset,
+                                   size_t elem)
 {
       waitable_hooks_s*ep = (event->fun ? event->fun->as_waitable() : 0);
       schedule_evctl_prop_vec4_bits_(obj, pid, bitoff, value, root_obj, ep,
-                                     ecount, reactive, signed_offset);
+                                     ecount, reactive, signed_offset, elem);
 }
 
 void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
@@ -866,10 +870,11 @@ void schedule_evctl_prop_vec4_bits(const vvp_object_t&obj, unsigned pid,
                                    const vvp_object_t&root_obj,
                                    waitable_hooks_s*ep,
                                    unsigned long ecount,
-                                   bool reactive, bool signed_offset)
+                                   bool reactive, bool signed_offset,
+                                   size_t elem)
 {
       schedule_evctl_prop_vec4_bits_(obj, pid, bitoff, value, root_obj, ep,
-                                     ecount, reactive, signed_offset);
+                                     ecount, reactive, signed_offset, elem);
 }
 
 const vvp_fun_edge::edge_t vvp_edge_posedge

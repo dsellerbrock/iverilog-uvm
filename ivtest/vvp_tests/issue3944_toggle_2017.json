@@ -1,0 +1,7 @@
+{
+  "type": "normal",
+  "source": "issue3944_toggle_2017.v",
+  "iverilog-args": ["-g2017", "-s", "issue3944_toggle"],
+  "vvp-args-extended": ["+ivl-toggle-coverage"],
+  "gold": "issue3944_toggle_on"
+}

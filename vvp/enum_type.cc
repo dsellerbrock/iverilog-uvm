@@ -527,8 +527,8 @@ struct __vpiVoidTypespec : public __vpiHandle {
 
 struct __vpiStructTypespec : public __vpiHandle {
       explicit __vpiStructTypespec(int code, bool packed = true,
-                                   bool tagged = false)
-      : code_(code), packed_(packed), tagged_(tagged) { }
+                                   bool tagged = false, bool soft = false)
+      : code_(code), packed_(packed), tagged_(tagged), soft_(soft) { }
       int get_type_code(void) const override { return code_; }
       char* vpi_get_str(int code) override
       { return code == vpiName ? const_cast<char*>(typedef_name) : 0; }
@@ -538,6 +538,7 @@ struct __vpiStructTypespec : public __vpiHandle {
 		case vpiSize: return width;
 		case vpiPacked: return packed_ ? 1 : 0;
 		case vpiTagged: return tagged_ ? 1 : 0;
+		case vpiSoft: return soft_ ? 1 : 0;
 		default: return 0;
 	    }
       }
@@ -558,6 +559,7 @@ struct __vpiStructTypespec : public __vpiHandle {
       int code_;
       bool packed_ = true;
       bool tagged_ = false;
+      bool soft_ = false;
 };
 
 /* A typedef alias (37.25 detail 1): its own name, vpiTypedefAlias to the
@@ -1030,13 +1032,17 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 	  }
 	  case 'S':
 	  case 'U':
+	  case 'W':
 	  case 's':
 	  case 'u':
 	  case 't':
 	  case 'G': {
-		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't' || *cp == 'G';
-		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G';
+		bool soft = *cp == 'W';
+		bool is_union = *cp == 'U' || *cp == 'u' || *cp == 't'
+			    || *cp == 'G' || soft;
+		bool packed = *cp == 'S' || *cp == 'U' || *cp == 'G' || soft;
 		bool tagged = *cp == 't' || *cp == 'G';
+		if (soft && (!is_union || !packed || tagged)) return 0;
 		unsigned declared_storage = 0;
 		if (*cp == 'G' && cp[1] != '{') {
 		      char*storage_end = 0;
@@ -1052,7 +1058,7 @@ static vpiHandle parse_vartype(const char*&cp, unsigned&width, bool&missing)
 		}
 		__vpiStructTypespec*spec = new __vpiStructTypespec(
 		      is_union ? vpiUnionTypespec : vpiStructTypespec,
-		      packed, tagged);
+		      packed, tagged, soft);
 		while (*cp && *cp != '}') {
 		      __vpiTypespecMember*member = new __vpiTypespecMember;
 		      size_t len = strspn(cp,

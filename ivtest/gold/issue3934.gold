@@ -1,0 +1,6 @@
+WARNING: ./ivltests/issue3934_2017.v:86: $coverage_control returns SV_COV_NOCOV because code coverage is not instrumented.
+WARNING: ./ivltests/issue3934_2017.v:87: $coverage_control returns SV_COV_NOCOV because code coverage is not instrumented.
+WARNING: ./ivltests/issue3934_2017.v:88: $coverage_get_max returns SV_COV_NOCOV because code coverage is not instrumented.
+WARNING: ./ivltests/issue3934_2017.v:90: $coverage_get received an invalid argument and returns SV_COV_ERROR.
+PASSED
+./ivltests/issue3934_2017.v:133: $finish called at 12 (1s)

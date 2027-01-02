@@ -148,10 +148,11 @@ static bool is_force_release_opcode(const char* name)
 %token K_ISLAND_PORT_EVCD K_EVCD_SOURCE K_EVCD_PORT
 %token K_REDUCE_NAND K_REDUCE_NOR K_REDUCE_XNOR K_REPEAT
 %token K_RESOLV K_RTRAN K_RTRANIF0 K_RTRANIF1 K_TRIREG
-%token K_SCOPE K_STMT_AT K_STMT_CALL K_STMT_BODY K_STMT_NODE K_STMT_EXPECT K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
+%token K_SCOPE K_STMT_AT K_STMT_CALL K_STMT_BODY K_STMT_NODE K_STMT_EXPECT K_STMT_EXPECT_SPEC K_STMT_COV_OWNER K_STMT_COV_POINT K_STMT_COV_AT K_SFUNC K_SFUNC_E K_SHIFTL K_SHIFTR K_SHIFTRS
 %token K_VPI_STMT_FOR_SCOPE
 %token K_SCOPE_BINDING
 %token K_SCOPE_DEFKEY
+%token K_TOGGLE_COVERAGE_UNAVAILABLE
 %token K_VPI_3041_CONDITION
 %token K_VPI_3042_OPERAND
 %token K_VPI_3047_REPEAT
@@ -201,9 +202,11 @@ static bool is_force_release_opcode(const char* name)
 %token K_VPI_SEQ_FORMAL_EXPR
 %token K_VPI_SEQ_FORMAL_EVENT
 %token K_VPI_SEQ_INST
+%token K_FSM_STATE
 %token K_vpi_source_location
 %token K_vpi_charge_strength
 %token K_vpi_net_type
+%token K_VPI_UNPACKED_STRUCT_NET K_VPI_UNPACKED_STRUCT_MEMBER
 %token K_vpi_interconnect
 %token K_vpi_primitive K_vpi_primterm
 %token K_export_dpi
@@ -323,6 +326,8 @@ statement
 	   of argument-net labels. */
 	: K_PACKED_DIMS T_SYMBOL ',' T_STRING ';'
 		{ compile_packed_dims($2, $4); }
+	| K_FSM_STATE T_SYMBOL ',' T_NUMBER ',' T_STRING ';'
+		{ compile_fsm_state($2, $4, $6); }
 
 	/* The enum or packed struct/union type of a signal, for VPI
 	   (vpiTypespec). Operands: signal label and type string. */
@@ -1113,6 +1118,10 @@ statement
 
 	| T_LABEL K_vpi_net_type T_NUMBER ';'
 		{ compile_vpi_net_type((yyvsp[-3].text), (yyvsp[-1].numb)); }
+	| T_LABEL K_VPI_UNPACKED_STRUCT_NET T_STRING ',' T_NUMBER ';'
+		{ compile_unpacked_struct_net($1, $3, $5); }
+	| T_LABEL K_VPI_UNPACKED_STRUCT_MEMBER T_NUMBER T_STRING ',' T_SYMBOL ';'
+		{ compile_unpacked_struct_net_member($1, $3, $4, $6); }
 	| T_LABEL K_vpi_charge_strength T_NUMBER ';'
 		{ compile_vpi_charge_strength($1, $3); }
 
@@ -1274,6 +1283,16 @@ statement
 	| K_SCOPE_DEFKEY T_STRING ';'
 		{ compile_scope_defkey($2); }
 
+	| K_TOGGLE_COVERAGE_UNAVAILABLE ';'
+		{
+		      if (auto*scope = vpip_peek_current_scope()) {
+			    scope->toggle_coverage_unavailable = true;
+		      } else {
+			    yyerror("toggle coverage declaration outside a scope");
+			    compile_errors += 1;
+		      }
+		}
+
 	| T_LABEL K_CLASS_DEFN T_NUMBER ';'
 		{ compile_vpi_class_defn($1, $3); }
 
@@ -1327,6 +1346,9 @@ statement
 	| K_STMT_EXPECT T_NUMBER T_NUMBER T_NUMBER T_NUMBER T_STRING ';'
 		{ compile_stmt_expect($2, $3, $4, $5, $6); }
 
+	| K_STMT_EXPECT_SPEC T_NUMBER ',' T_SYMBOL ',' T_SYMBOL ';'
+		{ compile_stmt_expect_spec($2, $4, $6); }
+
 	| K_STMT_AT T_NUMBER ';'
 		{ compile_stmt_at($2); }
 
@@ -1338,6 +1360,15 @@ statement
 
 	| K_VPI_STMT_FOR_SCOPE T_SYMBOL ',' T_NUMBER ';'
 		{ compile_vpi_stmt_for_scope($2, $4); }
+
+	| K_STMT_COV_OWNER T_NUMBER ';'
+		{ compile_stmt_cov_owner($2); }
+
+	| K_STMT_COV_POINT T_NUMBER ';'
+		{ compile_stmt_cov_point($2); }
+
+	| K_STMT_COV_AT T_NUMBER ';'
+		{ compile_stmt_cov_at($2); }
 
 	| K_VPI_3041_CONDITION T_NUMBER ',' T_SYMBOL ';'
 		{ compile_vpi_3041_condition($2, $4, nullptr); }
@@ -1445,6 +1476,10 @@ statement
 		{ compile_clocking_seq_inst($1, $3); }
 	|         K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
 		{ compile_clocking_io_decl($2, $3, $4); }
+	|         T_LABEL K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING ';'
+		{ compile_clocking_io_decl_label($1, $3, $4, $5, 0); }
+	|         T_LABEL K_VPI_CLOCKING_IO_DECL T_NUMBER T_STRING T_STRING T_SYMBOL ';'
+		{ compile_clocking_io_decl_label($1, $3, $4, $5, $6); }
 
 	|         K_TYPEDEF T_STRING T_NUMBER T_STRING T_STRING ';'
 		{ compile_typedef($2, $3, $4, $5); }
@@ -1639,12 +1674,12 @@ statement
   | T_LABEL K_VAR_COBJECT storage_flag T_STRING ';'
       { compile_var_cobject($1, $4, 0, $3); }
   | T_LABEL K_VAR_COBJECT local_flag storage_flag T_STRING ';'
-      { (void)$3; compile_var_cobject($1, $5, 0, $4); }
+      { compile_var_cobject($1, $5, 0, $4, false, false, $3); }
 
   | T_LABEL K_VAR_COBJECT storage_flag T_STRING ',' T_SYMBOL ';'
       { compile_var_cobject($1, $4, $6, $3); }
   | T_LABEL K_VAR_COBJECT local_flag storage_flag T_STRING ',' T_SYMBOL ';'
-      { (void)$3; compile_var_cobject($1, $5, $7, $4); }
+      { compile_var_cobject($1, $5, $7, $4, false, false, $3); }
 
   | T_LABEL K_VAR_VIF local_flag storage_flag T_STRING ';'
       { (void)$3; compile_var_cobject($1, $5, 0, $4, true); }
@@ -1965,6 +2000,8 @@ class_property
       { compile_class_covgrp_parent($2); }
   | K_COVGRP_EVENT T_NUMBER
       { compile_class_covgrp_event($2); }
+  | K_COVGRP_EVENT T_NUMBER T_NUMBER
+      { compile_class_covgrp_event($2, $3); }
   | K_COVGRP_SRC T_NUMBER T_NUMBER
       { compile_class_covgrp_src($2, $3); }
   | K_COVGRP_SRC_EXPR T_NUMBER T_STRING

@@ -131,6 +131,15 @@ PBlock::PBlock(BL_TYPE t)
 
 PBlock::~PBlock()
 {
+      if (expect_spec_clock_) {
+	    for (PEEvent*ev : expect_spec_clock_->event_expressions()) {
+		  delete ev->expr();
+		  delete ev->condition();
+		  delete ev;
+	    }
+	    delete expect_spec_clock_;
+      }
+      delete expect_spec_expr_;
       for (unsigned idx = 0 ;  idx < list_.size() ;  idx += 1)
 	    delete list_[idx];
       for (PTask*production : randsequence_productions_) {

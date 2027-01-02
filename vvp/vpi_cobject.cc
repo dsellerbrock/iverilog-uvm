@@ -689,24 +689,41 @@ __vpiCobjectVar::__vpiCobjectVar(__vpiScope*sc, const char*na, vvp_net_t*ne,
 {
 }
 
+const class_type* __vpiCobjectVar::declared_class_type() const
+{
+      return get_declared_class_type_(get_object_fun_(this));
+}
+
+vvp_fun_signal_object* __vpiCobjectVar::signal_object_fun() const
+{
+      return get_object_fun_(this);
+}
+
 int __vpiCobjectVar::get_type_code(void) const
 {
       if (virtual_interface_) return vpiVirtualInterfaceVar;
       const class_type*defn = get_declared_class_type_(get_object_fun_(this));
-      if (defn && defn->is_union_type()) return vpiUnionVar;
-      if (defn && defn->is_struct_type()) return vpiStructVar;
+      const bool net = is_nettype_net();
+      if (defn && defn->is_union_type())
+	    return net ? vpiUnionNet : vpiUnionVar;
+      if (defn && defn->is_struct_type())
+	    return net ? vpiStructNet : vpiStructVar;
       return vpiClassVar;
 }
 
 int __vpiCobjectVar::vpi_get(int code)
 {
       switch (code) {
+	case vpiNetType:
+	    return is_nettype_net() ? vpiNettypeNet : vpiUndefined;
 	case vpiPacked:
-	    if (get_type_code() == vpiStructVar || get_type_code() == vpiUnionVar)
+	    if (get_type_code() == vpiStructVar || get_type_code() == vpiUnionVar
+		|| get_type_code() == vpiStructNet || get_type_code() == vpiUnionNet)
 		  return 0;
 	    break;
 	case vpiTagged: {
-	      if (get_type_code() != vpiUnionVar) return 0;
+	      if (get_type_code() != vpiUnionVar && get_type_code() != vpiUnionNet)
+		    return 0;
 	      const class_type*defn =
 		    get_declared_class_type_(get_object_fun_(this));
 	      return defn && defn->is_tagged_union_type();
@@ -1121,8 +1138,16 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    return result;
       }
 
+      bool is_nettype_select_() const
+      {
+	    if (parent_member_) return parent_member_->is_nettype_select_();
+	    return parent_ && parent_->is_nettype_net();
+      }
+
       int vpi_get(int code) override
       {
+	    if (code == vpiNetType)
+		  return is_nettype_select_() ? vpiNettypeNetSelect : vpiUndefined;
 	    if (code == vpiHasActual)
 		  return defn_->property_is_static(idx_) || live_object_() != 0;
 	    if (code == vpiAutomatic && !defn_->property_is_static(idx_))
@@ -1160,11 +1185,13 @@ class __vpiClassMember : public __vpiDarrayVar {
 	    }
 	    switch (code) {
 		case vpiPacked:
-		      if (type_code_ == vpiStructVar || type_code_ == vpiUnionVar)
+		      if (type_code_ == vpiStructVar || type_code_ == vpiUnionVar
+			  || type_code_ == vpiStructNet || type_code_ == vpiUnionNet)
 			return kind_ == 'v' ? 1 : 0;
 		      return 0;
 		case vpiTagged: {
-		      if (type_code_ != vpiUnionVar) return 0;
+		      if (type_code_ != vpiUnionVar && type_code_ != vpiUnionNet)
+			return 0;
 		      const class_type*member_type =
 			    defn_->property_declared_class_type(idx_);
 		      return member_type && member_type->is_tagged_union_type();

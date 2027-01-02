@@ -199,11 +199,15 @@ class vvp_cobject : public vvp_object {
 
       void set_vec4(size_t pid, const vvp_vector4_t&val, size_t idx = 0);
       void get_vec4(size_t pid, vvp_vector4_t&val, size_t idx = 0);
+      void attach_toggle_point(vvp_toggle_point*point);
+      void detach_toggle_point(vvp_toggle_point*point);
+      void sample_toggle_() const;
 
 	// IEEE 1800-2023 10.6.2: a forced member of an unpacked struct
 	// variable ignores ordinary stores until it is released. Only the
 	// force machinery writes it, raising force_bypass around the store.
-      void freeze_prop(size_t pid, bool frozen);
+      void freeze_prop(size_t pid, bool frozen) { freeze_prop(pid, 0, frozen); }
+      void freeze_prop(size_t pid, size_t idx, bool frozen);
       static int force_bypass;
 
 	// A covergroup ref constructor formal keeps the binding captured by
@@ -429,6 +433,7 @@ class vvp_cobject : public vvp_object {
 
     private:
       const class_type* defn_;
+      std::vector<vvp_toggle_point*> toggle_points_;
 	// Stable for the lifetime of this dynamic class object; exposed through
 	// the IEEE vpiObjId property.
       uint64_t object_id_;
@@ -436,9 +441,10 @@ class vvp_cobject : public vvp_object {
       class_type::inst_t properties_;
       std::map<size_t, vvp_object_t> ref_props_;
       int union_active_member_;
-      std::set<size_t>*frozen_props_ = nullptr;
-      bool prop_store_blocked_(size_t pid) const
-      { return frozen_props_ && !force_bypass && frozen_props_->count(pid); }
+      std::set<std::pair<size_t,size_t> >*frozen_props_ = nullptr;
+      bool prop_store_blocked_(size_t pid, size_t idx) const
+      { return frozen_props_ && !force_bypass
+		&& frozen_props_->count(std::make_pair(pid, idx)); }
       vvp_vector4_t*union_vec4_;
       std::vector<bool> instance_constant_initialized_;
       std::vector<bool> instance_constant_reassignment_reported_;

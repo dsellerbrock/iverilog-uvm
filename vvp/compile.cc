@@ -30,6 +30,7 @@
 # include  "codes.h"
 # include  "schedule.h"
 # include  "vpi_priv.h"
+# include  "vvp_net_sig.h"
 # include  "parse_misc.h"
 # include  "statistics.h"
 # include  "class_type.h"
@@ -41,6 +42,7 @@
 # include  <list>
 # include  <map>
 # include  <set>
+# include  <sstream>
 # include  <string>
 # include  <vector>
 # include  <cstdlib>
@@ -298,6 +300,8 @@ static const struct opcode_table_s opcode_table[] = {
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/bits/x", of_ASSIGN_PROP_V_BITSX, 3,
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
+      { "%assign/prop/v/i", of_ASSIGN_PROP_V_I, 3,
+	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/i/bits/ux", of_ASSIGN_PROP_V_I_BITSUX, 3,
 	{OA_NUMBER, OA_BIT1, OA_BIT2} },
       { "%assign/prop/v/i/bits/x", of_ASSIGN_PROP_V_I_BITSX, 3,
@@ -517,7 +521,9 @@ static const struct opcode_table_s opcode_table[] = {
       { "%force/link/prop",of_FORCE_LINK_PROP,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%force/obj",     of_FORCE_OBJ,     1,{OA_FUNC_PTR, OA_NONE,      OA_NONE} },
       { "%force/prop/r",  of_FORCE_PROP_R,  2,{OA_FUNC_PTR, OA_BIT1,      OA_NONE} },
+      { "%force/prop/r/i",of_FORCE_PROP_R_I,3,{OA_FUNC_PTR, OA_BIT1,      OA_BIT2} },
       { "%force/prop/v",  of_FORCE_PROP_V,  3,{OA_FUNC_PTR, OA_BIT1,      OA_BIT2} },
+      { "%force/prop/v/i",of_FORCE_PROP_V_I,3,{OA_FUNC_PTR, OA_BIT1,      OA_BIT2} },
       { "%force/vec4",    of_FORCE_VEC4,    1,{OA_FUNC_PTR, OA_NONE,      OA_NONE} },
       { "%force/vec4/a",  of_FORCE_VEC4_A,  2,{OA_ARR_PTR, OA_BIT1,       OA_NONE} },
       { "%force/vec4/off",of_FORCE_VEC4_OFF,2,{OA_FUNC_PTR, OA_BIT1,      OA_NONE} },
@@ -709,7 +715,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%qreverse",   of_QREVERSE, 1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
 	{ "%qreverse/o", of_QREVERSE_O,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%qrsort/keys",of_QRSORT_KEYS,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
-	{ "%qrsort/keys/o",of_QRSORT_KEYS_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
+	{ "%qrsort/keys/o",of_QRSORT_KEYS_O,2,{OA_FUNC_PTR,OA_BIT1,OA_NONE} },
+      { "%qrsort/keys/s",of_QRSORT_KEYS_S,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
       { "%qshuffle",   of_QSHUFFLE, 1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
 	{ "%qshuffle/o", of_QSHUFFLE_O,0,{OA_NONE,OA_NONE,OA_NONE} },
       { "%qsize",      of_QSIZE,   1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
@@ -727,7 +734,8 @@ static const struct opcode_table_s opcode_table[] = {
       { "%qslice/off/f", of_QSLICE_OFF_F, 2,{OA_BIT1,OA_BIT2,OA_NONE} },
       { "%qsort",      of_QSORT,   2,{OA_FUNC_PTR,OA_BIT1,OA_NONE} },
       { "%qsort/keys", of_QSORT_KEYS,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
-	{ "%qsort/keys/o",of_QSORT_KEYS_O,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
+	{ "%qsort/keys/o",of_QSORT_KEYS_O,2,{OA_FUNC_PTR,OA_BIT1,OA_NONE} },
+      { "%qsort/keys/s", of_QSORT_KEYS_S,2,{OA_FUNC_PTR,OA_FUNC_PTR2,OA_NONE} },
 	{ "%qsort/o",    of_QSORT_O, 1,{OA_BIT1,OA_NONE,OA_NONE} },
       { "%qsort/r",    of_QSORT_R, 2,{OA_FUNC_PTR,OA_BIT1,OA_NONE} },
 	{ "%qsort/r/o",  of_QSORT_R_O,1,{OA_BIT1,OA_NONE,OA_NONE} },
@@ -796,6 +804,7 @@ static const struct opcode_table_s opcode_table[] = {
       { "%release/net/off",of_RELEASE_NET_OFF,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%release/obj",of_RELEASE_OBJ,1,{OA_FUNC_PTR,OA_NONE,OA_NONE} },
       { "%release/prop",of_RELEASE_PROP,2,{OA_FUNC_PTR,OA_BIT1,OA_NONE} },
+      { "%release/prop/i",of_RELEASE_PROP_I,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%release/reg",of_RELEASE_REG,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
       { "%release/reg/a",of_RELEASE_REG_A,3,{OA_ARR_PTR,OA_BIT1,OA_BIT2} },
       { "%release/reg/off",of_RELEASE_REG_OFF,3,{OA_FUNC_PTR,OA_BIT1,OA_BIT2} },
@@ -1246,6 +1255,8 @@ vvp_net_t* vvp_net_lookup(const char*label)
 		}
 		case vpiStructVar:
 		case vpiUnionVar:
+		case vpiStructNet:
+		case vpiUnionNet:
 		      if (const __vpiBaseVar*var = dynamic_cast<__vpiBaseVar*>(vpi))
 		            return var->get_net();
 		      return dynamic_cast<__vpiSignal*>(vpi)->node;
@@ -1364,6 +1375,71 @@ void compile_vpi_contassign(char*label, long flags, long str0, long str1,
       else
 	    free(driver);
       free(label);
+}
+
+class fsm_state_resolv : public resolv_list_s {
+    public:
+      fsm_state_resolv(char*signal, __vpiScope*scope, bool has_initializer,
+                       std::map<std::string, bool> states)
+      : resolv_list_s(signal), scope_(scope), has_initializer_(has_initializer),
+        states_(std::move(states)) { }
+
+      bool resolve(bool mes) override
+      {
+	    vpiHandle obj = vvp_lookup_handle(label());
+	    if (!obj && !mes)
+		  return false;
+	    auto*sig = dynamic_cast<__vpiSignal*>(obj);
+	    if (!sig || sig->is_netarray || sig->packed_parent
+		|| sig->automatic_storage || vpip_scope(sig) != scope_ || !sig->node
+		|| (has_initializer_ && sig->get_type_code() == vpiNet)) {
+		  fprintf(stderr, "vvp: .fsm/state '%s' is not a packed integral "
+			  "signal in the current module.\n", label());
+		  ++compile_errors;
+		  return true;
+	    }
+	    auto*filter = sig->node->fil;
+	    if ((!dynamic_cast<vvp_wire_vec4*>(filter)
+		 && !dynamic_cast<vvp_wire_vec8*>(filter))
+		|| filter->filter_size() != sig->width()
+		|| states_.begin()->first.size() != sig->width()) {
+		  fprintf(stderr, "vvp: .fsm/state '%s' has incompatible state "
+			  "encodings or signal width.\n", label());
+		  ++compile_errors;
+		  return true;
+	    }
+	    vpip_add_fsm_state_coverage(scope_, filter, has_initializer_,
+	                                std::move(states_));
+	    return true;
+      }
+
+    private:
+      __vpiScope*scope_;
+      bool has_initializer_;
+      std::map<std::string, bool> states_;
+};
+
+void compile_fsm_state(char*signal, uint64_t has_initializer, char*encodings)
+{
+      auto*scope = vpip_peek_current_scope();
+      std::istringstream input(encodings);
+      delete[] encodings;
+      std::map<std::string, bool> states;
+      std::string state;
+      bool valid = scope && scope->get_type_code() == vpiModule && has_initializer <= 1;
+      while (valid && (input >> state)) {
+	    valid = state.find_first_not_of("01xz") == std::string::npos
+		 && (states.empty() || states.begin()->first.size() == state.size());
+	    states.emplace(state, false);
+      }
+      if (valid && !states.empty()) {
+	    resolv_submit(new fsm_state_resolv(signal, scope, has_initializer != 0,
+	                                      std::move(states)));
+	    return;
+      }
+      yyerror("invalid .fsm/state scope or state encodings");
+      ++compile_errors;
+      free(signal);
 }
 
 /*

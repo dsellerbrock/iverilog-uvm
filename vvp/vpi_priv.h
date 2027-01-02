@@ -56,6 +56,7 @@
 
 class class_type;
 class __vpiScope;
+class vvp_fun_signal_object;
 struct vpi_frame_binding;
 class vvp_darray;
 class vvp_fun_arrayport;
@@ -63,6 +64,7 @@ class vvp_fun_force_array;
 class vvp_fun_signal_base;
 class vpiPortInfo;
 struct vvp_udp_s;
+struct vvp_toggle_point;
 
 typedef struct __vpiArray* vvp_array_t;
 
@@ -162,6 +164,7 @@ class __vpiHandle {
       virtual int get_vpi_type_code(void) const { return get_type_code(); }
       virtual int interconnect_vpi_type(void) const { return 0; }
       virtual bool is_typedef_typespec(void) const { return false; }
+      virtual bool is_unpacked_aggregate_net() const { return false; }
       virtual __vpiScope* class_member_declaration_scope() const { return nullptr; }
 	// The net that holds this object's value, for the signal-like
 	// handles (__vpiSignal, __vpiRealVar and __vpiBaseVar), or nil.
@@ -320,6 +323,19 @@ class value_callback : public __vpiCallback {
       unsigned force_width = 0;
 };
 
+struct fsm_state_coverage {
+      std::map<std::string, bool> states;
+      size_t hits = 0;
+      bool enabled = true;
+};
+
+extern void vpip_add_fsm_state_coverage(__vpiScope*scope,
+                                      vvp_vpi_callback*filter,
+                                      bool has_initializer,
+                                      std::map<std::string, bool> states);
+extern int vpip_fsm_coverage(int op, bool hierarchy, vpiHandle instance,
+                            const char*definition, int*available = nullptr);
+
 extern void callback_execute(struct __vpiCallback*cur);
 /* Run the cbTchkViolation callbacks for a violation of tchk. */
 extern void vpip_tchk_violation(vpiHandle tchk);
@@ -372,6 +388,7 @@ class __vpiScope : public __vpiHandle {
       inline const char*scope_name() const { return name_; }
 
       inline const char*scope_def_name() const { return tname_; }
+      virtual const char*coverage_definition_key() const { return tname_; }
 	// TRUE if this is an automatic func/task/block
       inline bool is_automatic() const { return is_automatic_; }
 	// TRUE if this scope owns activation contexts. This is normally the
@@ -396,6 +413,7 @@ class __vpiScope : public __vpiHandle {
       unsigned def_file_idx;
       unsigned def_lineno;
       bool is_cell;
+      bool toggle_coverage_unavailable = false;
 	/* The scope has a system time of its own. */
       __vpiScopedTime scoped_time;
       struct __vpiScopedSTime scoped_stime;
@@ -412,6 +430,7 @@ class __vpiScope : public __vpiHandle {
       bool attach_loop_body(class __vpiStmtNode*body);
       std::vector<vpiHandle> statement_nodes;
       std::map<uint64_t, vpiHandle> statement_node_by_id;
+      std::vector<vpiHandle> property_specs;
 	/* Set of types */
       std::map<std::string,class_type*> classes;
         /* Keep an array of items to be automatically allocated */
@@ -469,6 +488,7 @@ class __vpiStmtNode : public __vpiHandle {
       bool add_child(__vpiStmtNode*child);
       bool attach_expect(__vpiStmtNode*pass, __vpiStmtNode*fail,
 			 unsigned line, const char*file);
+      bool attach_expect_spec(vpiHandle spec);
       bool attach_condition(char*symbol, vpiHandle expr);
       bool attach_operand(uint64_t code, char*symbol, vpiHandle expr);
       bool attach_repeat(char*symbol, vpiHandle expr);
@@ -493,6 +513,7 @@ class __vpiStmtNode : public __vpiHandle {
 	    vpiHandle fail;
 	    unsigned line;
 	    std::string file;
+	    vpiHandle spec;
       };
       std::unique_ptr<Expect> expect_;
       /* .vpi_3042_operand LHS/RHS relation handles (IEEE 1800 37.62) */
@@ -603,6 +624,8 @@ class vpiScopeFunction  : public __vpiScope {
 extern __vpiScope* vpip_peek_current_scope(void);
 extern void vpip_attach_to_scope(__vpiScope*scope, vpiHandle obj);
 extern void vpip_attach_to_current_scope(vpiHandle obj);
+extern void vpip_init_toggle_coverage();
+extern int vpip_toggle_signal_property(const struct __vpiSignal*signal, int code);
 /* The error state behind vpi_chk_error() (IEEE 1800-2023 38.2), and the
    cbPLIError/cbError callbacks it runs (38.36.3). */
 extern void vpip_clear_error(void);
@@ -642,6 +665,13 @@ extern __vpiScope* vpip_peek_context_scope(void);
 extern unsigned vpip_add_item_to_context(automatic_hooks_s*item,
                                          __vpiScope*scope);
 extern vpiHandle vpip_make_root_iterator(int type_code);
+
+extern void compile_stmt_cov_owner(uint64_t enabled);
+extern void compile_stmt_cov_point(uint64_t ordinal);
+extern void compile_stmt_cov_at(uint64_t ordinal);
+extern bool vpip_stmt_coverage_active;
+struct vvp_code_s;
+extern void vpip_record_stmt_coverage(vvp_code_s* code);
 extern vpiHandle vpip_make_class_defn_iterator();
 extern vpiHandle vpip_declared_class_typespec(const class_type*type);
 /* M12: iterator over all covergroup types (vpi_iterate(vpiCovergroup, 0)). */
@@ -735,12 +765,26 @@ struct __vpiSignal : public __vpiHandle {
       std::vector<packed_range_t> declared_packed_ranges;
       std::vector<packed_range_t> packed_ranges;
       std::vector<vpiHandle> packed_children;
+	/* Built-in unpacked-struct aggregate parent/member relations. */
+      __vpiSignal* aggregate_parent = nullptr;
+      const char* aggregate_name = nullptr;
+      bool aggregate_struct_net = false;
+      std::vector<vpiHandle> aggregate_children;
+      std::vector<const char*> aggregate_member_names;
+      bool is_unpacked_aggregate_net() const override
+      { return aggregate_struct_net; }
       unsigned packed_depth = 0;
       unsigned packed_base_width = 0;
       unsigned value_base = 0;
       unsigned value_width = 0;
       vpiHandle packed_parent = nullptr;
       __vpiSignal* packed_view_parent = nullptr;
+	/* A member view of a tagged union enforces its discriminant before
+	   reading or writing the payload. */
+      __vpiSignal* tagged_parent = nullptr;
+      unsigned tagged_member_index = 0;
+      unsigned tagged_payload_width = 0;
+      unsigned tagged_tag_width = 0;
       __vpiDecConst packed_index;
       bool has_packed_index = false;
 	/* The enum or packed struct/union type (.vartype), or null. */
@@ -774,6 +818,8 @@ struct __vpiSignal : public __vpiHandle {
       unsigned source_file_idx = 0;
       unsigned source_lineno = 0;
       bool has_source_location = false;
+      bool toggle_coverage_declaration = false;
+      vvp_toggle_point*toggle_point = nullptr;
       signed char charge_strength = vpiUndefined;
 	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire
 	// for a net that carries no more specific declaration.
@@ -797,6 +843,10 @@ extern vpiHandle vpip_wrap_refobj(vpiHandle formal);
 extern vpiHandle vpip_wrap_decl_refobj(vpiHandle decl);
 extern vpiHandle vpip_lexical_vif_iter(vpiHandle defn);
 extern vpiHandle vpip_find_signal_by_net(vvp_net_t*net);
+extern vpiHandle vpip_make_unpacked_struct_net(__vpiScope*scope,
+                                               const char*name, unsigned count);
+extern vpiHandle vpip_unpacked_struct_member_by_name(vpiHandle base,
+                                                     const char*name);
 
 extern vpiHandle vpip_make_int2(const char*name, int msb, int lsb,
                                bool signed_flag, vvp_net_t*vec,
@@ -1521,6 +1571,10 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
       void word_change_local_(unsigned long addr);
 
       const char*name; /* Permanently allocated string */
+	/* Built-in unpacked-struct member relation (separate from the word
+	   parent, which remains this array handle). */
+      vpiHandle aggregate_parent = nullptr;
+      const char* aggregate_name = nullptr;
       __vpiDecConst first_addr;
       __vpiDecConst last_addr;
       __vpiDecConst msb;
@@ -1552,6 +1606,11 @@ struct __vpiArray : public __vpiArrayBase, public __vpiHandle {
 	// declarations (IEEE 1800-2023 6.21).
       value_kind_t value_kind;
       bool automatic_storage;
+      bool toggle_coverage_declaration = false;
+      vvp_toggle_point*toggle_point = nullptr;
+      void attach_toggle_point(vvp_toggle_point* point);
+      void sample_toggle_word_(unsigned address,
+			       const vvp_vector4_t*word = nullptr);
       bool virtual_interface_array_ = false;
       signed char charge_strength = vpiUndefined;
 	// IEEE 1800-2017/2023 37.16: declared built-in net kind, or vpiWire
@@ -1803,8 +1862,15 @@ class __vpiCobjectVar : public __vpiBaseVar {
       bool has_source_loc() const { return has_source_location_; }
       void set_interface_typespec(vpiHandle type) { interface_typespec_ = type; }
       void set_typespec(vpiHandle type) { typespec_ = type; }
+      void set_declared_net_type(int type) { declared_net_type_ = type; }
+      bool is_nettype_net() const { return declared_net_type_ == vpiNettypeNet; }
+      bool is_unpacked_aggregate_net() const override { return is_nettype_net(); }
+      bool toggle_coverage_declaration = false;
+      const class_type* declared_class_type() const;
+      vvp_fun_signal_object* signal_object_fun() const;
 
     private:
+      int declared_net_type_ = vpiUndefined;
       bool virtual_interface_;
       bool virtual_interface_modport_;
       vpiHandle interface_typespec_ = nullptr;

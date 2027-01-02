@@ -1,0 +1,13 @@
+{
+  "type": "CE",
+  "source": "issue4116_kind_fail.sv",
+  "iverilog-args": [
+    "-g2023",
+    "-s",
+    "cfg",
+    "--libmap=ivltests/issue4116/kind.map",
+    "-livltests/issue4116/a.v",
+    "-livltests/issue4116/kind_b.v"
+  ],
+  "gold": "issue4116_kind_fail"
+}

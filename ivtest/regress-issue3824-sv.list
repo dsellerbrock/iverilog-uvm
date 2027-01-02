@@ -1,0 +1,2 @@
+issue3824_interface_typedef_generic_2017 normal,-g2017,-s,issue3824_interface_typedef_generic ivltests gold=issue3824_interface_typedef_generic.gold
+issue3824_interface_typedef_generic_2023 normal,-g2023,-s,issue3824_interface_typedef_generic ivltests gold=issue3824_interface_typedef_generic.gold
