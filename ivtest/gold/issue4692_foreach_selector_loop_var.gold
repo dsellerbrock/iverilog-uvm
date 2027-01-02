@@ -1,0 +1,2 @@
+./ivltests/issue4692_foreach_selector_loop_var.sv:10: error: Unable to bind wire/reg/memory `key' in `issue4692_foreach_selector_loop_var'
+1 error(s) during elaboration.

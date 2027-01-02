@@ -37352,6 +37352,7 @@ static NetProc* prepend_foreach_selector_evaluation_(Design*des,
                                                      NetProc*loop)
 {
       if (!loop || path.empty() || path.back().index.empty()) return loop;
+      NetScope*selector_scope = scope && scope->parent() ? scope->parent() : scope;
       NetBlock*block = nullptr;
       for (const index_component_t&select : path.back().index) {
             if (select.sel != index_component_t::SEL_BIT || !select.msb
@@ -37364,7 +37365,7 @@ static NetProc* prepend_foreach_selector_evaluation_(Design*des,
                   return nullptr;
             }
 
-            NetExpr*expr = elab_and_eval(des, scope, select.msb, -1, false);
+            NetExpr*expr = elab_and_eval(des, selector_scope, select.msb, -1, false);
             if (!expr) {
                   delete block;
                   delete loop;
@@ -37522,6 +37523,31 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 		  }
 	    }
 
+	    /* A selected prefix is evaluated in the enclosing scope. If its
+	       expression reuses a loop variable name from this foreach, evaluate
+	       the target in the parent scope so the loop variable cannot shadow
+	       an enclosing selector. Unrelated unresolved names keep their
+	       existing diagnostics in the foreach scope. */
+	    NetScope*target_scope = scope;
+	    if (scope && scope->parent()) {
+	  for (const auto&component : array_path_) {
+		for (const auto&select : component.index) {
+		      if (select.sel != index_component_t::SEL_BIT || !select.msb
+			  || select.lsb)
+			continue;
+		      for (perm_string loop_var : index_vars_)
+			if (!loop_var.nil() && select.msb->refs_name(loop_var)) {
+			      target_scope = scope->parent();
+			      break;
+			}
+		      if (target_scope != scope)
+			break;
+		}
+		if (target_scope != scope)
+		  break;
+	  }
+	    }
+
 	    /* A selector prefix that consumes only some of a class property's
 	       fixed dimensions (`foreach (h.mem[i][j])' with `mem[A][B][key]')
 	       has no expression form: the remainder is a sub-array of a
@@ -37535,7 +37561,7 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 		  whole_path.back().index.clear();
 		  ivl_type_t whole_type = 0;
 		  NetExpr*whole = elaborate_foreach_target_expr_(
-			des, *this, lexical_pos_, scope, whole_path, whole_type);
+			des, *this, lexical_pos_, target_scope, whole_path, whole_type);
 		  const netsarray_t*sdims = dynamic_cast<const netsarray_t*>(whole_type);
 		  if (sdims && selector_count < sdims->static_dimensions().size()) {
 			netranges_t rest(sdims->static_dimensions().begin()
@@ -37553,7 +37579,7 @@ NetProc* PForeach::elaborate(Design*des, NetScope*scope) const
 
 	    ivl_type_t ptype = 0;
 	    NetExpr*array_expr = elaborate_foreach_target_expr_(
-		  des, *this, lexical_pos_, scope, array_path_, ptype);
+		  des, *this, lexical_pos_, target_scope, array_path_, ptype);
 
 	    if (!array_expr) {
 		  cerr << get_fileline() << ": error:"

@@ -1,0 +1,6 @@
+{
+  "type": "normal",
+  "source": "issue4692_foreach_selector_outer_shadow.sv",
+  "iverilog-args": ["-g2023", "-s", "issue4692_foreach_selector_outer_shadow"],
+  "gold": "issue4692_foreach_selector_outer_shadow"
+}
