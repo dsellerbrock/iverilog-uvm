@@ -17393,12 +17393,19 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 	    bool indeterminate = false;
 	    bool exact_supported = spec.exact_supported;
 	    Z3Builder::DistSpec exact_spec = spec;
+	    exact_spec.subject = Z3_simplify(ctx,
+		  builder.resolve_constant_aliases(spec.subject));
+	    vector<Z3_ast> resolved_guards;
+	    for (Z3_ast guard : spec.guards)
+		  resolved_guards.push_back(Z3_simplify(ctx,
+			builder.resolve_constant_aliases(guard)));
+	    exact_spec.guards = resolved_guards;
 	    bool dynamic_weights = any_of(spec.branches.begin(), spec.branches.end(),
 		  [](const Z3Builder::DistBranch&branch) {
 			return branch.weight_expression != nullptr;
 		  });
 	    if (!exact_supported
-		&& spec.exact_supported_without_guard && !spec.guards.empty()) {
+		&& spec.exact_supported_without_guard && !exact_spec.guards.empty()) {
 		  // A guarded distribution can use exact sampling only if its
 		  // complete enclosing guard is proved active in this solve context.
 		  // A proved-inactive guard contributes no distribution preference;
@@ -17411,7 +17418,7 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  } else {
 			bool inactive = false;
 			bool unresolved = false;
-			for (Z3_ast guard : spec.guards) {
+			for (Z3_ast guard : exact_spec.guards) {
 			      Z3_solver_push(ctx, base);
 			      Z3_solver_assert(ctx, base, guard);
 			      Z3_lbool active_result = Z3_solver_check(ctx, base);
@@ -17429,12 +17436,54 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 			}
 			if (inactive) return true;
 			if (unresolved) {
-			      indeterminate = true;
+			      // A conditional large-range dist is exact when the guard
+			      // variables are decided first (uniformly over their feasible
+			      // projection), then the active fiber uses the weighted draw.
+			      // An inactive fiber leaves the subject to ordinary sampling.
+			      bool guard_sampled = false;
+			      if (spec.requires_large_exact) {
+				    Z3_ast active_guard = exact_spec.guards.size() == 1
+					  ? exact_spec.guards.front()
+					  : Z3_mk_and(ctx,
+						(unsigned)exact_spec.guards.size(),
+						exact_spec.guards.data());
+				    std::set<Z3_ast> guard_constants;
+				    bool vars_ok = z3_collect_constants_(ctx,
+					  active_guard, guard_constants)
+					  && !guard_constants.empty();
+				    for (Z3_ast var : guard_constants) {
+					  if (var == exact_spec.subject
+					      || Z3_get_sort_kind(ctx, Z3_get_sort(ctx, var))
+						    != Z3_BV_SORT)
+						vars_ok = false;
+				    }
+				    if (vars_ok) {
+					  vector<Z3_ast> guard_vars(guard_constants.begin(),
+						guard_constants.end());
+					  vector<vector<Z3_ast> > guard_stages(1,
+						guard_vars);
+					  Z3_lbool pinned = z3_bdd_pin_stages_(ctx,
+						base, opt, guard_stages,
+						&owner_rng(spec.rng_owner));
+					  if (pinned == Z3_L_TRUE) {
+						Z3_lbool active_result =
+						      Z3_solver_check_assumptions(ctx, base,
+							    1, &active_guard);
+						if (active_result == Z3_L_TRUE) {
+						      exact_supported = true;
+						      guard_sampled = true;
+						} else if (active_result == Z3_L_FALSE) {
+						      return true;
+						}
+					  }
+				    }
+			      }
+			      if (!guard_sampled) indeterminate = true;
 			} else {
 			      exact_supported = true;
 			}
 		  }
-	    }
+		}
 	    exact_spec.exact_supported = exact_supported;
 	    if (spec.real_subject && dist_resolved_vars.count(spec.subject)) {
 		  fprintf(stderr, "ERROR: additional real-valued dist sampling "
@@ -17474,7 +17523,10 @@ static int z3_solve_pass_(const class_type* defn, vvp_cobject* cobj,
 		  resolved = z3_resolve_dist_exact(ctx, base, opt, exact_spec, owner_rng(spec.rng_owner),
 							 chosen, false, false,
 							 &indeterminate);
-		  if (resolved) dist_resolved_vars.insert(spec.subject);
+		  if (resolved) {
+			  dist_resolved_vars.insert(spec.subject);
+			  dist_resolved_vars.insert(exact_spec.subject);
+		  }
 	    }
 	    if (!resolved && spec.requires_large_exact && indeterminate) {
 		  fprintf(stderr, "ERROR: exact dist sampling failed: the large-range "

@@ -1,0 +1,18 @@
+{
+  "type": "normal",
+  "source": "issue4687_dist_guarded_large_range_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "case2 1",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error",
+    "unsupported"
+  ]
+}
