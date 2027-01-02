@@ -36420,7 +36420,7 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	/* A sub-monitor operand has its clock, disable and reporting owned by
 	   the enclosing property operator, and must yield one pass/fail
 	   verdict per attempt. */
-      if (sub && (kind == 2 || prop->strength != 0 || prop->clk_evt
+      if (sub && (kind == 2 || prop->clk_evt
 		  || prop->disable_iff_expr))
 	    return false;
 	/* An implication may carry both operands as automaton trees. */
@@ -38872,6 +38872,16 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 			if (track_ob) sub->state[k].push_back(ob[k]);
 		  }
 	    }
+	    if (!sub->endpoints)
+		  for (long k = 0 ; k < K ; k += 1) {
+			PEBComp*empty = new PEBComp('e', sva_id_(loc, vd[k]),
+			      sva_num32_(loc, 0));
+			FILE_NAME(empty, loc);
+			PExpr*pend = sva_logic_(loc, 'a', busy_expr(k), empty);
+			Statement*settle = sva_if_(loc, pend,
+			      set_verdict(k, prop->strength == 1 ? 3 : 2), nullptr);
+			sub->finish.push_back(settle);
+		  }
 	    sub->pre = pre;
 	    sub->body = body;
 	    sub->post = post;
@@ -49683,6 +49693,7 @@ static void sva_comp_inherit_(sva_nfa_sub_t&m, sva_nfa_sub_t&child)
 		  m.locals[k][it->first].insert(m.locals[k][it->first].end(),
 					       it->second.begin(), it->second.end());
       sva_comp_append_(m.recompute, child.recompute);
+      sva_comp_append_(m.finish, child.finish);
       sva_comp_append_(m.sweep, child.sweep);
       m.domains.insert(m.domains.end(), child.domains.begin(),
 		       child.domains.end());
@@ -52242,6 +52253,10 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
 	    FILE_NAME(err, loc);
 	    action = err;
       }
+      Statement*final_action = cover ? nullptr
+	    : (action ? sva_clone_stmt_(action) : nullptr);
+      Statement*final_pass = cover ? nullptr
+	    : (pass_stmt ? sva_clone_stmt_(pass_stmt) : nullptr);
       std::vector<Statement*> actions (1, action);
       for (size_t d = 0 ; !proc_each && !endpoint && d < m.domains.size() ; d += 1) {
 	    Statement*copy = sva_clone_stmt_(action);
@@ -52366,6 +52381,46 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       };
       decide(body, proc_each ? nullptr : actions[0], 0);
       sva_comp_append_(body, rcode.end);
+
+	/* Strong sequence operands pending at end of simulation fail their
+	   attempt without advancing the clock. Re-evaluate the composite and
+	   report the outer failure once through the final-phase action path. */
+      if (!m.finish.empty() && !cover && !endpoint && !proc_each) {
+	    std::vector<Statement*> fin;
+	    for (Statement*st : m.finish) {
+		  Statement*c = sva_clone_stmt_(st);
+		  assert(c);
+		  fin.push_back(c);
+	    }
+	    for (Statement*st : m.recompute) {
+		  Statement*c = sva_clone_stmt_(st);
+		  assert(c);
+		  fin.push_back(c);
+	    }
+	    for (long k = 0 ; k < K ; k += 1) {
+		  PExpr*passed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+			sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 1),
+				   sva_comp_eq_(loc, m.vd[k], 2)));
+		  PExpr*failed = sva_logic_(loc, 'a', sva_id_(loc, live[k]),
+			sva_logic_(loc, 'o', sva_comp_eq_(loc, m.vd[k], 3),
+				   sva_comp_eq_(loc, m.vd[k], 4)));
+		  Statement*pact = final_pass
+			? sva_clone_stmt_(final_pass) : nullptr;
+		  if (pact) fin.push_back(sva_if_(loc, passed,
+				sva_pass_action_(loc, inst, pact, false), nullptr));
+		  Statement*act = final_action
+			? sva_clone_stmt_(final_action) : nullptr;
+		  if (act) fin.push_back(sva_if_(loc, failed,
+				sva_fail_action_(loc, inst, act), nullptr));
+	    }
+	    PProcess*fp = pform_make_behavior(IVL_PR_FINAL,
+		  sva_block_(loc, fin), nullptr);
+	    FILE_NAME(fp, loc);
+      }
+      delete final_action;
+      delete final_pass;
+      for (Statement*st : m.finish) delete st;
+      m.finish.clear();
 
 	/* Merge pass (only the main clock advances an antecedent state). */
       std::vector<Statement*> merges;

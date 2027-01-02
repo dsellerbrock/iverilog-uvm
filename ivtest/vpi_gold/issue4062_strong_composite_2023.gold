@@ -1,0 +1,10 @@
+Compiling vpi/issue4062_strong_composite.c...
+Making issue4062_strong_composite_2023.vpi from  issue4062_strong_composite.o...
+PASS_ACTION_VACUOUS t=5
+BEFORE_FINISH fail_action=0 pass_action=1
+./ivltests/issue4062_strong_composite.sv:41: $finish called at 10 (1ns)
+FAIL_ACTION_MISMATCH t=10
+CB_FAIL_MISMATCH
+ACTIONS fail_action=1 pass_action=1
+PASSED
+CB_COUNTS fail=1
