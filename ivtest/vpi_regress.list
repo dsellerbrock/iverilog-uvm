@@ -422,6 +422,8 @@ issue4101_seq_formal_direction_2017 normal,-g2017,-gassertions issue4101_seq_for
 issue4101_seq_formal_direction_2023 normal,-g2023,-gassertions issue4101_seq_formal_direction.c issue4101_seq_formal_direction_2023.gold
 issue3575_packed_member_array_2017 normal,-g2017,-s,top issue3575_packed_member_array.c issue3575_packed_member_array_2017.gold
 issue3575_packed_member_array_2023 normal,-g2023,-s,top issue3575_packed_member_array.c issue3575_packed_member_array_2023.gold
+issue4689_packed_member_darray_2017 normal,-g2017,-s,top issue4689_packed_member_darray.c issue4689_packed_member_darray_2017.gold
+issue4689_packed_member_darray_2023 normal,-g2023,-s,top issue4689_packed_member_darray.c issue4689_packed_member_darray_2023.gold
 issue3578_struct_net_2017 normal,-g2017,-s,top issue3578_struct_net.c issue3578_struct_net_2017.gold
 issue3578_struct_net_2023 normal,-g2023,-s,top issue3578_struct_net.c issue3578_struct_net_2023.gold
 issue3565_interconnect_elements_2017 normal,-g2017,-s,top issue3565_interconnect_elements.c issue3565_interconnect_elements_2017.gold

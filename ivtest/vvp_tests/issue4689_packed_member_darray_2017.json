@@ -1,0 +1,8 @@
+{
+  "type": "normal",
+  "source": "issue4689_packed_member_darray.sv",
+  "iverilog-args": ["-g2017", "-s", "top"],
+  "vpi-modules": ["issue4689_packed_member_darray_2017"],
+  "vpi-sources": ["vpi/issue4689_packed_member_darray.c"],
+  "output-contains": ["SV PASS", "PASSED"]
+}

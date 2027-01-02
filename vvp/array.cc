@@ -794,7 +794,8 @@ class __vpiArrayWordMemberView : public __vpiHandle {
       vpiHandle vpi_handle(int code) override;
       vpiHandle vpi_iterate(int code) override;
 
-      __vpiArray*array_ = nullptr;
+      __vpiArrayBase*array_ = nullptr;
+      vpiHandle array_handle_ = nullptr;
       vpiHandle parent_ = nullptr;
       unsigned word_ = 0;
       unsigned base_ = 0;
@@ -818,7 +819,7 @@ int __vpiArrayWordMemberView::vpi_get(int code)
 	  case vpiLeftRange: return left_;
 	  case vpiRightRange: return right_;
 	  case vpiConstantSelect: return 1;
-	  case vpiAutomatic: return array_->automatic_storage ? 1 : 0;
+	  case vpiAutomatic: return array_->word_is_automatic() ? 1 : 0;
 	  case vpiStructUnionMember: return 1;
 	  case vpiIndex: return array_->get_word_vpi_index(word_);
 	  case vpiLineNo: return 0;
@@ -840,22 +841,23 @@ char* __vpiArrayWordMemberView::vpi_get_str(int code)
 
 void __vpiArrayWordMemberView::vpi_get_value(p_vpi_value val)
 {
-      vvp_vector4_t use = array_->get_word(word_).subvalue(base_, width_);
+      vvp_vector4_t use;
+      if (!array_->word_get_slice(word_, base_, width_, use)) {
+	    val->format = vpiSuppressVal;
+	    return;
+      }
       vpip_vec4_get_value(use, width_, signed_ != 0, val);
 }
 
 vpiHandle __vpiArrayWordMemberView::vpi_put_value(p_vpi_value val, int flags)
 {
       vvp_force_statement_context stmt_context(0);
-      if (!array_->is_forceable_vec4_array()) return 0;
-      if (flags == vpiReleaseFlag) {
-	    array_->release_word(word_, base_, width_);
-	    vpi_get_value(val);
-	    return this;
-      }
+      if ((flags == vpiForceFlag || flags == vpiReleaseFlag)
+	  && !array_->word_is_forceable())
+	    return 0;
       vvp_vector4_t use = vec4_from_vpi_value(val, width_);
-      if (flags == vpiForceFlag) array_->force_word(word_, base_, use);
-      else array_->set_word(word_, base_, use);
+      if (!array_->word_put_slice(word_, base_, width_, use, flags))
+	    return 0;
       return this;
 }
 
@@ -865,7 +867,7 @@ vpiHandle __vpiArrayWordMemberView::vpi_handle(int code)
 	  case vpiParent: return parent_;
 	  case vpiScope: return array_->get_scope();
 	  case vpiModule: return vpip_module(array_->get_scope());
-	  case vpiArray: return array_;
+	  case vpiArray: return array_handle_;
 	  case vpiTypespec: return typespec_;
 	  case vpiLeftRange: return &left_const_;
 	  case vpiRightRange: return &right_const_;
@@ -888,14 +890,35 @@ struct array_word_member_desc_t {
       string name;
 };
 
-static vpiHandle array_word_typespec_(__vpiArray*array)
+vpiHandle __vpiArray::word_typespec() const
 {
-      vpiHandle spec = array ? array->array_typespec : 0;
-      for (unsigned idx = 0; spec && idx < array->unpacked_ranges.size();
+      vpiHandle spec = array_typespec;
+      for (unsigned idx = 0; spec && idx < unpacked_ranges.size();
 	   idx += 1)
 	    spec = spec->vpi_handle(vpiElemTypespec);
       if (spec) return spec;
-      return array ? array->typespec : 0;
+      return typespec;
+}
+
+bool __vpiArray::word_get_slice(unsigned word, unsigned base, unsigned width,
+				vvp_vector4_t&out)
+{
+      if (word >= get_size()) return false;
+      out = get_word(word).subvalue(base, width);
+      return true;
+}
+
+bool __vpiArray::word_put_slice(unsigned word, unsigned base, unsigned width,
+				const vvp_vector4_t&val, int flags)
+{
+      if (!is_forceable_vec4_array() || word >= get_size()) return false;
+      if (flags == vpiReleaseFlag) {
+	    release_word(word, base, width);
+	    return true;
+      }
+      if (flags == vpiForceFlag) force_word(word, base, val);
+      else set_word(word, base, val);
+      return true;
 }
 
 static bool array_word_member_layout_(vpiHandle spec, unsigned total_width,
@@ -949,7 +972,7 @@ static bool array_word_member_layout_(vpiHandle spec, unsigned total_width,
 }
 
 static vpiHandle array_word_member_view_(
-      __vpiArray*array, unsigned word, vpiHandle parent, unsigned base,
+      __vpiArrayBase*array, unsigned word, vpiHandle parent, unsigned base,
       const array_word_member_desc_t&desc)
 {
       string key = "m:" + to_string(word) + ":" + to_string(base) + ":"
@@ -959,11 +982,12 @@ static vpiHandle array_word_member_view_(
 
       __vpiArrayWordMemberView*view = new __vpiArrayWordMemberView;
       view->array_ = array;
+      view->array_handle_ = dynamic_cast<vpiHandle>(array);
       view->parent_ = parent;
       view->word_ = word;
       view->base_ = base;
       view->width_ = desc.width;
-      view->type_code_ = array->nets ? vpiNet
+      view->type_code_ = array->word_is_net() ? vpiNet
 	    : (desc.type_code == vpiBitTypespec ? vpiBitVar : vpiReg);
       view->typespec_ = desc.typespec;
       view->name_ = desc.name;
@@ -986,19 +1010,20 @@ static vpiHandle array_word_member_view_(
       return view;
 }
 
-static bool array_word_member_context_(vpiHandle base, __vpiArray*&array,
+static bool array_word_member_context_(vpiHandle base,
+				       __vpiArrayBase*&array,
 				       unsigned&word, unsigned&base_bit,
 				       unsigned&width, vpiHandle&spec,
 				       vpiHandle&parent)
 {
       if (base == 0) return false;
       if (__vpiArrayWord*w = array_var_word_from_handle(base)) {
-	    array = dynamic_cast<__vpiArray*>(w->get_parent());
+	    array = dynamic_cast<__vpiArrayBase*>(w->get_parent());
 	    if (!array) return false;
 	    word = w->get_index();
 	    base_bit = 0;
 	    width = array->get_word_size();
-	    spec = array_word_typespec_(array);
+	    spec = array->word_typespec();
 	    parent = base;
 	    return true;
       }
@@ -1017,7 +1042,7 @@ static bool array_word_member_context_(vpiHandle base, __vpiArray*&array,
 
 vpiHandle vpip_array_word_member_iter(vpiHandle base)
 {
-      __vpiArray*array = 0;
+      __vpiArrayBase*array = 0;
       unsigned word = 0, base_bit = 0, width = 0;
       vpiHandle spec = 0, parent = 0;
       if (!array_word_member_context_(base, array, word, base_bit, width,
@@ -1037,7 +1062,7 @@ vpiHandle vpip_array_word_member_iter(vpiHandle base)
 vpiHandle vpip_array_word_member_by_name(vpiHandle base, const char*name)
 {
       if (!name) return 0;
-      __vpiArray*array = 0;
+      __vpiArrayBase*array = 0;
       unsigned word = 0, base_bit = 0, width = 0;
       vpiHandle spec = 0, parent = 0;
       if (!array_word_member_context_(base, array, word, base_bit, width,

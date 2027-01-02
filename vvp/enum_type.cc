@@ -1269,11 +1269,13 @@ class vartype_resolv_t : public resolv_list_s {
 	    bool nested_container = layout && layout->element;
 	    bool darray_type_matches = darray && spec &&
 		  (nested_container
-		    ? spec->get_type_code() == vpiStructTypespec &&
+		    ? (spec->get_type_code() == vpiStructTypespec ||
+		       spec->get_type_code() == vpiUnionTypespec) &&
 		      width == vvp_packed_container_leaf_width(layout)
 		    : width == darray->declared_element_width &&
 		      (spec->get_type_code() == vpiEnumTypespec ||
-		       spec->get_type_code() == vpiStructTypespec));
+		       spec->get_type_code() == vpiStructTypespec ||
+		       spec->get_type_code() == vpiUnionTypespec));
 	    if (((!sig && !array && !darray) || missing) && !message_flag) return false;
 	    if (spec && spec->get_type_code() == vpiArrayTypespec) {
 		  unsigned long long product = 0;

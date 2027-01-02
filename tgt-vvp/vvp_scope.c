@@ -856,7 +856,7 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
            ivl_signal_data_type(sig) == IVL_VT_QUEUE)) {
 	    ivl_type_t element = ivl_type_element(type);
 	    type = element && ivl_type_enum(element)
-		  ? element : packed_struct_container_leaf_(type);
+		  ? element : packed_aggregate_container_leaf_(type);
 	    if (!type) return;
       }
       if (type && ivl_signal_dimensions(sig) == 0 &&

@@ -97,6 +97,77 @@ int __vpiDarrayVar::get_word_size() const
       return new_vec.size();
 }
 
+vpiHandle __vpiDarrayVar::word_typespec() const
+{
+      return element_typespec ? element_typespec : packed_leaf_typespec;
+}
+
+static __vpiArrayWord*darray_word_handle_(__vpiDarrayVar*self, unsigned word)
+{
+      if (word >= self->get_size()) return 0;
+      vpiHandle handle = self->vpi_index((int)word);
+      return array_var_word_from_handle(handle);
+}
+
+static bool darray_word_vec4_(__vpiDarrayVar*self, unsigned word,
+			      vvp_vector4_t&out)
+{
+      __vpiArrayWord*w = darray_word_handle_(self, word);
+      if (!w) return false;
+      s_vpi_value value;
+      memset(&value, 0, sizeof value);
+      value.format = vpiVectorVal;
+      self->get_word_value(w, &value);
+      if (value.format != vpiVectorVal || !value.value.vector) return false;
+      const unsigned size = self->get_word_size();
+      out = vvp_vector4_t(size);
+      for (unsigned idx = 0 ; idx < size ; idx += 1) {
+	    const unsigned widx = idx / 32;
+	    const unsigned bit = idx % 32;
+	    const unsigned code = ((value.value.vector[widx].bval >> bit) & 1) << 1
+		  | ((value.value.vector[widx].aval >> bit) & 1);
+	    out.set_bit(idx, (vvp_bit4_t)code);
+      }
+      return true;
+}
+
+bool __vpiDarrayVar::word_get_slice(unsigned word, unsigned base,
+				    unsigned width, vvp_vector4_t&out)
+{
+      vvp_vector4_t full;
+      if (!darray_word_vec4_(this, word, full)) return false;
+      if (base + width > full.size()) return false;
+      out = full.subvalue(base, width);
+      return true;
+}
+
+bool __vpiDarrayVar::word_put_slice(unsigned word, unsigned base,
+				    unsigned width, const vvp_vector4_t&val,
+				    int flags)
+{
+      if (flags == vpiForceFlag || flags == vpiReleaseFlag) return false;
+      __vpiArrayWord*w = darray_word_handle_(this, word);
+      if (!w) return false;
+      vvp_vector4_t full;
+      if (!darray_word_vec4_(this, word, full)) return false;
+      if (base + width > full.size()) return false;
+      for (unsigned idx = 0 ; idx < width ; idx += 1)
+	    full.set_bit(base + idx, val.value(idx));
+      const unsigned words = (full.size() + 31) / 32;
+      std::vector<t_vpi_vecval> vec(words, t_vpi_vecval{0, 0});
+      for (unsigned idx = 0 ; idx < full.size() ; idx += 1) {
+	    const unsigned code = (unsigned)full.value(idx) & 3;
+	    if (code & 1) vec[idx / 32].aval |= (PLI_UINT32)1 << (idx % 32);
+	    if (code & 2) vec[idx / 32].bval |= (PLI_UINT32)1 << (idx % 32);
+      }
+      s_vpi_value value;
+      memset(&value, 0, sizeof value);
+      value.format = vpiVectorVal;
+      value.value.vector = vec.data();
+      put_word_value(w, &value, flags);
+      return true;
+}
+
 bool __vpiDarrayVar::assoc_order_signed() const
 {
       const auto*layout = container_layout();

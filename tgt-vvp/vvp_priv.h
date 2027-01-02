@@ -1107,7 +1107,8 @@ static inline ivl_type_t assoc_property_packed_leaf_(ivl_type_t type)
 }
 
 /* Find the packed-struct leaf of a Q/D chain or a single associative array. */
-static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
+static inline ivl_type_t packed_aggregate_container_leaf_impl_(ivl_type_t type,
+							       bool allow_union)
 {
       ivl_type_t cur = type;
       while (cur) {
@@ -1117,7 +1118,8 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
             if (base != IVL_VT_QUEUE && base != IVL_VT_DARRAY)
                   return cur != type
                       && (base == IVL_VT_LOGIC || base == IVL_VT_BOOL)
-                      && ivl_type_properties(cur) > 0 && !ivl_type_is_union(cur)
+                      && ivl_type_properties(cur) > 0
+                      && (allow_union || !ivl_type_is_union(cur))
                       ? cur : 0;
             if (ivl_type_queue_assoc_compat(cur)) {
                   if (cur != type)
@@ -1130,6 +1132,16 @@ static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
             cur = ivl_type_element(cur);
       }
       return 0;
+}
+
+static inline ivl_type_t packed_struct_container_leaf_(ivl_type_t type)
+{
+      return packed_aggregate_container_leaf_impl_(type, false);
+}
+
+static inline ivl_type_t packed_aggregate_container_leaf_(ivl_type_t type)
+{
+      return packed_aggregate_container_leaf_impl_(type, true);
 }
 
 /* Emit the strict recursive container-layout suffix understood by new VVP.
