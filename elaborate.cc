@@ -4877,14 +4877,16 @@ static void finalize_interface_continuous_drivers_(Design*des)
 		|| !reported_clocking_output_continuous_writes_.insert(
 		      pending.signal).second)
 		  continue;
-	    cerr << pending.location->get_fileline() << ": error: Variable '"
-		 << pending.signal->name()
-		 << "' is associated with an output clockvar of clocking block '"
-		 << clockvar->second
-		 << "' and cannot be driven by a continuous assignment (including a "
-		    "primitive output or module output port connection) "
-		    "(IEEE 1800-2017/2023 14.16.2)." << endl;
-	    des->errors += 1;
+	    cerr << pending.location->get_fileline()
+	 << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	 << "Variable '" << pending.signal->name()
+	 << "' is associated with an output clockvar of clocking block '"
+	 << clockvar->second
+	 << "' and cannot be driven by a continuous assignment (including a "
+	    "primitive output or module output port connection) "
+	    "(IEEE 1800-2017/2023 14.16.2)." << endl;
+    if (!gn_commercial_unsafe_flag)
+	  des->errors += 1;
       }
       pending_clocking_output_continuous_writes_.clear();
 
@@ -30015,7 +30017,8 @@ NetProc* PCallTask::elaborate_build_call_(Design*des, NetScope*scope,
 	    return copy;
       };
 
-      if (!lane && task->type() == NetScope::TASK && task->is_auto())
+      if (!lane && task->is_auto()
+	  && (task->type() == NetScope::TASK || task->type() == NetScope::FUNC))
 	    block->automatic_task_call(task);
 
       if (!use_this && scope_method_uses_implicit_this(des, task)) {
@@ -67072,12 +67075,15 @@ bool Design::check_proc_delay() const
 				      continue;
 				if (!reported) {
 				      cerr << pr->get_fileline()
-					   << ": error: always_comb process writes a variable "
+					   << (gn_commercial_unsafe_flag
+					       ? ": warning: " : ": error: ")
+					   << "always_comb process writes a variable "
 					      "also written by another always_comb process at "
 					   << prior.process->get_fileline() << "." << endl;
 				      reported = true;
 				}
-				result = true;
+				if (!gn_commercial_unsafe_flag)
+				  result = true;
 				break;
 			  }
 		    }

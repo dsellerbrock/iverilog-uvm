@@ -1080,8 +1080,16 @@ static void pform_check_statement_var_order(const struct vlltype&loc)
 {
       if (current_block_stack.empty()) return;
       PBlock*block = current_block_stack.top();
-      if (procedural_blocks_with_statements.count(block))
-	    yyerror(loc, "error: Variable declarations must precede statements in a procedural block (IEEE 1800-2017/2023 6.21).");
+      if (procedural_blocks_with_statements.count(block)) {
+	    if (gn_commercial_unsafe_flag) {
+		  cerr << loc.get_fileline() << ": warning: Variable declarations "
+		       << "must precede statements in a procedural block "
+		       << "(IEEE 1800-2017/2023 6.21); accepted under -gcommercial-unsafe."
+		       << endl;
+	    } else {
+		  yyerror(loc, "error: Variable declarations must precede statements in a procedural block (IEEE 1800-2017/2023 6.21).");
+	    }
+      }
 }
 
 static void pform_make_statement_var(const struct vlltype&loc,

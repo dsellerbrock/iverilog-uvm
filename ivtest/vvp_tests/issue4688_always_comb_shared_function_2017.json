@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue4688_always_comb_shared_function_2017.v",
+  "iverilog-args": [
+    "-g2017",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok",
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}

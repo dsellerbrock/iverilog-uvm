@@ -4997,12 +4997,18 @@ NetExpr* elaborate_rval_expr(Design*des, NetScope*scope, ivl_type_t lv_net_type,
 	  && !rval->deferred_type_parameter_stub()
 	  && !rval_is_implicit_string_(rval)
 	  && !expr_has_string_cast_(des, scope, expr)) {
-	    cerr << expr->get_fileline() << ": error: An integral value "
-		 << "assigned to a string requires a cast, e.g. string'(...) "
-		 << "(IEEE 1800-2017/2023 6.16)." << endl;
-	    des->errors += 1;
-	    delete rval;
-	    return 0;
+	cerr << expr->get_fileline()
+	     << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+	     << "An integral value "
+	     << "assigned to a string requires a cast, e.g. string'(...) "
+	     << "(IEEE 1800-2017/2023 6.16)." << endl;
+	if (gn_commercial_unsafe_flag) {
+	  /* The target converts an integral value to a string. */
+	} else {
+	  des->errors += 1;
+	  delete rval;
+	  return 0;
+	}
       }
 
 	/* A nonconstant replication of string data is intrinsically string,
@@ -5254,11 +5260,15 @@ static bool assoc_pattern_key_category_(Design*des, NetScope*scope,
 
       if (index_type->base_type() == IVL_VT_STRING
 	  && source_base != IVL_VT_STRING) {
-	    cerr << expr->get_fileline() << ": error: a string-indexed "
+	    cerr << expr->get_fileline()
+		 << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		 << "a string-indexed "
 		 << "associative array requires a string index "
 		    "(IEEE 1800-2017 7.8.2)." << endl;
-	    des->errors += 1;
-	    return false;
+	    if (!gn_commercial_unsafe_flag) {
+	      des->errors += 1;
+	      return false;
+	    }
       }
 
       if (index_type->base_type() == IVL_VT_CLASS
@@ -22358,13 +22368,16 @@ NetExpr* PECallFunction::elaborate_base_(Design*des, NetScope*scope, NetScope*ds
 		  des->errors += 1;
 		  return 0;
 	  } else if (bad_direction && !pform_procedural_expr_context) {
-		  cerr << get_fileline() << ": error: Function `"
-		       << dscope->basename()
+		  cerr << get_fileline()
+		       << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		       << "Function `" << dscope->basename()
 		       << "' with output, inout, or ref arguments may only be called"
 			  " in a procedural statement (IEEE 1800-2017/2023 13.4)."
 		       << endl;
-		  des->errors += 1;
-		  return 0;
+		  if (!gn_commercial_unsafe_flag) {
+		    des->errors += 1;
+		    return 0;
+		  }
       }
 
       bool need_const = NEED_CONST & flags;
@@ -26954,14 +26967,18 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 		  for (size_t idx = 0; idx < parms_.size(); idx += 1) {
 			if (dynamic_cast<const PEAssignPattern*>(parms_[idx])) {
 			  cerr << parms_[idx]->get_fileline()
-			       << ": error: unpacked array concatenation item "
+			       << (gn_commercial_unsafe_flag
+				   ? ": warning: " : ": error: ")
+			       << "unpacked array concatenation item "
 			       << (idx + 1) << " has no self-determined type "
 			       << "(IEEE 1800-2017/2023 10.10)." << endl;
-			  des->errors += 1;
-			  for (NetExpr*previous : elems)
+			  if (!gn_commercial_unsafe_flag) {
+			    des->errors += 1;
+			    for (NetExpr*previous : elems)
 				if (previous)
 				      delete previous;
-			  return nullptr;
+			    return nullptr;
+			  }
 			}
 			if (slice_items[idx].base) {
 			      const PEIdent*ident = slice_items[idx].base;
@@ -27042,10 +27059,11 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 	 * operand is not an assignment-like context (IEEE 1800-2017/2023
 	 * 10.9), so strict mode rejects each pattern as untyped. Commercial
 	 * simulators give every operand the packed element type. */
-      if (concat_of_assign_patterns_is_unsafe_typed(this)) {
-	    const netparray_t*parray = dynamic_cast<const netparray_t*>(ntype);
-	    if (!parray || parray->static_dimensions().size() != 1)
-		  return elaborate_expr(des, scope, ntype->packed_width(), flags);
+      const netparray_t*unsafe_parray =
+	    dynamic_cast<const netparray_t*>(ntype);
+      if (unsafe_parray && unsafe_parray->static_dimensions().size() == 1
+	  && concat_of_assign_patterns_is_unsafe_typed(this)) {
+	    const netparray_t*parray = unsafe_parray;
 	    unsigned count = parray->static_dimensions()[0].width();
 	    if (count != parms_.size()) {
 		  cerr << get_fileline() << ": error: concatenation of "
@@ -27160,13 +27178,26 @@ NetExpr* PEConcat::elaborate_expr(Design*des, NetScope*scope,
 		  for (size_t idx = 0 ; idx < parms_.size() ; idx += 1) {
 			if (dynamic_cast<const PEAssignPattern*>(parms_[idx])) {
 			  cerr << parms_[idx]->get_fileline()
-			       << ": error: unpacked array concatenation item "
+			       << (gn_commercial_unsafe_flag
+				   ? ": warning: " : ": error: ")
+			       << "unpacked array concatenation item "
 			       << (idx + 1) << " has no self-determined type "
 			       << "(IEEE 1800-2017/2023 10.10)." << endl;
-			  des->errors += 1;
-			  for (NetExpr*previous : elem_exprs)
+			  if (!gn_commercial_unsafe_flag) {
+			    des->errors += 1;
+			    for (NetExpr*previous : elem_exprs)
 				delete previous;
-			  return nullptr;
+			    return nullptr;
+			  }
+			  NetExpr*item = elaborate_rval_expr(
+				des, scope, elem_type, parms_[idx], false);
+			  if (!item) {
+			    for (NetExpr*previous : elem_exprs)
+			      delete previous;
+			    return nullptr;
+			  }
+			  elem_exprs.push_back(item);
+			  continue;
 			}
 			/* A fixed-array slice contributes its elements in order
 			 * (IEEE 1800-2017/2023 10.10). Splice the constant-bounded
@@ -32041,7 +32072,15 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 	      // property that compiles, never evaluates, and reports
 	      // nothing -- the check silently does not exist. Those take
 	      // the error branch.
-	    if (gn_system_verilog() && path_.size() > 1
+	    if (gn_system_verilog() && gn_commercial_unsafe_flag && sr.decl_after_use) {
+	  cerr << get_fileline() << ": warning: Unable to bind wire/reg/memory `"
+	       << path_ << "' in `" << scope_path(scope) << "'" << endl;
+	  cerr << sr.decl_after_use->get_fileline() << ":      : "
+		  "A symbol with that name was declared here. "
+		  "Check for declaration after use." << endl;
+	  return 0;
+    }
+    if (gn_system_verilog() && path_.size() > 1
 		&& !(NEED_CONST & flags) && !strict_bind_
 		&& !sr.decl_after_use
 		&& !unresolved_foreach_index_is_out_of_scope_(
@@ -32240,6 +32279,14 @@ NetExpr* PEIdent::elaborate_expr_(Design*des, NetScope*scope,
 	// strict_bind_: see the companion site above. An identifier that
 	// came out of a concurrent assertion must not degrade to a
 	// warning here either.
+	if (gn_system_verilog() && gn_commercial_unsafe_flag && sr.decl_after_use) {
+	  cerr << get_fileline() << ": warning: Unable to bind wire/reg/memory `"
+	       << path_ << "' in `" << scope_path(scope) << "'" << endl;
+	  cerr << sr.decl_after_use->get_fileline() << ":      : "
+		  "A symbol with that name was declared here. "
+		  "Check for declaration after use." << endl;
+	  return 0;
+	}
 	if (gn_system_verilog() && path_.size() > 1 && !strict_bind_
 	    && !sr.decl_after_use
 	  && !unresolved_foreach_index_is_out_of_scope_(

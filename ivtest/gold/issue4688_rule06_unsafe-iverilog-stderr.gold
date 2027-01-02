@@ -1,0 +1,1 @@
+ivltests/issue4688_rule06_unsafe.v:1: warning: a string-indexed associative array requires a string index (IEEE 1800-2017/2023 7.8.2).

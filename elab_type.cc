@@ -2370,12 +2370,14 @@ void finalize_virtual_interface_hierarchical_references(Design*des)
 		       module->virtual_interface_declarations.begin();
 		 declaration != module->virtual_interface_declarations.end();
 		 ++declaration) {
-		  cerr << (*declaration)->get_fileline() << ": error: Interface `"
-		       << module->mod_name()
+		  cerr << (*declaration)->get_fileline()
+		       << (gn_commercial_unsafe_flag ? ": warning: " : ": error: ")
+		       << "Interface `" << module->mod_name()
 		       << "' contains a hierarchical reference outside its body or a port referencing another interface and may not be used as a virtual-interface type (IEEE 1800-2017/2023 25.9)."
 		       << endl;
-		  des->errors += 1;
-	    }
+		  if (!gn_commercial_unsafe_flag)
+		    des->errors += 1;
+		}
       }
 }
 
