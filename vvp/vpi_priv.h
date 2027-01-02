@@ -1744,11 +1744,14 @@ class __vpiDarrayVar : public __vpiBaseVar, public __vpiArrayBase {
 	// correctly instead of as large unsigned numbers.
       void set_element_signed(bool flag) { element_signed_ = flag; }
       bool element_signed() const { return element_signed_; }
+      vpiHandle array_typespec = 0;
       vpiHandle element_typespec = 0;
       // A nested container's typespec belongs to its packed vector leaf.
       // The immediate VPI word is an object and has no such typespec.
       vpiHandle packed_leaf_typespec = nullptr;
       unsigned declared_element_width = 0;
+      int declared_array_type() const { return default_array_type_; }
+      void set_declared_array_type(int kind) { default_array_type_ = kind; }
       virtual const vvp_container_layout_s*container_layout() const;
       void set_assoc_readmem_type(unsigned element_width,
 				  unsigned index_width,

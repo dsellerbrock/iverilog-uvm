@@ -497,6 +497,7 @@ void compile_var_queue(char*label, char*name, unsigned size,
       bool use_auto = use_automatic_storage_(lifetime_flag);
       unsigned assoc_index_width = 0;
       bool assoc_index_signed = false;
+      const bool declared_assoc = type && type[0] == 'M';
 
       if (use_auto) {
 	    vvp_fun_signal_object_aa*tmp = new vvp_fun_signal_object_aa(size);
@@ -557,6 +558,8 @@ void compile_var_queue(char*label, char*name, unsigned size,
 					  element_signed, size,
 					  assoc_index_width,
 					  assoc_index_signed);
+      if (declared_assoc)
+	    static_cast<__vpiDarrayVar*>(obj)->set_declared_array_type(vpiAssocArray);
       compile_vpi_symbol(label, obj);
 
       vpip_attach_to_current_scope(obj);

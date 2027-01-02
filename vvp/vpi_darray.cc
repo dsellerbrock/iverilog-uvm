@@ -640,6 +640,9 @@ vpiHandle __vpiDarrayVar::vpi_handle(int code)
 
           case vpiModule:
             return vpip_module(scope_);
+
+          case vpiTypespec:
+            return array_typespec;
       }
 
       return 0;

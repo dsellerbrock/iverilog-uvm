@@ -854,10 +854,8 @@ void note_signal_vartype(ivl_signal_t sig, const char*suffix)
       if (ivl_signal_dimensions(sig) == 0 && type &&
           (ivl_signal_data_type(sig) == IVL_VT_DARRAY ||
            ivl_signal_data_type(sig) == IVL_VT_QUEUE)) {
-	    ivl_type_t element = ivl_type_element(type);
-	    type = element && ivl_type_enum(element)
-		  ? element : packed_aggregate_container_leaf_(type);
-	    if (!type) return;
+	    note_signal_vartype_rec_(sig, type, suffix);
+	    return;
       }
       if (type && ivl_signal_dimensions(sig) == 0 &&
           ivl_signal_packed_dimensions(sig) > 1 &&
@@ -1487,7 +1485,10 @@ void emit_vartypes(void)
 			leaf_type = elem;
 		  }
 		  const char*leaf_name = ivl_type_typedef_name(leaf_type);
-		  for (unsigned adx = 0; !array_word &&
+		  const bool container_type =
+			ivl_type_base(type) == IVL_VT_DARRAY ||
+			ivl_type_base(type) == IVL_VT_QUEUE;
+		  for (unsigned adx = 0; !array_word && !container_type &&
 		       adx < ivl_signal_typedef_aliases(sig); adx += 1) {
 			const char*alias = ivl_signal_typedef_alias(sig, adx);
 			if (own_name && alias && strcmp(own_name, alias) == 0)

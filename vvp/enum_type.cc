@@ -1278,6 +1278,33 @@ class vartype_resolv_t : public resolv_list_s {
 		       spec->get_type_code() == vpiUnionTypespec));
 	    if (((!sig && !array && !darray) || missing) && !message_flag) return false;
 	    if (spec && spec->get_type_code() == vpiArrayTypespec) {
+		  if (darray) {
+			const int kind = spec->vpi_get(vpiArrayType);
+			if (*cp || missing ||
+			    (kind != vpiDynamicArray && kind != vpiQueueArray &&
+			     kind != vpiAssocArray) ||
+			    kind != darray->declared_array_type()) {
+			      yyerror("invalid .vartype metadata");
+			      compile_errors += 1;
+			      return true;
+			}
+			darray->array_typespec = spec;
+			vpiHandle leaf = spec;
+			for (;;) {
+			      leaf = unwrap_typespec_alias_(leaf);
+			      __vpiArrayTypespec*node =
+				    dynamic_cast<__vpiArrayTypespec*>(leaf);
+			      if (!node) break;
+			      leaf = node->element_handle();
+			}
+			if (leaf && (leaf->get_type_code() == vpiEnumTypespec ||
+				     leaf->get_type_code() == vpiStructTypespec ||
+				     leaf->get_type_code() == vpiUnionTypespec)) {
+			      if (nested_container) darray->packed_leaf_typespec = leaf;
+			      else darray->element_typespec = leaf;
+			}
+			return true;
+		  }
 		  unsigned long long product = 0;
 		  unsigned dims = 0;
 		  if (!array || !array_width_available || *cp ||
