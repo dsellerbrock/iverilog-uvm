@@ -8226,6 +8226,8 @@ issue4685_vif_foreach_string_key_2017 normal,-g2017,-Iivltests,-s,t ivltests gol
 issue4685_vif_foreach_string_key_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4685_vif_foreach_string_key.gold
 issue4686_std_randomize_class_member_dist_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4686_std_randomize_class_member_dist.gold
 issue4686_std_randomize_class_member_dist_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4686_std_randomize_class_member_dist.gold
+issue4687_dist_class_member_weights_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4687_dist_class_member_weights.gold
+issue4687_dist_class_member_weights_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4687_dist_class_member_weights.gold
 issue4671_disable_iff_function_port_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
 issue4671_disable_iff_function_port_2023 normal,-g2023,-Iivltests,-s,t ivltests gold=issue4671_disable_iff_function_port.gold
 issue4672_same_line_assertions_2017 normal,-g2017,-Iivltests,-s,t ivltests gold=issue4672_same_line_assertions.gold

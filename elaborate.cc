@@ -44017,11 +44017,13 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 		  || tok.compare(0, 2, "s:") == 0;
 	    bool delem_header = !tok.empty()
 		  && isdigit((unsigned char)tok[0]) && tok.find(':') != string::npos;
+	    bool handle_operand = tok.compare(0, 2, "h:") == 0;
 	    bool loop_header = tok == "L";
 	      // skelem's constant string key: x followed by its hex bytes.
 	    bool key_hex = !tok.empty() && tok[0] == 'x'
 		  && tok.find_first_not_of("0123456789abcdef", 1) == string::npos;
-	    out.parsed = typed_terminal || delem_header || loop_header || key_hex;
+	    out.parsed = typed_terminal || handle_operand || delem_header
+		  || loop_header || key_hex;
 	    out.self_safe = out.parsed;
 	    out.terminal = typed_terminal;
 	    out.solver_storage = tok.compare(0, 2, "p:") == 0
@@ -44168,7 +44170,28 @@ static constraint_dist_ir_shape_t constraint_dist_ir_shape_at_(
 	    out.terminal = out.args.size() == 2
 		  && out.args[0].terminal && out.args[1].terminal;
 	    return out;
-      }
+	}
+	if (out.op == "heq" || out.op == "hne") {
+	    out.width = 1;
+	    out.is_signed = false;
+	    out.self_safe = args_self_safe();
+	    out.terminal = out.self_safe && out.args.size() == 2;
+	    return out;
+	}
+	if (out.op == "hselectfield") {
+	    /* Header: MEMBER:WIDTH[:s]. The runtime evaluates the condition
+	     * self-determined and materializes an exact-width select value. */
+	    if (out.args.size() == 4 && out.args[0].parsed
+		&& out.args[0].self_safe && out.args[1].parsed
+		&& out.args[1].self_safe && out.args[2].parsed
+		&& out.args[3].parsed) {
+		  out.width = out.args[0].width ? out.args[0].width : 1;
+		  out.is_signed = out.args[0].is_signed;
+		  out.self_safe = true;
+		  out.terminal = true;
+	    }
+	    return out;
+	}
       if (out.op == "part") {
 	    out.self_safe = args_self_safe();
 	    if (out.args.size() == 3 && out.args[0].terminal
@@ -45700,7 +45723,17 @@ static bool constraint_ir_references_rand_(const string&ir,
 		  continue;
 	    char*end = nullptr;
 
-	    if ((p[0] == 'p' || p[0] == 'e' || p[0] == 'q'
+	    if (strncmp(p, "hselectfield", 12) == 0
+		  && !(isalnum((unsigned char)p[12]) || p[12] == '_')) {
+		  const char*q = p + 12;
+		  while (isspace((unsigned char)*q)) q += 1;
+		  unsigned long idx = strtoul(q, &end, 10);
+		  if (end != q && *end == ':' && prop_random(idx))
+			return true;
+		  continue;
+	    }
+
+    if ((p[0] == 'p' || p[0] == 'e' || p[0] == 'q'
 		 || p[0] == 's' || p[0] == 'u') && p[1] == ':') {
 		  unsigned long idx = strtoul(p + 2, &end, 10);
 		  if (end != p + 2 && *end == ':' && prop_random(idx))
@@ -45909,9 +45942,10 @@ static bool constraint_state_member_visible_(const netclass_t*type,
  * 64 bits; extend when alias coverage needs arrays or wider fields. */
 static bool constraint_inline_alias_field_ir_(const PEIdent*id,
 						       const NetScope*scope,
+						       const netclass_t*cls,
 						       string&ir)
 {
-      if (!id || !scope || !constraint_ir_design_ctx_
+      if (!id || !scope || !cls || !constraint_ir_design_ctx_
           || !scope_randomize_object_slots_
           || id->path().package || id->has_scoped_type_prefix()
           || id->path().name.size() < 2)
@@ -45934,11 +45968,13 @@ static bool constraint_inline_alias_field_ir_(const PEIdent*id,
       const netclass_t*owner = object->expr_type() == IVL_VT_CLASS
             ? dynamic_cast<const netclass_t*>(object->net_type()) : nullptr;
       int property = owner
-            ? owner->property_idx_from_name(id->path().name.back().name) : -1;
-      if (!owner || owner->is_interface() || property < 0) {
-            delete object;
-            return false;
-      }
+		    ? owner->property_idx_from_name(id->path().name.back().name) : -1;
+	      if (!owner || owner->is_interface() || property < 0
+		  || (!cls->type_compatible(owner)
+		      && !owner->type_compatible(cls))) {
+		    delete object;
+		    return false;
+	      }
       if (!constraint_state_member_visible_(owner, (unsigned)property,
                                             scope, id)) {
             delete object;
@@ -52312,7 +52348,7 @@ string pexpr_to_constraint_ir(const PExpr*expr,
 	    if ((!target_path || rooted_target_object) && !local_qualified
 		&& cls && value_slots) {
 	  string alias_ir;
-	  if (constraint_inline_alias_field_ir_(id, scope, alias_ir))
+	  if (constraint_inline_alias_field_ir_(id, scope, cls, alias_ir))
 		return alias_ir;
 	    }
 
