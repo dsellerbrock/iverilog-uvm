@@ -709,15 +709,14 @@ const char* vpi_type_as_string(PLI_INT32 code)
 
 namespace {
 
-int internal_object_type_(vpiHandle ref, int property = vpiType,
-                          bool for_string = false)
+int internal_object_type_(vpiHandle ref, int property = vpiType)
 {
       if (property == vpiType)
 	    if (int interconnect_type = ref->interconnect_vpi_type())
 		  return interconnect_type;
 
-      // Preserve the distinction between numeric and string type lookups.
-      int type = for_string ? ref->get_type_code() : ref->get_vpi_type_code();
+      // Numeric and string type lookups must report the same public object type.
+      int type = ref->get_vpi_type_code();
       if (type == vpiAssertion) {
 	    int assertion_type = ref->vpi_get(vpiType);
 	    if (assertion_type != vpiUndefined) return assertion_type;
@@ -822,7 +821,7 @@ char* vpi_get_str(PLI_INT32 property, vpiHandle ref)
       ref = frame_call.target;
 
       if (property == vpiType || property == _vpiInternalType) {
-	    int type = internal_object_type_(ref, property, true);
+	    int type = internal_object_type_(ref, property);
 	    if (property == vpiType)
 		  type = compat_type_(VPIP_COMPAT_1800v2012, ref, type);
 	    if (vpi_trace) {
