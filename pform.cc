@@ -12045,6 +12045,7 @@ static void sva_actual_assertion_local_names_(const sva_property_t*payload,
 					      std::vector<perm_string>&out);
 static bool sva_tree_has_property_operand_(const sva_stree_t*t);
 static bool sva_actual_needs_formal_subst_(const sva_property_t*payload);
+static sva_property_t* sva_wrap_bool_(PExpr*e);
 
 PESvaActual::PESvaActual(syntax_t syntax, sva_property_t*payload,
 			 LexicalScope*scope)
@@ -16292,10 +16293,24 @@ static PExpr* sva_clone_subst_impl_(PExpr*e,
 				    continue;
 			      }
 			      if (!comp->index.empty()) { delete value; return nullptr; }
-			      PEMemberAccess*member = new PEMemberAccess(value, comp->name);
-			      sva_copy_actual_scope_(value, member);
-			      member->set_line(*e);
-			      value = member;
+			/* Keep a bound formal used as `q.triggered'/`q.matched'
+			   marked as a sequence-method operand. A Boolean actual
+			   becomes a one-tick sequence payload; a temporal actual
+			   already carries its sequence payload. */
+			if (comp->name == perm_string::literal("triggered")
+			    && !dynamic_cast<PESvaActual*>(value)) {
+			      sva_property_t*payload = sva_wrap_bool_(value);
+			      auto*operand = new PESvaActual(PESvaActual::SEQUENCE,
+						     payload,
+						     const_cast<LexicalScope*>(lexical_scope));
+			      operand->set_line(*e);
+			      sva_copy_actual_scope_(value, operand);
+			      value = operand;
+			}
+			PEMemberAccess*member = new PEMemberAccess(value, comp->name);
+			sva_copy_actual_scope_(value, member);
+			member->set_line(*e);
+			value = member;
 			}
 			return value;
 		  }
@@ -32399,6 +32414,9 @@ PExpr* pform_sva_sequence_triggered(const struct vlltype&loc, PExpr*expr)
 	    return expr;
 
       perm_string seqname = id->path().name.front().name;
+      /* A sequence declaration formal shadows any same-named sequence
+	 during the body's parse-time endpoint lookup. */
+      if (sva_decl_formal_names_.count(seqname)) return expr;
       sva_scoped_name_t key;
       std::map<sva_scoped_name_t, std::vector<sva_seq_step_t>*>::iterator sit =
 	    sva_resolve_(sva_module_sequences, seqname);
@@ -40246,6 +40264,96 @@ static PExpr* sva_named_triggered_(const struct vlltype&loc, perm_string name,
       return sva_triggered_instance_(loc, name, sva_id_(loc, name), clock, failed);
 }
 
+static const LexicalScope* sva_triggered_operand_scope_(const PExpr*expr,
+							const LexicalScope*fallback)
+{
+      sva_clone_scope_t context;
+      pform_name_t prefix;
+      if (expr && sva_actual_scope_context_(expr, context, prefix)) {
+	    if (context.generate)
+		  return static_cast<const LexicalScope*>(context.generate);
+	    if (context.module)
+		  return static_cast<const LexicalScope*>(context.module);
+      }
+      return fallback ? fallback : lexical_scope;
+}
+
+/* `.triggered' on a sequence formal bound to a Boolean, named sequence or
+   temporal actual. The bound source keeps its own clock; `.triggered'
+   requires that ending clock to match the consuming clock (16.13.5). */
+static PExpr* sva_bound_triggered_(const struct vlltype&loc,
+				   sva_property_t*body,
+				   const PEventStatement*dest,
+				   const LexicalScope*operand_scope,
+				   bool&failed)
+{
+      if (!body) { failed = true; return nullptr; }
+      const LexicalScope*dest_scope = lexical_scope;
+      dest = sva_triggered_clock_(dest, dest_scope);
+      if (!body->seq || body->seq->empty() || body->tree
+	  || body->seq_clk_evt || body->mc_prefix
+	  || (body->mc_more && !body->mc_more->empty())
+	  || body->antecedent || body->op_type != 0
+	  || body->disable_iff_expr || !body->local_names.empty()) {
+	    cerr << loc << ": sorry: `.triggered' on a bound sequence formal "
+		 << "is supported only for a single-clock linear bounded source "
+		 << "without local variables or match items; the assertion is "
+		 << "dropped." << endl;
+	    error_count += 1;
+	    failed = true;
+	    return nullptr;
+      }
+      const LexicalScope*source_scope = sva_triggered_operand_scope_(
+	    body->seq->front().expr, operand_scope);
+      const PEventStatement*payload_clock = body->clk_evt;
+      if (payload_clock) {
+	    const LexicalScope*payload_scope = source_scope;
+	    const PEventStatement*source =
+		sva_triggered_clock_(payload_clock, payload_scope);
+	    if (!dest || (source && !sva_sequence_clocks_match_(
+		    source, dest, payload_scope, dest_scope))) {
+		  if (dest)
+		    cerr << loc << ": error: the ending clock of a bound "
+			 << "sequence used with .triggered shall be the same as "
+			 << "the consuming clock (IEEE 1800-2017/2023 16.13.5)."
+			 << endl;
+		  else
+		    cerr << loc << ": sorry: .triggered on a bound sequence "
+			 << "requires a resolved consuming clock." << endl;
+		  error_count += 1;
+		  failed = true;
+		  return nullptr;
+	    }
+      }
+      PEventStatement*clock = nullptr;
+      const LexicalScope*splice_scope = nullptr;
+      unsigned errors = error_count;
+      sva_splice_sequences_(loc, *body->seq, pform_cur_generate, nullptr,
+			    nullptr, false, nullptr, dest, &clock, nullptr,
+			    dest_scope, &splice_scope);
+      const PEventStatement*source = clock
+	    ? sva_triggered_clock_(clock, splice_scope) : payload_clock;
+      if (error_count == errors && clock) {
+	    if (!dest) {
+		  cerr << loc << ": sorry: .triggered on a named bound source "
+		       << "requires a resolved consuming clock." << endl;
+		  error_count += 1;
+	    } else if (!sva_sequence_clocks_match_(source, dest,
+						  splice_scope, dest_scope)) {
+		  cerr << loc << ": error: the ending clock of a bound "
+		       << "sequence used with .triggered shall be the same as "
+		       << "the consuming clock (IEEE 1800-2017/2023 16.13.5)."
+		       << endl;
+		  error_count += 1;
+	    }
+      }
+      sva_destroy_sequence_clock_(clock);
+      if (error_count != errors) { failed = true; return nullptr; }
+      return sva_endpoint_indicator_body_(loc, perm_string::literal("bound sequence"),
+					  perm_string::literal("triggered"),
+					  *body->seq, failed);
+}
+
 /* Recursively rewrite `seq.triggered'/`seq.matched' references INSIDE
    a step's boolean expression (16.13.6: the endpoint methods are
    ordinary booleans and compose with any operator). The old lowering
@@ -40297,12 +40405,36 @@ static PExpr* sva_rewrite_endpoint_expr_(const struct vlltype&loc,
 	        if (PEMemberAccess*member = dynamic_cast<PEMemberAccess*>(e)) {
     const perm_string member_name = member->member_name();
     if (member_name == perm_string::literal("triggered")
-        || member_name == perm_string::literal("matched")) {
-      if (PESvaActual*actual = dynamic_cast<PESvaActual*>(member->base())) {
-        const sva_property_t*payload = actual->payload();
-        const bool matched = member_name == perm_string::literal("matched");
-        const bool clocked = payload
-              && (payload->clk_evt || payload->seq_clk_evt);
+		|| member_name == perm_string::literal("matched")) {
+	      if (PESvaActual*actual = dynamic_cast<PESvaActual*>(member->base())) {
+		const sva_property_t*payload = actual->payload();
+		const bool matched = member_name == perm_string::literal("matched");
+		const bool triggered = !matched;
+		const bool clocked = payload
+		      && (payload->clk_evt || payload->seq_clk_evt);
+		if (actual->syntax() == PESvaActual::SEQUENCE && payload
+		    && triggered) {
+		  PESvaActual*copy = static_cast<PESvaActual*>(
+			sva_clone_subst_(actual, nullptr));
+		  if (!copy) {
+		    cerr << loc << ": sorry: cannot copy sequence actual used with `"
+			 << member_name << "'." << endl;
+		    error_count += 1;
+		    failed = true;
+		    return e;
+		  }
+		  const LexicalScope*operand_scope = copy->scope();
+		  sva_property_t*copy_payload = copy->take_property();
+		  delete copy;
+		  PExpr*ind = sva_bound_triggered_(loc, copy_payload, clock,
+						   operand_scope, failed);
+		  pform_sva_destroy_property(copy_payload);
+		  if (ind) {
+		    delete e;
+		    return ind;
+		  }
+		  if (failed) return e;
+		}
         if (actual->syntax() == PESvaActual::SEQUENCE && payload
             && matched && clocked) {
           PESvaActual*copy = static_cast<PESvaActual*>(

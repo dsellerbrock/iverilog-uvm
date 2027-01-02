@@ -1,0 +1,6 @@
+{
+  "type": "CE",
+  "source": "issue3992_sequence_formal_triggered_clock_error_2017.v",
+  "iverilog-args": ["-g2017", "-gassertions", "-Iivltests", "-s", "issue3992_sequence_formal_triggered_clock_error"],
+  "gold": "issue3992_sequence_formal_triggered_clock_error"
+}

@@ -1,0 +1,17 @@
+{
+  "type": "normal",
+  "source": "issue3992_sequence_formal_triggered_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-gassertions",
+    "-Iivltests",
+    "-s",
+    "issue3992_sequence_formal_triggered"
+  ],
+  "output-contains": [
+    "PASSED"
+  ],
+  "output-not-contains": [
+    "FAILED"
+  ]
+}
