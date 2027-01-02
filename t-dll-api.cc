@@ -6645,6 +6645,8 @@ extern "C" const char* ivl_type_typedef_name(ivl_type_t net)
 	    name = &array->typedef_type_name();
       else if (const netuarray_t*array = dynamic_cast<const netuarray_t*>(net))
 	    name = &array->typedef_type_name();
+      else if (const netdarray_t*array = dynamic_cast<const netdarray_t*>(net))
+	    name = &array->typedef_type_name();
       else if (const netvector_t*vector = dynamic_cast<const netvector_t*>(net))
 	    name = &vector->typedef_type_name();
       if (!name || name->empty()) return 0;

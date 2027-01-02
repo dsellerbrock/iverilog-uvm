@@ -3576,6 +3576,9 @@ void typedef_t::record_typename(NetScope*scope, ivl_type_t type) const
 	    if (const netuarray_t*array_type =
 		  dynamic_cast<const netuarray_t*>(type))
 		  array_type->set_typedef_type_name(type_name);
+	    else if (const netdarray_t*array_type =
+		  dynamic_cast<const netdarray_t*>(type))
+		  array_type->set_typedef_type_name(type_name);
       }
       if (dynamic_cast<const vector_type_t*>(data_type.get())) {
 	    if (const netvector_t*vector_type =

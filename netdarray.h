@@ -21,6 +21,7 @@
 
 # include  "nettypes.h"
 # include  "ivl_target.h"
+# include  <string>
 
 class netdarray_t : public netarray_t {
 
@@ -45,9 +46,15 @@ class netdarray_t : public netarray_t {
 	// element. Strictly speaking it's not necessary.
       inline unsigned long element_width(void) const { return element_type()->packed_width(); }
 
+      void set_typedef_type_name(const std::string& name) const
+      { if (typedef_type_name_.empty()) typedef_type_name_ = name; }
+      const std::string& typedef_type_name() const
+      { return typedef_type_name_; }
+
       std::ostream& debug_dump(std::ostream&) const override;
 
     private:
+      mutable std::string typedef_type_name_;
       bool test_compatibility(ivl_type_t that) const override;
       bool test_equivalence(ivl_type_t that) const override;
 };
