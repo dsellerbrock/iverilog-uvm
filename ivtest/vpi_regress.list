@@ -570,3 +570,5 @@ issue4425_pass_controls_2017 normal,-g2017,-gassertions,-s,issue4425_pass_contro
 issue4425_pass_controls_2023 normal,-g2023,-gassertions,-s,issue4425_pass_controls issue4425_pass_controls.c issue4425_pass_controls_2023.gold
 issue4068_struct_net_type_strings_2017 normal,-g2017,-s,top issue4068_struct_net_type_strings.c issue4068_struct_net_type_strings_2017.gold
 issue4068_struct_net_type_strings_2023 normal,-g2023,-s,top issue4068_struct_net_type_strings.c issue4068_struct_net_type_strings_2023.gold
+issue4024_reset_history_2017 normal,-g2017,-gassertions issue4024_reset_history.c issue4024_reset_history_2017.gold
+issue4024_reset_history_2023 normal,-g2023,-gassertions issue4024_reset_history.c issue4024_reset_history_2023.gold

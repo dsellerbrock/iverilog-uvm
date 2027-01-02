@@ -6929,6 +6929,7 @@ class __vpiAssertion : public __vpiHandle {
 	    if (ctl == 12 || ctl == 13) {
 		  bool killed;
 		  locked_ = false;
+		  if (ctl == 12) reset_generation_ += 1;
 		  killed = apply_control(5, callbacks);
 		    /* 39.5.1: the initial state; "By default, stepping is
 		       disabled for all assertions" (39.5.2). */
@@ -7036,6 +7037,10 @@ class __vpiAssertion : public __vpiHandle {
 		case vpipAssertStateFailAction:     return fail_action_;
 		case vpipAssertStatePassAction:     return pass_nonvacuous_;
 		case vpipAssertStateVacuousAction:  return pass_vacuous_;
+		case vpipAssertStateResetGenerationLo:
+		  return (PLI_INT32)(uint32_t)(reset_generation_ & UINT64_C(0xffffffff));
+		case vpipAssertStateResetGenerationHi:
+		  return (PLI_INT32)(uint32_t)(reset_generation_ >> 32);
 		default: return -1;
 	    }
 	}
@@ -7712,6 +7717,7 @@ class __vpiAssertion : public __vpiHandle {
       std::vector<__vpiSourceNode*> source_graph_;
       bool enabled_ = true;
       unsigned kill_generation_ = 0;
+      uint64_t reset_generation_ = 0;
       bool fail_action_ = true;
       bool pass_nonvacuous_ = true;
       bool pass_vacuous_ = true;

@@ -21530,6 +21530,38 @@ static perm_string sva_make_genvar_history_(const struct vlltype&loc,
       return name;
 }
 
+/* Parallel 64-bit generation tags for a genvar-depth history ring. */
+static perm_string sva_make_genvar_tag_(const struct vlltype&loc,
+					unsigned inst,
+					unsigned&hist_idx,
+					PExpr*depth)
+{
+      perm_string name = sva_make_reg_(loc, inst, "ghtag", hist_idx++, true);
+      PWire*w = pform_get_wire_in_scope(name);
+      if (w) {
+	    std::list<pform_range_t> range;
+	    pform_range_t r;
+	    r.first = new PENumber(new verinum((uint64_t)0, 32));
+	    FILE_NAME(r.first, loc);
+	    PExpr*depth_copy = sva_clone_expr_(depth);
+	    if (!depth_copy) {
+		  delete r.first;
+		  cerr << loc.get_fileline()
+		       << ": sorry: cannot preserve the deferred $past depth "
+		       << "for a reset-generation tag." << endl;
+		  error_count += 1;
+		  return perm_string();
+	    }
+	    PENumber*one = new PENumber(new verinum((uint64_t)1, 32));
+	    FILE_NAME(one, loc);
+	    r.second = new PEBinary('-', depth_copy, one);
+	    FILE_NAME(r.second, loc);
+	    range.push_back(r);
+	    w->set_unpacked_idx(range);
+      }
+      return name;
+}
+
 static Statement* sva_assign_(const struct vlltype&loc, perm_string lv, PExpr*rv)
 {
       sva_mark_strict_(rv);
@@ -21864,6 +21896,39 @@ static PExpr* sva_logic_reduce_(const struct vlltype&loc, char op,
 
 static PExpr* sva_expand_sampled_let_(PExpr*expr, bool&found);
 
+/* Root concurrent-assertion ID for sampled-history reset tags.  Composite
+   leaves and recursive monitors get their own storage IDs under a sub
+   request, but their history belongs to the enclosing assertion object. */
+static sva_nfa_sub_t*sva_sub_request_ = nullptr;
+static unsigned sva_history_owner_ = 0;
+
+static void sva_note_history_owner_(unsigned inst)
+{
+      if (!sva_sub_request_) sva_history_owner_ = inst;
+}
+
+static unsigned sva_history_owner_id_(unsigned inst)
+{
+      return sva_history_owner_ ? sva_history_owner_ : inst;
+}
+
+struct sva_history_owner_guard_t {
+    public:
+      sva_history_owner_guard_t() : saved_(sva_history_owner_) { }
+      ~sva_history_owner_guard_t() { sva_history_owner_ = saved_; }
+    private:
+      unsigned saved_;
+};
+
+static PExpr* sva_num64_(const struct vlltype&loc, uint64_t value)
+{
+      PENumber*n = new PENumber(new verinum(value, 64));
+      FILE_NAME(n, loc);
+      return n;
+}
+
+static PExpr* sva_reset_tag_expr_(const struct vlltype&loc, unsigned owner);
+
 /* The global-clock binder retains the unwrapped operand for startup. */
 static const PECallFunction* sva_global_seed_call_ = nullptr;
 static PExpr* sva_global_seed_operand_ = nullptr;
@@ -21967,6 +22032,27 @@ static perm_string sva_make_uarray_reg_(const struct vlltype&loc,
       return name;
 }
 
+static perm_string sva_make_uarray_tag_(const struct vlltype&loc,
+					unsigned inst, unsigned&hist_idx,
+					const char*what,
+					const sva_uarray_operand_t&source)
+{
+      perm_string name = sva_make_reg_(loc, inst, what, hist_idx++, true);
+      PWire*w = pform_get_wire_in_scope(name);
+      if (!w) return name;
+      std::list<pform_range_t>dims;
+      for (std::list<pform_range_t>::const_iterator it =
+		 source.wire->unpacked_indices().begin()
+	   ; it != source.wire->unpacked_indices().end() ; ++it) {
+	    pform_range_t dim;
+	    dim.first = sva_clone_expr_(it->first);
+	    dim.second = it->second ? sva_clone_expr_(it->second) : nullptr;
+	    dims.push_back(dim);
+      }
+      w->set_unpacked_idx(dims);
+      return name;
+}
+
 static perm_string sva_make_uarray_counter_(const struct vlltype&loc,
 					    unsigned inst,
 					    unsigned&hist_idx)
@@ -22052,37 +22138,76 @@ static PExpr* sva_rewrite_symbolic_uarray_operand_(
 		 << "clock is used." << endl;
       }
 
+      const unsigned owner = sva_history_owner_id_(inst);
       std::vector<perm_string>history((size_t)depth);
-      for (long k = 0 ; k < depth ; k += 1)
+      std::vector<perm_string>history_tag((size_t)depth);
+      for (long k = 0 ; k < depth ; k += 1) {
 	    history[(size_t)k] = sva_make_uarray_reg_(
 		  loc, inst, hist_idx, "uahist", source);
+	    history_tag[(size_t)k] = sva_make_uarray_tag_(
+		  loc, inst, hist_idx, "uahatag", source);
+      }
+      perm_string history_default = sva_make_uarray_reg_(
+	    loc, inst, hist_idx, "uadflt", source);
 
       perm_string init_counter = sva_make_uarray_counter_(
 	    loc, inst, hist_idx);
       std::vector<Statement*>zero_body;
-      for (long k = 0 ; k < depth ; k += 1)
+      for (long k = 0 ; k < depth ; k += 1) {
 	    zero_body.push_back(sva_assign_index_(
 		  loc, history[(size_t)k],
 		  sva_uarray_declared_index_(loc, source.id, init_counter),
 		  sva_bit_(loc, 0)));
+	    zero_body.push_back(sva_assign_index_(
+		  loc, history_tag[(size_t)k],
+		  sva_uarray_declared_index_(loc, source.id, init_counter),
+		  sva_num64_(loc, 0)));
+      }
+      PExpr*default_index = sva_uarray_declared_index_(
+	    loc, source.id, init_counter);
+      PExpr*default_source = sva_uarray_declared_index_(
+	    loc, source.id, init_counter);
+      zero_body.push_back(sva_assign_index_(
+	    loc, history_default, default_index,
+	    sva_uarray_word_(loc, source.id, default_source)));
       init.push_back(sva_uarray_for_(
 	    loc, source.id, init_counter, sva_block_(loc, zero_body)));
+
+      perm_string current_tag;
+      if (!cur_live) {
+	    current_tag = sva_make_reg_(loc, inst, "hcurtag", hist_idx++, true);
+	    init.push_back(sva_assign_(loc, current_tag, sva_num64_(loc, 0)));
+	    pre.push_back(sva_assign_(loc, current_tag,
+				      sva_reset_tag_expr_(loc, owner)));
+      }
 
       perm_string shift_counter = sva_make_uarray_counter_(
 	    loc, inst, hist_idx);
       std::vector<Statement*>shift_body;
       for (long k = depth - 1 ; k >= 1 ; k -= 1) {
-	    PExpr*index = sva_uarray_declared_index_(
+	    PExpr*value_index = sva_uarray_declared_index_(
 		  loc, source.id, shift_counter);
 	    shift_body.push_back(sva_assign_index_(
-		  loc, history[(size_t)k], sva_clone_expr_(index),
-		  sva_index_(loc, history[(size_t)k-1], index), cur_live));
+		  loc, history[(size_t)k], sva_clone_expr_(value_index),
+		  sva_index_(loc, history[(size_t)k-1], value_index), cur_live));
+	    PExpr*tag_index = sva_uarray_declared_index_(
+		  loc, source.id, shift_counter);
+	    shift_body.push_back(sva_assign_index_(
+		  loc, history_tag[(size_t)k], sva_clone_expr_(tag_index),
+		  sva_index_(loc, history_tag[(size_t)k-1], tag_index), cur_live));
       }
       PExpr*src_index = sva_uarray_declared_index_(
 	    loc, source.id, shift_counter);
       shift_body.push_back(sva_assign_index_(
 	    loc, history[0], sva_clone_expr_(src_index),
 	    sva_uarray_preponed_word_(loc, source.id, src_index), cur_live));
+      PExpr*tag_src_index = sva_uarray_declared_index_(
+	    loc, source.id, shift_counter);
+      PExpr*tag_value = cur_live
+	    ? sva_reset_tag_expr_(loc, owner) : sva_id_(loc, current_tag);
+      shift_body.push_back(sva_assign_index_(
+	    loc, history_tag[0], sva_clone_expr_(tag_src_index),
+	    tag_value, cur_live));
       Statement*shift = sva_uarray_for_(
 	    loc, source.id, shift_counter, sva_block_(loc, shift_body));
 
@@ -22094,8 +22219,34 @@ static PExpr* sva_rewrite_symbolic_uarray_operand_(
 	    shift = sva_if_(loc, gate, shift, nullptr);
       }
       post.push_back(shift);
+
+      perm_string read_array = sva_make_uarray_reg_(
+	    loc, inst, hist_idx, "uaread", source);
+      perm_string read_counter = sva_make_uarray_counter_(
+	    loc, inst, hist_idx);
+      PExpr*tag_read_index = sva_uarray_declared_index_(
+	    loc, source.id, read_counter);
+      PExpr*tag_read = sva_index_(loc, history_tag.back(), tag_read_index);
+      PEBComp*tag_match = new PEBComp('E', tag_read,
+				      sva_reset_tag_expr_(loc, owner));
+      FILE_NAME(tag_match, loc);
+      PExpr*value_read_index = sva_uarray_declared_index_(
+	    loc, source.id, read_counter);
+      PExpr*value_read = sva_index_(loc, history.back(), value_read_index);
+      PExpr*default_read_index = sva_uarray_declared_index_(
+	    loc, source.id, read_counter);
+      PExpr*default_read = sva_index_(loc, history_default,
+					default_read_index);
+      PETernary*selected = new PETernary(tag_match, value_read, default_read);
+      FILE_NAME(selected, loc);
+      PExpr*read_lhs_index = sva_uarray_declared_index_(
+	    loc, source.id, read_counter);
+      Statement*read_capture = sva_assign_index_(
+	    loc, read_array, read_lhs_index, selected, cur_live);
+      pre.push_back(sva_uarray_for_(
+	    loc, source.id, read_counter, read_capture));
       (void)e;
-      return sva_id_(loc, history.back());
+      return sva_id_(loc, read_array);
 }
 
 /* IEEE 1800-2023 20.11 control state of one assertion: $ivl_sva_state(space,
@@ -22107,7 +22258,9 @@ enum { SVA_SPACE_CONCURRENT = 0, SVA_SPACE_IMMEDIATE = 1,
        SVA_SPACE_PROCEDURAL = 4, SVA_SPACE_EXPECT = 5 };
 enum { SVA_STATE_ENABLED = 0, SVA_STATE_KILL_GENERATION = 1,
        SVA_STATE_FAIL_ACTION = 2, SVA_STATE_PASS_ACTION = 3,
-       SVA_STATE_VACUOUS_ACTION = 4, SVA_STATE_TAKE_MATURED = 5 };
+       SVA_STATE_VACUOUS_ACTION = 4, SVA_STATE_TAKE_MATURED = 5,
+       SVA_STATE_RESET_GENERATION_LO = 6,
+       SVA_STATE_RESET_GENERATION_HI = 7 };
 
 static PExpr* sva_state_expr_(const struct vlltype&loc, unsigned space,
 			      long id, unsigned what)
@@ -22123,6 +22276,27 @@ static PExpr* sva_state_expr_(const struct vlltype&loc, unsigned space,
 	    perm_string::literal("$ivl_sva_state"), parms);
       FILE_NAME(call, loc);
       return call;
+}
+
+static PExpr* sva_reset_tag_expr_(const struct vlltype&loc, unsigned owner)
+{
+      std::list<PExpr*> parts;
+      parts.push_back(sva_state_expr_(loc, SVA_SPACE_CONCURRENT, owner,
+				      SVA_STATE_RESET_GENERATION_HI));
+      parts.push_back(sva_state_expr_(loc, SVA_SPACE_CONCURRENT, owner,
+				      SVA_STATE_RESET_GENERATION_LO));
+      PEConcat*gen = new PEConcat(parts);
+      FILE_NAME(gen, loc);
+      return gen;
+}
+
+static PExpr* sva_reset_tag_match_(const struct vlltype&loc, unsigned owner,
+				   perm_string tag)
+{
+      PEBComp*eq = new PEBComp('E', sva_id_(loc, tag),
+			       sva_reset_tag_expr_(loc, owner));
+      FILE_NAME(eq, loc);
+      return eq;
 }
 
 /* A Boolean state. The VPI function has a 32-bit return ABI; normalizing it
@@ -25706,6 +25880,20 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      sampled_pending_drop_(cf);
 			      return mk_cur();
 			}
+			const unsigned history_owner = sva_history_owner_id_(inst);
+			perm_string history_default = sva_make_reg_(loc, inst,
+			    "hdflt", hist_idx++, wide, as_real, arg, sample_signed);
+			init.push_back(sva_assign_(loc, history_default,
+					   sva_clone_expr_(arg)));
+			perm_string current_tag;
+			if (!cur_live) {
+			      current_tag = sva_make_reg_(loc, inst, "hcurtag",
+							 hist_idx++, true);
+			      init.push_back(sva_assign_(loc, current_tag,
+							 sva_num64_(loc, 0)));
+			      pre.push_back(sva_assign_(loc, current_tag,
+							sva_reset_tag_expr_(loc, history_owner)));
+			}
 			if (!deferred_depth.nil()) {
 			      /* A generated scope supplies a different constant depth
 				 for every loop instance. Keep one circular history per
@@ -25721,6 +25909,12 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			    delete ring_depth;
 			    return e;
 		      }
+			      perm_string hist_tag = sva_make_genvar_tag_(
+				    loc, inst, hist_idx, ring_depth);
+		      if (hist_tag.nil()) {
+			    delete ring_depth;
+			    return e;
+		      }
 			      perm_string ptr = sva_make_reg_(loc, inst, "ghptr",
 							 hist_idx++, true);
 			      init.push_back(sva_assign_(loc, ptr,
@@ -25729,6 +25923,10 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      std::vector<Statement*> shift;
 			      shift.push_back(sva_assign_index_(
 				    loc, hist, sva_id_(loc, ptr), mk_cur(), cur_live));
+			      shift.push_back(sva_assign_index_(loc, hist_tag,
+				    sva_id_(loc, ptr),
+				    cur_live ? sva_reset_tag_expr_(loc, history_owner)
+					     : sva_id_(loc, current_tag), cur_live));
 			      PENumber*one0 = new PENumber(
 				    new verinum((uint64_t)1, 32));
 			      FILE_NAME(one0, loc);
@@ -25755,10 +25953,13 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 
 			      if (gate) {
 				    if (!cur_live) {
-					  Statement*cap = pre.back();
+					  Statement*cap_tag = pre.back();
+					  pre.pop_back();
+					  Statement*cap_val = pre.back();
 					  pre.pop_back();
 					  pre.push_back(sva_if_(loc,
-						sva_clone_expr_(gate), cap,
+						sva_clone_expr_(gate),
+						sva_block_(loc, {cap_val, cap_tag}),
 						nullptr));
 				    }
 				    post.push_back(sva_if_(loc,
@@ -25771,6 +25972,15 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			      sampled_pending_drop_(cf);
 			      PExpr*old_value = sva_index_(
 				    loc, hist, sva_id_(loc, ptr));
+			      PExpr*old_tag = sva_index_(
+				    loc, hist_tag, sva_id_(loc, ptr));
+			      PEBComp*tag_match = new PEBComp('E', old_tag,
+				    sva_reset_tag_expr_(loc, history_owner));
+			      FILE_NAME(tag_match, loc);
+			      PETernary*selected = new PETernary(tag_match, old_value,
+				    sva_id_(loc, history_default));
+			      FILE_NAME(selected, loc);
+			      old_value = selected;
 			      if (data_type_t*sample_type =
 					    sva_expr_sample_type_(arg)) {
 				    PECastType*typed = new PECastType(
@@ -25783,10 +25993,15 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 			  /* ...and build the history chain, updated
 			     bottom-of-block in shift order. */
 			std::vector<perm_string> hist (depth);
+			std::vector<perm_string> hist_tag (depth);
 			for (long k = 0 ; k < depth ; k += 1) {
 			      hist[k] = sva_make_reg_(loc, inst, "hist", hist_idx++,
 						      wide, as_real, arg,
 						      sample_signed);
+			      hist_tag[k] = sva_make_reg_(loc, inst, "htag",
+							  hist_idx++, true);
+			      init.push_back(sva_assign_(loc, hist_tag[k],
+							 sva_num64_(loc, 0)));
 			      /* Global aliases use the operand's value after declaration
 			         initialization, before procedural time-zero writes. */
 			      PExpr*seed = sva_bit_(loc, 0);
@@ -25808,20 +26023,29 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				init.push_back(sva_hist_on_reg_(loc, hist[k]));
 			}
 			std::vector<Statement*> shift;
-			for (long k = depth-1 ; k >= 1 ; k -= 1)
+			for (long k = depth-1 ; k >= 1 ; k -= 1) {
 			      shift.push_back(mk_assign(hist[k],
 							sva_id_(loc, hist[k-1])));
+			      shift.push_back(mk_assign(hist_tag[k],
+							sva_id_(loc, hist_tag[k-1])));
+			}
 			shift.push_back(mk_assign(hist[0], mk_cur()));
+			shift.push_back(mk_assign(hist_tag[0],
+					  cur_live ? sva_reset_tag_expr_(loc, history_owner)
+						   : sva_id_(loc, current_tag)));
 			if (gate) {
 				/* Gated: both the capture and the shift
 				   happen only on enabled ticks, so the
 				   history holds the n-th ENABLED sample. */
 			      if (!cur_live) {
-				    Statement*cap = pre.back();
+				    Statement*cap_tag = pre.back();
+				    pre.pop_back();
+				    Statement*cap_val = pre.back();
 				    pre.pop_back();
 				    pre.push_back(sva_if_(loc,
 						sva_clone_expr_(gate),
-						cap, nullptr));
+						sva_block_(loc, {cap_val, cap_tag}),
+						nullptr));
 			      }
 			      post.push_back(sva_if_(loc, sva_clone_expr_(gate),
 						     sva_block_(loc, shift),
@@ -25831,18 +26055,25 @@ static PExpr* sva_rewrite_sampled_(const struct vlltype&loc, PExpr*e,
 				    post.push_back(shift[k]);
 			}
 			perm_string old_reg = hist[depth-1];
+			perm_string old_tag = hist_tag[depth-1];
 			auto prior_value = [&]() -> PExpr* {
 			      PExpr*old_value = sva_id_(loc, old_reg);
-			      if (!sva_global_seed_active_)
-				return old_value;
-			      std::list<named_pexpr_t>args;
-			      named_pexpr_t arg0;
-			      arg0.parm = old_value;
-			      args.push_back(arg0);
-			      PECallFunction*smp = new PECallFunction(
-				    lex_strings.make("$ivl_clocking_sample"), args);
-			      FILE_NAME(smp, loc);
-			      return smp;
+			      if (sva_global_seed_active_) {
+				    std::list<named_pexpr_t>args;
+				    named_pexpr_t arg0;
+				    arg0.parm = old_value;
+				    args.push_back(arg0);
+				    PECallFunction*smp = new PECallFunction(
+					  lex_strings.make("$ivl_clocking_sample"), args);
+				    FILE_NAME(smp, loc);
+				    old_value = smp;
+			      }
+			      PETernary*selected = new PETernary(
+				    sva_reset_tag_match_(loc, history_owner, old_tag),
+				    old_value,
+				    sva_id_(loc, history_default));
+			      FILE_NAME(selected, loc);
+			      return selected;
 			};
 
 			  /* This call now has a clock; it is no longer
@@ -30366,6 +30597,7 @@ static void pform_make_temporal_assertion_(const struct vlltype&loc,
 	    disable = sva_clone_expr_(default_disable);
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init_zero, body;
 
@@ -36873,6 +37105,7 @@ bool pform_sva_nfa_try_assertion(const struct vlltype&loc,
 	/* ---- Committed: everything below consumes the property. ---- */
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init_zero;
       for (PExpr*arg : path_call_arg_order) {
@@ -40915,6 +41148,7 @@ static void pform_make_multiclock_assertion_(const struct vlltype&loc,
       bool overlap_boundary = (prop->mc_boundary == 0);
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       perm_string req = sva_make_reg_(loc, inst, "mcreq", 0, true);
       perm_string ack = sva_make_reg_(loc, inst, "mcack", 0, true);
       perm_string req_epoch = sva_make_reg_(loc, inst, "mcrep", 0, true);
@@ -43262,6 +43496,7 @@ static void pform_make_multiclock_chain_assertion_(const struct vlltype&loc,
       prop->disable_iff_expr = nullptr;
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       auto dreg = [&](const char*base, size_t d, unsigned idx,
 		      bool wide = true) -> perm_string {
 	    char buf[48];
@@ -44407,6 +44642,7 @@ Statement* pform_make_expect(const struct vlltype&loc,
 
       PEventStatement*clk = prop->clk_evt;
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
 	/* Register expect independently of the statement's execution so
 	   assertion-control rules can select it before the process reaches it.
 	   The process must live in the nearest real (non-block, non-subroutine)
@@ -45850,6 +46086,7 @@ static bool sva_parameter_repeat_try_assertion_(
 	    pass_stmt = nullptr;
       }
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       sva_parameter_add_bound_guard_(loc, inst, guard_owner,
 				     invalid_bounds);
       if (!cover && direct_repeat && !unbounded && prop->op_type == 1) {
@@ -46847,6 +47084,7 @@ static bool sva_parameter_cover_sequence_try_assertion_(
       prop->disable_iff_expr = nullptr;
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       sva_parameter_add_bound_guard_(loc, inst, guard_owner, invalid_bounds);
 
       delete fail_stmt;
@@ -47379,6 +47617,7 @@ static bool sva_parameter_consequent_repeat_try_assertion_(
       prop->disable_iff_expr = nullptr;
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       sva_parameter_add_bound_guard_(loc, inst, owner, invalid);
       std::vector<Statement*> pre, post, init;
       unsigned hist_idx = 0;
@@ -47626,6 +47865,7 @@ static bool sva_genvar_delay_try_assertion_(const struct vlltype&loc,
 
       /* ---- Committed: everything below consumes the property. ---- */
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init_zero;
 
@@ -47987,8 +48227,6 @@ class sva_clocking_scope_guard_t {
  * clocked block. Slot k of every operand belongs to attempt k of the
  * composite, so operand verdicts combine slot by slot.
  */
-static sva_nfa_sub_t*sva_sub_request_ = nullptr;
-
 static bool sva_prop_is_composite_(const sva_property_t*p)
 {
       return p && p->pa && !sva_nexttime_repetition_(p);
@@ -51680,6 +51918,7 @@ static void pform_make_composite_assertion_(const struct vlltype&loc,
       }
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       unsigned serial = 0;
       sva_nfa_sub_t m;
       sva_rec_pool_t pool;
@@ -52327,6 +52566,7 @@ static void sva_lower_nexttime_repetition_(const struct vlltype&loc,
       }
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       auto task = [&](const char*name, std::initializer_list<PExpr*> operands) {
 	    std::list<named_pexpr_t> args;
 	    named_pexpr_t arg;
@@ -54274,6 +54514,7 @@ static bool sva_future_try_single_step_(const struct vlltype&loc,
 	    return reject("requires a static single-step concurrent property");
 
       const unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       const auto name = [inst](const char*tag) { return sva_capture_name_(inst, 0, tag); };
       const perm_string in = name("future_in");
       const perm_string out = name("future_out");
@@ -54614,6 +54855,7 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       pform_generated_verification_scope_t verification_scope;
       sva_assertion_label_scope_t assertion_label_scope(label, kind, proc_id);
       sva_const_reads_scope_t const_reads_scope;
+      sva_history_owner_guard_t history_owner_scope;
 	/* 37.52/37.54 (#3903): keep the preserved source ##-delay graph
 	   text active for the whole lowering so every registration
 	   statement it emits carries the graph to the VPI runtime. */
@@ -56444,6 +56686,7 @@ void pform_make_assertion(const struct vlltype&loc, sva_property_t*prop,
       long win_n = has_window ? seq.back().delay_hi : 0;
 
       unsigned inst = sva_gensym_counter++;
+      sva_note_history_owner_(inst);
       unsigned hist_idx = 0;
       std::vector<Statement*> pre, post, init_zero;
 

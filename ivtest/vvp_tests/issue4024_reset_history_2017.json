@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4024_reset_history.sv",
+  "iverilog-args": [
+    "-g2017",
+    "-gassertions"
+  ],
+  "vpi-modules": ["issue4024_reset_history_2017"],
+  "vpi-sources": ["vpi/issue4024_reset_history.c"],
+  "output-contains": [
+    "SysReset(sub)=1",
+    "SysKill(killer)=1",
+    "SysOn(killer)=1",
+    "PASSED"
+  ]
+}

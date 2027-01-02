@@ -1246,6 +1246,8 @@ extern PLI_INT32 vpip_assertion_state(vpiHandle scope, PLI_INT32 space,
 #define vpipAssertStatePassAction     3
 #define vpipAssertStateVacuousAction  4
 #define vpipAssertStateTakeMatured    5   /* procedural: take matured count */
+#define vpipAssertStateResetGenerationLo 6 /* bits 31:0 of reset generation */
+#define vpipAssertStateResetGenerationHi 7 /* bits 63:32 of reset generation */
 /* IEEE 1800-2023 16.14.6: queue a pending instance of procedural concurrent
    assertion pid on the process of the system task call callh, and tie pid
    to the checker that the front end numbered idx in scope. The call's
