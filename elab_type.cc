@@ -2288,6 +2288,32 @@ ivl_type_t foreach_index_type_t::elaborate_type_raw(Design*des, NetScope*scope) 
 		  return index_type;
       }
 
+	/* Interface instance members and virtual-interface members take the
+	 * expression route in PForeach::elaborate; resolve their declared
+	 * container type the same way so an associative string key does not
+	 * fall back to an integral loop variable. */
+      if (!selected && scope) {
+	    PEIdent subject(target_path, lexical_pos);
+	    subject.set_line(*this);
+	    ivl_type_t resolved = subject.test_type_of_ident(des, scope);
+	    if (!resolved && scope->parent())
+		  resolved = subject.test_type_of_ident(des, scope->parent());
+	    size_t depth = index_depth;
+	    while (const auto*array = dynamic_cast<const netarray_t*>(resolved)) {
+		  size_t dimensions = 1;
+		  if (const auto*fixed = dynamic_cast<const netsarray_t*>(array))
+			dimensions = fixed->static_dimensions().size();
+		  if (depth < dimensions) {
+			if (const auto*queue = dynamic_cast<const netqueue_t*>(array))
+			      if (queue->assoc_compat() && queue->assoc_index_type())
+				    return queue->assoc_index_type();
+			break;
+		  }
+		  depth -= dimensions;
+		  resolved = array->element_type();
+	    }
+      }
+
       if (trace && *trace)
 	    cerr << "foreach-type: fallback to int for "
 		 << target_path_string << "[" << index_depth << "]" << endl;
