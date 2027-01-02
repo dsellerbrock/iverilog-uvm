@@ -1158,6 +1158,7 @@ bool netclass_t::is_symbolic_class() const
 	    return true;
       const std::string&key = scope->type_owner_identity();
       return key.find("<forwarded-type-param@") != std::string::npos
+	  || key.find("<forwarded-value-param@") != std::string::npos
 	  || key.find(":forwarded@") != std::string::npos
 	  || key.find(":master@") != std::string::npos;
 }

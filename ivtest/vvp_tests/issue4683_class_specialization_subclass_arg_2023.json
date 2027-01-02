@@ -1,0 +1,16 @@
+{
+  "type": "normal",
+  "source": "issue4683_class_specialization_subclass_arg_2023.v",
+  "iverilog-args": [
+    "-g2023",
+    "-Iivltests",
+    "-s",
+    "t"
+  ],
+  "output-contains": [
+    "ok 7"
+  ],
+  "output-not-contains": [
+    "error"
+  ]
+}
