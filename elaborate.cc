@@ -43629,6 +43629,11 @@ static const vector<perm_string>*constraint_inline_member_names_ = nullptr;
  * retain the function-result four-state check at solve time. */
 static vector<bool>*constraint_inline_function_slots_ = nullptr;
 static vector<NetExpr*>*constraint_inline_prebuilt_value_slots_ = nullptr;
+/* Properties explicitly listed in randomize(a, b) are random for that call
+ * even without a rand/randc qualifier (IEEE 1800-2017 18.11). Keep the
+ * selected property set while translating the inline with-clause. */
+const netclass_t*constraint_explicit_random_cls_ = nullptr;
+const vector<bool>*constraint_explicit_random_props_ = nullptr;
 
 static bool constraint_inline_target_name_(perm_string name)
 {
@@ -45666,12 +45671,22 @@ static bool constraint_ir_references_randc_(const string&ir,
  * variables used as function arguments shall establish an implicit variable
  * ordering or priority." Intrinsic solver operations such as countones,
  * onehot and onehot0 retain their operand tokens. Classify by IR, not names. */
+static bool constraint_explicit_prop_random_(const netclass_t*cls,
+					       unsigned long idx)
+{
+      return cls && cls == constraint_explicit_random_cls_
+	    && constraint_explicit_random_props_
+	    && idx < constraint_explicit_random_props_->size()
+	    && (*constraint_explicit_random_props_)[(size_t)idx];
+}
+
 static bool constraint_ir_references_rand_(const string&ir,
 					   const netclass_t*cls)
 {
       auto prop_random = [&](unsigned long idx) -> bool {
 	    if (!cls || scope_randomize_emit_ctx_
-		|| idx >= cls->get_properties())
+		|| idx >= cls->get_properties()
+		|| constraint_explicit_prop_random_(cls, idx))
 		  return true;
 	    property_qualifier_t qual = cls->get_prop_qual((size_t)idx);
 	    return qual.test_rand() || qual.test_randc();

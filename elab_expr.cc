@@ -301,6 +301,8 @@ extern string pexpr_to_constraint_ir(const PExpr*expr,
 				     const NetScope*scope = nullptr,
 				     const std::map<perm_string,uint64_t>*loop_env = nullptr);
 extern string scope_randomize_real_constraint_error(const string&ir);
+extern const netclass_t*constraint_explicit_random_cls_;
+extern const vector<bool>*constraint_explicit_random_props_;
 extern string pexpr_to_scope_constraint_ir(
       const PExpr*expr,
       const std::map<perm_string,string>&random_tokens,
@@ -478,6 +480,31 @@ NetESFunc* make_randomize_with_expr(
 	    ? nullptr : &with_identifiers;
 
       bool identifier_list_ok = true;
+      vector<bool> explicit_random_props(
+	    class_type ? class_type->get_properties() : 0, false);
+      if (class_type && !force_all_properties) {
+	    for (const named_pexpr_t&parm : parms) {
+		  const PEIdent*id = dynamic_cast<const PEIdent*>(parm.parm);
+		  if (!id) continue;
+		  const bool this_prefixed = id->path().size() == 2
+			&& id->path().name.front().name
+			     == perm_string::literal(THIS_TOKEN)
+			&& id->path().name.front().index.empty();
+		  if ((id->path().size() != 1 && !this_prefixed)
+		      || !id->path().back().index.empty())
+			continue;
+		  int pid = class_type->property_idx_from_name(
+			id->path().back().name);
+		  if (pid >= 0 && (size_t)pid < explicit_random_props.size())
+			explicit_random_props[(size_t)pid] = true;
+	    }
+      }
+      const netclass_t*saved_explicit_cls = constraint_explicit_random_cls_;
+      const vector<bool>*saved_explicit_props =
+	    constraint_explicit_random_props_;
+      constraint_explicit_random_cls_ = class_type;
+      constraint_explicit_random_props_ = explicit_random_props.empty()
+	    ? nullptr : &explicit_random_props;
       for (perm_string name : with_identifiers) {
 	    if (!class_type || class_type->property_idx_from_name(name) < 0) {
 		  cerr << call->get_fileline() << ": error: Identifier `" << name
@@ -534,6 +561,8 @@ NetESFunc* make_randomize_with_expr(
 	    combined_ir += ir;
       }
 
+      constraint_explicit_random_cls_ = saved_explicit_cls;
+      constraint_explicit_random_props_ = saved_explicit_props;
       unsigned n_vals = (unsigned)value_slots.size();
       // Encode as "$ivl_class_method$randomize_with|N_vals|sel|ir_string".
       // `sel` holds only digits, commas or a single `*`, so the IR — the
