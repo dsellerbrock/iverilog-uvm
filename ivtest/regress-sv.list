@@ -8284,3 +8284,5 @@ issue3992_sequence_formal_triggered_2017 normal,-g2017,-gassertions,-Iivltests,-
 issue3992_sequence_formal_triggered_2023 normal,-g2023,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered ivltests gold=issue3992_sequence_formal_triggered.gold
 issue3992_sequence_formal_triggered_clock_error_2017 CE,-g2017,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered_clock_error ivltests gold=issue3992_sequence_formal_triggered_clock_error.gold
 issue3992_sequence_formal_triggered_clock_error_2023 CE,-g2023,-gassertions,-Iivltests,-s,issue3992_sequence_formal_triggered_clock_error ivltests gold=issue3992_sequence_formal_triggered_clock_error.gold
+issue3973_real_dist_projection_2017 CE,-g2017,-Iivltests,-s,issue3973_real_dist_projection ivltests
+issue3973_real_dist_projection_2023 normal,-g2023,-Iivltests,-s,issue3973_real_dist_projection ivltests gold=issue3973_real_dist_projection.gold

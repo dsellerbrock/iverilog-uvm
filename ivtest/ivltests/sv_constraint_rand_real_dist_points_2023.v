@@ -109,10 +109,10 @@ module test;
 
     additional_range = new;
     additional_range.value = 0.75;
-    if (additional_range.randomize())
-      $fatal(1, "unsupported additional real dist range unexpectedly randomized");
-    if (additional_range.value != 0.75)
-      $fatal(1, "unsupported additional real dist range changed the property");
+    if (!additional_range.randomize())
+      $fatal(1, "unique feasible additional real dist range failed to randomize");
+    if (additional_range.value != 0.25)
+      $fatal(1, "additional real dist range did not select its unique feasible value");
 
     $display("PASSED: finite real dist points and range boundaries");
   end
